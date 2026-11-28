@@ -48,7 +48,7 @@ UPanel {
             visible: panel.spokenOn
             text: "Skip"
             height: 28
-            tip: "Stop the chat message Speaker.bot is reading now and go to the next one"
+            tip: "Stop the chat message being read now and go to the next one. This stops whatever Speaker.bot is saying at that moment."
             onClicked: panel.skipSpeech()
         },
         UToggle {
@@ -56,7 +56,7 @@ UPanel {
             visible: panel.spokenOn
             text: checked ? "Speech muted" : "Mute speech"
             checked: panel.speechMuted
-            tip: "Stop reading chat out loud until you click again. Messages that arrive meanwhile are not read later."
+            tip: "Stop reading chat out loud until you click again. Messages that arrive meanwhile are not read later. If a chat message is still being read, this stops whatever Speaker.bot is saying."
             onClicked: panel.muteSpeech(checked)
         },
         UButton {

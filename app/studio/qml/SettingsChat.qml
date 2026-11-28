@@ -265,8 +265,8 @@ Column {
         }
         Row {
             spacing: Theme.sp.m
-            UButton { objectName: "spokenSkip"; text: "Skip"; enabled: ch.spOn; tip: "Stop the message being read now and go to the next one"; onClicked: ch.skipSpeech() }
-            UToggle { objectName: "spokenMute"; text: checked ? "Speech muted" : "Mute speech"; enabled: ch.spOn; checked: ch.spMuted; onClicked: ch.setSpeechMuted(checked) }
+            UButton { objectName: "spokenSkip"; text: "Skip"; enabled: ch.spOn; tip: "Stop the message being read now and go to the next one. This stops whatever Speaker.bot is saying at that moment."; onClicked: ch.skipSpeech() }
+            UToggle { objectName: "spokenMute"; text: checked ? "Speech muted" : "Mute speech"; enabled: ch.spOn; checked: ch.spMuted; tip: "Stop reading chat out loud. If a chat message is still being read, this stops whatever Speaker.bot is saying."; onClicked: ch.setSpeechMuted(checked) }
         }
         USwitch {
             id: nsSw

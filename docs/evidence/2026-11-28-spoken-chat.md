@@ -90,7 +90,34 @@ integrations flag off; mixer heading Skip and Mute speech). Run after checking t
   Skip; turning Spoken chat on adds the strip when Speaker.bot runs; the strip is never added twice.
 - Tests and mock runs never start spoken chat (`startChatExtras` is off unless `chatExtras` is passed).
 
+## Independent review (Opus, 2026-11-28) and fixes
+
+Verdict: merge after fixes. Each fix below has a test in `tests/spoken-chat.test.mjs` (`review 2026-11-28` names).
+
+1. (medium) Facebook polled `readState().live`, which also holds left-over videos an earlier stream could not end, so
+   Graph was called every 5 s with no stream. Fix: poll only while the action gate says live, and only a broadcast that
+   started at most 15 min before this reader first saw the stream live (no start time = not polled). Limit: an event
+   core restarted more than 15 min into a broadcast stops reading its comments. Test: a left-over alone is never polled.
+2. (medium) A missing Page token was not cached (a Credential Manager PowerShell child every 5 s) and `reauth-needed`
+   logged every 5 s. Fix: a missing token is cached for 60 s; `reauth-needed` waits 60 s; a log line only when the state
+   changes. Test: six polls in 30 s read Credential Manager once; reauth retries once a minute and logs once.
+3. (medium) One bad key or bad JSON dropped the whole settings file, so speech came back on mid-stream. Fix: bad keys
+   are dropped one by one; unreadable JSON keeps the last good settings, or muted when there are none. Tests.
+4. (medium) Skip, Mute and off sent Speaker.bot `Stop`/`Clear`, which also cut Speaker.bot's own alerts and the
+   test-stream announcement. Fix: they are sent only while one of our messages may still be playing (estimate not
+   passed); the Skip and Mute tooltips say they stop whatever Speaker.bot is saying. Test: after the estimate, Skip and
+   Mute send nothing. UNVERIFIED: whether `Clear` empties Speaker.bot's whole queue.
+5. (low) The spoken name was unfiltered. Fix: a name that is a link is not read; names are cut to 40 characters. Test.
+6. (low) Repeat map: `recent.delete` before `recent.set` so it stays in time order.
+7. (low) Settings were parsed 4 times a second. Fix: parsed only when the file's modification time changes. Test.
+8. (low) First-seen cutoff widened from 10 s to 60 s (restart gap). Test. Known loss: more than 25 comments in one 5 s
+   poll are lost (`limit` 25).
+
 ## UNVERIFIED
+
+- The user's Speaker.bot is 0.1.7 (WebSocket server running, Auto Start on, 127.0.0.1 port 8083, endpoint `/`;
+  user screenshot 2026-11-28). Port 8083 stays the default. The Speak/Stop/Clear request shape comes from the current
+  docs, so it is UNVERIFIED on 0.1.7 until the first real run.
 
 - Speaker.bot: the answer shape; Speak without `voice` (does it use its default voice?); `badWordFilter: true` effect;
   whether `Stop` interrupts mid-sentence. Pacing is an estimate (`msPerChar` 70, 1.2 to 15 s): Speaker.bot does not say
