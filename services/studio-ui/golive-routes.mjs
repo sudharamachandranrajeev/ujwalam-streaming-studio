@@ -250,7 +250,12 @@ export function createGoLiveRoutes(deps) {
       }
       if (body.mode === 'existing' && !w.broadcastId) return fail(res, 400, 'need-event');
       // D451 (release 1.0 phase 2): an event that is not in the latest upcoming/running list (ended since) is not taken.
-      if (body.mode === 'existing' && cache && !cache.value.existing.some((b) => b.id === w.broadcastId)) return fail(res, 409, 'youtube-event-ended');
+      // The cached list may be up to 60 s old: an id not in it is checked once against a fresh list before refusing.
+      const inList = () => cache.value.existing.some((b) => b.id === w.broadcastId);
+      if (body.mode === 'existing' && cache && !inList()) {
+        try { await youtubePart(list, true); } catch { /* the stale list decides */ }
+        if (!inList()) return fail(res, 409, 'youtube-event-ended');
+      }
       if (body.mode === 'copy' && !w.templateId) return fail(res, 400, 'need-template');
       if (body.mode === 'new' && !fields) return fail(res, 400, 'need-fields');
       picked.push({ o, w, fields });

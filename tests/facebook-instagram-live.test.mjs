@@ -305,6 +305,13 @@ describe('Go live ticks and cards', () => {
       assert.deepEqual(fbSkipped.skipped.map((s) => s.reason), ['facebook-live-failed']);
       assert.match(fbSkipped.skipped[0].text, /^Facebook skipped: [^.]+(\.|$)/);
       assert.equal(stores.keyStore.peek(), null, 'no Facebook stream key is left behind');
+      // A video made with an unusable stream address: skipped, and the live video it made is ended.
+      g.setFailCreate(null); g.setStreamUrl('rtmp://plain.test.example/rtmp/abcdefgh1234');
+      const endedBefore = g.ended.size;
+      const madeSkipped = await ex.beforeStart({ sinks: null, planned });
+      assert.deepEqual([madeSkipped.ok, madeSkipped.sinks, madeSkipped.skipped[0]?.id], [true, ['youtube-h'], 'facebook']);
+      assert.equal(g.ended.size, endedBefore + 1, 'the live video this start made is ended');
+      g.setFailCreate(200);
       // Both failing at once: both skipped, YouTube still goes.
       writeExtras(d, { facebook: true, instagram: true });
       const both = await ex.beforeStart({ sinks: ['youtube-h', 'facebook', 'instagram'], planned });

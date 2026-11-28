@@ -489,6 +489,7 @@ async function session(port) {
 async function bootS(opts) {
   const dataDir = mk();
   if (opts.flagOn !== false) createFlags({ dataDir }).set('readiness', true);
+  if (opts.facebook) createFlags({ dataDir }).set('facebook-live', true);
   const fake = createFakeHost({ outputsReady: true });
   let live = opts.live === true; let seq = 0;
   const calls = [];
@@ -506,7 +507,7 @@ async function bootS(opts) {
   let runs = 0;
   const readiness = { config: { ...CONFIG, goLiveMaxAgeMs: 0, endAll: { waitMs: 2000, pollMs: 20 } }, run: async () => { runs++; if (opts.gate) await opts.gate; return opts.result; } };
   if (opts.extras) writeExtras(dataDir, opts.extras);
-  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30, ...(opts.limits ?? {}) }, ...(opts.now ? { now: opts.now } : {}), ...(opts.instagramLive ? { instagramLive: true } : {}) });
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30, ...(opts.limits ?? {}) }, ...(opts.now ? { now: opts.now } : {}), ...(opts.instagramLive ? { instagramLive: true } : {}), ...(opts.facebook ? { facebookLive: true, liveExtras: { facebook: opts.facebook, skipCleanupMs: opts.skipCleanupMs ?? 3000 } } : {}) });
   servers.push(srv);
   const { port } = await srv.listen();
   if (live) await new Promise((r) => setTimeout(r, 150)); // one status poll: the server knows it is live
@@ -698,5 +699,65 @@ describe('server: Go live never blocked by an extra; the held action stays valid
     const iv = Number(/objectName: "confirmKeep"\s+interval: (\d+)/.exec(dlg)[1]);
     assert.ok(iv < LIMITS.pendingTtlMs / 2, 'keeps alive well inside the TTL');
     assert.match(dlg, /ui\/api\/confirm\/keep/);
+    // D451 review: a lost start answer is re-checked a few times before Not started; the deadline + host 30 s fit inside the wait.
+    assert.match(store, /readonly property int startCheckTries: 3/);
+    assert.match(store, /readonly property int startCheckMs: 2000/);
+    assert.ok(LIMITS.startDeadlineMs + 30_000 < LIMITS.startWaitMs, 'deadline plus the host call fit inside the studio wait');
+  });
+});
+
+// D451 review: one overall start deadline, one Go live at a time, bounded Facebook clean-up, keep cap at 10 min.
+describe('server: start deadline and one start at a time', () => {
+  const fbSt = { sinks: [{ id: 'youtube-h', kind: 'stream', state: 'idle' }, { id: 'facebook', kind: 'stream', state: 'idle' }] };
+  test('a Facebook step that never answers: refused at the deadline, nothing sent to the host; the late video is ended', async () => {
+    let finish; const stops = [];
+    const facebook = { startLive: () => new Promise((r) => { finish = r; }), stopLive: async () => { stops.push(1); return { ended: 1, failed: 0 }; }, status: async () => ({}), readState: () => ({ live: [] }) };
+    const c = await bootS({ flagOn: false, facebook, extras: { facebook: true, instagram: false }, outputsSeq: [fbSt], limits: { startDeadlineMs: 300 } });
+    const t0 = Date.now();
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.deepEqual([r.verdict, r.reason], ['refuse', 'start-timeout']);
+    assert.match(r.detail, /took too long/);
+    assert.ok(Date.now() - t0 < 5000);
+    assert.ok(!c.calls.some(([m]) => m === 'stream.start'));
+    finish({ id: '123' }); // the video is made after the deadline: ended again
+    await new Promise((res) => setTimeout(res, 100));
+    assert.ok(stops.length >= 1, 'late live video ended');
+  });
+
+  test('a second Go live while one is on its way is refused with a plain sentence', async () => {
+    let finish;
+    const facebook = { startLive: () => new Promise((r) => { finish = r; }), stopLive: async () => ({ ended: 0, failed: 0 }), status: async () => ({}), readState: () => ({ live: [] }) };
+    const c = await bootS({ flagOn: false, facebook, extras: { facebook: true, instagram: false }, outputsSeq: [fbSt] });
+    const first = c.post('/ui/api/host', { method: 'stream.start' });
+    await new Promise((res) => setTimeout(res, 150));
+    const second = await c.post('/ui/api/host', { method: 'stream.start' });
+    assert.equal(second.status, 409);
+    assert.deepEqual([second.json().error, second.json().detail], ['start-in-progress', 'Go live is already on its way. Wait for it to finish.']);
+    finish({ id: '123' });
+    assert.equal((await first).json().verdict, 'allow');
+    assert.equal(c.calls.filter(([m]) => m === 'stream.start').length, 1);
+  });
+
+  test('Facebook fails and its clean-up hangs: the start still goes on within the clean-up cap', async () => {
+    const { FacebookLiveError } = await import('../services/posting/facebook-live.mjs');
+    const facebook = { startLive: async () => { throw new FacebookLiveError('not-permitted', 'x'); }, stopLive: () => new Promise(() => {}), status: async () => ({}), readState: () => ({ live: [] }) };
+    const c = await bootS({ flagOn: false, facebook, extras: { facebook: true, instagram: false }, outputsSeq: [fbSt], skipCleanupMs: 200 });
+    const t0 = Date.now();
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.equal(r.verdict, 'allow');
+    assert.ok(Date.now() - t0 < 3000, 'not held by the clean-up');
+    assert.deepEqual(c.calls.find(([m]) => m === 'stream.start')[1].sinks, ['youtube-h']);
+    assert.match(r.warning, /Facebook skipped: Connect again/);
+  });
+
+  test('confirm/keep stops at the default 10 min cap; bad params are refused before the lookup', async () => {
+    let t = 5_000_000;
+    const c = await bootS({ result: FAIL, now: () => t });
+    const id = (await c.post('/ui/api/host', { method: 'stream.start' })).json().pending.pendingId;
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: 7 })).status, 400);
+    assert.equal((await c.post('/ui/api/confirm/keep', {})).status, 400);
+    while (t < 5_000_000 + LIMITS.pendingKeepMaxMs - 20_000) { t += 20_000; assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 200); }
+    t = 5_000_000 + LIMITS.pendingKeepMaxMs + 1;
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 410);
   });
 });

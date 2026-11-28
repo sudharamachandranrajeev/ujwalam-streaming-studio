@@ -24,6 +24,8 @@ export const EXTRAS_FILE = path.join('outputs', 'golive-extras.json'); // ticks 
 export const INSTAGRAM_PRODUCER_URL = 'https://www.instagram.com/';
 const ROUTES = new Set(['/ui/api/golive/extras', '/ui/api/golive/facebook/pages', '/ui/api/golive/facebook/page', '/ui/api/golive/instagram/open', '/ui/api/golive/instagram/paste', '/ui/api/golive/instagram/clear']);
 
+/** How long a start waits for the Facebook clean-up after a skip (then it goes on in the background). */
+export const SKIP_CLEANUP_MS = 3000;
 /** The one sentence a skipped Instagram extra shows at Go live (release 1.0 phase 2). */
 export const INSTAGRAM_SKIP_TEXT = 'Instagram skipped: no new stream key was pasted for this stream. Click "Set up Instagram Live" in the Go live window next time.';
 const FACEBOOK_SKIP = {
@@ -213,7 +215,12 @@ export function createLiveExtras(opts) {
         drop(ids.facebook);
         skipped.push({ id: ids.facebook, reason: 'facebook-live-failed', code, text: facebookSkipText(code) });
         // A live video made before the failure (or a left-over) is ended and the stream key deleted (best effort).
-        try { await facebook().stopLive(); } catch { /* ended at the next start (left-over) */ }
+        // Bounded (D451 review): the start never waits more than skipCleanupMs for it; it goes on in the background.
+        const stop = facebook().stopLive().catch(() => null); // else ended at the next start (left-over)
+        let t = null;
+        const capped = await Promise.race([stop.then(() => true), new Promise((r) => { t = setTimeout(() => r(false), opts.skipCleanupMs ?? SKIP_CLEANUP_MS); })]);
+        clearTimeout(t);
+        if (!capped) log('[studio-ui] facebook-live: clean-up after the skip still running; the start goes on');
       }
     }
     return { ok: true, sinks: out, skipped };

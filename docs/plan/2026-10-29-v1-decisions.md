@@ -3292,6 +3292,12 @@ failure. (3) The readiness "Go live anyway" confirm stays (D332 keeps it); while
 event on your channel" lists only events whose lifeCycleStatus is created, ready, testStarting, testing, liveStarting
 or live; a saved pick that ended is not pre-selected and prepare refuses it (`youtube-event-ended`).
 
+Review fixes (2026-11-28): the start steps before the host call have one deadline, `startDeadlineMs` = 110 s (+ host
+30 s < 150 s). A start past it is refused (`start-timeout`) and anything made late is cleaned up. A second Go live
+while one is on its way is refused (`start-in-progress`). The studio reads the status 3 times, 2 s apart, before saying
+"Not started". The Facebook clean-up after a skip waits at most 3 s. An event id that is not in the cached list is checked
+against a fresh list before it is refused.
+
 ## D452 — Game-sound watchdog restart count resets after steady sound (2026-11-28, release 1.0 phase 4)
 
 The 2026-11-28 stream showed that after 3 capture-card drops in one run the game stayed silent until a project

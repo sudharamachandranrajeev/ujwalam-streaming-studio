@@ -223,6 +223,15 @@ describe('options: ended events are never offered', () => {
     assert.deepEqual([r.status, r.body.error], [409, 'youtube-event-ended']);
     assert.equal(readChoices(c.dataDir)['youtube-h'].broadcastId, 'endedAc1', 'nothing written on the refusal');
   });
+  test('an event made after the cached list (not in it yet) is checked against a fresh list, not refused', async () => {
+    const c = unit();
+    await c.call('GET', OPT, null); // cached now
+    c.yt.st.broadcasts.push(bc('newUpc01', 'ready'));
+    const n = listCalls(c.yt);
+    const r = await c.call('POST', PREP, { mode: 'existing', outputs: { 'youtube-h': { broadcastId: 'newUpc01' } } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(listCalls(c.yt) > n, 'the list was read again once');
+  });
 });
 describe('prepare', () => {
   const choiceRaw = (c) => (existsSync(path.join(c.dataDir, CHOICES_FILE)) ? readFileSync(path.join(c.dataDir, CHOICES_FILE), 'utf8') : null);

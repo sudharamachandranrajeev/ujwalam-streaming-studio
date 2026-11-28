@@ -583,12 +583,27 @@ QtObject {
     // method "confirm": a held action of any kind; only one that turned the stream on is taken as done.
     function startNotAnswered(method, err) {
         if (method !== "stream.start" && method !== "confirm") { actionBusy = false; return say("Not done: " + err); }
-        const wasLive = live;
-        pollStatus(() => {
-            actionBusy = false;
-            if (live && !wasLive) return;
-            say((method === "stream.start" ? "Not started: " : "Not done: ") + err);
-        });
+        // D451 review: a start can land a moment after its answer was lost, so the status is read up to startCheckTries
+        // times, startCheckMs apart, before "Not started" is said. The buttons stay off meanwhile.
+        startCheck = { method: method, err: err, wasLive: live, left: startCheckTries };
+        startCheckTimer.restart();
+    }
+    readonly property int startCheckTries: 3
+    readonly property int startCheckMs: 2000
+    property var startCheck: null
+    property Timer startCheckTimer: Timer {
+        objectName: "startCheckTimer"
+        interval: store.startCheckMs
+        onTriggered: store.pollStatus(() => {
+            const c = store.startCheck;
+            if (!c) return;
+            if (store.live && !c.wasLive) { store.startCheck = null; store.actionBusy = false; return; }
+            c.left -= 1;
+            if (c.left > 0) return store.startCheckTimer.restart();
+            store.startCheck = null;
+            store.actionBusy = false;
+            store.say((c.method === "stream.start" ? "Not started: " : "Not done: ") + c.err);
+        })
     }
     // D386: a refused start says why (detail, as the server wrote it); a missing or failed YouTube event also opens the YouTube window.
     function startRefused(b) {

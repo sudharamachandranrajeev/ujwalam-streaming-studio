@@ -138,6 +138,9 @@ export const LIMITS = Object.freeze({
   // step on the server is bounded by its own timeout (launcher authority 10 s, host RPC 30 s, each YouTube HTTP request
   // 15 s, Facebook Graph requests); this is the studio's existing long-action cap (ApiClient::LONG_TIMEOUT_MS).
   startWaitMs: 150_000,
+  // D451 review: the steps before the host call (settings apply, YouTube events, Facebook) must end by this deadline;
+  // the host call after it is bounded by the host client's own 30 s, so the whole start answers inside startWaitMs.
+  startDeadlineMs: 110_000,
   loadRetryMs: [1000, 2000, 4000], // project.load right after record.stop can answer -32009 under load
 });
 
@@ -1004,7 +1007,7 @@ export function createStudioServer(opts) {
   //     is bounded (QUIT_WAIT_MS: no answer = refused and released), so nothing can expire or clear it meanwhile;
   //   - the studio exits only after quitCommit confirms, at that moment, that its token is still the held, granted lock.
   const RECENT_START_MS = 5000; const QUIT_WAIT_MS = Number.isFinite(limits.quitWaitMs) && limits.quitWaitMs > 0 ? limits.quitWaitMs : 10_000; // limits.quitWaitMs: tests
-  let closing = null; let startsInFlight = 0; let lastStartAt = -Infinity;
+  let closing = null; let streamStartsInFlight = 0; let startsInFlight = 0; let lastStartAt = -Infinity;
   let stopEpoch = 0; // goes up before a confirmed Stop / End all reaches the host (D327 OS3 output starts check it)
   const isClosing = () => !!closing;
   // Record while live (LC2, D334 proposed; record-live.mjs): the recording starts with an accepted stream start and
@@ -2324,8 +2327,8 @@ export function createStudioServer(opts) {
     // D451 (release 1.0 phase 2): the confirm box is open; its record stays valid for another pendingTtlMs (no expiry while the
     // user reads it), up to pendingKeepMaxMs after it was made. { pendingId } only.
     if (route === '/ui/api/confirm/keep') {
-      const p = typeof body.pendingId === 'string' ? pending.get(body.pendingId) : undefined;
-      if (Object.keys(body).some((k) => k !== 'pendingId')) return json(res, 400, { error: 'bad-params' });
+      if (Object.keys(body).some((k) => k !== 'pendingId') || typeof body.pendingId !== 'string') return json(res, 400, { error: 'bad-params' });
+      const p = pending.get(body.pendingId);
       const t = now();
       if (!p || p.expiresAt <= t) { pending.delete(body.pendingId); return json(res, 410, { error: 'expired-or-unknown' }); }
       const keep = limits.pendingKeepMaxMs ?? LIMITS.pendingKeepMaxMs;
@@ -2361,7 +2364,20 @@ export function createStudioServer(opts) {
         if (starting && isClosing()) return json(res, 409, CLOSING_REFUSAL);
         if (starting && credWrites > 0) return json(res, 409, { error: 'credentials-updating', detail: 'A stream key is being changed; start again in a moment' });
         if (starting) goLive.abortSuggest();
+        // D451 review: one Go live at a time; a second click while one is on its way would overlap it.
+        if (p.method === 'stream.start' && streamStartsInFlight > 0) return json(res, 409, { error: 'start-in-progress', detail: 'Go live is already on its way. Wait for it to finish.' });
         if (starting) startsInFlight += 1;
+        if (p.method === 'stream.start') streamStartsInFlight += 1;
+        // D451 review: one overall deadline for the steps before the host call. A step still running at the deadline is
+        // left to finish on its own; what it makes later is cleaned up by its late handler (below).
+        const startDeadlineAt = now() + limits.startDeadlineMs;
+        let pastDeadline = false;
+        const beforeDeadline = (promise, late) => {
+          const left = startDeadlineAt - now();
+          if (left <= 0) { pastDeadline = true; promise.then(late, () => {}); return Promise.reject(Object.assign(new Error('start-deadline'), { code: 'start-deadline' })); }
+          let t = null;
+          return Promise.race([promise, new Promise((_, rej) => { t = setTimeout(() => { pastDeadline = true; promise.then(late, () => {}); rej(Object.assign(new Error('start-deadline'), { code: 'start-deadline' })); }, left); })]).finally(() => clearTimeout(t));
+        };
         // D386: YouTube events made for this start; deleted again (finally) unless the start is accepted.
         let ytMade = []; let ytKept = false; let ytSent = false;
         try {
@@ -2439,7 +2455,10 @@ export function createStudioServer(opts) {
               if (mode === 'last') return { ...(await svc.createEvent({ templateId: await svc.resolveLast({ keyRef: o.keyRef }), keyRef: o.keyRef })), ours: true };
               return { ...(await svc.createEvent({ templateId: c.templateId, title: c.title ?? undefined, keyRef: o.keyRef, description: c.description, privacy: c.privacy, tags: c.tags, categoryId: c.categoryId })), ours: true };
             };
-            const made = svc ? await Promise.allSettled(want.map(one)) : want.map(() => ({ status: 'rejected', reason: { code: 'youtube-events-off' } }));
+            // Past the deadline: events that are made later are Ujwalam's own new ones and are deleted again.
+            const lateYt = (rs) => { const ids = rs.filter((r) => r.status === 'fulfilled' && r.value?.ours === true).map((r) => r.value.broadcastId); if (ids.length) Promise.all(ids.map((id) => svc.deleteEvent(id))).catch(() => {}); log(`[studio-ui] youtube-events: start past its deadline, ${ids.length} late event(s) deleted again`); };
+            let made;
+            try { made = svc ? await beforeDeadline(Promise.allSettled(want.map(one)), lateYt) : want.map(() => ({ status: 'rejected', reason: { code: 'youtube-events-off' } })); } catch (e) { yt.fail('Took too long'); throw e; }
             made.forEach((r, i) => { if (r.status === 'fulfilled') ytMade.push({ output: want[i].id, ...r.value }); });
             const failed = made.map((r, i) => (r.status === 'rejected' ? { o: want[i], code: typeof r.reason?.code === 'string' ? r.reason.code : 'youtube-api-failed' } : null)).filter(Boolean);
             if (failed.length) {
@@ -2462,7 +2481,7 @@ export function createStudioServer(opts) {
         if (p.method === 'stream.start' && liveExtras && (facebookOn() || instagramOn())) {
           let planned = null;
           try { const st = await host.call('outputs.status', {}); planned = Array.isArray(st?.sinks) ? st.sinks.filter((s) => s && s.kind === 'stream').map((s) => String(s.id)) : null; } catch { planned = null; }
-          const ex = await liveExtras.beforeStart({ sinks: Array.isArray(callParams?.sinks) ? callParams.sinks : null, planned });
+          const ex = await beforeDeadline(liveExtras.beforeStart({ sinks: Array.isArray(callParams?.sinks) ? callParams.sinks : null, planned }), () => { liveExtras.startFailed().catch(() => {}); });
           if (!ex.ok) return json(res, 200, { verdict: 'refuse', reason: ex.reason, detail: ex.detail });
           // D451 (release 1.0 phase 2): a failing Facebook / Instagram extra is skipped, never a refusal of the whole start.
           extrasSkipped = Array.isArray(ex.skipped) ? ex.skipped : [];
@@ -2489,6 +2508,8 @@ export function createStudioServer(opts) {
         if (p.method === 'stream.start' && instagramOn() && (!Array.isArray(callParams?.sinks) || callParams.sinks.includes(instagramAddon().sink.id))) {
           try { instagramStarted(opts.dataDir, { now }); } catch (e) { log('[studio-ui] WARNING: the Instagram key state could not be written (' + String(e?.code ?? 'error').slice(0, 40) + ')'); }
         }
+        if (now() >= startDeadlineAt && p.method === 'stream.start') pastDeadline = true;
+        if (pastDeadline) throw Object.assign(new Error('start-deadline'), { code: 'start-deadline' });
         let out;
         ytSent = ytMade.length > 0; // from here the host may be sending, even when its answer never comes (D386 cleanup)
         try { out = await callHost(p.method, callParams); } catch (e) { ht?.fail('Did not finish'); throw e; }
@@ -2552,6 +2573,7 @@ export function createStudioServer(opts) {
           // D447: a start not accepted ends the Facebook live video it made (best effort; else a left-over at the next start).
           if (p.method === 'stream.start' && liveExtras && !ytKept) await liveExtras.startFailed();
           if (starting) { startsInFlight -= 1; lastStartAt = now(); }
+          if (p.method === 'stream.start') streamStartsInFlight -= 1;
         }
       }
       if (p.kind === 'end-all') {
@@ -2566,7 +2588,11 @@ export function createStudioServer(opts) {
       if (p.kind !== 'core') return json(res, 400, { error: 'unknown-kind' });
       const r = await core.confirm({ confirmId: p.confirmId, actionHash: p.actionHash });
       return json(res, 200, await handleCoreOutcome(r, p.summary));
-    } catch (e) { return json(res, 502, { error: 'backend-error', detail: String(e?.code ?? e?.message ?? 'error').slice(0, 80) }); }
+    } catch (e) {
+      // D451 review: the start passed its overall deadline before the host call; what it made was cleaned up (finally).
+      if (e?.code === 'start-deadline') return json(res, 200, { verdict: 'refuse', reason: 'start-timeout', detail: 'Go live took too long (YouTube or Facebook did not answer in time), so nothing went live. Try Go live again.' });
+      return json(res, 502, { error: 'backend-error', detail: String(e?.code ?? e?.message ?? 'error').slice(0, 80) });
+    }
   }
 
   // GET /ui/api/posts/media?id=<post id>&kind=video|cover. The file name never comes from the request: the store maps
