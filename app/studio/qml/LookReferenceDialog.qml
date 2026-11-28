@@ -31,7 +31,7 @@ Dialog {
         const p = file.text.trim();
         if (p === "" || busy) return false;
         busy = true;
-        said = "Measuring the colour…";
+        said = "Measuring the colour… this can take up to a minute.";
         failed = false;
         store.makeLookFromReference(p, name.text.trim(), (ok, b, err) => {
             busy = false;

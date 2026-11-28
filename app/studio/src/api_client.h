@@ -25,7 +25,10 @@ public:
 	// timeoutMs > 0: the login request gives up after that long (at most the usual 10 s).
 	void login(const QString &launchKey, Done done, int timeoutMs = 0);
 	void get(const QString &route, Done done);
-	void post(const QString &route, const QJsonObject &body, Done done);
+	// timeoutMs > 0: this POST waits that long (capped at LONG_TIMEOUT_MS) instead of the usual 10 s; for user-started
+	// work the server itself limits, e.g. measuring a look from a picture (2 min server limit).
+	void post(const QString &route, const QJsonObject &body, Done done, int timeoutMs = 0);
+	static constexpr int LONG_TIMEOUT_MS = 150000;
 	// POST /ui/api/host {method, params}
 	void host(const QString &method, const QJsonObject &params, Done done);
 	bool loggedIn() const { return !csrf_.isEmpty(); }

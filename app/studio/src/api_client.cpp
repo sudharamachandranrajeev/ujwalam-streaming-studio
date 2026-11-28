@@ -128,14 +128,14 @@ void ApiClient::sendGet(const QString &route, Done done)
 	finish(nam_.get(req), done);
 }
 
-void ApiClient::post(const QString &route, const QJsonObject &body, Done done)
+void ApiClient::post(const QString &route, const QJsonObject &body, Done done, int timeoutMs)
 {
 	if (hold_) {
-		pending_.push_back([this, route, body, done]() { post(route, body, done); });
+		pending_.push_back([this, route, body, done, timeoutMs]() { post(route, body, done, timeoutMs); });
 		return;
 	}
 	QNetworkRequest req(base_.resolved(QUrl(route)));
-	req.setTransferTimeout(TIMEOUT_MS);
+	req.setTransferTimeout(timeoutMs > 0 ? std::min(timeoutMs, LONG_TIMEOUT_MS) : TIMEOUT_MS);
 	req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
 	req.setRawHeader("Cookie", cookie_);
 	req.setRawHeader("Origin", origin_.toUtf8());

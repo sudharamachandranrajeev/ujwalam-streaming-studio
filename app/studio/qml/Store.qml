@@ -798,7 +798,7 @@ QtObject {
         Api.post("ui/api/looks", { op: "from-reference", path: path, name: name }, (ok, b, err) => {
             if (ok) { loadLooks(); say("Look saved: " + b.look.name + " (glow, grain and vignette from " + ((b.basedOn || {}).name || "the nearest look") + ")") }
             if (done) done(ok, b, err);
-        });
+        }, 150000); // measuring runs a low-priority Python child the server stops after 2 min; 10 s gave "Operation canceled" (alpha.54)
     }
     function renameLook(id, name, done) {
         Api.post("ui/api/looks", { op: "rename", id: id, name: name }, (ok, b, err) => {

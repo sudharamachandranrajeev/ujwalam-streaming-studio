@@ -66,10 +66,10 @@ void QmlApi::get(const QString &route, const QJSValue &done)
 	});
 }
 
-void QmlApi::post(const QString &route, const QJSValue &body, const QJSValue &done)
+void QmlApi::post(const QString &route, const QJSValue &body, const QJSValue &done, int timeoutMs)
 {
 	inFlight_++;
-	api_->post(route, toObject(body), [this, done, route](bool ok, const QJsonObject &b, const QString &e) { reply(QStringLiteral("POST ") + route, done, ok, b, e); });
+	api_->post(route, toObject(body), [this, done, route](bool ok, const QJsonObject &b, const QString &e) { reply(QStringLiteral("POST ") + route, done, ok, b, e); }, timeoutMs);
 }
 
 void QmlApi::host(const QString &method, const QJSValue &params, const QJSValue &done)
