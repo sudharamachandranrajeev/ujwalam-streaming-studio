@@ -201,6 +201,38 @@ describe('options', () => {
   });
 });
 
+// D451 (release 1.0 phase 2, 2026-11-28 stream: "youtube-event-ended"): only upcoming or running events are offered.
+describe('options: ended events are never offered', () => {
+  const staleFetch = (yt) => async (url, init) => {
+    const u = new URL(url);
+    const s = u.searchParams.get('broadcastStatus');
+    // YouTube's active / upcoming lists answered with events whose lifeCycleStatus is already over (or unknown).
+    if (s === 'active') return new Response(JSON.stringify({ items: [bc('endedAc1', 'complete'), bc('liveMin01', 'live')] }), { status: 200 });
+    if (s === 'upcoming') return new Response(JSON.stringify({ items: [bc('revoked01', 'revoked'), bc('oddstate1', 'weird'), bc('upc00001', 'ready')] }), { status: 200 });
+    return yt.fetch(url, init);
+  };
+  test('a complete, revoked or unknown lifeCycleStatus is left out; a saved pick that ended is not pre-selected; prepare refuses it', async () => {
+    const yt = fakeYoutube();
+    const c = unit({ yt: { fetch: staleFetch(yt), st: yt.st } });
+    writeChoices(c.dataDir, { 'youtube-h': { broadcastId: 'endedAc1', broadcastTitle: 'Old', size: '1080p' } }, { mode: 'existing', autoEvent: true });
+    const b = (await c.call('GET', OPT, null)).body;
+    assert.deepEqual(b.existing.map((e) => e.id).sort(), ['liveMin01', 'upc00001']);
+    assert.equal(b.choice.outputs['youtube-h'].broadcastId, undefined, 'the ended pick is not offered');
+    assert.equal(b.choice.outputs['youtube-h'].size, '1080p', 'the rest of the pick is kept');
+    const r = await c.call('POST', PREP, { mode: 'existing', outputs: { 'youtube-h': { broadcastId: 'endedAc1' } } });
+    assert.deepEqual([r.status, r.body.error], [409, 'youtube-event-ended']);
+    assert.equal(readChoices(c.dataDir)['youtube-h'].broadcastId, 'endedAc1', 'nothing written on the refusal');
+  });
+  test('an event made after the cached list (not in it yet) is checked against a fresh list, not refused', async () => {
+    const c = unit();
+    await c.call('GET', OPT, null); // cached now
+    c.yt.st.broadcasts.push(bc('newUpc01', 'ready'));
+    const n = listCalls(c.yt);
+    const r = await c.call('POST', PREP, { mode: 'existing', outputs: { 'youtube-h': { broadcastId: 'newUpc01' } } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(listCalls(c.yt) > n, 'the list was read again once');
+  });
+});
 describe('prepare', () => {
   const choiceRaw = (c) => (existsSync(path.join(c.dataDir, CHOICES_FILE)) ? readFileSync(path.join(c.dataDir, CHOICES_FILE), 'utf8') : null);
   test('validation: nothing is written and YouTube is not called on a refusal', async () => {

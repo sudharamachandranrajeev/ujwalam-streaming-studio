@@ -158,10 +158,10 @@ void ApiClient::post(const QString &route, const QJsonObject &body, Done done, i
 	});
 }
 
-void ApiClient::host(const QString &method, const QJsonObject &params, Done done)
+void ApiClient::host(const QString &method, const QJsonObject &params, Done done, int timeoutMs)
 {
 	QJsonObject b;
 	b.insert(QStringLiteral("method"), method);
 	b.insert(QStringLiteral("params"), params);
-	post(QStringLiteral("ui/api/host"), b, done);
+	post(QStringLiteral("ui/api/host"), b, done, timeoutMs);
 }

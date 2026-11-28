@@ -181,6 +181,7 @@ public:
 		uint32_t no_data_ms = 0;
 		uint32_t max_recreates = 0;
 		uint32_t max_parked = 0;
+		uint32_t steady_reset_ms = 0; // D452: ok this long resets a source's restart count (0 = never)
 		bool recreate = false;
 	};
 	void set_audio_health(const AudioHealthCfg &c);
@@ -327,6 +328,7 @@ private:
 		uint32_t channel = 0;
 		uint32_t recreates = 0; // audio watchdog restart attempts so far (failed creates count)
 		uint64_t attempt_ns = 0; // os_gettime_ns of the last attempt (one attempt per no_data_ms)
+		uint64_t ok_since_ns = 0; // D452: os_gettime_ns since the source has been ok without a break (0 = not ok)
 		bool missing = false, gave_up = false;
 	};
 

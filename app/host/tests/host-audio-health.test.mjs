@@ -72,7 +72,7 @@ test('root cause fix: the host holds the RTWQ platform; no device sources = noth
   assert.deepEqual(ah.sources, []);
   assert.equal(ah.ok, true);
   assert.deepEqual(ah.warnings, []);
-  assert.deepEqual(ah.watchdog, { noDataMs: 1000, recreate: true, maxRecreates: 2, parked: 0, maxParked: 8, parkedFull: false });
+  assert.deepEqual(ah.watchdog, { noDataMs: 1000, recreate: true, maxRecreates: 2, parked: 0, maxParked: 8, parkedFull: false, steadyResetMs: 60000 });
 });
 
 test('readiness: a source that sends packets is ok and receiving (host.status audioHealth and mixer.list)', async () => {
@@ -279,5 +279,42 @@ test('host config: bad audioHealth values stop the host with exit 64', async () 
   for (const [i, cfg] of bad.entries()) {
     const f = config(d4, `c${i}.json`, cfg);
     await assert.rejects(launchHost({ dataDir: d4, extraArgs: ['--host-config', f], env: HEADLESS, timeoutMs: 15000 }), /exited with 64/, JSON.stringify(cfg));
+  }
+});
+
+// D452 (2026-11-28 stream: the capture card dropped more than maxRecreates times in one run and the game stayed silent):
+// a source that has been ok for steadyResetMs gets its restart count back; the parked limit still applies.
+test('steady reset: ok for steadyResetMs resets the restart count, so a later drop is restarted again', async () => {
+  const d = mkdtempSync(path.join(OUT, 'audio-steady-'));
+  const f = config(d, 'steady.json', { audioHealth: { ...HEALTH, maxRecreates: 1, steadyResetMs: 1500 } });
+  const g = await launchHost({ dataDir: d, project: PROJECT, extraArgs: ['--host-config', f, '--test-hooks'], env: HEADLESS, timeoutMs: 60000 });
+  try {
+    const cl = g.client;
+    assert.equal((await health(cl)).watchdog.steadyResetMs, 1500);
+    await cl.call('audio.testAdd', { id: 'game', name: 'Game' });
+    assert.ok(await until(async () => src(await health(cl), 'audio:game')?.state === 'ok'));
+    for (let round = 1; round <= 3; round++) {
+      await cl.call('audio.testStall', { id: 'game', stall: true });
+      assert.ok(await until(async () => { const s = src(await health(cl), 'audio:game'); return s.recreates === 1 && s.state === 'ok'; }), `round ${round}: restarted`);
+      const steady = await until(async () => { const a = await health(cl); return src(a, 'audio:game').recreates === 0 ? a : null; }, 10000);
+      assert.ok(steady, `round ${round}: the count is reset after 1.5 s ok`);
+      assert.ok(steady.events.some((e) => e.kind === 'steady'));
+    }
+    const a = await health(cl);
+    assert.ok(!a.events.some((e) => e.kind === 'gave-up'), 'three drops with maxRecreates 1: never gave up');
+    assert.equal(a.watchdog.parked, 3, 'each restart still parks one source (maxParked bounds the run)');
+    assert.match(hostLog(d), /audio watchdog: Game audio steady for 1500 ms; restart count reset \(was 1\)/);
+    assert.match(hostLog(d), /restart count reset after 1500 ms ok\)/);
+  } finally {
+    assert.equal((await stopHost(g, 40000)).code, 0);
+  }
+});
+
+test('steady reset: steadyResetMs is checked (0..3600000; optional, default 60000)', async () => {
+  const d = mkdtempSync(path.join(OUT, 'audio-steady-cfg-'));
+  for (const bad of [-1, 3600001, 'x']) {
+    const f = config(d, 'bad.json', { audioHealth: { ...HEALTH, steadyResetMs: bad } });
+    const r = await launchHost({ dataDir: d, project: PROJECT, extraArgs: ['--host-config', f], env: HEADLESS, timeoutMs: 30000 }).then(async (x) => { await stopHost(x, 20000); return null; }, (e) => e);
+    assert.ok(r, `steadyResetMs ${bad} must be refused`);
   }
 });

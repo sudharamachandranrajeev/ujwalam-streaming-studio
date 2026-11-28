@@ -24,6 +24,26 @@ export const EXTRAS_FILE = path.join('outputs', 'golive-extras.json'); // ticks 
 export const INSTAGRAM_PRODUCER_URL = 'https://www.instagram.com/';
 const ROUTES = new Set(['/ui/api/golive/extras', '/ui/api/golive/facebook/pages', '/ui/api/golive/facebook/page', '/ui/api/golive/instagram/open', '/ui/api/golive/instagram/paste', '/ui/api/golive/instagram/clear']);
 
+/** How long a start waits for the Facebook clean-up after a skip (then it goes on in the background). */
+export const SKIP_CLEANUP_MS = 3000;
+/** The one sentence a skipped Instagram extra shows at Go live (release 1.0 phase 2). */
+export const INSTAGRAM_SKIP_TEXT = 'Instagram skipped: no new stream key was pasted for this stream. Click "Set up Instagram Live" in the Go live window next time.';
+const FACEBOOK_SKIP = {
+  'not-connected': 'Facebook skipped: Facebook is not connected. Click Connect in Settings > Posting & growth.',
+  'reauth-needed': 'Facebook skipped: Connect again in Settings > Posting & growth.',
+  'not-permitted': 'Facebook skipped: Connect again in Settings > Posting & growth and allow going live on your Page.',
+  'no-page': 'Facebook skipped: pick a Page in the Facebook card of the Go live window.',
+  'page-not-found': 'Facebook skipped: that Page is not in your sign-in any more; pick a Page again in the Go live window.',
+  'rate-limited': 'Facebook skipped: Facebook says too many requests; try again in a minute.',
+  'network-error': 'Facebook skipped: Facebook could not be reached.',
+  'request-timeout': 'Facebook skipped: Facebook did not answer in time.',
+  'no-stream-url': 'Facebook skipped: Facebook sent no stream address.',
+};
+/** The one sentence a skipped Facebook extra shows at Go live, from the Facebook error code. Pure. */
+export function facebookSkipText(code) {
+  return FACEBOOK_SKIP[code] ?? 'Facebook skipped: Facebook did not answer as expected; try again later.';
+}
+
 export function readExtras(dataDir) {
   try {
     const j = JSON.parse(readFileSync(path.join(dataDir, EXTRAS_FILE), 'utf8'));
@@ -167,10 +187,20 @@ export function createLiveExtras(opts) {
    */
   async function beforeStart({ sinks, planned }) {
     const ticks = readExtras(opts.dataDir);
-    const r = applyExtras(sinks, planned, { facebook: fbOn() && ticks.facebook, instagram: igOn() && ticks.instagram }, { facebook: fbAddon.sink.id, instagram: igAddon.sink.id });
+    const ids = { facebook: fbAddon.sink.id, instagram: igAddon.sink.id };
+    const r = applyExtras(sinks, planned, { facebook: fbOn() && ticks.facebook, instagram: igOn() && ticks.instagram }, ids);
+    // D451 (release 1.0 phase 2): a failing Facebook or Instagram extra never blocks the start.
+    // It is taken out of this start's sinks and comes back as one plain sentence; the other outputs go live.
+    const skipped = [];
+    let out = r.sinks;
+    const drop = (id) => { out = (Array.isArray(out) ? out : (Array.isArray(planned) ? planned : [])).filter((s) => s !== id); };
     if (r.instagram) {
       let f = null; try { f = keyFreshness(opts.dataDir); } catch { f = null; }
-      if (!f?.fresh) return { ok: false, reason: 'instagram-key-missing', detail: 'Instagram is ticked, but no new stream URL and key are pasted for this stream. Press Go live, click "Set up Instagram Live" in the Instagram card and paste them, or untick Instagram.' };
+      if (!f?.fresh) {
+        drop(ids.instagram);
+        skipped.push({ id: ids.instagram, reason: 'instagram-key-missing', text: INSTAGRAM_SKIP_TEXT });
+        log('[studio-ui] instagram-live: skipped for this start (no new stream key pasted)');
+      }
     }
     fbMade = null;
     if (r.facebook) {
@@ -181,11 +211,19 @@ export function createLiveExtras(opts) {
         log('[studio-ui] facebook-live: live video made for this start');
       } catch (e) {
         const code = e instanceof FacebookLiveError ? e.code : 'graph-error';
-        log(`[studio-ui] facebook-live: start refused (${String(code).slice(0, 40)})`);
-        return { ok: false, reason: 'facebook-live-failed', detail: `Facebook: ${facebookText(code)} Nothing went live. Untick Facebook to go live without it.` };
+        log(`[studio-ui] facebook-live: skipped for this start (${String(code).slice(0, 40)})`);
+        drop(ids.facebook);
+        skipped.push({ id: ids.facebook, reason: 'facebook-live-failed', code, text: facebookSkipText(code) });
+        // A live video made before the failure (or a left-over) is ended and the stream key deleted (best effort).
+        // Bounded (D451 review): the start never waits more than skipCleanupMs for it; it goes on in the background.
+        const stop = facebook().stopLive().catch(() => null); // else ended at the next start (left-over)
+        let t = null;
+        const capped = await Promise.race([stop.then(() => true), new Promise((r) => { t = setTimeout(() => r(false), opts.skipCleanupMs ?? SKIP_CLEANUP_MS); })]);
+        clearTimeout(t);
+        if (!capped) log('[studio-ui] facebook-live: clean-up after the skip still running; the start goes on');
       }
     }
-    return { ok: true, sinks: r.sinks };
+    return { ok: true, sinks: out, skipped };
   }
 
   /** The start did not go through (refused, stopped meanwhile or failed at the host): its Facebook live video ends. */

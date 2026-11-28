@@ -189,6 +189,16 @@ export function createGoLiveRoutes(deps) {
     cache = { at: now(), value };
     return value;
   }
+  // D451 (release 1.0 phase 2): a saved event pick that is no longer upcoming or running (ended since) is not pre-selected.
+  function offerable(choice, existing) {
+    if (!choice) return choice;
+    const ok = new Set(existing.map((b) => b.id));
+    const outputs = {};
+    for (const [k, c] of Object.entries(choice.outputs)) {
+      if (c && c.broadcastId && !ok.has(c.broadcastId)) { const { broadcastId, broadcastTitle, ...rest } = c; outputs[k] = rest; } else outputs[k] = c;
+    }
+    return { ...choice, outputs };
+  }
   function savedChoice() {
     const outputs = readChoices(dataDir);
     return Object.keys(outputs).length ? { mode: readMode(dataDir), outputs } : null;
@@ -215,7 +225,7 @@ export function createGoLiveRoutes(deps) {
     if (isIn) {
       try { yt = await youtubePart(list, url.searchParams.get('refresh') === '1'); } catch (e) { return failYt(res, e); }
     }
-    return json(res, 200, { signedIn: isIn, outputs, existing: yt.existing, past: yt.past, last: yt.last, choice: savedChoice(), setupInUse: inUse, autoEvent: readAutoEvent(dataDir) });
+    return json(res, 200, { signedIn: isIn, outputs, existing: yt.existing, past: yt.past, last: yt.last, choice: isIn ? offerable(savedChoice(), yt.existing) : savedChoice(), setupInUse: inUse, autoEvent: readAutoEvent(dataDir) });
   }
 
   async function prepare(res, body) {
@@ -239,6 +249,13 @@ export function createGoLiveRoutes(deps) {
         if (fields.thumbnail) { try { await readThumbnailFile(fields.thumbnail); } catch { return fail(res, 400, 'youtube-bad-thumbnail'); } }
       }
       if (body.mode === 'existing' && !w.broadcastId) return fail(res, 400, 'need-event');
+      // D451 (release 1.0 phase 2): an event that is not in the latest upcoming/running list (ended since) is not taken.
+      // The cached list may be up to 60 s old: an id not in it is checked once against a fresh list before refusing.
+      const inList = () => cache.value.existing.some((b) => b.id === w.broadcastId);
+      if (body.mode === 'existing' && cache && !inList()) {
+        try { await youtubePart(list, true); } catch { /* the stale list decides */ }
+        if (!inList()) return fail(res, 409, 'youtube-event-ended');
+      }
       if (body.mode === 'copy' && !w.templateId) return fail(res, 400, 'need-template');
       if (body.mode === 'new' && !fields) return fail(res, 400, 'need-fields');
       picked.push({ o, w, fields });

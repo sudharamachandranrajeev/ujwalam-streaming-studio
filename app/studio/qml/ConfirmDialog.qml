@@ -24,6 +24,16 @@ Dialog {
     function ask(p) { pending = p || {}; open(); cancelBtn.forceActiveFocus() }
     onRejected: store.answer(pending.pendingId, false)
 
+    // D451 (release 1.0 phase 2): while the box is open the server keeps the held action valid (it expired after 30 s while
+    // the user read it: "HTTP 410: expired-or-unknown"). Every 10 s, well inside the server's 30 s.
+    Timer {
+        objectName: "confirmKeep"
+        interval: 10000
+        repeat: true
+        running: dlg.opened && !!dlg.pending.pendingId
+        onTriggered: Api.post("ui/api/confirm/keep", { pendingId: dlg.pending.pendingId }, () => {})
+    }
+
     // Molten Stone (2026-11-27): a cracked stone slab (the modal picture, kept inside the dialog's own window) with smoke
     // rising from its top corners off air; the title in the accent caps. Other themes: the flat panel as before.
     background: Item {

@@ -3278,3 +3278,30 @@ Every chat message from every platform Ujwalam reads is spoken by the user's Spe
 skip-ahead queue, and heard on the stream through a "Spoken chat" mixer strip (Speaker.bot's app audio). Facebook
 Page Live comments are read through the Meta Page connection. Instagram Live comments are not built (webhook only;
 UNVERIFIED). Ujwalam stays read-only towards Streamer.bot. Plan: `docs/plan/2026-11-28-spoken-chat.md`.
+
+## D451 — Go live always works: extras skipped, long start wait, confirm kept open, no ended events (2026-11-28, release 1.0 phase 2)
+
+From the 2026-11-28 stream. (1) A failing Facebook or Instagram extra never blocks Go live: it is taken out of that
+start's sinks, its Facebook live video and stream key are cleaned up, and the answer carries `skipped` plus one plain
+sentence in `warning` ("Facebook skipped: ..."). Only when nothing else is switched on is the start refused
+(`extras-skipped-nothing-left`). (2) The studio waits `LIMITS.startWaitMs` = 150 s for stream.start and for a held
+action (= `ApiClient::LONG_TIMEOUT_MS`; every server step has its own bound: launcher 10 s, host RPC 30 s, YouTube
+HTTP 15 s per request). A start whose answer is lost is checked against a fresh status: live is never shown as a
+failure. (3) The readiness "Go live anyway" confirm stays (D332 keeps it); while its box is open the studio calls
+`POST /ui/api/confirm/keep` every 10 s, which renews the 30 s record up to `pendingKeepMaxMs` = 10 min. (4) "Use an
+event on your channel" lists only events whose lifeCycleStatus is created, ready, testStarting, testing, liveStarting
+or live; a saved pick that ended is not pre-selected and prepare refuses it (`youtube-event-ended`).
+
+Review fixes (2026-11-28): the start steps before the host call have one deadline, `startDeadlineMs` = 110 s (+ host
+30 s < 150 s). A start past it is refused (`start-timeout`) and anything made late is cleaned up. A second Go live
+while one is on its way is refused (`start-in-progress`). The studio reads the status 3 times, 2 s apart, before saying
+"Not started". The Facebook clean-up after a skip waits at most 3 s. An event id that is not in the cached list is checked
+against a fresh list before it is refused.
+
+## D452 — Game-sound watchdog restart count resets after steady sound (2026-11-28, release 1.0 phase 4)
+
+The 2026-11-28 stream showed that after 3 capture-card drops in one run the game stayed silent until a project
+reload: the per-source restart count never went back. Now a device audio source that has been ok without a break for
+`audioHealth.steadyResetMs` (host config, optional, default 60000 ms, 0 = never; `data/audio/health.json` sets 60000,
+agent default) gets its restart count back (host log "restart count reset", event `steady`). The per-source give-up
+already clears when the sound is back. The parked limit (`maxParked` 12 per run) is unchanged and still bounds the run.

@@ -10,8 +10,9 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
-import { createStudioServer } from '../services/studio-ui/server.mjs';
+import { createStudioServer, LIMITS } from '../services/studio-ui/server.mjs';
 import { createFlags } from '../services/flags/index.mjs';
+import { writeExtras } from '../services/studio-ui/live-extras-routes.mjs';
 import {
   ITEMS, OVERRIDE_LOG, createReadiness, readinessDeadlineMs, credentialFacts, loadReadinessConfig, logOverride, planTargets,
   readinessSummary, runReadiness, schemeOf,
@@ -488,6 +489,7 @@ async function session(port) {
 async function bootS(opts) {
   const dataDir = mk();
   if (opts.flagOn !== false) createFlags({ dataDir }).set('readiness', true);
+  if (opts.facebook) createFlags({ dataDir }).set('facebook-live', true);
   const fake = createFakeHost({ outputsReady: true });
   let live = opts.live === true; let seq = 0;
   const calls = [];
@@ -504,7 +506,8 @@ async function bootS(opts) {
   const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
   let runs = 0;
   const readiness = { config: { ...CONFIG, goLiveMaxAgeMs: 0, endAll: { waitMs: 2000, pollMs: 20 } }, run: async () => { runs++; if (opts.gate) await opts.gate; return opts.result; } };
-  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30 } });
+  if (opts.extras) writeExtras(dataDir, opts.extras);
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30, ...(opts.limits ?? {}) }, ...(opts.now ? { now: opts.now } : {}), ...(opts.instagramLive ? { instagramLive: true } : {}), ...(opts.facebook ? { facebookLive: true, liveExtras: { facebook: opts.facebook, skipCleanupMs: opts.skipCleanupMs ?? 3000 } } : {}) });
   servers.push(srv);
   const { port } = await srv.listen();
   if (live) await new Promise((r) => setTimeout(r, 150)); // one status poll: the server knows it is live
@@ -635,5 +638,126 @@ describe('server: End all streams', () => {
     const c = await bootS({ flagOn: false, result: WARN, outputsSeq: [st('stopped', 'stopped')] });
     const ok = (await c.post('/ui/api/streams/end-all', {})).json();
     assert.deepEqual([ok.verdict, ok.endAll.allStopped, ok.endAll.recording], ['allow', true, false]);
+  });
+});
+
+// D451 (release 1.0 phase 2, 2026-11-28 stream): a failing extra never blocks the start; the confirm box does not expire.
+describe('server: Go live never blocked by an extra; the held action stays valid while open', () => {
+  test('Instagram ticked without a pasted key: the start goes live without it and says so in one sentence', async () => {
+    const st = { sinks: [{ id: 'youtube-h', kind: 'stream', state: 'idle' }, { id: 'instagram', kind: 'stream', state: 'idle' }] };
+    const c = await bootS({ flagOn: false, instagramLive: true, extras: { facebook: false, instagram: true }, outputsSeq: [st] });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.equal(r.verdict, 'allow');
+    const start = c.calls.find(([m]) => m === 'stream.start');
+    assert.deepEqual(start[1].sinks, ['youtube-h'], 'Instagram taken out, YouTube kept');
+    assert.deepEqual(r.skipped.map((s) => s.id), ['instagram']);
+    assert.match(r.warning, /Instagram skipped: /);
+  });
+
+  test('only the failing extra was switched on: refused with the reason, nothing sent to the host', async () => {
+    const st = { sinks: [{ id: 'instagram', kind: 'stream', state: 'idle' }] };
+    const c = await bootS({ flagOn: false, instagramLive: true, extras: { facebook: false, instagram: true }, outputsSeq: [st] });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.deepEqual([r.verdict, r.reason], ['refuse', 'extras-skipped-nothing-left']);
+    assert.match(r.detail, /^Instagram skipped: .*nothing went live\.$/);
+    assert.ok(!c.calls.some(([m]) => m === 'stream.start'));
+  });
+
+  test('confirm/keep: an open box keeps its held action past the 30 s limit, up to the cap; then it expires', async () => {
+    let t = 1_000_000;
+    const c = await bootS({ result: FAIL, now: () => t, limits: { pendingTtlMs: 30_000, pendingKeepMaxMs: 120_000 } });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    const id = r.pending.pendingId;
+    for (let i = 0; i < 5; i++) { t += 20_000; assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 200); }
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id, x: 1 })).status, 400, 'pendingId only');
+    t += 25_000; // 125 s since it was made: kept to 120 s at most
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 410);
+    assert.equal((await c.post('/ui/api/confirm', { pendingId: id })).status, 410);
+  });
+
+  test('confirm/keep, then Go live anyway 100 s later: it still goes live (the 2026-11-28 "expired-or-unknown")', async () => {
+    let t = 2_000_000;
+    const c = await bootS({ result: FAIL, now: () => t });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    for (let i = 0; i < 10; i++) { t += 10_000; await c.post('/ui/api/confirm/keep', { pendingId: r.pending.pendingId }); }
+    const ok = (await c.post('/ui/api/confirm', { pendingId: r.pending.pendingId })).json();
+    assert.equal(ok.verdict, 'allow');
+    assert.ok(c.calls.some(([m]) => m === 'stream.start'));
+  });
+
+  test('the studio waits as long as the server allows for a start (Store.qml startWaitMs = LIMITS.startWaitMs; ConfirmDialog keeps alive)', () => {
+    const store = readFileSync(path.join(REPO, 'app', 'studio', 'qml', 'Store.qml'), 'utf8');
+    const m = /readonly property int startWaitMs: (\d+)/.exec(store);
+    assert.ok(m, 'Store.qml startWaitMs');
+    assert.equal(Number(m[1]), LIMITS.startWaitMs);
+    assert.match(store, /method === "stream\.start" \? startWaitMs : 0\)/);
+    assert.match(store, /}, startWaitMs\); \/\/ a held action may be "Go live anyway"/);
+    const hdr = readFileSync(path.join(REPO, 'app', 'studio', 'src', 'api_client.h'), 'utf8');
+    const cap = Number(/LONG_TIMEOUT_MS = (\d+)/.exec(hdr)[1]);
+    assert.ok(LIMITS.startWaitMs <= cap, 'within the ApiClient cap');
+    const dlg = readFileSync(path.join(REPO, 'app', 'studio', 'qml', 'ConfirmDialog.qml'), 'utf8');
+    const iv = Number(/objectName: "confirmKeep"\s+interval: (\d+)/.exec(dlg)[1]);
+    assert.ok(iv < LIMITS.pendingTtlMs / 2, 'keeps alive well inside the TTL');
+    assert.match(dlg, /ui\/api\/confirm\/keep/);
+    // D451 review: a lost start answer is re-checked a few times before Not started; the deadline + host 30 s fit inside the wait.
+    assert.match(store, /readonly property int startCheckTries: 3/);
+    assert.match(store, /readonly property int startCheckMs: 2000/);
+    assert.ok(LIMITS.startDeadlineMs + 30_000 < LIMITS.startWaitMs, 'deadline plus the host call fit inside the studio wait');
+  });
+});
+
+// D451 review: one overall start deadline, one Go live at a time, bounded Facebook clean-up, keep cap at 10 min.
+describe('server: start deadline and one start at a time', () => {
+  const fbSt = { sinks: [{ id: 'youtube-h', kind: 'stream', state: 'idle' }, { id: 'facebook', kind: 'stream', state: 'idle' }] };
+  test('a Facebook step that never answers: refused at the deadline, nothing sent to the host; the late video is ended', async () => {
+    let finish; const stops = [];
+    const facebook = { startLive: () => new Promise((r) => { finish = r; }), stopLive: async () => { stops.push(1); return { ended: 1, failed: 0 }; }, status: async () => ({}), readState: () => ({ live: [] }) };
+    const c = await bootS({ flagOn: false, facebook, extras: { facebook: true, instagram: false }, outputsSeq: [fbSt], limits: { startDeadlineMs: 300 } });
+    const t0 = Date.now();
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.deepEqual([r.verdict, r.reason], ['refuse', 'start-timeout']);
+    assert.match(r.detail, /took too long/);
+    assert.ok(Date.now() - t0 < 5000);
+    assert.ok(!c.calls.some(([m]) => m === 'stream.start'));
+    finish({ id: '123' }); // the video is made after the deadline: ended again
+    await new Promise((res) => setTimeout(res, 100));
+    assert.ok(stops.length >= 1, 'late live video ended');
+  });
+
+  test('a second Go live while one is on its way is refused with a plain sentence', async () => {
+    let finish;
+    const facebook = { startLive: () => new Promise((r) => { finish = r; }), stopLive: async () => ({ ended: 0, failed: 0 }), status: async () => ({}), readState: () => ({ live: [] }) };
+    const c = await bootS({ flagOn: false, facebook, extras: { facebook: true, instagram: false }, outputsSeq: [fbSt] });
+    const first = c.post('/ui/api/host', { method: 'stream.start' });
+    await new Promise((res) => setTimeout(res, 150));
+    const second = await c.post('/ui/api/host', { method: 'stream.start' });
+    assert.equal(second.status, 409);
+    assert.deepEqual([second.json().error, second.json().detail], ['start-in-progress', 'Go live is already on its way. Wait for it to finish.']);
+    finish({ id: '123' });
+    assert.equal((await first).json().verdict, 'allow');
+    assert.equal(c.calls.filter(([m]) => m === 'stream.start').length, 1);
+  });
+
+  test('Facebook fails and its clean-up hangs: the start still goes on within the clean-up cap', async () => {
+    const { FacebookLiveError } = await import('../services/posting/facebook-live.mjs');
+    const facebook = { startLive: async () => { throw new FacebookLiveError('not-permitted', 'x'); }, stopLive: () => new Promise(() => {}), status: async () => ({}), readState: () => ({ live: [] }) };
+    const c = await bootS({ flagOn: false, facebook, extras: { facebook: true, instagram: false }, outputsSeq: [fbSt], skipCleanupMs: 200 });
+    const t0 = Date.now();
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.equal(r.verdict, 'allow');
+    assert.ok(Date.now() - t0 < 3000, 'not held by the clean-up');
+    assert.deepEqual(c.calls.find(([m]) => m === 'stream.start')[1].sinks, ['youtube-h']);
+    assert.match(r.warning, /Facebook skipped: Connect again/);
+  });
+
+  test('confirm/keep stops at the default 10 min cap; bad params are refused before the lookup', async () => {
+    let t = 5_000_000;
+    const c = await bootS({ result: FAIL, now: () => t });
+    const id = (await c.post('/ui/api/host', { method: 'stream.start' })).json().pending.pendingId;
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: 7 })).status, 400);
+    assert.equal((await c.post('/ui/api/confirm/keep', {})).status, 400);
+    while (t < 5_000_000 + LIMITS.pendingKeepMaxMs - 20_000) { t += 20_000; assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 200); }
+    t = 5_000_000 + LIMITS.pendingKeepMaxMs + 1;
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 410);
   });
 });

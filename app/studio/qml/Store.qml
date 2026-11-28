@@ -563,17 +563,47 @@ QtObject {
     // One stream or record action at a time (Codex review of Q2): the buttons stay off from the click until the action
     // answered and a status poll after it came back, so a second quick click can never stop what the first started.
     property bool actionBusy: false
+    // D451 (release 1.0 phase 2): a Go live waits for the YouTube events and the outputs to connect; the usual 10 s cut it off
+    // ("Operation canceled") even when it went live. Equal to the server's LIMITS.startWaitMs (a structure test checks).
+    readonly property int startWaitMs: 150000
     function hostAction(method) {
         if (actionBusy) return;
         actionBusy = true;
         Api.host(method, {}, (ok, b, err) => {
-            if (!ok) { actionBusy = false; return say("Not done: " + err); }
+            if (!ok) return startNotAnswered(method, err);
             if (b.verdict === "confirm" || b.verdict === "readiness-failed") { actionBusy = false; return confirmNeeded(b.pending); }
             if (startRefused(b)) { actionBusy = false; return; }
             if (b.warning) say(b.warning);
             startWarnings(b);
             pollStatus(() => { actionBusy = false; });
-        });
+        }, method === "stream.start" ? startWaitMs : 0);
+    }
+    // D451 (release 1.0 phase 2): a start whose answer failed (lost, or cut off) is checked against a fresh status first: a
+    // stream that is live is never shown as a failure. Otherwise the server's own error text is shown.
+    // method "confirm": a held action of any kind; only one that turned the stream on is taken as done.
+    function startNotAnswered(method, err) {
+        if (method !== "stream.start" && method !== "confirm") { actionBusy = false; return say("Not done: " + err); }
+        // D451 review: a start can land a moment after its answer was lost, so the status is read up to startCheckTries
+        // times, startCheckMs apart, before "Not started" is said. The buttons stay off meanwhile.
+        startCheck = { method: method, err: err, wasLive: live, left: startCheckTries };
+        startCheckTimer.restart();
+    }
+    readonly property int startCheckTries: 3
+    readonly property int startCheckMs: 2000
+    property var startCheck: null
+    property Timer startCheckTimer: Timer {
+        objectName: "startCheckTimer"
+        interval: store.startCheckMs
+        onTriggered: store.pollStatus(() => {
+            const c = store.startCheck;
+            if (!c) return;
+            if (store.live && !c.wasLive) { store.startCheck = null; store.actionBusy = false; return; }
+            c.left -= 1;
+            if (c.left > 0) return store.startCheckTimer.restart();
+            store.startCheck = null;
+            store.actionBusy = false;
+            store.say((c.method === "stream.start" ? "Not started: " : "Not done: ") + c.err);
+        })
     }
     // D386: a refused start says why (detail, as the server wrote it); a missing or failed YouTube event also opens the YouTube window.
     function startRefused(b) {
@@ -615,7 +645,7 @@ QtObject {
         if (actionBusy) return;
         actionBusy = true;
         Api.post("ui/api/confirm", { pendingId: pendingId }, (ok, r, err) => {
-            if (!ok) { actionBusy = false; return say("Not done: " + err); }
+            if (!ok) return startNotAnswered("confirm", err); // "Go live anyway" is a start: check the status first
             if (r.verdict === "confirm" || r.verdict === "readiness-failed") { actionBusy = false; return confirmNeeded(r.pending); }
             if (startRefused(r)) { actionBusy = false; return; }
             say(r.verdict === "allow" ? "Done." : "Result: " + r.verdict);
@@ -623,7 +653,7 @@ QtObject {
             startWarnings(r);
             pollStatus(() => { actionBusy = false; });
             loadScenes();
-        });
+        }, startWaitMs); // a held action may be "Go live anyway": the same wait as a start
     }
 
     // ---- status, every 2 s ----

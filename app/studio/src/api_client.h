@@ -29,8 +29,8 @@ public:
 	// work the server itself limits, e.g. measuring a look from a picture (2 min server limit).
 	void post(const QString &route, const QJsonObject &body, Done done, int timeoutMs = 0);
 	static constexpr int LONG_TIMEOUT_MS = 150000;
-	// POST /ui/api/host {method, params}
-	void host(const QString &method, const QJsonObject &params, Done done);
+	// POST /ui/api/host {method, params}; timeoutMs as for post (a Go live waits for YouTube events + outputs).
+	void host(const QString &method, const QJsonObject &params, Done done, int timeoutMs = 0);
 	bool loggedIn() const { return !csrf_.isEmpty(); }
 	// Early start (2026-11-19): requests made before the login (the QML loads while the UI server is not up yet) wait and
 	// are sent once the login succeeded, in their order. Off by default; a failed login leaves them unsent.
