@@ -64,7 +64,7 @@ const readiness = (host) => runReadiness({
 const audioItem = async (host = c) => (await readiness(host)).items.find((i) => i.id === 'audio');
 
 before(async () => {
-  assert.deepEqual(SHIPPED, { enabled: true, noDataMs: 5000, checkIntervalMs: 1000, maxRecreates: 3, maxParked: 12, shutdownGuardMs: 20000 },
+  assert.deepEqual(SHIPPED, { enabled: true, noDataMs: 5000, checkIntervalMs: 1000, maxRecreates: 3, maxParked: 12, shutdownGuardMs: 20000, steadyResetMs: 60000 },
     'data/audio/health.json changed: update this test and the evidence doc with the new numbers');
   mkdirSync(OUT, { recursive: true });
   DATA = mkdtempSync(path.join(OUT, 'audio-failsim-'));
@@ -80,13 +80,13 @@ after(async () => {
 
 test('shipped numbers reach the host; sources that send pass readiness', async () => {
   const ah = await health();
-  assert.deepEqual(ah.watchdog, { noDataMs: 5000, recreate: true, maxRecreates: 3, parked: 0, maxParked: 12, parkedFull: false });
+  assert.deepEqual(ah.watchdog, { noDataMs: 5000, recreate: true, maxRecreates: 3, parked: 0, maxParked: 12, parkedFull: false, steadyResetMs: 60000 });
   for (const id of ['game', 'mic', 'aux1', 'aux2', 'aux3']) await c.call('audio.testAdd', { id, name: id === 'game' ? 'Game' : id === 'mic' ? 'Mic' : id.toUpperCase() });
   assert.ok(await until(async () => (await health()).sources.every((s) => s.state === 'ok'), 10000), 'all five send');
   const a = await audioItem();
   assert.equal(a.status, 'pass', a.message);
   assert.equal(a.message, '5 audio source(s) working.');
-  assert.match(hostLog(DATA), /audio health: watchdog on \(no data 5000 ms, check 1000 ms, max 3 restarts per source, 12 parked per run; shutdown guard 20000 ms\)/);
+  assert.match(hostLog(DATA), /audio health: watchdog on \(no data 5000 ms, check 1000 ms, max 3 restarts per source, 12 parked per run; shutdown guard 20000 ms; restart count reset after 60000 ms ok\)/);
 });
 
 test('no data for noDataMs, then 3 restarts that never send, then gave-up; readiness fails and names the sources', async () => {

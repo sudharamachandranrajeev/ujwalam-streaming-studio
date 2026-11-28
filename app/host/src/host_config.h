@@ -9,8 +9,10 @@
 //     "eventCore": { "systemFile": "<absolute path to event-core system.json>" },
 //     "audio": { "lowLatency": true },                  fixed 20 ms audio buffering (obs_runtime.h); default off
 //     "audioHealth": { "enabled": true, "noDataMs": 5000, "checkIntervalMs": 1000, "maxRecreates": 3,
-//                      "maxParked": 12, "shutdownGuardMs": 20000 },   audio health watchdog (audio_health.h); the launcher copies the
+//                      "maxParked": 12, "shutdownGuardMs": 20000, "steadyResetMs": 60000 },   audio health watchdog (audio_health.h); the launcher copies the
 //                                                    values from data/audio/health.json. Absent: watchdog and guard off.
+//                                                    steadyResetMs (optional, default 60000, 0 = never): a source that has
+//                                                    been ok this long gets its restart count back (capture card drops).
 //     "graphicsWatch": { "stallMs": 5000, "checkIntervalMs": 1000 },   graphics stall report (gfx_watch.h); the launcher
 //                                                    copies the values from data/live/host-watch.json. Absent: no stall check.
 //     "monitoringDevice": "<Windows output name>" }   friendly name as devices.list shows it; default: the
@@ -44,6 +46,8 @@ struct HostConfig {
 		uint32_t max_recreates = 0;    // per source per load; then the warning stays and nothing more is tried
 		uint32_t max_parked = 0;       // replaced sources parked per process (all loads); then no more restarts
 		uint32_t shutdown_guard_ms = 0; // obs_runtime.h shutdown guard; 0 = off
+		// D452: ok steadily this long -> the source's restart count is reset (max_parked still bounds the run). 0 = never.
+		uint32_t steady_reset_ms = 60000;
 	} audio_health;
 	struct GraphicsWatch {
 		uint32_t stall_ms = 0;          // no video frame for this long = stalled (reported); 0 = no stall check

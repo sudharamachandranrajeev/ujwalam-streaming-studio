@@ -3291,3 +3291,11 @@ failure. (3) The readiness "Go live anyway" confirm stays (D332 keeps it); while
 `POST /ui/api/confirm/keep` every 10 s, which renews the 30 s record up to `pendingKeepMaxMs` = 10 min. (4) "Use an
 event on your channel" lists only events whose lifeCycleStatus is created, ready, testStarting, testing, liveStarting
 or live; a saved pick that ended is not pre-selected and prepare refuses it (`youtube-event-ended`).
+
+## D452 — Game-sound watchdog restart count resets after steady sound (2026-11-28, release 1.0 phase 4)
+
+The 2026-11-28 stream showed that after 3 capture-card drops in one run the game stayed silent until a project
+reload: the per-source restart count never went back. Now a device audio source that has been ok without a break for
+`audioHealth.steadyResetMs` (host config, optional, default 60000 ms, 0 = never; `data/audio/health.json` sets 60000,
+agent default) gets its restart count back (host log "restart count reset", event `steady`). The per-source give-up
+already clears when the sound is back. The parked limit (`maxParked` 12 per run) is unchanged and still bounds the run.

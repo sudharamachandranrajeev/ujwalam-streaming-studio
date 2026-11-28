@@ -3193,8 +3193,22 @@ void Studio::audio_watch_tick()
 				audio_event("recovered", g, g.src->audio_name + " audio is back");
 			}
 			g.missing = g.gave_up = false;
+			// D452 (2026-11-28 stream): a capture card that drops now and then must not use up its restarts for the whole
+			// run. Once the source has been ok without a break for steady_reset_ms its restart count starts again. The
+			// parked limit (max_parked, per process) still bounds the run.
+			if (!g.ok_since_ns)
+				g.ok_since_ns = now;
+			if (g.recreates && health_.steady_reset_ms &&
+			    ms_since(now, g.ok_since_ns) >= (int64_t)health_.steady_reset_ms) {
+				hlog::info("audio watchdog: %s audio steady for %u ms; restart count reset (was %u)",
+					   g.src->audio_name.c_str(), health_.steady_reset_ms, g.recreates);
+				audio_event("steady", g, g.src->audio_name + " audio steady again; restarts available again");
+				g.recreates = 0;
+				g.attempt_ns = 0;
+			}
 			continue;
 		}
+		g.ok_since_ns = 0;
 		// "starting" after a restart: the new source has not sent a packet yet. It stays missing (audio_health) and
 		// is not restarted again inside its start-up grace.
 		if (state != "missing")
@@ -3278,6 +3292,7 @@ json::Value Studio::audio_health() const
 	w.set("parked", (uint64_t)parked_.size());
 	w.set("maxParked", (uint64_t)health_.max_parked);
 	w.set("parkedFull", parked_full());
+	w.set("steadyResetMs", (uint64_t)health_.steady_reset_ms);
 	r.set("watchdog", std::move(w));
 	r.set("seq", audio_seq_);
 	json::Value ev = json::Value::array();

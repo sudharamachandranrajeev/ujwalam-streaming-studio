@@ -388,11 +388,18 @@ test('host config: day-2 keys only (hotkeys on, replay 60 s autostart on air onl
   assert.deepEqual(c.audio, { lowLatency: true });
   // audio health watchdog (D297 proposed): the numbers come from data/audio/health.json, never from code
   const ah = JSON.parse(readFileSync(path.join(REPO, 'data', 'audio', 'health.json'), 'utf8'));
-  assert.deepEqual(c.audioHealth, { enabled: ah.enabled, noDataMs: ah.noDataMs, checkIntervalMs: ah.checkIntervalMs, maxRecreates: ah.maxRecreates, maxParked: ah.maxParked, shutdownGuardMs: ah.shutdownGuardMs });
+  assert.deepEqual(c.audioHealth, { enabled: ah.enabled, noDataMs: ah.noDataMs, checkIntervalMs: ah.checkIntervalMs, maxRecreates: ah.maxRecreates, maxParked: ah.maxParked, shutdownGuardMs: ah.shutdownGuardMs, steadyResetMs: ah.steadyResetMs });
   assert.deepEqual(loadAudioHealth(), c.audioHealth);
   const bad = path.join(d, 'health-bad.json');
   writeFileSync(bad, JSON.stringify({ source: 'x', enabled: true, noDataMs: 5000 }));
   assert.throws(() => loadAudioHealth(bad), /checkIntervalMs is required/);
+  // D452: steadyResetMs is optional (host default 60000) and must be an integer when present
+  const base = { source: 'x', enabled: true, noDataMs: 5000, checkIntervalMs: 1000, maxRecreates: 3, maxParked: 12, shutdownGuardMs: 20000 };
+  writeFileSync(bad, JSON.stringify(base));
+  assert.equal(Object.hasOwn(loadAudioHealth(bad), 'steadyResetMs'), false);
+  writeFileSync(bad, JSON.stringify({ ...base, steadyResetMs: '60s' }));
+  assert.throws(() => loadAudioHealth(bad), /bad steadyResetMs/);
+  assert.equal(ah.steadyResetMs, 60000);
   assert.equal(c.feedbackDir, DEFAULT_FEEDBACK_DIR);
   assert.equal(DEFAULT_FEEDBACK_DIR, path.join(REPO, 'feedback'), 'repo-root feedback/ (gitignored), the UI form default');
   assert.equal(c.eventCore.systemFile, path.join(d, 'system.json'));

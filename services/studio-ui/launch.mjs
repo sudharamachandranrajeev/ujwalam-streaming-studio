@@ -225,6 +225,8 @@ export function hotkeyOverrides(args) {
 
 export const AUDIO_HEALTH_FILE = path.join(REPO, 'data', 'audio', 'health.json');
 const AUDIO_HEALTH_KEYS = Object.freeze(['enabled', 'noDataMs', 'checkIntervalMs', 'maxRecreates', 'maxParked', 'shutdownGuardMs']);
+// D452: optional (the host's default is 60000 ms); copied when the data file has it.
+const AUDIO_HEALTH_OPTIONAL = Object.freeze(['steadyResetMs']);
 /** data/audio/health.json -> the host config's audioHealth (D297 proposed). Range checks are the host's (exit 64). */
 export function loadAudioHealth(file = AUDIO_HEALTH_FILE) {
   const d = JSON.parse(readFileSync(file, 'utf8'));
@@ -233,6 +235,11 @@ export function loadAudioHealth(file = AUDIO_HEALTH_FILE) {
   for (const k of AUDIO_HEALTH_KEYS) {
     if (!Object.hasOwn(d, k)) throw new Error(`audio health: ${k} is required`);
     if (k === 'enabled' ? typeof d[k] !== 'boolean' : !Number.isInteger(d[k])) throw new Error(`audio health: bad ${k}`);
+    out[k] = d[k];
+  }
+  for (const k of AUDIO_HEALTH_OPTIONAL) {
+    if (!Object.hasOwn(d, k)) continue;
+    if (!Number.isInteger(d[k])) throw new Error(`audio health: bad ${k}`);
     out[k] = d[k];
   }
   return out;
