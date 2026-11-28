@@ -123,7 +123,7 @@ export const REPO_FILES = Object.freeze([
 // every data/clip/*.json, the committed game packs (data/games/<id>/*.json and the pack schemas; never local/), the
 // face-model list and the download manager's list (data/downloads).
 export const REPO_GLOB_DIRS = Object.freeze([['data/platforms', /\.json$/], ['data/outputs/presets', /\.json$/], ['data/luts', /\.cube$/], ['data/looks', /^[a-z0-9-]+\.json$/], ['data/transitions', /\.(json|webm)$/],
-  ['data/scene-templates', /^[a-z0-9-]+\.json$/], ['data/clip', /^[a-z0-9-]+\.json$/], ['data/games', /^([a-z0-9-]+\/)?[a-z0-9-]+(\.schema)?\.json$/], ['data/models', /^[a-z0-9-]+\.json$/], ['data/downloads', /^[a-z0-9-]+\.json$/]]);
+  ['data/scene-templates', /^[a-z0-9-]+\.json$/], ['data/chat', /^[a-z0-9-]+\.json$/], ['data/clip', /^[a-z0-9-]+\.json$/], ['data/games', /^([a-z0-9-]+\/)?[a-z0-9-]+(\.schema)?\.json$/], ['data/models', /^[a-z0-9-]+\.json$/], ['data/downloads', /^[a-z0-9-]+\.json$/]]);
 // Python sources of the clip maker and the face worker (run by runtime/python): .py only, no tests.
 export const PY_DIRS = Object.freeze(['services/clip', 'services/face']);
 const PY_FILE = /^[a-z0-9_]+\.py$/;
