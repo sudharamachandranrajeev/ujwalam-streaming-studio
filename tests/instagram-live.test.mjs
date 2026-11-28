@@ -20,7 +20,7 @@ import { ALPHA_LIVE_PLAN, livePlanFile } from '../services/studio-ui/launch.mjs'
 import { createConnect, createMemoryStores, outputsFromPlan, sameSecret } from '../services/platform-connect/index.mjs';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
-import { writeExtras } from '../services/studio-ui/live-extras-routes.mjs';
+import { seedSetup, writeSetup } from '../services/studio-ui/stream-setup.mjs';
 import { loadReadinessConfig, planTargets, runReadiness } from '../services/studio-ui/readiness.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -130,19 +130,17 @@ describe('plan: the instagram sink on the V canvas', () => {
   });
 });
 
-describe('flag instagram-live', () => {
-  test('is defined and on by default (D447: requested feature)', () => {
-    const f = loadDefinitions().find((x) => x.id === INSTAGRAM_FLAG);
-    assert.ok(f);
-    assert.equal(f.default, true);
-    assert.equal(f.onBy, 'D447');
+describe('Instagram output (D453: no flag instagram-live)', () => {
+  test('the flag is gone', () => {
+    assert.equal(loadDefinitions().find((x) => x.id === INSTAGRAM_FLAG), undefined);
   });
-  test('livePlanFile: off = the plan in effect unchanged; on = the generated instagram plan', () => {
+  test('livePlanFile: no setup = the plan in effect unchanged; an Instagram output in the setup = its sink in the plan', () => {
     const d = mk();
     assert.equal(livePlanFile({ dataDir: d, streamSettingsOn: false }), ALPHA_LIVE_PLAN);
-    assert.equal(livePlanFile({ dataDir: d, streamSettingsOn: false, instagramOn: false }), ALPHA_LIVE_PLAN);
-    const f = livePlanFile({ dataDir: d, streamSettingsOn: false, instagramOn: true });
-    assert.equal(f, path.join(d, 'outputs', ADDON.planName));
+    const s = seedSetup(); s.canvasMode = 'multi';
+    s.outputs.push({ id: 'instagram', name: 'Instagram', platform: 'instagram', canvas: 'V', enabled: true });
+    assert.equal(writeSetup(d, s, { upscale: true }).ok, true);
+    const f = livePlanFile({ dataDir: d, streamSettingsOn: true });
     assert.ok(planTargets(f).some((t) => t.id === 'instagram' && t.transport === 'rtmps'));
   });
 });
@@ -386,13 +384,19 @@ describe('studio server: Instagram latched at start, starts consume the key', ()
       r.on('error', reject); r.end(body);
     });
   }
-  async function boot({ instagramLive, flagOn, status = () => ({ sinks: [] }) }) {
+  // D453: Instagram is an output of Settings > Stream (no flag, no restart); igOutput: the setup has it (enabled: switched on).
+  const writeIg = (dataDir, enabled) => {
+    const s = seedSetup(); s.canvasMode = 'multi';
+    s.outputs.push({ id: 'instagram', name: 'Instagram', platform: 'instagram', canvas: 'V', enabled });
+    assert.equal(writeSetup(dataDir, s, { upscale: true }).ok, true);
+  };
+  async function boot({ igOutput = false, status = () => ({ sinks: [] }) }) {
     const dataDir = mk();
-    createFlags({ dataDir }).set(INSTAGRAM_FLAG, flagOn);
+    if (igOutput) writeIg(dataDir, true);
     const fake = createFakeHost({ outputsReady: true });
-    const host = { describe: () => fake.describe(), call: async (m, p) => (m === 'outputs.status' ? status() : fake.call(m, p)) };
+    const host = { describe: () => fake.describe(), call: async (m, p) => (m === 'outputs.status' ? status() : fake.call(m, m === 'stream.start' ? { ...p, sinks: undefined } : p)) }; // the fake host has no instagram sink
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
-    const srv = createStudioServer({ uiRoot: path.join(REPO, 'ui'), core, host, launchKey: LKEY, dataDir, instagramLive, limits: { statusPollMs: 30 }, log: () => {},
+    const srv = createStudioServer({ uiRoot: path.join(REPO, 'ui'), core, host, launchKey: LKEY, dataDir, limits: { statusPollMs: 30 }, log: () => {},
       // Isolation: an empty in-memory secret store, never the laptop's Credential Manager (a real YouTube sign-in there
       // made stream.start refuse with youtube-event-missing on the dev machine only).
       connect: { storeFor: createMemoryStores({}).storeFor, sleep: async () => {}, browserOpen: async () => {} } });
@@ -405,21 +409,23 @@ describe('studio server: Instagram latched at start, starts consume the key', ()
     const post = async (url, b) => JSON.parse((await req(port, { method: 'POST', url, body: JSON.stringify(b), headers: { cookie, origin: 'http://127.0.0.1:' + port, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } })).text);
     return { dataDir, get, post };
   }
-  const flagRow = async (c) => (await c.get('/ui/api/flags')).flags.find((f) => f.id === INSTAGRAM_FLAG);
   const until = async (fn, ms = 2000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise((r) => setTimeout(r, 20)); } return fn(); };
 
-  test('a flag that differs from the launched plan shows "applies at next start"', async () => {
-    let r = await flagRow(await boot({ instagramLive: false, flagOn: true }));
-    assert.equal(r.on, true); assert.equal(r.effective, false); assert.match(r.note, /applies at next start/);
-    r = await flagRow(await boot({ instagramLive: true, flagOn: false }));
-    assert.equal(r.on, false); assert.equal(r.effective, true); assert.match(r.note, /applies at next start/);
-    r = await flagRow(await boot({ instagramLive: true, flagOn: true }));
-    assert.equal(r.note, undefined);
+  test('Instagram output added while the studio runs: key tracking follows at once (no restart)', async () => {
+    let sinks = [{ id: 'instagram', kind: 'stream', state: 'stopped', attempts: 0 }];
+    const c = await boot({ igOutput: false, status: () => ({ sinks }) });
+    noteKeySaved(c.dataDir);
+    await c.post('/ui/api/host', { method: 'stream.start', params: {} });
+    assert.equal(readKeyState(c.dataDir).startedAt, null, 'no Instagram output: the key is left alone');
+    writeIg(c.dataDir, true);
+    const r = await c.post('/ui/api/host', { method: 'stream.start', params: {} });
+    assert.equal(r.verdict, 'allow', JSON.stringify(r));
+    assert.ok(readKeyState(c.dataDir).startedAt, 'with the output: started when the start was sent');
+    sinks = [{ id: 'instagram', kind: 'stream', state: 'stopped', attempts: 1 }];
   });
   test('launched with Instagram: Start stream marks the key started before the host call; the end between polls makes it used', async () => {
     let sinks = [{ id: 'instagram', kind: 'stream', state: 'stopped', attempts: 0 }];
-    const c = await boot({ instagramLive: true, flagOn: false, status: () => ({ sinks }) });
-    writeExtras(c.dataDir, { instagram: true }); // D447: Instagram ticked in the Go live window
+    const c = await boot({ igOutput: true, status: () => ({ sinks }) });
     noteKeySaved(c.dataDir);
     const r = await c.post('/ui/api/host', { method: 'stream.start', params: {} });
     assert.equal(r.verdict, 'allow', JSON.stringify(r));
@@ -427,8 +433,8 @@ describe('studio server: Instagram latched at start, starts consume the key', ()
     sinks = [{ id: 'instagram', kind: 'stream', state: 'stopped', attempts: 1 }]; // ended before any poll saw it live
     assert.ok(await until(() => keyFreshness(c.dataDir).state === 'used', 8000), 'used after the start window');
   });
-  test('launched without Instagram (flag switched on later): starts and polls leave the key alone', async () => {
-    const c = await boot({ instagramLive: false, flagOn: true, status: () => ({ sinks: [{ id: 'instagram', kind: 'stream', state: 'live', attempts: 1 }] }) });
+  test('no Instagram output: starts and polls leave the key alone', async () => {
+    const c = await boot({ igOutput: false, status: () => ({ sinks: [{ id: 'instagram', kind: 'stream', state: 'live', attempts: 1 }] }) });
     noteKeySaved(c.dataDir);
     await c.post('/ui/api/host', { method: 'stream.start', params: {} });
     await new Promise((r) => setTimeout(r, 200));

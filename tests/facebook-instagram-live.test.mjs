@@ -22,7 +22,8 @@ import { addFacebook, loadFacebookAddon, writeFacebookPlan } from '../services/o
 import { keyFreshness } from '../services/outputs/instagram.mjs';
 import { parseInstagramPaste, splitStreamUrl } from '../services/outputs/stream-url.mjs';
 import { createFacebookLive } from '../services/posting/facebook-live.mjs';
-import { applyExtras, createLiveExtras, facebookSkipText, readExtras, writeExtras } from '../services/studio-ui/live-extras-routes.mjs';
+import { applyExtras, createLiveExtras, facebookSkipText, INSTAGRAM_NEED_TEXT, INSTAGRAM_READY_TEXT } from '../services/studio-ui/live-extras-routes.mjs';
+import { readOptions, seedSetup, writeSetup } from '../services/studio-ui/stream-setup.mjs';
 import { planFile } from '../app/host/lib/outputs-plan.mjs';
 import { ALPHA_LIVE_PLAN, livePlanFile } from '../services/studio-ui/stream-apply.mjs';
 import { planForStart } from '../services/studio-ui/launch.mjs';
@@ -75,10 +76,15 @@ describe('plan: the facebook sink on the H canvas', () => {
     assert.deepEqual([rung.canvas, rung.w, rung.h, rung.fps, rung.bitrate, rung.gop_sec], ['H', 1920, 1080, 60, 6000, 2]);
     assert.deepEqual(validate(r.config, PLATFORMS).errors, []);
   });
-  test('the live plan: Instagram then Facebook, target names only, no URL; planned rungs stay four', () => {
+  test('the live plan (D453: Facebook and Instagram outputs of Settings > Stream): target names only, no URL', () => {
     const d = mk();
-    const f = livePlanFile({ dataDir: d, streamSettingsOn: false, instagramOn: true, facebookOn: true });
-    assert.equal(f, path.join(d, 'outputs', loadFacebookAddon().planName));
+    const s = seedSetup();
+    s.canvasMode = 'multi';
+    s.outputs.push({ id: 'facebook', name: 'Facebook', platform: 'facebook', canvas: 'H', enabled: true }, { id: 'instagram', name: 'Instagram', platform: 'instagram', canvas: 'V', enabled: true });
+    assert.equal(writeSetup(d, s, { upscale: true }).ok, true);
+    assert.equal(livePlanFile({ dataDir: d, streamSettingsOn: false }), ALPHA_LIVE_PLAN, 'no saved setup in use: the plan in effect, nothing added');
+    const f = livePlanFile({ dataDir: d, streamSettingsOn: true });
+    assert.equal(f, path.join(d, 'outputs', 'stream-setup-plan.json'));
     const text = readFileSync(f, 'utf8');
     assert.ok(!/rtmps?:\/\//.test(text));
     const p = planFile(f, { allowLive: true });
@@ -86,8 +92,11 @@ describe('plan: the facebook sink on the H canvas', () => {
     const ig = p.params.sinks.find((s) => s.id === 'instagram');
     assert.deepEqual(fb.target, { transport: 'rtmps', urlRef: 'Ujwalam/stream/facebook-server', keyRef: 'Ujwalam/stream/facebook' });
     assert.deepEqual(ig.target, { transport: 'rtmps', urlRef: 'Ujwalam/stream/instagram-server', keyRef: 'Ujwalam/stream/instagram' }, 'instagram no longer needs a stored server before the start');
-    assert.equal(fb.rung, p.params.sinks.find((s) => s.id === 'twitch').rung);
-    assert.equal(p.params.rungs.length, 4, 'yt-h, reencode-tk, vert, ig-v');
+    assert.equal(fb.rung, p.params.sinks.find((s) => s.id === 'twitch').rung, 'Facebook shares the Twitch rung (no new encoder)');
+    assert.ok(p.params.rungs.some((r) => r.id === ig.rung), 'Instagram on a portrait rung that fits its limits');
+    // the launcher's fallback leaves one out of this plan only
+    const noFb = planFile(livePlanFile({ dataDir: d, streamSettingsOn: true, facebookOn: false }), { allowLive: true });
+    assert.deepEqual([noFb.params.sinks.some((x) => x.id === 'facebook'), noFb.params.sinks.some((x) => x.id === 'instagram')], [false, true]);
     assert.equal(writeFacebookPlan(mk(), ALPHA_LIVE_PLAN).reused, true);
   });
   test('launcher: an add-on that does not fit is left out, the rest still goes live', async () => {
@@ -98,9 +107,11 @@ describe('plan: the facebook sink on the H canvas', () => {
     assert.deepEqual(seen.map((o) => [o.instagramOn, o.facebookOn]), [[true, true], [false, true], [false, false]]);
     assert.ok(logs.some((l) => /Instagram Live and Facebook Live left out/.test(l)));
   });
-  test('flags facebook-live and instagram-live: on (requested features, D447)', () => {
+  test('D453: no facebook-live / instagram-live flags; Add output lists Facebook and Instagram', () => {
     const defs = loadDefinitions();
-    for (const id of ['facebook-live', 'instagram-live']) { const f = defs.find((x) => x.id === id); assert.equal(f.default, true, id); assert.equal(f.onBy, 'D447'); }
+    for (const id of ['facebook-live', 'instagram-live']) assert.equal(defs.find((x) => x.id === id), undefined, id);
+    const ids = readOptions().platforms.map((p) => p.id);
+    assert.deepEqual(ids, ['youtube', 'twitch', 'kick', 'facebook', 'instagram']);
   });
 });
 
@@ -235,7 +246,7 @@ describe('Facebook live video (fake Graph server)', () => {
   });
 });
 
-describe('Go live ticks and cards', () => {
+describe('Facebook and Instagram outputs: start hooks and the editor routes', () => {
   test('applyExtras: ticks add or take out facebook / instagram; "all" stays all when nothing changes', () => {
     const planned = ['youtube-h', 'twitch', 'facebook', 'instagram'];
     assert.deepEqual(applyExtras(null, planned, { facebook: true, instagram: true }), { sinks: null, facebook: true, instagram: true });
@@ -247,7 +258,7 @@ describe('Go live ticks and cards', () => {
   });
 
   const res = () => { const r = { status: null, body: null }; return [r, (x, code, body) => { r.status = code; r.body = body; }]; };
-  test('Instagram paste: stored for this stream (memory stores), ticks Instagram, never echoed; refused while live', async () => {
+  test('Instagram paste: stored (memory stores), never echoed; status sentence; refused while live', async () => {
     const d = mk();
     const server = memStore(); const key = memStore(); let liveState = 'idle'; const opened = [];
     const ex = createLiveExtras({ dataDir: d, facebookOn: () => false, instagramOn: () => true, igServerStore: server, igKeyStore: key, browserOpen: async (u) => { opened.push(u); }, outputLive: async () => liveState });
@@ -260,9 +271,9 @@ describe('Go live ticks and cards', () => {
     assert.equal(r.status, 200);
     assert.ok(!JSON.stringify(r.body).includes('17999999999999999') && !JSON.stringify(r.body).includes('edge.test'), 'nothing pasted is echoed');
     assert.deepEqual([server.peek(), key.peek()], ['rtmps://edge.test.example:443/rtmp/', '17999999999999999?s_test=1']);
-    assert.equal(readExtras(d).instagram, true);
     assert.equal(keyFreshness(d).state, 'fresh');
     assert.equal(r.body.instagram.pasted, true);
+    assert.equal(r.body.instagram.text, INSTAGRAM_READY_TEXT);
     [r, json] = res();
     await ex.handle('POST', '/ui/api/golive/instagram/paste', { text: 'rtmp://edge.test.example/rtmp/ 17999999999999999' }, null, json);
     assert.deepEqual([r.status, r.body.error], [400, 'not-rtmps']);
@@ -281,7 +292,9 @@ describe('Go live ticks and cards', () => {
       const d = mk();
       const stores = { userTokenStore: userToken(), pageStore: memStore(JSON.stringify({ pageId: '111', name: 'P', token: 'page-token-test' })), serverStore: memStore(), keyStore: memStore() };
       const fb = createFacebookLive({ dataDir: d, ...stores, endpoints: g.endpoints, cfg: { graphVersion: 'v24.0' } });
-      const ex = createLiveExtras({ dataDir: d, facebookOn: () => true, instagramOn: () => true, facebook: fb, igServerStore: memStore(), igKeyStore: memStore(), templateText: () => ({ title: 'Ranked grind', description: 'd' }) });
+      const en = { facebook: false, instagram: false };
+      const writeExtras = (_d, v) => Object.assign(en, v); // D453: switched on in Settings > Stream
+      const ex = createLiveExtras({ dataDir: d, facebookOn: () => true, instagramOn: () => true, enabledOf: (p) => en[p] === true, facebook: fb, igServerStore: memStore(), igKeyStore: memStore(), templateText: () => ({ title: 'Ranked grind', description: 'd' }) });
       const planned = ['youtube-h', 'facebook', 'instagram'];
       writeExtras(d, { facebook: false, instagram: true });
       // D451 (release 1.0 phase 2): the other outputs go live, Instagram is taken out with one plain sentence.
@@ -321,6 +334,6 @@ describe('Go live ticks and cards', () => {
 });
 
 test('facebookSkipText: one plain sentence per Facebook error, a fallback for the rest', () => {
-  assert.equal(facebookSkipText('not-permitted'), 'Facebook skipped: Connect again in Settings > Posting & growth and allow going live on your Page.');
+  assert.equal(facebookSkipText('not-permitted'), 'Facebook skipped: click Connect with Facebook again and allow going live on your Page.');
   for (const c of ['not-connected', 'reauth-needed', 'no-page', 'rate-limited', 'network-error', 'graph-error', 'nonsense']) assert.match(facebookSkipText(c), /^Facebook skipped: /);
 });

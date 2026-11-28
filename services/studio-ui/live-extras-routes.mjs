@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Go live window: the Facebook and Instagram cards (D447; docs/plan/2026-11-27-facebook-live-ig-live-x-posting.md
-// sections 1 and 2). Routes (studio UI server; POSTs pass its Origin + CSRF checks first):
-//   GET  /ui/api/golive/extras                  -> { facebook: {...}, instagram: {...} } (presence and names only)
-//   POST /ui/api/golive/extras                  { facebook?: bool, instagram?: bool } -> ticks for the next Go live
+// The Facebook and Instagram outputs (D447 side path; D453, release 1.0 phase 3: normal outputs of Settings > Stream,
+// set up in the output editor, no flags and no Go live ticks). Routes (studio UI server; POSTs pass its Origin + CSRF
+// checks first):
+//   GET  /ui/api/golive/extras                  -> { facebook: {...}, instagram: {...} } (presence, status text, names)
 //   GET  /ui/api/golive/facebook/pages          -> { pages: [{ id, name, canLive }] }
 //   POST /ui/api/golive/facebook/page           { pageId } -> the Page live videos go to (its token: Credential Manager)
 //   POST /ui/api/golive/instagram/open          -> opens instagram.com in the browser (Live Producer: + > Live)
-//   POST /ui/api/golive/instagram/paste         { text } | { server, key } -> stored for this stream only
+//   POST /ui/api/golive/instagram/paste         { server, key } (two boxes; the key may also ride on the URL's end) |
+//                                               { text } -> stored in Credential Manager for the next stream
 //   POST /ui/api/golive/instagram/clear         -> deletes the pasted address and key
+// "On" for a start: the output is in the start's sink list (a click on one output while live), else it is switched on
+// in Settings > Stream (opts.enabledOf).
 // Hooks the server calls around stream.start / stream.stop (beforeStart, startFailed, streamEnded). Each action runs
 // on its own click (D332). No pasted value, server address, key or token is ever in a response, a log line or a file.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -19,7 +22,7 @@ import { keyFreshness, loadAddon as instagramAddon, noteKeySaved } from '../outp
 import { loadFacebookAddon } from '../outputs/facebook.mjs';
 import { parseInstagramPaste, PasteError } from '../outputs/stream-url.mjs';
 
-export const EXTRAS_FILE = path.join('outputs', 'golive-extras.json'); // ticks only (booleans)
+export const EXTRAS_FILE = path.join('outputs', 'golive-extras.json'); // D447 ticks (booleans); read only by the D453 move
 /** Where Instagram Live Producer starts: instagram.com, then + (Create) > Live (Instagram help, checked 2026-11-27). */
 export const INSTAGRAM_PRODUCER_URL = 'https://www.instagram.com/';
 const ROUTES = new Set(['/ui/api/golive/extras', '/ui/api/golive/facebook/pages', '/ui/api/golive/facebook/page', '/ui/api/golive/instagram/open', '/ui/api/golive/instagram/paste', '/ui/api/golive/instagram/clear']);
@@ -27,13 +30,16 @@ const ROUTES = new Set(['/ui/api/golive/extras', '/ui/api/golive/facebook/pages'
 /** How long a start waits for the Facebook clean-up after a skip (then it goes on in the background). */
 export const SKIP_CLEANUP_MS = 3000;
 /** The one sentence a skipped Instagram extra shows at Go live (release 1.0 phase 2). */
-export const INSTAGRAM_SKIP_TEXT = 'Instagram skipped: no new stream key was pasted for this stream. Click "Set up Instagram Live" in the Go live window next time.';
+export const INSTAGRAM_SKIP_TEXT = 'Instagram skipped: no new stream key was pasted for this stream. Paste the new key in Settings > Stream, Instagram output.';
+/** Instagram output status (D453): a fresh key, or one is needed. */
+export const INSTAGRAM_READY_TEXT = 'Ready for your next stream';
+export const INSTAGRAM_NEED_TEXT = 'Paste a new key: Instagram gives a new one for every live';
 const FACEBOOK_SKIP = {
-  'not-connected': 'Facebook skipped: Facebook is not connected. Click Connect in Settings > Posting & growth.',
-  'reauth-needed': 'Facebook skipped: Connect again in Settings > Posting & growth.',
-  'not-permitted': 'Facebook skipped: Connect again in Settings > Posting & growth and allow going live on your Page.',
-  'no-page': 'Facebook skipped: pick a Page in the Facebook card of the Go live window.',
-  'page-not-found': 'Facebook skipped: that Page is not in your sign-in any more; pick a Page again in the Go live window.',
+  'not-connected': 'Facebook skipped: Facebook is not connected. Click Connect with Facebook in Settings > Stream, Facebook output.',
+  'reauth-needed': 'Facebook skipped: click Connect with Facebook again in Settings > Stream, Facebook output.',
+  'not-permitted': 'Facebook skipped: click Connect with Facebook again and allow going live on your Page.',
+  'no-page': 'Facebook skipped: pick your Page in Settings > Stream, Facebook output.',
+  'page-not-found': 'Facebook skipped: that Page is not in your sign-in any more; pick your Page again in Settings > Stream, Facebook output.',
   'rate-limited': 'Facebook skipped: Facebook says too many requests; try again in a minute.',
   'network-error': 'Facebook skipped: Facebook could not be reached.',
   'request-timeout': 'Facebook skipped: Facebook did not answer in time.',
@@ -78,9 +84,18 @@ export function applyExtras(sinks, planned, ticks, ids = { facebook: 'facebook',
   return { sinks: out, ...want };
 }
 
+/** The Facebook output's status sentence (D453). st: facebook-live status() or null. Pure. */
+export function facebookStatusText(st) {
+  if (!st?.connected) return 'Facebook is not connected. Click Connect with Facebook.';
+  if (st.scopesOk === false) return 'Your Facebook sign-in cannot go live on a Page yet. Click Connect with Facebook and allow it.';
+  if (!st.page) return 'Pick the Page to go live on.';
+  return `Goes live on your Page "${st.page.name}". The live video is made at each Go live.`;
+}
+
 /**
- * opts: { dataDir, facebookOn(), instagramOn(), log?, facebook? (createFacebookLive seam), igServerStore?, igKeyStore?,
- *         browserOpen?, outputLive?(id) -> 'idle'|'live'|... , templateText?() -> { title, description } }
+ * opts: { dataDir, facebookOn(), instagramOn() (the output is in Settings > Stream), enabledOf?(platform) -> bool (switched
+ *         on there), log?, facebook? (createFacebookLive seam), igServerStore?, igKeyStore?, browserOpen?,
+ *         outputLive?(id) -> 'idle'|'live'|... , templateText?() -> { title, description } }
  */
 export function createLiveExtras(opts) {
   const log = opts.log ?? (() => {});
@@ -93,31 +108,28 @@ export function createLiveExtras(opts) {
   const browserOpen = opts.browserOpen ?? systemBrowserOpen;
   const fbOn = () => opts.facebookOn() === true;
   const igOn = () => opts.instagramOn() === true;
+  const enabledOf = (id) => { try { return opts.enabledOf?.(id) === true; } catch { return false; } };
   let fbMade = null; // the live video id of the start on its way (not secret)
 
+  // The status is read for the output editor too (before the output is saved), so it does not depend on fbOn / igOn.
   async function view() {
-    const ticks = readExtras(opts.dataDir);
     let st = null; let fbErr = null;
-    if (fbOn()) { try { st = await facebook().status(); } catch (e) { fbErr = facebookText(e?.code); } }
+    try { st = await facebook().status(); } catch (e) { fbErr = facebookText(e?.code); }
     let liveStatus = null;
     if (fbOn() && st?.page && facebook().readState().live.length) { try { liveStatus = await facebook().liveStatus(); } catch { liveStatus = null; } }
     let ig = null;
-    if (igOn()) { try { ig = keyFreshness(opts.dataDir); } catch { ig = null; } }
+    try { ig = keyFreshness(opts.dataDir); } catch { ig = null; }
     return {
       facebook: {
-        available: fbOn(), on: fbOn() && ticks.facebook, connected: st?.connected ?? false, scopesOk: st?.scopesOk ?? null,
+        available: fbOn(), on: fbOn() && enabledOf('facebook'), connected: st?.connected ?? false, scopesOk: st?.scopesOk ?? null,
         missing: st?.missing ?? [], page: st?.page ?? null, liveStatus, error: fbErr,
-        text: !fbOn() ? 'Facebook Live is switched off (Settings > Stream, Facebook Live).'
-          : !st?.connected ? facebookText('not-connected')
-            : st.scopesOk === false ? facebookText('reauth-needed')
-              : !st.page ? facebookText('no-page')
-                : `Goes live on your Page "${st.page.name}". The stream address and key are fetched for you at Go live.`,
+        ready: !!st?.connected && st.scopesOk !== false && !!st.page,
+        text: fbErr ?? facebookStatusText(st),
       },
       instagram: {
-        available: igOn(), on: igOn() && ticks.instagram, pasted: !!ig && ig.fresh === true, state: ig?.state ?? 'not-pasted',
-        text: !igOn() ? 'Instagram Live is switched off (Settings > Stream, Instagram Live).'
-          : ig?.fresh ? 'Stream URL and key are set for this stream. After you go live here, also click "Go live" in Instagram Live Producer.'
-            : 'Click "Set up Instagram Live". On instagram.com click + (Create), then Live; copy the stream URL and stream key and paste them here.',
+        available: igOn(), on: igOn() && enabledOf('instagram'), pasted: !!ig && ig.fresh === true, state: ig?.state ?? 'not-pasted',
+        ready: !!ig && ig.fresh === true,
+        text: ig?.fresh ? INSTAGRAM_READY_TEXT : INSTAGRAM_NEED_TEXT,
       },
     };
   }
@@ -126,25 +138,16 @@ export function createLiveExtras(opts) {
     if (!ROUTES.has(route)) return false;
     if (method === 'GET' && route === '/ui/api/golive/extras') { json(res, 200, await view()); return true; }
     if (method === 'GET' && route === '/ui/api/golive/facebook/pages') {
-      if (!fbOn()) { json(res, 404, { error: 'facebook-live-off' }); return true; }
       try { json(res, 200, { pages: await facebook().listPages() }); } catch (e) { json(res, 409, { error: e?.code ?? 'error', text: facebookText(e?.code) }); }
       return true;
     }
     if (method !== 'POST') return false;
     const b = body && typeof body === 'object' ? body : {};
-    if (route === '/ui/api/golive/extras') {
-      const cur = readExtras(opts.dataDir);
-      const next = { facebook: typeof b.facebook === 'boolean' ? b.facebook && fbOn() : cur.facebook, instagram: typeof b.instagram === 'boolean' ? b.instagram && igOn() : cur.instagram };
-      writeExtras(opts.dataDir, next);
-      json(res, 200, await view());
-      return true;
-    }
+    if (route === '/ui/api/golive/extras') return false; // D453: no Go live ticks any more (Settings > Stream switches)
     if (route === '/ui/api/golive/facebook/page') {
-      if (!fbOn()) { json(res, 404, { error: 'facebook-live-off' }); return true; }
       try { const p = await facebook().choosePage(String(b.pageId ?? '')); log(`[studio-ui] facebook-live: Page picked`); json(res, 200, { page: { id: p.pageId, name: p.name } }); } catch (e) { json(res, 409, { error: e?.code ?? 'error', text: facebookText(e?.code) }); }
       return true;
     }
-    if (!igOn()) { json(res, 404, { error: 'instagram-live-off' }); return true; }
     if (route === '/ui/api/golive/instagram/open') {
       try { await browserOpen(INSTAGRAM_PRODUCER_URL); json(res, 200, { opened: true }); } catch { json(res, 200, { opened: false, url: INSTAGRAM_PRODUCER_URL }); }
       return true;
@@ -164,9 +167,7 @@ export function createLiveExtras(opts) {
         noteKeySaved(opts.dataDir, { sameKey });
       } catch { v = null; json(res, 500, { error: 'store-failed', text: 'The stream key could not be saved in Windows Credential Manager.' }); return true; }
       v = null;
-      const cur = readExtras(opts.dataDir);
-      writeExtras(opts.dataDir, { ...cur, instagram: true }); // a paste means "Instagram in this stream"
-      log('[studio-ui] instagram-live: stream URL and key pasted (Go live card)');
+      log('[studio-ui] instagram-live: stream URL and key pasted (Instagram output)');
       json(res, 200, await view());
       return true;
     }
@@ -186,9 +187,10 @@ export function createLiveExtras(opts) {
    * -> { ok: true, sinks } | { ok: false, reason, detail }. Makes the Facebook live video when Facebook is in the start.
    */
   async function beforeStart({ sinks, planned }) {
-    const ticks = readExtras(opts.dataDir);
     const ids = { facebook: fbAddon.sink.id, instagram: igAddon.sink.id };
-    const r = applyExtras(sinks, planned, { facebook: fbOn() && ticks.facebook, instagram: igOn() && ticks.instagram }, ids);
+    // D453: in this start when the start names it (one output switched on while live), else when switched on in Settings.
+    const want = (k) => (Array.isArray(sinks) ? sinks.includes(ids[k]) : enabledOf(k));
+    const r = applyExtras(sinks, planned, { facebook: fbOn() && want('facebook'), instagram: igOn() && want('instagram') }, ids);
     // D451 (release 1.0 phase 2): a failing Facebook or Instagram extra never blocks the start.
     // It is taken out of this start's sinks and comes back as one plain sentence; the other outputs go live.
     const skipped = [];

@@ -2,7 +2,7 @@
 // Facebook Page Live comments as chat (D450 part 3). Node stdlib only (`fetch` through the Instagram module's checked
 // Graph request: https only, 127.0.0.1 for a test's fake server).
 //
-// While the flag facebook-live is on and a Facebook broadcast of this run is live (its live video id is in
+// While Settings > Stream has a Facebook output (D453; was the flag facebook-live) and a Facebook broadcast of this run is live (its live video id is in
 // <dataDir>/outputs/facebook-live-state.json, written by services/posting/facebook-live.mjs, D447), the live video's
 // comments are read every facebook.pollSec seconds (data/chat/spoken-chat.json) and each new one is ingested as
 // chat.message with platform 'facebook', source 'meta'. Read only: nothing is ever posted.
@@ -25,7 +25,8 @@
 // is looked up again only after TOKEN_TTL_MS and a 'reauth-needed' answer waits BACKOFF_MS. Log lines only on a change.
 
 import { createCredentialStore } from './streamerbot/credential.mjs';
-import { createFacebookLive, FACEBOOK_FLAG, PAGE_TARGET } from '../posting/facebook-live.mjs';
+import { createFacebookLive, PAGE_TARGET } from '../posting/facebook-live.mjs';
+import { readSetup } from '../studio-ui/stream-setup.mjs';
 import { DEFAULT_ENDPOINTS, graphBase, graphRequest, loadIgConfig } from '../posting/instagram.mjs';
 
 const ID_RE = /^[\d_]{1,64}$/;
@@ -36,7 +37,7 @@ const START_SLACK_MS = 15 * 60_000;
 const FIRST_SEEN_SLACK_MS = 60_000;
 
 /**
- * opts: { core, dataDir, flags, pollSec?, limit?, fetchImpl?, endpoints?, cfg?, pageStore?, readState?(), now?,
+ * opts: { core, dataDir, facebookOn?() (default: Settings > Stream has a Facebook output, D453), pollSec?, limit?, fetchImpl?, endpoints?, cfg?, pageStore?, readState?(), now?,
  *         setInterval?, clearInterval?, log?, isLive?() -> true when the stream is live (default: never) } (everything after flags is a test seam or a data-file value)
  * -> { poll() (test seam), stats(), stop() }
  */
@@ -55,6 +56,7 @@ export function createFacebookComments(opts) {
   const firstSeen = new Map(); // live video id -> ms this reader first saw it
   let token = null; let tokenAt = -Infinity; let waitUntil = 0; let busy = false; let stopped = false;
   let liveSince = null; let lastNote = '';
+  const hasFacebookOutput = () => readSetup(opts.dataDir).setup.outputs.some((o) => o && o.platform === 'facebook');
   const note = (code) => { if (code !== lastNote) { lastNote = code; if (code) log(`[facebook-comments] ${code}`); } };
 
   async function pageToken() {
@@ -67,7 +69,7 @@ export function createFacebookComments(opts) {
   async function poll() {
     if (stopped || busy || now() < waitUntil) return;
     let on = false;
-    try { on = opts.flags.isOn(FACEBOOK_FLAG) === true; } catch { on = false; }
+    try { on = (opts.facebookOn ?? hasFacebookOutput)() === true; } catch { on = false; }
     let isLive = false;
     try { isLive = opts.isLive?.() === true; } catch { isLive = false; }
     if (!isLive) liveSince = null; else if (liveSince === null) liveSince = now();

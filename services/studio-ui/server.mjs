@@ -87,7 +87,7 @@ import { createYoutubeControl, setLive as setYtLive } from '../platform-connect/
 import { GET_ROUTES as YT_GET_ROUTES, POST_ROUTES as YT_POST_ROUTES, createYoutubeRoutes } from './youtube-routes.mjs';
 import { createSetupUpdate } from './setup-update.mjs';
 import { createDownloads, FLAG as DOWNLOADS_FLAG } from './downloads.mjs';
-import { connectRow as instagramRow, createUseWatcher as createInstagramWatcher, freshnessText as instagramText, INSTAGRAM_FLAG, keyFreshness as instagramFreshness, loadAddon as instagramAddon, noteKeyStarted as instagramStarted } from '../outputs/instagram.mjs';
+import { connectRow as instagramRow, createUseWatcher as createInstagramWatcher, freshnessText as instagramText, keyFreshness as instagramFreshness, loadAddon as instagramAddon, noteKeyStarted as instagramStarted } from '../outputs/instagram.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG, createSettingsRoutes } from './settings-routes.mjs';
 import { createYoutubePresets } from './youtube-presets.mjs';
 import { createYoutubeQuality } from './youtube-quality.mjs';
@@ -102,8 +102,7 @@ import { createDeviceRoutes } from './device-routes.mjs';
 import { connectTargets, readSetup } from './stream-setup.mjs';
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
-import { createLiveExtras, readExtras } from './live-extras-routes.mjs';
-import { FACEBOOK_FLAG } from '../outputs/facebook.mjs';
+import { createLiveExtras } from './live-extras-routes.mjs';
 
 // Scene transition types and easing curves (D327 TR1, data/transitions/easing.json), read once.
 let easingCache = null;
@@ -544,13 +543,13 @@ export function createStudioServer(opts) {
       // IG1 (D351): with instagram-live on, a key that is not this broadcast's fails the check (null = flag off).
       instagram: () => {
         if (!instagramOn()) return null;
-        // D447: only when Instagram is ticked in the Go live window (it is left out of the start otherwise).
-        if (!readExtras(opts.dataDir).instagram) return null;
+        // D453: only when the Instagram output is switched on in Settings > Stream (it is left out of the start otherwise).
+        if (setupOutput('instagram')?.enabled !== true) return null;
         const f = instagramFreshness(opts.dataDir);
         return f.fresh ? { fresh: true, state: f.state } : { fresh: false, state: f.state, ...instagramText(f, { connectOn: connectOn() }) };
       },
       // D447: the facebook key is made at Go live (never present before); instagram is checked above only when ticked.
-      skipKeys: () => ['facebook', ...(opts.dataDir && readExtras(opts.dataDir).instagram ? [] : ['instagram'])],
+      skipKeys: () => ['facebook', ...(setupOutput('instagram')?.enabled === true ? [] : ['instagram'])],
       ...(opts.readinessDeps ?? {}),
     });
     return readinessRunner;
@@ -584,16 +583,18 @@ export function createStudioServer(opts) {
   // The outputs the sign-in service knows, read on every call: the live plan's targets, plus (flag stream-settings on and a
   // saved Settings > Stream setup) every output of that setup, so an output added there can be connected before the next
   // start. A setup output replaces a plan row with the same id. Platform ids come from the setup, not from the id's text.
-  // IG1 (D351, Codex review): the flag is read at start. opts.instagramLive (cli --instagram-live, from the launcher)
-  // says the launched plan has the instagram sink: readiness and key tracking follow that, not the flag's current value.
-  const instagramOn = () => opts.instagramLive === true && typeof opts.dataDir === 'string';
-  const instagramFlag = () => !!flags && flags.isOn(INSTAGRAM_FLAG);
-  // D447: Facebook Live is in the launched plan (cli --facebook-live) and its flag is still on (switching it off while
-  // the studio runs stops new Facebook live videos at once; the sink leaves the plan at the next start).
-  const facebookOn = () => opts.facebookLive === true && typeof opts.dataDir === 'string' && !!flags && flags.isOn(FACEBOOK_FLAG);
-  // The Go live Facebook and Instagram cards and their stream start / stop hooks (D447). opts.liveExtras: test seams.
+  // D453 (release 1.0 phase 3): Facebook and Instagram are outputs of Settings > Stream (no flags, no restart). Each
+  // check reads the saved setup, so adding or removing one there takes effect at once (the plan follows through the D387
+  // apply). setupOutput(platform): that output of the setup, or null.
+  const setupOutput = (platform) => {
+    if (typeof opts.dataDir !== 'string') return null;
+    try { return readSetup(opts.dataDir).setup.outputs.find((o) => o && o.platform === platform) ?? null; } catch { return null; }
+  };
+  const instagramOn = () => setupOutput('instagram') !== null;
+  const facebookOn = () => setupOutput('facebook') !== null;
+  // The Facebook and Instagram outputs' stream start / stop hooks and status (D447, D453). opts.liveExtras: test seams.
   const liveExtras = typeof opts.dataDir === 'string' ? createLiveExtras({
-    dataDir: opts.dataDir, facebookOn, instagramOn: () => instagramOn(), log: (m) => log(m), ...(opts.liveExtras ?? {}),
+    dataDir: opts.dataDir, facebookOn, instagramOn: () => instagramOn(), enabledOf: (p) => setupOutput(p)?.enabled === true, log: (m) => log(m), ...(opts.liveExtras ?? {}),
     outputLive: (id) => outputLive(id),
     // Title and description of the Facebook live video: the YouTube Go live choice's fields when there are any.
     templateText: () => {
@@ -601,9 +602,7 @@ export function createStudioServer(opts) {
       return c ? { title: c.fields?.title ?? c.title, description: c.fields?.description ?? c.description } : {};
     },
   }) : null;
-  // The flag list, with the Instagram flag marked when its value differs from the running plan (applies at next start).
-  const flagList = () => (flags ? flags.list().map((f) => (f.id === INSTAGRAM_FLAG && !!f.on !== instagramOn()
-    ? { ...f, effective: instagramOn(), note: 'applies at next start (this start runs ' + (instagramOn() ? 'with' : 'without') + ' Instagram)' } : f)) : []);
+  const flagList = () => (flags ? flags.list() : []);
   // Reads outputs.status and brings the Instagram key state up to date (a start on its way is not judged as ended).
   // outputs: the status tick's shared outputs.status read (one per tick); without it a fresh one is read.
   async function instagramReconcile(outputs = () => host.call('outputs.status', {})) {
@@ -614,7 +613,7 @@ export function createStudioServer(opts) {
   function connectOutputs() {
     // IG1 (D351): with instagram-live on (or in the running plan), the Instagram output is listed even before a --live
     // start (the URL and key are pasted before each broadcast); a plan row with that id is replaced by it.
-    const ig = instagramOn() || instagramFlag() ? (() => { try { return instagramRow(); } catch { return null; } })() : null;
+    const ig = instagramOn() ? (() => { try { return instagramRow(); } catch { return null; } })() : null;
     // D447: the facebook output is not listed: its address and key are made at each Go live, never pasted or signed in here.
     const rows = planTargets(planInEffect()).filter((r) => (!ig || r.id !== ig.id) && r.id !== 'facebook').concat(ig ? [ig] : []);
     // D385: also before the first Save (the setup is then the seed from the live plan, same output ids), so the 2K and 4K
