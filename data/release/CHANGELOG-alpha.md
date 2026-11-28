@@ -2,6 +2,11 @@
 
 One section per alpha build (`0.1.0-alpha.N`, D133). The packager copies the section for the build into the zip as `CHANGELOG-alpha.md`.
 
+## 0.1.0-alpha.55 — 2026-11-28
+
+- Spoken chat: every chat message from YouTube, Twitch, Kick and now your Facebook Page's live comments is read out loud by your Speaker.bot, and viewers hear it through a new "Spoken chat" strip in the mixer. Links, commands, bots, repeats and floods are skipped, long messages are cut, and speech skips ahead when chat is fast. Switch, Skip, Mute speech and words to skip are in Settings > Chat & bots (Skip and Mute also in the mixer). Not yet used on a real stream.
+- New look from a reference no longer says "Operation canceled" while the picture is still being measured (it waited only 10 s; measuring can take up to a minute).
+
 ## 0.1.0-alpha.54 — 2026-11-28
 
 - Realism scenes work again: in alpha.53 the studio engine refused the transition a realism look gives its scene, so no realism scene could be made (and adding layers failed once any scene had its own transition).

@@ -3,7 +3,7 @@
   "product": "ujwalam",
   "base": "0.1.0",
   "channel": "alpha",
-  "current": 54,
+  "current": 55,
   "nodeMin": "22.13.0",
   "obsRuntime": {
     "version": "32.1.2",
@@ -65,6 +65,7 @@
     { "n": 51, "date": "2026-11-27", "title": "Post text made for reach: hook titles, questions, focused hashtags" },
     { "n": 52, "date": "2026-11-27", "title": "Make clips again, Facebook Live to your Page, Instagram Live setup" },
     { "n": 53, "date": "2026-11-28", "title": "Realism looks fit, six new scene transitions, Molten Stone theme" },
-    { "n": 54, "date": "2026-11-28", "title": "Realism scenes and scenario templates work again" }
+    { "n": 54, "date": "2026-11-28", "title": "Realism scenes and scenario templates work again" },
+    { "n": 55, "date": "2026-11-28", "title": "Spoken chat through Speaker.bot, Facebook comments, look from a picture waits" }
   ]
 }
