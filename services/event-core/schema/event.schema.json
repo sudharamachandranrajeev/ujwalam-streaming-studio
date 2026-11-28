@@ -32,8 +32,8 @@
         "v": { "const": 1 },
         "kind": { "type": "string" },
         "id": { "type": "string", "pattern": "^e[0-9a-f]{12}-[0-9a-f]{8}-[0-9a-f]{8}$" },
-        "platform": { "enum": ["twitch", "youtube", "kick", "local"] },
-        "source": { "enum": ["streamerbot", "mock", "api", "rule", "system"] },
+        "platform": { "enum": ["twitch", "youtube", "kick", "facebook", "local"] },
+        "source": { "enum": ["streamerbot", "mock", "api", "rule", "system", "meta"] },
         "platformMessageId": {
           "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/str", "minLength": 1, "maxLength": 128 }]
         },

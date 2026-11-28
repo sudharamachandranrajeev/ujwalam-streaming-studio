@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Spoken chat (D450, docs/plan/2026-11-28-spoken-chat.md). Node stdlib only (global WebSocket, Node >= 22).
+//
+// chat.message (event core bus, after moderation) -> filter -> skip-ahead queue -> the user's Speaker.bot (WebSocket
+// Speak request). Runs inside the event core service. Settings (data/chat/spoken-chat.json + <dataDir>/spoken-chat.json,
+// see spoken-chat-settings.mjs) are read every TICK_MS, so the toggle, Mute, Skip and the word list apply while live.
+// The Speaker.bot port is the one in Settings > Chat & bots (<dataDir>/integrations.json, integrations.mjs).
+//
+// Chat text is untrusted data: it is only filtered and passed to Speaker.bot as the message string, never run, logged
+// or stored. Log lines carry counts and reason codes only.
+//
+// Speaker.bot WebSocket requests (https://speaker.bot/api/websocket/requests, read 2026-11-28):
+//   { "id": "<id>", "request": "Speak", "voice": "EventVoice", "message": "This is a test message", "badWordFilter": true }
+//   { "id": "<id>", "request": "Stop" }   stops only the current speech
+//   { "id": "<id>", "request": "Clear" }  clears pending events in the TTS queue
+// The docs give no response shape and no authentication. UNVERIFIED against a real Speaker.bot: the exact answer, and
+// what Speak does with no "voice" (sent only when the user names a voice alias). Speaker.bot does not tell us when a
+// message finished, so the next one is sent after an estimate (msPerChar per character, between minSpeakMs and
+// maxSpeakMs); Speaker.bot queues anything that arrives early.
+
+import { readIntegrations } from '../studio-ui/integrations.mjs';
+import { effectiveSettings, loadDefaults } from './spoken-chat-settings.mjs';
+
+export const TICK_MS = 250;
+const RECONNECT_MIN_MS = 2_000;
+const RECONNECT_MAX_MS = 30_000;
+const SEEN_MAX = 500;
+
+// ---- filter ----
+const COMMAND_RE = /^\s*[!/]/u;
+const LINK_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b[a-z0-9-]{2,}\.(?:com|net|org|io|gg|tv|ly|be|me|co|in|xyz|app|dev|link|live|shop|info|ru|cn)\b)/iu;
+const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/gu;
+const PHONE_RE = /\+?\d[\d\s().-]{6,}\d/gu;            // then kept only when it has at least 8 digits
+const TOKEN_RE = /\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}\b/gu; // long mixed letters+digits
+const HEX_RE = /\b[0-9a-f]{20,}\b/giu;
+const RUN_RE = /(.)\1{3,}/gu;                          // "loooool" -> "loool"
+
+const normName = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const normText = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Cuts at a word boundary at most `max` characters long (code points), no ellipsis. */
+export function cut(text, max) {
+  const cps = [...text];
+  if (cps.length <= max) return text;
+  const head = cps.slice(0, max).join('');
+  const sp = head.lastIndexOf(' ');
+  return (sp > max * 0.6 ? head.slice(0, sp) : head).trim();
+}
+
+/** Removes emails, phone-like numbers and token-like strings; collapses long letter runs and spaces. */
+export function scrub(text) {
+  return String(text)
+    .replace(EMAIL_RE, ' ')
+    .replace(TOKEN_RE, ' ')
+    .replace(HEX_RE, ' ')
+    .replace(PHONE_RE, (m) => ((m.match(/\d/g) ?? []).length >= 8 ? ' ' : m))
+    .replace(RUN_RE, '$1$1$1')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+/**
+ * A stateful filter. check(event, settings, nowMs) -> { ok: true, text, name } | { ok: false, reason }.
+ * reason: not-chat | empty | command | link | bot | word | repeat | flood
+ */
+export function createSpokenFilter() {
+  const recent = new Map();   // normalised text -> last ms
+  const perUser = new Map();  // user key -> [ms, ...] within the last minute
+  let wordsKey = null; let wordsRe = null;
+
+  function wordRe(words) {
+    const key = words.join('\u0001');
+    if (key !== wordsKey) {
+      wordsKey = key;
+      const parts = words.map((w) => w.trim()).filter(Boolean).map(escapeRe);
+      wordsRe = parts.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${parts.join('|')})(?![\\p{L}\\p{N}])`, 'iu') : null;
+    }
+    return wordsRe;
+  }
+
+  function check(ev, s, now) {
+    if (ev?.kind !== 'chat.message' || typeof ev.text !== 'string') return { ok: false, reason: 'not-chat' };
+    const raw = ev.text.trim();
+    if (!raw) return { ok: false, reason: 'empty' };
+    if (COMMAND_RE.test(raw)) return { ok: false, reason: 'command' };
+    if (LINK_RE.test(raw)) return { ok: false, reason: 'link' };
+    const name = typeof ev.user?.displayName === 'string' ? ev.user.displayName : '';
+    const bots = new Set((s.botNames ?? []).map(normName));
+    if (name && bots.has(normName(name))) return { ok: false, reason: 'bot' };
+    const re = wordRe(Array.isArray(s.words) ? s.words : []);
+    if (re && (re.test(raw) || re.test(name))) return { ok: false, reason: 'word' };
+    const text = cut(scrub(raw), s.maxChars ?? 200);
+    if (!text || !/[\p{L}\p{N}]/u.test(text)) return { ok: false, reason: 'empty' };
+
+    const windowMs = (s.repeatWindowSec ?? 60) * 1000;
+    const key = normText(text);
+    const last = recent.get(key);
+    if (last !== undefined && now - last < windowMs) return { ok: false, reason: 'repeat' };
+    const who = ev.user?.pseudoId ?? `${ev.platform}:${normName(name)}`;
+    const times = (perUser.get(who) ?? []).filter((t) => now - t < 60_000);
+    if (times.length >= (s.perUserPerMinute ?? 6)) { perUser.set(who, times); return { ok: false, reason: 'flood' }; }
+    times.push(now); perUser.set(who, times);
+    recent.set(key, now);
+    if (recent.size > SEEN_MAX) for (const [k, t] of recent) { if (now - t >= windowMs || recent.size > SEEN_MAX) recent.delete(k); else break; }
+    if (perUser.size > SEEN_MAX) perUser.delete(perUser.keys().next().value);
+    return { ok: true, text, name: scrub(name) };
+  }
+  return { check };
+}
+
+// ---- queue ----
+/** Skip-ahead queue: when full, the oldest waiting message is dropped, so speech never runs minutes behind. */
+export function createSpeechQueue() {
+  let items = []; let dropped = 0;
+  return {
+    push(item, maxBacklog) {
+      items.push(item);
+      while (items.length > Math.max(1, maxBacklog)) { items.shift(); dropped++; }
+    },
+    next: () => items.shift() ?? null,
+    clear() { const n = items.length; items = []; return n; },
+    size: () => items.length,
+    dropped: () => dropped,
+  };
+}
+
+/** The message string Speaker.bot gets: "name says: text" when nameSays is on. */
+export const spokenText = (item, s) => (s.nameSays && item.name ? `${item.name} says: ${item.text}` : item.text);
+
+/** Speak request (shape: Speaker.bot docs, see the top of this file). voice only when the user named one. */
+export function speakRequest(id, message, voice) {
+  const r = { id, request: 'Speak', message, badWordFilter: true };
+  if (typeof voice === 'string' && voice.trim()) r.voice = voice.trim();
+  return r;
+}
+
+// ---- Speaker.bot link ----
+/**
+ * Keeps one WebSocket to Speaker.bot while wanted. opts: { url() -> 'ws://127.0.0.1:port/' | null, WebSocketImpl?,
+ * now?, log? }. send(obj) -> true when written. Never throws.
+ */
+export function createSpeakerbotLink(opts) {
+  const WS = opts.WebSocketImpl ?? globalThis.WebSocket;
+  const now = opts.now ?? Date.now;
+  const log = opts.log ?? (() => {});
+  let ws = null; let open = false; let nextTry = 0; let delay = RECONNECT_MIN_MS;
+  const st = { connects: 0, failures: 0, sent: 0, answers: 0, errors: 0 };
+
+  function drop() {
+    if (ws) { try { ws.close(); } catch { /* gone */ } }
+    ws = null; open = false;
+  }
+  function ensure() {
+    if (ws || now() < nextTry || typeof WS !== 'function') return;
+    const url = opts.url();
+    if (!url) { nextTry = now() + RECONNECT_MAX_MS; return; }
+    let sock;
+    try { sock = new WS(url); } catch { st.failures++; nextTry = now() + delay; delay = Math.min(delay * 2, RECONNECT_MAX_MS); return; }
+    ws = sock;
+    sock.onopen = () => { if (ws !== sock) return; open = true; st.connects++; delay = RECONNECT_MIN_MS; log('[spoken-chat] Speaker.bot connected'); };
+    sock.onmessage = (m) => {
+      st.answers++;
+      try { const j = JSON.parse(String(m.data)); if (j && (j.status === 'error' || j.error)) st.errors++; } catch { /* not JSON: ignored */ }
+    };
+    const lost = () => {
+      if (ws !== sock) return;
+      if (open) log('[spoken-chat] Speaker.bot connection closed');
+      else st.failures++;
+      ws = null; open = false; nextTry = now() + delay; delay = Math.min(delay * 2, RECONNECT_MAX_MS);
+    };
+    sock.onclose = lost;
+    sock.onerror = lost;
+  }
+  return {
+    want(on) { if (on) ensure(); else if (ws) drop(); },
+    isOpen: () => open,
+    send(obj) {
+      if (!open || !ws) return false;
+      try { ws.send(JSON.stringify(obj)); st.sent++; return true; } catch { return false; }
+    },
+    stats: () => ({ open, ...st }),
+    close: drop,
+  };
+}
+
+/** The Speaker.bot address from Settings > Chat & bots (127.0.0.1 only). */
+export function speakerbotUrl(dataDir) {
+  try {
+    const port = readIntegrations(dataDir).value?.bots?.speakerbot?.port;
+    return Number.isInteger(port) ? `ws://127.0.0.1:${port}/` : null;
+  } catch { return null; }
+}
+
+// ---- the service part ----
+/**
+ * opts: { bus, dataDir, settings?() (test seam: returns the settings in effect), link? (test seam), url?(),
+ *         WebSocketImpl?, now?, setInterval?, clearInterval?, log? }
+ * -> { stats(), skip(), stop() }
+ */
+export function createSpokenChat(opts) {
+  const now = opts.now ?? Date.now;
+  const si = opts.setInterval ?? setInterval;
+  const ci = opts.clearInterval ?? clearInterval;
+  const log = opts.log ?? (() => {});
+  const defaults = opts.settings ? null : loadDefaults();
+  const readSettings = opts.settings ?? (() => effectiveSettings(opts.dataDir, defaults));
+  const link = opts.link ?? createSpeakerbotLink({ url: opts.url ?? (() => speakerbotUrl(opts.dataDir)), WebSocketImpl: opts.WebSocketImpl, now, log });
+  const filter = createSpokenFilter();
+  const queue = createSpeechQueue();
+  const st = { heard: 0, queued: 0, spoken: 0, skipped: 0, notSent: 0, byReason: {} };
+  let s = readSettings();
+  let active = s.enabled === true && s.muted !== true;
+  let lastSkip = s.skipSeq ?? 0;
+  let busyUntil = 0; let seq = 0; let stopped = false;
+  const rid = () => `ujw-spoken-${++seq}`;
+
+  function apply(next) {
+    const want = next.enabled === true && next.muted !== true;
+    if (active && !want) { // turned off or muted: nothing waiting is read later, and the current speech stops
+      queue.clear();
+      link.send({ id: rid(), request: 'Clear' });
+      link.send({ id: rid(), request: 'Stop' });
+      busyUntil = 0;
+      log(`[spoken-chat] ${next.enabled === true ? 'muted' : 'off'}`);
+    } else if (!active && want) log('[spoken-chat] on');
+    active = want;
+    if ((next.skipSeq ?? 0) !== lastSkip) { lastSkip = next.skipSeq ?? 0; skip(); }
+    s = next;
+  }
+
+  function skip() {
+    if (link.send({ id: rid(), request: 'Stop' })) st.skipped++;
+    busyUntil = 0;
+  }
+
+  function onChat(ev) {
+    if (stopped || !active) return;
+    st.heard++;
+    const r = filter.check(ev, s, now());
+    if (!r.ok) { st.byReason[r.reason] = (st.byReason[r.reason] ?? 0) + 1; return; }
+    queue.push({ text: r.text, name: r.name }, s.maxBacklog ?? 5);
+    st.queued++;
+  }
+
+  function tick() {
+    if (stopped) return;
+    try { apply(readSettings()); } catch { /* a bad read keeps the last settings */ }
+    link.want(active);
+    if (!active || !link.isOpen() || now() < busyUntil) return;
+    const item = queue.next();
+    if (!item) return;
+    const msg = spokenText(item, s);
+    if (link.send(speakRequest(rid(), msg, s.voice))) {
+      st.spoken++;
+      const est = [...msg].length * (s.msPerChar ?? 70);
+      busyUntil = now() + Math.min(s.maxSpeakMs ?? 15000, Math.max(s.minSpeakMs ?? 1200, est));
+    } else st.notSent++;
+  }
+
+  const unsubscribe = opts.bus.subscribe({ name: 'spoken-chat', kinds: ['chat.message'], handler: onChat });
+  const timer = si(tick, TICK_MS);
+  timer?.unref?.();
+  return {
+    tick, // test seam
+    skip,
+    stats: () => ({ active, waiting: queue.size(), droppedOld: queue.dropped(), ...st, byReason: { ...st.byReason }, link: link.stats() }),
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      ci(timer);
+      try { unsubscribe?.(); } catch { /* ignore */ }
+      link.close();
+    },
+  };
+}

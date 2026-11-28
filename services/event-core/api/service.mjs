@@ -28,6 +28,9 @@ import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createFlags } from '../../flags/index.mjs';
 import { createAudienceCounters } from '../counters.mjs';
 import { createHostLink, createLiveMarkers, loadLiveMarkerConfig } from '../live-markers.mjs';
+import { createSpokenChat } from '../spoken-chat.mjs';
+import { loadDefaults } from '../spoken-chat-settings.mjs';
+import { createFacebookComments } from '../facebook-comments.mjs';
 
 export const STALL_FILE = 'stalls.jsonl';
 export const REMOTE_FILE = 'remote.json'; // { address, port, prefixLen } of the LAN listener while it runs; no token
@@ -67,6 +70,28 @@ export function startLiveMarkers({ core, dataDir, opts, out }) {
     out(`[serve] warn: live markers not started (${String(e?.message ?? 'error').slice(0, 80)})`);
     return null;
   }
+}
+
+/** Spoken chat (D450) and Facebook Page Live comments: started only when opts.chatExtras is true (cli serve passes it
+ *  for real runs; tests and mock mode never), so nothing here ever reaches a real Speaker.bot or Meta from a test.
+ *  opts.chatExtras may also be an object of test seams: { spoken?: createSpokenChat opts, facebook?: opts | false }.
+ *  Any failure is a log line. Returns { spoken, facebook, stop() }. */
+export function startChatExtras({ core, dataDir, opts, out }) {
+  const none = { spoken: null, facebook: null, stop() {} };
+  if (!opts.chatExtras) return none;
+  const seams = typeof opts.chatExtras === 'object' ? opts.chatExtras : {};
+  let spoken = null; let facebook = null;
+  try {
+    spoken = createSpokenChat({ bus: core.bus, dataDir, log: out, ...(seams.spoken ?? {}) });
+    out('[serve] spoken chat: ready (Settings > Chat; read every 250 ms)');
+  } catch (e) { out(`[serve] warn: spoken chat not started (${String(e?.message ?? 'error').slice(0, 80)})`); }
+  if (seams.facebook !== false) {
+    try {
+      const fb = loadDefaults().facebook ?? {};
+      facebook = createFacebookComments({ core, dataDir, flags: createFlags({ dataDir }), pollSec: fb.pollSec, limit: fb.limit, log: out, ...(seams.facebook ?? {}) });
+    } catch (e) { out(`[serve] warn: Facebook comments not started (${String(e?.message ?? 'error').slice(0, 80)})`); }
+  }
+  return { spoken, facebook, stop() { spoken?.stop(); facebook?.stop(); } };
 }
 
 /** opts: { dataDir?, port?, systemPipe? (false = no system pipe), mock?, url?, allowRemote? (E8-15: ws:// to a non-loopback host), credential?, noFixtures?, noStreamerbot?, env?, limits?, chatIntervalMs?, seed?, out?(line),
@@ -176,6 +201,7 @@ export async function startService(opts = {}) {
     sb.start();
   }
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });
+  const chatExtras = startChatExtras({ core, dataDir, opts, out });
   // Audience counters (D250, flag 'live-counters'): read-only GetGlobal polls; any failure leaves them off.
   let counters = null;
   if (sb && opts.counters !== false) {
@@ -190,12 +216,13 @@ export async function startService(opts = {}) {
   return {
     core, api, tokens, dataDir, port: addr.port, apiFile: file, dataDirProtection, dataDirCreated: created,
     systemPipe: pipe, systemFile: sysFile, remoteApi, remote: remoteInfo,
-    mockStreamerbot: mockSb, streamerbot: () => sb, liveMarkers, counters, stallTracer: tracer, stallFile: tracer ? path.join(dataDir, STALL_FILE) : null,
+    mockStreamerbot: mockSb, streamerbot: () => sb, liveMarkers, chatExtras, counters, stallTracer: tracer, stallFile: tracer ? path.join(dataDir, STALL_FILE) : null,
     async stop() {
       if (stopped) return;
       stopped = true;
       if (chatTimer) clearInterval(chatTimer);
       liveMarkers?.stop();
+      chatExtras.stop();
       counters?.stop();
       sb?.stop();
       if (mockSb) await mockSb.close();

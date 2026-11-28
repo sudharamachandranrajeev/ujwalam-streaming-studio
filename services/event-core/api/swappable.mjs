@@ -37,7 +37,7 @@ import { publishApiFile, publishSystemFile, tokensFromEnv } from './discovery.mj
 import { createServiceExecutor } from './executor.mjs';
 import { createSystemPipeServer } from './pipe.mjs';
 import { createApiServer, newToken } from './server.mjs';
-import { REMOTE_FILE, STALL_DEFAULTS, STALL_FILE, stallContext, startLiveMarkers } from './service.mjs';
+import { REMOTE_FILE, STALL_DEFAULTS, STALL_FILE, stallContext, startChatExtras, startLiveMarkers } from './service.mjs';
 
 /** Streamer.bot events a standby core keeps until it is activated. Overflow is counted and reported, never silent. */
 export const STANDBY_BUFFER_MAX = 20_000;
@@ -208,7 +208,7 @@ export async function startSwappableService(opts = {}) {
   }
 
   let file = null; let pipe = null; let sysFile = null; let remoteApi = null; let remoteInfo = null;
-  let liveMarkers = null; let counters = null;
+  let liveMarkers = null; let counters = null; let chatExtras = null;
   startIngest(); // in standby too: connected and buffering, so nothing is missed while the old core hands over
 
   async function activate({ idFloor = null, live = null, remotePort = null } = {}) {
@@ -257,6 +257,7 @@ export async function startSwappableService(opts = {}) {
     }
     if (!sb) startIngest(); // activated again after a hand-over (restore path): ingest had stopped
     liveMarkers = startLiveMarkers({ core: c, dataDir, opts, out });
+    chatExtras = startChatExtras({ core: c, dataDir, opts, out });
     if (sb && opts.counters !== false) {
       try {
         counters = createAudienceCounters({ core: c, readGlobal: (n) => sb.readGlobal(n), flags: opts.counters?.flags ?? createFlags({ dataDir }), config: opts.counters?.config, log: out });
@@ -275,6 +276,7 @@ export async function startSwappableService(opts = {}) {
     drainUnpaced = true;
     await drain; // a late replay finishes first (finite now: ingest has stopped), so its events reach the streams below
     liveMarkers?.stop(); liveMarkers = null;
+    chatExtras?.stop(); chatExtras = null;
     counters?.stop(); counters = null;
     const g = core.actions?.state();
     const live = g ? { liveState: g.liveState, panic: g.panic === true } : null;
@@ -311,6 +313,7 @@ export async function startSwappableService(opts = {}) {
       stopped = true;
       if (chatTimer) clearInterval(chatTimer);
       liveMarkers?.stop();
+      chatExtras?.stop();
       counters?.stop();
       sb?.stop();
       drainUnpaced = true;
