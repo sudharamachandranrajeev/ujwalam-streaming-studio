@@ -22,7 +22,7 @@ import { addFacebook, loadFacebookAddon, writeFacebookPlan } from '../services/o
 import { keyFreshness } from '../services/outputs/instagram.mjs';
 import { parseInstagramPaste, splitStreamUrl } from '../services/outputs/stream-url.mjs';
 import { createFacebookLive } from '../services/posting/facebook-live.mjs';
-import { applyExtras, createLiveExtras, readExtras, writeExtras } from '../services/studio-ui/live-extras-routes.mjs';
+import { applyExtras, createLiveExtras, facebookSkipText, readExtras, writeExtras } from '../services/studio-ui/live-extras-routes.mjs';
 import { planFile } from '../app/host/lib/outputs-plan.mjs';
 import { ALPHA_LIVE_PLAN, livePlanFile } from '../services/studio-ui/stream-apply.mjs';
 import { planForStart } from '../services/studio-ui/launch.mjs';
@@ -275,7 +275,7 @@ describe('Go live ticks and cards', () => {
     assert.deepEqual([server.peek(), key.peek()], [null, null], 'one-time key deleted at stream end');
   });
 
-  test('beforeStart: Instagram ticked without a paste refuses; Facebook ticked makes the video, a failed start ends it', async () => {
+  test('beforeStart: Instagram without a paste or a failing Facebook is skipped, never blocks; Facebook ticked makes the video, a failed start ends it', async () => {
     const g = await fakeGraph();
     try {
       const d = mk();
@@ -284,20 +284,36 @@ describe('Go live ticks and cards', () => {
       const ex = createLiveExtras({ dataDir: d, facebookOn: () => true, instagramOn: () => true, facebook: fb, igServerStore: memStore(), igKeyStore: memStore(), templateText: () => ({ title: 'Ranked grind', description: 'd' }) });
       const planned = ['youtube-h', 'facebook', 'instagram'];
       writeExtras(d, { facebook: false, instagram: true });
-      const refused = await ex.beforeStart({ sinks: null, planned });
-      assert.deepEqual([refused.ok, refused.reason], [false, 'instagram-key-missing']);
+      // D451 (release 1.0 phase 2): the other outputs go live, Instagram is taken out with one plain sentence.
+      const igSkipped = await ex.beforeStart({ sinks: null, planned });
+      assert.equal(igSkipped.ok, true);
+      assert.deepEqual(igSkipped.sinks, ['youtube-h']);
+      assert.deepEqual(igSkipped.skipped.map((s) => s.reason), ['instagram-key-missing']);
+      assert.match(igSkipped.skipped[0].text, /^Instagram skipped: /);
       writeExtras(d, { facebook: true, instagram: false });
       const okStart = await ex.beforeStart({ sinks: null, planned });
-      assert.deepEqual(okStart, { ok: true, sinks: ['youtube-h', 'facebook'] });
+      assert.deepEqual(okStart, { ok: true, sinks: ['youtube-h', 'facebook'], skipped: [] });
       assert.equal(g.calls.find((c) => c.path.endsWith('/live_videos')).q.title, 'Ranked grind');
       assert.ok(stores.keyStore.peek());
       await ex.startFailed();
       assert.equal(stores.keyStore.peek(), null);
       assert.equal(g.ended.size, 1);
       g.setFailCreate(200);
-      const fbRefused = await ex.beforeStart({ sinks: null, planned });
-      assert.deepEqual([fbRefused.ok, fbRefused.reason], [false, 'facebook-live-failed']);
-      assert.match(fbRefused.detail, /Untick Facebook/);
+      const fbSkipped = await ex.beforeStart({ sinks: null, planned });
+      assert.equal(fbSkipped.ok, true);
+      assert.deepEqual(fbSkipped.sinks, ['youtube-h']);
+      assert.deepEqual(fbSkipped.skipped.map((s) => s.reason), ['facebook-live-failed']);
+      assert.match(fbSkipped.skipped[0].text, /^Facebook skipped: [^.]+(\.|$)/);
+      assert.equal(stores.keyStore.peek(), null, 'no Facebook stream key is left behind');
+      // Both failing at once: both skipped, YouTube still goes.
+      writeExtras(d, { facebook: true, instagram: true });
+      const both = await ex.beforeStart({ sinks: ['youtube-h', 'facebook', 'instagram'], planned });
+      assert.deepEqual([both.ok, both.sinks, both.skipped.map((s) => s.id).sort()], [true, ['youtube-h'], ['facebook', 'instagram']]);
     } finally { g.close(); }
   });
+});
+
+test('facebookSkipText: one plain sentence per Facebook error, a fallback for the rest', () => {
+  assert.equal(facebookSkipText('not-permitted'), 'Facebook skipped: Connect again in Settings > Posting & growth and allow going live on your Page.');
+  for (const c of ['not-connected', 'reauth-needed', 'no-page', 'rate-limited', 'network-error', 'graph-error', 'nonsense']) assert.match(facebookSkipText(c), /^Facebook skipped: /);
 });

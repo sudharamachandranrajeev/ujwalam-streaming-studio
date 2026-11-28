@@ -132,6 +132,12 @@ export const LIMITS = Object.freeze({
   statusPollMs: 1_000,
   pendingMax: 8,
   pendingTtlMs: 30_000,
+  // D451 (release 1.0 phase 2): an open confirm box keeps its record alive (POST /ui/api/confirm/keep), at most this long in all.
+  pendingKeepMaxMs: 600_000,
+  // How long the studio waits for a stream.start answer (Store.qml startWaitMs; a structure test keeps them equal). Every
+  // step on the server is bounded by its own timeout (launcher authority 10 s, host RPC 30 s, each YouTube HTTP request
+  // 15 s, Facebook Graph requests); this is the studio's existing long-action cap (ApiClient::LONG_TIMEOUT_MS).
+  startWaitMs: 150_000,
   loadRetryMs: [1000, 2000, 4000], // project.load right after record.stop can answer -32009 under load
 });
 
@@ -1536,7 +1542,7 @@ export function createStudioServer(opts) {
     for (const [id, p] of pending) if (p.expiresAt <= t) pending.delete(id);
     if (pending.size >= limits.pendingMax) return null;
     const id = newId(16);
-    pending.set(id, { ...rec, expiresAt: t + limits.pendingTtlMs });
+    pending.set(id, { ...rec, bornAt: t, expiresAt: t + limits.pendingTtlMs });
     return id;
   }
   // No phrase (D332): the page shows the summary (and the readiness list) with one button.
@@ -1678,7 +1684,7 @@ export function createStudioServer(opts) {
     const s = sessions.get(sid);
     const route = url.pathname;
     if (req.method === 'GET' && route === '/ui/api/session') {
-      return json(res, 200, { csrf: s.csrf, host: host.describe(), core: core.describe(), limits: { confirmTtlMs: limits.pendingTtlMs } });
+      return json(res, 200, { csrf: s.csrf, host: host.describe(), core: core.describe(), limits: { confirmTtlMs: limits.pendingTtlMs, startWaitMs: limits.startWaitMs } });
     }
     if (req.method === 'GET' && route === '/ui/api/status') return json(res, 200, lastSnapshot ?? await snapshot());
     if (req.method === 'GET' && route === '/ui/api/events') return sse(req, res);
@@ -2315,6 +2321,17 @@ export function createStudioServer(opts) {
       const params = { project: lastImport.project, bases: lastImport.bases, ...(body.skipUnavailable === true ? { skipUnavailable: true } : {}) };
       return runAction({ kind: 'host', summary: 'Load the imported project into the studio (replaces the current scenes)', method: 'project.load', params, countsOnly: true }, res);
     }
+    // D451 (release 1.0 phase 2): the confirm box is open; its record stays valid for another pendingTtlMs (no expiry while the
+    // user reads it), up to pendingKeepMaxMs after it was made. { pendingId } only.
+    if (route === '/ui/api/confirm/keep') {
+      const p = typeof body.pendingId === 'string' ? pending.get(body.pendingId) : undefined;
+      if (Object.keys(body).some((k) => k !== 'pendingId')) return json(res, 400, { error: 'bad-params' });
+      const t = now();
+      if (!p || p.expiresAt <= t) { pending.delete(body.pendingId); return json(res, 410, { error: 'expired-or-unknown' }); }
+      const keep = limits.pendingKeepMaxMs ?? LIMITS.pendingKeepMaxMs;
+      p.expiresAt = Math.min(t + limits.pendingTtlMs, (p.bornAt ?? t) + keep);
+      return json(res, 200, { expiresAt: p.expiresAt });
+    }
     if (route === '/ui/api/confirm' || route === '/ui/api/cancel') {
       const p = typeof body.pendingId === 'string' ? pending.get(body.pendingId) : undefined;
       if (!p || p.expiresAt <= now()) { pending.delete(body.pendingId); return json(res, 410, { error: 'expired-or-unknown' }); }
@@ -2441,11 +2458,17 @@ export function createStudioServer(opts) {
         // D447: the Go live Facebook and Instagram ticks decide whether those sinks are in this start; with Facebook in it,
         // its live video is made now (server address and key to Credential Manager for this broadcast; ended again in
         // finally when the start is not accepted).
+        let extrasSkipped = [];
         if (p.method === 'stream.start' && liveExtras && (facebookOn() || instagramOn())) {
           let planned = null;
           try { const st = await host.call('outputs.status', {}); planned = Array.isArray(st?.sinks) ? st.sinks.filter((s) => s && s.kind === 'stream').map((s) => String(s.id)) : null; } catch { planned = null; }
           const ex = await liveExtras.beforeStart({ sinks: Array.isArray(callParams?.sinks) ? callParams.sinks : null, planned });
           if (!ex.ok) return json(res, 200, { verdict: 'refuse', reason: ex.reason, detail: ex.detail });
+          // D451 (release 1.0 phase 2): a failing Facebook / Instagram extra is skipped, never a refusal of the whole start.
+          extrasSkipped = Array.isArray(ex.skipped) ? ex.skipped : [];
+          if (Array.isArray(ex.sinks) && !ex.sinks.length && extrasSkipped.length) {
+            return json(res, 200, { verdict: 'refuse', reason: 'extras-skipped-nothing-left', detail: `${extrasSkipped.map((s) => s.text).join(' ')} No other output is switched on, so nothing went live.` });
+          }
           if (Array.isArray(ex.sinks)) {
             if (!ex.sinks.length) return json(res, 200, { verdict: 'refuse', reason: 'no-outputs-enabled', detail: 'No output is switched on. Switch one on in the Outputs panel or Settings > Stream.' });
             callParams = { ...(callParams ?? {}), sinks: ex.sinks };
@@ -2497,13 +2520,14 @@ export function createStudioServer(opts) {
         if (p.method === 'stream.stop' && liveExtras && (!Array.isArray(p.params?.sinks) || p.params.sinks.some((s) => s === 'facebook' || s === 'instagram'))) await liveExtras.streamEnded(); // D447
         if (p.method === 'stream.start' && liveExtras) liveExtras.startAccepted();
         if (p.method === 'record.start' || p.method === 'record.stop') recordLive.handOff();
-        const warning = [p.warning, recordWarning].filter(Boolean).join(' ') || null;
+        const warning = [p.warning, recordWarning, ...extrasSkipped.map((s) => s.text)].filter(Boolean).join(' ') || null;
         // A layout change confirmed while live autosaves like an instant one (P5b).
         const saved = HOST_CALLS[p.method]?.liveConfirm && projectSync && host.describe().kind === 'host' ? projectSync.record(p.method, syncParams(p.method, p.params, out)) : false;
         ytKept = true;
         // D388: the events this accepted start made are the outputs' current events (youtube-live.json); a write failure never touches the stream.
         if (ytMade.length) { try { setYtLive(opts.dataDir, ytMade.map((e) => ({ output: e.output, broadcastId: e.broadcastId, title: e.title })), new Date(now()).toISOString()); } catch { log('[studio-ui] WARNING: the current YouTube events could not be written'); } }
         return json(res, 200, { verdict: 'allow', result: p.countsOnly ? countsOnly(out) : (out ?? null), ...(saved ? { saved: 'pending' } : {}), ...(warning ? { warning } : {}), ...(p.readinessOverride ? { override: true, overrideLogged: overrideLogged === true } : {}),
+          ...(extrasSkipped.length ? { skipped: extrasSkipped.map((s) => ({ id: s.id, reason: s.reason, text: s.text })) } : {}),
           ...(ytMade.length ? { youtubeEvents: ytMade.map((e) => ({ output: e.output, title: e.title, warnings: e.warnings })) } : {}) });
         } finally {
           // D386: a start refused, stopped meanwhile or failed at the host: its new YouTube events go again (best effort).

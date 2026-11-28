@@ -292,6 +292,8 @@ export function createYoutubeEvents(opts = {}) {
 
   // ---- D389: the Go live chooser's lists and the three new ways to get an event ----
   const LIVE_NOW = new Set(['live', 'liveStarting', 'testing', 'testStarting']);
+  /** lifeCycleStatus values of an event that can still go live (YouTube Live API liveBroadcasts status). */
+  const USABLE_LIFE = new Set(['created', 'ready', 'testStarting', 'testing', 'liveStarting', 'live']);
   const lifeOf = (b) => (typeof b?.status?.lifeCycleStatus === 'string' && /^[A-Za-z]{1,32}$/.test(b.status.lifeCycleStatus) ? b.status.lifeCycleStatus : null);
   const whenOf = (b) => isoOrNull(b?.snippet?.actualStartTime) ?? isoOrNull(b?.snippet?.scheduledStartTime) ?? isoOrNull(b?.snippet?.publishedAt);
   /** One list of the channel's broadcasts by status, newest first. pages > 1 follows nextPageToken (1 unit a page, 50 a
@@ -317,7 +319,9 @@ export function createYoutubeEvents(opts = {}) {
   async function chooserLists() {
     const [up, act, done] = await Promise.all([listByStatus('upcoming'), listByStatus('active'), listByStatus('completed', COMPLETED_PAGES)]);
     const seen = new Set();
-    const existing = [...act, ...up].filter((b) => !seen.has(b.id) && seen.add(b.id) && b.lifeCycle !== 'complete' && b.lifeCycle !== 'revoked');
+    // D451 (release 1.0 phase 2): only upcoming or running events (allowlist of lifeCycleStatus); an ended, revoked or unknown
+    // state is never offered (it failed at Go live with youtube-event-ended).
+    const existing = [...act, ...up].filter((b) => !seen.has(b.id) && seen.add(b.id) && USABLE_LIFE.has(b.lifeCycle));
     existing.sort((a, b) => (b.when ?? '').localeCompare(a.when ?? ''));
     return { existing, past: done.map(({ lifeCycle, ...b }) => b) };
   }

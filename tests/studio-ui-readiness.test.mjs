@@ -10,8 +10,9 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
-import { createStudioServer } from '../services/studio-ui/server.mjs';
+import { createStudioServer, LIMITS } from '../services/studio-ui/server.mjs';
 import { createFlags } from '../services/flags/index.mjs';
+import { writeExtras } from '../services/studio-ui/live-extras-routes.mjs';
 import {
   ITEMS, OVERRIDE_LOG, createReadiness, readinessDeadlineMs, credentialFacts, loadReadinessConfig, logOverride, planTargets,
   readinessSummary, runReadiness, schemeOf,
@@ -504,7 +505,8 @@ async function bootS(opts) {
   const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
   let runs = 0;
   const readiness = { config: { ...CONFIG, goLiveMaxAgeMs: 0, endAll: { waitMs: 2000, pollMs: 20 } }, run: async () => { runs++; if (opts.gate) await opts.gate; return opts.result; } };
-  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30 } });
+  if (opts.extras) writeExtras(dataDir, opts.extras);
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30, ...(opts.limits ?? {}) }, ...(opts.now ? { now: opts.now } : {}), ...(opts.instagramLive ? { instagramLive: true } : {}) });
   servers.push(srv);
   const { port } = await srv.listen();
   if (live) await new Promise((r) => setTimeout(r, 150)); // one status poll: the server knows it is live
@@ -635,5 +637,66 @@ describe('server: End all streams', () => {
     const c = await bootS({ flagOn: false, result: WARN, outputsSeq: [st('stopped', 'stopped')] });
     const ok = (await c.post('/ui/api/streams/end-all', {})).json();
     assert.deepEqual([ok.verdict, ok.endAll.allStopped, ok.endAll.recording], ['allow', true, false]);
+  });
+});
+
+// D451 (release 1.0 phase 2, 2026-11-28 stream): a failing extra never blocks the start; the confirm box does not expire.
+describe('server: Go live never blocked by an extra; the held action stays valid while open', () => {
+  test('Instagram ticked without a pasted key: the start goes live without it and says so in one sentence', async () => {
+    const st = { sinks: [{ id: 'youtube-h', kind: 'stream', state: 'idle' }, { id: 'instagram', kind: 'stream', state: 'idle' }] };
+    const c = await bootS({ flagOn: false, instagramLive: true, extras: { facebook: false, instagram: true }, outputsSeq: [st] });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.equal(r.verdict, 'allow');
+    const start = c.calls.find(([m]) => m === 'stream.start');
+    assert.deepEqual(start[1].sinks, ['youtube-h'], 'Instagram taken out, YouTube kept');
+    assert.deepEqual(r.skipped.map((s) => s.id), ['instagram']);
+    assert.match(r.warning, /Instagram skipped: /);
+  });
+
+  test('only the failing extra was switched on: refused with the reason, nothing sent to the host', async () => {
+    const st = { sinks: [{ id: 'instagram', kind: 'stream', state: 'idle' }] };
+    const c = await bootS({ flagOn: false, instagramLive: true, extras: { facebook: false, instagram: true }, outputsSeq: [st] });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    assert.deepEqual([r.verdict, r.reason], ['refuse', 'extras-skipped-nothing-left']);
+    assert.match(r.detail, /^Instagram skipped: .*nothing went live\.$/);
+    assert.ok(!c.calls.some(([m]) => m === 'stream.start'));
+  });
+
+  test('confirm/keep: an open box keeps its held action past the 30 s limit, up to the cap; then it expires', async () => {
+    let t = 1_000_000;
+    const c = await bootS({ result: FAIL, now: () => t, limits: { pendingTtlMs: 30_000, pendingKeepMaxMs: 120_000 } });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    const id = r.pending.pendingId;
+    for (let i = 0; i < 5; i++) { t += 20_000; assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 200); }
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id, x: 1 })).status, 400, 'pendingId only');
+    t += 25_000; // 125 s since it was made: kept to 120 s at most
+    assert.equal((await c.post('/ui/api/confirm/keep', { pendingId: id })).status, 410);
+    assert.equal((await c.post('/ui/api/confirm', { pendingId: id })).status, 410);
+  });
+
+  test('confirm/keep, then Go live anyway 100 s later: it still goes live (the 2026-11-28 "expired-or-unknown")', async () => {
+    let t = 2_000_000;
+    const c = await bootS({ result: FAIL, now: () => t });
+    const r = (await c.post('/ui/api/host', { method: 'stream.start' })).json();
+    for (let i = 0; i < 10; i++) { t += 10_000; await c.post('/ui/api/confirm/keep', { pendingId: r.pending.pendingId }); }
+    const ok = (await c.post('/ui/api/confirm', { pendingId: r.pending.pendingId })).json();
+    assert.equal(ok.verdict, 'allow');
+    assert.ok(c.calls.some(([m]) => m === 'stream.start'));
+  });
+
+  test('the studio waits as long as the server allows for a start (Store.qml startWaitMs = LIMITS.startWaitMs; ConfirmDialog keeps alive)', () => {
+    const store = readFileSync(path.join(REPO, 'app', 'studio', 'qml', 'Store.qml'), 'utf8');
+    const m = /readonly property int startWaitMs: (\d+)/.exec(store);
+    assert.ok(m, 'Store.qml startWaitMs');
+    assert.equal(Number(m[1]), LIMITS.startWaitMs);
+    assert.match(store, /method === "stream\.start" \? startWaitMs : 0\)/);
+    assert.match(store, /}, startWaitMs\); \/\/ a held action may be "Go live anyway"/);
+    const hdr = readFileSync(path.join(REPO, 'app', 'studio', 'src', 'api_client.h'), 'utf8');
+    const cap = Number(/LONG_TIMEOUT_MS = (\d+)/.exec(hdr)[1]);
+    assert.ok(LIMITS.startWaitMs <= cap, 'within the ApiClient cap');
+    const dlg = readFileSync(path.join(REPO, 'app', 'studio', 'qml', 'ConfirmDialog.qml'), 'utf8');
+    const iv = Number(/objectName: "confirmKeep"\s+interval: (\d+)/.exec(dlg)[1]);
+    assert.ok(iv < LIMITS.pendingTtlMs / 2, 'keeps alive well inside the TTL');
+    assert.match(dlg, /ui\/api\/confirm\/keep/);
   });
 });

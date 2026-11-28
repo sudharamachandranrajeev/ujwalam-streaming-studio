@@ -25,7 +25,8 @@ public:
 	Q_INVOKABLE void get(const QString &route, const QJSValue &done);
 	// timeoutMs (optional): a longer wait for one POST (ApiClient::post, capped at 150 s); 0 = the usual 10 s.
 	Q_INVOKABLE void post(const QString &route, const QJSValue &body, const QJSValue &done, int timeoutMs = 0);
-	Q_INVOKABLE void host(const QString &method, const QJSValue &params, const QJSValue &done);
+	// timeoutMs (optional): as for post; Store.qml gives stream.start the server's start limit (limits.startWaitMs).
+	Q_INVOKABLE void host(const QString &method, const QJSValue &params, const QJSValue &done, int timeoutMs = 0);
 	// One line on stdout for the launcher and tests (the widget studio's printf lines, same text).
 	Q_INVOKABLE void log(const QString &line);
 	// Settings > Folders "Choose...": the Windows folder picker (no Qt Quick Dialogs module to ship). "" when cancelled.
