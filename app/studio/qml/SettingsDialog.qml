@@ -43,7 +43,7 @@ Dialog {
         "Stream": "stream bitrate resolution quality youtube twitch kick output encoder",
         "Transitions": "transitions scene change fade cut stinger",
         "Connections": "connections sign in account key youtube twitch kick",
-        "Chat & bots": "chat bots streamer.bot speaker.bot integrations",
+        "Chat & bots": "chat bots streamer.bot speaker.bot integrations spoken chat speech voice read aloud",
         "Editing": "editing scenes layers effects mixer",
         "Preview": "preview snap drag mouse move layers",
         "Clips": "clips reels record live matches top 3 kills length opening teaser transition",
@@ -143,6 +143,7 @@ Dialog {
             if (fok && Array.isArray(fb.flags)) store.takeFlags(fb.flags);
             if (store.flags["posting"] === true) postPg.load();
             if (store.flags["integrations"] === true) chatPg.load();
+            chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
             if (store.flags["stream-settings"] === true) streamPg.load(); // in step with the settings, not after them
             if (store.flags["stream-settings"] === true && store.flags["transitions"] === true) transPg.load();
             Api.get("ui/api/settings", (ok, b, err) => {
@@ -697,7 +698,7 @@ Dialog {
                 anchors.fill: parent
                 title: "Chat & bots"
                 pageId: "chat"
-                lead: !dlg.flagOn("integrations") ? "Switch on " + dlg.flagLabel("integrations") + " below and click Save to use these settings." : ""
+                lead: !dlg.flagOn("integrations") ? "Switch on " + dlg.flagLabel("integrations") + " below and click Save to use the bot ports and remote connections." : ""
                 SettingsChat { id: chatPg; box: dlg }
             }
 
@@ -965,6 +966,7 @@ Dialog {
             transitionsPage: transPg.active ? transPg.probe() : null,
             postingPage: postPg.active ? postPg.probe() : null,
             integrationsPage: chatPg.active ? chatPg.probe() : null,
+            spokenChat: chatPg.probe(), // D450: the Spoken chat card (always shown)
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
         };
@@ -1006,6 +1008,7 @@ Dialog {
         if (p[0].startsWith("stream-")) return streamPg.active && streamPg.probeAction(p);
         if (p[0].startsWith("tr-")) return transPg.active && transPg.probeAction(p);
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);
+        if (p[0].startsWith("int-spoken")) return chatPg.probeAction(p); // D450: not behind the integrations flag
         if (p[0].startsWith("int-")) return chatPg.active && chatPg.probeAction(p);
         if (p[0].startsWith("conn-")) return connPg.active && connPg.probeAction(p);
         switch (p[0]) {

@@ -29,6 +29,77 @@ Column {
     property string spStatus: "Not tested"
     property string info: ""
 
+    // ---- Spoken chat (D450): not behind the integrations flag; each change is sent on the click (applies while live) ----
+    property bool spLoaded: false
+    property int spGen: 0
+    property bool spOn: false
+    property bool spMuted: false
+    property bool spNameSays: false
+    property string spVoice: ""
+    property string spWords: ""            // the word list as typed: comma separated
+    property var spStrip: null             // true | false | null (no project)
+    property string spInfo: ""
+
+    function loadSpoken() {
+        const g = ++spGen;
+        Api.get("ui/api/spoken-chat", (ok, b, err) => {
+            if (g !== spGen) return;
+            if (!ok) { spInfo = "Spoken chat not available: " + err; return }
+            const v = b.value || ({});
+            spOn = v.enabled === true;
+            spMuted = v.muted === true;
+            spNameSays = v.nameSays === true;
+            spVoice = typeof v.voice === "string" ? v.voice : "";
+            spWords = Array.isArray(v.words) ? v.words.join(", ") : "";
+            spStrip = b.strip === true ? true : b.strip === false ? false : null;
+            spInfo = b.corrupt === true ? "The saved spoken chat file could not be read; the defaults are used." : "";
+            spLoaded = true;
+        });
+    }
+    function sendSpoken(value, done) {
+        if (!spLoaded) return false;
+        const g = spGen;
+        Api.post("ui/api/spoken-chat", { value: value }, (ok, b, err) => {
+            if (g !== spGen) return;
+            if (!ok) { spInfo = "Not saved: " + (problemsText(b && b.problems) || err); loadSpoken(); return }
+            if (b.strip === "added") { spStrip = true; spInfo = "The Spoken chat strip was added to the mixer." }
+            else if (b.strip === "there") spStrip = true;
+            else if (b.strip === "not-added") spInfo = "Start Speaker.bot, then click Add Spoken chat strip so viewers hear it.";
+            if (done) done(b);
+        });
+        return true;
+    }
+    function setSpokenOn(on) { if (!spLoaded) return false; spOn = on; if (on) spInfo = ""; return sendSpoken({ enabled: on }) }
+    function setNameSays(on) { if (!spLoaded) return false; spNameSays = on; return sendSpoken({ nameSays: on }) }
+    function setVoice(v) { if (!spLoaded) return false; spVoice = String(v).trim(); return sendSpoken({ voice: spVoice }) }
+    function setWords(txt) {
+        if (!spLoaded) return false;
+        const list = String(txt).split(",").map(s => s.trim()).filter(s => s !== "");
+        spWords = list.join(", ");
+        return sendSpoken({ words: list });
+    }
+    function setSpeechMuted(on) {
+        if (!spLoaded) return false;
+        spMuted = on;
+        Api.post("ui/api/spoken-chat/mute", { on: on }, (ok, b, err) => { if (!ok) { spInfo = "Mute speech not done: " + err; loadSpoken() } });
+        return true;
+    }
+    function skipSpeech() {
+        if (!spLoaded) return false;
+        Api.post("ui/api/spoken-chat/skip", {}, (ok, b, err) => { if (!ok) spInfo = "Skip not done: " + err });
+        return true;
+    }
+    function addStrip() {
+        if (!spLoaded) return false;
+        const g = spGen;
+        Api.post("ui/api/spoken-chat/strip", {}, (ok, b, err) => {
+            if (g !== spGen) return;
+            if (!ok) { spInfo = (b && b.text) ? b.text : "Strip not added: " + err; return }
+            spStrip = true;
+            spInfo = b.existed === true ? "The Spoken chat strip is in the mixer already." : "The Spoken chat strip was added to the mixer.";
+        });
+        return true;
+    }
     readonly property bool active: box.ready && box.flagOn("integrations")
     readonly property var addrModel: {
         const m = [{ value: "", text: "Automatic (first home network address)" }];
@@ -45,8 +116,6 @@ Column {
     }
 
     onActiveChanged: { if (!active) reset(); else if (!started) load() }
-    visible: active
-    enabled: loaded
 
     function problemsText(arr) { return (arr || []).map(p => p.text).join("; ") }
     function clampPort(n) { return Math.max(1024, Math.min(65535, typeof n === "number" && !isNaN(n) ? Math.round(n) : 1024)) }
@@ -177,7 +246,67 @@ Column {
     }
 
     UCard {
+        title: "SPOKEN CHAT"
+        enabled: ch.spLoaded
+        USwitch {
+            id: spSw
+            objectName: "spokenChat"
+            width: parent.width
+            text: ch.spOn ? "Spoken chat: on" : "Spoken chat: off"
+            checked: ch.spOn
+            onToggled: ch.setSpokenOn(checked)
+            Binding { target: spSw; property: "checked"; value: ch.spOn }
+        }
+        Quiet {
+            text: "Reads every chat message from YouTube, Twitch, Kick and Facebook out loud through your Speaker.bot, one at a time. "
+                + "Links, !commands, bot accounts, repeats and floods are skipped, long messages are cut, and emails, phone numbers "
+                + "and codes are never read. When chat is fast the oldest waiting messages are dropped, so speech never runs behind. "
+                + "Speaker.bot must be running with its WebSocket server on (port in the Speaker.bot card). Works while live."
+        }
+        Row {
+            spacing: Theme.sp.m
+            UButton { objectName: "spokenSkip"; text: "Skip"; enabled: ch.spOn; tip: "Stop the message being read now and go to the next one"; onClicked: ch.skipSpeech() }
+            UToggle { objectName: "spokenMute"; text: checked ? "Speech muted" : "Mute speech"; enabled: ch.spOn; checked: ch.spMuted; onClicked: ch.setSpeechMuted(checked) }
+        }
+        USwitch {
+            id: nsSw
+            objectName: "spokenNameSays"
+            width: parent.width
+            text: ch.spNameSays ? "Say the name first (\"name says: message\"): on" : "Say the name first (\"name says: message\"): off"
+            checked: ch.spNameSays
+            onToggled: ch.setNameSays(checked)
+            Binding { target: nsSw; property: "checked"; value: ch.spNameSays }
+        }
+        Flow {
+            width: parent.width
+            spacing: Theme.sp.l
+            Field {
+                label: "Speaker.bot voice name (empty = its default):"
+                width: 330
+                UField { objectName: "spokenVoice"; width: parent.width; label: "Voice name"; text: ch.spVoice; onEditingFinished: if (text.trim() !== ch.spVoice) ch.setVoice(text) }
+            }
+            Field {
+                label: "Words to skip (comma separated):"
+                width: 330
+                UField { objectName: "spokenWords"; width: parent.width; label: "Words to skip"; text: ch.spWords; onEditingFinished: if (text !== ch.spWords) ch.setWords(text) }
+            }
+        }
+        Row {
+            spacing: Theme.sp.m
+            UButton { objectName: "spokenStrip"; text: "Add Spoken chat strip"; enabled: ch.spStrip !== true; onClicked: ch.addStrip() }
+            Words {
+                objectName: "spokenStripState"
+                anchors.verticalCenter: parent.verticalCenter
+                text: ch.spStrip === true ? "In the mixer: viewers hear the voice." : ch.spStrip === false ? "Not in the mixer yet: viewers do not hear it." : "No project open."
+            }
+        }
+        Quiet { objectName: "spokenInfo"; visible: text !== ""; text: ch.spInfo }
+    }
+
+    UCard {
         title: "STREAMER.BOT"
+        visible: ch.active
+        enabled: ch.loaded
         Flow {
             width: parent.width
             spacing: Theme.sp.l
@@ -200,6 +329,8 @@ Column {
 
     UCard {
         title: "SPEAKER.BOT"
+        visible: ch.active
+        enabled: ch.loaded
         Flow {
             width: parent.width
             spacing: Theme.sp.l
@@ -222,6 +353,8 @@ Column {
 
     UCard {
         title: "REMOTE CONNECTIONS"
+        visible: ch.active
+        enabled: ch.loaded
         USwitch {
             id: remSw
             objectName: "integrationsRemote"
@@ -256,13 +389,19 @@ Column {
     // ---- probe (tests): the same names and values as the widget page's probe ----
     function probe() {
         return { loaded: loaded, streamerbotPort: sbPort, speakerbotPort: spPort, streamerbotStatus: sbStatus, speakerbotStatus: spStatus,
-            remote: remote, remoteInfo: info, address: address, dirty: dirty };
+            remote: remote, remoteInfo: info, address: address, dirty: dirty,
+            spokenLoaded: spLoaded, spokenOn: spOn, spokenMuted: spMuted, spokenNameSays: spNameSays, spokenStrip: spStrip, spokenInfo: spInfo };
     }
 
     // int-test:<streamerbot|speakerbot> | int-remote:<on|off>   (the widget's names; int-port is new, for the range)
+    // int-spoken:<on|off> | int-spoken-mute:<on|off> | int-spoken-skip | int-spoken-strip (D450; not behind the integrations flag)
     function probeAction(p) {
-        if (!loaded) return false;
         const a = p[0], arg = p[1];
+        if (a === "int-spoken" && (arg === "on" || arg === "off")) return setSpokenOn(arg === "on");
+        if (a === "int-spoken-mute" && (arg === "on" || arg === "off")) return setSpeechMuted(arg === "on");
+        if (a === "int-spoken-skip") return skipSpeech();
+        if (a === "int-spoken-strip") return addStrip();
+        if (!loaded) return false;
         if (a === "int-test" && (arg === "streamerbot" || arg === "speakerbot")) return test(arg);
         if (a === "int-remote" && (arg === "on" || arg === "off")) return setRemote(arg === "on");
         if (a === "int-port" && p.length === 3 && (arg === "streamerbot" || arg === "speakerbot")) {

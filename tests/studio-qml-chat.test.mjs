@@ -151,7 +151,7 @@ describe('QML studio Settings > Chat & bots (headless probe)', { skip }, () => {
     assert.equal(node(r.p, 'integrationsRemote')?.visible ?? false, false);
     assert.equal(exists(r.saved()), false);
     const lead = node(r.p, 'settingsLead:Chat & bots');
-    assert.match(lead.text, /^Switch on .+ below and click Save to use these settings\.$/);
+    assert.match(lead.text, /^Switch on .+ below and click Save to use the bot ports and remote connections\.$/);
     assert.doesNotMatch(lead.text, /classic studio window/);
   });
 
@@ -187,5 +187,32 @@ describe('QML studio Settings > Chat & bots (headless probe)', { skip }, () => {
     assert.deepEqual([k.s.settings.unsavedOpen, k.s.settings.dirty], [true, true]);
     const sv = await probe({ actions: [...open, ...WAIT, 'int-remote:on', ...WAIT, 'settings-cancel', 'settings-unsaved:save'], ms: 12000 });
     assert.equal(JSON.parse(readFileSync(sv.saved(), 'utf8')).remote.enabled, true, 'Save changes writes it');
+  });
+  // ---- Spoken chat (D450): its own card, not behind the integrations flag; each click is saved at once ----
+  const spoken = (dataDir) => { try { return JSON.parse(readFileSync(path.join(dataDir, 'spoken-chat.json'), 'utf8')); } catch { return null; } };
+  test('Spoken chat ships on; the switch, Mute speech and Skip save at once, also with the integrations flag off', async () => {
+    const r = await probe({ actions: [...open, ...WAIT, 'int-spoken:off', ...WAIT, 'int-spoken:on', 'int-spoken-mute:on', 'int-spoken-skip', ...WAIT, ...WAIT], flagIds: [], ms: 12000 });
+    const d = done(r.p);
+    assert.equal(d['int-spoken:off'], true, JSON.stringify(r.p.actions));
+    assert.equal(d['int-spoken-mute:on'], true);
+    assert.equal(d['int-spoken-skip'], true);
+    const sp = r.s.settings.spokenChat;
+    assert.deepEqual([sp.spokenLoaded, sp.spokenOn, sp.spokenMuted], [true, true, true]);
+    const v = spoken(r.dataDir);
+    assert.deepEqual([v.enabled, v.muted, v.skipSeq], [true, true, 1]);
+    assert.equal(node(r.p, 'spokenChat')?.visible, true, 'the switch is shown with the integrations flag off');
+    assert.match(node(r.p, 'spokenChat').text, /^Spoken chat: on$/);
+    assert.equal(node(r.p, 'spokenStrip')?.visible, true);
+    assert.match(node(r.p, 'spokenStripState').text, /Not in the mixer yet/);
+  });
+
+  test('mixer heading: Skip and Mute speech while Spoken chat is on', async () => {
+    const r = await probe({ actions: ['speech-skip', 'speech-mute:on', PAGE], flagIds: [] });
+    const d = done(r.p);
+    assert.equal(d['speech-skip'], true, JSON.stringify(r.p.actions));
+    assert.equal(d['speech-mute:on'], true);
+    assert.equal(node(r.p, 'skipSpeech')?.visible, true);
+    const v = spoken(r.dataDir);
+    assert.deepEqual([v.skipSeq, v.muted], [1, true]);
   });
 });

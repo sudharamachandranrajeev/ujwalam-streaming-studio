@@ -98,7 +98,7 @@ ApplicationWindow {
         if (String(action).startsWith("sb-")) return sceneBuilderDlg.probeAction(String(action));
         if (action === "scn-from-add-scene") { addSceneDlg.ask(["h", "v"]); addSceneDlg.openScenarios(); return true }
         if (String(action).startsWith("scn-")) return scenarioDlg.probeAction(String(action));
-        if (String(action).startsWith("volume-type:") || String(action).startsWith("mixer-")) return mixer.probeAction(String(action));
+        if (String(action).startsWith("volume-type:") || String(action).startsWith("mixer-") || String(action).startsWith("speech-")) return mixer.probeAction(String(action));
         if (action === "add-audio-open") { studioStore.openAddAudio(); return true }
         if (String(action).startsWith("add-audio-")) return addAudioDlg.probeAction(String(action));
         if (String(action).startsWith("tools-")) return audioToolsDlg.probeAction(String(action));
