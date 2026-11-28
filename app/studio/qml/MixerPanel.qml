@@ -18,7 +18,47 @@ UPanel {
     // B4 (2026-11-18): the strips are keyed by id (store.mixerIds); a refresh changes a strip's row, never the strip.
     readonly property var strips: store.mixer
 
+    // D450 Spoken chat: Skip (stops the message being read) and Mute speech, in the heading while Spoken chat is on.
+    // Each acts on the click and applies within a quarter second, also while live. Read now and on every 5th flag read.
+    property bool spokenOn: false
+    property bool speechMuted: false
+    property int spokenReads: 0
+    function loadSpoken() {
+        Api.get("ui/api/spoken-chat", (ok, b) => {
+            if (!ok) return;
+            spokenOn = b.value && b.value.enabled === true;
+            speechMuted = b.value && b.value.muted === true;
+        });
+    }
+    function skipSpeech() { Api.post("ui/api/spoken-chat/skip", {}, (ok, b, err) => { if (!ok) panel.store.say("Skip not done: " + err) }); return true }
+    function muteSpeech(on) {
+        speechMuted = on;
+        Api.post("ui/api/spoken-chat/mute", { on: on }, (ok, b, err) => { if (!ok) { panel.store.say("Mute speech not done: " + err); loadSpoken() } });
+        return true;
+    }
+    Component.onCompleted: loadSpoken()
+    Connections {
+        target: panel.store
+        function onFlagsRead() { if (panel.spokenReads++ % 5 === 0) panel.loadSpoken() }
+    }
+
     tools: [
+        UButton {
+            objectName: "skipSpeech"
+            visible: panel.spokenOn
+            text: "Skip"
+            height: 28
+            tip: "Stop the chat message being read now and go to the next one. This stops whatever Speaker.bot is saying at that moment."
+            onClicked: panel.skipSpeech()
+        },
+        UToggle {
+            objectName: "muteSpeech"
+            visible: panel.spokenOn
+            text: checked ? "Speech muted" : "Mute speech"
+            checked: panel.speechMuted
+            tip: "Stop reading chat out loud until you click again. Messages that arrive meanwhile are not read later. If a chat message is still being read, this stops whatever Speaker.bot is saying."
+            onClicked: panel.muteSpeech(checked)
+        },
         UButton {
             objectName: "addAudio"
             text: "Add audio"
@@ -32,6 +72,8 @@ UPanel {
     // ---- probe (tests): volume-type:<strip id>:<dB> (typed into the real box, then Enter);
     // mixer-stream:<strip id> and mixer-remove:<strip id> (the strip's own buttons) ----
     function probeAction(a) {
+        if (a === "speech-skip") return spokenOn && skipSpeech();
+        if (a === "speech-mute:on" || a === "speech-mute:off") return spokenOn && muteSpeech(a.endsWith(":on"));
         const strip = (sid) => {
             for (let k = 0; k < list.count; k++) {
                 const it = list.itemAtIndex(k);

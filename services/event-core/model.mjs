@@ -22,8 +22,8 @@
 import { createHmac, randomBytes } from 'node:crypto';
 
 export const EVENT_VERSION = 1;
-export const PLATFORMS = ['twitch', 'youtube', 'kick', 'local'];
-export const SOURCES = ['streamerbot', 'mock', 'api', 'rule', 'system'];
+export const PLATFORMS = ['twitch', 'youtube', 'kick', 'facebook', 'local']; // facebook: Page Live comments (D450)
+export const SOURCES = ['streamerbot', 'mock', 'api', 'rule', 'system', 'meta']; // meta: Graph API comment poll (D450)
 // Canonical order; also the order roles are stored in.
 export const ROLES = ['broadcaster', 'moderator', 'vip', 'subscriber', 'member', 'follower', 'viewer'];
 export const SUB_TIERS = ['prime', '1000', '2000', '3000'];

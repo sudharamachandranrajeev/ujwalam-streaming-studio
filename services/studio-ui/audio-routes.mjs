@@ -16,6 +16,8 @@
 //   POST /ui/api/audio {op: 'remove', audio}         the project audio source leaves the mixer -> { ok, removed, saved }
 //   POST /ui/api/audio {op: 'filters', audio, filters}  AU2 strip tools (null = none), applied in place on air (the host
 //                                       never rebuilds the source) -> { ok, audio, filters, saved }
+//   POST /ui/api/audio {op: 'speaker-strip'}         D450: Speaker.bot's app sound as the "Spoken chat" strip (stream mix),
+//                                       never twice -> { ok, existed, audio } | 409 no-speakerbot
 //   GET  /ui/api/audio/tools            { ranges, order, refs, presets, filters: {audio id: filters}, sounds } for the Tools window
 //                                       (presets: data/audio-tools/presets.json)
 // AU1 choices also list apps (host audio.apps: exe names only, never window titles) and sound files / folders under
@@ -36,7 +38,11 @@ import { loadDevicePresets, matchRoles } from '../project/device-roles.mjs';
 export const AUDIO_ROUTES = Object.freeze(['/ui/api/audio/choices', '/ui/api/audio/tools', '/ui/api/audio']);
 export const AUDIO_PRESETS_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'audio-tools', 'presets.json');
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
-const KEYS = { add: ['key', 'name'], stream: ['id'], remove: ['audio'], filters: ['audio', 'filters'] };
+const KEYS = { add: ['key', 'name'], stream: ['id'], remove: ['audio'], filters: ['audio', 'filters'], 'speaker-strip': [] };
+// D450: the Speaker.bot program's sound as the "Spoken chat" strip. The exe is the configured one (paths.speakerbot_exe in
+// the profile, its file name only) or, without one, a running app named like Speaker.bot. Never added twice.
+export const SPEAKER_STRIP_NAME = 'Spoken chat';
+export const SPEAKER_EXE_RE = /^speaker[ ._-]?bot\.exe$/i;
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const MIXER_ID = /^(?:[A-Za-z0-9_.:-]{1,64}\/[A-Za-z0-9_.:-]{1,64}|audio:[A-Za-z0-9_.:-]{1,64})$/;
 
@@ -60,6 +66,7 @@ export const AUDIO_ERROR_TEXT = Object.freeze({
   'in-stream': 'That sound is in the stream already.',
   'same-device': 'That device\'s sound is in the mix already through another channel; adding it twice would double it in the stream.',
   'bad-params': 'That request was not understood.',
+  'no-speakerbot': 'Speaker.bot is not running, so its sound cannot be captured yet. Start Speaker.bot, then click again.',
   'not-saved': 'The project file could not be saved, so the change was undone. Nothing changed.',
   'not-saved-live': 'The project file could not be saved and the change could not be undone: it is live until Ujwalam restarts.',
   busy: 'The last mixer change is still on its way; try again in a moment.',
@@ -70,7 +77,9 @@ export const AUDIO_ERROR_TEXT = Object.freeze({
  * opts: { host, json, projectSync, profileFile?, presetsDir, afterEdit?(), log? }
  */
 export function createAudioRoutes(opts) {
-  const { host, json } = opts;
+  const { host } = opts;
+  // A caller inside the server (spoken chat, D450) may pass a collector instead of an HTTP response.
+  const json = (res, status, body) => (typeof res?.__collect === 'function' ? res.__collect(status, body) : opts.json(res, status, body));
   const log = opts.log ?? (() => {});
   const projectFile = () => opts.projectSync?.status?.().file;
   let busy = false;
@@ -105,6 +114,15 @@ export function createAudioRoutes(opts) {
     try { const r = await host.call('audio.apps', {}); return Array.isArray(r?.apps) ? r.apps : []; } catch { return []; }
   }
   const audioFiles = () => listAudio(opts.assetsDir ?? null);
+  /** The configured Speaker.bot exe file name, lower case, or null (opts.speakerbotExe: () => absolute path | null). */
+  const speakerExe = () => {
+    try { const p = opts.speakerbotExe?.(); const b = typeof p === 'string' && p ? path.win32.basename(p).toLowerCase() : null; return b && b.endsWith('.exe') ? b : null; } catch { return null; }
+  };
+  /** The project's Speaker.bot app source (the Spoken chat strip), or null. */
+  const speakerSource = (doc) => {
+    const want = speakerExe();
+    return (doc?.audio?.sources ?? []).find((a) => typeof a.app?.exe === 'string' && (want ? a.app.exe.toLowerCase() === want : SPEAKER_EXE_RE.test(a.app.exe))) ?? null;
+  };
 
   async function choices(res) {
     const r = readDoc();
@@ -180,6 +198,21 @@ export function createAudioRoutes(opts) {
         (out) => ({ op: 'filters', audio: body.audio, filters: x.audio.filters ?? null, live: out?.filters ?? null, duck: out?.duck ?? null }), '[studio-ui] mixer: tools changed');
     }
 
+    if (body.op === 'speaker-strip') {
+      const have = speakerSource(doc);
+      if (have) return json(res, 200, { ok: true, op: 'speaker-strip', existed: true, audio: { id: have.id, name: have.name } });
+      const apps = await listApps();
+      const want = speakerExe();
+      const hit = apps.find((a) => a && typeof a.exe === 'string' && (want ? a.exe.toLowerCase() === want : SPEAKER_EXE_RE.test(a.exe)));
+      if (!hit) return refuse(res, 'no-speakerbot');
+      body = { op: 'add', key: `app|${hit.exe}`, name: SPEAKER_STRIP_NAME };
+      const x = addAudioSource(doc, { key: body.key, list: null, mixer, name: body.name, apps });
+      if (x.error) return refuse(res, x.error, 409);
+      return commit(res, file, x.project, () => host.call('audio.addFromProject', { project: x.project, audio: x.audio.id }),
+        () => host.call('audio.removeFromProject', { project: doc, audio: x.audio.id }),
+        () => ({ op: 'speaker-strip', existed: false, audio: { id: x.audio.id, name: x.audio.name, kind: 'app' } }), '[studio-ui] mixer: Spoken chat strip added');
+    }
+
     if (body.op === 'stream') {
       const row = mixer.find((m) => m.id === body.id);
       if (!row) return refuse(res, 'unknown-sound');
@@ -216,6 +249,14 @@ export function createAudioRoutes(opts) {
   }
 
   return {
+    /** D450: is the Spoken chat strip in the project? true | false | null (no project). */
+    hasSpeakerStrip() { const r = readDoc(); return r.error ? null : !!speakerSource(r.doc); },
+    /** D450: adds the Spoken chat strip unless it is there (same path as POST {op:'speaker-strip'}). */
+    async addSpeakerStrip(res) {
+      if (busy) { refuse(res, 'busy'); return; }
+      busy = true;
+      try { await edit(res, { op: 'speaker-strip' }); } finally { busy = false; }
+    },
     /** true when the route was handled. */
     async handle(method, route, body, res) {
       if (method === 'GET' && route === '/ui/api/audio/choices') { await choices(res); return true; }

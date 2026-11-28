@@ -197,7 +197,10 @@ export async function serve(args, io = { out: (s) => console.log(s), signal: nul
     ...(swappable ? { standby, ...(publicPort ? { publicPort } : {}) } : {}),
     hostToken, ...(hostDiscovery ? { hostDiscovery } : {}), ...(remote ? { remote } : {}),
     dataDir: args['data-dir'], port, mock: args.mock === true, url: args.url, allowRemote: args['allow-remote'] === true, credential: args.credential,
-    noFixtures: args['no-fixtures'] === true, out: io.out, ...(args['no-stall-tracer'] === true ? { stallTracer: false } : {}),
+    noFixtures: args['no-fixtures'] === true, out: io.out,
+    // D450 spoken chat + Facebook comments: real runs only (never with mock chat or in headless tests, so a test never
+    // reaches the user's running Speaker.bot or Meta).
+    chatExtras: args.mock !== true && process.env.UJWALAM_HEADLESS !== '1', ...(args['no-stall-tracer'] === true ? { stallTracer: false } : {}),
   });
   io.out(`[serve] stall tracer ${svc.stallTracer ? `on (> ${svc.stallTracer.summary().thresholdMs} ms, ${svc.stallFile ? 'stalls.jsonl in the data dir' : 'no file'})` : 'off'}`);
   if (standby) io.out(`[serve] standby: api on 127.0.0.1:${svc.port}; events are buffered until the supervisor activates this core; no token printed`);

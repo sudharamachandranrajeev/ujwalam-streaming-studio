@@ -1,0 +1,25 @@
+{
+  "$comment": "Spoken chat defaults (D450, docs/plan/2026-11-28-spoken-chat.md; services/event-core/spoken-chat.mjs). Every chat message that passes the filter is sent to the user's Speaker.bot (its WebSocket Speak request) one at a time. The user's own choices live in <dataDir>/spoken-chat.json (Settings > Chat) and override these values. status 'proposed' = agent defaults, not tuned on a real stream. Chat text is untrusted data: it is only filtered and handed to Speaker.bot, never run.",
+  "version": 1,
+  "status": "proposed",
+  "source": "agent defaults 2026-11-28 (D450); Speaker.bot request shape from https://speaker.bot/api/websocket/requests (read 2026-11-28)",
+  "checked": "2026-11-28",
+  "enabled": true,
+  "muted": false,
+  "voice": "",
+  "nameSays": false,
+  "maxChars": 200,
+  "maxBacklog": 5,
+  "msPerChar": 70,
+  "minSpeakMs": 1200,
+  "maxSpeakMs": 15000,
+  "repeatWindowSec": 60,
+  "perUserPerMinute": 6,
+  "botNames": ["nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "botrix", "kicklet", "sery_bot", "streamerbot", "speakerbot"],
+  "words": [],
+  "facebook": {
+    "$comment": "Facebook Page Live comments (D450 part 3): polled from the live video of the running Facebook broadcast (D447) every pollSec seconds, at most 'limit' comments per poll. Graph API Comments edge; the request shape is UNVERIFIED against real Meta. Meta rate limits Page calls by the Page's engagement (Business Use Case limits); one call every 5 s is about 720 an hour.",
+    "pollSec": 5,
+    "limit": 25
+  }
+}
