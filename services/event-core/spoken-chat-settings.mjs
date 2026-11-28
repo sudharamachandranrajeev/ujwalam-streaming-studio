@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Spoken chat settings (D450). Node stdlib only. Shared by the event core (services/event-core/spoken-chat.mjs reads
-// them every half second, so a change applies while live) and the studio UI server (Settings > Chat, Skip, Mute).
+// Spoken chat settings (D450). Node stdlib only. Shared by the event core (services/event-core/spoken-chat.mjs checks the
+// file's modification time every 250 ms and parses it only when it changed, so a change applies while live) and the studio
+// UI server (Settings > Chat, Skip, Mute).
+//
+// A damaged file never turns speech back on (review 2026-11-28): a bad key is dropped and the valid keys are kept;
+// unreadable JSON reads as value null, and the event core then keeps its last good settings (muted when it has none).
 //
 // Defaults: data/chat/spoken-chat.json (committed). The user's choices: <dataDir>/spoken-chat.json, holding only the
 // keys in USER_KEYS. skipSeq is a counter, not a setting: each Skip click adds one, and the speaker stops the message
 // being spoken when it sees a new value. No secret and no chat text is ever stored here.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,22 +46,33 @@ export function settingsProblems(v) {
   return out;
 }
 
-/** The user's stored value: { exists, value, corrupt? }. A corrupt file reads as {} (the defaults). */
+/** The user's stored value: { exists, value, corrupt? }. Bad keys are dropped one by one (the valid ones are kept);
+ *  unreadable JSON (or not an object) gives value null: the caller keeps what it had. */
 export function readUserSettings(dataDir) {
   const f = path.join(dataDir, SETTINGS_FILE);
   if (!existsSync(f)) return { exists: false, value: {} };
-  try {
-    const { $comment, ...v } = JSON.parse(readFileSync(f, 'utf8'));
-    if (settingsProblems(v).length) return { exists: true, value: {}, corrupt: true };
-    return { exists: true, value: v };
-  } catch { return { exists: true, value: {}, corrupt: true }; }
+  let j;
+  try { j = JSON.parse(readFileSync(f, 'utf8')); } catch { return { exists: true, value: null, corrupt: true }; }
+  if (!isObj(j)) return { exists: true, value: null, corrupt: true };
+  const { $comment, ...v } = j;
+  const value = {};
+  let corrupt = false;
+  for (const [k, x] of Object.entries(v)) {
+    if (settingsProblems({ [k]: x }).length) corrupt = true; else value[k] = x;
+  }
+  return corrupt ? { exists: true, value, corrupt: true } : { exists: true, value };
+}
+
+/** mtime of the user file in ms (0 when missing): the event core parses the file only when it changes. */
+export function settingsStamp(dataDir) {
+  try { return statSync(path.join(dataDir, SETTINGS_FILE)).mtimeMs; } catch { return 0; }
 }
 
 /** Merges `patch` into the stored value and writes it atomically. -> { ok, problems, value } */
 export function writeUserSettings(dataDir, patch) {
   const problems = settingsProblems(patch);
   if (problems.length) return { ok: false, problems };
-  const value = { ...readUserSettings(dataDir).value, ...patch };
+  const value = { ...(readUserSettings(dataDir).value ?? {}), ...patch };
   mkdirSync(dataDir, { recursive: true });
   const f = path.join(dataDir, SETTINGS_FILE);
   writeFileSync(`${f}.tmp`, JSON.stringify({ $comment: 'Ujwalam spoken chat (Settings > Chat, D450). Applies while live. No secrets, no chat text.', ...value }, null, 2));
@@ -66,7 +81,8 @@ export function writeUserSettings(dataDir, patch) {
 }
 
 /** Defaults + the user's value: the settings in effect. */
-export function effectiveSettings(dataDir, defaults = loadDefaults()) {
+export function effectiveSettings(dataDir, defaults = loadDefaults(), last = null) {
   const u = typeof dataDir === 'string' ? readUserSettings(dataDir).value : {};
+  if (u === null) return last ?? { ...defaults, muted: true, facebook: { ...(defaults.facebook ?? {}) }, skipSeq: 0 }; // unreadable: never speech back on
   return { ...defaults, ...u, facebook: { ...(defaults.facebook ?? {}) }, skipSeq: Number.isInteger(u.skipSeq) ? u.skipSeq : 0 };
 }

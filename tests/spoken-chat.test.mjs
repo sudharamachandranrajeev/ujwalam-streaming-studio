@@ -13,7 +13,7 @@ import { createBus } from '../services/event-core/bus.mjs';
 import {
   createSpokenChat, createSpokenFilter, createSpeechQueue, cut, scrub, speakRequest, spokenText, speakerbotUrl,
 } from '../services/event-core/spoken-chat.mjs';
-import { effectiveSettings, loadDefaults, readUserSettings, settingsProblems, writeUserSettings } from '../services/event-core/spoken-chat-settings.mjs';
+import { effectiveSettings, loadDefaults, readUserSettings, settingsProblems, settingsStamp, writeUserSettings } from '../services/event-core/spoken-chat-settings.mjs';
 import { createFacebookComments } from '../services/event-core/facebook-comments.mjs';
 import { buildEvent, createIdGenerator } from '../services/event-core/model.mjs';
 import { validateEvent } from '../services/event-core/validate.mjs';
@@ -104,7 +104,7 @@ describe('settings store', () => {
       assert.equal(e.muted, true); assert.deepEqual(e.words, ['x']); assert.equal(e.skipSeq, 2); assert.equal(e.maxChars, D.maxChars);
       writeFileSync(path.join(dir, 'spoken-chat.json'), '{bad');
       assert.equal(readUserSettings(dir).corrupt, true);
-      assert.equal(effectiveSettings(dir).muted, false);
+      assert.equal(effectiveSettings(dir).muted, true, 'unreadable file never turns speech back on (review 2026-11-28)');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   test('Speaker.bot address comes from the integrations port', () => {
@@ -197,6 +197,20 @@ describe('service part with a fake Speaker.bot', () => {
     } finally { r.sc.stop(); await r.sp.close(); }
   });
 
+  test('review 2026-11-28: after our message is done, Skip and Mute send no Stop or Clear (Speaker.bot alerts stay)', async () => {
+    const r = await rig();
+    try {
+      await r.connect();
+      r.bus.publish(chat('short one')); await wait(5);
+      r.sc.tick();
+      await until(() => speaks(r.sp).length === 1);
+      r.advance(20_000);
+      r.set({ skipSeq: 7 }); r.sc.tick();
+      r.set({ muted: true }); r.sc.tick();
+      await wait(30);
+      assert.deepEqual(r.sp.requests.filter((x) => x.request !== 'Speak'), [], 'nothing of ours was playing');
+    } finally { r.sc.stop(); await r.sp.close(); }
+  });
   test('startChatExtras is off unless asked (tests and mock never reach a real Speaker.bot)', () => {
     const x = startChatExtras({ core: { bus: createBus() }, dataDir: tmpdir(), opts: {}, out: () => {} });
     assert.equal(x.spoken, null); assert.equal(x.facebook, null);
@@ -211,13 +225,14 @@ describe('Facebook Page Live comments with a fake Graph server', () => {
     return { calls, base: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => srv.close(r)) };
   }
   const ctx = { key: randomBytes(32), nextId: createIdGenerator() };
-  function rig(g, { flag = true, live = [{ id: '111' }], t0 = Date.parse('2026-11-28T10:00:00Z') } = {}) {
+  function rig(g, { flag = true, live = [{ id: '111', startedAt: '2026-11-28T09:59:00Z' }], t0 = Date.parse('2026-11-28T10:00:00Z'), isLive = () => true, pageStore, clock } = {}) {
     const got = [];
+    const c = clock ?? { t: t0 };
     const core = { ingest: (x) => { const ev = buildEvent(ctx, x); const v = validateEvent(ev); got.push({ x, ev, valid: v.ok ?? v.valid ?? (Array.isArray(v) ? v.length === 0 : v) }); return { status: 'published' }; } };
     const fb = createFacebookComments({
       core, flags: { isOn: () => flag }, readState: () => ({ live }), endpoints: { graph: g.base }, cfg: { graphVersion: 'v24.0' },
-      pageStore: { get: async () => JSON.stringify({ pageId: '9', token: 'PAGE-TOKEN-FAKE' }) },
-      now: () => t0, setInterval: () => ({}), clearInterval: () => {},
+      pageStore: pageStore ?? { get: async () => JSON.stringify({ pageId: '9', token: 'PAGE-TOKEN-FAKE' }) },
+      now: () => c.t, setInterval: () => ({}), clearInterval: () => {}, isLive,
     });
     return { fb, got };
   }
@@ -253,5 +268,97 @@ describe('Facebook Page Live comments with a fake Graph server', () => {
       assert.equal(g.calls.length, 1, 'waits 60 s after a rate-limit answer');
       assert.equal(fb.stats().rateLimited, 1);
     } finally { await g.close(); }
+  });
+  test('review 2026-11-28: a left-over live video alone is never polled; off air nothing is read', async () => {
+    const g = await graph(() => [200, { data: [] }]);
+    try {
+      await rig(g, { live: [{ id: '222', startedAt: '2026-11-27T20:00:00Z' }] }).fb.poll(); // yesterday's, not ended
+      await rig(g, { live: [{ id: '333' }] }).fb.poll(); // no start time: not trusted
+      await rig(g, { isLive: () => false }).fb.poll();
+      assert.equal(g.calls.length, 0);
+      await rig(g).fb.poll();
+      assert.equal(g.calls.length, 1, 'this stream\'s broadcast is read');
+    } finally { await g.close(); }
+  });
+
+  test('review 2026-11-28: a missing token is looked up at most once per minute; reauth waits and logs once', async () => {
+    const g = await graph(() => [400, { error: { code: 190 } }]);
+    try {
+      let gets = 0;
+      const clock = { t: Date.parse('2026-11-28T10:00:00Z') };
+      const none = rig(g, { clock, pageStore: { get: async () => { gets++; return null; } } });
+      for (let i = 0; i < 6; i++) { await none.fb.poll(); clock.t += 5_000; }
+      assert.equal(gets, 1, 'six polls in 30 s: one Credential Manager read');
+      clock.t += 60_000; await none.fb.poll();
+      assert.equal(gets, 2);
+      assert.equal(g.calls.length, 0);
+      const lines = [];
+      const clock2 = { t: Date.parse('2026-11-28T10:00:00Z') };
+      const fbR = createFacebookComments({
+        core: { ingest: () => ({}) }, flags: { isOn: () => true }, isLive: () => true,
+        readState: () => ({ live: [{ id: '111', startedAt: '2026-11-28T09:59:00Z' }] }), endpoints: { graph: g.base }, cfg: { graphVersion: 'v24.0' },
+        pageStore: { get: async () => JSON.stringify({ token: 'PAGE-TOKEN-FAKE' }) }, now: () => clock2.t,
+        setInterval: () => ({}), clearInterval: () => {}, log: (l) => lines.push(l),
+      });
+      for (let i = 0; i < 6; i++) { await fbR.poll(); clock2.t += 5_000; }
+      assert.equal(g.calls.length, 1, 'reauth-needed waits instead of retrying every 5 s');
+      clock2.t += 60_000; await fbR.poll();
+      assert.equal(g.calls.length, 2);
+      assert.equal(lines.length, 1, 'the same failure is logged once');
+    } finally { await g.close(); }
+  });
+
+  test('review 2026-11-28: comments up to 60 s before first sight are read (restart gap)', async () => {
+    const g = await graph(() => [200, { data: [
+      { id: '111_5', message: 'forty seconds before', created_time: '2026-11-28T09:59:20+0000' },
+      { id: '111_4', message: 'two minutes before', created_time: '2026-11-28T09:58:00+0000' },
+    ] }]);
+    try {
+      const { fb, got } = rig(g);
+      await fb.poll();
+      assert.deepEqual(got.map((x) => x.x.text), ['forty seconds before']);
+    } finally { await g.close(); }
+  });
+});
+
+describe('review 2026-11-28 fixes', () => {
+  test('a name that is a link is not read; a long name is cut to 40', () => {
+    const f = createSpokenFilter();
+    const s = { ...D, nameSays: true };
+    assert.equal(f.check(chat('hello there', 'visit-example.com'), s, 1).name, '');
+    const long = 'N'.repeat(80);
+    assert.ok(f.check(chat('hello again', long), s, 2).name.length <= 41);
+  });
+
+  test('a bad key is dropped, the good keys stay; unreadable JSON keeps the last settings or mutes', () => {
+    const dir = tmp();
+    try {
+      writeFileSync(path.join(dir, 'spoken-chat.json'), JSON.stringify({ muted: true, maxChars: 'lots' }));
+      const r = readUserSettings(dir);
+      assert.equal(r.corrupt, true); assert.deepEqual(r.value, { muted: true });
+      assert.equal(effectiveSettings(dir).muted, true, 'one bad key does not turn speech back on');
+      writeFileSync(path.join(dir, 'spoken-chat.json'), '{ not json');
+      assert.equal(readUserSettings(dir).value, null);
+      assert.equal(effectiveSettings(dir).muted, true, 'no last settings: muted');
+      const last = { ...D, muted: false, voice: 'kept' };
+      assert.equal(effectiveSettings(dir, D, last), last, 'last good settings kept');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('the event core parses the file only when its modification time changes', async () => {
+    const dir = tmp();
+    try {
+      writeUserSettings(dir, { muted: true });
+      const m1 = settingsStamp(dir);
+      assert.ok(m1 > 0);
+      assert.equal(settingsStamp(path.join(dir, 'missing')), 0);
+      const sc = createSpokenChat({ bus: createBus(), dataDir: dir, url: () => 'ws://127.0.0.1:1/', setInterval: () => ({}), clearInterval: () => {} });
+      try {
+        sc.tick();
+        writeFileSync(path.join(dir, 'spoken-chat.json'), '{ broken');
+        sc.tick(); // unreadable: last settings (muted) kept
+        assert.equal(sc.stats().link.open, false);
+      } finally { sc.stop(); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

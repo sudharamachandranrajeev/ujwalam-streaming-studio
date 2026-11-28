@@ -15,8 +15,14 @@
 // comments hang on. The Page token comes from Credential Manager (Ujwalam/posting/facebook-page) only; it is read at
 // most once a minute and never written anywhere.
 //
-// A comment older than the moment this reader first saw that live video is skipped, so a restart mid-stream does not
-// read old comments again. Rate: one request per pollSec (5 s = 720 an hour); a 'rate-limited' answer waits 60 s.
+// Only a broadcast of this live session is read (review 2026-11-28): the event core must be live (opts.isLive, the action
+// gate's live state) and the newest live video must have started at most START_SLACK_MS before this reader first saw the
+// stream live. A left-over that an earlier stream could not end is never polled. Limit: an event core restarted more
+// than START_SLACK_MS into a broadcast stops reading that broadcast's comments.
+// A comment older than FIRST_SEEN_SLACK_MS before this reader first saw that live video is skipped, so a restart
+// mid-stream does not read old comments again. Rate: one request per pollSec (5 s = 720 an hour), at most limit (25)
+// comments each: more than that in one interval are lost. A 'rate-limited' answer waits BACKOFF_MS; a missing Page token
+// is looked up again only after TOKEN_TTL_MS and a 'reauth-needed' answer waits BACKOFF_MS. Log lines only on a change.
 
 import { createCredentialStore } from './streamerbot/credential.mjs';
 import { createFacebookLive, FACEBOOK_FLAG, PAGE_TARGET } from '../posting/facebook-live.mjs';
@@ -26,10 +32,12 @@ const ID_RE = /^[\d_]{1,64}$/;
 const TOKEN_TTL_MS = 60_000;
 const BACKOFF_MS = 60_000;
 const SEEN_MAX = 2000;
+const START_SLACK_MS = 15 * 60_000;
+const FIRST_SEEN_SLACK_MS = 60_000;
 
 /**
  * opts: { core, dataDir, flags, pollSec?, limit?, fetchImpl?, endpoints?, cfg?, pageStore?, readState?(), now?,
- *         setInterval?, clearInterval?, log? } (everything after flags is a test seam or a data-file value)
+ *         setInterval?, clearInterval?, log?, isLive?() -> true when the stream is live (default: never) } (everything after flags is a test seam or a data-file value)
  * -> { poll() (test seam), stats(), stop() }
  */
 export function createFacebookComments(opts) {
@@ -46,9 +54,11 @@ export function createFacebookComments(opts) {
   const seen = new Set();
   const firstSeen = new Map(); // live video id -> ms this reader first saw it
   let token = null; let tokenAt = -Infinity; let waitUntil = 0; let busy = false; let stopped = false;
+  let liveSince = null; let lastNote = '';
+  const note = (code) => { if (code !== lastNote) { lastNote = code; if (code) log(`[facebook-comments] ${code}`); } };
 
   async function pageToken() {
-    if (token && now() - tokenAt < TOKEN_TTL_MS) return token;
+    if (now() - tokenAt < TOKEN_TTL_MS) return token; // a missing token is cached too: no Credential Manager call every poll
     tokenAt = now();
     try { const p = JSON.parse((await pageStore.get()) ?? 'null'); token = typeof p?.token === 'string' && p.token ? p.token : null; } catch { token = null; }
     return token;
@@ -58,14 +68,19 @@ export function createFacebookComments(opts) {
     if (stopped || busy || now() < waitUntil) return;
     let on = false;
     try { on = opts.flags.isOn(FACEBOOK_FLAG) === true; } catch { on = false; }
-    if (!on) return;
+    let isLive = false;
+    try { isLive = opts.isLive?.() === true; } catch { isLive = false; }
+    if (!isLive) liveSince = null; else if (liveSince === null) liveSince = now();
+    if (!on || !isLive) return;
     const live = readState()?.live ?? [];
     const last = live[live.length - 1];
     if (!last || !ID_RE.test(String(last.id))) return;
+    const started = Date.parse(last.startedAt ?? '');
+    if (!Number.isFinite(started) || started < liveSince - START_SLACK_MS) return; // a left-over, not this stream's broadcast
     busy = true;
     try {
       const t = await pageToken();
-      if (!t) return;
+      if (!t) { note('no Page token (connect Facebook again)'); return; }
       const id = String(last.id);
       if (!firstSeen.has(id)) firstSeen.set(id, now());
       st.polls++;
@@ -79,7 +94,7 @@ export function createFacebookComments(opts) {
         seen.add(cid);
         if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
         const at = Date.parse(c?.created_time ?? '');
-        if (Number.isFinite(at) && at < firstSeen.get(id) - 10_000) continue; // from before this reader started
+        if (Number.isFinite(at) && at < firstSeen.get(id) - FIRST_SEEN_SLACK_MS) continue; // from before this reader started
         if (typeof c?.message !== 'string' || !c.message.trim()) continue;
         st.comments++;
         const from = c.from && typeof c.from === 'object' ? c.from : {};
@@ -90,11 +105,12 @@ export function createFacebookComments(opts) {
         });
         if (r?.status === 'published') st.published++;
       }
+      note('reading');
     } catch (e) {
       st.failures++;
       if (e?.code === 'rate-limited') { st.rateLimited++; waitUntil = now() + BACKOFF_MS; }
-      if (e?.code === 'reauth-needed') token = null;
-      log(`[facebook-comments] read failed (${String(e?.code ?? 'error').slice(0, 40)})`);
+      if (e?.code === 'reauth-needed') { token = null; tokenAt = now(); waitUntil = now() + BACKOFF_MS; }
+      note(`read failed (${String(e?.code ?? 'error').slice(0, 40)})`);
     } finally { busy = false; }
   }
 

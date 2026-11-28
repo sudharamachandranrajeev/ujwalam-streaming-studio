@@ -13,13 +13,15 @@
 //   { "id": "<id>", "request": "Speak", "voice": "EventVoice", "message": "This is a test message", "badWordFilter": true }
 //   { "id": "<id>", "request": "Stop" }   stops only the current speech
 //   { "id": "<id>", "request": "Clear" }  clears pending events in the TTS queue
-// The docs give no response shape and no authentication. UNVERIFIED against a real Speaker.bot: the exact answer, and
+// The user's Speaker.bot is 0.1.7 (WebSocket server on 127.0.0.1:8083, endpoint "/", Auto Start on; user screenshot
+// 2026-11-28); the shapes above come from the current docs, so Speak/Stop/Clear on 0.1.7 stay UNVERIFIED until the first
+// real run. The docs give no response shape and no authentication. UNVERIFIED against a real Speaker.bot: the exact answer, and
 // what Speak does with no "voice" (sent only when the user names a voice alias). Speaker.bot does not tell us when a
 // message finished, so the next one is sent after an estimate (msPerChar per character, between minSpeakMs and
 // maxSpeakMs); Speaker.bot queues anything that arrives early.
 
 import { readIntegrations } from '../studio-ui/integrations.mjs';
-import { effectiveSettings, loadDefaults } from './spoken-chat-settings.mjs';
+import { effectiveSettings, loadDefaults, settingsStamp } from './spoken-chat-settings.mjs';
 
 export const TICK_MS = 250;
 const RECONNECT_MIN_MS = 2_000;
@@ -101,10 +103,12 @@ export function createSpokenFilter() {
     const times = (perUser.get(who) ?? []).filter((t) => now - t < 60_000);
     if (times.length >= (s.perUserPerMinute ?? 6)) { perUser.set(who, times); return { ok: false, reason: 'flood' }; }
     times.push(now); perUser.set(who, times);
-    recent.set(key, now);
+    recent.delete(key); recent.set(key, now); // re-inserted so the map stays in time order for the prune below
     if (recent.size > SEEN_MAX) for (const [k, t] of recent) { if (now - t >= windowMs || recent.size > SEEN_MAX) recent.delete(k); else break; }
     if (perUser.size > SEEN_MAX) perUser.delete(perUser.keys().next().value);
-    return { ok: true, text, name: scrub(name) };
+    // the name is untrusted too: a name that is a link is never read, and it is cut short (review 2026-11-28)
+    const said = LINK_RE.test(name) ? '' : cut(scrub(name), 40);
+    return { ok: true, text, name: said };
   }
   return { check };
 }
@@ -204,7 +208,16 @@ export function createSpokenChat(opts) {
   const ci = opts.clearInterval ?? clearInterval;
   const log = opts.log ?? (() => {});
   const defaults = opts.settings ? null : loadDefaults();
-  const readSettings = opts.settings ?? (() => effectiveSettings(opts.dataDir, defaults));
+  // The user file is parsed only when its modification time changes (settingsStamp); a damaged file keeps the last good
+  // settings (effectiveSettings with last).
+  let stamp = null; let cached = null;
+  const readSettings = opts.settings ?? (() => {
+    const m = settingsStamp(opts.dataDir);
+    if (cached && m === stamp) return cached;
+    stamp = m;
+    cached = effectiveSettings(opts.dataDir, defaults, cached);
+    return cached;
+  });
   const link = opts.link ?? createSpeakerbotLink({ url: opts.url ?? (() => speakerbotUrl(opts.dataDir)), WebSocketImpl: opts.WebSocketImpl, now, log });
   const filter = createSpokenFilter();
   const queue = createSpeechQueue();
@@ -217,10 +230,14 @@ export function createSpokenChat(opts) {
 
   function apply(next) {
     const want = next.enabled === true && next.muted !== true;
-    if (active && !want) { // turned off or muted: nothing waiting is read later, and the current speech stops
+    if (active && !want) { // turned off or muted: nothing waiting is read later
       queue.clear();
-      link.send({ id: rid(), request: 'Clear' });
-      link.send({ id: rid(), request: 'Stop' });
+      // Clear and Stop act on Speaker.bot's whole queue (its own alerts and announcements too), so they are sent only
+      // while one of our messages may still be playing (review 2026-11-28; UNVERIFIED what Speaker.bot cuts).
+      if (now() < busyUntil) {
+        link.send({ id: rid(), request: 'Clear' });
+        link.send({ id: rid(), request: 'Stop' });
+      }
       busyUntil = 0;
       log(`[spoken-chat] ${next.enabled === true ? 'muted' : 'off'}`);
     } else if (!active && want) log('[spoken-chat] on');
@@ -229,8 +246,9 @@ export function createSpokenChat(opts) {
     s = next;
   }
 
+  /** Skip: Stop only while our message's estimated time has not passed (Stop would cut whatever Speaker.bot says). */
   function skip() {
-    if (link.send({ id: rid(), request: 'Stop' })) st.skipped++;
+    if (now() < busyUntil && link.send({ id: rid(), request: 'Stop' })) st.skipped++;
     busyUntil = 0;
   }
 

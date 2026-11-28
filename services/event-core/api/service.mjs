@@ -88,7 +88,9 @@ export function startChatExtras({ core, dataDir, opts, out }) {
   if (seams.facebook !== false) {
     try {
       const fb = loadDefaults().facebook ?? {};
-      facebook = createFacebookComments({ core, dataDir, flags: createFlags({ dataDir }), pollSec: fb.pollSec, limit: fb.limit, log: out, ...(seams.facebook ?? {}) });
+      facebook = createFacebookComments({ core, dataDir, flags: createFlags({ dataDir }), pollSec: fb.pollSec, limit: fb.limit, log: out,
+        // the action gate's live state: no reads off air
+        isLive: () => core.actions?.state?.()?.liveState === 'live', ...(seams.facebook ?? {}) });
     } catch (e) { out(`[serve] warn: Facebook comments not started (${String(e?.message ?? 'error').slice(0, 80)})`); }
   }
   return { spoken, facebook, stop() { spoken?.stop(); facebook?.stop(); } };
