@@ -123,6 +123,7 @@ import { loadAddon as instagramAddon } from '../outputs/instagram.mjs';
 import { loadFacebookAddon } from '../outputs/facebook.mjs';
 import { migrateLiveExtras } from './live-extras-migrate.mjs';
 import { migrateStreamSize } from './stream-size-migrate.mjs';
+import { createLagPause, LAG_PAUSE_REASON } from './lag-pause.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
 import { GUARD_ABORT_EXIT, LIVE_TEST_BUDGET, loadBudget, MAX_TEST_MINUTES, parseMinutes, parseSinkMinutes, runGuard } from './live-guard.mjs';
@@ -1656,6 +1657,8 @@ export async function main(argv = process.argv.slice(2)) {
     // restart also stopped) | not-started (reason). Codex review of LC1: "gave-up" is set only when no restart is pending.
     const lcView = { state: 'not-started', reason: 'the studio is starting', restarts: 0, maxRestarts: LIVE_CLIPPER_MAX_RESTARTS };
     let syncWorkers = () => {};
+    let lagFeed = () => {}; // D454 lag pause (set up with the workers below)
+    let lagPaused = () => false;
     // Start-up time (2026-11-19): the live clipper and the face worker (Python, GPU models) start WORKER_START_DELAY_MS
     // after this point, so they do not compete with the studio window opening. Neither is needed before Go live is
     // clicked, and both only act while live or recording.
@@ -1676,6 +1679,16 @@ export async function main(argv = process.argv.slice(2)) {
       // Clips from each finished recording (D283, flag clip-pipeline): outputs.status every 5 s; the discovery file is
       // read each time, so a restarted host is followed.
       const liveClipsFlag = () => flagIsOn('live-clips');
+      // D454: while live, late or skipped frames pause the live clipper and the face worker (lag-pause.mjs); they start
+      // again once the stream is smooth. The clip jobs from the recording after the stream are not affected.
+      let lagPause = null;
+      try { lagPause = createLagPause(); } catch (e) { console.log(`[studio] lag pause off: ${String(e?.message ?? e).slice(0, 120)}`); }
+      lagFeed = (st, at) => {
+        const ch = lagPause?.feed(st, at);
+        if (ch === 'paused') { console.log(`[studio] stream frames late or skipped (${lagPause.view().worstPct} % over the last seconds): live clipper and face worker paused`); syncWorkers(); }
+        else if (ch === 'resumed') { console.log('[studio] stream smooth again: live clipper and face worker start again'); syncWorkers(); }
+      };
+      lagPaused = () => lagPause?.paused() === true;
       recordClips = createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), postChain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
  // D443 T2: AI post text after the stream (flags ai-post-text + local-ai-model)
         // The launcher's own profile (2026-11-20): an install keeps it in <install>/data, not beside the version's code,
@@ -1707,9 +1720,10 @@ export async function main(argv = process.argv.slice(2)) {
           // The host watch loop reads outputs.status every 2 s; a fresh answer from it is used (one call fewer).
           // Codex review: the clip queue gets the time of the answer, so a job never starts on an old status.
           const recent = hostSup?.recentSample?.(2500);
-          if (recent) { recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
+          if (recent) { lagFeed(recent.outputs, recent.at); recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
           const d = JSON.parse(readFileSync(hostDiscovery, 'utf8'));
           const st = await new HostClient({ port: d.port, token: hostToken }).call('outputs.status');
+          lagFeed(st, Date.now());
           recordClips.feed(st, Date.now());
           syncWorkersWhenDue(st);
         } catch { /* host restarting: next tick */ }
@@ -1777,6 +1791,12 @@ export async function main(argv = process.argv.slice(2)) {
       });
       const syncClipper = () => {
         if (stopping) return;
+        if (lagPaused() && clipperWanted()) {
+          if (clipSlot.stop()) console.log('[studio] live clipper paused (stream frames late or skipped)');
+          Object.assign(lcView, { state: 'paused', reason: LAG_PAUSE_REASON });
+          return;
+        }
+        if (lcView.state === 'paused') Object.assign(lcView, { state: 'not-started', reason: null });
         if (!clipperWanted()) {
           if (clipSlot.stop()) console.log(`[studio] live clipper stopped (${LIVE_CLIPPER_OFF_REASON})`);
           if (lcView.reason !== LIVE_CLIPPER_OFF_REASON || lcView.state !== 'not-started') Object.assign(lcView, clipperStoppedView(lcView));
@@ -1832,6 +1852,11 @@ export async function main(argv = process.argv.slice(2)) {
         syncFace = () => {
           if (stopping) return;
           const on = flagIsOn('face-ai');
+          if (on && lagPaused()) { // D454: the stream first; face effects show the plain camera meanwhile
+            faceChild = null;
+            if (faceSlot.stop()) console.log('[studio] face worker paused (stream frames late or skipped)');
+            return;
+          }
           if (!on) {
             faceChild = null;
             if (faceSlot.stop()) console.log('[studio] face worker stopped (the face-ai switch is off)');
