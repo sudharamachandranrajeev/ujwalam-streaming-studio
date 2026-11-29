@@ -995,17 +995,21 @@ def _zigzag_ends(series, threshold, darker):
     return out
 
 
-def footage_transitions(ffmpeg, recording, wd, start, dur, sample, fl, stop=None):
+def footage_transitions(ffmpeg, recording, wd, start, dur, sample, fl, stop=None, graph=None):
     """The footage's own flash transitions in [start, start + dur) of the recording, per checker window (the whole frame
     and the 25 one-third windows of flash-detect.mjs regionWindows, at the checker's `sample` size): a list of 26 lists
-    of seconds after start. One small ffmpeg decode (below normal, no window, the job's stop)."""
+    of seconds after start. One small ffmpeg decode (below normal, no window, the job's stop).
+    graph: a clip_render.layout_graph ([0:v] to [vout]) applied first, so the V file's framing is scanned as rendered
+    (the checker scales every file to `sample`, whatever its shape)."""
     import numpy as np  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
     w, h = int(sample["width"]), int(sample["height"])
     out_file = os.path.join(wd, "footage-scan.rgb")
     r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", "2", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
-                  "-i", recording, "-an", "-sn", "-vf", f"scale={w}:{h}:flags=area", "-f", "rawvideo", "-pix_fmt",
-                  "rgb24", out_file], timeout=300, stop=stop, poll_sec=0.5)
+                  "-i", recording, "-an", "-sn"]
+                 + (["-filter_complex", f"{graph};[vout]scale={w}:{h}:flags=area[fs]", "-map", "[fs]"] if graph
+                    else ["-vf", f"scale={w}:{h}:flags=area"])
+                 + ["-f", "rawvideo", "-pix_fmt", "rgb24", out_file], timeout=300, stop=stop, poll_sec=0.5)
     try:
         if r.returncode == STOPPED_RC:
             raise OnAir("a stream or recording started during the footage flash scan")
@@ -1037,19 +1041,41 @@ def footage_transitions(ffmpeg, recording, wd, start, dur, sample, fl, stop=None
 
 
 def footage_scan(pl, scan):
-    """The footage transitions of every piece on the output timeline: 26 lists (checker windows) of output frames.
-    scan(start, dur) -> footage_transitions result. Speed is applied; a speed ramp is not (the render check stays)."""
+    """The footage transitions of every piece on the output timeline: one list of output frames per checker window
+    (26 per scanned file: H, then V when it is scanned too). scan(start, dur) -> lists of seconds per window. Speed is
+    applied; a speed ramp is not (the render check stays)."""
     fps = int(pl["fps"])
-    per = [[] for _ in range(26)]
+    per = []
     for p in pl["pieces"]:
         a, b = float(p["src"]["start"]), float(p["src"]["end"])
         sp = float(p.get("speed") or 1.0)
-        for k, ts in enumerate(scan(a, max(1.0 / fps, b - a))):
+        got = scan(a, max(1.0 / fps, b - a))
+        while len(per) < len(got):
+            per.append([])
+        for k, ts in enumerate(got):
             for t in ts:
                 f = int(p["outStart"]) + int(round(t / sp * fps))
                 if f < int(p["outStart"]) + int(p["outFrames"]):
                     per[k].append(f)
     return per
+
+
+def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
+    """scan(start, dur) for footage_guard: the H file's 26 checker windows, then the V file's 26 (its source and layout
+    framing, as the V render cuts it) when vertical is on."""
+    vgraph = None
+    if vertical:
+        from clip_render import layout_graph  # noqa: PLC0415
+        fr = vertical["frame"]
+        vgraph = layout_graph(vertical["layout"], vertical["iw"], vertical["ih"], int(fr["width"]), int(fr["height"]))
+
+    def scan(a, d):
+        out = footage_transitions(ffmpeg, recording, wd, a, d, fl["sample"], fl, stop=stop)
+        if vertical:
+            out = out + footage_transitions(ffmpeg, vertical["src"], wd, a, d, fl["sample"], fl, stop=stop,
+                                            graph=vgraph)
+        return out
+    return scan
 
 
 def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_swaps=8):
@@ -1197,8 +1223,8 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         pl = plan(moments_doc, smap, cfg, style=style, max_sec=max_sec, luma=probe)
     probe.save()
     check()
-    pl, _ = footage_guard(pl, lambda a, d: footage_transitions(ffmpeg, recording, wd, a, d, fl["sample"], fl, stop=on),
-                          cfg, moments_doc=moments_doc, luma=probe)
+    pl, _ = footage_guard(pl, footage_scanner(ffmpeg, recording, wd, fl, on, vertical), cfg, moments_doc=moments_doc,
+                          luma=probe)
     check()
     tcfg = cfg.get("titles") or {}
     titles_on = bool(tcfg.get("on"))
