@@ -106,6 +106,17 @@ import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
 
+// Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
+let helpCache = null;
+export const helpTopics = () => {
+  if (helpCache) return helpCache;
+  try {
+    const d = JSON.parse(readFileSync(path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'), 'data', 'help', 'topics.json'), 'utf8'));
+    helpCache = { topics: Array.isArray(d.topics) ? d.topics : [] };
+  } catch { return { topics: [] }; }
+  return helpCache;
+};
+
 // Scene transition types and easing curves (D327 TR1, data/transitions/easing.json), read once.
 let easingCache = null;
 export const easingChoices = () => (easingCache ??= JSON.parse(readFileSync(path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'), 'data', 'transitions', 'easing.json'), 'utf8')));
@@ -1737,6 +1748,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/tasks') return json(res, 200, { tasks: tasks.list() });
     if (req.method === 'GET' && route === '/ui/api/updates') return json(res, 200, { updates: updatesState() });
     if (req.method === 'GET' && route === '/ui/api/flags') return json(res, 200, { flags: flagList() });
+    if (req.method === 'GET' && route === '/ui/api/help') return json(res, 200, helpTopics());
     if (req.method === 'GET' && route === '/ui/api/guide') return json(res, 200, guideData()); // guide (D294 proposed)
     if (req.method === 'GET' && route === '/ui/api/data') { // LU2: each live-reloaded data file (base names only)
       try { rulesSrc.get(); } catch { /* the status says why */ }
