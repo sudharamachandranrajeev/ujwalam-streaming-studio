@@ -3354,9 +3354,13 @@ on a GPU failure; never the GPU in test runs): about 5x faster.
 Montage render memory: one input per piece for picture and sound let the sound run ahead and every piece decoded
 pictures into memory (a 73-piece test render passed 19 GB). clip_montage.render_argv now gives each piece a picture
 input (-an) and a sound input (-vn): 0.75 GB peak on the same render. Applies to every montage that uses it.
-Footage flashes: on the 25 Nov recording the montage still measured 4.5/s, from gunfire in the footage itself.
-Before the render, each piece is now decoded small (the checker's 192x108 size) and its own brightness changes
-are counted with the cuts in every window; a piece that goes over the limit is swapped for its next moment (up to
-8), and hit flashes are spaced with the footage counted. The V file is still measured on its own and can still fail
-(3.5/s on the 25 Nov test: the V crop concentrates the footage flashes); the V crop is not scanned yet.
+Footage flashes: on the 25 Nov recording the montage still measured 4.5/s. Before the render, every piece's footage
+is now laid on the output timeline (speed applied) at the checker's size, for the H file and the V framing, and the
+checker's count is run on it with the cuts in place; swings count from cutDelta x footageDeltaScale (0.75), since the
+grade widens them. While a window is over the limit the piece with most changes there is swapped (kept only when
+the worst window drops), and hit flashes are spaced with all of it counted. Three render faults found on the way:
+the letterbox drew the whole frame black for its window (drawbox `t` is the line thickness, not time), whip and
+shake slid a black margin in (now a mirrored edge), and the V blurred fill flashed with the gunfire (BeatDrop now
+averages it over 0.2 s, vertical.bgSmoothFrames; the shared layout for live clips is unchanged). render.json records
+flashReplan and each file's measured rate. The analysis memory guard counts the job's own growth.
 Evidence: docs/evidence/2026-11-29-r1-phase6b-beatdrop.md.
