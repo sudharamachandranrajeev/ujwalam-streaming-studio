@@ -141,6 +141,10 @@ public:
 	json::Value audio_filters_model(const json::Value &doc, const std::string &audio);
 	// --test-hooks: audio_tools::measure on the source bound to project audio source `audio` (blocks for skip+ms).
 	json::Value audio_measure(const std::string &audio, uint32_t skip_ms, uint32_t ms, uint32_t bin_ms = 0);
+	// R1 phase 6c (D458): character voice on project sound `audio` (voice_filter.h). chain null = Off. One call, no
+	// rebuild; the filter crossfades. voice_status: {audio, on, label, latencyMs}.
+	json::Value voice_apply(const std::string &audio, const json::Value &chain, const std::string &label);
+	json::Value voice_status(const std::string &audio);
 	json::Value layer_set_visible(const std::string &scene, const std::string &canvas, const std::string &layer, bool visible);
 	// Effect editor (D260): replaces a layer's effects on every canvas (project v1 layers only).
 	json::Value layer_set_effects(const std::string &scene, const std::string &layer, const json::Value &effects);
@@ -378,6 +382,14 @@ private:
 	std::vector<Scene> scenes_;
 	std::vector<Global> globals_;
 	obs_source_t *bound_audio_ref(const std::string &aid) const; // AU2: a new reference or null
+	// D458: the last voice chosen per project sound, put back whenever that sound's source is built again (device
+	// re-plug, project reload) and kept in place after strip tool changes.
+	struct VoiceSet {
+		json::Value chain;
+		std::string label;
+	};
+	std::map<std::string, VoiceSet> voices_;
+	void voice_reattach(obs_source_t *src, const std::string &aid);
 	// AU3 ducking: the libobs name of the mixer source of project sound `aid` (a sidechain), or "" and a plain reason.
 	std::string duck_name(const std::string &aid, std::string &why) const;
 	// AU3: every strip's duck tool finds its sound again (after the mixer changed).

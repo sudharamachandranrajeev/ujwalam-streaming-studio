@@ -36,7 +36,29 @@ UPanel {
         Api.post("ui/api/spoken-chat/mute", { on: on }, (ok, b, err) => { if (!ok) { panel.store.say("Mute speech not done: " + err); loadSpoken() } });
         return true;
     }
-    Component.onCompleted: loadSpoken()
+    // D458 Character voice (R1 phase 6c): a voice effect on the mic per game character, made from your own voice on
+    // this PC (processor only). Off, a character, or Auto (from the game screen, a later step; until then Auto keeps
+    // the voice plain). Acts on the click, also while live; the change crossfades so it never clicks.
+    property var voiceChoices: [{ value: "off", text: "Character voice: Off" }]
+    property string voicePick: "off"
+    function loadVoice() {
+        Api.get("ui/api/voice", (ok, b) => {
+            if (!ok || !b || !b.characters) return;
+            voiceChoices = [{ value: "off", text: "Character voice: Off" }]
+                .concat(b.characters.map(c => ({ value: c.id, text: "Character voice: " + c.name })))
+                .concat([{ value: "auto", text: "Character voice: Auto (from the game)" }]);
+            voicePick = b.current && b.current.mode === "auto" ? "auto" : (b.current ? b.current.character : "off");
+        });
+    }
+    function setVoice(id) {
+        voicePick = id;
+        Api.post("ui/api/voice", { character: id }, (ok, b, err) => {
+            if (!ok) { panel.store.say("Character voice not changed: " + err); loadVoice(); return }
+            if (b && b.applied === false && b.reason === "no-mic") panel.store.say("Character voice: add a mic to the mixer first.");
+        });
+        return true;
+    }
+    Component.onCompleted: { loadSpoken(); loadVoice() }
     Connections {
         target: panel.store
         function onFlagsRead() { if (panel.spokenReads++ % 5 === 0) panel.loadSpoken() }
@@ -59,6 +81,17 @@ UPanel {
             tip: "Stop reading chat out loud until you click again. Messages that arrive meanwhile are not read later. If a chat message is still being read, this stops whatever Speaker.bot is saying."
             onClicked: panel.muteSpeech(checked)
         },
+        UCombo {
+            objectName: "characterVoice"
+            width: 230
+            height: 28
+            label: "Character voice"
+            model: panel.voiceChoices
+            currentIndex: Math.max(0, panel.voiceChoices.findIndex(c => c.value === panel.voicePick))
+            ToolTip.visible: hovered
+            ToolTip.text: "Changes how your mic sounds: Templar (deep, armoured), Manta Ray (dive mask), Urban Tracker (gritty radio). Made from your own voice on this PC. Works while live, at once."
+            onChose: (v) => panel.setVoice(v)
+        },
         UButton {
             objectName: "addAudio"
             text: "Add audio"
@@ -73,6 +106,7 @@ UPanel {
     // mixer-stream:<strip id> and mixer-remove:<strip id> (the strip's own buttons) ----
     function probeAction(a) {
         if (a === "speech-skip") return spokenOn && skipSpeech();
+        if (a.indexOf("voice:") === 0) return setVoice(a.slice(6));
         if (a === "speech-mute:on" || a === "speech-mute:off") return spokenOn && muteSpeech(a.endsWith(":on"));
         const strip = (sid) => {
             for (let k = 0; k < list.count; k++) {

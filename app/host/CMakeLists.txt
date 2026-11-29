@@ -110,6 +110,7 @@ add_executable(ujwalam-host
   src/panic.cpp
   src/moments.cpp
   src/crash.cpp
+  src/voice_filter.cpp
   src/audio_health.cpp
   src/audio_tools.cpp
   src/scene_music.cpp

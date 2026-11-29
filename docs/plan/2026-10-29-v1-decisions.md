@@ -3403,3 +3403,22 @@ cause cannot be read from these logs: UNVERIFIED until the next failure is logge
 3. Transient tries wait 1, 2, 4 ... minutes (at most retryMinutes) and fail after maxAttempts.
 No Reel media limits were added: data/clip/targets.json already holds them (unverified, agent knowledge 2026-11-03) and
 nothing in the logs points at the video spec.
+## D458 — Release 1.0 phase 6c: character voices on the mic (2026-11-29)
+
+User's answers 2026-11-29 (plan 2026-11-28-release-1-0-plan.md, phase 6c): a voice effect per CODM character from the
+user's own mic, processor only, under 30 ms, tunable, data not code; auto from the game screen plus a manual override.
+
+1. Native libobs audio filter `ujw_voice_filter` ("ujw:voice", appended after the strip tools) running a small DSP
+   chain (`app/host/src/voice_dsp.h`, header only, no library). Stock OBS filters were not chained per character: no
+   stock filter does pitch, ring, comb, drive, breath, bubbles or squelch, and one native chain swaps in a single step
+   with a 20 ms crossfade (several stock filters would change one by one and could click). No pitch library is
+   vendored; pitch is a two-grain delay-line shifter (grain 20 ms, mean delay 10 ms, at most 20 ms). No true formant
+   shift: EQ bands colour the voice instead (UNVERIFIED by ear).
+2. Characters are data: `data/games/codm/voices.json` (Templar, Manta Ray, Urban Tracker; own design, values are
+   first guesses to tune by ear). The host knows no character; `services/voice/voices.mjs` sends the chain.
+3. API: host `voice.apply {audio, chain|null, label}`, `voice.status {audio}`; UI `GET/POST /ui/api/voice`
+   `{character: id|off|auto, source: manual|auto}`. Manual holds over auto readings until Auto is chosen. The choice is
+   kept in `<dataDir>/voice.json`. Default Off. No flag (requested feature ships on, the picker is the switch).
+4. Picker "Character voice" in the mixer heading. No hotkey yet: the host hotkey table has fixed bindings only
+   (panic, feedback, marker); adding one is a later step.
+5. Registry: function `character-voice` (format plugin) and presets voice-templar, voice-manta-ray, voice-urban-tracker.

@@ -97,6 +97,7 @@ import { createSceneBuilderRoutes } from './scene-builder-routes.mjs';
 import { addLayerParams, createSceneInHost } from './scene-layers.mjs';
 import { DEFAULT_PRESETS_DIR, createAudioRoutes, sameDeviceRows } from './audio-routes.mjs';
 import { createSpokenChatRoutes } from './spoken-chat-routes.mjs';
+import { createVoiceRoutes } from './voice-routes.mjs';
 import { createMusicRoutes } from './music-routes.mjs';
 import { libraryDirOf } from '../project/scene-music.mjs';
 import { createDeviceRoutes } from './device-routes.mjs';
@@ -1630,6 +1631,9 @@ export function createStudioServer(opts) {
     speakerbotExe: () => (opts.botConfig ?? (() => loadBotConfig(opts.profileFile ? { profilePath: opts.profileFile } : {})))()?.speakerbot?.exe ?? null });
   // D450 Spoken chat (spoken-chat-routes.mjs): Settings > Chat toggle, Skip, Mute speech, the Spoken chat strip. No flag.
   const spokenChatRoutes = createSpokenChatRoutes({ dataDir: opts.dataDir, json, audio: audioRoutes, log });
+  // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
+  let voiceTimer = null;
+  const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
   // MU2 scene music (music-routes.mjs): per-scene mood, level and on/off; the library is <dataDir>/music. No flag.
   const musicRoutes = createMusicRoutes({ host, json, projectSync, log, libraryDir: opts.musicDir ?? (typeof opts.dataDir === 'string' ? libraryDirOf(opts.dataDir) : null), moodsDir: opts.moodsDir });
   // Devices that arrive after the start (2026-11-18 bug report): Connect a placeholder layer, Try again (device-routes.mjs).
@@ -1962,6 +1966,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await sceneBuilderRoutes.handle('GET', route, null, res)) return undefined; // Q4 G
     if (req.method === 'GET' && await audioRoutes.handle('GET', route, null, res)) return undefined; // D393 mixer Add audio
     if (req.method === 'GET' && await spokenChatRoutes.handle('GET', route, null, res)) return undefined; // D450 spoken chat
+    if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
     if (req.method === 'GET' && await musicRoutes.handle('GET', route, null, res)) return undefined; // MU2 scene music
     if (req.method !== 'POST') return text(res, 405, 'method-not-allowed');
     // Mutating: Origin == our origin, CSRF header (timing-safe), JSON body.
@@ -1974,6 +1979,7 @@ export function createStudioServer(opts) {
     if (await sceneBuilderRoutes.handle('POST', route, body, res)) return undefined;
     if (await audioRoutes.handle('POST', route, body, res)) return undefined;
     if (await spokenChatRoutes.handle('POST', route, body, res)) return undefined;
+    if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
     if (await musicRoutes.handle('POST', route, body, res)) return undefined;
     if (await deviceRoutes.handle('POST', route, body, res)) return undefined;
 
@@ -2777,6 +2783,8 @@ export function createStudioServer(opts) {
           const p = server.address().port;
           origin = `http://${LOOPBACK}:${p}`; hostHeader = `${LOOPBACK}:${p}`;
           pollTimer = setInterval(tick, limits.statusPollMs); pollTimer.unref();
+          // D458: the saved character voice comes back after a host restart (read-only while the host matches)
+          if (opts.voiceSync !== false) { voiceTimer = setInterval(() => { voiceRoutes.sync().catch(() => {}); }, 5000); voiceTimer.unref(); }
           tick();
           if (opts.watchData !== false) startDataWatch();
           resolve({ port: p, origin });
@@ -2785,6 +2793,7 @@ export function createStudioServer(opts) {
     },
     async close() {
       clearInterval(pollTimer);
+      clearInterval(voiceTimer);
       reelStyles?.close(); // RS3: the preview folder in temp is emptied
       ytControlSvc?.close(); // D388: the YouTube chat readers and their timers
       stopDataWatch?.(); stopDataWatch = null;
