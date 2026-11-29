@@ -717,8 +717,8 @@ Dialog {
                     }
                     FeatureSwitch {
                         box: dlg; fid: "realism-look"
-                        text: "Make realism scene"
-                        hint: "Adds \"Make realism scene\" to the scene menu: it copies a scene with a realism look (colour grade and light effects) on the game capture. Your scene stays as it is."
+                        text: "Realism looks"
+                        hint: "Adds \"Look\" to the scene menu: it puts a realism look (colour grade and light effects) on that scene's game capture. Pick \"No look\" to take it off again."
                     }
                     FeatureSwitch {
                         box: dlg; fid: "face-ai"

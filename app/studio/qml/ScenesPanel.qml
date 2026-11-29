@@ -78,6 +78,44 @@ UPanel {
         model: panel.store.scenes
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        // D454: old look copies (one scene per look, each with its own overlay browsers) can be merged with one click.
+        // The box says what changes, names every difference besides the look, and a backup is written first.
+        header: Column {
+            readonly property var copies: (panel.store.lookMerge.groups || []).reduce((a, g) => a.concat(g.copies.map(c => Object.assign({ main: g.main.name }, c))), [])
+            width: list.width - 4
+            visible: copies.length > 0
+            height: visible ? implicitHeight + Theme.sp.s : 0
+            spacing: Theme.sp.xs
+            Text {
+                objectName: "lookMergeText"
+                width: parent.width
+                wrapMode: Text.WordWrap
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+                text: {
+                    const c = parent.copies;
+                    if (!c.length) return "";
+                    const extra = c.filter(x => x.differences.length).map(x => "“" + x.name + "” also has: " + x.differences.map(d =>
+                        d.kind === "transition" ? "its own scene transition (" + (d.value ? d.value.type : "none") + "), which goes away"
+                        : d.kind === "layer-added" ? "an extra layer “" + d.name + "”, which goes away"
+                        : d.kind === "layer-missing" ? "no “" + d.name + "” layer"
+                        : d.kind === "layer-changed" ? "a changed “" + d.name + "” (" + d.fields.join(", ") + "), which goes away"
+                        : d.kind === "layer-order" ? "a different layer order" : "different music").join("; ") + ".");
+                    return c.length + " look copies of “" + c[0].main + "” (" + c.map(x => x.name).join(", ") + ") each run their own overlays. " +
+                        "Merging removes them; pick a look on “" + c[0].main + "” from its scene menu instead (right-click > Look). " +
+                        "A backup of the project is saved first. " + extra.join(" ");
+                }
+            }
+            UButton {
+                objectName: "lookMergeButton"
+                text: "Merge look copies into one scene"
+                kind: "primary"
+                enabled: !panel.store.live
+                tip: panel.store.live ? "Not while live" : "Removes the look copies; the main scene stays"
+                onClicked: panel.store.edit.mergeLookCopies()
+            }
+        }
         Accessible.role: Accessible.List
         Accessible.name: "Scenes"
         Keys.onPressed: (ev) => {

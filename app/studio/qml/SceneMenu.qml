@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The scene menu (right-click on a scene; the widget's buildSceneMenu). Blank = right-click on empty space: only
-// "Add scene". Rename and Duplicate need no flag; Make realism scene (a submenu: one row per look, D445, the user's own
+// "Add scene". Rename and Duplicate need no flag; Look (D454: a submenu: No look, one row per look, D445, the user's own
 // looks last, then "New look from a reference…", RL5) shows only while flag realism-look is on; Delete needs scene
 // editing and is never offered for the active scene.
 import QtQuick
@@ -32,15 +32,22 @@ UMenu {
                 enabled: menu.editable; tip: menu.lockTip; onTriggered: menu.store.edit.renameSceneWanted(menu.sceneId) }
     UMenuItem { objectName: "sceneMenu:duplicate"; visible: !menu.blank; height: visible ? implicitHeight : 0; text: "Duplicate scene"
                 enabled: menu.editable; tip: menu.lockTip; onTriggered: menu.store.edit.duplicateScene(menu.sceneId) }
-    // D445: one row per look of the library; a click makes "<scene> <look name>" with that look (the original stays).
+    // D445 -> D454: one row per look of the library; a click puts that look on this scene's game capture.
     UMenu {
         id: looksMenu
         objectName: "sceneMenu:realism"
-        title: "Make realism scene"
+        title: "Look"
         shown: !menu.blank && menu.store.realism
         enabled: menu.editable
         tip: menu.lockTip
-        function make(look) { menu.store.edit.realismScene(menu.sceneId, look) }
+        // D454: a look is a setting of this scene: a click puts it on the scene's game layers (no copy of the scene)
+        function make(look) { menu.store.edit.sceneLook(menu.sceneId, look) }
+        UMenuItem {
+            objectName: "lookMenu:none"
+            text: "No look"
+            tip: "Takes the look off this scene's game capture"
+            onTriggered: looksMenu.make("none")
+        }
         Instantiator {
             model: menu.store.looks
             delegate: UMenuItem {
@@ -51,7 +58,7 @@ UMenu {
                 // not "menu" here: inside a MenuItem that name is the item's own menu (this submenu)
                 onTriggered: looksMenu.make(modelData.id)
             }
-            onObjectAdded: (index, object) => looksMenu.insertItem(index, object)
+            onObjectAdded: (index, object) => looksMenu.insertItem(index + 1, object)
             onObjectRemoved: (index, object) => looksMenu.removeItem(object)
         }
         // RL5: a look of the user's own from a screenshot or short video (the rows above, own looks last)

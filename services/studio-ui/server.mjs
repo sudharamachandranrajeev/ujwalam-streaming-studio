@@ -56,7 +56,8 @@ import { createFeedback } from './feedback.mjs';
 import { createLearningStore } from '../learning/store.mjs';
 import { createReview } from '../learning/review.mjs';
 import { UNDOABLE, afterOf, beforeOf, createEditHistory, paramsOf } from './edit-history.mjs';
-import { addLayer, addScene, duplicateLayer, duplicateScene, moveLayer, realismScene, removeLayer, removeScene, renameLayer, renameScene } from '../project/structure.mjs';
+import { planLookMerge, mergeLookCopies } from '../project/look-merge.mjs';
+import { addLayer, addScene, duplicateLayer, duplicateScene, moveLayer, realismScene, sceneLook, setSceneLook, removeLayer, removeScene, renameLayer, renameScene } from '../project/structure.mjs';
 import { LOOKS_DIR, loadLooks, lookSummary, userLooksDir } from '../project/looks.mjs';
 import { listAssets } from './assets.mjs';
 import { loadProject, saveProject } from '../project/store.mjs';
@@ -267,13 +268,22 @@ export const REALISM_FLAG = 'realism-look';
 /** RL4 (D445): what Settings > Clips > Clip look > Realism look offers: the looks (data/looks) and the reel types. */
 // RL5: with a data folder the user's own looks (<data>/looks) come after the built-in ones
 export const allLooks = (dataDir) => loadLooks(LOOKS_DIR, typeof dataDir === 'string' ? userLooksDir(dataDir) : null);
+/** D454: a copy of the project file in projects/_old/<name>.<why>-<stamp>.json (never deleted); returns its path. */
+export function backupProjectFile(file, why) {
+  const dir = path.join(path.dirname(file), '_old');
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
+  const out = path.join(dir, `${path.basename(file, '.json')}.${why}-${stamp}.json`);
+  writeFileSync(out, readFileSync(file));
+  return out;
+}
 export const realismLookInfo = (dataDir) => ({ looks: allLooks(dataDir).map(lookSummary), types: [...REEL_STYLE_TYPES] });
-const FREE_STRUCTURE_OPS = ['scene.add', 'layer.add', 'layer.duplicate', 'layer.rename', 'scene.duplicate', 'scene.rename', 'layer.remove', 'layer.move', 'scene.realism'];
+const FREE_STRUCTURE_OPS = ['scene.add', 'layer.add', 'layer.duplicate', 'layer.rename', 'scene.duplicate', 'scene.rename', 'layer.remove', 'layer.move', 'scene.realism', 'scene.look', 'scenes.mergeLooks'];
 const STRUCTURE_OPS = ['scene.add', 'scene.remove', 'layer.add', 'layer.remove', 'layer.move', ...FREE_STRUCTURE_OPS];
 /** Host calls that start a stream or a recording: refused while Ujwalam is closing (closing lock, D311 proposed). */
 const START_METHODS = new Set(['stream.start', 'record.start']);
 const STRUCTURE_KEYS = { 'scene.add': ['name'], 'scene.remove': ['scene'], 'layer.add': ['scene', 'kind', 'of', 'color', 'text', 'device', 'overlay', 'file', 'display', 'window', 'match'], 'layer.remove': ['scene', 'layer'], 'layer.move': ['scene', 'layer', 'canvas', 'direction', 'target', 'place'],
-  'layer.duplicate': ['scene', 'layer'], 'layer.rename': ['scene', 'layer', 'name'], 'scene.duplicate': ['scene'], 'scene.rename': ['scene', 'name'], 'scene.realism': ['scene', 'look'] };
+  'layer.duplicate': ['scene', 'layer'], 'layer.rename': ['scene', 'layer', 'name'], 'scene.duplicate': ['scene'], 'scene.rename': ['scene', 'name'], 'scene.realism': ['scene', 'look'], 'scene.look': ['scene', 'look'], 'scenes.mergeLooks': [] };
 const BOT_SCHEMA = { bot: { type: 'enum', values: BOTS, required: true } };
 const POST_ERR = { 'unknown-post': 404, 'over-limit': 409, 'unresolved-placeholders': 409, 'empty-title': 409, 'video-changed': 409, 'already-uploaded': 409 };
 const YT_ERR = { 'unknown-post': 404, 'not-approved': 409, 'video-changed': 409, 'over-limit': 409, 'unresolved-placeholders': 409, 'already-uploaded': 409, 'stream-active': 409, 'not-uploaded': 409, 'video-missing': 409, 'status-not-permitted': 403 };
@@ -1444,7 +1454,7 @@ export function createStudioServer(opts) {
   async function structureEdit(res, body) {
     if (!isPlain(body) || !STRUCTURE_OPS.includes(body.op)) return json(res, 400, { error: 'bad-params' });
     if (!FREE_STRUCTURE_OPS.includes(body.op) && (!flags || !flags.isOn(SCENE_EDIT_FLAG))) return json(res, 404, { error: 'scene-edit-off' });
-    if (body.op === 'scene.realism' && (!flags || !flags.isOn(REALISM_FLAG))) return json(res, 404, { error: 'realism-look-off' });
+    if ((body.op === 'scene.realism' || body.op === 'scene.look') && (!flags || !flags.isOn(REALISM_FLAG))) return json(res, 404, { error: 'realism-look-off' });
     const file = projectSync?.status?.().file;
     if (typeof file !== 'string') return json(res, 409, { error: 'no-project-file' });
     if (!isPlain(body) || !STRUCTURE_OPS.includes(body.op) || Object.keys(body).some((k) => k !== 'op' && !STRUCTURE_KEYS[body.op].includes(k))) return json(res, 400, { error: 'bad-params' });
@@ -1468,7 +1478,14 @@ export function createStudioServer(opts) {
       : op === 'layer.add' ? addLayer(doc, body) : op === 'layer.move' ? moveLayer(doc, body)
       : op === 'layer.duplicate' ? duplicateLayer(doc, body) : op === 'layer.rename' ? renameLayer(doc, body)
       : op === 'scene.duplicate' ? duplicateScene(doc, body) : op === 'scene.rename' ? renameScene(doc, body)
-      : op === 'scene.realism' ? realismScene(doc, body, allLooks(opts.dataDir)) : removeLayer(doc, body);
+      : op === 'scene.realism' ? realismScene(doc, body, allLooks(opts.dataDir))
+      : op === 'scene.look' ? setSceneLook(doc, body, allLooks(opts.dataDir))
+      : op === 'scenes.mergeLooks' ? mergeLookCopies(doc, allLooks(opts.dataDir)) : removeLayer(doc, body);
+    // D454: the look merge removes scenes: the project file is copied to projects/_old/ first (never a silent change)
+    let backup = null;
+    if (op === 'scenes.mergeLooks') {
+      if (!r.error) try { backup = backupProjectFile(file, 'before-look-merge'); } catch { return json(res, 409, { error: 'backup-failed' }); }
+    }
     if (r.error) return json(res, 409, { error: r.error, ...(r.errors ? { detail: r.errors.map((e) => `${e.path}: ${e.message}`).join('; ').slice(0, 300) } : {}) });
     const canvases = doc.canvases.map((c) => c.id.toUpperCase());
     let waiting = null; // a capture layer added while its device is not connected: the host's plain sentence (D329)
@@ -1492,6 +1509,15 @@ export function createStudioServer(opts) {
         const made = await createSceneInHost(host, { project: r.project, scene: { id: r.scene.id, name: r.scene.name, layers: r.layers }, canvases });
         later = made.later;
         if (made.notes.length) note = made.notes[0];
+      } else if (op === 'scene.look') {
+        // a layer the host has not built (its device is off) takes the saved effects when it is built: not an error
+        for (const l of r.layers) await host.call('layers.setEffects', { scene: body.scene, layer: l.id, effects: l.effects ?? [] }).catch(() => later.push(l.id));
+      } else if (op === 'scenes.mergeLooks') {
+        if (r.look) {
+          for (const l of r.look.layers) await host.call('layers.setEffects', { scene: r.look.scene, layer: l.id, effects: l.effects }).catch(() => later.push(l.id));
+        }
+        if (doc.activeScene !== r.project.activeScene) for (const canvas of canvases) await host.call('scenes.activate', { scene: r.project.activeScene, canvas: canvas.toLowerCase() });
+        for (const id of r.removed) await host.call('scenes.remove', { scene: id });
       } else if (op === 'layer.rename' || op === 'scene.rename') {
         // The host has no rename call: it takes the name from the saved project at its next load. Until then the lists
         // below carry the new name (renamed), so the studio shows it at once.
@@ -1506,7 +1532,7 @@ export function createStudioServer(opts) {
     history.clear();
     broadcast('edits', history.state());
     broadcast('layers', { source: 'structure', edit: { op, scene: r.scene?.id ?? body.scene, layer: r.layer?.id ?? body.layer ?? null } });
-    return json(res, 200, { ok: true, op, ...(r.scene ? { scene: { id: r.scene.id, name: r.scene.name } } : {}), ...(r.layer ? { layer: { id: r.layer.id, name: r.layer.name, type: r.layer.type } } : {}), ...(waiting ? { waiting } : {}), ...(note ? { note } : {}), ...(r.graded ? { graded: r.graded.length } : {}), ...(r.look ? { look: r.look } : {}), ...(r.dropped?.length ? { dropped: r.dropped } : {}), ...(later.length ? { later: later.length } : {}), saved });
+    return json(res, 200, { ok: true, op, ...(r.scene ? { scene: { id: r.scene.id, name: r.scene.name } } : {}), ...(r.layer ? { layer: { id: r.layer.id, name: r.layer.name, type: r.layer.type } } : {}), ...(waiting ? { waiting } : {}), ...(note ? { note } : {}), ...(r.graded ? { graded: r.graded.length } : {}), ...(r.look !== undefined ? { look: op === 'scenes.mergeLooks' ? (r.look?.look ?? null) : r.look } : {}), ...(r.removed ? { removed: r.removed.length } : {}), ...(backup ? { backup: path.basename(backup) } : {}), ...(r.dropped?.length ? { dropped: r.dropped } : {}), ...(later.length ? { later: later.length } : {}), saved });
   }
   // B7 (2026-11-18): a capture layer's own sound whose card's audio input is in the mix already carries sameAs (the name
   // of that sound), so the studio shows it once instead of offering it twice. The project file is read only for this.
@@ -1715,7 +1741,14 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir) } : { settings: null });
     if (req.method === 'GET' && route === '/ui/api/edits') return json(res, 200, history.state());
     if (req.method === 'GET' && route === '/ui/api/project/structure') return structureChoices(res);
-    // D445: the realism looks for the scene menu's Make realism scene (data/looks; read only, also while live)
+    // D454: what Merge look copies into one scene would change (read only): the copies, their looks, and every difference
+    // from the main scene besides the look, so nothing is dropped without the user seeing it first
+    if (req.method === 'GET' && route === '/ui/api/looks/merge-plan') {
+      const file = projectSync?.status?.().file;
+      if (typeof file !== 'string') return json(res, 409, { error: 'no-project-file' });
+      try { const doc = loadProject(file).project; const looks = allLooks(opts.dataDir); return json(res, 200, { ...planLookMerge(doc, looks), current: Object.fromEntries(doc.scenes.map((s) => [s.id, sceneLook(doc, s.id, looks)])) }); } catch { return json(res, 409, { error: 'project-unreadable' }); }
+    }
+    // D445: the realism looks for the scene menu's Look submenu (data/looks; read only, also while live)
     if (req.method === 'GET' && route === '/ui/api/looks') return json(res, 200, { looks: allLooks(opts.dataDir).map(lookSummary) });
     if (req.method === 'GET' && route === '/ui/api/project/transitions') return transitionChoices(res);
     if (req.method === 'GET' && route === '/ui/api/feedback') return json(res, 200, { moments: feedback.list() });

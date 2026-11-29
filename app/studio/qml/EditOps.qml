@@ -229,6 +229,17 @@ QtObject {
         store.structureEdit(look ? { op: "scene.realism", scene: id, look: look } : { op: "scene.realism", scene: id });
     }
 
+    // D454: a look is a setting of one scene: the server puts it on the scene's game layers ("none" takes it off).
+    function sceneLook(id, look) {
+        if (store.live) return store.say("Not while live.");
+        store.structureEdit({ op: "scene.look", scene: id, look: look });
+    }
+    // D454: one click; the server writes a backup of the project file first and removes the look copies.
+    function mergeLookCopies() {
+        if (store.live) return store.say("Not while live.");
+        store.structureEdit({ op: "scenes.mergeLooks" });
+    }
+
     function probe() {
         return { undo: undoCount, redo: redoCount, nextUndo: nextUndo, nextRedo: nextRedo, canUndo: canUndo, canRedo: canRedo,
                  lookClip: lookClip, hasLookClip: hasLookClip };
