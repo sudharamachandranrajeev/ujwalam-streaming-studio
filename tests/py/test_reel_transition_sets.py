@@ -188,7 +188,7 @@ class ArgvTests(unittest.TestCase):
         duck = {"threshold": 0.05, "ratio": 8, "attackMs": 20, "releaseMs": 300}
         a, g = self.graph(music={"file": "music.wav", "duck": duck, "sfx": "sfx.wav"})
         self.assertIn("[mgame][mduck][msfx]amix=inputs=3", g)
-        self.assertEqual(a.count("-i"), 6)
+        self.assertEqual(a.count("-i"), 10)  # D455: 4 pieces x (picture + sound) + music + sfx
         _, g = self.graph(music={"sfx": "sfx.wav"})
         self.assertIn("[amus0][msfx]amix=inputs=2", g)
         self.assertNotIn("sidechaincompress", g)
