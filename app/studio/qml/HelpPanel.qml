@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
+import "helpSearch.js" as Search
 
 Rectangle {
     id: help
@@ -14,6 +15,31 @@ Rectangle {
     property bool autoOn: false
     signal showMe(string tour)
     signal replayTour()
+    signal openSetting(string page)
+    // Searchable help (2026-11-29): topics from data/help/topics.json (ui/api/help). Type to filter; Escape clears the box.
+    property var topics: []
+    property string query: ""
+    property var current: null      // the topic being read
+    property bool browsing: false   // "All topics" with an empty box
+    readonly property var results: Search.search(topics, query)
+    readonly property bool topicMode: query.trim() !== "" || current !== null || browsing
+    function load() {
+        Api.get("ui/api/help", (ok, b) => { if (ok && b && Array.isArray(b.topics)) topics = b.topics });
+    }
+    function focusSearch() { search.forceActiveFocus(); search.selectAll() }
+    function setQueryClear() { search.text = ""; browsing = false }
+    function showTopic(id) {
+        const t = Search.byId(topics, id);
+        if (!t) return false;
+        current = t;
+        return true;
+    }
+    function topicOpen() {
+        const page = current ? Search.settingsPage(current.open) : "";
+        if (page === "") return false;
+        openSetting(page);
+        return true;
+    }
     readonly property string facts: "In this build: posting is " + (postingOn ? "ON" : "OFF") + ", automatic posting is " + (autoOn ? "ON" : "OFF") + "."
 
     radius: Theme.radiusLarge
@@ -44,7 +70,16 @@ Rectangle {
         const b = { "show-clips": showClips, "show-posting": showPosting, "replay": replay, "close": closeBtn }[what];
         if (b) b.clicked();
     }
-    function probe() { return { open: open, sections: [s1.text, s2.text], facts: facts, showMeButtons: 2 } }
+    function probe() { return { open: open, sections: [s1.text, s2.text], facts: facts, showMeButtons: 2, query: query, topicMode: topicMode,
+                                results: results.map(t => t.id), current: current ? current.id : "", topicCount: topics.length } }
+    // probe actions: help-type:<text> | help-topic:<id> | help-open-setting | help-clear
+    function probeAction(a) {
+        if (a.startsWith("help-type:")) { current = null; search.text = decodeURIComponent(a.slice(10)); return true }
+        if (a.startsWith("help-topic:")) return showTopic(a.slice(11));
+        if (a === "help-open-setting") return topicOpen();
+        if (a === "help-clear") { search.text = ""; current = null; browsing = false; return true }
+        return false;
+    }
 
     component Para: Text {
         width: body.width
@@ -191,9 +226,97 @@ Rectangle {
             onClicked: help.open = false
         }
     }
+    UField {
+        id: search
+        objectName: "helpSearch"
+        anchors { left: parent.left; right: parent.right; top: head.bottom; leftMargin: Theme.sp.l; rightMargin: Theme.sp.m; topMargin: Theme.sp.s }
+        label: "Search help"
+        placeholderText: "Search help: type a word, like stream key"
+        onTextChanged: { help.query = text; help.current = null }
+        Keys.onEscapePressed: { if (text !== "") text = ""; else help.open = false }
+    }
+    Flickable {
+        id: topicScroll
+        objectName: "helpTopicView"
+        visible: help.topicMode
+        anchors { left: parent.left; right: parent.right; top: search.bottom; bottom: replay.top; leftMargin: Theme.sp.l; rightMargin: Theme.sp.m; topMargin: Theme.sp.s; bottomMargin: Theme.sp.m }
+        contentHeight: topicCol.implicitHeight + 6
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        Column {
+            id: topicCol
+            width: topicScroll.width - 8
+            spacing: Theme.sp.s
+            Text {
+                objectName: "helpEmpty"
+                visible: help.results.length === 0
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: help.topics.length === 0 ? "The help topics did not load. Close help and open it again."
+                                               : "Nothing matches \"" + help.query + "\". Try fewer or simpler words, like stream, clip or sound."
+                color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+            Text {
+                visible: help.current === null && help.results.length > 0
+                width: parent.width
+                text: help.results.length + (help.results.length === 1 ? " topic" : " topics")
+                color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.caption
+            }
+            Repeater {
+                model: help.current === null ? help.results : []
+                delegate: Rectangle {
+                    id: hrow
+                    required property var modelData
+                    required property int index
+                    objectName: "helpResult:" + index
+                    width: topicCol.width
+                    height: rowText.implicitHeight + 14
+                    radius: Theme.radiusSmall
+                    color: hh.hovered ? Theme.c.accent : Theme.c.field
+                    Text {
+                        id: rowText
+                        anchors { left: parent.left; right: parent.right; leftMargin: Theme.sp.m; rightMargin: Theme.sp.m; verticalCenter: parent.verticalCenter }
+                        text: hrow.modelData.title
+                        wrapMode: Text.Wrap
+                        color: hh.hovered ? Theme.c.onAccent : Theme.c.text
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.small
+                    }
+                    HoverHandler { id: hh }
+                    TapHandler { onTapped: help.current = hrow.modelData }
+                }
+            }
+            Section { visible: help.current !== null; objectName: "helpTopicTitle"; text: help.current ? help.current.title : "" }
+            Para { visible: help.current !== null; objectName: "helpTopicBody"; text: help.current ? help.current.body : "" }
+            Caption { visible: help.current !== null && help.current.verified === false; text: "Written from the program's code; not yet checked by using it." }
+            UButton {
+                objectName: "helpOpenSetting"
+                visible: help.current !== null && Search.settingsPage(help.current.open) !== ""
+                text: help.current ? "Open setting: " + Search.settingsPage(help.current.open) : ""
+                kind: "primary"
+                onClicked: help.topicOpen()
+            }
+            Caption { visible: help.current !== null && (help.current.related || []).length > 0; text: "RELATED" }
+            Repeater {
+                model: help.current ? (help.current.related || []).map(id => Search.byId(help.topics, id)).filter(t => t !== null) : []
+                delegate: UButton {
+                    required property var modelData
+                    text: modelData.title
+                    onClicked: help.current = modelData
+                }
+            }
+            UButton { visible: help.current !== null; objectName: "helpBack"; text: "Back to the list"; onClicked: help.current = null }
+        }
+    }
     Flickable {
         id: scroll
-        anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: replay.top; leftMargin: Theme.sp.l; rightMargin: Theme.sp.m; topMargin: Theme.sp.s; bottomMargin: Theme.sp.m }
+        visible: !help.topicMode
+        anchors { left: parent.left; right: parent.right; top: search.bottom; bottom: replay.top; leftMargin: Theme.sp.l; rightMargin: Theme.sp.m; topMargin: Theme.sp.s; bottomMargin: Theme.sp.m }
         contentHeight: body.implicitHeight + 6
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -231,5 +354,12 @@ Rectangle {
         anchors { left: parent.left; bottom: parent.bottom; leftMargin: Theme.sp.l; bottomMargin: Theme.sp.l }
         text: "Replay the welcome tour"
         onClicked: help.replayTour()
+    }
+    UButton {
+        id: allTopics
+        objectName: "helpAllTopics"
+        anchors { left: replay.right; bottom: parent.bottom; leftMargin: Theme.sp.s; bottomMargin: Theme.sp.l }
+        text: help.topicMode ? "Tours" : "All topics"
+        onClicked: { if (help.topicMode) { search.text = ""; help.current = null; help.browsing = false } else help.browsing = true }
     }
 }

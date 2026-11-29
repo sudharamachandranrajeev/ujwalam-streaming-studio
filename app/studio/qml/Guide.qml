@@ -48,6 +48,7 @@ Item {
     function bounds() { return { x: 6, y: 6, width: width - 12, height: height - 12 } }
 
     function start() {
+        help.load();
         Api.get("ui/api/guide", (ok, b) => {
             if (ok) { tours = Array.isArray(b.tours) ? b.tours : []; hintDefs = Array.isArray(b.hints) ? b.hints : [] }
             textLoaded = true; // an older server has no such route: no tips then, nothing else changes
@@ -133,6 +134,21 @@ Item {
         if (help.open) { help.open = false; return }
         placeHelp();
         help.open = true;
+    }
+    // F1 and the palette's "Help: ..." entries: open the panel (never closes it), put the cursor in the search box,
+    // and show the named topic when there is one.
+    readonly property var helpTopics: help.topics
+    function reloadHelp() { if (help.topics.length === 0) help.load() }
+    function openHelp(topicId) {
+        if (help.topics.length === 0) help.load(); // the first load failed or never ran: try again
+        if (!help.open) {
+            if (coach.active) coach.stop(false);
+            hideHint();
+            placeHelp();
+            help.open = true;
+        }
+        if (topicId) { help.setQueryClear(); help.showTopic(topicId) }
+        help.focusSearch();
     }
     function placeHelp() {
         const a = rectOf("help");
@@ -463,12 +479,17 @@ Item {
         z: 3
         onShowMe: (tour) => { help.open = false; guide.startTour(tour) }
         onReplayTour: { help.open = false; guide.replayWelcome() }
+        onOpenSetting: (page) => { help.open = false; guide.store.settingsWanted(page) }
     }
 
     // ---- headless probe (the widget's names): guide-tour:start[:id] | next | back | skip | close | tick;
     // guide-hint:<trigger> | gotit | close | tick-gotit; guide-help:open | show-clips | show-posting | replay | close;
     // guide-tips:on|off. Settings > Help & tips (guide-settings:*) is in SettingsDialog.
+    // help-open[:<topic id>] | help-type:<text> | help-topic:<id> | help-open-setting | help-clear (searchable help, 2026-11-29)
     function probeAction(a) {
+        const s = String(a);
+        if (s === "help-open" || s.startsWith("help-open:")) { openHelp(s.slice(10)); return help.open }
+        if (s.startsWith("help-")) return help.open && help.probeAction(s);
         const p = String(a).split(":");
         if (p[0] === "guide-tour" && p.length >= 2) {
             if (p[1] === "start") { startTour(p[2] || "welcome"); return coach.active }

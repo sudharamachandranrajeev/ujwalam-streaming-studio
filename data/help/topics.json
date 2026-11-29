@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "note": "Help topics shown in the studio (F1, the ? button, Ctrl+K). Plain words. open = 'settings:<page name>' jumps to that Settings page. verified false = written from reading the code, not yet checked by using it.",
+  "topics": [
+    {
+      "id": "going-live",
+      "title": "Going live and the pre-stream check",
+      "keywords": ["go live", "start stream", "broadcast", "check", "ready", "pre-stream", "on air"],
+      "body": "Click Go live in the top bar. If a YouTube output is on and you are signed in, a window first asks which stream to use: an event on your channel, a past stream, a new stream like the last one, or a new set-up. Then pick a quality for each YouTube output and click Go live again.\nBefore it starts, Ujwalam checks that the outputs, keys and devices are ready. If something is missing it says so in plain words and nothing goes out.\nEnd the stream with one click on the same button. There is no typed phrase and no \"are you sure\".\nTip: Ctrl+K and type \"go live\" does the same as the button.",
+      "related": ["outputs", "stream-keys", "troubleshoot-stutter"],
+      "open": "settings:Stream",
+      "verified": false
+    },
+    {
+      "id": "outputs",
+      "title": "Outputs: YouTube H and V, Twitch, Kick, Facebook, Instagram",
+      "keywords": ["output", "youtube", "twitch", "kick", "facebook", "instagram", "horizontal", "vertical", "multistream", "destination"],
+      "body": "An output is a place your stream goes. YouTube has two: H (wide, 16:9) and V (tall, 9:16). Twitch and Kick share one lower-quality wide stream. Facebook and Instagram can be added as outputs too.\nThe Outputs panel lists each output with a switch. Switch off the ones you do not want this time.\nOpen an output to change its name, quality or stream key.\nKick events (follows, subs) come through Streamer.bot, not through the output itself.",
+      "related": ["stream-keys", "going-live", "streamerbot"],
+      "open": "settings:Stream",
+      "verified": false
+    },
+    {
+      "id": "stream-keys",
+      "title": "Stream keys and where they are kept",
+      "keywords": ["key", "stream key", "credential manager", "password", "secret", "paste key", "sign in"],
+      "body": "A stream key is the secret that lets Ujwalam send video to a platform.\nUjwalam keeps keys in Windows Credential Manager. They are never written into a file, a log or a message. The screen shows only the last 4 characters.\nTo add or change one: Settings > Connections, then Paste key. For YouTube and Twitch you can sign in instead.\nNever share a key. If one leaks, make a new one on the platform and paste it again.",
+      "related": ["outputs", "going-live"],
+      "open": "settings:Connections",
+      "verified": true
+    },
+    {
+      "id": "scenes-layers",
+      "title": "Scenes, layers and looks",
+      "keywords": ["scene", "layer", "look", "inspector", "add", "rename", "duplicate", "source", "camera", "image", "text"],
+      "body": "A scene is one screen layout. Layers are the things in it: your game, camera, pictures, text, overlays.\nClick the + above the Scenes or Layers list to add one. Right-click a scene or layer for rename, duplicate, show or hide, and move up or down.\nEach layer has an H (wide) and a V (tall) place, so one scene serves both outputs.\nThe Look panel changes a layer's rounded corners, blur and so on. Copy look and Paste look move a look to another layer.\nEditing stops while you are live. Items are grey and say \"Not while live\".",
+      "related": ["mixer-game-sound", "going-live"],
+      "open": "settings:Editing",
+      "verified": false
+    },
+    {
+      "id": "mixer-game-sound",
+      "title": "Mixer, game sound and CUE",
+      "keywords": ["mixer", "audio", "volume", "mute", "cue", "headphones", "game sound", "capture card", "mic", "microphone", "no sound"],
+      "body": "The Mixer shows one strip per sound with a level meter, a volume slider, Mute and CUE.\nCUE lets you hear that one sound in your headphones, so you can check it before viewers hear it.\nFor game sound, add the capture card's audio input (Add audio, Inputs). It is heard in the headphones at once. A capture layer's own sound arrives late, so prefer the input.\nVolume, mute and CUE are saved with the project.",
+      "related": ["troubleshoot-no-game-sound", "character-voices", "spoken-chat"],
+      "verified": false
+    },
+    {
+      "id": "character-voices",
+      "title": "Character voices",
+      "keywords": ["voice", "character", "voice effect", "mic", "auto", "voice changer"],
+      "body": "A character voice changes your microphone to sound like a game character. It is made from your own voice on this PC.\nPick it in the Mixer: Character voice: Off, a character, or Auto.\nAuto reads the game screen. Until that step is finished, Auto keeps your voice plain.\nThe change works while you are live and fades in with no click.",
+      "related": ["mixer-game-sound"],
+      "verified": false
+    },
+    {
+      "id": "spoken-chat",
+      "title": "Spoken chat with Speaker.bot",
+      "keywords": ["speaker.bot", "spoken chat", "read aloud", "tts", "voice name", "text to speech", "chat read"],
+      "body": "Spoken chat lets Speaker.bot read chat messages aloud.\nGo to Settings > Chat & bots. Switch spoken chat on, type the Speaker.bot voice name in the Voice name box (empty means its default voice), then click Test spoken chat. It says one fixed sentence.\nThe line under the switch says whether the voice is in the mixer. If it says viewers do not hear it, add the voice strip.\nMute speech silences it without turning it off.",
+      "related": ["streamerbot", "troubleshoot-chat-not-read"],
+      "open": "settings:Chat & bots",
+      "verified": true
+    },
+    {
+      "id": "streamerbot",
+      "title": "Streamer.bot connection",
+      "keywords": ["streamer.bot", "bots", "connect", "events", "follows", "kick", "alerts", "websocket"],
+      "body": "Streamer.bot brings in chat and events from Twitch, YouTube and Kick. Ujwalam only listens. It never changes Streamer.bot.\nOpen Settings > Chat & bots to see whether it is connected. Start Streamer.bot first, then check the status.\nIf it says not connected, check that Streamer.bot is running and its WebSocket server is switched on.",
+      "related": ["spoken-chat", "troubleshoot-chat-not-read"],
+      "open": "settings:Chat & bots",
+      "verified": false
+    },
+    {
+      "id": "clips-overview",
+      "title": "How clips are made",
+      "keywords": ["clip", "clips", "moments", "match filter", "top 3", "kills", "my clips", "recording"],
+      "body": "Ujwalam reads the game screen in your recording or while you stream and finds your best moments.\nThe match filter keeps clips only from matches that went well. By default that is a top 3 finish. You can set a number of kills instead.\nEach moment is cut into a wide (H) clip and a tall (V) clip, and saved in the My clips folder.\nWhile you are live only light work runs. The clip videos are made after the stream.\nChoose when it happens (ask me, after I stop, while I record, never) in Settings > Clips. Save clip and Mark moment work any time.",
+      "related": ["reel-types", "captions", "music", "posting"],
+      "open": "settings:Clips",
+      "verified": true
+    },
+    {
+      "id": "reel-types",
+      "title": "Reel types: match reel, impact play, montage, BeatDrop, Top-N countdown, long highlights",
+      "keywords": ["reel", "match reel", "impact play", "montage", "beatdrop", "countdown", "top n", "long highlights", "length", "shorts"],
+      "body": "A reel is a finished video made from clips.\nMatch reel: a whole match, every one of your kills and the result screen.\nImpact-play reel: the MVP animation through to the results page.\nKill montage: your kills joined, best streaks first.\nShort clip: one moment cut from a recording. Live clip: a moment saved while streaming.\nBeatDrop montage: cut to the music's beat, kills on the beats and the best kill on the drop. Find it in More > BeatDrop montage.\nTop-N countdown: the best moments counted down. Long highlights: a longer wide (H) video of the best parts.\nSet the shortest and longest length for each type in Settings > Clips. A reel over its longest length is split into parts. The longest is 60 seconds for now.",
+      "related": ["slow-motion-realism", "clips-overview", "captions", "music"],
+      "open": "settings:Clips",
+      "verified": false
+    },
+    {
+      "id": "slow-motion-realism",
+      "title": "Slow motion and realism looks",
+      "keywords": ["slow motion", "slow-mo", "realism", "look", "natural", "random", "first kill", "half speed", "colour"],
+      "body": "Slow motion slows the first kill to half speed for about half a second, then catches up, so the reel keeps its length. It is on by default. You can change the speed (50 to 90 percent) per reel type.\nBeatDrop montages keep their own rhythm. Reels with burned-in captions get no slow motion, so the words stay in step. Countdown reels have no slow-motion switch of their own: they keep the slow motion their clips already have.\nRealism gives a reel natural colour, glow, detail, grain and a vignette. The default is Random from the natural looks (Filmic, Cinematic, Dark cinematic, Gritty war). It can be Off, one look, or Random, per reel type.\nReels are made after the stream ends, never while you are on air, so slow motion and realism never slow your stream.\nChange all of this in Settings > Clips.",
+      "related": ["reel-types", "clips-overview"],
+      "open": "settings:Clips",
+      "verified": false
+    },
+    {
+      "id": "captions",
+      "title": "Captions",
+      "keywords": ["captions", "subtitles", "speech", "whisper", "words", "burned-in", "srt", "malayalam"],
+      "body": "Captions are the spoken words shown on a reel.\nThey need the speech model. If it is missing, Settings > Clips offers a download. Downloads also appear in Settings > Downloads, where you can pause, resume or cancel.\nA reel with burned-in captions keeps its cuts, so a cross fade is not used on it.",
+      "related": ["clips-overview", "music"],
+      "open": "settings:Downloads",
+      "verified": false
+    },
+    {
+      "id": "music",
+      "title": "Music for reels",
+      "keywords": ["music", "song", "beat", "soundtrack", "folder", "library", "generate", "auto-match"],
+      "body": "Reels can have music from your own folder or the built-in sources. Set the music in Settings > Clips, under the reel look ticks.\nCuts can snap a quarter second earlier to land on a beat. Clips with captions keep their cuts.\nUse only music you have the right to post.",
+      "related": ["reel-types", "captions"],
+      "open": "settings:Clips",
+      "verified": false
+    },
+    {
+      "id": "posting",
+      "title": "Posting and auto-post",
+      "keywords": ["post", "posts", "upload", "youtube shorts", "tiktok", "instagram", "reels", "approve", "auto-post", "schedule"],
+      "body": "Posts (More menu, when posting is switched on) shows a package for each clip: the video, a cover picture and text. You read, edit and approve it. This step sends nothing.\nAn approved clip can go to YouTube Shorts as a private video. It uploads only when you click Upload. Uploads are refused while you are live.\nTikTok and Instagram Reels: Ujwalam prepares the package and you upload it yourself.\nAutomatic posting is off unless you turn it on and set rules. Nothing posts by itself otherwise.",
+      "related": ["clips-overview"],
+      "open": "settings:Posting & growth",
+      "verified": false
+    },
+    {
+      "id": "updates",
+      "title": "Updates and rollback",
+      "keywords": ["update", "upgrade", "version", "install", "repair", "roll back", "setup"],
+      "body": "When a newer version is ready, the top bar shows Update available. One click installs it. The new version starts the next time you open Ujwalam.\nIt refuses while you are live or recording. Stop first, then click again.\nMore > Check for updates looks now. It never checks in the background.\nYour settings are backed up before every update. To go back: Start menu > Ujwalam setup > Roll back.",
+      "related": ["going-live"],
+      "verified": true
+    },
+    {
+      "id": "troubleshoot-stutter",
+      "title": "Troubleshooting: stutter or dropped frames",
+      "keywords": ["stutter", "lag", "dropped frames", "freeze", "slow", "choppy", "gpu", "cpu"],
+      "body": "1. Close other heavy programs, especially while you stream.\n2. Do not run clip work or tests while live. Clip work after a stream already runs slowly while you use the PC.\n3. Lower the quality on one output in Settings > Stream and try again.\n4. Switch effects to a lighter setting in Settings > Appearance.\nIf it keeps happening, use More > Report a problem so the details are saved.",
+      "related": ["going-live", "outputs"],
+      "open": "settings:Stream",
+      "verified": false
+    },
+    {
+      "id": "troubleshoot-no-game-sound",
+      "title": "Troubleshooting: no game sound",
+      "keywords": ["no sound", "no audio", "silent", "game sound", "muted", "capture card", "cue"],
+      "body": "1. In the Mixer, check the game strip is not muted and its level moves.\n2. Press CUE on that strip and listen in your headphones.\n3. If there is no strip, add the capture card's audio as an input (Add audio, Inputs).\n4. Check Windows is not sending that device to another output.",
+      "related": ["mixer-game-sound"],
+      "verified": false
+    },
+    {
+      "id": "troubleshoot-chat-not-read",
+      "title": "Troubleshooting: chat is not read aloud",
+      "keywords": ["chat not read", "no speech", "speaker.bot", "silent", "voice name", "spoken chat"],
+      "body": "1. Settings > Chat & bots: is spoken chat on, and is Mute speech off?\n2. Click Test spoken chat. If you hear nothing, Speaker.bot is not running or the voice name is wrong.\n3. Check the line under the switch: if it says the voice is not in the mixer, viewers will not hear it.\n4. Make sure Streamer.bot is connected.",
+      "related": ["spoken-chat", "streamerbot"],
+      "open": "settings:Chat & bots",
+      "verified": false
+    }
+  ]
+}

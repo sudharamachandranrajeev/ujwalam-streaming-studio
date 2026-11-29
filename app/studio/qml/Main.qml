@@ -412,7 +412,7 @@ ApplicationWindow {
         }
         onLoaded: if (win.guideSent) item.guideFrom(guide)
     }
-    LazyDialog { id: cmdPalette; sourceComponent: Component { CommandPalette { store: studioStore; settings: settingsDlg.get(); windows: ({ growth: growthDlg, review: reviewDlg, feedback: feedbackDlg, report: reportDlg, importer: importDlg, posts: postsDlg }) } } }
+    LazyDialog { id: cmdPalette; sourceComponent: Component { CommandPalette { store: studioStore; settings: settingsDlg.get(); helpTopics: guide.helpTopics; onHelpWanted: (id) => guide.openHelp(id); onHelpReload: guide.reloadHelp(); windows: ({ growth: growthDlg, review: reviewDlg, feedback: feedbackDlg, report: reportDlg, importer: importDlg, posts: postsDlg }) } } }
     LazyDialog { id: growthDlg; sourceComponent: Component { GrowthWindow { store: studioStore } } }
     LazyDialog { id: beatdropDlg; sourceComponent: Component { BeatDropWindow { store: studioStore } } }
     LazyDialog { id: reviewDlg; sourceComponent: Component { ReviewWindow { store: studioStore } } }
@@ -441,6 +441,10 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+K"
         onActivated: cmdPalette.show()
+    }
+    Shortcut {
+        sequence: "F1"
+        onActivated: guide.openHelp("")
     }
     Instantiator {
         model: 9

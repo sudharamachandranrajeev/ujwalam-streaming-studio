@@ -113,6 +113,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/LookFilePicker.qml
 		qml/LookReferenceDialog.qml
 		qml/folderUrl.js
+		qml/helpSearch.js
 		qml/SettingsAppearance.qml
 		qml/SettingsStream.qml
 		qml/SettingsTransitions.qml
