@@ -3525,6 +3525,8 @@ json::Value Studio::test_audio_config(const std::string &id, const json::Value &
 		obs_source_enum_filters(
 			s,
 			[](obs_source_t *, obs_source_t *f, void *p) {
+				if (std::strcmp(obs_source_get_id(f), kAudioDropId) == 0)
+					return; // D460: the host's own no-sound filter is not a user tool
 				json::Value e = json::Value::object();
 				e.set("name", obs_source_get_name(f));
 				e.set("type", obs_source_get_id(f));

@@ -3478,11 +3478,13 @@ looping Wordmark media layers (H, V and their look copies), whose file has a (si
 2. Mechanism: a private host filter `ujw_audio_drop` whose filter_audio returns NULL. obs_source_output_audio stops
    at filter_async_audio (obs-source.c) before source_output_audio_data, so `audio_ts` stays 0 and the source never
    joins buffering. Video passes through (no video_render: render_video renders the filter target).
-3. Default: a media layer is silent. Its sound plays when the project says so: a new optional `"audio": true` in the
-   media source, or a project audio source naming the layer (the mixer's "add a layer's sound", which existing
-   projects use on purpose: they keep working with no change). Adding the layer's sound lifts the filter; removing it
-   puts the filter back.
-4. The mixer row of a layer carries `soundOff` (true while its sound is dropped).
+3. Default: a media layer is silent. Its sound plays only when a project audio source names the layer (the mixer's
+   "add a layer's sound", which existing projects use on purpose: they keep working with no change). Adding the
+   layer's sound lifts the filter; removing it puts the filter back. No per-layer `"audio"` flag: without a bound
+   audio source the sound would be decoded and buffered in no track (no audible use, the lag risk back), so the
+   project schema is unchanged.
+4. The mixer row of a layer carries `soundOff` (true while its sound is dropped). The filter is left out of the
+   advanced audio info filter list.
 5. No UI change: the mixer still offers a media layer's sound to add.
 
 Evidence: `docs/evidence/2026-11-29-r1-phase4-media-audio.md` (real studio start UNVERIFIED).

@@ -26,19 +26,26 @@ the looping Wordmark media layers (an mp4 with an AAC stereo track) on H, V and 
 - `app/host/src/studio.cpp`: private filter `ujw_audio_drop` (filter_audio returns NULL, video passes through);
   added to a media layer when it is built unless its sound is wanted; lifted when a project audio source takes the
   layer (at load or `audio.addFromProject`), put back on `audio.removeFromProject`. Mixer rows carry `soundOff`.
-- `app/host/src/model.cpp/.h`, `data/schemas/project.schema.json`, `services/project/validate.mjs`: optional
-  `"audio": true` on a media source (default off).
+- `app/host/src/model.cpp/.h`: every media layer is built silent; no project schema change (review fix: an
+  `"audio"` flag without a bound audio source would only bring the buffering back with no audible use).
+- The filter is skipped in the test-hook advanced audio info filter list.
 
 ## Tests
 
-`node --test app/host/tests/host-media-audio.test.mjs` (new): 3 of 3 pass.
+`node --test app/host/tests/host-media-audio.test.mjs` (new): 4 of 4 pass.
+
+- Control (review fix): the same ten layers each bound to a project audio source meter -20.00 dBFS (10 of 10);
+  loaded again without them, 10 of 10 show `peakDb: null`. The test fails if the drop filter stops working.
 
 - Ten looping media layers with a -20 dBFS tone track and one playback cue: every layer row `soundOff: true`,
   `peakDb: null`; 0 log lines name a layer with "lagging" or "buffering"; the cue flows (49152 frames in 1 s window,
   peak -12.00 dBFS).
 - Adding wm1's sound: `soundOff: false`, its tone flows (49152 frames, -20.00 dBFS); others stay off; removing it
   drops it again.
-- A project audio source on a layer at load plays (49152 frames); `"audio": true` plays and meters; others stay off.
+- A project audio source on a layer at load plays (45056 frames); unbound layers stay off.
+
+Review-fix run: host-media-audio, host-audio-tools, host-audio-add, host-audio-health, tests/mixer-audio-sources:
+52 tests, 51 pass, 0 fail, 1 skipped. Lint 0 findings.
 
 Note: the headless run did not reproduce the lagging lines without the fix (no capture card, short window); the proof
 is that the layers send no audio at all, which by the libobs code above keeps them out of buffering.

@@ -4,7 +4,8 @@
 // Ten looping media layers whose file has a sound track (a -20 dBFS tone WAV, so a leak is measurable) sit next to
 // one playback sound (the "cue"). With no project audio source on them they must send no audio (mixer row soundOff,
 // no peak), never take part in libobs audio buffering (no "audio is lagging" / buffering lines naming them), and the
-// cue keeps flowing. Adding a layer's sound (audio.addFromProject) or "audio": true lets it play again.
+// cue keeps flowing. Adding a layer's sound (audio.addFromProject, or an audio source at load) lets it play again.
+// Control: the same ten layers with their sound kept all meter their tone.
 // Headless, no device opened. Needs the built host.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,10 +35,10 @@ function tone(file, peakDb, seconds = 6) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const layerIds = Array.from({ length: N }, (_, i) => `wm${i}`);
 
-function project({ audioFlag = false, layerSound = null } = {}) {
+function project({ layerSound = null } = {}) {
   const layers = layerIds.map((id) => ({
     id, type: 'media', name: `Wordmark ${id}`,
-    source: { file: { base: 'media', rel: 'layer-tone.wav' }, loop: true, ...(audioFlag && id === 'wm0' ? { audio: true } : {}) },
+    source: { file: { base: 'media', rel: 'layer-tone.wav' }, loop: true },
     placements: { h: { visible: true, x: 0, y: 0, width: 64, height: 36 } },
   }));
   const sources = [{ id: 's-cue', name: 'cue', playback: { file: { base: 'media', rel: 'cue.wav' }, loop: true }, volumeDb: 0, muted: false, monitoring: 'off', tracks: ['t1'] }];
@@ -107,17 +108,29 @@ test('adding a media layer\'s sound to the mixer lets it play; removing it drops
   RESULTS.addRemove = { frames: m.frames, peakDb: m.peakDb };
 });
 
-test('a project audio source on a media layer at load, or "audio": true, keeps its sound', async () => {
+test('a project audio source on a media layer at load keeps its sound', async () => {
   await loadIntoHost(c, project({ layerSound: 'wm3' }), { bases: { media } });
   await sleep(500);
   assert.equal(layerRow(await rows(), 'wm3').soundOff, false, 'bound at load: plays');
+  assert.equal(layerRow(await rows(), 'wm4').soundOff, true, 'unbound: silent');
   const m = await measure('s-wm');
   assert.ok(m.frames > 40000, `bound layer flows (${m.frames})`);
-  await loadIntoHost(c, project({ audioFlag: true }), { bases: { media } });
-  await sleep(1500);
-  const rs = await rows();
-  assert.equal(layerRow(rs, 'wm0').soundOff, false, '"audio": true plays');
-  assert.equal(layerRow(rs, 'wm4').soundOff, true, 'without it: silent');
-  assert.ok(Number.isFinite(layerRow(rs, 'wm0').peakDb), 'wm0 meters its tone');
   RESULTS.boundAtLoad = { frames: m.frames };
+});
+
+test('control: the same ten layers with their sound kept meter their tone; dropped they do not', async () => {
+  const d = project();
+  for (const id of layerIds)
+    d.audio.sources.push({ id: `s-${id}`, name: id, layer: id, volumeDb: 0, muted: false, monitoring: 'off', tracks: ['t1'] });
+  await loadIntoHost(c, d, { bases: { media } });
+  await sleep(2000);
+  let rs = await rows();
+  const kept = layerIds.map((id) => layerRow(rs, id));
+  assert.ok(kept.every((r) => r.soundOff === false && Number.isFinite(r.peakDb)), `kept: every layer meters (${kept.map((r) => r.peakDb)})`);
+  await loadIntoHost(c, project(), { bases: { media } });
+  await sleep(2000);
+  rs = await rows();
+  const dropped = layerIds.map((id) => layerRow(rs, id));
+  assert.ok(dropped.every((r) => r.soundOff === true && r.peakDb === null), `dropped: no layer meters (${dropped.map((r) => r.peakDb)})`);
+  RESULTS.control = { keptPeaks: kept.map((r) => r.peakDb), droppedPeaks: dropped.map((r) => r.peakDb) };
 });

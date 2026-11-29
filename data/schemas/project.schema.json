@@ -277,7 +277,7 @@
           "properties": { "file": { "$ref": "#/$defs/pathRef" } } } } } },
         { "if": { "properties": { "type": { "const": "media" } } }, "then": { "properties": { "source": {
           "type": "object", "additionalProperties": false, "required": ["file"],
-          "properties": { "file": { "$ref": "#/$defs/pathRef" }, "loop": { "type": "boolean" }, "audio": { "type": "boolean" } } } } } },
+          "properties": { "file": { "$ref": "#/$defs/pathRef" }, "loop": { "type": "boolean" } } } } } },
         { "if": { "properties": { "type": { "const": "text" } } }, "then": { "properties": { "source": {
           "type": "object", "additionalProperties": false, "required": ["text"],
           "properties": {
