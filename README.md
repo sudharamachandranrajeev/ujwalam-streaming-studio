@@ -52,10 +52,12 @@ analytics. See [PRIVACY.md](PRIVACY.md).
 You need Windows 11, Node.js 22.13 or newer on PATH, and the Microsoft Visual C++ 2015-2022 x64
 runtime. The installer checks both and says if one is missing; it installs nothing itself.
 
-1. **Get the setup program.** Builds are made in the project folder: run `npm run build:setup`
-   once, then `npm run package:alpha`. The build folder `out\dist` then holds
+1. **Download the setup program.** Open the project's **Releases** page and download
    `Ujwalam-Setup-<version>.exe` (one file; it checks itself first).
-   <!-- TODO: confirm whether a downloadable release is planned -->
+   <!-- TODO: no Releases page exists yet. Today the file is built locally (npm run build:setup, then npm run package:alpha) into out\dist. Confirm the Releases link before 1.0. -->
+   Windows may show a blue **Windows protected your PC** (SmartScreen) box because the file is
+   new. Click **More info**, then **Run anyway**.
+   <!-- TODO: confirm the setup file is unsigned -->
 2. **Double-click `Ujwalam-Setup-<version>.exe`.** It needs no admin rights and installs into
    `%LOCALAPPDATA%\Ujwalam`. The window offers one button: **Install**, **Update to
    <version>**, or **Repair**.
@@ -104,6 +106,13 @@ flowchart LR
 - The studio UI talks to local services; the video engine is the libobs host (`app/host/`).
 
 ## ❓ FAQ
+
+<details>
+<summary><b>Windows says "Windows protected your PC". Is it safe?</b></summary>
+
+The file is new and not widely downloaded yet, so SmartScreen warns. Click **More info**, then
+**Run anyway**.
+</details>
 
 <details>
 <summary><b>Does Ujwalam send my data anywhere?</b></summary>
