@@ -37,6 +37,10 @@ only 0.1 % lost to the network. 85 overlay browser processes (3.9 GB) for 26 ove
 - The old Go live Facebook/Instagram cards and the old flags go away.
 - "Paste key..." in Settings > Connections opens its box right under the row, with the cursor in it.
 - A headless test clicks through Add output > Instagram > paste > OK, with screenshots (no key in them).
+- Status 2026-11-29: merged (c6c164e1); `tests/studio-qml-r1-phase3.test.mjs` and the related QML/host suites pass
+  81/81 headless. OPEN: the step screenshots (`UJWALAM_QML_SHOTS`) capture only the Settings window, not the Edit
+  output window (its own window), so the new editor is not yet seen on screen. Fix the capture to grab the topmost
+  studio window, re-run after Phase 1's measurements, look at every step, then give the user steps.
 
 ## Phase 4 — Game sound and capture card
 
