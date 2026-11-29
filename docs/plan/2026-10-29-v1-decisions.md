@@ -3335,3 +3335,28 @@ flags file that cannot be read gives one log line. Facebook on a rung of its own
 says "Adds one more video encode (no Twitch or Kick output to share)" in its summary and in the Edit output window.
 `GET ui/api/golive/extras` reads the Facebook status and the Instagram key file only for an output that exists, or
 for the one the Edit output window asks about (`?for=facebook|instagram`).
+
+## D455 — BeatDrop: flash budget as the checker counts, faster moments, flat render memory (2026-11-29, release 1.0 phase 6b)
+
+User's 28 Nov run: the BeatDrop montage was rendered in full, then failed the flash check (4 flashes/s, limit 3).
+The plan counted each hit flash as one event and allowed three a second, while the checker
+(services/overlay-server/flash-detect.mjs) counts brightness changes: a flash is two, a big-jump cut one, in the whole
+frame or any third of it, and more than six in one second fails. The plan now counts the same way, places every cut
+first and keeps flashes within `flash.plannedTransitionsPerSec` (4, data/clip/beatdrop.json), leaving room for flashes
+in the footage that the plan cannot see; cut edges are probed on a 16x9 grid so a jump in one third of the frame counts
+too. The check after the render stays; when it still fires, the montage is planned once more with one flash per second
+fewer and rendered again instead of dropped.
+A music bed made on this PC has no song title or outside credit by design: no title line, the credits say
+"Music: made on this PC with Ujwalam", and no warning is logged (a library song without a credit still warns).
+Moments (the BeatDrop moment finder): it decoded in Python at about half real time and has a 2 min per minute cap, so
+a 17.7 min recording stopped at 2123 s (27 Nov). ffmpeg now decodes and scales (CUDA off air, CPU otherwise, CPU retry
+on a GPU failure; never the GPU in test runs): about 5x faster.
+Montage render memory: one input per piece for picture and sound let the sound run ahead and every piece decoded
+pictures into memory (a 73-piece test render passed 19 GB). clip_montage.render_argv now gives each piece a picture
+input (-an) and a sound input (-vn): 0.75 GB peak on the same render. Applies to every montage that uses it.
+Footage flashes: on the 25 Nov recording the montage still measured 4.5/s, from gunfire in the footage itself.
+Before the render, each piece is now decoded small (the checker's 192x108 size) and its own brightness changes
+are counted with the cuts in every window; a piece that goes over the limit is swapped for its next moment (up to
+8), and hit flashes are spaced with the footage counted. The V file is still measured on its own and can still fail
+(3.5/s on the 25 Nov test: the V crop concentrates the footage flashes); the V crop is not scanned yet.
+Evidence: docs/evidence/2026-11-29-r1-phase6b-beatdrop.md.
