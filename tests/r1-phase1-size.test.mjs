@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { readOptions, toPlan } from '../services/studio-ui/stream-setup.mjs';
+import { keySizeLabel, missingSizeKeys, readOptions, toPlan } from '../services/studio-ui/stream-setup.mjs';
 import { SIZE_MIGRATED_FILE, migrateStreamSize, sizeMigration } from '../services/studio-ui/stream-size-migrate.mjs';
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), 'ujw-r1p1-'));
@@ -66,3 +66,16 @@ test('stream options: no encoder session limit in the data (probed at runtime)',
   assert.ok(!/session/i.test(JSON.stringify(readOptions())));
 });
 
+
+test('missing key for the new size: one plain sentence per size, only for enabled YouTube outputs (D454 review)', () => {
+  const options = readOptions();
+  const setup = sizeMigration(JSON.parse(JSON.stringify(SETUP_2K))).setup;
+  const yt = setup.outputs.filter((o) => o.platform === 'youtube' && o.enabled !== false).map((o) => o.id);
+  assert.ok(yt.length >= 1);
+  const text = 'YouTube now streams at 1080p and needs your 1080p stream key. Paste it in Settings > Stream.';
+  assert.deepEqual(missingSizeKeys(setup, {}, options), [text], 'the 2K keys do not count');
+  assert.deepEqual(missingSizeKeys(setup, Object.fromEntries(yt.map((id) => [`${id}-1440p`, true])), options), [text]);
+  assert.deepEqual(missingSizeKeys(setup, Object.fromEntries(yt.map((id) => [id, true])), options), []);
+  assert.equal(keySizeLabel('Ujwalam/stream/youtube-h-1440p', options), '2K');
+  assert.equal(keySizeLabel('Ujwalam/stream/youtube-h', options), '1080p');
+});

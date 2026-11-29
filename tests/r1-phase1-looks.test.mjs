@@ -9,7 +9,12 @@ import { createProject, validateProject } from '../services/project/index.mjs';
 import { loadLooks } from '../services/project/looks.mjs';
 import { mergeLookCopies, planLookMerge } from '../services/project/look-merge.mjs';
 import { realismScene, sceneLook, setSceneLook } from '../services/project/structure.mjs';
-import { backupProjectFile } from '../services/studio-ui/server.mjs';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { createFlags } from '../services/flags/index.mjs';
+import { saveProject } from '../services/project/index.mjs';
+import { createProjectSync } from '../services/studio-ui/project-sync.mjs';
+import { backupProjectFile, createStudioServer } from '../services/studio-ui/server.mjs';
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), 'ujw-r1p1-'));
 
@@ -112,3 +117,49 @@ test('backupProjectFile: a copy in projects/_old/ before the merge', () => {
   assert.equal(readdirSync(path.join(d, '_old')).length, 1);
 });
 
+
+// D454 review: a host refusal midway through the merge never leaves the file behind the host
+function raw(port, { method = 'GET', url = '/', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const h = { host: `127.0.0.1:${port}`, ...headers };
+    if (body !== undefined) h['content-length'] = Buffer.byteLength(body);
+    const req = http.request({ host: '127.0.0.1', port, method, path: url, headers: h }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => { const s = Buffer.concat(chunks).toString('utf8'); let b = null; try { b = JSON.parse(s); } catch { b = s; } resolve({ status: res.statusCode, body: b }); });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('server: scenes.mergeLooks saves the merged project and says what is left when the host refuses a scene removal', async () => {
+  const dir = tmp();
+  const file = path.join(dir, 'p.project.json');
+  const { doc } = withCopies();
+  saveProject(file, doc);
+  const calls = [];
+  const host = { describe: () => ({ kind: 'host', available: true }), call: async (m, p) => {
+    if (m === 'host.status') return { live: false };
+    if (m === 'outputs.status') return {};
+    calls.push(m);
+    if (m === 'scenes.remove' && calls.filter((c) => c === 'scenes.remove').length === 1) throw new Error('host says no');
+    return {};
+  } };
+  const KEY = 'k'.repeat(48);
+  const UI = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'ui');
+  const core = { describe: () => ({ available: false }), call: async () => { throw new Error('x'); } };
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags: createFlags({ dataDir: dir }), projectSync: createProjectSync({ file }), limits: { statusPollMs: 50 } });
+  const { port } = await srv.listen();
+  try {
+    const cookie = await new Promise((resolve) => http.get({ host: '127.0.0.1', port, path: `/login?k=${KEY}` }, (res) => { res.resume(); resolve(res.headers['set-cookie'][0].split(';')[0]); }));
+    const csrf = (await raw(port, { url: '/ui/api/session', headers: { cookie } })).body.csrf;
+    const hdr = { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf };
+    const r = await raw(port, { method: 'POST', url: '/ui/api/project/structure', body: JSON.stringify({ op: 'scenes.mergeLooks' }), headers: hdr });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(calls.filter((c) => c === 'scenes.remove').length, 2, 'every removal is tried');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).scenes.length, 1, 'the merged project is saved');
+    assert.match(r.body.note, /^Merged and saved, but the studio engine did not remove 1 look copy yet; restart Ujwalam to finish\. Backup: p\.project\.before-look-merge-\d{8}T\d{6}\.json in projects\/_old\.$/);
+    assert.ok(existsSync(path.join(dir, '_old', r.body.backup)));
+  } finally { await srv.close(); }
+});

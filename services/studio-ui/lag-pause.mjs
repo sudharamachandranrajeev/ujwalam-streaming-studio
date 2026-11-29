@@ -3,7 +3,7 @@
 // stop when the host reports late or skipped frames, and start again once the stream is smooth. The stream always wins
 // over background AI (user, 2026-11-29). Clips from the recording after the stream are not touched.
 //
-// createLagPause({ cfg?, now? }) -> { feed(outputsStatus, at?) -> 'paused' | 'resumed' | null, paused(), view() }
+// createLagPause({ cfg?, now? }) -> { feed(outputsStatus, at?) -> 'paused' | 'resumed' | null, stale(at?), reset(), paused(), view() }
 //   feed takes the host's outputs.status (every sink has renderLaggedFrames/renderTotalFrames, the compositor's, and
 //   encoderSkippedFrames/encoderTotalFrames, the video its rung encodes from). Over the last cfg.windowSec: pause when
 //   the render-lagged share or any canvas's encode-skipped share passes cfg.pausePct; resume after cfg.smoothSec in a
@@ -57,9 +57,10 @@ export function worstPct(a, b, minFrames) {
 
 export function createLagPause({ cfg = loadLagPause(), now = Date.now } = {}) {
   const hist = []; // [{ at, c }]
-  let paused = false; let since = null; let smoothFrom = null; let lastPct = null;
-  return {
+  let paused = false; let since = null; let smoothFrom = null; let lastPct = null; let lastAt = null;
+  const self = {
     feed(st, at = now()) {
+      lastAt = at;
       const c = counters(st);
       if (!c.live) {
         hist.length = 0;
@@ -83,7 +84,12 @@ export function createLagPause({ cfg = loadLagPause(), now = Date.now } = {}) {
       }
       return null;
     },
+    /** D454 review: no status for longer than 1.5 windows (host restarting or unreachable), or the studio stops: the
+     *  pause ends, so a pause and the stopped workers never stick. 'resumed' when it was paused. */
+    stale(at = now()) { return paused && lastAt !== null && at - lastAt > cfg.windowSec * 1500 ? self.feed({ sinks: [] }, at) : null; },
+    reset() { return self.feed({ sinks: [] }); },
     paused: () => paused,
     view: () => ({ paused, since, worstPct: lastPct === null ? null : Math.round(lastPct * 100) / 100 }),
   };
+  return self;
 }

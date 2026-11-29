@@ -282,6 +282,7 @@ QtObject {
                 let lookLabel = "no look";
                 for (let j = 0; j < looks.length; j++) if (looks[j].id === b.look) lookLabel = looks[j].name;
                 const done = b.op === "scene.look" ? (b.look ? "Look " + lookLabel + " on this scene (" + (b.graded || 0) + " game layer(s))" : "Look taken off this scene")
+                    : b.op === "scenes.mergeLooks" && b.note ? String(b.note)
                     : b.op === "scenes.mergeLooks" ? "Look copies merged: " + (b.removed || 0) + " scene(s) removed" + (b.backup ? ". Backup: " + b.backup : "")
                     : b.op === "scene.realism" ? "Realism scene made: " + (b.scene ? b.scene.name : "") + " (" + (b.graded || 0) + " game layer(s) graded)" : "Done: " + b.op;
                 let lookName = b.look ? String(b.look) : "The look";

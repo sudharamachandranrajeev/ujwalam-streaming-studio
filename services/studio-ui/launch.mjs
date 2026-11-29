@@ -1292,9 +1292,11 @@ export async function main(argv = process.argv.slice(2)) {
   let hostSup = null; // superviseHost's handle: current client, planned restart (LU5)
   let updates = null; // LU5/LU7 update queue (services/supervisor/updates.mjs)
   let installChannel = null; // LU6 live install channel (services/supervisor/install-channel.mjs)
+  let lagReset = null; // D454 review: ends a lag pause when the studio stops (set with the workers)
   // Ask the host to exit cleanly first (it closes previews and removes its discovery file), then kill what is left.
   const stopAll = async () => {
     stopping = true;
+    try { lagReset?.(); } catch { /* the workers are stopped below anyway */ }
     installChannel?.close();
     for (const l of updates?.close() ?? []) console.log(`[studio] ${l}`);
     recordClips?.stop();
@@ -1689,6 +1691,7 @@ export async function main(argv = process.argv.slice(2)) {
         else if (ch === 'resumed') { console.log('[studio] stream smooth again: live clipper and face worker start again'); syncWorkers(); }
       };
       lagPaused = () => lagPause?.paused() === true;
+      lagReset = () => lagPause?.reset();
       recordClips = createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), postChain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
  // D443 T2: AI post text after the stream (flags ai-post-text + local-ai-model)
         // The launcher's own profile (2026-11-20): an install keeps it in <install>/data, not beside the version's code,
@@ -1726,7 +1729,9 @@ export async function main(argv = process.argv.slice(2)) {
           lagFeed(st, Date.now());
           recordClips.feed(st, Date.now());
           syncWorkersWhenDue(st);
-        } catch { /* host restarting: next tick */ }
+        } catch { // host restarting: next tick; a pause ends once no status came for 1.5 windows (D454 review)
+          if (lagPause?.stale() === 'resumed') { console.log('[studio] no stream status for a while: live clipper and face worker start again'); syncWorkers(); }
+        }
       };
       setInterval(clipTick, 5000).unref();
       void clipTick();

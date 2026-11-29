@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Release 1.0 phase 1, "Smooth stream" (D454), fix 3: the lag pause of the live clipper and the face worker. Pure or with temp folders: no host exe, no GPU.
-import assert from 'node:assert/strict';import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { counters, createLagPause, loadLagPause, worstPct } from '../services/studio-ui/lag-pause.mjs';
 import { liveClipperTask } from '../services/studio-ui/record-clips.mjs';
 
@@ -42,4 +43,23 @@ test('live clipper task: the paused state reads in plain words', () => {
   const t = liveClipperTask({ lc: { state: 'paused' }, watching: true, saves: 2, now: 1 });
   assert.equal(t.title, 'Live clips: paused while the stream catches up');
   assert.match(t.note, /start again by themselves once the stream is smooth/);
+});
+
+test('lag pause: no status for 1.5 windows, or the studio stopping, ends the pause (D454 review)', () => {
+  const cfg = { windowSec: 10, pausePct: 1, resumePct: 0.2, smoothSec: 600, minFrames: 300 };
+  const run = () => {
+    const lp = createLagPause({ cfg, now: () => 0 });
+    let t = 0; let n = { lag: 0, rt: 0, sk: 0, et: 0 };
+    for (let i = 0; i < 4; i++) { t += 5000; n = { lag: n.lag + 30, rt: n.rt + 300, sk: 0, et: n.et + 300 }; lp.feed(status(n), t); }
+    assert.equal(lp.paused(), true);
+    return { lp, t };
+  };
+  const a = run();
+  assert.equal(a.lp.stale(a.t + 10000), null, 'one window without status: still paused');
+  assert.equal(a.lp.stale(a.t + 16000), 'resumed');
+  assert.equal(a.lp.paused(), false);
+  assert.equal(a.lp.stale(a.t + 60000), null, 'not paused: nothing to end');
+  const b = run();
+  assert.equal(b.lp.reset(), 'resumed');
+  assert.equal(b.lp.paused(), false);
 });

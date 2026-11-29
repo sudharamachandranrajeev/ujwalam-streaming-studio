@@ -185,6 +185,28 @@ function targetOf(o, platform, quality = null) {
   const transport = protos.includes('rtmp') && protos.includes('rtmps') ? 'auto' : (protos.includes('rtmps') ? 'rtmps' : 'rtmp');
   return { transport, serverRef: keyRefOf(`${o.id}-server`), keyRef };
 }
+/** D454: the size a YouTube stream key is for, from its key name (Ujwalam/stream/<id>[-1440p|-2160p]): '2K', '4K' or
+ *  '1080p' (the plain key, used up to 1080p). Pure. */
+export function keySizeLabel(keyRef, options = readOptions()) {
+  const q = qualityKeysOf(options).find((x) => String(keyRef ?? '').endsWith(`-${x.id}`));
+  return q ? q.label : '1080p';
+}
+/** D454: the plain sentence for a YouTube output whose key for the size it streams at is missing. */
+export const missingSizeKeyText = (label) => `YouTube now streams at ${label} and needs your ${label} stream key. Paste it in Settings > Stream.`;
+/** D454: one sentence per enabled YouTube output whose key for its current size is not stored ([] when all are).
+ *  present: Map or object of credential target id -> true when its key is stored (the connect status rows). Pure. */
+export function missingSizeKeys(setup, present, options = readOptions()) {
+  const has = (id) => (present instanceof Map ? present.get(id) : present?.[id]) === true;
+  const out = [];
+  for (const o of setup?.outputs ?? []) {
+    if (o.enabled === false || !keyPerQuality(options, o.platform)) continue;
+    const size = outputSize(setup, o, options);
+    const q = size ? qualityKeyOf(options, size.w, size.h) : null;
+    const id = q ? `${o.id}-${q.id}` : o.id;
+    if (!has(id)) { const t = missingSizeKeyText(q ? q.label : '1080p'); if (!out.includes(t)) out.push(t); }
+  }
+  return out;
+}
 function planTargetOf(setup, o, platform, options) {
   if (!keyPerQuality(options, o.platform)) return targetOf(o, platform);
   const size = outputSize(setup, o, options);

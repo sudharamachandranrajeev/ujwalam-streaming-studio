@@ -36,6 +36,7 @@ import { systemTool } from '../event-core/config.mjs';
 import { loadPlatforms } from '../outputs/validate.mjs';
 import { liveSchemesOf } from '../../app/host/lib/outputs-plan.mjs';
 import { isHostError } from './backends.mjs';
+import { keySizeLabel, missingSizeKeyText } from './stream-setup.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const READINESS_FLAG = 'readiness';
@@ -212,7 +213,8 @@ async function checkCredentials(ctx) {
   if (live.length) {
     for (const s of live) {
       const label = sinkLabel(s);
-      if (s.keyRef && s.keyPresent !== true) { problems.push(`${label}: stream key not found in Windows Credential Manager`); continue; }
+      // D454: YouTube keeps one key per size; after a size change the key for the new size may not be pasted yet
+      if (s.keyRef && s.keyPresent !== true) { problems.push(s.platform === 'youtube' ? `${label}: ${missingSizeKeyText(keySizeLabel(s.keyRef))}` : `${label}: stream key not found in Windows Credential Manager`); continue; }
       if (s.bandwidthTest === true) warns.push(`${label}: Twitch bandwidth test is on, viewers will not see this stream`);
       if (s.urlRef) {
         if (s.urlPresent !== true) { problems.push(`${label}: server address not found in Windows Credential Manager`); continue; }

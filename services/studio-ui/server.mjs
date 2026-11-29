@@ -100,7 +100,7 @@ import { createSpokenChatRoutes } from './spoken-chat-routes.mjs';
 import { createMusicRoutes } from './music-routes.mjs';
 import { libraryDirOf } from '../project/scene-music.mjs';
 import { createDeviceRoutes } from './device-routes.mjs';
-import { connectTargets, readSetup } from './stream-setup.mjs';
+import { connectTargets, missingSizeKeys, readSetup } from './stream-setup.mjs';
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
@@ -1516,8 +1516,17 @@ export function createStudioServer(opts) {
         if (r.look) {
           for (const l of r.look.layers) await host.call('layers.setEffects', { scene: r.look.scene, layer: l.id, effects: l.effects }).catch(() => later.push(l.id));
         }
-        if (doc.activeScene !== r.project.activeScene) for (const canvas of canvases) await host.call('scenes.activate', { scene: r.project.activeScene, canvas: canvas.toLowerCase() });
-        for (const id of r.removed) await host.call('scenes.remove', { scene: id });
+        // D454 review: a host refusal midway never leaves the file behind the host: every step is tried, the merged project
+        // is saved anyway (the host takes the scenes from the file at its next load) and the user is told what is left
+        const left = [];
+        if (doc.activeScene !== r.project.activeScene) {
+          for (const canvas of canvases) await host.call('scenes.activate', { scene: r.project.activeScene, canvas: canvas.toLowerCase() }).catch(() => left.push('switch'));
+        }
+        for (const id of r.removed) await host.call('scenes.remove', { scene: id }).catch(() => left.push(id));
+        if (left.length) {
+          const n = left.filter((x) => x !== 'switch').length;
+          note = `Merged and saved, but the studio engine did not ${n ? `remove ${n} look cop${n === 1 ? 'y' : 'ies'}` : 'switch to the merged scene'} yet; restart Ujwalam to finish. Backup: ${path.basename(backup ?? '')} in projects/_old.`;
+        }
       } else if (op === 'layer.rename' || op === 'scene.rename') {
         // The host has no rename call: it takes the name from the saved project at its next load. Until then the lists
         // below carry the new name (renamed), so the studio shows it at once.
@@ -1762,7 +1771,13 @@ export function createStudioServer(opts) {
     if (route.startsWith('/ui/api/connect') && !connectOn()) return json(res, 404, { error: 'platform-connect-off' });
     if (req.method === 'GET' && route === '/ui/api/connect') {
       // Presence, scheme and last 4 characters only; never a key, token, address or account name.
-      try { const c = connect(); return json(res, 200, { ...(await c.status({ fresh: url.searchParams.get('fresh') === '1' })), job: c.currentJob() }); } catch (e) { return connectFail(res, e); }
+      try {
+        const c = connect(); const st = await c.status({ fresh: url.searchParams.get('fresh') === '1' });
+        // D454: a YouTube output whose key for the size it streams at is missing (after the move to 1080p): one sentence
+        let sizeKeys = [];
+        try { sizeKeys = missingSizeKeys(readSetup(opts.dataDir).setup, Object.fromEntries((st.outputs ?? []).map((x) => [x.id, x.key?.present === true]))); } catch { sizeKeys = []; }
+        return json(res, 200, { ...st, ...(sizeKeys.length ? { sizeKeys } : {}), job: c.currentJob() });
+      } catch (e) { return connectFail(res, e); }
     }
     if (req.method === 'GET' && route === '/ui/api/youtube/events') return ytEventsRoute(req, res, route, null); // D386
     if (req.method === 'GET' && await setupUpdate.handle('GET', route, res, url)) return undefined; // Update available (2026-11-18)

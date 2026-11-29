@@ -25,6 +25,7 @@ Column {
     property var recommended: ({})       // "<resolution id><fps>" -> kbps (D385)
     property string orig: ""             // the setup as loaded, to see a change
     property string problemsLine: ""
+    property string sizeKeysLine: "" // D454: a YouTube key for the size it streams at is missing (not a save blocker)
     property bool connectOn: false       // flag platform-connect: ui/api/connect answers
     property var connectRows: ({})
     property int selected: -1
@@ -121,6 +122,7 @@ Column {
         if (ok) for (const x of (b.outputs || [])) rows[x.id] = x;
         connectOn = ok;
         connectRows = rows;
+        sizeKeysLine = ok && b.sizeKeys ? b.sizeKeys.join(" ") : "";
         return rows;
     }
     function refreshConnect() {
@@ -574,6 +576,17 @@ Column {
         width: parent.width
         wrapMode: Text.Wrap
         text: sp.problemsLine
+        textFormat: Text.PlainText
+        color: Theme.c.danger
+        font.family: Theme.family
+        font.pixelSize: Theme.ty.small
+    }
+    Text {
+        objectName: "streamSizeKeys"
+        visible: sp.sizeKeysLine !== ""
+        width: parent.width
+        wrapMode: Text.Wrap
+        text: sp.sizeKeysLine
         textFormat: Text.PlainText
         color: Theme.c.danger
         font.family: Theme.family
