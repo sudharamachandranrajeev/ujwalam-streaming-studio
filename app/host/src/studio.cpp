@@ -1801,6 +1801,7 @@ json::Value Studio::load_model(const json::Value &doc, const LoadOptions &o)
 			if (flags_.allow_devices) // monitoring opens an audio output device
 				obs_source_set_monitoring_type(target->src, monitoring_type(a.monitoring));
 			audio_tools::apply_filters(target->src, a.filters, [this](const std::string &id, std::string &why) { return duck_name(id, why); }); // AU2 strip tools
+			voice_reattach(target->src, a.id); // D458
 			if (!a.obs_type.empty())
 				audio_tools::attach_playlist(target->src, a.playlist, a.playlist_loop, a.playlist_root); // AU1 folder playlist
 			if (a.music)
@@ -2172,6 +2173,7 @@ json::Value Studio::audio_add_model(const json::Value &doc, const std::string &a
 	if (flags_.allow_devices) // monitoring opens an audio output device
 		obs_source_set_monitoring_type(target->src, monitoring_type(x->monitoring));
 	audio_tools::apply_filters(target->src, x->filters, [this](const std::string &id, std::string &why) { return duck_name(id, why); }); // AU2 strip tools
+	voice_reattach(target->src, aid); // D458
 	if (!x->obs_type.empty())
 		audio_tools::attach_playlist(target->src, x->playlist, x->playlist_loop, x->playlist_root); // AU1 folder playlist
 	if (x->music)
@@ -2333,6 +2335,7 @@ json::Value Studio::audio_filters_model(const json::Value &doc, const std::strin
 	if (!src)
 		throw Error(rpc::UNAVAILABLE, "This sound is not in the mixer now, so its tools cannot change.");
 	audio_tools::apply_filters(src, f ? *f : json::Value(), [this](const std::string &id, std::string &why) { return duck_name(id, why); });
+	voicefx::place(src); // D458: a new tool is appended; the voice goes back before compressor/limiter
 	json::Value r = json::Value::object();
 	r.set("audio", aid);
 	r.set("filters", audio_tools::read_filters(src));
@@ -2356,6 +2359,8 @@ json::Value Studio::voice_apply(const std::string &aid, const json::Value &chain
 	json::Value r;
 	try {
 		r = voicefx::apply(src, chain, label);
+		std::lock_guard<std::recursive_mutex> lk(m_);
+		voices_[aid] = VoiceSet{chain, label};
 	} catch (...) {
 		obs_source_release(src);
 		throw;
@@ -2363,6 +2368,19 @@ json::Value Studio::voice_apply(const std::string &aid, const json::Value &chain
 	obs_source_release(src);
 	r.set("audio", aid);
 	return r;
+}
+
+void Studio::voice_reattach(obs_source_t *src, const std::string &aid)
+{
+	auto it = voices_.find(aid);
+	try {
+		if (it != voices_.end())
+			voicefx::apply(src, it->second.chain, it->second.label); // same chain = no change; a new source gets it
+		else
+			voicefx::place(src);
+	} catch (const std::exception &e) {
+		hlog::warn("character voice: not put back on %s (%s)", aid.c_str(), e.what());
+	}
 }
 
 json::Value Studio::voice_status(const std::string &aid)
@@ -3189,6 +3207,7 @@ bool Studio::recreate_global(Global &g)
 	obs_source_set_balance_value(n, obs_source_get_balance_value(o));
 	obs_source_set_flags(n, obs_source_get_flags(o)); // e.g. OBS_SOURCE_FLAG_FORCE_MONO
 	obs_source_copy_filters(n, o);                    // e.g. noise suppression on the mic; same names, enabled state
+	voice_reattach(n, old->audio_id);                  // D458: the copied voice, checked against the last choice
 	audio_tools::unbind_duck(n, "");                   // AU3: its copied duck waits switched off until refresh_ducks binds it
 	unbind_ducks(name);                                // AU3: strips ducking under the old one let go of it before it is parked
 	const enum obs_monitoring_type mon = obs_source_get_monitoring_type(o);

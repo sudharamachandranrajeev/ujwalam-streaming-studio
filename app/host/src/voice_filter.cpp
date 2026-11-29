@@ -6,6 +6,8 @@
 
 #include <media-io/audio-io.h>
 
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -60,6 +62,7 @@ void *create(obs_data_t *s, obs_source_t *src)
 	f->self = src;
 	f->engine = std::make_unique<voice::Engine>(rate());
 	set_chain(f, obs_data_get_string(s, "chain"));
+	f->label = obs_data_get_string(s, "label");
 	return f;
 }
 
@@ -70,7 +73,10 @@ void destroy(void *p)
 
 void update(void *p, obs_data_t *s)
 {
-	set_chain(static_cast<Filter *>(p), obs_data_get_string(s, "chain"));
+	auto *f = static_cast<Filter *>(p);
+	set_chain(f, obs_data_get_string(s, "chain"));
+	std::lock_guard<std::mutex> lk(f->m);
+	f->label = obs_data_get_string(s, "label");
 }
 
 // Audio thread. The mic's channel 0 is processed once and copied to the other channels (a mic is mono; one chain keeps
@@ -112,6 +118,27 @@ void register_type()
 	obs_register_source(&i);
 }
 
+void place(obs_source_t *src)
+{
+	obs_source_t *v = obs_source_get_filter_by_name(src, kName);
+	if (!v)
+		return;
+	// libobs runs the filter array from the last entry to the first. The voice goes right before (runs right before)
+	// the first-running of compressor, duck and limiter: after suppression, gate, EQ and gain. Only ujw:voice moves;
+	// the user's own filters keep their places.
+	int vi = obs_source_filter_get_index(src, v), late = -1;
+	for (const char *k : {"ujw:tool:compressor", "ujw:tool:duck", "ujw:tool:limiter"}) {
+		obs_source_t *t = obs_source_get_filter_by_name(src, k);
+		if (t) {
+			late = std::max(late, obs_source_filter_get_index(src, t));
+			obs_source_release(t);
+		}
+	}
+	if (int to = voice::place_target(vi, late); to >= 0)
+		obs_source_filter_set_index(src, v, (size_t)to);
+	obs_source_release(v);
+}
+
 json::Value status(obs_source_t *src)
 {
 	json::Value r = json::Value::object();
@@ -145,6 +172,7 @@ json::Value apply(obs_source_t *src, const json::Value &chain, const std::string
 	obs_source_t *fl = obs_source_get_filter_by_name(src, kName);
 	obs_data_t *d = obs_data_create();
 	obs_data_set_string(d, "chain", text.c_str());
+	obs_data_set_string(d, "label", text.empty() ? "" : label.c_str()); // in the settings: copied with the filter
 	if (!fl) {
 		if (text.empty()) { // Off and no filter yet: nothing to do
 			obs_data_release(d);
@@ -155,11 +183,8 @@ json::Value apply(obs_source_t *src, const json::Value &chain, const std::string
 	} else
 		obs_source_update(fl, d);
 	obs_data_release(d);
-	if (auto *f = static_cast<Filter *>(obs_obj_get_data(fl))) {
-		std::lock_guard<std::mutex> lk(f->m);
-		f->label = text.empty() ? "" : label;
-	}
 	obs_source_release(fl);
+	place(src);
 	hlog::info("character voice: %s", text.empty() ? "off" : label.c_str());
 	return status(src);
 }

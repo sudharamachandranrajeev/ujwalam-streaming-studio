@@ -243,6 +243,42 @@ int main(int argc, char **argv)
 		r.set("ratio", worst / steady);
 		out.set("switch", std::move(r));
 	}
+	// Filter order: run-order lists in, run-order lists expected (libobs array = run order reversed; a move removes the
+	// entry then inserts it at the index). Only "voice" may move.
+	{
+		using L = std::vector<std::string>;
+		struct Case { L in, want; };
+		std::vector<Case> cases = {
+			{{"suppress", "gate", "compressor", "limiter", "voice"}, {"suppress", "gate", "voice", "compressor", "limiter"}},
+			{{"voice", "suppress", "gate", "compressor"}, {"suppress", "gate", "voice", "compressor"}},
+			{{"suppress", "gate", "user-vst", "eq", "compressor", "duck", "limiter", "voice"}, {"suppress", "gate", "user-vst", "eq", "voice", "compressor", "duck", "limiter"}},
+			{{"suppress", "voice", "limiter"}, {"suppress", "voice", "limiter"}},
+			{{"suppress", "gate", "voice"}, {"suppress", "gate", "voice"}},
+			{{"limiter", "suppress", "voice"}, {"voice", "limiter", "suppress"}}, // user put the limiter first: only voice moves
+		};
+		int ok = 0;
+		for (auto &c : cases) {
+			L arr(c.in.rbegin(), c.in.rend());
+			int vi = -1, late = -1;
+			for (int i = 0; i < (int)arr.size(); i++) {
+				if (arr[i] == "voice")
+					vi = i;
+				if (arr[i] == "compressor" || arr[i] == "duck" || arr[i] == "limiter")
+					late = std::max(late, i);
+			}
+			if (int to = place_target(vi, late); to >= 0) {
+				std::string v = arr[vi];
+				arr.erase(arr.begin() + vi);
+				arr.insert(arr.begin() + to, v);
+			}
+			L run(arr.rbegin(), arr.rend());
+			ok += run == c.want;
+		}
+		json::Value r = json::Value::object();
+		r.set("cases", (int)cases.size());
+		r.set("ok", ok);
+		out.set("order", std::move(r));
+	}
 	std::printf("%s\n", out.dump().c_str());
 	return 0;
 }

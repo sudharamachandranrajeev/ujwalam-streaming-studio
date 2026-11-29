@@ -41,7 +41,12 @@ voice). A real demo needs a short sample of the user's own mic (not recorded her
 
 - Host path not run: voice.apply on a real mic source, the crossfade under libobs, CPU inside the host.
 - Sound by ear (the character values are first guesses); no true formant shift.
-- A mic source rebuilt by the audio watchdog loses the filter until the next choice (the UI server sends it again on
-  the next change only).
+- Rebuilds (follow-up, same day): the chain and label are filter settings, so the watchdog's obs_source_copy_filters
+  carries the voice; the host also keeps the last voice per project sound and puts it back wherever the sound's source
+  is built (project load, device re-plug, watchdog rebuild); the UI server checks `voice.status` every 5 s and
+  re-sends the saved voice after a host restart. Order: `ujw:voice` is moved (only it) to run right before the
+  compressor/duck/limiter tools, after suppression/gate/EQ/gain, also after every strip-tool change. Tested: order
+  logic 6 cases (bench), sync after host restart (Node, fake host). The host paths themselves were not run (no
+  host in this session): UNVERIFIED.
 - QML picker: written, no QML test yet. No hotkey yet. Auto detection from the game screen: later step.
 - Live budget: no loopback stutter test yet (plan phase 6c asks for one).

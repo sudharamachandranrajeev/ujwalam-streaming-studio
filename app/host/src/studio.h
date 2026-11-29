@@ -382,6 +382,14 @@ private:
 	std::vector<Scene> scenes_;
 	std::vector<Global> globals_;
 	obs_source_t *bound_audio_ref(const std::string &aid) const; // AU2: a new reference or null
+	// D458: the last voice chosen per project sound, put back whenever that sound's source is built again (device
+	// re-plug, project reload) and kept in place after strip tool changes.
+	struct VoiceSet {
+		json::Value chain;
+		std::string label;
+	};
+	std::map<std::string, VoiceSet> voices_;
+	void voice_reattach(obs_source_t *src, const std::string &aid);
 	// AU3 ducking: the libobs name of the mixer source of project sound `aid` (a sidechain), or "" and a plain reason.
 	std::string duck_name(const std::string &aid, std::string &why) const;
 	// AU3: every strip's duck tool finds its sound again (after the mixer changed).

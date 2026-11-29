@@ -74,6 +74,30 @@ test('unknown character and auto-from-auto are refused; no mic = not applied', a
   assert.equal(r.reason, 'no-mic');
 });
 
+test('sync puts the saved voice back after a host restart, and is read-only when the host matches', async () => {
+  let held = { on: false, label: '' }; // what the fake host's mic filter holds
+  const calls = [];
+  const host = { call: async (m, p) => {
+    calls.push(m);
+    if (m === 'voice.apply') held = { on: p.chain !== null, label: p.label };
+    return { audio: p.audio, ...held };
+  } };
+  const v = createVoiceControl({ dataDir: null, host, micAudio: () => 'aud-mic' });
+  await v.setCharacter('templar');
+  calls.length = 0;
+  assert.equal((await v.sync()).reason, 'matches');
+  assert.deepEqual(calls, ['voice.status']);
+  held = { on: false, label: '' }; // host restarted: the filter is gone
+  assert.equal((await v.sync()).synced, true);
+  assert.deepEqual(held, { on: true, label: 'Templar' });
+  await v.setCharacter('off');
+  held = { on: true, label: 'Templar' }; // a stale voice on the host
+  assert.equal((await v.sync()).synced, true);
+  assert.equal(held.on, false);
+  const down = createVoiceControl({ dataDir: null, host: { call: async () => { throw new Error('down'); } }, micAudio: () => 'a' });
+  assert.equal((await down.sync()).reason, 'host');
+});
+
 test('routes: GET lists, POST sets with one call, bad params refused', async () => {
   const host = fakeHost();
   const control = createVoiceControl({ dataDir: null, host, micAudio: () => 'aud-mic' });

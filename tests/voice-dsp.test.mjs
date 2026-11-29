@@ -74,6 +74,11 @@ test('pitch shift lands within 25 cents of the asked pitch', { skip }, () => {
   for (const p of run().pitch) assert.ok(Math.abs(p.errorCents) <= 25, `${p.semitones} st: ${p.gotHz} Hz vs ${p.wantHz} (${p.errorCents} c)`);
 });
 
+test('filter order: the voice lands after suppression/gate/EQ and before compressor/duck/limiter; nothing else moves', { skip }, () => {
+  const o = run().order;
+  assert.equal(o.ok, o.cases);
+});
+
 test('switching characters every 250 ms makes no click (crossfade)', { skip }, () => {
   const s = run().switch;
   assert.ok(s.switches >= 6);

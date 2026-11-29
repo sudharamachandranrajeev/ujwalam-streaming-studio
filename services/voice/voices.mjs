@@ -135,5 +135,20 @@ export function createVoiceControl(opts) {
     return { ...current(), ...r, overridden };
   }
 
-  return { list, current, setCharacter, reapply: push };
+  // Puts the saved voice back when the host does not have it: after a host restart, or a mic source the host built
+  // without it. Read-only when the host already matches. Returns { synced: bool, reason? }.
+  async function sync() {
+    const audio = opts.micAudio?.();
+    if (!audio) return { synced: false, reason: 'no-mic' };
+    let st;
+    try { st = await opts.host.call('voice.status', { audio }); } catch { return { synced: false, reason: 'host' }; }
+    const want = byId.get(active());
+    if (st?.on === !!want && (!want || st.label === want.name)) return { synced: false, reason: 'matches' };
+    if (!want && !st?.on) return { synced: false, reason: 'matches' };
+    try { await push(); } catch { return { synced: false, reason: 'host' }; }
+    log(`[voice] put back: ${active()}`);
+    return { synced: true };
+  }
+
+  return { list, current, setCharacter, reapply: push, sync };
 }

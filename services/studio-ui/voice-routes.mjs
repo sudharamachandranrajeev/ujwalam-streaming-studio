@@ -46,5 +46,7 @@ export function createVoiceRoutes(opts) {
       return json(res, 503, { error: 'host', text: 'The voice could not change now: ' + (e.message ?? 'host error') }), true;
     }
   }
-  return { handle, micAudio };
+  // Called every few seconds by the UI server: the saved voice comes back after a host restart.
+  async function sync() { const c = get(); return c ? c.sync() : { synced: false, reason: 'voices-unreadable' }; }
+  return { handle, micAudio, sync };
 }

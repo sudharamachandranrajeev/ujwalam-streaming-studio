@@ -115,6 +115,16 @@ inline bool parse_params(const json::Value &c, Params &p, std::string &err)
 	return ok;
 }
 
+// Filter order (voice_filter.cpp place): libobs runs a source's filter array from the last entry to the first, and
+// moving an entry to index `to` leaves it at `to`. vi = the voice's index, late = the highest index among compressor,
+// duck and limiter (-1 = none). Returns the index that makes the voice run right before that tool, or -1 = stay.
+inline int place_target(int vi, int late)
+{
+	if (late < 0 || vi < 0 || vi == late + 1)
+		return -1;
+	return vi > late ? late + 1 : late;
+}
+
 // RBJ biquad, transposed direct form II.
 struct Biquad {
 	double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;

@@ -1632,6 +1632,7 @@ export function createStudioServer(opts) {
   // D450 Spoken chat (spoken-chat-routes.mjs): Settings > Chat toggle, Skip, Mute speech, the Spoken chat strip. No flag.
   const spokenChatRoutes = createSpokenChatRoutes({ dataDir: opts.dataDir, json, audio: audioRoutes, log });
   // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
+  let voiceTimer = null;
   const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
   // MU2 scene music (music-routes.mjs): per-scene mood, level and on/off; the library is <dataDir>/music. No flag.
   const musicRoutes = createMusicRoutes({ host, json, projectSync, log, libraryDir: opts.musicDir ?? (typeof opts.dataDir === 'string' ? libraryDirOf(opts.dataDir) : null), moodsDir: opts.moodsDir });
@@ -2782,6 +2783,8 @@ export function createStudioServer(opts) {
           const p = server.address().port;
           origin = `http://${LOOPBACK}:${p}`; hostHeader = `${LOOPBACK}:${p}`;
           pollTimer = setInterval(tick, limits.statusPollMs); pollTimer.unref();
+          // D458: the saved character voice comes back after a host restart (read-only while the host matches)
+          if (opts.voiceSync !== false) { voiceTimer = setInterval(() => { voiceRoutes.sync().catch(() => {}); }, 5000); voiceTimer.unref(); }
           tick();
           if (opts.watchData !== false) startDataWatch();
           resolve({ port: p, origin });
@@ -2790,6 +2793,7 @@ export function createStudioServer(opts) {
     },
     async close() {
       clearInterval(pollTimer);
+      clearInterval(voiceTimer);
       reelStyles?.close(); // RS3: the preview folder in temp is emptied
       ytControlSvc?.close(); // D388: the YouTube chat readers and their timers
       stopDataWatch?.(); stopDataWatch = null;
