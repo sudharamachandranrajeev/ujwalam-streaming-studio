@@ -240,10 +240,22 @@ def graph(effects, frame, fps=60):
     for e in by.get("letterbox", []):
         p = e["params"]
         a, b = e["at"], e["end"]
-        k = _ease_window(a, p["inMs"] / 1000.0, b, p["outMs"] / 1000.0)
-        h = f"ih*{p['bar']:.4f}*{k}"
-        post.append(f"drawbox=x=0:y=0:w=iw:h='{h}':color=black:t=fill:enable='{_between(a, b)}'")
-        post.append(f"drawbox=x=0:y='ih-{h}':w=iw:h='{h}':color=black:t=fill:enable='{_between(a, b)}'")
+        # R1 phase 6b (D455): drawbox has no time variable (its `t` is the line thickness, so a t-based height drew
+        # the whole frame black for the bars' whole window); the ease is one fixed-height box per output frame
+        ti, to = p["inMs"] / 1000.0, p["outMs"] / 1000.0
+        steps = []
+        n_in, n_out = max(1, int(round(ti * fps))), max(1, int(round(to * fps)))
+        for k in range(n_in):  # the bars grow
+            steps.append((a + k / fps, a + (k + 1) / fps, (k + 1) / n_in))
+        if b - to > a + ti:
+            steps.append((a + ti, b - to, 1.0))
+        for k in range(n_out):  # and shrink away
+            steps.append((b - to + k / fps, b - to + (k + 1) / fps, 1.0 - k / n_out))
+        for s0, s1, f in steps:
+            h = max(2, int(round(oh * p["bar"] * f)) // 2 * 2)
+            en = _between(s0, s1 - 0.001)
+            post.append(f"drawbox=x=0:y=0:w=iw:h={h}:color=black:t=fill:enable='{en}'")
+            post.append(f"drawbox=x=0:y=ih-{h}:w=iw:h={h}:color=black:t=fill:enable='{en}'")
     for e in by.get("cut-soften", []):  # luma-matched dissolve over a hard cut (space_flashes)
         p, a, n = e["params"], e["at"], int(e["params"]["frames"])
         for k in range(n):

@@ -963,6 +963,24 @@ class EffectFlashTests(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    def test_letterbox_draws_bars_not_a_black_frame(self):
+        """R1 phase 6b (D455): drawbox's `t` is the line thickness, not time; a t-based bar height blacked out the whole
+        frame for the bars' window (every slowed piece of a real montage went black)."""
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        p = bfx.params_for("letterbox")
+        g = bfx.graph([{"fn": "letterbox", "at": 0.5, "end": 2.5, "params": p}], {"width": 160, "height": 90})
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=60:d=3",
+                            "-filter_complex", "[0:v]format=yuv420p[fxin];" + g, "-map", "[fxout]", "-f", "rawvideo",
+                            "-pix_fmt", "gray", "-"], capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        n = 160 * 90
+        rows = [sum(1 for y in range(90) if r.stdout[i * n + y * 160 + 80] < 64) for i in range(len(r.stdout) // n)]
+        bar = int(round(90 * p["bar"])) // 2 * 2
+        self.assertEqual(rows[15], 0, "before the window: no bars")
+        self.assertEqual(rows[90], 2 * bar, "inside: two bars, the middle of the picture shows")
+        self.assertLess(max(rows), 90)
+        self.assertTrue(any(0 < x < 2 * bar for x in rows[30:60]), "the bars grow in")
+
     def test_each_effect_keeps_the_flash_limit(self):
         import beatdrop_fx as bfx  # noqa: PLC0415
         report = {}
