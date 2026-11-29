@@ -974,6 +974,42 @@ class FootageFlashTests(unittest.TestCase):
         self.assertEqual(per[0], [])
         self.assertIn("swapped", out["log"][-1])
 
+    def test_strobe_footage_is_smoothed_to_the_limit(self):
+        """A 0.45/0.78 strobe every 2 frames with no other moment to swap in is smoothed (tmix) over its span only,
+        and planned at 3 flashes/s or less."""
+        import beatdrop  # noqa: PLC0415
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        pl = {"fps": 60, "pieces": [{"src": {"start": 10.0, "end": 14.0}, "speed": 1.0, "outStart": 0,
+                                     "outFrames": 240}], "effects": [], "cuts": [], "log": []}
+
+        def scan(a, d):  # calm for 1 s, strobing for 1 s, calm again
+            s = [0.45] * 60 + [0.78 if (j // 2) % 2 else 0.45 for j in range(60)] + [0.45] * 120
+            return [s] + [[0.45] * 240 for _ in range(25)]
+        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4,
+                         "cutDelta": 0.1, "darkerBelow": 0.8, "footageDeltaScale": 0.75, "smoothFrames": [3, 4, 6]}}
+        self.assertGreater(bfx.window_peak(beatdrop.footage_scan(pl, scan, cfg["flash"])[0], 60), 6)
+        out, per = beatdrop.footage_guard(pl, scan, cfg, moments_doc=None)
+        self.assertLessEqual(max(bfx.window_peak(r, 60) for r in per), 6, "3 flashes/s = 6 transitions")
+        sm = [e for e in out["effects"] if e["fn"] == "footage-smooth"]
+        self.assertTrue(sm)
+        self.assertTrue(all(e["at"] >= 0.8 and e["end"] <= 2.3 for e in sm), "only the strobing second is smoothed")
+        self.assertIn("smoothed", out["log"][-1])
+        g = bfx.graph(sm, {"width": 160, "height": 90})
+        self.assertIn(f"tmix=frames={sm[0]['params']['frames']}:enable=", g)
+
+    def test_grade_is_light_by_default(self):
+        """The default BeatDrop grade must not tint the game: beatdrop.json effectParams over the presets."""
+        import beatdrop  # noqa: PLC0415
+        with open(os.path.join(REPO, "data", "clip", "beatdrop.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        over = cfg["effectParams"]
+        self.assertLessEqual(over["bloom-grade"]["saturation"], 1.05)
+        self.assertLessEqual(over["bloom-grade"]["glow"], 0.15)
+        pl = beatdrop._Planner.__new__(beatdrop._Planner)
+        pl.cfg, pl.effects = cfg, []
+        pl.fx("bloom-grade", 0.0)
+        self.assertEqual(pl.effects[0]["params"]["saturation"], over["bloom-grade"]["saturation"])
+
 
 class EffectFlashTests(unittest.TestCase):
     """Each BD4 effect alone at its densest (every 0.25 s for 4 s), rendered and measured from frame luminance."""

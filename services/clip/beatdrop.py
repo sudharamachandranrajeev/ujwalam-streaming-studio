@@ -207,7 +207,8 @@ class _Planner:
         return None
 
     def fx(self, fn, at, **extra):
-        e = {"fn": fn, "at": round(at, 4), "params": bfx.params_for(fn, preset_id=self.cfg["effects"][fn])}
+        e = {"fn": fn, "at": round(at, 4), "params": bfx.params_for(fn, (self.cfg.get("effectParams") or {}).get(fn),
+                                                                    preset_id=self.cfg["effects"][fn])}
         e.update(extra)
         self.effects.append(e)
         return e
@@ -391,7 +392,7 @@ class _Planner:
         if any(s0 <= sc <= a["srcT"] for sc in self.scopes):
             self.fx("scope-zoom-transition", end_t)
         if a["kind"] == "kill" and p["speed"] == 1.0 and (first or kill_no % int(self.cfg["ragdollEvery"]) == 0):
-            e = bfx.params_for("ragdoll-slowmo", preset_id=self.cfg["effects"]["ragdoll-slowmo"])
+            e = bfx.params_for("ragdoll-slowmo", (self.cfg.get("effectParams") or {}).get("ragdoll-slowmo"), preset_id=self.cfg["effects"]["ragdoll-slowmo"])
             at = (a["outFrame"] - p["outStart"]) / self.fps
             g = float(e["catchUp"])
             end = at + e["sec"] + e["sec"] * (1.0 / e["factor"] - 1.0) * g / (g - 1.0)
@@ -1066,9 +1067,51 @@ def footage_scan(pl, scan, fl):
             for j in range(int(p["outFrames"])):
                 series[k].append(vals[min(len(vals) - 1, int(j * sp))] if vals else (series[k][-1] if series[k]
                                                                                      else 0.0))
+    series = smooth_series(series, [e for e in pl.get("effects") or [] if e["fn"] == "footage-smooth"], fps)
     # the render's grade (bloom, LUT, contrast) widens the footage's swings, so they are counted from a smaller change
     delta = float(fl["cutDelta"]) * float(fl.get("footageDeltaScale", 1.0))
     return [_zigzag_ends(s, delta, float(fl["darkerBelow"])) for s in series]
+
+
+def smooth_series(series, smooths, fps):
+    """The footage-smooth effect as the scan sees it: inside each span, a frame is the mean of itself and the frames
+    before it (ffmpeg tmix=frames=N, equal weights). tmix mixes the coded pixel values, the scan their luminance, so
+    the plan is close to the render, not exact; the render's own flash check stays the judge."""
+    if not smooths:
+        return series
+    import numpy as np  # noqa: PLC0415
+    out = []
+    for s in series:
+        a = np.asarray(s, dtype=np.float64)
+        b = a.copy()
+        for e in smooths:
+            n = int(e["params"]["frames"])
+            f0, f1 = max(0, int(round(e["at"] * fps))), min(len(a), int(round(e["end"] * fps)))
+            for f in range(f0, f1):
+                b[f] = a[max(0, f - n + 1):f + 1].mean()
+        out.append(b.tolist())
+    return out
+
+
+def busy_spans(per, fps, budget):
+    """Output-time spans (s) of every 1 s window, in any checker window list, holding more than budget transitions."""
+    spans = []
+    for ends in per:
+        e = sorted(ends)
+        for i, a in enumerate(e):
+            j = i
+            while j < len(e) and e[j] < a + fps:
+                j += 1
+            if j - i > budget:
+                spans.append((a / fps, (e[j - 1] + 1) / fps))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + 0.1:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(round(max(0.0, a - 0.1), 4), round(b + 0.1, 4)) for a, b in merged]
 
 
 def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
@@ -1141,6 +1184,19 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
             swaps += 1
         else:
             tried.add(i)
+    smoothed = 0
+    if worst > limit - 1:  # still flashing: smooth the footage flicker only where a 1 s window is over (tmix)
+        spans = busy_spans(per, fps, limit - 1)
+        base = [e for e in pl["effects"] if e["fn"] != "footage-smooth"]
+        for n in fl.get("smoothFrames") or []:
+            cand = dict(pl, effects=base + [{"fn": "footage-smooth", "at": a, "end": b, "params": {"frames": int(n)}}
+                                            for a, b in spans])
+            cper = footage_scan(cand, scan_c, fl)
+            csc, cworst, cregion = score(cper)
+            if csc < sc:
+                pl, per, sc, worst, region, smoothed = cand, cper, csc, cworst, cregion, int(n)
+            if worst <= limit - 1:
+                break
     effects = [e for e in pl["effects"] if e["fn"] != "cut-soften"]
     cuts = [dict(c) for c in pl.get("cuts") or []]
     pl["effects"] = bfx.space_flashes(effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
@@ -1151,6 +1207,8 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
            f"(limit {limit})")
     if swaps:
         msg += f"; {swaps} piece(s) with fast flashing footage swapped for another moment"
+    if smoothed:
+        msg += f"; fast flicker smoothed over {smoothed} frames where a second was over"
     pl.setdefault("log", []).append(msg)
     return pl, per
 

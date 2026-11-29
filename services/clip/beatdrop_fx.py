@@ -190,6 +190,10 @@ def graph(effects, frame, fps=60):
         m = b - to
         zterms.append(f"{p['push'] - 1.0:.4f}*(between(it,{a:.4f},{m:.4f})*(it-{a:.4f})/{max(m - a, 0.001):.4f}"
                       f"+gt(it,{m:.4f})*lte(it,{b:.4f})*cos(PI/2*(it-{m:.4f})/{max(to, 0.001):.4f}))")
+    # R1 phase 6b (D455): footage flicker (gun fire) smoothed only inside the spans the footage scan found over the
+    # limit; first, so the effects drawn after it stay sharp
+    for e in by.get("footage-smooth", []):
+        chain.append(f"tmix=frames={int(e['params']['frames'])}:enable='{_between(e['at'], e['end'])}'")
     if zterms:
         chain.append(f"zoompan=z='min(3,1+{'+'.join(zterms)})':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                      f":s={ow}x{oh}:fps={fps}")
