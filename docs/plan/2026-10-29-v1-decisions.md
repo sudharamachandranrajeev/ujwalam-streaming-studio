@@ -3491,3 +3491,12 @@ per-type switch and speed.
 8. No new core function or preset: speed-ramp (`speed-ramp-kill-slowmo`) and ragdoll-slowmo already cover it.
 
 Evidence: `docs/evidence/2026-11-29-reels-slowmo-realism-defaults.md` (render check UNVERIFIED: after the stream).
+
+## D461 — Footage smoothing without tmix timeline windows (2026-11-29)
+
+1. In ffmpeg 8.1, `tmix` with `enable=` drops frames and outputs posterised green garbage once the window opens. It turned about 0.7 s of the 25 Nov BeatDrop render green, in H and V.
+2. Footage smoothing (the footage-smooth effect and the after-render flash pass) now trims a copy to each span plus an n-frame lead-in, mixes it with `tmix` without `enable`, and overlays it on the picture inside the span only (`beatdrop_fx.smooth_lines`).
+3. The after-render pass smooths all its spans once from the original render each time. A window is never smoothed twice.
+4. The slow-motion factor from settings is clamped to 0.1-1.0.
+
+Evidence: `docs/evidence/2026-11-29-r1-phase6b-beatdrop.md` (run 3).

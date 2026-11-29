@@ -52,7 +52,7 @@ Key tests (tests/py/test_beatdrop.py unless named):
 - The `test_moments` and `test_song_map` memory-guard stops in one process: the guard (`style_analyse.Guard`) now counts the job's own growth.
 - Reel argv tests updated for the separate picture and sound inputs.
 
-## Run 3 after the D459 merge: green frames bug (D460)
+## Run 3 after the D459 merge: green frames bug (D461)
 
 - Bug: in run 2 (after merging D459), about 0.7 s around 14.4-15.1 s of the H and V files was full-frame green, posterised garbage. The source was fine there.
 - Bisect on the first 16.5 s of the same plan (signalstats mean U and V; green = both under 110):

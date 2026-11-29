@@ -139,23 +139,23 @@ def _between(a, b):
     return f"between(t,{a:.4f},{b:.4f})"
 
 
-def smooth_lines(spans, src, dst, tag="bdS"):
+def smooth_lines(spans, src, dst, tag="bdS", fps=60):
     """Footage smoothing (tmix) only inside time spans, as filter graph lines from src to dst.
-    spans: [(frames, start, end)]. tmix runs on a copy of the whole picture and an overlay with a timeline window puts
-    the mixed copy over the picture inside the spans only. Never `tmix=...:enable=`: in ffmpeg 8.1 tmix with a
-    timeline window drops frames and outputs posterised green garbage (chroma near 20 instead of 128) once the window
-    opens; it turned 0.7 s of the 25 Nov BeatDrop render green (D460). One tmix per frame count."""
-    by = {}
-    for n, a, b in spans:
-        by.setdefault(int(n), []).append((float(a), float(b)))
+    spans: [(frames, start, end)]. Per span, a copy of the picture is trimmed to the span plus an n-frame lead-in (so
+    the first frame in the span already mixes n frames), mixed by tmix, the lead-in trimmed off again (trim keeps the
+    timestamps), and laid over the picture by an overlay that passes the picture through outside the span. tmix only
+    runs over the span. Never `tmix=...:enable=`: in ffmpeg 8.1 tmix with a timeline window drops frames and outputs
+    posterised green garbage (chroma near 20 instead of 128) once the window opens; it turned 0.7 s of the 25 Nov
+    BeatDrop render green (D461)."""
+    wins = sorted((float(a), float(b), int(n)) for n, a, b in spans)
     lines, cur = [], src
-    for k, (n, wins) in enumerate(sorted(by.items())):
-        out = dst if k == len(by) - 1 else f"[{tag}{k}o]"
-        en = "+".join(_between(a, b) for a, b in wins)
+    for k, (a, b, n) in enumerate(wins):
+        out = dst if k == len(wins) - 1 else f"[{tag}{k}o]"
+        lead = max(0.0, a - n / float(fps))
         lines.append(f"{cur}split=2[{tag}{k}a][{tag}{k}b]")
-        lines.append(f"[{tag}{k}b]tmix=frames={n}[{tag}{k}m]")
-        lines.append(f"[{tag}{k}a][{tag}{k}m]overlay=eof_action=pass:repeatlast=0:format=yuv420:enable='{en}',"
-                     f"format=yuv420p{out}")
+        lines.append(f"[{tag}{k}b]trim=start={lead:.4f}:end={b:.4f},tmix=frames={n},trim=start={a:.4f}[{tag}{k}m]")
+        lines.append(f"[{tag}{k}a][{tag}{k}m]overlay=eof_action=pass:repeatlast=0:format=yuv420:"
+                     f"enable='{_between(a, b)}',format=yuv420p{out}")
         cur = out
     return lines
 
@@ -212,7 +212,7 @@ def graph(effects, frame, fps=60):
         zterms.append(f"{p['push'] - 1.0:.4f}*(between(it,{a:.4f},{m:.4f})*(it-{a:.4f})/{max(m - a, 0.001):.4f}"
                       f"+gt(it,{m:.4f})*lte(it,{b:.4f})*cos(PI/2*(it-{m:.4f})/{max(to, 0.001):.4f}))")
     # R1 phase 6b (D455): footage flicker (gun fire) smoothed only inside the spans the footage scan found over the
-    # limit; first, so the effects drawn after it stay sharp (smooth_lines: never tmix with enable=, D460)
+    # limit; first, so the effects drawn after it stay sharp (smooth_lines: never tmix with enable=, D461)
     smooth = [(e["params"]["frames"], e["at"], e["end"]) for e in by.get("footage-smooth", [])]
     if zterms:
         chain.append(f"zoompan=z='min(3,1+{'+'.join(zterms)})':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
@@ -254,7 +254,7 @@ def graph(effects, frame, fps=60):
         chain.append(f"hue=s='max(0,1-min(1,{k}))'")
     pre = ",".join(chain) if chain else "null"
     bloom = by.get("bloom-grade")
-    lines = smooth_lines(smooth, "[fxin]", "[bdSm]") if smooth else []
+    lines = smooth_lines(smooth, "[fxin]", "[bdSm]", fps=fps) if smooth else []
     fin = "[bdSm]" if smooth else "[fxin]"
     if bloom:
         p = bloom[0]["params"]

@@ -995,8 +995,8 @@ class FootageFlashTests(unittest.TestCase):
         self.assertTrue(all(e["at"] >= 0.8 and e["end"] <= 2.3 for e in sm), "only the strobing second is smoothed")
         self.assertIn("smoothed", out["log"][-1])
         g = bfx.graph(sm, {"width": 160, "height": 90})
-        self.assertIn(f"tmix=frames={sm[0]['params']['frames']}[", g)
-        self.assertNotIn(":enable", g.split("tmix=")[1].split("[")[0], "D460: never tmix with a timeline window")
+        self.assertIn(f"tmix=frames={sm[0]['params']['frames']},", g)
+        self.assertNotIn(":enable", g.split("tmix=")[1].split(",")[0], "D461: never tmix with a timeline window")
 
     def test_replan_smooths_where_the_render_failed(self):
         """The render's check is the judge: a window it measured over the limit is smoothed in the new plan even when
@@ -1096,7 +1096,7 @@ class EffectFlashTests(unittest.TestCase):
         return out
 
     def test_footage_smooth_renders_every_frame_with_true_colour(self):
-        """D460: footage-smooth rendered on real moving colour pixels keeps every frame and its colour. With
+        """D461: footage-smooth rendered on real moving colour pixels keeps every frame and its colour. With
         `tmix=...:enable=` ffmpeg 8.1 dropped frames and turned the window into green garbage (U and V near 20 instead
         of 128): 0.7 s of the 25 Nov BeatDrop render. The after-render smoothing pass is checked the same way."""
         import beatdrop  # noqa: PLC0415
@@ -1107,8 +1107,10 @@ class EffectFlashTests(unittest.TestCase):
                             "testsrc2=s=160x90:r=60:d=3"] + enc + [src],
                            capture_output=True, timeout=120, creationflags=NOWIN)
         self.assertEqual(r.returncode, 0, r.stderr[-300:])
-        g = bfx.graph([{"fn": "footage-smooth", "at": 1.0, "end": 2.0, "params": {"frames": 6}}],
+        g = bfx.graph([{"fn": "footage-smooth", "at": 0.6, "end": 1.2, "params": {"frames": 6}},
+                       {"fn": "footage-smooth", "at": 1.6, "end": 2.2, "params": {"frames": 3}}],
                       {"width": 160, "height": 90})
+        self.assertIn("[bdS0o]", g, "two spans: the chained path")
         fx = os.path.join(self.tmp, "smoothed.mp4")
         r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", src, "-filter_complex",
                             "[0:v]null[fxin];" + g, "-map", "[fxout]"] + enc + [fx],
@@ -1123,9 +1125,12 @@ class EffectFlashTests(unittest.TestCase):
         for name, path in (("effects graph", fx), ("after-render pass", net)):
             got = self._yuv_frames(path)
             self.assertEqual(len(got), len(ref), f"{name}: every frame kept")
+            pf = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt",
+                                 "-of", "csv=p=0", path], capture_output=True, text=True, creationflags=NOWIN)
+            self.assertEqual(pf.stdout.strip(), "yuv420p", name)
             worst = max(max(abs(g_[k] - r_[k]) for k in range(3)) for g_, r_ in zip(got, ref))
             self.assertLess(worst, 12, f"{name}: plane means stay near the source (worst {worst:.1f})")
-            moved = sum(1 for i, (g_, r_) in enumerate(zip(got, ref)) if 70 <= i <= 110 and g_ != r_)
+            moved = sum(1 for i, (g_, r_) in enumerate(zip(got, ref)) if 40 <= i <= 130 and g_ != r_)
             self.assertGreater(moved, 0, f"{name}: the window is smoothed")
 
     def test_whip_and_shake_never_show_a_black_edge(self):

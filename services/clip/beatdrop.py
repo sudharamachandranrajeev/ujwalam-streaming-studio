@@ -400,7 +400,12 @@ class _Planner:
         if a["kind"] == "kill" and p["speed"] == 1.0 and (first or kill_no % int(self.cfg["ragdollEvery"]) == 0):
             e = bfx.params_for("ragdoll-slowmo", (self.cfg.get("effectParams") or {}).get("ragdoll-slowmo"), preset_id=self.cfg["effects"]["ragdoll-slowmo"])
             if sm is not None:
-                e = dict(e, factor=float(sm["factor"]))
+                # D461 review: a factor from settings outside (0, 1] made end negative or infinite; clamp it
+                try:
+                    f = float(sm["factor"])
+                except (TypeError, ValueError, KeyError):
+                    f = float(e["factor"])
+                e = dict(e, factor=min(1.0, max(0.1, f)) if f == f else float(e["factor"]))
             at = (a["outFrame"] - p["outStart"]) / self.fps
             g = float(e["catchUp"])
             end = at + e["sec"] + e["sec"] * (1.0 / e["factor"] - 1.0) * g / (g - 1.0)
@@ -1240,27 +1245,34 @@ def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=
 
     def bad(x):
         return x is not None and (not x.get("pass") or float(x.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]))
-    for n in fl.get("smoothFrames") or []:
-        if not bad(m) or m.get("worstWindowStartSec") is None:
-            break
-        w = float(m["worstWindowStartSec"])
-        spans.append((max(0.0, w - 0.1), w + 1.1))
-        # D460: never tmix with enable= (ffmpeg 8.1 drops frames and outputs green garbage); bfx.smooth_lines
-        g = ";".join(bfx.smooth_lines([(n, a, b) for a, b in spans], "[0:v]", "[vsm]"))
-        tmp = path + ".smooth.mp4"
-        r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", path, "-filter_complex", g, "-map", "[vsm]",
-                      "-map", "0:a?", "-c:a", "copy"] + list(encoder_args) + ["-f", "mp4", tmp],
-                     timeout=1800, stop=stop)
-        if r.returncode == STOPPED_RC:
-            _drop(tmp)
-            raise OnAir("on air during the flash smoothing")
-        if r.returncode != 0 or not os.path.isfile(tmp):
-            _drop(tmp)
-            break
-        os.replace(tmp, path)
-        m = measure_fn(path)
-        passes.append({"window": [round(a, 3) for a in spans[-1]], "frames": int(n),
-                       "peakFlashesPerSecond": m.get("peakFlashesPerSecond")})
+    import shutil  # noqa: PLC0415
+    orig = path + ".orig.mp4"  # D461 review: every pass smooths all its spans once from the original render, so a
+    try:                       # window is never smoothed twice (no stacked blur, no extra encode generations)
+        for n in fl.get("smoothFrames") or []:
+            if not bad(m) or m.get("worstWindowStartSec") is None:
+                break
+            w = float(m["worstWindowStartSec"])
+            spans.append((max(0.0, w - 0.1), w + 1.1))
+            if not os.path.isfile(orig):
+                shutil.copyfile(path, orig)
+            # D461: never tmix with enable= (ffmpeg 8.1 drops frames and outputs green garbage); bfx.smooth_lines
+            g = ";".join(bfx.smooth_lines([(n, a, b) for a, b in spans], "[0:v]", "[vsm]", fps=fps))
+            tmp = path + ".smooth.mp4"
+            r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", orig, "-filter_complex", g, "-map", "[vsm]",
+                          "-map", "0:a?", "-c:a", "copy"] + list(encoder_args) + ["-f", "mp4", tmp],
+                         timeout=1800, stop=stop)
+            if r.returncode == STOPPED_RC:
+                _drop(tmp)
+                raise OnAir("on air during the flash smoothing")
+            if r.returncode != 0 or not os.path.isfile(tmp):
+                _drop(tmp)
+                break
+            os.replace(tmp, path)
+            m = measure_fn(path)
+            passes.append({"window": [round(a, 3) for a in spans[-1]], "frames": int(n),
+                           "peakFlashesPerSecond": m.get("peakFlashesPerSecond")})
+    finally:
+        _drop(orig)
     return m, passes
 
 
