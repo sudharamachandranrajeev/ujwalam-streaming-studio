@@ -32,11 +32,13 @@ The changes in release 1.0, gathered while it is built.
 - "Test spoken chat" makes Speaker.bot say one test sentence, even when spoken chat is off.
 - The Go live readiness check warns you when Streamer.bot cannot be reached or is not connected, because chat and alerts would not come in.
 - The log now says when each chat reader (YouTube, Twitch, Kick) connects or drops, and gives a clear line when Streamer.bot is not reachable.
+- Spoken chat needs your Speaker.bot voice name: type it in Settings > Chat ("Speaker.bot voice name"). The readiness check warns while it is empty, because Speaker.bot may stay silent without it.
 - Spoken chat, Facebook comments and the new status are not yet proven on a real stream.
 
 ### Clips & posting
 
 - Instagram Reels: when a post fails, the log and the job now show Meta's own reason in plain text (no tokens). Only errors that can work next time are tried again, with growing waits. A video Instagram rejects is not tried again, and a problem you can fix (for example sign in again) says "Click Connect Instagram again".
+- Slow motion and realism on every reel by default: the best kill plays at half speed for about half a second, and each reel gets a natural look at random (Filmic, Cinematic, Dark cinematic or Gritty war). Settings > Clips has a slow motion switch and speed, and a realism choice (Off, one look, or Random), for each reel type. Reels with burned-in captions get no slow motion.
 - BeatDrop montage: in progress, to be filled. (Plan: the edit keeps its flashes inside the safe limit before it renders.)
 - Included from the alpha builds: Make clips again, several YouTube channels, Instagram Reels auto-post and weekly winners to YouTube, post text made for reach, clip jobs that go easy while you use the PC, captions that cannot freeze a job, Instagram Live setup, six new scene transitions, the Molten Stone theme, realism looks and scenes. See the alpha changelog for details.
 
@@ -44,6 +46,10 @@ The changes in release 1.0, gathered while it is built.
 
 - Character voices on your mic (Templar, Manta Ray, Urban Tracker): pick one from "Character voice" in the mixer. It uses only the processor, adds about 10 ms and no graphics load. Default is Off. The voices are first guesses to tune by ear.
 - Facial motion capture: in progress, to be filled.
+
+### Help
+
+- Searchable help: press F1 or click "?" and type what you are looking for. Each topic explains a feature in plain words, and "Open setting" takes you to its page. Ctrl+K finds help topics too.
 
 ### Fixes
 
