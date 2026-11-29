@@ -20,14 +20,17 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadLimits } from './index.mjs';
-import { IG_FLAG, InstagramError, loadIgConfig, publishReel, reelCaption } from './instagram.mjs';
+import { IG_FLAG, InstagramError, loadIgConfig, metaErrorText, publishReel, reelCaption } from './instagram.mjs';
 
 export const IG_QUEUE_NAME = 'instagram-queue.json';
 const SHORTS = 'youtube-shorts';
 const WAIT_MS = 30 * 60 * 1000;
 const DEFAULT_STUCK_MS = 2 * 60 * 60 * 1000;
 const LIMIT_WAIT_MS = 60 * 60 * 1000;
-const FINAL = new Set(['over-limit', 'video-missing', 'not-approved', 'unknown-post']);
+// media-rejected (R1 phase 6): Meta refused the video itself (format, size, aspect ratio); the same file fails the same way.
+const FINAL = new Set(['over-limit', 'video-missing', 'not-approved', 'unknown-post', 'media-rejected']);
+// The user must act (Connect Instagram again, allow a permission, or the account is restricted): wait, tries not counted.
+const NEEDS_USER = new Set(['reauth-needed', 'no-app', 'not-permitted', 'account-restricted']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const iso = (t) => new Date(t).toISOString();
 const ms = (s) => { const t = typeof s === 'string' ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : null; };
@@ -49,6 +52,11 @@ export const IG_REASON_TEXT = Object.freeze({
   'container-stuck': 'Instagram never finished the upload; uploading it again',
   'container-unknown': 'Waiting: the started Instagram upload could not be checked; checked again shortly',
   'dropped-by-user': 'Dropped from the Instagram queue by you',
+  'not-permitted': 'Instagram refused: a permission is missing. Click Connect Instagram again and allow every permission',
+  'account-restricted': 'Instagram says this account cannot publish right now; check the Instagram app for a notice',
+  'media-rejected': 'Instagram refused this video (format, size or shape); it is not tried again',
+  'graph-transient': 'Waiting: Instagram had a temporary problem; trying again shortly',
+  'container-gone': 'The Instagram upload expired; uploading it again',
 });
 export const igReasonText = (code) => (code ? IG_REASON_TEXT[code] ?? `Instagram post failed (${String(code).slice(0, 40)})` : null);
 
@@ -198,9 +206,13 @@ export function createInstagramPoster(opts) {
       return { posted: job.id };
     } catch (e) {
       const code = typeof e?.code === 'string' ? e.code : 'error';
+      // Meta's own reason (cleaned: no tokens, no URLs) goes to the log and the job, so a failure can be understood later.
+      const why = metaErrorText(e?.meta);
+      const detail = `${e?.step ? ` at ${e.step}` : ''}${why ? `: ${why}` : ''}`;
+      if (e?.meta || e?.step) queue.patch(job.id, { lastError: { code: code.slice(0, 40), step: e?.step ?? null, meta: e?.meta ?? null, at: iso(nowMs()) } });
       const later = (w, extra = {}) => queue.patch(job.id, { state: 'waiting', reason: code, nextAt: iso(nowMs() + w), ...extra });
       if (['stream-live', 'output-state-unreadable', 'stopped-by-user'].includes(code)) later(0);
-      else if (code === 'reauth-needed' || code === 'no-app') { wantCache = null; later(WAIT_MS); }
+      else if (NEEDS_USER.has(code)) { wantCache = null; later(WAIT_MS); }
       else if (code === 'limit-reached' || code === 'rate-limited') later(LIMIT_WAIT_MS);
       else if ((code === 'processing-timeout' || code === 'container-unknown') && job.containerId) {
         // A container Instagram never finishes is not retried for ever: past stuckContainerMs on the same container id
@@ -218,6 +230,14 @@ export function createInstagramPoster(opts) {
         }
       }
       else if (code === 'processing-timeout' || code === 'request-timeout'|| code === 'network-error' || code === 'container-unknown') later(cfg.pollEveryMs * 12);
+      else if (code === 'graph-transient' || code === 'container-gone') {
+        // retryable: a growing wait (1 min, 2, 4 ... at most retryMinutes), counted, failed after maxAttempts; a gone
+        // container is dropped so the next try uploads again
+        const attempts = (job.attempts ?? 0) + 1;
+        const drop = code === 'container-gone' ? { containerId: null, containerSince: null } : {};
+        if (attempts >= cfg.maxAttempts) queue.patch(job.id, { state: 'failed', attempts, reason: code, ...drop });
+        else later(Math.min(cfg.retryMinutes * 60 * 1000, cfg.pollEveryMs * 12 * 2 ** (attempts - 1)), { attempts, ...drop });
+      }
       else if (FINAL.has(code)) fail(code);
       else {
         const attempts = (job.attempts ?? 0) + 1;
@@ -225,7 +245,7 @@ export function createInstagramPoster(opts) {
         if (attempts >= cfg.maxAttempts) queue.patch(job.id, { state: 'failed', attempts, reason: code.slice(0, 40), ...drop });
         else later(cfg.retryMinutes * 60 * 1000 * 2 ** (attempts - 1), { attempts, ...drop });
       }
-      log(`posting: Instagram: ${igReasonText(code)}`);
+      log(`posting: Instagram: ${igReasonText(code)}${detail}`);
       return { skipped: code };
     }
   }

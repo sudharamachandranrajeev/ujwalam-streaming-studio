@@ -3380,3 +3380,26 @@ was retried in silence. Streamer.bot was not running when this was checked the n
    through Speaker.bot, also while spoken chat is off or muted. An old click is never replayed at start. QML button
    written; its QML test is left for later (no studio runs during this work).
 Done in plan terms needs a real stream: UNVERIFIED.
+
+## D457 — Release 1.0 phase 6: Instagram Reel errors (2026-11-29)
+
+What the user's data showed (counts only): the Instagram queue holds 73 jobs: 51 posted, 22 waiting (20 with reason
+`graph-error`, 1 `rate-limited`, 1 `container-stuck`); the launcher logs hold 73 lines "Instagram post failed
+(graph-error)" and none with Meta's reason, because Graph errors were reduced to the HTTP status and code and the queue
+logged only the code. Every waiting job already had a container, so the failures came after the container was made
+(upload, status or publish). One posted job needed 3 tries, so at least some failures were temporary. The exact Meta
+cause cannot be read from these logs: UNVERIFIED until the next failure is logged with the new lines.
+
+1. Meta's own error is kept on every Graph and rupload error (`metaError`): code, subcode, type, message, user title and
+   message, fbtrace_id, is_transient / retriable. Free text is cleaned (no URLs, nothing token-like, at most 200
+   characters). The queue logs it with the step ("... at publish: code 2, OAuthException: ... (fbtrace_id X)") and keeps
+   it on the job as `lastError`.
+2. Classes (`classifyGraphError`; subcodes from Meta's error-code tables, agent knowledge, UNVERIFIED): retryable
+   (`graph-transient`: codes 1 and 2, is_transient, HTTP 5xx, server/timeout subcodes; rate limits; container gone ->
+   a new upload), "not ready" after FINISHED (2207027: poll again with a growing wait, then publish again, inside
+   pollMaxMs), permanent (`media-rejected`: video format, size, aspect ratio; failed at once, never tried again),
+   needs the user (`reauth-needed`, `not-permitted`, `account-restricted`: wait, tries not counted, plain text "Click
+   Connect Instagram again ..."). Unknown errors keep the old counted retry with backoff.
+3. Transient tries wait 1, 2, 4 ... minutes (at most retryMinutes) and fail after maxAttempts.
+No Reel media limits were added: data/clip/targets.json already holds them (unverified, agent knowledge 2026-11-03) and
+nothing in the logs points at the video spec.

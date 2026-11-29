@@ -159,7 +159,8 @@ describe('instagram publish (fake Graph + rupload)', () => {
     const meta = await fakeMeta({ httpFail: true });
     try {
       const e = await publishReel({ auth: authWith(meta), videoPath: video(), caption: 'x', cfg, endpoints: meta.endpoints }).catch((x) => x);
-      assert.equal(e.code, 'graph-error'); assert.equal(e.message, 'Instagram answered HTTP 500 (code 2)'); assert.doesNotMatch(e.message, /TOKEN-A/);
+      // R1 phase 6: code 2 on HTTP 500 is Meta's temporary error, so it is graph-transient (tried again soon)
+      assert.equal(e.code, 'graph-transient'); assert.equal(e.message, 'Instagram answered HTTP 500 (code 2)'); assert.doesNotMatch(e.message, /TOKEN-A/);
     } finally { await meta.close(); }
   });
 });
