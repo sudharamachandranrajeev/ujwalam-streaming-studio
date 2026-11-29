@@ -29,6 +29,7 @@ import { createAudienceCounters } from '../counters.mjs';
 import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createEventCore } from '../index.mjs';
 import { createFixtureRecorder } from '../streamerbot/anonymise.mjs';
+import { readerNoteLogger } from '../chat-readers.mjs';
 import { checkUrl, createStreamerbotConnector, DEFAULT_URL } from '../streamerbot/connector.mjs';
 import { credentialProvider, DEFAULT_TARGET } from '../streamerbot/credential.mjs';
 import { chooseLanBind } from '../../common/lan-remote.mjs';
@@ -122,7 +123,7 @@ export async function startSwappableService(opts = {}) {
     if (opts.noStreamerbot === true) return;
     let recorder = null;
     if (!opts.noFixtures && !opts.mock) { try { recorder = createFixtureRecorder({ dir: dataDir }); } catch { recorder = null; } }
-    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, onNote: (level, code) => out(`[serve] ${level}: ${code}`) });
+    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, onNote: readerNoteLogger(out, url) });
     sb.start();
   };
 
@@ -257,7 +258,7 @@ export async function startSwappableService(opts = {}) {
     }
     if (!sb) startIngest(); // activated again after a hand-over (restore path): ingest had stopped
     liveMarkers = startLiveMarkers({ core: c, dataDir, opts, out });
-    chatExtras = startChatExtras({ core: c, dataDir, opts, out });
+    chatExtras = startChatExtras({ core: c, dataDir, opts, out, readerState: () => sb?.state?.() ?? null });
     if (sb && opts.counters !== false) {
       try {
         counters = createAudienceCounters({ core: c, readGlobal: (n) => sb.readGlobal(n), flags: opts.counters?.flags ?? createFlags({ dataDir }), config: opts.counters?.config, log: out });

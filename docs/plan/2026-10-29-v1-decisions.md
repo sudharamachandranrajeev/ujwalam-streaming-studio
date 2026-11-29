@@ -3356,3 +3356,50 @@ Status: built; loopback-verified (headless, devices off); not yet used on a real
    render-lagged or encode-skipped share above 1 % over 10 s stops the live clipper and the face worker; they start
    again after 60 s under 0.2 %, or at once when the stream ends. Live clips shows "paused while the stream catches up".
 Review fixes (2026-11-29): a YouTube output whose key for the size it now streams at is missing gets one sentence in Settings > Stream and the Go live checks ("YouTube now streams at 1080p and needs your 1080p stream key. Paste it in Settings > Stream."). A merge whose host steps fail midway still saves the merged project and says what is left and where the backup is. A lag pause ends when no stream status came for 1.5 windows and when the studio stops. The 1.0 lines moved from an alpha.56 section to the draft `data/release/CHANGELOG-1.0.md` (the alpha packager reads only CHANGELOG-alpha.md).
+
+## D456 — Release 1.0 phase 5: spoken chat proven (2026-11-29)
+
+D455 is held by another branch. What the 2026-11-28 stream showed (studio logs and the event core's audit, counts only):
+Speaker.bot was reachable (1 "Speaker.bot connected" line), spoken chat was on (the shipped default; no user file), and
+0 chat messages arrived: the audit has 0 Streamer.bot connected events and 0 chat rows after the 16:01 start (the last
+chat row is from 2026-11-19). The read-only Streamer.bot connection never came up, and nothing said so: a refused address
+was retried in silence. Streamer.bot was not running when this was checked the next day; whether it ran during the stream
+(or listened on another port) is UNVERIFIED. The spoken chat path itself was never reached.
+
+1. The Streamer.bot connector notes `unreachable` once per outage and `disconnected` on a drop. The services turn these
+   into plain launcher lines (`services/event-core/chat-readers.mjs`): one line per chat reader ("YouTube chat reader:
+   connected (through Streamer.bot at 127.0.0.1:8093)", same for Twitch and Kick; "disconnected"), and one line
+   "Streamer.bot not reachable at ...: YouTube, Twitch and Kick chat is not read. Start Streamer.bot and turn on its
+   WebSocket server". The three readers share one connection, so they connect together.
+2. Spoken chat status: the event core writes `<dataDir>/spoken-chat-status.json` (state, line, Speaker.bot and chat
+   reader state, heard counts per platform; no chat text, no names) when the line changes and every 5 s, and logs each
+   new line. Lines: off, muted, "Speaker.bot not reachable" (wanted 5 s and not open), "no chat coming in (Streamer.bot
+   not connected)", "listening on YouTube, Twitch and Kick" (+ Facebook once it speaks). GET /ui/api/spoken-chat carries
+   it as `status`; older than 15 s reads "status unknown". Settings > Chat shows it, refreshed every 3 s.
+3. Test spoken chat: one click (POST /ui/api/spoken-chat/test, a `testSeq` counter like Skip) says one fixed sentence
+   through Speaker.bot, also while spoken chat is off or muted. An old click is never replayed at start. QML button
+   written; its QML test is left for later (no studio runs during this work).
+Done in plan terms needs a real stream: UNVERIFIED.
+
+## D457 — Release 1.0 phase 6: Instagram Reel errors (2026-11-29)
+
+What the user's data showed (counts only): the Instagram queue holds 73 jobs: 51 posted, 22 waiting (20 with reason
+`graph-error`, 1 `rate-limited`, 1 `container-stuck`); the launcher logs hold 73 lines "Instagram post failed
+(graph-error)" and none with Meta's reason, because Graph errors were reduced to the HTTP status and code and the queue
+logged only the code. Every waiting job already had a container, so the failures came after the container was made
+(upload, status or publish). One posted job needed 3 tries, so at least some failures were temporary. The exact Meta
+cause cannot be read from these logs: UNVERIFIED until the next failure is logged with the new lines.
+
+1. Meta's own error is kept on every Graph and rupload error (`metaError`): code, subcode, type, message, user title and
+   message, fbtrace_id, is_transient / retriable. Free text is cleaned (no URLs, nothing token-like, at most 200
+   characters). The queue logs it with the step ("... at publish: code 2, OAuthException: ... (fbtrace_id X)") and keeps
+   it on the job as `lastError`.
+2. Classes (`classifyGraphError`; subcodes from Meta's error-code tables, agent knowledge, UNVERIFIED): retryable
+   (`graph-transient`: codes 1 and 2, is_transient, HTTP 5xx, server/timeout subcodes; rate limits; container gone ->
+   a new upload), "not ready" after FINISHED (2207027: poll again with a growing wait, then publish again, inside
+   pollMaxMs), permanent (`media-rejected`: video format, size, aspect ratio; failed at once, never tried again),
+   needs the user (`reauth-needed`, `not-permitted`, `account-restricted`: wait, tries not counted, plain text "Click
+   Connect Instagram again ..."). Unknown errors keep the old counted retry with backoff.
+3. Transient tries wait 1, 2, 4 ... minutes (at most retryMinutes) and fail after maxAttempts.
+No Reel media limits were added: data/clip/targets.json already holds them (unverified, agent knowledge 2026-11-03) and
+nothing in the logs points at the video spec.

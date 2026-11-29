@@ -115,6 +115,7 @@ export function createStreamerbotConnector(opts) {
   let retryTimer = null;
   let stableTimer = null;
   let connectedEmitted = false;
+  let unreachableNoted = false;
   let serverIsMock = false;
   let seq = 0;
   const pending = new Map();
@@ -234,6 +235,7 @@ export function createStreamerbotConnector(opts) {
       stableTimer = setTimer(() => { stableTimer = null; if (ws === sock && state === 'connected') attempt = 0; }, stableMs);
       state = 'connected';
       connectedEmitted = true;
+      unreachableNoted = false;
       sys('system.connected', { target: 'streamerbot' });
       onNote('info', 'connected');
     } catch (e) {
@@ -268,7 +270,14 @@ export function createStreamerbotConnector(opts) {
       failPending('closed');
       if (connectedEmitted) {
         connectedEmitted = false;
+        unreachableNoted = false;
         sys('system.disconnected', { target: 'streamerbot', reason: stopped ? 'stopped' : `closed ${e?.code ?? ''}`.trim() });
+        if (!stopped) onNote('warn', 'disconnected');
+      } else if (!unreachableNoted && !stopped && state === 'connecting') {
+        // 2026-11-29 (R1 phase 5): a refused connection was silent, so a stream ran with no chat and no log line saying
+        // why. Noted once per outage; the next successful connect resets it.
+        unreachableNoted = true;
+        onNote('warn', 'unreachable');
       }
       if (state !== 'auth-failed') scheduleReconnect();
     });

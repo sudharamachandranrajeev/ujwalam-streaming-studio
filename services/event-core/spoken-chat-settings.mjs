@@ -8,7 +8,8 @@
 //
 // Defaults: data/chat/spoken-chat.json (committed). The user's choices: <dataDir>/spoken-chat.json, holding only the
 // keys in USER_KEYS. skipSeq is a counter, not a setting: each Skip click adds one, and the speaker stops the message
-// being spoken when it sees a new value. No secret and no chat text is ever stored here.
+// being spoken when it sees a new value. testSeq works the same for the Test spoken chat button (R1 phase 5): each click adds
+// one, and the speaker says one fixed test sentence through Speaker.bot. No secret and no chat text is ever stored here.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULTS_FILE = path.join(REPO, 'data', 'chat', 'spoken-chat.json');
 export const SETTINGS_FILE = 'spoken-chat.json';
-export const USER_KEYS = Object.freeze(['enabled', 'muted', 'voice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames', 'skipSeq']);
+export const USER_KEYS = Object.freeze(['enabled', 'muted', 'voice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames', 'skipSeq', 'testSeq']);
 export const LIMITS = Object.freeze({ maxChars: [20, 500], maxBacklog: [1, 50], words: 500, wordLen: 60, botNames: 200, voiceLen: 64 });
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -42,7 +43,7 @@ export function settingsProblems(v) {
   if ('maxBacklog' in v && !inRange(v.maxBacklog, LIMITS.maxBacklog)) out.push({ field: 'maxBacklog', message: `the waiting list must hold ${LIMITS.maxBacklog[0]} to ${LIMITS.maxBacklog[1]} messages` });
   if ('words' in v && !strList(v.words, LIMITS.words, LIMITS.wordLen)) out.push({ field: 'words', message: `words to skip: at most ${LIMITS.words}, each 1 to ${LIMITS.wordLen} characters` });
   if ('botNames' in v && !strList(v.botNames, LIMITS.botNames, 64)) out.push({ field: 'botNames', message: `bot names: at most ${LIMITS.botNames}, each 1 to 64 characters` });
-  if ('skipSeq' in v && !(Number.isInteger(v.skipSeq) && v.skipSeq >= 0)) out.push({ field: 'skipSeq', message: 'skipSeq must be a whole number' });
+  for (const k of ['skipSeq', 'testSeq']) if (k in v && !(Number.isInteger(v[k]) && v[k] >= 0)) out.push({ field: k, message: `${k} must be a whole number` });
   return out;
 }
 
@@ -83,6 +84,6 @@ export function writeUserSettings(dataDir, patch) {
 /** Defaults + the user's value: the settings in effect. */
 export function effectiveSettings(dataDir, defaults = loadDefaults(), last = null) {
   const u = typeof dataDir === 'string' ? readUserSettings(dataDir).value : {};
-  if (u === null) return last ?? { ...defaults, muted: true, facebook: { ...(defaults.facebook ?? {}) }, skipSeq: 0 }; // unreadable: never speech back on
-  return { ...defaults, ...u, facebook: { ...(defaults.facebook ?? {}) }, skipSeq: Number.isInteger(u.skipSeq) ? u.skipSeq : 0 };
+  if (u === null) return last ?? { ...defaults, muted: true, facebook: { ...(defaults.facebook ?? {}) }, skipSeq: 0, testSeq: 0 }; // unreadable: never speech back on
+  return { ...defaults, ...u, facebook: { ...(defaults.facebook ?? {}) }, skipSeq: Number.isInteger(u.skipSeq) ? u.skipSeq : 0, testSeq: Number.isInteger(u.testSeq) ? u.testSeq : 0 };
 }

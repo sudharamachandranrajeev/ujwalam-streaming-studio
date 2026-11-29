@@ -219,6 +219,20 @@ describe('runReadiness', () => {
     assert.equal((await runReadiness(deps({ tcp: false }))).ok, true, 'bots never block');
   });
 
+  test('R1 phase 5: spoken chat on and Streamer.bot unreachable -> plain warning with the port in effect; never blocks', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ujw-ready-spoken-'));
+    try {
+      const d = { ...deps({ tcp: false }), dataDir: dir, botPorts: { streamerbot: 9123, speakerbot: 8083 } };
+      d.core = { describe: () => ({ available: true }), call: async () => ({ streamerbot: { state: 'waiting' } }) };
+      const r = await runReadiness(d); // shipped default: spoken chat on
+      const sb = byId(r, 'streamerbot');
+      assert.equal(sb.status, 'warn'); assert.equal(r.ok, true);
+      assert.equal(sb.message, "Streamer.bot isn't reachable, so chat won't be read out. Open Streamer.bot and turn on its WebSocket Server (port 9123).");
+      writeFileSync(path.join(dir, 'spoken-chat.json'), JSON.stringify({ enabled: false }));
+      assert.match(byId(await runReadiness(d), 'streamerbot').message, /does not answer/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   test('loopback: no CI stamp or an old one warns', async () => {
     assert.equal(byId(await runReadiness(deps({ ci: null })), 'loopback').status, 'warn');
     const old = new Date(Date.now() - (CONFIG.loopback.maxAgeDays + 1) * 86_400_000).toISOString();

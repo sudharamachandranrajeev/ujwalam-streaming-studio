@@ -20,8 +20,8 @@
 //   POST /<ig-user>/media_publish creation_id. The caller's guard (beforeStep) runs before every request that changes
 //   something, so a stream that starts mid-way stops it before the publish.
 // HTTPS only: every URL must be https:, except 127.0.0.1 (the tests' fake Graph/rupload server; never a Meta host).
-// Tokens never appear in an error message, a log line or a URL that is logged (Graph errors are reduced to HTTP status
-// and Meta's numeric error code).
+// Tokens never appear in an error message, a log line or a URL that is logged. Graph errors keep Meta's own fields,
+// cleaned (metaError, R1 phase 6), and are classed by classifyGraphError: only transient ones are tried again.
 
 import { randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
@@ -90,15 +90,90 @@ async function graph(fetchImpl, method, url, { params = null, headers = {}, body
   } catch {
     throw new InstagramError(ctl.signal.aborted ? 'request-timeout' : 'network-error', ctl.signal.aborted ? 'Instagram did not answer in time' : 'could not reach Instagram');
   } finally { clearTimeout(timer); }
-  if (res.ok && json && !json.error) return json;
-  const code = Number(json?.error?.code);
-  const sub = Number(json?.error?.error_subcode);
-  // 190 = the token is invalid or expired (Graph API error codes); 4/17/32/613 and 9 = rate or publishing limits.
-  if (code === 190 || res.status === 401) throw new InstagramError('reauth-needed', 'the Instagram sign-in expired or was removed; connect again');
-  if ([4, 9, 17, 32, 613].includes(code)) throw new InstagramError('rate-limited', `Instagram says too many requests (code ${code})`);
-  if (code === 10 || code === 200) throw new InstagramError('not-permitted', `Instagram refused: a permission is missing (code ${code})`);
-  throw new InstagramError('graph-error', `Instagram answered HTTP ${res.status}${Number.isFinite(code) ? ` (code ${code}${Number.isFinite(sub) ? `/${sub}` : ''})` : ''}`,
-    { status: res.status, metaCode: Number.isFinite(code) ? code : null });
+  if (res.ok && json && !json.error && !(json.debug_info && json.success !== true)) return json;
+  const meta = metaError(res.status, json);
+  const code = meta.code ?? NaN;
+  const sub = meta.subcode ?? NaN;
+  const extra = { status: res.status, metaCode: Number.isFinite(code) ? code : null, meta };
+  const kind = classifyGraphError(meta);
+  const tail = `HTTP ${res.status}${Number.isFinite(code) ? ` (code ${code}${Number.isFinite(sub) ? `/${sub}` : ''})` : ''}`;
+  if (kind === 'reauth') throw new InstagramError('reauth-needed', 'the Instagram sign-in expired or was removed; connect again', extra);
+  if (kind === 'rate') throw new InstagramError('rate-limited', `Instagram says too many requests (code ${code})`, extra);
+  if (kind === 'limit') throw new InstagramError('limit-reached', "Instagram's limit of posts in 24 hours is used up", extra);
+  if (kind === 'permission') throw new InstagramError('not-permitted', `Instagram refused: a permission is missing (code ${code})`, extra);
+  if (kind === 'restricted') throw new InstagramError('account-restricted', `Instagram refused: the account cannot publish right now (${tail})`, extra);
+  if (kind === 'media') throw new InstagramError('media-rejected', `Instagram refused the video (${tail})`, extra);
+  if (kind === 'not-ready') throw new InstagramError('container-not-ready', `Instagram has not finished the video yet (${tail})`, extra);
+  if (kind === 'gone') throw new InstagramError('container-gone', `the Instagram upload is gone or expired (${tail})`, extra);
+  if (kind === 'transient') throw new InstagramError('graph-transient', `Instagram answered ${tail}`, extra);
+  throw new InstagramError('graph-error', `Instagram answered ${tail}`, extra);
+}
+
+// ---- Meta's own error (R1 phase 6, 2026-11-29) ----
+// 73 Reel tries failed with only "graph-error" in the log (2026-11-28 logs), so the reason was lost. Every Graph and
+// rupload error now keeps Meta's fields: code, error_subcode, type, message, error_user_title/msg, fbtrace_id,
+// is_transient; rupload's debug_info { retriable, type, message }. Free text is cleaned (no URLs, nothing token-like,
+// at most 200 characters) before it is kept or logged; the access token never appears in a request URL that is logged.
+
+const TOKENISH = /\b(?:EAA|IGQ)[A-Za-z0-9_-]{10,}|\b[A-Za-z0-9_-]{32,}\b/g;
+/** Meta's free text, made safe for a log line: no URLs, nothing token-like, one line, at most 200 characters. */
+export function cleanMetaText(s) {
+  if (typeof s !== 'string') return null;
+  const t = s.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>').replace(/access_token=[^&\s]+/gi, 'access_token=<removed>').replace(TOKENISH, '<removed>')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, 200) : null;
+}
+
+/** The error fields Meta sent (Graph error object or rupload debug_info), cleaned. */
+export function metaError(status, json) {
+  const e = json?.error && typeof json.error === 'object' ? json.error : null;
+  const d = json?.debug_info && typeof json.debug_info === 'object' ? json.debug_info : null;
+  const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+  const m = { status: Number(status) || null, code: num(e?.code), subcode: num(e?.error_subcode), type: cleanMetaText(e?.type ?? d?.type),
+    message: cleanMetaText(e?.message ?? d?.message), userTitle: cleanMetaText(e?.error_user_title), userMessage: cleanMetaText(e?.error_user_msg),
+    fbtraceId: typeof e?.fbtrace_id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(e.fbtrace_id) ? e.fbtrace_id : null,
+    transient: typeof e?.is_transient === 'boolean' ? e.is_transient : typeof d?.retriable === 'boolean' ? d.retriable : null };
+  return Object.fromEntries(Object.entries(m).filter(([, v]) => v !== null));
+}
+
+/** One log-safe line: "code 9007/2207027, OAuthException: <message> (fbtrace_id X)". */
+export function metaErrorText(m) {
+  if (!m || typeof m !== 'object') return '';
+  const parts = [];
+  if (m.code !== undefined) parts.push(`code ${m.code}${m.subcode !== undefined ? `/${m.subcode}` : ''}`);
+  else if (m.status !== undefined) parts.push(`HTTP ${m.status}`);
+  const what = [m.type, m.userTitle ?? m.message].filter(Boolean).join(': ');
+  if (what) parts.push(what);
+  if (m.userMessage && m.userMessage !== m.userTitle) parts.push(m.userMessage);
+  let s = parts.join(', ');
+  if (m.fbtraceId) s += ` (fbtrace_id ${m.fbtraceId})`;
+  return s;
+}
+
+// Classes, from the Graph API error-code reference and the Instagram Platform error-code table
+// (https://developers.facebook.com/docs/graph-api/guides/error-handling,
+//  https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/error-codes; agent knowledge
+//  2026-11-29, not re-read today: the subcode list is UNVERIFIED until a real error of each kind is logged).
+// Only 'transient', 'rate', 'limit', 'not-ready' and 'gone' are tried again; 'media' never is (the same file fails the
+// same way); 'reauth', 'permission' and 'restricted' wait for the user.
+const SUB = Object.freeze({
+  'not-ready': [2207027],                      // media not ready for publishing: wait and publish again
+  gone: [2207006, 2207008, 2207020],           // media not found / container expired: a new container
+  limit: [2207042],                            // publishing limit reached
+  restricted: [2207050, 2207046],              // account restricted / not allowed to publish
+  transient: [2207001, 2207003, 2207032, 2207053], // server error, timeout, create failed, unknown upload error: try again
+  media: [2207004, 2207005, 2207009, 2207026, 2207052], // file too large, unsupported format, aspect ratio, video spec, fetch failed
+});
+export function classifyGraphError(m) {
+  const code = m?.code; const sub = m?.subcode;
+  if (code === 190 || m?.status === 401) return 'reauth';
+  for (const [k, list] of Object.entries(SUB)) if (sub !== undefined && list.includes(sub)) return k;
+  if ([4, 17, 32, 613, 80001, 80002].includes(code)) return 'rate';
+  if (code === 9) return 'rate';
+  if (code === 10 || (code >= 200 && code <= 299)) return 'permission';
+  if (code === 352 || (code >= 36000 && code <= 36004)) return 'media';
+  if (code === 1 || code === 2 || m?.transient === true || (m?.status >= 500 && m?.status <= 599)) return 'transient';
+  return 'other';
 }
 
 /** For the insights reader (services/analytics/instagram.mjs): the same checked request and URL base. */
@@ -269,10 +344,18 @@ export async function publishingLimit({ fetchImpl = fetch, endpoints = DEFAULT_E
 }
 
 /** A container's status_code (FINISHED | ERROR | EXPIRED | IN_PROGRESS | PUBLISHED | null). */
-export async function containerStatus({ fetchImpl = fetch, endpoints = DEFAULT_ENDPOINTS, cfg, token, containerId }) {
-  const j = await graph(fetchImpl, 'GET', `${base(endpoints, cfg, 'graph')}/${containerId}`, { params: { fields: 'status_code', access_token: token } });
-  return typeof j?.status_code === 'string' ? j.status_code : null;
+export async function containerStatus(args) {
+  return (await containerState(args)).code;
 }
+
+/** The container's status_code and Meta's status text (e.g. "Error: ... 2207026" for an ERROR; cleaned). */
+export async function containerState({ fetchImpl = fetch, endpoints = DEFAULT_ENDPOINTS, cfg, token, containerId }) {
+  const j = await graph(fetchImpl, 'GET', `${base(endpoints, cfg, 'graph')}/${containerId}`, { params: { fields: 'status_code,status', access_token: token } });
+  return { code: typeof j?.status_code === 'string' ? j.status_code : null, text: cleanMetaText(j?.status) };
+}
+
+/** Tags an error with the publishing step it came from (limit | container | upload | status | publish). */
+const atStep = (step, fn) => fn().catch((e) => { if (e && typeof e === 'object' && !e.step) e.step = step; throw e; });
 
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -304,7 +387,8 @@ export async function publishReel(opts) {
     try { st = await containerStatus({ ...ctx, containerId: opts.resumeContainer }); } catch (e) {
       if (e?.code === 'reauth-needed') throw e;
       // "not found": HTTP 404, or Graph's 400 with code 100 (unknown object)
-      const gone = e?.code === 'graph-error' && (e.status === 404 || (e.status === 400 && e.metaCode === 100));
+      // (any class: a 404 answer is "not found" whatever code Meta put in it)
+      const gone = e?.code === 'container-gone' || (e instanceof InstagramError && (e.status === 404 || (e.status === 400 && e.metaCode === 100)));
       if (!gone) throw new InstagramError('container-unknown', 'the saved upload could not be checked; tried again later');
       st = 'NOT_FOUND';
     }
@@ -315,39 +399,50 @@ export async function publishReel(opts) {
     if (st === 'FINISHED' || st === 'IN_PROGRESS') { containerId = opts.resumeContainer; uploaded = true; }
   }
 
-  const limit = await publishingLimit({ ...ctx, igUserId });
+  const limit = await atStep('limit', () => publishingLimit({ ...ctx, igUserId }));
   if (limit.left === 0) throw new InstagramError('limit-reached', `Instagram's limit of ${limit.total} posts in 24 hours is used up`);
 
   if (!uploaded) {
     let bytes;
     try { const st = statSync(opts.videoPath); if (!st.isFile()) throw new Error('not a file'); bytes = st.size; } catch { throw new InstagramError('video-missing', 'the video file is missing'); }
     await guard('container');
-    const c = await graph(fetchImpl, 'POST', `${g}/${igUserId}/media`, { params: { media_type: 'REELS', upload_type: 'resumable', caption: opts.caption, access_token: token } });
+    const c = await atStep('container', () => graph(fetchImpl, 'POST', `${g}/${igUserId}/media`, { params: { media_type: 'REELS', upload_type: 'resumable', caption: opts.caption, access_token: token } }));
     if (typeof c?.id !== 'string' || !/^\d{1,30}$/.test(c.id)) throw new InstagramError('container-failed', 'no container id in the answer');
     containerId = c.id;
     opts.onContainer?.(containerId);
     await guard('upload');
     const body = readFileSync(opts.videoPath);
     if (body.length !== bytes) throw new InstagramError('video-changed', 'the video file changed while it was read');
-    const up = await graph(fetchImpl, 'POST', `${base(endpoints, cfg, 'rupload')}/${containerId}`, {
-      headers: { Authorization: `OAuth ${token}`, offset: '0', file_size: String(bytes), 'Content-Type': 'application/octet-stream' }, body, ms: UPLOAD_MS });
-    if (up?.success !== true) throw new InstagramError('upload-failed', 'the upload was not accepted');
+    const up = await atStep('upload', () => graph(fetchImpl, 'POST', `${base(endpoints, cfg, 'rupload')}/${containerId}`, {
+      headers: { Authorization: `OAuth ${token}`, offset: '0', file_size: String(bytes), 'Content-Type': 'application/octet-stream' }, body, ms: UPLOAD_MS }));
+    if (up?.success !== true) throw new InstagramError('upload-failed', 'the upload was not accepted', { step: 'upload', meta: metaError(200, up) });
   }
-  {
-    // Poll until FINISHED, with a ceiling; ERROR and EXPIRED are final for this container.
-    const until = now() + cfg.pollMaxMs;
+  // Poll until FINISHED, with a ceiling; ERROR and EXPIRED are final for this container. media_publish can still answer
+  // "not ready" (subcode 2207027) just after FINISHED: then it polls again with a growing wait (pollEveryMs doubled, at
+  // most 60 s) and publishes again, inside the same ceiling.
+  const until = now() + cfg.pollMaxMs;
+  let wait = cfg.pollEveryMs;
+  for (;;) {
     for (;;) {
-      const st = await containerStatus({ ...ctx, containerId });
-      if (st === 'FINISHED') break;
-      if (st === 'ERROR') throw new InstagramError('container-error', 'Instagram could not process the video');
-      if (st === 'EXPIRED') throw new InstagramError('container-expired', 'the upload expired before it was published');
-      if (st === 'PUBLISHED') return { mediaId: null, containerId, left: limit.left, already: true };
-      if (now() >= until) throw new InstagramError('processing-timeout', 'Instagram is still processing the video; tried again later');
+      const st = await atStep('status', () => containerState({ ...ctx, containerId }));
+      if (st.code === 'FINISHED') break;
+      const meta = st.text ? { message: st.text } : undefined;
+      if (st.code === 'ERROR') throw new InstagramError('container-error', 'Instagram could not process the video', { step: 'status', meta });
+      if (st.code === 'EXPIRED') throw new InstagramError('container-expired', 'the upload expired before it was published', { step: 'status', meta });
+      if (st.code === 'PUBLISHED') return { mediaId: null, containerId, left: limit.left, already: true };
+      if (now() >= until) throw new InstagramError('processing-timeout', 'Instagram is still processing the video; tried again later', { step: 'status' });
       await sleep(cfg.pollEveryMs);
     }
+    await guard('publish');
+    try {
+      const p = await atStep('publish', () => graph(fetchImpl, 'POST', `${g}/${igUserId}/media_publish`, { params: { creation_id: containerId, access_token: token } }));
+      if (typeof p?.id !== 'string' || !p.id) throw new InstagramError('publish-failed', 'no media id in the answer', { step: 'publish' });
+      return { mediaId: p.id, containerId, left: limit.left === null ? null : limit.left - 1 };
+    } catch (e) {
+      if (e?.code !== 'container-not-ready') throw e;
+      if (now() + wait > until) throw new InstagramError('processing-timeout', 'Instagram is still processing the video; tried again later', { step: 'publish', meta: e.meta });
+      await sleep(wait);
+      wait = Math.min(wait * 2, 60_000);
+    }
   }
-  await guard('publish');
-  const p = await graph(fetchImpl, 'POST', `${g}/${igUserId}/media_publish`, { params: { creation_id: containerId, access_token: token } });
-  if (typeof p?.id !== 'string' || !p.id) throw new InstagramError('publish-failed', 'no media id in the answer');
-  return { mediaId: p.id, containerId, left: limit.left === null ? null : limit.left - 1 };
 }

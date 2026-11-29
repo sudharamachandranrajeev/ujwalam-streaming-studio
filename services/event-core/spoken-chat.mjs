@@ -20,7 +20,10 @@
 // message finished, so the next one is sent after an estimate (msPerChar per character, between minSpeakMs and
 // maxSpeakMs); Speaker.bot queues anything that arrives early.
 
+import { renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { readIntegrations } from '../studio-ui/integrations.mjs';
+import { joinWords, PLATFORM_LABELS, SB_PLATFORMS } from './chat-readers.mjs';
 import { effectiveSettings, loadDefaults, settingsStamp } from './spoken-chat-settings.mjs';
 
 export const TICK_MS = 250;
@@ -196,9 +199,31 @@ export function speakerbotUrl(dataDir) {
   } catch { return null; }
 }
 
+// ---- status (R1 phase 5, 2026-11-29) ----
+export const STATUS_FILE = 'spoken-chat-status.json';
+/** The fixed sentence the Test spoken chat button says (never chat text). */
+export const TEST_SENTENCE = 'This is a test of spoken chat from Ujwalam.';
+export const UNREACHABLE_AFTER_MS = 5_000; // Speaker.bot wanted but not open this long: "not reachable"
+const TEST_GIVE_UP_MS = 10_000;
+
+/**
+ * The one-line status the studio shows. in: { enabled, muted, speakerbot: 'connected'|'connecting'|'not-reachable',
+ * chat: 'connected'|'not-connected', heard: { platform: n } } -> { state, line }
+ */
+export function statusLine(i) {
+  if (i.enabled !== true) return { state: 'off', line: 'Spoken chat: off' };
+  if (i.muted === true) return { state: 'muted', line: 'Spoken chat: muted' };
+  if (i.speakerbot === 'not-reachable') return { state: 'speakerbot-unreachable', line: 'Spoken chat: Speaker.bot not reachable (start Speaker.bot and turn on its WebSocket server)' };
+  // only readers that are connected: the Streamer.bot three together, others (Facebook) once they delivered a message
+  const extra = Object.keys(i.heard ?? {}).filter((p) => !SB_PLATFORMS.includes(p) && PLATFORM_LABELS[p]);
+  const on = [...(i.chat === 'connected' ? SB_PLATFORMS : []), ...extra].map((p) => PLATFORM_LABELS[p]);
+  if (!on.length) return { state: 'no-chat', line: 'Spoken chat: no chat coming in (Streamer.bot not connected)' };
+  return { state: 'listening', line: `Spoken chat: listening on ${joinWords(on)}` };
+}
+
 // ---- the service part ----
 /**
- * opts: { bus, dataDir, settings?() (test seam: returns the settings in effect), link? (test seam), url?(),
+ * opts: { bus, dataDir, readerState?() (the Streamer.bot connector's state(), seeds the reader status), settings?() (test seam: returns the settings in effect), link? (test seam), url?(),
  *         WebSocketImpl?, now?, setInterval?, clearInterval?, log? }
  * -> { stats(), skip(), stop() }
  */
@@ -225,8 +250,16 @@ export function createSpokenChat(opts) {
   let s = readSettings();
   let active = s.enabled === true && s.muted !== true;
   let lastSkip = s.skipSeq ?? 0;
+  let lastTest = s.testSeq ?? 0;
   let busyUntil = 0; let seq = 0; let stopped = false;
   const rid = () => `ujw-spoken-${++seq}`;
+  // status: the chat readers (one Streamer.bot connection for YouTube, Twitch and Kick), messages heard per platform
+  // (counts only), Speaker.bot reachability, and a pending Test spoken chat click
+  // seeded from the connector (review 2026-11-29): at a swap hand-off it may be connected before this subscribes
+  const seeded = (() => { try { return opts.readerState?.() === 'connected'; } catch { return false; } })();
+  let chatState = seeded ? 'connected' : 'not-connected'; const heard = {};
+  let keepLinkUntil = 0; // the link stays wanted this long after a test sentence, so it is not closed mid-send
+  let wantedSince = null; let testUntil = 0; let lastStatus = null; let lastWrite = 0;
 
   function apply(next) {
     const want = next.enabled === true && next.muted !== true;
@@ -243,6 +276,7 @@ export function createSpokenChat(opts) {
     } else if (!active && want) log('[spoken-chat] on');
     active = want;
     if ((next.skipSeq ?? 0) !== lastSkip) { lastSkip = next.skipSeq ?? 0; skip(); }
+    if ((next.testSeq ?? 0) !== lastTest) { lastTest = next.testSeq ?? 0; testUntil = now() + TEST_GIVE_UP_MS; log('[spoken-chat] test sentence asked'); }
     s = next;
   }
 
@@ -253,7 +287,9 @@ export function createSpokenChat(opts) {
   }
 
   function onChat(ev) {
-    if (stopped || !active) return;
+    if (stopped) return;
+    if (typeof ev?.platform === 'string' && PLATFORM_LABELS[ev.platform]) heard[ev.platform] = (heard[ev.platform] ?? 0) + 1;
+    if (!active) return;
     st.heard++;
     const r = filter.check(ev, s, now());
     if (!r.ok) { st.byReason[r.reason] = (st.byReason[r.reason] ?? 0) + 1; return; }
@@ -261,10 +297,46 @@ export function createSpokenChat(opts) {
     st.queued++;
   }
 
+  function speakerState() {
+    if (link.isOpen()) return 'connected';
+    return wantedSince !== null && now() - wantedSince >= UNREACHABLE_AFTER_MS ? 'not-reachable' : 'connecting';
+  }
+
+  function status() {
+    const sp = speakerState();
+    const r = statusLine({ enabled: s.enabled, muted: s.muted, speakerbot: sp, chat: chatState, heard });
+    return { ...r, speakerbot: sp, chat: chatState, heard: { ...heard }, spoken: st.spoken, tests: st.tests ?? 0 };
+  }
+
+  /** The status file for the studio (no chat text, no names): rewritten when the line changes, else every 5 s. */
+  function publishStatus() {
+    const cur = status();
+    const changed = !lastStatus || cur.line !== lastStatus.line;
+    if (changed) log(`[spoken-chat] ${cur.line}`);
+    if (typeof opts.dataDir === 'string' && (changed || now() - lastWrite >= 5_000)) {
+      lastWrite = now();
+      try {
+        const f = path.join(opts.dataDir, STATUS_FILE);
+        writeFileSync(`${f}.tmp`, JSON.stringify({ ...cur, at: new Date(now()).toISOString() }));
+        renameSync(`${f}.tmp`, f);
+      } catch { /* the status file is a convenience; speech goes on */ }
+    }
+    lastStatus = cur;
+  }
+
   function tick() {
     if (stopped) return;
     try { apply(readSettings()); } catch { /* a bad read keeps the last settings */ }
-    link.want(active);
+    const testing = now() < testUntil;
+    const want = active || testing || now() < keepLinkUntil;
+    if (want && !link.isOpen()) { if (wantedSince === null) wantedSince = now(); } else wantedSince = null;
+    link.want(want);
+    if (testing && link.isOpen()) {
+      // the Test spoken chat click: one fixed sentence, sent even when spoken chat is off or muted
+      testUntil = 0; keepLinkUntil = now() + 2_000;
+      if (link.send(speakRequest(rid(), TEST_SENTENCE, s.voice))) { st.tests = (st.tests ?? 0) + 1; log('[spoken-chat] test sentence sent to Speaker.bot'); }
+    } else if (testUntil && !testing) { testUntil = 0; log('[spoken-chat] test sentence not sent: Speaker.bot not reachable'); }
+    try { publishStatus(); } catch { /* never stops speech */ }
     if (!active || !link.isOpen() || now() < busyUntil) return;
     const item = queue.next();
     if (!item) return;
@@ -277,17 +349,22 @@ export function createSpokenChat(opts) {
   }
 
   const unsubscribe = opts.bus.subscribe({ name: 'spoken-chat', kinds: ['chat.message'], handler: onChat });
+  const unsubscribeSys = opts.bus.subscribe({ name: 'spoken-chat-readers', kinds: ['system.connected', 'system.disconnected'], handler: (ev) => {
+    if (ev?.target === 'streamerbot') chatState = ev.kind === 'system.connected' ? 'connected' : 'not-connected';
+  } });
   const timer = si(tick, TICK_MS);
   timer?.unref?.();
   return {
     tick, // test seam
     skip,
+    status,
     stats: () => ({ active, waiting: queue.size(), droppedOld: queue.dropped(), ...st, byReason: { ...st.byReason }, link: link.stats() }),
     stop() {
       if (stopped) return;
       stopped = true;
       ci(timer);
       try { unsubscribe?.(); } catch { /* ignore */ }
+      try { unsubscribeSys?.(); } catch { /* ignore */ }
       link.close();
     },
   };

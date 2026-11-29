@@ -39,6 +39,7 @@ Column {
     property string spWords: ""            // the word list as typed: comma separated
     property var spStrip: null             // true | false | null (no project)
     property string spInfo: ""
+    property string spStatusLine: ""       // the event core's status (R1 phase 5): "Spoken chat: listening on ...", "Speaker.bot not reachable"
 
     function loadSpoken() {
         const g = ++spGen;
@@ -53,6 +54,7 @@ Column {
             spWords = Array.isArray(v.words) ? v.words.join(", ") : "";
             spStrip = b.strip === true ? true : b.strip === false ? false : null;
             spInfo = b.corrupt === true ? "The saved spoken chat file could not be read; the defaults are used." : "";
+            spStatusLine = (b.status && typeof b.status.line === "string") ? b.status.line : "";
             spLoaded = true;
         });
     }
@@ -89,6 +91,19 @@ Column {
         Api.post("ui/api/spoken-chat/skip", {}, (ok, b, err) => { if (!ok) spInfo = "Skip not done: " + err });
         return true;
     }
+    // Test spoken chat (R1 phase 5): one click, Speaker.bot says a fixed test sentence (works while spoken chat is off)
+    function testSpeech() {
+        if (!spLoaded) return false;
+        spInfo = "Test sentence sent to Speaker.bot. If you hear nothing, check the status line above.";
+        Api.post("ui/api/spoken-chat/test", {}, (ok, b, err) => { if (!ok) spInfo = "Test not done: " + err });
+        Qt.callLater(ch.refreshStatus);   // not restart(): that would break the running binding (review 2026-11-29)
+        return true;
+    }
+    function refreshStatus() {
+        const g = spGen;
+        Api.get("ui/api/spoken-chat", (ok, b) => { if (ok && g === spGen && b.status && typeof b.status.line === "string") spStatusLine = b.status.line });
+    }
+    Timer { id: statusRefresh; interval: 3000; repeat: true; running: ch.visible && ch.spLoaded; onTriggered: ch.refreshStatus() }
     function addStrip() {
         if (!spLoaded) return false;
         const g = spGen;
@@ -263,9 +278,11 @@ Column {
                 + "and codes are never read. When chat is fast the oldest waiting messages are dropped, so speech never runs behind. "
                 + "Speaker.bot must be running with its WebSocket server on (port in the Speaker.bot card). Works while live."
         }
+        Words { objectName: "spokenStatus"; visible: text !== ""; width: parent.width; wrapMode: Text.Wrap; text: ch.spStatusLine }
         Row {
             spacing: Theme.sp.m
             UButton { objectName: "spokenSkip"; text: "Skip"; enabled: ch.spOn; tip: "Stop the message being read now and go to the next one. This stops whatever Speaker.bot is saying at that moment."; onClicked: ch.skipSpeech() }
+            UButton { objectName: "spokenTest"; text: "Test spoken chat"; tip: "Speaker.bot says one fixed test sentence, so you can check the voice and the mixer strip. Works while spoken chat is off."; onClicked: ch.testSpeech() }
             UToggle { objectName: "spokenMute"; text: checked ? "Speech muted" : "Mute speech"; enabled: ch.spOn; checked: ch.spMuted; tip: "Stop reading chat out loud. If a chat message is still being read, this stops whatever Speaker.bot is saying."; onClicked: ch.setSpeechMuted(checked) }
         }
         USwitch {
@@ -390,17 +407,18 @@ Column {
     function probe() {
         return { loaded: loaded, streamerbotPort: sbPort, speakerbotPort: spPort, streamerbotStatus: sbStatus, speakerbotStatus: spStatus,
             remote: remote, remoteInfo: info, address: address, dirty: dirty,
-            spokenLoaded: spLoaded, spokenOn: spOn, spokenMuted: spMuted, spokenNameSays: spNameSays, spokenStrip: spStrip, spokenInfo: spInfo };
+            spokenLoaded: spLoaded, spokenOn: spOn, spokenMuted: spMuted, spokenNameSays: spNameSays, spokenStrip: spStrip, spokenInfo: spInfo, spokenStatus: spStatusLine };
     }
 
     // int-test:<streamerbot|speakerbot> | int-remote:<on|off>   (the widget's names; int-port is new, for the range)
-    // int-spoken:<on|off> | int-spoken-mute:<on|off> | int-spoken-skip | int-spoken-strip (D450; not behind the integrations flag)
+    // int-spoken:<on|off> | int-spoken-mute:<on|off> | int-spoken-skip | int-spoken-strip | int-spoken-test (D450, R1 phase 5; not behind the integrations flag)
     function probeAction(p) {
         const a = p[0], arg = p[1];
         if (a === "int-spoken" && (arg === "on" || arg === "off")) return setSpokenOn(arg === "on");
         if (a === "int-spoken-mute" && (arg === "on" || arg === "off")) return setSpeechMuted(arg === "on");
         if (a === "int-spoken-skip") return skipSpeech();
         if (a === "int-spoken-strip") return addStrip();
+        if (a === "int-spoken-test") return testSpeech();
         if (!loaded) return false;
         if (a === "int-test" && (arg === "streamerbot" || arg === "speakerbot")) return test(arg);
         if (a === "int-remote" && (arg === "on" || arg === "off")) return setRemote(arg === "on");
