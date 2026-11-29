@@ -51,3 +51,18 @@ Key tests (tests/py/test_beatdrop.py unless named):
 - `test_clip_reel_style ... non_canvas_live_layouts` fails on master 74d47088 too. Its source check still expected `realism=rl` after c44f5b58 renamed the variable to `realism`. The test now follows the rename.
 - The `test_moments` and `test_song_map` memory-guard stops in one process: the guard (`style_analyse.Guard`) now counts the job's own growth.
 - Reel argv tests updated for the separate picture and sound inputs.
+
+## Run 3 after the D459 merge: green frames bug (D460)
+
+- Bug: in run 2 (after merging D459), about 0.7 s around 14.4-15.1 s of the H and V files was full-frame green, posterised garbage. The source was fine there.
+- Bisect on the first 16.5 s of the same plan (signalstats mean U and V; green = both under 110):
+  - Full graph: 55 green frames. Realism off: 55. Effects off: 0. Only footage-smooth removed: 0.
+  - Alone on 4 s of the source: `tmix=frames=6:enable='between(t,1,2)'` gave 61 green frames (U about 21, V about 25) and 232 of 240 frames. Without `enable`: 0 green, 240 frames.
+- Root cause: in ffmpeg 8.1, tmix with a timeline window (`enable=`) drops frames and outputs garbage once the window opens. The footage-smooth effect and the after-render smoothing (`smooth_rendered`) both used it. The realism look was not involved. Run 1 had no smoothing window there, so it did not show.
+- Fix: `beatdrop_fx.smooth_lines`. tmix runs on a split copy of the picture with no `enable`; an overlay with the timeline window puts the mixed copy over the picture inside the spans only. Both callers use it.
+- Test: `test_footage_smooth_renders_every_frame_with_true_colour` renders moving colour (testsrc2) through the effects graph and through `smooth_rendered`. It checks that every frame is kept and that the plane means stay near the source. On the old code it fails (172 of 180 frames). `test_beatdrop` and `test_beatdrop_retake`: 82 tests OK (1 skipped).
+- Run 3 (full e2e, same recording and data dir, realism random -> dark-cinematic): 2138 s wall time (run 2: 718 s; not investigated).
+  - Flash: H 2.5/s pass, V 2.5/s pass (limit 3). No after-render smoothing pass was needed.
+  - Green check over all 3600 frames of each file: 0 green frames. blackdetect (0.05 s, pix_th 0.08): no black spans.
+  - By eye: contact sheets every 5 s, 4 fps over 12.5-16.5 s and 27.5-30.5 s, 8 frames per file. No green, garbage, black or strobing frames. The title "presents" line shows at 8.5 and 10 s (H and V). Credits and the hero name show at the end. The slow intro looks normal.
+  - Seen by eye: frames around 14.7 s and 30 s are heavily blurred (whip/smoothing on fast motion), and a loadout menu screen appears in a piece at about 16.3 s in H. Neither is a render fault; both are content choices to review.

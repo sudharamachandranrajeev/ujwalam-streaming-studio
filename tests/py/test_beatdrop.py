@@ -995,7 +995,8 @@ class FootageFlashTests(unittest.TestCase):
         self.assertTrue(all(e["at"] >= 0.8 and e["end"] <= 2.3 for e in sm), "only the strobing second is smoothed")
         self.assertIn("smoothed", out["log"][-1])
         g = bfx.graph(sm, {"width": 160, "height": 90})
-        self.assertIn(f"tmix=frames={sm[0]['params']['frames']}:enable=", g)
+        self.assertIn(f"tmix=frames={sm[0]['params']['frames']}[", g)
+        self.assertNotIn(":enable", g.split("tmix=")[1].split("[")[0], "D460: never tmix with a timeline window")
 
     def test_replan_smooths_where_the_render_failed(self):
         """The render's check is the judge: a window it measured over the limit is smoothed in the new plan even when
@@ -1082,6 +1083,50 @@ class EffectFlashTests(unittest.TestCase):
         self.assertEqual(passes, [{"window": [0.9, 2.1], "frames": 3, "peakFlashesPerSecond": 2}])
         self.assertEqual(len(seen), 1)
         self.assertFalse(os.path.exists(path + ".smooth.mp4"))
+
+    def _yuv_frames(self, path):
+        """Per decoded frame: (mean Y, mean U, mean V) of the 4:2:0 planes."""
+        out = []
+        with av.open(path) as c:
+            for fr in c.decode(c.streams.video[0]):
+                a = fr.to_ndarray(format="yuv420p").astype(np.float64)
+                h = a.shape[0] * 2 // 3
+                ch = a[h:].reshape(2, -1)
+                out.append((a[:h].mean(), ch[0].mean(), ch[1].mean()))
+        return out
+
+    def test_footage_smooth_renders_every_frame_with_true_colour(self):
+        """D460: footage-smooth rendered on real moving colour pixels keeps every frame and its colour. With
+        `tmix=...:enable=` ffmpeg 8.1 dropped frames and turned the window into green garbage (U and V near 20 instead
+        of 128): 0.7 s of the 25 Nov BeatDrop render. The after-render smoothing pass is checked the same way."""
+        import beatdrop  # noqa: PLC0415
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        src = os.path.join(self.tmp, "colour.mp4")
+        enc = ["-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p"]
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=s=160x90:r=60:d=3"] + enc + [src],
+                           capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        g = bfx.graph([{"fn": "footage-smooth", "at": 1.0, "end": 2.0, "params": {"frames": 6}}],
+                      {"width": 160, "height": 90})
+        fx = os.path.join(self.tmp, "smoothed.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", src, "-filter_complex",
+                            "[0:v]null[fxin];" + g, "-map", "[fxout]"] + enc + [fx],
+                           capture_output=True, text=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        net = os.path.join(self.tmp, "net2.mp4")
+        shutil.copyfile(src, net)
+        beatdrop.smooth_rendered(net, {"pass": False, "peakFlashesPerSecond": 5, "limit": 3, "worstWindowStartSec": 1.0},
+                                 lambda f: {"pass": True, "peakFlashesPerSecond": 2, "limit": 3}, "ffmpeg", enc,
+                                 {"maxPerSec": 3, "smoothFrames": [6]})
+        ref = self._yuv_frames(src)
+        for name, path in (("effects graph", fx), ("after-render pass", net)):
+            got = self._yuv_frames(path)
+            self.assertEqual(len(got), len(ref), f"{name}: every frame kept")
+            worst = max(max(abs(g_[k] - r_[k]) for k in range(3)) for g_, r_ in zip(got, ref))
+            self.assertLess(worst, 12, f"{name}: plane means stay near the source (worst {worst:.1f})")
+            moved = sum(1 for i, (g_, r_) in enumerate(zip(got, ref)) if 70 <= i <= 110 and g_ != r_)
+            self.assertGreater(moved, 0, f"{name}: the window is smoothed")
 
     def test_whip_and_shake_never_show_a_black_edge(self):
         """R1 phase 6b (D455): the slide margin mirrors the picture; a black margin slid into one third of the frame."""

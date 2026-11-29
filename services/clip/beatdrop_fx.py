@@ -139,6 +139,27 @@ def _between(a, b):
     return f"between(t,{a:.4f},{b:.4f})"
 
 
+def smooth_lines(spans, src, dst, tag="bdS"):
+    """Footage smoothing (tmix) only inside time spans, as filter graph lines from src to dst.
+    spans: [(frames, start, end)]. tmix runs on a copy of the whole picture and an overlay with a timeline window puts
+    the mixed copy over the picture inside the spans only. Never `tmix=...:enable=`: in ffmpeg 8.1 tmix with a
+    timeline window drops frames and outputs posterised green garbage (chroma near 20 instead of 128) once the window
+    opens; it turned 0.7 s of the 25 Nov BeatDrop render green (D460). One tmix per frame count."""
+    by = {}
+    for n, a, b in spans:
+        by.setdefault(int(n), []).append((float(a), float(b)))
+    lines, cur = [], src
+    for k, (n, wins) in enumerate(sorted(by.items())):
+        out = dst if k == len(by) - 1 else f"[{tag}{k}o]"
+        en = "+".join(_between(a, b) for a, b in wins)
+        lines.append(f"{cur}split=2[{tag}{k}a][{tag}{k}b]")
+        lines.append(f"[{tag}{k}b]tmix=frames={n}[{tag}{k}m]")
+        lines.append(f"[{tag}{k}a][{tag}{k}m]overlay=eof_action=pass:repeatlast=0:format=yuv420:enable='{en}',"
+                     f"format=yuv420p{out}")
+        cur = out
+    return lines
+
+
 def _ease_window(a, ti, b, to):
     """0..1: up over [a, a+ti], 1 until b-to, down to 0 at b (linear; t-based)."""
     return (f"(between(t,{a:.4f},{b:.4f})*min(1,min((t-{a:.4f})/{ti:.4f},({b:.4f}-t)/{to:.4f})))")
@@ -191,9 +212,8 @@ def graph(effects, frame, fps=60):
         zterms.append(f"{p['push'] - 1.0:.4f}*(between(it,{a:.4f},{m:.4f})*(it-{a:.4f})/{max(m - a, 0.001):.4f}"
                       f"+gt(it,{m:.4f})*lte(it,{b:.4f})*cos(PI/2*(it-{m:.4f})/{max(to, 0.001):.4f}))")
     # R1 phase 6b (D455): footage flicker (gun fire) smoothed only inside the spans the footage scan found over the
-    # limit; first, so the effects drawn after it stay sharp
-    for e in by.get("footage-smooth", []):
-        chain.append(f"tmix=frames={int(e['params']['frames'])}:enable='{_between(e['at'], e['end'])}'")
+    # limit; first, so the effects drawn after it stay sharp (smooth_lines: never tmix with enable=, D460)
+    smooth = [(e["params"]["frames"], e["at"], e["end"]) for e in by.get("footage-smooth", [])]
     if zterms:
         chain.append(f"zoompan=z='min(3,1+{'+'.join(zterms)})':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                      f":s={ow}x{oh}:fps={fps}")
@@ -234,15 +254,16 @@ def graph(effects, frame, fps=60):
         chain.append(f"hue=s='max(0,1-min(1,{k}))'")
     pre = ",".join(chain) if chain else "null"
     bloom = by.get("bloom-grade")
-    lines = []
+    lines = smooth_lines(smooth, "[fxin]", "[bdSm]") if smooth else []
+    fin = "[bdSm]" if smooth else "[fxin]"
     if bloom:
         p = bloom[0]["params"]
-        lines.append(f"[fxin]{pre},split[bdA][bdB]")
+        lines.append(f"{fin}{pre},split[bdA][bdB]")
         lines.append(f"[bdB]gblur=sigma={p['sigma']:.2f}[bdG]")
         lines.append(f"[bdA][bdG]blend=all_mode=screen:all_opacity={p['glow']:.3f},hue=s={p['saturation']:.3f}[bdP]")
         cur = "[bdP]"
     else:
-        lines.append(f"[fxin]{pre}[bdP]")
+        lines.append(f"{fin}{pre}[bdP]")
         cur = "[bdP]"
     post = []
     for e in by.get("letterbox", []):
@@ -282,7 +303,7 @@ def graph(effects, frame, fps=60):
             b = a + p["pulseMs"] / 1000.0
             post.append(f"drawbox=x=0:y=0:w=iw:h=ih:color={p['pulseColour']}@{p['pulseAlpha']:.3f}:t=fill"
                         f":enable='{_between(a, b)}'")
-    if not chain and not bloom and not post:
+    if not chain and not bloom and not post and not smooth:
         return None
     lines.append(f"{cur}{','.join(post) if post else 'null'}[fxout]")
     return ";".join(lines)

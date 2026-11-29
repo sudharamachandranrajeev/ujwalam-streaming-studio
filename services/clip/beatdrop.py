@@ -1245,10 +1245,11 @@ def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=
             break
         w = float(m["worstWindowStartSec"])
         spans.append((max(0.0, w - 0.1), w + 1.1))
-        en = "+".join(f"between(t,{a:.4f},{b:.4f})" for a, b in spans)
+        # D460: never tmix with enable= (ffmpeg 8.1 drops frames and outputs green garbage); bfx.smooth_lines
+        g = ";".join(bfx.smooth_lines([(n, a, b) for a, b in spans], "[0:v]", "[vsm]"))
         tmp = path + ".smooth.mp4"
-        r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", path, "-map", "0", "-c:a", "copy",
-                      "-vf", f"tmix=frames={int(n)}:enable='{en}'"] + list(encoder_args) + ["-f", "mp4", tmp],
+        r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", path, "-filter_complex", g, "-map", "[vsm]",
+                      "-map", "0:a?", "-c:a", "copy"] + list(encoder_args) + ["-f", "mp4", tmp],
                      timeout=1800, stop=stop)
         if r.returncode == STOPPED_RC:
             _drop(tmp)
