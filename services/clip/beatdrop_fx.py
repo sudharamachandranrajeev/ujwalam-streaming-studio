@@ -53,31 +53,64 @@ def params_for(fn, over=None, preset_id=None, registry=REGISTRY):
     return p
 
 
-def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3):
-    """Impact flashes on the final timeline: kept as flashes while at least min_gap after the last flash and fewer than
-    max_per_sec in the 1 s before; the rest become colour pulses (mode "pulse"). -> new list (others unchanged).
+def window_peak(frames, fps=60, only=None):
+    """The flash checker's count (flash-detect.mjs maxPerWindow): the most transitions (frame indices) inside any
+    window of round(fps) frames that starts at a transition. only: count only windows that hold one of these frames."""
+    s = sorted(frames)
+    w = max(1, int(round(fps)))
+    best = 0
+    for i, a in enumerate(s):
+        if only is not None and not any(a <= f < a + w for f in only):
+            continue
+        best = max(best, sum(1 for b in s[i:] if b < a + w))
+    return best
 
-    cuts (D415 review): hard cuts with a big luminance jump ({"at", "from", "to"}: relative luminance 0..1 at each side)
-    are flashes in the same budget. A cut always counts (it cannot be demoted), so impact flashes near it yield; a cut
-    that is itself over the budget gets a soften_frames luma-matched dissolve (a "cut-soften" entry) and is marked
-    "softened" in place. The rendered file is measured afterwards (beatdrop.make): softening never stands in for that."""
-    out, kept = [], []
-    events = [(e["at"], 0, e) for e in effects] + [(c["at"], 1, c) for c in cuts]
-    for t, is_cut, e in sorted(events, key=lambda x: (x[0], -x[1])):
-        if not is_cut and e["fn"] != "impact-flash":
+
+def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3, fps=60, budget=None):
+    """Impact flashes on the final timeline, budgeted the way the flash checker counts (R1 phase 6b, D455).
+
+    The checker (services/overlay-server/flash-detect.mjs) counts transitions, not effects: a change in relative
+    luminance of 0.1 or more, darker side below 0.8, in the whole frame or any one-third window; a flash is two
+    transitions and a 1 s window with more than 2 x max_per_sec transitions fails. So here a white hit flash counts two
+    transitions (on and off, `frames` apart) and a hard cut with a big jump counts one. budget: the transitions this
+    plan may place in any 1 s window (default 2 x max_per_sec; beatdrop.json flash.plannedTransitionsPerSec keeps
+    headroom for the footage's own flashes, which the plan cannot see). Every cut is placed first (a cut cannot be
+    demoted); then, in time order, an impact flash stays a flash only when it is at least min_gap from every counted
+    event and its two transitions keep every window it touches within budget; the rest become colour pulses (mode
+    "pulse", too faint to be a transition). -> new list (others unchanged).
+
+    cuts (D415 review): {"at", "from", "to"} (relative luminance 0..1 at each side). A cut closer than min_gap to the
+    cut before it, or in a window that the cuts alone put over budget, gets a soften_frames luma-matched dissolve (a
+    "cut-soften" entry) and is marked "softened" in place. A dissolve is still a transition to the checker, so it is
+    counted the same. The rendered file is measured afterwards (beatdrop.make): planning never stands in for that."""
+    budget = 2 * int(max_per_sec) if budget is None else int(budget)
+    F = lambda t: int(round(t * fps))  # noqa: E731
+    cut_frames = [F(c["at"]) for c in cuts]
+    trans = list(cut_frames)
+    times = sorted(c["at"] for c in cuts)
+    prev = None
+    for c in sorted(cuts, key=lambda c: c["at"]):
+        f = F(c["at"])
+        over = window_peak(cut_frames, fps, only=[f]) > budget
+        c["softened"] = (prev is not None and c["at"] - prev < min_gap) or over
+        prev = c["at"]
+    out = []
+    for e in sorted(effects, key=lambda e: e["at"]):
+        if e["fn"] != "impact-flash":
             out.append(e)
             continue
-        ok = (not kept or t - kept[-1] >= min_gap) and sum(1 for k in kept if t - k < 1.0) < max_per_sec
-        if is_cut:
-            kept.append(t)
-            e["softened"] = not ok
-            if not ok:
-                out.append({"fn": "cut-soften", "at": round(t, 4),
-                            "params": soften_params(e["from"], e["to"], soften_frames)})
-            continue
+        t = e["at"]
+        f0 = F(t)
+        new = [f0, f0 + max(1, int((e.get("params") or {}).get("frames", 2)))]
+        ok = all(abs(t - k) >= min_gap - 1e-9 for k in times) and window_peak(trans + new, fps, only=new) <= budget
         if ok:
-            kept.append(t)
+            trans += new
+            times.append(t)
         out.append(dict(e, mode="flash" if ok else "pulse"))
+    for c in cuts:
+        if c["softened"]:
+            out.append({"fn": "cut-soften", "at": round(c["at"], 4),
+                        "params": soften_params(c["from"], c["to"], soften_frames)})
     return out
 
 

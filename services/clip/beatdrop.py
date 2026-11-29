@@ -328,7 +328,7 @@ class _Planner:
         fl = cfg["flash"]
         cuts = self.cut_jumps()
         self.effects = bfx.space_flashes(self.effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
-                                         soften_frames=int(fl["softenFrames"]))
+                                         soften_frames=int(fl["softenFrames"]), fps=self.fps, budget=planned_budget(fl))
         n_soft = sum(1 for c in cuts if c["softened"])
         if n_soft:
             self.log.append(f"{n_soft} hard cut(s) with a big brightness jump over the flash budget: softened with a "
@@ -354,11 +354,13 @@ class _Planner:
         if self.luma is None:
             return []
         fl = self.cfg["flash"]
+        win = getattr(self.luma, "windows", None)  # R1 phase 6b: the checker's one-third windows, not only the mean
         out = []
         for a, b in zip(self.pieces, self.pieces[1:]):
-            la = float(self.luma(max(0.0, a["src"]["end"] - 1.0 / self.rfps)))
-            lb = float(self.luma(b["src"]["start"]))
-            if abs(la - lb) >= float(fl["cutDelta"]) and min(la, lb) < float(fl["darkerBelow"]):
+            ta, tb = max(0.0, a["src"]["end"] - 1.0 / self.rfps), b["src"]["start"]
+            la, lb = float(self.luma(ta)), float(self.luma(tb))
+            pairs = list(zip(win(ta), win(tb))) if win else [(la, lb)]
+            if any(abs(x - y) >= float(fl["cutDelta"]) and min(x, y) < float(fl["darkerBelow"]) for x, y in pairs):
                 out.append({"at": round(b["outStart"] / self.fps, 4), "from": round(la, 4), "to": round(lb, 4)})
         return out
 
@@ -384,6 +386,12 @@ class _Planner:
                 p["ramp"] = {"at": round(at, 4), "sec": e["sec"], "factor": e["factor"], "catchUp": g,
                              "catchUpEnd": round(end, 4), "audio": "sync"}
                 self.fx("ragdoll-slowmo", t)
+
+
+def planned_budget(fl):
+    """Transitions the plan may place in any 1 s window (flash.plannedTransitionsPerSec, default 2 x maxPerSec, the
+    checker's own limit). R1 phase 6b (D455): below the limit, so the footage's own flashes fit in what is left."""
+    return int(fl.get("plannedTransitionsPerSec", 2 * int(fl["maxPerSec"])))
 
 
 def stats(pieces, fps):
@@ -593,7 +601,7 @@ def retake(pl, op, moments_doc, cfg=None, game=None, piece=None, luma=None, rec_
     fl = cfg["flash"]
     cuts = P.cut_jumps() if luma is not None else [{k: c[k] for k in ("at", "from", "to")} for c in out.get("cuts") or []]
     out["effects"] = bfx.space_flashes(effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
-                                       soften_frames=int(fl["softenFrames"]))
+                                       soften_frames=int(fl["softenFrames"]), fps=P.fps, budget=planned_budget(fl))
     out["cuts"] = cuts
     out["stats"] = stats(pieces, P.fps)
     hist.append(rec)
@@ -671,7 +679,8 @@ class LumaProbe:
         self.ffmpeg, self.recording, self.fps, self.stop = ffmpeg, recording, float(fps), stop
         self.dir = cache_dir
         st = os.stat(recording)
-        self.key = {"size": st.st_size, "mtime": int(st.st_mtime), "fps": fps}
+        # "grid": the cache holds each probe's 16x9 luminance grid (R1 phase 6b); a cache of plain means is probed again
+        self.key = {"size": st.st_size, "mtime": int(st.st_mtime), "fps": fps, "grid": 1}
         self.cache = os.path.join(cache_dir, LUMA_CACHE)
         self.values, self.probes = {}, 0
         try:
@@ -683,6 +692,16 @@ class LumaProbe:
             pass
 
     def __call__(self, t):
+        """Mean relative luminance of the whole frame at t."""
+        g = self.grid(t)
+        return round(sum(g) / len(g), 4)
+
+    def windows(self, t):
+        """Mean relative luminance of the whole frame and of each one-third window (flash-detect.mjs regionWindows,
+        on the 16x9 grid) at t: the checker counts a transition in any of them."""
+        return grid_windows(self.grid(t), self.W, self.H)
+
+    def grid(self, t):
         from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
         q = str(int(round(max(0.0, t) * self.fps)))
         if q in self.values:
@@ -709,8 +728,8 @@ class LumaProbe:
         if r.returncode != 0 or len(fr) < n:
             raise ClipError("beatdrop: the brightness probe of the recording failed: " + (r.stderr or "")[-200:])
         self.probes += 1
-        v = round(sum(0.2126 * _LIN[fr[j]] + 0.7152 * _LIN[fr[j + 1]] + 0.0722 * _LIN[fr[j + 2]]
-                      for j in range(0, n, 3)) / (self.W * self.H), 4)
+        v = [round(0.2126 * _LIN[fr[j]] + 0.7152 * _LIN[fr[j + 1]] + 0.0722 * _LIN[fr[j + 2]], 4)
+             for j in range(0, n, 3)]
         self.values[q] = v
         return v
 
@@ -719,6 +738,18 @@ class LumaProbe:
         os.makedirs(os.path.dirname(self.cache), exist_ok=True)
         with open(self.cache, "w", encoding="utf-8") as f:
             json.dump({"key": self.key, "values": self.values}, f)
+
+
+def grid_windows(grid, w, h):
+    """[whole-frame mean] + the mean of each one-third window at a one-sixth stride over a w x h luminance grid (row
+    major): flash-detect.mjs regionWindows on a small frame."""
+    out = [sum(grid) / len(grid)]
+    ww, wh = max(1, round(w / 3)), max(1, round(h / 3))
+    sx, sy = max(1, round(w / 6)), max(1, round(h / 6))
+    for y in range(0, h - wh + 1, sy):
+        for x in range(0, w - ww + 1, sx):
+            out.append(sum(grid[(y + j) * w + x + i] for j in range(wh) for i in range(ww)) / (ww * wh))
+    return out
 
 
 def _not_started(r):
@@ -890,6 +921,18 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                              style, seed_parts, live, audio_tracks, max_sec, cfg, measure, poll_sec,
                              started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
                              vertical=vertical, retake=retake)
+                if res["status"] == "failed" and str(res.get("reason") or "").startswith(REPLAN_REASON):
+                    # R1 phase 6b (D455): the plan budgets flashes as the checker counts them, so this is a safety
+                    # net; when it still fires (flashes in the footage), plan again with one flash per second fewer
+                    # and render once more instead of dropping the montage
+                    first = dict(res.get("flash") or {}, reason=res["reason"])
+                    tight = replan_config(cfg)
+                    _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
+                                 frame, style, seed_parts, live, audio_tracks, max_sec, tight, measure, poll_sec,
+                                 started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
+                                 vertical=vertical, retake=retake)
+                    res["flashReplan"] = {"first": first,
+                                          "budget": tight["flash"]["plannedTransitionsPerSec"]}
             except Exception as e:  # noqa: BLE001 - only the on-air stops are handled, the rest re-raised
                 from style_analyse import GuardStop  # noqa: PLC0415 - the song map's own live guard
                 if not isinstance(e, (OnAir, GuardStop, NotStarted)):
@@ -914,6 +957,18 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
     finally:
         res.pop("part", None)
         res.pop("vpart", None)
+
+
+REPLAN_REASON = "flash limit: the rendered montage measures"
+
+
+def replan_config(cfg):
+    """cfg with the plan's flash budget two transitions (one flash per second) lower, never below 0."""
+    import copy  # noqa: PLC0415
+    tight = copy.deepcopy(cfg)
+    fl = tight["flash"]
+    fl["plannedTransitionsPerSec"] = max(0, planned_budget(fl) - 2)
+    return tight
 
 
 def vertical_source(cfg, layouts, h_path, h_info, v_path=None, v_info=None, frame=None):

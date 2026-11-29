@@ -189,8 +189,15 @@ class SlotTests(unittest.TestCase):
         log = self.bt.fill(pl, {"source": "made-here"}, b, p, self.cfg, self.game)
         self.assertIsNone(pl["slots"]["title"]["content"])
         self.assertIsNone(pl["slots"]["credits"]["content"]["musicCredit"])
+        # R1 phase 6b (D455): a bed made here is normal: a plain made-here credit line and no music warning
+        self.assertEqual(pl["slots"]["credits"]["content"]["lines"],
+                         [self.cfg["titles"]["madeHereCredit"], self.cfg["titles"]["madeWith"]])
+        self.assertTrue(any("no brand" in x for x in log))
+        self.assertFalse(any("song title" in x or "music credit" in x for x in log), log)
+        pl = mini_plan()
+        log = self.bt.fill(pl, {"source": "ncs"}, b, p, self.cfg, self.game)  # a library song without a credit warns
         self.assertEqual(pl["slots"]["credits"]["content"]["lines"], [self.cfg["titles"]["madeWith"]])
-        self.assertTrue(any("no brand" in x for x in log) and any("no song title" in x for x in log))
+        self.assertTrue(any("no song title" in x for x in log) and any("music credit" in x for x in log))
 
     def test_timing_limits_from_the_manifests(self):
         prm = self.bt.params(self.cfg)

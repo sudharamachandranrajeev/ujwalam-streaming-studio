@@ -21,12 +21,14 @@
     "presets": { "title-extrude": "title-extrude-codm", "title-pin": "title-pin-surface", "hero-bw": "hero-bw-push", "credits-roll": "credits-roll-rise" },
     "presentsTemplate": "{brand} presents",
     "creditLines": ["Clips and edit: {brand}"],
-    "madeWith": "Made with Ujwalam"
+    "madeWith": "Made with Ujwalam",
+    "madeHereCredit": "Music: made on this PC with Ujwalam",
+    "$madeHereComment": "R1 phase 6b (D455): a music bed made on this PC has no song title or outside credit, which is normal: no title line, the credits say madeHereCredit, and no warning is logged"
   },
   "outro": { "heroBars": 2, "creditsBars": 2, "heroSpeed": 0.5 },
   "breakdown": { "speed": 0.5, "shotBars": 1 },
   "audio": { "gameGain": 0.2, "calmGain": 0.08, "keepPreSec": 0.03, "keepPostSec": 0.25, "musicLevelDb": -14 },
-  "flash": { "maxPerSec": 3, "minGapSec": 0.34, "cutDelta": 0.1, "darkerBelow": 0.8, "softenFrames": 3, "lumaFps": 10, "sample": { "width": 192, "height": 108 }, "$comment": "a cut whose relative luminance jumps by cutDelta or more (darker side below darkerBelow; WCAG 2.3.1 numbers, services/overlay-server/flash-detect.mjs) counts in the same 3/s budget as the impact flash; over budget it gets a softenFrames luma-matched dissolve. The rendered file is measured with tools/fx-test.mjs analyseVideo at `sample`; above maxPerSec the render is failed, never published (D415 review)" },
+  "flash": { "maxPerSec": 3, "minGapSec": 0.34, "plannedTransitionsPerSec": 4, "cutDelta": 0.1, "darkerBelow": 0.8, "softenFrames": 3, "lumaFps": 10, "sample": { "width": 192, "height": 108 }, "$comment": "a cut whose relative luminance jumps by cutDelta or more (darker side below darkerBelow; WCAG 2.3.1 numbers, services/overlay-server/flash-detect.mjs) counts in the same 3/s budget as the impact flash; over budget it gets a softenFrames luma-matched dissolve. The rendered file is measured with tools/fx-test.mjs analyseVideo at `sample`; above maxPerSec the render is failed, never published (D415 review). R1 phase 6b (D455): the plan budgets transitions as the checker counts them (a hit flash = 2, a big-jump cut = 1, in the whole frame or any one-third window) to plannedTransitionsPerSec in any 1 s (the checker fails above 2 x maxPerSec = 6), leaving room for flashes in the footage; a render that still fails is planned again once with one flash per second fewer (2 transitions) and rendered again" },
   "effects": {
     "impact-flash": "impact-flash-white",
     "whip-pan": "whip-pan-right",
