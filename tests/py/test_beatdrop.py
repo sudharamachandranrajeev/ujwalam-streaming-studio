@@ -902,6 +902,27 @@ class FootageFlashTests(unittest.TestCase):
         kept = [e for e in busy if e["fn"] == "impact-flash" and e.get("mode") != "pulse"]
         self.assertEqual(len(kept), 0, "every flash would push the window over 6 transitions")
 
+    def test_v_framing_is_scanned_too(self):
+        import beatdrop  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+        calls = []
+
+        def ft(ffmpeg, src, wd, a, d, sample, fl, stop=None, graph=None):
+            calls.append((src, graph))
+            return [[] for _ in range(26)]
+        vert = {"src": "v.mkv", "layout": {"kind": "crop", "centerX": 0.5}, "iw": 1920, "ih": 1080,
+                "frame": {"width": 1080, "height": 1920}}
+        with mock.patch.object(beatdrop, "footage_transitions", ft):
+            got = beatdrop.footage_scanner("ffmpeg", "h.mkv", ".", {"sample": {}}, None, vert)(1.0, 2.0)
+        self.assertEqual(len(got), 52, "26 H windows, then 26 V windows")
+        self.assertEqual(calls[0], ("h.mkv", None))
+        self.assertEqual(calls[1][0], "v.mkv")
+        self.assertIn("crop=", calls[1][1])
+        # a V-only flashing piece is swapped: footage_scan keeps every window
+        pl = {"fps": 60, "pieces": [{"src": {"start": 0, "end": 1}, "speed": 1, "outStart": 0, "outFrames": 60}]}
+        per = beatdrop.footage_scan(pl, lambda a, d: [[] for _ in range(26)] + [[0.1]] + [[] for _ in range(25)])
+        self.assertEqual(per[26], [6])
+
     def test_guard_swaps_a_piece_with_flashing_footage(self):
         import beatdrop  # noqa: PLC0415
         from unittest import mock  # noqa: PLC0415
@@ -1135,6 +1156,30 @@ class RenderedMontageTests(unittest.TestCase):
         import clip_publish  # noqa: PLC0415
         self.assertEqual(clip_publish.music_provenance(row, records=True)["source"], "ncs")
         self.assertFalse(os.path.exists(os.path.join(self.wd, "music.wav")), "the bed is cleaned up")
+
+    def test_flash_replan_is_recorded_in_render_json(self):
+        """R1 phase 6b (D455): a first render over the limit, planned again and rendered once more, is recorded in
+        render.json (the first rate and the smaller budget) with each file's measured rate."""
+        out = os.path.join(self.tmp, "replan-run")
+        os.makedirs(out)
+        shutil.copyfile(os.path.join(self.out, "moments.json"), os.path.join(out, "moments.json"))
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import beatdrop as bd, clipper; real = bd.measure_flash; n = [0]\n"
+                "def m(*a, **k):\n"
+                "    n[0] += 1; r = real(*a, **k)\n"
+                "    return dict(r, peakFlashesPerSecond=4.5, **{'pass': False}) if n[0] == 1 else r\n"
+                "bd.measure_flash = m; sys.exit(clipper.main(sys.argv[2:]))")
+        env = dict(os.environ, UJWALAM_DATA_ROOT=self.data, UJWALAM_HEADLESS="1")
+        p = subprocess.run([sys.executable, "-I", "-c", code, CLIP, "--data-dir", self.data, "beatdrop", "--out", out,
+                            "--recording", self.rec, "--encoder", "libopenh264", "--width", str(W), "--height", str(H),
+                            "--max-sec", "60"], capture_output=True, text=True, timeout=900, env=env,
+                           creationflags=NOWIN)
+        self.assertEqual(p.returncode, 0, p.stderr[-1500:])
+        with open(os.path.join(out, "beatdrop", "render.json"), encoding="utf-8") as f:
+            row = json.load(f)["clips"][0]
+        self.assertEqual(row["flashReplan"]["first"]["peakFlashesPerSecond"], 4.5)
+        self.assertEqual(row["flashReplan"]["budget"], 2)
+        h = next(f for f in row["files"] if f["layout"] == "beatdrop-h")
+        self.assertTrue(h["flash"]["pass"])
 
     def test_render_is_measured_and_recorded(self):
         with open(os.path.join(self.out, "beatdrop", "render.json"), encoding="utf-8") as f:
