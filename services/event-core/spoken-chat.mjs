@@ -19,6 +19,9 @@
 // what Speak does with no "voice" (sent only when the user names a voice alias). Speaker.bot does not tell us when a
 // message finished, so the next one is sent after an estimate (msPerChar per character, between minSpeakMs and
 // maxSpeakMs); Speaker.bot queues anything that arrives early.
+// 2026-11-29 stream (Speaker.bot 0.1.5, not 0.1.7): the link was open and chat arrived, yet Speaker.bot's own log shows no
+// line from Ujwalam; every spoken line carried a voice alias. Likely cause: Speak without "voice" is ignored. UNVERIFIED
+// until a Test spoken chat click with and without a voice name; readiness warns while the voice name is empty.
 
 import { renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

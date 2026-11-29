@@ -298,7 +298,7 @@ Column {
             width: parent.width
             spacing: Theme.sp.l
             Field {
-                label: "Speaker.bot voice name (empty = its default):"
+                label: "Speaker.bot voice name (the one you use in Speaker.bot; Speaker.bot may stay silent without it):"
                 width: 330
                 UField { objectName: "spokenVoice"; width: parent.width; label: "Voice name"; text: ch.spVoice; onEditingFinished: if (text.trim() !== ch.spVoice) ch.setVoice(text) }
             }

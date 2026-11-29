@@ -233,6 +233,20 @@ describe('runReadiness', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  test('spoken chat on with no voice name -> Speaker.bot warns; a voice name or spoken chat off passes', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ujw-ready-voice-'));
+    try {
+      const d = { ...deps({ tcp: true }), dataDir: dir };
+      const r = await runReadiness(d); // shipped default: spoken chat on, voice ""
+      assert.equal(byId(r, 'speakerbot').status, 'warn'); assert.equal(r.ok, true);
+      assert.match(byId(r, 'speakerbot').message, /no voice name/);
+      writeFileSync(path.join(dir, 'spoken-chat.json'), JSON.stringify({ voice: 'MyVoice' }));
+      assert.equal(byId(await runReadiness(d), 'speakerbot').status, 'pass');
+      writeFileSync(path.join(dir, 'spoken-chat.json'), JSON.stringify({ enabled: false }));
+      assert.equal(byId(await runReadiness(d), 'speakerbot').status, 'pass');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   test('loopback: no CI stamp or an old one warns', async () => {
     assert.equal(byId(await runReadiness(deps({ ci: null })), 'loopback').status, 'warn');
     const old = new Date(Date.now() - (CONFIG.loopback.maxAgeDays + 1) * 86_400_000).toISOString();

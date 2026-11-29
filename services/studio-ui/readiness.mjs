@@ -289,10 +289,11 @@ async function checkEncoders(ctx) {
   return item('encoders', fail.length ? 'fail' : 'warn', msg);
 }
 
-const spokenChatOn = (dataDir) => {
-  if (typeof dataDir !== 'string') return false;
-  try { const s = effectiveSettings(dataDir); return s.enabled === true && s.muted !== true; } catch { return false; }
+const spokenSettings = (dataDir) => {
+  if (typeof dataDir !== 'string') return null;
+  try { return effectiveSettings(dataDir); } catch { return null; }
 };
+const spokenChatOn = (dataDir) => { const s = spokenSettings(dataDir); return s?.enabled === true && s.muted !== true; };
 
 async function checkStreamerbot(ctx) {
   const port = ctx.botPorts.streamerbot;
@@ -309,7 +310,15 @@ async function checkStreamerbot(ctx) {
 async function checkSpeakerbot(ctx) {
   const port = ctx.botPorts.speakerbot;
   const answering = port ? await ctx.tcp(port, ctx.config.bots.tcpTimeoutMs) : false;
-  return answering ? item('speakerbot', 'pass', 'Speaker.bot answers.') : item('speakerbot', 'warn', 'Speaker.bot does not answer: the spoken test announcement will not play.');
+  if (!answering) return item('speakerbot', 'warn', 'Speaker.bot does not answer: the spoken test announcement will not play.');
+  // 2026-11-29 stream: Ujwalam's link to Speaker.bot 0.1.5 was open, yet nothing it sent was spoken; every line that was
+  // spoken carried a voice alias. Speak without "voice" is undocumented, so with spoken chat on and no voice name set,
+  // say so (a warning only, never blocks).
+  const s = spokenSettings(ctx.dataDir);
+  if (s?.enabled === true && s.muted !== true && !(typeof s.voice === 'string' && s.voice.trim())) {
+    return item('speakerbot', 'warn', 'Speaker.bot answers, but spoken chat has no voice name, and Speaker.bot may stay silent. Type the voice name you use in Speaker.bot in Settings > Chat, then click Test spoken chat.');
+  }
+  return item('speakerbot', 'pass', 'Speaker.bot answers.');
 }
 
 async function checkLoopback(ctx) {

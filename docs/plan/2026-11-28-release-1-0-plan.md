@@ -47,10 +47,28 @@ only 0.1 % lost to the network. 85 overlay browser processes (3.9 GB) for 26 ove
 - The game-sound watchdog's restart count resets after the sound has been steady for a while, so repeated capture
   card drops never leave the game silent for the rest of a stream.
 
+- 2026-11-29 (alpha.55, studio start 12:08): game sound not heard in the headphones for a while, then fine. Host
+  log 12:08:41–12:08:57: 9 × "Source ujw:lyr-67f71019(-copy-N) / lyr-34705fb3(-copy-N) audio is lagging ... at max
+  audio buffering. Restarting source audio." These are the looping "Wordmark" media layer (H and V) and its look
+  copies: 10 video decoders that also feed the audio mix. At start they push libobs audio buffering to its maximum,
+  which delays all audio, the game cue included, until the sources restart. Fix for 1.0: a media layer with no
+  wanted sound must not join the audio mix (no audio track decode / not added to audio); one Wordmark per canvas
+  after the look merge; check that the cue never waits on media layers. Verify on the next studio start.
+
 ## Phase 5 — Spoken chat proven
 
 - Check the 2026-11-28 stream: was chat read out, did viewers hear it? Fix what failed.
 - Evidence from a real stream before it counts as done.
+- 2026-11-29 stream (alpha.55): the user heard chat read aloud. Speaker.bot's own log shows every message spoken
+  once, with the user's Streamer.bot voice alias and the "<name> said <text>" wording, so it was the user's existing
+  Streamer.bot action, not Ujwalam. Ujwalam's link was connected (12:08) but no line from it was spoken (it sends no
+  voice alias and no "said"). Two causes to check: Speaker.bot 0.1.5 may ignore a Speak request without a voice, or
+  the alpha.55 reader passed nothing. Risk for 1.0: once Ujwalam's spoken chat works, every message is read twice
+  (Streamer.bot plus Ujwalam). Fix: one reader only, the user's choice; the readiness check warns when both are on.
+- User's choice (2026-11-29): **Ujwalam reads chat** (filter, Mute, Skip, Facebook comments). The user turns off the
+  Streamer.bot TTS action themselves (Ujwalam stays read-only towards Streamer.bot). For 1.0: find why Speaker.bot
+  0.1.5 spoke nothing from Ujwalam (test with and without a voice alias, offer the user's existing alias in
+  Settings > Chat), and warn in readiness when Speaker.bot is also getting speech from another client.
 
 ## Phase 6 — Posting
 
@@ -79,6 +97,18 @@ User's answers (2026-11-29):
 - Avatar: **from the user's photo** (as decided 2026-11-21, D407); only the voice changes per character.
 - Follows `docs/plan/2026-11-21-ujwalam-facial-mocap-addendum.md` F-M0..F-M5 (offline body mocap included).
 - Live budget: the tracker and voice must not bring back the stutter fixed in Phase 1 (measured on a loopback test).
+
+## Phase 6d — Reels: slow motion and realism on by default, searchable help (user, 2026-11-29)
+
+- Every reel type (match reel, impact play, live clip, montage, BeatDrop, Top-N countdown, long highlights) gets
+  slow motion and a realism look by default; both are switchable per type in Settings > Clips.
+- User's answers: slow motion on the first (best) kill only, half speed for about half a second, then catch up
+  (BeatDrop keeps its own rhythm and obeys the switch); realism Random from the natural looks only (Filmic,
+  Cinematic, Dark cinematic, Gritty war); the strong looks can be ticked in Settings.
+- Searchable help: a search box in the "?" panel and on F1, topics as data (`data/help/topics.json`), help topics
+  in Ctrl+K too.
+- Done when: tests pass, and after the stream one rendered reel per type is checked by eye (slow moment on the kill,
+  look applied once, ≤ 3 flashes/s).
 
 ## Phase 7 — Release 1.0
 
