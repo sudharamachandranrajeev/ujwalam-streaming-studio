@@ -21,7 +21,7 @@ export const STATE_FILE = 'voice.json';
 
 // Same ranges as app/host/src/voice_dsp.h parse_params (the host clamps; this check refuses).
 export const RANGES = Object.freeze({
-  highpassHz: [0, 2000], lowpassHz: [0, 20000], gainDb: [-24, 24], ceilingDb: [-12, -0.1],
+  highpassHz: [0, 2000], lowpassHz: [0, 20000], gainDb: [-24, 24], ceilingDb: [-12, -1],
   'pitch.semitones': [-12, 12], 'pitch.grainMs': [10, 40],
   'comb.ms': [0, 30], 'comb.feedback': [0, 0.9], 'comb.mix': [0, 1],
   'ring.hz': [0, 2000], 'ring.mix': [0, 1],

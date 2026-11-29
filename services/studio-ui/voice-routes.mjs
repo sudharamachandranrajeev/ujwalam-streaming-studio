@@ -13,12 +13,24 @@ import { createVoiceControl, micAudioOf } from '../voice/voices.mjs';
 export const VOICE_ROUTES = Object.freeze(['/ui/api/voice']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
-/** opts: { dataDir, host, json, projectSync?, log?, control? (for tests) } */
+/** opts: { dataDir, host, json, projectSync?, log?, control? (for tests), now? (clock, for tests) } */
 export function createVoiceRoutes(opts) {
   const { json } = opts;
   const log = opts.log ?? (() => {});
   let control = opts.control ?? null;
   let loadError = null;
+  // Host refusals back the 5 s sync off (5 -> 10 -> 20 -> 40 -> 60 s); logged once per failure streak.
+  const now = opts.now ?? Date.now;
+  let backoffMs = 0, nextSyncAt = 0;
+  function hostFailed(why) {
+    if (backoffMs === 0) log(`[studio-ui] voice: the host refused (${why}); retrying less often`);
+    backoffMs = Math.min(60_000, backoffMs ? backoffMs * 2 : 5_000);
+    nextSyncAt = now() + backoffMs;
+  }
+  function hostOk() {
+    if (backoffMs) log('[studio-ui] voice: the host answers again');
+    backoffMs = 0; nextSyncAt = 0;
+  }
   function micAudio() {
     const file = opts.projectSync?.status?.().file;
     if (typeof file !== 'string') return null;
@@ -40,13 +52,22 @@ export function createVoiceRoutes(opts) {
       || (body.source !== undefined && body.source !== 'manual' && body.source !== 'auto')) return json(res, 400, { error: 'bad-params' }), true;
     try {
       const r = await c.setCharacter(body.character, body.source ?? 'manual');
+      if (r.applied) hostOk();
       return json(res, 200, { ok: true, ...r }), true;
     } catch (e) {
       if (e.code === 'unknown-character') return json(res, 422, { error: e.code, text: 'There is no such character voice.' }), true;
+      hostFailed(e.message ?? 'host error');
       return json(res, 503, { error: 'host', text: 'The voice could not change now: ' + (e.message ?? 'host error') }), true;
     }
   }
   // Called every few seconds by the UI server: the saved voice comes back after a host restart.
-  async function sync() { const c = get(); return c ? c.sync() : { synced: false, reason: 'voices-unreadable' }; }
-  return { handle, micAudio, sync };
+  async function sync() {
+    const c = get();
+    if (!c) return { synced: false, reason: 'voices-unreadable' };
+    if (now() < nextSyncAt) return { synced: false, reason: 'backoff' };
+    const r = await c.sync();
+    if (r.reason === 'host') hostFailed('sync'); else if (r.reason !== 'no-mic') hostOk();
+    return r;
+  }
+  return { handle, micAudio, sync, backoffMs: () => backoffMs };
 }

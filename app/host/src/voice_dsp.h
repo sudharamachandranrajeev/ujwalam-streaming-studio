@@ -22,6 +22,10 @@
 #include <string>
 #include <vector>
 
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE__)
+#include <xmmintrin.h>
+#endif
+
 namespace voice {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -80,7 +84,7 @@ inline bool parse_params(const json::Value &c, Params &p, std::string &err)
 			return false;
 		}
 	bool ok = num(c, "highpassHz", p.highpass_hz, 0, 2000) && num(c, "lowpassHz", p.lowpass_hz, 0, 20000) &&
-		  num(c, "gainDb", p.gain_db, -24, 24) && num(c, "ceilingDb", p.ceiling_db, -12, -0.1);
+		  num(c, "gainDb", p.gain_db, -24, 24) && num(c, "ceilingDb", p.ceiling_db, -12, -1);
 	if (auto *o = obj("pitch"))
 		ok = ok && num(*o, "semitones", p.pitch_semitones, -12, 12) && num(*o, "grainMs", p.grain_ms, 10, 40);
 	if (auto *o = obj("comb"))
@@ -192,7 +196,34 @@ public:
 	int latency_samples() const { return ratio_ == 1.0 ? 0 : grain_ / 2; }
 	int max_latency_samples() const { return ratio_ == 1.0 ? 0 : grain_; }
 
+	// A NaN or infinity in (or out) would pass the limiter and poison every filter state: the chain is cleared (no
+	// allocation) and gives silence for that sample.
 	inline float run(float x)
+	{
+		if (!std::isfinite(x)) {
+			reset();
+			return 0.f;
+		}
+		float y = run_raw(x);
+		if (!std::isfinite(y)) {
+			reset();
+			return 0.f;
+		}
+		return y;
+	}
+	void reset()
+	{
+		for (Biquad *b : {&hp_, &hp2_, &lp_, &lp2_, &breath_hp_, &bubble_bp_, &squelch_hp_})
+			b->z1 = b->z2 = 0;
+		for (auto &b : eq_)
+			b.z1 = b.z2 = 0;
+		std::fill(pbuf_.begin(), pbuf_.end(), 0.f);
+		std::fill(cbuf_.begin(), cbuf_.end(), 0.f);
+		env_ = 0, lim_g_ = 1, bub_left_ = 0, sq_left_ = 0, held_ = 0;
+	}
+
+private:
+	inline float run_raw(float x)
 	{
 		const Params &p = p_;
 		if (p.highpass_hz > 0)
@@ -251,7 +282,6 @@ public:
 		return x;
 	}
 
-private:
 	// Two read taps half a grain apart, each moving at `ratio` through a delay line, faded with sin^2 windows that sum
 	// to 1. Delay of each tap runs over 0..grain, so the mean delay is grain/2.
 	inline float pitch(float x)
@@ -333,71 +363,113 @@ private:
 	int sq_left_ = 0, sq_len_ = 1;
 };
 
-// Runs the current chain (or the dry voice for Off) and swaps to a new one with an equal-power crossfade. set() is
-// called on a control thread; process() on the audio thread. The handover is lock-free (one pending slot); a chain
-// that is let go is parked for the control thread to free (never freed on the audio thread).
+// One chain per channel (each channel keeps its own state: a stereo mic stays stereo).
+struct Pack {
+	std::vector<std::unique_ptr<Chain>> ch;
+	int latency() const { return ch.empty() ? 0 : ch[0]->latency_samples(); }
+};
+
+// Runs the current chains (or leaves the audio untouched for Off) and swaps to new ones with an equal-power
+// crossfade. set() runs on a control thread and builds the chains there; process() runs on the audio thread and does
+// no heap work: a pack let go is parked in a retire ring (8 slots), and a new pack is taken only while a slot is free
+// (the control thread empties the ring on every set() and collect(); the host collects on voice.status too, which
+// the UI server reads every 5 s). Denormals are flushed to zero inside process().
 class Engine {
 public:
-	explicit Engine(double sr) : sr_(sr), xfade_n_(std::max(1, (int)(0.020 * sr))) {}
+	Engine(double sr, int channels) : sr_(sr), nch_(std::max(1, std::min(channels, 8))), xfade_n_(std::max(1, (int)(0.020 * sr))) {}
 	~Engine()
 	{
-		delete pending_.exchange(nullptr);
-		delete retired_.exchange(nullptr);
+		release(pending_.exchange(nullptr));
+		collect();
 		delete next_;
 		delete cur_;
 	}
 	double rate() const { return sr_; }
-	// chain == nullptr: Off. Takes ownership. Frees a chain retired earlier.
-	void set(Chain *chain)
+	int channels() const { return nch_; }
+	// p == nullptr: Off. Builds one chain per channel.
+	void set(const Params *p)
 	{
-		delete retired_.exchange(nullptr);
-		Chain *old = pending_.exchange(chain ? chain : off_marker());
-		if (old && old != off_marker())
-			delete old;
-		set_count_++;
+		Pack *k = off_marker();
+		if (p) {
+			k = new Pack;
+			for (int c = 0; c < nch_; c++)
+				k->ch.emplace_back(new Chain(*p, sr_));
+		}
+		collect();
+		release(pending_.exchange(k));
 	}
-	void process(float *buf, int n)
+	// Frees a pack the audio thread parked (control thread).
+	void collect()
 	{
-		for (int i = 0; i < n; i++) {
-			if (xleft_ == 0) {
-				Chain *p = pending_.exchange(nullptr);
+		for (auto &r : retired_)
+			delete r.exchange(nullptr);
+	}
+	// Off with nothing pending or fading: the caller must leave the audio untouched.
+	bool idle() const { return cur_ == nullptr && xleft_ == 0 && pending_.load() == nullptr; }
+
+	// planes[c] for c < n (channels beyond the engine's count are left untouched).
+	void process(float *const *planes, int n, int frames)
+	{
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE__)
+		const unsigned csr = _mm_getcsr();
+		_mm_setcsr(csr | 0x8040); // FTZ + DAZ
+#endif
+		n = std::min(n, nch_);
+		for (int i = 0; i < frames; i++) {
+			if (xleft_ == 0 && free_slot() >= 0) {
+				Pack *p = pending_.exchange(nullptr);
 				if (p) {
 					next_ = p == off_marker() ? nullptr : p;
-					next_off_ = p == off_marker();
 					xleft_ = xfade_n_;
 				}
 			}
-			float x = buf[i];
-			float a = cur_ ? cur_->run(x) : x;
+			double ga = 1, gb = 0;
 			if (xleft_ > 0) {
-				float b = next_ ? next_->run(x) : x;
 				double t = 1.0 - (double)xleft_ / xfade_n_;
-				double ga = std::cos(t * kPi / 2), gb = std::sin(t * kPi / 2);
-				buf[i] = (float)(ga * a + gb * b);
-				if (--xleft_ == 0) {
-					Chain *old = cur_;
-					cur_ = next_;
-					next_ = nullptr;
-					if (old) {
-						Chain *prev = retired_.exchange(old);
-						delete prev; // only when the control thread has not freed the last one (rare)
-					}
-				}
-			} else
-				buf[i] = a;
+				ga = std::cos(t * kPi / 2), gb = std::sin(t * kPi / 2);
+			}
+			for (int c = 0; c < n; c++) {
+				float x = planes[c][i];
+				float a = cur_ ? cur_->ch[c]->run(x) : x;
+				if (xleft_ > 0) {
+					float b = next_ ? next_->ch[c]->run(x) : x;
+					planes[c][i] = (float)(ga * a + gb * b);
+				} else
+					planes[c][i] = a;
+			}
+			if (xleft_ > 0 && --xleft_ == 0) {
+				Pack *old = cur_;
+				cur_ = next_;
+				next_ = nullptr;
+				if (old)
+					retired_[free_slot()].store(old); // a slot was free when the fade began; only this thread fills
+			}
 		}
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE__)
+		_mm_setcsr(csr);
+#endif
 	}
-	bool active() const { return cur_ != nullptr; }
-	int latency_samples() const { return cur_ ? cur_->latency_samples() : 0; }
+	int latency_samples() const { return cur_ ? cur_->latency() : 0; }
 
 private:
-	static Chain *off_marker() { return reinterpret_cast<Chain *>(uintptr_t(1)); }
+	static Pack *off_marker() { return reinterpret_cast<Pack *>(uintptr_t(1)); }
+	static void release(Pack *p)
+	{
+		if (p && p != off_marker())
+			delete p;
+	}
 	double sr_;
-	int xfade_n_, xleft_ = 0;
-	Chain *cur_ = nullptr, *next_ = nullptr;
-	bool next_off_ = false;
-	std::atomic<Chain *> pending_{nullptr}, retired_{nullptr};
-	std::atomic<uint64_t> set_count_{0};
+	int nch_, xfade_n_, xleft_ = 0;
+	Pack *cur_ = nullptr, *next_ = nullptr;
+	std::atomic<Pack *> pending_{nullptr};
+	std::atomic<Pack *> retired_[8] = {};
+	int free_slot() const
+	{
+		for (int k = 0; k < 8; k++)
+			if (retired_[k].load() == nullptr)
+				return k;
+		return -1;
+	}
 };
 
 } // namespace voice

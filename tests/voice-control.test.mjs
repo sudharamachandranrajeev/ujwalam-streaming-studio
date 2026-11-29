@@ -116,3 +116,20 @@ test('routes: GET lists, POST sets with one call, bad params refused', async () 
   await r.handle('POST', '/ui/api/voice', { character: 'templar', confirm: true }, {});
   assert.equal(out.status, 400);
 });
+
+test('host refusals back the sync off 5 -> 60 s and log once per streak', async () => {
+  let t = 0, up = false;
+  const logs = [];
+  const host = { call: async (m, p) => { if (!up) throw new Error('down'); return { audio: p.audio, on: false, label: '' }; } };
+  const control = createVoiceControl({ dataDir: null, host, micAudio: () => 'aud-mic' });
+  const r = createVoiceRoutes({ json: () => {}, control, now: () => t, log: (l) => logs.push(l) });
+  const seen = [];
+  for (let i = 0; i < 6; i++) { await r.sync(); seen.push(r.backoffMs()); t += r.backoffMs(); }
+  assert.deepEqual(seen, [5000, 10000, 20000, 40000, 60000, 60000]);
+  assert.equal((await r.sync()).reason !== 'backoff', true); // t is at nextSyncAt: tried again
+  t += 1; assert.equal((await r.sync()).reason, 'backoff');
+  assert.equal(logs.filter((l) => l.includes('refused')).length, 1);
+  up = true; t += 60_000;
+  await r.sync();
+  assert.equal(r.backoffMs(), 0);
+});

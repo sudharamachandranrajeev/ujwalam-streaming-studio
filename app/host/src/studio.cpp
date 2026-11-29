@@ -2356,12 +2356,19 @@ json::Value Studio::voice_apply(const std::string &aid, const json::Value &chain
 	}
 	if (!src)
 		throw Error(rpc::UNAVAILABLE, "This sound is not in the mixer now, so its voice cannot change.");
+	{
+		// the choice is stored first: a rebuild that runs while it is applied puts back this one, not the old one
+		std::lock_guard<std::recursive_mutex> lk(m_);
+		voices_[aid] = VoiceSet{chain, label};
+	}
 	json::Value r;
 	try {
 		r = voicefx::apply(src, chain, label);
-		std::lock_guard<std::recursive_mutex> lk(m_);
-		voices_[aid] = VoiceSet{chain, label};
 	} catch (...) {
+		{
+			std::lock_guard<std::recursive_mutex> lk(m_);
+			voices_.erase(aid); // refused (bad chain): nothing to put back
+		}
 		obs_source_release(src);
 		throw;
 	}
@@ -2372,6 +2379,7 @@ json::Value Studio::voice_apply(const std::string &aid, const json::Value &chain
 
 void Studio::voice_reattach(obs_source_t *src, const std::string &aid)
 {
+	std::lock_guard<std::recursive_mutex> lk(m_);
 	auto it = voices_.find(aid);
 	try {
 		if (it != voices_.end())

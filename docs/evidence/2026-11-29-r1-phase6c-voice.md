@@ -50,3 +50,19 @@ voice). A real demo needs a short sample of the user's own mic (not recorded her
   host in this session): UNVERIFIED.
 - QML picker: written, no QML test yet. No hotkey yet. Auto detection from the game screen: later step.
 - Live budget: no loopback stutter test yet (plan phase 6c asks for one).
+
+## Review fixes (2026-11-29)
+
+- Off and idle: the filter leaves the audio untouched (no forced mono). While a voice runs, every channel has its own
+  chain (stereo stays stereo; cost one chain per channel, ~35 us per 10 ms block each).
+- NaN/infinity in or out: that sample is 0, the chain state is cleared (no allocation).
+- No heap work on the audio thread: let-go chains go to an 8-slot retire ring, freed on the control thread (set,
+  collect, voice.status every 5 s); a new chain waits only if all 8 slots are full.
+- Denormals: FTZ/DAZ set for process() and restored after.
+- Host: the choice is stored before it is applied; voice_reattach holds the studio lock.
+- ceilingDb range -12..-1 (data check and host).
+- Host refusals back the 5 s sync off to 60 s, logged once per streak.
+
+Tests: `node --test tests/voice-dsp.test.mjs tests/voice-control.test.mjs` -> 17 pass, 0 fail. Bench: stereo L/R differ
+while on (0.55 max), untouched after Off (error 0); NaN/Inf/1e30 in -> 0 bad samples, finite after (3/3); silence after
+speech 28 us avg, 41 us max per 10 ms block vs 30 us on speech; switch click ratio 0.93.

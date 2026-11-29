@@ -31,6 +31,12 @@ double rate()
 	return a ? (double)audio_output_get_sample_rate(a) : 48000.0;
 }
 
+int channels()
+{
+	audio_t *a = obs_get_audio();
+	return a ? (int)audio_output_get_channels(a) : 2;
+}
+
 void set_chain(Filter *f, const std::string &text)
 {
 	std::lock_guard<std::mutex> lk(f->m);
@@ -51,16 +57,15 @@ void set_chain(Filter *f, const std::string &text)
 		f->latency = 0;
 		return;
 	}
-	auto *c = new voice::Chain(p, f->engine->rate());
-	f->latency = c->latency_samples();
-	f->engine->set(c);
+	f->latency = voice::Chain(p, f->engine->rate()).latency_samples();
+	f->engine->set(&p);
 }
 
 void *create(obs_data_t *s, obs_source_t *src)
 {
 	auto *f = new Filter;
 	f->self = src;
-	f->engine = std::make_unique<voice::Engine>(rate());
+	f->engine = std::make_unique<voice::Engine>(rate(), channels());
 	set_chain(f, obs_data_get_string(s, "chain"));
 	f->label = obs_data_get_string(s, "label");
 	return f;
@@ -79,17 +84,20 @@ void update(void *p, obs_data_t *s)
 	f->label = obs_data_get_string(s, "label");
 }
 
-// Audio thread. The mic's channel 0 is processed once and copied to the other channels (a mic is mono; one chain keeps
-// the cost at one channel's).
+// Audio thread. Off (nothing pending or fading): the audio passes untouched. Otherwise every channel runs its own chain
+// (a stereo mic stays stereo; the cost is one chain per channel, about 0.35 % of one core each).
 obs_audio_data *filter_audio(void *p, obs_audio_data *a)
 {
 	auto *f = static_cast<Filter *>(p);
-	if (!a || !a->data[0] || a->frames == 0)
+	if (!a || !a->data[0] || a->frames == 0 || f->engine->idle())
 		return a;
-	auto *ch0 = reinterpret_cast<float *>(a->data[0]);
-	f->engine->process(ch0, (int)a->frames);
-	for (int c = 1; c < MAX_AV_PLANES && a->data[c]; c++)
-		memcpy(a->data[c], ch0, a->frames * sizeof(float));
+	float *planes[MAX_AV_PLANES] = {};
+	int n = 0;
+	while (n < MAX_AV_PLANES && a->data[n]) {
+		planes[n] = reinterpret_cast<float *>(a->data[n]);
+		n++;
+	}
+	f->engine->process(planes, n, (int)a->frames);
 	return a;
 }
 
@@ -149,6 +157,7 @@ json::Value status(obs_source_t *src)
 		r.set("label", "");
 		r.set("latencyMs", 0);
 	} else {
+		f->engine->collect(); // frees packs the audio thread let go (control thread)
 		std::lock_guard<std::mutex> lk(f->m);
 		r.set("on", !f->chain_text.empty());
 		r.set("label", f->label);

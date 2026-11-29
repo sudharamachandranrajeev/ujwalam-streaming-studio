@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 using namespace voice;
@@ -214,7 +215,7 @@ int main(int argc, char **argv)
 			}
 		}
 		steady = std::max(steady, 2 * kPi * 220 / SR * 0.3); // the dry tone's own step
-		Engine e(SR);
+		Engine e(SR, 1);
 		std::vector<float> y(n);
 		for (int i = 0; i < n; i++)
 			y[i] = tone(i);
@@ -226,11 +227,12 @@ int main(int argc, char **argv)
 			if (i > 0 && i % (int)(0.25 * SR) < B) {
 				which++;
 				size_t k = which % (chars.size() + 1);
-				e.set(k == 0 ? nullptr : new Chain(chars[k - 1].second, SR));
+				e.set(k == 0 ? nullptr : &chars[k - 1].second);
 				switches++;
 			}
 			int m = std::min(B, n - i);
-			e.process(&y[i], m);
+			float *pl[1] = {&y[i]};
+			e.process(pl, 1, m);
 			for (int k = 0; k < m; k++) {
 				worst = std::max(worst, (double)std::fabs(y[i + k] - prev));
 				prev = y[i + k];
@@ -242,6 +244,93 @@ int main(int argc, char **argv)
 		r.set("steadyStep", steady);
 		r.set("ratio", worst / steady);
 		out.set("switch", std::move(r));
+	}
+	// Stereo: different L and R; Templar on, then Off. After the fade-out the engine is idle (the filter then leaves
+	// the audio untouched) and, while it ran, L and R kept their own chains (L != R in the output).
+	{
+		Engine e(SR, 2);
+		int n = (int)(1.0 * SR);
+		std::vector<float> L(n), R(n);
+		for (int i = 0; i < n; i++)
+			L[i] = 0.3f * (float)std::sin(2 * kPi * 200 * i / SR), R[i] = 0.2f * (float)std::sin(2 * kPi * 310 * i / SR);
+		std::vector<float> L0 = L, R0 = R;
+		e.set(&chars[0].second);
+		double lr_diff = 0, untouched_err = 0;
+		bool idle_after = false;
+		for (int i = 0; i < n; i += B) {
+			if (i == (int)(0.5 * SR) / B * B)
+				e.set(nullptr);
+			int m = std::min(B, n - i);
+			if (e.idle()) { // what the filter does when idle: nothing
+				idle_after = true;
+				continue;
+			}
+			float *pl[2] = {&L[i], &R[i]};
+			e.process(pl, 2, m);
+			for (int k = 0; k < m; k++)
+				lr_diff = std::max(lr_diff, (double)std::fabs(L[i + k] - R[i + k]));
+		}
+		for (int i = (int)(0.6 * SR); i < n; i++)
+			untouched_err = std::max(untouched_err, (double)std::max(std::fabs(L[i] - L0[i]), std::fabs(R[i] - R0[i])));
+		json::Value r = json::Value::object();
+		r.set("idleAfterOff", idle_after);
+		r.set("untouchedErr", untouched_err);
+		r.set("lrDiffWhileOn", lr_diff);
+		out.set("stereo", std::move(r));
+	}
+	// NaN / infinity in: the chain gives 0 for that sample, clears its state and goes on finite.
+	{
+		int bad_out = 0, after_ok = 0;
+		for (auto &[id, p] : chars) {
+			Chain c(p, SR);
+			for (int i = 0; i < 4800; i++) {
+				float x = 0.3f * (float)std::sin(2 * kPi * 200 * i / SR);
+				if (i == 1000)
+					x = std::numeric_limits<float>::quiet_NaN();
+				if (i == 2000)
+					x = std::numeric_limits<float>::infinity();
+				if (i == 3000)
+					x = 1e30f;
+				float y = c.run(x);
+				if (!std::isfinite(y) || std::fabs(y) > 1)
+					bad_out++;
+			}
+			float y = c.run(0.1f);
+			after_ok += std::isfinite(y);
+		}
+		json::Value r = json::Value::object();
+		r.set("badOut", bad_out);
+		r.set("finiteAfter", after_ok);
+		r.set("characters", (int)chars.size());
+		out.set("nonFinite", std::move(r));
+	}
+	// Silence after speech (denormal check): per-block time over 5 s of silence vs over speech, through the engine.
+	{
+		Engine e(SR, 1);
+		e.set(&chars[0].second);
+		auto v = synth_voice(1.0);
+		std::vector<float> sil((size_t)(5 * SR), 0.f);
+		auto time_blocks = [&](std::vector<float> &buf, double &avg, double &mx) {
+			double tot = 0;
+			int cnt = 0;
+			mx = 0;
+			for (size_t i = 0; i + B <= buf.size(); i += B) {
+				float *pl[1] = {&buf[i]};
+				auto t0 = std::chrono::steady_clock::now();
+				e.process(pl, 1, B);
+				double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+				tot += us, cnt++, mx = std::max(mx, us);
+			}
+			avg = tot / cnt;
+		};
+		double va, vm, sa, sm;
+		time_blocks(v, va, vm);
+		time_blocks(sil, sa, sm);
+		json::Value r = json::Value::object();
+		r.set("speechUsAvg", va);
+		r.set("silenceUsAvg", sa);
+		r.set("silenceUsMax", sm);
+		out.set("silence", std::move(r));
 	}
 	// Filter order: run-order lists in, run-order lists expected (libobs array = run order reversed; a move removes the
 	// entry then inserts it at the index). Only "voice" may move.

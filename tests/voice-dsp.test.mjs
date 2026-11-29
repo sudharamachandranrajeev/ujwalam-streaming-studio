@@ -79,6 +79,25 @@ test('filter order: the voice lands after suppression/gate/EQ and before compres
   assert.equal(o.ok, o.cases);
 });
 
+test('stereo mic: each channel keeps its own chain; after Off the audio passes untouched', { skip }, () => {
+  const st = run().stereo;
+  assert.equal(st.idleAfterOff, true);
+  assert.equal(st.untouchedErr, 0);
+  assert.ok(st.lrDiffWhileOn > 0.05);
+});
+
+test('NaN or infinity in: silence for that sample, state cleared, finite after', { skip }, () => {
+  const n = run().nonFinite;
+  assert.equal(n.badOut, 0);
+  assert.equal(n.finiteAfter, n.characters);
+});
+
+test('silence after speech costs no more than speech (denormals flushed)', { skip }, () => {
+  const s = run().silence;
+  assert.ok(s.silenceUsAvg <= Math.max(3 * s.speechUsAvg, 20), JSON.stringify(s));
+  assert.ok(s.silenceUsMax < 2000, JSON.stringify(s));
+});
+
 test('switching characters every 250 ms makes no click (crossfade)', { skip }, () => {
   const s = run().switch;
   assert.ok(s.switches >= 6);
