@@ -34,7 +34,7 @@ test('seed plans like alpha-live.json: same rungs (twitch and kick share one), a
   assert.equal(config.audio.tracks.length, 1);
   const p = planSetup(s, { allowLive: true, schemes: { 'Ujwalam/stream/twitch-server': { present: true, scheme: 'rtmps' } } });
   assert.equal(p.params.rungs.length, 3);
-  assert.deepEqual(p.params.rungs.map((r) => r.options), [{ preset: 'p5' }, { preset: 'p5' }, { preset: 'p5' }]);
+  assert.deepEqual(p.params.rungs.map((r) => r.options), [{ preset: 'p5', multipass: 'disabled' }, { preset: 'p5', multipass: 'disabled' }, { preset: 'p5', multipass: 'disabled' }]); // D454: one pass
   const t = Object.fromEntries(p.params.sinks.map((x) => [x.id, x.target]));
   assert.equal(t['youtube-h'].keyRef, 'Ujwalam/stream/youtube-h');
   assert.match(t['youtube-h'].url, /^rtmps:\/\//);

@@ -185,6 +185,28 @@ function targetOf(o, platform, quality = null) {
   const transport = protos.includes('rtmp') && protos.includes('rtmps') ? 'auto' : (protos.includes('rtmps') ? 'rtmps' : 'rtmp');
   return { transport, serverRef: keyRefOf(`${o.id}-server`), keyRef };
 }
+/** D454: the size a YouTube stream key is for, from its key name (Ujwalam/stream/<id>[-1440p|-2160p]): '2K', '4K' or
+ *  '1080p' (the plain key, used up to 1080p). Pure. */
+export function keySizeLabel(keyRef, options = readOptions()) {
+  const q = qualityKeysOf(options).find((x) => String(keyRef ?? '').endsWith(`-${x.id}`));
+  return q ? q.label : '1080p';
+}
+/** D454: the plain sentence for a YouTube output whose key for the size it streams at is missing. */
+export const missingSizeKeyText = (label) => `YouTube now streams at ${label} and needs your ${label} stream key. Paste it in Settings > Stream.`;
+/** D454: one sentence per enabled YouTube output whose key for its current size is not stored ([] when all are).
+ *  present: Map or object of credential target id -> true when its key is stored (the connect status rows). Pure. */
+export function missingSizeKeys(setup, present, options = readOptions()) {
+  const has = (id) => (present instanceof Map ? present.get(id) : present?.[id]) === true;
+  const out = [];
+  for (const o of setup?.outputs ?? []) {
+    if (o.enabled === false || !keyPerQuality(options, o.platform)) continue;
+    const size = outputSize(setup, o, options);
+    const q = size ? qualityKeyOf(options, size.w, size.h) : null;
+    const id = q ? `${o.id}-${q.id}` : o.id;
+    if (!has(id)) { const t = missingSizeKeyText(q ? q.label : '1080p'); if (!out.includes(t)) out.push(t); }
+  }
+  return out;
+}
 function planTargetOf(setup, o, platform, options) {
   if (!keyPerQuality(options, o.platform)) return targetOf(o, platform);
   const size = outputSize(setup, o, options);
@@ -237,12 +259,15 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
   const cv = { H: canvases?.H ?? { w: main.w, h: main.h }, V: canvases?.V ?? options.portrait };
   const q = options.qualityPresets.find((x) => x.id === v.quality);
   const encoder = v.hardware ? 'nvenc' : 'x264';
+  // D454 (release 1.0 phase 1): live rungs encode in one pass. Two-pass (qres) cost encode time on every frame of three
+  // NVENC rungs on the laptop GPU (stream of 2026-11-28: 25-33 % of frames skipped for encoding lag).
+  const encOpts = encoder === 'nvenc' ? { preset: q[encoder], multipass: 'disabled' } : { preset: q[encoder] };
   // upscale (D378, always on from D385): every rung may be larger than its canvas; the validator and the host still
   // refuse one that changes the canvas aspect ratio. The launcher plans without the project's canvas sizes, so the
   // mark goes on every rung, not only on those larger than the sizes known here.
   const rung = (id, canvas, w, h, bitrate) => ({
     id, canvas, w, h, fps: v.fps, codec: options.codec, bitrate, rc: options.rateControl, gop_sec: options.keyframeSec, encoder,
-    encoderOptions: { preset: q[encoder] }, ...(upscale ? { upscale: true } : {})
+    encoderOptions: { ...encOpts }, ...(upscale ? { upscale: true } : {})
   });
   const included = setup.outputs.filter((o) => setup.canvasMode === 'multi' || o.canvas === 'H');
   const shared = (o) => options.platforms.some((p) => p.id === o.platform && p.sharedStream === true);
@@ -269,7 +294,7 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
     const addon = o.platform === 'facebook' ? loadFacebookAddon() : instagramAddon();
     const base = { canvases: canvasList, encoders: [...encoders], audio, sinks };
     const r = o.platform === 'facebook' ? addFacebook(base, { platforms, addon }) : addInstagram(base, { platforms, addon });
-    const next = r.config.encoders.map((e) => (e.id === r.rung && !r.reused ? { ...e, encoder, encoderOptions: { preset: q[encoder] } } : e));
+    const next = r.config.encoders.map((e) => (e.id === r.rung && !r.reused ? { ...e, encoder, encoderOptions: { ...encOpts } } : e));
     encoders.splice(0, encoders.length, ...next);
     sinks = r.config.sinks;
     targets[addon.sink.id] = { ...addon.target };

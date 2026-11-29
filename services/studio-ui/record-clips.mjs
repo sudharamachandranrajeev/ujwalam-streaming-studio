@@ -140,6 +140,9 @@ export function liveClipperTask({ lc, watching, ended = false, saves = 0, since 
       const re = lc.restarts ? `; restarted ${lc.restarts} time${lc.restarts === 1 ? '' : 's'}` : '';
       return { ...base, title: 'Live clips: watching the game', state: 'running', measured: false, activeAt: since ?? now, note: `${kept} so far${re}` };
     }
+    if (lc?.state === 'paused') { // D454 lag pause: the stream first
+      return { ...base, title: 'Live clips: paused while the stream catches up', state: 'running', measured: false, activeAt: since ?? now, note: `${kept} so far. Frames were late or skipped, so live clips and face effects wait; they start again by themselves once the stream is smooth` };
+    }
     if (lc?.state === 'restarting') {
       return { ...base, title: 'Live clips: restarting the live clipper', state: 'running', measured: false, activeAt: since ?? now, note: `${kept} so far; ${String(lc.reason ?? 'it stopped; restarting').slice(0, 120)} (restart ${lc.restarts ?? 0} of ${lc.maxRestarts ?? '?'})` };
     }

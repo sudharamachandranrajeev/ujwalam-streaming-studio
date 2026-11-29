@@ -331,6 +331,82 @@ function freeRealismId(root, lookId, taken) {
   return null;
 }
 
+/** The effects of a layer that belong to no look (the user's own), the shared rule of realismScene and setSceneLook. */
+export function ownEffects(l, looks = loadLooks()) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const anyLook = [REALISM_EFFECTS, ...looks.map((x) => x.effects)].flat();
+  const userLut = (e) => e.type === 'lut' && e.file?.base === USER_BASE && /^user-[^/\\]*\.cube$/.test(e.file?.rel ?? '');
+  return (l.effects ?? []).filter((e) => !userLut(e) && !anyLook.some((x) => same(x, e)));
+}
+
+/** The game layers of a scene (the capture layer of the game device and every duplicate of it). */
+export function gameLayers(doc, s) {
+  const games = gameDevices(doc);
+  const byId = new Map(allLayers(doc).map(({ layer: l }) => [l.id, l]));
+  const showsGame = (l) => {
+    const real = l.type === 'duplicate' ? byId.get(l.source?.layer) : l;
+    return real?.type === 'capture' && games.has(real.source?.device);
+  };
+  return s.layers.filter(showsGame);
+}
+
+/** The look a scene shows now: the look whose LUT is on its game layers, else null (no look). */
+export function sceneLook(doc, sceneId, looks = loadLooks()) {
+  const s = doc.scenes.find((x) => x.id === sceneId);
+  if (!s) return null;
+  const lut = (lk) => JSON.stringify(lk.effects[0]);
+  for (const l of gameLayers(doc, s)) {
+    for (const e of l.effects ?? []) {
+      const hit = looks.find((lk) => lut(lk) === JSON.stringify(e));
+      if (hit) return hit.id;
+    }
+  }
+  return null;
+}
+
+// ---- Scene look (release 1.0 phase 1, D454): a look is a setting of one scene, not a copy of it. setSceneLook puts the
+// look's effects on the game layers of the scene itself (same fitting as realismScene: the layer's own effects stay,
+// the effects of any other look are taken off first). look null or "none" takes every look off. The scene's own
+// transition is not changed. -> { project, scene, layers (the changed layers), graded, look, dropped } or { error }.
+export function setSceneLook(doc, { scene, look } = {}, looks = loadLooks()) {
+  const none = look === null || look === undefined || look === 'none';
+  const lk = none ? null : looks.find((x) => x.id === look);
+  if (!none && !lk) return { error: 'unknown-look' };
+  const s = doc.scenes.find((x) => x.id === scene);
+  if (!s) return { error: 'unknown-scene' };
+  const graded = gameLayers(doc, s);
+  if (!graded.length) return { error: 'no-game-capture' };
+  const fitted = [];
+  const droppedAll = [];
+  for (const l of graded) {
+    const own = ownEffects(l, looks);
+    let effects = [];
+    if (lk) {
+      const backdrop = own.some((e) => e.type === 'blur');
+      effects = lk.effects.filter((e) => !backdrop || lk.backdrop.includes(e.type)).map((e) => structuredClone(e));
+      for (const type of DROP_ORDER) {
+        while (own.length + effects.length > MAX_EFFECTS) {
+          const i = effects.findIndex((e) => e.type === type);
+          if (i < 0) break;
+          effects.splice(i, 1);
+          if (!droppedAll.includes(type)) droppedAll.push(type);
+        }
+      }
+      if (own.length + effects.length > MAX_EFFECTS) return { error: 'too-many-effects', layer: l.id };
+    }
+    fitted.push({ id: l.id, effects: [...own, ...effects] });
+  }
+  const project = structuredClone(doc);
+  const ps = project.scenes.find((x) => x.id === scene);
+  const changed = [];
+  for (const f of fitted) {
+    const l = ps.layers.find((x) => x.id === f.id);
+    if (f.effects.length) l.effects = f.effects; else delete l.effects;
+    changed.push(l);
+  }
+  return checked(project, { scene: ps, layers: changed, graded: changed.map((l) => l.id), look: lk ? lk.id : null, dropped: droppedAll });
+}
+
 export function realismScene(doc, { scene, look = DEFAULT_LOOK } = {}, looks = loadLooks()) {
   const lk = looks.find((x) => x.id === look);
   if (!lk) return { error: 'unknown-look' };
