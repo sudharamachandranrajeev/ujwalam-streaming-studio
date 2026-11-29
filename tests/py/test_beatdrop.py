@@ -931,6 +931,17 @@ class FootageFlashTests(unittest.TestCase):
         self.assertEqual(per[0], [])
         self.assertEqual(per[26], [10], "the slowed piece's frame 2 shows at output frame 6 + 4")
 
+    def test_v_fill_background_is_smoothed_for_beatdrop_only(self):
+        import beatdrop  # noqa: PLC0415
+        import clip_render  # noqa: PLC0415
+        layouts = {"layouts": [{"id": "blurred-fill", "kind": "fill", "blur": 24}]}
+        cfg = {"vertical": {"on": True, "layout": "v-canvas", "fallback": "blurred-fill", "bgSmoothFrames": 12,
+                            "frame": {"width": 1080, "height": 1920}}}
+        v = beatdrop.vertical_source(cfg, layouts, "h.mkv", {"width": 1920, "height": 1080})
+        self.assertIn("tmix=frames=12", clip_render.layout_graph(v["layout"], 1920, 1080, 1080, 1920))
+        self.assertNotIn("tmix", clip_render.layout_graph(layouts["layouts"][0], 1920, 1080, 1080, 1920),
+                         "the shared layout (live clips) is unchanged")
+
     def test_guard_swaps_a_piece_with_flashing_footage(self):
         import beatdrop  # noqa: PLC0415
         from unittest import mock  # noqa: PLC0415

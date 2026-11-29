@@ -1156,7 +1156,10 @@ def vertical_source(cfg, layouts, h_path, h_info, v_path=None, v_info=None, fram
     if lid not in by_id:
         raise ClipError(f"beatdrop: the V layout {lid} is not in the clip layouts")
     info = v_info if use_v else h_info
-    return {"src": v_path if use_v else h_path, "layout": by_id[lid], "iw": int(info["width"]),
+    lay = dict(by_id[lid])
+    if lay.get("kind") == "fill" and vc.get("bgSmoothFrames"):
+        lay["bgSmoothFrames"] = int(vc["bgSmoothFrames"])
+    return {"src": v_path if use_v else h_path, "layout": lay, "iw": int(info["width"]),
             "ih": int(info["height"]), "frame": dict(frame or vc["frame"]),
             "audio_tracks": 1 if info.get("has_audio") else 0}
 
