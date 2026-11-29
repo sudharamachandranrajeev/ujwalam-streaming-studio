@@ -1202,7 +1202,7 @@ json::Value Outputs::build(const json::Value &params)
 				s_opt("preset", "p5");
 				s_opt("tune", "hq");
 				s_opt("profile", r.codec == "h264" ? "high" : "main");
-				s_opt("multipass", "qres");
+				s_opt("multipass", "disabled"); // D454: one pass on live rungs (qres cost encode time per frame)
 				obs_data_set_int(es, "bf", o.find("bf") ? o.find("bf")->as_int() : 2);
 				if (const json::Value *la = o.find("lookahead"))
 					obs_data_set_bool(es, "lookahead", la->as_bool());

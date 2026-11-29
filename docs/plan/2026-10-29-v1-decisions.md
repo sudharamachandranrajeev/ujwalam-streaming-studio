@@ -3335,3 +3335,23 @@ flags file that cannot be read gives one log line. Facebook on a rung of its own
 says "Adds one more video encode (no Twitch or Kick output to share)" in its summary and in the Edit output window.
 `GET ui/api/golive/extras` reads the Facebook status and the Instagram key file only for an output that exists, or
 for the one the Edit output window asks about (`?for=facebook|instagram`).
+
+## D454 — Release 1.0 phase 1: smooth stream (2026-11-29)
+
+Status: built; loopback-verified (headless, devices off); not yet used on a real stream.
+1. YouTube at its real size: H 1920x1080p60 17 Mbps, portrait 1080x1920. NVENC runs one pass (`multipass: disabled`
+   in every planned NVENC rung; the host default also moved from `qres` to `disabled`, effective after the next host
+   build). Preset stays p5 (balanced): at 1080p it measured 0 % skipped, so p4 was not needed. Encoder session limits
+   are still probed, never hardcoded. The user's setup is moved once (`stream-size-migrate.mjs`, marker
+   `outputs/stream-size-migrated.json` with the old values, one log line, changelog line): a main output above 1080p
+   becomes 1080p at the recommended bitrate; a portrait size above 1080x1920 is removed (falls back to 1080x1920); the
+   portrait bitrate is capped at the main one. A setup the checks refuse is left as it is, without a marker.
+2. A look is a setting of one scene: scene menu > Look (No look first) changes that scene's game layers in place
+   (`setSceneLook`, same fitting as the realism copy). The chosen look is read from the effects, not stored (the scene
+   schema allows no extra key). Scenes panel "Merge look copies into one scene" (`scenes.mergeLooks`): copies
+   `<scene>-<look>[-n]` are removed; an active copy hands its look to the main scene. The project file is copied to
+   `projects/_old/<name>.before-look-merge-<stamp>.json` first (409 `backup-failed` if that fails). The panel lists
+   every difference that would be lost (layers, order, transition, music). Never run on its own or at update.
+3. Lag pause (`lag-pause.mjs`, values in `data/outputs/guard/lag-pause.json`, unverified): while live, a
+   render-lagged or encode-skipped share above 1 % over 10 s stops the live clipper and the face worker; they start
+   again after 60 s under 0.2 %, or at once when the stream ends. Live clips shows "paused while the stream catches up".

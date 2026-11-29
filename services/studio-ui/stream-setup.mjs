@@ -237,12 +237,15 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
   const cv = { H: canvases?.H ?? { w: main.w, h: main.h }, V: canvases?.V ?? options.portrait };
   const q = options.qualityPresets.find((x) => x.id === v.quality);
   const encoder = v.hardware ? 'nvenc' : 'x264';
+  // D454 (release 1.0 phase 1): live rungs encode in one pass. Two-pass (qres) cost encode time on every frame of three
+  // NVENC rungs on the laptop GPU (stream of 2026-11-28: 25-33 % of frames skipped for encoding lag).
+  const encOpts = encoder === 'nvenc' ? { preset: q[encoder], multipass: 'disabled' } : { preset: q[encoder] };
   // upscale (D378, always on from D385): every rung may be larger than its canvas; the validator and the host still
   // refuse one that changes the canvas aspect ratio. The launcher plans without the project's canvas sizes, so the
   // mark goes on every rung, not only on those larger than the sizes known here.
   const rung = (id, canvas, w, h, bitrate) => ({
     id, canvas, w, h, fps: v.fps, codec: options.codec, bitrate, rc: options.rateControl, gop_sec: options.keyframeSec, encoder,
-    encoderOptions: { preset: q[encoder] }, ...(upscale ? { upscale: true } : {})
+    encoderOptions: { ...encOpts }, ...(upscale ? { upscale: true } : {})
   });
   const included = setup.outputs.filter((o) => setup.canvasMode === 'multi' || o.canvas === 'H');
   const shared = (o) => options.platforms.some((p) => p.id === o.platform && p.sharedStream === true);
@@ -269,7 +272,7 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
     const addon = o.platform === 'facebook' ? loadFacebookAddon() : instagramAddon();
     const base = { canvases: canvasList, encoders: [...encoders], audio, sinks };
     const r = o.platform === 'facebook' ? addFacebook(base, { platforms, addon }) : addInstagram(base, { platforms, addon });
-    const next = r.config.encoders.map((e) => (e.id === r.rung && !r.reused ? { ...e, encoder, encoderOptions: { preset: q[encoder] } } : e));
+    const next = r.config.encoders.map((e) => (e.id === r.rung && !r.reused ? { ...e, encoder, encoderOptions: { ...encOpts } } : e));
     encoders.splice(0, encoders.length, ...next);
     sinks = r.config.sinks;
     targets[addon.sink.id] = { ...addon.target };

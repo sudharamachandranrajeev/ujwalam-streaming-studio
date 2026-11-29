@@ -207,7 +207,7 @@ void Outputs::replay_attach_locked()
 			if (nv) {
 				obs_data_set_string(es, "preset", "p5");
 				obs_data_set_string(es, "tune", "hq");
-				obs_data_set_string(es, "multipass", "qres");
+				obs_data_set_string(es, "multipass", "disabled"); // D454: one pass, as the live rungs
 				obs_data_set_int(es, "bf", 2);
 			} else {
 				obs_data_set_string(es, "preset", "veryfast");

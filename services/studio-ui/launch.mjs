@@ -122,6 +122,7 @@ import { writeTaskFile } from './tasks.mjs';
 import { loadAddon as instagramAddon } from '../outputs/instagram.mjs';
 import { loadFacebookAddon } from '../outputs/facebook.mjs';
 import { migrateLiveExtras } from './live-extras-migrate.mjs';
+import { migrateStreamSize } from './stream-size-migrate.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
 import { GUARD_ABORT_EXIT, LIVE_TEST_BUDGET, loadBudget, MAX_TEST_MINUTES, parseMinutes, parseSinkMinutes, runGuard } from './live-guard.mjs';
@@ -1510,6 +1511,8 @@ export async function main(argv = process.argv.slice(2)) {
       if (!file) return { file: null, planned: null };
       return { file, planned: planFile(file, { allowLive: false }) };
     };
+    // D454 (before the plan is made): YouTube at its real size (1080p, portrait 1080x1920), once per data folder (marker outputs/stream-size-migrated.json)
+    try { migrateStreamSize(dataDir, { log: (l) => console.log(`[studio] ${l}`) }); } catch (e) { console.log(`[studio] WARNING: stream size not moved to 1080p (${String(e?.message ?? 'error').slice(0, 120)})`); }
     let planPath = null, planned = null;
     try {
       // D453: Facebook and Instagram are outputs of Settings > Stream; the old facebook-live / instagram-live flags are
