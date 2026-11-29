@@ -940,7 +940,10 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                     # net; when it still fires (flashes in the footage), plan again with one flash per second fewer
                     # and render once more instead of dropping the montage
                     first = dict(res.get("flash") or {}, reason=res["reason"])
-                    tight = replan_config(cfg)
+                    tight = replan_config(cfg, [first.get("worstWindowStartSec"),
+                                                (res.get("v") or {}).get("flash", {}).get("worstWindowStartSec")
+                                                if not ((res.get("v") or {}).get("flash") or {}).get("pass", True)
+                                                else None])
                     _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                                  frame, style, seed_parts, live, audio_tracks, max_sec, tight, measure, poll_sec,
                                  started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
@@ -1185,17 +1188,18 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
         else:
             tried.add(i)
     smoothed = 0
-    if worst > limit - 1:  # still flashing: smooth the footage flicker only where a 1 s window is over (tmix)
-        spans = busy_spans(per, fps, limit - 1)
+    forced = [tuple(x) for x in fl.get("smoothAt") or []]  # where the last render's check measured over the limit
+    if worst > limit - 1 or forced:  # still flashing: smooth the footage flicker only where a 1 s window is over (tmix)
+        spans = sorted(busy_spans(per, fps, limit - 1) + forced)
         base = [e for e in pl["effects"] if e["fn"] != "footage-smooth"]
         for n in fl.get("smoothFrames") or []:
             cand = dict(pl, effects=base + [{"fn": "footage-smooth", "at": a, "end": b, "params": {"frames": int(n)}}
                                             for a, b in spans])
             cper = footage_scan(cand, scan_c, fl)
             csc, cworst, cregion = score(cper)
-            if csc < sc:
+            if csc < sc or (forced and csc <= sc):
                 pl, per, sc, worst, region, smoothed = cand, cper, csc, cworst, cregion, int(n)
-            if worst <= limit - 1:
+            if worst <= limit - 1 and not forced:
                 break
     effects = [e for e in pl["effects"] if e["fn"] != "cut-soften"]
     cuts = [dict(c) for c in pl.get("cuts") or []]
@@ -1216,12 +1220,15 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
 REPLAN_REASON = "flash limit: the rendered montage measures"
 
 
-def replan_config(cfg):
-    """cfg with the plan's flash budget two transitions (one flash per second) lower, never below 0."""
+def replan_config(cfg, worst=()):
+    """cfg with the plan's flash budget two transitions (one flash per second) lower, never below 0. worst: the start
+    (s) of each 1 s window the rendered file's check measured over the limit; the footage there is smoothed in the new
+    plan (flash.smoothAt), because the render, not the scan, is the judge."""
     import copy  # noqa: PLC0415
     tight = copy.deepcopy(cfg)
     fl = tight["flash"]
     fl["plannedTransitionsPerSec"] = max(0, planned_budget(fl) - 2)
+    fl["smoothAt"] = [[round(max(0.0, float(a) - 0.1), 4), round(float(a) + 1.1, 4)] for a in worst if a is not None]
     return tight
 
 
@@ -1405,7 +1412,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         reason = f"flash not measured ({e}): not published"
     else:
         res["flash"] = {"peakFlashesPerSecond": m.get("peakFlashesPerSecond"), "limit": m.get("limit"),
-                        "pass": bool(m.get("pass"))}
+                        "pass": bool(m.get("pass")), "worstWindowStartSec": m.get("worstWindowStartSec")}
         reason = None
         if not m.get("pass") or float(m.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]):
             reason = (f"flash limit: the rendered montage measures {m.get('peakFlashesPerSecond')} flashes/s "
@@ -1428,7 +1435,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             res["v"]["reason"] = f"V flash not measured ({e}): not published"
         else:
             res["v"]["flash"] = {"peakFlashesPerSecond": mv.get("peakFlashesPerSecond"), "limit": mv.get("limit"),
-                                 "pass": bool(mv.get("pass"))}
+                                 "pass": bool(mv.get("pass")), "worstWindowStartSec": mv.get("worstWindowStartSec")}
             if not mv.get("pass") or float(mv.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]):
                 res["v"]["reason"] = (f"flash limit: the V file measures {mv.get('peakFlashesPerSecond')} flashes/s "
                                       f"(limit {float(fl['maxPerSec']):g}): not published")

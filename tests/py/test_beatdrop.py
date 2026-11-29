@@ -997,6 +997,21 @@ class FootageFlashTests(unittest.TestCase):
         g = bfx.graph(sm, {"width": 160, "height": 90})
         self.assertIn(f"tmix=frames={sm[0]['params']['frames']}:enable=", g)
 
+    def test_replan_smooths_where_the_render_failed(self):
+        """The render's check is the judge: a window it measured over the limit is smoothed in the new plan even when
+        the scan saw it as calm."""
+        import beatdrop  # noqa: PLC0415
+        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4,
+                         "cutDelta": 0.1, "darkerBelow": 0.8, "smoothFrames": [3, 4, 6]}}
+        tight = beatdrop.replan_config(cfg, [2.0, None])
+        self.assertEqual(tight["flash"]["smoothAt"], [[1.9, 3.1]])
+        self.assertNotIn("smoothAt", cfg["flash"])
+        pl = {"fps": 60, "pieces": [{"src": {"start": 0.0, "end": 4.0}, "speed": 1.0, "outStart": 0,
+                                     "outFrames": 240}], "effects": [], "cuts": [], "log": []}
+        out, _ = beatdrop.footage_guard(pl, lambda a, d: [[0.4] * 240 for _ in range(26)], tight)
+        sm = [e for e in out["effects"] if e["fn"] == "footage-smooth"]
+        self.assertEqual([(e["at"], e["end"], e["params"]["frames"]) for e in sm], [(1.9, 3.1, 6)])
+
     def test_grade_is_light_by_default(self):
         """The default BeatDrop grade must not tint the game: beatdrop.json effectParams over the presets."""
         import beatdrop  # noqa: PLC0415
