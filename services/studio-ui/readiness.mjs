@@ -33,9 +33,11 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statfsSync } from 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { systemTool } from '../event-core/config.mjs';
+import { effectiveSettings } from '../event-core/spoken-chat-settings.mjs';
 import { loadPlatforms } from '../outputs/validate.mjs';
 import { liveSchemesOf } from '../../app/host/lib/outputs-plan.mjs';
 import { isHostError } from './backends.mjs';
+import { keySizeLabel, missingSizeKeyText } from './stream-setup.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const READINESS_FLAG = 'readiness';
@@ -212,7 +214,8 @@ async function checkCredentials(ctx) {
   if (live.length) {
     for (const s of live) {
       const label = sinkLabel(s);
-      if (s.keyRef && s.keyPresent !== true) { problems.push(`${label}: stream key not found in Windows Credential Manager`); continue; }
+      // D454: YouTube keeps one key per size; after a size change the key for the new size may not be pasted yet
+      if (s.keyRef && s.keyPresent !== true) { problems.push(s.platform === 'youtube' ? `${label}: ${missingSizeKeyText(keySizeLabel(s.keyRef))}` : `${label}: stream key not found in Windows Credential Manager`); continue; }
       if (s.bandwidthTest === true) warns.push(`${label}: Twitch bandwidth test is on, viewers will not see this stream`);
       if (s.urlRef) {
         if (s.urlPresent !== true) { problems.push(`${label}: server address not found in Windows Credential Manager`); continue; }
@@ -286,19 +289,36 @@ async function checkEncoders(ctx) {
   return item('encoders', fail.length ? 'fail' : 'warn', msg);
 }
 
+const spokenSettings = (dataDir) => {
+  if (typeof dataDir !== 'string') return null;
+  try { return effectiveSettings(dataDir); } catch { return null; }
+};
+const spokenChatOn = (dataDir) => { const s = spokenSettings(dataDir); return s?.enabled === true && s.muted !== true; };
+
 async function checkStreamerbot(ctx) {
   const port = ctx.botPorts.streamerbot;
   const answering = port ? await ctx.tcp(port, ctx.config.bots.tcpTimeoutMs) : false;
   const sb = ctx.coreStatus?.streamerbot?.state ?? null;
   if (sb === 'connected') return item('streamerbot', 'pass', 'Connected (chat and alerts come in).');
   if (answering) return item('streamerbot', 'warn', `Streamer.bot answers but the event core is not connected to it (${sb ?? 'no connection'}): chat and alerts will not reach Ujwalam.`);
+  // R1 phase 5 (user 2026-11-29: not sure Streamer.bot was open on 28 Nov): with spoken chat on, say what it costs.
+  // A warning only: it never blocks going live. The port is the one in effect (Settings > Chat & bots / profile).
+  if (spokenChatOn(ctx.dataDir)) return item('streamerbot', 'warn', `Streamer.bot isn't reachable, so chat won't be read out. Open Streamer.bot and turn on its WebSocket Server (port ${port ?? 'not set'}).`);
   return item('streamerbot', 'warn', 'Streamer.bot does not answer. Chat feedback, alerts and Kick need it.');
 }
 
 async function checkSpeakerbot(ctx) {
   const port = ctx.botPorts.speakerbot;
   const answering = port ? await ctx.tcp(port, ctx.config.bots.tcpTimeoutMs) : false;
-  return answering ? item('speakerbot', 'pass', 'Speaker.bot answers.') : item('speakerbot', 'warn', 'Speaker.bot does not answer: the spoken test announcement will not play.');
+  if (!answering) return item('speakerbot', 'warn', 'Speaker.bot does not answer: the spoken test announcement will not play.');
+  // 2026-11-29 stream: Ujwalam's link to Speaker.bot 0.1.5 was open, yet nothing it sent was spoken; every line that was
+  // spoken carried a voice alias. Speak without "voice" is undocumented, so with spoken chat on and no voice name set,
+  // say so (a warning only, never blocks).
+  const s = spokenSettings(ctx.dataDir);
+  if (s?.enabled === true && s.muted !== true && !(typeof s.voice === 'string' && s.voice.trim())) {
+    return item('speakerbot', 'warn', 'Speaker.bot answers, but spoken chat has no voice name, and Speaker.bot may stay silent. Type the voice name you use in Speaker.bot in Settings > Chat, then click Test spoken chat.');
+  }
+  return item('speakerbot', 'pass', 'Speaker.bot answers.');
 }
 
 async function checkLoopback(ctx) {

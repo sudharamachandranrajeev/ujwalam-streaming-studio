@@ -56,7 +56,8 @@ import { createFeedback } from './feedback.mjs';
 import { createLearningStore } from '../learning/store.mjs';
 import { createReview } from '../learning/review.mjs';
 import { UNDOABLE, afterOf, beforeOf, createEditHistory, paramsOf } from './edit-history.mjs';
-import { addLayer, addScene, duplicateLayer, duplicateScene, moveLayer, realismScene, removeLayer, removeScene, renameLayer, renameScene } from '../project/structure.mjs';
+import { planLookMerge, mergeLookCopies } from '../project/look-merge.mjs';
+import { addLayer, addScene, duplicateLayer, duplicateScene, moveLayer, realismScene, sceneLook, setSceneLook, removeLayer, removeScene, renameLayer, renameScene } from '../project/structure.mjs';
 import { LOOKS_DIR, loadLooks, lookSummary, userLooksDir } from '../project/looks.mjs';
 import { listAssets } from './assets.mjs';
 import { loadProject, saveProject } from '../project/store.mjs';
@@ -69,7 +70,7 @@ import { createReelStyles } from './reel-styles.mjs';
 import { createUserLooks } from './user-looks.mjs';
 import { createMontageMusic } from './montage-music.mjs';
 import { createBeatdropReview } from './beatdrop-review.mjs';
-import { clipsFolder, guideOnly, lookInfo, lookOverrideProblems, montageMusicInfo, readSettings, REEL_STYLE_TYPES, reelHookInfo, reelLengthInfo, reelTransitionInfo, SETTINGS_FILE, settingsProblems, writeSettings } from './user-settings.mjs';
+import { clipsFolder, EDIT_TYPES, guideOnly, lookInfo, lookOverrideProblems, montageMusicInfo, readSettings, realismDefault, reelHookInfo, reelLengthInfo, reelTransitionInfo, SETTINGS_FILE, settingsProblems, slowMotionInfo, writeSettings } from './user-settings.mjs';
 import { NEXT_START, TASKS_CONFIG, TASK_CONTROLS, createTasks, currentClipTaskIds, loadTaskConfig, parseTaskConfig, readTaskFiles, writeTaskControl, writeTaskFile } from './tasks.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../common/data-reload.mjs';
 import { READINESS_FLAG, createReadiness, diskFreeBytes, lastCiPass, listProcessNames, loadReadinessConfig, logOverride, planTargets, readinessSummary } from './readiness.mjs';
@@ -96,13 +97,25 @@ import { createSceneBuilderRoutes } from './scene-builder-routes.mjs';
 import { addLayerParams, createSceneInHost } from './scene-layers.mjs';
 import { DEFAULT_PRESETS_DIR, createAudioRoutes, sameDeviceRows } from './audio-routes.mjs';
 import { createSpokenChatRoutes } from './spoken-chat-routes.mjs';
+import { createVoiceRoutes } from './voice-routes.mjs';
 import { createMusicRoutes } from './music-routes.mjs';
 import { libraryDirOf } from '../project/scene-music.mjs';
 import { createDeviceRoutes } from './device-routes.mjs';
-import { connectTargets, readSetup } from './stream-setup.mjs';
+import { connectTargets, missingSizeKeys, readSetup } from './stream-setup.mjs';
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
+
+// Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
+let helpCache = null;
+export const helpTopics = () => {
+  if (helpCache) return helpCache;
+  try {
+    const d = JSON.parse(readFileSync(path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'), 'data', 'help', 'topics.json'), 'utf8'));
+    helpCache = { topics: Array.isArray(d.topics) ? d.topics : [] };
+  } catch { return { topics: [] }; }
+  return helpCache;
+};
 
 // Scene transition types and easing curves (D327 TR1, data/transitions/easing.json), read once.
 let easingCache = null;
@@ -267,13 +280,23 @@ export const REALISM_FLAG = 'realism-look';
 /** RL4 (D445): what Settings > Clips > Clip look > Realism look offers: the looks (data/looks) and the reel types. */
 // RL5: with a data folder the user's own looks (<data>/looks) come after the built-in ones
 export const allLooks = (dataDir) => loadLooks(LOOKS_DIR, typeof dataDir === 'string' ? userLooksDir(dataDir) : null);
-export const realismLookInfo = (dataDir) => ({ looks: allLooks(dataDir).map(lookSummary), types: [...REEL_STYLE_TYPES] });
-const FREE_STRUCTURE_OPS = ['scene.add', 'layer.add', 'layer.duplicate', 'layer.rename', 'scene.duplicate', 'scene.rename', 'layer.remove', 'layer.move', 'scene.realism'];
+/** D454: a copy of the project file in projects/_old/<name>.<why>-<stamp>.json (never deleted); returns its path. */
+export function backupProjectFile(file, why) {
+  const dir = path.join(path.dirname(file), '_old');
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
+  const out = path.join(dir, `${path.basename(file, '.json')}.${why}-${stamp}.json`);
+  writeFileSync(out, readFileSync(file));
+  return out;
+}
+// D459: every edit type, and the default a type with nothing saved gets (data/clip/reel-edit-defaults.json)
+export const realismLookInfo = (dataDir) => ({ looks: allLooks(dataDir).map(lookSummary), types: [...EDIT_TYPES], defaults: realismDefault() });
+const FREE_STRUCTURE_OPS = ['scene.add', 'layer.add', 'layer.duplicate', 'layer.rename', 'scene.duplicate', 'scene.rename', 'layer.remove', 'layer.move', 'scene.realism', 'scene.look', 'scenes.mergeLooks'];
 const STRUCTURE_OPS = ['scene.add', 'scene.remove', 'layer.add', 'layer.remove', 'layer.move', ...FREE_STRUCTURE_OPS];
 /** Host calls that start a stream or a recording: refused while Ujwalam is closing (closing lock, D311 proposed). */
 const START_METHODS = new Set(['stream.start', 'record.start']);
 const STRUCTURE_KEYS = { 'scene.add': ['name'], 'scene.remove': ['scene'], 'layer.add': ['scene', 'kind', 'of', 'color', 'text', 'device', 'overlay', 'file', 'display', 'window', 'match'], 'layer.remove': ['scene', 'layer'], 'layer.move': ['scene', 'layer', 'canvas', 'direction', 'target', 'place'],
-  'layer.duplicate': ['scene', 'layer'], 'layer.rename': ['scene', 'layer', 'name'], 'scene.duplicate': ['scene'], 'scene.rename': ['scene', 'name'], 'scene.realism': ['scene', 'look'] };
+  'layer.duplicate': ['scene', 'layer'], 'layer.rename': ['scene', 'layer', 'name'], 'scene.duplicate': ['scene'], 'scene.rename': ['scene', 'name'], 'scene.realism': ['scene', 'look'], 'scene.look': ['scene', 'look'], 'scenes.mergeLooks': [] };
 const BOT_SCHEMA = { bot: { type: 'enum', values: BOTS, required: true } };
 const POST_ERR = { 'unknown-post': 404, 'over-limit': 409, 'unresolved-placeholders': 409, 'empty-title': 409, 'video-changed': 409, 'already-uploaded': 409 };
 const YT_ERR = { 'unknown-post': 404, 'not-approved': 409, 'video-changed': 409, 'over-limit': 409, 'unresolved-placeholders': 409, 'already-uploaded': 409, 'stream-active': 409, 'not-uploaded': 409, 'video-missing': 409, 'status-not-permitted': 403 };
@@ -1444,7 +1467,7 @@ export function createStudioServer(opts) {
   async function structureEdit(res, body) {
     if (!isPlain(body) || !STRUCTURE_OPS.includes(body.op)) return json(res, 400, { error: 'bad-params' });
     if (!FREE_STRUCTURE_OPS.includes(body.op) && (!flags || !flags.isOn(SCENE_EDIT_FLAG))) return json(res, 404, { error: 'scene-edit-off' });
-    if (body.op === 'scene.realism' && (!flags || !flags.isOn(REALISM_FLAG))) return json(res, 404, { error: 'realism-look-off' });
+    if ((body.op === 'scene.realism' || body.op === 'scene.look') && (!flags || !flags.isOn(REALISM_FLAG))) return json(res, 404, { error: 'realism-look-off' });
     const file = projectSync?.status?.().file;
     if (typeof file !== 'string') return json(res, 409, { error: 'no-project-file' });
     if (!isPlain(body) || !STRUCTURE_OPS.includes(body.op) || Object.keys(body).some((k) => k !== 'op' && !STRUCTURE_KEYS[body.op].includes(k))) return json(res, 400, { error: 'bad-params' });
@@ -1468,7 +1491,14 @@ export function createStudioServer(opts) {
       : op === 'layer.add' ? addLayer(doc, body) : op === 'layer.move' ? moveLayer(doc, body)
       : op === 'layer.duplicate' ? duplicateLayer(doc, body) : op === 'layer.rename' ? renameLayer(doc, body)
       : op === 'scene.duplicate' ? duplicateScene(doc, body) : op === 'scene.rename' ? renameScene(doc, body)
-      : op === 'scene.realism' ? realismScene(doc, body, allLooks(opts.dataDir)) : removeLayer(doc, body);
+      : op === 'scene.realism' ? realismScene(doc, body, allLooks(opts.dataDir))
+      : op === 'scene.look' ? setSceneLook(doc, body, allLooks(opts.dataDir))
+      : op === 'scenes.mergeLooks' ? mergeLookCopies(doc, allLooks(opts.dataDir)) : removeLayer(doc, body);
+    // D454: the look merge removes scenes: the project file is copied to projects/_old/ first (never a silent change)
+    let backup = null;
+    if (op === 'scenes.mergeLooks') {
+      if (!r.error) try { backup = backupProjectFile(file, 'before-look-merge'); } catch { return json(res, 409, { error: 'backup-failed' }); }
+    }
     if (r.error) return json(res, 409, { error: r.error, ...(r.errors ? { detail: r.errors.map((e) => `${e.path}: ${e.message}`).join('; ').slice(0, 300) } : {}) });
     const canvases = doc.canvases.map((c) => c.id.toUpperCase());
     let waiting = null; // a capture layer added while its device is not connected: the host's plain sentence (D329)
@@ -1492,6 +1522,24 @@ export function createStudioServer(opts) {
         const made = await createSceneInHost(host, { project: r.project, scene: { id: r.scene.id, name: r.scene.name, layers: r.layers }, canvases });
         later = made.later;
         if (made.notes.length) note = made.notes[0];
+      } else if (op === 'scene.look') {
+        // a layer the host has not built (its device is off) takes the saved effects when it is built: not an error
+        for (const l of r.layers) await host.call('layers.setEffects', { scene: body.scene, layer: l.id, effects: l.effects ?? [] }).catch(() => later.push(l.id));
+      } else if (op === 'scenes.mergeLooks') {
+        if (r.look) {
+          for (const l of r.look.layers) await host.call('layers.setEffects', { scene: r.look.scene, layer: l.id, effects: l.effects }).catch(() => later.push(l.id));
+        }
+        // D454 review: a host refusal midway never leaves the file behind the host: every step is tried, the merged project
+        // is saved anyway (the host takes the scenes from the file at its next load) and the user is told what is left
+        const left = [];
+        if (doc.activeScene !== r.project.activeScene) {
+          for (const canvas of canvases) await host.call('scenes.activate', { scene: r.project.activeScene, canvas: canvas.toLowerCase() }).catch(() => left.push('switch'));
+        }
+        for (const id of r.removed) await host.call('scenes.remove', { scene: id }).catch(() => left.push(id));
+        if (left.length) {
+          const n = left.filter((x) => x !== 'switch').length;
+          note = `Merged and saved, but the studio engine did not ${n ? `remove ${n} look cop${n === 1 ? 'y' : 'ies'}` : 'switch to the merged scene'} yet; restart Ujwalam to finish. Backup: ${path.basename(backup ?? '')} in projects/_old.`;
+        }
       } else if (op === 'layer.rename' || op === 'scene.rename') {
         // The host has no rename call: it takes the name from the saved project at its next load. Until then the lists
         // below carry the new name (renamed), so the studio shows it at once.
@@ -1506,7 +1554,7 @@ export function createStudioServer(opts) {
     history.clear();
     broadcast('edits', history.state());
     broadcast('layers', { source: 'structure', edit: { op, scene: r.scene?.id ?? body.scene, layer: r.layer?.id ?? body.layer ?? null } });
-    return json(res, 200, { ok: true, op, ...(r.scene ? { scene: { id: r.scene.id, name: r.scene.name } } : {}), ...(r.layer ? { layer: { id: r.layer.id, name: r.layer.name, type: r.layer.type } } : {}), ...(waiting ? { waiting } : {}), ...(note ? { note } : {}), ...(r.graded ? { graded: r.graded.length } : {}), ...(r.look ? { look: r.look } : {}), ...(r.dropped?.length ? { dropped: r.dropped } : {}), ...(later.length ? { later: later.length } : {}), saved });
+    return json(res, 200, { ok: true, op, ...(r.scene ? { scene: { id: r.scene.id, name: r.scene.name } } : {}), ...(r.layer ? { layer: { id: r.layer.id, name: r.layer.name, type: r.layer.type } } : {}), ...(waiting ? { waiting } : {}), ...(note ? { note } : {}), ...(r.graded ? { graded: r.graded.length } : {}), ...(r.look !== undefined ? { look: op === 'scenes.mergeLooks' ? (r.look?.look ?? null) : r.look } : {}), ...(r.removed ? { removed: r.removed.length } : {}), ...(backup ? { backup: path.basename(backup) } : {}), ...(r.dropped?.length ? { dropped: r.dropped } : {}), ...(later.length ? { later: later.length } : {}), saved });
   }
   // B7 (2026-11-18): a capture layer's own sound whose card's audio input is in the mix already carries sameAs (the name
   // of that sound), so the studio shows it once instead of offering it twice. The project file is read only for this.
@@ -1595,6 +1643,9 @@ export function createStudioServer(opts) {
     speakerbotExe: () => (opts.botConfig ?? (() => loadBotConfig(opts.profileFile ? { profilePath: opts.profileFile } : {})))()?.speakerbot?.exe ?? null });
   // D450 Spoken chat (spoken-chat-routes.mjs): Settings > Chat toggle, Skip, Mute speech, the Spoken chat strip. No flag.
   const spokenChatRoutes = createSpokenChatRoutes({ dataDir: opts.dataDir, json, audio: audioRoutes, log });
+  // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
+  let voiceTimer = null;
+  const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
   // MU2 scene music (music-routes.mjs): per-scene mood, level and on/off; the library is <dataDir>/music. No flag.
   const musicRoutes = createMusicRoutes({ host, json, projectSync, log, libraryDir: opts.musicDir ?? (typeof opts.dataDir === 'string' ? libraryDirOf(opts.dataDir) : null), moodsDir: opts.moodsDir });
   // Devices that arrive after the start (2026-11-18 bug report): Connect a placeholder layer, Try again (device-routes.mjs).
@@ -1698,6 +1749,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/tasks') return json(res, 200, { tasks: tasks.list() });
     if (req.method === 'GET' && route === '/ui/api/updates') return json(res, 200, { updates: updatesState() });
     if (req.method === 'GET' && route === '/ui/api/flags') return json(res, 200, { flags: flagList() });
+    if (req.method === 'GET' && route === '/ui/api/help') return json(res, 200, helpTopics());
     if (req.method === 'GET' && route === '/ui/api/guide') return json(res, 200, guideData()); // guide (D294 proposed)
     if (req.method === 'GET' && route === '/ui/api/data') { // LU2: each live-reloaded data file (base names only)
       try { rulesSrc.get(); } catch { /* the status says why */ }
@@ -1712,10 +1764,17 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/montage-music') return montageMusic ? json(res, 200, await montageMusic.info()) : json(res, 404, { error: 'no-data-dir' }); // D414
     if (req.method === 'GET' && route === '/ui/api/beatdrop') { if (!beatdropReview) return json(res, 404, { error: 'no-data-dir' }); const r = beatdropReview.info(url.searchParams.get('run') ?? ''); return json(res, r.status, r.body); } // BD7b
     if (req.method === 'GET' && route === '/ui/api/reel-styles') return reelStyles ? json(res, 200, await reelStyles.info()) : json(res, 404, { error: 'no-data-dir' }); // RS3
-    if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir) } : { settings: null });
+    if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir), slowMotion: slowMotionInfo(opts.dataDir) } : { settings: null });
     if (req.method === 'GET' && route === '/ui/api/edits') return json(res, 200, history.state());
     if (req.method === 'GET' && route === '/ui/api/project/structure') return structureChoices(res);
-    // D445: the realism looks for the scene menu's Make realism scene (data/looks; read only, also while live)
+    // D454: what Merge look copies into one scene would change (read only): the copies, their looks, and every difference
+    // from the main scene besides the look, so nothing is dropped without the user seeing it first
+    if (req.method === 'GET' && route === '/ui/api/looks/merge-plan') {
+      const file = projectSync?.status?.().file;
+      if (typeof file !== 'string') return json(res, 409, { error: 'no-project-file' });
+      try { const doc = loadProject(file).project; const looks = allLooks(opts.dataDir); return json(res, 200, { ...planLookMerge(doc, looks), current: Object.fromEntries(doc.scenes.map((s) => [s.id, sceneLook(doc, s.id, looks)])) }); } catch { return json(res, 409, { error: 'project-unreadable' }); }
+    }
+    // D445: the realism looks for the scene menu's Look submenu (data/looks; read only, also while live)
     if (req.method === 'GET' && route === '/ui/api/looks') return json(res, 200, { looks: allLooks(opts.dataDir).map(lookSummary) });
     if (req.method === 'GET' && route === '/ui/api/project/transitions') return transitionChoices(res);
     if (req.method === 'GET' && route === '/ui/api/feedback') return json(res, 200, { moments: feedback.list() });
@@ -1729,7 +1788,13 @@ export function createStudioServer(opts) {
     if (route.startsWith('/ui/api/connect') && !connectOn()) return json(res, 404, { error: 'platform-connect-off' });
     if (req.method === 'GET' && route === '/ui/api/connect') {
       // Presence, scheme and last 4 characters only; never a key, token, address or account name.
-      try { const c = connect(); return json(res, 200, { ...(await c.status({ fresh: url.searchParams.get('fresh') === '1' })), job: c.currentJob() }); } catch (e) { return connectFail(res, e); }
+      try {
+        const c = connect(); const st = await c.status({ fresh: url.searchParams.get('fresh') === '1' });
+        // D454: a YouTube output whose key for the size it streams at is missing (after the move to 1080p): one sentence
+        let sizeKeys = [];
+        try { sizeKeys = missingSizeKeys(readSetup(opts.dataDir).setup, Object.fromEntries((st.outputs ?? []).map((x) => [x.id, x.key?.present === true]))); } catch { sizeKeys = []; }
+        return json(res, 200, { ...st, ...(sizeKeys.length ? { sizeKeys } : {}), job: c.currentJob() });
+      } catch (e) { return connectFail(res, e); }
     }
     if (req.method === 'GET' && route === '/ui/api/youtube/events') return ytEventsRoute(req, res, route, null); // D386
     if (req.method === 'GET' && await setupUpdate.handle('GET', route, res, url)) return undefined; // Update available (2026-11-18)
@@ -1914,6 +1979,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await sceneBuilderRoutes.handle('GET', route, null, res)) return undefined; // Q4 G
     if (req.method === 'GET' && await audioRoutes.handle('GET', route, null, res)) return undefined; // D393 mixer Add audio
     if (req.method === 'GET' && await spokenChatRoutes.handle('GET', route, null, res)) return undefined; // D450 spoken chat
+    if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
     if (req.method === 'GET' && await musicRoutes.handle('GET', route, null, res)) return undefined; // MU2 scene music
     if (req.method !== 'POST') return text(res, 405, 'method-not-allowed');
     // Mutating: Origin == our origin, CSRF header (timing-safe), JSON body.
@@ -1926,6 +1992,7 @@ export function createStudioServer(opts) {
     if (await sceneBuilderRoutes.handle('POST', route, body, res)) return undefined;
     if (await audioRoutes.handle('POST', route, body, res)) return undefined;
     if (await spokenChatRoutes.handle('POST', route, body, res)) return undefined;
+    if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
     if (await musicRoutes.handle('POST', route, body, res)) return undefined;
     if (await deviceRoutes.handle('POST', route, body, res)) return undefined;
 
@@ -2729,6 +2796,8 @@ export function createStudioServer(opts) {
           const p = server.address().port;
           origin = `http://${LOOPBACK}:${p}`; hostHeader = `${LOOPBACK}:${p}`;
           pollTimer = setInterval(tick, limits.statusPollMs); pollTimer.unref();
+          // D458: the saved character voice comes back after a host restart (read-only while the host matches)
+          if (opts.voiceSync !== false) { voiceTimer = setInterval(() => { voiceRoutes.sync().catch(() => {}); }, 5000); voiceTimer.unref(); }
           tick();
           if (opts.watchData !== false) startDataWatch();
           resolve({ port: p, origin });
@@ -2737,6 +2806,7 @@ export function createStudioServer(opts) {
     },
     async close() {
       clearInterval(pollTimer);
+      clearInterval(voiceTimer);
       reelStyles?.close(); // RS3: the preview folder in temp is emptied
       ytControlSvc?.close(); // D388: the YouTube chat readers and their timers
       stopDataWatch?.(); stopDataWatch = null;

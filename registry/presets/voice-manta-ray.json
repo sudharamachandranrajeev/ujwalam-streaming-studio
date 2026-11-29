@@ -1,0 +1,30 @@
+{
+  "id": "voice-manta-ray",
+  "version": "0.1.0",
+  "function": "character-voice",
+  "functionVersion": "^0.1.0",
+  "name": "Manta Ray voice",
+  "params": {
+    "character": "manta-ray",
+    "game": "codm"
+  },
+  "themeOverrides": {},
+  "family": "audio",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "voice-templar",
+    "voice-urban-tracker"
+  ]
+}

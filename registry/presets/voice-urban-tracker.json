@@ -1,0 +1,30 @@
+{
+  "id": "voice-urban-tracker",
+  "version": "0.1.0",
+  "function": "character-voice",
+  "functionVersion": "^0.1.0",
+  "name": "Urban Tracker voice",
+  "params": {
+    "character": "urban-tracker",
+    "game": "codm"
+  },
+  "themeOverrides": {},
+  "family": "audio",
+  "tags": {
+    "motion": "none",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "voice-templar",
+    "voice-manta-ray"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "id": "character-voice",
+  "version": "0.1.0",
+  "category": "sources-camera-audio",
+  "family": "audio",
+  "name": "Character voice",
+  "description": "A voice effect on the mic per game character, made from the user's own voice, processor only (ujw_voice_filter, app/host/src/voice_dsp.h; D458). Stages: high/low-pass, pitch shift (two-grain, 20 ms grain, about 10 ms delay), EQ bands, metal comb, ring modulator, drive, breath, bubbles, radio squelch, compressor, limiter. The chains are data in data/games/<id>/voices.json; a preset names one character. Switches crossfade over 20 ms, also while live.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character"
+      ],
+      "properties": {
+        "character": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        },
+        "game": {
+          "type": "string"
+        }
+      }
+    },
+    "defaults": {
+      "character": "templar",
+      "game": "codm"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 0,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "plugin",
+  "planSection": "4.4"
+}

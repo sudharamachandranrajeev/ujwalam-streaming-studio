@@ -3364,3 +3364,130 @@ shake slid a black margin in (now a mirrored edge), and the V blurred fill flash
 averages it over 0.2 s, vertical.bgSmoothFrames; the shared layout for live clips is unchanged). render.json records
 flashReplan and each file's measured rate. The analysis memory guard counts the job's own growth.
 Evidence: docs/evidence/2026-11-29-r1-phase6b-beatdrop.md.
+## D454 — Release 1.0 phase 1: smooth stream (2026-11-29)
+
+Status: built; loopback-verified (headless, devices off); not yet used on a real stream.
+1. YouTube at its real size: H 1920x1080p60 17 Mbps, portrait 1080x1920. NVENC runs one pass (`multipass: disabled`
+   in every planned NVENC rung; the host default also moved from `qres` to `disabled`, effective after the next host
+   build). Preset stays p5 (balanced): at 1080p it measured 0 % skipped, so p4 was not needed. Encoder session limits
+   are still probed, never hardcoded. The user's setup is moved once (`stream-size-migrate.mjs`, marker
+   `outputs/stream-size-migrated.json` with the old values, one log line, changelog line): a main output above 1080p
+   becomes 1080p at the recommended bitrate; a portrait size above 1080x1920 is removed (falls back to 1080x1920); the
+   portrait bitrate is capped at the main one. A setup the checks refuse is left as it is, without a marker.
+2. A look is a setting of one scene: scene menu > Look (No look first) changes that scene's game layers in place
+   (`setSceneLook`, same fitting as the realism copy). The chosen look is read from the effects, not stored (the scene
+   schema allows no extra key). Scenes panel "Merge look copies into one scene" (`scenes.mergeLooks`): copies
+   `<scene>-<look>[-n]` are removed; an active copy hands its look to the main scene. The project file is copied to
+   `projects/_old/<name>.before-look-merge-<stamp>.json` first (409 `backup-failed` if that fails). The panel lists
+   every difference that would be lost (layers, order, transition, music). Never run on its own or at update.
+3. Lag pause (`lag-pause.mjs`, values in `data/outputs/guard/lag-pause.json`, unverified): while live, a
+   render-lagged or encode-skipped share above 1 % over 10 s stops the live clipper and the face worker; they start
+   again after 60 s under 0.2 %, or at once when the stream ends. Live clips shows "paused while the stream catches up".
+Review fixes (2026-11-29): a YouTube output whose key for the size it now streams at is missing gets one sentence in Settings > Stream and the Go live checks ("YouTube now streams at 1080p and needs your 1080p stream key. Paste it in Settings > Stream."). A merge whose host steps fail midway still saves the merged project and says what is left and where the backup is. A lag pause ends when no stream status came for 1.5 windows and when the studio stops. The 1.0 lines moved from an alpha.56 section to the draft `data/release/CHANGELOG-1.0.md` (the alpha packager reads only CHANGELOG-alpha.md).
+
+## D456 — Release 1.0 phase 5: spoken chat proven (2026-11-29)
+
+D455 is held by another branch. What the 2026-11-28 stream showed (studio logs and the event core's audit, counts only):
+Speaker.bot was reachable (1 "Speaker.bot connected" line), spoken chat was on (the shipped default; no user file), and
+0 chat messages arrived: the audit has 0 Streamer.bot connected events and 0 chat rows after the 16:01 start (the last
+chat row is from 2026-11-19). The read-only Streamer.bot connection never came up, and nothing said so: a refused address
+was retried in silence. Streamer.bot was not running when this was checked the next day; whether it ran during the stream
+(or listened on another port) is UNVERIFIED. The spoken chat path itself was never reached.
+
+1. The Streamer.bot connector notes `unreachable` once per outage and `disconnected` on a drop. The services turn these
+   into plain launcher lines (`services/event-core/chat-readers.mjs`): one line per chat reader ("YouTube chat reader:
+   connected (through Streamer.bot at 127.0.0.1:8093)", same for Twitch and Kick; "disconnected"), and one line
+   "Streamer.bot not reachable at ...: YouTube, Twitch and Kick chat is not read. Start Streamer.bot and turn on its
+   WebSocket server". The three readers share one connection, so they connect together.
+2. Spoken chat status: the event core writes `<dataDir>/spoken-chat-status.json` (state, line, Speaker.bot and chat
+   reader state, heard counts per platform; no chat text, no names) when the line changes and every 5 s, and logs each
+   new line. Lines: off, muted, "Speaker.bot not reachable" (wanted 5 s and not open), "no chat coming in (Streamer.bot
+   not connected)", "listening on YouTube, Twitch and Kick" (+ Facebook once it speaks). GET /ui/api/spoken-chat carries
+   it as `status`; older than 15 s reads "status unknown". Settings > Chat shows it, refreshed every 3 s.
+3. Test spoken chat: one click (POST /ui/api/spoken-chat/test, a `testSeq` counter like Skip) says one fixed sentence
+   through Speaker.bot, also while spoken chat is off or muted. An old click is never replayed at start. QML button
+   written; its QML test is left for later (no studio runs during this work).
+Done in plan terms needs a real stream: UNVERIFIED.
+
+## D457 — Release 1.0 phase 6: Instagram Reel errors (2026-11-29)
+
+What the user's data showed (counts only): the Instagram queue holds 73 jobs: 51 posted, 22 waiting (20 with reason
+`graph-error`, 1 `rate-limited`, 1 `container-stuck`); the launcher logs hold 73 lines "Instagram post failed
+(graph-error)" and none with Meta's reason, because Graph errors were reduced to the HTTP status and code and the queue
+logged only the code. Every waiting job already had a container, so the failures came after the container was made
+(upload, status or publish). One posted job needed 3 tries, so at least some failures were temporary. The exact Meta
+cause cannot be read from these logs: UNVERIFIED until the next failure is logged with the new lines.
+
+1. Meta's own error is kept on every Graph and rupload error (`metaError`): code, subcode, type, message, user title and
+   message, fbtrace_id, is_transient / retriable. Free text is cleaned (no URLs, nothing token-like, at most 200
+   characters). The queue logs it with the step ("... at publish: code 2, OAuthException: ... (fbtrace_id X)") and keeps
+   it on the job as `lastError`.
+2. Classes (`classifyGraphError`; subcodes from Meta's error-code tables, agent knowledge, UNVERIFIED): retryable
+   (`graph-transient`: codes 1 and 2, is_transient, HTTP 5xx, server/timeout subcodes; rate limits; container gone ->
+   a new upload), "not ready" after FINISHED (2207027: poll again with a growing wait, then publish again, inside
+   pollMaxMs), permanent (`media-rejected`: video format, size, aspect ratio; failed at once, never tried again),
+   needs the user (`reauth-needed`, `not-permitted`, `account-restricted`: wait, tries not counted, plain text "Click
+   Connect Instagram again ..."). Unknown errors keep the old counted retry with backoff.
+3. Transient tries wait 1, 2, 4 ... minutes (at most retryMinutes) and fail after maxAttempts.
+No Reel media limits were added: data/clip/targets.json already holds them (unverified, agent knowledge 2026-11-03) and
+nothing in the logs points at the video spec.
+## D458 — Release 1.0 phase 6c: character voices on the mic (2026-11-29)
+
+User's answers 2026-11-29 (plan 2026-11-28-release-1-0-plan.md, phase 6c): a voice effect per CODM character from the
+user's own mic, processor only, under 30 ms, tunable, data not code; auto from the game screen plus a manual override.
+
+1. Native libobs audio filter `ujw_voice_filter` ("ujw:voice", appended after the strip tools) running a small DSP
+   chain (`app/host/src/voice_dsp.h`, header only, no library). Stock OBS filters were not chained per character: no
+   stock filter does pitch, ring, comb, drive, breath, bubbles or squelch, and one native chain swaps in a single step
+   with a 20 ms crossfade (several stock filters would change one by one and could click). No pitch library is
+   vendored; pitch is a two-grain delay-line shifter (grain 20 ms, mean delay 10 ms, at most 20 ms). No true formant
+   shift: EQ bands colour the voice instead (UNVERIFIED by ear).
+2. Characters are data: `data/games/codm/voices.json` (Templar, Manta Ray, Urban Tracker; own design, values are
+   first guesses to tune by ear). The host knows no character; `services/voice/voices.mjs` sends the chain.
+3. API: host `voice.apply {audio, chain|null, label}`, `voice.status {audio}`; UI `GET/POST /ui/api/voice`
+   `{character: id|off|auto, source: manual|auto}`. Manual holds over auto readings until Auto is chosen. The choice is
+   kept in `<dataDir>/voice.json`. Default Off. No flag (requested feature ships on, the picker is the switch).
+4. Picker "Character voice" in the mixer heading. No hotkey yet: the host hotkey table has fixed bindings only
+   (panic, feedback, marker); adding one is a later step.
+5. Registry: function `character-voice` (format plugin) and presets voice-templar, voice-manta-ray, voice-urban-tracker.
+
+## D459 — Slow motion and realism looks on every edit type by default (2026-11-29)
+
+User 2026-11-29: "for editing reels - for all existing types, add the use of slow motion and random realism effects by
+default, which can also be changed in settings." User's answers: the Random pool ticks only the natural looks (filmic,
+cinematic, dark-cinematic, gritty-war; night-neon, hdr-vivid and cold-high-key stay unticked); slow motion on the first
+(best) kill only, one half-speed moment of about 0.5 s, then catch up; BeatDrop keeps its ragdoll rhythm but obeys the
+per-type switch and speed.
+
+1. One data file, `data/clip/reel-edit-defaults.json` (status proposed), read by `services/clip/clip_realism.py`,
+   `services/clip/clip_slowmo.py` and `services/studio-ui/user-settings.mjs`: the edit types (reel, impact, montage,
+   beatdrop, countdown, long; live clips are reels), the realism default `{mode: random, ticks: natural looks}` and the
+   slow-motion default `{on, factor 0.5, sec 0.5, catchUp 2, audio sync, preset speed-ramp-kill-slowmo}`.
+2. "Nothing saved" now means these defaults. A saved type that breaks the rules falls back to its default (logged on
+   stderr by the clipper; left out on read by the studio); a top-level value that is not an object = all defaults.
+   An explicit "off" stays off.
+3. New setting `clips.slowMotion = {byType: {type: {on, factor 0.5..0.9}}}`, checked with the same rules on both sides,
+   merged type by type (and part by part) on save. Precedence: the user's off wins over everything, a reel style's own
+   ramp included; on + style ramp = the style's ramp; on without one = the default ramp at the user's factor.
+   Independent of the reel-styles flag.
+4. Where: reels, live clips, impact plays and kill montages get one ramp on the first kill the ramp fits around
+   (live clips: the clip's strongest medal, so the canvas layout renders through the pieces path when a ramp applies);
+   BeatDrop: the ragdoll slow motion keeps its rhythm, on/off and factor from the setting; long video: the first kill
+   of a segment, best-scored segments first, at most `longMaxPerVideo` (6) per video, length unchanged (a ramp keeps
+   its piece's length).
+5. Countdown: no slow motion of its own (not offered in Settings): its entries are finished reels that already carry
+   their own type's slow motion; adding more would slow the same kill twice. Its realism look goes only on entries
+   whose render row shows no grade (no realism look and no style colour); entries of a user's own list count as graded
+   (unknown), so nothing is graded twice.
+6. Captions: the skip is kept. With burned-in captions no ramp is added (reels, live clips, and long-video batches that
+   burn captions), because caption times would drift against the slowed picture and sound. Retiming captions through
+   the ramp would touch the caption pipeline (word timing, hook offsets, long-video batch cues); not small enough for
+   this change. The Settings hint says so.
+7. Realism on the new paths: BeatDrop (once on each cut's joined picture, H and V with the same look and grain seed;
+   replaces the style LUT; the bloom-grade glow stays), countdown (per ungraded entry, before the card text, labels
+   renamed per entry), long video (once per batch, same look and seed in every batch; it replaces the long theme's
+   colour balance, so there is one grade only; the LUT goes in the batch folder the renders use as cwd). The batch
+   resume key includes the realism fragment and the ramps.
+8. No new core function or preset: speed-ramp (`speed-ramp-kill-slowmo`) and ragdoll-slowmo already cover it.
+
+Evidence: `docs/evidence/2026-11-29-reels-slowmo-realism-defaults.md` (render check UNVERIFIED: after the stream).

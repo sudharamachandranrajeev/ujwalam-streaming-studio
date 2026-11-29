@@ -19,7 +19,7 @@
 
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -190,7 +190,9 @@ export async function startStack(opts) {
   let core = null; let mock = null; let host = null; let ui = null;
 
   // ---- loopback listeners
-  const live = JSON.parse(readFileSync(path.join(root, 'data', 'outputs', 'alpha-live.json'), 'utf8'));
+  // opts.live: a live plan object ({ config, extraSinks?, targets, policy }) in place of alpha-live.json, e.g. one made
+  // from a stream-setup.json (tools/soak/smooth-check.mjs, D454); stream targets are still replaced by loopback listeners.
+  const live = opts.live ?? JSON.parse(readFileSync(path.join(root, 'data', 'outputs', 'alpha-live.json'), 'utf8'));
   const plan = loopbackPlan(opts.config ? { ...live, config: opts.config } : live);
   const planPath = path.join(runDir, 'plan.json');
   writeFileSync(planPath, JSON.stringify(plan, null, 2));
@@ -272,6 +274,8 @@ export async function startStack(opts) {
   st.hostInfo = { obsVersion: info.obsVersion, adapter: info.adapter, allowDevices: info.flags?.allowDevices, allowLive: info.flags?.allowLive, disabledModules: info.disabledModules };
   check('host: devices off, real targets off', info.flags?.allowDevices === false && info.flags?.allowLive !== true);
   const profile = opts.profile !== undefined ? opts.profile : (existsSync(path.join(REPO, 'data', 'profile.local.json')) ? path.join(REPO, 'data', 'profile.local.json') : path.join(runDir, 'no-profile.json'));
+  // opts.projectFile: a copy of a real project (scratch only) used as the alpha project of this run (D454)
+  if (opts.projectFile) { mkdirSync(path.join(coreDir, 'projects'), { recursive: true }); copyFileSync(opts.projectFile, path.join(coreDir, 'projects', 'alpha.project.json')); }
   await alphaProject({ client: c, dataDir: coreDir, args: { profile }, hostCfg });
   await alphaStatus(c);
   const ost = await c.call('outputs.status');

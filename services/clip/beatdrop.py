@@ -32,6 +32,7 @@ import bisect
 import os
 import re
 import statistics
+import sys
 
 import beatdrop_fx as bfx
 from clip_common import CLIP_DATA, ClipError, NotStarted, load_json, on_air  # NotStarted: re-exported (beatdrop.NotStarted)
@@ -391,8 +392,15 @@ class _Planner:
         end_t = (p["outStart"] + p["outFrames"]) / self.fps
         if any(s0 <= sc <= a["srcT"] for sc in self.scopes):
             self.fx("scope-zoom-transition", end_t)
+        # D459: Settings > Clips > Slow motion for BeatDrop (cfg slowMotion, set by make()): off = no ragdoll slow
+        # motion at all; on = the ragdoll rhythm as before at the user's factor. Absent (older callers): as before.
+        sm = self.cfg.get("slowMotion")
+        if sm is not None and not sm.get("on"):
+            return
         if a["kind"] == "kill" and p["speed"] == 1.0 and (first or kill_no % int(self.cfg["ragdollEvery"]) == 0):
             e = bfx.params_for("ragdoll-slowmo", (self.cfg.get("effectParams") or {}).get("ragdoll-slowmo"), preset_id=self.cfg["effects"]["ragdoll-slowmo"])
+            if sm is not None:
+                e = dict(e, factor=float(sm["factor"]))
             at = (a["outFrame"] - p["outStart"]) / self.fps
             g = float(e["catchUp"])
             end = at + e["sec"] + e["sec"] * (1.0 / e["factor"] - 1.0) * g / (g - 1.0)
@@ -809,19 +817,21 @@ def render_pieces(pl):
 
 
 def render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, music_wav, out_name, lut=None, audio_tracks=1,
-                threads=4, fx=True, titles=None, layout=None):
+                threads=4, fx=True, titles=None, layout=None, realism=None):
     """The one ffmpeg run of a plan: clip_montage.render_argv with beat-locked pieces, the bed (no sidechain: the game
     is ducked per piece), the BD4 effects graph and the style's LUT (bloom-grade, lut3d once). One audio encode.
     titles: beatdrop_titles.prepare() dict (BD5), burned by libass after the effects (render_argv title=).
-    layout (BD7): the V cut's per-piece framing (clip_montage.render_argv layout=); frame is then the V frame."""
+    layout (BD7): the V cut's per-piece framing (clip_montage.render_argv layout=); frame is then the V frame.
+    realism (D459): a clip_realism.filter_graph fragment for this frame, once on the joined picture before the effects;
+    it replaces the style's LUT (lut is then left out)."""
     import clip_montage as mont  # noqa: PLC0415
     graph = bfx.graph(pl["effects"], frame, pl["fps"]) if fx else None
     bloom = next((e for e in pl["effects"] if e["fn"] == "bloom-grade"), None)
-    use_lut = lut if (bloom is None or bloom["params"].get("lut") == "style") else None
+    use_lut = lut if (bloom is None or bloom["params"].get("lut") == "style") and not realism else None
     music = {"file": music_wav, "duck": None} if music_wav else None
     return mont.render_argv(ffmpeg, src, render_pieces(pl), frame, encoder_args, audio_args, 8, out_name,
                             threads=threads, audio_tracks=audio_tracks, max_sec=pl["total"], music=music, fx=graph,
-                            lut=use_lut, title=titles, layout=layout)
+                            lut=use_lut, title=titles, layout=layout, realism=realism)
 
 
 def graph_from_file(argv, wd):
@@ -914,7 +924,7 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
     -> {"status" ("done" | "failed" | "stopped: on air" | "not started"), "reason", "plan", "music" (the record for render.json),
         "returncode", "stderr", "file", "argv", "flash", "summary", "v" ({"file", "flash", "reason", "layout"} or None)}."""
     from clip_common import HeavyJobLock  # noqa: PLC0415
-    cfg = cfg or load_config()
+    cfg = with_slow_motion(cfg or load_config(), data_dir)
     res = {"status": STOPPED_ON_AIR, "reason": "a stream or recording is on (or that cannot be told)", "plan": None,
            "music": None, "returncode": None, "stderr": "", "file": None, "argv": None, "flash": None,
            "summary": None, "v": None}
@@ -1263,6 +1273,17 @@ def replan_config(cfg, worst=()):
     fl["plannedTransitionsPerSec"] = max(0, planned_budget(fl) - 2)
     fl["smoothAt"] = [[round(max(0.0, float(a) - 0.1), 4), round(float(a) + 1.1, 4)] for a in worst if a is not None]
     return tight
+def with_slow_motion(cfg, data_dir):
+    """D459: cfg with slowMotion = Settings > Clips > Slow motion for BeatDrop ({"on", "factor", ...}); the planner's
+    ragdoll slow motion obeys it. A cfg that already has it (a test, a caller) is kept as it is."""
+    if "slowMotion" in cfg:
+        return cfg
+    import clip_slowmo as slowmo  # noqa: PLC0415
+    try:
+        return dict(cfg, slowMotion=slowmo.for_type(data_dir, "beatdrop"))
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"beatdrop: slow motion settings not read ({type(e).__name__}); the ragdoll preset as it is", file=sys.stderr)
+        return cfg
 
 
 def vertical_source(cfg, layouts, h_path, h_info, v_path=None, v_info=None, frame=None):
@@ -1376,9 +1397,17 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         vpart = os.path.join(wd, vname + ".part")
         res["vpart"] = vpart
     wav = lut = r = None
+    import clip_realism as rreal  # noqa: PLC0415
+    realism = vrealism = None
     try:  # Codex BD5 review: the music bed, LUT, graph and title files go on any error before or during the render
         wav = music_bed(wd, pl, song["path"], song["root"], cfg)
-        if style and style.get("colour"):
+        # D459: the realism look for BeatDrop (Settings > Clips > Realism look), once on the joined picture of each
+        # cut (H and V: same look, same grain seed); it replaces the style's colour LUT (never two grades). The
+        # bloom-grade glow stays: it is a glow and saturation effect, not a colour grade.
+        realism, res["realism"], vx = rreal.for_render(data_dir, "beatdrop", wd, frame, seed_parts,
+                                                       [vertical["frame"]] if vertical else [])
+        vrealism = vx[0] if vx else None
+        if style and style.get("colour") and not realism:
             import reel_style as rstyle  # noqa: PLC0415
             ref = rstyle.clip_colour(recording, render_pieces(pl))
             lut = rstyle.LUT_FILE  # named first: a half-written LUT is removed too
@@ -1386,7 +1415,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         titles = bt.prepare(wd, pl, frame, cfg, game) if titles_on else None
         if not on():
             argv = render_argv(pl, ffmpeg, recording, frame, encoder_args, audio_args, wav, name + ".part",
-                               lut=lut, audio_tracks=audio_tracks, titles=titles)
+                               lut=lut, audio_tracks=audio_tracks, titles=titles, realism=realism)
             argv = graph_from_file(argv, wd)
             res["argv"] = argv
             r = run_tool(argv, cwd=wd, watch=name + ".part", stall_sec=300, stop=on, poll_sec=poll_sec)
@@ -1402,11 +1431,13 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
                 vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
                 argv = render_argv(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
                                    vname + ".part", lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt,
-                                   layout=None if vertical["layout"]["kind"] == "canvas" else vertical)
+                                   layout=None if vertical["layout"]["kind"] == "canvas" else vertical,
+                                   realism=vrealism)
                 argv = graph_from_file(argv, wd)
                 res["vargv"] = argv
                 rv = run_tool(argv, cwd=wd, watch=vname + ".part", stall_sec=300, stop=on, poll_sec=poll_sec)
     finally:
+        rreal.cleanup(wd)
         for f in (wav, lut, GRAPH):
             if f:
                 try:

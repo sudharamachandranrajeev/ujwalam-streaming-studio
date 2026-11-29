@@ -1,0 +1,11 @@
+{
+  "$comment": "Lag pause (D454, services/studio-ui/lag-pause.mjs): while live, the live clipper and the face worker stop when, over the last windowSec, the render-lagged share or any canvas's encode-skipped share passes pausePct, and start again after smoothSec in a row under resumePct. Spans under minFrames frames are not judged.",
+  "source": "release 1.0 phase 1 (user, 2026-11-29: pause the live clipper OCR and the face worker on rendering or encoding lag); values chosen against the 1 % smooth-stream target of the 1.0 plan, UNVERIFIED on a real stream",
+  "status": "unverified",
+  "checked": "2026-11-29",
+  "windowSec": 10,
+  "pausePct": 1,
+  "resumePct": 0.2,
+  "smoothSec": 60,
+  "minFrames": 300
+}

@@ -575,7 +575,7 @@ describe('QML studio editing (headless probe)', { skip }, () => {
 
   test('scene menu: items for a scene, Delete greyed without the flag and for the active scene; with the flag it removes another scene', async () => {
     const off = await probe(['select-scene:scene-2', 'scene-menu:show']);
-    assert.deepEqual(off.s.scenePanel.menu.items.map((i) => [i.text, i.enabled]), [['Add scene…', true], ['Add layer…', true], ['Music…', true], ['Rename…', true], ['Duplicate scene', true], ['Make realism scene', true], ['Delete…', false]]);
+    assert.deepEqual(off.s.scenePanel.menu.items.map((i) => [i.text, i.enabled]), [['Add scene…', true], ['Add layer…', true], ['Music…', true], ['Rename…', true], ['Duplicate scene', true], ['Look', true], ['Delete…', false]]);
     assert.equal(off.s.scenePanel.menu.items.find((i) => i.id === 'delete').tip, 'Turn on scene editing in Settings > Editing');
     assert.equal(off.s.scenePanel.menu.items.find((i) => i.id === 'rename').keys, 'F2');
     const on = await probe(['select-scene:scene-1', 'scene-menu:delete', 'select-scene:scene-2', 'scene-menu:delete'], { flags: ['scene-edit'] });
@@ -586,23 +586,23 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     assert.equal(by(act.s.scenePanel.menu.items).delete.tip, 'Switch to another scene first');
   });
 
-  test('scene menu: Make realism scene is a submenu of looks (flag realism-look, on by default); one click makes "<scene> <look>"', async () => {
+  test('scene menu: Look is a submenu (No look, then the looks; flag realism-look, on by default); one click puts the look on this scene (D454, no copy)', async () => {
     const off = await probe(['select-scene:scene-1', 'scene-menu:show'], { flagsOff: ['realism-look'] });
     assert.ok(!off.s.scenePanel.menu.items.some((i) => i.id === 'realism'));
     const on = await probe(['select-scene:scene-1', 'scene-menu:show']);
     assert.deepEqual(on.s.scenePanel.menu.items.map((i) => i.id), ['addscene', 'add', 'music', 'rename', 'duplicate', 'realism', 'delete']);
     const row = by(on.s.scenePanel.menu.items).realism;
-    assert.deepEqual([row.text, row.keys, row.enabled], ['Make realism scene', '›', true], 'a submenu row');
+    assert.deepEqual([row.text, row.keys, row.enabled], ['Look', '›', true], 'a submenu row');
     const looks = on.s.scenePanel.menu.looks;
-    assert.deepEqual(looks.map((i) => i.id), loadLooks().map((l) => l.id), 'one row per look, Filmic first');
-    assert.deepEqual(looks.map((i) => i.text), loadLooks().map((l) => l.name));
+    assert.deepEqual(looks.map((i) => i.id), ['none', ...loadLooks().map((l) => l.id)], 'No look, then one row per look, Filmic first');
+    assert.deepEqual(looks.map((i) => i.text), ['No look', ...loadLooks().map((l) => l.name)]);
     assert.ok(looks.every((i) => i.enabled && i.tip.length > 10), 'each row says what the look does');
     // a scene with no game capture: the click reaches the route and the refusal is said in plain words
     const none = await probe(['select-scene:scene-1', 'scene-menu:realism:cinematic']);
     assert.deepEqual(none.done, [true, true]);
     assert.equal(none.s.note, 'Not done: This scene shows no game capture, so there is nothing to grade.');
     assert.equal(none.s.scenes.length, 3);
-    // a project whose scene shows the game capture card: one click on a look makes the graded copy, the original stays
+    // a project whose scene shows the game capture card: one click on a look grades this scene's game layers, no new scene
     const withCard = (doc) => {
       doc.devices.push({ id: 'card', kind: 'capture-card', name: 'Card', match: { name: 'Card' } });
       const pl = { h: { visible: true, x: 0, y: 0, width: 1920, height: 1080 }, v: { visible: true, x: 0, y: 0, width: 1080, height: 608 } };
@@ -610,19 +610,19 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     };
     const run = await probe(['select-scene:scene-1', 'scene-menu:realism:dark-cinematic'], { editProject: withCard });
     assert.deepEqual(run.done, [true, true]);
-    assert.match(run.s.note, /^Realism scene made: .+ Dark cinematic \(1 game layer\(s\) graded\)/);
-    assert.equal(run.s.scenes.length, 4, 'a new scene next to the original');
+    assert.match(run.s.note, /^Look Dark cinematic on this scene \(1 game layer\(s\)\)/);
     const saved = run.doc();
-    assert.equal(saved.scenes.length, 3);
-    assert.equal(saved.scenes[0].layers.find((l) => l.id === 'gamecard').effects, undefined, 'the original is unchanged');
-    assert.ok(saved.scenes[1].layers.some((l) => (l.effects ?? []).some((e) => e.type === 'lut' && e.file.rel === 'look-dark-cinematic.cube')));
+    assert.equal(saved.scenes.length, menuProject().scenes.length, 'no new scene in the project');
+    assert.ok(!run.calls.some(([m]) => m === 'scenes.create'), 'no new scene in the host');
+    assert.ok((saved.scenes[0].layers.find((l) => l.id === 'gamecard').effects ?? []).some((e) => e.type === 'lut' && e.file.rel === 'look-dark-cinematic.cube'), 'the scene itself has the look');
+    assert.ok(run.calls.some(([m, p]) => m === 'layers.setEffects' && p.layer === 'gamecard'), 'the host got the effects');
     // while live the rows are greyed and a click does nothing
     const live = await probe(['select-scene:scene-1', 'scene-menu:show', 'scene-menu:realism:cinematic'], { live: true, editProject: withCard });
     assert.equal(by(live.s.scenePanel.menu.items).realism.enabled, false);
     assert.deepEqual(live.done, [true, true, false]);
   });
 
-  test('scene menu: Make realism scene ends with New look from a reference…; one click opens the box, Make look saves an own look that joins the menu (RL5)', async () => {
+  test('scene menu: Look ends with New look from a reference…; one click opens the box, Make look saves an own look that joins the menu (RL5)', async () => {
     const on = await probe(['select-scene:scene-1', 'scene-menu:show']);
     assert.deepEqual(on.s.scenePanel.menu.newLook, { text: 'New look from a reference…', enabled: true, shown: true, tip: on.s.scenePanel.menu.newLook.tip });
     assert.match(on.s.scenePanel.menu.newLook.tip, /screenshot or short video/);
@@ -642,7 +642,7 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     assert.match(node(r.p, 'lookRefHint').text, /built-in look whose colour is nearest/);
     assert.match(node(r.p, 'lookRefHint').text, /Nothing from your file is copied, kept or posted/);
     const looks = r.s.scenePanel.menu.looks;
-    assert.deepEqual(looks.map((l) => l.id), [...loadLooks().map((l) => l.id), 'user-snow-test'], 'the own look is the last row');
+    assert.deepEqual(looks.map((l) => l.id), ['none', ...loadLooks().map((l) => l.id), 'user-snow-test'], 'the own look is the last row');
     // while live the submenu (and so the entry) is greyed
     const live = await probe(['select-scene:scene-1', 'scene-menu:show', 'scene-menu:newlook'], { live: true });
     assert.equal(live.s.scenePanel.menu.newLook.enabled, false);

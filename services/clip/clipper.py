@@ -91,6 +91,7 @@ import reel_music as rmu  # noqa: E402
 import reel_sfx as rsfx  # noqa: E402
 import reel_style as rstyle  # noqa: E402
 import clip_realism as rreal  # noqa: E402
+import clip_slowmo as slowmo  # noqa: E402
 import reel_transition as rt  # noqa: E402
 import clip_signals as sig  # noqa: E402
 import excitement as exc  # noqa: E402
@@ -736,7 +737,7 @@ def cmd_live_review(a):
         # (rendering updates it), the reel style this clip gets with its tuning and files, the speech model's files
         rkey = _row_key(c, [by_id[x] for x in wanted], encoder, frame, lay_doc.get("version"),
                         [_stable_extras(ex), lim_live, fade_ms, _style_identity(ex, c), _caption_assets(ex.get("opts"), a),
-                         _realism_identity(ex, c)],
+                         _realism_identity(ex, c), _ramp_spec(ex, "live-clip", None)],  # D459: slow motion
                         None, {"save": _file_identity(c["file"])})
         kept = _done_row(wd, rkey)
         if kept is not None:
@@ -761,7 +762,9 @@ def cmd_live_review(a):
                        or bool(ex["thumb"])  # RP6: the start frame
                        or bool(ex["title"] and ex["tbrand"])  # RP4: the title card
                        or bool(ex["music"] and sinfo.get("has_audio"))  # RP3: the music beds
-                       or sty is not None)  # RS4: the reel style
+                       or sty is not None  # RS4: the reel style
+                       # D459: the slow moment on the first kill needs the pieces path (canvas layout only, as styles)
+                       or (_ramp_spec(ex, "live-clip", None) is not None and bool(m.get("peaks"))))
         if pieces_path and sinfo.get("has_audio"):
             tdoc, cinfo = _caption_reel(ffmpeg, c["file"], src_pieces, frame, wd, ex,
                                         round(sum(p["end"] - p["start"] for p in src_pieces), 3))
@@ -775,7 +778,8 @@ def cmd_live_review(a):
                                               c["id"], os.path.basename(c["file"]), style=sty)
         else:
             tr, xd, mplan = None, 0.0, None
-        m, zoom, lut, strec = _style_render_plan(sty, m, xd, c["file"], wd, captions=tdoc is not None)
+        m, zoom, lut, strec = _style_render_plan(sty, m, xd, c["file"], wd, captions=tdoc is not None,
+                                                 ramp=_ramp_spec(ex, "live-clip", sty))
         realism, rlrec = _realism_plan(ex, "live-clip", wd, frame, c["id"], os.path.basename(c["file"]))
         lut = None if realism else lut  # RL4: the realism look replaces the style's colour, never both
         ass, fdir, cinfo = _caption_ass(tdoc, cinfo, src_pieces, m["pieces"], xd, frame, wd, ex)
@@ -826,7 +830,7 @@ def cmd_live_review(a):
                          "score": c["score"], "labels": c["labels"], "reasons": c["reasons"],
                          **({"pieces": m["pieces"]} if pieces_path else {}), "retimed": bool(c.get("retimed")),
                          "transition": dict(tr, joinSec=xd) if xd else None, "thumbnail": trec,
-                         "title": tirec, "music": murec, "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec,
+                         "title": tirec, "music": murec, "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "slowMotion": m.get("slowMotion"),
                          **({"styleNotApplied": style_skips} if style_skips else {}), "captions": cinfo, "hook": hook, "files": files,
                          "errors": errors})
         _look_remember(ex, pk if files else None, track=(mplan or {}).get("track", {}).get("id"))
@@ -1331,15 +1335,23 @@ def _long_video_steps(a, lv, out):
         return lv.batch_parts(ffmpeg, rec, p["segments"], frame, rnd.ENCODERS[enc0], rnd.AUDIO, int(mcfg["audioFadeMs"]),
                               tr, cfg["batchPieces"], tracks, music=music)
 
+    # D459: Settings > Clips > Slow motion and Realism look for the long video. Slow motion: the first kill of the best
+    # segments (at most longMaxPerVideo; the length does not change). Realism replaces the theme's colour balance.
+    slow = _ramp_spec({"slowMotion": data_dir}, "long", None)
+    segs = lv.plan_ramps(p["segments"], slow, int(slowmo.defaults()["slowMotion"]["longMaxPerVideo"]))
+    pdir = os.path.join(wd, lv.PARTS_DIR)  # the batches render with this folder as cwd: the look's LUT goes there
+    os.makedirs(pdir, exist_ok=True)
+    realism, rlrec, _ = rreal.for_render(data_dir, "long", pdir, frame, (os.path.basename(rec), "long"))
+    grade = None if realism else (theme["grade"] if theme else None)
     with long_theme.soundtrack(theme, os.path.basename(rec), out, lv.ATTEMPT_PREFIX) as (bed, music_rec):
         if bed:
             bed["gainDb"] = long_theme.balance(theme["music"], music_rec, audio_parts(), rnd.run_tool, wd)
         gain, lrec = _loud_plan(wd, None, _loud_target(data_dir), parts=audio_parts(bed))
-        ok, expected, err = lv.render(ffmpeg, rec, p["segments"], frame, enc0, wd, tracks,
+        ok, expected, err = lv.render(ffmpeg, rec, segs, frame, enc0, wd, tracks,
                                       int(mcfg["audioFadeMs"]), tr, cfg["batchPieces"], _render_job, rnd.run_tool,
                                       rnd.ENCODERS, rnd.AUDIO, overlay=overlay if ctx else None,
                                       overlay_failed=overlay_failed, gain_db=gain, music=bed,
-                                      grade=theme["grade"] if theme else None,
+                                      grade=grade, realism=realism,
                                       # D442: one line per finished batch (total 0 = unknown): the studio's pause point
                                       on_part=lambda n: (progress_line("long", n, 0, f"part {n} done"), safepoint_line("long", n)),
                                       part_ok=lambda pth: _has_duration(ffprobe, pth))
@@ -1370,6 +1382,9 @@ def _long_video_steps(a, lv, out):
                    "paths": teach["paths"],
                    "music": music_rec,
                    "loudness": lrec,
+                   "realism": rlrec,  # D459
+                   "slowMotion": [{"start": g["start"], "at": g["ramp"]["at"], "factor": g["ramp"]["factor"]}
+                                  for g in segs if g.get("ramp")],
                    "files": files, "errors": errors}]})
     if not ok:
         return {"status": "failed", "reason": err[:200]}
@@ -1435,7 +1450,8 @@ def _reel_extras(a, data_dir):
                       "gates": {"music": mu_on, "transitions": flag_on(data_dir, rt.FLAG), "name": True}} if lcfg else None),
             "transition": rt.active(data_dir),  # RP1: None = hard cut (flag off, or the user chose Cut)
             "reelStyles": data_dir if rstyle.on(data_dir) else None,  # RS4 (D412): styles picked per reel (flag reel-styles)
-            "realism": data_dir,  # RL4 (D445): Settings > Clips > Clip look > Realism look, per reel type (off by default)
+            "realism": data_dir,  # RL4 (D445): Settings > Clips > Clip look > Realism look, per reel type (D459: random)
+            "slowMotion": data_dir,  # D459: Settings > Clips > Slow motion, per edit type (on by default)
             "thumb": rth.load_config() if th_on else None,  # RP6: the start frame (flag reel-thumbnail)
             "brand": rth.brand() if th_on else None,
             "title": rti.load_config() if ti_on else None,  # FX2: the name display (flag clip-look, or the retired reel-title)
@@ -1475,9 +1491,9 @@ def _style_pick(ex, typ, m, pk, *seed_parts):
     eff = dict(rstyle.effective(st), id=st["id"], name=st["name"])
     if eff["cuts"]:
         keep = list(m.get("peaks") or [])
-        if eff["ramps"] and keep:  # the first kill keeps a shot long enough for its speed ramp (slow part + catch-up)
-            f, sec = float(eff["ramps"]["factor"]), float(eff["ramps"]["sec"])
-            keep[0] = (keep[0], sec + 2.0 * sec * (1.0 / f - 1.0) + 0.3)
+        rs = _ramp_spec(ex, typ, eff)  # D459: the user's slow motion (off wins; else the style's ramp, else the default)
+        if rs and keep:  # the first kill keeps a shot long enough for its speed ramp (slow part + catch-up)
+            keep[0] = (keep[0], ramp_keep_sec(rs))
         ps = rstyle.pace(m["pieces"], float(eff["cuts"]["shotSec"]), keep=keep)
         if len(ps) != len(m["pieces"]):
             m = dict(m, pieces=ps, seconds=round(sum(p["end"] - p["start"] for p in ps), 3))
@@ -1488,26 +1504,58 @@ def _style_pick(ex, typ, m, pk, *seed_parts):
     return eff, m, pk
 
 
-def _style_render_plan(sty, m, xd, vrec, wd, captions=False):
+def ramp_keep_sec(rs):
+    """D459 review: the shot length a speed ramp needs (reel_style.ramp_for: lead-in, slow part, catch-up at the ramp's
+    own catchUp, end margin), so a style ramp with a catch-up other than 2 is not cut short and silently dropped."""
+    f, sec, g = float(rs["factor"]), float(rs["sec"]), float(rs.get("catchUp") or 2.0)
+    return 0.15 + sec + sec * (1.0 / f - 1.0) * g / (g - 1.0) + 0.15
+
+
+def _ramp_spec(ex, typ, sty):
+    """D459: the slow motion this reel gets (clip_slowmo.ramp_spec): the user's off wins over a style's own ramp; a
+    style ramp is kept; else the default ramp at the user's factor. Without the slowMotion extra (older callers) only
+    the style's ramp, as before."""
+    dd = ex.get("slowMotion") if isinstance(ex, dict) else None
+    try:
+        # D459 review: the edit types that are not reel styles (long, beatdrop) are their own slow-motion type
+        setting = slowmo.for_type(dd, STYLE_TYPE.get(typ, typ)) if dd else None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        eprint(f"slow motion: settings not read ({type(e).__name__}); the style's own slow motion only")
+        setting = None
+    return slowmo.ramp_spec(setting, (sty or {}).get("ramps"))
+
+
+def _style_render_plan(sty, m, xd, vrec, wd, captions=False, ramp="style"):
     """RS4 (D412): the style's zoom pulses (on the kills, off the joins), one speed ramp on the first kill it fits
     around (not with captions: slow motion would put the words out of step), and the LUT fitted to this reel's own
-    footage (written to wd; lut3d once, after the joins). -> (m, zoom or None, lut file name or None, style record)."""
-    if not sty:
+    footage (written to wd; lut3d once, after the joins). -> (m, zoom or None, lut file name or None, style record).
+    ramp (D459): "style" = the style's own ramp (as before); else the clip_slowmo.ramp_spec result (None = no slow
+    motion at all). Without a style the ramp alone is planned; its record goes to m["slowMotion"] (style record None)."""
+    ramp_in = (sty or {}).get("ramps") if ramp == "style" else ramp
+    if not sty and not ramp_in:
         return m, None, None, None
     ps, peaks = [dict(p) for p in m["pieces"]], sorted(m.get("peaks") or [])
     rec = {"id": sty["id"], "name": sty["name"], "pace": (sty["cuts"] or {}).get("shotSec"),
-           "transitions": (sty["transitions"] or {}).get("mode")}
-    zoom = rstyle.zoom_for(sty["zooms"], rstyle.reel_moments(ps, xd, peaks), rstyle.join_windows(ps, xd))
+           "transitions": (sty["transitions"] or {}).get("mode")} if sty else None
+    zoom = rstyle.zoom_for(sty["zooms"], rstyle.reel_moments(ps, xd, peaks), rstyle.join_windows(ps, xd)) if sty else None
     if zoom:
         rec["zoom"] = {"times": zoom["times"], "scale": zoom["scale"]}
-    if sty["ramps"] and not captions:
+    slow = None
+    if ramp_in and captions:
+        slow = {"skipped": "captions are burned in: slow motion would put the words out of step"}
+    elif ramp_in:
         for i, p in enumerate(ps):
             k = next((t for t in peaks if p["start"] <= t < p["end"]), None)
-            r = rstyle.ramp_for(sty["ramps"], p, k) if k is not None else None
+            r = rstyle.ramp_for(ramp_in, p, k) if k is not None else None
             if r:
                 ps[i] = dict(p, ramp=r)
-                rec["ramp"] = {"piece": i, "at": r["at"], "factor": r["factor"]}
+                slow = {"piece": i, "at": r["at"], "factor": r["factor"], "from": ramp_in.get("source", "style")}
+                if rec is not None:
+                    rec["ramp"] = {"piece": i, "at": r["at"], "factor": r["factor"]}
                 break
+    out_m = dict(m, pieces=ps, **({"slowMotion": slow} if slow else {}))
+    if not sty:
+        return out_m, None, None, None
     lut = None
     if sty["colour"]:
         ref = rstyle.clip_colour(vrec, ps)
@@ -1515,7 +1563,7 @@ def _style_render_plan(sty, m, xd, vrec, wd, captions=False):
         lut = rstyle.LUT_FILE
     if m.get("styleMusicEnergy") is not None:
         rec["musicEnergy"] = m["styleMusicEnergy"]
-    return dict(m, pieces=ps), zoom, lut, rec
+    return out_m, zoom, lut, rec
 
 
 STYLE_CANVAS_ONLY = "pace, joins, zoom pulses and slow motion"
@@ -2051,7 +2099,8 @@ def cmd_montage(a):
         # D411: the joins (each cross-faded join shortens the reel), the folder track and beat sync; captions follow
         m, tr, xd, mplan = _reel_timeline(exr, pk, m, typ, exr["transition"], bool(vinfo.get("has_audio", True)),
                                           cid, os.path.basename(vrec), style=sty)
-        m, zoom, lut, strec = _style_render_plan(sty, m, xd, vrec, wd, captions=tdoc is not None)
+        m, zoom, lut, strec = _style_render_plan(sty, m, xd, vrec, wd, captions=tdoc is not None,
+                                                 ramp=_ramp_spec(ex, typ, sty))
         realism, rlrec = _realism_plan(ex, typ, wd, frame, cid, os.path.basename(vrec))  # RL4: this reel's realism look
         lut = None if realism else lut  # the realism look replaces the style's colour, never both
         ass, fdir, cinfo = _caption_ass(tdoc, cinfo, src_pieces, m["pieces"], xd, frame, wd, ex)
@@ -2116,7 +2165,7 @@ def cmd_montage(a):
         out_sec = _pieces_out_sec(m, xd, thumb, lim[typ]["maxSec"])
         rows.append({"id": cid, "start": 0.0, "end": out_sec, "score": m["score"], "labels": m["labels"],
                      "transition": dict(tr, joinSec=xd) if xd else None, "thumbnail": trec, "title": tirec, "music": murec,
-                     "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "loudness": lrec,
+                     "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "slowMotion": m.get("slowMotion"), "loudness": lrec,
                      "pieces": m["pieces"], "part": m.get("part"), "parts": m.get("parts"),
                      # the overlaps of a cross fade can take a reel planned at its shortest length below it
                      "trimmed": m.get("trimmed"), "belowMin": m.get("belowMin") or (out_sec < lim[typ]["minSec"]) or None, "kills": m.get("kills"), "streakKills": m.get("streakKills"),
@@ -2501,6 +2550,7 @@ def cmd_beatdrop(a):
                "flashReplan": res.get("flashReplan"),
                # and each smoothing pass over the rendered file's failing windows (beatdrop.smooth_rendered)
                "flashSmooth": {"h": res.get("flashSmooth") or [], "v": (res.get("v") or {}).get("flashSmooth") or []},
+               "realism": res.get("realism"),  # D459: the realism look (or why none)
                "errors": [] if res["file"] else [{"layout": "beatdrop-h", "error": (res["reason"] or "")[:300],
                                                   "stderr": (res["stderr"] or "")[-300:]}],
                "fileStamp": _file_stamp(done) if res["file"] else None,
@@ -2576,10 +2626,17 @@ def cmd_countdown(a):
     ffmpeg, ffprobe = _tools(a)
     items = cd.user_items(a.items, cfg) if a.items else cd.pick_items(data_dir, cfg)
     encoder = rnd.pick_encoder(a.encoder)
+    # D459: the countdown's realism look, only on entries made without a grade (countdown.graded); one pick per reel
+    realism, rlrec, _ = rreal.for_render(data_dir, "countdown", wd, cfg["frame"],
+                                         (os.path.basename(os.path.normpath(a.out)), "countdown"))
     # D428: picked items get flash retries (the clip holding the worst window left out); the user's list does not
-    res = cd.make_auto(items, wd, cfg,
-                       lambda its: cd.make(its, wd, ffmpeg, ffprobe, rnd.ENCODERS[encoder], rnd.AUDIO, cfg),
-                       pick=None if a.items else (lambda ex: cd.pick_items(data_dir, cfg, exclude=ex)))
+    try:
+        res = cd.make_auto(items, wd, cfg,
+                           lambda its: cd.make(its, wd, ffmpeg, ffprobe, rnd.ENCODERS[encoder], rnd.AUDIO, cfg,
+                                               realism=realism),
+                           pick=None if a.items else (lambda ex: cd.pick_items(data_dir, cfg, exclude=ex)))
+    finally:
+        rreal.cleanup(wd)
     items = res["items"]
     if res["status"] == cd.STOPPED_ON_AIR:
         eprint(f"countdown {cd.CLIP_ID}: {cd.STOPPED_ON_AIR} ({res['reason']})")
@@ -2592,6 +2649,8 @@ def cmd_countdown(a):
     row = {"id": cd.CLIP_ID, "kind": "countdown", "start": 0.0, "end": res["total"] or 0.0,
            "labels": [], "countdown": entries, "flash": res["flash"], "music": cd.combined_music(items),
            "dropped": res["dropped"],
+           "realism": dict(rlrec, entries=sum(1 for it in items if it.get("graded", True) is False))
+           if isinstance(rlrec, dict) else rlrec,  # D459: the look and how many entries got it
            "files": [{"layout": cd.LAYOUT, "file": res["file"], "geometry": "canvas", "frame": dict(cfg["frame"])}]
            if res["file"] else [],
            "errors": [] if res["file"] else [{"layout": cd.LAYOUT, "error": (res["reason"] or "")[:300]}],

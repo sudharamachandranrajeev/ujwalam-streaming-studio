@@ -13,6 +13,9 @@ Popup {
     required property var store
     required property var settings     // the Settings dialog: its pages are commands too
     property var windows: ({})         // the More menu windows: {growth: GrowthWindow, ...}, each with show()
+    property var helpTopics: []        // data/help/topics.json: "Help: <title>" commands, shown once something is typed
+    signal helpWanted(string id)
+    signal helpReload()                // asked when the palette opens with no topics (the first load failed)
     // Hidden test mode (never on screen): drawn inside the never-shown window, not as a window of its own.
     popupType: studioHidden ? Popup.Item : Popup.Window
     modal: true
@@ -68,12 +71,15 @@ Popup {
             for (const p of g.pages)
                 list.push({ text: "Settings: " + p, words: "settings options preferences " + p + " " + (settings.pageWords[p] || ""),
                             run: () => s.settingsWanted(p) });
+        for (const t of (helpTopics || []))
+            list.push({ text: "Help: " + t.title, words: "help how " + (t.keywords || []).join(" "), help: true, run: () => helpWanted(t.id) });
         all = list;
     }
     // Every typed word must be found in the command's words or its text (any order, any case).
     readonly property var shown: {
         const words = query.toLowerCase().split(/\s+/).filter(w => w !== "");
         return all.filter(c => {
+            if (c.help === true && words.length === 0) return false; // the help topics stay out of the empty list
             const hay = (c.text + " " + c.words).toLowerCase();
             return words.every(w => hay.includes(w));
         });
@@ -82,6 +88,7 @@ Popup {
 
     function show() {
         if (opened) return true;
+        if ((helpTopics || []).length === 0) helpReload();
         build();
         query = "";
         field.text = "";

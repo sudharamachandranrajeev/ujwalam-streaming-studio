@@ -121,6 +121,7 @@ QtObject {
     function start() {
         loadUiSettings();
         loadScenes();
+        loadLookMerge();
         pollStatus();
     }
 
@@ -214,7 +215,10 @@ QtObject {
             "too-many-layers": "This scene has the most layers it can hold.",
             "too-many-scenes": "The project has the most scenes it can hold.",
             "host-unavailable": "The studio host is not reachable.",
-            "realism-look-off": "Turn on Realism scene in Settings > Editing first.",
+            "realism-look-off": "Turn on Realism looks in Settings > Editing first.",
+            "no-look-copies": "There are no look copies to merge.",
+            "copy-in-use": "Another scene or a sound uses a layer of a look copy, so nothing was merged.",
+            "backup-failed": "The project backup could not be written, so nothing was merged.",
             "no-game-capture": "This scene shows no game capture, so there is nothing to grade.",
             "too-many-effects": "A game layer already has too many effects of its own for this look (6 at most; remove one of its effects first).",
             "unknown-look": "That look is not installed any more."
@@ -257,6 +261,13 @@ QtObject {
         structureEdit({ op: "scene.remove", scene: id });
     }
 
+    // D454: old look copies of a scene (before looks became a scene setting): what the merge would change, for the
+    // Scenes panel's "Merge look copies into one scene" (shown only while there are copies).
+    property var lookMerge: ({ groups: [] })
+    function loadLookMerge() {
+        Api.get("ui/api/looks/merge-plan", (ok, b) => { lookMerge = ok && b && b.groups ? b : { groups: [] } });
+    }
+
     function structureEdit(body) {
         if (live) return say("Live: scenes and layers cannot be added or removed.");
         Api.post("ui/api/project/structure", body, (ok, b, err) => {
@@ -268,7 +279,12 @@ QtObject {
             } else {
                 if ((b.op === "layer.add" || b.op === "layer.duplicate") && b.layer && b.layer.id) selected = b.layer.id; // the new layer
                 const waiting = b.waiting ? String(b.waiting) : ""; // a capture layer added without its device
-                const done = b.op === "scene.realism" ? "Realism scene made: " + (b.scene ? b.scene.name : "") + " (" + (b.graded || 0) + " game layer(s) graded)" : "Done: " + b.op;
+                let lookLabel = "no look";
+                for (let j = 0; j < looks.length; j++) if (looks[j].id === b.look) lookLabel = looks[j].name;
+                const done = b.op === "scene.look" ? (b.look ? "Look " + lookLabel + " on this scene (" + (b.graded || 0) + " game layer(s))" : "Look taken off this scene")
+                    : b.op === "scenes.mergeLooks" && b.note ? String(b.note)
+                    : b.op === "scenes.mergeLooks" ? "Look copies merged: " + (b.removed || 0) + " scene(s) removed" + (b.backup ? ". Backup: " + b.backup : "")
+                    : b.op === "scene.realism" ? "Realism scene made: " + (b.scene ? b.scene.name : "") + " (" + (b.graded || 0) + " game layer(s) graded)" : "Done: " + b.op;
                 let lookName = b.look ? String(b.look) : "The look";
                 for (let i = 0; i < looks.length; i++) if (looks[i].id === b.look) lookName = looks[i].name;
                 const left = b.dropped && b.dropped.length ? ". " + lookName + ": left out " + b.dropped.join(", ") + " to stay within 6 effects on a layer" : "";
@@ -276,6 +292,7 @@ QtObject {
                     (b.saved ? "" : ". Not saved to the project file: the change is live only."));
             }
             loadScenes();
+            loadLookMerge();
             edit.loadEdits(); // a structure edit clears the undo history
         });
     }

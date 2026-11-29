@@ -1,0 +1,62 @@
+{
+  "$comment": "Character voices for CODM (R1 phase 6c, D458): a voice effect on the user's own mic per character, processor only. Each chain runs in the host's native voice filter (app/host/src/voice_dsp.h, stage order fixed there). Own design, not a copy of any game voice actor; values are first guesses to tune by ear in the app. Checked by services/voice/voices.mjs.",
+  "version": "1.0.0",
+  "game": "codm",
+  "source": "own design 2026-11-29",
+  "status": "unverified",
+  "characters": [
+    {
+      "id": "templar",
+      "name": "Templar",
+      "says": "Deep and armoured, with a metal ring.",
+      "tags": ["deep", "armour", "metal", "resonance"],
+      "similar": ["deep", "robot"],
+      "chain": {
+        "highpassHz": 70,
+        "pitch": { "semitones": -4, "grainMs": 20 },
+        "eq": [ { "hz": 160, "db": 4, "q": 0.8 }, { "hz": 2600, "db": 3, "q": 1.5 }, { "hz": 7000, "db": -4, "q": 0.7 } ],
+        "comb": { "ms": 2.7, "feedback": 0.6, "mix": 0.3 },
+        "ring": { "hz": 60, "mix": 0.1 },
+        "compressor": { "thresholdDb": -24, "ratio": 3 },
+        "gainDb": 9,
+        "ceilingDb": -1
+      }
+    },
+    {
+      "id": "manta-ray",
+      "name": "Manta Ray",
+      "says": "Through a dive mask: muffled and breathy, with a few bubbles.",
+      "tags": ["mask", "muffled", "breathy", "underwater"],
+      "similar": ["mask", "muffled"],
+      "chain": {
+        "highpassHz": 120,
+        "lowpassHz": 2600,
+        "pitch": { "semitones": -1, "grainMs": 20 },
+        "eq": [ { "hz": 450, "db": 5, "q": 1.2 }, { "hz": 1200, "db": -3, "q": 1 } ],
+        "comb": { "ms": 7.5, "feedback": 0.35, "mix": 0.2 },
+        "breath": { "level": 0.04 },
+        "bubble": { "rate": 1.5, "level": 0.05 },
+        "compressor": { "thresholdDb": -22, "ratio": 2.5 },
+        "gainDb": 4,
+        "ceilingDb": -1
+      }
+    },
+    {
+      "id": "urban-tracker",
+      "name": "Urban Tracker",
+      "says": "A gritty radio voice with a squelch when you stop talking.",
+      "tags": ["radio", "gritty", "distortion", "squelch"],
+      "similar": ["radio", "walkie"],
+      "chain": {
+        "highpassHz": 400,
+        "lowpassHz": 3200,
+        "eq": [ { "hz": 1500, "db": 5, "q": 1 } ],
+        "drive": { "amount": 6, "mix": 0.6 },
+        "squelch": { "level": 0.08, "ms": 140 },
+        "compressor": { "thresholdDb": -26, "ratio": 4 },
+        "gainDb": 4,
+        "ceilingDb": -1
+      }
+    }
+  ]
+}

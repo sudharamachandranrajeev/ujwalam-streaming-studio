@@ -774,6 +774,20 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		return r;
 	});
 	// audio.testMeasure {audio, skipMs, ms}: peak and RMS after the filters of a project audio source. --test-hooks only.
+	// voice.apply {audio, chain|null, label?}: the character voice on project sound `audio` (R1 phase 6c, D458). The
+	// chain comes from data/games/codm/voices.json through services/voice (the host knows no character). Works while
+	// live; a switch crossfades over 20 ms. voice.status {audio}: {audio, on, label, latencyMs}.
+	add("voice.apply", [&a](const json::Value &p) {
+		Params q(p, {"audio", "chain", "label"});
+		const json::Value *c = p.find("chain");
+		if (!c || !(c->is_null() || c->is_object()))
+			throw Error(rpc::INVALID_PARAMS, "chain must be an object or null");
+		return a.studio->voice_apply(q.str("audio", 64), *c, q.str_or("label", "", 64));
+	});
+	add("voice.status", [&a](const json::Value &p) {
+		Params q(p, {"audio"});
+		return a.studio->voice_status(q.str("audio", 64));
+	});
 	add("audio.testMeasure", [&a](const json::Value &p) {
 		Params q(p, {"audio", "skipMs", "ms", "binMs"});
 		if (!a.test_hooks)

@@ -1308,7 +1308,8 @@ class RenderedMontageTests(unittest.TestCase):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import beatdrop as bd, clipper; real = bd.measure_flash; n = [0]\n"
                 "def m(*a, **k):\n"
                 "    n[0] += 1; r = real(*a, **k)\n"
-                "    return dict(r, peakFlashesPerSecond=4.5, **{'pass': False}) if n[0] == 1 else r\n"
+                # no worst window: the after-render smoothing (smooth_rendered) cannot place it, so the replan runs
+                "    return dict(r, peakFlashesPerSecond=4.5, worstWindowStartSec=None, **{'pass': False}) if n[0] == 1 else r\n"
                 "bd.measure_flash = m; sys.exit(clipper.main(sys.argv[2:]))")
         env = dict(os.environ, UJWALAM_DATA_ROOT=self.data, UJWALAM_HEADLESS="1")
         p = subprocess.run([sys.executable, "-I", "-c", code, CLIP, "--data-dir", self.data, "beatdrop", "--out", out,
