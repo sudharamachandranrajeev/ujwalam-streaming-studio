@@ -250,27 +250,29 @@ def graph(effects, frame, fps=60):
         a, b = e["at"], e["end"]
         # R1 phase 6b (D455): drawbox has no time variable (its `t` is the line thickness, so a t-based height drew
         # the whole frame black for the bars' whole window); the ease is one fixed-height box per output frame
-        ti, to = p["inMs"] / 1000.0, p["outMs"] / 1000.0
-        steps = []
-        n_in, n_out = max(1, int(round(ti * fps))), max(1, int(round(to * fps)))
-        for k in range(n_in):  # the bars grow
-            steps.append((a + k / fps, a + (k + 1) / fps, (k + 1) / n_in))
-        if b - to > a + ti:
-            steps.append((a + ti, b - to, 1.0))
-        for k in range(n_out):  # and shrink away
-            steps.append((b - to + k / fps, b - to + (k + 1) / fps, 1.0 - k / n_out))
-        for s0, s1, f in steps:
+        # Steps are output frame numbers (drawbox `n`), not times: time windows a frame wide missed or doubled frames,
+        # so the bars blinked on and off every few frames while they eased out (a 5 flashes/s strobe in the 25 Nov
+        # H file)
+        fa, fb = int(round(a * fps)), int(round(b * fps))
+        n_in = max(1, int(round(p["inMs"] / 1000.0 * fps)))
+        n_out = max(1, int(round(p["outMs"] / 1000.0 * fps)))
+        n_in, n_out = min(n_in, max(1, (fb - fa) // 2)), min(n_out, max(1, (fb - fa) // 2))
+        steps = [(fa + k, fa + k, (k + 1) / n_in) for k in range(n_in)]  # the bars grow
+        if fb - n_out > fa + n_in:
+            steps.append((fa + n_in, fb - n_out - 1, 1.0))
+        steps += [(fb - n_out + k, fb - n_out + k, 1.0 - k / n_out) for k in range(n_out)]  # and shrink away
+        for f0, f1, f in steps:
             h = max(2, int(round(oh * p["bar"] * f)) // 2 * 2)
-            en = _between(s0, s1 - 0.001)
+            en = f"between(n,{f0},{f1})"
             post.append(f"drawbox=x=0:y=0:w=iw:h={h}:color=black:t=fill:enable='{en}'")
             post.append(f"drawbox=x=0:y=ih-{h}:w=iw:h={h}:color=black:t=fill:enable='{en}'")
     for e in by.get("cut-soften", []):  # luma-matched dissolve over a hard cut (space_flashes)
-        p, a, n = e["params"], e["at"], int(e["params"]["frames"])
-        for k in range(n):
+        p, fa, n = e["params"], int(round(e["at"] * fps)), int(e["params"]["frames"])
+        for k in range(n):  # one output frame each (drawbox `n`), as the letterbox steps
             al = p["alpha"] * (1.0 - k / n)
             if al > 0.001:
                 post.append(f"drawbox=x=0:y=0:w=iw:h=ih:color={p['colour']}@{al:.3f}:t=fill"
-                            f":enable='{_between(a + k / fps, a + (k + 1) / fps - 0.001)}'")
+                            f":enable='eq(n,{fa + k})'")
     for e in by.get("impact-flash", []):
         p, a = e["params"], e["at"]
         if e.get("mode", "flash") == "flash":

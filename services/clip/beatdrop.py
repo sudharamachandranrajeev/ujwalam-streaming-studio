@@ -1220,6 +1220,39 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
 REPLAN_REASON = "flash limit: the rendered montage measures"
 
 
+def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=None):
+    """R1 phase 6b (D455) safety net after the render: while the rendered file fails the flash check, smooth it (tmix,
+    flash.smoothFrames in turn) only over the 1 s windows the check measured over the limit, in one filter pass (sound
+    copied), and measure again; at most len(smoothFrames) passes. -> (last measurement, [{"window", "frames",
+    "peakFlashesPerSecond"}] per pass). The file at path is replaced only by a smoothed copy that finished."""
+    from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    passes, spans = [], []
+
+    def bad(x):
+        return x is not None and (not x.get("pass") or float(x.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]))
+    for n in fl.get("smoothFrames") or []:
+        if not bad(m) or m.get("worstWindowStartSec") is None:
+            break
+        w = float(m["worstWindowStartSec"])
+        spans.append((max(0.0, w - 0.1), w + 1.1))
+        en = "+".join(f"between(t,{a:.4f},{b:.4f})" for a, b in spans)
+        tmp = path + ".smooth.mp4"
+        r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", path, "-map", "0", "-c:a", "copy",
+                      "-vf", f"tmix=frames={int(n)}:enable='{en}'"] + list(encoder_args) + ["-f", "mp4", tmp],
+                     timeout=1800, stop=stop)
+        if r.returncode == STOPPED_RC:
+            _drop(tmp)
+            raise OnAir("on air during the flash smoothing")
+        if r.returncode != 0 or not os.path.isfile(tmp):
+            _drop(tmp)
+            break
+        os.replace(tmp, path)
+        m = measure_fn(path)
+        passes.append({"window": [round(a, 3) for a in spans[-1]], "frames": int(n),
+                       "peakFlashesPerSecond": m.get("peakFlashesPerSecond")})
+    return m, passes
+
+
 def replan_config(cfg, worst=()):
     """cfg with the plan's flash budget two transitions (one flash per second) lower, never below 0. worst: the start
     (s) of each 1 s window the rendered file's check measured over the limit; the footage there is smoothed in the new
@@ -1411,6 +1444,10 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         m = None
         reason = f"flash not measured ({e}): not published"
     else:
+        m, res["flashSmooth"] = smooth_rendered(
+            part, m, lambda f: (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(f, on),
+            ffmpeg, encoder_args, fl, pl["fps"], stop=on)
+        check()
         res["flash"] = {"peakFlashesPerSecond": m.get("peakFlashesPerSecond"), "limit": m.get("limit"),
                         "pass": bool(m.get("pass")), "worstWindowStartSec": m.get("worstWindowStartSec")}
         reason = None
@@ -1434,6 +1471,11 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         except ClipError as e:
             res["v"]["reason"] = f"V flash not measured ({e}): not published"
         else:
+            mv, res["v"]["flashSmooth"] = smooth_rendered(
+                vpart, mv,
+                lambda f: (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(f, on),
+                ffmpeg, encoder_args, fl, pl["fps"], stop=on)
+            check()
             res["v"]["flash"] = {"peakFlashesPerSecond": mv.get("peakFlashesPerSecond"), "limit": mv.get("limit"),
                                  "pass": bool(mv.get("pass")), "worstWindowStartSec": mv.get("worstWindowStartSec")}
             if not mv.get("pass") or float(mv.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]):

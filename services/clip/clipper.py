@@ -2499,6 +2499,8 @@ def cmd_beatdrop(a):
                "flash": res["flash"],
                # R1 phase 6b (D455): the first render's measured rate and the smaller budget, when it was planned again
                "flashReplan": res.get("flashReplan"),
+               # and each smoothing pass over the rendered file's failing windows (beatdrop.smooth_rendered)
+               "flashSmooth": {"h": res.get("flashSmooth") or [], "v": (res.get("v") or {}).get("flashSmooth") or []},
                "errors": [] if res["file"] else [{"layout": "beatdrop-h", "error": (res["reason"] or "")[:300],
                                                   "stderr": (res["stderr"] or "")[-300:]}],
                "fileStamp": _file_stamp(done) if res["file"] else None,

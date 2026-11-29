@@ -1054,6 +1054,34 @@ class EffectFlashTests(unittest.TestCase):
         self.assertEqual(rows[90], 2 * bar, "inside: two bars, the middle of the picture shows")
         self.assertLess(max(rows), 90)
         self.assertTrue(any(0 < x < 2 * bar for x in rows[30:60]), "the bars grow in")
+        # every frame of the ease has its bars: they only grow, hold, then only shrink (no frame without bars, which
+        # blinked as a strobe in the 25 Nov H file)
+        mid = rows.index(max(rows))
+        self.assertEqual(rows[30:mid + 1], sorted(rows[30:mid + 1]), "growing, never blinking off")
+        self.assertEqual(rows[mid:], sorted(rows[mid:], reverse=True), "shrinking, never blinking off")
+
+    def test_rendered_file_is_smoothed_where_it_fails(self):
+        """The safety net after the render: a failing window is smoothed in the file itself, measured again, and each
+        pass is recorded; it stops once the file passes."""
+        import beatdrop  # noqa: PLC0415
+        path = os.path.join(self.tmp, "net.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                            "color=c=gray:s=64x36:r=60:d=3", "-c:v", "mpeg4", "-pix_fmt", "yuv420p", path],
+                           capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        seen = []
+
+        def measure(f):
+            seen.append(os.path.getsize(f))
+            return {"pass": True, "peakFlashesPerSecond": 2, "limit": 3, "worstWindowStartSec": 1.0}
+        fl = {"maxPerSec": 3, "smoothFrames": [3, 4, 6]}
+        m, passes = beatdrop.smooth_rendered(path, {"pass": False, "peakFlashesPerSecond": 5, "limit": 3,
+                                                    "worstWindowStartSec": 1.0}, measure, "ffmpeg",
+                                             ["-c:v", "mpeg4", "-pix_fmt", "yuv420p"], fl)
+        self.assertTrue(m["pass"])
+        self.assertEqual(passes, [{"window": [0.9, 2.1], "frames": 3, "peakFlashesPerSecond": 2}])
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(os.path.exists(path + ".smooth.mp4"))
 
     def test_whip_and_shake_never_show_a_black_edge(self):
         """R1 phase 6b (D455): the slide margin mirrors the picture; a black margin slid into one third of the frame."""
