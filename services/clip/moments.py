@@ -327,7 +327,12 @@ def hits_and_kills(fp, cfg, hits=()):
     marker_starts = [s for s, _e in _runs(hm)]
     for s in marker_starts:
         out.append(_m("hit", fp, s, min(1.0, fp["hitmark"][s] / max(1e-6, 4 * float(hc["minWhiteShare"]))), "hit-marker"))
-    kill_hits = sorted((h for h in hits if h.get("detector") in kc["detectors"] and h.get("role") != "negative"), key=lambda h: h["t"])
+    # R1 phase 6b (D455): only the player's own kills. A hit the detector pass marked signal false (another player's
+    # kill in the feed, a reference medal, a name outside the ROI) is not a kill; on 25 Nov 288 of 291 kill-feed hits
+    # were other players' and some sat on the loading screen, so menus became "kill" moments
+    own = bool(kc.get("ownSignalOnly"))
+    kill_hits = sorted((h for h in hits if h.get("detector") in kc["detectors"] and h.get("role") != "negative"
+                        and not (own and h.get("signal") is False)), key=lambda h: h["t"])
     clusters = []
     for h in kill_hits:
         if clusters and h["t"] - clusters[-1][-1]["t"] <= float(kc["clusterSec"]):
