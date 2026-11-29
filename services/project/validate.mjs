@@ -405,8 +405,7 @@ export function validateProject(doc) {
       if ('height' in s) num(s.height, `${p}.height`, 1, 8192, true);
     }
     if ((type === 'image' || type === 'media') && 'file' in s) pathRefOk(s.file, `${p}.file`);
-    if (type === 'media' && 'loop' in s && typeof s.loop !== 'boolean') err(`${p}.loop`, 'must be a boolean');
-    if (type === 'text') {
+    if (type === 'media' && 'loop' in s && typeof s.loop !== 'boolean') err(`${p}.loop`, 'must be a boolean');    if (type === 'text') {
       if ('text' in s && (typeof s.text !== 'string' || s.text.length > 2000)) err(`${p}.text`, 'must be a string of at most 2000 characters');
       if ('font' in s && (typeof s.font !== 'string' || s.font.length > 120)) err(`${p}.font`, 'must be a string of at most 120 characters');
       if ('size' in s) num(s.size, `${p}.size`, 1, 2000);

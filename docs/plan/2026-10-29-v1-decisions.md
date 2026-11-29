@@ -3463,3 +3463,28 @@ per-type switch and speed.
 8. No new core function or preset: speed-ramp (`speed-ramp-kill-slowmo`) and ragdoll-slowmo already cover it.
 
 Evidence: `docs/evidence/2026-11-29-reels-slowmo-realism-defaults.md` (render check UNVERIFIED: after the stream).
+
+## D460 — Media layers are silent unless their sound is wanted (2026-11-29)
+
+Release 1.0 phase 4 (live-stream annoyance). On the 2026-11-29 studio start the game sound cue was silent for about
+16 s: libobs logged nine "audio is lagging ... at max audio buffering. Restarting source audio." lines, all for the
+looping Wordmark media layers (H, V and their look copies), whose file has a (silent) AAC track.
+
+1. Cause, from the vendored libobs 32.1.2 source: every source with OBS_SOURCE_AUDIO is on
+   `obs->data.first_audio_source` (obs-source.c obs_source_init), and audio buffering takes every one of them that has
+   sent audio into account (obs-audio.c find_min_ts and audio_buffer_insufficient, gated only on `source->audio_ts`).
+   Mixers 0, mute and `obs_source_set_audio_active(false)` do not change that (audio_active is only a flag and a signal,
+   obs-source.c obs_source_set_audio_active). ffmpeg_source has no setting to skip audio decoding.
+2. Mechanism: a private host filter `ujw_audio_drop` whose filter_audio returns NULL. obs_source_output_audio stops
+   at filter_async_audio (obs-source.c) before source_output_audio_data, so `audio_ts` stays 0 and the source never
+   joins buffering. Video passes through (no video_render: render_video renders the filter target).
+3. Default: a media layer is silent. Its sound plays only when a project audio source names the layer (the mixer's
+   "add a layer's sound", which existing projects use on purpose: they keep working with no change). Adding the
+   layer's sound lifts the filter; removing it puts the filter back. No per-layer `"audio"` flag: without a bound
+   audio source the sound would be decoded and buffered in no track (no audible use, the lag risk back), so the
+   project schema is unchanged.
+4. The mixer row of a layer carries `soundOff` (true while its sound is dropped). The filter is left out of the
+   advanced audio info filter list.
+5. No UI change: the mixer still offers a media layer's sound to add.
+
+Evidence: `docs/evidence/2026-11-29-r1-phase4-media-audio.md` (real studio start UNVERIFIED).

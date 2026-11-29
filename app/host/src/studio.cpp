@@ -97,6 +97,62 @@ std::vector<std::pair<std::string, std::string>> project_tracks(const json::Valu
 	return t;
 }
 
+// D460: a media layer whose sound is not wanted drops its audio here. libobs puts every source with OBS_SOURCE_AUDIO
+// on obs->data.first_audio_source (obs-source.c obs_source_init) and audio buffering looks at each of them that has
+// sent audio (obs-audio.c find_min_ts / audio_buffer_insufficient need source->audio_ts), whatever its mixers, mute
+// or audio_active flag. A filter's filter_audio returning NULL stops obs_source_output_audio before
+// source_output_audio_data (obs-source.c filter_async_audio), so audio_ts stays 0 and the source never takes part.
+constexpr const char *kAudioDropId = "ujw_audio_drop";
+constexpr const char *kAudioDropName = "ujw:no-sound";
+
+const char *drop_name(void *) { return "Ujwalam no sound"; }
+void *drop_create(obs_data_t *, obs_source_t *src) { return src; } // non-null: an enabled filter (video passes through)
+void drop_destroy(void *) {}
+obs_audio_data *drop_audio(void *, obs_audio_data *) { return nullptr; }
+
+void register_audio_drop()
+{
+	static bool done = false;
+	if (done)
+		return;
+	done = true;
+	obs_source_info i = {};
+	i.id = kAudioDropId;
+	i.type = OBS_SOURCE_TYPE_FILTER;
+	i.output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_CAP_DISABLED; // never listed in a filter menu
+	i.get_name = drop_name;
+	i.create = drop_create;
+	i.destroy = drop_destroy;
+	i.filter_audio = drop_audio;
+	obs_register_source(&i);
+}
+
+// on: the source's sound joins libobs audio (drop filter removed); off: it is dropped before mixing.
+void set_layer_sound(obs_source_t *src, bool on)
+{
+	obs_source_t *f = obs_source_get_filter_by_name(src, kAudioDropName);
+	if (on && f)
+		obs_source_filter_remove(src, f);
+	if (!on && !f) {
+		register_audio_drop();
+		obs_source_t *n = obs_source_create_private(kAudioDropId, kAudioDropName, nullptr);
+		if (n) {
+			obs_source_filter_add(src, n);
+			obs_source_release(n);
+		}
+	}
+	if (f)
+		obs_source_release(f);
+}
+
+bool sound_dropped(obs_source_t *src)
+{
+	obs_source_t *f = obs_source_get_filter_by_name(src, kAudioDropName);
+	if (f)
+		obs_source_release(f);
+	return f != nullptr;
+}
+
 } // namespace
 
 // Per-source audio meter (libobs volmeter, log fader). Values in dBFS, max over channels. last_ns: os_gettime_ns of
@@ -1795,6 +1851,8 @@ json::Value Studio::load_model(const json::Value &doc, const LoadOptions &o)
 			}
 			target->audio_id = a.id;
 			target->audio_name = a.name.empty() ? a.id : a.name;
+			if (target->silent)
+				set_layer_sound(target->src, true); // D460: its sound is in the project: it plays
 			obs_source_set_volume(target->src, obs_db_to_mul((float)a.volume_db));
 			obs_source_set_muted(target->src, a.muted);
 			obs_source_set_audio_mixers(target->src, a.mixers);
@@ -1859,7 +1917,10 @@ std::shared_ptr<Studio::Src> Studio::make_src(const model::Source &spec, const s
 		throw Error(rpc::INTERNAL, "source create failed for layer " + layer + " (" + spec.obs_type + ")");
 	if (obs_source_get_output_flags(src) & OBS_SOURCE_AUDIO)
 		obs_source_set_audio_mixers(src, 0); // no audio.sources entry: no tracks
+	if (spec.silent)
+		set_layer_sound(src, false); // D460: before it plays, so it never joins audio buffering
 	auto w = wrap(src, layer);
+	w->silent = spec.silent;
 	if (spec.type == "capture") { // D329: the watcher binds / rebinds it
 		w->device = spec.device;
 		const json::Value *id = spec.settings.find("video_device_id");
@@ -2167,6 +2228,8 @@ json::Value Studio::audio_add_model(const json::Value &doc, const std::string &a
 	}
 	target->audio_id = aid;
 	target->audio_name = x->name.empty() ? aid : x->name;
+	if (target->silent)
+		set_layer_sound(target->src, true); // D460: the user added its sound: it plays
 	obs_source_set_volume(target->src, obs_db_to_mul((float)x->volume_db));
 	obs_source_set_muted(target->src, x->muted);
 	obs_source_set_audio_mixers(target->src, x->mixers);
@@ -2235,6 +2298,8 @@ json::Value Studio::audio_remove_model(const json::Value &doc, const std::string
 					obs_source_set_monitoring_type(l.src->src, OBS_MONITORING_TYPE_NONE);
 					obs_source_set_audio_mixers(l.src->src, 0); // metered, in no track (as built without an entry)
 					set_capture_audio(l.src->src, false);       // a capture layer closes its device audio
+					if (l.src->silent)
+						set_layer_sound(l.src->src, false); // D460: back out of libobs audio
 					kind = "layer";
 				}
 	model_doc_ = doc;
@@ -3460,6 +3525,8 @@ json::Value Studio::test_audio_config(const std::string &id, const json::Value &
 		obs_source_enum_filters(
 			s,
 			[](obs_source_t *, obs_source_t *f, void *p) {
+				if (std::strcmp(obs_source_get_id(f), kAudioDropId) == 0)
+					return; // D460: the host's own no-sound filter is not a user tool
 				json::Value e = json::Value::object();
 				e.set("name", obs_source_get_name(f));
 				e.set("type", obs_source_get_id(f));
@@ -3494,6 +3561,8 @@ json::Value Studio::mixer_list() const
 		o.set("volume", (double)mul);
 		o.set("volumeDb", mul > 0 ? (double)obs_mul_to_db(mul) : json::Value());
 		o.set("muted", obs_source_muted(src.src));
+		// D460: a media layer's sound dropped before libobs mixing (no project audio source takes it)
+		o.set("soundOff", sound_dropped(src.src));
 		const uint32_t mix = obs_source_get_audio_mixers(src.src);
 		o.set("mixers", mix);
 		json::Value ts = json::Value::array(); // the mixers as project track ids

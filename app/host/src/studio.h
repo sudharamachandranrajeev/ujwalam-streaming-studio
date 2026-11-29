@@ -280,6 +280,7 @@ private:
 		// its device (built without one, or the device was unplugged). Guarded by the studio mutex.
 		std::string device, bound_id, problem, matched_by;
 		bool waiting = false;
+		bool silent = false; // media layer built with the audio drop filter (no sound wanted)
 		uint32_t binds = 0; // device binds after the build (arrivals)
 		// Bound but no frame seen since the last activation attempt (Codex review fix): attempts made, and when the
 		// last one was made (os_gettime_ns).

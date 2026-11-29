@@ -70,6 +70,7 @@ struct Source {
 	std::string device, matched_by;
 	bool overlay = false; // browser layer showing a project overlay from the host's overlay server
 	bool waiting = false; // capture layer built without a device (D329)
+	bool silent = false;  // media layer whose sound is not wanted: its audio is dropped before libobs mixing (D460)
 	std::string wait_problem; // devices::resolve problem while waiting
 };
 

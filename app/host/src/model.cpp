@@ -727,6 +727,9 @@ Plan build(const json::Value &doc, const Options &o)
 			chk::only_keys(s, {"file", "loop"}, what + ".source");
 			chk::require(s, {"file"}, what + ".source");
 			src.obs_type = "ffmpeg_source";
+			// D460: a looping video with a (often silent) sound track must not join libobs audio buffering unless a
+			// project audio source names the layer (the host lifts the drop filter then).
+			src.silent = true;
 			std::string f = resolve_file(*s.find("file"), o, what, u);
 			st.set("is_local_file", true);
 			st.set("local_file", f);
