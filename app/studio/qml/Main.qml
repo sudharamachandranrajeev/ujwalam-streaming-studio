@@ -111,7 +111,7 @@ ApplicationWindow {
         if (String(action).startsWith("bots-")) return botsPanel.probeAction(String(action));
         if (String(action).startsWith("trbox-")) return transitionsPanel.probeAction(String(action));
         if (String(action).startsWith("guide-settings:")) return settingsDlg.guideProbe(String(action).slice(15));
-        if (String(action).startsWith("guide-")) return guide.probeAction(String(action));
+        if (String(action).startsWith("guide-") || String(action).startsWith("help-")) return guide.probeAction(String(action));
         if (action === "clips-open" || String(action).startsWith("clips:")) return bar.moreAction(String(action)); // the Clips menu (D433); before the clips- ask probe
         if (action === "clips-folder") { studioStore.openClipsFolder(); return true } // the My clips button
         if (action === "clips-review") { if (!bar.reviewShown) return false; reviewDlg.show(); return true } // Review reads (N) beside My clips
