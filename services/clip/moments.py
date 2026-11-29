@@ -77,7 +77,67 @@ def _sub(img, r):
 
 # ---------------------------------------------------------------- picture pass
 
-def frame_pass(path, cfg, guard=None):
+def decode_argv(path, w, h, decoder="cpu"):
+    """ffmpeg argv: every frame, scaled to w x h grey (area), raw on stdout. R1 phase 6b (D455): ffmpeg decodes and
+    scales (4 threads, or NVDEC through CUDA off air) instead of PyAV in Python. Measured on a 2560x1440 60 fps
+    recording, 60 s: PyAV 34.5 s, ffmpeg CPU 14.6 s, ffmpeg CUDA 7.0 s. PyAV ran at about half real time, so a 56 min
+    recording took 6658 s (28 Nov) and a 17.7 min one passed its 2123 s cap (27 Nov)."""
+    import g1_scan  # noqa: PLC0415
+    cmd = g1_scan.ffmpeg_base()
+    if decoder == "cuda":
+        cmd += ["-hwaccel", "cuda"]
+    return cmd + ["-i", path, "-an", "-sn", "-vf", f"scale={w}:{h}:flags=area,format=gray", "-fps_mode", "passthrough",
+                  "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+
+
+def _video_fps(path):
+    with sa.safe_open(path) as c:
+        st = next((s for s in c.streams if s.type == "video"), None)
+        if st is None:
+            raise ClipError(f"{os.path.basename(path)}: no picture")
+        return float(st.average_rate or 30)
+
+
+def gray_frames(path, w, h, gpu_ok=None):
+    """Yield (index, grey uint8 w x h) from an ffmpeg child (below normal, no window, ended with its job). The GPU is
+    used only off air and never in test runs (frame_reader.default_gpu_ok); a GPU run that fails before its first
+    frame is run again on the CPU. A guard stop or any error ends the child at once."""
+    import subprocess  # noqa: PLC0415
+    import g1_scan  # noqa: PLC0415
+    import frame_reader as fr  # noqa: PLC0415
+    from clip_common import end_job, kill_on_close_job  # noqa: PLC0415
+    np = _np()
+    n = w * h
+    ok = gpu_ok if gpu_ok is not None else fr.default_gpu_ok
+    decoders = ["cuda", "cpu"] if ok() else ["cpu"]
+    for decoder in decoders:
+        p = subprocess.Popen(decode_argv(path, w, h, decoder), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL, **g1_scan.child_kwargs(**g1_scan.NO_WINDOW))
+        job = kill_on_close_job(getattr(p, "_handle", None))
+        i = 0
+        try:
+            while True:
+                buf = p.stdout.read(n)
+                if len(buf) < n:
+                    break
+                yield i, np.frombuffer(buf, np.uint8).reshape(h, w)
+                i += 1
+            err = p.stderr.read().decode("utf-8", "replace")
+            rc = p.wait()
+        finally:
+            if job:
+                end_job(job)
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        if rc == 0 and i:
+            return
+        if i or decoder == "cpu":
+            raise ClipError(f"{os.path.basename(path)}: the video could not be read (ffmpeg exited {rc}: "
+                            f"{err.strip().splitlines()[-1] if err.strip() else 'no message'})")
+
+
+def frame_pass(path, cfg, guard=None, gpu_ok=None):
     """Per decoded frame, small numbers only: time, weapon-area brightness, hit-marker white share, scope ring and
     centre brightness, camera shift (dx, dy as a share of the width / height), lower-middle and whole-frame change."""
     import cv2  # noqa: PLC0415
@@ -96,21 +156,14 @@ def frame_pass(path, cfg, guard=None):
     win = cv2.createHanningWindow((fw, fh), cv2.CV_32F)
     out = {k: [] for k in ("t", "weapon", "hitmark", "ring", "centre", "dx", "dy", "zoneDiff", "fullDiff")}
     prev_s = prev_g = None
-    c = sa.safe_open(path)
+    fps = _video_fps(path)
+    frames = gray_frames(path, W, H, gpu_ok)
     try:
-        st = next((s for s in c.streams if s.type == "video"), None)
-        if st is None:
-            raise ClipError(f"{os.path.basename(path)}: no picture")
-        st.thread_type = "AUTO"
-        st.codec_context.thread_count = 2
-        fps = float(st.average_rate or 30)
-        n = 0
-        for fr in c.decode(st):
+        for n, g8 in frames:
             if guard:
                 guard.tick()
-            g = fr.to_ndarray(format="gray", width=W, height=H).astype(np.float32)
-            t = float(fr.time) if fr.time is not None else n / fps
-            n += 1
+            g = g8.astype(np.float32)
+            t = n / fps
             s = cv2.resize(g, (fw, fh), interpolation=cv2.INTER_AREA)
             hm = _sub(g, hz)
             out["t"].append(t)
@@ -132,7 +185,7 @@ def frame_pass(path, cfg, guard=None):
             out["fullDiff"].append(fd)
             prev_s, prev_g = s, g
     finally:
-        c.close()
+        frames.close()  # a guard stop ends the ffmpeg child here
     if not out["t"]:
         raise ClipError(f"{os.path.basename(path)}: no frames decoded")
     out["fps"] = fps
