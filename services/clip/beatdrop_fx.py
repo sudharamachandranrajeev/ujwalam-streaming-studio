@@ -212,7 +212,11 @@ def graph(effects, frame, fps=60):
         my = max(8, int(0.05 * oh)) // 2 * 2
         cx = f"{mx}+clip({'+'.join(xt) or 0},-{mx},{mx})"
         cy = f"{my}+clip({'+'.join(yt) or 0},-{my},{my})"
-        chain.append(f"pad=iw+{2 * mx}:ih+{2 * my}:{mx}:{my}:color=black,crop={ow}:{oh}:x='{cx}':y='{cy}'")
+        # R1 phase 6b (D455): the margin mirrors the picture's edge instead of black, so a whip or shake never slides
+        # a black edge into one third of the frame (the V file measured 3.5 flashes/s from that alone)
+        chain.append(f"pad=iw+{2 * mx}:ih+{2 * my}:{mx}:{my}:color=black,"
+                     f"fillborders=left={mx}:right={mx}:top={my}:bottom={my}:mode=mirror,"
+                     f"crop={ow}:{oh}:x='{cx}':y='{cy}'")
     if blur:
         r = int(max(e["params"]["blur"] for e in by["whip-pan"]))
         chain.append(f"dblur=angle=0:radius={r}:enable='{'+'.join(_between(a, b) for a, b in blur)}'")

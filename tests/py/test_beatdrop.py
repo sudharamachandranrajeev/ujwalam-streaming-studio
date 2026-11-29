@@ -981,6 +981,18 @@ class EffectFlashTests(unittest.TestCase):
         self.assertLess(max(rows), 90)
         self.assertTrue(any(0 < x < 2 * bar for x in rows[30:60]), "the bars grow in")
 
+    def test_whip_and_shake_never_show_a_black_edge(self):
+        """R1 phase 6b (D455): the slide margin mirrors the picture; a black margin slid into one third of the frame."""
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        fx = [{"fn": "whip-pan", "at": 0.5, "params": bfx.params_for("whip-pan")},
+              {"fn": "shot-shake", "at": 1.5, "params": bfx.params_for("shot-shake")}]
+        g = bfx.graph(fx, {"width": 160, "height": 90})
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=60:d=2.5",
+                            "-filter_complex", "[0:v]format=yuv420p[fxin];" + g, "-map", "[fxout]", "-f", "rawvideo",
+                            "-pix_fmt", "gray", "-"], capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        self.assertGreater(min(r.stdout), 128, "no dark pixel anywhere in any frame")
+
     def test_each_effect_keeps_the_flash_limit(self):
         import beatdrop_fx as bfx  # noqa: PLC0415
         report = {}
