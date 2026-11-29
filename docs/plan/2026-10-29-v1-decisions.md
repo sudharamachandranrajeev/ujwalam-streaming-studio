@@ -3422,3 +3422,44 @@ user's own mic, processor only, under 30 ms, tunable, data not code; auto from t
 4. Picker "Character voice" in the mixer heading. No hotkey yet: the host hotkey table has fixed bindings only
    (panic, feedback, marker); adding one is a later step.
 5. Registry: function `character-voice` (format plugin) and presets voice-templar, voice-manta-ray, voice-urban-tracker.
+
+## D459 — Slow motion and realism looks on every edit type by default (2026-11-29)
+
+User 2026-11-29: "for editing reels - for all existing types, add the use of slow motion and random realism effects by
+default, which can also be changed in settings." User's answers: the Random pool ticks only the natural looks (filmic,
+cinematic, dark-cinematic, gritty-war; night-neon, hdr-vivid and cold-high-key stay unticked); slow motion on the first
+(best) kill only, one half-speed moment of about 0.5 s, then catch up; BeatDrop keeps its ragdoll rhythm but obeys the
+per-type switch and speed.
+
+1. One data file, `data/clip/reel-edit-defaults.json` (status proposed), read by `services/clip/clip_realism.py`,
+   `services/clip/clip_slowmo.py` and `services/studio-ui/user-settings.mjs`: the edit types (reel, impact, montage,
+   beatdrop, countdown, long; live clips are reels), the realism default `{mode: random, ticks: natural looks}` and the
+   slow-motion default `{on, factor 0.5, sec 0.5, catchUp 2, audio sync, preset speed-ramp-kill-slowmo}`.
+2. "Nothing saved" now means these defaults. A saved type that breaks the rules falls back to its default (logged on
+   stderr by the clipper; left out on read by the studio); a top-level value that is not an object = all defaults.
+   An explicit "off" stays off.
+3. New setting `clips.slowMotion = {byType: {type: {on, factor 0.5..0.9}}}`, checked with the same rules on both sides,
+   merged type by type (and part by part) on save. Precedence: the user's off wins over everything, a reel style's own
+   ramp included; on + style ramp = the style's ramp; on without one = the default ramp at the user's factor.
+   Independent of the reel-styles flag.
+4. Where: reels, live clips, impact plays and kill montages get one ramp on the first kill the ramp fits around
+   (live clips: the clip's strongest medal, so the canvas layout renders through the pieces path when a ramp applies);
+   BeatDrop: the ragdoll slow motion keeps its rhythm, on/off and factor from the setting; long video: the first kill
+   of a segment, best-scored segments first, at most `longMaxPerVideo` (6) per video, length unchanged (a ramp keeps
+   its piece's length).
+5. Countdown: no slow motion of its own (not offered in Settings): its entries are finished reels that already carry
+   their own type's slow motion; adding more would slow the same kill twice. Its realism look goes only on entries
+   whose render row shows no grade (no realism look and no style colour); entries of a user's own list count as graded
+   (unknown), so nothing is graded twice.
+6. Captions: the skip is kept. With burned-in captions no ramp is added (reels, live clips, and long-video batches that
+   burn captions), because caption times would drift against the slowed picture and sound. Retiming captions through
+   the ramp would touch the caption pipeline (word timing, hook offsets, long-video batch cues); not small enough for
+   this change. The Settings hint says so.
+7. Realism on the new paths: BeatDrop (once on each cut's joined picture, H and V with the same look and grain seed;
+   replaces the style LUT; the bloom-grade glow stays), countdown (per ungraded entry, before the card text, labels
+   renamed per entry), long video (once per batch, same look and seed in every batch; it replaces the long theme's
+   colour balance, so there is one grade only; the LUT goes in the batch folder the renders use as cwd). The batch
+   resume key includes the realism fragment and the ramps.
+8. No new core function or preset: speed-ramp (`speed-ramp-kill-slowmo`) and ragdoll-slowmo already cover it.
+
+Evidence: `docs/evidence/2026-11-29-reels-slowmo-realism-defaults.md` (render check UNVERIFIED: after the stream).

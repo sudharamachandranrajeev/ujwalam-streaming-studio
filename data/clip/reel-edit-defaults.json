@@ -1,0 +1,20 @@
+{
+  "$comment": "D459 (user 2026-11-29): what every edit type gets when the user saved nothing in Settings > Clips: a realism look drawn at random from the natural looks, and one slow-motion moment on the first kill. Read by services/clip/clip_realism.py, services/clip/clip_slowmo.py and services/studio-ui/user-settings.mjs (one source). types: the edit types (live clips are reels). realismLooks: the value of one type in clips.realismLooks.byType. slowMotion: on, factor (playback speed of the slow part; factorRange is what the user may pick), sec (how long the slow part lasts in source seconds; then the piece catches up at catchUp x and keeps its length), preset (the registry preset whose catch-up and sound handling are used). longMaxPerVideo: at most this many slow moments in one long video (the first kill of the best segments). countdown has no slow motion of its own: its entries are finished reels that already carry their own type's slow motion (D459).",
+  "version": "1.0.0",
+  "status": "proposed",
+  "checked": "2026-11-29",
+  "source": "user request 2026-11-29 (natural looks only ticked; first best kill at half speed for about half a second)",
+  "types": ["reel", "impact", "montage", "beatdrop", "countdown", "long"],
+  "realismLooks": { "mode": "random", "look": null, "ticks": ["filmic", "cinematic", "dark-cinematic", "gritty-war"] },
+  "slowMotionTypes": ["reel", "impact", "montage", "beatdrop", "long"],
+  "slowMotion": {
+    "on": true,
+    "factor": 0.5,
+    "factorRange": { "min": 0.5, "max": 0.9, "step": 0.05 },
+    "sec": 0.5,
+    "catchUp": 2.0,
+    "audio": "sync",
+    "preset": "speed-ramp-kill-slowmo",
+    "longMaxPerVideo": 6
+  }
+}

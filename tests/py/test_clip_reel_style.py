@@ -155,7 +155,7 @@ class ClipperStyleTests(unittest.TestCase):
         import inspect  # noqa: PLC0415 - the live review path wires it (a styled clip always takes the pieces path)
         src = inspect.getsource(self.cl)
         self.assertIn('_style_pick(ex, "live-clip"', src)
-        self.assertIn("or sty is not None)", src)
+        self.assertIn("or sty is not None  # RS4: the reel style", src)  # D459: slow motion joins the condition after it
         self.assertIn("ttl, mus, zoom=zoom, lut=lut,", src)
         self.cl._style_cleanup(self.tmp)
 
@@ -188,7 +188,7 @@ class ClipperStyleTests(unittest.TestCase):
                                     "pulses and slow motion need the canvas layout)")
         import inspect  # noqa: PLC0415
         src = inspect.getsource(self.cl)
-        self.assertIn("frame, encoder, wd, lut=lut,\n                                              realism=rl)", src)  # RL4
+        self.assertIn("frame, encoder, wd, lut=lut,\n                                              realism=realism)", src)  # RL4 (the name in the code now)
         self.assertIn('**({"styleNotApplied": style_skips} if style_skips else {})', src)
 
     @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg missing")
