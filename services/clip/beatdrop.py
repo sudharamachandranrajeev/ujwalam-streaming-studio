@@ -1075,11 +1075,13 @@ def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
     return scan
 
 
-def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_swaps=12):
-    """R1 phase 6b (D455): the footage's own flashes (gun fire, explosions) are measured per piece before the render and
-    counted with the cuts and the planned flashes. A piece whose footage puts a window over the checker's limit is
-    swapped for its next candidate (retake swap; the plan's own retake list is left as it was), up to max_swaps; then
-    the hit flashes are spaced again with the footage counted. -> (new plan, the footage frames used)."""
+def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
+    """R1 phase 6b (D455): the montage's own flashes (gun fire, explosions, the cuts) are measured before the render, as
+    the checker counts them. While a window is over the limit, the piece with the most changes in the worst window is
+    swapped for its next candidate (retake swap; the plan's own retake list is left as it was). A swap is kept only
+    when it lowers the score (the worst window, then how many windows are over); otherwise it is undone and that piece
+    is not tried again. Up to max_tries swaps are tried; then the hit flashes are spaced again with the footage
+    counted. -> (new plan, the frames used)."""
     fl = cfg["flash"]
     fps = int(pl["fps"])
     limit = 2 * int(fl["maxPerSec"])
@@ -1090,33 +1092,42 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_swaps=12):
         if key not in cache:
             cache[key] = scan(a, d)
         return cache[key]
-    swaps = 0
-    while True:
-        per = footage_scan(pl, scan_c, fl)
-        worst, region = 0, None
-        for r in per:
-            pk = bfx.window_peak(r, fps)
-            if pk > worst:
-                worst, region = pk, r
-        if worst <= limit - 1 or moments_doc is None or swaps >= max_swaps:
-            break
-        # the piece with the most footage transitions inside the worst window goes
+
+    def score(per):
+        peaks = [bfx.window_peak(r, fps) for r in per] or [0]
+        worst = max(peaks)
+        return (worst, sum(1 for x in peaks if x >= worst)), worst, per[peaks.index(worst)] if per else []
+
+    per = footage_scan(pl, scan_c, fl)
+    sc, worst, region = score(per)
+    swaps, tries, tried = 0, 0, set()
+    while worst > limit - 1 and moments_doc is not None and tries < max_tries:
         allf = sorted(region)
         start = max(allf, key=lambda a: sum(1 for b in allf if a <= b < a + fps))
         counts = []
         for i, p in enumerate(pl["pieces"]):
+            if i in tried:
+                continue
             s0, s1 = int(p["outStart"]), int(p["outStart"]) + int(p["outFrames"])
-            counts.append((sum(1 for f in region if max(s0, start) <= f < min(s1, start + fps)), i))
-        c, i = max(counts)
-        if c == 0:
+            counts.append((sum(1 for f in region if max(s0, start - 1) <= f < min(s1, start + fps + 1)), i))
+        if not counts or max(counts)[0] == 0:
             break
+        i = max(counts)[1]
+        tries += 1
         keep = (list(pl.get("retakes") or []), list(pl.get("log") or []))
         try:
-            pl = retake(pl, "swap", moments_doc, cfg, piece=i + 1, luma=luma)
+            cand = retake(pl, "swap", moments_doc, cfg, piece=i + 1, luma=luma)
         except ClipError:
-            break
-        pl["retakes"], pl["log"] = keep
-        swaps += 1
+            tried.add(i)
+            continue
+        cand["retakes"], cand["log"] = keep
+        cper = footage_scan(cand, scan_c, fl)
+        csc, cworst, cregion = score(cper)
+        if csc < sc:
+            pl, per, sc, worst, region = cand, cper, csc, cworst, cregion
+            swaps += 1
+        else:
+            tried.add(i)
     effects = [e for e in pl["effects"] if e["fn"] != "cut-soften"]
     cuts = [dict(c) for c in pl.get("cuts") or []]
     pl["effects"] = bfx.space_flashes(effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
