@@ -116,13 +116,6 @@ class MomentTests(unittest.TestCase):
     def setUpClass(cls):
         import moments  # noqa: PLC0415
         cls.mo = moments
-        # The memory cap is for a moments run in its own worker process (peak working set). In one test process the
-        # peak already holds what earlier test files used, so the guard here counts only the growth since this class
-        # started; the cap itself is unchanged.
-        peak = moments.sa.peak_memory_mb
-        base = peak() or 0.0
-        cls._peak = peak
-        moments.sa.peak_memory_mb = lambda: max(0.0, (peak() or 0.0) - base)
         cls.cfg = moments.load_config("codm")
         cls.tmp = tempfile.mkdtemp(prefix="ujw-moments-")
         cls.rec = os.path.join(cls.tmp, "rec.mkv")
@@ -135,7 +128,6 @@ class MomentTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.mo.sa.peak_memory_mb = cls._peak
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def frames_of(self, kind):
