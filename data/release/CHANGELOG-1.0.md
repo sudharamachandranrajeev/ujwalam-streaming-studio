@@ -4,6 +4,48 @@ The changes in release 1.0, gathered while it is built.
 
 ## 1.0.0 — unreleased
 
-- Smoother stream: both YouTube outputs now send their real size, 1920x1080 at 60 fps (17 Mbps) and portrait 1080x1920, instead of 2K. Your setup is moved once when the studio starts (Settings > Stream shows the new size); the encoder also does one pass per frame instead of two, which leaves the graphics chip room to spare.
-- Looks are now a setting of a scene: right-click a scene > Look puts the look on that scene, and "No look" takes it off. Old look copies can be merged into one scene with "Merge look copies into one scene" in the Scenes panel; the project is backed up first and the list shows everything the merge changes.
+### Streaming
+
+- Smoother stream: both YouTube outputs now send their real size, 1920x1080 at 60 fps (17 Mbps) and portrait 1080x1920, instead of 2K. Your setup is moved once when the studio starts (Settings > Stream shows the new size). The encoder also does one pass per frame instead of two, which leaves the graphics chip room to spare.
+- Looks are now a setting of a scene: right-click a scene > Look puts the look on that scene, and "No look" takes it off. Old look copies can be merged into one scene with "Merge look copies into one scene" in the Scenes panel. The project is backed up first and the list shows everything the merge changes.
 - While live, if the stream has late or skipped frames, live clips and face effects pause by themselves and start again once the stream is smooth. Live clips shows "paused while the stream catches up".
+
+### Going live
+
+- Go live always works: if Facebook or Instagram fails, the other outputs still go live and you get one plain sentence saying what was skipped. Only when nothing else is switched on is the start refused.
+- The studio waits longer for a start (YouTube event plus outputs, up to 2.5 minutes) and shows the real reason. A start that worked is never shown as "Operation canceled".
+- The "Go live anyway" question no longer expires while you read it.
+- "Use an event on your channel" lists only upcoming or running events, never finished ones.
+
+### Outputs
+
+- Facebook and Instagram are normal outputs: Settings > Stream > Add output lists them next to YouTube, Twitch and Kick. No hidden switches and no restart.
+- Facebook: "Connect with Facebook", then pick your Page inside the output. The live video is made at each Go live. If a permission is missing, it says so in plain words.
+- Instagram: paste the "Stream URL" and "Stream key" in the output; "Open Instagram Live" opens Instagram's page to get them. Instagram gives a new key for every live. A missing or old key skips Instagram only.
+- Your old Facebook and Instagram setup is moved over once, by itself. The old Go live cards and switches are gone.
+- Settings > Connections > "Paste key..." now opens its box right under the row, with the cursor in it.
+- Game sound: if the capture card drops again and again, the sound watchdog now forgets old restarts once the sound has been steady for a while, so the game is never left silent for the rest of a stream.
+
+### Chat
+
+- Settings > Chat shows one status line for spoken chat, for example "listening on YouTube, Twitch and Kick" or "no chat coming in (Streamer.bot not connected)".
+- "Test spoken chat" makes Speaker.bot say one test sentence, even when spoken chat is off.
+- The Go live readiness check warns you when Streamer.bot cannot be reached or is not connected, because chat and alerts would not come in.
+- The log now says when each chat reader (YouTube, Twitch, Kick) connects or drops, and gives a clear line when Streamer.bot is not reachable.
+- Spoken chat, Facebook comments and the new status are not yet proven on a real stream.
+
+### Clips & posting
+
+- Instagram Reels: when a post fails, the log and the job now show Meta's own reason in plain text (no tokens). Only errors that can work next time are tried again, with growing waits. A video Instagram rejects is not tried again, and a problem you can fix (for example sign in again) says "Click Connect Instagram again".
+- BeatDrop montage: in progress, to be filled. (Plan: the edit keeps its flashes inside the safe limit before it renders.)
+- Included from the alpha builds: Make clips again, several YouTube channels, Instagram Reels auto-post and weekly winners to YouTube, post text made for reach, clip jobs that go easy while you use the PC, captions that cannot freeze a job, Instagram Live setup, six new scene transitions, the Molten Stone theme, realism looks and scenes. See the alpha changelog for details.
+
+### Voice & face
+
+- Character voices on your mic (Templar, Manta Ray, Urban Tracker): pick one from "Character voice" in the mixer. It uses only the processor, adds about 10 ms and no graphics load. Default is Off. The voices are first guesses to tune by ear.
+- Facial motion capture: in progress, to be filled.
+
+### Fixes
+
+- Overlay and encoder load that made about 15 % of frames late in the 2026-11-28 stream is reduced (see Streaming).
+- Live clips no longer pause for ever: they restart once the stream is smooth.

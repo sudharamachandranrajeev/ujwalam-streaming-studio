@@ -86,4 +86,13 @@ User's answers (2026-11-29):
 - Full checks, Setup.exe, the user pushes and installs.
 - A real test stream (only after the user's "start stream test").
 
+Still blocking 1.0 (2026-11-29):
+- Phase 1: one-hour loopback test under 1 % late frames, then a real stream to confirm.
+- Phase 3: Edit output window screenshots not captured yet; steps go to the user only after that.
+- Phase 5: spoken chat and the Streamer.bot connection unproven on a real stream.
+- Phase 6b: BeatDrop flash limit (4/s against 3/s) and the moments time-out.
+- Phase 6c: facial mocap not built; character voices tuned by ear only.
+- Release files: version 1.0.0, full checks, Setup.exe, user push and install, "start stream test".
+- README: Releases link and SmartScreen wording to confirm.
+
 Items found during the work are added here, in priority order.
