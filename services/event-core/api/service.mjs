@@ -29,6 +29,7 @@ import { createFlags } from '../../flags/index.mjs';
 import { createAudienceCounters } from '../counters.mjs';
 import { createHostLink, createLiveMarkers, loadLiveMarkerConfig } from '../live-markers.mjs';
 import { createSpokenChat } from '../spoken-chat.mjs';
+import { readerNoteLogger } from '../chat-readers.mjs';
 import { loadDefaults } from '../spoken-chat-settings.mjs';
 import { createFacebookComments } from '../facebook-comments.mjs';
 
@@ -199,7 +200,7 @@ export async function startService(opts = {}) {
     }
     let recorder = null;
     if (!opts.noFixtures && !opts.mock) { try { recorder = createFixtureRecorder({ dir: dataDir }); } catch { recorder = null; } }
-    sb = createStreamerbotConnector({ core, url, allowRemote: opts.allowRemote === true, getPassword, recorder, onNote: (level, code) => out(`[serve] ${level}: ${code}`) });
+    sb = createStreamerbotConnector({ core, url, allowRemote: opts.allowRemote === true, getPassword, recorder, onNote: readerNoteLogger(out, url) });
     sb.start();
   }
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });
