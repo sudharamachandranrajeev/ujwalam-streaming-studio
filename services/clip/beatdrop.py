@@ -1053,7 +1053,9 @@ def footage_scan(pl, scan, fl):
             for j in range(int(p["outFrames"])):
                 series[k].append(vals[min(len(vals) - 1, int(j * sp))] if vals else (series[k][-1] if series[k]
                                                                                      else 0.0))
-    return [_zigzag_ends(s, float(fl["cutDelta"]), float(fl["darkerBelow"])) for s in series]
+    # the render's grade (bloom, LUT, contrast) widens the footage's swings, so they are counted from a smaller change
+    delta = float(fl["cutDelta"]) * float(fl.get("footageDeltaScale", 1.0))
+    return [_zigzag_ends(s, delta, float(fl["darkerBelow"])) for s in series]
 
 
 def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
