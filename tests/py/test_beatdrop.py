@@ -875,6 +875,52 @@ class MusicChoiceTests(unittest.TestCase):
 
 
 @unittest.skipUnless(np is not None and HAVE_TOOLS, "numpy/PyAV, ffmpeg or node missing")
+class FootageFlashTests(unittest.TestCase):
+    """R1 phase 6b (D455): the footage's own flashes are counted before the render."""
+
+    def test_zigzag_matches_the_checker(self):
+        import beatdrop  # noqa: PLC0415
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not found")
+        series = [0.3, 0.3, 0.45, 0.2, 0.2, 0.44, 0.45, 0.25, 0.9, 0.95, 0.85, 0.3, 0.31, 0.32]
+        mod = "file:///" + os.path.join(REPO, "services", "overlay-server", "flash-detect.mjs").replace("\\", "/")
+        js = (f"import {{ generalTransitions }} from '{mod}'; "
+              f"console.log(JSON.stringify(generalTransitions({json.dumps(series)})));")
+        r = subprocess.run([node, "--input-type=module", "-e", js], capture_output=True, text=True, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(beatdrop._zigzag_ends(series, 0.1, 0.8), json.loads(r.stdout))
+
+    def test_flashes_make_room_for_footage(self):
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        hits = [{"fn": "impact-flash", "at": 1.0 + 0.4 * i, "params": {"frames": 4}} for i in range(3)]
+        free = bfx.space_flashes([dict(h) for h in hits], 3, 0.34, fps=60, budget=6)
+        self.assertEqual(sum(1 for e in free if e["fn"] == "impact-flash" and e.get("mode") != "pulse"), 3)
+        footage = [[60 + 6 * k for k in range(5)]]  # 5 transitions from gunfire inside the same second
+        busy = bfx.space_flashes([dict(h) for h in hits], 3, 0.34, fps=60, budget=6, fixed=footage)
+        kept = [e for e in busy if e["fn"] == "impact-flash" and e.get("mode") != "pulse"]
+        self.assertEqual(len(kept), 0, "every flash would push the window over 6 transitions")
+
+    def test_guard_swaps_a_piece_with_flashing_footage(self):
+        import beatdrop  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+        pl = {"fps": 60, "pieces": [{"src": {"start": 10.0, "end": 12.0}, "speed": 1.0, "outStart": 0,
+                                     "outFrames": 120}], "effects": [], "cuts": [], "log": []}
+        swapped = {"fps": 60, "pieces": [{"src": {"start": 50.0, "end": 52.0}, "speed": 1.0, "outStart": 0,
+                                          "outFrames": 120}], "effects": [], "cuts": [], "log": [], "retakes": []}
+
+        def scan(a, d):
+            return [[0.1 * k for k in range(8)] if a < 20 else []] + [[] for _ in range(25)]
+        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4}}
+        with mock.patch.object(beatdrop, "retake", return_value=swapped) as rt:
+            out, per = beatdrop.footage_guard(pl, scan, cfg, moments_doc={})
+        rt.assert_called_once()
+        self.assertEqual(out["pieces"][0]["src"]["start"], 50.0)
+        self.assertEqual(per[0], [])
+        self.assertIn("swapped", out["log"][-1])
+
+
 class EffectFlashTests(unittest.TestCase):
     """Each BD4 effect alone at its densest (every 0.25 s for 4 s), rendered and measured from frame luminance."""
 

@@ -66,7 +66,7 @@ def window_peak(frames, fps=60, only=None):
     return best
 
 
-def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3, fps=60, budget=None):
+def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3, fps=60, budget=None, fixed=()):
     """Impact flashes on the final timeline, budgeted the way the flash checker counts (R1 phase 6b, D455).
 
     The checker (services/overlay-server/flash-detect.mjs) counts transitions, not effects: a change in relative
@@ -78,6 +78,9 @@ def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3
     demoted); then, in time order, an impact flash stays a flash only when it is at least min_gap from every counted
     event and its two transitions keep every window it touches within budget; the rest become colour pulses (mode
     "pulse", too faint to be a transition). -> new list (others unchanged).
+
+    fixed: the footage's own transitions on the output timeline, one frame list per checker window (beatdrop
+    footage_scan); a flash must fit in every window together with them.
 
     cuts (D415 review): {"at", "from", "to"} (relative luminance 0..1 at each side). A cut closer than min_gap to the
     cut before it, or in a window that the cuts alone put over budget, gets a soften_frames luma-matched dissolve (a
@@ -102,7 +105,8 @@ def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3
         t = e["at"]
         f0 = F(t)
         new = [f0, f0 + max(1, int((e.get("params") or {}).get("frames", 2)))]
-        ok = all(abs(t - k) >= min_gap - 1e-9 for k in times) and window_peak(trans + new, fps, only=new) <= budget
+        ok = (all(abs(t - k) >= min_gap - 1e-9 for k in times)
+              and all(window_peak(trans + new + list(r), fps, only=new) <= budget for r in (list(fixed) or [[]])))
         if ok:
             trans += new
             times.append(t)
