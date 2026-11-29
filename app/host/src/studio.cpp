@@ -10,6 +10,7 @@
 #include "rpc_server.h"
 #include "scene_music.h"
 #include "screen_capture.h"
+#include "voice_filter.h"
 
 #include <obs-audio-controls.h>
 #include <util/platform.h>
@@ -2340,6 +2341,42 @@ json::Value Studio::audio_filters_model(const json::Value &doc, const std::strin
 	model_doc_ = doc;
 	dirty_ = false;
 	hlog::info("audio tools changed: %s", aid.c_str());
+	return r;
+}
+
+json::Value Studio::voice_apply(const std::string &aid, const json::Value &chain, const std::string &label)
+{
+	obs_source_t *src = nullptr;
+	{
+		std::lock_guard<std::recursive_mutex> lk(m_);
+		src = bound_audio_ref(aid);
+	}
+	if (!src)
+		throw Error(rpc::UNAVAILABLE, "This sound is not in the mixer now, so its voice cannot change.");
+	json::Value r;
+	try {
+		r = voicefx::apply(src, chain, label);
+	} catch (...) {
+		obs_source_release(src);
+		throw;
+	}
+	obs_source_release(src);
+	r.set("audio", aid);
+	return r;
+}
+
+json::Value Studio::voice_status(const std::string &aid)
+{
+	obs_source_t *src = nullptr;
+	{
+		std::lock_guard<std::recursive_mutex> lk(m_);
+		src = bound_audio_ref(aid);
+	}
+	if (!src)
+		throw Error(rpc::UNAVAILABLE, "This sound is not in the mixer now.");
+	json::Value r = voicefx::status(src);
+	obs_source_release(src);
+	r.set("audio", aid);
 	return r;
 }
 

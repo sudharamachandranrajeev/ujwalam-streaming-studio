@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ujwalam-host: character voice filter (R1 phase 6c, D458). A libobs audio filter "ujw_voice_filter" that runs the
+// voice_dsp.h chain on a mic source. It knows no character: its one setting is "chain" (a JSON chain object from
+// data/games/codm/voices.json, sent by services/voice) or "" for Off. A new chain is built on the caller's thread and
+// handed to the audio thread, which crossfades to it over 20 ms: no dropout, no click, no source rebuild.
+// The filter is named "ujw:voice" and added after the strip tools (it has its own limiter).
+#pragma once
+
+#include "json.h"
+
+#include <obs.h>
+
+namespace voicefx {
+
+void register_type();
+// Sets the voice on `src`: chain = null -> Off (the filter stays, passes the voice dry, so the next switch also
+// crossfades). Throws rpc::Error(INVALID_PARAMS) for a bad chain. Returns status().
+json::Value apply(obs_source_t *src, const json::Value &chain, const std::string &label);
+// {on, label, latencyMs} of the voice filter on `src` (on false without one).
+json::Value status(obs_source_t *src);
+
+} // namespace voicefx
