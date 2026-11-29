@@ -90,6 +90,10 @@ class _Planner:
         self.offs = sorted((m for m in ms if m["kind"] in game["offBeatKinds"]), key=lambda m: (-m["strength"], m["frame"]))
         self.calm_k = sorted((st(m), m["kind"]) for m in ms if m["kind"] in game["calmKinds"])
         self.calms = [t for t, _ in self.calm_k]
+        # R1 phase 6b (D455): a calm shot is gameplay only: gameplay activity within calmInMatchSec on each side of
+        # it (or inside it) (lobby, map vote, result, victory or defeat screens have none on one side or both)
+        self.activity = sorted(st(m) for m in ms if m["kind"] in game["matchActivityKinds"])
+        self.in_match = float(game["calmInMatchSec"])
         self.rng = None  # BD7 another-take: a seeded random.Random that shuffles the calm starts
         self.margin = margin
         self.tg = targets(style, cfg)
@@ -110,6 +114,14 @@ class _Planner:
     def _no_kill(self, a, b):
         i = bisect.bisect_left(self.killish, a - self.margin)
         return i >= len(self.killish) or self.killish[i] > b + self.margin
+
+    def _in_match(self, a, b):
+        # activity in [a - W, b] and in [a, b + W]: the match runs on both sides of (or through) the shot
+        i = bisect.bisect_left(self.activity, a - self.in_match)
+        before = i < len(self.activity) and self.activity[i] <= b
+        j = bisect.bisect_left(self.activity, a)
+        after = j < len(self.activity) and self.activity[j] <= b + self.in_match
+        return before and after
 
     def _keep(self, s0, s1, speed):
         a = self.cfg["audio"]
@@ -134,7 +146,8 @@ class _Planner:
         return p
 
     def calm(self, part, f0, f1, speed):
-        """A calm piece (no kill or gunshot inside): near a calm moment first, else any free stretch."""
+        """A calm piece (no kill or gunshot inside, inside a match: _in_match): near a calm moment first, else any free
+        stretch of gameplay."""
         if f1 <= f0:
             return None
         sp_min = float(self.cfg["speed"]["min"])
@@ -147,7 +160,7 @@ class _Planner:
                 ln = (f1 - f0) / self.fps * s
                 for a, kind in starts:
                     b = a + ln
-                    if b <= self.rec_len - 1.0 / self.rfps and self._no_kill(a, b) and (reuse or self._free(a, b)):
+                    if b <= self.rec_len - 1.0 / self.rfps and self._no_kill(a, b) and self._in_match(a, b)                             and (reuse or self._free(a, b)):
                         p = self._add(part, f0, f1, a, s, gain=self.cfg["audio"]["calmGain"], keep=[])
                         if kind:
                             p["near"] = kind  # BD7: the calm moment this shot starts at (the plain-word summary)
@@ -1286,7 +1299,10 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
                 bt.cleanup(wd)
             vt = bt.prepare(wd, _v_plan(pl), vertical["frame"], cfg, game) if titles_on else None
             if not on():
-                argv = render_argv(pl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
+                # R1 phase 6b (D455): no letterbox in the V file: its bars would sit at the top and bottom of the 9:16
+                # frame, over the framing (the blurred fill), not on the picture
+                vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
+                argv = render_argv(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
                                    vname + ".part", lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt,
                                    layout=None if vertical["layout"]["kind"] == "canvas" else vertical)
                 argv = graph_from_file(argv, wd)

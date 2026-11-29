@@ -942,6 +942,18 @@ class FootageFlashTests(unittest.TestCase):
         self.assertNotIn("tmix", clip_render.layout_graph(layouts["layouts"][0], 1920, 1080, 1080, 1920),
                          "the shared layout (live clips) is unchanged")
 
+    def test_calm_shots_only_inside_a_match(self):
+        """R1 phase 6b (D455): the 25 Nov montage used a map vote, a result card and a defeat screen as calm shots."""
+        import types  # noqa: PLC0415
+        import beatdrop  # noqa: PLC0415
+        game = beatdrop.load_game("codm")
+        st = types.SimpleNamespace(activity=[100.0, 104.0, 110.0, 300.0], in_match=float(game["calmInMatchSec"]))
+        inm = beatdrop._Planner._in_match
+        self.assertTrue(inm(st, 105.0, 107.0), "between plays in a match")
+        self.assertFalse(inm(st, 20.0, 23.0), "before the first play: lobby, map vote")
+        self.assertFalse(inm(st, 115.0, 118.0), "after the last play: result and defeat screens")
+        self.assertIn("killcam", [m for m in ("killcam",) if m not in game["matchActivityKinds"]])
+
     def test_guard_swaps_a_piece_with_flashing_footage(self):
         import beatdrop  # noqa: PLC0415
         from unittest import mock  # noqa: PLC0415
