@@ -995,10 +995,10 @@ def _zigzag_ends(series, threshold, darker):
     return out
 
 
-def footage_transitions(ffmpeg, recording, wd, start, dur, sample, fl, stop=None, graph=None):
-    """The footage's own flash transitions in [start, start + dur) of the recording, per checker window (the whole frame
-    and the 25 one-third windows of flash-detect.mjs regionWindows, at the checker's `sample` size): a list of 26 lists
-    of seconds after start. One small ffmpeg decode (below normal, no window, the job's stop).
+def footage_luma(ffmpeg, recording, wd, start, dur, sample, stop=None, graph=None):
+    """The footage's relative luminance in [start, start + dur) of the recording at 60 fps, per checker window (the
+    whole frame and the 25 one-third windows of flash-detect.mjs regionWindows, at the checker's `sample` size): a list
+    of 26 lists of values, one per frame. One small ffmpeg decode (below normal, no window, the job's stop).
     graph: a clip_render.layout_graph ([0:v] to [vout]) applied first, so the V file's framing is scanned as rendered
     (the checker scales every file to `sample`, whatever its shape)."""
     import numpy as np  # noqa: PLC0415
@@ -1007,8 +1007,8 @@ def footage_transitions(ffmpeg, recording, wd, start, dur, sample, fl, stop=None
     out_file = os.path.join(wd, "footage-scan.rgb")
     r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", "2", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
                   "-i", recording, "-an", "-sn"]
-                 + (["-filter_complex", f"{graph};[vout]scale={w}:{h}:flags=area[fs]", "-map", "[fs]"] if graph
-                    else ["-vf", f"scale={w}:{h}:flags=area"])
+                 + (["-filter_complex", f"{graph};[vout]fps=60,scale={w}:{h}:flags=area[fs]", "-map", "[fs]"] if graph
+                    else ["-vf", f"fps=60,scale={w}:{h}:flags=area"])
                  + ["-f", "rawvideo", "-pix_fmt", "rgb24", out_file], timeout=300, stop=stop, poll_sec=0.5)
     try:
         if r.returncode == STOPPED_RC:
@@ -1023,7 +1023,7 @@ def footage_transitions(ffmpeg, recording, wd, start, dur, sample, fl, stop=None
         except OSError:
             pass
     n = raw.size // (w * h * 3)
-    if n < 2:
+    if n < 1:
         return [[] for _ in range(26)]
     lin = np.asarray(_LIN, dtype=np.float32)[raw[: n * w * h * 3].reshape(n, h, w, 3)]
     lum = lin[..., 0] * 0.2126 + lin[..., 1] * 0.7152 + lin[..., 2] * 0.0722
@@ -1032,32 +1032,28 @@ def footage_transitions(ffmpeg, recording, wd, start, dur, sample, fl, stop=None
     for y in range(0, h - wh + 1, sy):
         for x in range(0, w - ww + 1, sx):
             wins.append((x, y, ww, wh))
-    fps = 60.0
-    res = []
-    for x, y, a, b in wins:
-        s = lum[:, y:y + b, x:x + a].mean(axis=(1, 2)).tolist()
-        res.append([i / fps for i in _zigzag_ends(s, float(fl["cutDelta"]), float(fl["darkerBelow"]))])
-    return res
+    return [lum[:, y:y + b, x:x + a].mean(axis=(1, 2)).tolist() for x, y, a, b in wins]
 
 
-def footage_scan(pl, scan):
-    """The footage transitions of every piece on the output timeline: one list of output frames per checker window
-    (26 per scanned file: H, then V when it is scanned too). scan(start, dur) -> lists of seconds per window. Speed is
-    applied; a speed ramp is not (the render check stays)."""
+def footage_scan(pl, scan, fl):
+    """The montage's own transitions before any effect, counted as the checker counts them: every piece's footage laid
+    on the output timeline in order (speed applied: a slowed piece repeats frames), one luminance series per checker
+    window, then the checker's zigzag. The cuts are in it as the footage meets them. -> one list of output frames per
+    window (26 per scanned file: H, then V when it is scanned too). scan(start, dur) -> footage_luma result. A speed ramp
+    is not applied (the render check stays)."""
     fps = int(pl["fps"])
-    per = []
+    series = []
     for p in pl["pieces"]:
         a, b = float(p["src"]["start"]), float(p["src"]["end"])
         sp = float(p.get("speed") or 1.0)
         got = scan(a, max(1.0 / fps, b - a))
-        while len(per) < len(got):
-            per.append([])
-        for k, ts in enumerate(got):
-            for t in ts:
-                f = int(p["outStart"]) + int(round(t / sp * fps))
-                if f < int(p["outStart"]) + int(p["outFrames"]):
-                    per[k].append(f)
-    return per
+        while len(series) < len(got):
+            series.append([])
+        for k, vals in enumerate(got):
+            for j in range(int(p["outFrames"])):
+                series[k].append(vals[min(len(vals) - 1, int(j * sp))] if vals else (series[k][-1] if series[k]
+                                                                                     else 0.0))
+    return [_zigzag_ends(s, float(fl["cutDelta"]), float(fl["darkerBelow"])) for s in series]
 
 
 def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
@@ -1070,15 +1066,14 @@ def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
         vgraph = layout_graph(vertical["layout"], vertical["iw"], vertical["ih"], int(fr["width"]), int(fr["height"]))
 
     def scan(a, d):
-        out = footage_transitions(ffmpeg, recording, wd, a, d, fl["sample"], fl, stop=stop)
+        out = footage_luma(ffmpeg, recording, wd, a, d, fl["sample"], stop=stop)
         if vertical:
-            out = out + footage_transitions(ffmpeg, vertical["src"], wd, a, d, fl["sample"], fl, stop=stop,
-                                            graph=vgraph)
+            out = out + footage_luma(ffmpeg, vertical["src"], wd, a, d, fl["sample"], stop=stop, graph=vgraph)
         return out
     return scan
 
 
-def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_swaps=8):
+def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_swaps=12):
     """R1 phase 6b (D455): the footage's own flashes (gun fire, explosions) are measured per piece before the render and
     counted with the cuts and the planned flashes. A piece whose footage puts a window over the checker's limit is
     swapped for its next candidate (retake swap; the plan's own retake list is left as it was), up to max_swaps; then
@@ -1095,17 +1090,16 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_swaps=8):
         return cache[key]
     swaps = 0
     while True:
-        per = footage_scan(pl, scan_c)
-        cut_frames = [int(round(c["at"] * fps)) for c in pl.get("cuts") or []]
+        per = footage_scan(pl, scan_c, fl)
         worst, region = 0, None
         for r in per:
-            pk = bfx.window_peak(r + cut_frames, fps)
+            pk = bfx.window_peak(r, fps)
             if pk > worst:
                 worst, region = pk, r
         if worst <= limit - 1 or moments_doc is None or swaps >= max_swaps:
             break
         # the piece with the most footage transitions inside the worst window goes
-        allf = sorted(region + cut_frames)
+        allf = sorted(region)
         start = max(allf, key=lambda a: sum(1 for b in allf if a <= b < a + fps))
         counts = []
         for i, p in enumerate(pl["pieces"]):
@@ -1127,7 +1121,8 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_swaps=8):
                                       soften_frames=int(fl["softenFrames"]), fps=fps, budget=planned_budget(fl),
                                       fixed=per)
     pl["cuts"] = cuts
-    msg = f"footage flashes checked: busiest 1 s window has {worst} brightness change(s) with the cuts"
+    msg = (f"footage flashes checked: busiest 1 s window has {worst} brightness change(s) with the cuts "
+           f"(limit {limit})")
     if swaps:
         msg += f"; {swaps} piece(s) with fast flashing footage swapped for another moment"
     pl.setdefault("log", []).append(msg)

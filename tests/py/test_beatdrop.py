@@ -907,21 +907,29 @@ class FootageFlashTests(unittest.TestCase):
         from unittest import mock  # noqa: PLC0415
         calls = []
 
-        def ft(ffmpeg, src, wd, a, d, sample, fl, stop=None, graph=None):
+        def ft(ffmpeg, src, wd, a, d, sample, stop=None, graph=None):
             calls.append((src, graph))
             return [[] for _ in range(26)]
         vert = {"src": "v.mkv", "layout": {"kind": "crop", "centerX": 0.5}, "iw": 1920, "ih": 1080,
                 "frame": {"width": 1080, "height": 1920}}
-        with mock.patch.object(beatdrop, "footage_transitions", ft):
+        with mock.patch.object(beatdrop, "footage_luma", ft):
             got = beatdrop.footage_scanner("ffmpeg", "h.mkv", ".", {"sample": {}}, None, vert)(1.0, 2.0)
         self.assertEqual(len(got), 52, "26 H windows, then 26 V windows")
         self.assertEqual(calls[0], ("h.mkv", None))
         self.assertEqual(calls[1][0], "v.mkv")
         self.assertIn("crop=", calls[1][1])
-        # a V-only flashing piece is swapped: footage_scan keeps every window
-        pl = {"fps": 60, "pieces": [{"src": {"start": 0, "end": 1}, "speed": 1, "outStart": 0, "outFrames": 60}]}
-        per = beatdrop.footage_scan(pl, lambda a, d: [[] for _ in range(26)] + [[0.1]] + [[] for _ in range(25)])
-        self.assertEqual(per[26], [6])
+        # footage_scan keeps every window; the cut between two pieces is counted where the footage jumps across it,
+        # and a slowed piece repeats its frames
+        fl = {"cutDelta": 0.1, "darkerBelow": 0.8}
+        pl = {"fps": 60, "pieces": [{"src": {"start": 0, "end": 1}, "speed": 1, "outStart": 0, "outFrames": 6},
+                                    {"src": {"start": 5, "end": 6}, "speed": 0.5, "outStart": 6, "outFrames": 6}]}
+        dark, bright = [0.05] * 6, [0.05, 0.05, 0.5, 0.5, 0.5, 0.5]
+
+        def sc(a, d):
+            return [dark if a < 2 else dark] * 26 + [dark if a < 2 else bright] + [dark] * 25
+        per = beatdrop.footage_scan(pl, sc, fl)
+        self.assertEqual(per[0], [])
+        self.assertEqual(per[26], [10], "the slowed piece's frame 2 shows at output frame 6 + 4")
 
     def test_guard_swaps_a_piece_with_flashing_footage(self):
         import beatdrop  # noqa: PLC0415
@@ -931,9 +939,11 @@ class FootageFlashTests(unittest.TestCase):
         swapped = {"fps": 60, "pieces": [{"src": {"start": 50.0, "end": 52.0}, "speed": 1.0, "outStart": 0,
                                           "outFrames": 120}], "effects": [], "cuts": [], "log": [], "retakes": []}
 
-        def scan(a, d):
-            return [[0.1 * k for k in range(8)] if a < 20 else []] + [[] for _ in range(25)]
-        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4}}
+        def scan(a, d):  # gunfire: dark and bright every 6 frames in the first piece; the swapped-in one is calm
+            flick = [0.05 if (j // 6) % 2 else 0.6 for j in range(120)]
+            return [flick if a < 20 else [0.05] * 120] + [[0.05] * 120 for _ in range(25)]
+        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4,
+                         "cutDelta": 0.1, "darkerBelow": 0.8}}
         with mock.patch.object(beatdrop, "retake", return_value=swapped) as rt:
             out, per = beatdrop.footage_guard(pl, scan, cfg, moments_doc={})
         rt.assert_called_once()

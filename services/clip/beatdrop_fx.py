@@ -79,8 +79,9 @@ def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3
     event and its two transitions keep every window it touches within budget; the rest become colour pulses (mode
     "pulse", too faint to be a transition). -> new list (others unchanged).
 
-    fixed: the footage's own transitions on the output timeline, one frame list per checker window (beatdrop
-    footage_scan); a flash must fit in every window together with them.
+    fixed: the montage's own transitions on the output timeline, the cuts included, one frame list per checker window
+    (beatdrop footage_scan); a flash must fit in every window together with them and the flashes already kept (the
+    cut list is then not counted again).
 
     cuts (D415 review): {"at", "from", "to"} (relative luminance 0..1 at each side). A cut closer than min_gap to the
     cut before it, or in a window that the cuts alone put over budget, gets a soften_frames luma-matched dissolve (a
@@ -98,6 +99,8 @@ def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3
         c["softened"] = (prev is not None and c["at"] - prev < min_gap) or over
         prev = c["at"]
     out = []
+    kept = []
+    fixed = [list(r) for r in fixed]
     for e in sorted(effects, key=lambda e: e["at"]):
         if e["fn"] != "impact-flash":
             out.append(e)
@@ -106,9 +109,11 @@ def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3
         f0 = F(t)
         new = [f0, f0 + max(1, int((e.get("params") or {}).get("frames", 2)))]
         ok = (all(abs(t - k) >= min_gap - 1e-9 for k in times)
-              and all(window_peak(trans + new + list(r), fps, only=new) <= budget for r in (list(fixed) or [[]])))
+              and all(window_peak(base + new, fps, only=new) <= budget
+                      for base in ([kept + r for r in fixed] if fixed else [trans])))
         if ok:
             trans += new
+            kept += new
             times.append(t)
         out.append(dict(e, mode="flash" if ok else "pulse"))
     for c in cuts:
