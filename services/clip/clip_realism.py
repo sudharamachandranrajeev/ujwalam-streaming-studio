@@ -4,12 +4,15 @@
 
 One source of truth: the look JSON. Its amounts are mapped to ffmpeg filters here, and only here (filter_graph).
 
-  Settings > Clips > Clip look > Realism look, per reel type (reel, impact, montage), in <data>/settings.json
+  Settings > Clips > Clip look > Realism look, per edit type (reel, impact, montage, beatdrop, countdown, long; D459),
+  in <data>/settings.json
   clips.realismLooks = {"byType": {<type>: {"mode": "off" | "one" | "random", "look": id | null, "ticks": [id]}}}
     off     no realism look (the reel is made exactly as before)
     one     always the look `look`
     random  a seeded pick from `ticks`: the same reel (same seed parts) draws the same look on every render
-  A type left out is off. A look that is gone from data/looks is skipped (one: off; random: drawn from the rest).
+  D459: a type left out gets the default of data/clip/reel-edit-defaults.json (random from the natural looks). A saved
+  type that breaks the rules falls back to that default too (logged); a top-level value that is not an object = all
+  defaults. A look that is gone from data/looks is skipped (one: off; random: drawn from the rest).
   services/studio-ui/user-settings.mjs checks the same value with the same rules (realismLooksProblems).
 
   Order with the reel style (RS4): a realism look REPLACES the reel style's colour (its fitted LUT) on that reel; the
@@ -48,7 +51,16 @@ from clip_common import REPO_ROOT, SETTINGS_FILE, ClipError, load_json
 
 LOOKS_DIR = os.path.join(REPO_ROOT, "data", "looks")
 LUTS_DIR = os.path.join(REPO_ROOT, "data", "luts")
-REEL_TYPES = ("reel", "impact", "montage")
+DEFAULTS_FILE = os.path.join(REPO_ROOT, "data", "clip", "reel-edit-defaults.json")  # D459: shared with Node
+
+
+def load_defaults(path=None):
+    """data/clip/reel-edit-defaults.json (D459): the edit types and the default realism look / slow motion."""
+    with open(path or DEFAULTS_FILE, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+REEL_TYPES = tuple(load_defaults()["types"])
 MODES = ("off", "one", "random")
 SETTINGS_KEY = "realismLooks"
 LUT_FILE = "realism.cube"
@@ -176,9 +188,22 @@ def _off():
     return {"mode": "off", "look": None, "ticks": []}
 
 
-def effective(data_dir):
-    """{type: {"mode", "look", "ticks"}} for every reel type; off where nothing (valid) is saved."""
-    out = {t: _off() for t in REEL_TYPES}
+def default_for(t=None, defaults=None):
+    """D459: the realism look a type gets when nothing (valid) is saved for it."""
+    d = (defaults or load_defaults())["realismLooks"]
+    return {"mode": d["mode"], "look": d.get("look"), "ticks": list(d.get("ticks") or [])}
+
+
+def _log(msg):
+    import sys  # noqa: PLC0415
+    print(f"realism look: {msg}", file=sys.stderr)
+
+
+def effective(data_dir, defaults=None):
+    """{type: {"mode", "look", "ticks"}} for every edit type. Nothing saved for a type = the D459 default (random from
+    the natural looks). A saved type with a problem = that type's default (logged); the other types keep theirs."""
+    defaults = defaults or load_defaults()
+    out = {t: default_for(t, defaults) for t in REEL_TYPES}
     if not data_dir:
         return out
     try:
@@ -187,9 +212,18 @@ def effective(data_dir):
         return out
     c = j.get("clips") if isinstance(j, dict) else None
     v = c.get(SETTINGS_KEY) if isinstance(c, dict) else None
-    if v is None or problems(v):
+    if v is None:
+        return out
+    if not isinstance(v, dict) or not isinstance(v.get("byType", {}), dict):
+        _log("the saved setting is not readable; every type uses its default")
         return out
     for t, x in (v.get("byType") or {}).items():
+        if t not in REEL_TYPES:
+            continue
+        bad = problems({"byType": {t: x}})
+        if bad:
+            _log(f"{t}: the saved setting is not usable ({bad[0]}); the default is used")
+            continue
         out[t] = {"mode": x["mode"], "look": x.get("look"), "ticks": list(x.get("ticks") or [])}
     return out
 
@@ -287,7 +321,8 @@ def _even(x):
 
 def filter_graph(look, w, h, seed, lut_name=LUT_FILE, src="[rin]", dst="[rout]"):
     """The look as one ffmpeg filter graph fragment from src to dst (frame w x h) -> (fragment, [steps applied]).
-    The fragment's own labels start with "rl" so it fits into any bigger graph."""
+    The fragment's own labels start with "rl" so it fits into any bigger graph. Keep that prefix: countdown.render_argv
+    renames "[rl" per entry to put several copies in one graph (pinned by test_reel_slowmo_realism_defaults)."""
     m = min(w, h)
     rgb, yuv, chains = [f"lut3d=file={lut_name}:interp=tetrahedral"], [], []
     rgb_steps, yuv_steps = [], []
@@ -347,6 +382,23 @@ def plan(look, wd, frame, seed_parts=(), luts_dir=None, data_dir=None):
     frag, steps = filter_graph(look, int(frame["width"]), int(frame["height"]), seed)
     return frag, {"id": look["id"], "name": look["name"], "lutAmount": amt, "steps": steps, "seed": seed,
                   "replacesStyleColour": True}
+
+
+def for_render(data_dir, reel_type, wd, frame, seed_parts=(), extra_frames=()):
+    """D459: this edit's realism look, ready for one render path (beatdrop, countdown, long) -> (fragment or None,
+    record or None, [fragment per extra frame]). The LUT is written once to wd (cleanup removes it); extra_frames (the
+    BeatDrop V cut) get their own fragment with the same look and seed. A look that cannot be read leaves the edit as
+    before (record {"error"}), never a failed render."""
+    try:
+        lk, rec = pick(data_dir, reel_type, seed_parts)
+        if not lk:
+            return None, rec, [None for _ in extra_frames]
+        frag, prec = plan(lk, wd, frame, seed_parts, data_dir=data_dir)
+        extras = [filter_graph(lk, int(f["width"]), int(f["height"]), prec["seed"])[0] for f in extra_frames]
+        return frag, dict(rec, **prec), extras
+    except (OSError, ValueError, KeyError, TypeError, ClipError) as e:
+        _log(f"not applied ({type(e).__name__}: {str(e)[-120:]}); the {reel_type} is made without it")
+        return None, {"error": type(e).__name__}, [None for _ in extra_frames]
 
 
 def cleanup(wd):

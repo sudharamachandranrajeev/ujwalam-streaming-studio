@@ -256,25 +256,41 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.deepEqual(p.saved.clips.reelStyles, { byType: { reel: 'fast-warm', montage: null }, pool: ['calm'] });
   });
 
-  test('Settings > Clips: Realism look is off for every reel type; one look, random ticks and off are saved at Save (RL4, D445)', async () => {
+  test('Settings > Clips: Realism look starts on Random from the natural looks for every edit type; one look, random ticks and off are saved at Save (RL4, D445, D459)', async () => {
     const q = await probe(['settings-open', 'settings-page:Clips']);
-    const off = { mode: 'off', look: null, ticks: [] };
-    assert.deepEqual(q.s.settings.realismLooks.value, { byType: { reel: off, impact: off, montage: off } });
+    const natural = { mode: 'random', look: null, ticks: ['filmic', 'cinematic', 'dark-cinematic', 'gritty-war'] };
+    assert.deepEqual(q.s.settings.realismLooks.value, { byType: { reel: natural, impact: natural, montage: natural, beatdrop: natural, countdown: natural, long: natural } });
     assert.equal(q.s.settings.realismLooks.looks[0], 'filmic');
     assert.equal(q.s.settings.realismLooks.looks.length, 7);
-    assert.equal(node(q.p, 'realismMode_reel')?.visible, true, 'one choice per reel type');
+    assert.equal(node(q.p, 'realismMode_reel')?.visible, true, 'one choice per edit type');
     assert.equal(node(q.p, 'realismMode_montage')?.visible, true);
+    assert.equal(node(q.p, 'realismMode_long')?.visible, true, 'D459: the new edit types');
+    assert.equal(node(q.p, 'realismTick_beatdrop_night-neon')?.checked, false, 'night-neon is not ticked by default');
     assert.match(node(q.p, 'realismHint').text, /replaces the reel style's colour/);
     assert.equal(q.s.settings.dirty, false);
     assert.equal(q.saved, null, 'nothing saved by looking');
-    const p = await probe(['settings-open', 'settings-page:Clips', 'settings-realism:reel:one:cinematic', 'settings-realism:impact:random',
-      'settings-realism-tick:impact:night-neon:on', 'settings-realism-tick:impact:filmic:on', 'settings-realism-tick:impact:night-neon:off',
-      'settings-realism-tick:impact:gritty-war:on', 'settings-save'], 9000);
-    assert.deepEqual(p.saved.clips.realismLooks, { byType: { reel: { mode: 'one', look: 'cinematic', ticks: [] },
-      impact: { mode: 'random', look: null, ticks: ['filmic', 'gritty-war'] } } }, 'only the changed types, ticks in library order');
+    const p = await probe(['settings-open', 'settings-page:Clips', 'settings-realism:reel:one:cinematic',
+      'settings-realism-tick:impact:night-neon:on', 'settings-realism-tick:impact:cinematic:off', 'settings-realism:long:off', 'settings-save'], 9000);
+    assert.deepEqual(p.saved.clips.realismLooks, { byType: { reel: { mode: 'one', look: 'cinematic', ticks: natural.ticks },
+      impact: { mode: 'random', look: null, ticks: ['filmic', 'dark-cinematic', 'gritty-war', 'night-neon'] },
+      long: { mode: 'off', look: null, ticks: natural.ticks } } }, 'only the changed types, ticks in library order');
     const r = await probe(['settings-open', 'settings-page:Clips', 'settings-realism:reel:off', 'settings-save'], 9000, {}, (d) => writeFileSync(
       path.join(d, 'settings.json'), JSON.stringify({ clips: { realismLooks: { byType: { reel: { mode: 'one', look: 'filmic', ticks: [] } } } } })));
     assert.equal(r.saved.clips.realismLooks.byType.reel.mode, 'off');
+  });
+
+  test('Settings > Clips: Slow motion is on at half speed for every edit type; a switch and the speed save only the changed types (D459)', async () => {
+    const q = await probe(['settings-open', 'settings-page:Clips']);
+    const def = { on: true, factor: 0.5 };
+    assert.deepEqual(q.s.settings.slowMotion.value, { byType: { reel: def, impact: def, montage: def, beatdrop: def, long: def } });
+    assert.equal(node(q.p, 'slowOn_reel')?.text, 'Slow motion on', 'the switch says what it does');
+    assert.equal(node(q.p, 'slowSpeed_long')?.visible, true);
+    assert.equal(node(q.p, 'slowOn_countdown'), undefined, 'countdown keeps the slow motion its clips have');
+    assert.match(node(q.p, 'slowMotionHint').text, /captions/);
+    assert.equal(q.saved, null);
+    const p = await probe(['settings-open', 'settings-page:Clips', 'settings-slow:impact:off', 'settings-slow-speed:beatdrop:0.75',
+      'settings-save'], 9000);
+    assert.deepEqual(p.saved.clips.slowMotion, { byType: { impact: { on: false, factor: 0.5 }, beatdrop: { on: true, factor: 0.75 } } });
   });
 
   test('Settings > Clips > Your own looks: New look from a reference… opens the box; an own look is listed, renamed and deleted with one click each (RL5)', async () => {

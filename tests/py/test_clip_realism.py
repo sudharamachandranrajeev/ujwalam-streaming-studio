@@ -79,7 +79,8 @@ class LibraryAndSettingsTests(unittest.TestCase):
         self.assertEqual(cr.problems(ok), [])
         self.assertEqual(cr.problems(ok, [x["id"] for x in self.looks]), [])
         self.assertEqual(cr.problems({}), [])
-        bad = [({"byType": {"long": {"mode": "off"}}}, "unknown reel type"),
+        self.assertEqual(cr.problems({"byType": {t: {"mode": "off"}} for t in ("beatdrop", "countdown", "long")}), [])  # D459
+        bad = [({"byType": {"shorts": {"mode": "off"}}}, "unknown reel type"),
                ({"byType": {"reel": {"mode": "sometimes"}}}, "mode must be"),
                ({"byType": {"reel": {"mode": "one"}}}, "needs the look"),
                ({"byType": {"reel": {"mode": "one", "look": "../x"}}}, "look id"),
@@ -91,13 +92,40 @@ class LibraryAndSettingsTests(unittest.TestCase):
             self.assertIn(msg, "; ".join(cr.problems(v)), v)
         self.assertIn("unknown look", "; ".join(cr.problems({"byType": {"reel": {"mode": "one", "look": "gone"}}}, ["filmic"])))
 
-    def test_effective_defaults_off(self):
-        self.assertEqual(cr.effective(None), {t: {"mode": "off", "look": None, "ticks": []} for t in cr.REEL_TYPES})
-        _settings(self.tmp, {"byType": {"reel": {"mode": "sometimes"}}})  # a bad value is all off, never a crash
-        self.assertEqual(cr.effective(self.tmp)["reel"]["mode"], "off")
-        _settings(self.tmp, {"byType": {"montage": {"mode": "one", "look": "gritty-war"}}})
+    def test_effective_defaults(self):
+        """D459: nothing saved = random from the natural looks, for every edit type (data/clip/reel-edit-defaults.json)."""
+        natural = {"mode": "random", "look": None, "ticks": ["filmic", "cinematic", "dark-cinematic", "gritty-war"]}
+        self.assertEqual(cr.REEL_TYPES, ("reel", "impact", "montage", "beatdrop", "countdown", "long"))
+        self.assertEqual(cr.effective(None), {t: natural for t in cr.REEL_TYPES})
+        d = cr.load_defaults()
+        self.assertEqual((d["status"], d["checked"]), ("proposed", "2026-11-29"))
+        for i in natural["ticks"]:
+            self.assertIsNotNone(cr.look_by_id(i), i)  # every default tick is an installed look
+        _settings(self.tmp, {"byType": {"reel": {"mode": "sometimes"}, "impact": {"mode": "off"}}})
+        e = cr.effective(self.tmp)  # a bad type falls back to its default (logged); the good one stays
+        self.assertEqual((e["reel"], e["impact"]["mode"]), (natural, "off"))
+        _settings(self.tmp, [])  # not an object: every type its default, never a crash
+        self.assertEqual(cr.effective(self.tmp)["long"], natural)
+        _settings(self.tmp, {"byType": {"montage": {"mode": "one", "look": "gritty-war"}, "long": {"mode": "off"}}})
         e = cr.effective(self.tmp)
-        self.assertEqual((e["montage"]["mode"], e["montage"]["look"], e["reel"]["mode"]), ("one", "gritty-war", "off"))
+        self.assertEqual((e["montage"]["mode"], e["montage"]["look"], e["reel"]["mode"], e["long"]["mode"]),
+                         ("one", "gritty-war", "random", "off"))
+
+    def test_for_render(self):
+        """D459: the helper of the beatdrop, countdown and long paths: off = nothing; random = one LUT written, the
+        same look and seed for an extra frame (the BeatDrop V cut)."""
+        _settings(self.tmp, {"byType": {"beatdrop": {"mode": "off"}, "long": {"mode": "one", "look": "cinematic"}}})
+        self.assertEqual(cr.for_render(self.tmp, "beatdrop", self.tmp, {"width": 1920, "height": 1080}, ("r",)),
+                         (None, None, []))
+        frag, rec, ex = cr.for_render(self.tmp, "long", self.tmp, {"width": 1920, "height": 1080}, ("r", "long"),
+                                      [{"width": 1080, "height": 1920}])
+        self.assertEqual(rec["id"], "cinematic")
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, cr.LUT_FILE)))
+        self.assertEqual(ex[0], cr.filter_graph(cr.look_by_id("cinematic"), 1080, 1920, rec["seed"])[0])
+        self.assertIn("[rin]", frag)
+        cr.cleanup(self.tmp)
+        lk, rec2 = cr.pick(self.tmp, "countdown", ("x",))  # nothing saved for countdown: a natural look
+        self.assertIn(lk["id"], ("filmic", "cinematic", "dark-cinematic", "gritty-war"))
 
     def test_pick(self):
         _settings(self.tmp, {"byType": {"reel": {"mode": "one", "look": "cinematic"},

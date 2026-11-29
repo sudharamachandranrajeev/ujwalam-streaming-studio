@@ -193,6 +193,34 @@ def plan(hits, ranking, mcfg, duration, matches, cfg, tr):
             "moments": len(moms)}
 
 
+def plan_ramps(segs, spec, max_n):
+    """D459 slow motion on the long video: one ramp (reel_style.ramp_for with spec, the clip_slowmo.ramp_spec result) on
+    the first kill of a segment, on the best-scored segments first, at most max_n per video. A ramp keeps its piece's
+    length (slow part, then catch-up), so the video's length and every batch timeline stay as planned.
+    -> segments (copies) in the same order, a ramped one with "ramp" (piece-relative times)."""
+    import reel_style as rstyle  # noqa: PLC0415
+    out = [dict(g) for g in segs]
+    if not spec or int(max_n) <= 0:
+        return out
+    n = 0
+    for g in sorted(out, key=lambda x: (-float(x.get("score") or 0), x["start"])):
+        ks = sorted(float(k) for k in g.get("lastKills") or [] if g["start"] <= float(k) < g["end"])
+        r = rstyle.ramp_for(spec, g, ks[0]) if ks else None
+        if r:
+            g["ramp"] = r
+            n += 1
+            if n >= int(max_n):
+                break
+    return out
+
+
+def batch_pieces_of(chunk, captions=False):
+    """The render pieces of one batch; a segment's D459 ramp is left out when the batch burns captions (the words
+    would fall out of step with the slowed picture and sound)."""
+    return [dict({"start": g["start"], "end": g["end"], "kills": g["kills"]},
+                 **({"ramp": g["ramp"]} if g.get("ramp") and not captions else {})) for g in chunk]
+
+
 def batches(segs, n):
     n = max(1, int(n))
     return [segs[i:i + n] for i in range(0, len(segs), n)]
@@ -241,7 +269,8 @@ def clear_attempts(wd):
 
 
 def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, batch_pieces, render_job, run_tool, encoders,
-           audio, overlay=None, overlay_failed=None, gain_db=None, music=None, grade=None, on_part=None, part_ok=None):
+           audio, overlay=None, overlay_failed=None, gain_db=None, music=None, grade=None, on_part=None, part_ok=None,
+           realism=None):
     """Renders the segments into wd/long-h.mp4. render_job(mk_argv, encoder, wd, part, what) -> (CompletedProcess,
     encoder) (clipper._render_job: stall watch, CPU retry). The parts and their list live in a per-attempt folder that
     is removed in finally (and by the next start, after a kill). overlay (LV1a/LV1b, D421/D422): overlay(chunk, first
@@ -250,6 +279,9 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
     (overlay_failed(batch index, stderr) is told), so an overlay never stops the video. gain_db (D440): the one loudness
     gain of the whole video (batch_parts + clip_loudness), the same in every batch. on_part(n) (D442): told after batch n
     (1-based) is saved with its manifest (never for a batch made without its overlay); the studio may pause there.
+    realism (D459): a clip_realism.filter_graph fragment, once per batch on its joined picture (the same look and grain
+    seed in every batch); the caller leaves grade out when it is set (one grade only). A segment's "ramp" (plan_ramps)
+    is rendered unless the batch burns captions.
     -> (ok, expected seconds, error or None)."""
     clear_attempts(wd)
     # D442 resume: the parts live in a fixed folder (not an attempt folder), each with the key of its inputs, so a run
@@ -262,10 +294,11 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
         parts, expected, first = [], 0.0, 1
         for i, (chunk, seconds, bed) in enumerate(_render_batches(segs, batch_pieces, tr, music)):
             name = f"part-{i:03d}.{PART_CONTAINER}"
-            pieces = [{"start": g["start"], "end": g["end"], "kills": g["kills"]} for g in chunk]
             ov = (overlay(chunk, first, adir) if overlay else None) or {}
+            pieces = batch_pieces_of(chunk, captions=bool(ov.get("ass")))
             first += len(chunk)
-            key = part_key(pieces, frame, audio_tracks, fade_ms, tr, gain_db, bed, grade, ov, src=src, encoder=encoder, base=adir)
+            key = part_key(pieces, frame, audio_tracks, fade_ms, tr, gain_db, bed, [grade, realism], ov, src=src,
+                           encoder=encoder, base=adir)
             # Codex round 3: a degraded overlay is checked first: its batch never reuses a manifest and is no safe point
             if ov.get("degraded") is not True and part_done(adir, name, key, part_ok):
                 parts.append(name)
@@ -280,7 +313,7 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
                 return mont.render_argv(ffmpeg, src, pieces, frame, encoders[enc], PART_AUDIO, fade_ms, name + ".part",
                                         audio_tracks=audio_tracks, transition=tr, captions=ov.get("ass"),
                                         fontsdir=ov.get("fontsdir"), fx=ov.get("fx"), gain_db=gain_db, music=bed, grade=grade,
-                                        container=PART_CONTAINER)
+                                        container=PART_CONTAINER, realism=realism)
             r, encoder = render_job(mk, encoder, adir, name + ".part", f"long video part {i + 1}")
             fallback = ov.get("degraded") is True  # Codex round 2: the overlay's preparation failed in part
             if r.returncode != 0 and (ov.get("ass") or ov.get("fx")):

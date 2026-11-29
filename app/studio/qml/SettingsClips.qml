@@ -618,22 +618,70 @@ Column {
                 onValueModified: cp.box.setLook("name", "durationSec", value)
             }
         }
-        // RL4 (D445): the studio's realism looks on reels, per reel type: Off, one look, or Random from the ticked looks
-        // (a seeded pick: the same reel always draws the same look). In the dialog draft, saved with Save.
+        // D459: slow motion per edit type: an inline switch with visible text and the slow part's speed (in the draft,
+        // saved with Save). The rows keep their place when switched off (the slider greys out, nothing moves).
+        Words { text: "Slow motion"; font.weight: Font.DemiBold }
+        Words {
+            objectName: "slowMotionHint"
+            width: parent.width
+            wrapMode: Text.WordWrap
+            color: Theme.c.muted
+            text: "Slows the first kill down for about half a second, then catches up, so the reel stays the same length. BeatDrop montages keep their own rhythm (the first kill, then every few kills). Off means no slow motion at all, also when a reel style has its own. Reels with burned-in captions get no slow motion, so the words stay in step. Countdown reels keep the slow motion their clips already have."
+        }
+        Repeater {
+            model: [{ t: "reel", title: "Reels" }, { t: "impact", title: "Impact plays" }, { t: "montage", title: "Kill montages" },
+                    { t: "beatdrop", title: "BeatDrop montages" }, { t: "long", title: "Long highlights video" }]
+                .filter(x => ((cp.box.info.slowMotion || {}).types || ["reel", "impact", "montage", "beatdrop", "long"]).includes(x.t))
+            delegate: Row {
+                id: sm
+                required property var modelData
+                readonly property var v: ((cp.d.slowMotion || {}).byType || {})[modelData.t] || { on: true, factor: 0.5 }
+                readonly property var range: (cp.box.info.slowMotion || {}).range || { min: 0.5, max: 0.9, step: 0.05 }
+                spacing: Theme.sp.s
+                Words { width: 140; text: sm.modelData.title; anchors.verticalCenter: parent.verticalCenter }
+                USwitch {
+                    objectName: "slowOn_" + sm.modelData.t
+                    width: 170
+                    text: sm.v.on ? "Slow motion on" : "Slow motion off"
+                    checked: sm.v.on === true
+                    onToggled: cp.box.setSlow(sm.modelData.t, "on", checked)
+                }
+                Words { text: "Slow motion speed"; anchors.verticalCenter: parent.verticalCenter; color: sm.v.on ? Theme.c.text : Theme.c.muted }
+                UValueSlider {
+                    objectName: "slowSpeed_" + sm.modelData.t
+                    width: 220
+                    enabled: sm.v.on === true
+                    opacity: enabled ? 1 : 0.5
+                    label: sm.modelData.title + " slow motion speed"
+                    from: Math.round(sm.range.min * 100)
+                    to: Math.round(sm.range.max * 100)
+                    stepSize: Math.round((sm.range.step || 0.05) * 100)
+                    decimals: 0
+                    unit: " %"
+                    value: Math.round(sm.v.factor * 100)
+                    onCommitted: (x) => cp.box.setSlow(sm.modelData.t, "factor", x / 100)
+                }
+            }
+        }
+        // RL4 (D445): the studio's realism looks on reels, per edit type (D459: every type, random from the natural looks
+        // when nothing is saved): Off, one look, or Random from the ticked looks (a seeded pick: the same reel always
+        // draws the same look). In the dialog draft, saved with Save.
         Words { text: "Realism look"; font.weight: Font.DemiBold }
         Words {
             objectName: "realismHint"
             width: parent.width
             wrapMode: Text.WordWrap
             color: Theme.c.muted
-            text: "Gives reels the colour, glow, detail, grain and vignette of a realism look, the same looks as Make realism scene. A realism look replaces the reel style's colour on that reel (never both); the style's pace, joins and zooms stay. Reels are made after the stream, so this never slows your live stream."
+            text: "Gives reels the colour, glow, detail, grain and vignette of a realism look, the same looks as Make realism scene. New reels start on Random from the natural looks (Filmic, Cinematic, Dark cinematic, Gritty war); tick more if you like. A realism look replaces the reel style's colour on that reel (never both); the style's pace, joins and zooms stay. Countdown reels give the look only to clips that have no look yet; new clips already have one, so for countdown reels this mostly changes older clips. Reels are made after the stream, so this never slows your live stream."
         }
         Repeater {
-            model: [{ t: "reel", title: "Reels" }, { t: "impact", title: "Impact plays" }, { t: "montage", title: "Kill montages" }]
+            model: [{ t: "reel", title: "Reels" }, { t: "impact", title: "Impact plays" }, { t: "montage", title: "Kill montages" },
+                    { t: "beatdrop", title: "BeatDrop montages" }, { t: "countdown", title: "Countdown reels" }, { t: "long", title: "Long highlights video" }]
+                .filter(x => cp.box.realismTypes().includes(x.t))
             delegate: Column {
                 id: rl
                 required property var modelData
-                readonly property var v: ((cp.d.realismLooks || {}).byType || {})[modelData.t] || { mode: "off", look: null, ticks: [] }
+                readonly property var v: ((cp.d.realismLooks || {}).byType || {})[modelData.t] || cp.box.realismDefault()
                 readonly property var looks: cp.box.realismLooks
                 width: parent.width
                 spacing: Theme.sp.xs

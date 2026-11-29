@@ -134,8 +134,15 @@ def _clip_rows(data_dir):
                 rows.append({"file": path, "name": display_name(names.best_label(c.get("labels")), kills, kind),
                              "score": float(c.get("score") or 0.0), "kills": kills, "run": run, "kind": kind,
                              "music": pub.music_provenance(c, bool(doc.get("musicRecords"))),
-                             "musicRaw": c.get("music")})
+                             "musicRaw": c.get("music"), "graded": graded(c)})
     return rows
+
+
+def graded(row):
+    """D459: True when a rendered clip already carries a colour grade (a realism look, or a reel style's colour), so
+    the countdown never grades it a second time."""
+    rl, st = row.get("realism"), row.get("style")
+    return bool((isinstance(rl, dict) and rl.get("id")) or (isinstance(st, dict) and st.get("colour")))
 
 
 def pick_items(data_dir, cfg, exclude=()):
@@ -155,7 +162,7 @@ def pick_items(data_dir, cfg, exclude=()):
     if len(rows) < int(cfg["minItems"]):
         raise ClipError(f"countdown: only {len(rows)} rendered vertical clip(s) to rank (need {int(cfg['minItems'])})")
     return [{"file": r["file"], "name": clean_name(r["name"], cfg["name"]["maxChars"]), "music": r["music"],
-             "musicRaw": r["musicRaw"]} for r in reversed(rows)]
+             "musicRaw": r["musicRaw"], "graded": r.get("graded", True)} for r in reversed(rows)]
 
 
 CREDITED = ("ncs", "ncs-filename", "pack")  # FX5 (D427): a pack track is credited like an NCS one
@@ -319,10 +326,13 @@ def join_kinds(n_joins, cfg):
 
 
 def render_argv(ffmpeg, items, parts, xd, cfg, encoder_args, audio_args, out_name, ass=None, fontsdir=None,
-                threads=4):
+                threads=4, realism=None):
     """One ffmpeg run: each item file is one input (its first frame makes the card still, its first `sec` seconds the
     clip), every part scaled into the frame at 60 fps, joined with xfade (picture) and acrossfade (sound), the card
-    text burned last. A part without sound (a card, a silent clip) gets silence of its length."""
+    text burned last. A part without sound (a card, a silent clip) gets silence of its length.
+    realism (D459): a clip_realism.filter_graph fragment for the frame, run on each item whose clip has no grade yet
+    (item "graded" False; missing = graded, so a user's own file is never graded twice), card still included, before
+    the card text. Graded items stay exactly as they were."""
     fw, fh = int(cfg["frame"]["width"]), int(cfg["frame"]["height"])
     st = cfg["still"]
     argv = [ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", str(threads), "-filter_threads", "2"]
@@ -334,8 +344,14 @@ def render_argv(ffmpeg, items, parts, xd, cfg, encoder_args, audio_args, out_nam
         card = next(p for p in parts if p["item"] == i and p["kind"] == "card")
         clip = next(p for p in parts if p["item"] == i and p["kind"] == "clip")
         nc = max(1, round(card["sec"] * 60))
-        g.append(f"[{i}:v]scale={fw}:{fh}:force_original_aspect_ratio=decrease:flags=lanczos,"
-                 f"pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=60,format=yuv420p,split=2[vs{i}][vc{i}]")
+        fit = (f"[{i}:v]scale={fw}:{fh}:force_original_aspect_ratio=decrease:flags=lanczos,"
+               f"pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=60,format=yuv420p")
+        if realism and items[i].get("graded", True) is False:  # D459: own labels per item (rl -> rl<i>x)
+            g.append(f"{fit}[rg{i}]")
+            g.append(realism.replace("[rl", f"[rl{i}x").replace("[rin]", f"[rg{i}]").replace("[rout]", f"[rr{i}]"))
+            g.append(f"[rr{i}]split=2[vs{i}][vc{i}]")
+        else:
+            g.append(f"{fit},split=2[vs{i}][vc{i}]")
         g.append(f"[vs{i}]trim=end_frame=1,loop=loop={nc - 1}:size=1:start=0,setpts=N/(60*TB),"
                  f"gblur=sigma={float(st['blur']):g},lutyuv=y=val*{1.0 - float(st['darken']):g},format=yuv420p[p{2 * i}v]")
         # the last frame held when the picture ends before the container's length: the xfade offsets stay exact
@@ -377,7 +393,7 @@ NOT_STARTED = "not started"
 
 
 def make(items, wd, ffmpeg, ffprobe, encoder_args, audio_args, cfg, live=on_air, lock_dir=None, measure=None,
-         poll_sec=2.0, threads=4):
+         poll_sec=2.0, threads=4, realism=None):
     """The countdown reel, off air only, one heavy job at a time: the plan (each item probed), the card text, one ffmpeg
     run into wd/countdown.mp4.part, the flash check (tools/fx-test.mjs, as BeatDrop), then wd/countdown.mp4. A stream
     or recording before or during it (or unknown): the child is stopped, the part file removed, "stopped: on air".
@@ -403,7 +419,7 @@ def make(items, wd, ffmpeg, ffprobe, encoder_args, audio_args, cfg, live=on_air,
             if on():
                 return res
             argv = render_argv(ffmpeg, items, parts, xd, cfg, encoder_args, audio_args, FILE + ".part", ass=ass,
-                               fontsdir=fonts, threads=threads)
+                               fontsdir=fonts, threads=threads, realism=realism)
             r = run_tool(argv, cwd=wd, watch=FILE + ".part", stall_sec=300, stop=on, poll_sec=poll_sec)
         except NotStarted as e:
             bd._drop(part)

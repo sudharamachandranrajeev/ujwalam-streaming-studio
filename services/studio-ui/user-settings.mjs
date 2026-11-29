@@ -19,7 +19,10 @@
 //                         data/clip/transitions.json, read by services/clip/reel_transition.py): { kind, ms }.
 //                         Absent = the default kind. Used while the reel-transitions flag is on.
 //   clips.look: the clip look (FX1-FX4, D411): ticks per style group, randomise, locks and tunables (data/clip/look.json).
-//   clips.realismLooks: the realism look per reel type (RL4, D445): off, one look, or random from ticked looks.
+//   clips.realismLooks: the realism look per edit type (RL4, D445): off, one look, or random from ticked looks. D459:
+//                       a type left out (or saved wrongly) = data/clip/reel-edit-defaults.json (random, natural looks).
+//   clips.slowMotion: slow motion per edit type (D459): { byType: { <type>: { on, factor 0.5..0.9 } } }; a type left out
+//                     = the default in data/clip/reel-edit-defaults.json (on, half speed on the first kill).
 //   clips.montageMusic: the NCS library for BeatDrop montages (D413/D414): { on, folder, mode, fixedTrack, avoidLast }.
 //   clips.goEasy: true (default, absent) | false: "Go easy while I use the PC" (2026-11-27): post-stream clip work runs at
 //                 a quarter speed while the user is at the PC and waits during a full-screen game or on battery
@@ -370,9 +373,20 @@ function mergeReelStyles(cur, patch) {
   return Object.keys(out).length ? out : null;
 }
 // ---- reel styles end
+// ---- edit defaults (D459) begin: data/clip/reel-edit-defaults.json, read by services/clip/clip_realism.py and
+// clip_slowmo.py too (one source): the edit types and what each gets when nothing is saved.
+export const REEL_EDIT_DEFAULTS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'clip', 'reel-edit-defaults.json');
+let redCache = null;
+/** data/clip/reel-edit-defaults.json (cached); throws when missing: the clipper needs it as much. */
+export function reelEditDefaults() {
+  if (!redCache) redCache = JSON.parse(readFileSync(REEL_EDIT_DEFAULTS_FILE, 'utf8'));
+  return redCache;
+}
+export const EDIT_TYPES = Object.freeze([...reelEditDefaults().types]);
+// ---- edit defaults end
 // ---- realism looks (RL4, D445) begin: clips.realismLooks checks and read; also marked "realism looks" in readSettings,
-// settingsProblems and writeSettings. { byType?: { reel|impact|montage: { mode: off|one|random, look: id|null,
-// ticks: [id] } } }: Settings > Clips > Clip look > Realism look per reel type. Same rules as
+// settingsProblems and writeSettings. { byType?: { <edit type>: { mode: off|one|random, look: id|null,
+// ticks: [id] } } }: Settings > Clips > Clip look > Realism look per edit type (D459: every edit type). Same rules as
 // services/clip/clip_realism.py problems(); a look id that is later removed from data/looks is skipped by the clipper.
 export const REALISM_MODES = Object.freeze(['off', 'one', 'random']);
 const LOOK_ID = /^[a-z][a-z0-9-]{1,31}$/;
@@ -386,7 +400,7 @@ export function realismLooksProblems(v) {
   if (!plainObj(v.byType)) return [...out, 'clips.realismLooks.byType must be an object'];
   for (const [t, x] of Object.entries(v.byType)) {
     const w = `clips.realismLooks.byType.${t}`;
-    if (!REEL_STYLE_TYPES.includes(t)) { out.push(`clips.realismLooks.byType: unknown reel type ${t}`); continue; }
+    if (!EDIT_TYPES.includes(t)) { out.push(`clips.realismLooks.byType: unknown reel type ${t}`); continue; }
     if (!plainObj(x)) { out.push(`${w} must be an object`); continue; }
     for (const k of Object.keys(x)) if (!['mode', 'look', 'ticks'].includes(k)) out.push(`unknown ${w} setting ${k}`);
     if (!REALISM_MODES.includes(x.mode)) out.push(`${w}.mode must be one of ${REALISM_MODES.join(', ')}`);
@@ -399,7 +413,16 @@ export function realismLooksProblems(v) {
   }
   return out;
 }
-const readRealismLooks = (v) => (v !== undefined && realismLooksProblems(v).length === 0 ? structuredClone(v) : null);
+/** The stored value as read: D459 keeps each saved type that passes (a broken type is left out = its default, as
+ *  clip_realism.effective does); null when nothing usable is saved. */
+function readRealismLooks(v) {
+  if (!plainObj(v) || !plainObj(v.byType ?? {})) return null;
+  const by = {};
+  for (const [t, x] of Object.entries(v.byType ?? {})) if (realismLooksProblems({ byType: { [t]: x } }).length === 0) by[t] = structuredClone(x);
+  return Object.keys(by).length ? { byType: by } : null;
+}
+/** D459: what Settings shows for a type with nothing saved. */
+export const realismDefault = () => structuredClone(reelEditDefaults().realismLooks);
 /** The stored value after a patch: byType merges type by type (each type replaced whole). */
 function mergeRealismLooks(cur, patch) {
   if (patch === undefined) return cur ?? null;
@@ -408,6 +431,55 @@ function mergeRealismLooks(cur, patch) {
   return Object.keys(out).length ? out : null;
 }
 // ---- realism looks end
+// ---- slow motion (D459) begin: clips.slowMotion checks and read; also marked "slow motion" in readSettings,
+// settingsProblems and writeSettings. { byType?: { <type>: { on: boolean, factor: 0.5..0.9 } } }: Settings > Clips >
+// Slow motion per edit type. Same rules as services/clip/clip_slowmo.py problems(); a type left out = the default.
+export const SLOW_MOTION_TYPES = Object.freeze([...reelEditDefaults().slowMotionTypes]);
+/** Problems with a clips.slowMotion value; [] when fine. */
+export function slowMotionProblems(v) {
+  if (!plainObj(v)) return ['clips.slowMotion must be an object'];
+  const out = [];
+  for (const k of Object.keys(v)) if (k !== 'byType') out.push(`unknown clips.slowMotion setting ${k}`);
+  if (!('byType' in v)) return out;
+  if (!plainObj(v.byType)) return [...out, 'clips.slowMotion.byType must be an object'];
+  const { min, max } = reelEditDefaults().slowMotion.factorRange;
+  for (const [t, x] of Object.entries(v.byType)) {
+    const w = `clips.slowMotion.byType.${t}`;
+    if (!SLOW_MOTION_TYPES.includes(t)) { out.push(`clips.slowMotion.byType: unknown edit type ${t}`); continue; }
+    if (!plainObj(x)) { out.push(`${w} must be an object`); continue; }
+    for (const k of Object.keys(x)) if (!['on', 'factor'].includes(k)) out.push(`unknown ${w} setting ${k}`);
+    if ('on' in x && typeof x.on !== 'boolean') out.push(`${w}.on must be true or false`);
+    if ('factor' in x && !(typeof x.factor === 'number' && Number.isFinite(x.factor) && x.factor >= min && x.factor <= max)) out.push(`${w}.factor must be a number from ${min} to ${max}`);
+  }
+  return out;
+}
+/** The stored value as read: each saved type that passes (a broken type is left out = its default); null when none. */
+function readSlowMotion(v) {
+  if (!plainObj(v) || !plainObj(v.byType ?? {})) return null;
+  const by = {};
+  for (const [t, x] of Object.entries(v.byType ?? {})) if (slowMotionProblems({ byType: { [t]: x } }).length === 0) by[t] = structuredClone(x);
+  return Object.keys(by).length ? { byType: by } : null;
+}
+/** The stored value after a patch: type by type, each type merged part by part. */
+function mergeSlowMotion(cur, patch) {
+  if (patch === undefined) return cur ?? null;
+  const out = structuredClone(cur ?? {});
+  if (patch.byType) {
+    out.byType = { ...(out.byType ?? {}) };
+    for (const [t, x] of Object.entries(patch.byType)) out.byType[t] = { ...(out.byType[t] ?? {}), ...structuredClone(x) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+/** What Settings > Clips > Slow motion offers: the types, the default, the speed range and the saved value per type
+ *  (a type with nothing saved shows the default). */
+export function slowMotionInfo(dataDir) {
+  const d = reelEditDefaults().slowMotion;
+  const saved = (readSettings(dataDir).clips.slowMotion ?? {}).byType ?? {};
+  const value = { byType: {} };
+  for (const t of SLOW_MOTION_TYPES) value.byType[t] = { on: saved[t]?.on ?? d.on, factor: saved[t]?.factor ?? d.factor };
+  return { types: [...SLOW_MOTION_TYPES], defaults: { on: d.on, factor: d.factor }, range: { ...d.factorRange }, sec: d.sec, value };
+}
+// ---- slow motion end
 // ---- montage music (D413 item 2, D414) begin: clips.montageMusic checks and read; also marked "montage music" in
 // readSettings, settingsProblems and writeSettings. { on, folder, mode: random|fixed, fixedTrack: track id|null,
 // avoidLast }: the user's NCS library for BeatDrop montages (data/clip/montage-music.json; the folder's drive rule and
@@ -581,6 +653,7 @@ export function readSettings(dataDir) {
       ...(readLook(c.look) ? { look: readLook(c.look) } : {}), // clip look
       ...(readReelStyles(c.reelStyles) ? { reelStyles: readReelStyles(c.reelStyles) } : {}), // reel styles
       ...(readRealismLooks(c.realismLooks) ? { realismLooks: readRealismLooks(c.realismLooks) } : {}), // realism looks
+      ...(readSlowMotion(c.slowMotion) ? { slowMotion: readSlowMotion(c.slowMotion) } : {}), // slow motion
       ...(readMontageMusic(c.montageMusic) ? { montageMusic: readMontageMusic(c.montageMusic) } : {}), // montage music
       ...(typeof c.goEasy === 'boolean' ? { goEasy: c.goEasy } : {}) }, // job pacing (absent = on)
     folders: { recordings: dir(f.recordings), clips: dir(f.clips) },
@@ -616,6 +689,7 @@ export function settingsProblems(patch, { forbidden = [] } = {}) {
     else if (k === 'look') out.push(...lookProblems(v)); // clip look
     else if (k === 'reelStyles') out.push(...reelStylesProblems(v)); // reel styles
     else if (k === 'realismLooks') out.push(...realismLooksProblems(v)); // realism looks
+    else if (k === 'slowMotion') out.push(...slowMotionProblems(v)); // slow motion
     else if (k === 'montageMusic') out.push(...montageMusicProblems(v)); // montage music
     else if (k === 'recordLive') { if (typeof v !== 'boolean') out.push('clips.recordLive must be true or false'); } // LC2
     else if (k === 'goEasy') { if (typeof v !== 'boolean') out.push('clips.goEasy must be true or false'); } // job pacing
@@ -651,6 +725,8 @@ export function writeSettings(dataDir, patch) {
   if (rst) next.clips.reelStyles = rst; else delete next.clips.reelStyles;
   const rlk = mergeRealismLooks(cur.clips.realismLooks, patch.clips?.realismLooks); // realism looks: type by type
   if (rlk) next.clips.realismLooks = rlk; else delete next.clips.realismLooks;
+  const slm = mergeSlowMotion(cur.clips.slowMotion, patch.clips?.slowMotion); // slow motion: type by type
+  if (slm) next.clips.slowMotion = slm; else delete next.clips.slowMotion;
   // montage music: part by part (a saved value that no longer passes is dropped, not merged)
   if (patch.clips?.montageMusic) next.clips.montageMusic = { ...(cur.clips.montageMusic ?? {}), ...structuredClone(patch.clips.montageMusic) };
   if (next.clips.montageMusic && montageMusicProblems(next.clips.montageMusic).length) delete next.clips.montageMusic;

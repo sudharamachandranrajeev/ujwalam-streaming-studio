@@ -580,7 +580,8 @@ def ramp_for(style_ramp, piece, moment, catch_up=2.0, audio="sync"):
     if not style_ramp:
         return None
     f, sec = float(style_ramp["factor"]), float(style_ramp["sec"])
-    if f >= 1.0:
+    catch_up = float(style_ramp.get("catchUp") or catch_up)  # D459: a ramp that names its own catch-up keeps it
+    if f >= 1.0 or catch_up <= 1.0:
         return None
     at = max(0.05, moment - piece["start"] - 0.15)
     catch = sec * (1.0 / f - 1.0) * catch_up / (catch_up - 1.0)

@@ -192,7 +192,8 @@ Dialog {
             transMs: typeof tr.ms === "number" ? tr.ms : 0,
             look: info.look && info.look.look ? JSON.parse(JSON.stringify(info.look.look)) : null, // FX (D411) clip look
             reelStyles: c.reelStyles ? JSON.parse(JSON.stringify(c.reelStyles)) : null, // RS3 (D412) style per reel type, mix
-            realismLooks: realismStart(c.realismLooks), // RL4 (D445) realism look per reel type
+            realismLooks: realismStart(c.realismLooks), // RL4 (D445) realism look per edit type (D459 defaults)
+            slowMotion: slowStart(), // D459 slow motion per edit type
             montageMusic: info.montageMusic && info.montageMusic.value ? JSON.parse(JSON.stringify(info.montageMusic.value)) : null, // D414 NCS library
             recDir: f.recordings || "",
             clipDir: f.clips || "",
@@ -248,30 +249,50 @@ Dialog {
     }
 
     // ---- realism looks (RL4, D445): per reel type off, one look, or random from the ticked looks, in the draft ----
-    function realismTypes() { return ((info.realismLooks || {}).types) || ["reel", "impact", "montage"] }
+    function realismTypes() { return ((info.realismLooks || {}).types) || ["reel", "impact", "montage", "beatdrop", "countdown", "long"] }
+    // D459: what a type with nothing saved gets (data/clip/reel-edit-defaults.json, from the server)
+    function realismDefault() { return JSON.parse(JSON.stringify((info.realismLooks || {}).defaults || { mode: "random", look: null, ticks: ["filmic", "cinematic", "dark-cinematic", "gritty-war"] })) }
     // RL5: the studio's look list (read again after a look of the user's own is made, renamed or deleted), else the
     // one Settings read when it opened
     readonly property var realismLooks: (store.looks && store.looks.length) ? store.looks : (((info.realismLooks || {}).looks) || [])
     function realismStart(v) {
         const by = (v && v.byType) || {}, out = { byType: {} };
         for (const t of realismTypes()) {
-            const x = by[t] || {};
-            out.byType[t] = { mode: ["off", "one", "random"].includes(x.mode) ? x.mode : "off", look: x.look || null, ticks: Array.isArray(x.ticks) ? x.ticks.slice() : [] };
+            const x = by[t];
+            out.byType[t] = (x && ["off", "one", "random"].includes(x.mode))
+                ? { mode: x.mode, look: x.look || null, ticks: Array.isArray(x.ticks) ? x.ticks.slice() : [] } : realismDefault();
         }
         return out;
     }
     function setRealism(t, mode, look) { // mode off | one (with look) | random; the ticks are kept for later
         const d = Object.assign({}, draft), r = JSON.parse(JSON.stringify(d.realismLooks || realismStart(null)));
-        const x = r.byType[t] || { mode: "off", look: null, ticks: [] };
+        const x = r.byType[t] || realismDefault();
         x.mode = mode;
         if (mode === "one") x.look = look;
         r.byType[t] = x; d.realismLooks = r; draft = d;
     }
     function tickRealism(t, id, on) { // keeps the library order
         const d = Object.assign({}, draft), r = JSON.parse(JSON.stringify(d.realismLooks || realismStart(null)));
-        const x = r.byType[t] || { mode: "random", look: null, ticks: [] }, ids = realismLooks.map(l => l.id);
+        const x = r.byType[t] || realismDefault(), ids = realismLooks.map(l => l.id);
         x.ticks = ids.filter(i => i === id ? on : x.ticks.includes(i));
         r.byType[t] = x; d.realismLooks = r; draft = d;
+    }
+
+    // ---- slow motion (D459): per edit type on/off and the slow part's speed, in the draft ----
+    function slowInfo() { return info.slowMotion || { types: ["reel", "impact", "montage", "beatdrop", "long"], defaults: { on: true, factor: 0.5 }, range: { min: 0.5, max: 0.9, step: 0.05 }, value: { byType: {} } } }
+    function slowStart() {
+        const si = slowInfo(), by = (si.value && si.value.byType) || {}, out = { byType: {} };
+        for (const t of si.types) {
+            const x = by[t] || {};
+            out.byType[t] = { on: typeof x.on === "boolean" ? x.on : si.defaults.on, factor: typeof x.factor === "number" ? x.factor : si.defaults.factor };
+        }
+        return out;
+    }
+    function setSlow(t, k, v) { // k: "on" | "factor"
+        const d = Object.assign({}, draft), r = JSON.parse(JSON.stringify(d.slowMotion || slowStart()));
+        r.byType[t] = Object.assign({}, r.byType[t] || slowInfo().defaults);
+        r.byType[t][k] = k === "factor" ? Math.round(v * 100) / 100 : v;
+        d.slowMotion = r; draft = d;
     }
 
     // ---- checks, changes and the body Save sends ----
@@ -290,7 +311,7 @@ Dialog {
         for (const k of ["recording", "live", "recordLive", "goEasy", "top3", "theme", "effects", "motion", "snap", "transKind"])
             if (d[k] !== s[k]) return true;
         if ((d.killsOn ? d.kills : -1) !== s.killsN) return true;
-        if (!same(d.reel, s.reel) || !same(d.hooks, s.hooks) || !same(d.look, s.look) || !same(d.reelStyles, s.reelStyles) || !same(d.montageMusic, s.montageMusic) || !same(d.realismLooks, s.realismLooks)) return true;
+        if (!same(d.reel, s.reel) || !same(d.hooks, s.hooks) || !same(d.look, s.look) || !same(d.reelStyles, s.reelStyles) || !same(d.montageMusic, s.montageMusic) || !same(d.realismLooks, s.realismLooks) || !same(d.slowMotion, s.slowMotion)) return true;
         if (transMsNow(d) !== (kindRange(d.transKind) ? s.transMs : 0)) return true;
         if (d.recDir.trim() !== s.recDir.trim() || d.clipDir.trim() !== s.clipDir.trim()) return true;
         for (const id in flagDraft) if ((flagStart[id] === true) !== flagDraft[id]) return true;
@@ -320,6 +341,11 @@ Dialog {
             const by = {};
             for (const t in d.realismLooks.byType) if (!same(d.realismLooks.byType[t], s.realismLooks.byType[t])) by[t] = d.realismLooks.byType[t];
             clips.realismLooks = { byType: by };
+        }
+        if (d.slowMotion && !same(d.slowMotion, s.slowMotion)) { // D459: only the changed edit types
+            const by = {};
+            for (const t in d.slowMotion.byType) if (!same(d.slowMotion.byType[t], s.slowMotion.byType[t])) by[t] = d.slowMotion.byType[t];
+            clips.slowMotion = { byType: by };
         }
         if (d.montageMusic && !same(d.montageMusic, s.montageMusic)) { // D414: only the changed parts
             const mm = {};
@@ -957,6 +983,7 @@ Dialog {
             look: draft.look, // FX (D411)
             montageMusic: draft.montageMusic, // D414
             realismLooks: { value: draft.realismLooks, looks: realismLooks.map(l => l.id), own: realismLooks.filter(l => l.own === true).map(l => ({ id: l.id, name: l.name })) }, // RL4, RL5 own
+            slowMotion: { value: draft.slowMotion }, // D459
             reelTransition: k ? { kind: k.id, label: k.label, ms: transMsNow(draft), msEnabled: !!r, min: r ? r.min : 0, max: r ? r.max : 0 } : null,
             recordLive: { on: draft.recordLive, text: "Record while live", visible: page === "Clips",
                 hint: "Records the stream (H and V) to your recordings folder so reels can be made after it ends. Uses about 10 GB per hour." },
@@ -1054,7 +1081,15 @@ Dialog {
             if (!["reel", "impact", "montage"].includes(p[1]) || !p[2]) return false;
             setReelStyle(p[1], p[2] === "none" ? "" : p[2]);
             return true;
-        case "settings-realism": // settings-realism:<reel|impact|montage>:<off|random|one>[:<look id>] (RL4)
+        case "settings-slow": // settings-slow:<edit type>:<on|off> (D459)
+            if (!slowInfo().types.includes(p[1])) return false;
+            setSlow(p[1], "on", on(p[2]));
+            return true;
+        case "settings-slow-speed": // settings-slow-speed:<edit type>:<0.5..0.9> (D459)
+            if (!slowInfo().types.includes(p[1]) || !(Number(p[2]) >= slowInfo().range.min && Number(p[2]) <= slowInfo().range.max)) return false;
+            setSlow(p[1], "factor", Number(p[2]));
+            return true;
+        case "settings-realism": // settings-realism:<edit type>:<off|random|one>[:<look id>] (RL4, D459 types)
             if (!realismTypes().includes(p[1]) || !["off", "random", "one"].includes(p[2])) return false;
             if (p[2] === "one" && !(((info.realismLooks || {}).looks) || []).some(l => l.id === p[3])) return false;
             setRealism(p[1], p[2], p[2] === "one" ? p[3] : null);
