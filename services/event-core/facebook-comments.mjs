@@ -27,6 +27,7 @@
 import { createCredentialStore } from './streamerbot/credential.mjs';
 import { createFacebookLive, PAGE_TARGET } from '../posting/facebook-live.mjs';
 import { readSetup } from '../studio-ui/stream-setup.mjs';
+import { createFlags } from '../flags/index.mjs';
 import { DEFAULT_ENDPOINTS, graphBase, graphRequest, loadIgConfig } from '../posting/instagram.mjs';
 
 const ID_RE = /^[\d_]{1,64}$/;
@@ -56,7 +57,12 @@ export function createFacebookComments(opts) {
   const firstSeen = new Map(); // live video id -> ms this reader first saw it
   let token = null; let tokenAt = -Infinity; let waitUntil = 0; let busy = false; let stopped = false;
   let liveSince = null; let lastNote = '';
-  const hasFacebookOutput = () => readSetup(opts.dataDir).setup.outputs.some((o) => o && o.platform === 'facebook');
+  // As the studio server (D453 review): only while the live plan comes from Settings > Stream (flag on, setup saved).
+  const hasFacebookOutput = () => {
+    if (!createFlags({ dataDir: opts.dataDir }).isOn('stream-settings')) return false;
+    const r = readSetup(opts.dataDir);
+    return r.exists && r.setup.outputs.some((o) => o && o.platform === 'facebook');
+  };
   const note = (code) => { if (code !== lastNote) { lastNote = code; if (code) log(`[facebook-comments] ${code}`); } };
 
   async function pageToken() {

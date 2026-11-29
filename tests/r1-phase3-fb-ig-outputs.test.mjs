@@ -16,7 +16,7 @@ import { createLiveExtras, facebookStatusText, INSTAGRAM_NEED_TEXT, INSTAGRAM_RE
 import { MIGRATED_FILE, migrateLiveExtras } from '../services/studio-ui/live-extras-migrate.mjs';
 import { createSettingsRoutes } from '../services/studio-ui/settings-routes.mjs';
 import { writeLiveStart } from '../services/studio-ui/stream-apply.mjs';
-import { newOutputId, readOptions, readSetup, seedSetup, setupProblems, writeSetup } from '../services/studio-ui/stream-setup.mjs';
+import { FACEBOOK_OWN_ENCODE, newOutputId, outputSummary, readOptions, readSetup, seedSetup, setupProblems, writeSetup } from '../services/studio-ui/stream-setup.mjs';
 
 const dirs = [];
 const mk = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-r1p3-')); dirs.push(d); return d; };
@@ -199,33 +199,89 @@ describe('Facebook output: status sentences', () => {
 });
 
 describe('the old flags move into the setup once', () => {
+  const ON = { streamSettingsOn: true };
+  const saved = (d) => assert.equal(writeSetup(d, seedSetup(), { upscale: true }).ok, true);
   const ticks = (d, v) => { mkdirSync(path.join(d, 'outputs'), { recursive: true }); writeFileSync(path.join(d, 'outputs', 'golive-extras.json'), JSON.stringify(v)); };
   test('flag on and ticked: the output appears switched on; once only (a removed output stays removed)', async () => {
     const d = mk();
+    saved(d);
     ticks(d, { facebook: true, instagram: true });
-    const r = await migrateLiveExtras(d);
+    const r = await migrateLiveExtras(d, ON);
     assert.deepEqual(r.moved, ['facebook', 'instagram']);
     const outs = readSetup(d).setup.outputs;
     assert.deepEqual(outs.filter((o) => o.id === 'facebook' || o.id === 'instagram').map((o) => [o.id, o.canvas, o.enabled]), [['facebook', 'H', true], ['instagram', 'V', true]]);
     assert.ok(existsSync(path.join(d, MIGRATED_FILE)));
     const s = readSetup(d).setup;
     writeSetup(d, { ...s, outputs: s.outputs.filter((o) => o.id !== 'facebook') }, { upscale: true });
-    assert.deepEqual(await migrateLiveExtras(d), { moved: [], skipped: 'already' });
+    assert.deepEqual(await migrateLiveExtras(d, ON), { moved: [], skipped: 'already' });
     assert.equal(readSetup(d).setup.outputs.some((o) => o.id === 'facebook'), false);
   });
   test('a key pasted before (not ticked): Instagram appears switched off; a Facebook live made before: Facebook appears', async () => {
     const d = mk();
+    saved(d);
     noteKeySaved(d);
     writeFileSync(path.join(d, 'outputs', 'facebook-live-state.json'), JSON.stringify({ live: [] }));
-    assert.deepEqual((await migrateLiveExtras(d)).moved, ['facebook', 'instagram']);
+    assert.deepEqual((await migrateLiveExtras(d, ON)).moved, ['facebook', 'instagram']);
     assert.deepEqual(readSetup(d).setup.outputs.filter((o) => o.id === 'instagram').map((o) => o.enabled), [false]);
+  });
+  test('flag stream-settings off (the start uses alpha-live.json): nothing written, no marker, tried again later', async () => {
+    const d = mk(); saved(d);
+    ticks(d, { facebook: true, instagram: true });
+    assert.deepEqual(await migrateLiveExtras(d, { streamSettingsOn: false }), { moved: [], skipped: 'flag-off' });
+    assert.equal(existsSync(path.join(d, MIGRATED_FILE)), false);
+    assert.equal(readSetup(d).setup.outputs.some((o) => o.platform === 'facebook'), false);
+    assert.deepEqual((await migrateLiveExtras(d, ON)).moved, ['facebook', 'instagram'], 'moved once the flag is on');
+  });
+  test('no saved stream setup: no setup file is made (the next start keeps its plan), no marker, one log line', async () => {
+    const d = mk();
+    ticks(d, { facebook: true, instagram: true });
+    const lines = [];
+    assert.deepEqual(await migrateLiveExtras(d, { ...ON, log: (l) => lines.push(l) }), { moved: [], skipped: 'no-setup' });
+    assert.equal(existsSync(path.join(d, 'stream-setup.json')), false);
+    assert.equal(existsSync(path.join(d, MIGRATED_FILE)), false);
+    assert.equal(lines.length, 1);
+  });
+  test('a settings file that cannot be read: one log line, the old switch taken as on', async () => {
+    const d = mk(); saved(d);
+    ticks(d, { facebook: true, instagram: false });
+    writeFileSync(path.join(d, 'settings.json'), '{ not json');
+    const lines = [];
+    assert.deepEqual((await migrateLiveExtras(d, { ...ON, log: (l) => lines.push(l) })).moved, ['facebook']);
+    assert.ok(lines.some((l) => /settings\.json could not be read/.test(l)), lines.join('|'));
   });
   test('flag switched off before, or never used: nothing added', async () => {
     const d = mk();
+    saved(d);
     ticks(d, { facebook: true, instagram: false });
     writeFileSync(path.join(d, 'flags.local.json'), JSON.stringify({ flags: { 'facebook-live': false } }));
-    assert.deepEqual((await migrateLiveExtras(d)).moved, []);
-    assert.equal(existsSync(path.join(d, 'stream-setup.json')), false, 'no setup written when nothing moves');
+    assert.deepEqual((await migrateLiveExtras(d, ON)).moved, []);
+    assert.equal(readSetup(d).setup.outputs.some((o) => o.platform === 'facebook' || o.platform === 'instagram'), false);
     assert.equal(readFileSync(path.join(d, MIGRATED_FILE), 'utf8').includes('"moved": []'), true);
+  });
+});
+
+describe('D453 review', () => {
+  test('Facebook with no Twitch or Kick output to share: the summary says it adds one more video encode', () => {
+    const s = seedSetup();
+    const withTw = { ...s, outputs: [...s.outputs, FB] };
+    assert.ok(!outputSummary(withTw, FB).includes(FACEBOOK_OWN_ENCODE), outputSummary(withTw, FB));
+    const alone = { ...s, outputs: [...s.outputs.filter((o) => o.platform !== 'twitch' && o.platform !== 'kick'), FB] };
+    assert.ok(outputSummary(alone, FB).endsWith(FACEBOOK_OWN_ENCODE), outputSummary(alone, FB));
+  });
+  test('no Facebook / Instagram output: GET extras makes no Facebook status call and reads no key file; the editor asks', async () => {
+    let calls = 0;
+    const ex = createLiveExtras({ dataDir: mk(), facebookOn: () => false, instagramOn: () => false, igServerStore: memStore(), igKeyStore: memStore(),
+      facebook: { status: async () => { calls++; return { connected: false }; }, readState: () => ({ live: [] }) } });
+    const out = {};
+    const get = (q) => ex.handle('GET', '/ui/api/golive/extras', q, null, (_r, code, body) => Object.assign(out, { code, body }));
+    await get(null);
+    assert.equal(calls, 0);
+    await get({ for: '' });
+    assert.equal(calls, 0);
+    await get({ for: 'facebook' });
+    assert.deepEqual([calls, out.body.facebook.text], [1, 'Facebook is not connected. Click Connect with Facebook.']);
+    await get({ for: 'instagram' });
+    assert.equal(calls, 1);
+    assert.equal(out.body.instagram.text, INSTAGRAM_NEED_TEXT);
   });
 });

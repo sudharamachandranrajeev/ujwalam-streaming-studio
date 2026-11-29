@@ -358,6 +358,7 @@ export function writePlanFile(dataDir, setup, opts = {}) {
 }
 
 /** A one-line summary for an output row: "1080p @ 60fps 7,500 kbps · Main canvas". */
+export const FACEBOOK_OWN_ENCODE = 'Adds one more video encode (no Twitch or Kick output to share)';
 export function outputSummary(setup, o, options = readOptions()) {
   const v = setup.video;
   if (options.platforms.some((p) => p.id === o.platform && p.sharedStream === true)) {
@@ -368,7 +369,9 @@ export function outputSummary(setup, o, options = readOptions()) {
       const { config } = toPlan(setup, { options, recordName: null });
       const s = config.sinks.find((x) => x.id === o.id);
       const e = s && config.encoders.find((x) => x.id === s.encoder);
-      if (e) return `${e.w}x${e.h} @ ${e.fps}fps ${e.bitrate.toLocaleString('en-US')} kbps · ${canvas}`;
+      // D453 review: Facebook on a rung of its own (no Twitch or Kick rung that fits) costs one more encode: say so.
+      const alone = o.platform === 'facebook' && e && !config.sinks.some((x) => x.id !== o.id && x.encoder === e.id);
+      if (e) return `${e.w}x${e.h} @ ${e.fps}fps ${e.bitrate.toLocaleString('en-US')} kbps · ${canvas}${alone ? ` · ${FACEBOOK_OWN_ENCODE}` : ''}`;
     } catch { /* below */ }
     return canvas;
   }

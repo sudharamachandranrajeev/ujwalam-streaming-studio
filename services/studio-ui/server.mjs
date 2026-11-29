@@ -586,9 +586,14 @@ export function createStudioServer(opts) {
   // D453 (release 1.0 phase 3): Facebook and Instagram are outputs of Settings > Stream (no flags, no restart). Each
   // check reads the saved setup, so adding or removing one there takes effect at once (the plan follows through the D387
   // apply). setupOutput(platform): that output of the setup, or null.
+  // Only while the live plan comes from that setup (flag stream-settings on and a saved setup file, as livePlanFile):
+  // otherwise the start uses alpha-live.json, which has no Facebook or Instagram sink (D453 review).
   const setupOutput = (platform) => {
-    if (typeof opts.dataDir !== 'string') return null;
-    try { return readSetup(opts.dataDir).setup.outputs.find((o) => o && o.platform === platform) ?? null; } catch { return null; }
+    if (typeof opts.dataDir !== 'string' || !flags || !flags.isOn(STREAM_SETTINGS_FLAG)) return null;
+    try {
+      const r = readSetup(opts.dataDir);
+      return r.exists ? (r.setup.outputs.find((o) => o && o.platform === platform) ?? null) : null;
+    } catch { return null; }
   };
   const instagramOn = () => setupOutput('instagram') !== null;
   const facebookOn = () => setupOutput('facebook') !== null;
@@ -1900,7 +1905,7 @@ export function createStudioServer(opts) {
     }
     if (req.method === 'GET' && route === '/ui/api/posts/media') return postMedia(req, res, url);
     if (req.method === 'GET' && await igRoutes.handle('GET', route, null, res, json)) return undefined; // D444
-    if (req.method === 'GET' && liveExtras && await liveExtras.handle('GET', route, null, res, json)) return undefined; // D447
+    if (req.method === 'GET' && liveExtras && await liveExtras.handle('GET', route, { for: url.searchParams.get('for') ?? '' }, res, json)) return undefined; // D447
     if (req.method === 'GET' && await chRoutes.handle('GET', route, null, res, json)) return undefined; // YM6
     if (req.method === 'GET' && route === '/ui/api/posts/youtube/status') {
       try { const st = await youtubeAuth().status(); return json(res, 200, { signedIn: st.signedIn === true, hasClient: st.hasClient === true }); } catch { return json(res, 502, { error: 'youtube-status-failed' }); }

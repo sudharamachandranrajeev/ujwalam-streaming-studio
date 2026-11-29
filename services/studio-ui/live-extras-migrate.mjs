@@ -7,6 +7,9 @@
 // stored is touched: the Page token and the Instagram key stay where they are, under the same names the outputs use.
 // A marker file (<dataDir>/outputs/live-extras-migrated.json, a date only) makes it run once, so a removed output stays
 // removed. A setup that refuses the change is left as it is and the move is tried again at the next start.
+// Review (D453): the move runs only while the live plan comes from Settings > Stream (flag stream-settings on and a saved
+// stream-setup.json). Otherwise nothing is written, no marker either: a fresh setup would switch the next start to a
+// plan the user never chose, and with the flag off the start uses alpha-live.json, which has no Facebook/Instagram sink.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readKeyState } from '../outputs/instagram.mjs';
@@ -20,10 +23,17 @@ const OLD_FLAGS = { facebook: 'facebook-live', instagram: 'instagram-live' };
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 
 /** The old flag's value: settings.json features, else flags.local.json, else its default (on since D447). Pure read. */
-export function oldFlagOn(dataDir, id) {
-  const feat = readJson(path.join(dataDir, 'settings.json'))?.features?.[id];
+export function oldFlagOn(dataDir, id, log = () => {}) {
+  const read = (name) => {
+    const f = path.join(dataDir, name);
+    if (!existsSync(f)) return null;
+    const j = readJson(f);
+    if (j === null) log(`WARNING: ${name} could not be read; the old ${id} switch is taken as on (its default)`);
+    return j;
+  };
+  const feat = read('settings.json')?.features?.[id];
   if (typeof feat === 'boolean') return feat;
-  const local = readJson(path.join(dataDir, 'flags.local.json'))?.flags?.[id];
+  const local = read('flags.local.json')?.flags?.[id];
   if (typeof local === 'boolean') return local;
   return true;
 }
@@ -35,20 +45,25 @@ export function oldTicks(dataDir) {
 }
 
 /**
- * opts: { log?, options?, now? }.
- * -> { moved: string[], skipped?: 'already' | 'refused', problems? }
+ * opts: { streamSettingsOn (flag stream-settings), log?, options?, now? }.
+ * -> { moved: string[], skipped?: 'already' | 'flag-off' | 'no-setup' | 'refused', problems? }
  */
 export async function migrateLiveExtras(dataDir, opts = {}) {
   const log = opts.log ?? (() => {});
   const marker = path.join(dataDir, MIGRATED_FILE);
   if (existsSync(marker)) return { moved: [], skipped: 'already' };
+  if (opts.streamSettingsOn !== true) return { moved: [], skipped: 'flag-off' };
+  const options = opts.options ?? readOptions();
+  const { exists, setup } = readSetup(dataDir, { options });
+  if (!exists) {
+    log('Facebook / Instagram: add them in Settings > Stream > Add output (no saved stream setup to move them into)');
+    return { moved: [], skipped: 'no-setup' };
+  }
   const ticks = oldTicks(dataDir);
   const want = {
-    facebook: oldFlagOn(dataDir, OLD_FLAGS.facebook) && (ticks.facebook || existsSync(path.join(dataDir, 'outputs', FB_STATE))),
-    instagram: oldFlagOn(dataDir, OLD_FLAGS.instagram) && (ticks.instagram || readKeyState(dataDir).savedAt !== null),
+    facebook: oldFlagOn(dataDir, OLD_FLAGS.facebook, log) && (ticks.facebook || existsSync(path.join(dataDir, 'outputs', FB_STATE))),
+    instagram: oldFlagOn(dataDir, OLD_FLAGS.instagram, log) && (ticks.instagram || readKeyState(dataDir).savedAt !== null),
   };
-  const options = opts.options ?? readOptions();
-  const { setup } = readSetup(dataDir, { options });
   const add = [];
   for (const id of ['facebook', 'instagram']) {
     if (!want[id] || setup.outputs.some((o) => o.platform === id || o.id === id)) continue;

@@ -3327,3 +3327,11 @@ Credential Manager is not read, and the saved Page and key stay where they are. 
 Facebook output instead of the flag.
 Settings > Connections "Paste key...": the paste box opens right under the clicked row with the cursor in the key box
 (it opened at the page bottom, off screen).
+Review fixes (2026-11-29): Facebook and Instagram count as outputs only while the live plan comes from Settings > Stream
+(flag `stream-settings` on and a saved `stream-setup.json`); with the flag off the start uses `alpha-live.json`, so the
+studio server, Go live and Facebook comments ignore them. The move runs only then: with the flag off or no saved setup
+it writes nothing and no marker (no setup is ever made from the seed), so it runs at a later start. A settings or
+flags file that cannot be read gives one log line. Facebook on a rung of its own (no Twitch or Kick output to share)
+says "Adds one more video encode (no Twitch or Kick output to share)" in its summary and in the Edit output window.
+`GET ui/api/golive/extras` reads the Facebook status and the Instagram key file only for an output that exists, or
+for the one the Edit output window asks about (`?for=facebook|instagram`).

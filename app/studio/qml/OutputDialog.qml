@@ -127,6 +127,7 @@ Dialog {
         nameText = platform.label || ""; // only a new output can change its platform: the name follows it
         if (addon) own = false;
         extraMsg = "";
+        loadExtras();
     }
     function choosePlatform(id) {
         if (!visible || !adding || !platformModel.some(m => m.value === id)) return false;
@@ -137,7 +138,7 @@ Dialog {
     // ---- D453: Facebook and Instagram ----
     function extrasText(b, err) { return b && typeof b.text === "string" && b.text !== "" ? b.text : "That did not work (" + String(err || "error") + ")." }
     function loadExtras() {
-        Api.get("ui/api/golive/extras", (ok, b) => { if (ok && b && typeof b === "object") { fb = b.facebook || {}; ig = b.instagram || {} } });
+        Api.get("ui/api/golive/extras?for=" + (isFb ? "facebook" : isIg ? "instagram" : ""), (ok, b) => { if (ok && b && typeof b === "object") { fb = b.facebook || {}; ig = b.instagram || {} } });
     }
     function fbConnect() {
         if (!visible || !isFb) return false;
@@ -329,7 +330,9 @@ Dialog {
         Quiet {
             objectName: "outputSharedNote"
             visible: od.addon
-            text: od.isFb ? "Sends the landscape stream that Twitch and Kick use. There is no key to paste: Ujwalam makes the live video on your Page at each Go live."
+            text: od.isFb ? ((od.stream.setup.outputs || []).some(o => o.platform === "twitch" || o.platform === "kick")
+                    ? "Sends the landscape stream that Twitch and Kick use." : "Adds one more video encode (no Twitch or Kick output to share).")
+                    + " There is no key to paste: Ujwalam makes the live video on your Page at each Go live."
                 : "Sends the portrait canvas. Instagram gives a new stream URL and key for every live, so paste them here before each stream."
         }
         Column {

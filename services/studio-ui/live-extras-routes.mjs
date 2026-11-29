@@ -111,14 +111,17 @@ export function createLiveExtras(opts) {
   const enabledOf = (id) => { try { return opts.enabledOf?.(id) === true; } catch { return false; } };
   let fbMade = null; // the live video id of the start on its way (not secret)
 
-  // The status is read for the output editor too (before the output is saved), so it does not depend on fbOn / igOn.
-  async function view() {
+  // Each status is read only when that output exists or the output editor asks for it (?for=facebook|instagram, before
+  // the output is saved): no Facebook call and no key-file read for someone who uses neither (D453 review).
+  async function view(asked = '') {
+    const wantFb = fbOn() || asked === 'facebook';
+    const wantIg = igOn() || asked === 'instagram';
     let st = null; let fbErr = null;
-    try { st = await facebook().status(); } catch (e) { fbErr = facebookText(e?.code); }
+    if (wantFb) { try { st = await facebook().status(); } catch (e) { fbErr = facebookText(e?.code); } }
     let liveStatus = null;
     if (fbOn() && st?.page && facebook().readState().live.length) { try { liveStatus = await facebook().liveStatus(); } catch { liveStatus = null; } }
     let ig = null;
-    try { ig = keyFreshness(opts.dataDir); } catch { ig = null; }
+    if (wantIg) { try { ig = keyFreshness(opts.dataDir); } catch { ig = null; } }
     return {
       facebook: {
         available: fbOn(), on: fbOn() && enabledOf('facebook'), connected: st?.connected ?? false, scopesOk: st?.scopesOk ?? null,
@@ -136,7 +139,7 @@ export function createLiveExtras(opts) {
 
   async function handle(method, route, body, res, json) {
     if (!ROUTES.has(route)) return false;
-    if (method === 'GET' && route === '/ui/api/golive/extras') { json(res, 200, await view()); return true; }
+    if (method === 'GET' && route === '/ui/api/golive/extras') { json(res, 200, await view(typeof body?.for === 'string' ? body.for : '')); return true; }
     if (method === 'GET' && route === '/ui/api/golive/facebook/pages') {
       try { json(res, 200, { pages: await facebook().listPages() }); } catch (e) { json(res, 409, { error: e?.code ?? 'error', text: facebookText(e?.code) }); }
       return true;
@@ -168,13 +171,13 @@ export function createLiveExtras(opts) {
       } catch { v = null; json(res, 500, { error: 'store-failed', text: 'The stream key could not be saved in Windows Credential Manager.' }); return true; }
       v = null;
       log('[studio-ui] instagram-live: stream URL and key pasted (Instagram output)');
-      json(res, 200, await view());
+      json(res, 200, await view('instagram'));
       return true;
     }
     if (route === '/ui/api/golive/instagram/clear') {
       if ((await live()) !== 'idle') { json(res, 409, { error: 'output-live', text: 'Instagram is live now.' }); return true; }
       await clearInstagram();
-      json(res, 200, await view());
+      json(res, 200, await view('instagram'));
       return true;
     }
     return false;

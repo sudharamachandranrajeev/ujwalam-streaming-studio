@@ -390,8 +390,9 @@ describe('studio server: Instagram latched at start, starts consume the key', ()
     s.outputs.push({ id: 'instagram', name: 'Instagram', platform: 'instagram', canvas: 'V', enabled });
     assert.equal(writeSetup(dataDir, s, { upscale: true }).ok, true);
   };
-  async function boot({ igOutput = false, status = () => ({ sinks: [] }) }) {
+  async function boot({ igOutput = false, streamSettings = true, status = () => ({ sinks: [] }) }) {
     const dataDir = mk();
+    createFlags({ dataDir }).set('stream-settings', streamSettings); // D453: the setup is the live plan
     if (igOutput) writeIg(dataDir, true);
     const fake = createFakeHost({ outputsReady: true });
     const host = { describe: () => fake.describe(), call: async (m, p) => (m === 'outputs.status' ? status() : fake.call(m, m === 'stream.start' ? { ...p, sinks: undefined } : p)) }; // the fake host has no instagram sink
@@ -432,6 +433,14 @@ describe('studio server: Instagram latched at start, starts consume the key', ()
     assert.ok(readKeyState(c.dataDir).startedAt, 'started when the start was sent');
     sinks = [{ id: 'instagram', kind: 'stream', state: 'stopped', attempts: 1 }]; // ended before any poll saw it live
     assert.ok(await until(() => keyFreshness(c.dataDir).state === 'used', 8000), 'used after the start window');
+  });
+  test('flag stream-settings off (the start uses alpha-live.json): an Instagram output in the saved setup is ignored', async () => {
+    const c = await boot({ igOutput: true, streamSettings: false, status: () => ({ sinks: [] }) });
+    noteKeySaved(c.dataDir);
+    await c.post('/ui/api/host', { method: 'stream.start', params: {} });
+    assert.equal(readKeyState(c.dataDir).startedAt, null, 'no Instagram sink in that plan: the key is left alone');
+    const ex = await c.get('/ui/api/golive/extras');
+    assert.deepEqual([ex.instagram.available, ex.instagram.on], [false, false]);
   });
   test('no Instagram output: starts and polls leave the key alone', async () => {
     const c = await boot({ igOutput: false, status: () => ({ sinks: [{ id: 'instagram', kind: 'stream', state: 'live', attempts: 1 }] }) });

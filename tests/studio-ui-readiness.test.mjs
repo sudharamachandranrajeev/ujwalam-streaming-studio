@@ -489,6 +489,7 @@ async function session(port) {
 async function bootS(opts) {
   const dataDir = mk();
   if (opts.flagOn !== false) createFlags({ dataDir }).set('readiness', true);
+  createFlags({ dataDir }).set('stream-settings', true); // D453: Facebook / Instagram come from Settings > Stream
   const fake = createFakeHost({ outputsReady: true });
   let live = opts.live === true; let seq = 0;
   const calls = [];

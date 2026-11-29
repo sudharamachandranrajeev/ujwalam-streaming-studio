@@ -1514,7 +1514,7 @@ export async function main(argv = process.argv.slice(2)) {
     try {
       // D453: Facebook and Instagram are outputs of Settings > Stream; the old facebook-live / instagram-live flags are
       // moved into the setup once (an output appears when the flag was on and it was used: ticked, a Page or a key saved).
-      if (args.live === true) { try { await migrateLiveExtras(dataDir, { log: (l) => console.log(`[studio] ${l}`) }); } catch (e) { console.log(`[studio] WARNING: Facebook / Instagram outputs not moved into Settings > Stream (${String(e?.message ?? 'error').slice(0, 120)})`); } }
+      if (args.live === true) { try { await migrateLiveExtras(dataDir, { streamSettingsOn: createFlags({ dataDir }).isOn(STREAM_SETTINGS_FLAG), log: (l) => console.log(`[studio] ${l}`) }); } catch (e) { console.log(`[studio] WARNING: Facebook / Instagram outputs not moved into Settings > Stream (${String(e?.message ?? 'error').slice(0, 120)})`); } }
       ({ file: planPath, planned } = await planForStart({ live: args.live === true, instagramOn: args.live === true,
         facebookOn: args.live === true, planOnce,
         recordPlan: alpha ? () => ({ file: ALPHA_RECORD_PLAN, planned: planFile(ALPHA_RECORD_PLAN, { allowLive: false }) }) : null, log: (l) => console.log(`[studio] ${l}`) }));
