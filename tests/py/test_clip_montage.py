@@ -185,7 +185,7 @@ class MontageTests(unittest.TestCase):
                                 ["-c:a", "aac"], 80, "o.mp4", audio_tracks=2)
         g = argv[argv.index("-filter_complex") + 1]
         self.assertIn("[v0][a0_0][a0_1][v1][a1_0][a1_1]concat=n=2:v=1:a=2[vfin][aout0][aout1]", g)
-        self.assertIn("[1:a:1]", g)
+        self.assertIn("[3:a:1]", g)  # R1 phase 6b (D455): piece 2's sound is input n + 1 (picture and sound apart)
         maps = [argv[i + 1] for i, x in enumerate(argv) if x == "-map"]
         self.assertEqual(maps, ["[vout]", "[aout0]", "[aout1]"])
 
@@ -197,7 +197,12 @@ class MontageTests(unittest.TestCase):
         self.assertIn("concat=n=2:v=1:a=1", g)
         self.assertEqual(g.count("afade=t=in:d=0.080"), 2)
         self.assertIn("afade=t=out:st=4.420:d=0.080", g)
-        self.assertEqual(argv.count("-i"), 2)
+        # R1 phase 6b (D455): one picture input (-an) and one sound input (-vn) per piece, so the sound never makes a
+        # piece's picture decode ahead into memory
+        self.assertEqual(argv.count("-i"), 4)
+        self.assertEqual((argv.count("-an"), argv.count("-vn")), (2, 2))
+        self.assertIn("[0:v]", g)
+        self.assertIn("[2:a:0]", g)
 
     def test_render_argv_last_video_step_is_yuv420p(self):
         # 2026-11-24 triage: the long video came out yuv444p (fx/subtitles after the grade); the encoder gets 4:2:0
