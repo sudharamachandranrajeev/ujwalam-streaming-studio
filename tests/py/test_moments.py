@@ -166,7 +166,7 @@ class MomentTests(unittest.TestCase):
         hits = [{"t": 1.0, "detector": "B1", "signal": False, "why": ["not_own_kill"]},
                 {"t": 3.0, "detector": "M5", "signal": True}]
         ms = self.mo.hits_and_kills(fp, self.cfg, hits)
-        self.assertEqual([(m["kind"], m["frame"]) for m in ms], [("kill", 180)])
+        self.assertEqual([(m["kind"], m["frame"]) for m in ms], [("kill", 3 * FPS)])
 
     def test_unconfirmed_sound_is_not_a_gunshot(self):
         fp = {"t": [i / FPS for i in range(30)], "weapon": [80.0] * 30, "fps": FPS}
