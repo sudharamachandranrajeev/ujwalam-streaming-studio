@@ -1,5 +1,5 @@
 {
-  "$comment": "Choices the studio's Settings > Stream page offers (D327, OS1). UI choices only: platform limits stay in data/platforms/*.json and are checked by services/outputs/validate.mjs, never here. videoBitrateKbps bounds are what the bitrate box accepts, not a platform limit. Quality presets map to the host's encoder presets (NVENC p1-p7, x264 ultrafast-medium). seedPlan: the live plan a new stream setup starts from; its rung values are copied, never guessed. qualityKeys + platforms[].keyPerQuality (D385): a platform that gives a stream key per resolution (YouTube: 1080p, 2K and 4K keys made in YouTube Studio) uses the key Ujwalam/stream/<output>-<quality id> when the output is sent at that size or larger (short side), else Ujwalam/stream/<output>.",
+  "$comment": "Choices the studio's Settings > Stream page offers (D327, OS1). UI choices only: platform limits stay in data/platforms/*.json and are checked by services/outputs/validate.mjs, never here. videoBitrateKbps bounds are what the bitrate box accepts, not a platform limit. Quality presets map to the host's encoder presets (NVENC p1-p7, x264 ultrafast-medium). seedPlan: the live plan a new stream setup starts from; its rung values are copied, never guessed. qualityKeys + platforms[].keyPerQuality (D385): a platform that gives a stream key per resolution (YouTube: 1080p, 2K and 4K keys made in YouTube Studio) uses the key Ujwalam/stream/<output>-<quality id> when the output is sent at that size or larger (short side), else Ujwalam/stream/<output>. single (D453, release 1.0 phase 3): one output of that platform, whose id is the platform id (its stream address and key live under fixed Credential Manager names). sharedStream: the output has no bitrate of its own; its stream comes from an existing rung when that fits the platform limits, else from the add-on rung in data/outputs/addons/<platform>-live.json (Facebook: the Twitch/Kick rung, H; Instagram: the portrait rung, V).",
   "resolutions": [
     { "id": "720p", "label": "720p", "w": 1280, "h": 720 },
     { "id": "1080p", "label": "1080p", "w": 1920, "h": 1080 },
@@ -32,6 +32,8 @@
   "platforms": [
     { "id": "youtube", "label": "YouTube", "badge": "YT", "canvases": ["H", "V"], "keyPerQuality": true },
     { "id": "twitch", "label": "Twitch", "badge": "TW", "canvases": ["H"] },
-    { "id": "kick", "label": "Kick", "badge": "K", "canvases": ["H"] }
+    { "id": "kick", "label": "Kick", "badge": "K", "canvases": ["H"] },
+    { "id": "facebook", "label": "Facebook", "badge": "FB", "canvases": ["H"], "single": true, "sharedStream": true },
+    { "id": "instagram", "label": "Instagram", "badge": "IG", "canvases": ["V"], "single": true, "sharedStream": true }
   ]
 }

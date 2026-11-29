@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
 import { createStudioServer, LIMITS } from '../services/studio-ui/server.mjs';
 import { createFlags } from '../services/flags/index.mjs';
-import { writeExtras } from '../services/studio-ui/live-extras-routes.mjs';
+import { seedSetup, writeSetup } from '../services/studio-ui/stream-setup.mjs';
 import {
   ITEMS, OVERRIDE_LOG, createReadiness, readinessDeadlineMs, credentialFacts, loadReadinessConfig, logOverride, planTargets,
   readinessSummary, runReadiness, schemeOf,
@@ -489,7 +489,7 @@ async function session(port) {
 async function bootS(opts) {
   const dataDir = mk();
   if (opts.flagOn !== false) createFlags({ dataDir }).set('readiness', true);
-  if (opts.facebook) createFlags({ dataDir }).set('facebook-live', true);
+  createFlags({ dataDir }).set('stream-settings', true); // D453: Facebook / Instagram come from Settings > Stream
   const fake = createFakeHost({ outputsReady: true });
   let live = opts.live === true; let seq = 0;
   const calls = [];
@@ -498,7 +498,8 @@ async function bootS(opts) {
     async call(m, p) {
       calls.push([m, p]);
       if (m === 'outputs.status' && opts.outputsSeq) return opts.outputsSeq[Math.min(seq++, opts.outputsSeq.length - 1)];
-      const r = await fake.call(m, p);
+      // the fake host has no facebook / instagram sink: their starts are checked through `calls`
+      const r = await fake.call(m, m === 'stream.start' && (opts.facebook || opts.instagramLive) ? { ...p, sinks: undefined } : p);
       if (m === 'stream.start') live = true;
       return m === 'host.status' ? { ...r, live } : r;
     },
@@ -506,8 +507,15 @@ async function bootS(opts) {
   const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
   let runs = 0;
   const readiness = { config: { ...CONFIG, goLiveMaxAgeMs: 0, endAll: { waitMs: 2000, pollMs: 20 } }, run: async () => { runs++; if (opts.gate) await opts.gate; return opts.result; } };
-  if (opts.extras) writeExtras(dataDir, opts.extras);
-  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30, ...(opts.limits ?? {}) }, ...(opts.now ? { now: opts.now } : {}), ...(opts.instagramLive ? { instagramLive: true } : {}), ...(opts.facebook ? { facebookLive: true, liveExtras: { facebook: opts.facebook, skipCleanupMs: opts.skipCleanupMs ?? 3000 } } : {}) });
+  // D453: Facebook / Instagram are outputs of Settings > Stream (switched on = the old Go live tick).
+  if (opts.instagramLive || opts.facebook) {
+    const s = seedSetup(); s.canvasMode = 'multi';
+    s.outputs = s.outputs.filter((o) => o.id === 'youtube-h');
+    if (opts.instagramLive) s.outputs.push({ id: 'instagram', name: 'Instagram', platform: 'instagram', canvas: 'V', enabled: opts.extras?.instagram === true });
+    if (opts.facebook) s.outputs.push({ id: 'facebook', name: 'Facebook', platform: 'facebook', canvas: 'H', enabled: opts.extras?.facebook === true });
+    assert.equal(writeSetup(dataDir, s, { upscale: true }).ok, true);
+  }
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, dataDir, readiness, limits: { statusPollMs: 30, ...(opts.limits ?? {}) }, ...(opts.now ? { now: opts.now } : {}), ...(opts.facebook ? { liveExtras: { facebook: opts.facebook, skipCleanupMs: opts.skipCleanupMs ?? 3000 } } : {}) });
   servers.push(srv);
   const { port } = await srv.listen();
   if (live) await new Promise((r) => setTimeout(r, 150)); // one status poll: the server knows it is live
@@ -747,7 +755,7 @@ describe('server: start deadline and one start at a time', () => {
     assert.equal(r.verdict, 'allow');
     assert.ok(Date.now() - t0 < 3000, 'not held by the clean-up');
     assert.deepEqual(c.calls.find(([m]) => m === 'stream.start')[1].sinks, ['youtube-h']);
-    assert.match(r.warning, /Facebook skipped: Connect again/);
+    assert.match(r.warning, /Facebook skipped: click Connect with Facebook again/);
   });
 
   test('confirm/keep stops at the default 10 min cap; bad params are refused before the lookup', async () => {

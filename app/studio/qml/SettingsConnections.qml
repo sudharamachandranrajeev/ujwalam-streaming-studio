@@ -36,6 +36,7 @@ Column {
     property string pasteId: ""           // the output whose paste box is open, or empty
 
     readonly property bool active: box.ready && box.flagOn("platform-connect")
+    property var pasteItem: null          // the open paste box (under its row, D453), or null
     readonly property var pasteRow: pasteId === "" ? null : (rows.find(o => o.id === pasteId) || null)
 
     onActiveChanged: { if (!active) reset(); else reload(true) }
@@ -214,11 +215,11 @@ Column {
         pasteId = id;
     }
     function closePaste() {
-        if (pasteLoader.item) pasteLoader.item.wipe();
+        if (pasteItem) pasteItem.wipe();
         pasteId = "";
     }
     function pasteOk() {
-        const it = pasteLoader.item;
+        const it = pasteItem;
         if (!it || pasteId === "") return false;
         const id = pasteId;
         const key = it.keyText().trim(), server = it.needsServer ? it.serverText().trim() : "";
@@ -335,6 +336,20 @@ Column {
                         onClicked: cp.disconnect(row.modelData.id)
                     }
                 }
+                UCard {
+                    id: pasteCard
+                    readonly property bool here: cp.pasteId === row.modelData.id
+                    objectName: here ? "connPasteBox" : ""
+                    visible: here
+                    width: parent.width
+                    title: "PASTE STREAM KEY"
+                    Loader {
+                        width: pasteCard.width
+                        active: pasteCard.here && cp.pasteRow !== null
+                        sourceComponent: pasteBox
+                        onLoaded: { item.hostRow = row.modelData.id; cp.pasteItem = item; item.focusKey() }
+                    }
+                }
             }
         }
         UButton {
@@ -347,24 +362,18 @@ Column {
 
     // Paste stream key (the widget's small window): a password field for the key and, for an output that takes one, the
     // server address. OK sends what was typed (an empty field keeps what is stored); Cancel sends nothing.
-    UCard {
-        objectName: "connPasteBox"
-        visible: cp.pasteRow !== null
-        title: "PASTE STREAM KEY"
-        Loader {
-            id: pasteLoader
-            width: parent.width
-            active: cp.pasteRow !== null
-            sourceComponent: pasteBox
-        }
-    }
+    // D453: the box opens right under the row whose "Paste key..." was clicked (it was at the page bottom, off screen),
+    // with the cursor in the key box.
     Component {
         id: pasteBox
         Column {
             id: pb
             width: parent ? parent.width : 0
             spacing: Theme.sp.s
+            property string hostRow: ""      // the row the box sits under
             readonly property var o: cp.pasteRow || ({})
+            function focusKey() { keyField.forceActiveFocus() }
+            Component.onDestruction: if (cp.pasteItem === pb) cp.pasteItem = null
             readonly property bool needsServer: o.server !== undefined
             readonly property var schemes: ((o.server || {}).schemes || []).map(s => s + "://")
             function keyText() { return keyField.text }
@@ -372,7 +381,8 @@ Column {
             function typeKey(t) { keyField.text = t }
             function typeServer(t) { serverField.text = t }
             function wipe() { keyField.clear(); keyField.text = ""; serverField.clear(); serverField.text = "" }
-            function probe() { return { password: keyField.echoMode === TextInput.Password, keyEmpty: keyField.text.length === 0, serverEmpty: serverField.text.length === 0 } }
+            function probe() { return { password: keyField.echoMode === TextInput.Password, keyEmpty: keyField.text.length === 0, serverEmpty: serverField.text.length === 0,
+                underRow: hostRow, keyFocus: keyField.activeFocus } }
             Words { objectName: "connPasteTitle"; text: "Paste stream key: " + (pb.o.label || "") }
             Words { text: "Stream key:" }
             Item {
@@ -492,7 +502,7 @@ Column {
 
     // ---- probe (tests): states, words and booleans only; never a typed key, server address or client ID ----
     function probe() {
-        const pi = pasteLoader.item;
+        const pi = pasteItem;
         return {
             loaded: loaded, only: only, rows: rows.map(o => o.label || o.id),
             outputs: rows.map(o => ({ id: o.id, label: o.label || "", state: o.state || "", status: stateText(o), short: shortText(o),
@@ -513,8 +523,8 @@ Column {
         switch (a) {
         case "conn-sign-in": { const o = row(arg); if (!o || !o.signIn) return false; signIn(o.id, o.signIn); return true }
         case "conn-paste": { const o = row(arg); if (!o) return false; startPaste(o.id); return true }
-        case "conn-key": if (!pasteLoader.item || pasteId === "") return false; pasteLoader.item.typeKey(arg); return true;
-        case "conn-server": if (!pasteLoader.item || pasteId === "" || !pasteLoader.item.needsServer) return false; pasteLoader.item.typeServer(arg); return true;
+        case "conn-key": if (!pasteItem || pasteId === "") return false; pasteItem.typeKey(arg); return true;
+        case "conn-server": if (!pasteItem || pasteId === "" || !pasteItem.needsServer) return false; pasteItem.typeServer(arg); return true;
         case "conn-paste-ok": return pasteOk();
         case "conn-paste-cancel": if (pasteId === "") return false; closePaste(); return true;
         case "conn-disconnect": { const o = row(arg); if (!o || !canDisconnect(o)) return false; disconnect(o.id); return true }

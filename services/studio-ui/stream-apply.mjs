@@ -14,8 +14,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planFile, readServerSchemes } from '../../app/host/lib/outputs-plan.mjs';
-import { INSTAGRAM_FLAG, loadAddon as instagramAddon, writeInstagramPlan } from '../outputs/instagram.mjs';
-import { FACEBOOK_FLAG, loadFacebookAddon, writeFacebookPlan } from '../outputs/facebook.mjs';
+import { loadAddon as instagramAddon } from '../outputs/instagram.mjs';
+import { loadFacebookAddon } from '../outputs/facebook.mjs';
 import { readSetup, setupProblems, writePlanFile } from './stream-setup.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -27,25 +27,15 @@ const IDLE_STATES = new Set(['idle', 'stopped', 'failed']);
 
 /** The --live plan file (D327 OS1/OS2). With the `stream-settings` flag on and a saved Settings > Stream setup, the plan
  *  generated from it (<dataDir>/outputs/stream-setup-plan.json, recording "alpha.mkv" on the main H rung like
- *  alpha-live.json); otherwise alpha-live.json. A setup with problems throws (the start stops; the user fixes Settings). */
-export function livePlanFile({ dataDir, streamSettingsOn, instagramOn = false, facebookOn = false, upscale = true }) {
-  let file = baseLivePlanFile({ dataDir, streamSettingsOn, upscale });
-  // IG1 (D351, flag instagram-live): the plan in effect plus the instagram sink on the V canvas, written to
-  // <dataDir>/outputs/live-plan-instagram.json (target names only). A plan that cannot take it stops the start.
-  if (instagramOn) {
-    try { file = writeInstagramPlan(dataDir, file).file; } catch (e) { throw new Error(`Instagram Live (flag ${INSTAGRAM_FLAG}) cannot be added to the live plan: ${e.message}`); }
-  }
-  // D447 (flag facebook-live): then the facebook sink on the H canvas (<dataDir>/outputs/live-plan-facebook.json).
-  if (facebookOn) {
-    try { file = writeFacebookPlan(dataDir, file).file; } catch (e) { throw new Error(`Facebook Live (flag ${FACEBOOK_FLAG}) cannot be added to the live plan: ${e.message}`); }
-  }
-  return file;
-}
-
-function baseLivePlanFile({ dataDir, streamSettingsOn, upscale }) {
+ *  alpha-live.json); otherwise alpha-live.json. A setup with problems throws (the start stops; the user fixes Settings).
+ *  D453 (release 1.0 phase 3): Facebook and Instagram are outputs of the setup (no flags). instagramOn / facebookOn
+ *  false leave that output out of this plan only (the launcher's fallback when a plan with it is refused). */
+export function livePlanFile({ dataDir, streamSettingsOn, instagramOn = true, facebookOn = true, upscale = true }) {
   if (!streamSettingsOn) return ALPHA_LIVE_PLAN;
-  const { exists, setup } = readSetup(dataDir);
+  const { exists, setup: saved } = readSetup(dataDir);
   if (!exists) return ALPHA_LIVE_PLAN;
+  const drop = new Set([...(instagramOn ? [] : ['instagram']), ...(facebookOn ? [] : ['facebook'])]);
+  const setup = drop.size ? { ...saved, outputs: saved.outputs.filter((o) => !drop.has(o.platform)) } : saved;
   const problems = setupProblems(setup, { upscale });
   if (problems.length) throw new Error(`Settings > Stream has problems: ${problems.map((p) => p.message).join('; ')}`);
   return writePlanFile(dataDir, setup, { recordName: 'alpha.mkv', upscale });
@@ -166,7 +156,7 @@ export function createStreamApply(opts) {
     const snap = snapshot();
     let file, planned;
     try {
-      file = livePlanFile({ dataDir, streamSettingsOn: true, instagramOn: facts.instagram === true, facebookOn: facts.facebook === true, upscale: true });
+      file = livePlanFile({ dataDir, streamSettingsOn: true, upscale: true }); // D453: Facebook / Instagram from the setup
       planned = await planLive(file, { readSchemes: facts.readSchemes === true, ...(opts.schemesOf ? { schemesOf: opts.schemesOf } : {}) });
     } catch (e) {
       restore(snap);

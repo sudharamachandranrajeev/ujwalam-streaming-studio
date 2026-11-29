@@ -230,7 +230,7 @@ describe('Facebook Page Live comments with a fake Graph server', () => {
     const c = clock ?? { t: t0 };
     const core = { ingest: (x) => { const ev = buildEvent(ctx, x); const v = validateEvent(ev); got.push({ x, ev, valid: v.ok ?? v.valid ?? (Array.isArray(v) ? v.length === 0 : v) }); return { status: 'published' }; } };
     const fb = createFacebookComments({
-      core, flags: { isOn: () => flag }, readState: () => ({ live }), endpoints: { graph: g.base }, cfg: { graphVersion: 'v24.0' },
+      core, facebookOn: () => flag, readState: () => ({ live }), endpoints: { graph: g.base }, cfg: { graphVersion: 'v24.0' },
       pageStore: pageStore ?? { get: async () => JSON.stringify({ pageId: '9', token: 'PAGE-TOKEN-FAKE' }) },
       now: () => c.t, setInterval: () => ({}), clearInterval: () => {}, isLive,
     });
@@ -295,7 +295,7 @@ describe('Facebook Page Live comments with a fake Graph server', () => {
       const lines = [];
       const clock2 = { t: Date.parse('2026-11-28T10:00:00Z') };
       const fbR = createFacebookComments({
-        core: { ingest: () => ({}) }, flags: { isOn: () => true }, isLive: () => true,
+        core: { ingest: () => ({}) }, facebookOn: () => true, isLive: () => true,
         readState: () => ({ live: [{ id: '111', startedAt: '2026-11-28T09:59:00Z' }] }), endpoints: { graph: g.base }, cfg: { graphVersion: 'v24.0' },
         pageStore: { get: async () => JSON.stringify({ token: 'PAGE-TOKEN-FAKE' }) }, now: () => clock2.t,
         setInterval: () => ({}), clearInterval: () => {}, log: (l) => lines.push(l),

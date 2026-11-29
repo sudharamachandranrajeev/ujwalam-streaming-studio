@@ -13,12 +13,18 @@
 // output.video (H only) gives that output its own rung (e.g. Twitch at 6000 kbps); without it the output uses the main
 // rung of its canvas. canvasMode "main": portrait outputs stay in the list but are left out of the plan.
 // A missing file is seeded from the live plan (stream-options.json seedPlan), values copied, never guessed.
+// D453 (release 1.0 phase 3): Facebook and Instagram are normal outputs here (stream-options platforms "single" and
+// "sharedStream"): one each, id = platform id, no bitrate of their own. toPlan adds their sinks with the add-on logic
+// (services/outputs/facebook.mjs, instagram.mjs): an existing rung is reused when it passes the platform's limits, else
+// the add-on rung is added. Their stream address and key: Facebook's are made at each Go live, Instagram's are pasted.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlatforms, validate } from '../outputs/validate.mjs';
 import { liveSchemesOf, plan, PLATFORMS_DIR } from '../../app/host/lib/outputs-plan.mjs';
+import { addInstagram, connectRow as instagramRow, loadAddon as instagramAddon } from '../outputs/instagram.mjs';
+import { addFacebook, loadFacebookAddon } from '../outputs/facebook.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SETUP_FILE = 'stream-setup.json';
@@ -125,6 +131,9 @@ export function shapeProblems(s, options = readOptions()) {
       const p = options.platforms.find((x) => x.id === o.platform);
       if (!p) out.push({ field: `${w}.platform`, message: `${w}: platform must be one of ${options.platforms.map((x) => x.id).join(', ')}` });
       else if (!p.canvases.includes(o.canvas)) out.push({ field: `${w}.canvas`, message: `${w}: ${p.label} takes the ${p.canvases.join(' or ')} canvas` });
+      // D453: Facebook and Instagram: one output each, with the platform id as its id (fixed key names).
+      if (p?.single === true && o.id !== p.id) out.push({ field: `${w}.id`, message: `Only one ${p.label} output can be added.` });
+      if (p?.sharedStream === true && o.video !== undefined) out.push({ field: `${w}.video`, message: `${p.label} uses a shared stream and has no bitrate of its own.` });
       if (typeof o.enabled !== 'boolean') out.push({ field: `${w}.enabled`, message: `${w}: enabled must be true or false` });
       if (o.video !== undefined) {
         if (!isObj(o.video)) out.push({ field: `${w}.video`, message: `${w}: video must be an object` });
@@ -198,6 +207,9 @@ export function connectTargets(setup, { platforms = loadPlatforms(PLATFORMS_DIR)
   for (const o of Array.isArray(setup?.outputs) ? setup.outputs : []) {
     const pf = platforms[o?.platform];
     if (!pf || typeof o.id !== 'string') continue;
+    // D453: Facebook's address and key are made at each Go live (nothing to connect here); Instagram's are pasted.
+    if (o.platform === 'facebook') continue;
+    if (o.platform === 'instagram') { try { out.push({ ...instagramRow({ platforms }), id: o.id }); } catch { /* add-on unreadable */ } continue; }
     const row = (t, extra = {}) => ({ id: o.id, platform: o.platform, canvas: o.canvas, transport: t.transport, keyRef: t.keyRef, ...(t.serverRef ? { serverRef: t.serverRef } : {}),
       ...(t.transport === 'auto' ? { schemes: liveSchemesOf(pf) } : {}), ...extra });
     out.push(row(targetOf(o, pf)));
@@ -233,11 +245,13 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
     encoderOptions: { preset: q[encoder] }, ...(upscale ? { upscale: true } : {})
   });
   const included = setup.outputs.filter((o) => setup.canvasMode === 'multi' || o.canvas === 'H');
+  const shared = (o) => options.platforms.some((p) => p.id === o.platform && p.sharedStream === true);
   const encoders = [rung('h-main', 'H', main.w, main.h, v.bitrateKbps)];
-  if (included.some((o) => o.canvas === 'V')) encoders.push(rung('v-main', 'V', portrait.w, portrait.h, v.portraitBitrateKbps));
-  const sinks = [];
+  if (included.some((o) => o.canvas === 'V' && !shared(o))) encoders.push(rung('v-main', 'V', portrait.w, portrait.h, v.portraitBitrateKbps));
+  let sinks = [];
   const targets = {};
   included.forEach((o, i) => {
+    if (shared(o)) return; // D453: added below, on a rung that fits the platform's limits
     let enc = o.canvas === 'V' ? 'v-main' : 'h-main';
     if (o.video) {
       const r = resolutionOf(options, o.video.output);
@@ -247,6 +261,19 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
     sinks.push({ id: o.id, platform: o.platform, encoder: enc, proto: 'rtmps', priority: i + 1 });
     targets[o.id] = planTargetOf(setup, o, platforms[o.platform], options);
   });
+  // D453: Facebook (H, the Twitch/Kick rung when it fits) and Instagram (V, the portrait rung when it fits), else the
+  // add-on rung with this setup's encoder choice. The sink id is the platform id (shapeProblems), targets from the add-on.
+  const audio = { tracks: [{ id: 'master', name: 'Master Track', codec: 'aac', bitrate: v.audioKbps, sampleRate: 48000 }] };
+  const canvasList = [{ id: 'H', w: cv.H.w, h: cv.H.h, fps: v.fps }, { id: 'V', w: cv.V.w, h: cv.V.h, fps: v.fps }];
+  for (const o of included.filter(shared)) {
+    const addon = o.platform === 'facebook' ? loadFacebookAddon() : instagramAddon();
+    const base = { canvases: canvasList, encoders: [...encoders], audio, sinks };
+    const r = o.platform === 'facebook' ? addFacebook(base, { platforms, addon }) : addInstagram(base, { platforms, addon });
+    const next = r.config.encoders.map((e) => (e.id === r.rung && !r.reused ? { ...e, encoder, encoderOptions: { preset: q[encoder] } } : e));
+    encoders.splice(0, encoders.length, ...next);
+    sinks = r.config.sinks;
+    targets[addon.sink.id] = { ...addon.target };
+  }
   if (recordName) {
     sinks.push({ id: 'record', platform: 'local', encoder: 'h-main', proto: 'file', priority: included.length + 1 });
     targets.record = { transport: 'file', name: recordName };
@@ -257,9 +284,9 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
   }
   const config = {
     name: 'Stream setup (Settings > Stream)',
-    canvases: [{ id: 'H', w: cv.H.w, h: cv.H.h, fps: v.fps }, { id: 'V', w: cv.V.w, h: cv.V.h, fps: v.fps }],
+    canvases: canvasList,
     encoders,
-    audio: { tracks: [{ id: 'master', name: 'Master Track', codec: 'aac', bitrate: v.audioKbps, sampleRate: 48000 }] },
+    audio,
     sinks
   };
   return { config, targets, included: included.map((o) => o.id) };
@@ -331,8 +358,23 @@ export function writePlanFile(dataDir, setup, opts = {}) {
 }
 
 /** A one-line summary for an output row: "1080p @ 60fps 7,500 kbps · Main canvas". */
+export const FACEBOOK_OWN_ENCODE = 'Adds one more video encode (no Twitch or Kick output to share)';
 export function outputSummary(setup, o, options = readOptions()) {
   const v = setup.video;
+  if (options.platforms.some((p) => p.id === o.platform && p.sharedStream === true)) {
+    // D453: the rung the plan binds it to (shared with another output when that one fits the platform's limits).
+    const canvas = o.canvas === 'V' ? 'Portrait canvas' : 'Main canvas';
+    if (o.canvas === 'V' && setup.canvasMode !== 'multi') return `Needs Main + portrait · ${canvas}`;
+    try {
+      const { config } = toPlan(setup, { options, recordName: null });
+      const s = config.sinks.find((x) => x.id === o.id);
+      const e = s && config.encoders.find((x) => x.id === s.encoder);
+      // D453 review: Facebook on a rung of its own (no Twitch or Kick rung that fits) costs one more encode: say so.
+      const alone = o.platform === 'facebook' && e && !config.sinks.some((x) => x.id !== o.id && x.encoder === e.id);
+      if (e) return `${e.w}x${e.h} @ ${e.fps}fps ${e.bitrate.toLocaleString('en-US')} kbps · ${canvas}${alone ? ` · ${FACEBOOK_OWN_ENCODE}` : ''}`;
+    } catch { /* below */ }
+    return canvas;
+  }
   const p = portraitOf(options, v) ?? options.portrait;
   const res = o.canvas === 'V' ? `${p.w}x${p.h}` : (o.video?.output ?? v.output);
   const kbps = o.canvas === 'V' ? v.portraitBitrateKbps : (o.video?.bitrateKbps ?? v.bitrateKbps);

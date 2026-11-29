@@ -119,8 +119,9 @@ import { appendRecoveryEvent, createLiveAuthority, labelsOf, loadRecoveryConfig,
 import { ALPHA_LIVE_PLAN, LIVE_START_FILE, livePlanFile, planLive, writeLiveStart } from './stream-apply.mjs';
 import { createHostWatch, driverResets, driverResetText, HOST_WATCH_FLAG, incidentTask, loadHostWatchConfig, staleText } from './host-watch.mjs';
 import { writeTaskFile } from './tasks.mjs';
-import { INSTAGRAM_FLAG, loadAddon as instagramAddon } from '../outputs/instagram.mjs';
-import { FACEBOOK_FLAG, loadFacebookAddon } from '../outputs/facebook.mjs';
+import { loadAddon as instagramAddon } from '../outputs/instagram.mjs';
+import { loadFacebookAddon } from '../outputs/facebook.mjs';
+import { migrateLiveExtras } from './live-extras-migrate.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
 import { GUARD_ABORT_EXIT, LIVE_TEST_BUDGET, loadBudget, MAX_TEST_MINUTES, parseMinutes, parseSinkMinutes, runGuard } from './live-guard.mjs';
@@ -1511,8 +1512,11 @@ export async function main(argv = process.argv.slice(2)) {
     };
     let planPath = null, planned = null;
     try {
-      ({ file: planPath, planned } = await planForStart({ live: args.live === true, instagramOn: args.live === true && createFlags({ dataDir }).isOn(INSTAGRAM_FLAG),
-        facebookOn: args.live === true && createFlags({ dataDir }).isOn(FACEBOOK_FLAG), planOnce,
+      // D453: Facebook and Instagram are outputs of Settings > Stream; the old facebook-live / instagram-live flags are
+      // moved into the setup once (an output appears when the flag was on and it was used: ticked, a Page or a key saved).
+      if (args.live === true) { try { await migrateLiveExtras(dataDir, { streamSettingsOn: createFlags({ dataDir }).isOn(STREAM_SETTINGS_FLAG), log: (l) => console.log(`[studio] ${l}`) }); } catch (e) { console.log(`[studio] WARNING: Facebook / Instagram outputs not moved into Settings > Stream (${String(e?.message ?? 'error').slice(0, 120)})`); } }
+      ({ file: planPath, planned } = await planForStart({ live: args.live === true, instagramOn: args.live === true,
+        facebookOn: args.live === true, planOnce,
         recordPlan: alpha ? () => ({ file: ALPHA_RECORD_PLAN, planned: planFile(ALPHA_RECORD_PLAN, { allowLive: false }) }) : null, log: (l) => console.log(`[studio] ${l}`) }));
     } catch (e) { console.log(`[studio] outputs plan refused: ${e.message}`); await stopAll(); return 1; }
     livePlan = args.live === true && planPath !== ALPHA_RECORD_PLAN ? planPath : null;
@@ -1919,8 +1923,6 @@ export async function main(argv = process.argv.slice(2)) {
   if (hostCfg?.recordings) uiArgs.push('--recordings', hostCfg.recordings);
   if (typeof args['ui-port'] === 'string') uiArgs.push('--port', args['ui-port']);
   if (livePlan) uiArgs.push('--live-plan', livePlan);
-  if (instagramLive) uiArgs.push('--instagram-live');
-  if (facebookLive) uiArgs.push('--facebook-live');
   if (args['fake-host'] === true) uiArgs.push('--fake-host');
   // P5b autosave: layer edits accepted by the host are written into the alpha project file (project-sync.mjs).
   else if (alpha) uiArgs.push('--project', alphaFile(dataDir));

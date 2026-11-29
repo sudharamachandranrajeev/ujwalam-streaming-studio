@@ -3305,3 +3305,33 @@ reload: the per-source restart count never went back. Now a device audio source 
 `audioHealth.steadyResetMs` (host config, optional, default 60000 ms, 0 = never; `data/audio/health.json` sets 60000,
 agent default) gets its restart count back (host log "restart count reset", event `steady`). The per-source give-up
 already clears when the sound is back. The parked limit (`maxParked` 12 per run) is unchanged and still bounds the run.
+
+## D453 — Facebook and Instagram as normal outputs (2026-11-28, release 1.0 phase 3)
+
+User: "can't add output for instagram and facebook in app; the setup is janky and not user friendly". Facebook and
+Instagram are now platforms of Settings > Stream > Add output (`data/stream/stream-options.json`, `single` and
+`sharedStream`): one output each, id = platform id (the Credential Manager names stay `Ujwalam/stream/facebook*` and
+`Ujwalam/stream/instagram*`), no bitrate of their own. `toPlan` adds their sinks with the existing add-on logic:
+Facebook binds to the Twitch/Kick rung when it passes `data/platforms/facebook.json`, Instagram to the portrait rung when
+it passes `data/platforms/instagram.json`, else the add-on rung with the setup's encoder. Adding, removing or switching
+them uses the D387 apply path like every other output (applied at once while idle; pending while live, as for the
+others). The flags `facebook-live` and `instagram-live`, the `--facebook-live` / `--instagram-live` launcher arguments
+and the Go live ticks are gone; the studio server reads the saved setup on each check. The output editor holds the
+set-up: Facebook "Connect with Facebook" (the same Meta sign-in as Settings > Posting & growth) and a Page picker;
+Instagram "Stream URL" and "Stream key" boxes (the full URL with the key on its end is accepted in the URL box),
+"Open Instagram Live" and "Save". Status words: "Ready for your next stream" / "Paste a new key: Instagram gives a new
+one for every live". A missing key or a failing Facebook step still skips only that output (D451).
+Move (once, marker `outputs/live-extras-migrated.json`): an output is added when its old flag was on and it was used
+(ticked, a Facebook live video made before, or an Instagram key pasted), switched on when it was ticked. Files only;
+Credential Manager is not read, and the saved Page and key stay where they are. Facebook comments (D450) follow the
+Facebook output instead of the flag.
+Settings > Connections "Paste key...": the paste box opens right under the clicked row with the cursor in the key box
+(it opened at the page bottom, off screen).
+Review fixes (2026-11-29): Facebook and Instagram count as outputs only while the live plan comes from Settings > Stream
+(flag `stream-settings` on and a saved `stream-setup.json`); with the flag off the start uses `alpha-live.json`, so the
+studio server, Go live and Facebook comments ignore them. The move runs only then: with the flag off or no saved setup
+it writes nothing and no marker (no setup is ever made from the seed), so it runs at a later start. A settings or
+flags file that cannot be read gives one log line. Facebook on a rung of its own (no Twitch or Kick output to share)
+says "Adds one more video encode (no Twitch or Kick output to share)" in its summary and in the Edit output window.
+`GET ui/api/golive/extras` reads the Facebook status and the Instagram key file only for an output that exists, or
+for the one the Edit output window asks about (`?for=facebook|instagram`).

@@ -66,6 +66,8 @@ export function parseInstagramPaste(input) {
     throw new PasteError('empty', 'Paste the stream URL and stream key from Instagram Live Producer.');
   }
   if (!/^rtmps?:\/\//i.test(server)) throw new PasteError('not-rtmp', 'The stream URL should start with rtmps://');
+  // D453: the URL box may hold the full URL with the same key on its end as the key box: the key is kept once.
+  if (server.length > key.length + 1 && server.endsWith(`/${key}`)) server = server.slice(0, server.length - key.length);
   if (!server.toLowerCase().startsWith('rtmps://')) throw new PasteError('not-rtmps', 'The stream URL must start with rtmps:// (a secure address).');
   if (!server.endsWith('/')) server += '/';
   // A URL that already ends in a key plus a separate key: refuse rather than guess which one is meant.
