@@ -149,3 +149,32 @@ describe('the queue retries only what can work, and logs the reason', () => {
     assert.ok(lines.some((l) => /Connect Instagram again/.test(l)));
   });
 });
+
+describe('review 2026-11-29: no double post, no burnt tries', () => {
+  const T = Date.parse('2026-11-29T12:00:00Z');
+  const store = { get: () => ({ status: 'approved', description: 'x', hashtags: [] }), media: () => ({ file: video() }) };
+  function rig2(f, item = {}) {
+    const d = mkdtempSync(path.join(tmpdir(), 'ujw-igerrq2-'));
+    mkdirSync(path.join(d, 'posting'), { recursive: true });
+    const base = { id: 'a', state: 'waiting', attempts: 0, nextAt: null, reason: null, containerId: null, mediaId: null, postedAt: null, dueAt: new Date(T - 60e3).toISOString(), enqueuedAt: new Date(T - 3600e3).toISOString(), updatedAt: new Date(T - 3600e3).toISOString() };
+    writeFileSync(path.join(d, 'posting', 'instagram-queue.json'), JSON.stringify({ version: 1, lastPostedAt: null, items: { a: { ...base, ...item } } }));
+    return createInstagramPoster({ dataDir: d, flags: { isOn: () => true }, auth, liveBlock: async () => null, nowMs: () => T, gapMs: () => 1000, fetchImpl: f, cfg, sleep: async () => {} });
+  }
+  test('"gone" from media_publish keeps the container id; the next try reads it: PUBLISHED is done, no new upload', async () => {
+    const f = fakeFetch({ publish: [[400, graphErr({ code: 24, error_subcode: 2207006, message: 'The media with id is not found' })]] });
+    const p = rig2(f);
+    assert.deepEqual(await p.pass(store), { skipped: 'container-gone' });
+    const j = p.queue.get('a');
+    assert.equal(j.containerId, '9990001'); assert.equal(j.attempts, 0); assert.equal(j.state, 'waiting');
+    const f2 = fakeFetch({ status: [[200, { status_code: 'PUBLISHED' }]] });
+    const p2 = rig2(f2, { containerId: '9990001' });
+    assert.deepEqual(await p2.pass(store), { posted: 'a' });
+    assert.ok(!f2.calls.some((c) => c.step === 'upload' || c.step === 'container' || c.step === 'publish'));
+  });
+  test('"not ready" outside the publish loop is a wait, no try counted', async () => {
+    const p = rig2(fakeFetch({ container: [[400, graphErr({ code: 9007, error_subcode: 2207027 })]] }));
+    assert.deepEqual(await p.pass(store), { skipped: 'container-not-ready' });
+    const j = p.queue.get('a');
+    assert.equal(j.attempts, 0); assert.equal(j.state, 'waiting'); assert.equal(Date.parse(j.nextAt) - T, cfg.pollEveryMs * 12);
+  });
+});

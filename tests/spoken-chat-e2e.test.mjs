@@ -176,3 +176,22 @@ describe('status and the Test spoken chat button', () => {
   });
 });
 
+
+describe('review 2026-11-29 fixes', () => {
+  test('swap hand-off: spoken chat made after the connector connected starts as connected (readerState seed)', async () => {
+    const { startChatExtras } = await import('../services/event-core/api/service.mjs');
+    const sp = await startMockSpeakerbot();
+    const bus = createBus();
+    const x = startChatExtras({ core: { bus }, dataDir: undefined, opts: { chatExtras: { spoken: { settings: () => D, url: () => sp.url, setInterval: () => ({}), clearInterval: () => {} }, facebook: false } },
+      out: () => {}, readerState: () => 'connected' });
+    try {
+      assert.equal(x.spoken.status().chat, 'connected');
+      bus.publish({ kind: 'system.disconnected', target: 'streamerbot' });
+      await wait(20);
+      assert.equal(x.spoken.status().chat, 'not-connected', 'later events still move it');
+    } finally { x.stop(); await sp.close(); }
+  });
+  test('status names only connected readers: Facebook alone when Streamer.bot is down', () => {
+    assert.equal(statusLine({ enabled: true, speakerbot: 'connected', chat: 'not-connected', heard: { facebook: 2 } }).line, 'Spoken chat: listening on Facebook');
+  });
+});

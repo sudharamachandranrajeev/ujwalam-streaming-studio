@@ -77,13 +77,14 @@ export function startLiveMarkers({ core, dataDir, opts, out }) {
  *  for real runs; tests and mock mode never), so nothing here ever reaches a real Speaker.bot or Meta from a test.
  *  opts.chatExtras may also be an object of test seams: { spoken?: createSpokenChat opts, facebook?: opts | false }.
  *  Any failure is a log line. Returns { spoken, facebook, stop() }. */
-export function startChatExtras({ core, dataDir, opts, out }) {
+export function startChatExtras({ core, dataDir, opts, out, readerState }) {
   const none = { spoken: null, facebook: null, stop() {} };
   if (!opts.chatExtras) return none;
   const seams = typeof opts.chatExtras === 'object' ? opts.chatExtras : {};
   let spoken = null; let facebook = null;
   try {
-    spoken = createSpokenChat({ bus: core.bus, dataDir, log: out, ...(seams.spoken ?? {}) });
+    // readerState (review 2026-11-29): at a swap hand-off the connector may be connected already, before this subscribes
+    spoken = createSpokenChat({ bus: core.bus, dataDir, log: out, readerState, ...(seams.spoken ?? {}) });
     out('[serve] spoken chat: ready (Settings > Chat; read every 250 ms)');
   } catch (e) { out(`[serve] warn: spoken chat not started (${String(e?.message ?? 'error').slice(0, 80)})`); }
   if (seams.facebook !== false) {
@@ -204,7 +205,7 @@ export async function startService(opts = {}) {
     sb.start();
   }
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });
-  const chatExtras = startChatExtras({ core, dataDir, opts, out });
+  const chatExtras = startChatExtras({ core, dataDir, opts, out, readerState: () => sb?.state?.() ?? null });
   // Audience counters (D250, flag 'live-counters'): read-only GetGlobal polls; any failure leaves them off.
   let counters = null;
   if (sb && opts.counters !== false) {

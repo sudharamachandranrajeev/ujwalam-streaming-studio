@@ -214,15 +214,16 @@ export function statusLine(i) {
   if (i.enabled !== true) return { state: 'off', line: 'Spoken chat: off' };
   if (i.muted === true) return { state: 'muted', line: 'Spoken chat: muted' };
   if (i.speakerbot === 'not-reachable') return { state: 'speakerbot-unreachable', line: 'Spoken chat: Speaker.bot not reachable (start Speaker.bot and turn on its WebSocket server)' };
-  if (i.chat !== 'connected') return { state: 'no-chat', line: 'Spoken chat: no chat coming in (Streamer.bot not connected)' };
+  // only readers that are connected: the Streamer.bot three together, others (Facebook) once they delivered a message
   const extra = Object.keys(i.heard ?? {}).filter((p) => !SB_PLATFORMS.includes(p) && PLATFORM_LABELS[p]);
-  const on = [...SB_PLATFORMS, ...extra].map((p) => PLATFORM_LABELS[p]);
+  const on = [...(i.chat === 'connected' ? SB_PLATFORMS : []), ...extra].map((p) => PLATFORM_LABELS[p]);
+  if (!on.length) return { state: 'no-chat', line: 'Spoken chat: no chat coming in (Streamer.bot not connected)' };
   return { state: 'listening', line: `Spoken chat: listening on ${joinWords(on)}` };
 }
 
 // ---- the service part ----
 /**
- * opts: { bus, dataDir, settings?() (test seam: returns the settings in effect), link? (test seam), url?(),
+ * opts: { bus, dataDir, readerState?() (the Streamer.bot connector's state(), seeds the reader status), settings?() (test seam: returns the settings in effect), link? (test seam), url?(),
  *         WebSocketImpl?, now?, setInterval?, clearInterval?, log? }
  * -> { stats(), skip(), stop() }
  */
@@ -254,7 +255,10 @@ export function createSpokenChat(opts) {
   const rid = () => `ujw-spoken-${++seq}`;
   // status: the chat readers (one Streamer.bot connection for YouTube, Twitch and Kick), messages heard per platform
   // (counts only), Speaker.bot reachability, and a pending Test spoken chat click
-  let chatState = 'not-connected'; const heard = {};
+  // seeded from the connector (review 2026-11-29): at a swap hand-off it may be connected before this subscribes
+  const seeded = (() => { try { return opts.readerState?.() === 'connected'; } catch { return false; } })();
+  let chatState = seeded ? 'connected' : 'not-connected'; const heard = {};
+  let keepLinkUntil = 0; // the link stays wanted this long after a test sentence, so it is not closed mid-send
   let wantedSince = null; let testUntil = 0; let lastStatus = null; let lastWrite = 0;
 
   function apply(next) {
@@ -324,12 +328,12 @@ export function createSpokenChat(opts) {
     if (stopped) return;
     try { apply(readSettings()); } catch { /* a bad read keeps the last settings */ }
     const testing = now() < testUntil;
-    const want = active || testing;
+    const want = active || testing || now() < keepLinkUntil;
     if (want && !link.isOpen()) { if (wantedSince === null) wantedSince = now(); } else wantedSince = null;
     link.want(want);
     if (testing && link.isOpen()) {
       // the Test spoken chat click: one fixed sentence, sent even when spoken chat is off or muted
-      testUntil = 0;
+      testUntil = 0; keepLinkUntil = now() + 2_000;
       if (link.send(speakRequest(rid(), TEST_SENTENCE, s.voice))) { st.tests = (st.tests ?? 0) + 1; log('[spoken-chat] test sentence sent to Speaker.bot'); }
     } else if (testUntil && !testing) { testUntil = 0; log('[spoken-chat] test sentence not sent: Speaker.bot not reachable'); }
     try { publishStatus(); } catch { /* never stops speech */ }

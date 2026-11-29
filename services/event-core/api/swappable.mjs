@@ -258,7 +258,7 @@ export async function startSwappableService(opts = {}) {
     }
     if (!sb) startIngest(); // activated again after a hand-over (restore path): ingest had stopped
     liveMarkers = startLiveMarkers({ core: c, dataDir, opts, out });
-    chatExtras = startChatExtras({ core: c, dataDir, opts, out });
+    chatExtras = startChatExtras({ core: c, dataDir, opts, out, readerState: () => sb?.state?.() ?? null });
     if (sb && opts.counters !== false) {
       try {
         counters = createAudienceCounters({ core: c, readGlobal: (n) => sb.readGlobal(n), flags: opts.counters?.flags ?? createFlags({ dataDir }), config: opts.counters?.config, log: out });

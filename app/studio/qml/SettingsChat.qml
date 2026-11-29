@@ -96,7 +96,7 @@ Column {
         if (!spLoaded) return false;
         spInfo = "Test sentence sent to Speaker.bot. If you hear nothing, check the status line above.";
         Api.post("ui/api/spoken-chat/test", {}, (ok, b, err) => { if (!ok) spInfo = "Test not done: " + err });
-        statusRefresh.restart();
+        Qt.callLater(ch.refreshStatus);   // not restart(): that would break the running binding (review 2026-11-29)
         return true;
     }
     function refreshStatus() {

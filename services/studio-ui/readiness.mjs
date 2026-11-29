@@ -33,6 +33,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statfsSync } from 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { systemTool } from '../event-core/config.mjs';
+import { effectiveSettings } from '../event-core/spoken-chat-settings.mjs';
 import { loadPlatforms } from '../outputs/validate.mjs';
 import { liveSchemesOf } from '../../app/host/lib/outputs-plan.mjs';
 import { isHostError } from './backends.mjs';
@@ -288,12 +289,20 @@ async function checkEncoders(ctx) {
   return item('encoders', fail.length ? 'fail' : 'warn', msg);
 }
 
+const spokenChatOn = (dataDir) => {
+  if (typeof dataDir !== 'string') return false;
+  try { const s = effectiveSettings(dataDir); return s.enabled === true && s.muted !== true; } catch { return false; }
+};
+
 async function checkStreamerbot(ctx) {
   const port = ctx.botPorts.streamerbot;
   const answering = port ? await ctx.tcp(port, ctx.config.bots.tcpTimeoutMs) : false;
   const sb = ctx.coreStatus?.streamerbot?.state ?? null;
   if (sb === 'connected') return item('streamerbot', 'pass', 'Connected (chat and alerts come in).');
   if (answering) return item('streamerbot', 'warn', `Streamer.bot answers but the event core is not connected to it (${sb ?? 'no connection'}): chat and alerts will not reach Ujwalam.`);
+  // R1 phase 5 (user 2026-11-29: not sure Streamer.bot was open on 28 Nov): with spoken chat on, say what it costs.
+  // A warning only: it never blocks going live. The port is the one in effect (Settings > Chat & bots / profile).
+  if (spokenChatOn(ctx.dataDir)) return item('streamerbot', 'warn', `Streamer.bot isn't reachable, so chat won't be read out. Open Streamer.bot and turn on its WebSocket Server (port ${port ?? 'not set'}).`);
   return item('streamerbot', 'warn', 'Streamer.bot does not answer. Chat feedback, alerts and Kick need it.');
 }
 

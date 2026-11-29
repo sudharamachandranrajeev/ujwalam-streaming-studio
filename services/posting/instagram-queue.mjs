@@ -230,6 +230,11 @@ export function createInstagramPoster(opts) {
         }
       }
       else if (code === 'processing-timeout' || code === 'request-timeout'|| code === 'network-error' || code === 'container-unknown') later(cfg.pollEveryMs * 12);
+      // review 2026-11-29: "not ready" that escapes the publish loop is only a wait (no try counted); a "gone" answer from
+      // media_publish keeps the container id, so the next try reads its status first (PUBLISHED = done, only NOT_FOUND,
+      // ERROR or EXPIRED upload again) and a post that did go out is never posted twice
+      else if (code === 'container-not-ready') later(cfg.pollEveryMs * 12);
+      else if (code === 'container-gone' && e?.step === 'publish' && queue.get(job.id)?.containerId) later(cfg.pollEveryMs * 12);
       else if (code === 'graph-transient' || code === 'container-gone') {
         // retryable: a growing wait (1 min, 2, 4 ... at most retryMinutes), counted, failed after maxAttempts; a gone
         // container is dropped so the next try uploads again
