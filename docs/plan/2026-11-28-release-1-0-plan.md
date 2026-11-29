@@ -52,6 +52,30 @@ only 0.1 % lost to the network. 85 overlay browser processes (3.9 GB) for 26 ove
 
 - Instagram Reel posts failing with `graph-error`: log Meta's own reason (no tokens), retry only what can work.
 
+## Phase 6b — BeatDrop montage finishes (user, 2026-11-29: "complete the beatdrop video edit")
+
+- 2026-11-28 run: `beatdrop B1: FAILED: flash limit: the rendered montage measures 4 flashes/s (limit 3)`. The edit
+  must plan its flashes inside the 3/s budget before rendering (AGENTS.md flash safety), so a montage is never thrown
+  away after a full render. Also: no song title / credit for made-here music beds handled in plain words; low title
+  tracking confidence falls back cleanly.
+- 2026-11-27 run: `moments: stopped: took longer than 2123 s` — find why and fix.
+- Done when: the 2026-11-28 session's BeatDrop renders, measures ≤ 3 flashes/s, and is saved to the clips folder.
+
+## Phase 6c — Facial mocap and character voices (user, 2026-11-29)
+
+User's answers (2026-11-29):
+- Voice: a **character-style voice effect** per CODM character, made from the user's own mic on this PC (pitch,
+  formant, mask/armour/radio colouring), not a copy of the game's voice actors. Examples: Templar deep and armoured
+  with a metal ring, Manta Ray through a dive mask, Urban Tracker a gritty radio voice. Processor only, under 30 ms,
+  no extra GPU load live. Tunable in the app. Characters and their voice settings are data (`data/games/codm/`),
+  never hardcoded.
+- Character: **auto from the game screen + manual override** (picker and hotkey). Learning the screens needs a few
+  local screenshots per character (ask at the start of the phase: which screens, how many).
+- Facial mocap: **tf2onnx install approved** (project-local Python only) for the 52 face expressions.
+- Avatar: **from the user's photo** (as decided 2026-11-21, D407); only the voice changes per character.
+- Follows `docs/plan/2026-11-21-ujwalam-facial-mocap-addendum.md` F-M0..F-M5 (offline body mocap included).
+- Live budget: the tracker and voice must not bring back the stutter fixed in Phase 1 (measured on a loopback test).
+
 ## Phase 7 — Release 1.0
 
 - Version 1.0.0 in the release files, changelog in plain words, README updated (install first).
