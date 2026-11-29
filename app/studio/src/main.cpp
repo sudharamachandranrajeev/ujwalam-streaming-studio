@@ -154,12 +154,13 @@ static void loginThen(QApplication &app, ApiClient &api, const QString &key, int
 	}, int(std::max<qint64>(left, 1)));
 }
 
-// A probe action that types a secret into Settings > Connections (a test stream key, server address or app client ID,
+// A probe action that types a secret into Settings > Connections or the Instagram output (D453) (a test stream key,
+// server address or app client ID,
 // typed into a field the probe tree never lists) is listed in the probe line without its text: the probe output never
 // holds what was typed. The action itself gets the whole text.
 static QString shownProbeAction(const QString &a)
 {
-	for (const char *p : {"conn-key:", "conn-server:", "conn-twitch-client:"})
+	for (const char *p : {"conn-key:", "conn-server:", "conn-twitch-client:", "stream-ig-url:", "stream-ig-key:"})
 		if (a.startsWith(QLatin1String(p)))
 			return QString::fromLatin1(p) + QStringLiteral("(hidden)");
 	return a;

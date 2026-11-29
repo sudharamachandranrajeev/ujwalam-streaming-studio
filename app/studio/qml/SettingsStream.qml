@@ -617,6 +617,17 @@ Column {
             return true;
         case "stream-output-connect": return !!editor && editor.connectClick();
         case "stream-output-own": return !!editor && editor.setOwn(p[1] === "1");
+        // D453: the Edit output window for Facebook and Instagram (stream-ig-url / stream-ig-key are listed without their
+        // text in the probe line: main.cpp shownProbeAction)
+        case "stream-output-platform": return !!editor && editor.choosePlatform(p[1]);
+        case "stream-output-ok": if (!editor || !editor.visible) return false; editor.commit(); return true;
+        case "stream-fb-connect": return !!editor && editor.fbConnect();
+        case "stream-fb-pages": return !!editor && editor.fbLoadPages();
+        case "stream-fb-page": return !!editor && editor.fbPick(p.slice(1).join(":"));
+        case "stream-ig-open": return !!editor && editor.igOpen();
+        case "stream-ig-url": return !!editor && editor.igType("url", p.slice(1).join(":"));
+        case "stream-ig-key": return !!editor && editor.igType("key", p.slice(1).join(":"));
+        case "stream-ig-save": return !!editor && editor.igSave();
         case "stream-key-set": { const k = keyLines.find(x => x.output === p[1]); if (!k || !connectOn) return false; box.connectOutput(k.rowId); return true }
         }
         return false;
