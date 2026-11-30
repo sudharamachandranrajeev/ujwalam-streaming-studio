@@ -310,13 +310,13 @@
         "auto-post",
         "schedule"
       ],
-      "body": "Posts (More menu, once \"Posts window\" is switched on in Settings > Posting & growth) shows a package for each clip: the video, a cover picture and text. You read, edit and Save, then click Approve or Reject. This step sends nothing.\nAn approved clip can go to YouTube as a private video. It uploads only when you click \"Upload now (next free time)\". Uploads are refused while you are live. \"Check status\" shows if YouTube has finished.\nTikTok: Ujwalam prepares the package and you upload it yourself. Instagram Reels: posting is automatic only after you connect Instagram in Settings > Posting & growth.\nAutomatic posting is off unless you turn it on and set rules. Nothing posts by itself otherwise.",
+      "body": "Posts (More menu, once \"Posts window\" is switched on in Settings > Posting & growth) shows a package for each clip: the video, a cover picture and text. You read, edit and Save, then click Approve or Reject. This step sends nothing.\nAn approved clip can go to YouTube as a private video. It uploads only when you click \"Upload now (next free time)\". Uploads are refused while you are live. \"Check status\" shows if YouTube has finished.\nTikTok: Ujwalam prepares the package and you upload it yourself. Instagram Reels: posting is automatic only after you connect Instagram in Settings > Posting & growth. Once connected, each new approved reel gets its own Instagram time: 3 to 6 posts a day (a different random number each day), spread over the day at least 90 minutes apart, never above the number Instagram allows your account.\nAutomatic posting is off unless you turn it on and set rules. Nothing posts by itself otherwise.",
       "related": [
         "clips-overview"
       ],
       "open": "settings:Posting & growth",
       "verified": true,
-      "evidence": "Traced 2026-11-30: OnAirBar moreMenu \"Posts...\" (flag posting, default off), PostsWindow Save/Approve/Reject/\"Upload now (next free time)\"/\"Check status\", server refuses while live; flags auto-post default off; instagram-autopost needs Connect."
+      "evidence": "Traced 2026-11-30: OnAirBar moreMenu \"Posts...\" (flag posting, default off), PostsWindow Save/Approve/Reject/\"Upload now (next free time)\"/\"Check status\", server refuses while live; flags auto-post default off; instagram-autopost needs Connect. Instagram pacing (3-6 a day): data/posting/instagram.json pacing, tests/posting-instagram-pacing.test.mjs (fake Graph only; UNVERIFIED on the real account)."
     },
     {
       "id": "updates",

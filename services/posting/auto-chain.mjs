@@ -1346,6 +1346,11 @@ export function createPostChain(opts) {
       // Oldest clip first (D375), or the backlog order (D403): the queue's order is the order slots are given out in.
       for (const p of (order ?? oldestFirst)(store.list())) if (p.status === 'approved' && UPLOAD_TARGETS.includes(p.target) && autoApproved.has(p.id)) queue.add(p.id);
       await runChannels(store, rules);
+    } else if (ig) {
+      // 2026-11-30: rules that only approve (autoUpload off) still feed Instagram, like the winners hold above: the
+      // Instagram queue never depends on what YouTube is sent.
+      const autoApproved = new Set(createAutoLog(autoLogFile).list().filter((e) => e.action === 'approve').map((e) => e.id));
+      igFeed = (order ?? oldestFirst)(store.list()).filter((p) => p.status === 'approved' && autoApproved.has(p.id)).map((p) => ({ id: p.id, state: 'queued' }));
     }
     if (ig) {
       ig.resetPass();
