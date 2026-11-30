@@ -47,8 +47,8 @@ test('window, marker, exclusion, three platforms', () => {
     assert.deepEqual([r.counts.youtube, r.counts.twitch, r.counts.kick], [1, 1, 2]);
     assert.match(md, /youtube 1, twitch 1, kick 2/);
     assert.match(md, /Stream window: 2026-11-03T17:00:00.000Z to 2026-11-03T20:00:00.000Z/);
-    for (const id of ['e3', 'e4', 'e5', 'e6']) assert.ok(md.includes(`<!--id:${id}-->`), id);
-    for (const id of ['e1', 'e2', 'e7', 'e8']) assert.ok(!md.includes(`<!--id:${id}-->`), id);
+    for (const id of ['e3', 'e4', 'e5', 'e6']) assert.ok(new RegExp(`<!--id:${id}( |-->)`).test(md), id);
+    for (const id of ['e1', 'e2', 'e7', 'e8']) assert.ok(!new RegExp(`<!--id:${id}( |-->)`).test(md), id);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

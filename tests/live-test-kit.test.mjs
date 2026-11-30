@@ -159,8 +159,8 @@ describe('createFeedbackAutoCollect', () => {
     const files = path.join(outDir, last.name);
     assert.ok(existsSync(files));
     const md = readFileSync(files, 'utf8');
-    for (const id of ['r1', 'r2', 'r3']) assert.ok(md.includes(`<!--id:${id}-->`), id);
-    for (const id of ['q1', 'n1', 'o1']) assert.ok(!md.includes(`<!--id:${id}-->`), id);
+    for (const id of ['r1', 'r2', 'r3']) assert.ok(new RegExp(`<!--id:${id}( |-->)`).test(md), id);
+    for (const id of ['q1', 'n1', 'o1']) assert.ok(!new RegExp(`<!--id:${id}( |-->)`).test(md), id);
     // LL2 (D338): the child also wrote one chat-feedback label row per reply into <dataDir>/learning-store/stream-<start>/
     const sess = readdirSync(path.join(d, 'learning-store')).filter((n) => n.startsWith('stream-'));
     assert.equal(sess.length, 1);

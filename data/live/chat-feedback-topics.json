@@ -1,0 +1,28 @@
+{
+  "$comment": "Chat-wide feedback topics (D467). tools/collect-stream-feedback.mjs reads every chat message of a stream and tags the ones that match a term here. Terms are plain text, not patterns: they are escaped, matched case-insensitively and only as whole words or phrases (a space matches any run of spaces). A 'negatable' topic ignores a match right after a negator ('no lag' is praise, not a problem). Terms under 'unverified' are Manglish and Malayalam-script guesses, not yet checked against the user's real chat.",
+  "version": "0.1.0",
+  "status": "proposed",
+  "checked": "2026-11-30",
+  "source": "agent proposal 2026-11-30 from the user's request that feedback be learned from the whole normal chat. English terms are common stream complaints; Manglish and Malayalam-script terms are UNVERIFIED guesses.",
+  "negators": ["no", "not", "never", "without", "nothing", "illa"],
+  "topics": [
+    { "id": "lag", "label": "lag, buffering, freezing", "kind": "problem", "negatable": true,
+      "terms": ["lag", "laggy", "lagging", "buffering", "buffer", "freeze", "freezing", "frozen", "stuck", "stutter", "stuttering", "choppy", "frame drop", "frame drops", "dropping frames", "delayed", "disconnecting"],
+      "unverified": ["hang aavunnu", "hang ayi", "hang aanu", "buffer aavunnu", "stuck aayi", "ഹാങ്ങ്", "ബഫർ"] },
+    { "id": "audio", "label": "audio", "kind": "problem", "negatable": true,
+      "terms": ["no sound", "no audio", "cant hear", "can't hear", "cannot hear", "muted", "too loud", "too quiet", "too low", "low volume", "volume low", "echo", "echoing", "mic issue", "music too loud", "music loud", "audio issue", "audio problem", "sound issue", "sound problem", "crackling", "distorted"],
+      "unverified": ["sound illa", "audio illa", "sound kelkunnilla", "sound kekkunnilla", "voice illa", "sound kuravanu", "sound koodi", "ശബ്ദം ഇല്ല", "സൗണ്ട് ഇല്ല", "ശബ്ദം കേൾക്കുന്നില്ല", "കേൾക്കുന്നില്ല"] },
+    { "id": "video", "label": "video quality", "kind": "problem", "negatable": true,
+      "terms": ["blurry", "blur", "blurred", "pixelated", "pixelly", "low quality", "bad quality", "poor quality", "low res", "480p", "360p", "144p", "too dark", "too bright", "grainy", "not clear"],
+      "unverified": ["quality illa", "quality kuravanu", "quality pora", "blur aanu", "clear alla", "ക്വാളിറ്റി ഇല്ല", "ക്ലിയർ അല്ല", "മങ്ങൽ"] },
+    { "id": "layout", "label": "layout, overlay, camera, scene", "kind": "problem", "negatable": true,
+      "terms": ["overlay", "overlapping", "cut off", "cropped", "face cam", "facecam", "camera", "webcam", "layout", "wrong scene", "covering", "blocking the screen", "too small", "too big", "cant see", "can't see"],
+      "unverified": ["cam illa", "camera illa", "scene mari", "kanunnilla", "കാണുന്നില്ല", "ക്യാമറ ഇല്ല"] },
+    { "id": "broken", "label": "broken, not working", "kind": "problem", "negatable": false,
+      "terms": ["broken", "not working", "doesnt work", "doesn't work", "isnt working", "isn't working", "stopped working", "crashed", "glitch", "glitching", "glitchy", "black screen", "green screen", "stream down"],
+      "unverified": ["work cheyyunnilla", "work aavunnilla", "work cheyyilla", "ശരിയാകുന്നില്ല", "വർക്ക് ചെയ്യുന്നില്ല", "പ്രവർത്തിക്കുന്നില്ല"] },
+    { "id": "positive", "label": "good quality, smooth", "kind": "positive", "negatable": true,
+      "terms": ["smooth", "smoothly", "crisp", "crystal clear", "sharp", "good quality", "great quality", "nice quality", "best quality", "high quality", "looks great", "looks good", "looks amazing", "sounds good", "sounds great", "audio is good", "audio is great", "no lag", "no buffering", "great stream", "good stream"],
+      "unverified": ["quality adipoli", "adipoli", "polichu", "kidilam", "super quality", "clear aanu", "പൊളി", "അടിപൊളി", "കിടിലം", "ക്ലിയർ ആണ്"] }
+  ]
+}

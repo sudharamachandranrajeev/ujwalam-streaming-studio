@@ -3644,3 +3644,15 @@ User decision 2026-11-30: the same footage must stop repeating across uploads, i
 - Not routed through one allocator call: the types run as separate jobs at different times. Each job asks the same rule with the same ledger, and the job order is the fill order (live review: shorts, then montages and reels, then the long video; BeatDrop is a later job). BeatDrop picks single moments, not whole videos: its kills and moves never come from posted footage, are ordered by the same gain, and its calm shots and deliberate reuse take unused footage first, then the least used. The long video uses the same gain when it drops moments to fit, then the 30 % limit. The countdown reel is a compilation of finished clips by design and is left out of the rule (open question for the user).
 - Not covered: reels posted before the ledger existed (D3 backfill, not built). Until then the ledger only knows videos rendered from this version on.
 - Evidence: `docs/evidence/2026-11-30-no-repeated-footage.md`.
+
+## D467 — Feedback is learned from the whole chat, not only from replies (2026-11-30)
+
+User decision 2026-11-30, after the post-stream collector saved "0 message(s)" for a 78-minute stream: viewers will not give feedback on request; it has to be learned from the normal chat.
+
+- The collector (`tools/collect-stream-feedback.mjs`, run by `services/studio-ui/live-test-kit.mjs` at stream end) now reads every chat row of the stream window (`chat_raw`, read-only) and tags it locally with topics: lag, audio, video, layout, broken, positive. The rules are data in `data/live/chat-feedback-topics.json` (status proposed). English terms are common stream complaints; Manglish and Malayalam-script terms are UNVERIFIED guesses. Terms are escaped plain text matched as whole words or phrases, case-insensitively, so data cannot supply a pattern that blows up. "no lag" and similar negated matches are not problems.
+- The question and `fb:` marker path still works; those rows are kept and tagged direct.
+- The gitignored feedback file starts with a per-topic summary (count, first and last time after stream start), then the matched lines grouped by topic. Unmatched chat is counted only, never copied. Escaping is unchanged. A re-run adds nothing twice.
+- The studio notice says how many chat messages were read and how many hinted at a problem. If a platform delivered no chat at all, it says so and asks "Is Streamer.bot running?" (YouTube, Twitch and Kick chat all arrive through the one Streamer.bot connection, `services/event-core/chat-readers.mjs`).
+- Learning store (LL2): label rows keep the rule of no viewer name and no text; they now also carry the topic.
+- Limits: the matcher is keyword based; sarcasm and unseen slang are missed. The topic file is meant to grow from the user's real chat.
+- Evidence: `docs/evidence/2026-11-30-chat-wide-feedback.md`.

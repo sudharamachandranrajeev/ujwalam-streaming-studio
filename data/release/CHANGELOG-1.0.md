@@ -57,3 +57,7 @@ The changes in release 1.0, gathered while it is built.
 
 - Overlay and encoder load that made about 15 % of frames late in the 2026-11-28 stream is reduced (see Streaming).
 - Live clips no longer pause for ever: they restart once the stream is smooth.
+
+### Test streams
+
+- Viewer feedback now comes from the whole chat, not only from replies to the feedback question. After a stream the studio reads all chat, picks out lines about lag, sound, picture quality, layout or things that are broken (and praise), and saves them grouped by topic with a short summary. The end-of-stream notice says how many messages were read and how many hinted at a problem, and tells you if a platform sent no chat at all (is Streamer.bot running?).
