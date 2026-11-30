@@ -1,0 +1,41 @@
+{
+  "id": "element-label-keycap",
+  "version": "0.1.0",
+  "function": "element-text-label",
+  "functionVersion": "^0.1.0",
+  "name": "Label: keycap",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "font": "body",
+      "weight": 800,
+      "sizePx": 28,
+      "shape": "box",
+      "background": "solid",
+      "radiusPx": 8,
+      "padX": 14,
+      "padY": 6,
+      "shadowY": 4,
+      "shadowBlurPx": 0
+    },
+    "text": "Type !confetti in chat"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-label-bubble"
+  ]
+}

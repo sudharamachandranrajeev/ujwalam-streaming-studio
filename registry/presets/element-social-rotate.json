@@ -1,0 +1,47 @@
+{
+  "id": "element-social-rotate",
+  "version": "0.1.0",
+  "function": "element-social-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Social bar: one at a time",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 900,
+      "italic": true,
+      "sizePx": 44,
+      "outlinePx": 2,
+      "layout": "rotate",
+      "rotateSec": 6,
+      "enter": "slide",
+      "enterMs": 450,
+      "exit": "slide",
+      "exitMs": 300,
+      "iconStyle": "badge"
+    },
+    "platforms": [
+      "twitch",
+      "youtube",
+      "kick",
+      "discord"
+    ]
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "playful",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-social-brand-chips"
+  ]
+}

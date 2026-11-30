@@ -1,0 +1,188 @@
+{
+  "id": "element-counter-row",
+  "version": "0.1.0",
+  "category": "layers-graphics",
+  "family": "elements",
+  "name": "Element: counter row",
+  "description": "One row (or column) of audience counts, one item per platform: \"<label> <count> <noun>\". Counts come from the overlay server counters (D250, Streamer.bot globals, flag live-counters); a missing count shows the plain note \"count not available\" or hides the item (param missing). No viewer counts (D463). Drawn by the shared element page services/overlay-server/pages/ujwalam-elements (one browser layer per canvas). A changed count pulses once (scale only, no flash).",
+  "params": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "style",
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "$ref": "element-style.schema.json"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "platform",
+              "counter"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "platform": {
+                "enum": [
+                  "twitch",
+                  "youtube",
+                  "kick"
+                ]
+              },
+              "counter": {
+                "enum": [
+                  "followers",
+                  "subscribers"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 40
+              },
+              "noun": {
+                "type": "string",
+                "maxLength": 40
+              }
+            }
+          }
+        },
+        "missing": {
+          "enum": [
+            "note",
+            "hide"
+          ]
+        },
+        "noteText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      }
+    },
+    "defaults": {
+      "style": {
+        "colourMode": "theme",
+        "font": "display",
+        "weight": 800,
+        "italic": false,
+        "upper": false,
+        "sizePx": 36,
+        "outlinePx": 0,
+        "glowPx": 0,
+        "shadowX": 0,
+        "shadowY": 2,
+        "shadowBlurPx": 6,
+        "shape": "none",
+        "background": "none",
+        "radiusPx": 12,
+        "padX": 12,
+        "padY": 6,
+        "gapPx": 24,
+        "iconStyle": "brand",
+        "layout": "row",
+        "rotateSec": 6,
+        "separator": "none",
+        "enter": "fade",
+        "enterMs": 400,
+        "exit": "fade",
+        "exitMs": 300,
+        "loop": "none",
+        "loopMs": 3000
+      },
+      "missing": "note",
+      "noteText": "count not available"
+    },
+    "safeRanges": {
+      "style.sizePx": [
+        12,
+        160
+      ],
+      "style.outlinePx": [
+        0,
+        8
+      ],
+      "style.glowPx": [
+        0,
+        24
+      ],
+      "style.shadowX": [
+        -12,
+        12
+      ],
+      "style.shadowY": [
+        -12,
+        12
+      ],
+      "style.shadowBlurPx": [
+        0,
+        24
+      ],
+      "style.radiusPx": [
+        0,
+        64
+      ],
+      "style.padX": [
+        0,
+        64
+      ],
+      "style.padY": [
+        0,
+        48
+      ],
+      "style.gapPx": [
+        0,
+        96
+      ],
+      "style.rotateSec": [
+        3,
+        30
+      ],
+      "style.enterMs": [
+        100,
+        550
+      ],
+      "style.exitMs": [
+        100,
+        350
+      ],
+      "style.loopMs": [
+        1500,
+        6000
+      ],
+      "style.weight": [
+        400,
+        900
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--ink",
+    "--ink-shadow",
+    "--ember",
+    "--glass",
+    "--text-outline",
+    "--font-display",
+    "--font-body",
+    "--platform-twitch",
+    "--platform-youtube",
+    "--platform-kick"
+  ],
+  "durationMs": 0,
+  "maxConcurrent": 16,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.1"
+}

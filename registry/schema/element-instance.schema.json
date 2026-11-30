@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ujwalam.local/schema/element-instance.schema.json",
+  "title": "Element instances (what the user added; <data>/elements/instances.json, D463)",
+  "description": "Instances never edit presets. overrides is merged over the preset params and checked against the function's params schema. Handles and names are never stored here: they come from the local profile at render time.",
+  "type": "object",
+  "required": ["version", "elements"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "elements": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/instance" }
+    }
+  },
+  "$defs": {
+    "placement": {
+      "type": "object",
+      "required": ["x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "anchor": { "enum": ["tl", "tc", "tr", "cl", "c", "cr", "bl", "bc", "br"] },
+        "scale": { "type": "number", "minimum": 0.25, "maximum": 4 }
+      }
+    },
+    "instance": {
+      "type": "object",
+      "required": ["id", "function", "preset", "canvases", "placements"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^el-[a-z0-9]{4,16}$" },
+        "function": { "type": "string", "pattern": "^element-[a-z0-9-]+$" },
+        "preset": { "$ref": "common.schema.json#/$defs/id" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "enabled": { "type": "boolean" },
+        "canvases": { "$ref": "common.schema.json#/$defs/canvases" },
+        "placements": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": { "H": { "$ref": "#/$defs/placement" }, "V": { "$ref": "#/$defs/placement" } }
+        },
+        "overrides": { "type": "object" }
+      }
+    }
+  }
+}

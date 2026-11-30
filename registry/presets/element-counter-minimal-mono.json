@@ -1,0 +1,58 @@
+{
+  "id": "element-counter-minimal-mono",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Counter row: minimal mono",
+  "params": {
+    "style": {
+      "colourMode": "mono",
+      "font": "body",
+      "weight": 600,
+      "sizePx": 26,
+      "separator": "bar",
+      "iconStyle": "none",
+      "gapPx": 20,
+      "shadowBlurPx": 4
+    },
+    "items": [
+      {
+        "platform": "twitch",
+        "counter": "followers",
+        "label": "Twitch",
+        "noun": "Followers"
+      },
+      {
+        "platform": "youtube",
+        "counter": "subscribers",
+        "label": "YouTube",
+        "noun": "Sub"
+      },
+      {
+        "platform": "kick",
+        "counter": "followers",
+        "label": "Kick",
+        "noun": "Followers"
+      }
+    ],
+    "missing": "hide"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-glass-pills"
+  ]
+}

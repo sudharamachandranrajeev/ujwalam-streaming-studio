@@ -122,6 +122,14 @@ User's answers (2026-11-29):
   memory limit), and one real post-stream job runs at Balanced while the user plays, with the game smooth and the
   estimate within reason.
 
+## Phase 6f — Element library (user, 2026-11-29)
+
+Design: `docs/plan/2026-11-29-element-library.md`; decisions D463. Meld-style on-stream elements with many style presets,
+drawn by one shared page per canvas (two browser layers in total). Flag `elements`, on by default.
+
+- E0 schemas + registry entries; E1 shared renderer, counter row, social bar, text label (this branch, feat/r1-elements).
+- E2 presets for the user's five examples + image import; E3 scheduler, rotation, budget regions; E4 studio Elements
+  panel; E5 rest of the catalogue; E6 move the legacy social ticker onto the shared page and count browser processes.
 ## Phase 7 — Release 1.0
 
 - Version 1.0.0 in the release files, changelog in plain words, README updated (install first).

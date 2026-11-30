@@ -3566,3 +3566,25 @@ Review fixes (2026-11-30, independent review):
 - Stall watchdog: at a capped stage the stall time is scaled by 100 / share (at most x20).
 - Efficiency mode is also set on every new process in the job (checked every 5 s). Memory sampling uses
   PROCESS_QUERY_LIMITED_INFORMATION only, cached DLL handles, and rescans the studio/host pids at most every 5 min.
+
+## D463 — Element library: decisions for the open questions (2026-11-29)
+
+User request 2026-11-29: "implement a good element management system and continue building" (design
+`docs/plan/2026-11-29-element-library.md`). Decisions for the design's section 7 questions:
+
+1. Counts come from the existing D250 live counters (Streamer.bot globals, flag `live-counters`). UNVERIFIED that the
+   user's Streamer.bot action still fills them; a missing count shows the plain note "count not available" (or the item
+   hides, per preset). No viewer counts for now.
+2. The confetti sticker text points to a chat command, default `!confetti`, editable per instance.
+3. The user's green-screen videos stay native media layers with chroma key; themed rebuilds are added as separate
+   elements.
+4. Default colours follow the theme tokens; a "platform colours" style (colourMode `platform`, tokens
+   `--platform-<id>`) is a preset option.
+5. CTA rotation default: every 10 min for 8 s, editable (E3).
+6. Feature flag `elements` ships ON by default (user-requested), switchable live.
+7. Instances are stored in `<data>/elements/instances.json` (schema `registry/schema/element-instance.schema.json`),
+   not in the project file: the host's project model (C++ and JS validators) stays unchanged. The project only gets
+   one browser layer per canvas ("Elements H" / "Elements V", page `ujwalam-elements/index.html?canvas=h|v`), added by
+   the studio's add-element action when missing.
+8. Handles are read at render time from the local profile (`handles.<platform>`, else `links.<platform>`); they are
+   never written into presets, instances or committed files.

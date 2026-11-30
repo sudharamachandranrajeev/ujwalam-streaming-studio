@@ -1,0 +1,58 @@
+{
+  "id": "element-counter-neon-glow",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Counter row: neon glow",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 800,
+      "sizePx": 32,
+      "glowPx": 14,
+      "outlinePx": 1,
+      "loop": "pulse",
+      "loopMs": 3000,
+      "gapPx": 26
+    },
+    "items": [
+      {
+        "platform": "twitch",
+        "counter": "followers",
+        "label": "Twitch",
+        "noun": "Followers"
+      },
+      {
+        "platform": "youtube",
+        "counter": "subscribers",
+        "label": "YouTube",
+        "noun": "Sub"
+      },
+      {
+        "platform": "kick",
+        "counter": "followers",
+        "label": "Kick",
+        "noun": "Followers"
+      }
+    ],
+    "missing": "note"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-bold-outline"
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "id": "element-social-brand-chips",
+  "version": "0.1.0",
+  "function": "element-social-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Social bar: brand chips",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 800,
+      "sizePx": 26,
+      "shape": "chip",
+      "background": "glass",
+      "iconStyle": "brand",
+      "padX": 14,
+      "padY": 6,
+      "radiusPx": 10,
+      "gapPx": 12
+    },
+    "platforms": [
+      "twitch",
+      "youtube",
+      "kick",
+      "discord"
+    ]
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "neutral",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-social-glass-card",
+    "element-social-mono-line"
+  ]
+}

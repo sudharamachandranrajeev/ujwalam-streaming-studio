@@ -1,0 +1,62 @@
+{
+  "id": "element-counter-glass-pills",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Counter row: glass pills",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 800,
+      "sizePx": 28,
+      "shape": "pill",
+      "background": "glass",
+      "iconStyle": "badge",
+      "padX": 16,
+      "padY": 6,
+      "radiusPx": 32,
+      "gapPx": 14,
+      "enter": "slide"
+    },
+    "items": [
+      {
+        "platform": "twitch",
+        "counter": "followers",
+        "label": "Twitch",
+        "noun": "Followers"
+      },
+      {
+        "platform": "youtube",
+        "counter": "subscribers",
+        "label": "YouTube",
+        "noun": "Sub"
+      },
+      {
+        "platform": "kick",
+        "counter": "followers",
+        "label": "Kick",
+        "noun": "Followers"
+      }
+    ],
+    "missing": "note"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-bold-outline",
+    "element-counter-minimal-mono"
+  ]
+}

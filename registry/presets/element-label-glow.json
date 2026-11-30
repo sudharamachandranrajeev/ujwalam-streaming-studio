@@ -1,0 +1,36 @@
+{
+  "id": "element-label-glow",
+  "version": "0.1.0",
+  "function": "element-text-label",
+  "functionVersion": "^0.1.0",
+  "name": "Label: glow",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 900,
+      "italic": true,
+      "sizePx": 34,
+      "glowPx": 12,
+      "outlinePx": 2
+    },
+    "text": "Type !confetti in chat"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-label-bubble"
+  ]
+}
