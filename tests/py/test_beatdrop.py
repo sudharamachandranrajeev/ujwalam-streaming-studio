@@ -995,7 +995,7 @@ class FootageFlashTests(unittest.TestCase):
         self.assertTrue(all(e["at"] >= 0.8 and e["end"] <= 2.3 for e in sm), "only the strobing second is smoothed")
         self.assertIn("smoothed", out["log"][-1])
         g = bfx.graph(sm, {"width": 160, "height": 90})
-        self.assertIn(f"tmix=frames={sm[0]['params']['frames']}[", g)
+        self.assertIn(f"tmix=frames={sm[0]['params']['frames']}:weights=", g)
         self.assertNotIn(":enable", g.split("tmix=")[1].split("[")[0], "D461: never tmix with a timeline window")
 
     def test_replan_smooths_where_the_render_failed(self):
@@ -1040,6 +1040,25 @@ class FootageFlashTests(unittest.TestCase):
         self.assertEqual(g.count("split=2"), 2)
         self.assertEqual(g.count("tmix=frames=3"), 1)
         self.assertTrue(g.endswith("[o]"))
+
+    def test_smoothing_is_centre_heavy_narrow_and_spares_kills(self):
+        """D464 update: weighted (centre-heavy) mix, only around the transitions that break the limit, never on a
+        kill frame."""
+        import beatdrop  # noqa: PLC0415
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        self.assertEqual(bfx.mix_weights(3), [1, 2, 1])
+        self.assertEqual(bfx.mix_weights(6), [1, 2, 3, 3, 2, 1])
+        self.assertIn("weights='1 2 1'", ";".join(bfx.smooth_lines([(3, 1.0, 2.0)], "[i]", "[o]")))
+        hot = list(range(120, 180, 12))  # 5 transitions inside one second: over a budget of 3
+        per = [hot + [600]] + [[] for _ in range(25)]  # one lone transition at 10 s stays sharp
+        spans = beatdrop.flash_spans(per, 60, 3, 4)
+        self.assertTrue(all(2.0 - 0.1 <= a and b <= 3.1 for a, b in spans), spans)
+        self.assertLess(sum(b - a for a, b in spans), 1.0, "not the whole window")
+        cut = beatdrop.flash_spans(per, 60, 3, 4, keep_sharp=[144])
+        self.assertFalse(any(a <= 144 / 60 < b for a, b in cut), cut)
+        self.assertFalse(any(a <= 2.5 < b for a, b in beatdrop._split_at([(2.0, 3.0)], [150], 60)))
+        s = beatdrop.smooth_series([[0.0, 0.0, 1.0, 0.0, 0.0]], [{"at": 0.0, "end": 5 / 60, "params": {"frames": 3}}], 60)
+        self.assertAlmostEqual(s[0][3], 0.5)
 
     def test_whip_blur_keeps_action_readable(self):
         """D464: the 30 px whip-pan blur smeared whole frames; BeatDrop caps it at 12 px."""

@@ -139,6 +139,14 @@ def _between(a, b):
     return f"between(t,{a:.4f},{b:.4f})"
 
 
+def mix_weights(n):
+    """D464 update: centre-heavy (triangular) tmix weights over n frames, e.g. 3 -> [1, 2, 1], 6 -> [1, 2, 3, 3, 2, 1]:
+    the middle frames carry the picture and the outer ones only soften flicker, so fast action ghosts less than with
+    equal weights."""
+    n = int(n)
+    return [min(i + 1, n - i) for i in range(n)]
+
+
 def smooth_lines(spans, src, dst, tag="bdS", fps=60):
     """Footage smoothing (tmix) only inside time spans, as filter graph lines from src to dst.
     spans: [(frames, start, end)]. Per span, a copy of the picture is trimmed to the span plus an n-frame lead-in (so
@@ -158,7 +166,8 @@ def smooth_lines(spans, src, dst, tag="bdS", fps=60):
         out = dst if k == len(by) - 1 else f"[{tag}{k}o]"
         en = "+".join(_between(a, b) for a, b in sorted(by[n]))
         lines.append(f"{cur}split=2[{tag}{k}a][{tag}{k}b]")
-        lines.append(f"[{tag}{k}b]tmix=frames={n}[{tag}{k}m]")
+        w = " ".join(str(x) for x in mix_weights(n))
+        lines.append(f"[{tag}{k}b]tmix=frames={n}:weights='{w}'[{tag}{k}m]")
         lines.append(f"[{tag}{k}a][{tag}{k}m]overlay=eof_action=pass:repeatlast=0:format=yuv420:"
                      f"enable='{en}',format=yuv420p{out}")
         cur = out
