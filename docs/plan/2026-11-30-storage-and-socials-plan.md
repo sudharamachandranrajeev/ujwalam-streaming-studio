@@ -139,5 +139,14 @@ priority is never touched (UI only).
   user in its story, the mention notice (messaging API, UNVERIFIED) is reposted to the user's story with credit.
   Unsolicited "supporting you" messages or tags are not built (spam rules; the API cannot message people first).
 
+- Window (user, 2026-11-30): "can be posted around the clock. when posting use hashtags for reaching maximum countries.
+  at the time posting the country or section of the world which has most viewers and awake should be targeted".
+  SM16: 8-10 reels a day around the clock (about 2.4-3 h apart). Each slot targets the region that is awake and holds
+  the most of the user's viewers at that hour: audience country/city split and online hours from Instagram Insights
+  (follower demographics need 100+ followers: UNVERIFIED), refreshed weekly; until read, a data table of time zones.
+  Caption language/hashtags chosen per target region (a few relevant tags, not dozens; hashtag counts as data,
+  status proposed); the post time itself cannot be geo-targeted by the API, so targeting = timing + text.
+  Done when: slot-to-region tests on synthetic Insights; tag set per region from data.
+
 Order: after Phase 1 (lag) and the 1.0 must-haves; ST1-ST3 and the project tidy first (disk space is a live risk:
 recordings need about 7.5 GB an hour).
