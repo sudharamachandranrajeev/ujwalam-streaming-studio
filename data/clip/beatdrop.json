@@ -42,6 +42,8 @@
   "effectParams": {
     "$comment": "R1 phase 6b (D455): BeatDrop's own tuning over the presets (beatdrop_fx.params_for `over`, clamped to the manifest's safeRanges). A light default grade so gameplay looks like the game: the 1.0 teal-white bloom (sigma 14, glow 0.3, saturation 1.1) hazed whites purple; a demoted flash is a faint neutral dip, not a pink wash",
     "bloom-grade": { "sigma": 6, "glow": 0.1, "saturation": 1.03 },
+    "$whipComment": "R1 fix (D464): the preset's 30 px directional blur smeared the whole frame for 8 frames at each whip (25 Nov run3 at 16.15 s and 30.77 s); 12 px keeps the move visible and the action readable",
+    "whip-pan": { "blur": 12 },
     "impact-flash": { "pulseColour": "0x808080", "pulseAlpha": 0.05, "pulseMs": 120 }
   },
   "rgbSplitEvery": 4,

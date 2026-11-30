@@ -147,15 +147,20 @@ def smooth_lines(spans, src, dst, tag="bdS", fps=60):
     runs over the span. Never `tmix=...:enable=`: in ffmpeg 8.1 tmix with a timeline window drops frames and outputs
     posterised green garbage (chroma near 20 instead of 128) once the window opens; it turned 0.7 s of the 25 Nov
     BeatDrop render green (D461)."""
-    wins = sorted((float(a), float(b), int(n)) for n, a, b in spans)
+    # D464: one mixed copy per frame count over the whole picture, laid over only inside its spans. The copy is never
+    # trimmed: a trimmed copy has no frame until its span starts, so the overlay held every frame of the picture before
+    # it in memory (ffmpeg grew 0.6-1.4 GB/min and the 25 Nov run4 render stalled; run3 took 2138 s instead of 718 s).
+    by = {}
+    for n, a, b in spans:
+        by.setdefault(int(n), []).append((float(a), float(b)))
     lines, cur = [], src
-    for k, (a, b, n) in enumerate(wins):
-        out = dst if k == len(wins) - 1 else f"[{tag}{k}o]"
-        lead = max(0.0, a - n / float(fps))
+    for k, n in enumerate(sorted(by)):
+        out = dst if k == len(by) - 1 else f"[{tag}{k}o]"
+        en = "+".join(_between(a, b) for a, b in sorted(by[n]))
         lines.append(f"{cur}split=2[{tag}{k}a][{tag}{k}b]")
-        lines.append(f"[{tag}{k}b]trim=start={lead:.4f}:end={b:.4f},tmix=frames={n},trim=start={a:.4f}[{tag}{k}m]")
+        lines.append(f"[{tag}{k}b]tmix=frames={n}[{tag}{k}m]")
         lines.append(f"[{tag}{k}a][{tag}{k}m]overlay=eof_action=pass:repeatlast=0:format=yuv420:"
-                     f"enable='{_between(a, b)}',format=yuv420p{out}")
+                     f"enable='{en}',format=yuv420p{out}")
         cur = out
     return lines
 

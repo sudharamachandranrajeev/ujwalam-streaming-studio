@@ -88,7 +88,21 @@ class _Planner:
                        key=lambda m: (-m["strength"], m["frame"]))
         self.on_queue = (self.kills if "kill" in game["onBeatKinds"] else []) + \
             (shots if "gunshot" in game["onBeatKinds"] else [])
-        self.offs = sorted((m for m in ms if m["kind"] in game["offBeatKinds"]), key=lambda m: (-m["strength"], m["frame"]))
+        # R1 fix (D464): an off-beat move (camera-motion flick, slide, jump) also fires when a menu opens or closes, so
+        # it is used only with the player's own play (game moveInMatchKinds) within moveInMatchSec on each side of it
+        play = sorted(st(m) for m in ms if m["kind"] in (game.get("moveInMatchKinds") or ()))
+        mw = float(game.get("moveInMatchSec") or 0)
+
+        def _played(t):
+            if not mw:
+                return True
+            i = bisect.bisect_left(play, t - mw)
+            before = i < len(play) and play[i] <= t
+            j = bisect.bisect_left(play, t)
+            return before and j < len(play) and play[j] <= t + mw
+
+        self.offs = sorted((m for m in ms if m["kind"] in game["offBeatKinds"] and _played(st(m))),
+                           key=lambda m: (-m["strength"], m["frame"]))
         self.calm_k = sorted((st(m), m["kind"]) for m in ms if m["kind"] in game["calmKinds"])
         self.calms = [t for t, _ in self.calm_k]
         # R1 phase 6b (D455): a calm shot is gameplay only: gameplay activity within calmInMatchSec on each side of
@@ -1214,7 +1228,9 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
             csc, cworst, cregion = score(cper)
             if csc < sc or (forced and csc <= sc):
                 pl, per, sc, worst, region, smoothed = cand, cper, csc, cworst, cregion, int(n)
-            if worst <= limit - 1 and not forced:
+            # R1 fix (D464): the fewest frames that fit win, also after a failed render (forced spans); before, a forced
+            # replan kept every count that did not score worse and so always ended on the largest (6 frames: ghosting)
+            if worst <= limit - 1 and (smoothed or not forced):
                 break
     effects = [e for e in pl["effects"] if e["fn"] != "cut-soften"]
     cuts = [dict(c) for c in pl.get("cuts") or []]

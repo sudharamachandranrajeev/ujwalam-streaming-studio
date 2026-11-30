@@ -3598,3 +3598,11 @@ User request 2026-11-29: "implement a good element management system and continu
    effect pages stay their own layers. On the user's project: 16 → 12 browser layers per merged scene (21 → 17
    processes, projected; UNVERIFIED until a headless run with the studio closed and a real stream). Evidence:
    `docs/evidence/2026-11-30-r1-elements-e6.md`.
+
+## D464 — BeatDrop: no menu move anchors, lighter whip, smoothing without held frames (2026-11-30)
+
+- Off-beat move anchors (flick, slide, jump) need the player's own play (kill, hit or gunshot) within `moveInMatchSec` (10 s) on each side, from `data/games/codm/beatdrop.json`. Camera motion also fires when a menu opens. Measured on the 25 Nov recording: 3 of 20 such moves were loadout or gunsmith menus, and all 3 are now rejected. Status unverified.
+- BeatDrop whip-pan blur is 12 px, not the preset's 30 px (effectParams).
+- Footage smoothing uses the fewest tmix frames that fit, also after a failed render. The smoothing copy is never trimmed: one untrimmed copy per frame count, overlaid inside its spans. A trimmed copy made the overlay hold every earlier frame, so the render stalled and memory grew.
+- Open: the 6-frame smoothing ghosting stays where the flash limit needs it. Flash safety wins over sharpness until the user decides otherwise.
+- Evidence: `docs/evidence/2026-11-29-r1-phase6b-beatdrop.md` (Run 4).
