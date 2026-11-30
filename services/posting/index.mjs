@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { createFlags } from '../flags/index.mjs';
 import { resolveString } from '../project/scene-preset.mjs';
 import { trustedRow } from './clips-source.mjs';
-import { cleanFacts, createTextHistory, creditMissing, draftText, legacyContext, legacyFor, musicCredit, musicOf, musicStamp, readProvenanceSince, renderMusic } from './post-text.mjs';
+import { cleanFacts, createTextHistory, creditMissing, draftText, folderTrackResolver, legacyContext, legacyFor, musicCredit, musicOf, musicStamp, readProvenanceSince, renderMusic } from './post-text.mjs';
 import { applyTextPrefs, readPrefs } from './post-prefs.mjs';
 import { keepsParts } from './ai-text-check.mjs';
 import { dropTemplateLead, gameHashtags, gameLines, gamePost, gameTags, gameTitleTags, resolveGame } from './game-text.mjs';
@@ -342,6 +342,7 @@ export async function packageRun(opts) {
   // Codex verify (D414): manual run packaging goes through the same music gate as packageUploads
   const rdoc = readJson(path.join(runDir, 'render.json'));
   const legacy = legacyContext(opts.dataDir);
+  const folderTrack = folderTrackResolver(opts.dataDir); // 2026-11-30: a clip-look folder track with an NCS file name posts with its credit
 
   for (let idx = 0; idx < cands.candidates.length; idx++) {
     const c = cands.candidates[idx];
@@ -355,7 +356,7 @@ export async function packageRun(opts) {
       if (!row) { skipped.push({ clipId: c.id, target, reason: 'no-pass-variant' }); continue; }
       const src = path.join(runDir, 'clips', c.id, row.file);
       const rm = renderMusic(rdoc, c.id);
-      const mm = musicOf({ kind: 'short', ...(rm ? { music: rm } : {}) }, { legacyMadeHere: legacyFor(legacy, src, path.join(runDir, 'render.json')) });
+      const mm = musicOf({ kind: 'short', ...(rm ? { music: rm } : {}) }, { legacyMadeHere: legacyFor(legacy, src, path.join(runDir, 'render.json')), folderTrack });
       const music = musicCredit(mm);
       if (music.use === 'refuse') { skipped.push({ clipId: c.id, target, reason: music.renderOnly ? 'render-only' : music.unknown ? 'music-unknown' : 'music-credit-missing', detail: music.reason }); continue; }
       const sha = await sha256File(src);
@@ -463,6 +464,7 @@ export async function packageUploads(opts) {
   let ffmpeg = null;
   let flags = null;
   const legacy = legacyContext(opts.dataDir); // D414: clips rendered before music records (settings rule + provenance start)
+  const folderTrack = folderTrackResolver(opts.dataDir); // 2026-11-30: a clip-look folder track with an NCS file name posts with its credit
   for (const raw of doc.files) {
     // Codex verify: an uploads.json row counts only while it still describes the file (scan rows are checked already)
     const row = !Array.isArray(opts.rows) && isPlain(raw) && typeof raw.file === 'string' && path.isAbsolute(raw.file) && isRealFile(raw.file)
@@ -482,7 +484,7 @@ export async function packageUploads(opts) {
     // from anywhere else = render only, never posted (fail closed, plain-word reason)
     // Codex BD review: from the render's own music record (row.music), so a folder-scanned montage is checked too; a
     // montage whose music cannot be told is refused (music-unknown)
-    const mm = musicOf(row, { legacyMadeHere: legacyFor(legacy, file) });
+    const mm = musicOf(row, { legacyMadeHere: legacyFor(legacy, file), folderTrack });
     const music = musicCredit(mm);
     if (music.use === 'refuse') { skipped.push({ file: path.basename(file), reason: music.renderOnly ? 'render-only' : music.unknown ? 'music-unknown' : 'music-credit-missing', detail: music.reason }); continue; }
     const tail = CANVAS_TAIL.exec(path.basename(file));
