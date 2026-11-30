@@ -50,6 +50,21 @@ export function loadTestKitConfig(file = TEST_KIT_FILE) {
 // plain-words lead so the line says what to do.
 const AUDIO_HINT = 'Ujwalam is restarting that sound; if it stays silent, check the device and its cable';
 
+const SILENT_NAMES = { youtube: 'YouTube', twitch: 'Twitch', kick: 'Kick' };
+
+/** Plain words for the end-of-stream notice (D467): how much chat was read, how much hinted at a problem, and silent platforms. */
+export function feedbackSavedText(fb) {
+  const c = fb.counts ?? {};
+  const head = Number.isInteger(fb.read)
+    ? `Chat read: ${fb.read} message(s); ${Number.isInteger(fb.hinted) ? fb.hinted : 0} hinted at a problem. Saved ${fb.total} (YouTube ${c.youtube ?? 0}, Twitch ${c.twitch ?? 0}, Kick ${c.kick ?? 0}) in feedback/${fb.name}`
+    : `Viewer feedback saved: ${fb.total} message(s) (YouTube ${c.youtube ?? 0}, Twitch ${c.twitch ?? 0}, Kick ${c.kick ?? 0}) in feedback/${fb.name}`;
+  const quiet = (Array.isArray(fb.silent) ? fb.silent : []).filter((p) => SILENT_NAMES[p]);
+  if (!quiet.length) return head;
+  const tail = quiet.length === 3 ? 'No chat was received from YouTube, Twitch or Kick. Is Streamer.bot running?'
+    : `No ${quiet.map((p) => SILENT_NAMES[p]).join('/')} chat was received. Is Streamer.bot running? (Ignore this if you did not stream there.)`;
+  return `${head}. ${tail}`;
+}
+
 /**
  * Pure. snap: the status snapshot ({ host: { live, audioHealth: { warnings } }, recovery: { result, text, count } }).
  * opts: { kit (loadTestKitConfig), liveSinceMs (when this stream went live, or null), nowMs, feedback (last
@@ -74,7 +89,7 @@ export function liveAlerts(snap, opts = {}) {
   const fb = opts.feedback ?? null;
   if (fb && h.live !== true) {
     out.push(fb.ok
-      ? { id: 'feedback', level: 'info', text: `Viewer feedback saved: ${fb.total} message(s) (YouTube ${fb.counts.youtube}, Twitch ${fb.counts.twitch}, Kick ${fb.counts.kick}) in feedback/${fb.name}` }
+      ? { id: 'feedback', level: Array.isArray(fb.silent) && fb.silent.length ? 'warn' : 'info', text: feedbackSavedText(fb) }
       : { id: 'feedback', level: 'warn', text: `Viewer feedback was not collected: ${String(fb.error).slice(0, 160)}. Run tools/collect-stream-feedback.mjs by hand.` });
   }
   return out.slice(0, MAX_ALERTS);
@@ -136,7 +151,7 @@ export function createFeedbackAutoCollect(opts) {
         const kit = opts.kit();
         const r = await collect({ dbFile: opts.dbFile, date: localDate(from), since: new Date(from).toISOString(), until: new Date(to).toISOString(),
           marker: kit.marker, windowMin: kit.windowMin, questionPrefix: kit.questionPrefix, outDir: opts.outDir, ...(opts.learningDataDir ? { learningDataDir: opts.learningDataDir } : {}) });
-        last = { ok: true, at: to, total: r.total, added: r.added, counts: r.counts, name: path.basename(r.file) };
+        last = { ok: true, at: to, total: r.total, added: r.added, counts: r.counts, read: r.read, hinted: r.hinted, silent: r.silent, name: path.basename(r.file) };
         log(`live test kit: viewer feedback ${r.total} message(s) -> feedback/${path.basename(r.file)}`);
       } catch (e) {
         last = { ok: false, at: to, error: String(e?.message ?? e).slice(0, 200) };

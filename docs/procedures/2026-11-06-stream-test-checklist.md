@@ -116,9 +116,9 @@ Open each public page in a private browser window. Check picture, sound and dela
 
 ## 7. After the stream: feedback and summary
 
-1. Collect viewer replies (local file only, gitignored):
+1. Collect feedback from the whole chat (local file only, gitignored). The studio does this by itself when the stream ends and shows how many chat messages it read and how many hinted at a problem. By hand:
    `node tools/collect-stream-feedback.mjs --date YYYY-MM-DD --question-prefix "Test stream feedback:"`
-   This writes `feedback/YYYY-MM-DD-stream-feedback.md`.
+   This writes `feedback/YYYY-MM-DD-stream-feedback.md`: a summary per topic (lag, audio, video, layout, broken, positive), then the matching lines, plus direct replies to the question. Unmatched chat is only counted. If it says a platform sent no chat, check that Streamer.bot was running. Do not rely on viewers answering the question. The topic words are in `data/live/chat-feedback-topics.json`.
 2. Tell the agent the stream is over. The agent:
    - triages `feedback/` into `docs/feedback/YYYY-MM-DD-triage.md`, with placeholder names only;
    - writes the per-destination report from the host log (sent, lost frames, retries) as evidence;
