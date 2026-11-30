@@ -4,7 +4,7 @@
   "category": "layers-graphics",
   "family": "elements",
   "name": "Element: timer",
-  "description": "Stream uptime (from the live state) or a countdown to a local time of day (starting soon). The overlay server sends the time text on every poll; the page keeps no clock. Uptime is hidden while off air.",
+  "description": "Stream uptime (from the live state) or a countdown to a time of day on this PC's clock (the overlay server's local time zone; starting soon). The overlay server sends the time text on every poll; the page keeps no clock. Uptime is hidden while off air.",
   "params": {
     "schema": {
       "type": "object",

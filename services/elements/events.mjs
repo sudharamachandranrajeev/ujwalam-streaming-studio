@@ -24,19 +24,26 @@ const PLATFORMS = new Set(['twitch', 'youtube', 'kick']);
 const HIDDEN = (c) => c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c === 0xfeff;
 
 /** A viewer name made safe to show: text only, no control or direction-override characters, at most NAME_MAX. */
-export function cleanName(v) {
+export function cleanName(v, max = NAME_MAX) {
   const s = [...String(v ?? '').replace(/\s+/g, ' ')].filter((c) => !HIDDEN(c.codePointAt(0))).join('').replace(/\s+/g, ' ').trim();
-  return [...s].slice(0, NAME_MAX).join('');
+  return [...s].slice(0, max).join('');
 }
 
-/** createElementEvents({ now? }) -> { onEvent(ev) -> trigger | null, latest(trigger), recent(n), liveSince(), clear() }
+/** createElementEvents({ now?, liveSince? }) -> { onEvent(ev) -> trigger | null, latest(trigger), recent(n), liveSince(), clear() }
  *  system.livestate events set liveSince (the stream uptime clock): the time live started, or null off air. */
-export function createElementEvents({ now = Date.now } = {}) {
+export function createElementEvents({ now = Date.now, liveSince: seed = null } = {}) {
   let list = []; // newest first: { kind, platform, user, at, detail? }
   const latest = { follow: null, support: null };
-  let liveSince = null;
+  // seed: when live started, if the stream was already live when this process started (overlay restart mid-stream)
+  let liveSince = Number.isFinite(seed) ? seed : null;
   function onEvent(ev) {
-    if (ev?.kind === 'system.livestate') { if (ev.live === true) liveSince ??= now(); else if (ev.live === false) liveSince = null; return null; }
+    if (ev?.kind === 'system.livestate') {
+      // the event's own wall time (receivedAt), not when it reached us; never in the future
+      const at = Date.parse(ev.receivedAt ?? '');
+      if (ev.live === true) liveSince ??= Number.isFinite(at) ? Math.min(at, now()) : now();
+      else if (ev.live === false) liveSince = null;
+      return null;
+    }
     const k = KINDS[ev?.kind];
     if (!k) return null;
     const user = cleanName(ev.user?.displayName);

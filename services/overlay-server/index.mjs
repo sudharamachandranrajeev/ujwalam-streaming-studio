@@ -115,7 +115,8 @@ export function createOverlayServer(opts) {
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
   // E3/E5: follow and support events feed the latest-viewer labels, the event list and on-event element shows.
-  const elementEvents = createElementEvents({ now: opts.now });
+  // opts.liveSince: when the stream went live, if it already was at start (ms or null); keeps uptime over a restart
+  const elementEvents = createElementEvents({ now: opts.now, liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() : opts.liveSince ?? null });
   const onAlert = (e) => { const t = elementEvents.onEvent(e); if (t) elementScheduler.trigger(t); };
   const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });

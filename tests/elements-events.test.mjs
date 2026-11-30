@@ -88,3 +88,34 @@ test('latest-follower label: hidden until someone follows, then shows the cleane
   assert.equal(el.text, 'Latest: ViewerOne');
   assert.equal(el.platform, 'youtube');
 });
+
+test('review: an event before its element slot exists still gives one show (within the TTL)', () => {
+  let t = 0;
+  const sch = createElementScheduler({ now: () => t });
+  const instances = { version: 1, elements: [sticker('el-trig0009', { showForSec: 4 })] };
+  const entries = scheduleEntries({ catalogue: cat, instances });
+  assert.equal(sch.trigger('follow'), 0, 'no slot yet (no poll)');
+  t = 1000; sch.tick(entries);
+  assert.equal(sch.visible('el-trig0009'), true);
+  const late = createElementScheduler({ now: () => t });
+  late.trigger('follow'); t += TRIGGER_TTL_MS + 1; late.tick(entries);
+  assert.equal(late.visible('el-trig0009'), false, 'too old: dropped');
+});
+
+test('review: uptime from the event time and from a start seed (overlay restart mid-stream)', () => {
+  const ev = createElementEvents({ now: () => Date.parse('2026-11-30T20:10:00.000Z') });
+  ev.onEvent({ kind: 'system.livestate', live: true, receivedAt: '2026-11-30T20:00:00.000Z' });
+  assert.equal(ev.liveSince(), Date.parse('2026-11-30T20:00:00.000Z'));
+  const fut = createElementEvents({ now: () => 5000 });
+  fut.onEvent({ kind: 'system.livestate', live: true, receivedAt: '2099-01-01T00:00:00.000Z' });
+  assert.equal(fut.liveSince(), 5000, 'never in the future');
+  assert.equal(createElementEvents({ liveSince: 1234 }).liveSince(), 1234);
+});
+
+test('review: now-playing title cleaned and capped at 80', () => {
+  const np = { version: 1, elements: [{ id: 'el-np000001', function: 'element-now-playing', preset: 'element-now-playing-bar', canvases: ['H'], placements: { H: { x: 0, y: 0 } } }] };
+  const el = elementsDoc({ catalogue: cat, instances: np, canvas: 'H', nowPlaying: () => `So${String.fromCodePoint(0x202e)}ng ${'x'.repeat(200)}` }).elements[0];
+  assert.ok(!el.title.includes(String.fromCodePoint(0x202e)));
+  assert.equal([...el.title].length, 80);
+  assert.equal(cleanName('a'.repeat(100), 80).length, 80);
+});

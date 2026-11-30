@@ -397,7 +397,7 @@ UPanel {
                     UField { visible: row.fn && row.fn.editable.indexOf("subtitle") >= 0; width: row.width; label: "Second line"; placeholderText: "Smaller words under the title"; text: row.d.subtitle; onTextEdited: panel.setDraft(row.el, "subtitle", text) }
                     UField { visible: row.fn && row.fn.editable.indexOf("label") >= 0; width: row.width; label: "Label"; placeholderText: "Small words before it, like Follower goal"; text: row.d.label; onTextEdited: panel.setDraft(row.el, "label", text) }
                     UField { visible: row.fn && row.fn.editable.indexOf("goal") >= 0; width: row.width; label: "Goal"; placeholderText: "Goal number, like 500"; text: row.d.goal; onTextEdited: panel.setDraft(row.el, "goal", text) }
-                    UField { visible: row.fn && row.fn.editable.indexOf("target") >= 0; width: row.width; label: "Starts at (24 h clock)"; placeholderText: "Start time, like 20:00 (countdown only)"; text: row.d.target; onTextEdited: panel.setDraft(row.el, "target", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("target") >= 0; width: row.width; label: "Starts at (24 h, this PC's clock)"; placeholderText: "Start time on this PC's clock, like 20:00"; text: row.d.target; onTextEdited: panel.setDraft(row.el, "target", text) }
                     UField { visible: row.fn && row.fn.editable.indexOf("command") >= 0; width: row.width; label: "Chat command"; placeholderText: "Chat command, like !confetti"; text: row.d.command; onTextEdited: panel.setDraft(row.el, "command", text) }
                     Row {
                         visible: row.fn && row.fn.editable.indexOf("showEverySec") >= 0

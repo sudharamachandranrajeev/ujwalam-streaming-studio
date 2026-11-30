@@ -53,14 +53,16 @@
   var ANCHOR = { tl: [0, 0], tc: [-50, 0], tr: [-100, 0], cl: [0, -50], c: [-50, -50], cr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100] };
   var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x'];
   var ICON = { twitch: 'T', youtube: 'Y', kick: 'K', discord: 'D', instagram: 'I', tiktok: 'TT', x: 'X' };
-  var TEXT_MAX = 120;
+  var TEXT_MAX = 160; // label text (120) plus a latest-viewer name (32)
   var POLL_MS = 500;
 
   function num(v, r) {
     var n = typeof v === 'number' && isFinite(v) ? Math.round(v) : r[2];
     return Math.min(r[1], Math.max(r[0], n));
   }
-  function str(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
+  // text from the server, checked again: control, zero-width and direction-override characters dropped, then capped
+  var HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+  function str(v, max) { return typeof v === 'string' ? v.replace(HIDDEN, '').slice(0, max) : ''; }
 
   // A style block from the server, checked again here: unknown values take the default, numbers are clamped.
   function cleanStyle(s) {

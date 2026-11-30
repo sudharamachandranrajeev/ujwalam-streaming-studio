@@ -64,6 +64,9 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
   let started = false;
   const free = (slot) => { if (slot?.hold != null) { try { guards?.release?.(slot.hold); } catch { /* guards bug */ } slot.hold = null; } };
   const stats = { shown: 0, waited: 0, skipped: 0, byReason: {} };
+  // last trigger per kind: an event that came before its element's slot existed (no page poll yet, or a latest-viewer
+  // label that had nothing to show) still gives that element its show when the slot appears within TRIGGER_TTL_MS
+  const lastTrigger = new Map();
 
   function slotsFrom(entries) {
     const want = new Map();
@@ -144,7 +147,7 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
       const trigger = key.startsWith('t:') ? members[0].showOn : null;
       const nextAt = trigger ? Infinity : !started && every > 0 ? t + every * 1000 : t;
       slots.set(key, { key, sig, members, every: trigger ? 0 : every, index: 0, current: null, shownAt: t, until: t, nextAt, waitSince: null, rects: [], hold: null,
-        trigger, pending: old?.trigger === trigger ? (old.pending ?? []) : [] });
+        trigger, pending: old?.trigger === trigger ? (old.pending ?? []) : (trigger && lastTrigger.has(trigger) && t - lastTrigger.get(trigger) <= TRIGGER_TTL_MS ? [lastTrigger.get(trigger)] : []) });
     }
     started = true;
     for (const s of slots.values()) step(s, t);
@@ -171,6 +174,7 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
    *  waiting, each dropped after TRIGGER_TTL_MS). It shows on the next poll, through the same region and budget checks. */
   function trigger(kind) {
     const t = now();
+    lastTrigger.set(kind, t);
     let n = 0;
     for (const s of slots.values()) {
       if (s.trigger !== kind) continue;

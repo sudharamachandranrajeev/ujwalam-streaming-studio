@@ -121,3 +121,9 @@ test('webcam frame and latest-viewer labels', () => {
   ev.onEvent({ kind: 'alert.sub', platform: 'twitch', tier: '1000', user: { displayName: 'ViewerTwo' } });
   assert.equal(doc(lab, { events: ev }).elements[0].text, 'Latest supporter: ViewerTwo');
 });
+
+test('review: the page drops hidden characters again and fits label text plus a viewer name', () => {
+  const el = page.cleanElement({ id: 'el-e5000002', kind: 'text-label', text: `Latest: View${String.fromCodePoint(0x202e)}er ${'y'.repeat(150)}` });
+  assert.ok(!el.text.includes(String.fromCodePoint(0x202e)));
+  assert.equal(el.text.length, 160);
+});

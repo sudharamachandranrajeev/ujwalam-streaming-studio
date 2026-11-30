@@ -10,6 +10,7 @@
 // time (handles.<platform>, else links.<platform>) and are never stored. A missing count is { value: null } and the page
 // shows the note or hides the item (param `missing`), never an error.
 
+import { cleanName } from './events.mjs';
 import { approxRect } from './scheduler.mjs';
 import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -392,7 +393,8 @@ const EVENT_VERB = Object.freeze({ follow: 'followed', sub: 'subscribed', gift: 
 function nowPlayingOf(src) {
   let t = null;
   try { t = typeof src === 'function' ? src() : null; } catch { t = null; }
-  return typeof t === 'string' && t.trim() ? [...t.trim()].slice(0, 80).join('') : null;
+  const s = typeof t === 'string' ? cleanName(t, 80) : '';
+  return s || null;
 }
 
 const clock = (sec) => {
