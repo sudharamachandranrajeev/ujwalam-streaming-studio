@@ -139,7 +139,7 @@ test('counter binding: values from counters.json; missing platform, flag live-co
   assert.equal(d.canvas, 'H');
   assert.deepEqual(d.elements[0].items.map((i) => i.value), [339, 1200, null], 'kick has no count');
   assert.equal(d.elements[0].noteText, 'count not available');
-  assert.equal(d.elements[0].missing, 'note');
+  assert.equal(d.elements[0].missing, 'hide', 'bold preset: a missing count is hidden on air');
   for (const c of [{ on: false }, null, { on: true, counters: { twitch: { followers: -1 }, youtube: { subscribers: 1.5 } } }]) {
     assert.deepEqual(elementsDoc({ catalogue: cat, instances, canvas: 'V', counters: c }).elements[0].items.map((i) => i.value), [null, null, null]);
   }
@@ -187,6 +187,8 @@ function fakeDom() {
       get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text; },
       set textContent(v) { this.children = []; this._text = String(v); },
       get lastChild() { return this.children.at(-1) ?? null; },
+      get previousSibling() { const s = this.parentNode?.children; return s ? s[s.indexOf(this) - 1] ?? null : null; },
+      get nextSibling() { const s = this.parentNode?.children; return s ? s[s.indexOf(this) + 1] ?? null : null; },
       setAttribute(k, v) { this.attrs[k] = String(v); },
       appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
       removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parentNode = null; },
@@ -239,11 +241,16 @@ test('page ranges equal the style schema; cleanStyle clamps and falls back to de
   assert.equal(s.weight % 100, 0);
 });
 
-test('counterText: "<label> <count> <noun>"; missing -> plain note, or hidden', () => {
+test('counterText: "<label> <count> <noun>"; missing on air -> hidden or a dash; the note only in the studio preview', () => {
   const el = { missing: 'note', noteText: 'count not available' };
   assert.equal(UE.counterText(el, { label: 'Twitch', noun: 'Followers', value: 339 }), 'Twitch 339 Followers');
-  assert.equal(UE.counterText(el, { label: 'Kick', noun: 'Followers', value: null }), 'Kick count not available');
+  assert.equal(UE.counterText(el, { label: 'Kick', noun: 'Followers', value: null }), null, 'note on air: hidden');
+  assert.equal(UE.counterText(el, { label: 'Kick', noun: 'Followers', value: null }, true), 'Kick count not available', 'preview');
+  assert.equal(UE.counterText({ ...el, missing: 'dash' }, { label: 'Kick', noun: '', value: null }), 'Kick \u2014');
   assert.equal(UE.counterText({ ...el, missing: 'hide' }, { label: 'Kick', noun: '', value: null }), null);
+  assert.equal(UE.parsePreview('?canvas=h&preview=1'), true);
+  assert.equal(UE.parsePreview('?canvas=h'), false);
+  assert.equal(cat.functions.get('element-counter-row').params.defaults.missing, 'hide');
   assert.equal(UE.counterText(el, { label: '', noun: '', value: 0 }), '0');
 });
 
@@ -258,9 +265,11 @@ test('renderer: draws from the document, text as text, tokens as variables, coun
   assert.equal(node.style.props['--el-outline'], '3px');
   assert.equal(node.style.left, '50%');
   const items = node.querySelectorAll('item');
-  assert.deepEqual(items.map((i) => i.lastChild.textContent), ['Twitch 339 Followers', 'YouTube 1200 Sub', 'Kick count not available']);
-  assert.ok(items[2].classList.contains('is-missing'));
-  assert.equal(stage.querySelectorAll('sep').length, 2, 'dot separators between items');
+  assert.deepEqual(items.map((i) => i.lastChild.textContent), ['Twitch 339 Followers', 'YouTube 1200 Sub', ''], 'kick hidden on air');
+  assert.ok(items[2].classList.contains('is-hidden'));
+  const seps = stage.querySelectorAll('sep');
+  assert.equal(seps.length, 2, 'dot separators between items');
+  assert.ok(seps[1].classList.contains('is-hidden') && !seps[0].classList.contains('is-hidden'), 'no dangling dot');
   r.apply(docFor('H', { on: true, counters: { twitch: { followers: 340 }, youtube: { subscribers: 1200 }, kick: { followers: 5 } } }));
   assert.equal(stage.children[0], node, 'same element node: updated in place');
   assert.equal(items[0].lastChild.textContent, 'Twitch 340 Followers');
@@ -622,17 +631,23 @@ test('image badge: import COPIES an assets-listed image (original kept), drawn o
     assert.equal((await call('POST', '/ui/api/elements/import-image', { rel: 'clip.mp4' })).status, 409, 'video is not an image badge');
     const r = await call('POST', '/ui/api/elements/import-image', { rel: 'logos/My Logo.PNG' });
     assert.equal(r.status, 200);
-    assert.equal(r.j.image, 'my-logo.png');
+    assert.match(r.j.image, /^my-logo-[0-9a-f]{8}\.png$/, 'short content hash in the name');
+    const img = r.j.image;
+    assert.equal((await call('POST', '/ui/api/elements/import-image', { rel: 'logos/My Logo.PNG' })).j.image, img, 'same picture: same file');
+    writeFileSync(path.join(assetsDir, 'logos', 'my-logo.png'), Buffer.from('89504e470d0a1a0a00', 'hex'));
+    const r2 = await call('POST', '/ui/api/elements/import-image', { rel: 'logos/my-logo.png' });
+    assert.notEqual(r2.j.image, img, 'a different picture never overwrites');
+    assert.deepEqual(readFileSync(path.join(dataDir, 'elements', 'images', img)), png);
     assert.ok(existsSync(path.join(assetsDir, 'logos', 'My Logo.PNG')), 'original never moved');
-    assert.deepEqual((await call('GET', '/ui/api/elements', {})).j.images, ['my-logo.png']);
-    const el = inst({ function: 'element-image-badge', preset: 'element-image-glow', overrides: { image: 'my-logo.png' } });
+    assert.ok((await call('GET', '/ui/api/elements', {})).j.images.includes(img));
+    const el = inst({ function: 'element-image-badge', preset: 'element-image-glow', overrides: { image: img } });
     assert.equal(elementsDoc({ catalogue: cat, canvas: 'H', instances: { version: 1, elements: [el] } }).elements.length, 0, 'file not listed: left out');
-    const d = elementsDoc({ catalogue: cat, canvas: 'H', instances: { version: 1, elements: [el] }, images: new Set(['my-logo.png']) });
-    assert.equal(d.elements[0].src, '/_ujwalam/element-images/my-logo.png');
+    const d = elementsDoc({ catalogue: cat, canvas: 'H', instances: { version: 1, elements: [el] }, images: new Set([img]) });
+    assert.equal(d.elements[0].src, `/_ujwalam/element-images/${img}`);
     const s = createStaticServer({ root: tmp, port: 0, elementImagesDir: path.join(dataDir, 'elements', 'images') });
     const port = await s.listen();
     try {
-      const ok = await get(port, '/_ujwalam/element-images/my-logo.png');
+      const ok = await get(port, `/_ujwalam/element-images/${img}`);
       assert.equal(ok.status, 200);
       assert.equal(ok.headers['content-type'], 'image/png');
       for (const bad of ['/_ujwalam/element-images/..%2fx.png', '/_ujwalam/element-images/a/b.png', '/_ujwalam/element-images/x.html', '/_ujwalam/element-images/none.png']) {
@@ -654,6 +669,7 @@ const ctaPl = { placements: { H: { x: 0.6, y: 0.1, anchor: 'tc' }, V: { x: 0.5, 
 
 function serve(elements, c, guards = null) {
   const sch = createElementScheduler({ now: c.now, guards });
+  sch.tick([]); // started earlier: these elements are added later and show at once
   const fn = elementsJsonFn({ catalogue: cat, instances: () => ({ version: 1, elements }), handles: () => ({ twitch: 'fixture-twitch', youtube: 'fixture-youtube', kick: 'fixture-kick' }) }, { isOn: () => true }, { json: () => COUNTS }, sch);
   const vis = (cv, id) => fn(cv).elements.find((e) => e.id === id)?.visible;
   return { sch, fn, vis };
@@ -731,7 +747,8 @@ test('E3 shared budget and regions with the effect guards: shows take a budget s
   // the CTA sits in the top edge strip, where the chat-charge effect plays
   const { vis } = serve([cta(ctaPl)], c, guards);
   assert.equal(vis('h', 'el-cta00001'), true);
-  assert.equal(guards.stats().budgetUsed, 1, 'one budget stamp per show');
+  assert.equal(guards.stats().budgetUsed, 0, 'element shows take no effects-budget stamp');
+  assert.equal(guards.elementHolds(), 1);
   const charge = guards.gate({ name: 'charge', source: 'rule' });
   assert.equal(charge.allow, false, 'an effect never stacks on a showing element');
   c.advance(9000); guards.tick();
@@ -751,4 +768,62 @@ test('E3 schedule entries: only enabled, drawable instances; rects per canvas', 
   assert.deepEqual(e.map((x) => x.id), ['el-abcd1234'], 'disabled and handle-less left out');
   assert.deepEqual(e[0].rects.map((r) => r.canvas), ['H', 'V']);
   for (const r of e[0].rects) assert.ok(r.r.every((n) => n >= 0 && n <= 1));
+});
+
+test('E3 review: element budget is separate; full element budget refuses reserve() while effects still run', () => {
+  const c = clock();
+  const config = loadGuardConfig('data/effects/guards.json');
+  const g = createEffectGuards({ config, now: c.now, elementBudget: { maxPerMinute: 2 } });
+  const far = [{ canvas: 'H', r: [0.4, 0.4, 0.05, 0.05] }];
+  const a = g.reserve({ name: 'el-a', rects: far, durationMs: 100 });
+  const b = g.reserve({ name: 'el-b', rects: far, durationMs: 100 });
+  assert.ok(a.ok && b.ok && typeof a.id === 'number' && a.id !== b.id);
+  assert.deepEqual(g.reserve({ name: 'el-c', rects: far, durationMs: 100 }), { ok: false, reason: 'element-budget' });
+  assert.equal(g.gate({ name: 'charge', source: 'rule' }).allow, true, 'effects keep their own budget');
+  assert.equal(g.stats().budgetUsed, 1, 'only the effect counted');
+});
+
+test('E3 review: release(id) frees the area at once; the scheduler releases on removal and flag off', () => {
+  const c = clock();
+  const config = loadGuardConfig('data/effects/guards.json');
+  const g = createEffectGuards({ config, now: c.now });
+  const top = [{ canvas: 'H', r: [0.3, 0.05, 0.3, 0.05] }];
+  const h = g.reserve({ name: 'el-a', rects: top, durationMs: 60000 });
+  assert.equal(g.gate({ name: 'charge', source: 'rule' }).allow, false);
+  assert.equal(g.release(h.id), true);
+  assert.equal(g.release(h.id), false, 'unknown id: no-op');
+  assert.equal(g.gate({ name: 'charge', source: 'rule' }).allow, true);
+  // scheduler: element removed -> hold freed; flag off -> all freed
+  const c2 = clock();
+  const g2 = createEffectGuards({ config, now: c2.now });
+  let list = [cta(ctaPl)];
+  let on = true;
+  const sch = createElementScheduler({ now: c2.now, guards: g2 });
+  sch.tick([]);
+  const fn = elementsJsonFn({ catalogue: cat, instances: () => ({ version: 1, elements: list }), handles: () => ({}) }, { isOn: () => on }, { json: () => COUNTS }, sch);
+  fn('h'); assert.equal(g2.elementHolds(), 1);
+  list = []; fn('h'); assert.equal(g2.elementHolds(), 0, 'removed: released');
+  list = [cta(ctaPl)]; fn('h'); assert.equal(g2.elementHolds(), 1);
+  on = false; fn('h'); assert.equal(g2.elementHolds(), 0, 'flag off: released');
+});
+
+test('E3 review: rects keep their canvas: an H effect only checks H rects, a V effect only V', () => {
+  const c = clock();
+  const g = createEffectGuards({ config: loadGuardConfig('data/effects/guards.json'), now: c.now });
+  assert.ok(g.reserve({ name: 'el-v', rects: [{ canvas: 'V', r: [0.3, 0.05, 0.3, 0.05] }], durationMs: 60000 }).ok);
+  assert.equal(g.gate({ name: 'charge', source: 'rule', canvas: 'h' }).allow, true, 'H effect ignores a V-only hold');
+  c.advance(2000);
+  assert.equal(g.gate({ name: 'charge', source: 'rule', canvas: 'v' }).allow, false, 'V effect meets it');
+});
+
+test('E3 review: at startup a timed element waits one showEverySec; the clock moves only while a page polls', () => {
+  const c = clock();
+  const sch = createElementScheduler({ now: c.now });
+  const fn = elementsJsonFn({ catalogue: cat, instances: () => ({ version: 1, elements: [cta(ctaPl)] }), handles: () => ({}) }, { isOn: () => true }, { json: () => COUNTS }, sch);
+  const vis = () => fn('h').elements[0].visible;
+  assert.equal(vis(), false, 'startup: waits');
+  c.advance(59999); assert.equal(vis(), false);
+  c.advance(2); assert.equal(vis(), true, 'first show one cycle after startup');
+  assert.equal(sch.stats().shown, 1);
+  c.advance(3_600_000); assert.equal(sch.stats().shown, 1, 'no poll, no shows');
 });

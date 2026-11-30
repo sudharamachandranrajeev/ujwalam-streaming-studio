@@ -77,3 +77,16 @@ All 25 presets rendered with headless Chrome on H (1920x1080) and V (1080x1920):
 - Shared budget: with the effect guards, each show calls `guards.reserve()`. That takes one stamp from the shared budget and registers a running, non-interruptible play in the show's area, so effects queue or drop there and never stack.
 - Tests (fake clock): `node --test tests/elements.test.mjs tests/effect-guards.test.mjs tests/overlay-server.test.mjs tests/flags.test.mjs tests/registry.test.mjs` gave 116 pass, 0 fail. Covered: H and V agree at every step over 200 s, rotation index shared, group turns, static-region block and skip, two shows queued not stacked, guards budget stamp, and effect blocked during a show and vice versa.
 - UNVERIFIED: on-air timing in libobs browser sources, and the real element sizes against `APPROX_SIZE`.
+
+## Review fixes after E3 (2026-11-30)
+
+1. Element shows no longer use the effects budget. They have their own budget (`elementBudget`, default 12 per minute). `guards.reserve()` holds only the screen area. Effects keep exactly their old budget.
+2. `reserve()` returns an id, and `guards.release(id)` frees the area at once. The scheduler releases when a slot is dropped or rebuilt, when an element is removed, and when the flag goes off (`scheduler.reset()`).
+3. Held rects keep their canvas. An H effect checks only H rects; a V effect checks only V rects.
+4. A missing count is hidden on air by default (`missing: 'hide'`). Option `dash` shows the label and "—". The plain note "count not available" shows only in the studio preview (page query `preview=1`). A hidden item also hides its separator. The bold and neon presets hide; glass pills uses the dash.
+5. Image import adds an 8-character content hash to the copied name. The same picture reuses its file. A different file is never overwritten (`COPYFILE_EXCL`).
+6. The scheduler moves only while a page polls. At startup, a timed element waits one `showEverySec` before its first show; an element added later shows at once.
+7. A long line in static.mjs is now broken over several lines.
+
+Tests: `node --test tests/elements.test.mjs tests/effect-guards.test.mjs tests/overlay-server.test.mjs tests/flags.test.mjs tests/registry.test.mjs` gave 120 pass, 0 fail. New tests: element budget full means reserve is refused while the effect still runs; release frees the area; release on removal and on flag off; canvas-only checks; startup wait; no shows without polls; hidden on air; hash naming and no overwrite.
+UNVERIFIED: whether the studio panel preview loads the page with `preview=1`.

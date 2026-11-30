@@ -56,7 +56,7 @@ export function elementsJsonFn(elements, flags, counters, scheduler = createElem
   return (canvas) => {
     let on = false;
     try { on = flags?.isOn(ELEMENTS_FLAG) === true; } catch { on = false; }
-    if (!elements || !on) return { on: false, canvas: null, elements: [] };
+    if (!elements || !on) { scheduler.reset(); return { on: false, canvas: null, elements: [] }; }
     try {
       catalogue ??= loadCatalogue();
       const instances = elements.instances();

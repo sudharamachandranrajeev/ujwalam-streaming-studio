@@ -11,8 +11,8 @@
 // shows the note or hides the item (param `missing`), never an error.
 
 import { approxRect } from './scheduler.mjs';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -283,7 +283,7 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
     const kind = RENDERABLE[inst.function];
     const el = { id: inst.id, kind, anchor: pl.anchor ?? 'tl', x: pl.x, y: pl.y, scale: pl.scale ?? 1, style: r.params.style };
     if (kind === 'counter-row') {
-      el.missing = r.params.missing ?? 'note';
+      el.missing = r.params.missing ?? 'hide';
       el.noteText = r.params.noteText ?? 'count not available';
       el.items = r.params.items.map((it) => ({ platform: it.platform, label: it.label ?? '', noun: it.noun ?? '', value: countOf(counters, it.platform, it.counter) }));
     } else if (kind === 'social-bar') {
@@ -406,6 +406,15 @@ export function importImage({ dataDir, src }) {
   if (!st.isFile() || st.size > 20 * 1024 * 1024) return { error: 'too-big' };
   const dir = path.join(dataDir, IMAGES_DIR);
   mkdirSync(dir, { recursive: true });
-  copyFileSync(src, path.join(dir, name));
-  return { image: name };
+  // A short content hash in the name: the same picture reuses its file, a different one never overwrites it.
+  const hash = createHash('sha256').update(readFileSync(src)).digest('hex').slice(0, 8);
+  const ext = path.extname(name);
+  const out = `${name.slice(0, -ext.length)}-${hash}${ext}`;
+  const dest = path.join(dir, out);
+  if (existsSync(dest)) {
+    const same = createHash('sha256').update(readFileSync(dest)).digest('hex').slice(0, 8) === hash;
+    return same ? { image: out } : { error: 'name-taken' };
+  }
+  copyFileSync(src, dest, fsConstants.COPYFILE_EXCL);
+  return { image: out };
 }

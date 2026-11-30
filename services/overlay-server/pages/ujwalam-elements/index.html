@@ -60,7 +60,7 @@
   .layout-rotate .item.is-active { opacity: 1; transform: none; transition: opacity var(--el-enter, 400ms) ease-out, transform var(--el-enter, 400ms) ease-out; }
 
   .item { display: inline-flex; align-items: center; gap: .35em; }
-  .item.is-hidden { display: none; }
+  .item.is-hidden, .sep.is-hidden { display: none; }
   .item.is-missing .text { opacity: .7; font-size: .7em; }
   .item.is-bump { animation: el-bump 300ms ease-out; }
   @keyframes el-bump { 0% { transform: scale(1); } 40% { transform: scale(1.08); } 100% { transform: scale(1); } }
@@ -135,6 +135,7 @@
   (function () {
     'use strict';
     var canvas = UjwElements.parseCanvas(location.search);
+    UjwElements.setPreview(UjwElements.parsePreview(location.search));
     if (!canvas) return;
     UjwElements.run(canvas, document.getElementById('stage'), document, window, UjwElements.POLL_MS);
   })();

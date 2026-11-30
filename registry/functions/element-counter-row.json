@@ -55,9 +55,11 @@
         },
         "missing": {
           "enum": [
-            "note",
-            "hide"
-          ]
+            "hide",
+            "dash",
+            "note"
+          ],
+          "description": "A missing count on air: 'hide' (the platform is left out) or 'dash' (shows '—'). 'note' is the studio preview's plain note; on air it hides."
         },
         "noteText": {
           "type": "string",
@@ -96,7 +98,7 @@
         "loop": "none",
         "loopMs": 3000
       },
-      "missing": "note",
+      "missing": "hide",
       "noteText": "count not available"
     },
     "safeRanges": {

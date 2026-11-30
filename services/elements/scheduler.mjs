@@ -12,10 +12,14 @@
 // element, another slot's visible member, or a running effect. With guards, the show also takes one stamp from the
 // shared effects budget and is a running, non-interruptible play that effects see (they queue or drop, never stack).
 // A blocked show waits; after MAX_WAIT it gives up this turn (the next member, or the next cycle) and is counted.
+//
+// The clock only moves when a page polls (tick() runs per elements.json request): with no page open nothing is shown
+// or held. Timed slots that exist at the first tick (startup) wait one showEverySec before their first show; an
+// element added later shows at once. Holds in the guards are released when a slot is dropped or rebuilt, an element
+// is removed, or the flag goes off (reset()).
 
 export const GROUP_TURN_SEC = 10;
 export const MAX_WAIT_MS = 60000;
-const PRIORITY = 10;
 const EXIT_PAD_MS = 400;
 
 /** Approximate size [w, h] of each kind as fractions of the canvas, at scale 1. Proposed, UNVERIFIED (measured from
@@ -52,6 +56,8 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
   const slots = new Map(); // key -> { sig, members, every, index, current, shownAt, until, nextAt, waitSince, rects }
   let statics = [];
   let lastShown = new Map(); // id -> visible
+  let started = false;
+  const free = (slot) => { if (slot?.hold != null) { try { guards?.release?.(slot.hold); } catch { /* guards bug */ } slot.hold = null; } };
   const stats = { shown: 0, waited: 0, skipped: 0, byReason: {} };
 
   function slotsFrom(entries) {
@@ -69,8 +75,9 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
     for (const o of slots.values()) if (o !== slot && o.current && meets(rects, o.rects)) return 'element-busy';
     if (guards?.reserve) {
       const turn = slot.until - t;
-      const r = guards.reserve({ name: m.id, rects: rects.map((x) => x.r), durationMs: Math.max(1, turn) + EXIT_PAD_MS, priority: PRIORITY });
+      const r = guards.reserve({ name: m.id, rects, durationMs: Math.max(1, turn) + EXIT_PAD_MS });
       if (!r.ok) return r.reason;
+      slot.hold = r.id;
     }
     return null;
   }
@@ -78,6 +85,7 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
   function step(slot, t) {
     if (slot.current && t >= slot.until) {
       slot.current = null;
+      slot.hold = null; // the hold runs out by itself after the exit
       slot.rects = [];
       slot.nextAt = slot.every > 0 ? slot.shownAt + slot.every * 1000 : t;
     }
@@ -111,7 +119,7 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
     const t = now();
     statics = entries.filter((e) => !e.group && !e.timed);
     const want = slotsFrom(entries);
-    for (const key of [...slots.keys()]) if (!want.has(key)) slots.delete(key);
+    for (const key of [...slots.keys()]) if (!want.has(key)) { free(slots.get(key)); slots.delete(key); }
     for (const [key, members] of want) {
       members.sort((a, b) => (a.id < b.id ? -1 : 1));
       const sig = members.map((m) => `${m.id}:${m.timed ? `${m.showEverySec}/${m.showForSec}` : '-'}:${JSON.stringify(m.rects)}`).join('|');
@@ -119,9 +127,12 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
       const every = timedEvery.length === members.length ? Math.min(...timedEvery) : 0;
       const old = slots.get(key);
       if (old && old.sig === sig) { old.members = members; continue; }
-      // New or changed slot: shows at once (as the page did before E3), from the first member.
-      slots.set(key, { key, sig, members, every, index: 0, current: null, shownAt: t, until: t, nextAt: t, waitSince: null, rects: [] });
+      // New or changed slot, from the first member: at startup a timed slot waits one cycle; later it shows at once.
+      free(old);
+      const nextAt = !started && every > 0 ? t + every * 1000 : t;
+      slots.set(key, { key, sig, members, every, index: 0, current: null, shownAt: t, until: t, nextAt, waitSince: null, rects: [], hold: null });
     }
+    started = true;
     for (const s of slots.values()) step(s, t);
     const shown = new Map();
     for (const e of entries) {
@@ -133,8 +144,18 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
     return shown;
   }
 
+  /** Flag off or source gone: drop every slot and free its hold. The next tick starts again (as at startup). */
+  function reset() {
+    for (const s of slots.values()) free(s);
+    slots.clear();
+    statics = [];
+    lastShown = new Map();
+    started = false;
+  }
+
   return {
     tick,
+    reset,
     /** true / false for a scheduled element after the last tick; undefined for an unknown id. */
     visible: (id) => lastShown.get(id),
     /** Shared item rotation (layout rotate): the same index on H and V, from the scheduler's start. */

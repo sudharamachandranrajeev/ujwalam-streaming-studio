@@ -112,7 +112,7 @@
     }
     var items = Array.isArray(e.items) ? e.items.slice(0, 7) : [];
     if (e.kind === 'counter-row') {
-      out.missing = e.missing === 'hide' ? 'hide' : 'note';
+      out.missing = e.missing === 'dash' ? 'dash' : (e.missing === 'note' ? 'note' : 'hide');
       out.noteText = str(e.noteText, 40) || 'count not available';
       items.forEach(function (it) {
         var p = it && platformOf(it.platform);
@@ -130,11 +130,14 @@
     return out.items.length ? out : null;
   }
 
-  // The words one counter item shows: "Twitch 339 Followers", or "Twitch count not available"; null = hidden.
-  function counterText(el, it) {
+  // The words one counter item shows: "Twitch 339 Followers". A missing count on air: hidden (null) or "Twitch —";
+  // the plain note ("Twitch count not available") only in the studio preview (page query preview=1).
+  var PREVIEW = false;
+  function counterText(el, it, preview) {
     if (it.value === null) {
-      if (el.missing === 'hide') return null;
-      return [it.label, el.noteText].filter(function (s) { return s !== ''; }).join(' ');
+      if (preview === true || (preview === undefined && PREVIEW)) return [it.label, el.noteText].filter(function (s) { return s !== ''; }).join(' ');
+      if (el.missing === 'dash') return [it.label, '\u2014'].filter(function (s) { return s !== ''; }).join(' ');
+      return null;
     }
     return [it.label, String(it.value), it.noun].filter(function (s) { return s !== ''; }).join(' ');
   }
@@ -199,8 +202,11 @@
   function fillItem(n, el, it) {
     var t = n.lastChild;
     var txt = el.kind === 'counter-row' ? counterText(el, it) : it.handle;
-    if (txt === null) { n.classList.add('is-hidden'); return false; }
+    // A hidden item takes its separator with it (the one before it, or after it for the first item).
+    var sep = n.previousSibling && n.previousSibling.classList && n.previousSibling.classList.contains('sep') ? n.previousSibling : (n.nextSibling && n.nextSibling.classList && n.nextSibling.classList.contains('sep') ? n.nextSibling : null);
+    if (txt === null) { n.classList.add('is-hidden'); if (sep) sep.classList.add('is-hidden'); return false; }
     n.classList.remove('is-hidden');
+    if (sep) sep.classList.remove('is-hidden');
     n.classList.toggle('is-missing', el.kind === 'counter-row' && it.value === null);
     if (t.textContent !== txt) {
       var had = t.textContent !== '';
@@ -258,10 +264,10 @@
           sep.className = 'sep';
           box.appendChild(sep);
         }
-        var n = itemNode(doc, el, it);
-        fillItem(n, el, it);
-        box.appendChild(n);
+        box.appendChild(itemNode(doc, el, it));
       });
+      // filled once all items and separators are in place (a hidden item hides its separator)
+      update(node, el);
     }
     return node;
   }
@@ -326,6 +332,10 @@
   }
 
   // canvas from the page query: h or v, else null (nothing is drawn).
+  // preview=1 in the page query: the studio preview (plain notes for missing counts).
+  function parsePreview(search) { return new URLSearchParams(search || '').get('preview') === '1'; }
+  function setPreview(on) { PREVIEW = on === true; }
+
   function parseCanvas(search) {
     var c = String(new URLSearchParams(search || '').get('canvas') || '').toLowerCase();
     return c === 'h' || c === 'v' ? c : null;
@@ -346,6 +356,6 @@
 
   root.UjwElements = {
     RANGES: RANGES, ENUMS: ENUMS, KINDS: KINDS, POLL_MS: POLL_MS, cleanStyle: cleanStyle, cleanElement: cleanElement,
-    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, createRenderer: createRenderer, parseCanvas: parseCanvas, run: run
+    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, createRenderer: createRenderer, parseCanvas: parseCanvas, parsePreview: parsePreview, setPreview: setPreview, run: run
   };
 })(typeof window !== 'undefined' ? window : globalThis);

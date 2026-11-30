@@ -98,7 +98,10 @@ export function createStaticServer(opts) {
         if (path.dirname(real) !== dir) return send(res, 403);
         const st = statSync(real);
         if (!st.isFile()) return send(res, 404);
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(real)], 'Content-Length': st.size, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+        res.writeHead(200, {
+          'Content-Type': MIME[path.extname(real)], 'Content-Length': st.size, 'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+        });
         if (req.method === 'HEAD') return res.end();
         const stream = createReadStream(real);
         stream.on('error', () => res.destroy());
