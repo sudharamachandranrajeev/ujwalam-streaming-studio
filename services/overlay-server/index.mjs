@@ -15,6 +15,7 @@ import { createEffectGuards, loadFlashMeasurements, loadGuardConfig } from './gu
 import { createStaticServer } from './static.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
+import { createElementEvents } from '../elements/events.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
@@ -51,7 +52,7 @@ export function createCounterCache() {
  *  doc, handles(): { <platform>: handle }, catalogue? }; read on every request, so an add in the studio shows on the next
  *  poll. Flag `elements` off, no elements source, or any failure: { on: false } (the page shows nothing).
  *  scheduler (E3): one for both canvases, so timed shows, rotation groups and item rotation stay in step on H and V. */
-export function elementsJsonFn(elements, flags, counters, scheduler = createElementScheduler()) {
+export function elementsJsonFn(elements, flags, counters, scheduler = createElementScheduler(), events = null) {
   let catalogue = elements?.catalogue ?? null;
   return (canvas) => {
     let on = false;
@@ -63,7 +64,7 @@ export function elementsJsonFn(elements, flags, counters, scheduler = createElem
       const handles = elements.handles?.() ?? {};
       const images = elements.images?.() ?? new Set();
       scheduler.tick(scheduleEntries({ catalogue, instances, handles, images }));
-      return elementsDoc({ catalogue, instances, canvas, handles, counters: counters.json(flags), on, images, schedule: scheduler });
+      return elementsDoc({ catalogue, instances, canvas, handles, counters: counters.json(flags), on, images, schedule: scheduler, events });
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }
@@ -112,16 +113,21 @@ export function createOverlayServer(opts) {
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler), elementImagesDir: opts.elements?.imagesDir });
+  // E3/E5: follow and support events feed the latest-viewer labels, the event list and on-event element shows.
+  const elementEvents = createElementEvents({ now: opts.now });
+  const onAlert = (e) => { const t = elementEvents.onEvent(e); if (t) elementScheduler.trigger(t); };
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents), elementImagesDir: opts.elements?.imagesDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
   let detachCounters = null;
+  let detachAlerts = null;
   return {
     bridge,
     counters,
     guards,
     elementScheduler,
+    elementEvents,
     rule,
     get staticPort() { return stat.port; },
     get feedPort() { return feed.port; },
@@ -131,6 +137,7 @@ export function createOverlayServer(opts) {
       await feed.listen();
       if (opts.bus) detach = bridge.attach(opts.bus);
       if (opts.bus) detachCounters = opts.bus.subscribe({ name: 'counter-cache', kinds: ['system.counter'], handler: (e) => counters.onEvent(e) });
+      if (opts.bus) detachAlerts = opts.bus.subscribe({ name: 'element-events', kinds: ['alert.'], handler: onAlert });
       if (opts.bus && rule) { detachRule = opts.bus.subscribe({ name: 'campop-rule', kinds: ['chat.'], handler: () => rule.onChat() }); rule.start(); }
       opts.bus?.start?.();
       return { staticPort: stat.port, feedPort: feed.port };
@@ -147,6 +154,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

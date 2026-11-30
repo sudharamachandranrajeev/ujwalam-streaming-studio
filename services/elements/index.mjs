@@ -303,7 +303,7 @@ function countOf(counters, platform, counter) {
  * -> { on, canvas, elements: [{ id, kind, anchor, x, y, scale, style, items?, text?, missing?, noteText? }] }
  * An element whose params do not check is left out (and counted in `skipped`), never drawn half.
  */
-export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set(), schedule = null }) {
+export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set(), schedule = null, events = null }) {
   const cv = String(canvas ?? '').toUpperCase();
   if (cv !== 'H' && cv !== 'V') return { on: false, canvas: null, elements: [] };
   if (!on) return { on: false, canvas: cv, elements: [] };
@@ -324,7 +324,14 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
       el.items = r.params.platforms.filter((pl2) => handles[pl2]).map((pl2) => ({ platform: pl2, handle: `${r.params.prefix ?? ''}${handles[pl2]}` }));
       if (!el.items.length) { skipped += 1; continue; }
     } else if (kind === 'text-label') {
-      el.text = r.params.text;
+      const src = LABEL_SOURCES[r.params.source ?? 'text'];
+      if (src) {
+        // latest follower / supporter: the viewer name is untrusted text (cut and cleaned in events.mjs; drawn as text)
+        const who = events?.latest(src);
+        if (!who) { skipped += 1; continue; }
+        el.text = r.params.text.includes('{user}') ? r.params.text.split('{user}').join(who.user) : `${r.params.text} ${who.user}`;
+        if (who.platform) el.platform = who.platform;
+      } else el.text = r.params.text;
     } else if (kind === 'cta-pill') {
       Object.assign(el, { text: r.params.text, subtext: r.params.subtext ?? '', icons: r.params.icons ?? [], bellText: r.params.bellText ?? '', platform: r.params.platform ?? 'youtube' });
     } else if (kind === 'sticker') {
@@ -334,12 +341,16 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
       Object.assign(el, { src: IMAGES_URL + r.params.image, heightPx: r.params.heightPx ?? 160 });
     }
     // E3: the overlay server's scheduler decides shows and item rotation, the same for H and V.
-    if (inst.group || isTimed(r.params)) el.visible = schedule?.visible(inst.id) ?? true;
+    if (r.params.showOn) el.visible = schedule?.visible(inst.id) ?? false;
+    else if (inst.group || isTimed(r.params)) el.visible = schedule?.visible(inst.id) ?? true;
     if (el.style.layout === 'rotate' && el.items?.length) el.rotateIndex = schedule ? schedule.rotateIndex(inst.id, el.style.rotateSec ?? 6, el.items.length) : 0;
     elements.push(el);
   }
   return { on: true, canvas: cv, elements, ...(skipped ? { skipped } : {}) };
 }
+
+/** Text label sources other than its own text: the trigger whose latest viewer it shows. */
+const LABEL_SOURCES = Object.freeze({ 'latest-follower': 'follow', 'latest-supporter': 'support' });
 
 /** A timed element: shows for showForSec every showEverySec (0 = always on). */
 const isTimed = (params) => Number.isFinite(params.showEverySec) && params.showEverySec > 0 && params.showEverySec > (params.showForSec ?? 8);
@@ -356,8 +367,8 @@ export function scheduleEntries({ catalogue, instances, handles = {}, images = n
     if (kind === 'image-badge' && !(r.params.image && images.has(r.params.image))) continue;
     const rects = (inst.canvases ?? []).filter((c) => inst.placements?.[c]).map((c) => ({ canvas: c, r: approxRect(kind, c, inst.placements[c]) }));
     if (!rects.length) continue;
-    const timed = isTimed(r.params);
-    out.push({ id: inst.id, kind, ...(inst.group ? { group: inst.group } : {}), timed, showEverySec: timed ? r.params.showEverySec : 0, showForSec: r.params.showForSec ?? 8, rects });
+    const timed = !r.params.showOn && isTimed(r.params);
+    out.push({ id: inst.id, kind, ...(r.params.showOn ? { showOn: r.params.showOn } : inst.group ? { group: inst.group } : {}), timed, showEverySec: timed ? r.params.showEverySec : 0, showForSec: r.params.showForSec ?? 8, rects });
   }
   return out;
 }
