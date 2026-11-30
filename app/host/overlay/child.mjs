@@ -25,6 +25,7 @@ import { createFlags } from '../../../services/flags/index.mjs';
 import { DEFAULT_FLASH_MEASUREMENTS_FILE, DEFAULT_GUARDS_FILE, createOverlayServer, createRemoteBus, validateFlashMeasurements, validateGuardConfig } from '../../../services/overlay-server/index.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../../../services/common/data-reload.mjs';
 import { writeTaskFile } from '../../../services/studio-ui/tasks.mjs';
+import { createInstanceStore, readProfileHandles } from '../../../services/elements/index.mjs';
 
 const STREAMERBOT_PORT = 8093; // the real Streamer.bot keeps this port; the feed must never take it
 const argv = process.argv.slice(2);
@@ -56,7 +57,12 @@ try { dataDir = resolveDataDir(); } catch { dataDir = null; }
 const report = createDataNotifier({ dataDir, writeTask: writeTaskFile, log: warn });
 let flags;
 try { flags = createFlags({ dataDir, report }); } catch (e) { warn(`overlay flags off (${e.message})`); }
-const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags });
+// Element library (D463): instances from <data>/elements/instances.json, handles from the local profile; both re-read
+// at most every second / 30 s, so an add in the studio shows on the element page's next poll without a restart.
+const cached = (ms, read) => { let at = -Infinity; let v; return () => { const t = Date.now(); if (t - at >= ms) { at = t; try { v = read(); } catch { v = undefined; } } return v; }; };
+const elementStore = createInstanceStore({ dataDir });
+const elements = { instances: cached(1000, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()) };
+const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements });
 const ports = await server.start();
 if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT) { warn('bound to 8093; stopping'); await server.stop(); process.exit(70); }
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.

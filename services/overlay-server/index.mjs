@@ -13,6 +13,7 @@ import { createFeedServer, createOverlayBridge } from './bridge.mjs';
 import { createCamPopRule } from './campop-rule.mjs';
 import { createEffectGuards, loadFlashMeasurements, loadGuardConfig } from './guards.mjs';
 import { createStaticServer } from './static.mjs';
+import { ELEMENTS_FLAG, elementsDoc, loadCatalogue } from '../elements/index.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
@@ -45,6 +46,21 @@ export function createCounterCache() {
     },
   };
 }
+/** Element library (D463): one shared page per canvas reads /_ujwalam/elements.json?canvas=h|v. elements: { instances():
+ *  doc, handles(): { <platform>: handle }, catalogue? }; read on every request, so an add in the studio shows on the next
+ *  poll. Flag `elements` off, no elements source, or any failure: { on: false } (the page shows nothing). */
+export function elementsJsonFn(elements, flags, counters) {
+  let catalogue = elements?.catalogue ?? null;
+  return (canvas) => {
+    let on = false;
+    try { on = flags?.isOn(ELEMENTS_FLAG) === true; } catch { on = false; }
+    if (!elements || !on) return { on: false, canvas: null, elements: [] };
+    try {
+      catalogue ??= loadCatalogue();
+      return elementsDoc({ catalogue, instances: elements.instances(), canvas, handles: elements.handles?.() ?? {}, counters: counters.json(flags), on });
+    } catch { return { on: false, canvas: null, elements: [] }; }
+  };
+}
 /** Gates chat-fired effects (pages at /effects/<name>) and the cam-pop rule; read by the server, never sent to a page. */
 export const CHAT_EFFECTS_FLAG = 'chat-effects';
 
@@ -62,7 +78,7 @@ export function feedQuery(feedPort, scope = 'effects', effect = '') {
   return `streamerbot=1&sbHost=127.0.0.1&sbPort=${feedPort}&sbPath=${p}`;
 }
 
-/** opts: { root, bus?, staticPort?, feedPort?, guards?, flashMeasurements?, audit?, now?, effectGate?, extraOrigins?, csp?, log?, flags? }.
+/** opts: { root, bus?, staticPort?, feedPort?, guards?, flashMeasurements?, audit?, now?, effectGate?, extraOrigins?, csp?, log?, flags?, elements? }.
  *  flags: { isOn(id) } read on every /_ujwalam/flags.json request, so a flip on the control page reaches the pages live.
  *  guards: true (data/effects/guards.json), a file path, or a parsed config object; it builds the effect guards and
  *  the cam-pop rule and plugs them in. Without guards the gate allows everything (tests only). */
@@ -88,7 +104,7 @@ export function createOverlayServer(opts) {
     if (guards.config.rules?.campop) rule = createCamPopRule({ config: guards.config.rules.campop, fire: (e) => (chatFx() ? bridge.publishEffect(e.name, { source: e.source }) : { ok: false, reason: 'flag-off' }), now: opts.now });
   }
   const counters = createCounterCache();
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags) });
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters) });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;

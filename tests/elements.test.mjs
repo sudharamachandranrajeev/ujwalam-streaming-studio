@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Element library E0/E1 (D463): schemas, registry entries, presets, params resolution and clamps, counter binding with
+// missing values, profile handles, the shared page (vm + a tiny fake DOM: no browser, no window), the overlay route,
+// the project layers and the studio routes. Nothing here opens a window or starts a child process.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import vm from 'node:vm';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import Ajv2020 from 'ajv/dist/2020.js';
+import { validateRegistry } from '../tools/registry-validate.mjs';
+import {
+  RENDERABLE, catalogueView, checkValue, createInstanceStore, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
+  profileHandles, resolveParams,
+} from '../services/elements/index.mjs';
+import { OWN_OVERLAYS_DIR, createCounterCache, elementsJsonFn } from '../services/overlay-server/index.mjs';
+import { createStaticServer } from '../services/overlay-server/static.mjs';
+import { createProject, newId, validateProject } from '../services/project/index.mjs';
+import { createElementsRoutes } from '../services/studio-ui/elements-routes.mjs';
+import { loadDefinitions } from '../services/flags/index.mjs';
+
+const cat = loadCatalogue();
+const profile = JSON.parse(readFileSync('tests/fixtures/project/profile.fixture.json', 'utf8'));
+const PAGE_DIR = path.join(OWN_OVERLAYS_DIR, 'ujwalam-elements');
+const pageSrc = readFileSync(path.join(PAGE_DIR, 'elements.js'), 'utf8');
+const html = readFileSync(path.join(PAGE_DIR, 'index.html'), 'utf8');
+
+function ajv() {
+  const a = new Ajv2020({ allErrors: true, strict: true });
+  for (const f of readdirSync('registry/schema')) a.addSchema(JSON.parse(readFileSync(path.join('registry/schema', f), 'utf8')));
+  return a;
+}
+const inst = (over = {}) => ({ id: 'el-abcd1234', function: 'element-counter-row', preset: 'element-counter-bold-outline', canvases: ['H', 'V'],
+  placements: { H: { x: 0.5, y: 0, anchor: 'tc' }, V: { x: 0.5, y: 0.1, anchor: 'tc', scale: 1.2 } }, ...over });
+const COUNTS = { on: true, counters: { twitch: { followers: 339 }, youtube: { subscribers: 1200 } } };
+
+// ---- E0: schemas and registry ----
+
+test('registry validates; 13 element functions, the 3 E1 ones in progress with html format, flash 0', () => {
+  assert.deepEqual(validateRegistry('registry', process.cwd()), []);
+  assert.equal(cat.functions.size, 13);
+  for (const fn of cat.functions.values()) {
+    assert.equal(fn.flashesPerSec, 0, fn.id);
+    assert.equal(fn.family, 'elements');
+    assert.equal(fn.status === 'in-progress', Object.hasOwn(RENDERABLE, fn.id), fn.id);
+  }
+  for (const id of Object.keys(RENDERABLE)) assert.equal(cat.functions.get(id).format, 'html');
+});
+
+test('style schema: entrance < 600 ms, exit < 400 ms, loops slow; safeRanges equal the schema bounds', () => {
+  const s = cat.style.properties;
+  assert.ok(s.enterMs.maximum < 600 && s.exitMs.maximum < 400);
+  assert.ok(s.loopMs.minimum >= 1500, 'a loop is at most 0.67 cycles per second');
+  assert.ok(!('color' in s) && !Object.keys(s).some((k) => /colou?r$/i.test(k) && k !== 'colourMode'), 'no colour values: tokens only');
+  for (const id of Object.keys(RENDERABLE)) {
+    const fn = cat.functions.get(id);
+    for (const [k, [lo, hi]] of Object.entries(fn.params.safeRanges)) {
+      const prop = s[k.replace('style.', '')];
+      assert.deepEqual([prop.minimum, prop.maximum], [lo, hi], `${id} ${k}`);
+    }
+  }
+});
+
+test('presets: >= 3 per E1 function, every one checks against its function schema (ajv and the runtime checker agree)', () => {
+  const a = ajv();
+  for (const id of Object.keys(RENDERABLE)) {
+    const fn = cat.functions.get(id);
+    const ps = [...cat.presets.values()].filter((p) => p.function === id);
+    assert.ok(ps.length >= 3, `${id} has ${ps.length} presets`);
+    const validate = a.compile({ $id: `https://ujwalam.local/schema/params-${id}.json`, ...fn.params.schema });
+    for (const p of ps) {
+      const r = resolveParams(cat, inst({ function: id, preset: p.id }));
+      assert.ok(r.params, `${p.id}: ${JSON.stringify(r)}`);
+      assert.ok(validate(r.params), `${p.id}: ${JSON.stringify(validate.errors)}`);
+      assert.deepEqual(checkValue(fn.params.schema, r.params, cat), []);
+      assert.equal(p.tags.flashes, 'none');
+      assert.ok(r.params.style.enterMs < 600 && r.params.style.exitMs < 400);
+    }
+  }
+  const brand = cat.presets.get('element-counter-bold-outline').params.style;
+  assert.equal(brand.colourMode, 'platform', 'user example 1: platform colours');
+  assert.ok(brand.outlinePx >= 2 && brand.weight >= 800, 'user example 1: bold outlined text');
+  assert.ok([...cat.presets.values()].filter((p) => p.function === 'element-social-bar').length >= 5, 'several social bar styles');
+});
+
+test('committed presets carry no handles or names: social bars list platforms only', () => {
+  for (const p of cat.presets.values()) {
+    assert.ok(!JSON.stringify(p.params).includes('fixture-'), p.id);
+    if (p.function === 'element-social-bar') assert.ok(p.params.platforms.every((x) => typeof x === 'string' && x.length < 12));
+  }
+});
+
+test('instance schema (ajv) and instancesProblems agree on good and bad documents', () => {
+  const v = ajv().getSchema('https://ujwalam.local/schema/element-instance.schema.json');
+  const good = { version: 1, elements: [inst()] };
+  assert.ok(v(good), JSON.stringify(v.errors));
+  assert.deepEqual(instancesProblems(good), []);
+  const bads = [
+    { version: 2, elements: [] },
+    { version: 1, elements: [inst({ id: 'bad' })] },
+    { version: 1, elements: [inst({ canvases: ['X'] })] },
+    { version: 1, elements: [inst({ placements: { H: { x: 2, y: 0 } } })] },
+    { version: 1, elements: [inst({ placements: { H: { x: 0, y: 0, anchor: 'zz' } } })] },
+    { version: 1, elements: [inst({ extra: 1 })] },
+    { version: 1, elements: [inst(), inst()] },
+  ];
+  for (const b of bads) {
+    assert.ok(instancesProblems(b).length > 0, JSON.stringify(b).slice(0, 80));
+    if (new Set(b.elements?.map((e) => e.id)).size === b.elements?.length) assert.equal(v(b), false, JSON.stringify(b).slice(0, 80));
+  }
+});
+
+// ---- params ----
+
+test('resolveParams: overrides merge over the preset, numbers are clamped to safe ranges, bad values refused', () => {
+  const r = resolveParams(cat, inst({ overrides: { style: { enterMs: 5000, exitMs: 2000, loopMs: 10, sizePx: 999, glowPx: -4 } } }));
+  assert.equal(r.params.style.enterMs, 550);
+  assert.equal(r.params.style.exitMs, 350);
+  assert.equal(r.params.style.loopMs, 1500);
+  assert.equal(r.params.style.sizePx, 160);
+  assert.equal(r.params.style.glowPx, 0);
+  assert.equal(r.params.style.outlinePx, 3, 'preset value kept');
+  assert.equal(resolveParams(cat, inst({ overrides: { style: { shape: 'star' } } })).error, 'bad-params');
+  assert.equal(resolveParams(cat, inst({ overrides: { items: [] } })).error, 'bad-params');
+  assert.equal(resolveParams(cat, inst({ preset: 'element-social-rotate' })).error, 'unknown-preset');
+  assert.equal(resolveParams(cat, inst({ function: 'element-sticker', preset: 'x' })).error, 'not-ready');
+  assert.equal(resolveParams(cat, inst({ function: 'element-nope' })).error, 'unknown-function');
+});
+
+// ---- the page document: counters, handles, flag ----
+
+test('counter binding: values from counters.json; missing platform, flag live-counters off or no read -> value null', () => {
+  const instances = { version: 1, elements: [inst()] };
+  const d = elementsDoc({ catalogue: cat, instances, canvas: 'h', counters: COUNTS });
+  assert.equal(d.on, true);
+  assert.equal(d.canvas, 'H');
+  assert.deepEqual(d.elements[0].items.map((i) => i.value), [339, 1200, null], 'kick has no count');
+  assert.equal(d.elements[0].noteText, 'count not available');
+  assert.equal(d.elements[0].missing, 'note');
+  for (const c of [{ on: false }, null, { on: true, counters: { twitch: { followers: -1 }, youtube: { subscribers: 1.5 } } }]) {
+    assert.deepEqual(elementsDoc({ catalogue: cat, instances, canvas: 'V', counters: c }).elements[0].items.map((i) => i.value), [null, null, null]);
+  }
+  assert.equal(elementsDoc({ catalogue: cat, instances, canvas: 'V' }).elements[0].scale, 1.2);
+});
+
+test('elementsDoc: flag off, unknown canvas, disabled, other canvas and broken params draw nothing', () => {
+  const instances = { version: 1, elements: [inst(), inst({ id: 'el-dddd0000', enabled: false }), inst({ id: 'el-hhhh0000', canvases: ['H'], placements: { H: { x: 0, y: 0 } } }),
+    inst({ id: 'el-bbbb0000', overrides: { style: { shape: 'star' } } })] };
+  assert.deepEqual(elementsDoc({ catalogue: cat, instances, canvas: 'H', on: false }), { on: false, canvas: 'H', elements: [] });
+  assert.equal(elementsDoc({ catalogue: cat, instances, canvas: 'Q' }).on, false);
+  const v = elementsDoc({ catalogue: cat, instances, canvas: 'V' });
+  assert.deepEqual(v.elements.map((e) => e.id), ['el-abcd1234']);
+  assert.equal(v.skipped, 1);
+  assert.deepEqual(elementsDoc({ catalogue: cat, instances, canvas: 'H' }).elements.map((e) => e.id), ['el-abcd1234', 'el-hhhh0000']);
+});
+
+test('handles: from the local profile at render time (handles, else links); placeholders and empty values left out', () => {
+  const h = profileHandles(profile);
+  assert.deepEqual(Object.keys(h).sort(), ['discord', 'kick', 'twitch', 'youtube']);
+  assert.deepEqual(profileHandles({ handles: { twitch: '<handle>', kick: '  ' } }), {});
+  assert.deepEqual(profileHandles(null), {});
+  const instances = { version: 1, elements: [inst({ function: 'element-social-bar', preset: 'element-social-brand-chips', overrides: { prefix: '@' } })] };
+  const d = elementsDoc({ catalogue: cat, instances, canvas: 'H', handles: { twitch: 'fixture-twitch' } });
+  assert.deepEqual(d.elements[0].items, [{ platform: 'twitch', handle: '@fixture-twitch' }]);
+  const none = elementsDoc({ catalogue: cat, instances, canvas: 'H', handles: {} });
+  assert.equal(none.elements.length, 0, 'no handle at all: the bar is left out');
+  assert.equal(none.skipped, 1);
+});
+
+// ---- the page (vm + fake DOM) ----
+
+function fakeDom() {
+  let now = 0;
+  const timers = [];
+  function el(tag) {
+    const cls = new Set();
+    const n = {
+      tagName: tag, children: [], parentNode: null, attrs: {}, offsetWidth: 10, _text: '',
+      style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+      classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) },
+      get className() { return [...cls].join(' '); },
+      set className(v) { cls.clear(); for (const c of String(v).split(/\s+/).filter(Boolean)) cls.add(c); },
+      get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text; },
+      set textContent(v) { this.children = []; this._text = String(v); },
+      get lastChild() { return this.children.at(-1) ?? null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+      removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parentNode = null; },
+      querySelectorAll(sel) { const want = sel.replace('.', ''); const out = []; const walk = (x) => { for (const c of x.children) { if (c.classList.contains(want)) out.push(c); walk(c); } }; walk(this); return out; },
+    };
+    return n;
+  }
+  const doc = { createElement: el };
+  const win = {
+    setTimeout: (f, ms) => { const t = { at: now + ms, f, on: true }; timers.push(t); return t; },
+    clearTimeout: (t) => { if (t) t.on = false; },
+    setInterval: (f, ms) => { const t = { at: now + ms, f, on: true, every: ms }; timers.push(t); return t; },
+    clearInterval: (t) => { if (t) t.on = false; },
+  };
+  const advance = (ms) => {
+    const end = now + ms;
+    for (;;) {
+      const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      now = next.at;
+      if (next.every) next.at += next.every; else next.on = false;
+      next.f();
+    }
+    now = end;
+  };
+  return { doc, win, el, advance };
+}
+function loadPage() {
+  const ctx = { URLSearchParams, JSON, Math, String, isFinite, Array, Object };
+  vm.createContext(ctx);
+  vm.runInContext(pageSrc, ctx);
+  return ctx.UjwElements;
+}
+const UE = loadPage();
+const docFor = (canvas, counters = COUNTS, handles = { twitch: 'fixture-twitch', youtube: 'fixture-youtube' }, elements = [inst()]) =>
+  JSON.parse(JSON.stringify(elementsDoc({ catalogue: cat, instances: { version: 1, elements }, canvas, counters, handles })));
+
+test('page ranges equal the style schema; cleanStyle clamps and falls back to defaults', () => {
+  for (const [k, [lo, hi]] of Object.entries(UE.RANGES)) {
+    assert.deepEqual([cat.style.properties[k].minimum, cat.style.properties[k].maximum], [lo, hi], k);
+  }
+  for (const [k, list] of Object.entries(UE.ENUMS)) assert.deepEqual([...list].sort(), [...cat.style.properties[k].enum].sort(), k);
+  const s = UE.cleanStyle({ enterMs: 9000, exitMs: 9000, loopMs: 1, sizePx: 'big', shape: 'star', enter: 'explode', weight: 750 });
+  assert.equal(s.enterMs, 550);
+  assert.equal(s.exitMs, 350);
+  assert.equal(s.loopMs, 1500);
+  assert.equal(s.sizePx, 36);
+  assert.equal(s.shape, 'none');
+  assert.equal(s.enter, 'fade');
+  assert.equal(s.weight % 100, 0);
+});
+
+test('counterText: "<label> <count> <noun>"; missing -> plain note, or hidden', () => {
+  const el = { missing: 'note', noteText: 'count not available' };
+  assert.equal(UE.counterText(el, { label: 'Twitch', noun: 'Followers', value: 339 }), 'Twitch 339 Followers');
+  assert.equal(UE.counterText(el, { label: 'Kick', noun: 'Followers', value: null }), 'Kick count not available');
+  assert.equal(UE.counterText({ ...el, missing: 'hide' }, { label: 'Kick', noun: '', value: null }), null);
+  assert.equal(UE.counterText(el, { label: '', noun: '', value: 0 }), '0');
+});
+
+test('renderer: draws from the document, text as text, tokens as variables, count change updates in place and pulses', () => {
+  const d = fakeDom();
+  const stage = d.el('div');
+  const r = UE.createRenderer(stage, d.doc, d.win);
+  assert.equal(r.apply(docFor('H')), 1);
+  const node = stage.children[0];
+  assert.ok(node.classList.contains('is-in') && node.classList.contains('colour-platform') && node.classList.contains('is-italic'));
+  assert.equal(node.style.props['--el-enter'], '400ms');
+  assert.equal(node.style.props['--el-outline'], '3px');
+  assert.equal(node.style.left, '50%');
+  const items = node.querySelectorAll('item');
+  assert.deepEqual(items.map((i) => i.lastChild.textContent), ['Twitch 339 Followers', 'YouTube 1200 Sub', 'Kick count not available']);
+  assert.ok(items[2].classList.contains('is-missing'));
+  assert.equal(stage.querySelectorAll('sep').length, 2, 'dot separators between items');
+  r.apply(docFor('H', { on: true, counters: { twitch: { followers: 340 }, youtube: { subscribers: 1200 }, kick: { followers: 5 } } }));
+  assert.equal(stage.children[0], node, 'same element node: updated in place');
+  assert.equal(items[0].lastChild.textContent, 'Twitch 340 Followers');
+  assert.ok(items[0].classList.contains('is-bump'));
+  assert.ok(!items[2].classList.contains('is-missing'));
+  // a hostile label stays text
+  const evil = docFor('H', COUNTS, {}, [inst({ overrides: { items: [{ platform: 'twitch', counter: 'followers', label: '<img src=x onerror=alert(1)>' }] } })]);
+  r.apply(evil);
+  d.advance(1000);
+  const shown = stage.children.filter((c) => !c.classList.contains('is-leaving'));
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].querySelectorAll('item')[0].lastChild.textContent, '<img src=x onerror=alert(1)> 339');
+});
+
+test('renderer: removed element leaves with its exit time; flag off clears everything; junk elements dropped', () => {
+  const d = fakeDom();
+  const stage = d.el('div');
+  const r = UE.createRenderer(stage, d.doc, d.win);
+  r.apply(docFor('H'));
+  r.apply({ on: false });
+  assert.equal(r.count(), 0);
+  assert.ok(stage.children[0].classList.contains('is-leaving'));
+  d.advance(349); assert.equal(stage.children.length, 1);
+  d.advance(10); assert.equal(stage.children.length, 0, 'gone after exit (300 ms) + 50 ms');
+  assert.equal(r.apply({ on: true, elements: [{ id: 'el-zzzz9999', kind: 'script' }, { id: 'nope', kind: 'text-label', text: 'x' }, null, 5] }), 0);
+  assert.equal(r.apply({ on: true, elements: [{ id: 'el-zzzz9999', kind: 'text-label', text: 'Type !confetti in chat', style: {} }] }), 1);
+  assert.equal(stage.children[0].textContent, 'Type !confetti in chat');
+});
+
+test('renderer: social bar rotate shows one handle at a time, every rotateSec; a removed bar stops its timer', () => {
+  const d = fakeDom();
+  const stage = d.el('div');
+  const r = UE.createRenderer(stage, d.doc, d.win);
+  const doc = docFor('H', COUNTS, { twitch: 'fixture-twitch', youtube: 'fixture-youtube', kick: 'fixture-kick' }, [inst({ function: 'element-social-bar', preset: 'element-social-rotate' })]);
+  r.apply(doc);
+  const items = stage.children[0].querySelectorAll('item');
+  assert.deepEqual(items.map((i) => i.lastChild.textContent), ['fixture-twitch', 'fixture-youtube', 'fixture-kick']);
+  const active = () => items.findIndex((i) => i.classList.contains('is-active'));
+  assert.equal(active(), 0);
+  d.advance(6000); assert.equal(active(), 1);
+  d.advance(6000); assert.equal(active(), 2);
+  d.advance(6000); assert.equal(active(), 0);
+  assert.equal(items.filter((i) => i.classList.contains('is-active')).length, 1);
+  r.apply({ on: true, elements: [] });
+  d.advance(60000); assert.equal(active(), 0, 'timer stopped');
+});
+
+test('parseCanvas and run: polls the canvas document; a failed read keeps what is shown', async () => {
+  assert.equal(UE.parseCanvas('?canvas=H'), 'h');
+  assert.equal(UE.parseCanvas('?canvas=x'), null);
+  assert.equal(UE.parseCanvas(''), null);
+  const d = fakeDom();
+  const seen = [];
+  const answers = [{ ok: true, json: () => Promise.resolve(docFor('V')) }, new Error('down')];
+  d.win.fetch = (url, o) => { seen.push([url, o.cache]); const a = answers.shift(); return a instanceof Error ? Promise.reject(a) : Promise.resolve(a); };
+  const stage = d.el('div');
+  const h = UE.run('v', stage, d.doc, d.win, UE.POLL_MS);
+  await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+  assert.equal(h.renderer.count(), 1);
+  d.advance(500);
+  await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+  assert.equal(h.renderer.count(), 1, 'kept after a failed read');
+  assert.deepEqual(seen[0], ['/_ujwalam/elements.json?canvas=v', 'no-store']);
+  assert.ok(UE.POLL_MS <= 500, 'a change shows within 500 ms');
+});
+
+test('page source rules: plain script, no CDN, no innerHTML, tokens only, slow loops without opacity, clamps', () => {
+  const all = `${html}\n${pageSrc}`;
+  assert.doesNotMatch(all, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
+  assert.doesNotMatch(all, /https?:\/\//);
+  assert.doesNotMatch(all, /type="module"/);
+  assert.doesNotMatch(all, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/, 'colours come from tokens');
+  assert.match(html, /\.\.\/\.\.\/brand\/tokens\.css/);
+  for (const m of html.matchAll(/@keyframes\s+([a-z-]+)\s*\{([^@]*?)\}\s*\}/g)) {
+    assert.doesNotMatch(m[2], /opacity|filter|brightness|background|color/, `keyframes ${m[1]} move only (no flash)`);
+  }
+  assert.match(html, /var\(--el-enter, 400ms\)/);
+  assert.match(html, /var\(--el-exit, 300ms\)/);
+  assert.match(html, /var\(--platform-twitch/);
+});
+
+// ---- overlay server route ----
+
+function get(port, p) {
+  return new Promise((ok, fail) => {
+    http.get({ host: '127.0.0.1', port, path: p, headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    }).on('error', fail);
+  });
+}
+
+test('route /_ujwalam/elements.json?canvas=: per canvas, flag elements gates it live, failures read as off, page served', async () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'elements-route-'));
+  mkdirSync(path.join(tmp, 'overlays'), { recursive: true });
+  const state = { elements: true, 'live-counters': true };
+  const flags = { isOn: (id) => state[id] === true };
+  const counters = createCounterCache();
+  counters.onEvent({ kind: 'system.counter', platform: 'twitch', counter: 'followers', value: 7 });
+  const source = { catalogue: cat, instances: () => ({ version: 1, elements: [inst()] }), handles: () => ({}) };
+  const s = createStaticServer({ root: tmp, port: 0, ownOverlays: OWN_OVERLAYS_DIR, elementsJson: elementsJsonFn(source, flags, counters) });
+  const bad = createStaticServer({ root: tmp, port: 0, elementsJson: elementsJsonFn({ instances: () => { throw new Error('x'); } }, flags, counters) });
+  const none = createStaticServer({ root: tmp, port: 0 });
+  const [port, port2, port3] = [await s.listen(), await bad.listen(), await none.listen()];
+  try {
+    const read = async (p, q) => JSON.parse((await get(p, `/_ujwalam/elements.json${q}`)).body);
+    let j = await read(port, '?canvas=h');
+    assert.equal(j.on, true);
+    assert.equal(j.canvas, 'H');
+    assert.deepEqual(j.elements[0].items.map((i) => i.value), [7, null, null]);
+    assert.equal((await read(port, '?canvas=v')).canvas, 'V');
+    assert.equal((await read(port, '')).on, false);
+    state['live-counters'] = false;
+    assert.deepEqual((await read(port, '?canvas=h')).elements[0].items.map((i) => i.value), [null, null, null], 'counters off: count not available');
+    state.elements = false;
+    j = await read(port, '?canvas=h');
+    assert.deepEqual(j, { on: false, canvas: null, elements: [] }, 'flag off: nothing, seen without a restart');
+    state.elements = true;
+    assert.equal((await read(port2, '?canvas=h')).on, false, 'a failed read is off');
+    assert.equal((await get(port3, '/_ujwalam/elements.json?canvas=h')).status, 404, 'no source: no route');
+    const page = await get(port, '/overlays/ujwalam-elements/index.html?canvas=h');
+    assert.equal(page.status, 200);
+    assert.match(page.headers['content-security-policy'], /connect-src 'self'/);
+    assert.equal((await get(port, '/overlays/ujwalam-elements/elements.js')).status, 200);
+    assert.equal(elementsJsonFn(null, flags, counters)('h').on, false);
+  } finally {
+    await s.close(); await bad.close(); await none.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('flag elements: defined, on by default by decision D463, page stream', () => {
+  const def = loadDefinitions().find((d) => d.id === 'elements');
+  assert.ok(def);
+  assert.equal(def.default, true);
+  assert.equal(def.onBy, 'D463');
+});
+
+// ---- project layers ----
+
+test('ensureElementsLayers: one overlay entry, one browser layer per canvas on its own canvas only, valid, no repeats', () => {
+  const p = createProject({ name: 'T' });
+  const scene = p.scenes[0].id;
+  const r = ensureElementsLayers(p, scene, ['H', 'V'], newId);
+  assert.equal(validateProject(r.project).ok, true, JSON.stringify(validateProject(r.project).errors));
+  assert.equal(r.added.length, 2);
+  assert.deepEqual(r.added.map((l) => [l.name, l.source.query, Object.keys(l.placements)]), [['Elements H', 'canvas=h', ['h']], ['Elements V', 'canvas=v', ['v']]]);
+  assert.deepEqual(r.added[1].source, { overlay: r.project.overlays[0].id, query: 'canvas=v', width: 1080, height: 1920 });
+  assert.deepEqual(r.project.overlays[0].file, { base: 'overlays', rel: 'ujwalam-elements/index.html' });
+  assert.equal(p.overlays.length, 0, 'input not changed');
+  const again = ensureElementsLayers(r.project, scene, ['H', 'V'], newId);
+  assert.equal(again.added.length, 0);
+  assert.equal(again.project.overlays.length, 1);
+  assert.equal(ensureElementsLayers(p, 'scene-nope', ['H'], newId).error, 'unknown-scene');
+});
+
+// ---- studio routes ----
+
+test('studio routes: add (H, V or both), list, enable, remove; bad input refused; handles listed by platform only', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-routes-'));
+  const asked = [];
+  const routes = createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({ twitch: 'fixture-twitch' }), ensureLayers: async (c) => { asked.push(c); return { added: c.length }; } });
+  const call = async (method, route, body) => {
+    let out = null;
+    const handled = await routes.handle(method, route, body, {}, (_res, status, j) => { out = { status, j }; });
+    return handled ? out : null;
+  };
+  try {
+    assert.equal(await call('GET', '/ui/api/other', {}), null, 'other routes pass through');
+    let r = await call('POST', '/ui/api/elements/add', { function: 'element-counter-row', preset: 'element-counter-glass-pills', canvases: ['H', 'V'] });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.j.layers, { added: 2 });
+    assert.deepEqual(asked, [['H', 'V']]);
+    const id = r.j.element.id;
+    r = await call('POST', '/ui/api/elements/add', { function: 'element-social-bar', preset: 'element-social-mono-line', canvases: ['V'] });
+    assert.equal(r.status, 200);
+    assert.deepEqual(Object.keys(r.j.element.placements), ['V']);
+    for (const b of [{ function: 'element-counter-row', preset: 'element-counter-glass-pills', canvases: [] },
+      { function: 'element-counter-row', preset: 'element-social-mono-line', canvases: ['H'] },
+      { function: 'element-sticker', preset: 'x', canvases: ['H'] },
+      { function: 'element-counter-row', preset: 'element-counter-glass-pills', canvases: ['H'], overrides: { style: { shape: 'star' } } }]) {
+      assert.equal((await call('POST', '/ui/api/elements/add', b)).status, 409, JSON.stringify(b));
+    }
+    assert.equal((await call('POST', '/ui/api/elements/add', { function: 'x', preset: 'y', canvases: ['H'], evil: 1 })).status, 400);
+    r = await call('GET', '/ui/api/elements', {});
+    assert.equal(r.j.elements.length, 2);
+    assert.deepEqual(r.j.handles, ['twitch']);
+    assert.ok(!JSON.stringify(r.j).includes('fixture-twitch'), 'handles never in the answer');
+    assert.equal(catalogueView(cat).filter((f) => f.ready).length, 3);
+    r = await call('POST', '/ui/api/elements/enable', { id, on: false });
+    assert.equal(r.j.element.enabled, false);
+    assert.equal((await call('POST', '/ui/api/elements/remove', { id })).status, 200);
+    assert.equal((await call('POST', '/ui/api/elements/remove', { id })).status, 404);
+    assert.equal((await call('POST', '/ui/api/elements/remove', { id: '../x' })).status, 400);
+    const store = createInstanceStore({ dataDir, catalogue: cat });
+    assert.equal(store.read().elements.length, 1);
+    assert.deepEqual(instancesProblems(JSON.parse(readFileSync(store.file, 'utf8'))), []);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('instance store: a broken file reads as empty, never throws', () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-store-'));
+  try {
+    const store = createInstanceStore({ dataDir, catalogue: cat });
+    assert.deepEqual(store.read(), { version: 1, elements: [] });
+    mkdirSync(path.dirname(store.file), { recursive: true });
+    writeFileSync(store.file, '{ not json');
+    assert.deepEqual(store.read(), { version: 1, elements: [] });
+    assert.deepEqual(createInstanceStore({}).read(), { version: 1, elements: [] });
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});

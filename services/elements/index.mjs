@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Element library (D463, design docs/plan/2026-11-29-element-library.md). Node stdlib only.
+//
+//   const cat = loadCatalogue();                         // element-* functions + presets from registry/
+//   const store = createInstanceStore({ dataDir });      // <data>/elements/instances.json
+//   elementsDoc({ catalogue, instances, canvas: 'H', profile, counters, on })  // what /_ujwalam/elements.json?canvas=H sends
+//
+// Instances never edit presets: params = function defaults <- preset params <- instance overrides, then checked
+// against the function's params schema and clamped to its safeRanges. Handles come from the local profile at render
+// time (handles.<platform>, else links.<platform>) and are never stored. A missing count is { value: null } and the page
+// shows the note or hides the item (param `missing`), never an error.
+
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const REGISTRY_DIR = path.join(REPO, 'registry');
+export const PROFILE_FILE = path.join(REPO, 'data', 'profile.local.json');
+export const INSTANCES_FILE = path.join('elements', 'instances.json');
+export const ELEMENTS_FLAG = 'elements';
+export const ELEMENTS_OVERLAY = 'ujwalam-elements/index.html';
+/** Functions the shared page can draw now (E1). The other element-* functions are planned. */
+export const RENDERABLE = Object.freeze({ 'element-counter-row': 'counter-row', 'element-social-bar': 'social-bar', 'element-text-label': 'text-label' });
+export const PLATFORMS = Object.freeze(['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x']);
+const ANCHORS = ['tl', 'tc', 'tr', 'cl', 'c', 'cr', 'bl', 'bc', 'br'];
+const MAX_INSTANCES = 64;
+const HANDLE_MAX = 60;
+
+const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
+const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** { functions: Map<id, fn>, presets: Map<id, preset>, style: schema } from registry/ (element-* only). */
+export function loadCatalogue(registryDir = REGISTRY_DIR) {
+  const functions = new Map();
+  const presets = new Map();
+  for (const f of readdirSync(path.join(registryDir, 'functions')).filter((x) => /^element-[a-z0-9-]+\.json$/.test(x))) {
+    const fn = readJson(path.join(registryDir, 'functions', f));
+    functions.set(fn.id, fn);
+  }
+  for (const f of readdirSync(path.join(registryDir, 'presets')).filter((x) => /^element-[a-z0-9-]+\.json$/.test(x))) {
+    const p = readJson(path.join(registryDir, 'presets', f));
+    if (functions.has(p.function)) presets.set(p.id, p);
+  }
+  const style = readJson(path.join(registryDir, 'schema', 'element-style.schema.json'));
+  return { functions, presets, style };
+}
+
+/** The catalogue as the studio lists it: renderable functions with their presets (names and ids only). */
+export function catalogueView(cat) {
+  return [...cat.functions.values()].map((fn) => ({
+    id: fn.id, name: fn.name, status: fn.status, ready: Object.hasOwn(RENDERABLE, fn.id),
+    presets: [...cat.presets.values()].filter((p) => p.function === fn.id).map((p) => ({ id: p.id, name: p.name })),
+  }));
+}
+
+// ---- params: merge, check, clamp ----------------------------------------------------------------------------------
+
+function merge(base, over) {
+  if (!isPlain(over)) return structuredClone(base);
+  const out = structuredClone(base ?? {});
+  for (const [k, v] of Object.entries(over)) out[k] = isPlain(v) && isPlain(out[k]) ? merge(out[k], v) : structuredClone(v);
+  return out;
+}
+
+/** A small checker for the schema subset the element manifests use (type, enum, const, min/max, length, items,
+ *  properties, required, additionalProperties false, $ref to the style schema). Returns a list of problems. */
+export function checkValue(schema, v, cat, p = '') {
+  const out = [];
+  if (!schema || typeof schema !== 'object') return out;
+  if (schema.$ref) return checkValue(schema.$ref === 'element-style.schema.json' ? cat.style : null, v, cat, p);
+  if (schema.enum && !schema.enum.includes(v)) { out.push(`${p || '/'} not one of ${schema.enum.join('|')}`); return out; }
+  const t = schema.type;
+  if (t === 'object' || schema.properties) {
+    if (!isPlain(v)) return [`${p || '/'} must be an object`];
+    for (const r of schema.required ?? []) if (!(r in v)) out.push(`${p}/${r} is required`);
+    for (const [k, x] of Object.entries(v)) {
+      const s = schema.properties?.[k];
+      if (!s) { if (schema.additionalProperties === false) out.push(`${p}/${k} is not allowed`); continue; }
+      out.push(...checkValue(s, x, cat, `${p}/${k}`));
+    }
+  } else if (t === 'array') {
+    if (!Array.isArray(v)) return [`${p} must be a list`];
+    if (schema.minItems !== undefined && v.length < schema.minItems) out.push(`${p} needs at least ${schema.minItems}`);
+    if (schema.maxItems !== undefined && v.length > schema.maxItems) out.push(`${p} has more than ${schema.maxItems}`);
+    if (schema.uniqueItems && new Set(v.map((x) => JSON.stringify(x))).size !== v.length) out.push(`${p} has repeats`);
+    v.forEach((x, i) => out.push(...checkValue(schema.items, x, cat, `${p}/${i}`)));
+  } else if (t === 'string') {
+    if (typeof v !== 'string') return [`${p} must be text`];
+    if (schema.minLength !== undefined && v.length < schema.minLength) out.push(`${p} is too short`);
+    if (schema.maxLength !== undefined && v.length > schema.maxLength) out.push(`${p} is too long`);
+  } else if (t === 'integer' || t === 'number') {
+    if (typeof v !== 'number' || !Number.isFinite(v) || (t === 'integer' && !Number.isInteger(v))) return [`${p} must be a number`];
+    if (schema.minimum !== undefined && v < schema.minimum) out.push(`${p} below ${schema.minimum}`);
+    if (schema.maximum !== undefined && v > schema.maximum) out.push(`${p} above ${schema.maximum}`);
+    if (schema.multipleOf && v % schema.multipleOf !== 0) out.push(`${p} not a multiple of ${schema.multipleOf}`);
+  } else if (t === 'boolean') {
+    if (typeof v !== 'boolean') return [`${p} must be true or false`];
+  }
+  return out;
+}
+
+/** Clamps every safeRanges key ("style.enterMs": [100, 550]) in place; a non-number takes the default. */
+function clampSafe(params, fn) {
+  for (const [key, [lo, hi]] of Object.entries(fn.params.safeRanges ?? {})) {
+    const parts = key.split('.');
+    let o = params;
+    let d = fn.params.defaults;
+    for (const k of parts.slice(0, -1)) { o = isPlain(o?.[k]) ? o[k] : null; d = d?.[k]; }
+    const last = parts.at(-1);
+    if (!o || !(last in o)) continue;
+    const v = o[last];
+    o[last] = typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : (d?.[last] ?? lo);
+  }
+  return params;
+}
+
+/** resolveParams(cat, instance) -> { params } | { error, problems? }. Merge, clamp, then check. */
+export function resolveParams(cat, inst) {
+  const fn = cat.functions.get(inst?.function);
+  if (!fn) return { error: 'unknown-function' };
+  if (!Object.hasOwn(RENDERABLE, fn.id)) return { error: 'not-ready' };
+  const preset = cat.presets.get(inst.preset);
+  if (!preset || preset.function !== fn.id) return { error: 'unknown-preset' };
+  const params = clampSafe(merge(merge(fn.params.defaults, preset.params), inst.overrides), fn);
+  const problems = checkValue(fn.params.schema, params, cat);
+  return problems.length ? { error: 'bad-params', problems: problems.slice(0, 8) } : { params };
+}
+
+// ---- instances ----------------------------------------------------------------------------------------------------
+
+/** Problems with an instances document (shape only; params are checked per element by resolveParams). */
+export function instancesProblems(doc) {
+  const out = [];
+  if (!isPlain(doc) || doc.version !== 1 || !Array.isArray(doc.elements)) return ['not an element instances document'];
+  if (doc.elements.length > MAX_INSTANCES) out.push(`more than ${MAX_INSTANCES} elements`);
+  const ids = new Set();
+  doc.elements.forEach((e, i) => {
+    const p = `elements[${i}]`;
+    if (!isPlain(e)) { out.push(`${p} must be an object`); return; }
+    for (const k of Object.keys(e)) if (!['id', 'function', 'preset', 'name', 'enabled', 'canvases', 'placements', 'overrides'].includes(k)) out.push(`${p}.${k} is not allowed`);
+    if (typeof e.id !== 'string' || !/^el-[a-z0-9]{4,16}$/.test(e.id)) out.push(`${p}.id`);
+    else if (ids.has(e.id)) out.push(`${p}.id repeats`); else ids.add(e.id);
+    if (typeof e.function !== 'string' || !/^element-[a-z0-9-]+$/.test(e.function)) out.push(`${p}.function`);
+    if (typeof e.preset !== 'string' || !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(e.preset)) out.push(`${p}.preset`);
+    if ('name' in e && (typeof e.name !== 'string' || e.name.length < 1 || e.name.length > 80)) out.push(`${p}.name`);
+    if ('enabled' in e && typeof e.enabled !== 'boolean') out.push(`${p}.enabled`);
+    if (!Array.isArray(e.canvases) || e.canvases.length < 1 || e.canvases.some((c) => c !== 'H' && c !== 'V') || new Set(e.canvases).size !== e.canvases.length) out.push(`${p}.canvases`);
+    if (!isPlain(e.placements) || Object.keys(e.placements).length < 1) out.push(`${p}.placements`);
+    else for (const [c, pl] of Object.entries(e.placements)) {
+      if (c !== 'H' && c !== 'V') { out.push(`${p}.placements.${c}`); continue; }
+      if (!isPlain(pl)) { out.push(`${p}.placements.${c}`); continue; }
+      for (const k of Object.keys(pl)) if (!['x', 'y', 'anchor', 'scale'].includes(k)) out.push(`${p}.placements.${c}.${k} is not allowed`);
+      for (const k of ['x', 'y']) if (typeof pl[k] !== 'number' || !(pl[k] >= 0 && pl[k] <= 1)) out.push(`${p}.placements.${c}.${k}`);
+      if ('anchor' in pl && !ANCHORS.includes(pl.anchor)) out.push(`${p}.placements.${c}.anchor`);
+      if ('scale' in pl && (typeof pl.scale !== 'number' || !(pl.scale >= 0.25 && pl.scale <= 4))) out.push(`${p}.placements.${c}.scale`);
+    }
+    if ('overrides' in e && !isPlain(e.overrides)) out.push(`${p}.overrides`);
+  });
+  return out;
+}
+
+export const emptyInstances = () => ({ version: 1, elements: [] });
+
+/** Default spot per function and canvas (fractions of the canvas, anchor). Proposed, UNVERIFIED on a real layout. */
+export const DEFAULT_PLACEMENT = Object.freeze({
+  'element-counter-row': { H: { x: 0.5, y: 0.01, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 } },
+  'element-social-bar': { H: { x: 0.5, y: 0.99, anchor: 'bc', scale: 1 }, V: { x: 0.5, y: 0.78, anchor: 'bc', scale: 1 } },
+  'element-text-label': { H: { x: 0.98, y: 0.12, anchor: 'tr', scale: 1 }, V: { x: 0.5, y: 0.14, anchor: 'tc', scale: 1 } },
+});
+
+/** Instances file in the data dir: read (a broken or missing file reads as empty), add, remove, set enabled. */
+export function createInstanceStore({ dataDir, catalogue } = {}) {
+  const file = dataDir ? path.join(dataDir, INSTANCES_FILE) : null;
+  const cat = () => catalogue ?? (catalogue = loadCatalogue());
+  function read() {
+    if (!file || !existsSync(file)) return emptyInstances();
+    try { const d = readJson(file); return instancesProblems(d).length ? emptyInstances() : d; } catch { return emptyInstances(); }
+  }
+  function write(doc) {
+    if (!file) throw new Error('no data dir');
+    const bad = instancesProblems(doc);
+    if (bad.length) throw new Error(`elements: ${bad[0]}`);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(`${file}.tmp`, `${JSON.stringify(doc, null, 2)}\n`);
+    renameSync(`${file}.tmp`, file);
+    return doc;
+  }
+  /** add({ function, preset, canvases, name?, overrides? }) -> { element } | { error, problems? } */
+  function add(p = {}) {
+    const canvases = Array.isArray(p.canvases) ? [...new Set(p.canvases)].filter((c) => c === 'H' || c === 'V') : [];
+    if (!canvases.length) return { error: 'bad-canvases' };
+    const doc = read();
+    if (doc.elements.length >= MAX_INSTANCES) return { error: 'too-many-elements' };
+    const base = DEFAULT_PLACEMENT[p.function] ?? { H: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 }, V: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 } };
+    const el = { id: `el-${randomBytes(4).toString('hex')}`, function: p.function, preset: p.preset, enabled: true, canvases,
+      placements: Object.fromEntries(canvases.map((c) => [c, { ...base[c] }])), ...(isPlain(p.overrides) ? { overrides: p.overrides } : {}) };
+    if (typeof p.name === 'string' && p.name.trim()) el.name = p.name.trim().slice(0, 80);
+    const r = resolveParams(cat(), el);
+    if (r.error) return r;
+    doc.elements.push(el);
+    write(doc);
+    return { element: el };
+  }
+  function remove(id) {
+    const doc = read();
+    const n = doc.elements.length;
+    doc.elements = doc.elements.filter((e) => e.id !== id);
+    if (doc.elements.length === n) return { error: 'unknown-element' };
+    write(doc);
+    return { ok: true };
+  }
+  function setEnabled(id, on) {
+    const doc = read();
+    const e = doc.elements.find((x) => x.id === id);
+    if (!e) return { error: 'unknown-element' };
+    e.enabled = on === true;
+    write(doc);
+    return { element: e };
+  }
+  return { file, read, write, add, remove, setEnabled };
+}
+
+// ---- profile handles ----------------------------------------------------------------------------------------------
+
+/** { <platform>: handle } from the local profile: handles.<p>, else links.<p>; placeholder or empty values are left out. */
+export function profileHandles(profile) {
+  const out = {};
+  for (const pl of PLATFORMS) {
+    const v = [profile?.handles?.[pl], profile?.links?.[pl]].find((x) => typeof x === 'string' && x.trim() && !/^<.*>$/.test(x.trim()));
+    if (v) out[pl] = v.trim().slice(0, HANDLE_MAX);
+  }
+  return out;
+}
+
+/** Reads the local profile (handles and links only); a missing or broken file reads as {}. */
+export function readProfileHandles(file = PROFILE_FILE) {
+  try { return profileHandles(readJson(file)); } catch { return {}; }
+}
+
+// ---- the page document ----------------------------------------------------------------------------------------------
+
+function countOf(counters, platform, counter) {
+  if (!counters || counters.on !== true || !isPlain(counters.counters)) return null;
+  const v = counters.counters[platform]?.[counter];
+  return Number.isInteger(v) && v >= 0 ? v : null;
+}
+
+/**
+ * elementsDoc({ catalogue, instances, canvas, handles, counters, on }) -> the JSON the element page draws.
+ * canvas: 'H' | 'V' (case-insensitive). counters: the /_ujwalam/counters.json body. on: flag `elements`.
+ * -> { on, canvas, elements: [{ id, kind, anchor, x, y, scale, style, items?, text?, missing?, noteText? }] }
+ * An element whose params do not check is left out (and counted in `skipped`), never drawn half.
+ */
+export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true }) {
+  const cv = String(canvas ?? '').toUpperCase();
+  if (cv !== 'H' && cv !== 'V') return { on: false, canvas: null, elements: [] };
+  if (!on) return { on: false, canvas: cv, elements: [] };
+  const elements = [];
+  let skipped = 0;
+  for (const inst of instances?.elements ?? []) {
+    if (inst.enabled === false || !inst.canvases?.includes(cv) || !inst.placements?.[cv]) continue;
+    const r = resolveParams(catalogue, inst);
+    if (r.error) { skipped += 1; continue; }
+    const pl = inst.placements[cv];
+    const kind = RENDERABLE[inst.function];
+    const el = { id: inst.id, kind, anchor: pl.anchor ?? 'tl', x: pl.x, y: pl.y, scale: pl.scale ?? 1, style: r.params.style };
+    if (kind === 'counter-row') {
+      el.missing = r.params.missing ?? 'note';
+      el.noteText = r.params.noteText ?? 'count not available';
+      el.items = r.params.items.map((it) => ({ platform: it.platform, label: it.label ?? '', noun: it.noun ?? '', value: countOf(counters, it.platform, it.counter) }));
+    } else if (kind === 'social-bar') {
+      el.items = r.params.platforms.filter((pl2) => handles[pl2]).map((pl2) => ({ platform: pl2, handle: `${r.params.prefix ?? ''}${handles[pl2]}` }));
+      if (!el.items.length) { skipped += 1; continue; }
+    } else {
+      el.text = r.params.text;
+    }
+    elements.push(el);
+  }
+  return { on: true, canvas: cv, elements, ...(skipped ? { skipped } : {}) };
+}
+
+// ---- the renderer layers in a project -------------------------------------------------------------------------------
+
+/** The query each canvas's element layer carries. */
+export const elementsQuery = (canvasId) => `canvas=${String(canvasId).toLowerCase()}`;
+
+/**
+ * ensureElementsLayers(doc, sceneId, canvases) -> { project, added: [layer] } with the project overlay entry for the
+ * element page and one browser layer per asked canvas ("Elements H", "Elements V") on top of the scene, each placed on
+ * its own canvas only at full size. The input is never changed; a layer that is already there is not added again.
+ */
+export function ensureElementsLayers(doc, sceneId, canvases, newId) {
+  const project = structuredClone(doc);
+  const scene = project.scenes.find((s) => s.id === sceneId);
+  if (!scene) return { error: 'unknown-scene' };
+  project.overlays ??= [];
+  let ov = project.overlays.find((o) => o.file?.base === 'overlays' && o.file?.rel === ELEMENTS_OVERLAY);
+  if (!ov) { ov = { id: newId('overlay'), name: 'Elements', file: { base: 'overlays', rel: ELEMENTS_OVERLAY } }; project.overlays.push(ov); }
+  const added = [];
+  for (const c of canvases.map((x) => String(x).toLowerCase())) {
+    const cdef = project.canvases.find((x) => x.id === c);
+    if (!cdef) continue;
+    const q = elementsQuery(c);
+    if (scene.layers.some((l) => l.type === 'browser' && l.source?.overlay === ov.id && l.source?.query === q)) continue;
+    if (scene.layers.length >= 64) return { error: 'too-many-layers' };
+    const layer = { id: newId('elements'), type: 'browser', name: `Elements ${c.toUpperCase()}`,
+      source: { overlay: ov.id, query: q, width: cdef.width, height: cdef.height },
+      placements: { [c]: { visible: true, x: 0, y: 0, width: cdef.width, height: cdef.height } } };
+    scene.layers.push(layer);
+    added.push(layer);
+  }
+  return { project, added };
+}
