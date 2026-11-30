@@ -124,6 +124,7 @@ import { loadFacebookAddon } from '../outputs/facebook.mjs';
 import { migrateLiveExtras } from './live-extras-migrate.mjs';
 import { migrateStreamSize } from './stream-size-migrate.mjs';
 import { createLagPause, LAG_PAUSE_REASON } from './lag-pause.mjs';
+import { createLogTail, createStreamQuality, STREAM_QUALITY_FLAG } from './stream-quality.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
 import { GUARD_ABORT_EXIT, LIVE_TEST_BUDGET, loadBudget, MAX_TEST_MINUTES, parseMinutes, parseSinkMinutes, runGuard } from './live-guard.mjs';
@@ -1293,10 +1294,13 @@ export async function main(argv = process.argv.slice(2)) {
   let updates = null; // LU5/LU7 update queue (services/supervisor/updates.mjs)
   let installChannel = null; // LU6 live install channel (services/supervisor/install-channel.mjs)
   let lagReset = null; // D454 review: ends a lag pause when the studio stops (set with the workers)
+  let hostLogFile = null; // D468: the running host's log file (the stream quality timeline reads its new lines)
+  let qualityEnd = () => {}; // D468: writes the stream quality report when the studio stops mid-stream
   // Ask the host to exit cleanly first (it closes previews and removes its discovery file), then kill what is left.
   const stopAll = async () => {
     stopping = true;
     try { lagReset?.(); } catch { /* the workers are stopped below anyway */ }
+    qualityEnd(); // D468: a stream cut by closing the studio still gets its quality report
     installChannel?.close();
     for (const l of updates?.close() ?? []) console.log(`[studio] ${l}`);
     recordClips?.stop();
@@ -1557,6 +1561,7 @@ export async function main(argv = process.argv.slice(2)) {
     const spawnHost = () => {
       removeStaleDiscovery(hostDiscovery);
       const hostLog = openHostLog(logsDir);
+      hostLogFile = hostLog.file;
       const { exe: runExe, args: runArgs, script } = hostRun;
       const child = spawn(script ? process.execPath : runExe, script ? [runExe, ...runArgs] : runArgs, {
         stdio: ['pipe', hostLog.fd, hostLog.fd], // stdin: the parent pipe (D234)
@@ -1660,6 +1665,7 @@ export async function main(argv = process.argv.slice(2)) {
     const lcView = { state: 'not-started', reason: 'the studio is starting', restarts: 0, maxRestarts: LIVE_CLIPPER_MAX_RESTARTS };
     let syncWorkers = () => {};
     let lagFeed = () => {}; // D454 lag pause (set up with the workers below)
+    let qualityFeed = () => {}; // D468 stream quality timeline (set up with the workers below)
     let lagPaused = () => false;
     // Start-up time (2026-11-19): the live clipper and the face worker (Python, GPU models) start WORKER_START_DELAY_MS
     // after this point, so they do not compete with the studio window opening. Neither is needed before Go live is
@@ -1692,6 +1698,36 @@ export async function main(argv = process.argv.slice(2)) {
       };
       lagPaused = () => lagPause?.paused() === true;
       lagReset = () => lagPause?.reset();
+      // D468 stream quality timeline (flag stream-quality, ON): while live, every sampleSec one row of counter deltas and
+      // load from host.status (+ overlay.stats for effects) and the new host log lines as events; a report at the end.
+      // Read-only RPCs with a short timeout, never awaited by this tick, one at a time; every error is dropped.
+      let quality = null;
+      try { quality = createStreamQuality({ dataDir, log: (l) => console.log(`[studio] ${l}`) }); } catch (e) { console.log(`[studio] stream quality off: ${String(e?.message ?? e).slice(0, 120)}`); }
+      const qualityTail = createLogTail();
+      let qualityBusy = false;
+      qualityEnd = () => { try { quality?.end(); } catch { /* closing anyway */ } };
+      qualityFeed = (st, at) => {
+        if (!quality || qualityBusy || !flagIsOn(STREAM_QUALITY_FLAG)) return;
+        if (!isLive(st) && !quality.active()) { qualityTail.reset(); return; }
+        if (isLive(st) && !quality.due(at)) return;
+        qualityBusy = true;
+        void (async () => {
+          let host = null; let overlay = null; let logLines = [];
+          if (isLive(st)) {
+            try {
+              const d = JSON.parse(readFileSync(hostDiscovery, 'utf8'));
+              const c = new HostClient({ port: d.port, token: hostToken, timeoutMs: 2000 });
+              host = await c.call('host.status').catch(() => null);
+              overlay = await c.call('overlay.stats').catch(() => null);
+            } catch { /* host restarting: counters only */ }
+            logLines = await qualityTail.read(hostLogFile, { fromEnd: !quality.active() }).catch(() => []);
+          }
+          const rc = recordClips?.state?.();
+          const state = { liveClipper: lcView.state, lagPaused: lagPaused(), clipJob: rc?.running ? `${rc.running.type ?? 'job'} ${rc.running.name ?? ''}`.trim() : null };
+          const r = quality.tick({ outputs: st, host, overlay, state, logLines }, at);
+          if (r?.ended) qualityTail.reset();
+        })().catch(() => {}).finally(() => { qualityBusy = false; });
+      };
       recordClips = createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), postChain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
  // D443 T2: AI post text after the stream (flags ai-post-text + local-ai-model)
         // The launcher's own profile (2026-11-20): an install keeps it in <install>/data, not beside the version's code,
@@ -1723,10 +1759,11 @@ export async function main(argv = process.argv.slice(2)) {
           // The host watch loop reads outputs.status every 2 s; a fresh answer from it is used (one call fewer).
           // Codex review: the clip queue gets the time of the answer, so a job never starts on an old status.
           const recent = hostSup?.recentSample?.(2500);
-          if (recent) { lagFeed(recent.outputs, recent.at); recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
+          if (recent) { lagFeed(recent.outputs, recent.at); qualityFeed(recent.outputs, recent.at); recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
           const d = JSON.parse(readFileSync(hostDiscovery, 'utf8'));
           const st = await new HostClient({ port: d.port, token: hostToken }).call('outputs.status');
           lagFeed(st, Date.now());
+          qualityFeed(st, Date.now());
           recordClips.feed(st, Date.now());
           syncWorkersWhenDue(st);
         } catch { // host restarting: next tick; a pause ends once no status came for 1.5 windows (D454 review)

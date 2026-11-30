@@ -3644,3 +3644,28 @@ User decision 2026-11-30: the same footage must stop repeating across uploads, i
 - Not routed through one allocator call: the types run as separate jobs at different times. Each job asks the same rule with the same ledger, and the job order is the fill order (live review: shorts, then montages and reels, then the long video; BeatDrop is a later job). BeatDrop picks single moments, not whole videos: its kills and moves never come from posted footage, are ordered by the same gain, and its calm shots and deliberate reuse take unused footage first, then the least used. The long video uses the same gain when it drops moments to fit, then the 30 % limit. The countdown reel is a compilation of finished clips by design and is left out of the rule (open question for the user).
 - Not covered: reels posted before the ledger existed (D3 backfill, not built). Until then the ledger only knows videos rendered from this version on.
 - Evidence: `docs/evidence/2026-11-30-no-repeated-footage.md`.
+
+## D468 — Stream quality timeline for every stream (2026-11-30)
+
+User request 2026-11-30: the streamer cannot notice stutter and nobody watches continuously, so stream quality must be
+measured objectively. The 28-30 Nov streams ended with 15 / 7.4 / 8.3 % render-lagged frames and 9-33 % encoder skips,
+known only as end-of-stream totals.
+
+1. `services/studio-ui/stream-quality.mjs`, fed by the launcher's 5 s clip tick (the same outputs.status the lag pause
+   reads; its `counters()` is reused, not duplicated). While any stream sink is live, one row every `sampleSec` (10 s)
+   with counter deltas (render lag, encoder skips per encoded video, network drops per stream output) and load from
+   `host.status` (gpuPct, encoderPct, encoderSessions, VRAM used, host CPU, fps). Read-only RPCs (host.status,
+   overlay.stats) with a 2 s timeout, one at a time, never awaited by the tick; every error is dropped. A counter that
+   goes down (host restart, retried output) counts from zero again (`reset` on the row).
+2. Events on the same clock: scene switches, replay (clip) saves and markers, audio source restarts, graphics watchdog
+   lines and device losses / stalls (host.status graphics counters), UI-thread stalls, effects fired (overlay.stats
+   `effects`, UNVERIFIED field), and launcher state changes (live clipper state, lag pause, running clip job). Log
+   events come from the new lines of the running host's log file (bounded async read, starting at the stream start).
+3. Files (local, gitignored): `<dataDir>/live/quality/<stamp>.jsonl`; at the end (not live for `endGraceSec`, or the
+   studio closing) `<stamp>.report.json` and `<stamp>.report.txt`: per-minute shares, worst 5 minutes with events within
+   60 s and the load, and a one-line verdict (smooth / some stutter / poor).
+4. Values in `data/outputs/guard/stream-quality.json` with source, status proposed: bad minute over 1 %, smooth up to
+   0.5 %, poor over 3 % for each share. UNVERIFIED on a real stream.
+5. Flag `stream-quality` ON by default (user rule: requested features ship ON); switches live.
+6. One-off reader `tools/stream-quality-log.mjs` for a finished host log. Findings for 2026-11-30:
+   `docs/evidence/2026-11-30-stream-quality-timeline.md`.
