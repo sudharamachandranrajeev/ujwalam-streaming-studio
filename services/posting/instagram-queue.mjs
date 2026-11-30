@@ -21,6 +21,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadLimits } from './index.mjs';
 import { IG_FLAG, InstagramError, loadIgConfig, metaErrorText, publishReel, reelCaption } from './instagram.mjs';
+import { allowedOnDay, nextSlot, onDay, pacingConfig } from './instagram-pacing.mjs';
+import { localDayKey } from './schedule.mjs';
 
 export const IG_QUEUE_NAME = 'instagram-queue.json';
 const SHORTS = 'youtube-shorts';
@@ -57,6 +59,7 @@ export const IG_REASON_TEXT = Object.freeze({
   'media-rejected': 'Instagram refused this video (format, size or shape); it is not tried again',
   'graph-transient': 'Waiting: Instagram had a temporary problem; trying again shortly',
   'container-gone': 'The Instagram upload expired; uploading it again',
+  'daily-count': "Waiting: today's number of Instagram posts is reached; the next one is planned for another time",
 });
 export const igReasonText = (code) => (code ? IG_REASON_TEXT[code] ?? `Instagram post failed (${String(code).slice(0, 40)})` : null);
 
@@ -74,6 +77,9 @@ export function createInstagramQueue(file, now = () => Date.now()) {
     items: () => Object.values(read().items),
     get: (id) => read().items[id] ?? null,
     lastPostedAt: () => read().lastPostedAt ?? null,
+    /** The account's own daily limit total, from the last successful limit read: { total, at } or null. */
+    live: () => read().live ?? null,
+    setLive(total, at) { const j = read(); j.live = { total, at }; write(j); },
     add(id, dueAt) {
       const j = read();
       if (Object.hasOwn(j.items, id)) return false;
@@ -126,20 +132,52 @@ export function createInstagramPoster(opts) {
   }
   const gap = () => { const g = opts.gapMs?.(); return Number.isFinite(g) && g > 0 ? g : 60 * 60 * 1000; };
 
-  /** Adds a job for each Shorts clip in the YouTube queue that has none (only while Instagram is wanted). -> added count. */
+  // 2026-11-30: the daily pacing block of instagram.json (3-6 a day, seeded). null = none configured (the old gap rule).
+  const cfgOf = () => { try { return opts.cfg ?? loadIgConfig(); } catch { return null; } };
+  function pacing() {
+    const c = cfgOf();
+    if (!c?.pacing) return null;
+    let seed = 0; try { seed = opts.seed?.() ?? 0; } catch { seed = 0; }
+    return { pc: pacingConfig(c.pacing, seed), reviveMs: Number.isInteger(c.pacing.reviveStuckAfterHours) ? c.pacing.reviveStuckAfterHours * 3600 * 1000 : null };
+  }
+  const LIVE_TOTAL_MS = 24 * 3600 * 1000;
+  const liveTotal = () => { const l = queue.live(); return l && Number.isInteger(l.total) && ms(l.at) !== null && nowMs() - ms(l.at) < LIVE_TOTAL_MS ? l.total : null; };
+  /** The time of every job that holds a place on a day (anything not dropped or failed): posted, else due. */
+  const takenTimes = () => queue.items().filter((i) => i.state !== 'dropped' && i.state !== 'failed').map((i) => ms(i.postedAt) ?? ms(i.dueAt)).filter((t) => t !== null);
+  /** The due time for one more job: the next seeded pacing slot, or the old rule (the gap after the latest job) with no pacing. */
+  function slotNow(p) {
+    const taken = takenTimes();
+    if (p) { const at = nextSlot({ taken, nowMs: nowMs(), pc: p.pc, liveTotal: liveTotal() }); if (at !== null) return at; }
+    return Math.max(nowMs(), taken.length ? Math.max(...taken) + gap() : nowMs());
+  }
+
+  /** Adds a job for each Shorts clip in the YouTube queue that has none (only while Instagram is wanted). -> added count.
+   *  Then a clip that failed for good as container-stuck gets its one fresh upload once reviveStuckAfterHours have passed. */
   async function sync(ytItems, store) {
     if ((await wants()) !== 'yes') return 0;
     let added = 0;
+    const p = pacing();
     const known = new Set(queue.items().map((i) => i.id));
     for (const it of ytItems) {
       if (known.has(it.id) || it.state === 'failed' || it.deleteState === 'deleted') continue;
       const post = store.get(it.id);
       if (!post || post.target !== SHORTS) continue;
-      const taken = queue.items().map((i) => ms(i.postedAt) ?? ms(i.dueAt)).filter((t) => t !== null);
-      const due = Math.max(nowMs(), taken.length ? Math.max(...taken) + gap() : nowMs());
-      if (queue.add(it.id, iso(due))) { added++; known.add(it.id); }
+      if (queue.add(it.id, iso(slotNow(p)))) { added++; known.add(it.id); }
     }
     if (added) log(`posting: ${added} clip(s) added to the Instagram queue`);
+    if (p?.reviveMs) {
+      let revived = 0;
+      const failedAt = (i) => ms(i.failedAt) ?? ms(i.updatedAt) ?? nowMs();
+      const stuck = queue.items().filter((i) => i.state === 'failed' && i.reason === 'container-stuck' && !i.revived && nowMs() - failedAt(i) >= p.reviveMs)
+        .sort((a, b) => failedAt(a) - failedAt(b));
+      for (const i of stuck) {
+        const post = store.get(i.id);
+        if (!post || (post.status !== 'approved' && post.status !== 'uploaded') || !store.media(i.id, 'video')) continue; // nothing left to upload again
+        queue.patch(i.id, { state: 'waiting', reason: 'container-stuck', attempts: 0, containerId: null, containerSince: null, nextAt: null, revived: true, dueAt: iso(slotNow(p)) });
+        revived++;
+      }
+      if (revived) log(`posting: ${revived} clip(s) whose Instagram upload never finished get one fresh upload`);
+    }
     return added;
   }
 
@@ -175,8 +213,18 @@ export function createInstagramPoster(opts) {
       // job cannot win every pass. Untried jobs go by dueAt; deferred ones by nextAt (the longest-waiting retry first).
       .sort((a, b) => (a.nextAt ? 1 : 0) - (b.nextAt ? 1 : 0) || (a.nextAt ? ms(a.nextAt) - ms(b.nextAt) : ms(a.dueAt) - ms(b.dueAt)));
     if (!due.length) return { skipped: 'none-due' };
+    const p = pacing();
     const last = ms(queue.lastPostedAt());
-    if (last !== null && t - last < gap()) return { skipped: 'gap' };
+    if (last !== null && t - last < (p ? p.pc.minGapMinutes * 60 * 1000 : gap())) return { skipped: 'gap' };
+    if (p) {
+      // the day's seeded count (never above the account's live limit total): a job due beyond it waits for its own later slot
+      const key = localDayKey(t, p.pc.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+      const posted = onDay(queue.items().filter((i) => i.state === 'done').map((i) => ms(i.postedAt)).filter((x) => x !== null), key, p.pc).length;
+      if (posted >= allowedOnDay(key, p.pc, liveTotal())) {
+        for (const i of due) if (i.reason !== 'daily-count') queue.patch(i.id, { reason: 'daily-count' });
+        return { skipped: 'daily-count' };
+      }
+    }
     const blocked = await opts.liveBlock();
     if (blocked) { const why = blocked === 'output-live' ? 'stream-live' : blocked; for (const i of due) if (i.reason !== why) queue.patch(i.id, { reason: why }); return { skipped: why }; }
     const job = due[0];
@@ -201,6 +249,7 @@ export function createInstagramPoster(opts) {
           if (b) throw new InstagramError(b === 'output-live' ? 'stream-live' : b, 'a stream is live or starting');
         } });
       const at = iso(nowMs());
+      if (Number.isInteger(r.total)) queue.setLive(r.total, at);
       queue.patch(job.id, { state: 'done', mediaId: r.mediaId, postedAt: at, reason: null, containerId: null, containerSince: null });
       log(`posting: posted 1 clip to Instagram${Number.isFinite(r.left) ? ` (${r.left} left in Instagram's 24 hours)` : ''}`);
       return { posted: job.id };
@@ -223,7 +272,8 @@ export function createInstagramPoster(opts) {
         else {
           const attempts = (job.attempts ?? 0) + 1;
           const drop = { attempts, containerId: null, containerSince: null };
-          if (attempts >= cfg.maxAttempts) queue.patch(job.id, { state: 'failed', reason: 'container-stuck', ...drop });
+          // one fresh upload only (sync revives it after reviveStuckAfterHours): a revived job that gets stuck again is final
+          if (attempts >= cfg.maxAttempts || job.revived) queue.patch(job.id, { state: 'failed', reason: 'container-stuck', failedAt: iso(nowMs()), ...drop });
           else later(cfg.retryMinutes * 60 * 1000 * 2 ** (attempts - 1), { reason: 'container-stuck', ...drop });
           log(`posting: Instagram: ${igReasonText('container-stuck')}`);
           return { skipped: 'container-stuck' };

@@ -10,6 +10,18 @@
   "retryMinutes": 30,
   "maxAttempts": 6,
   "stuckContainerMs": 7200000,
+  "pacing": {
+    "$comment": "Instagram daily pacing (user 2026-11-30: new reels go straight into the Instagram queue at 3-6 a day). Each local day gets a seeded random count of posts, postsPerDayMin..postsPerDayMax (seed = your schedule seed mixed with the word instagram), spread over windowStart..windowEnd at least minGapMinutes apart (services/posting/instagram-pacing.mjs, the same placement as the YouTube random-daily backlog, D403). Never more than the account's live content_publishing_limit total (read before every post; when that read fails, this count is the only cap). timeZone null = this PC's zone. reviveStuckAfterHours: a clip whose upload failed for good as container-stuck gets one fresh upload this many hours after it failed; a second stuck failure is final. All values are the user's request or agent defaults, 2026-11-30; the 90-minute gap, the window and the 24 hours are agent defaults.",
+    "postsPerDayMin": 3,
+    "postsPerDayMax": 6,
+    "windowStart": "09:00",
+    "windowEnd": "23:00",
+    "minGapMinutes": 90,
+    "timeZone": null,
+    "reviveStuckAfterHours": 24,
+    "source": "user 2026-11-30 (3-6 a day); content_publishing_limit: https://developers.facebook.com/documentation/instagram-platform/content-publishing (checked 2026-11-24)",
+    "checked": "2026-11-30"
+  },
   "source": "https://developers.facebook.com/documentation/instagram-platform/content-publishing (resumable Reels upload, status_code, media_publish, content_publishing_limit; checked 2026-11-24)",
   "checked": "2026-11-24",
   "status": "unverified"

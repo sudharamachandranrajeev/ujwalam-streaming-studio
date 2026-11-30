@@ -149,6 +149,45 @@ function packCredit(mm, cfg, repo = REPO) {
   const text = p.template.map((s) => s.replace(/\{(artist|title|link)\}/g, (_m, k) => v[k])).filter((s) => s.trim()).join('\n');
   return { use: 'credit', text };
 }
+/** services/clip/montage_music.py parse_ncs_name, same rule: the whole file name must be NCS's own yt-dlp name
+ *  '<Artist> - <Title> | [<Genre> | ]NCS - Copyright Free Music [<11-char id>].<ext>' (bar U+FF5C or |). -> {artist, title,
+ *  youtubeId} or null. Untrusted text: nothing is stripped or repaired; an unsafe or over-long part rejects the name. */
+export function parseNcsName(name, cfg = montageCfg()) {
+  const n = cfg?.ncsFilename;
+  if (!isPlain(n) || n.enabled !== true || typeof name !== 'string' || name.length > n.maxNameChars || CREDIT_BAD.test(name)) return null;
+  const ext = path.extname(name);
+  if (!cfg.extensions?.includes(ext.toLowerCase())) return null;
+  const stem = name.slice(0, name.length - ext.length);
+  const esc = n.marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`^([^|｜]+?) - ([^|｜]+?) [|｜] (?:([^|｜\\[\\]]+?) [|｜] )?${esc} \\[([A-Za-z0-9_-]{11})\\]$`, 'u').exec(stem);
+  if (!m) return null;
+  const artist = m[1].trim(); const title = m[2].trim(); const genre = (m[3] ?? '').trim();
+  const mx = cfg.credit.maxChars;
+  if (!artist || !title || [...artist].length > mx.artist || [...title].length > mx.title || [...genre].length > n.maxGenreChars) return null;
+  return { artist, title, youtubeId: m[4] };
+}
+const MUSIC_LIBRARY_CFG = path.join(REPO, 'data', 'clip', 'music-library.json');
+/**
+ * 2026-11-30: the resolver musicOf takes for a clip-look folder track (render record source 'folder' / 'user-folder' with the
+ * track id only). Looks the id up in the clip music library (read only), takes the real file's own name, and when that is
+ * an NCS name returns the same record a montage NCS track carries ({ library: 'ncs', origin: 'ncs-filename', trackId,
+ * credit }), so musicCredit adds the credit lines and the reel can post. Never from a stored credit: the name decides.
+ * null for anything else (a track not in the library, an unreadable library, a name that is not NCS's own).
+ */
+export function folderTrackResolver(dataDir, { cfg = montageCfg(), libCfg = readJson(MUSIC_LIBRARY_CFG) } = {}) {
+  if (typeof dataDir !== 'string' || !dataDir || !isPlain(cfg?.ncsFilename) || typeof libCfg?.library !== 'string') return () => null;
+  let tracks = null;
+  return (id) => {
+    if (typeof id !== 'string' || !/^[0-9a-f]{8,64}$/.test(id)) return null;
+    tracks ??= (() => { const j = readJson(path.join(dataDir, ...libCfg.library.split('/'))); return Array.isArray(j?.tracks) ? j.tracks : []; })();
+    const t = tracks.find((x) => isPlain(x) && x.id === id);
+    if (!t || typeof t.file !== 'string') return null;
+    const ncs = parseNcsName(path.win32.basename(t.file), cfg);
+    if (!ncs) return null;
+    const n = cfg.ncsFilename;
+    return { library: cfg.library, origin: n.source, trackId: id, credit: { artist: ncs.artist, title: ncs.title, line: n.line, link: n.linkPrefix + ncs.youtubeId } };
+  };
+}
 /**
  * Codex BD review: a clip row's music, from the render's own record (row.music: clip_publish.py music_provenance, in
  * uploads.json or the <video>.music.json sidecar a clips-folder scan reads), as musicCredit's input. Made-here music
@@ -157,7 +196,7 @@ function packCredit(mm, cfg, repo = REPO) {
  * -> { library: null } (render only); an unknown record -> 'unknown' (held). A row with no record (rendered before
  * records were kept), of any kind: made here (postable) when legacyMadeHere (see legacyMadeHere), else 'unknown'.
  */
-export function musicOf(row, { legacyMadeHere = false } = {}) {
+export function musicOf(row, { legacyMadeHere = false, folderTrack = null } = {}) {
   if (!isPlain(row)) return 'unknown';
   if (row.montageMusic !== undefined) return row.montageMusic;
   const m = row.music;
@@ -166,7 +205,12 @@ export function musicOf(row, { legacyMadeHere = false } = {}) {
   if (m.source === 'generated' || m.source === 'none') return undefined;
   if (m.source === 'ncs') return { library: 'ncs', trackId: m.trackId, credit: m.credit ?? null };
   if (m.source === 'ncs-filename') return { library: 'ncs', origin: 'ncs-filename', trackId: m.trackId, credit: m.credit ?? null };
-  if (m.source === 'user-folder') return { library: null };
+  if (m.source === 'user-folder') {
+    // 2026-11-30: a clip-look folder track whose own file name is an NCS name is credited from that name, as a montage
+    // track already was (D417). Anything else in the folder stays render only.
+    const ncs = typeof folderTrack === 'function' && typeof m.track === 'string' ? folderTrack(m.track) : null;
+    return ncs ?? { library: null };
+  }
   if (m.source === 'pack') return { library: 'pack', trackId: m.trackId, credit: m.credit ?? null };
   return 'unknown';
 }
