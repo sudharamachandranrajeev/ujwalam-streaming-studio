@@ -156,6 +156,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/InspectorPanel.qml
 		qml/OutputsPanel.qml
 		qml/BotsPanel.qml
+		qml/ElementsPanel.qml
 		qml/TransitionsPanel.qml
 		qml/Guide.qml
 		qml/GuideBubble.qml

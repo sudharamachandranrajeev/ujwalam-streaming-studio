@@ -111,6 +111,19 @@ QString QmlApi::openLink(const QString &url) const
 	return QDesktopServices::openUrl(u) ? QStringLiteral("opened") : QStringLiteral("failed");
 }
 
+QString QmlApi::openElementsPreview(const QString &url) const
+{
+	const QUrl u(url, QUrl::StrictMode);
+	const QString q = u.query(QUrl::FullyEncoded);
+	if (!u.isValid() || u.scheme() != QStringLiteral("http") || u.host() != QStringLiteral("127.0.0.1") || u.port() < 1 ||
+	    u.path() != QStringLiteral("/overlays/ujwalam-elements/index.html") || !u.userInfo().isEmpty() || u.hasFragment() ||
+	    (q != QStringLiteral("canvas=h&preview=1") && q != QStringLiteral("canvas=v&preview=1")))
+		return QStringLiteral("refused");
+	if (qEnvironmentVariable("UJWALAM_HEADLESS") == QStringLiteral("1")) // tests: no browser ever opens
+		return QStringLiteral("headless");
+	return QDesktopServices::openUrl(u) ? QStringLiteral("opened") : QStringLiteral("failed");
+}
+
 QString QmlApi::chooseColour(const QString &start) const
 {
 	if (qEnvironmentVariable("UJWALAM_HEADLESS") == QStringLiteral("1"))

@@ -39,6 +39,10 @@ public:
 	// Report a problem: opens an https://github.com/ link in the browser (the widget report()'s check); anything else is
 	// refused. "opened", "refused", "failed", or "headless" (test mode: checked, never opened).
 	Q_INVOKABLE QString openLink(const QString &url) const;
+	// Elements panel (E4): opens the element page preview in the browser. Only
+	// http://127.0.0.1:<port>/overlays/ujwalam-elements/index.html?canvas=h|v&preview=1; anything else is refused.
+	// "opened", "refused", "failed", or "headless" (test mode: checked, never opened).
+	Q_INVOKABLE QString openElementsPreview(const QString &url) const;
 	// The Look panel (D290): the effect types from fx_types.h, as {type, label, group, params: [{key, label, colour, lo, hi,
 	// def, step, dec, cdef}]}. The same table the widget studio builds its Look cards from.
 	Q_INVOKABLE QVariantList fxTypes() const;

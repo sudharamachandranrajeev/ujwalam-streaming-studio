@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Elements box (flag elements, D463, phase 6f E4): add on-stream elements (counters, socials, labels, calls to
+// action, stickers, image badges) to H, V or both, pick a style with its preview, switch each one on or off per canvas,
+// edit its words, chat command, timing and rotation group (Save / Discard), import an image from the assets folder, and
+// open the live preview of the element page in the browser (preview=1). Every action runs on its click (D332): no typed
+// words, no "are you sure". What the server says ("Added layer Elements H to scene Main.") is shown as it is.
+import QtQuick
+import QtQuick.Controls.Basic
+import Ujwalam.Core
+
+UPanel {
+    id: panel
+    objectName: "elementsPanel"
+    required property var store
+    title: "Elements"
+    visible: store.flags["elements"] === true
+    implicitHeight: visible ? body.implicitHeight + 56 : 0
+
+    property var catalogue: []
+    property var elements: []
+    property var handles: []
+    property var images: []
+    property var assetImages: []
+    property var previewUrls: null
+    property string error: ""
+    property string note: ""
+    property var emptyCanvases: []      // canvases whose element layer is empty (Remove layer is offered)
+    property string lastPreview: ""     // what the last preview click did (opened / refused / headless ...)
+    property var drafts: ({})           // id -> unsaved edits { preset, text, subtext, command, every, for, group, image }
+    property string editing: ""         // id whose editor is open
+    property int gen: 0
+    property int reads: 0
+
+    // Add form
+    property string addFn: ""
+    property string addPreset: ""
+
+    onVisibleChanged: reads = 0
+    Connections {
+        target: panel.store
+        function onFlagsRead() { if (panel.visible && panel.reads++ % 10 === 0) panel.load() }
+    }
+
+    readonly property var readyTypes: catalogue.filter((f) => f.ready === true)
+    function fnOf(id) { for (const f of catalogue) if (f.id === id) return f; return null }
+    function presetOf(fnId, pid) { const f = fnOf(fnId); if (!f) return null; for (const p of f.presets) if (p.id === pid) return p; return null }
+    function typeName(fnId) { const f = fnOf(fnId); return f ? f.name : fnId }
+    function presetName(fnId, pid) { const p = presetOf(fnId, pid); return p ? p.name : pid }
+
+    function load() {
+        const g = ++gen;
+        Api.get("ui/api/elements", (ok, b, err) => {
+            if (g !== gen) return;
+            error = ok ? "" : "Elements: " + err;
+            if (!ok) return;
+            catalogue = Array.isArray(b.catalogue) ? b.catalogue : [];
+            elements = Array.isArray(b.elements) ? b.elements : [];
+            handles = Array.isArray(b.handles) ? b.handles : [];
+            images = Array.isArray(b.images) ? b.images : [];
+            assetImages = Array.isArray(b.assetImages) ? b.assetImages : [];
+            previewUrls = b.previewUrls || null;
+            if (addFn === "" && readyTypes.length) { addFn = readyTypes[0].id; addPreset = readyTypes[0].presets.length ? readyTypes[0].presets[0].id : "" }
+        });
+    }
+    function say(r, okText) {
+        const n = r && r.layers && r.layers.note ? r.layers.note : "";
+        note = n !== "" ? n : okText;
+    }
+    function errText(err, r) { return "Not done: " + (r && r.error ? r.error : err) }
+
+    // ---- actions (each on its click) ----
+    function add(canvases) {
+        if (addFn === "" || addPreset === "") return false;
+        Api.post("ui/api/elements/add", { function: addFn, preset: addPreset, canvases: canvases }, (ok, r, err) => {
+            if (!ok) note = errText(err, r);
+            else say(r, "Added " + typeName(addFn) + " to " + canvases.join(" and ") + ".");
+            load();
+        });
+        return true;
+    }
+    function remove(el) {
+        Api.post("ui/api/elements/remove", { id: el.id }, (ok, r, err) => {
+            if (!ok) { note = errText(err, r); load(); return }
+            emptyCanvases = Array.isArray(r.emptyCanvases) ? r.emptyCanvases : [];
+            note = r.layers && r.layers.note ? r.layers.note : "Removed " + typeName(el.function) + ".";
+            if (editing === el.id) editing = "";
+            load();
+        });
+    }
+    function removeLayers() {
+        if (!emptyCanvases.length) return false;
+        Api.post("ui/api/elements/remove-layers", { canvases: emptyCanvases }, (ok, r, err) => {
+            if (!ok) note = errText(err, r);
+            else note = r.layers && r.layers.note ? r.layers.note : "No layer to remove.";
+            emptyCanvases = [];
+        });
+        return true;
+    }
+    function setEnabled(el, on) {
+        Api.post("ui/api/elements/enable", { id: el.id, on: on }, (ok, r, err) => {
+            note = ok ? (typeName(el.function) + (on ? " is shown." : " is hidden.")) : errText(err, r);
+            load();
+        });
+    }
+    function setCanvases(el, cv) {
+        if (!cv.length) { note = "An element stays on at least one canvas. Remove it to take it off both."; return }
+        Api.post("ui/api/elements/update", { id: el.id, canvases: cv }, (ok, r, err) => {
+            if (!ok) note = errText(err, r);
+            else say(r, typeName(el.function) + " is on " + cv.join(" and ") + ".");
+            load();
+        });
+    }
+    function draftOf(el) {
+        const d = drafts[el.id];
+        if (d) return d;
+        const o = el.overrides || {};
+        const p = presetOf(el.function, el.preset);
+        const base = p ? p.params : {};
+        const v = (k) => o[k] !== undefined ? o[k] : base[k];
+        return { preset: el.preset, text: v("text") ?? "", subtext: v("subtext") ?? "", command: v("command") ?? "",
+                 every: Math.round((v("showEverySec") ?? 0) / 60), forSec: v("showForSec") ?? 8, group: el.group || "", image: v("image") ?? "" };
+    }
+    function setDraft(el, key, value) {
+        const d = Object.assign({}, draftOf(el));
+        d[key] = value;
+        const all = Object.assign({}, drafts);
+        all[el.id] = d;
+        drafts = all;
+    }
+    function dirty(el) { return drafts[el.id] !== undefined }
+    function discard(el) { const all = Object.assign({}, drafts); delete all[el.id]; drafts = all; note = "Changes discarded." }
+    function save(el) {
+        const d = drafts[el.id];
+        if (!d) return false;
+        const f = fnOf(el.function);
+        const ed = f ? f.editable : [];
+        const o = Object.assign({}, el.overrides || {});
+        if (ed.indexOf("text") >= 0) o.text = d.text;
+        if (ed.indexOf("subtext") >= 0) o.subtext = d.subtext;
+        if (ed.indexOf("command") >= 0 && d.command !== "") o.command = d.command;
+        if (ed.indexOf("showEverySec") >= 0) o.showEverySec = Math.max(0, d.every) * 60;
+        if (ed.indexOf("showForSec") >= 0) o.showForSec = d.forSec;
+        if (ed.indexOf("image") >= 0 && d.image !== "") o.image = d.image;
+        // a value equal to the style's own is not an override
+        const p = presetOf(el.function, d.preset);
+        if (p) for (const k of Object.keys(o)) if (JSON.stringify(p.params[k]) === JSON.stringify(o[k])) delete o[k];
+        Api.post("ui/api/elements/update", { id: el.id, preset: d.preset, overrides: o, group: d.group }, (ok, r, err) => {
+            if (!ok) { note = errText(err, r); return }
+            const all = Object.assign({}, drafts); delete all[el.id]; drafts = all;
+            note = "Saved " + typeName(el.function) + ".";
+            load();
+        });
+        return true;
+    }
+    function importImage(rel) {
+        Api.post("ui/api/elements/import-image", { rel: rel }, (ok, r, err) => {
+            note = ok ? "Copied " + rel + " into the element images (the original stays where it is)." : errText(err, r);
+            load();
+        });
+    }
+    function openPreview(cv) {
+        if (!previewUrls || !previewUrls[cv]) { lastPreview = "no-overlay"; note = "The preview needs the studio engine running."; return false }
+        lastPreview = Api.openElementsPreview(previewUrls[cv]);
+        note = lastPreview === "opened" || lastPreview === "headless" ? "Preview of " + cv + " opened in the browser (missing counts show a note there only)." : "The preview could not be opened.";
+        return true;
+    }
+
+    // ---- probe (tests) ----
+    function probe() {
+        const els = [];
+        for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {} });
+        return { shown: visible, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
+                 removeLayerOffered: removeLayerBtn.visible, previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
+    }
+    // elements-type:<fn>, elements-style:<preset>, elements-add:H|V|both, elements-remove:<i>, elements-enable:<i>:on|off,
+    // elements-canvas:<i>:H|V|both, elements-edit:<i>:<key>=<value>, elements-save:<i>, elements-discard:<i>,
+    // elements-removelayer, elements-preview:H|V, elements-import:<rel>
+    function probeAction(a) {
+        if (!visible) return false;
+        const p = String(a).split(":");
+        const el = (i) => elements[parseInt(i, 10)] || null;
+        switch (p[0]) {
+        case "elements-type": { const f = fnOf(p[1]); if (!f || !f.ready) return false; addFn = f.id; addPreset = f.presets.length ? f.presets[0].id : ""; return true }
+        case "elements-style": { if (!presetOf(addFn, p[1])) return false; addPreset = p[1]; return true }
+        case "elements-add": { const b = p[1] === "H" ? addH : p[1] === "V" ? addV : p[1] === "both" ? addBoth : null; if (!b || !b.enabled) return false; b.clicked(); return true }
+        case "elements-remove": { const e = el(p[1]); if (!e) return false; remove(e); return true }
+        case "elements-enable": { const e = el(p[1]); if (!e) return false; setEnabled(e, p[2] === "on"); return true }
+        case "elements-canvas": { const e = el(p[1]); if (!e) return false; setCanvases(e, p[2] === "both" ? ["H", "V"] : [p[2]]); return true }
+        case "elements-edit": {
+            const e = el(p[1]); if (!e) return false;
+            const kv = p.slice(2).join(":"); const i = kv.indexOf("="); if (i < 1) return false;
+            const k = kv.slice(0, i), v = kv.slice(i + 1);
+            setDraft(e, k, k === "every" || k === "forSec" ? parseInt(v, 10) : v);
+            return true
+        }
+        case "elements-save": { const e = el(p[1]); return e ? save(e) : false }
+        case "elements-discard": { const e = el(p[1]); if (!e || !dirty(e)) return false; discard(e); return true }
+        case "elements-removelayer": { if (!removeLayerBtn.visible) return false; removeLayerBtn.clicked(); return true }
+        case "elements-preview": return openPreview(p[1]);
+        case "elements-import": { if (assetImages.indexOf(p.slice(1).join(":")) < 0) return false; importImage(p.slice(1).join(":")); return true }
+        }
+        return false;
+    }
+
+    // ---- a small native style preview (the real look is in the browser preview) ----
+    component StylePreview: Rectangle {
+        id: sp
+        property var fnInfo: null
+        property var params: ({})
+        readonly property var st: params && params.style ? params.style : ({})
+        readonly property string kind: fnInfo ? String(fnInfo.kind || "") : ""
+        function sample() {
+            const p = params || {};
+            if (kind === "counter-row") return "Twitch 339 Followers";
+            if (kind === "social-bar") return "@your-handle";
+            if (kind === "image-badge") return "Your image";
+            let t = String(p.text || fnInfo && fnInfo.name || "");
+            return t.split("{command}").join(String(p.command || "!confetti"));
+        }
+        width: parent ? parent.width : 200
+        height: 44
+        radius: st.shape === "pill" ? height / 2 : Math.min(12, st.radiusPx || 0)
+        color: st.background === "solid" ? Theme.c.accent : st.background === "glass" ? Theme.c.panel : Theme.c.field
+        border.width: 1
+        border.color: Theme.c.border
+        Text {
+            anchors { fill: parent; leftMargin: Theme.sp.m; rightMargin: Theme.sp.m }
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            text: { const s = sp.sample(); return sp.st.upper === true ? s.toUpperCase() : s }
+            color: sp.st.background === "solid" ? Theme.c.onAccent : sp.st.colourMode === "mono" ? Theme.c.muted : Theme.c.text
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.body
+            font.weight: Math.max(100, Math.min(900, sp.st.weight || 700))
+            font.italic: sp.st.italic === true
+            style: (sp.st.outlinePx || 0) > 0 ? Text.Outline : Text.Normal
+            styleColor: Theme.c.bg
+        }
+    }
+
+    Column {
+        id: body
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        spacing: Theme.sp.s
+
+        Text {
+            visible: panel.error !== ""
+            width: body.width
+            text: panel.error
+            wrapMode: Text.Wrap
+            color: Theme.c.danger
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.small
+        }
+
+        // ---- add ----
+        Text { text: "Add an element"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body; font.bold: true }
+        UCombo {
+            id: typeBox
+            objectName: "elementsType"
+            width: body.width
+            label: "Element type"
+            model: panel.readyTypes.map((f) => ({ value: f.id, text: f.name }))
+            Component.onCompleted: pick(panel.addFn)
+            onModelChanged: pick(panel.addFn)
+            onChose: (v) => { panel.addFn = v; const f = panel.fnOf(v); panel.addPreset = f && f.presets.length ? f.presets[0].id : "" }
+        }
+        Text {
+            width: body.width
+            text: "Pick a style. The preview shows its font and shape; the real look opens with Preview H or Preview V."
+            wrapMode: Text.Wrap
+            color: Theme.c.muted
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.caption
+        }
+        // every style of the chosen type, each with its own preview; the chosen one has the accent edge
+        Column {
+            width: body.width
+            spacing: Theme.sp.xs
+            Repeater {
+                id: previewRep
+                model: { const f = panel.fnOf(panel.addFn); return f ? f.presets : [] }
+                delegate: Item {
+                    id: pr
+                    required property var modelData
+                    width: body.width
+                    height: 44
+                    objectName: "elementsStyle:" + modelData.id
+                    StylePreview { fnInfo: panel.fnOf(panel.addFn); params: pr.modelData.params; width: pr.width - 120; anchors.left: parent.left
+                        border.color: panel.addPreset === pr.modelData.id ? Theme.c.accent : Theme.c.border; border.width: panel.addPreset === pr.modelData.id ? 2 : 1 }
+                    UToggle {
+                        checkable: false
+                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        width: 112
+                        text: panel.addPreset === pr.modelData.id ? "Chosen" : "Choose"
+                        checked: panel.addPreset === pr.modelData.id
+                        onClicked: panel.addPreset = pr.modelData.id
+                    }
+                }
+            }
+        }
+        Row {
+            spacing: Theme.sp.s
+            UButton { id: addH; objectName: "elementsAddH"; text: "Add to H"; enabled: panel.addPreset !== ""; onClicked: panel.add(["H"]) }
+            UButton { id: addV; objectName: "elementsAddV"; text: "Add to V"; enabled: panel.addPreset !== ""; onClicked: panel.add(["V"]) }
+            UButton { id: addBoth; objectName: "elementsAddBoth"; kind: "primary"; text: "Add to both"; enabled: panel.addPreset !== ""; onClicked: panel.add(["H", "V"]) }
+        }
+
+        // ---- what the last click did ----
+        Text {
+            objectName: "elementsNote"
+            width: body.width
+            visible: panel.note !== ""
+            text: panel.note
+            wrapMode: Text.Wrap
+            color: Theme.c.text
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.small
+        }
+        UButton {
+            id: removeLayerBtn
+            objectName: "elementsRemoveLayer"
+            visible: panel.emptyCanvases.length > 0
+            text: "Remove layer Elements " + panel.emptyCanvases.join(" and ")
+            onClicked: panel.removeLayers()
+        }
+
+        // ---- preview ----
+        Row {
+            spacing: Theme.sp.s
+            UButton { objectName: "elementsPreviewH"; text: "Preview H"; enabled: panel.previewUrls !== null; onClicked: panel.openPreview("H") }
+            UButton { objectName: "elementsPreviewV"; text: "Preview V"; enabled: panel.previewUrls !== null; onClicked: panel.openPreview("V") }
+        }
+
+        // ---- on the canvases ----
+        Text { text: panel.elements.length ? "On your canvases" : "No elements yet."; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body; font.bold: true }
+        Repeater {
+            id: rows
+            model: panel.elements
+            delegate: Column {
+                id: row
+                required property var modelData
+                required property int index
+                readonly property var el: modelData
+                readonly property var fn: panel.fnOf(el.function)
+                readonly property var d: panel.drafts[el.id] !== undefined ? panel.drafts[el.id] : panel.draftOf(el)
+                readonly property bool open: panel.editing === el.id
+                objectName: "elementRow:" + index
+                width: body.width
+                spacing: Theme.sp.xs
+                Text {
+                    width: row.width
+                    text: panel.typeName(row.el.function) + " - " + panel.presetName(row.el.function, row.el.preset) + (row.el.group ? " (takes turns in " + row.el.group + ")" : "")
+                    wrapMode: Text.Wrap
+                    color: Theme.c.text
+                    font.family: Theme.family
+                    font.pixelSize: Theme.ty.small
+                }
+                Row {
+                    spacing: Theme.sp.s
+                    UToggle { checkable: false; text: "H"; checked: row.el.canvases.indexOf("H") >= 0; onClicked: panel.setCanvases(row.el, (row.el.canvases.indexOf("H") >= 0 ? [] : ["H"]).concat(row.el.canvases.filter((c) => c === "V"))) }
+                    UToggle { checkable: false; text: "V"; checked: row.el.canvases.indexOf("V") >= 0; onClicked: panel.setCanvases(row.el, row.el.canvases.filter((c) => c === "H").concat(row.el.canvases.indexOf("V") >= 0 ? [] : ["V"])) }
+                    UToggle { checkable: false; text: row.el.enabled !== false ? "Shown" : "Hidden"; checked: row.el.enabled !== false; onClicked: panel.setEnabled(row.el, row.el.enabled === false) }
+                    UToggle { checkable: false; text: row.open ? "Close" : "Edit"; checked: row.open; onClicked: panel.editing = row.open ? "" : row.el.id }
+                    UButton { text: "Remove"; kind: "danger"; onClicked: panel.remove(row.el) }
+                }
+                // the editor (opens below its row on the Edit click)
+                Column {
+                    visible: row.open
+                    width: row.width
+                    spacing: Theme.sp.xs
+                    UCombo {
+                        width: row.width
+                        label: "Style"
+                        model: row.fn ? row.fn.presets.map((p) => ({ value: p.id, text: p.name })) : []
+                        Component.onCompleted: pick(row.d.preset)
+                        onChose: (v) => panel.setDraft(row.el, "preset", v)
+                    }
+                    StylePreview { fnInfo: row.fn; params: { const p = panel.presetOf(row.el.function, row.d.preset); return Object.assign({}, p ? p.params : {}, { text: row.d.text, command: row.d.command }) } }
+                    UField { visible: row.fn && row.fn.editable.indexOf("text") >= 0; width: row.width; label: "Words"; placeholderText: "Words on screen"; text: row.d.text; onTextEdited: panel.setDraft(row.el, "text", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("subtext") >= 0; width: row.width; label: "Second line"; placeholderText: "Second line"; text: row.d.subtext; onTextEdited: panel.setDraft(row.el, "subtext", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("command") >= 0; width: row.width; label: "Chat command"; placeholderText: "Chat command, like !confetti"; text: row.d.command; onTextEdited: panel.setDraft(row.el, "command", text) }
+                    Row {
+                        visible: row.fn && row.fn.editable.indexOf("showEverySec") >= 0
+                        spacing: Theme.sp.s
+                        Text { text: "Show every"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                        USpin { from: 0; to: 60; suffix: " min"; label: "Show every (minutes, 0 = always)"; value: row.d.every; onValueModified: panel.setDraft(row.el, "every", value) }
+                        Text { text: "for"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                        USpin { from: 3; to: 60; suffix: " s"; label: "Show for (seconds)"; value: row.d.forSec; onValueModified: panel.setDraft(row.el, "forSec", value) }
+                    }
+                    UField { width: row.width; label: "Rotation group"; placeholderText: "Rotation group (same name = take turns)"; text: row.d.group; onTextEdited: panel.setDraft(row.el, "group", text.toLowerCase()) }
+                    UCombo {
+                        visible: row.fn && row.fn.editable.indexOf("image") >= 0
+                        width: row.width
+                        label: "Image"
+                        model: panel.images.map((n) => ({ value: n, text: n }))
+                        Component.onCompleted: pick(row.d.image)
+                        onChose: (v) => panel.setDraft(row.el, "image", v)
+                    }
+                    UCombo {
+                        visible: row.fn && row.fn.editable.indexOf("image") >= 0 && panel.assetImages.length > 0
+                        width: row.width
+                        label: "Copy an image from your assets folder"
+                        displayText: "Copy an image from your assets folder"
+                        model: panel.assetImages.map((n) => ({ value: n, text: n }))
+                        onChose: (v) => panel.importImage(v)
+                    }
+                    Text {
+                        visible: row.fn && row.fn.kind === "social-bar"
+                        width: row.width
+                        text: panel.handles.length ? "Handles come from your profile: " + panel.handles.join(", ") + "." : "No handles in your profile yet, so the bar stays empty."
+                        wrapMode: Text.Wrap
+                        color: Theme.c.muted
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.caption
+                    }
+                    Row {
+                        spacing: Theme.sp.s
+                        UButton { kind: "primary"; text: "Save"; enabled: panel.dirty(row.el); onClicked: panel.save(row.el) }
+                        UButton { text: "Discard"; enabled: panel.dirty(row.el); onClicked: panel.discard(row.el) }
+                    }
+                }
+            }
+        }
+    }
+}

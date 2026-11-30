@@ -827,3 +827,55 @@ test('E3 review: at startup a timed element waits one showEverySec; the clock mo
   assert.equal(sch.stats().shown, 1);
   c.advance(3_600_000); assert.equal(sch.stats().shown, 1, 'no poll, no shows');
 });
+
+// ---- E4: studio panel routes ------------------------------------------------------------------------------------------
+
+test('E4 routes: update (preset, overrides, group, canvases) saves only what resolves; a new canvas gets its layer', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-e4-'));
+  const ensured = [];
+  try {
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({ twitch: 'x' }), ensureLayers: async (c) => { ensured.push(c); return { added: c.length, note: `Added layer Elements ${c.join(' and ')} to scene Main.` }; } }));
+    const a = await call('POST', '/ui/api/elements/add', { function: 'element-cta-pill', preset: 'element-cta-classic-pill', canvases: ['H'], group: 'promo' });
+    assert.equal(a.status, 200);
+    assert.equal(a.j.element.group, 'promo');
+    const id = a.j.element.id;
+    const u = await call('POST', '/ui/api/elements/update', { id, preset: 'element-cta-dark-glass', overrides: { text: 'Join in', showEverySec: 300 }, canvases: ['H', 'V'], group: '' });
+    assert.equal(u.status, 200, JSON.stringify(u.j));
+    assert.equal(u.j.element.preset, 'element-cta-dark-glass');
+    assert.equal(u.j.element.group, undefined, "'' clears the group");
+    assert.deepEqual(u.j.element.canvases, ['H', 'V']);
+    assert.ok(u.j.element.placements.V, 'new canvas: default spot');
+    assert.deepEqual(ensured.at(-1), ['V'], 'only the new canvas gets a layer');
+    assert.equal(u.j.layers.note, 'Added layer Elements V to scene Main.');
+    assert.equal((await call('POST', '/ui/api/elements/update', { id, preset: 'element-nope' })).status, 409);
+    assert.equal((await call('POST', '/ui/api/elements/update', { id, group: 'Bad Group' })).status, 409);
+    assert.equal((await call('POST', '/ui/api/elements/update', { id, evil: 1 })).status, 400);
+    assert.equal((await call('POST', '/ui/api/elements/update', { id: 'el-none0000' })).status, 404);
+    const g = await call('GET', '/ui/api/elements', {});
+    assert.equal(g.j.elements[0].preset, 'element-cta-dark-glass');
+    assert.equal(g.j.elements[0].overrides.text, 'Join in');
+    const fn = g.j.catalogue.find((f) => f.id === 'element-cta-pill');
+    assert.ok(fn.editable.includes('text') && fn.editable.includes('showEverySec'));
+    assert.ok(fn.presets[0].params.style.weight >= 400, 'presets carry resolved params for the style preview');
+    assert.equal(g.j.previewUrls, null, 'no overlay server: no preview');
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('E4 routes: remove-layers only for canvases with no element left; previewUrls are 127.0.0.1 with preview=1', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-e4b-'));
+  const removed = [];
+  try {
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({}), overlayPorts: async () => ({ staticPort: 4321, feedPort: 4322 }),
+      removeLayers: async (c) => { removed.push(c); return { removed: c.length, note: `Removed layer Elements ${c.join(' and ')} from scene Main.` }; } }));
+    const a = await call('POST', '/ui/api/elements/add', { function: 'element-text-label', preset: 'element-label-keycap', canvases: ['H', 'V'] });
+    assert.equal((await call('POST', '/ui/api/elements/remove-layers', { canvases: ['H'] })).status, 409, 'H still has an element');
+    await call('POST', '/ui/api/elements/update', { id: a.j.element.id, canvases: ['V'] });
+    const r = await call('POST', '/ui/api/elements/remove-layers', { canvases: ['H', 'V'] });
+    assert.equal(r.status, 200);
+    assert.deepEqual(removed, [['H']], 'only the empty canvas');
+    assert.equal(r.j.layers.note, 'Removed layer Elements H from scene Main.');
+    assert.equal((await call('POST', '/ui/api/elements/remove-layers', { canvases: ['X'] })).status, 400);
+    const g = await call('GET', '/ui/api/elements', {});
+    assert.deepEqual(g.j.previewUrls, { H: 'http://127.0.0.1:4321/overlays/ujwalam-elements/index.html?canvas=h&preview=1', V: 'http://127.0.0.1:4321/overlays/ujwalam-elements/index.html?canvas=v&preview=1' });
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});

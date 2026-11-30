@@ -69,6 +69,7 @@ ApplicationWindow {
         s.look = lookPanel.probe();
         s.outputsPanel = outputsPanel.probe();
         s.botsPanel = botsPanel.probe();
+        s.elementsPanel = elementsPanel.probe();
         s.transitionsBox = transitionsPanel.probe();
         s.guide = guide.probe();
         s.stats = stats.probe();
@@ -109,6 +110,7 @@ ApplicationWindow {
         if (String(action).startsWith("look:") || String(action).startsWith("look-") || String(action).startsWith("adv-")) return lookPanel.probeAction(String(action));
         if (String(action).startsWith("outputs-")) return outputsPanel.probeAction(String(action));
         if (String(action).startsWith("bots-")) return botsPanel.probeAction(String(action));
+        if (String(action).startsWith("elements-")) return elementsPanel.probeAction(String(action));
         if (String(action).startsWith("trbox-")) return transitionsPanel.probeAction(String(action));
         if (String(action).startsWith("guide-settings:")) return settingsDlg.guideProbe(String(action).slice(15));
         if (String(action).startsWith("guide-") || String(action).startsWith("help-")) return guide.probeAction(String(action));
@@ -288,6 +290,7 @@ ApplicationWindow {
             OutputsPanel { id: outputsPanel; store: studioStore; width: parent.width; height: implicitHeight }
             TransitionsPanel { id: transitionsPanel; store: studioStore; width: parent.width; height: implicitHeight }
             BotsPanel { id: botsPanel; store: studioStore; width: parent.width; height: implicitHeight }
+            ElementsPanel { id: elementsPanel; store: studioStore; width: parent.width; height: implicitHeight }
         }
     }
 
