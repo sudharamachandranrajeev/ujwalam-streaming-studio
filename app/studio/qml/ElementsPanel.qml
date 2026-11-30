@@ -25,6 +25,7 @@ UPanel {
     property string error: ""
     property string note: ""
     property var emptyCanvases: []      // canvases whose element layer is empty (Remove layer is offered)
+    property var movePlan: null         // E6: { sentence, scenes, ... } while old ticker / counter layers can move
     property string lastPreview: ""     // what the last preview click did (opened / refused / headless ...)
     property var drafts: ({})           // id -> unsaved edits { preset, text, subtext, command, every, for, group, image }
     property string editing: ""         // id whose editor is open
@@ -61,6 +62,7 @@ UPanel {
             previewUrls = b.previewUrls || null;
             if (addFn === "" && readyTypes.length) { addFn = readyTypes[0].id; addPreset = readyTypes[0].presets.length ? readyTypes[0].presets[0].id : "" }
         });
+        loadMovePlan();
     }
     function say(r, okText) {
         const n = r && r.layers && r.layers.note ? r.layers.note : "";
@@ -86,6 +88,21 @@ UPanel {
             if (editing === el.id) editing = "";
             load();
         });
+    }
+    // E6: offered only while some scene still has the old social ticker or counter layers
+    function loadMovePlan() {
+        Api.get("ui/api/elements/move-plan", (ok, b, err) => {
+            movePlan = ok && b && Array.isArray(b.scenes) && b.scenes.length ? b : null;
+        });
+    }
+    function moveLegacy() {
+        if (!movePlan) return false;
+        Api.post("ui/api/elements/move-legacy", {}, (ok, r, err) => {
+            if (!ok) note = r && r.error === "live-locked" ? "Not done: scenes do not change while live. Move after the stream." : errText(err, r);
+            else note = "Moved. " + r.sentence + (r.note ? " " + r.note : "");
+            load();
+        });
+        return true;
     }
     function removeLayers() {
         if (!emptyCanvases.length) return false;
@@ -176,7 +193,7 @@ UPanel {
         const els = [];
         for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, fields: (fnOf(e.function) || { editable: [] }).editable });
         return { shown: visible, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
-                 removeLayerOffered: removeLayerBtn.visible, previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
+                 removeLayerOffered: removeLayerBtn.visible, moveOffered: moveBtn.visible, moveText: movePlan ? movePlan.sentence : "", previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
     }
     // elements-type:<fn>, elements-style:<preset>, elements-add:H|V|both, elements-remove:<i>, elements-enable:<i>:on|off,
     // elements-canvas:<i>:H|V|both, elements-edit:<i>:<key>=<value>, elements-save:<i>, elements-discard:<i>,
@@ -202,6 +219,7 @@ UPanel {
         case "elements-save": { const e = el(p[1]); return e ? save(e) : false }
         case "elements-discard": { const e = el(p[1]); if (!e || !dirty(e)) return false; discard(e); return true }
         case "elements-removelayer": { if (!removeLayerBtn.visible) return false; removeLayerBtn.clicked(); return true }
+        case "elements-move": { if (!moveBtn.visible) return false; moveBtn.clicked(); return true }
         case "elements-preview": return openPreview(p[1]);
         case "elements-import": { if (assetImages.indexOf(p.slice(1).join(":")) < 0) return false; importImage(p.slice(1).join(":")); return true }
         }
@@ -318,6 +336,25 @@ UPanel {
             UButton { id: addH; objectName: "elementsAddH"; text: "Add to H"; enabled: panel.addPreset !== ""; onClicked: panel.add(["H"]) }
             UButton { id: addV; objectName: "elementsAddV"; text: "Add to V"; enabled: panel.addPreset !== ""; onClicked: panel.add(["V"]) }
             UButton { id: addBoth; objectName: "elementsAddBoth"; kind: "primary"; text: "Add to both"; enabled: panel.addPreset !== ""; onClicked: panel.add(["H", "V"]) }
+        }
+
+        // ---- E6: the old ticker and counter layers onto the shared Elements layer (one click, the sentence says what changes) ----
+        Text {
+            objectName: "elementsMoveText"
+            width: body.width
+            visible: panel.movePlan !== null
+            text: panel.movePlan ? panel.movePlan.sentence : ""
+            wrapMode: Text.Wrap
+            color: Theme.c.text
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.small
+        }
+        UButton {
+            id: moveBtn
+            objectName: "elementsMove"
+            visible: panel.movePlan !== null
+            text: "Move to Elements"
+            onClicked: panel.moveLegacy()
         }
 
         // ---- what the last click did ----
