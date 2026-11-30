@@ -66,3 +66,16 @@ Key tests (tests/py/test_beatdrop.py unless named):
   - Green check over all 3600 frames of each file: 0 green frames. blackdetect (0.05 s, pix_th 0.08): no black spans.
   - By eye: contact sheets every 5 s, 4 fps over 12.5-16.5 s and 27.5-30.5 s, 8 frames per file. No green, garbage, black or strobing frames. The title "presents" line shows at 8.5 and 10 s (H and V). Credits and the hero name show at the end. The slow intro looks normal.
   - Seen by eye: frames around 14.7 s and 30 s are heavily blurred (whip/smoothing on fast motion), and a loadout menu screen appears in a piece at about 16.3 s in H. Neither is a render fault; both are content choices to review.
+
+## Run 4: menu pieces and blur (2026-11-30, D464)
+
+- Root causes (run3 plan and frames):
+  - Menu at 16.3 s (H): an off-beat `flick` anchor at 376.5 s (camera-motion, strength 1.0). It was the loadout and gunsmith menu opening; the D455 in-match rule covered calm shots only, not move anchors. No kill, hit or gunshot from 344.2 s to after 376.5 s.
+  - Blur at 14.7 s and 30 s: footage smoothing (tmix, 6 frames, spans 13.9-14.7 s and 29.4-31.65 s) ghosts fast motion; the whip-pan dblur at 30 px smears whole frames (16.15 s, 30.77 s). The realism look and slow motion were not involved (no ramp or frame blend there).
+  - Also found: after a failed render (forced spans), the smoothing loop always kept the largest frame count; and `smooth_lines` (D461) trimmed the mixed copy, so the overlay held every earlier frame in memory. The first run4 render stalled ("no output for 300 s"), ffmpeg grew 0.6-1.4 GB/min. This is why run3 took 2138 s.
+- Menu measurement: 20 off-beat moves with no own play within 4 s were looked at by eye (frames at each move time). 3 were menus (376.5 s, 1780.9 s, 2325.2 s), 17 gameplay. Rule: `moveInMatchKinds` kill/hit/gunshot within `moveInMatchSec` 10 s on each side (data/games/codm/beatdrop.json). All 3 menus rejected; 80 of 137 moves stay usable. Status unverified (one recording).
+- Fixes: the move rule above; whip-pan blur 12 px (data/clip/beatdrop.json effectParams); fewest smoothing frames that fit, also on a replan; smoothing copy never trimmed (one untrimmed tmix copy per frame count, overlay inside its spans).
+- Tests: test_beatdrop 65 OK, 1 skipped (before the smoothing-graph fix, 1349 s); then the footage, smoothing, menu and whip tests: 15 OK.
+- Render (same recording, read-only; data dir and output in scratch run4): 1852 s, min free RAM 10.7 GB. Flash 2.5/s (limit 3), validate 2/2 PASS. Green check over 3600 frames of each file: 0 green.
+- By eye (contact sheets 4 fps 13-17 s and 28-31 s, every 5 s): no menu or loadout piece. Move anchors used: 604.2, 627.2, 710.8, 773.6, 883.3 and 1390.0 s, all gameplay. Whip frames are lighter.
+- Still blurred (UNVERIFIED as fixed): the flash guard still needs 6-frame smoothing over wider spans (13.9-17.8 s, 26.7-28.5 s, 29.4-31.6 s). The ghosting there remains; 3 or 4 frames did not bring the scan under the limit. Next step: prefer swapping out flicker-heavy pieces before smoothing, or a weighted mix. This needs the user's call: flash safety comes first.

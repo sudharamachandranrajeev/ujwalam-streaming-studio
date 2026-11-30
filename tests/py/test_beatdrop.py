@@ -995,8 +995,8 @@ class FootageFlashTests(unittest.TestCase):
         self.assertTrue(all(e["at"] >= 0.8 and e["end"] <= 2.3 for e in sm), "only the strobing second is smoothed")
         self.assertIn("smoothed", out["log"][-1])
         g = bfx.graph(sm, {"width": 160, "height": 90})
-        self.assertIn(f"tmix=frames={sm[0]['params']['frames']},", g)
-        self.assertNotIn(":enable", g.split("tmix=")[1].split(",")[0], "D461: never tmix with a timeline window")
+        self.assertIn(f"tmix=frames={sm[0]['params']['frames']}[", g)
+        self.assertNotIn(":enable", g.split("tmix=")[1].split("[")[0], "D461: never tmix with a timeline window")
 
     def test_replan_smooths_where_the_render_failed(self):
         """The render's check is the judge: a window it measured over the limit is smoothed in the new plan even when
@@ -1011,7 +1011,44 @@ class FootageFlashTests(unittest.TestCase):
                                      "outFrames": 240}], "effects": [], "cuts": [], "log": []}
         out, _ = beatdrop.footage_guard(pl, lambda a, d: [[0.4] * 240 for _ in range(26)], tight)
         sm = [e for e in out["effects"] if e["fn"] == "footage-smooth"]
-        self.assertEqual([(e["at"], e["end"], e["params"]["frames"]) for e in sm], [(1.9, 3.1, 6)])
+        # D464: the fewest frames that fit (3), not the largest (6 frames ghosted the action in the 25 Nov run3)
+        self.assertEqual([(e["at"], e["end"], e["params"]["frames"]) for e in sm], [(1.9, 3.1, 3)])
+
+    def test_menu_moves_are_not_anchors(self):
+        """D464: a flick with no own play within moveInMatchSec on both sides (the 25 Nov loadout menu at 376.5 s, no
+        kill, hit or gunshot from 344.2 s on) is never an off-beat anchor; a flick between plays is."""
+        import beatdrop  # noqa: PLC0415
+        game = beatdrop.load_game("codm")
+        cfg = beatdrop.load_config()
+        w = float(game["moveInMatchSec"])
+        ms = [{"kind": "hit", "frame": int(344.2 * 60), "strength": 0.5},
+              {"kind": "flick", "frame": int(376.5 * 60), "strength": 1.0},
+              {"kind": "slide", "frame": int(376.5 * 60), "strength": 0.46},
+              {"kind": "kill", "frame": int(600.0 * 60), "strength": 0.7},
+              {"kind": "flick", "frame": int((600.0 + w / 2) * 60), "strength": 0.8},
+              {"kind": "gunshot", "frame": int((600.0 + w) * 60), "strength": 0.5}]
+        doc = {"fps": 60, "seconds": 3600, "moments": ms}
+        p = beatdrop._Planner(doc, {}, cfg, game, None, 60, 3600)
+        self.assertEqual([round(m["frame"] / 60, 1) for m in p.offs], [round(600.0 + w / 2, 1)])
+
+    def test_smooth_copy_is_never_trimmed(self):
+        """D464: a trimmed smoothing copy made the overlay hold every frame before its span (the run4 render stalled);
+        one untrimmed mixed copy per frame count, laid over inside all its spans."""
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        g = ";".join(bfx.smooth_lines([(3, 10.0, 11.0), (3, 40.0, 41.0), (4, 20.0, 21.0)], "[i]", "[o]"))
+        self.assertNotIn("trim", g)
+        self.assertEqual(g.count("split=2"), 2)
+        self.assertEqual(g.count("tmix=frames=3"), 1)
+        self.assertTrue(g.endswith("[o]"))
+
+    def test_whip_blur_keeps_action_readable(self):
+        """D464: the 30 px whip-pan blur smeared whole frames; BeatDrop caps it at 12 px."""
+        import beatdrop  # noqa: PLC0415
+        cfg = beatdrop.load_config()
+        pl = beatdrop._Planner.__new__(beatdrop._Planner)
+        pl.cfg, pl.effects = cfg, []
+        pl.fx("whip-pan", 0.0)
+        self.assertLessEqual(pl.effects[0]["params"]["blur"], 12)
 
     def test_grade_is_light_by_default(self):
         """The default BeatDrop grade must not tint the game: beatdrop.json effectParams over the presets."""
