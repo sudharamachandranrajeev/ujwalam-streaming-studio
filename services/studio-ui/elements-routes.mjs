@@ -15,6 +15,10 @@
 //                                  element left are touched
 //   GET also gives assetImages (image files the assets listing offers, to import) and previewUrls { H, V } (the element
 //   page with preview=1 on the overlay server, or null when it is not running).
+//   GET  /ui/api/elements/move-plan -> { sentence, scenes, skipped, elements: n, browser: { before, after } } (E6, read only)
+//   POST /ui/api/elements/move-legacy {} -> { ok, sentence, removed, added, elements, backup? }: the click on Move: old social
+//                                  ticker and counter layers become elements on the shared layer (services/elements/migrate.mjs);
+//                                  refused while live; the project file is copied to projects/_old/ first
 //   POST /ui/api/elements/import-image { rel } -> { ok, image }: rel must be an image the assets listing offers right now;
 //                                  the file is COPIED into <data>/elements/images (the original is never moved)
 // Each action runs on its own click (D332). The instance goes into <data>/elements/instances.json; the element shows on
@@ -23,10 +27,11 @@
 // the note says the layer comes after the stream).
 import path from 'node:path';
 import { ELEMENTS_FLAG, catalogueView, createInstanceStore, emptyCanvases, ensureElementsLayers, importImage, listImages, loadCatalogue, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
+import { planLegacyMove, moveLegacyLayers } from '../elements/migrate.mjs';
 import { listAssets } from './assets.mjs';
 
 const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/enable', '/ui/api/elements/import-image',
-  '/ui/api/elements/update', '/ui/api/elements/remove-layers']);
+  '/ui/api/elements/update', '/ui/api/elements/remove-layers', '/ui/api/elements/move-plan', '/ui/api/elements/move-legacy']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const ID = /^el-[a-z0-9]{4,16}$/;
 
@@ -52,7 +57,13 @@ export function createElementsRoutes(opts) {
         assetImages, previewUrls });
       return true;
     }
-    if (method !== 'POST' || route === '/ui/api/elements') { json(res, 405, { error: 'method' }); return true; }
+    if (method === 'GET' && route === '/ui/api/elements/move-plan') {
+      if (!opts.movePlan) { json(res, 404, { error: 'no-project' }); return true; }
+      const r = await opts.movePlan(store.read());
+      json(res, r.error ? 409 : 200, r.error ? { error: r.error } : { sentence: r.sentence, scenes: r.scenes, skipped: r.skipped, elements: r.elements.length, browser: r.browser });
+      return true;
+    }
+    if (method !== 'POST' || route === '/ui/api/elements' || route === '/ui/api/elements/move-plan') { json(res, 405, { error: 'method' }); return true; }
     if (!on()) { json(res, 404, { error: 'elements-off' }); return true; }
     if (!isPlain(body)) { json(res, 400, { error: 'bad-params' }); return true; }
     if (route === '/ui/api/elements/add') {
@@ -77,6 +88,13 @@ export function createElementsRoutes(opts) {
       const r = importImage({ dataDir: opts.dataDir, src: path.join(opts.assetsDir, ...body.rel.split('/')) });
       if (r.error) { json(res, 409, { error: r.error }); return true; }
       json(res, 200, { ok: true, image: r.image });
+      return true;
+    }
+    if (route === '/ui/api/elements/move-legacy') {
+      if (Object.keys(body).length) { json(res, 400, { error: 'bad-params' }); return true; }
+      if (!opts.moveLegacy) { json(res, 404, { error: 'no-project' }); return true; }
+      const r = await serial(() => opts.moveLegacy({ instances: store.read(), addInstances: (l) => store.addPlaced(l), undoInstances: (ids) => store.removeMany(ids) }));
+      json(res, r.error ? 409 : 200, r);
       return true;
     }
     if (route === '/ui/api/elements/remove-layers') {
@@ -146,8 +164,46 @@ export function previewUrlsFor(ports) {
 
 /** The project side of add / remove (D240 rules: refused while live, live checked again right before the save; every
  *  scene change is named in the note). deps: { projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId }. */
-export function projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId }) {
+export function projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId, backup }) {
+  const notLive = async () => { try { const hs = await host.call('host.status', {}); return hs ? hs.live === false : null; } catch { return null; } };
   return {
+  // E6: what the move would change (read only, also while live)
+  movePlan: (async (instances) => {
+    const file = projectSync?.status?.().file;
+    if (typeof file !== 'string') return { error: 'no-project-file' };
+    try { return planLegacyMove(loadProject(file).project, instances); } catch { return { error: 'project-unreadable' }; }
+  }),
+  // E6: the click on Move. Backup first, then the instances, then the project; a failure after the instances undoes them.
+  moveLegacy: (async ({ instances, addInstances, undoInstances }) => {
+    const file = projectSync?.status?.().file;
+    if (typeof file !== 'string') return { error: 'no-project-file' };
+    const ok = await notLive();
+    if (ok !== true) return { error: ok === null ? 'host-unavailable' : 'live-locked' };
+    projectSync.reload();
+    let doc;
+    try { doc = loadProject(file).project; } catch { return { error: 'project-unreadable' }; }
+    const r = moveLegacyLayers(doc, newId, instances);
+    if (r.error) return { error: r.error };
+    if (!validateProject(r.project).ok) return { error: 'invalid' };
+    let copy = null;
+    try { copy = backup ? backup(file, 'before-elements-move') : null; } catch { return { error: 'backup-failed' }; }
+    let made = [];
+    if (r.elements.length) {
+      const a = addInstances(r.elements);
+      if (a.error) return { error: a.error };
+      made = a.elements.map((e) => e.id);
+    }
+    if (await notLive() !== true) { if (made.length) undoInstances(made); return { error: 'live-locked' }; }
+    try { saveProject(file, r.project); } catch { if (made.length) undoInstances(made); return { error: 'save-failed' }; }
+    projectSync.reload();
+    let later = 0;
+    for (const x of r.removed) await host.call('layers.remove', { scene: x.scene, layer: x.layer }).catch(() => { later += 1; });
+    for (const x of r.added) {
+      try { await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: x.scene, layer: x.layer })); } catch { later += 1; }
+    }
+    return { ok: true, sentence: r.sentence, removed: r.removed.length, added: r.added.length, elements: made.length, browser: r.browser,
+      skipped: r.skipped, ...(copy ? { backup: path.basename(copy) } : {}), ...(later ? { note: 'Saved. Some layers change in the studio after the next start.' } : {}) };
+  }),
   ensureLayers: (async (canvases) => {
     const file = projectSync?.status?.().file;
     if (typeof file !== 'string') return { added: 0, note: 'Saved. No project is open, so its layer is added when one is.' };

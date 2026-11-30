@@ -278,7 +278,34 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     write(doc);
     return { element: e };
   }
-  return { file, read, write, add, remove, setEnabled, update };
+  /** addPlaced([{ function, preset, canvases, name?, enabled?, placements, overrides? }]) -> { elements } | { error }:
+   *  E6 move of legacy layers. All or nothing: every draft must resolve and check, else nothing is written. */
+  function addPlaced(list) {
+    if (!Array.isArray(list) || !list.length) return { error: 'nothing-to-add' };
+    const doc = read();
+    if (doc.elements.length + list.length > MAX_INSTANCES) return { error: 'too-many-elements' };
+    const made = [];
+    for (const p of list) {
+      const el = { id: `el-${randomBytes(4).toString('hex')}`, function: p.function, preset: p.preset, enabled: p.enabled !== false,
+        canvases: [...p.canvases], placements: structuredClone(p.placements), ...(isPlain(p.overrides) ? { overrides: structuredClone(p.overrides) } : {}) };
+      if (typeof p.name === 'string' && p.name.trim()) el.name = p.name.trim().slice(0, 80);
+      const r = resolveParams(cat(), el);
+      if (r.error) return r;
+      made.push(el);
+    }
+    doc.elements.push(...made);
+    write(doc);
+    return { elements: made };
+  }
+  /** removeMany(ids): undo of addPlaced when the project step fails. */
+  function removeMany(ids) {
+    const doc = read();
+    const s = new Set(ids);
+    doc.elements = doc.elements.filter((e) => !s.has(e.id));
+    write(doc);
+    return { ok: true };
+  }
+  return { file, read, write, add, addPlaced, removeMany, remove, setEnabled, update };
 }
 
 // ---- profile handles ----------------------------------------------------------------------------------------------

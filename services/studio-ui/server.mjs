@@ -637,7 +637,7 @@ export function createStudioServer(opts) {
   // element layer for that canvas into the active scene (not while live: the element is saved, its layer comes later).
   const elementsRoutes = typeof opts.dataDir === 'string' ? createElementsRoutes({ dataDir: opts.dataDir, flags, assetsDir,
     overlayPorts: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
-    ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId }),
+    ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }),
     ...(opts.elements ?? {}),
   }) : null;
   const flagList = () => (flags ? flags.list() : []);
