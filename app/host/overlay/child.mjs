@@ -22,7 +22,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { resolveDataDir } from '../../../services/event-core/config.mjs';
 import { createFlags } from '../../../services/flags/index.mjs';
-import { DEFAULT_FLASH_MEASUREMENTS_FILE, DEFAULT_GUARDS_FILE, createOverlayServer, createRemoteBus, validateFlashMeasurements, validateGuardConfig } from '../../../services/overlay-server/index.mjs';
+import { DEFAULT_FLASH_MEASUREMENTS_FILE, DEFAULT_GUARDS_FILE, createOverlayServer, createRemoteBus, readLiveState, validateFlashMeasurements, validateGuardConfig } from '../../../services/overlay-server/index.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../../../services/common/data-reload.mjs';
 import { writeTaskFile } from '../../../services/studio-ui/tasks.mjs';
 import { IMAGES_DIR, createInstanceStore, listImages, readProfileHandles } from '../../../services/elements/index.mjs';
@@ -46,7 +46,9 @@ const token = process.env.UJWALAM_EVENT_CORE_API_TOKEN ?? '';
 delete process.env.UJWALAM_EVENT_CORE_API_TOKEN;
 if (eventsUrl && !/^[0-9a-f]{64}$/.test(token)) { warn('--events-url needs UJWALAM_EVENT_CORE_API_TOKEN'); process.exit(64); }
 
-const bus = eventsUrl ? createRemoteBus({ url: eventsUrl, token, kinds: ['chat.', 'alert.', 'system.counter'], log: warn }) : undefined;
+const bus = eventsUrl ? createRemoteBus({ url: eventsUrl, token, kinds: ['chat.', 'alert.', 'system.counter', 'system.livestate'], log: warn }) : undefined;
+// Element uptime (D463): live now at start (overlay restart mid-stream) counts from this start; the core keeps no start time.
+const liveAtStart = eventsUrl ? await readLiveState({ url: eventsUrl, token }) : null;
 // Effects pass Agent A's guards (data/effects/guards.json: budget, cooldowns, regions, flash limit; D76-D83).
 // Overlay feature flags (D196): read from the data dir the profile names, the same one the studio writes. No data dir
 // (no profile, or a studio run with an explicit --data-dir): every overlay flag reads as off.
@@ -63,7 +65,7 @@ const cached = (ms, read) => { let at = -Infinity; let v; return () => { const t
 const elementStore = createInstanceStore({ dataDir });
 const elements = { instances: cached(1000, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()),
   images: cached(1000, () => (dataDir ? listImages(dataDir) : new Set())), imagesDir: dataDir ? path.join(dataDir, IMAGES_DIR) : undefined };
-const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements });
+const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveSince: liveAtStart === 'live' ? Date.now() : null });
 const ports = await server.start();
 if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT) { warn('bound to 8093; stopping'); await server.stop(); process.exit(70); }
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.

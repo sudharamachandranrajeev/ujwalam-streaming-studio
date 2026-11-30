@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { NAME_MAX, cleanName, createElementEvents } from '../services/elements/events.mjs';
 import { MAX_PENDING, TRIGGER_TTL_MS, createElementScheduler } from '../services/elements/scheduler.mjs';
 import { elementsDoc, loadCatalogue, scheduleEntries } from '../services/elements/index.mjs';
-import { createEffectGuards, loadGuardConfig } from '../services/overlay-server/index.mjs';
+import { createEffectGuards, createOverlayServer, loadGuardConfig, readLiveState } from '../services/overlay-server/index.mjs';
 
 const cat = loadCatalogue();
 const follow = (name, platform = 'twitch') => ({ kind: 'alert.follow', platform, user: { displayName: name } });
@@ -118,4 +118,17 @@ test('review: now-playing title cleaned and capped at 80', () => {
   assert.ok(!el.title.includes(String.fromCodePoint(0x202e)));
   assert.equal([...el.title].length, 80);
   assert.equal(cleanName('a'.repeat(100), 80).length, 80);
+});
+test('review: live state at overlay start comes from core.status (read only); unknown or no answer gives no uptime', async () => {
+  const calls = [];
+  const fake = (state, ok = true) => async (url, init) => { calls.push([url, init.method, JSON.parse(init.body).method, init.headers.Authorization]); return { ok, json: async () => ({ result: { live: { liveState: state } } }) }; };
+  const token = 'a'.repeat(64);
+  assert.equal(await readLiveState({ url: 'http://127.0.0.1:9/events', token, fetchFn: fake('live') }), 'live');
+  assert.deepEqual(calls[0], ['http://127.0.0.1:9/rpc', 'POST', 'core.status', `Bearer ${token}`]);
+  assert.equal(await readLiveState({ url: 'http://127.0.0.1:9/events', token, fetchFn: fake('live', false) }), null);
+  assert.equal(await readLiveState({ url: 'http://127.0.0.1:9/events', token, fetchFn: async () => { throw new Error('down'); } }), null);
+  assert.equal(await readLiveState({ url: 'http://example.com/events', token, fetchFn: fake('live') }), null, 'only 127.0.0.1');
+  const s = createOverlayServer({ root: '.', liveSince: () => 4242 });
+  assert.equal(s.elementEvents.liveSince(), 4242);
+  assert.equal(createOverlayServer({ root: '.' }).elementEvents.liveSince(), null);
 });

@@ -19,7 +19,7 @@ import { createElementEvents } from '../elements/events.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
-export { createRemoteBus } from './event-source.mjs';
+export { createRemoteBus, readLiveState } from './event-source.mjs';
 export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig } from './guards.mjs';
 export { createCamPopRule } from './campop-rule.mjs';
 

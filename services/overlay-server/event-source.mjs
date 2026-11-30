@@ -90,3 +90,21 @@ export function createRemoteBus(opts) {
     stats: () => ({ ...state }),
   };
 }
+
+/**
+ * Element uptime after an overlay restart (D463): the event core's current live state, read once with core.status
+ * (read only) at <events origin>/rpc. The core keeps no "live since" time, so a stream that is live now counts from
+ * this read (the restart), never a guessed earlier time. -> 'live' | 'offline' | 'unknown' | null (no answer).
+ * opts: { url: events URL, token, fetchFn?, timeoutMs? }. The token goes only in the Authorization header.
+ */
+export async function readLiveState({ url, token, fetchFn = globalThis.fetch, timeoutMs = 2000 }) {
+  try {
+    const rpc = new URL('/rpc', url);
+    if (rpc.hostname !== '127.0.0.1' || rpc.protocol !== 'http:') return null;
+    const res = await fetchFn(rpc.href, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'core.status', params: {} }), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const s = (await res.json())?.result?.live?.liveState;
+    return s === 'live' || s === 'offline' || s === 'unknown' ? s : null;
+  } catch { return null; }
+}
