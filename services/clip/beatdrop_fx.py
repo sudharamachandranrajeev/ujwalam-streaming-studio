@@ -53,31 +53,73 @@ def params_for(fn, over=None, preset_id=None, registry=REGISTRY):
     return p
 
 
-def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3):
-    """Impact flashes on the final timeline: kept as flashes while at least min_gap after the last flash and fewer than
-    max_per_sec in the 1 s before; the rest become colour pulses (mode "pulse"). -> new list (others unchanged).
+def window_peak(frames, fps=60, only=None):
+    """The flash checker's count (flash-detect.mjs maxPerWindow): the most transitions (frame indices) inside any
+    window of round(fps) frames that starts at a transition. only: count only windows that hold one of these frames."""
+    s = sorted(frames)
+    w = max(1, int(round(fps)))
+    best = 0
+    for i, a in enumerate(s):
+        if only is not None and not any(a <= f < a + w for f in only):
+            continue
+        best = max(best, sum(1 for b in s[i:] if b < a + w))
+    return best
 
-    cuts (D415 review): hard cuts with a big luminance jump ({"at", "from", "to"}: relative luminance 0..1 at each side)
-    are flashes in the same budget. A cut always counts (it cannot be demoted), so impact flashes near it yield; a cut
-    that is itself over the budget gets a soften_frames luma-matched dissolve (a "cut-soften" entry) and is marked
-    "softened" in place. The rendered file is measured afterwards (beatdrop.make): softening never stands in for that."""
-    out, kept = [], []
-    events = [(e["at"], 0, e) for e in effects] + [(c["at"], 1, c) for c in cuts]
-    for t, is_cut, e in sorted(events, key=lambda x: (x[0], -x[1])):
-        if not is_cut and e["fn"] != "impact-flash":
+
+def space_flashes(effects, max_per_sec=3, min_gap=0.34, cuts=(), soften_frames=3, fps=60, budget=None, fixed=()):
+    """Impact flashes on the final timeline, budgeted the way the flash checker counts (R1 phase 6b, D455).
+
+    The checker (services/overlay-server/flash-detect.mjs) counts transitions, not effects: a change in relative
+    luminance of 0.1 or more, darker side below 0.8, in the whole frame or any one-third window; a flash is two
+    transitions and a 1 s window with more than 2 x max_per_sec transitions fails. So here a white hit flash counts two
+    transitions (on and off, `frames` apart) and a hard cut with a big jump counts one. budget: the transitions this
+    plan may place in any 1 s window (default 2 x max_per_sec; beatdrop.json flash.plannedTransitionsPerSec keeps
+    headroom for the footage's own flashes, which the plan cannot see). Every cut is placed first (a cut cannot be
+    demoted); then, in time order, an impact flash stays a flash only when it is at least min_gap from every counted
+    event and its two transitions keep every window it touches within budget; the rest become colour pulses (mode
+    "pulse", too faint to be a transition). -> new list (others unchanged).
+
+    fixed: the montage's own transitions on the output timeline, the cuts included, one frame list per checker window
+    (beatdrop footage_scan); a flash must fit in every window together with them and the flashes already kept (the
+    cut list is then not counted again).
+
+    cuts (D415 review): {"at", "from", "to"} (relative luminance 0..1 at each side). A cut closer than min_gap to the
+    cut before it, or in a window that the cuts alone put over budget, gets a soften_frames luma-matched dissolve (a
+    "cut-soften" entry) and is marked "softened" in place. A dissolve is still a transition to the checker, so it is
+    counted the same. The rendered file is measured afterwards (beatdrop.make): planning never stands in for that."""
+    budget = 2 * int(max_per_sec) if budget is None else int(budget)
+    F = lambda t: int(round(t * fps))  # noqa: E731
+    cut_frames = [F(c["at"]) for c in cuts]
+    trans = list(cut_frames)
+    times = sorted(c["at"] for c in cuts)
+    prev = None
+    for c in sorted(cuts, key=lambda c: c["at"]):
+        f = F(c["at"])
+        over = window_peak(cut_frames, fps, only=[f]) > budget
+        c["softened"] = (prev is not None and c["at"] - prev < min_gap) or over
+        prev = c["at"]
+    out = []
+    kept = []
+    fixed = [list(r) for r in fixed]
+    for e in sorted(effects, key=lambda e: e["at"]):
+        if e["fn"] != "impact-flash":
             out.append(e)
             continue
-        ok = (not kept or t - kept[-1] >= min_gap) and sum(1 for k in kept if t - k < 1.0) < max_per_sec
-        if is_cut:
-            kept.append(t)
-            e["softened"] = not ok
-            if not ok:
-                out.append({"fn": "cut-soften", "at": round(t, 4),
-                            "params": soften_params(e["from"], e["to"], soften_frames)})
-            continue
+        t = e["at"]
+        f0 = F(t)
+        new = [f0, f0 + max(1, int((e.get("params") or {}).get("frames", 2)))]
+        ok = (all(abs(t - k) >= min_gap - 1e-9 for k in times)
+              and all(window_peak(base + new, fps, only=new) <= budget
+                      for base in ([kept + r for r in fixed] if fixed else [trans])))
         if ok:
-            kept.append(t)
+            trans += new
+            kept += new
+            times.append(t)
         out.append(dict(e, mode="flash" if ok else "pulse"))
+    for c in cuts:
+        if c["softened"]:
+            out.append({"fn": "cut-soften", "at": round(c["at"], 4),
+                        "params": soften_params(c["from"], c["to"], soften_frames)})
     return out
 
 
@@ -95,6 +137,27 @@ def soften_params(l_from, l_to, frames=3):
 
 def _between(a, b):
     return f"between(t,{a:.4f},{b:.4f})"
+
+
+def smooth_lines(spans, src, dst, tag="bdS", fps=60):
+    """Footage smoothing (tmix) only inside time spans, as filter graph lines from src to dst.
+    spans: [(frames, start, end)]. Per span, a copy of the picture is trimmed to the span plus an n-frame lead-in (so
+    the first frame in the span already mixes n frames), mixed by tmix, the lead-in trimmed off again (trim keeps the
+    timestamps), and laid over the picture by an overlay that passes the picture through outside the span. tmix only
+    runs over the span. Never `tmix=...:enable=`: in ffmpeg 8.1 tmix with a timeline window drops frames and outputs
+    posterised green garbage (chroma near 20 instead of 128) once the window opens; it turned 0.7 s of the 25 Nov
+    BeatDrop render green (D461)."""
+    wins = sorted((float(a), float(b), int(n)) for n, a, b in spans)
+    lines, cur = [], src
+    for k, (a, b, n) in enumerate(wins):
+        out = dst if k == len(wins) - 1 else f"[{tag}{k}o]"
+        lead = max(0.0, a - n / float(fps))
+        lines.append(f"{cur}split=2[{tag}{k}a][{tag}{k}b]")
+        lines.append(f"[{tag}{k}b]trim=start={lead:.4f}:end={b:.4f},tmix=frames={n},trim=start={a:.4f}[{tag}{k}m]")
+        lines.append(f"[{tag}{k}a][{tag}{k}m]overlay=eof_action=pass:repeatlast=0:format=yuv420:"
+                     f"enable='{_between(a, b)}',format=yuv420p{out}")
+        cur = out
+    return lines
 
 
 def _ease_window(a, ti, b, to):
@@ -148,6 +211,9 @@ def graph(effects, frame, fps=60):
         m = b - to
         zterms.append(f"{p['push'] - 1.0:.4f}*(between(it,{a:.4f},{m:.4f})*(it-{a:.4f})/{max(m - a, 0.001):.4f}"
                       f"+gt(it,{m:.4f})*lte(it,{b:.4f})*cos(PI/2*(it-{m:.4f})/{max(to, 0.001):.4f}))")
+    # R1 phase 6b (D455): footage flicker (gun fire) smoothed only inside the spans the footage scan found over the
+    # limit; first, so the effects drawn after it stay sharp (smooth_lines: never tmix with enable=, D461)
+    smooth = [(e["params"]["frames"], e["at"], e["end"]) for e in by.get("footage-smooth", [])]
     if zterms:
         chain.append(f"zoompan=z='min(3,1+{'+'.join(zterms)})':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                      f":s={ow}x{oh}:fps={fps}")
@@ -170,7 +236,11 @@ def graph(effects, frame, fps=60):
         my = max(8, int(0.05 * oh)) // 2 * 2
         cx = f"{mx}+clip({'+'.join(xt) or 0},-{mx},{mx})"
         cy = f"{my}+clip({'+'.join(yt) or 0},-{my},{my})"
-        chain.append(f"pad=iw+{2 * mx}:ih+{2 * my}:{mx}:{my}:color=black,crop={ow}:{oh}:x='{cx}':y='{cy}'")
+        # R1 phase 6b (D455): the margin mirrors the picture's edge instead of black, so a whip or shake never slides
+        # a black edge into one third of the frame (the V file measured 3.5 flashes/s from that alone)
+        chain.append(f"pad=iw+{2 * mx}:ih+{2 * my}:{mx}:{my}:color=black,"
+                     f"fillborders=left={mx}:right={mx}:top={my}:bottom={my}:mode=mirror,"
+                     f"crop={ow}:{oh}:x='{cx}':y='{cy}'")
     if blur:
         r = int(max(e["params"]["blur"] for e in by["whip-pan"]))
         chain.append(f"dblur=angle=0:radius={r}:enable='{'+'.join(_between(a, b) for a, b in blur)}'")
@@ -184,31 +254,46 @@ def graph(effects, frame, fps=60):
         chain.append(f"hue=s='max(0,1-min(1,{k}))'")
     pre = ",".join(chain) if chain else "null"
     bloom = by.get("bloom-grade")
-    lines = []
+    lines = smooth_lines(smooth, "[fxin]", "[bdSm]", fps=fps) if smooth else []
+    fin = "[bdSm]" if smooth else "[fxin]"
     if bloom:
         p = bloom[0]["params"]
-        lines.append(f"[fxin]{pre},split[bdA][bdB]")
+        lines.append(f"{fin}{pre},split[bdA][bdB]")
         lines.append(f"[bdB]gblur=sigma={p['sigma']:.2f}[bdG]")
         lines.append(f"[bdA][bdG]blend=all_mode=screen:all_opacity={p['glow']:.3f},hue=s={p['saturation']:.3f}[bdP]")
         cur = "[bdP]"
     else:
-        lines.append(f"[fxin]{pre}[bdP]")
+        lines.append(f"{fin}{pre}[bdP]")
         cur = "[bdP]"
     post = []
     for e in by.get("letterbox", []):
         p = e["params"]
         a, b = e["at"], e["end"]
-        k = _ease_window(a, p["inMs"] / 1000.0, b, p["outMs"] / 1000.0)
-        h = f"ih*{p['bar']:.4f}*{k}"
-        post.append(f"drawbox=x=0:y=0:w=iw:h='{h}':color=black:t=fill:enable='{_between(a, b)}'")
-        post.append(f"drawbox=x=0:y='ih-{h}':w=iw:h='{h}':color=black:t=fill:enable='{_between(a, b)}'")
+        # R1 phase 6b (D455): drawbox has no time variable (its `t` is the line thickness, so a t-based height drew
+        # the whole frame black for the bars' whole window); the ease is one fixed-height box per output frame
+        # Steps are output frame numbers (drawbox `n`), not times: time windows a frame wide missed or doubled frames,
+        # so the bars blinked on and off every few frames while they eased out (a 5 flashes/s strobe in the 25 Nov
+        # H file)
+        fa, fb = int(round(a * fps)), int(round(b * fps))
+        n_in = max(1, int(round(p["inMs"] / 1000.0 * fps)))
+        n_out = max(1, int(round(p["outMs"] / 1000.0 * fps)))
+        n_in, n_out = min(n_in, max(1, (fb - fa) // 2)), min(n_out, max(1, (fb - fa) // 2))
+        steps = [(fa + k, fa + k, (k + 1) / n_in) for k in range(n_in)]  # the bars grow
+        if fb - n_out > fa + n_in:
+            steps.append((fa + n_in, fb - n_out - 1, 1.0))
+        steps += [(fb - n_out + k, fb - n_out + k, 1.0 - k / n_out) for k in range(n_out)]  # and shrink away
+        for f0, f1, f in steps:
+            h = max(2, int(round(oh * p["bar"] * f)) // 2 * 2)
+            en = f"between(n,{f0},{f1})"
+            post.append(f"drawbox=x=0:y=0:w=iw:h={h}:color=black:t=fill:enable='{en}'")
+            post.append(f"drawbox=x=0:y=ih-{h}:w=iw:h={h}:color=black:t=fill:enable='{en}'")
     for e in by.get("cut-soften", []):  # luma-matched dissolve over a hard cut (space_flashes)
-        p, a, n = e["params"], e["at"], int(e["params"]["frames"])
-        for k in range(n):
+        p, fa, n = e["params"], int(round(e["at"] * fps)), int(e["params"]["frames"])
+        for k in range(n):  # one output frame each (drawbox `n`), as the letterbox steps
             al = p["alpha"] * (1.0 - k / n)
             if al > 0.001:
                 post.append(f"drawbox=x=0:y=0:w=iw:h=ih:color={p['colour']}@{al:.3f}:t=fill"
-                            f":enable='{_between(a + k / fps, a + (k + 1) / fps - 0.001)}'")
+                            f":enable='eq(n,{fa + k})'")
     for e in by.get("impact-flash", []):
         p, a = e["params"], e["at"]
         if e.get("mode", "flash") == "flash":
@@ -218,7 +303,7 @@ def graph(effects, frame, fps=60):
             b = a + p["pulseMs"] / 1000.0
             post.append(f"drawbox=x=0:y=0:w=iw:h=ih:color={p['pulseColour']}@{p['pulseAlpha']:.3f}:t=fill"
                         f":enable='{_between(a, b)}'")
-    if not chain and not bloom and not post:
+    if not chain and not bloom and not post and not smooth:
         return None
     lines.append(f"{cur}{','.join(post) if post else 'null'}[fxout]")
     return ";".join(lines)

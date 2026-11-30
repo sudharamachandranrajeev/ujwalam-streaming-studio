@@ -345,16 +345,16 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(soft, {c["at"] for c in cuts if c["softened"]})
         pulses = lambda p: sum(1 for e in p["effects"] if e["fn"] == "impact-flash" and e["mode"] == "pulse")  # noqa: E731
         self.assertGreater(pulses(pl), pulses(self.pl), "impact flashes yield to the cuts")
-        # replay the budget: every counted event (each cut, each impact flash left as a flash) keeps the rule unless it
-        # is a softened cut
-        ev = sorted([(c["at"], "cut", c["softened"]) for c in cuts]
-                    + [(e["at"], "flash", False) for e in pl["effects"] if e["fn"] == "impact-flash" and e["mode"] == "flash"])
-        kept = []
-        for t, kind, softened in ev:
-            ok = (not kept or t - kept[-1] >= 0.34 - 1e-6) and sum(1 for k in kept if t - k < 1.0) < 3
-            self.assertTrue(ok or softened, f"{kind} at {t} breaks the flash budget unsoftened")
-            kept.append(t)
+        # replay the budget as the checker counts (R1 phase 6b, D455): a cut is one transition, a flash two; every window
+        # that holds a flash stays within flash.plannedTransitionsPerSec, and each flash is min gap from every event
         import beatdrop_fx as bfx  # noqa: PLC0415
+        budget = self.bd.planned_budget(self.bd.load_config()["flash"])
+        flashes = [e["at"] for e in pl["effects"] if e["fn"] == "impact-flash" and e["mode"] == "flash"]
+        frames = [round(c["at"] * FPS) for c in cuts] + [f for t in flashes for f in (round(t * FPS), round(t * FPS) + 2)]
+        fl_frames = [f for t in flashes for f in (round(t * FPS), round(t * FPS) + 2)]
+        self.assertLessEqual(bfx.window_peak(frames, FPS, only=fl_frames), budget)
+        for t in flashes:
+            self.assertTrue(all(abs(t - k) >= 0.34 - 1e-6 for k in [c["at"] for c in cuts] + flashes if k != t))
         g = bfx.graph(pl["effects"], {"width": W, "height": H})
         self.assertTrue("color=black@" in g or "color=white@" in g)
         import reel_style as rs  # noqa: PLC0415
@@ -373,6 +373,37 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual([c["softened"] for c in cuts], [False] + [True] * 9)
         self.assertEqual(sum(1 for e in out if e["fn"] == "cut-soften"), sum(1 for c in cuts if c["softened"]))
         self.assertEqual(next(e for e in out if e["fn"] == "impact-flash")["mode"], "pulse")
+
+    def test_cut_in_one_third_window_counts(self):
+        """R1 phase 6b (D455): the checker counts a transition in any one-third window, so a cut whose whole-frame mean
+        barely moves but whose corner jumps counts too (LumaProbe.windows on the 16x9 grid)."""
+        import beatdrop as bd  # noqa: PLC0415
+        dark = [0.02] * 144
+        corner = list(dark)
+        for y in range(3):
+            for x in range(5):
+                corner[y * 16 + x] = 0.6
+        a, b = bd.grid_windows(dark, 16, 9), bd.grid_windows(corner, 16, 9)
+        self.assertEqual(len(a), 17)
+        self.assertLess(abs(a[0] - b[0]), 0.1, "the whole-frame mean stays under the jump")
+        self.assertGreaterEqual(max(abs(x - y) for x, y in zip(a, b)), 0.1)
+
+        class Probe:
+            def __init__(self):
+                self.n = 0
+
+            def __call__(self, t):
+                return round(sum(self.grid(t)) / 144, 4)
+
+            def grid(self, t):
+                return corner if int(t * 3) % 2 else dark
+
+            def windows(self, t):
+                return bd.grid_windows(self.grid(t), 16, 9)
+        pl = self.bd.plan(moments_doc(), smap_fixture(), max_sec=60, luma=Probe())
+        mean_only = self.bd.plan(moments_doc(), smap_fixture(), max_sec=60, luma=lambda t: Probe()(t))
+        self.assertGreater(len(pl["cuts"]), 5)
+        self.assertEqual(mean_only["cuts"], [])
 
     def test_soften_matches_the_outgoing_level(self):
         import beatdrop_fx as bfx  # noqa: PLC0415
@@ -844,6 +875,158 @@ class MusicChoiceTests(unittest.TestCase):
 
 
 @unittest.skipUnless(np is not None and HAVE_TOOLS, "numpy/PyAV, ffmpeg or node missing")
+class FootageFlashTests(unittest.TestCase):
+    """R1 phase 6b (D455): the footage's own flashes are counted before the render."""
+
+    def test_zigzag_matches_the_checker(self):
+        import beatdrop  # noqa: PLC0415
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not found")
+        series = [0.3, 0.3, 0.45, 0.2, 0.2, 0.44, 0.45, 0.25, 0.9, 0.95, 0.85, 0.3, 0.31, 0.32]
+        mod = "file:///" + os.path.join(REPO, "services", "overlay-server", "flash-detect.mjs").replace("\\", "/")
+        js = (f"import {{ generalTransitions }} from '{mod}'; "
+              f"console.log(JSON.stringify(generalTransitions({json.dumps(series)})));")
+        r = subprocess.run([node, "--input-type=module", "-e", js], capture_output=True, text=True, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(beatdrop._zigzag_ends(series, 0.1, 0.8), json.loads(r.stdout))
+
+    def test_flashes_make_room_for_footage(self):
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        hits = [{"fn": "impact-flash", "at": 1.0 + 0.4 * i, "params": {"frames": 4}} for i in range(3)]
+        free = bfx.space_flashes([dict(h) for h in hits], 3, 0.34, fps=60, budget=6)
+        self.assertEqual(sum(1 for e in free if e["fn"] == "impact-flash" and e.get("mode") != "pulse"), 3)
+        footage = [[60 + 6 * k for k in range(5)]]  # 5 transitions from gunfire inside the same second
+        busy = bfx.space_flashes([dict(h) for h in hits], 3, 0.34, fps=60, budget=6, fixed=footage)
+        kept = [e for e in busy if e["fn"] == "impact-flash" and e.get("mode") != "pulse"]
+        self.assertEqual(len(kept), 0, "every flash would push the window over 6 transitions")
+
+    def test_v_framing_is_scanned_too(self):
+        import beatdrop  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+        calls = []
+
+        def ft(ffmpeg, src, wd, a, d, sample, stop=None, graph=None):
+            calls.append((src, graph))
+            return [[] for _ in range(26)]
+        vert = {"src": "v.mkv", "layout": {"kind": "crop", "centerX": 0.5}, "iw": 1920, "ih": 1080,
+                "frame": {"width": 1080, "height": 1920}}
+        with mock.patch.object(beatdrop, "footage_luma", ft):
+            got = beatdrop.footage_scanner("ffmpeg", "h.mkv", ".", {"sample": {}}, None, vert)(1.0, 2.0)
+        self.assertEqual(len(got), 52, "26 H windows, then 26 V windows")
+        self.assertEqual(calls[0], ("h.mkv", None))
+        self.assertEqual(calls[1][0], "v.mkv")
+        self.assertIn("crop=", calls[1][1])
+        # footage_scan keeps every window; the cut between two pieces is counted where the footage jumps across it,
+        # and a slowed piece repeats its frames
+        fl = {"cutDelta": 0.1, "darkerBelow": 0.8}
+        pl = {"fps": 60, "pieces": [{"src": {"start": 0, "end": 1}, "speed": 1, "outStart": 0, "outFrames": 6},
+                                    {"src": {"start": 5, "end": 6}, "speed": 0.5, "outStart": 6, "outFrames": 6}]}
+        dark, bright = [0.05] * 6, [0.05, 0.05, 0.5, 0.5, 0.5, 0.5]
+
+        def sc(a, d):
+            return [dark if a < 2 else dark] * 26 + [dark if a < 2 else bright] + [dark] * 25
+        per = beatdrop.footage_scan(pl, sc, fl)
+        self.assertEqual(per[0], [])
+        self.assertEqual(per[26], [10], "the slowed piece's frame 2 shows at output frame 6 + 4")
+
+    def test_v_fill_background_is_smoothed_for_beatdrop_only(self):
+        import beatdrop  # noqa: PLC0415
+        import clip_render  # noqa: PLC0415
+        layouts = {"layouts": [{"id": "blurred-fill", "kind": "fill", "blur": 24}]}
+        cfg = {"vertical": {"on": True, "layout": "v-canvas", "fallback": "blurred-fill", "bgSmoothFrames": 12,
+                            "frame": {"width": 1080, "height": 1920}}}
+        v = beatdrop.vertical_source(cfg, layouts, "h.mkv", {"width": 1920, "height": 1080})
+        self.assertIn("tmix=frames=12", clip_render.layout_graph(v["layout"], 1920, 1080, 1080, 1920))
+        self.assertNotIn("tmix", clip_render.layout_graph(layouts["layouts"][0], 1920, 1080, 1080, 1920),
+                         "the shared layout (live clips) is unchanged")
+
+    def test_calm_shots_only_inside_a_match(self):
+        """R1 phase 6b (D455): the 25 Nov montage used a map vote, a result card and a defeat screen as calm shots."""
+        import types  # noqa: PLC0415
+        import beatdrop  # noqa: PLC0415
+        game = beatdrop.load_game("codm")
+        st = types.SimpleNamespace(activity=[100.0, 104.0, 110.0, 300.0], in_match=float(game["calmInMatchSec"]))
+        inm = beatdrop._Planner._in_match
+        self.assertTrue(inm(st, 105.0, 107.0), "between plays in a match")
+        self.assertFalse(inm(st, 20.0, 23.0), "before the first play: lobby, map vote")
+        self.assertFalse(inm(st, 115.0, 118.0), "after the last play: result and defeat screens")
+        self.assertIn("killcam", [m for m in ("killcam",) if m not in game["matchActivityKinds"]])
+
+    def test_guard_swaps_a_piece_with_flashing_footage(self):
+        import beatdrop  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+        pl = {"fps": 60, "pieces": [{"src": {"start": 10.0, "end": 12.0}, "speed": 1.0, "outStart": 0,
+                                     "outFrames": 120}], "effects": [], "cuts": [], "log": []}
+        swapped = {"fps": 60, "pieces": [{"src": {"start": 50.0, "end": 52.0}, "speed": 1.0, "outStart": 0,
+                                          "outFrames": 120}], "effects": [], "cuts": [], "log": [], "retakes": []}
+
+        def scan(a, d):  # gunfire: dark and bright every 6 frames in the first piece; the swapped-in one is calm
+            flick = [0.05 if (j // 6) % 2 else 0.6 for j in range(120)]
+            return [flick if a < 20 else [0.05] * 120] + [[0.05] * 120 for _ in range(25)]
+        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4,
+                         "cutDelta": 0.1, "darkerBelow": 0.8}}
+        with mock.patch.object(beatdrop, "retake", return_value=swapped) as rt:
+            out, per = beatdrop.footage_guard(pl, scan, cfg, moments_doc={})
+        rt.assert_called_once()
+        self.assertEqual(out["pieces"][0]["src"]["start"], 50.0)
+        self.assertEqual(per[0], [])
+        self.assertIn("swapped", out["log"][-1])
+
+    def test_strobe_footage_is_smoothed_to_the_limit(self):
+        """A 0.45/0.78 strobe every 2 frames with no other moment to swap in is smoothed (tmix) over its span only,
+        and planned at 3 flashes/s or less."""
+        import beatdrop  # noqa: PLC0415
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        pl = {"fps": 60, "pieces": [{"src": {"start": 10.0, "end": 14.0}, "speed": 1.0, "outStart": 0,
+                                     "outFrames": 240}], "effects": [], "cuts": [], "log": []}
+
+        def scan(a, d):  # calm for 1 s, strobing for 1 s, calm again
+            s = [0.45] * 60 + [0.78 if (j // 2) % 2 else 0.45 for j in range(60)] + [0.45] * 120
+            return [s] + [[0.45] * 240 for _ in range(25)]
+        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4,
+                         "cutDelta": 0.1, "darkerBelow": 0.8, "footageDeltaScale": 0.75, "smoothFrames": [3, 4, 6]}}
+        self.assertGreater(bfx.window_peak(beatdrop.footage_scan(pl, scan, cfg["flash"])[0], 60), 6)
+        out, per = beatdrop.footage_guard(pl, scan, cfg, moments_doc=None)
+        self.assertLessEqual(max(bfx.window_peak(r, 60) for r in per), 6, "3 flashes/s = 6 transitions")
+        sm = [e for e in out["effects"] if e["fn"] == "footage-smooth"]
+        self.assertTrue(sm)
+        self.assertTrue(all(e["at"] >= 0.8 and e["end"] <= 2.3 for e in sm), "only the strobing second is smoothed")
+        self.assertIn("smoothed", out["log"][-1])
+        g = bfx.graph(sm, {"width": 160, "height": 90})
+        self.assertIn(f"tmix=frames={sm[0]['params']['frames']},", g)
+        self.assertNotIn(":enable", g.split("tmix=")[1].split(",")[0], "D461: never tmix with a timeline window")
+
+    def test_replan_smooths_where_the_render_failed(self):
+        """The render's check is the judge: a window it measured over the limit is smoothed in the new plan even when
+        the scan saw it as calm."""
+        import beatdrop  # noqa: PLC0415
+        cfg = {"flash": {"maxPerSec": 3, "minGapSec": 0.34, "softenFrames": 3, "plannedTransitionsPerSec": 4,
+                         "cutDelta": 0.1, "darkerBelow": 0.8, "smoothFrames": [3, 4, 6]}}
+        tight = beatdrop.replan_config(cfg, [2.0, None])
+        self.assertEqual(tight["flash"]["smoothAt"], [[1.9, 3.1]])
+        self.assertNotIn("smoothAt", cfg["flash"])
+        pl = {"fps": 60, "pieces": [{"src": {"start": 0.0, "end": 4.0}, "speed": 1.0, "outStart": 0,
+                                     "outFrames": 240}], "effects": [], "cuts": [], "log": []}
+        out, _ = beatdrop.footage_guard(pl, lambda a, d: [[0.4] * 240 for _ in range(26)], tight)
+        sm = [e for e in out["effects"] if e["fn"] == "footage-smooth"]
+        self.assertEqual([(e["at"], e["end"], e["params"]["frames"]) for e in sm], [(1.9, 3.1, 6)])
+
+    def test_grade_is_light_by_default(self):
+        """The default BeatDrop grade must not tint the game: beatdrop.json effectParams over the presets."""
+        import beatdrop  # noqa: PLC0415
+        with open(os.path.join(REPO, "data", "clip", "beatdrop.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        over = cfg["effectParams"]
+        self.assertLessEqual(over["bloom-grade"]["saturation"], 1.05)
+        self.assertLessEqual(over["bloom-grade"]["glow"], 0.15)
+        pl = beatdrop._Planner.__new__(beatdrop._Planner)
+        pl.cfg, pl.effects = cfg, []
+        pl.fx("bloom-grade", 0.0)
+        self.assertEqual(pl.effects[0]["params"]["saturation"], over["bloom-grade"]["saturation"])
+
+
 class EffectFlashTests(unittest.TestCase):
     """Each BD4 effect alone at its densest (every 0.25 s for 4 s), rendered and measured from frame luminance."""
 
@@ -854,6 +1037,113 @@ class EffectFlashTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_letterbox_draws_bars_not_a_black_frame(self):
+        """R1 phase 6b (D455): drawbox's `t` is the line thickness, not time; a t-based bar height blacked out the whole
+        frame for the bars' window (every slowed piece of a real montage went black)."""
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        p = bfx.params_for("letterbox")
+        g = bfx.graph([{"fn": "letterbox", "at": 0.5, "end": 2.5, "params": p}], {"width": 160, "height": 90})
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=60:d=3",
+                            "-filter_complex", "[0:v]format=yuv420p[fxin];" + g, "-map", "[fxout]", "-f", "rawvideo",
+                            "-pix_fmt", "gray", "-"], capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        n = 160 * 90
+        rows = [sum(1 for y in range(90) if r.stdout[i * n + y * 160 + 80] < 64) for i in range(len(r.stdout) // n)]
+        bar = int(round(90 * p["bar"])) // 2 * 2
+        self.assertEqual(rows[15], 0, "before the window: no bars")
+        self.assertEqual(rows[90], 2 * bar, "inside: two bars, the middle of the picture shows")
+        self.assertLess(max(rows), 90)
+        self.assertTrue(any(0 < x < 2 * bar for x in rows[30:60]), "the bars grow in")
+        # every frame of the ease has its bars: they only grow, hold, then only shrink (no frame without bars, which
+        # blinked as a strobe in the 25 Nov H file)
+        mid = rows.index(max(rows))
+        self.assertEqual(rows[30:mid + 1], sorted(rows[30:mid + 1]), "growing, never blinking off")
+        self.assertEqual(rows[mid:], sorted(rows[mid:], reverse=True), "shrinking, never blinking off")
+
+    def test_rendered_file_is_smoothed_where_it_fails(self):
+        """The safety net after the render: a failing window is smoothed in the file itself, measured again, and each
+        pass is recorded; it stops once the file passes."""
+        import beatdrop  # noqa: PLC0415
+        path = os.path.join(self.tmp, "net.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                            "color=c=gray:s=64x36:r=60:d=3", "-c:v", "mpeg4", "-pix_fmt", "yuv420p", path],
+                           capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        seen = []
+
+        def measure(f):
+            seen.append(os.path.getsize(f))
+            return {"pass": True, "peakFlashesPerSecond": 2, "limit": 3, "worstWindowStartSec": 1.0}
+        fl = {"maxPerSec": 3, "smoothFrames": [3, 4, 6]}
+        m, passes = beatdrop.smooth_rendered(path, {"pass": False, "peakFlashesPerSecond": 5, "limit": 3,
+                                                    "worstWindowStartSec": 1.0}, measure, "ffmpeg",
+                                             ["-c:v", "mpeg4", "-pix_fmt", "yuv420p"], fl)
+        self.assertTrue(m["pass"])
+        self.assertEqual(passes, [{"window": [0.9, 2.1], "frames": 3, "peakFlashesPerSecond": 2}])
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(os.path.exists(path + ".smooth.mp4"))
+
+    def _yuv_frames(self, path):
+        """Per decoded frame: (mean Y, mean U, mean V) of the 4:2:0 planes."""
+        out = []
+        with av.open(path) as c:
+            for fr in c.decode(c.streams.video[0]):
+                a = fr.to_ndarray(format="yuv420p").astype(np.float64)
+                h = a.shape[0] * 2 // 3
+                ch = a[h:].reshape(2, -1)
+                out.append((a[:h].mean(), ch[0].mean(), ch[1].mean()))
+        return out
+
+    def test_footage_smooth_renders_every_frame_with_true_colour(self):
+        """D461: footage-smooth rendered on real moving colour pixels keeps every frame and its colour. With
+        `tmix=...:enable=` ffmpeg 8.1 dropped frames and turned the window into green garbage (U and V near 20 instead
+        of 128): 0.7 s of the 25 Nov BeatDrop render. The after-render smoothing pass is checked the same way."""
+        import beatdrop  # noqa: PLC0415
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        src = os.path.join(self.tmp, "colour.mp4")
+        enc = ["-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p"]
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=s=160x90:r=60:d=3"] + enc + [src],
+                           capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        g = bfx.graph([{"fn": "footage-smooth", "at": 0.6, "end": 1.2, "params": {"frames": 6}},
+                       {"fn": "footage-smooth", "at": 1.6, "end": 2.2, "params": {"frames": 3}}],
+                      {"width": 160, "height": 90})
+        self.assertIn("[bdS0o]", g, "two spans: the chained path")
+        fx = os.path.join(self.tmp, "smoothed.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", src, "-filter_complex",
+                            "[0:v]null[fxin];" + g, "-map", "[fxout]"] + enc + [fx],
+                           capture_output=True, text=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        net = os.path.join(self.tmp, "net2.mp4")
+        shutil.copyfile(src, net)
+        beatdrop.smooth_rendered(net, {"pass": False, "peakFlashesPerSecond": 5, "limit": 3, "worstWindowStartSec": 1.0},
+                                 lambda f: {"pass": True, "peakFlashesPerSecond": 2, "limit": 3}, "ffmpeg", enc,
+                                 {"maxPerSec": 3, "smoothFrames": [6]})
+        ref = self._yuv_frames(src)
+        for name, path in (("effects graph", fx), ("after-render pass", net)):
+            got = self._yuv_frames(path)
+            self.assertEqual(len(got), len(ref), f"{name}: every frame kept")
+            pf = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt",
+                                 "-of", "csv=p=0", path], capture_output=True, text=True, creationflags=NOWIN)
+            self.assertEqual(pf.stdout.strip(), "yuv420p", name)
+            worst = max(max(abs(g_[k] - r_[k]) for k in range(3)) for g_, r_ in zip(got, ref))
+            self.assertLess(worst, 12, f"{name}: plane means stay near the source (worst {worst:.1f})")
+            moved = sum(1 for i, (g_, r_) in enumerate(zip(got, ref)) if 40 <= i <= 130 and g_ != r_)
+            self.assertGreater(moved, 0, f"{name}: the window is smoothed")
+
+    def test_whip_and_shake_never_show_a_black_edge(self):
+        """R1 phase 6b (D455): the slide margin mirrors the picture; a black margin slid into one third of the frame."""
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        fx = [{"fn": "whip-pan", "at": 0.5, "params": bfx.params_for("whip-pan")},
+              {"fn": "shot-shake", "at": 1.5, "params": bfx.params_for("shot-shake")}]
+        g = bfx.graph(fx, {"width": 160, "height": 90})
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=white:s=160x90:r=60:d=2.5",
+                            "-filter_complex", "[0:v]format=yuv420p[fxin];" + g, "-map", "[fxout]", "-f", "rawvideo",
+                            "-pix_fmt", "gray", "-"], capture_output=True, timeout=120, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        self.assertGreater(min(r.stdout), 128, "no dark pixel anywhere in any frame")
 
     def test_each_effect_keeps_the_flash_limit(self):
         import beatdrop_fx as bfx  # noqa: PLC0415
@@ -892,6 +1182,46 @@ class EffectFlashTests(unittest.TestCase):
         m = flash_measure(out)
         print(f"BD4 control (no re-spacing): {m['peakFlashesPerSecond']} flashes/s")
         self.assertFalse(m["pass"], "unspaced flashes must fail: the measurement is real")
+
+    def _render_cut_list(self, name, effects, cuts, sec=4.2):
+        """A dark picture with a bright full-frame panel between each pair of cuts (each cut a big brightness jump),
+        plus the planned effects; measured with the real checker."""
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        on = [(cuts[i]["at"], cuts[i + 1]["at"]) for i in range(0, len(cuts) - 1, 2)]
+        panel = ",".join(f"drawbox=x=0:y=0:w=iw:h=ih:color=0xB0B0B0:t=fill:enable='between(t,{a:.4f},{b - 0.001:.4f})'"
+                         for a, b in on)
+        g = bfx.graph(effects, {"width": W, "height": H}) or "[fxin]null[fxout]"
+        out = os.path.join(self.tmp, name)
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                            f"color=c=0x101010:s={W}x{H}:r=60:d={sec}", "-filter_complex",
+                            f"[0:v]format=yuv420p,{panel}[fxin];" + g, "-map", "[fxout]",
+                            "-c:v", "libopenh264", "-b:v", "4000k", out],
+                           capture_output=True, text=True, timeout=180, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        return flash_measure(out)
+
+    def test_flash_budget_plans_a_4_per_sec_cut_list_down(self):
+        """R1 phase 6b (D455), the user's 28 Nov fail: hit flashes 0.34 s apart (the old rule's 3 per second) plus two
+        big-jump cuts in the same second measure 4 flashes/s (8 transitions). The budget counts as the checker does
+        (a flash = 2 transitions, a cut = 1), so the same cut list is planned down to <= 3/s, with headroom."""
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        p = bfx.params_for("impact-flash")
+        hits = [round(0.6 + 0.34 * i, 4) for i in range(9)]
+        cuts = [{"at": a, "from": 0.006, "to": 0.43} if i % 2 == 0 else {"at": a, "from": 0.43, "to": 0.006}
+                for i, a in enumerate((1.45, 1.55))]
+        old = [{"fn": "impact-flash", "at": t, "params": p, "mode": "flash"} for t in hits]
+        m_old = self._render_cut_list("budget-old.mp4", old, cuts)
+        self.assertEqual(m_old["peakFlashesPerSecond"], 4, m_old)
+        fx = bfx.space_flashes([{"fn": "impact-flash", "at": t, "params": p} for t in hits], 3, 0.34,
+                               cuts=[dict(c) for c in cuts], fps=60, budget=4)
+        kept = [e["at"] for e in fx if e["fn"] == "impact-flash" and e["mode"] == "flash"]
+        self.assertGreater(len(kept), 0, "flashes still happen where they fit")
+        frames = [round(c["at"] * 60) for c in cuts] + [f for t in kept for f in (round(t * 60), round(t * 60) + 2)]
+        self.assertLessEqual(bfx.window_peak(frames, 60), 4, "planned transitions within the budget")
+        m_new = self._render_cut_list("budget-new.mp4", fx, cuts)
+        print(f"flash budget: old rule {m_old['peakFlashesPerSecond']}/s, planned {m_new['peakFlashesPerSecond']}/s")
+        self.assertTrue(m_new["pass"], m_new)
+        self.assertLessEqual(m_new["peakFlashesPerSecond"], 3)
 
 
 @unittest.skipUnless(np is not None and HAVE_TOOLS, "numpy/PyAV, ffmpeg or node missing")
@@ -1019,6 +1349,31 @@ class RenderedMontageTests(unittest.TestCase):
         self.assertEqual(clip_publish.music_provenance(row, records=True)["source"], "ncs")
         self.assertFalse(os.path.exists(os.path.join(self.wd, "music.wav")), "the bed is cleaned up")
 
+    def test_flash_replan_is_recorded_in_render_json(self):
+        """R1 phase 6b (D455): a first render over the limit, planned again and rendered once more, is recorded in
+        render.json (the first rate and the smaller budget) with each file's measured rate."""
+        out = os.path.join(self.tmp, "replan-run")
+        os.makedirs(out)
+        shutil.copyfile(os.path.join(self.out, "moments.json"), os.path.join(out, "moments.json"))
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import beatdrop as bd, clipper; real = bd.measure_flash; n = [0]\n"
+                "def m(*a, **k):\n"
+                "    n[0] += 1; r = real(*a, **k)\n"
+                # no worst window: the after-render smoothing (smooth_rendered) cannot place it, so the replan runs
+                "    return dict(r, peakFlashesPerSecond=4.5, worstWindowStartSec=None, **{'pass': False}) if n[0] == 1 else r\n"
+                "bd.measure_flash = m; sys.exit(clipper.main(sys.argv[2:]))")
+        env = dict(os.environ, UJWALAM_DATA_ROOT=self.data, UJWALAM_HEADLESS="1")
+        p = subprocess.run([sys.executable, "-I", "-c", code, CLIP, "--data-dir", self.data, "beatdrop", "--out", out,
+                            "--recording", self.rec, "--encoder", "libopenh264", "--width", str(W), "--height", str(H),
+                            "--max-sec", "60"], capture_output=True, text=True, timeout=900, env=env,
+                           creationflags=NOWIN)
+        self.assertEqual(p.returncode, 0, p.stderr[-1500:])
+        with open(os.path.join(out, "beatdrop", "render.json"), encoding="utf-8") as f:
+            row = json.load(f)["clips"][0]
+        self.assertEqual(row["flashReplan"]["first"]["peakFlashesPerSecond"], 4.5)
+        self.assertEqual(row["flashReplan"]["budget"], 2)
+        h = next(f for f in row["files"] if f["layout"] == "beatdrop-h")
+        self.assertTrue(h["flash"]["pass"])
+
     def test_render_is_measured_and_recorded(self):
         with open(os.path.join(self.out, "beatdrop", "render.json"), encoding="utf-8") as f:
             row = json.load(f)["clips"][0]
@@ -1045,6 +1400,25 @@ class RenderedMontageTests(unittest.TestCase):
         self.assertIn("flash limit", res["reason"])
         self.assertIsNone(res["file"])
         self.assertEqual([f for f in os.listdir(wd) if f.endswith((".mp4", ".part"))], [])
+        self.assertEqual(res["flashReplan"]["budget"], 2, "planned again once with one flash per second fewer")
+
+    def test_flash_fail_is_planned_again_and_rendered_once_more(self):
+        """R1 phase 6b (D455): when the safety net still fires, the montage is planned with a smaller budget and
+        rendered once more instead of dropped."""
+        wd = os.path.join(self.tmp, "replan")
+        calls = []
+
+        def measure(f, stop):
+            calls.append(f)
+            return {"pass": len(calls) > 1, "peakFlashesPerSecond": 4 if len(calls) == 1 else 2, "limit": 3}
+        res = self._make(wd, live=lambda: False, measure=measure)
+        self.assertEqual(res["status"], "done", res["reason"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(res["flashReplan"]["first"]["peakFlashesPerSecond"], 4)
+        self.assertEqual(res["flash"]["peakFlashesPerSecond"], 2)
+        self.assertTrue(os.path.isfile(os.path.join(wd, res["file"])))
+        import beatdrop  # noqa: PLC0415
+        self.assertEqual(beatdrop.replan_config({"flash": {"maxPerSec": 3}})["flash"]["plannedTransitionsPerSec"], 4)
 
     def test_title_prepare_error_removes_the_bed_and_title_files(self):
         # Codex BD5 review: an error while the titles are prepared (after the music bed is made) leaves no temp files

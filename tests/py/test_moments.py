@@ -160,6 +160,14 @@ class MomentTests(unittest.TestCase):
         ms = self.mo.hits_and_kills(fp, self.cfg, [{"t": 2.0, "detector": "B1"}])
         self.assertEqual([(m["kind"], m["frame"]) for m in ms], [("kill", 60)])
 
+    def test_another_players_kill_is_not_a_kill(self):
+        # R1 phase 6b (D455): signal false (not_own_kill) hits made kills on the 25 Nov loading screen
+        fp = {"t": [i / FPS for i in range(300)], "hitmark": [0.0] * 300, "fps": FPS}
+        hits = [{"t": 1.0, "detector": "B1", "signal": False, "why": ["not_own_kill"]},
+                {"t": 3.0, "detector": "M5", "signal": True}]
+        ms = self.mo.hits_and_kills(fp, self.cfg, hits)
+        self.assertEqual([(m["kind"], m["frame"]) for m in ms], [("kill", 3 * FPS)])
+
     def test_unconfirmed_sound_is_not_a_gunshot(self):
         fp = {"t": [i / FPS for i in range(30)], "weapon": [80.0] * 30, "fps": FPS}
         shots, un = self.mo.gunshots(fp, [(0.5, 5.0)], self.cfg)
@@ -188,6 +196,38 @@ class MomentTests(unittest.TestCase):
         g.max_frames = 10
         with self.assertRaises(self.mo.sa.GuardStop):
             self.mo.frame_pass(self.rec, self.cfg, g)
+
+    def test_ffmpeg_decode_reads_every_frame_and_falls_back_to_cpu(self):
+        """R1 phase 6b (D455): frames come from an ffmpeg child (grey, scaled), every frame, timed i / fps. A GPU run
+        that fails before its first frame is run again on the CPU; a CPU failure is a plain error."""
+        w, h = 32, 18
+        n = sum(1 for _ in self.mo.gray_frames(self.rec, w, h, gpu_ok=lambda: False))
+        self.assertEqual(n, self.res["frames"])
+        self.assertIn("-hwaccel", self.mo.decode_argv(self.rec, w, h, "cuda"))
+        self.assertNotIn("-hwaccel", self.mo.decode_argv(self.rec, w, h, "cpu"))
+        real = self.mo.decode_argv
+        seen = []
+
+        def argv(path, ww, hh, decoder="cpu"):
+            seen.append(decoder)
+            a = real(path, ww, hh, decoder)
+            return a[:1] + ["-no-such-option"] + a[1:] if decoder == "cuda" else a
+        self.mo.decode_argv = argv
+        try:
+            n = sum(1 for _ in self.mo.gray_frames(self.rec, w, h, gpu_ok=lambda: True))
+            self.assertEqual((seen, n), (["cuda", "cpu"], self.res["frames"]))
+            with self.assertRaises(self.mo.ClipError):
+                list(self.mo.gray_frames(os.path.join(self.tmp, "missing.mkv"), w, h, gpu_ok=lambda: False))
+        finally:
+            self.mo.decode_argv = real
+
+    def test_guard_stop_ends_the_decoder(self):
+        g = self.mo.make_guard(self.cfg, 0.1, None)
+        g.max_frames = 5
+        before = time.perf_counter()
+        with self.assertRaises(self.mo.sa.GuardStop):
+            self.mo.frame_pass(self.rec, self.cfg, g, gpu_ok=lambda: False)
+        self.assertLess(time.perf_counter() - before, 30)
 
     def test_one_heavy_job_lock_whatever_the_output_folder(self):
         """Codex BD review: the moment finder and the song map take the one heavy clip job lock (clip_common.HeavyJobLock,

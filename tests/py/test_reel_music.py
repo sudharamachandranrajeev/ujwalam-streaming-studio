@@ -138,7 +138,7 @@ class ArgvTests(unittest.TestCase):
     def test_track_one_only_ducked(self):
         a, g = self.graph(audio_tracks=2)
         self.assertIn("music.wav", a)
-        self.assertIn("[2:a]aresample=48000[mbed]", g)
+        self.assertIn("[4:a]aresample=48000[mbed]", g)  # D455: 2 picture + 2 sound inputs first
         self.assertIn("[amus0]asplit=2[mgame][mkey]", g)
         self.assertIn("sidechaincompress=threshold=0.05:ratio=6", g)
         self.assertIn("amix=inputs=2:duration=first:normalize=0,aresample=192000,alimiter=", g)
@@ -148,7 +148,7 @@ class ArgvTests(unittest.TestCase):
 
     def test_with_the_start_frame_the_input_index_moves(self):
         _, g = self.graph(thumbnail="t.png")
-        self.assertIn("[3:a]aresample=48000[mbed]", g)
+        self.assertIn("[5:a]aresample=48000[mbed]", g)
         self.assertIn(",aresample=48000[ab0]", g)
 
     def test_picture_only_has_no_music(self):

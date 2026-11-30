@@ -2543,8 +2543,13 @@ def cmd_beatdrop(a):
                "style": {"id": style["id"], "name": style["name"], "colour": style.get("colour") or None}
                if style else None,
                "beatdrop": {"plan": bd.PLAN, "stats": pl["stats"], "targets": pl["targets"], "slots": pl["slots"]},
-               "files": [{"layout": "beatdrop-h", "file": res["file"], "geometry": "canvas"}] if res["file"] else [],
+               "files": [{"layout": "beatdrop-h", "file": res["file"], "geometry": "canvas", "flash": res["flash"]}]
+               if res["file"] else [],
                "flash": res["flash"],
+               # R1 phase 6b (D455): the first render's measured rate and the smaller budget, when it was planned again
+               "flashReplan": res.get("flashReplan"),
+               # and each smoothing pass over the rendered file's failing windows (beatdrop.smooth_rendered)
+               "flashSmooth": {"h": res.get("flashSmooth") or [], "v": (res.get("v") or {}).get("flashSmooth") or []},
                "realism": res.get("realism"),  # D459: the realism look (or why none)
                "errors": [] if res["file"] else [{"layout": "beatdrop-h", "error": (res["reason"] or "")[:300],
                                                   "stderr": (res["stderr"] or "")[-300:]}],

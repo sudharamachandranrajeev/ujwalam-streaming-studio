@@ -168,8 +168,10 @@ class RendererAddsNothingTests(unittest.TestCase):
         argv = mont.render_argv("ffmpeg", "src.mkv", pieces, {"width": 1080, "height": 1920}, ["-c:v", "libx264"],
                                 ["-c:a", "aac"], 80, "out.mp4.part", audio_tracks=2, max_sec=60)
         ts = [float(argv[i + 1]) for i, a in enumerate(argv) if a == "-t"]
-        self.assertEqual(ts[:-1], [20.0, 25.5, 14.5, 3.0])  # one input duration per piece, the pieces' own length
-        self.assertEqual(sum(ts[:-1]), 63.0)
+        # one picture input and one sound input per piece (D455: kept apart so memory stays flat), each the piece's own
+        # length
+        self.assertEqual(ts[:-1], [20.0, 25.5, 14.5, 3.0] * 2)
+        self.assertEqual(sum(ts[:4]), 63.0)
         self.assertEqual(ts[-1], 60.0)  # the output is cut at the type's maximum (fps rounding cannot pass it)
         graph = argv[argv.index("-filter_complex") + 1]
         for adds_time in ("xfade", "acrossfade", "tpad", "apad", "loop", "trim=", "setpts=PTS+", "adelay"):

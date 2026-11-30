@@ -91,6 +91,10 @@ class _Planner:
         self.offs = sorted((m for m in ms if m["kind"] in game["offBeatKinds"]), key=lambda m: (-m["strength"], m["frame"]))
         self.calm_k = sorted((st(m), m["kind"]) for m in ms if m["kind"] in game["calmKinds"])
         self.calms = [t for t, _ in self.calm_k]
+        # R1 phase 6b (D455): a calm shot is gameplay only: gameplay activity within calmInMatchSec on each side of
+        # it (or inside it) (lobby, map vote, result, victory or defeat screens have none on one side or both)
+        self.activity = sorted(st(m) for m in ms if m["kind"] in game["matchActivityKinds"])
+        self.in_match = float(game["calmInMatchSec"])
         self.rng = None  # BD7 another-take: a seeded random.Random that shuffles the calm starts
         self.margin = margin
         self.tg = targets(style, cfg)
@@ -111,6 +115,14 @@ class _Planner:
     def _no_kill(self, a, b):
         i = bisect.bisect_left(self.killish, a - self.margin)
         return i >= len(self.killish) or self.killish[i] > b + self.margin
+
+    def _in_match(self, a, b):
+        # activity in [a - W, b] and in [a, b + W]: the match runs on both sides of (or through) the shot
+        i = bisect.bisect_left(self.activity, a - self.in_match)
+        before = i < len(self.activity) and self.activity[i] <= b
+        j = bisect.bisect_left(self.activity, a)
+        after = j < len(self.activity) and self.activity[j] <= b + self.in_match
+        return before and after
 
     def _keep(self, s0, s1, speed):
         a = self.cfg["audio"]
@@ -135,7 +147,8 @@ class _Planner:
         return p
 
     def calm(self, part, f0, f1, speed):
-        """A calm piece (no kill or gunshot inside): near a calm moment first, else any free stretch."""
+        """A calm piece (no kill or gunshot inside, inside a match: _in_match): near a calm moment first, else any free
+        stretch of gameplay."""
         if f1 <= f0:
             return None
         sp_min = float(self.cfg["speed"]["min"])
@@ -148,7 +161,7 @@ class _Planner:
                 ln = (f1 - f0) / self.fps * s
                 for a, kind in starts:
                     b = a + ln
-                    if b <= self.rec_len - 1.0 / self.rfps and self._no_kill(a, b) and (reuse or self._free(a, b)):
+                    if b <= self.rec_len - 1.0 / self.rfps and self._no_kill(a, b) and self._in_match(a, b)                             and (reuse or self._free(a, b)):
                         p = self._add(part, f0, f1, a, s, gain=self.cfg["audio"]["calmGain"], keep=[])
                         if kind:
                             p["near"] = kind  # BD7: the calm moment this shot starts at (the plain-word summary)
@@ -195,7 +208,8 @@ class _Planner:
         return None
 
     def fx(self, fn, at, **extra):
-        e = {"fn": fn, "at": round(at, 4), "params": bfx.params_for(fn, preset_id=self.cfg["effects"][fn])}
+        e = {"fn": fn, "at": round(at, 4), "params": bfx.params_for(fn, (self.cfg.get("effectParams") or {}).get(fn),
+                                                                    preset_id=self.cfg["effects"][fn])}
         e.update(extra)
         self.effects.append(e)
         return e
@@ -329,7 +343,7 @@ class _Planner:
         fl = cfg["flash"]
         cuts = self.cut_jumps()
         self.effects = bfx.space_flashes(self.effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
-                                         soften_frames=int(fl["softenFrames"]))
+                                         soften_frames=int(fl["softenFrames"]), fps=self.fps, budget=planned_budget(fl))
         n_soft = sum(1 for c in cuts if c["softened"])
         if n_soft:
             self.log.append(f"{n_soft} hard cut(s) with a big brightness jump over the flash budget: softened with a "
@@ -355,11 +369,13 @@ class _Planner:
         if self.luma is None:
             return []
         fl = self.cfg["flash"]
+        win = getattr(self.luma, "windows", None)  # R1 phase 6b: the checker's one-third windows, not only the mean
         out = []
         for a, b in zip(self.pieces, self.pieces[1:]):
-            la = float(self.luma(max(0.0, a["src"]["end"] - 1.0 / self.rfps)))
-            lb = float(self.luma(b["src"]["start"]))
-            if abs(la - lb) >= float(fl["cutDelta"]) and min(la, lb) < float(fl["darkerBelow"]):
+            ta, tb = max(0.0, a["src"]["end"] - 1.0 / self.rfps), b["src"]["start"]
+            la, lb = float(self.luma(ta)), float(self.luma(tb))
+            pairs = list(zip(win(ta), win(tb))) if win else [(la, lb)]
+            if any(abs(x - y) >= float(fl["cutDelta"]) and min(x, y) < float(fl["darkerBelow"]) for x, y in pairs):
                 out.append({"at": round(b["outStart"] / self.fps, 4), "from": round(la, 4), "to": round(lb, 4)})
         return out
 
@@ -382,9 +398,14 @@ class _Planner:
         if sm is not None and not sm.get("on"):
             return
         if a["kind"] == "kill" and p["speed"] == 1.0 and (first or kill_no % int(self.cfg["ragdollEvery"]) == 0):
-            e = bfx.params_for("ragdoll-slowmo", preset_id=self.cfg["effects"]["ragdoll-slowmo"])
+            e = bfx.params_for("ragdoll-slowmo", (self.cfg.get("effectParams") or {}).get("ragdoll-slowmo"), preset_id=self.cfg["effects"]["ragdoll-slowmo"])
             if sm is not None:
-                e = dict(e, factor=float(sm["factor"]))
+                # D461 review: a factor from settings outside (0, 1] made end negative or infinite; clamp it
+                try:
+                    f = float(sm["factor"])
+                except (TypeError, ValueError, KeyError):
+                    f = float(e["factor"])
+                e = dict(e, factor=min(1.0, max(0.1, f)) if f == f else float(e["factor"]))
             at = (a["outFrame"] - p["outStart"]) / self.fps
             g = float(e["catchUp"])
             end = at + e["sec"] + e["sec"] * (1.0 / e["factor"] - 1.0) * g / (g - 1.0)
@@ -392,6 +413,12 @@ class _Planner:
                 p["ramp"] = {"at": round(at, 4), "sec": e["sec"], "factor": e["factor"], "catchUp": g,
                              "catchUpEnd": round(end, 4), "audio": "sync"}
                 self.fx("ragdoll-slowmo", t)
+
+
+def planned_budget(fl):
+    """Transitions the plan may place in any 1 s window (flash.plannedTransitionsPerSec, default 2 x maxPerSec, the
+    checker's own limit). R1 phase 6b (D455): below the limit, so the footage's own flashes fit in what is left."""
+    return int(fl.get("plannedTransitionsPerSec", 2 * int(fl["maxPerSec"])))
 
 
 def stats(pieces, fps):
@@ -601,7 +628,7 @@ def retake(pl, op, moments_doc, cfg=None, game=None, piece=None, luma=None, rec_
     fl = cfg["flash"]
     cuts = P.cut_jumps() if luma is not None else [{k: c[k] for k in ("at", "from", "to")} for c in out.get("cuts") or []]
     out["effects"] = bfx.space_flashes(effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
-                                       soften_frames=int(fl["softenFrames"]))
+                                       soften_frames=int(fl["softenFrames"]), fps=P.fps, budget=planned_budget(fl))
     out["cuts"] = cuts
     out["stats"] = stats(pieces, P.fps)
     hist.append(rec)
@@ -679,7 +706,8 @@ class LumaProbe:
         self.ffmpeg, self.recording, self.fps, self.stop = ffmpeg, recording, float(fps), stop
         self.dir = cache_dir
         st = os.stat(recording)
-        self.key = {"size": st.st_size, "mtime": int(st.st_mtime), "fps": fps}
+        # "grid": the cache holds each probe's 16x9 luminance grid (R1 phase 6b); a cache of plain means is probed again
+        self.key = {"size": st.st_size, "mtime": int(st.st_mtime), "fps": fps, "grid": 1}
         self.cache = os.path.join(cache_dir, LUMA_CACHE)
         self.values, self.probes = {}, 0
         try:
@@ -691,6 +719,16 @@ class LumaProbe:
             pass
 
     def __call__(self, t):
+        """Mean relative luminance of the whole frame at t."""
+        g = self.grid(t)
+        return round(sum(g) / len(g), 4)
+
+    def windows(self, t):
+        """Mean relative luminance of the whole frame and of each one-third window (flash-detect.mjs regionWindows,
+        on the 16x9 grid) at t: the checker counts a transition in any of them."""
+        return grid_windows(self.grid(t), self.W, self.H)
+
+    def grid(self, t):
         from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
         q = str(int(round(max(0.0, t) * self.fps)))
         if q in self.values:
@@ -717,8 +755,8 @@ class LumaProbe:
         if r.returncode != 0 or len(fr) < n:
             raise ClipError("beatdrop: the brightness probe of the recording failed: " + (r.stderr or "")[-200:])
         self.probes += 1
-        v = round(sum(0.2126 * _LIN[fr[j]] + 0.7152 * _LIN[fr[j + 1]] + 0.0722 * _LIN[fr[j + 2]]
-                      for j in range(0, n, 3)) / (self.W * self.H), 4)
+        v = [round(0.2126 * _LIN[fr[j]] + 0.7152 * _LIN[fr[j + 1]] + 0.0722 * _LIN[fr[j + 2]], 4)
+             for j in range(0, n, 3)]
         self.values[q] = v
         return v
 
@@ -727,6 +765,18 @@ class LumaProbe:
         os.makedirs(os.path.dirname(self.cache), exist_ok=True)
         with open(self.cache, "w", encoding="utf-8") as f:
             json.dump({"key": self.key, "values": self.values}, f)
+
+
+def grid_windows(grid, w, h):
+    """[whole-frame mean] + the mean of each one-third window at a one-sixth stride over a w x h luminance grid (row
+    major): flash-detect.mjs regionWindows on a small frame."""
+    out = [sum(grid) / len(grid)]
+    ww, wh = max(1, round(w / 3)), max(1, round(h / 3))
+    sx, sy = max(1, round(w / 6)), max(1, round(h / 6))
+    for y in range(0, h - wh + 1, sy):
+        for x in range(0, w - ww + 1, sx):
+            out.append(sum(grid[(y + j) * w + x + i] for j in range(wh) for i in range(ww)) / (ww * wh))
+    return out
 
 
 def _not_started(r):
@@ -900,6 +950,21 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                              style, seed_parts, live, audio_tracks, max_sec, cfg, measure, poll_sec,
                              started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
                              vertical=vertical, retake=retake)
+                if res["status"] == "failed" and str(res.get("reason") or "").startswith(REPLAN_REASON):
+                    # R1 phase 6b (D455): the plan budgets flashes as the checker counts them, so this is a safety
+                    # net; when it still fires (flashes in the footage), plan again with one flash per second fewer
+                    # and render once more instead of dropping the montage
+                    first = dict(res.get("flash") or {}, reason=res["reason"])
+                    tight = replan_config(cfg, [first.get("worstWindowStartSec"),
+                                                (res.get("v") or {}).get("flash", {}).get("worstWindowStartSec")
+                                                if not ((res.get("v") or {}).get("flash") or {}).get("pass", True)
+                                                else None])
+                    _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
+                                 frame, style, seed_parts, live, audio_tracks, max_sec, tight, measure, poll_sec,
+                                 started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
+                                 vertical=vertical, retake=retake)
+                    res["flashReplan"] = {"first": first,
+                                          "budget": tight["flash"]["plannedTransitionsPerSec"]}
             except Exception as e:  # noqa: BLE001 - only the on-air stops are handled, the rest re-raised
                 from style_analyse import GuardStop  # noqa: PLC0415 - the song map's own live guard
                 if not isinstance(e, (OnAir, GuardStop, NotStarted)):
@@ -926,6 +991,301 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
         res.pop("vpart", None)
 
 
+def _zigzag_ends(series, threshold, darker):
+    """flash-detect.mjs zigzag + generalTransitions in Python: frame indices where qualifying transitions end."""
+    out = []
+    n = len(series)
+    if n < 2:
+        return out
+    d, pivot, ext, hi, lo = 0, 0, 0, 0, 0
+    for i in range(1, n):
+        v = series[i]
+        if d == 0:
+            if v > series[hi]:
+                hi = i
+            if v < series[lo]:
+                lo = i
+            if series[hi] - series[lo] >= threshold:
+                pivot, ext, d = (lo, hi, 1) if hi > lo else (hi, lo, -1)
+            continue
+        if d == 1:
+            if v > series[ext]:
+                ext = i
+            elif series[ext] - v >= threshold:
+                if min(series[pivot], series[ext]) < darker:
+                    out.append(ext)
+                pivot, ext, d = ext, i, -1
+        else:
+            if v < series[ext]:
+                ext = i
+            elif v - series[ext] >= threshold:
+                if min(series[pivot], series[ext]) < darker:
+                    out.append(ext)
+                pivot, ext, d = ext, i, 1
+    if d != 0 and abs(series[ext] - series[pivot]) >= threshold and min(series[pivot], series[ext]) < darker:
+        out.append(ext)
+    return out
+
+
+def footage_luma(ffmpeg, recording, wd, start, dur, sample, stop=None, graph=None):
+    """The footage's relative luminance in [start, start + dur) of the recording at 60 fps, per checker window (the
+    whole frame and the 25 one-third windows of flash-detect.mjs regionWindows, at the checker's `sample` size): a list
+    of 26 lists of values, one per frame. One small ffmpeg decode (below normal, no window, the job's stop).
+    graph: a clip_render.layout_graph ([0:v] to [vout]) applied first, so the V file's framing is scanned as rendered
+    (the checker scales every file to `sample`, whatever its shape)."""
+    import numpy as np  # noqa: PLC0415
+    from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    w, h = int(sample["width"]), int(sample["height"])
+    out_file = os.path.join(wd, "footage-scan.rgb")
+    r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", "2", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
+                  "-i", recording, "-an", "-sn"]
+                 + (["-filter_complex", f"{graph};[vout]fps=60,scale={w}:{h}:flags=area[fs]", "-map", "[fs]"] if graph
+                    else ["-vf", f"fps=60,scale={w}:{h}:flags=area"])
+                 + ["-f", "rawvideo", "-pix_fmt", "rgb24", out_file], timeout=300, stop=stop, poll_sec=0.5)
+    try:
+        if r.returncode == STOPPED_RC:
+            raise OnAir("a stream or recording started during the footage flash scan")
+        _not_started(r)
+        if r.returncode != 0:
+            raise ClipError("beatdrop: the footage flash scan failed: " + (r.stderr or "")[-200:])
+        raw = np.fromfile(out_file, dtype=np.uint8)
+    finally:
+        try:
+            os.remove(out_file)
+        except OSError:
+            pass
+    n = raw.size // (w * h * 3)
+    if n < 1:
+        return [[] for _ in range(26)]
+    lin = np.asarray(_LIN, dtype=np.float32)[raw[: n * w * h * 3].reshape(n, h, w, 3)]
+    lum = lin[..., 0] * 0.2126 + lin[..., 1] * 0.7152 + lin[..., 2] * 0.0722
+    wins = [(0, 0, w, h)]
+    ww, wh, sx, sy = max(1, round(w / 3)), max(1, round(h / 3)), max(1, round(w / 6)), max(1, round(h / 6))
+    for y in range(0, h - wh + 1, sy):
+        for x in range(0, w - ww + 1, sx):
+            wins.append((x, y, ww, wh))
+    return [lum[:, y:y + b, x:x + a].mean(axis=(1, 2)).tolist() for x, y, a, b in wins]
+
+
+def footage_scan(pl, scan, fl):
+    """The montage's own transitions before any effect, counted as the checker counts them: every piece's footage laid
+    on the output timeline in order (speed applied: a slowed piece repeats frames), one luminance series per checker
+    window, then the checker's zigzag. The cuts are in it as the footage meets them. -> one list of output frames per
+    window (26 per scanned file: H, then V when it is scanned too). scan(start, dur) -> footage_luma result. A speed ramp
+    is not applied (the render check stays)."""
+    fps = int(pl["fps"])
+    series = []
+    for p in pl["pieces"]:
+        a, b = float(p["src"]["start"]), float(p["src"]["end"])
+        sp = float(p.get("speed") or 1.0)
+        got = scan(a, max(1.0 / fps, b - a))
+        while len(series) < len(got):
+            series.append([])
+        for k, vals in enumerate(got):
+            for j in range(int(p["outFrames"])):
+                series[k].append(vals[min(len(vals) - 1, int(j * sp))] if vals else (series[k][-1] if series[k]
+                                                                                     else 0.0))
+    series = smooth_series(series, [e for e in pl.get("effects") or [] if e["fn"] == "footage-smooth"], fps)
+    # the render's grade (bloom, LUT, contrast) widens the footage's swings, so they are counted from a smaller change
+    delta = float(fl["cutDelta"]) * float(fl.get("footageDeltaScale", 1.0))
+    return [_zigzag_ends(s, delta, float(fl["darkerBelow"])) for s in series]
+
+
+def smooth_series(series, smooths, fps):
+    """The footage-smooth effect as the scan sees it: inside each span, a frame is the mean of itself and the frames
+    before it (ffmpeg tmix=frames=N, equal weights). tmix mixes the coded pixel values, the scan their luminance, so
+    the plan is close to the render, not exact; the render's own flash check stays the judge."""
+    if not smooths:
+        return series
+    import numpy as np  # noqa: PLC0415
+    out = []
+    for s in series:
+        a = np.asarray(s, dtype=np.float64)
+        b = a.copy()
+        for e in smooths:
+            n = int(e["params"]["frames"])
+            f0, f1 = max(0, int(round(e["at"] * fps))), min(len(a), int(round(e["end"] * fps)))
+            for f in range(f0, f1):
+                b[f] = a[max(0, f - n + 1):f + 1].mean()
+        out.append(b.tolist())
+    return out
+
+
+def busy_spans(per, fps, budget):
+    """Output-time spans (s) of every 1 s window, in any checker window list, holding more than budget transitions."""
+    spans = []
+    for ends in per:
+        e = sorted(ends)
+        for i, a in enumerate(e):
+            j = i
+            while j < len(e) and e[j] < a + fps:
+                j += 1
+            if j - i > budget:
+                spans.append((a / fps, (e[j - 1] + 1) / fps))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + 0.1:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(round(max(0.0, a - 0.1), 4), round(b + 0.1, 4)) for a, b in merged]
+
+
+def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
+    """scan(start, dur) for footage_guard: the H file's 26 checker windows, then the V file's 26 (its source and layout
+    framing, as the V render cuts it) when vertical is on."""
+    vgraph = None
+    if vertical:
+        from clip_render import layout_graph  # noqa: PLC0415
+        fr = vertical["frame"]
+        vgraph = layout_graph(vertical["layout"], vertical["iw"], vertical["ih"], int(fr["width"]), int(fr["height"]))
+
+    def scan(a, d):
+        out = footage_luma(ffmpeg, recording, wd, a, d, fl["sample"], stop=stop)
+        if vertical:
+            out = out + footage_luma(ffmpeg, vertical["src"], wd, a, d, fl["sample"], stop=stop, graph=vgraph)
+        return out
+    return scan
+
+
+def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
+    """R1 phase 6b (D455): the montage's own flashes (gun fire, explosions, the cuts) are measured before the render, as
+    the checker counts them. While a window is over the limit, the piece with the most changes in the worst window is
+    swapped for its next candidate (retake swap; the plan's own retake list is left as it was). A swap is kept only
+    when it lowers the score (the worst window, then how many windows are over); otherwise it is undone and that piece
+    is not tried again. Up to max_tries swaps are tried; then the hit flashes are spaced again with the footage
+    counted. -> (new plan, the frames used)."""
+    fl = cfg["flash"]
+    fps = int(pl["fps"])
+    limit = 2 * int(fl["maxPerSec"])
+    cache = {}
+
+    def scan_c(a, d):
+        key = (round(a, 3), round(d, 3))
+        if key not in cache:
+            cache[key] = scan(a, d)
+        return cache[key]
+
+    def score(per):
+        peaks = [bfx.window_peak(r, fps) for r in per] or [0]
+        worst = max(peaks)
+        return (worst, sum(1 for x in peaks if x >= worst)), worst, per[peaks.index(worst)] if per else []
+
+    per = footage_scan(pl, scan_c, fl)
+    sc, worst, region = score(per)
+    swaps, tries, tried = 0, 0, set()
+    while worst > limit - 1 and moments_doc is not None and tries < max_tries:
+        allf = sorted(region)
+        start = max(allf, key=lambda a: sum(1 for b in allf if a <= b < a + fps))
+        counts = []
+        for i, p in enumerate(pl["pieces"]):
+            if i in tried:
+                continue
+            s0, s1 = int(p["outStart"]), int(p["outStart"]) + int(p["outFrames"])
+            counts.append((sum(1 for f in region if max(s0, start - 1) <= f < min(s1, start + fps + 1)), i))
+        if not counts or max(counts)[0] == 0:
+            break
+        i = max(counts)[1]
+        tries += 1
+        keep = (list(pl.get("retakes") or []), list(pl.get("log") or []))
+        try:
+            cand = retake(pl, "swap", moments_doc, cfg, piece=i + 1, luma=luma)
+        except ClipError:
+            tried.add(i)
+            continue
+        cand["retakes"], cand["log"] = keep
+        cper = footage_scan(cand, scan_c, fl)
+        csc, cworst, cregion = score(cper)
+        if csc < sc:
+            pl, per, sc, worst, region = cand, cper, csc, cworst, cregion
+            swaps += 1
+        else:
+            tried.add(i)
+    smoothed = 0
+    forced = [tuple(x) for x in fl.get("smoothAt") or []]  # where the last render's check measured over the limit
+    if worst > limit - 1 or forced:  # still flashing: smooth the footage flicker only where a 1 s window is over (tmix)
+        spans = sorted(busy_spans(per, fps, limit - 1) + forced)
+        base = [e for e in pl["effects"] if e["fn"] != "footage-smooth"]
+        for n in fl.get("smoothFrames") or []:
+            cand = dict(pl, effects=base + [{"fn": "footage-smooth", "at": a, "end": b, "params": {"frames": int(n)}}
+                                            for a, b in spans])
+            cper = footage_scan(cand, scan_c, fl)
+            csc, cworst, cregion = score(cper)
+            if csc < sc or (forced and csc <= sc):
+                pl, per, sc, worst, region, smoothed = cand, cper, csc, cworst, cregion, int(n)
+            if worst <= limit - 1 and not forced:
+                break
+    effects = [e for e in pl["effects"] if e["fn"] != "cut-soften"]
+    cuts = [dict(c) for c in pl.get("cuts") or []]
+    pl["effects"] = bfx.space_flashes(effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
+                                      soften_frames=int(fl["softenFrames"]), fps=fps, budget=planned_budget(fl),
+                                      fixed=per)
+    pl["cuts"] = cuts
+    msg = (f"footage flashes checked: busiest 1 s window has {worst} brightness change(s) with the cuts "
+           f"(limit {limit})")
+    if swaps:
+        msg += f"; {swaps} piece(s) with fast flashing footage swapped for another moment"
+    if smoothed:
+        msg += f"; fast flicker smoothed over {smoothed} frames where a second was over"
+    pl.setdefault("log", []).append(msg)
+    return pl, per
+
+
+REPLAN_REASON = "flash limit: the rendered montage measures"
+
+
+def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=None):
+    """R1 phase 6b (D455) safety net after the render: while the rendered file fails the flash check, smooth it (tmix,
+    flash.smoothFrames in turn) only over the 1 s windows the check measured over the limit, in one filter pass (sound
+    copied), and measure again; at most len(smoothFrames) passes. -> (last measurement, [{"window", "frames",
+    "peakFlashesPerSecond"}] per pass). The file at path is replaced only by a smoothed copy that finished."""
+    from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    passes, spans = [], []
+
+    def bad(x):
+        return x is not None and (not x.get("pass") or float(x.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]))
+    import shutil  # noqa: PLC0415
+    orig = path + ".orig.mp4"  # D461 review: every pass smooths all its spans once from the original render, so a
+    try:                       # window is never smoothed twice (no stacked blur, no extra encode generations)
+        for n in fl.get("smoothFrames") or []:
+            if not bad(m) or m.get("worstWindowStartSec") is None:
+                break
+            w = float(m["worstWindowStartSec"])
+            spans.append((max(0.0, w - 0.1), w + 1.1))
+            if not os.path.isfile(orig):
+                shutil.copyfile(path, orig)
+            # D461: never tmix with enable= (ffmpeg 8.1 drops frames and outputs green garbage); bfx.smooth_lines
+            g = ";".join(bfx.smooth_lines([(n, a, b) for a, b in spans], "[0:v]", "[vsm]", fps=fps))
+            tmp = path + ".smooth.mp4"
+            r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", orig, "-filter_complex", g, "-map", "[vsm]",
+                          "-map", "0:a?", "-c:a", "copy"] + list(encoder_args) + ["-f", "mp4", tmp],
+                         timeout=1800, stop=stop)
+            if r.returncode == STOPPED_RC:
+                _drop(tmp)
+                raise OnAir("on air during the flash smoothing")
+            if r.returncode != 0 or not os.path.isfile(tmp):
+                _drop(tmp)
+                break
+            os.replace(tmp, path)
+            m = measure_fn(path)
+            passes.append({"window": [round(a, 3) for a in spans[-1]], "frames": int(n),
+                           "peakFlashesPerSecond": m.get("peakFlashesPerSecond")})
+    finally:
+        _drop(orig)
+    return m, passes
+
+
+def replan_config(cfg, worst=()):
+    """cfg with the plan's flash budget two transitions (one flash per second) lower, never below 0. worst: the start
+    (s) of each 1 s window the rendered file's check measured over the limit; the footage there is smoothed in the new
+    plan (flash.smoothAt), because the render, not the scan, is the judge."""
+    import copy  # noqa: PLC0415
+    tight = copy.deepcopy(cfg)
+    fl = tight["flash"]
+    fl["plannedTransitionsPerSec"] = max(0, planned_budget(fl) - 2)
+    fl["smoothAt"] = [[round(max(0.0, float(a) - 0.1), 4), round(float(a) + 1.1, 4)] for a in worst if a is not None]
+    return tight
 def with_slow_motion(cfg, data_dir):
     """D459: cfg with slowMotion = Settings > Clips > Slow motion for BeatDrop ({"on", "factor", ...}); the planner's
     ragdoll slow motion obeys it. A cfg that already has it (a test, a caller) is kept as it is."""
@@ -952,7 +1312,10 @@ def vertical_source(cfg, layouts, h_path, h_info, v_path=None, v_info=None, fram
     if lid not in by_id:
         raise ClipError(f"beatdrop: the V layout {lid} is not in the clip layouts")
     info = v_info if use_v else h_info
-    return {"src": v_path if use_v else h_path, "layout": by_id[lid], "iw": int(info["width"]),
+    lay = dict(by_id[lid])
+    if lay.get("kind") == "fill" and vc.get("bgSmoothFrames"):
+        lay["bgSmoothFrames"] = int(vc["bgSmoothFrames"])
+    return {"src": v_path if use_v else h_path, "layout": lay, "iw": int(info["width"]),
             "ih": int(info["height"]), "frame": dict(frame or vc["frame"]),
             "audio_tracks": 1 if info.get("has_audio") else 0}
 
@@ -1016,6 +1379,9 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         pl = plan(moments_doc, smap, cfg, style=style, max_sec=max_sec, luma=probe)
     probe.save()
     check()
+    pl, _ = footage_guard(pl, footage_scanner(ffmpeg, recording, wd, fl, on, vertical), cfg, moments_doc=moments_doc,
+                          luma=probe)
+    check()
     tcfg = cfg.get("titles") or {}
     titles_on = bool(tcfg.get("on"))
     if titles_on:  # BD5 (D416): slots filled from the music record and the local profile, the title tracked
@@ -1073,7 +1439,10 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
                 bt.cleanup(wd)
             vt = bt.prepare(wd, _v_plan(pl), vertical["frame"], cfg, game) if titles_on else None
             if not on():
-                argv = render_argv(pl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
+                # R1 phase 6b (D455): no letterbox in the V file: its bars would sit at the top and bottom of the 9:16
+                # frame, over the framing (the blurred fill), not on the picture
+                vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
+                argv = render_argv(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
                                    vname + ".part", lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt,
                                    layout=None if vertical["layout"]["kind"] == "canvas" else vertical,
                                    realism=vrealism)
@@ -1119,8 +1488,12 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         m = None
         reason = f"flash not measured ({e}): not published"
     else:
+        m, res["flashSmooth"] = smooth_rendered(
+            part, m, lambda f: (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(f, on),
+            ffmpeg, encoder_args, fl, pl["fps"], stop=on)
+        check()
         res["flash"] = {"peakFlashesPerSecond": m.get("peakFlashesPerSecond"), "limit": m.get("limit"),
-                        "pass": bool(m.get("pass"))}
+                        "pass": bool(m.get("pass")), "worstWindowStartSec": m.get("worstWindowStartSec")}
         reason = None
         if not m.get("pass") or float(m.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]):
             reason = (f"flash limit: the rendered montage measures {m.get('peakFlashesPerSecond')} flashes/s "
@@ -1142,8 +1515,13 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         except ClipError as e:
             res["v"]["reason"] = f"V flash not measured ({e}): not published"
         else:
+            mv, res["v"]["flashSmooth"] = smooth_rendered(
+                vpart, mv,
+                lambda f: (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(f, on),
+                ffmpeg, encoder_args, fl, pl["fps"], stop=on)
+            check()
             res["v"]["flash"] = {"peakFlashesPerSecond": mv.get("peakFlashesPerSecond"), "limit": mv.get("limit"),
-                                 "pass": bool(mv.get("pass"))}
+                                 "pass": bool(mv.get("pass")), "worstWindowStartSec": mv.get("worstWindowStartSec")}
             if not mv.get("pass") or float(mv.get("peakFlashesPerSecond") or 0) > float(fl["maxPerSec"]):
                 res["v"]["reason"] = (f"flash limit: the V file measures {mv.get('peakFlashesPerSecond')} flashes/s "
                                       f"(limit {float(fl['maxPerSec']):g}): not published")

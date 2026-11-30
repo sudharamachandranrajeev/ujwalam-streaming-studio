@@ -426,12 +426,12 @@ def _ramp_video(p):
             f"if(lt(T,{c:.4f}),{a:.4f}+({b - a:.4f})/{f:.4f}+(T-{b:.4f})/{g:.4f},T)))/TB'")
 
 
-def _ramp_audio(p, i, k, tail):
+def _ramp_audio(p, i, k, tail, inp=None):
     """The piece's sound through the same ramp: kept in sync (atempo on each part) or muted over the ramp. -> filter
     lines writing [a{i}_{k}] (tail = the fades after it)."""
     r = p["ramp"]
     a, b, c = r["at"], r["at"] + r["sec"], r["catchUpEnd"]
-    src = f"[{i}:a:{k}]aresample=48000,asetpts=PTS-STARTPTS"
+    src = f"[{i if inp is None else inp}:a:{k}]aresample=48000,asetpts=PTS-STARTPTS"
     if r.get("audio") == "mute":  # same length in and out: silent from at to the catch-up end
         return [f"{src},volume=0:enable='between(t,{a:.4f},{c:.4f})',{tail}[a{i}_{k}]"]
     n = f"r{i}_{k}"
@@ -535,8 +535,18 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
              "aresample=48000")
     fd = fade_ms / 1000.0
     argv = [ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", str(threads), "-filter_threads", "2"]
+    # R1 phase 6b (D455): each piece's picture and its sound are separate inputs (-an / -vn). With one input per piece
+    # for both, the sound joins ran ahead of the picture and every piece's decoder filled memory with picture frames
+    # nobody had asked for yet: a 73-piece BeatDrop test render passed 19 GB (one input per piece: 0.75 GB peak, same
+    # output). Sound input of piece i: n + i; extra inputs (thumbnail, music) after both sets.
+    n_in = len(pieces)
     for p in pieces:
-        argv += ["-ss", f"{p['start']:.3f}", "-t", f"{p['end'] - p['start']:.3f}", "-i", src]
+        argv += (["-an"] if audio_tracks else []) + ["-ss", f"{p['start']:.3f}", "-t", f"{p['end'] - p['start']:.3f}",
+                 "-i", src]
+    if audio_tracks:
+        for p in pieces:
+            argv += ["-vn", "-ss", f"{p['start']:.3f}", "-t", f"{p['end'] - p['start']:.3f}", "-i", src]
+    extra = n_in * (2 if audio_tracks else 1)
     parts = []
     xd = crossfade_sec(pieces, transition)
     for i, p in enumerate(pieces):
@@ -561,9 +571,9 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
             fades.append(f"afade=t=out:st={max(0.0, d - fd):.3f}:d={fd:.3f}")
         for k in range(audio_tracks):
             if p.get("ramp"):
-                parts += _ramp_audio(p, i, k, ",".join(fades or ["anull"]))
+                parts += _ramp_audio(p, i, k, ",".join(fades or ["anull"]), inp=n_in + i)
             else:
-                parts.append(f"[{i}:a:{k}]{','.join(af + fades)}[a{i}_{k}]")
+                parts.append(f"[{n_in + i}:a:{k}]{','.join(af + fades)}[a{i}_{k}]")
     vlast = "[vcat]" if captions or thumbnail else "[vout]"
     vfinal = vlast
     if title:
@@ -625,7 +635,7 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         parts.append(f"[vcat]subtitles={captions}" + (f":fontsdir={fontsdir}" if fontsdir else "")
                      + ("[vcap]" if thumbnail else "[vout]"))
     if thumbnail:  # RP6 (D366): one still frame in front of the reel (after the captions, so none lands on it)
-        ti = len(pieces)
+        ti = extra
         argv += ["-loop", "1", "-framerate", "60", "-t", f"{1 / 60:.6f}", "-i", thumbnail]
         parts.append(f"[{ti}:v]scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos,"
                      f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=60,format=yuv420p,trim=end_frame=1,"
@@ -634,7 +644,7 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         for k in range(audio_tracks):  # 800 samples at 48 kHz = one frame at 60 fps
             parts.append(f"[ab{k}]adelay=delays=800S:all=1[aout{k}]")
     if music:  # RP3/FX4: the bed under the studio mix, ducked by it; FX3: the join sound effects on top, not ducked
-        mi = len(pieces) + (1 if thumbnail else 0)
+        mi = extra + (1 if thumbnail else 0)
         mixin = ["[amus0]"]
         if music.get("file"):
             dk = music["duck"]
@@ -668,7 +678,7 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     elif vol and audio_tracks:  # D440: no music, but the gain and the same limiter on track 1
         parts.append(f"[aloud0]{vol}{limit}[{alast}0]")
     if bed_only:
-        mi = len(pieces) + (1 if thumbnail else 0)
+        mi = extra + (1 if thumbnail else 0)
         argv += ["-i", bed_only["file"]]
         ins = [f"[{mi}:a]aresample=48000[mbed]"]
         mixin = ["[mbed]"]

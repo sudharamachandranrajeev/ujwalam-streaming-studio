@@ -3336,6 +3336,34 @@ says "Adds one more video encode (no Twitch or Kick output to share)" in its sum
 `GET ui/api/golive/extras` reads the Facebook status and the Instagram key file only for an output that exists, or
 for the one the Edit output window asks about (`?for=facebook|instagram`).
 
+## D455 — BeatDrop: flash budget as the checker counts, faster moments, flat render memory (2026-11-29, release 1.0 phase 6b)
+
+User's 28 Nov run: the BeatDrop montage was rendered in full, then failed the flash check (4 flashes/s, limit 3).
+The plan counted each hit flash as one event and allowed three a second, while the checker
+(services/overlay-server/flash-detect.mjs) counts brightness changes: a flash is two, a big-jump cut one, in the whole
+frame or any third of it, and more than six in one second fails. The plan now counts the same way, places every cut
+first and keeps flashes within `flash.plannedTransitionsPerSec` (4, data/clip/beatdrop.json), leaving room for flashes
+in the footage that the plan cannot see; cut edges are probed on a 16x9 grid so a jump in one third of the frame counts
+too. The check after the render stays; when it still fires, the montage is planned once more with one flash per second
+fewer and rendered again instead of dropped.
+A music bed made on this PC has no song title or outside credit by design: no title line, the credits say
+"Music: made on this PC with Ujwalam", and no warning is logged (a library song without a credit still warns).
+Moments (the BeatDrop moment finder): it decoded in Python at about half real time and has a 2 min per minute cap, so
+a 17.7 min recording stopped at 2123 s (27 Nov). ffmpeg now decodes and scales (CUDA off air, CPU otherwise, CPU retry
+on a GPU failure; never the GPU in test runs): about 5x faster.
+Montage render memory: one input per piece for picture and sound let the sound run ahead and every piece decoded
+pictures into memory (a 73-piece test render passed 19 GB). clip_montage.render_argv now gives each piece a picture
+input (-an) and a sound input (-vn): 0.75 GB peak on the same render. Applies to every montage that uses it.
+Footage flashes: on the 25 Nov recording the montage still measured 4.5/s. Before the render, every piece's footage
+is now laid on the output timeline (speed applied) at the checker's size, for the H file and the V framing, and the
+checker's count is run on it with the cuts in place; swings count from cutDelta x footageDeltaScale (0.75), since the
+grade widens them. While a window is over the limit the piece with most changes there is swapped (kept only when
+the worst window drops), and hit flashes are spaced with all of it counted. Three render faults found on the way:
+the letterbox drew the whole frame black for its window (drawbox `t` is the line thickness, not time), whip and
+shake slid a black margin in (now a mirrored edge), and the V blurred fill flashed with the gunfire (BeatDrop now
+averages it over 0.2 s, vertical.bgSmoothFrames; the shared layout for live clips is unchanged). render.json records
+flashReplan and each file's measured rate. The analysis memory guard counts the job's own growth.
+Evidence: docs/evidence/2026-11-29-r1-phase6b-beatdrop.md.
 ## D454 — Release 1.0 phase 1: smooth stream (2026-11-29)
 
 Status: built; loopback-verified (headless, devices off); not yet used on a real stream.
@@ -3488,3 +3516,12 @@ looping Wordmark media layers (H, V and their look copies), whose file has a (si
 5. No UI change: the mixer still offers a media layer's sound to add.
 
 Evidence: `docs/evidence/2026-11-29-r1-phase4-media-audio.md` (real studio start UNVERIFIED).
+
+## D461 — Footage smoothing without tmix timeline windows (2026-11-29)
+
+1. In ffmpeg 8.1, `tmix` with `enable=` drops frames and outputs posterised green garbage once the window opens. It turned about 0.7 s of the 25 Nov BeatDrop render green, in H and V.
+2. Footage smoothing (the footage-smooth effect and the after-render flash pass) now trims a copy to each span plus an n-frame lead-in, mixes it with `tmix` without `enable`, and overlays it on the picture inside the span only (`beatdrop_fx.smooth_lines`).
+3. The after-render pass smooths all its spans once from the original render each time. A window is never smoothed twice.
+4. The slow-motion factor from settings is clamped to 0.1-1.0.
+
+Evidence: `docs/evidence/2026-11-29-r1-phase6b-beatdrop.md` (run 3).

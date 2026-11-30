@@ -104,7 +104,14 @@ class Guard:
 
     def __init__(self, cfg, live=None, max_frames=None, clock=time.monotonic, memory=None):
         g = cfg["guard"]
-        self.live, self.clock, self.memory = live, clock, memory or peak_memory_mb
+        self.live, self.clock = live, clock
+        if memory is None:
+            # R1 phase 6b (D455): the job's own growth. A worker that runs one job starts near zero, so the cap is as
+            # before; a process that ran other work first (the one-process test suite, a long-lived worker) does not
+            # stop a small job for memory an earlier one used.
+            base = peak_memory_mb() or 0.0
+            memory = lambda: None if (m := peak_memory_mb()) is None else max(0.0, m - base)  # noqa: E731
+        self.memory = memory
         self.every, self.wall, self.mem = int(g["checkEveryFrames"]), float(g["maxWallSecPerExample"]), float(g["maxMemMb"])
         self.max_frames = max_frames
         self.n, self.t0 = 0, clock()

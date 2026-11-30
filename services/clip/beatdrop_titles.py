@@ -104,6 +104,8 @@ def fill(pl, record, brand, player, cfg, game):
     ds = [d for d in downs if a - 1e-6 <= d < b - 1e-6]
     credit = (record or {}).get("credit") if isinstance(record, dict) else None
     song = _clean((credit or {}).get("title"), 120)
+    # R1 phase 6b (D455): a bed made on this PC has no title or outside credit by design: plain credit, no warning
+    made_here = isinstance(record, dict) and record.get("source") == "made-here"
     lines = []
     if not ds:
         log.append("title: no downbeat inside the title slot: no title")
@@ -116,8 +118,8 @@ def fill(pl, record, brand, player, cfg, game):
             log.append("title: no brand in the local profile: no presents line")
         if song:
             lines.append({"role": "title", "text": song, "from": fr(last), "to": fr(b)})
-        else:
-            log.append("title: the music record has no song title (made-here bed or no credit): no song title line")
+        elif not made_here:
+            log.append("title: the music record has no song title (no credit): no song title line")
     ts["content"] = {"fn": "title-extrude", "preset": tc["presets"]["title-extrude"], "pin": tc["presets"]["title-pin"],
                      "mode": tc["mode"], "lines": lines} if lines else None
     hs = sl["hero"]
@@ -130,6 +132,8 @@ def fill(pl, record, brand, player, cfg, game):
     cs = sl["credits"]
     music_credit = mm.credit_text(credit) if credit and mm.complete(credit) else None
     clines = music_credit.split("\n") if music_credit else []
+    if made_here and not music_credit and tc.get("madeHereCredit"):
+        clines.append(tc["madeHereCredit"])
     for s in tc.get("creditLines") or []:
         if "{brand}" in s and not brand:
             continue
@@ -138,7 +142,7 @@ def fill(pl, record, brand, player, cfg, game):
         clines.append(tc["madeWith"])
     cs["content"] = {"fn": "credits-roll", "preset": tc["presets"]["credits-roll"], "musicCredit": music_credit,
                      "lines": clines, "from": fr(cs["start"]), "to": fr(cs["end"])}
-    if not music_credit:
+    if not music_credit and not made_here:
         log.append("credits: no complete music credit in the music record: credits without a song credit")
     pl.setdefault("log", []).extend(log)
     return log

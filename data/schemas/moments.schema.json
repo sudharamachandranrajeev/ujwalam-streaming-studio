@@ -53,7 +53,8 @@
       "type": "object", "additionalProperties": false, "required": ["detectors", "killcam", "clusterSec", "lookbackSec"],
       "properties": { "detectors": { "type": "array", "items": { "$ref": "#/$defs/det" }, "uniqueItems": true },
         "killcam": { "type": "array", "items": { "$ref": "#/$defs/det" }, "uniqueItems": true },
-        "clusterSec": { "$ref": "#/$defs/pos" }, "lookbackSec": { "type": "number", "minimum": 0, "maximum": 3 } }
+        "clusterSec": { "$ref": "#/$defs/pos" }, "lookbackSec": { "type": "number", "minimum": 0, "maximum": 3 },
+        "ownSignalOnly": { "type": "boolean" }, "$ownSignalComment": { "type": "string" } }
     },
     "scope": {
       "type": "object", "additionalProperties": false, "required": ["centreRadius", "ringInner", "ringOuter", "ringMaxLuma", "minContrast", "minFrames"],

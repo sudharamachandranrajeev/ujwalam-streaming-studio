@@ -34,7 +34,9 @@
     "detectors": ["M4", "M5", "B1", "M3", "X1", "B2"],
     "killcam": ["N1"],
     "clusterSec": 1.5,
-    "lookbackSec": 0.5
+    "lookbackSec": 0.5,
+    "ownSignalOnly": true,
+    "$ownSignalComment": "R1 phase 6b (D455): a kill moment needs a detector hit with signal true (the detector pass's own-kill decision); signal false (not_own_kill, reference_medal, no_name_in_roi, outside_roi) is someone else's kill or a stray read. On the 25 Nov recording this drops 477 kill moments that included kills on the loading and result screens."
   },
   "scope": {
     "centreRadius": 0.25,
