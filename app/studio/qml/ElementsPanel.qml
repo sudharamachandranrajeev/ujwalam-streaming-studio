@@ -174,7 +174,7 @@ UPanel {
     // ---- probe (tests) ----
     function probe() {
         const els = [];
-        for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {} });
+        for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, fields: (fnOf(e.function) || { editable: [] }).editable });
         return { shown: visible, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
                  removeLayerOffered: removeLayerBtn.visible, previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
     }
