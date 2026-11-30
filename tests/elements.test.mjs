@@ -13,9 +13,10 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { validateRegistry } from '../tools/registry-validate.mjs';
 import {
   RENDERABLE, catalogueView, checkValue, createInstanceStore, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
-  profileHandles, resolveParams,
+  profileHandles, resolveParams, scheduleEntries,
 } from '../services/elements/index.mjs';
-import { OWN_OVERLAYS_DIR, createCounterCache, elementsJsonFn } from '../services/overlay-server/index.mjs';
+import { OWN_OVERLAYS_DIR, createCounterCache, createEffectGuards, elementsJsonFn, loadGuardConfig } from '../services/overlay-server/index.mjs';
+import { approxRect, createElementScheduler } from '../services/elements/scheduler.mjs';
 import { createStaticServer } from '../services/overlay-server/static.mjs';
 import { createProject, newId, validateProject } from '../services/project/index.mjs';
 import { createElementsRoutes, projectLayerOps } from '../services/studio-ui/elements-routes.mjs';
@@ -289,22 +290,23 @@ test('renderer: removed element leaves with its exit time; flag off clears every
   assert.equal(stage.children[0].textContent, 'Type !confetti in chat');
 });
 
-test('renderer: social bar rotate shows one handle at a time, every rotateSec; a removed bar stops its timer', () => {
+test('renderer: social bar rotate shows the item the server names (rotateIndex); the page keeps no rotate timer', () => {
   const d = fakeDom();
   const stage = d.el('div');
   const r = UE.createRenderer(stage, d.doc, d.win);
   const doc = docFor('H', COUNTS, { twitch: 'fixture-twitch', youtube: 'fixture-youtube', kick: 'fixture-kick' }, [inst({ function: 'element-social-bar', preset: 'element-social-rotate' })]);
+  assert.equal(doc.elements[0].rotateIndex, 0);
   r.apply(doc);
-  const items = stage.children[0].querySelectorAll('item');
+  const node = stage.children[0];
+  const items = node.querySelectorAll('item');
   assert.deepEqual(items.map((i) => i.lastChild.textContent), ['fixture-twitch', 'fixture-youtube', 'fixture-kick']);
   const active = () => items.findIndex((i) => i.classList.contains('is-active'));
   assert.equal(active(), 0);
-  d.advance(6000); assert.equal(active(), 1);
-  d.advance(6000); assert.equal(active(), 2);
-  d.advance(6000); assert.equal(active(), 0);
+  d.advance(60000); assert.equal(active(), 0, 'no page timer');
+  r.apply({ ...doc, elements: [{ ...doc.elements[0], rotateIndex: 2 }] });
+  assert.equal(active(), 2);
   assert.equal(items.filter((i) => i.classList.contains('is-active')).length, 1);
-  r.apply({ on: true, elements: [] });
-  d.advance(60000); assert.equal(active(), 0, 'timer stopped');
+  assert.equal(stage.children[0], node, 'same node: no rebuild for a rotation step');
 });
 
 test('parseCanvas and run: polls the canvas document; a failed read keeps what is shown', async () => {
@@ -576,22 +578,29 @@ test('sticker: {command} replaced; command editable per instance and checked', (
   assert.equal(mk({ overrides: { command: 'party; rm' } }).elements.length, 0, 'not a chat command: left out');
 });
 
-test('page: CTA pill shows for showForSec then every showEverySec; sticker glyphs; text stays text', () => {
+test('page: CTA pill shown and hidden as the server says (visible); sticker icons; text stays text', () => {
   const d = fakeDom();
   const stage = d.el('div');
   const r = UE.createRenderer(stage, d.doc, d.win);
-  r.apply(docFor('H', COUNTS, {}, [inst({ function: 'element-cta-pill', preset: 'element-cta-classic-pill', overrides: { showEverySec: 60, showForSec: 8, text: '<b>x</b>' } })]));
+  const cdoc = docFor('H', COUNTS, {}, [inst({ function: 'element-cta-pill', preset: 'element-cta-classic-pill', overrides: { showEverySec: 60, showForSec: 8, text: '<b>x</b>' } })]);
+  assert.equal(cdoc.elements[0].visible, true, 'no scheduler: on');
+  assert.equal(cdoc.elements[0].showEverySec, undefined, 'timing stays on the server');
+  r.apply(cdoc);
   const n = stage.children[0];
   assert.ok(n.classList.contains('is-in') && n.classList.contains('loop-wiggle') && n.classList.contains('pf-youtube'));
   assert.match(n.textContent, /<b>x<\/b>Subscribe for more/);
   assert.ok(n.textContent.includes('Subscribed'));
-  d.advance(8001); assert.ok(!n.classList.contains('is-in'));
-  d.advance(52000); assert.ok(n.classList.contains('is-in'), 'back after 60 s');
+  d.advance(60000); assert.ok(n.classList.contains('is-in'), 'no page timer');
+  r.apply({ ...cdoc, elements: [{ ...cdoc.elements[0], visible: false }] });
+  assert.ok(!n.classList.contains('is-in') && n.classList.contains('is-leaving'));
+  r.apply(cdoc);
+  assert.ok(n.classList.contains('is-in') && stage.children[0] === n, 'same node shown again');
   r.apply({ on: true, elements: [] });
   const s = docFor('H', COUNTS, {}, [inst({ id: 'el-ssss1111', function: 'element-sticker', preset: 'element-sticker-support-sparkle', overrides: { showEverySec: 0 } })]);
   r.apply(s);
   const sn = stage.children.find((c) => c.attrs['data-id'] === 'el-ssss1111');
   assert.ok(sn.classList.contains('is-in'), 'showEverySec 0: always on');
+  assert.equal(s.elements[0].visible, undefined, 'not timed: no visible field');
   assert.equal(sn.querySelectorAll('spark').length, 2);
   assert.equal(sn.querySelectorAll('arrow').length, 1);
   assert.equal(UE.cleanElement({ id: 'el-iiii1111', kind: 'image-badge', src: 'https://x.invalid/a.png' }), null, 'image only from the element image route');
@@ -631,4 +640,115 @@ test('image badge: import COPIES an assets-listed image (original kept), drawn o
       }
     } finally { await s.close(); }
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+// ---- E3: one scheduler for H and V, rotation groups, shared budget and regions ----------------------------------------
+
+function clock(start = 1_000_000) {
+  let t = start;
+  return { now: () => t, advance: (ms) => { t += ms; } };
+}
+const cta = (over = {}) => inst({ id: 'el-cta00001', function: 'element-cta-pill', preset: 'element-cta-classic-pill', overrides: { showEverySec: 60, showForSec: 8 }, ...over });
+const stick = (over = {}) => inst({ id: 'el-stk00001', function: 'element-sticker', preset: 'element-sticker-confetti-burst', overrides: { showEverySec: 60, showForSec: 8 },
+  placements: { H: { x: 0.98, y: 0.3, anchor: 'tr' }, V: { x: 0.5, y: 0.7, anchor: 'bc' } }, ...over });
+const ctaPl = { placements: { H: { x: 0.6, y: 0.1, anchor: 'tc' }, V: { x: 0.5, y: 0.16, anchor: 'tc' } } };
+
+function serve(elements, c, guards = null) {
+  const sch = createElementScheduler({ now: c.now, guards });
+  const fn = elementsJsonFn({ catalogue: cat, instances: () => ({ version: 1, elements }), handles: () => ({ twitch: 'fixture-twitch', youtube: 'fixture-youtube', kick: 'fixture-kick' }) }, { isOn: () => true }, { json: () => COUNTS }, sch);
+  const vis = (cv, id) => fn(cv).elements.find((e) => e.id === id)?.visible;
+  return { sch, fn, vis };
+}
+
+test('E3 scheduler: a timed element shows at once for showForSec, then every showEverySec; H and V always agree', () => {
+  const c = clock();
+  const { vis } = serve([cta(ctaPl)], c);
+  const both = () => { const h = vis('h', 'el-cta00001'); const v = vis('v', 'el-cta00001'); assert.equal(h, v, 'H and V in step'); return h; };
+  assert.equal(both(), true);
+  c.advance(7999); assert.equal(both(), true);
+  c.advance(2); assert.equal(both(), false);
+  c.advance(51000); assert.equal(both(), false);
+  c.advance(1000); assert.equal(both(), true, 'back 60 s after it was shown');
+  for (let i = 0; i < 200; i++) { c.advance(997); both(); }
+});
+
+test('E3 scheduler: item rotation index is shared by H and V and steps every rotateSec', () => {
+  const c = clock();
+  const bar = inst({ function: 'element-social-bar', preset: 'element-social-rotate' });
+  const { fn } = serve([bar], c);
+  const idx = (cv) => fn(cv).elements[0].rotateIndex;
+  assert.deepEqual([idx('h'), idx('v')], [0, 0]);
+  c.advance(6000); assert.deepEqual([idx('h'), idx('v')], [1, 1]);
+  c.advance(12000); assert.deepEqual([idx('h'), idx('v')], [0, 0], 'three handles wrap');
+});
+
+test('E3 rotation groups: members take turns one at a time, in id order, sharing one slot', () => {
+  const c = clock();
+  const a = cta({ id: 'el-grpa0001', group: 'promo', ...ctaPl });
+  const b = cta({ id: 'el-grpb0001', group: 'promo', ...ctaPl, preset: 'element-cta-dark-glass' });
+  assert.deepEqual(instancesProblems({ version: 1, elements: [a, b] }), []);
+  assert.ok(instancesProblems({ version: 1, elements: [{ ...a, group: 'Bad Group!' }] }).length);
+  const { vis } = serve([a, b], c);
+  const state = () => ['el-grpa0001', 'el-grpb0001'].map((id) => { const h = vis('h', id); assert.equal(h, vis('v', id)); return h; });
+  assert.deepEqual(state(), [true, false], 'same spot: no overlap problem, one at a time');
+  c.advance(8001); assert.deepEqual(state(), [false, false]);
+  c.advance(52000); assert.deepEqual(state(), [false, true], 'next member on the next cycle');
+  c.advance(8001); c.advance(52000); assert.deepEqual(state(), [true, false]);
+});
+
+test('E3 rotation group of static elements: back-to-back turns of GROUP_TURN_SEC', () => {
+  const c = clock();
+  const a = inst({ id: 'el-lbla0001', function: 'element-text-label', preset: 'element-label-keycap', group: 'labels' });
+  const b = inst({ id: 'el-lblb0001', function: 'element-text-label', preset: 'element-label-glow', group: 'labels' });
+  const { vis } = serve([a, b], c);
+  assert.deepEqual([vis('h', 'el-lbla0001'), vis('h', 'el-lblb0001')], [true, false]);
+  c.advance(10001); assert.deepEqual([vis('h', 'el-lbla0001'), vis('h', 'el-lblb0001')], [false, true]);
+});
+
+test('E3 regions: a timed show never overlaps a static element or another show; it waits, then gives up the turn', () => {
+  const c = clock();
+  // the CTA placed over the counter row (static): it may not show
+  const counter = inst();
+  const over = cta({ placements: { H: { x: 0.5, y: 0, anchor: 'tc' }, V: { x: 0.5, y: 0.1, anchor: 'tc' } } });
+  const { sch, vis } = serve([counter, over], c);
+  assert.equal(vis('h', 'el-cta00001'), false, 'blocked by the static counter row');
+  c.advance(30001); vis('h', 'el-cta00001');
+  assert.equal(sch.stats().skipped, 1, 'gave up after half a cycle');
+  assert.ok(sch.stats().byReason['static-element'] >= 1);
+  // two timed elements on the same spot: the second waits until the first is gone
+  const c2 = clock();
+  const x = cta({ id: 'el-ctax0001', ...ctaPl });
+  const y = cta({ id: 'el-ctay0001', ...ctaPl, overrides: { showEverySec: 120, showForSec: 8 } });
+  const s2 = serve([x, y], c2);
+  assert.deepEqual([s2.vis('h', 'el-ctax0001'), s2.vis('h', 'el-ctay0001')], [true, false]);
+  c2.advance(8001); s2.vis('h', 'el-ctax0001');
+  assert.deepEqual([s2.vis('h', 'el-ctax0001'), s2.vis('h', 'el-ctay0001')], [false, true], 'queued, then shown; never stacked');
+});
+
+test('E3 shared budget and regions with the effect guards: shows take a budget stamp and block effects in their area', () => {
+  const c = clock();
+  const config = loadGuardConfig('data/effects/guards.json');
+  const guards = createEffectGuards({ config, now: c.now });
+  // the CTA sits in the top edge strip, where the chat-charge effect plays
+  const { vis } = serve([cta(ctaPl)], c, guards);
+  assert.equal(vis('h', 'el-cta00001'), true);
+  assert.equal(guards.stats().budgetUsed, 1, 'one budget stamp per show');
+  const charge = guards.gate({ name: 'charge', source: 'rule' });
+  assert.equal(charge.allow, false, 'an effect never stacks on a showing element');
+  c.advance(9000); guards.tick();
+  assert.equal(guards.gate({ name: 'charge', source: 'rule' }).allow, true, 'free again after the show (and exit)');
+  // and an effect running in the area holds the next show back
+  const c3 = clock();
+  const g3 = createEffectGuards({ config, now: c3.now });
+  assert.equal(g3.gate({ name: 'charge', source: 'rule' }).allow, true);
+  const s3 = serve([cta(ctaPl)], c3, g3);
+  assert.equal(s3.vis('h', 'el-cta00001'), false, 'waits for the effect');
+  c3.advance(700); assert.equal(s3.vis('h', 'el-cta00001'), true, 'shows once the effect is over');
+  assert.ok(approxRect('cta-pill', 'H', ctaPl.placements.H)[1] < 0.204, 'test premise: the CTA is inside the edge strip');
+});
+
+test('E3 schedule entries: only enabled, drawable instances; rects per canvas', () => {
+  const e = scheduleEntries({ catalogue: cat, instances: { version: 1, elements: [inst(), cta({ enabled: false }), inst({ id: 'el-soc00001', function: 'element-social-bar', preset: 'element-social-rotate' })] }, handles: {} });
+  assert.deepEqual(e.map((x) => x.id), ['el-abcd1234'], 'disabled and handle-less left out');
+  assert.deepEqual(e[0].rects.map((r) => r.canvas), ['H', 'V']);
+  for (const r of e[0].rects) assert.ok(r.r.every((n) => n >= 0 && n <= 1));
 });

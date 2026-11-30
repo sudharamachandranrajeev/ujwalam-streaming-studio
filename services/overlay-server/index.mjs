@@ -13,7 +13,8 @@ import { createFeedServer, createOverlayBridge } from './bridge.mjs';
 import { createCamPopRule } from './campop-rule.mjs';
 import { createEffectGuards, loadFlashMeasurements, loadGuardConfig } from './guards.mjs';
 import { createStaticServer } from './static.mjs';
-import { ELEMENTS_FLAG, elementsDoc, loadCatalogue } from '../elements/index.mjs';
+import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
+import { createElementScheduler } from '../elements/scheduler.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
@@ -48,8 +49,9 @@ export function createCounterCache() {
 }
 /** Element library (D463): one shared page per canvas reads /_ujwalam/elements.json?canvas=h|v. elements: { instances():
  *  doc, handles(): { <platform>: handle }, catalogue? }; read on every request, so an add in the studio shows on the next
- *  poll. Flag `elements` off, no elements source, or any failure: { on: false } (the page shows nothing). */
-export function elementsJsonFn(elements, flags, counters) {
+ *  poll. Flag `elements` off, no elements source, or any failure: { on: false } (the page shows nothing).
+ *  scheduler (E3): one for both canvases, so timed shows, rotation groups and item rotation stay in step on H and V. */
+export function elementsJsonFn(elements, flags, counters, scheduler = createElementScheduler()) {
   let catalogue = elements?.catalogue ?? null;
   return (canvas) => {
     let on = false;
@@ -57,7 +59,11 @@ export function elementsJsonFn(elements, flags, counters) {
     if (!elements || !on) return { on: false, canvas: null, elements: [] };
     try {
       catalogue ??= loadCatalogue();
-      return elementsDoc({ catalogue, instances: elements.instances(), canvas, handles: elements.handles?.() ?? {}, counters: counters.json(flags), on, images: elements.images?.() ?? new Set() });
+      const instances = elements.instances();
+      const handles = elements.handles?.() ?? {};
+      const images = elements.images?.() ?? new Set();
+      scheduler.tick(scheduleEntries({ catalogue, instances, handles, images }));
+      return elementsDoc({ catalogue, instances, canvas, handles, counters: counters.json(flags), on, images, schedule: scheduler });
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }
@@ -104,7 +110,9 @@ export function createOverlayServer(opts) {
     if (guards.config.rules?.campop) rule = createCamPopRule({ config: guards.config.rules.campop, fire: (e) => (chatFx() ? bridge.publishEffect(e.name, { source: e.source }) : { ok: false, reason: 'flag-off' }), now: opts.now });
   }
   const counters = createCounterCache();
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters), elementImagesDir: opts.elements?.imagesDir });
+  // E3: element shows share the effects budget and region checks (guards.reserve).
+  const elementScheduler = createElementScheduler({ now: opts.now, guards });
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler), elementImagesDir: opts.elements?.imagesDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
@@ -113,6 +121,7 @@ export function createOverlayServer(opts) {
     bridge,
     counters,
     guards,
+    elementScheduler,
     rule,
     get staticPort() { return stat.port; },
     get feedPort() { return feed.port; },

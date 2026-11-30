@@ -10,6 +10,7 @@
 // time (handles.<platform>, else links.<platform>) and are never stored. A missing count is { value: null } and the page
 // shows the note or hides the item (param `missing`), never an error.
 
+import { approxRect } from './scheduler.mjs';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -20,6 +21,8 @@ export const REGISTRY_DIR = path.join(REPO, 'registry');
 export const PROFILE_FILE = path.join(REPO, 'data', 'profile.local.json');
 export const INSTANCES_FILE = path.join('elements', 'instances.json');
 export const ELEMENTS_FLAG = 'elements';
+/** Rotation group name (E3): instances with the same group take turns, one at a time. */
+export const GROUP = /^[a-z0-9][a-z0-9-]{0,23}$/;
 export const ELEMENTS_OVERLAY = 'ujwalam-elements/index.html';
 /** Functions the shared page can draw now (E1). The other element-* functions are planned. */
 export const RENDERABLE = Object.freeze({ 'element-counter-row': 'counter-row', 'element-social-bar': 'social-bar', 'element-text-label': 'text-label',
@@ -144,13 +147,14 @@ export function instancesProblems(doc) {
   doc.elements.forEach((e, i) => {
     const p = `elements[${i}]`;
     if (!isPlain(e)) { out.push(`${p} must be an object`); return; }
-    for (const k of Object.keys(e)) if (!['id', 'function', 'preset', 'name', 'enabled', 'canvases', 'placements', 'overrides'].includes(k)) out.push(`${p}.${k} is not allowed`);
+    for (const k of Object.keys(e)) if (!['id', 'function', 'preset', 'name', 'enabled', 'group', 'canvases', 'placements', 'overrides'].includes(k)) out.push(`${p}.${k} is not allowed`);
     if (typeof e.id !== 'string' || !/^el-[a-z0-9]{4,16}$/.test(e.id)) out.push(`${p}.id`);
     else if (ids.has(e.id)) out.push(`${p}.id repeats`); else ids.add(e.id);
     if (typeof e.function !== 'string' || !/^element-[a-z0-9-]+$/.test(e.function)) out.push(`${p}.function`);
     if (typeof e.preset !== 'string' || !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(e.preset)) out.push(`${p}.preset`);
     if ('name' in e && (typeof e.name !== 'string' || e.name.length < 1 || e.name.length > 80)) out.push(`${p}.name`);
     if ('enabled' in e && typeof e.enabled !== 'boolean') out.push(`${p}.enabled`);
+    if ('group' in e && (typeof e.group !== 'string' || !GROUP.test(e.group))) out.push(`${p}.group`);
     if (!Array.isArray(e.canvases) || e.canvases.length < 1 || e.canvases.some((c) => c !== 'H' && c !== 'V') || new Set(e.canvases).size !== e.canvases.length) out.push(`${p}.canvases`);
     if (!isPlain(e.placements) || Object.keys(e.placements).length < 1) out.push(`${p}.placements`);
     else for (const [c, pl] of Object.entries(e.placements)) {
@@ -173,7 +177,7 @@ export const DEFAULT_PLACEMENT = Object.freeze({
   'element-counter-row': { H: { x: 0.5, y: 0.01, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 } },
   'element-social-bar': { H: { x: 0.5, y: 0.99, anchor: 'bc', scale: 1 }, V: { x: 0.5, y: 0.78, anchor: 'bc', scale: 1 } },
   'element-text-label': { H: { x: 0.98, y: 0.12, anchor: 'tr', scale: 1 }, V: { x: 0.5, y: 0.14, anchor: 'tc', scale: 1 } },
-  'element-cta-pill': { H: { x: 0.6, y: 0.03, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.16, anchor: 'tc', scale: 1 } },
+  'element-cta-pill': { H: { x: 0.6, y: 0.1, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.16, anchor: 'tc', scale: 1 } },
   'element-sticker': { H: { x: 0.98, y: 0.3, anchor: 'tr', scale: 1 }, V: { x: 0.5, y: 0.7, anchor: 'bc', scale: 1 } },
   'element-image-badge': { H: { x: 0.98, y: 0.98, anchor: 'br', scale: 1 }, V: { x: 0.95, y: 0.75, anchor: 'br', scale: 1 } },
 });
@@ -205,6 +209,7 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     const el = { id: `el-${randomBytes(4).toString('hex')}`, function: p.function, preset: p.preset, enabled: true, canvases,
       placements: Object.fromEntries(canvases.map((c) => [c, { ...base[c] }])), ...(isPlain(p.overrides) ? { overrides: p.overrides } : {}) };
     if (typeof p.name === 'string' && p.name.trim()) el.name = p.name.trim().slice(0, 80);
+    if (p.group !== undefined && p.group !== '') { if (typeof p.group !== 'string' || !GROUP.test(p.group)) return { error: 'bad-group' }; el.group = p.group; }
     const r = resolveParams(cat(), el);
     if (r.error) return r;
     doc.elements.push(el);
@@ -264,7 +269,7 @@ function countOf(counters, platform, counter) {
  * -> { on, canvas, elements: [{ id, kind, anchor, x, y, scale, style, items?, text?, missing?, noteText? }] }
  * An element whose params do not check is left out (and counted in `skipped`), never drawn half.
  */
-export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set() }) {
+export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set(), schedule = null }) {
   const cv = String(canvas ?? '').toUpperCase();
   if (cv !== 'H' && cv !== 'V') return { on: false, canvas: null, elements: [] };
   if (!on) return { on: false, canvas: cv, elements: [] };
@@ -287,18 +292,40 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
     } else if (kind === 'text-label') {
       el.text = r.params.text;
     } else if (kind === 'cta-pill') {
-      Object.assign(el, { text: r.params.text, subtext: r.params.subtext ?? '', icons: r.params.icons ?? [], bellText: r.params.bellText ?? '', platform: r.params.platform ?? 'youtube',
-        showEverySec: r.params.showEverySec ?? 600, showForSec: r.params.showForSec ?? 8 });
+      Object.assign(el, { text: r.params.text, subtext: r.params.subtext ?? '', icons: r.params.icons ?? [], bellText: r.params.bellText ?? '', platform: r.params.platform ?? 'youtube' });
     } else if (kind === 'sticker') {
-      Object.assign(el, { text: r.params.text.split('{command}').join(r.params.command ?? '!confetti'), arrow: r.params.arrow ?? 'none', sparkles: r.params.sparkles === true,
-        showEverySec: r.params.showEverySec ?? 600, showForSec: r.params.showForSec ?? 8 });
+      Object.assign(el, { text: r.params.text.split('{command}').join(r.params.command ?? '!confetti'), arrow: r.params.arrow ?? 'none', sparkles: r.params.sparkles === true });
     } else {
       if (!r.params.image || !images.has(r.params.image)) { skipped += 1; continue; }
       Object.assign(el, { src: IMAGES_URL + r.params.image, heightPx: r.params.heightPx ?? 160 });
     }
+    // E3: the overlay server's scheduler decides shows and item rotation, the same for H and V.
+    if (inst.group || isTimed(r.params)) el.visible = schedule?.visible(inst.id) ?? true;
+    if (el.style.layout === 'rotate' && el.items?.length) el.rotateIndex = schedule ? schedule.rotateIndex(inst.id, el.style.rotateSec ?? 6, el.items.length) : 0;
     elements.push(el);
   }
   return { on: true, canvas: cv, elements, ...(skipped ? { skipped } : {}) };
+}
+
+/** A timed element: shows for showForSec every showEverySec (0 = always on). */
+const isTimed = (params) => Number.isFinite(params.showEverySec) && params.showEverySec > 0 && params.showEverySec > (params.showForSec ?? 8);
+
+/** The scheduler's view of every enabled, drawable instance on both canvases (E3). */
+export function scheduleEntries({ catalogue, instances, handles = {}, images = new Set() }) {
+  const out = [];
+  for (const inst of instances?.elements ?? []) {
+    if (inst.enabled === false) continue;
+    const r = resolveParams(catalogue, inst);
+    if (r.error) continue;
+    const kind = RENDERABLE[inst.function];
+    if (kind === 'social-bar' && !r.params.platforms.some((p) => handles[p])) continue;
+    if (kind === 'image-badge' && !(r.params.image && images.has(r.params.image))) continue;
+    const rects = (inst.canvases ?? []).filter((c) => inst.placements?.[c]).map((c) => ({ canvas: c, r: approxRect(kind, c, inst.placements[c]) }));
+    if (!rects.length) continue;
+    const timed = isTimed(r.params);
+    out.push({ id: inst.id, kind, ...(inst.group ? { group: inst.group } : {}), timed, showEverySec: timed ? r.params.showEverySec : 0, showForSec: r.params.showForSec ?? 8, rects });
+  }
+  return out;
 }
 
 // ---- the renderer layers in a project -------------------------------------------------------------------------------

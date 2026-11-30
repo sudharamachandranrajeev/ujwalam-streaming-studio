@@ -42,10 +42,10 @@
     return s;
   }
   var IMG_SRC = /^\/_ujwalam\/element-images\/[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
+  // E3: the overlay server decides shows and rotation (one clock for H and V). visible: true | false | null (always on).
   function sched(e, out) {
-    out.showEverySec = typeof e.showEverySec === 'number' && isFinite(e.showEverySec) ? Math.min(3600, Math.max(0, Math.round(e.showEverySec))) : 600;
-    out.showForSec = typeof e.showForSec === 'number' && isFinite(e.showForSec) ? Math.min(60, Math.max(3, Math.round(e.showForSec))) : 8;
-    if (out.showEverySec > 0 && out.showEverySec <= out.showForSec) out.showEverySec = 0;
+    out.visible = e.visible === true ? true : (e.visible === false ? false : null);
+    out.rotateIndex = typeof e.rotateIndex === 'number' && isFinite(e.rotateIndex) && e.rotateIndex >= 0 ? Math.floor(e.rotateIndex) : 0;
   }
   var ANCHOR = { tl: [0, 0], tc: [-50, 0], tr: [-100, 0], cl: [0, -50], c: [-50, -50], cr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100] };
   var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x'];
@@ -82,6 +82,7 @@
     var y = typeof e.y === 'number' && e.y >= 0 && e.y <= 1 ? e.y : 0;
     var scale = typeof e.scale === 'number' && e.scale >= 0.25 && e.scale <= 4 ? e.scale : 1;
     var out = { id: e.id, kind: e.kind, anchor: ANCHOR[e.anchor] ? e.anchor : 'tl', x: x, y: y, scale: scale, style: cleanStyle(e.style), items: [], text: '' };
+    sched(e, out);
     if (e.kind === 'text-label') {
       out.text = str(e.text, TEXT_MAX);
       if (!out.text) return null;
@@ -94,7 +95,6 @@
       out.bellText = str(e.bellText, 24);
       out.icons = (Array.isArray(e.icons) ? e.icons : []).filter(function (i, k, a) { return (i === 'like' || i === 'bell') && a.indexOf(i) === k; });
       out.platform = ['youtube', 'twitch', 'kick'].indexOf(e.platform) >= 0 ? e.platform : 'youtube';
-      sched(e, out);
       return out;
     }
     if (e.kind === 'sticker') {
@@ -102,7 +102,6 @@
       if (!out.text) return null;
       out.arrow = ['straight', 'curved', 'hand'].indexOf(e.arrow) >= 0 ? e.arrow : 'none';
       out.sparkles = e.sparkles === true;
-      sched(e, out);
       return out;
     }
     if (e.kind === 'image-badge') {
@@ -143,7 +142,7 @@
   // Everything that changes the element's shape (not its counts): a change rebuilds it.
   function shapeKey(el) {
     return JSON.stringify([el.kind, el.anchor, el.x, el.y, el.scale, el.style, el.text, el.missing, el.noteText, el.subtext, el.bellText, el.icons, el.platform,
-      el.arrow, el.sparkles, el.src, el.heightPx, el.showEverySec, el.showForSec,
+      el.arrow, el.sparkles, el.src, el.heightPx,
       el.items.map(function (it) { return [it.platform, it.label, it.noun, it.handle]; })]);
   }
 
@@ -274,42 +273,29 @@
     for (var i = 0; i < items.length && i < el.items.length; i++) fillItem(items[i], el, el.items[i]);
   }
 
-  // Shows one item at a time for layout rotate. Returns the timer handle.
-  function startRotate(node, el, win) {
-    if (el.style.layout !== 'rotate') return null;
+  // Layout rotate: the item the server names is the one shown (same index on H and V).
+  function showRotate(node, el) {
+    if (el.style.layout !== 'rotate') return;
     var items = node.querySelectorAll('.item');
-    if (!items.length) return null;
-    var i = 0;
-    items[0].classList.add('is-active');
-    if (items.length < 2) return null;
-    return win.setInterval(function () {
-      items[i].classList.remove('is-active');
-      i = (i + 1) % items.length;
-      items[i].classList.add('is-active');
-    }, el.style.rotateSec * 1000);
+    for (var i = 0; i < items.length; i++) {
+      if (i === el.rotateIndex % items.length) items[i].classList.add('is-active');
+      else items[i].classList.remove('is-active');
+    }
   }
 
-  // Timed elements (CTA pill, sticker): shown at once for showForSec, then every showEverySec. Returns { stop }.
-  function startShows(node, el, win) {
-    var hideT = null;
-    function show() {
-      node.classList.remove('is-leaving');
-      node.classList.add('is-in');
-      hideT = win.setTimeout(function () { node.classList.remove('is-in'); node.classList.add('is-leaving'); }, el.showForSec * 1000);
-    }
-    show();
-    var every = win.setInterval(show, el.showEverySec * 1000);
-    return { stop: function () { win.clearInterval(every); win.clearTimeout(hideT); } };
+  // Shown or hidden as the server says (timed elements, rotation groups); null = always on.
+  function showVisible(node, el) {
+    var on = el.visible !== false;
+    if (on === node.classList.contains('is-in')) return;
+    if (on) { node.classList.remove('is-leaving'); node.classList.add('is-in'); } else { node.classList.remove('is-in'); node.classList.add('is-leaving'); }
   }
 
   // The renderer: keeps the drawn elements in step with the documents it is given.
   function createRenderer(stage, doc, win) {
-    var live = {}; // id -> { node, key, timer }
+    var live = {}; // id -> { node, key, exitMs }
     function remove(id) {
       var r = live[id];
       delete live[id];
-      if (r.timer) win.clearInterval(r.timer);
-      if (r.shows) r.shows.stop();
       r.node.classList.remove('is-in');
       r.node.classList.add('is-leaving');
       win.setTimeout(function () { if (r.node.parentNode) r.node.parentNode.removeChild(r.node); }, r.exitMs + 50);
@@ -324,14 +310,14 @@
         seen[el.id] = true;
         var key = shapeKey(el);
         var r = live[el.id];
-        if (r && r.key === key) { update(r.node, el); return; }
+        if (r && r.key === key) { update(r.node, el); showRotate(r.node, el); showVisible(r.node, el); return; }
         if (r) remove(el.id);
         var node = build(doc, el);
         stage.appendChild(node);
-        live[el.id] = { node: node, key: key, timer: startRotate(node, el, win), exitMs: el.style.exitMs, shows: null };
+        live[el.id] = { node: node, key: key, exitMs: el.style.exitMs };
+        showRotate(node, el);
         void node.offsetWidth;
-        if (el.showEverySec > 0) live[el.id].shows = startShows(node, el, win);
-        else node.classList.add('is-in');
+        showVisible(node, el);
       });
       Object.keys(live).forEach(function (id) { if (!seen[id]) remove(id); });
       return list.length;

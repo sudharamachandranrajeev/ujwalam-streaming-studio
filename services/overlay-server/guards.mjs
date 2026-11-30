@@ -420,6 +420,20 @@ export function createEffectGuards(opts) {
       if (queue.length) schedule(now());
       return cfg;
     },
+    /** Element library (E3): a timed element show claims screen rects for durationMs through the shared budget and the
+     *  region check. { ok: true } or { ok: false, reason: 'budget' | 'region-busy' }. While it runs, effects see it as a
+     *  running, non-interruptible play there (they queue or drop, never stack). Element shows have no flashes. */
+    reserve({ name, rects, durationMs, priority = 10 }) {
+      const t = now();
+      prune(t);
+      const el = { name: `element:${String(name).slice(0, 24)}`, source: 'element' };
+      if (budgetStamps.length >= cfg.budget.maxPerMinute) { record('refuse', el, 'budget'); return { ok: false, reason: 'budget' }; }
+      if (active.some((p) => t <= p.end && regionsOverlap(rects, p.rects))) { record('refuse', el, 'region-busy'); return { ok: false, reason: 'region-busy' }; }
+      active.push({ id: ++playId, name: el.name, start: t, end: t + durationMs, priority, interruptible: false, rects });
+      budgetStamps.push(t);
+      record('allow', el, null);
+      return { ok: true };
+    },
     stop() { if (timer) clearTimer(timer); timer = null; },
   };
 }

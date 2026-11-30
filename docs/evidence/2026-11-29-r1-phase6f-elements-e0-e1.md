@@ -68,3 +68,12 @@ overlay route per canvas with the flags read live; project layers valid and not 
 ## Headless render check (2026-11-30)
 
 All 25 presets rendered with headless Chrome on H (1920x1080) and V (1080x1920): 50 screenshots in docs/evidence/private/elements/ (local only, fixture handles and counts). Emoji icons (like, bell) rendered as colour emoji that clashed with the token palette, so all icons are now bundled inline SVG paths (createElementNS, currentColor, no emoji, no external load). A test asserts no emoji escapes remain. Look inside libobs's browser source stays UNVERIFIED.
+
+## E3: one scheduler, rotation groups, shared budget and regions (2026-11-30)
+
+- `services/elements/scheduler.mjs`: one scheduler in the overlay server for both canvases. `elements.json?canvas=h|v` carries `visible` (timed elements and rotation-group members) and `rotateIndex` (layout rotate). The page keeps no show or rotate timers, so H and V change on the same server clock (each page polls every 500 ms).
+- Rotation groups: instances with the same `group` (schema `element-instance`, pattern `^[a-z0-9][a-z0-9-]{0,23}$`) take turns, one at a time, in id order. A group of timed members shows every `showEverySec` (the shortest in the group); a group with a static member turns back to back every 10 s.
+- Regions: a show starts only if its approximate rects (placement + `APPROX_SIZE`, UNVERIFIED sizes from the headless renders) do not meet a static element, another visible show, or a running effect. A blocked show waits, then gives up its turn after half a cycle (max 60 s). The default CTA placement on H moved to y 0.1, clear of the counter row.
+- Shared budget: with the effect guards, each show calls `guards.reserve()`. That takes one stamp from the shared budget and registers a running, non-interruptible play in the show's area, so effects queue or drop there and never stack.
+- Tests (fake clock): `node --test tests/elements.test.mjs tests/effect-guards.test.mjs tests/overlay-server.test.mjs tests/flags.test.mjs tests/registry.test.mjs` gave 116 pass, 0 fail. Covered: H and V agree at every step over 200 s, rotation index shared, group turns, static-region block and skip, two shows queued not stacked, guards budget stamp, and effect blocked during a show and vice versa.
+- UNVERIFIED: on-air timing in libobs browser sources, and the real element sizes against `APPROX_SIZE`.
