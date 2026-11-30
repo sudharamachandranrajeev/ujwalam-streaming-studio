@@ -18,7 +18,7 @@ check whether Pakarnattam can join the creator side. Goals: flexibility and stab
 | Ujwalam live studio | `app/host`, `app/studio` | libobs, scenes, outputs, elements, chat, spoken chat |
 | Ujwalam clip pipeline | `services/clip` | kill detection, clips, reels, montage, BeatDrop, long video, captions, music, looks, slow motion |
 | Ujwalam posting | `services/posting` | YouTube and Instagram queues, schedules, insights, post text |
-| Pakarnattam (local, separate folder, not in this repo) | `C:\AI\Claude\<pakarnattam folder>` | ComfyUI-based lab plus a browser app with step presets: silhouette replica, room composite, quality checks; planned: auto edit for talking videos, talking photo, image to video, a self-updating model list |
+| Pakarnattam (its own local project folder, not in this repo) | separate project | ComfyUI-based lab plus a browser app with step presets: silhouette replica, room composite, quality checks; planned: auto edit for talking videos, talking photo, image to video, a self-updating model list |
 
 Pakarnattam was formed from three earlier projects with the same goal (a video replicator, a lab, and a merge
 note). Its idea: analyse a **reference reel** into a recipe (cuts, camera, light, grade, beat, captions) and
@@ -48,7 +48,7 @@ Rejected: one app with three workspaces (no stability gain), three apps (three i
 
 | Phase | What | Done when |
 |---|---|---|
-| C0 | Used-footage ledger and diversity pick across every output type (`2026-11-30-footage-dedup-research.md`); one-off backfill of already-posted reels | No two posted videos share more footage than the limit; test plus one real week of posts |
+| C0 (moved into 1.0 by the user, 2026-11-30) | Used-footage ledger and diversity pick across every output type (`2026-11-30-footage-dedup-research.md`); one-off backfill of already-posted reels | No two posted videos share more footage than the limit; test plus one real week of posts |
 | C1 | Kill-type banners ("one shot one kill", operator skills) collected from footage, approved by the user, used as reel themes | User approves the list; themed reels made from a real recording |
 | C2 | Creator app shell: clip library, job runner, posting moved out of the studio process | Studio runs a full stream with the Creator app closed and open; no change to live |
 | C3 | Guided explainer: teleprompter, record takes, best-take pick, word captions, code-drawn graphics | One real explainer made from raw takes |

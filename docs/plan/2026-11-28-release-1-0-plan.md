@@ -130,6 +130,23 @@ drawn by one shared page per canvas (two browser layers in total). Flag `element
 - E0 schemas + registry entries; E1 shared renderer, counter row, social bar, text label (this branch, feat/r1-elements).
 - E2 presets for the user's five examples + image import; E3 scheduler, rotation, budget regions; E4 studio Elements
   panel; E5 rest of the catalogue; E6 move the legacy social ticker onto the shared page and count browser processes.
+
+## Phase 6g — Instagram feed and pacing (user, 2026-11-30)
+
+New reels go straight into the Instagram queue (no longer only through the held YouTube queue), a random 3–6
+Instagram posts a day under the account's live publishing limit, BeatDrop included, one fresh try for stuck uploads.
+
+## Phase 6h — No repeated footage across videos (user, 2026-11-30: moved into 1.0)
+
+Design: `docs/plan/2026-11-30-footage-dedup-research.md` (phase C0 of `2026-11-30-creator-studio.md`).
+- D1 used-footage ledger: every render records the source seconds it used; posted state from the post store.
+- D2 one allocator for all output types (Shorts, match reels, montages, BeatDrop, long video) with an overlap
+  penalty and hard limits (one short-form use per source second per platform per 30 days; long video at most
+  30 % from posted Shorts; two outputs sharing half their footage are blocked).
+- D3 one-off backfill of reels posted before the ledger (audio match first, picture embeddings where music covers
+  the game audio), off air only.
+- Done when: tests, plus one real week of posts with no blocked-limit breach.
+
 ## Phase 7 — Release 1.0
 
 - Version 1.0.0 in the release files, changelog in plain words, README updated (install first).
