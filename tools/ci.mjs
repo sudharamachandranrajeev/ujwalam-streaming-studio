@@ -247,6 +247,17 @@ async function runOne(step, { root, log, tail }) {
       }
       notOk.push(why ? `${l.trim()}  => ${why}` : l.trim());
     });
+    // Python unittest names its failures as "FAIL: test (module.Class.test)" / "ERROR: ..."; the reason is the last
+    // line of the traceback before the next "---" or "===" rule (the tail often holds only "FAILED (errors=1)").
+    lines.forEach((l, i) => {
+      if (!/^(FAIL|ERROR): \S/.test(l)) return;
+      let why = '';
+      // lines[i + 1] is the "-----" rule that opens the traceback; scan to the next rule.
+      for (let j = i + 2; j < Math.min(lines.length, i + 80) && !/^(={20,}|-{20,})$/.test(lines[j]); j++) {
+        if (/^\S.*(Error|Exception|Exit)\b.*:/.test(lines[j]) || /^\S+Error$/.test(lines[j])) why = lines[j].trim().slice(0, 200);
+      }
+      notOk.push(why ? `${l.trim()}  => ${why}` : l.trim());
+    });
     if (notOk.length) log([`    | failing (${notOk.length}):`, ...notOk.slice(0, 200).map((l) => `    | ${l}`)].join('\n'));
     log(lines.slice(-tail).map((l) => `    | ${l}`).join('\n'));
   }

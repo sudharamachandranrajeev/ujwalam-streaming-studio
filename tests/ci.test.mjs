@@ -88,6 +88,19 @@ test('a failed step lists its TAP "not ok" tests with the first error line', asy
   assert.match(text, /\| not ok 3 - silent\n/);
 });
 
+test('a failed Python step lists its unittest FAIL/ERROR tests with the exception line', async () => {
+  const rule = '-'.repeat(70);
+  const out = ['.E', '='.repeat(70), 'ERROR: test_x (test_beatdrop.T.test_x)', rule, 'Traceback (most recent call last):',
+    "NameError: name 'av' is not defined", '', '='.repeat(70), 'FAIL: test_y (m.C.test_y)', rule, 'Traceback (most recent call last):',
+    'AssertionError: 1 != 2', '', rule, 'Ran 2 tests', 'FAILED (failures=1, errors=1)'];
+  const lines = [];
+  await runSteps([{ name: 'py', run: async () => ({ ok: false, output: out.join('\n') }) }], { root: repo, log: (l) => lines.push(l), tail: 2 });
+  const text = lines.join('\n');
+  assert.match(text, /\| failing \(2\):/);
+  assert.match(text, /\| ERROR: test_x \(test_beatdrop\.T\.test_x\) {2}=> NameError: name 'av' is not defined/);
+  assert.match(text, /\| FAIL: test_y \(m\.C\.test_y\) {2}=> AssertionError: 1 != 2/);
+});
+
 test('CLI --list prints step names and runs nothing', () => {
   const r = cli(['--list'], repo);
   assert.equal(r.status, 0);
