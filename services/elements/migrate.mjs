@@ -109,7 +109,7 @@ export function planLegacyMove(doc, instances = { elements: [] }) {
   }
   const n = scenes.reduce((t, s) => t + s.layers.length, 0);
   const sentence = `Replaces ${n} old ticker and counter layer${n === 1 ? '' : 's'} in ${scenes.length} scene${scenes.length === 1 ? '' : 's'} with ${fresh.length} element${fresh.length === 1 ? '' : 's'} on the shared Elements layer`
-    + ` (${canvasesUsed.map((c) => c.toUpperCase()).join(' and ')}), at the same spots. Browser layers: ${browserCount(doc)} before, ${after} after. A backup of the project is kept.`
+    + ` (${canvasesUsed.map((c) => c.toUpperCase()).join(' and ')}), at the same spots. The ticker becomes a still social bar. Browser layers: ${browserCount(doc)} before, ${after} after. A backup of the project is kept.`
     + (skipped.length ? ` ${skipped.length} scene${skipped.length === 1 ? ' is' : 's are'} left as is (a different layout).` : '');
   return { scenes, skipped, elements: fresh, sentence, browser: { before: browserCount(doc), after } };
 }

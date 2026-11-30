@@ -57,7 +57,7 @@ test('plan: one element per legacy layer, at the old spot, with the plain senten
   assert.equal(p.scenes[0].layers.length, 5);
   assert.equal(p.elements.length, 5);
   assert.deepEqual(p.browser, { before: 6, after: 3 }, 'chat list + Elements H + Elements V');
-  assert.match(p.sentence, /^Replaces 5 old ticker and counter layers in 1 scene with 5 elements on the shared Elements layer \(H and V\), at the same spots\. Browser layers: 6 before, 3 after\. A backup of the project is kept\.$/);
+  assert.match(p.sentence, /^Replaces 5 old ticker and counter layers in 1 scene with 5 elements on the shared Elements layer \(H and V\), at the same spots\. The ticker becomes a still social bar\. Browser layers: 6 before, 3 after\. A backup of the project is kept\.$/);
   const tw = p.elements.find((e) => e.name === 'lyr-tw');
   assert.equal(tw.preset, COUNTER_PRESET);
   assert.deepEqual(tw.overrides, { items: [{ platform: 'twitch', counter: 'followers', label: 'Twitch', noun: 'Followers' }] });
@@ -216,6 +216,16 @@ test('route: refused while live; going live between the checks undoes the instan
     assert.equal(h.st.saved, null);
     assert.equal(createInstanceStore({ dataDir, catalogue: cat }).read().elements.length, 0);
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('browser-count tool: static counts after merge and move', async () => {
+  const { prepare, browserLayers } = await import('../tools/soak/browser-count.mjs');
+  const doc = fixture({ copies: 1 });
+  assert.equal(browserLayers(doc).total, 12);
+  const r = prepare(doc, { mergeLooks: false, moveElements: true });
+  assert.equal(browserLayers(r.project).total, 6);
+  assert.equal(r.elements.length, 5);
+  assert.deepEqual(prepare(createProject({ name: 'T' }), { mergeLooks: true, moveElements: true }).steps, [], 'nothing to do is not an error');
 });
 
 test('route: flag off refuses the move', async () => {

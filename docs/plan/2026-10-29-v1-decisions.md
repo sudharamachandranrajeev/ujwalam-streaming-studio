@@ -3588,3 +3588,11 @@ User request 2026-11-29: "implement a good element management system and continu
    the studio's add-element action when missing.
 8. Handles are read at render time from the local profile (`handles.<platform>`, else `links.<platform>`); they are
    never written into presets, instances or committed files.
+9. E6 (2026-11-30): the legacy social ticker and the follower / subscriber counter layers move onto the shared element
+   layer only on the user's click ("Move to Elements" in the Elements box, with a sentence of what changes and the
+   browser-layer count before and after). Ticker → social bar (mono line), counter → single counter (plain), each at
+   the old spot; a backup of the project file goes to `projects/_old/` first; refused while live. Scenes whose layout
+   differs from the model scene are left as they are (instances are shared). The test broadcast, chat list, HUD and
+   effect pages stay their own layers. On the user's project: 16 → 12 browser layers per merged scene (21 → 17
+   processes, projected; UNVERIFIED until a headless run with the studio closed and a real stream). Evidence:
+   `docs/evidence/2026-11-30-r1-elements-e6.md`.
