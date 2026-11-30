@@ -9,6 +9,12 @@
 // Every POST answers 404 { error: 'elements-off' } while flag `elements` is off. Writes to instances.json run one at a
 // time (an in-process queue), so two clicks never lose an element.
 //   POST /ui/api/elements/enable   { id, on } -> { ok, element }
+//   POST /ui/api/elements/update   { id, preset?, overrides?, group?, canvases?, name? } -> { ok, element, layers? } (E4 panel's
+//                                  Save; a canvas newly added gets its element layer as on add)
+//   POST /ui/api/elements/remove-layers { canvases } -> { ok, layers }: the click on Remove layer; only canvases with no
+//                                  element left are touched
+//   GET also gives assetImages (image files the assets listing offers, to import) and previewUrls { H, V } (the element
+//   page with preview=1 on the overlay server, or null when it is not running).
 //   POST /ui/api/elements/import-image { rel } -> { ok, image }: rel must be an image the assets listing offers right now;
 //                                  the file is COPIED into <data>/elements/images (the original is never moved)
 // Each action runs on its own click (D332). The instance goes into <data>/elements/instances.json; the element shows on
@@ -19,7 +25,8 @@ import path from 'node:path';
 import { ELEMENTS_FLAG, catalogueView, createInstanceStore, emptyCanvases, ensureElementsLayers, importImage, listImages, loadCatalogue, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
 import { listAssets } from './assets.mjs';
 
-const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/enable', '/ui/api/elements/import-image']);
+const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/enable', '/ui/api/elements/import-image',
+  '/ui/api/elements/update', '/ui/api/elements/remove-layers']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const ID = /^el-[a-z0-9]{4,16}$/;
 
@@ -37,14 +44,19 @@ export function createElementsRoutes(opts) {
   async function handle(method, route, body, res, json) {
     if (!ROUTES.has(route)) return false;
     if (method === 'GET' && route === '/ui/api/elements') {
-      json(res, 200, { on: on(), catalogue: catalogueView(catalogue), elements: store.read().elements, handles: Object.keys(handles()), images: [...listImages(opts.dataDir)] });
+      let assetImages = [];
+      try { assetImages = opts.assetsDir ? (opts.listAssets ?? listAssets)(opts.assetsDir).filter((a) => a.kind === 'image').map((a) => a.rel).slice(0, 500) : []; } catch { assetImages = []; }
+      let previewUrls = null;
+      try { previewUrls = opts.overlayPorts ? previewUrlsFor(await opts.overlayPorts()) : null; } catch { previewUrls = null; }
+      json(res, 200, { on: on(), catalogue: catalogueView(catalogue), elements: store.read().elements, handles: Object.keys(handles()), images: [...listImages(opts.dataDir)],
+        assetImages, previewUrls });
       return true;
     }
     if (method !== 'POST' || route === '/ui/api/elements') { json(res, 405, { error: 'method' }); return true; }
     if (!on()) { json(res, 404, { error: 'elements-off' }); return true; }
     if (!isPlain(body)) { json(res, 400, { error: 'bad-params' }); return true; }
     if (route === '/ui/api/elements/add') {
-      const keys = ['function', 'preset', 'canvases', 'name', 'overrides'];
+      const keys = ['function', 'preset', 'canvases', 'name', 'overrides', 'group'];
       if (Object.keys(body).some((k) => !keys.includes(k)) || typeof body.function !== 'string' || typeof body.preset !== 'string'
         || !Array.isArray(body.canvases) || body.canvases.length > 2 || ('overrides' in body && !isPlain(body.overrides))
         || ('name' in body && typeof body.name !== 'string')) { json(res, 400, { error: 'bad-params' }); return true; }
@@ -67,7 +79,37 @@ export function createElementsRoutes(opts) {
       json(res, 200, { ok: true, image: r.image });
       return true;
     }
+    if (route === '/ui/api/elements/remove-layers') {
+      if (Object.keys(body).some((k) => k !== 'canvases') || !Array.isArray(body.canvases) || !body.canvases.length || body.canvases.some((c) => c !== 'H' && c !== 'V')) { json(res, 400, { error: 'bad-params' }); return true; }
+      const empty = emptyCanvases(store.read(), body.canvases);
+      if (!empty.length) { json(res, 409, { error: 'not-empty' }); return true; }
+      let layers = { removed: 0 };
+      if (opts.removeLayers) {
+        try { layers = await opts.removeLayers(empty); } catch (e) { layers = { removed: 0, note: `The layer could not be removed (${String(e?.message ?? e).slice(0, 120)}).` }; }
+      }
+      json(res, 200, { ok: true, layers });
+      return true;
+    }
     if (typeof body.id !== 'string' || !ID.test(body.id)) { json(res, 400, { error: 'bad-params' }); return true; }
+    if (route === '/ui/api/elements/update') {
+      const keys = ['id', 'preset', 'overrides', 'group', 'canvases', 'name'];
+      if (Object.keys(body).some((k) => !keys.includes(k)) || ('preset' in body && typeof body.preset !== 'string') || ('overrides' in body && !isPlain(body.overrides))
+        || ('group' in body && typeof body.group !== 'string') || ('canvases' in body && (!Array.isArray(body.canvases) || body.canvases.length > 2))
+        || ('name' in body && typeof body.name !== 'string') || JSON.stringify(body.overrides ?? {}).length > 4000) { json(res, 400, { error: 'bad-params' }); return true; }
+      const { id, ...change } = body;
+      const r = await serial(() => {
+        const before = store.read().elements.find((e) => e.id === id);
+        const out = store.update(id, change);
+        return out.error ? out : { ...out, added: before ? out.element.canvases.filter((c) => !before.canvases.includes(c)) : [] };
+      });
+      if (r.error) { json(res, r.error === 'unknown-element' ? 404 : 409, { error: r.error, ...(r.problems ? { problems: r.problems } : {}) }); return true; }
+      let layers;
+      if (r.added.length && opts.ensureLayers) {
+        try { layers = await opts.ensureLayers(r.added); } catch (e) { layers = { added: 0, note: `Saved; its layer could not be added (${String(e?.message ?? e).slice(0, 120)}).` }; }
+      }
+      json(res, 200, { ok: true, element: r.element, ...(layers ? { layers } : {}) });
+      return true;
+    }
     if (route === '/ui/api/elements/remove') {
       if ('removeLayers' in body && typeof body.removeLayers !== 'boolean') { json(res, 400, { error: 'bad-params' }); return true; }
       const r = await serial(() => {
@@ -91,6 +133,15 @@ export function createElementsRoutes(opts) {
     return true;
   }
   return { handle, store };
+}
+
+/** { H, V } live-preview URLs of the element page (preview=1: plain notes for missing counts) from overlay.status
+ *  ports; null when the overlay server is not running. Only 127.0.0.1. */
+export function previewUrlsFor(ports) {
+  const p = ports?.staticPort;
+  if (!Number.isInteger(p) || p < 1 || p > 65535) return null;
+  const u = (c) => `http://127.0.0.1:${p}/overlays/ujwalam-elements/index.html?canvas=${c}&preview=1`;
+  return { H: u('h'), V: u('v') };
 }
 
 /** The project side of add / remove (D240 rules: refused while live, live checked again right before the save; every

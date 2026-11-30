@@ -636,6 +636,7 @@ export function createStudioServer(opts) {
   // Element library (D463, phase 6f E1): add / remove / enable elements; the first add on a canvas puts the shared
   // element layer for that canvas into the active scene (not while live: the element is saved, its layer comes later).
   const elementsRoutes = typeof opts.dataDir === 'string' ? createElementsRoutes({ dataDir: opts.dataDir, flags, assetsDir,
+    overlayPorts: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
     ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId }),
     ...(opts.elements ?? {}),
   }) : null;

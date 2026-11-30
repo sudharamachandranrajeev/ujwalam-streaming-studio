@@ -54,11 +54,17 @@ export function loadCatalogue(registryDir = REGISTRY_DIR) {
   return { functions, presets, style };
 }
 
-/** The catalogue as the studio lists it: renderable functions with their presets (names and ids only). */
+/** What the studio panel may edit per function (E4): the top-level params its schema has, of these. */
+export const EDITABLE = Object.freeze(['text', 'subtext', 'bellText', 'command', 'prefix', 'platforms', 'showEverySec', 'showForSec', 'image', 'heightPx', 'missing']);
+
+/** The catalogue as the studio lists it: renderable functions with their presets. Each preset carries its resolved
+ *  params (function defaults <- preset), so the panel can draw a style preview without the renderer page. */
 export function catalogueView(cat) {
   return [...cat.functions.values()].map((fn) => ({
     id: fn.id, name: fn.name, status: fn.status, ready: Object.hasOwn(RENDERABLE, fn.id),
-    presets: [...cat.presets.values()].filter((p) => p.function === fn.id).map((p) => ({ id: p.id, name: p.name })),
+    kind: RENDERABLE[fn.id] ?? null,
+    editable: EDITABLE.filter((k) => Object.hasOwn(fn.params?.schema?.properties ?? {}, k)),
+    presets: [...cat.presets.values()].filter((p) => p.function === fn.id).map((p) => ({ id: p.id, name: p.name, params: merge(fn.params.defaults, p.params) })),
   }));
 }
 
@@ -224,6 +230,34 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     write(doc);
     return { ok: true };
   }
+  /** update(id, { preset?, overrides?, group? ('' clears), canvases?, name? }) -> { element } | { error, problems? }.
+   *  The result must still resolve (unknown preset or bad params: nothing is written). New canvases get the default spot. */
+  function update(id, p = {}) {
+    const doc = read();
+    const e = doc.elements.find((x) => x.id === id);
+    if (!e) return { error: 'unknown-element' };
+    const next = structuredClone(e);
+    if (typeof p.preset === 'string') next.preset = p.preset;
+    if (isPlain(p.overrides)) { if (Object.keys(p.overrides).length) next.overrides = p.overrides; else delete next.overrides; }
+    if (p.group !== undefined) {
+      if (p.group === '') delete next.group;
+      else if (typeof p.group === 'string' && GROUP.test(p.group)) next.group = p.group;
+      else return { error: 'bad-group' };
+    }
+    if (typeof p.name === 'string') { if (p.name.trim()) next.name = p.name.trim().slice(0, 80); else delete next.name; }
+    if (p.canvases !== undefined) {
+      const cv = Array.isArray(p.canvases) ? [...new Set(p.canvases)].filter((c) => c === 'H' || c === 'V') : [];
+      if (!cv.length) return { error: 'bad-canvases' };
+      const base = DEFAULT_PLACEMENT[next.function] ?? { H: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 }, V: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 } };
+      next.canvases = cv;
+      next.placements = Object.fromEntries(cv.map((c) => [c, next.placements?.[c] ?? { ...base[c] }]));
+    }
+    const r = resolveParams(cat(), next);
+    if (r.error) return r;
+    doc.elements[doc.elements.indexOf(e)] = next;
+    write(doc);
+    return { element: next };
+  }
   function setEnabled(id, on) {
     const doc = read();
     const e = doc.elements.find((x) => x.id === id);
@@ -232,7 +266,7 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     write(doc);
     return { element: e };
   }
-  return { file, read, write, add, remove, setEnabled };
+  return { file, read, write, add, remove, setEnabled, update };
 }
 
 // ---- profile handles ----------------------------------------------------------------------------------------------
