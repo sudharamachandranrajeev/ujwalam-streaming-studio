@@ -29,7 +29,7 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
-export const REASONS = Object.freeze(['unknown-effect', 'busy', 'cooldown', 'budget', 'region-busy', 'flash-limit', 'queued', 'queue-expired', 'queue-full', 'preempted', 'bad-name']);
+export const REASONS = Object.freeze(['unknown-effect', 'busy', 'cooldown', 'budget', 'region-busy', 'flash-limit', 'queued', 'queue-expired', 'queue-full', 'preempted', 'bad-name', 'element-budget']);
 const TOKEN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const SOURCE_TOKEN = /^[A-Za-z0-9_.:-]{1,32}$/;
 const CANVASES = ['h', 'v'];
@@ -227,6 +227,10 @@ export function createEffectGuards(opts) {
   const flashTimes = { h: [], v: [] };  // scheduled flash instants per canvas
   const measured = new Map();           // `${effect}:${canvas}` -> measured flashes per second (from fx test)
   const queue = [];                     // { effect, queuedAt, seq }
+  // Element shows (E3): hold screen rects per canvas only. Own budget, never the effects budget.
+  const elementPlays = [];              // { id, end, rects: [{ canvas: 'h'|'v', r }] }
+  const elementStamps = [];
+  const elementBudget = { maxPerMinute: 12, windowMs: 60000, ...(opts.elementBudget ?? {}) };
   const ftOwner = new Map();            // flash instant -> play (only to cut a preempted play's later flashes)
   let seq = 0;
   let playId = 0;
@@ -275,7 +279,12 @@ export function createEffectGuards(opts) {
     for (let i = active.length - 1; i >= 0; i--) if (active[i].end < t) active.splice(i, 1);
     while (budgetStamps.length && t - budgetStamps[0] >= cfg.budget.windowMs) budgetStamps.shift();
     for (const c of CANVASES) while (flashTimes[c].length && flashTimes[c][0] < t - cfg.flash.windowMs) flashTimes[c].shift();
+    for (let i = elementPlays.length - 1; i >= 0; i--) if (elementPlays[i].end < t) elementPlays.splice(i, 1);
+    while (elementStamps.length && t - elementStamps[0] >= elementBudget.windowMs) elementStamps.shift();
   }
+
+  // An element show on one of these canvases meets these rects (an H effect only checks H rects).
+  const elementMeets = (rects, canvases, t) => elementPlays.some((p) => t <= p.end && p.rects.some((x) => canvases.includes(x.canvas) && regionsOverlap(rects, [x.r])));
 
   function normalise(e) {
     const name = String(e?.name ?? '').toLowerCase();
@@ -297,6 +306,7 @@ export function createEffectGuards(opts) {
     if (budgetStamps.length >= cfg.budget.maxPerMinute) return { ok: false, reason: 'budget', mode: 'refuse' };
     const rects = cfg.regions[def.region].rects;
     const running = active.filter((p) => t <= p.end && regionsOverlap(rects, p.rects));
+    if (elementMeets(rects, effect.canvases, t)) return def.onOverlap === 'queue' && allowQueue ? { ok: false, reason: 'queued', mode: 'queue' } : { ok: false, reason: 'region-busy', mode: 'refuse' };
     const preempt = [];
     for (const p of running) {
       if (def.priority > p.priority && p.interruptible) preempt.push(p);
@@ -323,7 +333,7 @@ export function createEffectGuards(opts) {
       record('preempt', { name: p.name, source: effect.source }, 'preempted', { by: effect.name });
       try { opts.onPreempt?.({ name: p.name, by: effect.name }); } catch { /* hook bug */ }
     }
-    const play = { id: ++playId, name: effect.name, start: t, end: t + def.durationMs, priority: def.priority, interruptible: def.interruptible, rects: cfg.regions[def.region].rects };
+    const play = { id: ++playId, name: effect.name, start: t, end: t + def.durationMs, priority: def.priority, interruptible: def.interruptible, rects: cfg.regions[def.region].rects, canvases: effect.canvases };
     active.push(play);
     lastEnd.set(effect.name, play.end);
     budgetStamps.push(t);
@@ -374,7 +384,7 @@ export function createEffectGuards(opts) {
   function schedule(t) {
     if (timer) { clearTimer(timer); timer = null; }
     if (!queue.length) return;
-    const next = [...active.map((p) => p.end + 1), ...[...lastEnd.values()].map((e) => e + 1), t + 250].filter((x) => x > t);
+    const next = [...active.map((p) => p.end + 1), ...elementPlays.map((p) => p.end + 1), ...[...lastEnd.values()].map((e) => e + 1), t + 250].filter((x) => x > t);
     const at = Math.min(...next, t + 250);
     timer = setTimer(() => { timer = null; tick(); }, Math.max(1, at - t));
   }
@@ -420,6 +430,33 @@ export function createEffectGuards(opts) {
       if (queue.length) schedule(now());
       return cfg;
     },
+    /** Element library (E3): a timed element show holds screen rects ([{ canvas: 'H'|'V', r: [x, y, w, h] }]) for
+     *  durationMs. It takes no effects-budget stamp: elements have their own budget (opts.elementBudget, default 12 per
+     *  minute). { ok: true, id } or { ok: false, reason: 'element-budget' | 'region-busy' }. While held, an effect on
+     *  that canvas whose region meets the rects queues or drops (never stacks). Free it early with release(id). */
+    reserve({ name, rects, durationMs }) {
+      const t = now();
+      prune(t);
+      const el = { name: `element:${String(name).slice(0, 24)}`, source: 'element' };
+      const rs = (rects ?? []).map((x) => ({ canvas: String(x.canvas).toLowerCase(), r: x.r })).filter((x) => CANVASES.includes(x.canvas));
+      if (elementStamps.length >= elementBudget.maxPerMinute) { record('refuse', el, 'element-budget'); return { ok: false, reason: 'element-budget' }; }
+      const busy = active.some((p) => t <= p.end && rs.some((x) => (p.canvases ?? CANVASES).includes(x.canvas) && regionsOverlap([x.r], p.rects)));
+      if (busy) { record('refuse', el, 'region-busy'); return { ok: false, reason: 'region-busy' }; }
+      const id = ++playId;
+      elementPlays.push({ id, end: t + durationMs, rects: rs });
+      elementStamps.push(t);
+      record('allow', el, null);
+      return { ok: true, id };
+    },
+    /** Frees an element hold from reserve() at once (element hidden, removed, or the flag off). Unknown id: no-op. */
+    release(id) {
+      const i = elementPlays.findIndex((p) => p.id === id);
+      if (i < 0) return false;
+      elementPlays.splice(i, 1);
+      if (queue.length) schedule(now());
+      return true;
+    },
+    elementHolds: () => elementPlays.length,
     stop() { if (timer) clearTimer(timer); timer = null; },
   };
 }

@@ -1,0 +1,47 @@
+{
+  "id": "element-cta-bounce-bell",
+  "version": "0.1.0",
+  "function": "element-cta-pill",
+  "functionVersion": "^0.1.0",
+  "name": "CTA pill: bouncing bell",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 800,
+      "sizePx": 30,
+      "shape": "pill",
+      "background": "glass",
+      "padX": 20,
+      "padY": 8,
+      "enter": "pop",
+      "loop": "pulse",
+      "loopMs": 2000
+    },
+    "text": "Don't miss out",
+    "subtext": "Subscribe for more",
+    "icons": [
+      "like",
+      "bell"
+    ],
+    "bellText": "Subscribed",
+    "platform": "youtube"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-cta-theme-accent"
+  ]
+}

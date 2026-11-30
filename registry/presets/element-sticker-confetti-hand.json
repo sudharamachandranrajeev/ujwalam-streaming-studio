@@ -1,0 +1,41 @@
+{
+  "id": "element-sticker-confetti-hand",
+  "version": "0.1.0",
+  "function": "element-sticker",
+  "functionVersion": "^0.1.0",
+  "name": "Confetti sticker: hand-drawn arrow",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "font": "body",
+      "weight": 700,
+      "sizePx": 30,
+      "shadowY": 3,
+      "enter": "fade",
+      "loop": "float",
+      "loopMs": 3500
+    },
+    "text": "Type {command} to pop the confetti",
+    "command": "!confetti",
+    "arrow": "hand",
+    "sparkles": false
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-sticker-confetti-burst"
+  ]
+}

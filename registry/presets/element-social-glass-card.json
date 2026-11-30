@@ -1,0 +1,47 @@
+{
+  "id": "element-social-glass-card",
+  "version": "0.1.0",
+  "function": "element-social-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Social bar: glass card",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 700,
+      "sizePx": 26,
+      "shape": "box",
+      "background": "glass",
+      "iconStyle": "badge",
+      "padX": 18,
+      "padY": 10,
+      "radiusPx": 16,
+      "gapPx": 18,
+      "enter": "pop"
+    },
+    "platforms": [
+      "twitch",
+      "youtube",
+      "kick",
+      "discord"
+    ]
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-social-brand-chips",
+    "element-social-vertical-stack"
+  ]
+}

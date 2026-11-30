@@ -1,0 +1,32 @@
+{
+  "id": "element-goal-bar",
+  "version": "0.1.0",
+  "category": "layers-graphics",
+  "family": "elements",
+  "name": "Element: goal bar",
+  "description": "Follower / subscriber goal bar from the counters. Planned for E5.",
+  "params": {
+    "schema": {},
+    "defaults": {},
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--ink",
+    "--ink-shadow",
+    "--ember",
+    "--glass",
+    "--text-outline",
+    "--font-display",
+    "--font-body"
+  ],
+  "durationMs": 0,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "planned",
+  "planSection": "4.1"
+}

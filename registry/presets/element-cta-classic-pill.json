@@ -1,0 +1,48 @@
+{
+  "id": "element-cta-classic-pill",
+  "version": "0.1.0",
+  "function": "element-cta-pill",
+  "functionVersion": "^0.1.0",
+  "name": "CTA pill: platform colour pill",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 900,
+      "sizePx": 30,
+      "shape": "pill",
+      "background": "solid",
+      "padX": 20,
+      "padY": 8,
+      "enter": "slide",
+      "loop": "wiggle",
+      "loopMs": 2500
+    },
+    "text": "Don't miss out",
+    "subtext": "Subscribe for more",
+    "icons": [
+      "like",
+      "bell"
+    ],
+    "bellText": "Subscribed",
+    "platform": "youtube"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-cta-dark-glass",
+    "element-cta-theme-accent"
+  ]
+}

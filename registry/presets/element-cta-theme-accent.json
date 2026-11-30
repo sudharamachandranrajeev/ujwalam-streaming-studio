@@ -1,0 +1,49 @@
+{
+  "id": "element-cta-theme-accent",
+  "version": "0.1.0",
+  "function": "element-cta-pill",
+  "functionVersion": "^0.1.0",
+  "name": "CTA pill: theme accent box",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 900,
+      "italic": true,
+      "sizePx": 30,
+      "shape": "box",
+      "background": "solid",
+      "radiusPx": 10,
+      "outlinePx": 2,
+      "padX": 18,
+      "padY": 8,
+      "enter": "wipe"
+    },
+    "text": "Don't miss out",
+    "subtext": "Subscribe for more",
+    "icons": [
+      "like",
+      "bell"
+    ],
+    "bellText": "Subscribed",
+    "platform": "youtube"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-cta-classic-pill",
+    "element-cta-bounce-bell"
+  ]
+}

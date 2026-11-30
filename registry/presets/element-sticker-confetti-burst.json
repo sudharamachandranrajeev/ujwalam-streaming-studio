@@ -1,0 +1,48 @@
+{
+  "id": "element-sticker-confetti-burst",
+  "version": "0.1.0",
+  "function": "element-sticker",
+  "functionVersion": "^0.1.0",
+  "name": "Confetti sticker: comic burst",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 900,
+      "italic": true,
+      "upper": true,
+      "sizePx": 34,
+      "outlinePx": 3,
+      "shape": "box",
+      "background": "solid",
+      "radiusPx": 6,
+      "padX": 16,
+      "padY": 8,
+      "enter": "pop",
+      "loop": "wiggle",
+      "loopMs": 3000
+    },
+    "text": "Type {command} to pop the confetti",
+    "command": "!confetti",
+    "arrow": "straight",
+    "sparkles": true
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "burst",
+    "intensity": "low",
+    "mood": "party",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-sticker-confetti-hand",
+    "element-sticker-confetti-neon"
+  ]
+}

@@ -1,0 +1,144 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam shared element page (element library, D463). One browser layer per canvas: ?canvas=h or ?canvas=v.
+     Draws every element the user added for that canvas from /_ujwalam/elements.json (polled every 500 ms; a change in
+     the studio shows on the next poll). Shows nothing while flag `elements` is off.
+     Colours: theme tokens only (brand/tokens.css). Entrance <= 550 ms, exit <= 350 ms; loops are slow scale or drift
+     (no flashes). Text goes in with textContent only. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Elements</title>
+<link rel="stylesheet" href="../../brand/fonts.css">
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #stage { position: absolute; inset: 0; }
+  .el {
+    position: absolute;
+    --el-accent: var(--ember);
+    color: var(--ink);
+    font-size: var(--el-size, 36px);
+    font-weight: var(--el-weight, 800);
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate(var(--el-tx, 0), var(--el-ty, 0)) scale(var(--el-scale, 1));
+    transform-origin: 0 0;
+    transition: opacity var(--el-exit, 300ms) ease-in;
+  }
+  .el.is-in { opacity: 1; transition: opacity var(--el-enter, 400ms) ease-out; }
+  .el.enter-none.is-in, .el.exit-none.is-leaving { transition: none; }
+  .font-display { font-family: var(--font-display); }
+  .font-body { font-family: var(--font-body); }
+  .is-italic { font-style: italic; }
+  .is-upper { text-transform: uppercase; }
+  .el .text {
+    -webkit-text-stroke: var(--el-outline, 0) var(--ink-shadow);
+    paint-order: stroke fill;
+    text-shadow: var(--el-shadow, none);
+  }
+
+  /* entrance / exit: opacity plus a short move inside the box (the element's own transform keeps its spot) */
+  .el .box { display: inline-flex; align-items: center; gap: var(--el-gap, 24px); transition: transform var(--el-exit, 300ms) ease-in, clip-path var(--el-exit, 300ms) ease-in; }
+  .el.is-in .box { transition: transform var(--el-enter, 400ms) cubic-bezier(.2, .8, .2, 1), clip-path var(--el-enter, 400ms) ease-out; }
+  .enter-slide .box, .exit-slide.is-leaving .box { transform: translateY(40%); }
+  .enter-pop .box { transform: scale(.85); }
+  .enter-wipe .box { clip-path: inset(0 100% 0 0); }
+  .el.is-in .box { transform: none; clip-path: inset(0 0 0 0); }
+  .el.is-leaving.exit-slide .box { transform: translateY(40%); }
+
+  /* slow loops only: never an opacity or brightness change (flash rule) */
+  .loop-pulse.is-in .box { animation: el-pulse var(--el-loop, 3000ms) ease-in-out infinite; }
+  .loop-float.is-in .box { animation: el-float var(--el-loop, 3000ms) ease-in-out infinite; }
+  @keyframes el-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+  @keyframes el-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6%); } }
+
+  .layout-column .box { flex-direction: column; align-items: flex-start; }
+  .layout-rotate .box { display: grid; }
+  .layout-rotate .item { grid-area: 1 / 1; opacity: 0; transform: translateY(30%); transition: opacity var(--el-exit, 300ms) ease-in, transform var(--el-exit, 300ms) ease-in; }
+  .layout-rotate .item.is-active { opacity: 1; transform: none; transition: opacity var(--el-enter, 400ms) ease-out, transform var(--el-enter, 400ms) ease-out; }
+
+  .item { display: inline-flex; align-items: center; gap: .35em; }
+  .item.is-hidden, .sep.is-hidden { display: none; }
+  .item.is-missing .text { opacity: .7; font-size: .7em; }
+  .item.is-bump { animation: el-bump 300ms ease-out; }
+  @keyframes el-bump { 0% { transform: scale(1); } 40% { transform: scale(1.08); } 100% { transform: scale(1); } }
+
+  /* colours: theme accent, platform tokens, or plain ink */
+  .colour-theme .item, .colour-theme.kind-text-label { --el-accent: var(--ember); }
+  .colour-platform .pf-twitch { --el-accent: var(--platform-twitch, var(--ember)); }
+  .colour-platform .pf-youtube { --el-accent: var(--platform-youtube, var(--ember)); }
+  .colour-platform .pf-kick { --el-accent: var(--platform-kick, var(--ember)); }
+  .colour-platform .pf-discord { --el-accent: var(--platform-discord, var(--ember)); }
+  .colour-mono .item, .colour-mono.kind-text-label { --el-accent: var(--ink); }
+  .colour-platform .item .text { color: var(--el-accent); }
+
+  /* platform icons: a letter badge in the accent colour (no images: nothing to ship or license) */
+  .icon { display: inline-grid; place-items: center; min-width: 1.3em; height: 1.3em; padding: 0 .2em; box-sizing: border-box; font-size: .7em; font-weight: 900; font-style: normal; border-radius: .3em; line-height: 1; }
+  .icon-brand .icon { background: var(--el-accent); color: var(--ink); }
+  .icon-badge .icon { background: var(--el-accent); color: var(--ink); border-radius: 50%; }
+  .icon-mono .icon { background: var(--ink); color: var(--stage); }
+  .icon-outline .icon { border: .12em solid var(--el-accent); color: var(--el-accent); }
+
+  /* background shapes: on each item (chip, pill, tag) or around the whole element (box, banner) */
+  .shape-pill .item, .shape-chip .item, .shape-tag .item, .kind-text-label.shape-pill .box, .kind-text-label.shape-chip .box, .kind-text-label.shape-tag .box,
+  .shape-box .box, .shape-banner .box { padding: var(--el-pad, 6px 12px); }
+  .shape-pill .item, .kind-text-label.shape-pill .box { border-radius: 999px; }
+  .shape-chip .item, .kind-text-label.shape-chip .box, .shape-box .box { border-radius: var(--el-radius, 12px); }
+  .shape-tag .item, .kind-text-label.shape-tag .box { border-radius: 0 var(--el-radius, 12px) var(--el-radius, 12px) 0; border-left: .2em solid var(--el-accent); }
+  .shape-banner .box { border-radius: 0; border-bottom: .12em solid var(--el-accent); }
+  .bg-glass.shape-pill .item, .bg-glass.shape-chip .item, .bg-glass.shape-tag .item, .bg-glass.shape-box .box, .bg-glass.shape-banner .box,
+  .bg-glass.kind-text-label .box { background: var(--glass); }
+  .bg-solid.shape-pill .item, .bg-solid.shape-chip .item, .bg-solid.shape-tag .item, .bg-solid.shape-box .box, .bg-solid.shape-banner .box,
+  .bg-solid.kind-text-label .box { background: var(--soot, var(--glass)); }
+  .bg-none .box, .bg-none .item { background: none; }
+
+  .loop-wiggle.is-in .box { animation: el-wiggle var(--el-loop, 3000ms) ease-in-out infinite; }
+  @keyframes el-wiggle { 0%, 70%, 100% { transform: rotate(0deg); } 78% { transform: rotate(-4deg); } 86% { transform: rotate(4deg); } 94% { transform: rotate(-2deg); } }
+
+  /* CTA pill: two lines, like icon, bell button in the accent colour (platform token with colourMode platform) */
+  .kind-cta-pill.pf-youtube { --el-accent: var(--platform-youtube, var(--ember)); }
+  .kind-cta-pill.pf-twitch { --el-accent: var(--platform-twitch, var(--ember)); }
+  .kind-cta-pill.pf-kick { --el-accent: var(--platform-kick, var(--ember)); }
+  .colour-theme.kind-cta-pill, .colour-theme.kind-sticker { --el-accent: var(--ember); }
+  .kind-cta-pill .box, .kind-sticker .box, .kind-image-badge .box { padding: var(--el-pad, 6px 12px); }
+  .kind-cta-pill.shape-pill .box { border-radius: 999px; }
+  .kind-cta-pill.bg-solid .box, .kind-sticker.bg-solid .box { background: var(--el-accent); }
+  .kind-cta-pill.bg-glass .box, .kind-sticker.bg-glass .box { background: var(--glass); }
+  .kind-sticker.shape-box .box { border-radius: var(--el-radius, 12px); }
+  .kind-sticker.shape-tag .box { border-left: .2em solid var(--el-accent); }
+  .lines { display: inline-flex; flex-direction: column; line-height: 1.05; }
+  .text.sub { font-size: .6em; font-weight: 600; }
+  .bell { display: inline-flex; align-items: center; gap: .25em; padding: .15em .5em; border-radius: 999px; background: var(--stage); font-size: .6em; }
+  .glyph { display: inline-block; width: 1em; height: 1em; line-height: 0; }
+  .glyph svg { width: 100%; height: 100%; display: block; }
+  .like { width: 1.1em; height: 1.1em; }
+  .bell .glyph { width: 1.1em; height: 1.1em; color: var(--el-accent); }
+  .bg-solid .arrow, .bg-solid .spark { color: var(--ink); }
+  .ring { transform-origin: 50% 10%; }
+  .loop-wiggle.is-in .ring { animation: el-wiggle var(--el-loop, 3000ms) ease-in-out infinite; }
+  .arrow { width: 1.3em; height: 1.3em; color: var(--el-accent); }
+  .spark { width: .6em; height: .6em; color: var(--el-accent); animation: el-float 2400ms ease-in-out infinite; }
+  .spark.s2 { animation-duration: 3100ms; }
+  .kind-image-badge img { display: block; filter: drop-shadow(0 0 var(--el-glow, 0) var(--el-accent)); }
+
+  .sep { display: inline-block; }
+  .sep-dot .sep { width: .3em; height: .3em; border-radius: 50%; background: var(--ink); }
+  .sep-bar .sep { width: .1em; height: 1em; background: var(--ink); opacity: .6; }
+</style>
+</head>
+<body>
+<div id="stage" aria-live="polite"></div>
+<script src="elements.js"></script>
+<script>
+  (function () {
+    'use strict';
+    var canvas = UjwElements.parseCanvas(location.search);
+    UjwElements.setPreview(UjwElements.parsePreview(location.search));
+    if (!canvas) return;
+    UjwElements.run(canvas, document.getElementById('stage'), document, window, UjwElements.POLL_MS);
+  })();
+</script>
+</body>
+</html>

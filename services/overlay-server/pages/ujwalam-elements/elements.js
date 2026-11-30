@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared element page logic (element library, D463). One page per canvas draws every element the user added for that
+// canvas, from /_ujwalam/elements.json?canvas=h|v. Plain script, no CDN, safe DOM (createElement + textContent only),
+// colours from theme tokens only (CSS variables), timings clamped (entrance <= 550 ms, exit <= 350 ms), no flashes
+// (loops are slow scale or drift). Loaded by index.html as a global (UjwElements); tests run it in a vm context.
+(function (root) {
+  'use strict';
+
+  var RANGES = {
+    sizePx: [12, 160, 36], weight: [400, 900, 800], outlinePx: [0, 8, 0], glowPx: [0, 24, 0], shadowX: [-12, 12, 0], shadowY: [-12, 12, 2],
+    shadowBlurPx: [0, 24, 6], radiusPx: [0, 64, 12], padX: [0, 64, 12], padY: [0, 48, 6], gapPx: [0, 96, 24], rotateSec: [3, 30, 6],
+    enterMs: [100, 550, 400], exitMs: [100, 350, 300], loopMs: [1500, 6000, 3000]
+  };
+  var ENUMS = {
+    colourMode: ['theme', 'platform', 'mono'], font: ['display', 'body'], shape: ['none', 'pill', 'box', 'banner', 'chip', 'tag'],
+    background: ['none', 'glass', 'solid'], iconStyle: ['brand', 'mono', 'outline', 'badge', 'none'], layout: ['row', 'column', 'rotate'],
+    separator: ['none', 'dot', 'bar'], enter: ['none', 'fade', 'slide', 'pop', 'wipe'], exit: ['none', 'fade', 'slide'], loop: ['none', 'pulse', 'float', 'wiggle']
+  };
+  var KINDS = ['counter-row', 'social-bar', 'text-label', 'cta-pill', 'sticker', 'image-badge'];
+  // Bundled icons (24x24 paths, filled with currentColor): no emoji font, no image files, nothing loaded from outside.
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var ICONS = {
+    like: 'M2 21h4V9H2v12zM23 10c0-1.1-.9-2-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L14.2 1 7.6 7.6C7.2 8 7 8.5 7 9v10c0 1.1.9 2 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2z',
+    bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4c0-.8-.7-1.5-1.5-1.5S10.5 3.2 10.5 4v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1l-2-2z',
+    straight: 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4z',
+    curved: 'M5 20c0-7.2 4.4-11.5 11.2-11.9L13.6 5.4 15 4l5 5-5 5-1.4-1.4 2.6-2.6C10.7 10.4 7 13.9 7 20z',
+    hand: 'M3 13c3-1 5-4 8-4 2.5 0 3.5 2 5.5 2l-1.8-2.6 1.6-1.1L20 12l-4.2 3.3-1.2-1.5 2.1-1.7c-2.4-.1-3.6-2-5.7-2-2.4 0-4.4 2.7-7.4 3.8z',
+    sparkle: 'M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z'
+  };
+  var GLYPH = ICONS;
+  function icon(doc, cls, name) {
+    var s = doc.createElement('span');
+    s.className = 'glyph ' + cls;
+    var svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    var p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', ICONS[name]);
+    p.setAttribute('fill', 'currentColor');
+    svg.appendChild(p);
+    s.appendChild(svg);
+    return s;
+  }
+  var IMG_SRC = /^\/_ujwalam\/element-images\/[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
+  // E3: the overlay server decides shows and rotation (one clock for H and V). visible: true | false | null (always on).
+  function sched(e, out) {
+    out.visible = e.visible === true ? true : (e.visible === false ? false : null);
+    out.rotateIndex = typeof e.rotateIndex === 'number' && isFinite(e.rotateIndex) && e.rotateIndex >= 0 ? Math.floor(e.rotateIndex) : 0;
+  }
+  var ANCHOR = { tl: [0, 0], tc: [-50, 0], tr: [-100, 0], cl: [0, -50], c: [-50, -50], cr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100] };
+  var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x'];
+  var ICON = { twitch: 'T', youtube: 'Y', kick: 'K', discord: 'D', instagram: 'I', tiktok: 'TT', x: 'X' };
+  var TEXT_MAX = 120;
+  var POLL_MS = 500;
+
+  function num(v, r) {
+    var n = typeof v === 'number' && isFinite(v) ? Math.round(v) : r[2];
+    return Math.min(r[1], Math.max(r[0], n));
+  }
+  function str(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
+
+  // A style block from the server, checked again here: unknown values take the default, numbers are clamped.
+  function cleanStyle(s) {
+    s = s && typeof s === 'object' ? s : {};
+    var out = {};
+    Object.keys(RANGES).forEach(function (k) { out[k] = num(s[k], RANGES[k]); });
+    Object.keys(ENUMS).forEach(function (k) { out[k] = ENUMS[k].indexOf(s[k]) >= 0 ? s[k] : ENUMS[k][0]; });
+    if (ENUMS.enter.indexOf(s.enter) < 0) out.enter = 'fade';
+    if (ENUMS.exit.indexOf(s.exit) < 0) out.exit = 'fade';
+    out.weight = Math.round(out.weight / 100) * 100;
+    out.italic = s.italic === true;
+    out.upper = s.upper === true;
+    return out;
+  }
+
+  function platformOf(p) { return PLATFORMS.indexOf(p) >= 0 ? p : null; }
+
+  // One element from the server document, checked; null when it cannot be drawn.
+  function cleanElement(e) {
+    if (!e || typeof e !== 'object' || KINDS.indexOf(e.kind) < 0 || typeof e.id !== 'string' || !/^el-[a-z0-9]{4,16}$/.test(e.id)) return null;
+    var x = typeof e.x === 'number' && e.x >= 0 && e.x <= 1 ? e.x : 0;
+    var y = typeof e.y === 'number' && e.y >= 0 && e.y <= 1 ? e.y : 0;
+    var scale = typeof e.scale === 'number' && e.scale >= 0.25 && e.scale <= 4 ? e.scale : 1;
+    var out = { id: e.id, kind: e.kind, anchor: ANCHOR[e.anchor] ? e.anchor : 'tl', x: x, y: y, scale: scale, style: cleanStyle(e.style), items: [], text: '' };
+    sched(e, out);
+    if (e.kind === 'text-label') {
+      out.text = str(e.text, TEXT_MAX);
+      if (!out.text) return null;
+      return out;
+    }
+    if (e.kind === 'cta-pill') {
+      out.text = str(e.text, 60);
+      if (!out.text) return null;
+      out.subtext = str(e.subtext, 60);
+      out.bellText = str(e.bellText, 24);
+      out.icons = (Array.isArray(e.icons) ? e.icons : []).filter(function (i, k, a) { return (i === 'like' || i === 'bell') && a.indexOf(i) === k; });
+      out.platform = ['youtube', 'twitch', 'kick'].indexOf(e.platform) >= 0 ? e.platform : 'youtube';
+      return out;
+    }
+    if (e.kind === 'sticker') {
+      out.text = str(e.text, 80);
+      if (!out.text) return null;
+      out.arrow = ['straight', 'curved', 'hand'].indexOf(e.arrow) >= 0 ? e.arrow : 'none';
+      out.sparkles = e.sparkles === true;
+      return out;
+    }
+    if (e.kind === 'image-badge') {
+      if (typeof e.src !== 'string' || !IMG_SRC.test(e.src)) return null;
+      out.src = e.src;
+      out.heightPx = typeof e.heightPx === 'number' && isFinite(e.heightPx) ? Math.min(1080, Math.max(24, Math.round(e.heightPx))) : 160;
+      return out;
+    }
+    var items = Array.isArray(e.items) ? e.items.slice(0, 7) : [];
+    if (e.kind === 'counter-row') {
+      out.missing = e.missing === 'dash' ? 'dash' : (e.missing === 'note' ? 'note' : 'hide');
+      out.noteText = str(e.noteText, 40) || 'count not available';
+      items.forEach(function (it) {
+        var p = it && platformOf(it.platform);
+        if (!p) return;
+        var v = typeof it.value === 'number' && isFinite(it.value) && it.value >= 0 && Math.floor(it.value) === it.value ? it.value : null;
+        out.items.push({ platform: p, label: str(it.label, 40), noun: str(it.noun, 40), value: v });
+      });
+    } else {
+      items.forEach(function (it) {
+        var p = it && platformOf(it.platform);
+        var h = it && str(it.handle, 62);
+        if (p && h) out.items.push({ platform: p, handle: h });
+      });
+    }
+    return out.items.length ? out : null;
+  }
+
+  // The words one counter item shows: "Twitch 339 Followers". A missing count on air: hidden (null) or "Twitch —";
+  // the plain note ("Twitch count not available") only in the studio preview (page query preview=1).
+  var PREVIEW = false;
+  function counterText(el, it, preview) {
+    if (it.value === null) {
+      if (preview === true || (preview === undefined && PREVIEW)) return [it.label, el.noteText].filter(function (s) { return s !== ''; }).join(' ');
+      if (el.missing === 'dash') return [it.label, '\u2014'].filter(function (s) { return s !== ''; }).join(' ');
+      return null;
+    }
+    return [it.label, String(it.value), it.noun].filter(function (s) { return s !== ''; }).join(' ');
+  }
+
+  // Everything that changes the element's shape (not its counts): a change rebuilds it.
+  function shapeKey(el) {
+    return JSON.stringify([el.kind, el.anchor, el.x, el.y, el.scale, el.style, el.text, el.missing, el.noteText, el.subtext, el.bellText, el.icons, el.platform,
+      el.arrow, el.sparkles, el.src, el.heightPx,
+      el.items.map(function (it) { return [it.platform, it.label, it.noun, it.handle]; })]);
+  }
+
+  function textShadow(s) {
+    var parts = [];
+    if (s.glowPx > 0) parts.push('0 0 ' + s.glowPx + 'px var(--el-accent)');
+    if (s.shadowBlurPx > 0 || s.shadowX !== 0 || s.shadowY !== 0) parts.push(s.shadowX + 'px ' + s.shadowY + 'px ' + s.shadowBlurPx + 'px var(--ink-shadow)');
+    return parts.length ? parts.join(', ') : 'none';
+  }
+
+  function applyStyle(node, el) {
+    var s = el.style;
+    var a = ANCHOR[el.anchor];
+    node.style.left = (el.x * 100) + '%';
+    node.style.top = (el.y * 100) + '%';
+    node.style.setProperty('--el-tx', a[0] + '%');
+    node.style.setProperty('--el-ty', a[1] + '%');
+    node.style.setProperty('--el-scale', String(el.scale));
+    node.style.setProperty('--el-size', s.sizePx + 'px');
+    node.style.setProperty('--el-weight', String(s.weight));
+    node.style.setProperty('--el-outline', s.outlinePx + 'px');
+    node.style.setProperty('--el-glow', s.glowPx + 'px');
+    node.style.setProperty('--el-shadow', textShadow(s));
+    node.style.setProperty('--el-radius', s.radiusPx + 'px');
+    node.style.setProperty('--el-pad', s.padY + 'px ' + s.padX + 'px');
+    node.style.setProperty('--el-gap', s.gapPx + 'px');
+    node.style.setProperty('--el-enter', s.enterMs + 'ms');
+    node.style.setProperty('--el-exit', s.exitMs + 'ms');
+    node.style.setProperty('--el-loop', s.loopMs + 'ms');
+    var cls = ['el', 'kind-' + el.kind, 'colour-' + s.colourMode, 'font-' + s.font, 'shape-' + s.shape, 'bg-' + s.background,
+      'icon-' + s.iconStyle, 'layout-' + s.layout, 'sep-' + s.separator, 'enter-' + s.enter, 'exit-' + s.exit, 'loop-' + s.loop];
+    if (s.italic) cls.push('is-italic');
+    if (s.upper) cls.push('is-upper');
+    node.className = cls.join(' ');
+  }
+
+  function itemNode(doc, el, it) {
+    var n = doc.createElement('span');
+    n.className = 'item pf-' + it.platform;
+    if (el.kind === 'counter-row' || el.kind === 'social-bar') {
+      if (el.style.iconStyle !== 'none') {
+        var ic = doc.createElement('span');
+        ic.className = 'icon';
+        ic.textContent = ICON[it.platform] || '';
+        n.appendChild(ic);
+      }
+    }
+    var t = doc.createElement('span');
+    t.className = 'text';
+    n.appendChild(t);
+    return n;
+  }
+
+  function fillItem(n, el, it) {
+    var t = n.lastChild;
+    var txt = el.kind === 'counter-row' ? counterText(el, it) : it.handle;
+    // A hidden item takes its separator with it (the one before it, or after it for the first item).
+    var sep = n.previousSibling && n.previousSibling.classList && n.previousSibling.classList.contains('sep') ? n.previousSibling : (n.nextSibling && n.nextSibling.classList && n.nextSibling.classList.contains('sep') ? n.nextSibling : null);
+    if (txt === null) { n.classList.add('is-hidden'); if (sep) sep.classList.add('is-hidden'); return false; }
+    n.classList.remove('is-hidden');
+    if (sep) sep.classList.remove('is-hidden');
+    n.classList.toggle('is-missing', el.kind === 'counter-row' && it.value === null);
+    if (t.textContent !== txt) {
+      var had = t.textContent !== '';
+      t.textContent = txt;
+      if (had && el.kind === 'counter-row') { n.classList.remove('is-bump'); void n.offsetWidth; n.classList.add('is-bump'); }
+    }
+    return true;
+  }
+
+  function span(doc, cls, text) { var s = doc.createElement('span'); s.className = cls; s.textContent = text; return s; }
+
+  // Builds the DOM for one element (not yet shown).
+  function build(doc, el) {
+    var node = doc.createElement('div');
+    node.setAttribute('data-id', el.id);
+    applyStyle(node, el);
+    var box = doc.createElement('div');
+    box.className = 'box';
+    node.appendChild(box);
+    if (el.kind === 'text-label') {
+      var t = doc.createElement('span');
+      t.className = 'text';
+      t.textContent = el.text;
+      box.appendChild(t);
+    } else if (el.kind === 'cta-pill') {
+      node.classList.add('pf-' + el.platform);
+      if (el.icons.indexOf('like') >= 0) box.appendChild(icon(doc, 'like', 'like'));
+      var lines = doc.createElement('span');
+      lines.className = 'lines';
+      lines.appendChild(span(doc, 'text', el.text));
+      if (el.subtext) lines.appendChild(span(doc, 'text sub', el.subtext));
+      box.appendChild(lines);
+      if (el.icons.indexOf('bell') >= 0 || el.bellText) {
+        var btn = doc.createElement('span');
+        btn.className = 'bell';
+        if (el.icons.indexOf('bell') >= 0) btn.appendChild(icon(doc, 'ring', 'bell'));
+        if (el.bellText) btn.appendChild(span(doc, 'text', el.bellText));
+        box.appendChild(btn);
+      }
+    } else if (el.kind === 'sticker') {
+      if (el.sparkles) box.appendChild(icon(doc, 'spark s1', 'sparkle'));
+      box.appendChild(span(doc, 'text', el.text));
+      if (el.arrow !== 'none') box.appendChild(icon(doc, 'arrow arrow-' + el.arrow, el.arrow));
+      if (el.sparkles) box.appendChild(icon(doc, 'spark s2', 'sparkle'));
+    } else if (el.kind === 'image-badge') {
+      var img = doc.createElement('img');
+      img.setAttribute('alt', '');
+      img.setAttribute('src', el.src);
+      img.style.height = el.heightPx + 'px';
+      box.appendChild(img);
+    } else {
+      el.items.forEach(function (it, i) {
+        if (i > 0 && el.style.separator !== 'none' && el.style.layout === 'row') {
+          var sep = doc.createElement('span');
+          sep.className = 'sep';
+          box.appendChild(sep);
+        }
+        box.appendChild(itemNode(doc, el, it));
+      });
+      // filled once all items and separators are in place (a hidden item hides its separator)
+      update(node, el);
+    }
+    return node;
+  }
+
+  // Updates counts in place (same shape): only text changes, each change pulses once.
+  function update(node, el) {
+    if (el.kind !== 'counter-row' && el.kind !== 'social-bar') return;
+    var items = node.querySelectorAll('.item');
+    for (var i = 0; i < items.length && i < el.items.length; i++) fillItem(items[i], el, el.items[i]);
+  }
+
+  // Layout rotate: the item the server names is the one shown (same index on H and V).
+  function showRotate(node, el) {
+    if (el.style.layout !== 'rotate') return;
+    var items = node.querySelectorAll('.item');
+    for (var i = 0; i < items.length; i++) {
+      if (i === el.rotateIndex % items.length) items[i].classList.add('is-active');
+      else items[i].classList.remove('is-active');
+    }
+  }
+
+  // Shown or hidden as the server says (timed elements, rotation groups); null = always on.
+  function showVisible(node, el) {
+    var on = el.visible !== false;
+    if (on === node.classList.contains('is-in')) return;
+    if (on) { node.classList.remove('is-leaving'); node.classList.add('is-in'); } else { node.classList.remove('is-in'); node.classList.add('is-leaving'); }
+  }
+
+  // The renderer: keeps the drawn elements in step with the documents it is given.
+  function createRenderer(stage, doc, win) {
+    var live = {}; // id -> { node, key, exitMs }
+    function remove(id) {
+      var r = live[id];
+      delete live[id];
+      r.node.classList.remove('is-in');
+      r.node.classList.add('is-leaving');
+      win.setTimeout(function () { if (r.node.parentNode) r.node.parentNode.removeChild(r.node); }, r.exitMs + 50);
+    }
+    function apply(json) {
+      var list = [];
+      if (json && json.on === true && Array.isArray(json.elements)) {
+        json.elements.slice(0, 64).forEach(function (e) { var c = cleanElement(e); if (c) list.push(c); });
+      }
+      var seen = {};
+      list.forEach(function (el) {
+        seen[el.id] = true;
+        var key = shapeKey(el);
+        var r = live[el.id];
+        if (r && r.key === key) { update(r.node, el); showRotate(r.node, el); showVisible(r.node, el); return; }
+        if (r) remove(el.id);
+        var node = build(doc, el);
+        stage.appendChild(node);
+        live[el.id] = { node: node, key: key, exitMs: el.style.exitMs };
+        showRotate(node, el);
+        void node.offsetWidth;
+        showVisible(node, el);
+      });
+      Object.keys(live).forEach(function (id) { if (!seen[id]) remove(id); });
+      return list.length;
+    }
+    return { apply: apply, count: function () { return Object.keys(live).length; } };
+  }
+
+  // canvas from the page query: h or v, else null (nothing is drawn).
+  // preview=1 in the page query: the studio preview (plain notes for missing counts).
+  function parsePreview(search) { return new URLSearchParams(search || '').get('preview') === '1'; }
+  function setPreview(on) { PREVIEW = on === true; }
+
+  function parseCanvas(search) {
+    var c = String(new URLSearchParams(search || '').get('canvas') || '').toLowerCase();
+    return c === 'h' || c === 'v' ? c : null;
+  }
+
+  // Polls the overlay server; a failed read keeps what is shown.
+  function run(canvas, stage, doc, win, intervalMs) {
+    var r = createRenderer(stage, doc, win);
+    function tick() {
+      win.fetch('/_ujwalam/elements.json?canvas=' + canvas, { cache: 'no-store' })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (j) { if (j) r.apply(j); })
+        .catch(function () { /* keep what is shown */ });
+    }
+    tick();
+    return { renderer: r, timer: win.setInterval(tick, intervalMs || POLL_MS) };
+  }
+
+  root.UjwElements = {
+    RANGES: RANGES, ENUMS: ENUMS, KINDS: KINDS, POLL_MS: POLL_MS, cleanStyle: cleanStyle, cleanElement: cleanElement,
+    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, createRenderer: createRenderer, parseCanvas: parseCanvas, parsePreview: parsePreview, setPreview: setPreview, run: run
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

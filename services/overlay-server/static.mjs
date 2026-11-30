@@ -9,6 +9,7 @@
 //                                               only folders named ujwalam-* are taken from there, so they never shadow a legacy page
 //   /_ujwalam/flags.json                        live state of the overlay feature flags (opts.flagsJson), read-only
 //   /_ujwalam/counters.json                     latest audience counts while flag live-counters is on (opts.countersJson, D250)
+//   /_ujwalam/elements.json?canvas=h|v          the element list for one canvas (opts.elementsJson(canvas), D463)
 // Only the top-level folders in `allowDirs` are served; nothing else under <root> is reachable.
 //
 // Refused: any method but GET and HEAD (405), a Host that is not 127.0.0.1:<port> or localhost:<port> (421),
@@ -47,8 +48,11 @@ function safeSegments(decoded) {
 /** Live feature-flag state for overlay pages (D196): GET returns { <id>: true|false } for the overlay flags only. */
 export const FLAGS_PATH = '/_ujwalam/flags.json';
 export const COUNTERS_PATH = '/_ujwalam/counters.json';
+export const ELEMENTS_PATH = '/_ujwalam/elements.json';
+export const ELEMENT_IMAGES_PATH = '/_ujwalam/element-images/';
 
 /** opts: { root, allowDirs?: string[], extraMounts?: { '/_ujwalam': absDir }, ownOverlays?: absDir, flagsJson?: () => object, countersJson?: () => object,
+ *  elementsJson?: (canvas: string) => object, elementImagesDir?: absDir (imported element images, served flat),
  *  port, csp?: string|false }. root is the folder that holds overlays/, brand/ and kit/. Returns { server, port, listen(), close() }. */
 export function createStaticServer(opts) {
   const root = realpathSync(opts.root);
@@ -84,7 +88,28 @@ export function createStaticServer(opts) {
     if (!decoded.startsWith('/')) return send(res, 400);
     const parts = safeSegments(decoded);
     if (!parts) return send(res, 400);
-    const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson : null;
+    // Imported element images (D463 E2): one flat folder, names checked, images only; nothing else under the data dir.
+    if (decoded.startsWith(ELEMENT_IMAGES_PATH) && opts.elementImagesDir) {
+      const name = decoded.slice(ELEMENT_IMAGES_PATH.length);
+      if (!/^[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/.test(name)) return send(res, 404);
+      try {
+        const dir = realpathSync(opts.elementImagesDir);
+        const real = realpathSync(path.join(dir, name));
+        if (path.dirname(real) !== dir) return send(res, 403);
+        const st = statSync(real);
+        if (!st.isFile()) return send(res, 404);
+        res.writeHead(200, {
+          'Content-Type': MIME[path.extname(real)], 'Content-Length': st.size, 'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+        });
+        if (req.method === 'HEAD') return res.end();
+        const stream = createReadStream(real);
+        stream.on('error', () => res.destroy());
+        return stream.pipe(res);
+      } catch { return send(res, 404); }
+    }    const canvasQ = decoded === ELEMENTS_PATH ? (new URLSearchParams(String(req.url).split('?')[1] ?? '').get('canvas') ?? '').slice(0, 4) : '';
+    const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson
+      : decoded === ELEMENTS_PATH && typeof opts.elementsJson === 'function' ? () => opts.elementsJson(canvasQ) : null;
     if (typeof jsonFn === 'function') {
       let body;
       try { body = JSON.stringify(jsonFn()); } catch { body = '{}'; } // a failed read reads as "all off"

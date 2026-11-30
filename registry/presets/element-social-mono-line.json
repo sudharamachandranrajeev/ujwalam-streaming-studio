@@ -1,0 +1,42 @@
+{
+  "id": "element-social-mono-line",
+  "version": "0.1.0",
+  "function": "element-social-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Social bar: mono line",
+  "params": {
+    "style": {
+      "colourMode": "mono",
+      "font": "body",
+      "weight": 600,
+      "sizePx": 24,
+      "iconStyle": "mono",
+      "separator": "bar",
+      "gapPx": 22
+    },
+    "platforms": [
+      "twitch",
+      "youtube",
+      "kick",
+      "discord"
+    ]
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-social-brand-chips"
+  ]
+}

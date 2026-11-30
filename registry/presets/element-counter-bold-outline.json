@@ -1,0 +1,60 @@
+{
+  "id": "element-counter-bold-outline",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Counter row: bold outline, platform colours",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 900,
+      "italic": true,
+      "sizePx": 34,
+      "outlinePx": 3,
+      "shadowY": 3,
+      "shadowBlurPx": 4,
+      "separator": "dot",
+      "gapPx": 28
+    },
+    "items": [
+      {
+        "platform": "twitch",
+        "counter": "followers",
+        "label": "Twitch",
+        "noun": "Followers"
+      },
+      {
+        "platform": "youtube",
+        "counter": "subscribers",
+        "label": "YouTube",
+        "noun": "Sub"
+      },
+      {
+        "platform": "kick",
+        "counter": "followers",
+        "label": "Kick",
+        "noun": "Followers"
+      }
+    ],
+    "missing": "hide"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "neutral",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-glass-pills",
+    "element-counter-neon-glow"
+  ]
+}

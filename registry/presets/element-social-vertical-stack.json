@@ -1,0 +1,42 @@
+{
+  "id": "element-social-vertical-stack",
+  "version": "0.1.0",
+  "function": "element-social-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Social bar: vertical stack",
+  "params": {
+    "style": {
+      "colourMode": "platform",
+      "weight": 800,
+      "sizePx": 28,
+      "layout": "column",
+      "iconStyle": "outline",
+      "gapPx": 10,
+      "outlinePx": 2
+    },
+    "platforms": [
+      "twitch",
+      "youtube",
+      "kick",
+      "discord"
+    ]
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "neutral",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-social-glass-card"
+  ]
+}

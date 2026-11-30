@@ -106,6 +106,8 @@ import { connectTargets, missingSizeKeys, readSetup } from './stream-setup.mjs';
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
+import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
+import { newId as newProjectId } from '../project/index.mjs';
 
 // Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
 let helpCache = null;
@@ -630,6 +632,12 @@ export function createStudioServer(opts) {
       const c = Object.values(readYtChoices(opts.dataDir) ?? {}).find((x) => x && (x.fields?.title || x.title));
       return c ? { title: c.fields?.title ?? c.title, description: c.fields?.description ?? c.description } : {};
     },
+  }) : null;
+  // Element library (D463, phase 6f E1): add / remove / enable elements; the first add on a canvas puts the shared
+  // element layer for that canvas into the active scene (not while live: the element is saved, its layer comes later).
+  const elementsRoutes = typeof opts.dataDir === 'string' ? createElementsRoutes({ dataDir: opts.dataDir, flags, assetsDir,
+    ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId }),
+    ...(opts.elements ?? {}),
   }) : null;
   const flagList = () => (flags ? flags.list() : []);
   // Reads outputs.status and brings the Instagram key state up to date (a start on its way is not judged as ended).
@@ -1972,6 +1980,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/posts/media') return postMedia(req, res, url);
     if (req.method === 'GET' && await igRoutes.handle('GET', route, null, res, json)) return undefined; // D444
     if (req.method === 'GET' && liveExtras && await liveExtras.handle('GET', route, { for: url.searchParams.get('for') ?? '' }, res, json)) return undefined; // D447
+    if (req.method === 'GET' && elementsRoutes && await elementsRoutes.handle('GET', route, {}, res, json)) return undefined; // D463
     if (req.method === 'GET' && await chRoutes.handle('GET', route, null, res, json)) return undefined; // YM6
     if (req.method === 'GET' && route === '/ui/api/posts/youtube/status') {
       try { const st = await youtubeAuth().status(); return json(res, 200, { signedIn: st.signedIn === true, hasClient: st.hasClient === true }); } catch { return json(res, 502, { error: 'youtube-status-failed' }); }
@@ -2156,6 +2165,7 @@ export function createStudioServer(opts) {
     }
     if (await igRoutes.handle('POST', route, body, res, json)) return undefined; // D444 Instagram (Origin + CSRF checked above)
     if (liveExtras && await liveExtras.handle('POST', route, body, res, json)) return undefined; // D447 Go live Facebook / Instagram cards
+    if (elementsRoutes && await elementsRoutes.handle('POST', route, body, res, json)) return undefined; // D463 element library
     if (await chRoutes.handle('POST', route, body, res, json)) return undefined; // YM6 YouTube channels (Origin + CSRF checked above)
     if (route.startsWith('/ui/api/connect/')) return connectRoute(res, route, body);
     if (route === '/ui/api/youtube/templates' || route === '/ui/api/youtube/event/set' || route === '/ui/api/youtube/event/auto') return ytEventsRoute(req, res, route, body); // D386, D388

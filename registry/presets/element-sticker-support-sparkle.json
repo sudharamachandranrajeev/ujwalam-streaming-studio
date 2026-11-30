@@ -1,0 +1,42 @@
+{
+  "id": "element-sticker-support-sparkle",
+  "version": "0.1.0",
+  "function": "element-sticker",
+  "functionVersion": "^0.1.0",
+  "name": "Support sticker: sparkle script",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "font": "body",
+      "weight": 700,
+      "italic": true,
+      "sizePx": 32,
+      "glowPx": 8,
+      "enter": "pop",
+      "loop": "float",
+      "loopMs": 4000
+    },
+    "text": "Subscribe and support for more",
+    "arrow": "curved",
+    "sparkles": true
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-sticker-support-block",
+    "element-sticker-support-retro"
+  ]
+}

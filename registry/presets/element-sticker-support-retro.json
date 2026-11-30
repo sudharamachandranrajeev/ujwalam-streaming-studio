@@ -1,0 +1,44 @@
+{
+  "id": "element-sticker-support-retro",
+  "version": "0.1.0",
+  "function": "element-sticker",
+  "functionVersion": "^0.1.0",
+  "name": "Support sticker: retro wave",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 900,
+      "italic": true,
+      "sizePx": 34,
+      "glowPx": 16,
+      "outlinePx": 1,
+      "shadowX": 4,
+      "shadowY": 4,
+      "shadowBlurPx": 0,
+      "enter": "wipe",
+      "loop": "wiggle",
+      "loopMs": 3500
+    },
+    "text": "Subscribe and support for more",
+    "arrow": "curved",
+    "sparkles": true
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-sticker-support-sparkle"
+  ]
+}
