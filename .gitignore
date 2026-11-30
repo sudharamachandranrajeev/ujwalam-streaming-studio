@@ -81,3 +81,6 @@ data/games/*/local/
 
 # Escape file for the local Stop hook .claude/hooks/keep-going.mjs (2026-11-13): present = the agent may stop
 .claude/allow-stop
+
+# Stream quality timelines and reports (D468): local only
+data/core/live/quality/

@@ -1,0 +1,16 @@
+{
+  "$comment": "Stream quality timeline (D468, services/studio-ui/stream-quality.mjs): while any stream output is live, one row every sampleSec with the frame-counter deltas (render lag, encoder skips, network drops) and the GPU/encoder/CPU load from host.status; events (scene switches, clip saves, audio restarts, graphics stalls, clip jobs, lag pause) on the same timeline. At the end: per-minute report and a one-line verdict. A minute is 'bad' when any share passes its badMinutePct; the verdict compares the whole-stream shares with smoothPct / poorPct.",
+  "source": "proposed 2026-11-30 (D468) from the 1 % smooth-stream target of the 1.0 plan and the lag-pause values (data/outputs/guard/lag-pause.json); the 28-30 Nov streams ended at 7.4-15 % render lag, which this must call poor. UNVERIFIED: not yet tuned on a real stream.",
+  "status": "proposed",
+  "checked": "2026-11-30",
+  "sampleSec": 10,
+  "endGraceSec": 30,
+  "minFrames": 60,
+  "thresholds": {
+    "renderLagPct": { "badMinutePct": 1, "smoothPct": 0.5, "poorPct": 3 },
+    "encoderSkipPct": { "badMinutePct": 1, "smoothPct": 0.5, "poorPct": 3 },
+    "networkDropPct": { "badMinutePct": 1, "smoothPct": 0.5, "poorPct": 3 }
+  },
+  "worstMinutes": 5,
+  "eventWindowSec": 60
+}
