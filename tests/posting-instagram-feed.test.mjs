@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { after, describe, test } from 'node:test';
 import { createPostChain, createUploadQueue } from '../services/posting/auto-chain.mjs';
 import { createPostStore } from '../services/posting/index.mjs';
@@ -13,7 +14,7 @@ import { videoBinding } from '../services/posting/clips-source.mjs';
 import { loadIgConfig } from '../services/posting/instagram.mjs';
 
 const tmp = [];
-const mk = () => { const d = mkdtempSync(path.join(process.env.UJWALAM_DATA_ROOT || process.cwd(), 'ujw-igfeed-')); tmp.push(d); return d; };
+const mk = () => { const d = mkdtempSync(path.join(process.env.UJWALAM_DATA_ROOT || tmpdir(), 'ujw-igfeed-')); tmp.push(d); return d; };
 after(() => { for (const d of tmp) rmSync(d, { recursive: true, force: true }); });
 
 const NOW = Date.parse('2026-12-01T06:00:00Z');

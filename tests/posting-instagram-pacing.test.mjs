@@ -6,11 +6,12 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { loadIgConfig } from '../services/posting/instagram.mjs';
 import { createInstagramPoster } from '../services/posting/instagram-queue.mjs';
 import { allowedOnDay, nextSlot, onDay, pacingConfig, pacingProblem } from '../services/posting/instagram-pacing.mjs';
 
-const root = () => process.env.UJWALAM_DATA_ROOT || process.cwd();
+const root = () => process.env.UJWALAM_DATA_ROOT || tmpdir();
 const dir = () => mkdtempSync(path.join(root(), 'ujw-igpace-'));
 const real = loadIgConfig();
 const cfg = { ...real, pollEveryMs: 100, pollMaxMs: 50, pacing: { ...real.pacing, timeZone: 'UTC' } };
