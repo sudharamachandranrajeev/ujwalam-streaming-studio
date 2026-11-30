@@ -1,0 +1,43 @@
+{
+  "id": "element-goal-sub-chunky",
+  "version": "0.1.0",
+  "function": "element-goal-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Goal (sub): chunky bar",
+  "params": {
+    "platform": "youtube",
+    "counter": "subscribers",
+    "goal": 2000,
+    "label": "Subscriber goal",
+    "bar": "chunky",
+    "style": {
+      "sizePx": 30,
+      "weight": 900,
+      "shape": "box",
+      "background": "glass",
+      "padX": 16,
+      "padY": 10
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-goal-follow-thin",
+    "element-goal-follow-chunky",
+    "element-goal-follow-segmented",
+    "element-goal-sub-thin"
+  ]
+}

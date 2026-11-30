@@ -1,0 +1,37 @@
+{
+  "id": "element-timer-uptime-tag",
+  "version": "0.1.0",
+  "function": "element-timer",
+  "functionVersion": "^0.1.0",
+  "name": "Uptime: tag",
+  "params": {
+    "mode": "uptime",
+    "label": "Live for",
+    "style": {
+      "sizePx": 26,
+      "shape": "tag",
+      "background": "solid"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-timer-uptime-chip",
+    "element-timer-uptime-minimal",
+    "element-timer-countdown-big",
+    "element-timer-countdown-corner"
+  ]
+}

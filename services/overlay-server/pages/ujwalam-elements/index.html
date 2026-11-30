@@ -123,6 +123,74 @@
   .spark.s2 { animation-duration: 3100ms; }
   .kind-image-badge img { display: block; filter: drop-shadow(0 0 var(--el-glow, 0) var(--el-accent)); }
 
+  /* E5: goal bar (count text + a bar that grows; width moves, never a brightness step) */
+  .kind-goal-bar .box { flex-direction: column; align-items: stretch; gap: .3em; min-width: 9em; }
+  .kind-goal-bar.shape-box .box { border-radius: var(--el-radius, 12px); }
+  .kind-goal-bar.bg-glass .box { background: var(--glass); }
+  .kind-goal-bar.bg-solid .box { background: var(--soot, var(--glass)); }
+  .colour-platform.kind-goal-bar.pf-twitch { --el-accent: var(--platform-twitch, var(--ember)); }
+  .colour-platform.kind-goal-bar.pf-youtube { --el-accent: var(--platform-youtube, var(--ember)); }
+  .colour-platform.kind-goal-bar.pf-kick { --el-accent: var(--platform-kick, var(--ember)); }
+  .kind-goal-bar .head { display: flex; justify-content: space-between; gap: 1em; }
+  .kind-goal-bar .count { font-variant-numeric: tabular-nums; }
+  .kind-goal-bar .track { display: flex; gap: .12em; height: .25em; background: var(--glass); border-radius: 999px; overflow: hidden; }
+  .bar-chunky .track { height: .6em; border-radius: .2em; }
+  .bar-segmented .track { height: .45em; background: none; border-radius: 0; }
+  .kind-goal-bar .fill { display: block; height: 100%; width: 0; background: var(--el-accent); transition: width 550ms ease-out; }
+  .kind-goal-bar .seg { flex: 1; background: var(--glass); border-radius: .1em; }
+  .kind-goal-bar .seg.is-on { background: var(--el-accent); }
+  .el.is-unknown { display: none; }
+  /* timer, now playing, lower third, full card */
+  .kind-timer .time { font-variant-numeric: tabular-nums; }
+  .kind-timer .label { font-size: .6em; font-weight: 600; }
+  .kind-timer .box, .kind-now-playing .box, .kind-lower-third .box, .kind-event-list .box { padding: var(--el-pad, 6px 12px); }
+  .kind-timer.shape-pill .box, .kind-now-playing.shape-pill .box { border-radius: 999px; }
+  .kind-timer.shape-box .box, .kind-lower-third.shape-box .box { border-radius: var(--el-radius, 12px); }
+  .kind-timer.shape-tag .box, .kind-lower-third.shape-tag .box { border-left: .25em solid var(--el-accent); }
+  .kind-now-playing.shape-banner .box, .kind-timer.shape-banner .box { border-bottom: .12em solid var(--el-accent); }
+  .kind-timer.bg-glass .box, .kind-now-playing.bg-glass .box, .kind-lower-third.bg-glass .box { background: var(--glass); }
+  .kind-timer.bg-solid .box, .kind-now-playing.bg-solid .box, .kind-lower-third.bg-solid .box { background: var(--soot, var(--glass)); }
+  .kind-now-playing .glyph { width: 1.2em; height: 1.2em; color: var(--el-accent); }
+  .kind-now-playing .disc { animation: el-spin 6000ms linear infinite; }
+  @keyframes el-spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+  .kind-lower-third .title { color: var(--ink); }
+  .kind-lower-third.shape-tag .title { color: var(--el-accent); }
+  .kind-lower-third .sub { font-size: .5em; }
+  .kind-lower-third.mode-card .lines { align-items: center; text-align: center; gap: .2em; }
+  .kind-lower-third.mode-card .sub { font-size: .35em; white-space: normal; max-width: 24em; }
+  /* ticker: scroll moves left at a steady speed (transform only); rotate uses the shared item turn */
+  .kind-ticker.mode-scroll { width: 100%; overflow: hidden; }
+  .kind-ticker.mode-scroll .box { display: block; width: 100%; overflow: hidden; padding: var(--el-pad, 6px 12px); box-sizing: border-box; }
+  .kind-ticker.bg-solid .box { background: var(--soot, var(--glass)); }
+  .kind-ticker.bg-glass .box { background: var(--glass); }
+  .kind-ticker.shape-banner .box { border-top: .12em solid var(--el-accent); }
+  .kind-ticker.shape-pill .box { border-radius: 999px; padding: var(--el-pad, 6px 12px); }
+  .kind-ticker .run { display: inline-flex; align-items: center; gap: var(--el-gap, 24px); animation: el-marquee var(--el-scroll, 20000ms) linear infinite; }
+  .kind-ticker .run .sep { margin: 0; }
+  @keyframes el-marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+  /* event list: newest first; the fade list dims older rows (a fixed shade, never animated) */
+  .kind-event-list .box { flex-direction: column; align-items: flex-end; gap: var(--el-gap, 6px); }
+  .kind-event-list .item { gap: .4em; }
+  .kind-event-list .who { color: var(--el-accent); }
+  .kind-event-list .what { font-size: .8em; font-weight: 600; }
+  .kind-event-list.shape-chip .item { padding: var(--el-pad, 4px 12px); border-radius: var(--el-radius, 12px); }
+  .kind-event-list.shape-tag .item { padding: var(--el-pad, 4px 12px); border-left: .2em solid var(--el-accent); }
+  .kind-event-list.bg-glass .item { background: var(--glass); }
+  .kind-event-list.bg-solid .item { background: var(--soot, var(--glass)); }
+  .kind-event-list.bg-none .item:nth-child(2) { opacity: .85; }
+  .kind-event-list.bg-none .item:nth-child(3) { opacity: .7; }
+  .kind-event-list.bg-none .item:nth-child(4) { opacity: .55; }
+  .kind-event-list.bg-none .item:nth-child(5) { opacity: .4; }
+  /* webcam frame: drawn over the camera layer (no camera access here) */
+  .kind-webcam-frame .box { display: block; position: relative; box-sizing: border-box; }
+  .frame-clean .box { border: var(--el-thick, 3px) solid var(--ink); border-radius: var(--el-radius, 12px); }
+  .frame-ring .box { border: var(--el-thick, 4px) solid var(--el-accent); border-radius: var(--el-radius, 24px); box-shadow: 0 0 var(--el-glow, 12px) var(--el-accent), inset 0 0 var(--el-glow, 12px) var(--el-accent); }
+  .corner { position: absolute; width: 18%; height: 18%; border: 0 solid var(--el-accent); }
+  .c-tl { top: 0; left: 0; border-top-width: var(--el-thick, 6px); border-left-width: var(--el-thick, 6px); }
+  .c-tr { top: 0; right: 0; border-top-width: var(--el-thick, 6px); border-right-width: var(--el-thick, 6px); }
+  .c-bl { bottom: 0; left: 0; border-bottom-width: var(--el-thick, 6px); border-left-width: var(--el-thick, 6px); }
+  .c-br { bottom: 0; right: 0; border-bottom-width: var(--el-thick, 6px); border-right-width: var(--el-thick, 6px); }
+
   .sep { display: inline-block; }
   .sep-dot .sep { width: .3em; height: .3em; border-radius: 50%; background: var(--ink); }
   .sep-bar .sep { width: .1em; height: 1em; background: var(--ink); opacity: .6; }

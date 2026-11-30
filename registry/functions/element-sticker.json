@@ -46,6 +46,13 @@
           "type": "integer",
           "minimum": 3,
           "maximum": 60
+        },
+        "showOn": {
+          "enum": [
+            "",
+            "follow",
+            "support"
+          ]
         }
       }
     },
@@ -83,7 +90,8 @@
       "arrow": "curved",
       "sparkles": false,
       "showEverySec": 600,
-      "showForSec": 8
+      "showForSec": 8,
+      "showOn": ""
     },
     "safeRanges": {
       "style.sizePx": [

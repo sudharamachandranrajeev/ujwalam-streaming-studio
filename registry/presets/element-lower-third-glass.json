@@ -1,0 +1,40 @@
+{
+  "id": "element-lower-third-glass",
+  "version": "0.1.0",
+  "function": "element-lower-third",
+  "functionVersion": "^0.1.0",
+  "name": "Lower third: glass",
+  "params": {
+    "mode": "strip",
+    "style": {
+      "sizePx": 38,
+      "weight": 800,
+      "shape": "box",
+      "background": "glass",
+      "padX": 22,
+      "padY": 12,
+      "radiusPx": 16
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-lower-third-slab",
+    "element-lower-third-split",
+    "element-card-starting-theme",
+    "element-card-brb-minimal"
+  ]
+}

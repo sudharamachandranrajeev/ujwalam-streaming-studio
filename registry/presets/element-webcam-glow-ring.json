@@ -1,0 +1,34 @@
+{
+  "id": "element-webcam-glow-ring",
+  "version": "0.1.0",
+  "function": "element-webcam-frame",
+  "functionVersion": "^0.1.0",
+  "name": "Webcam frame: glow ring",
+  "params": {
+    "frame": "ring",
+    "thicknessPx": 4,
+    "style": {
+      "glowPx": 18,
+      "radiusPx": 24
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-webcam-brackets",
+    "element-webcam-clean"
+  ]
+}

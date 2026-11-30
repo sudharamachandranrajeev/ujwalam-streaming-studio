@@ -88,7 +88,7 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
   test('types with a style preview per preset; Add to both on the click names the layers it added; preview opens with preview=1', async () => {
     const r = await probe({ actions: ['elements-type:element-cta-pill', 'elements-style:element-cta-dark-glass', 'elements-add:both', 'elements-preview:V'] });
     assert.equal(r.ep.shown, true);
-    assert.equal(r.ep.types.length, 6, JSON.stringify(r.ep.types));
+    assert.equal(r.ep.types.length, 13, JSON.stringify(r.ep.types));
     assert.equal(r.ep.previews, 4, 'four CTA styles, each with its own preview');
     assert.deepEqual(done(r.p), [true, true, true, true]);
     assert.equal(r.inst.elements.length, 1);
@@ -116,6 +116,18 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
     assert.equal(r.ep.elements[0].dirty, false);
   });
 
+  test('E5 fields: goal bar, timer and lower third show their own fields; Save keeps the values', async () => {
+    const r = await probe({ actions: ['elements-type:element-goal-bar', 'elements-add:H', 'elements-edit:0:goal=750', 'elements-edit:0:label=Road to 750', 'elements-save:0',
+      'elements-type:element-timer', 'elements-style:element-timer-countdown-corner', 'elements-add:H', 'elements-edit:1:target=21:30', 'elements-save:1',
+      'elements-type:element-lower-third', 'elements-add:H', 'elements-edit:2:title=Host name', 'elements-edit:2:subtitle=Ranked tonight', 'elements-save:2'] });
+    assert.deepEqual(done(r.p), Array(15).fill(true), JSON.stringify(r.p.actions));
+    const f = r.ep.elements.map((e) => e.fields);
+    assert.ok(f[0].includes('goal') && f[0].includes('label'), JSON.stringify(f));
+    assert.ok(f[1].includes('target') && f[1].includes('label'), JSON.stringify(f));
+    assert.ok(f[2].includes('title') && f[2].includes('subtitle'), JSON.stringify(f));
+    const o = r.inst.elements.map((e) => e.overrides);
+    assert.deepEqual([o[0].goal, o[0].label, o[1].target, o[2].title, o[2].subtitle], [750, 'Road to 750', '21:30', 'Host name', 'Ranked tonight']);
+  });
   test('Remove keeps the empty layer and offers Remove layer; that click removes it and says so', async () => {
     const r = await probe({ actions: ['elements-type:element-text-label', 'elements-add:H', 'elements-remove:0', 'elements-removelayer'] });
     assert.deepEqual(done(r.p), [true, true, true, true], JSON.stringify(r.p.actions));

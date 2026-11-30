@@ -1,0 +1,39 @@
+{
+  "id": "element-latest-supporter-tag",
+  "version": "0.1.0",
+  "function": "element-text-label",
+  "functionVersion": "^0.1.0",
+  "name": "Latest supporter: tag",
+  "params": {
+    "source": "latest-supporter",
+    "text": "Latest supporter: {user}",
+    "style": {
+      "sizePx": 26,
+      "shape": "tag",
+      "background": "solid",
+      "padX": 12,
+      "padY": 4
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-latest-follower-tag",
+    "element-latest-follower-underline",
+    "element-latest-follower-glow",
+    "element-latest-supporter-underline"
+  ]
+}

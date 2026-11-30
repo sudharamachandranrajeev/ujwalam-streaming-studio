@@ -20,13 +20,18 @@
 
 export const GROUP_TURN_SEC = 10;
 export const MAX_WAIT_MS = 60000;
+/** On-event elements (showOn follow | support): at most this many shows wait, each for at most TRIGGER_TTL_MS. */
+export const MAX_PENDING = 3;
+export const TRIGGER_TTL_MS = 30000;
 const EXIT_PAD_MS = 400;
 
 /** Approximate size [w, h] of each kind as fractions of the canvas, at scale 1. Proposed, UNVERIFIED (measured from
  *  the 2026-11-30 headless renders of the bold presets; a style with a larger font is bigger). */
 export const APPROX_SIZE = Object.freeze({
-  H: { 'counter-row': [0.7, 0.05], 'social-bar': [0.5, 0.05], 'text-label': [0.2, 0.06], 'cta-pill': [0.27, 0.07], sticker: [0.45, 0.07], 'image-badge': [0.08, 0.15] },
-  V: { 'counter-row': [0.95, 0.03], 'social-bar': [0.8, 0.03], 'text-label': [0.5, 0.04], 'cta-pill': [0.5, 0.04], sticker: [0.82, 0.04], 'image-badge': [0.15, 0.08] },
+  H: { 'counter-row': [0.7, 0.05], 'social-bar': [0.5, 0.05], 'text-label': [0.2, 0.06], 'cta-pill': [0.27, 0.07], sticker: [0.45, 0.07], 'image-badge': [0.08, 0.15],
+    'goal-bar': [0.3, 0.08], timer: [0.14, 0.05], ticker: [1, 0.05], 'now-playing': [0.25, 0.05], 'lower-third': [0.4, 0.12], 'event-list': [0.22, 0.22], 'webcam-frame': [0.25, 0.25] },
+  V: { 'counter-row': [0.95, 0.03], 'social-bar': [0.8, 0.03], 'text-label': [0.5, 0.04], 'cta-pill': [0.5, 0.04], sticker: [0.82, 0.04], 'image-badge': [0.15, 0.08],
+    'goal-bar': [0.6, 0.045], timer: [0.3, 0.03], ticker: [1, 0.03], 'now-playing': [0.6, 0.03], 'lower-third': [0.8, 0.07], 'event-list': [0.5, 0.12], 'webcam-frame': [0.45, 0.14] },
 });
 const ANCHOR = { tl: [0, 0], tc: [0.5, 0], tr: [1, 0], cl: [0, 0.5], c: [0.5, 0.5], cr: [1, 0.5], bl: [0, 1], bc: [0.5, 1], br: [1, 1] };
 
@@ -59,11 +64,15 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
   let started = false;
   const free = (slot) => { if (slot?.hold != null) { try { guards?.release?.(slot.hold); } catch { /* guards bug */ } slot.hold = null; } };
   const stats = { shown: 0, waited: 0, skipped: 0, byReason: {} };
+  // last trigger per kind: an event that came before its element's slot existed (no page poll yet, or a latest-viewer
+  // label that had nothing to show) still gives that element its show when the slot appears within TRIGGER_TTL_MS
+  const lastTrigger = new Map();
 
   function slotsFrom(entries) {
     const want = new Map();
     for (const e of entries) {
-      if (e.group) (want.get(`g:${e.group}`) ?? want.set(`g:${e.group}`, []).get(`g:${e.group}`)).push(e);
+      if (e.showOn) want.set(`t:${e.id}`, [e]);
+      else if (e.group) (want.get(`g:${e.group}`) ?? want.set(`g:${e.group}`, []).get(`g:${e.group}`)).push(e);
       else if (e.timed) want.set(`e:${e.id}`, [e]);
     }
     return want;
@@ -83,15 +92,19 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
   }
 
   function step(slot, t) {
+    if (slot.trigger) {
+      slot.pending = slot.pending.filter((at) => t - at <= TRIGGER_TTL_MS);
+      if (!slot.current) slot.nextAt = slot.pending.length ? Math.min(slot.nextAt, t) : Infinity;
+    }
     if (slot.current && t >= slot.until) {
       slot.current = null;
       slot.hold = null; // the hold runs out by itself after the exit
       slot.rects = [];
-      slot.nextAt = slot.every > 0 ? slot.shownAt + slot.every * 1000 : t;
+      slot.nextAt = slot.trigger ? (slot.pending.length ? t : Infinity) : slot.every > 0 ? slot.shownAt + slot.every * 1000 : t;
     }
     if (slot.current || t < slot.nextAt || !slot.members.length) return;
     const m = slot.members[slot.index % slot.members.length];
-    const turnMs = (m.timed ? m.showForSec : GROUP_TURN_SEC) * 1000;
+    const turnMs = (m.timed || m.showOn ? m.showForSec : GROUP_TURN_SEC) * 1000;
     slot.until = t + turnMs;
     const why = blocked(slot, m, t);
     if (!why) {
@@ -100,15 +113,17 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
       slot.shownAt = t;
       slot.index += 1;
       slot.waitSince = null;
+      if (slot.trigger) slot.pending.shift();
       stats.shown += 1;
       return;
     }
     stats.byReason[why] = (stats.byReason[why] ?? 0) + 1;
     if (slot.waitSince === null) { slot.waitSince = t; stats.waited += 1; }
-    const limit = slot.every > 0 ? Math.min(MAX_WAIT_MS, slot.every * 500) : Math.min(MAX_WAIT_MS, turnMs);
+    const limit = slot.trigger ? TRIGGER_TTL_MS : slot.every > 0 ? Math.min(MAX_WAIT_MS, slot.every * 500) : Math.min(MAX_WAIT_MS, turnMs);
     if (t - slot.waitSince >= limit) {
       stats.skipped += 1;
       slot.index += 1;
+      if (slot.trigger) slot.pending.shift();
       slot.nextAt = slot.every > 0 ? slot.waitSince + slot.every * 1000 : t;
       slot.waitSince = null;
     }
@@ -117,26 +132,28 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
   /** Brings every slot up to `now`. Call once per elements.json request (cheap; idempotent at one instant). */
   function tick(entries) {
     const t = now();
-    statics = entries.filter((e) => !e.group && !e.timed);
+    statics = entries.filter((e) => !e.group && !e.timed && !e.showOn);
     const want = slotsFrom(entries);
     for (const key of [...slots.keys()]) if (!want.has(key)) { free(slots.get(key)); slots.delete(key); }
     for (const [key, members] of want) {
       members.sort((a, b) => (a.id < b.id ? -1 : 1));
-      const sig = members.map((m) => `${m.id}:${m.timed ? `${m.showEverySec}/${m.showForSec}` : '-'}:${JSON.stringify(m.rects)}`).join('|');
+      const sig = members.map((m) => `${m.id}:${m.showOn ?? ''}:${m.timed || m.showOn ? `${m.showEverySec}/${m.showForSec}` : '-'}:${JSON.stringify(m.rects)}`).join('|');
       const timedEvery = members.filter((m) => m.timed).map((m) => m.showEverySec);
       const every = timedEvery.length === members.length ? Math.min(...timedEvery) : 0;
       const old = slots.get(key);
       if (old && old.sig === sig) { old.members = members; continue; }
       // New or changed slot, from the first member: at startup a timed slot waits one cycle; later it shows at once.
       free(old);
-      const nextAt = !started && every > 0 ? t + every * 1000 : t;
-      slots.set(key, { key, sig, members, every, index: 0, current: null, shownAt: t, until: t, nextAt, waitSince: null, rects: [], hold: null });
+      const trigger = key.startsWith('t:') ? members[0].showOn : null;
+      const nextAt = trigger ? Infinity : !started && every > 0 ? t + every * 1000 : t;
+      slots.set(key, { key, sig, members, every: trigger ? 0 : every, index: 0, current: null, shownAt: t, until: t, nextAt, waitSince: null, rects: [], hold: null,
+        trigger, pending: old?.trigger === trigger ? (old.pending ?? []) : (trigger && lastTrigger.has(trigger) && t - lastTrigger.get(trigger) <= TRIGGER_TTL_MS ? [lastTrigger.get(trigger)] : []) });
     }
     started = true;
     for (const s of slots.values()) step(s, t);
     const shown = new Map();
     for (const e of entries) {
-      const key = e.group ? `g:${e.group}` : `e:${e.id}`;
+      const key = e.showOn ? `t:${e.id}` : e.group ? `g:${e.group}` : `e:${e.id}`;
       const s = slots.get(key);
       shown.set(e.id, s ? s.current?.id === e.id : true);
     }
@@ -153,9 +170,24 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
     started = false;
   }
 
+  /** An event (follow | support) arrived: every element that shows on it gets one more show (at most MAX_PENDING
+   *  waiting, each dropped after TRIGGER_TTL_MS). It shows on the next poll, through the same region and budget checks. */
+  function trigger(kind) {
+    const t = now();
+    lastTrigger.set(kind, t);
+    let n = 0;
+    for (const s of slots.values()) {
+      if (s.trigger !== kind) continue;
+      if (s.pending.length < MAX_PENDING) s.pending.push(t);
+      n += 1;
+    }
+    return n;
+  }
+
   return {
     tick,
     reset,
+    trigger,
     /** true / false for a scheduled element after the last tick; undefined for an unknown id. */
     visible: (id) => lastShown.get(id),
     /** Shared item rotation (layout rotate): the same index on H and V, from the scheduler's start. */

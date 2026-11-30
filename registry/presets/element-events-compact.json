@@ -1,0 +1,40 @@
+{
+  "id": "element-events-compact",
+  "version": "0.1.0",
+  "function": "element-event-list",
+  "functionVersion": "^0.1.0",
+  "name": "Event list: compact",
+  "params": {
+    "count": 3,
+    "showPlatform": true,
+    "style": {
+      "sizePx": 18,
+      "weight": 700,
+      "shape": "tag",
+      "background": "solid",
+      "padX": 10,
+      "padY": 3,
+      "gapPx": 4,
+      "layout": "column"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-events-stack",
+    "element-events-fade"
+  ]
+}

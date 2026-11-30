@@ -1,0 +1,40 @@
+{
+  "id": "element-goal-follow-thin",
+  "version": "0.1.0",
+  "function": "element-goal-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Goal (follow): thin line",
+  "params": {
+    "platform": "twitch",
+    "counter": "followers",
+    "goal": 500,
+    "label": "Follower goal",
+    "bar": "thin",
+    "style": {
+      "sizePx": 26,
+      "weight": 700,
+      "shadowBlurPx": 6
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-goal-follow-chunky",
+    "element-goal-follow-segmented",
+    "element-goal-sub-thin",
+    "element-goal-sub-chunky"
+  ]
+}

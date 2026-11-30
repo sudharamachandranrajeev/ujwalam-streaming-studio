@@ -1,0 +1,44 @@
+{
+  "id": "element-ticker-strip",
+  "version": "0.1.0",
+  "function": "element-ticker",
+  "functionVersion": "^0.1.0",
+  "name": "Ticker: strip",
+  "params": {
+    "messages": [
+      "Welcome to the stream",
+      "Follow for more",
+      "Type !commands in chat"
+    ],
+    "mode": "scroll",
+    "speedPxPerSec": 90,
+    "style": {
+      "sizePx": 26,
+      "shape": "banner",
+      "background": "solid",
+      "padX": 0,
+      "padY": 6,
+      "separator": "dot",
+      "gapPx": 48
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-ticker-pill",
+    "element-ticker-social"
+  ]
+}

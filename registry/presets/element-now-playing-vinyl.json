@@ -1,0 +1,38 @@
+{
+  "id": "element-now-playing-vinyl",
+  "version": "0.1.0",
+  "function": "element-now-playing",
+  "functionVersion": "^0.1.0",
+  "name": "Now playing: vinyl",
+  "params": {
+    "label": "Now playing",
+    "disc": true,
+    "style": {
+      "sizePx": 24,
+      "shape": "pill",
+      "background": "glass",
+      "padX": 14,
+      "padY": 6,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-now-playing-bar",
+    "element-now-playing-minimal"
+  ]
+}

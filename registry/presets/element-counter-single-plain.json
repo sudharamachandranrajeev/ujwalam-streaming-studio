@@ -1,0 +1,41 @@
+{
+  "id": "element-counter-single-plain",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Single counter: plain",
+  "params": {
+    "items": [
+      {
+        "platform": "twitch",
+        "counter": "followers",
+        "noun": "followers"
+      }
+    ],
+    "style": {
+      "sizePx": 26,
+      "weight": 700,
+      "iconStyle": "none",
+      "shadowBlurPx": 8
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-single-badge",
+    "element-counter-single-ring"
+  ]
+}

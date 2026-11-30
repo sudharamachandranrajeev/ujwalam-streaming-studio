@@ -1,0 +1,43 @@
+{
+  "id": "element-card-starting-theme",
+  "version": "0.1.0",
+  "function": "element-lower-third",
+  "functionVersion": "^0.1.0",
+  "name": "Card: starting soon (theme)",
+  "params": {
+    "mode": "card",
+    "title": "Starting soon",
+    "subtitle": "Grab a snack, we go live in a moment",
+    "style": {
+      "sizePx": 88,
+      "weight": 900,
+      "shape": "box",
+      "background": "glass",
+      "padX": 64,
+      "padY": 40,
+      "radiusPx": 24,
+      "enter": "pop"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-lower-third-slab",
+    "element-lower-third-split",
+    "element-lower-third-glass",
+    "element-card-brb-minimal"
+  ]
+}

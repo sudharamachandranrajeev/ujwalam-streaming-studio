@@ -1,0 +1,40 @@
+{
+  "id": "element-lower-third-split",
+  "version": "0.1.0",
+  "function": "element-lower-third",
+  "functionVersion": "^0.1.0",
+  "name": "Lower third: split colour",
+  "params": {
+    "mode": "strip",
+    "style": {
+      "sizePx": 40,
+      "weight": 900,
+      "shape": "tag",
+      "background": "solid",
+      "padX": 20,
+      "padY": 10,
+      "enter": "wipe"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-lower-third-slab",
+    "element-lower-third-glass",
+    "element-card-starting-theme",
+    "element-card-brb-minimal"
+  ]
+}

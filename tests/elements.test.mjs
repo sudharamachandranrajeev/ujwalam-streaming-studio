@@ -126,7 +126,7 @@ test('resolveParams: overrides merge over the preset, numbers are clamped to saf
   assert.equal(resolveParams(cat, inst({ overrides: { style: { shape: 'star' } } })).error, 'bad-params');
   assert.equal(resolveParams(cat, inst({ overrides: { items: [] } })).error, 'bad-params');
   assert.equal(resolveParams(cat, inst({ preset: 'element-social-rotate' })).error, 'unknown-preset');
-  assert.equal(resolveParams(cat, inst({ function: 'element-goal-bar', preset: 'x' })).error, 'not-ready');
+  assert.equal(resolveParams({ functions: new Map([['element-later', { id: 'element-later' }]]), presets: new Map() }, inst({ function: 'element-later', preset: 'x' })).error, 'not-ready');
   assert.equal(resolveParams(cat, inst({ function: 'element-nope' })).error, 'unknown-function');
 });
 
@@ -461,7 +461,7 @@ test('studio routes: add (H, V or both), list, enable, remove; bad input refused
     assert.equal(r.j.elements.length, 2);
     assert.deepEqual(r.j.handles, ['twitch']);
     assert.ok(!JSON.stringify(r.j).includes('fixture-twitch'), 'handles never in the answer');
-    assert.equal(catalogueView(cat).filter((f) => f.ready).length, 6);
+    assert.equal(catalogueView(cat).filter((f) => f.ready).length, 13);
     r = await call('POST', '/ui/api/elements/enable', { id, on: false });
     assert.equal(r.j.element.enabled, false);
     assert.equal((await call('POST', '/ui/api/elements/remove', { id })).status, 200);

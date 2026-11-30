@@ -1,0 +1,41 @@
+{
+  "id": "element-timer-countdown-corner",
+  "version": "0.1.0",
+  "function": "element-timer",
+  "functionVersion": "^0.1.0",
+  "name": "Countdown: corner",
+  "params": {
+    "mode": "countdown",
+    "label": "Starting in",
+    "target": "20:00",
+    "endText": "Starting now",
+    "style": {
+      "sizePx": 30,
+      "shape": "box",
+      "background": "glass",
+      "padX": 14,
+      "padY": 8
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-timer-uptime-chip",
+    "element-timer-uptime-minimal",
+    "element-timer-uptime-tag",
+    "element-timer-countdown-big"
+  ]
+}

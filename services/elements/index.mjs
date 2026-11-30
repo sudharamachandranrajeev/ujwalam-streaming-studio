@@ -10,6 +10,7 @@
 // time (handles.<platform>, else links.<platform>) and are never stored. A missing count is { value: null } and the page
 // shows the note or hides the item (param `missing`), never an error.
 
+import { cleanName } from './events.mjs';
 import { approxRect } from './scheduler.mjs';
 import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -26,7 +27,10 @@ export const GROUP = /^[a-z0-9][a-z0-9-]{0,23}$/;
 export const ELEMENTS_OVERLAY = 'ujwalam-elements/index.html';
 /** Functions the shared page can draw now (E1). The other element-* functions are planned. */
 export const RENDERABLE = Object.freeze({ 'element-counter-row': 'counter-row', 'element-social-bar': 'social-bar', 'element-text-label': 'text-label',
-  'element-cta-pill': 'cta-pill', 'element-sticker': 'sticker', 'element-image-badge': 'image-badge' });
+  'element-cta-pill': 'cta-pill', 'element-sticker': 'sticker', 'element-image-badge': 'image-badge',
+  // E5
+  'element-goal-bar': 'goal-bar', 'element-timer': 'timer', 'element-ticker': 'ticker', 'element-now-playing': 'now-playing',
+  'element-lower-third': 'lower-third', 'element-event-list': 'event-list', 'element-webcam-frame': 'webcam-frame' });
 export const IMAGES_DIR = path.join('elements', 'images');
 export const IMAGE_NAME = /^[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
 export const IMAGES_URL = '/_ujwalam/element-images/';
@@ -55,7 +59,8 @@ export function loadCatalogue(registryDir = REGISTRY_DIR) {
 }
 
 /** What the studio panel may edit per function (E4): the top-level params its schema has, of these. */
-export const EDITABLE = Object.freeze(['text', 'subtext', 'bellText', 'command', 'prefix', 'platforms', 'showEverySec', 'showForSec', 'image', 'heightPx', 'missing']);
+export const EDITABLE = Object.freeze(['text', 'subtext', 'bellText', 'command', 'prefix', 'platforms', 'showEverySec', 'showForSec', 'image', 'heightPx', 'missing',
+  'title', 'subtitle', 'label', 'goal', 'target']);
 
 /** The catalogue as the studio lists it: renderable functions with their presets. Each preset carries its resolved
  *  params (function defaults <- preset), so the panel can draw a style preview without the renderer page. */
@@ -186,6 +191,13 @@ export const DEFAULT_PLACEMENT = Object.freeze({
   'element-cta-pill': { H: { x: 0.6, y: 0.1, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.16, anchor: 'tc', scale: 1 } },
   'element-sticker': { H: { x: 0.98, y: 0.3, anchor: 'tr', scale: 1 }, V: { x: 0.5, y: 0.7, anchor: 'bc', scale: 1 } },
   'element-image-badge': { H: { x: 0.98, y: 0.98, anchor: 'br', scale: 1 }, V: { x: 0.95, y: 0.75, anchor: 'br', scale: 1 } },
+  'element-goal-bar': { H: { x: 0.02, y: 0.12, anchor: 'tl', scale: 1 }, V: { x: 0.5, y: 0.2, anchor: 'tc', scale: 1 } },
+  'element-timer': { H: { x: 0.02, y: 0.02, anchor: 'tl', scale: 1 }, V: { x: 0.04, y: 0.05, anchor: 'tl', scale: 1 } },
+  'element-ticker': { H: { x: 0, y: 1, anchor: 'bl', scale: 1 }, V: { x: 0, y: 0.84, anchor: 'bl', scale: 1 } },
+  'element-now-playing': { H: { x: 0.02, y: 0.9, anchor: 'bl', scale: 1 }, V: { x: 0.5, y: 0.8, anchor: 'bc', scale: 1 } },
+  'element-lower-third': { H: { x: 0.04, y: 0.86, anchor: 'bl', scale: 1 }, V: { x: 0.5, y: 0.66, anchor: 'bc', scale: 1 } },
+  'element-event-list': { H: { x: 0.98, y: 0.5, anchor: 'cr', scale: 1 }, V: { x: 0.96, y: 0.45, anchor: 'cr', scale: 1 } },
+  'element-webcam-frame': { H: { x: 0.98, y: 0.98, anchor: 'br', scale: 1 }, V: { x: 0.5, y: 0.02, anchor: 'tc', scale: 1 } },
 });
 
 /** Instances file in the data dir: read (a broken or missing file reads as empty), add, remove, set enabled. */
@@ -303,7 +315,7 @@ function countOf(counters, platform, counter) {
  * -> { on, canvas, elements: [{ id, kind, anchor, x, y, scale, style, items?, text?, missing?, noteText? }] }
  * An element whose params do not check is left out (and counted in `skipped`), never drawn half.
  */
-export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set(), schedule = null }) {
+export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set(), schedule = null, events = null, nowPlaying = null, now = Date.now }) {
   const cv = String(canvas ?? '').toUpperCase();
   if (cv !== 'H' && cv !== 'V') return { on: false, canvas: null, elements: [] };
   if (!on) return { on: false, canvas: cv, elements: [] };
@@ -324,28 +336,97 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
       el.items = r.params.platforms.filter((pl2) => handles[pl2]).map((pl2) => ({ platform: pl2, handle: `${r.params.prefix ?? ''}${handles[pl2]}` }));
       if (!el.items.length) { skipped += 1; continue; }
     } else if (kind === 'text-label') {
-      el.text = r.params.text;
+      const src = LABEL_SOURCES[r.params.source ?? 'text'];
+      if (src) {
+        // latest follower / supporter: the viewer name is untrusted text (cut and cleaned in events.mjs; drawn as text)
+        const who = events?.latest(src);
+        if (!who) { skipped += 1; continue; }
+        el.text = r.params.text.includes('{user}') ? r.params.text.split('{user}').join(who.user) : `${r.params.text} ${who.user}`;
+        if (who.platform) el.platform = who.platform;
+      } else el.text = r.params.text;
     } else if (kind === 'cta-pill') {
       Object.assign(el, { text: r.params.text, subtext: r.params.subtext ?? '', icons: r.params.icons ?? [], bellText: r.params.bellText ?? '', platform: r.params.platform ?? 'youtube' });
     } else if (kind === 'sticker') {
       Object.assign(el, { text: r.params.text.split('{command}').join(r.params.command ?? '!confetti'), arrow: r.params.arrow ?? 'none', sparkles: r.params.sparkles === true });
+    } else if (kind === 'goal-bar') {
+      Object.assign(el, { platform: r.params.platform, label: r.params.label ?? '', goal: r.params.goal, bar: r.params.bar ?? 'thin', segments: r.params.segments ?? 10,
+        value: countOf(counters, r.params.platform, r.params.counter) });
+    } else if (kind === 'timer') {
+      const time = timerText(r.params, events, now());
+      if (time === null) { skipped += 1; continue; }
+      Object.assign(el, { label: time.label, time: time.text });
+    } else if (kind === 'ticker') {
+      el.items = r.params.messages.map((text) => ({ text }));
+      el.mode = r.params.mode ?? 'scroll';
+      el.speed = r.params.speedPxPerSec ?? 90;
+      if (el.mode === 'rotate') el.style = { ...el.style, layout: 'rotate' };
+    } else if (kind === 'now-playing') {
+      const np = nowPlayingOf(nowPlaying);
+      if (!np) { skipped += 1; continue; }
+      Object.assign(el, { label: r.params.label ?? '', title: np, disc: r.params.disc === true });
+    } else if (kind === 'lower-third') {
+      Object.assign(el, { title: r.params.title, subtitle: r.params.subtitle ?? '', mode: r.params.mode ?? 'strip' });
+    } else if (kind === 'event-list') {
+      const rows = events?.recent(r.params.count ?? 5) ?? [];
+      if (!rows.length) { skipped += 1; continue; }
+      // viewer names: cleaned and capped in events.mjs, drawn as text only
+      el.items = rows.map((x) => ({ platform: r.params.showPlatform === false ? null : x.platform, user: x.user, verb: EVENT_VERB[x.kind] ?? '', detail: x.detail ?? '' }));
+    } else if (kind === 'webcam-frame') {
+      Object.assign(el, { frame: r.params.frame ?? 'brackets', widthPx: r.params.widthPx ?? 480, heightPx: r.params.heightPx ?? 270, thicknessPx: r.params.thicknessPx ?? 6 });
     } else {
       if (!r.params.image || !images.has(r.params.image)) { skipped += 1; continue; }
       Object.assign(el, { src: IMAGES_URL + r.params.image, heightPx: r.params.heightPx ?? 160 });
     }
     // E3: the overlay server's scheduler decides shows and item rotation, the same for H and V.
-    if (inst.group || isTimed(r.params)) el.visible = schedule?.visible(inst.id) ?? true;
+    if (r.params.showOn) el.visible = schedule?.visible(inst.id) ?? false;
+    else if (inst.group || isTimed(r.params)) el.visible = schedule?.visible(inst.id) ?? true;
     if (el.style.layout === 'rotate' && el.items?.length) el.rotateIndex = schedule ? schedule.rotateIndex(inst.id, el.style.rotateSec ?? 6, el.items.length) : 0;
     elements.push(el);
   }
   return { on: true, canvas: cv, elements, ...(skipped ? { skipped } : {}) };
 }
 
+/** Event list words, by event kind (events.mjs). */
+const EVENT_VERB = Object.freeze({ follow: 'followed', sub: 'subscribed', gift: 'gifted subs', member: 'became a member', tip: 'sent a tip', bits: 'cheered', raid: 'raided' });
+
+/** Now playing title from the music source (a function returning a string or null); null when none. */
+function nowPlayingOf(src) {
+  let t = null;
+  try { t = typeof src === 'function' ? src() : null; } catch { t = null; }
+  const s = typeof t === 'string' ? cleanName(t, 80) : '';
+  return s || null;
+}
+
+const clock = (sec) => {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+};
+/** Countdown: after the target time of day the end text shows for END_SHOW_MIN minutes, then it counts to the next day. */
+export const END_SHOW_MIN = 10;
+
+/** { label, text } for a timer now, or null when it shows nothing (uptime off air; countdown ended with no end text). */
+export function timerText(params, events, t) {
+  if (params.mode === 'uptime') {
+    const since = events?.liveSince?.();
+    return Number.isFinite(since) ? { label: params.label ?? '', text: clock((t - since) / 1000) } : null;
+  }
+  const [hh, mm] = String(params.target ?? '20:00').split(':').map(Number);
+  const d = new Date(t);
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate(), hh, mm, 0, 0).getTime();
+  if (t >= target && t < target + END_SHOW_MIN * 60000) return params.endText ? { label: '', text: params.endText } : null;
+  const next = t < target ? target : new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, hh, mm, 0, 0).getTime();
+  return { label: params.label ?? '', text: clock((next - t) / 1000) };
+}
+
+/** Text label sources other than its own text: the trigger whose latest viewer it shows. */
+const LABEL_SOURCES = Object.freeze({ 'latest-follower': 'follow', 'latest-supporter': 'support' });
+
 /** A timed element: shows for showForSec every showEverySec (0 = always on). */
 const isTimed = (params) => Number.isFinite(params.showEverySec) && params.showEverySec > 0 && params.showEverySec > (params.showForSec ?? 8);
 
 /** The scheduler's view of every enabled, drawable instance on both canvases (E3). */
-export function scheduleEntries({ catalogue, instances, handles = {}, images = new Set() }) {
+export function scheduleEntries({ catalogue, instances, handles = {}, images = new Set(), events = null, nowPlaying = null, now = Date.now }) {
   const out = [];
   for (const inst of instances?.elements ?? []) {
     if (inst.enabled === false) continue;
@@ -354,10 +435,15 @@ export function scheduleEntries({ catalogue, instances, handles = {}, images = n
     const kind = RENDERABLE[inst.function];
     if (kind === 'social-bar' && !r.params.platforms.some((p) => handles[p])) continue;
     if (kind === 'image-badge' && !(r.params.image && images.has(r.params.image))) continue;
+    // E5: nothing to show, nothing to schedule (no live clock, no music title, no events yet, no latest viewer)
+    if (kind === 'timer' && timerText(r.params, events, now()) === null) continue;
+    if (kind === 'now-playing' && !nowPlayingOf(nowPlaying)) continue;
+    if (kind === 'event-list' && !(events?.recent(1).length)) continue;
+    if (kind === 'text-label' && LABEL_SOURCES[r.params.source ?? 'text'] && !events?.latest(LABEL_SOURCES[r.params.source])) continue;
     const rects = (inst.canvases ?? []).filter((c) => inst.placements?.[c]).map((c) => ({ canvas: c, r: approxRect(kind, c, inst.placements[c]) }));
     if (!rects.length) continue;
-    const timed = isTimed(r.params);
-    out.push({ id: inst.id, kind, ...(inst.group ? { group: inst.group } : {}), timed, showEverySec: timed ? r.params.showEverySec : 0, showForSec: r.params.showForSec ?? 8, rects });
+    const timed = !r.params.showOn && isTimed(r.params);
+    out.push({ id: inst.id, kind, ...(r.params.showOn ? { showOn: r.params.showOn } : inst.group ? { group: inst.group } : {}), timed, showEverySec: timed ? r.params.showEverySec : 0, showForSec: r.params.showForSec ?? 8, rects });
   }
   return out;
 }

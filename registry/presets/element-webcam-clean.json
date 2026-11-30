@@ -1,0 +1,33 @@
+{
+  "id": "element-webcam-clean",
+  "version": "0.1.0",
+  "function": "element-webcam-frame",
+  "functionVersion": "^0.1.0",
+  "name": "Webcam frame: clean",
+  "params": {
+    "frame": "clean",
+    "thicknessPx": 3,
+    "style": {
+      "radiusPx": 12
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-webcam-brackets",
+    "element-webcam-glow-ring"
+  ]
+}

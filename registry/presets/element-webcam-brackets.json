@@ -1,0 +1,30 @@
+{
+  "id": "element-webcam-brackets",
+  "version": "0.1.0",
+  "function": "element-webcam-frame",
+  "functionVersion": "^0.1.0",
+  "name": "Webcam frame: corner brackets",
+  "params": {
+    "frame": "brackets",
+    "thicknessPx": 6
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-webcam-glow-ring",
+    "element-webcam-clean"
+  ]
+}

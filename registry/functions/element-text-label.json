@@ -21,6 +21,25 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        },
+        "showOn": {
+          "enum": [
+            "",
+            "follow",
+            "support"
+          ]
+        },
+        "source": {
+          "enum": [
+            "text",
+            "latest-follower",
+            "latest-supporter"
+          ]
+        },
+        "showForSec": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 60
         }
       }
     },
@@ -53,7 +72,10 @@
         "exitMs": 300,
         "loop": "none",
         "loopMs": 3000
-      }
+      },
+      "showOn": "",
+      "source": "text",
+      "showForSec": 8
     },
     "safeRanges": {
       "style.sizePx": [
@@ -115,6 +137,10 @@
       "style.weight": [
         400,
         900
+      ],
+      "showForSec": [
+        3,
+        60
       ]
     }
   },

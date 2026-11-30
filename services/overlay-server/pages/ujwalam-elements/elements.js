@@ -16,7 +16,8 @@
     background: ['none', 'glass', 'solid'], iconStyle: ['brand', 'mono', 'outline', 'badge', 'none'], layout: ['row', 'column', 'rotate'],
     separator: ['none', 'dot', 'bar'], enter: ['none', 'fade', 'slide', 'pop', 'wipe'], exit: ['none', 'fade', 'slide'], loop: ['none', 'pulse', 'float', 'wiggle']
   };
-  var KINDS = ['counter-row', 'social-bar', 'text-label', 'cta-pill', 'sticker', 'image-badge'];
+  var KINDS = ['counter-row', 'social-bar', 'text-label', 'cta-pill', 'sticker', 'image-badge',
+    'goal-bar', 'timer', 'ticker', 'now-playing', 'lower-third', 'event-list', 'webcam-frame'];
   // Bundled icons (24x24 paths, filled with currentColor): no emoji font, no image files, nothing loaded from outside.
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var ICONS = {
@@ -25,7 +26,9 @@
     straight: 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4z',
     curved: 'M5 20c0-7.2 4.4-11.5 11.2-11.9L13.6 5.4 15 4l5 5-5 5-1.4-1.4 2.6-2.6C10.7 10.4 7 13.9 7 20z',
     hand: 'M3 13c3-1 5-4 8-4 2.5 0 3.5 2 5.5 2l-1.8-2.6 1.6-1.1L20 12l-4.2 3.3-1.2-1.5 2.1-1.7c-2.4-.1-3.6-2-5.7-2-2.4 0-4.4 2.7-7.4 3.8z',
-    sparkle: 'M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z'
+    sparkle: 'M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z',
+    disc: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 7a3 3 0 1 1 0 6 3 3 0 0 1 0-6z',
+    note: 'M12 3v10.6A4 4 0 1 0 14 17V7h4V3z'
   };
   var GLYPH = ICONS;
   function icon(doc, cls, name) {
@@ -50,14 +53,16 @@
   var ANCHOR = { tl: [0, 0], tc: [-50, 0], tr: [-100, 0], cl: [0, -50], c: [-50, -50], cr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100] };
   var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x'];
   var ICON = { twitch: 'T', youtube: 'Y', kick: 'K', discord: 'D', instagram: 'I', tiktok: 'TT', x: 'X' };
-  var TEXT_MAX = 120;
+  var TEXT_MAX = 160; // label text (120) plus a latest-viewer name (32)
   var POLL_MS = 500;
 
   function num(v, r) {
     var n = typeof v === 'number' && isFinite(v) ? Math.round(v) : r[2];
     return Math.min(r[1], Math.max(r[0], n));
   }
-  function str(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
+  // text from the server, checked again: control, zero-width and direction-override characters dropped, then capped
+  var HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+  function str(v, max) { return typeof v === 'string' ? v.replace(HIDDEN, '').slice(0, max) : ''; }
 
   // A style block from the server, checked again here: unknown values take the default, numbers are clamped.
   function cleanStyle(s) {
@@ -104,6 +109,57 @@
       out.sparkles = e.sparkles === true;
       return out;
     }
+    // E5 kinds
+    var count = function (v) { return typeof v === 'number' && isFinite(v) && v >= 0 && Math.floor(v) === v ? v : null; };
+    if (e.kind === 'goal-bar') {
+      out.label = str(e.label, 40);
+      out.goal = count(e.goal);
+      if (!out.goal) return null;
+      out.value = count(e.value);
+      out.bar = ['thin', 'chunky', 'segmented'].indexOf(e.bar) >= 0 ? e.bar : 'thin';
+      out.segments = typeof e.segments === 'number' ? Math.min(20, Math.max(3, Math.round(e.segments))) : 10;
+      out.platform = platformOf(e.platform) || 'twitch';
+      return out;
+    }
+    if (e.kind === 'timer') {
+      out.label = str(e.label, 40);
+      out.time = str(e.time, 40);
+      return out.time ? out : null;
+    }
+    if (e.kind === 'now-playing') {
+      out.label = str(e.label, 24);
+      out.title = str(e.title, 80);
+      out.disc = e.disc === true;
+      return out.title ? out : null;
+    }
+    if (e.kind === 'lower-third') {
+      out.title = str(e.title, 60);
+      out.subtitle = str(e.subtitle, 80);
+      out.mode = e.mode === 'card' ? 'card' : 'strip';
+      return out.title ? out : null;
+    }
+    if (e.kind === 'webcam-frame') {
+      var px = function (v, lo, hi, d) { return typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d; };
+      out.frame = ['brackets', 'ring', 'clean'].indexOf(e.frame) >= 0 ? e.frame : 'brackets';
+      out.widthPx = px(e.widthPx, 80, 1920, 480);
+      out.heightPx = px(e.heightPx, 80, 1920, 270);
+      out.thicknessPx = px(e.thicknessPx, 1, 24, 6);
+      return out;
+    }
+    if (e.kind === 'ticker') {
+      out.mode = e.mode === 'rotate' ? 'rotate' : 'scroll';
+      out.speed = typeof e.speed === 'number' ? Math.min(240, Math.max(40, Math.round(e.speed))) : 90;
+      (Array.isArray(e.items) ? e.items.slice(0, 10) : []).forEach(function (it) { var t = it && str(it.text, 80); if (t) out.items.push({ text: t }); });
+      return out.items.length ? out : null;
+    }
+    if (e.kind === 'event-list') {
+      // viewer names are untrusted: plain strings, capped again here, drawn with textContent only
+      (Array.isArray(e.items) ? e.items.slice(0, 5) : []).forEach(function (it) {
+        var u = it && str(it.user, 32);
+        if (u) out.items.push({ platform: platformOf(it.platform), user: u, verb: str(it.verb, 24), detail: str(it.detail, 24) });
+      });
+      return out.items.length ? out : null;
+    }
     if (e.kind === 'image-badge') {
       if (typeof e.src !== 'string' || !IMG_SRC.test(e.src)) return null;
       out.src = e.src;
@@ -145,8 +201,9 @@
   // Everything that changes the element's shape (not its counts): a change rebuilds it.
   function shapeKey(el) {
     return JSON.stringify([el.kind, el.anchor, el.x, el.y, el.scale, el.style, el.text, el.missing, el.noteText, el.subtext, el.bellText, el.icons, el.platform,
-      el.arrow, el.sparkles, el.src, el.heightPx,
-      el.items.map(function (it) { return [it.platform, it.label, it.noun, it.handle]; })]);
+      el.arrow, el.sparkles, el.src, el.heightPx, el.goal, el.bar, el.segments, el.mode, el.speed, el.title, el.subtitle, el.disc, el.frame, el.widthPx, el.heightPx, el.thicknessPx,
+      el.kind === 'timer' ? null : el.label,
+      el.items.map(function (it) { return [it.platform, it.label, it.noun, it.handle, it.text, it.user, it.verb, it.detail]; })]);
   }
 
   function textShadow(s) {
@@ -251,6 +308,66 @@
       box.appendChild(span(doc, 'text', el.text));
       if (el.arrow !== 'none') box.appendChild(icon(doc, 'arrow arrow-' + el.arrow, el.arrow));
       if (el.sparkles) box.appendChild(icon(doc, 'spark s2', 'sparkle'));
+    } else if (el.kind === 'goal-bar') {
+      node.classList.add('pf-' + el.platform, 'bar-' + el.bar);
+      var head = doc.createElement('span');
+      head.className = 'head';
+      if (el.label) head.appendChild(span(doc, 'text', el.label));
+      head.appendChild(span(doc, 'text count', ''));
+      box.appendChild(head);
+      var track = doc.createElement('span');
+      track.className = 'track';
+      if (el.bar === 'segmented') { for (var g = 0; g < el.segments; g++) track.appendChild(span(doc, 'seg', '')); } else track.appendChild(span(doc, 'fill', ''));
+      box.appendChild(track);
+      update(node, el);
+    } else if (el.kind === 'timer') {
+      if (el.label) box.appendChild(span(doc, 'text label', el.label));
+      box.appendChild(span(doc, 'text time', el.time));
+    } else if (el.kind === 'now-playing') {
+      box.appendChild(icon(doc, el.disc ? 'disc' : 'note', el.disc ? 'disc' : 'note'));
+      var np = doc.createElement('span');
+      np.className = 'lines';
+      if (el.label) np.appendChild(span(doc, 'text sub', el.label));
+      np.appendChild(span(doc, 'text', el.title));
+      box.appendChild(np);
+    } else if (el.kind === 'lower-third') {
+      node.classList.add('mode-' + el.mode);
+      var lt = doc.createElement('span');
+      lt.className = 'lines';
+      lt.appendChild(span(doc, 'text title', el.title));
+      if (el.subtitle) lt.appendChild(span(doc, 'text sub', el.subtitle));
+      box.appendChild(lt);
+    } else if (el.kind === 'webcam-frame') {
+      node.classList.add('frame-' + el.frame);
+      box.style.width = el.widthPx + 'px';
+      box.style.height = el.heightPx + 'px';
+      box.style.setProperty('--el-thick', el.thicknessPx + 'px');
+      if (el.frame === 'brackets') ['tl', 'tr', 'bl', 'br'].forEach(function (c) { box.appendChild(span(doc, 'corner c-' + c, '')); });
+    } else if (el.kind === 'ticker') {
+      node.classList.add('mode-' + el.mode);
+      if (el.mode === 'rotate') {
+        el.items.forEach(function (it) { var n = doc.createElement('span'); n.className = 'item'; n.appendChild(span(doc, 'text', it.text)); box.appendChild(n); });
+      } else {
+        // the messages twice in a row, moved left by half: a seamless loop with no measuring (speed from the text length)
+        var run = doc.createElement('span');
+        run.className = 'run';
+        var chars = 0;
+        for (var rep = 0; rep < 2; rep++) {
+          el.items.forEach(function (it) { run.appendChild(span(doc, 'text', it.text)); if (el.style.separator !== 'none') run.appendChild(span(doc, 'sep', '')); if (rep === 0) chars += it.text.length + 4; });
+        }
+        var ms = Math.round(Math.max(4000, Math.min(120000, (chars * el.style.sizePx * 0.55 + el.style.gapPx * el.items.length) / el.speed * 1000)));
+        run.style.setProperty('--el-scroll', ms + 'ms');
+        box.appendChild(run);
+      }
+    } else if (el.kind === 'event-list') {
+      el.items.forEach(function (it) {
+        var n = doc.createElement('span');
+        n.className = 'item' + (it.platform ? ' pf-' + it.platform : '');
+        if (it.platform) { var ic = doc.createElement('span'); ic.className = 'icon'; ic.textContent = ICON[it.platform] || ''; n.appendChild(ic); }
+        n.appendChild(span(doc, 'text who', it.user));
+        n.appendChild(span(doc, 'text what', [it.verb, it.detail].filter(function (s) { return s !== ''; }).join(' ')));
+        box.appendChild(n);
+      });
     } else if (el.kind === 'image-badge') {
       var img = doc.createElement('img');
       img.setAttribute('alt', '');
@@ -274,9 +391,25 @@
 
   // Updates counts in place (same shape): only text changes, each change pulses once.
   function update(node, el) {
+    if (el.kind === 'timer') { var tm = node.querySelector('.time'); if (tm && tm.textContent !== el.time) tm.textContent = el.time; return; }
+    if (el.kind === 'goal-bar') { fillGoal(node, el); return; }
     if (el.kind !== 'counter-row' && el.kind !== 'social-bar') return;
     var items = node.querySelectorAll('.item');
     for (var i = 0; i < items.length && i < el.items.length; i++) fillItem(items[i], el, el.items[i]);
+  }
+
+  // Goal bar: count text and fill. A count that is not known: hidden on air, a plain note in the studio preview.
+  function fillGoal(node, el) {
+    var c = node.querySelector('.count');
+    var known = el.value !== null;
+    node.classList.toggle('is-unknown', !known && !PREVIEW);
+    var txt = known ? el.value + ' / ' + el.goal : (PREVIEW ? 'count not available' : '');
+    if (c && c.textContent !== txt) c.textContent = txt;
+    var frac = known ? Math.min(1, el.value / el.goal) : 0;
+    var fill = node.querySelector('.fill');
+    if (fill) fill.style.width = (frac * 100).toFixed(1) + '%';
+    var segs = node.querySelectorAll('.seg');
+    for (var i = 0; i < segs.length; i++) { if (i < Math.round(frac * segs.length)) segs[i].classList.add('is-on'); else segs[i].classList.remove('is-on'); }
   }
 
   // Layout rotate: the item the server names is the one shown (same index on H and V).
