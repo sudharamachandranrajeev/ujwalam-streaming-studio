@@ -65,3 +65,6 @@ overlay route per canvas with the flags read live; project layers valid and not 
 - The CTA and sticker timing runs in the page for now; in E3 the overlay-server scheduler takes over so H and V stay in step.
 - UNVERIFIED: no headless render or screenshots yet (a heavy job was running for most of the session). The look of the
   emoji glyphs (like, bell) in the libobs browser is unchecked.
+## Headless render check (2026-11-30)
+
+All 25 presets rendered with headless Chrome on H (1920x1080) and V (1080x1920): 50 screenshots in docs/evidence/private/elements/ (local only, fixture handles and counts). Emoji icons (like, bell) rendered as colour emoji that clashed with the token palette, so all icons are now bundled inline SVG paths (createElementNS, currentColor, no emoji, no external load). A test asserts no emoji escapes remain. Look inside libobs's browser source stays UNVERIFIED.

@@ -193,7 +193,7 @@ function fakeDom() {
     };
     return n;
   }
-  const doc = { createElement: el };
+  const doc = { createElement: el, createElementNS: (_ns, tag) => el(tag) };
   const win = {
     setTimeout: (f, ms) => { const t = { at: now + ms, f, on: true }; timers.push(t); return t; },
     clearTimeout: (t) => { if (t) t.on = false; },
@@ -329,9 +329,10 @@ test('parseCanvas and run: polls the canvas document; a failed read keeps what i
 test('page source rules: plain script, no CDN, no innerHTML, tokens only, slow loops without opacity, clamps', () => {
   const all = `${html}\n${pageSrc}`;
   assert.doesNotMatch(all, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
-  assert.doesNotMatch(all, /https?:\/\//);
+  assert.doesNotMatch(all.replace("'http://www.w3.org/2000/svg'", ''), /https?:\/\//, 'only the SVG namespace name, never a load');
   assert.doesNotMatch(all, /type="module"/);
   assert.doesNotMatch(all, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/, 'colours come from tokens');
+  assert.doesNotMatch(all, /\\uD83D/, 'icons are bundled SVG, not emoji');
   assert.match(html, /\.\.\/\.\.\/brand\/tokens\.css/);
   for (const m of html.matchAll(/@keyframes\s+([a-z-]+)\s*\{([^@]*?)\}\s*\}/g)) {
     assert.doesNotMatch(m[2], /opacity|filter|brightness|background|color/, `keyframes ${m[1]} move only (no flash)`);

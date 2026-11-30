@@ -111,11 +111,15 @@
   .lines { display: inline-flex; flex-direction: column; line-height: 1.05; }
   .text.sub { font-size: .6em; font-weight: 600; }
   .bell { display: inline-flex; align-items: center; gap: .25em; padding: .15em .5em; border-radius: 999px; background: var(--stage); font-size: .6em; }
-  .glyph { font-style: normal; display: inline-block; }
+  .glyph { display: inline-block; width: 1em; height: 1em; line-height: 0; }
+  .glyph svg { width: 100%; height: 100%; display: block; }
+  .like { width: 1.1em; height: 1.1em; }
+  .bell .glyph { width: 1.1em; height: 1.1em; color: var(--el-accent); }
+  .bg-solid .arrow, .bg-solid .spark { color: var(--ink); }
   .ring { transform-origin: 50% 10%; }
   .loop-wiggle.is-in .ring { animation: el-wiggle var(--el-loop, 3000ms) ease-in-out infinite; }
-  .arrow { font-size: 1.2em; color: var(--el-accent); }
-  .spark { font-size: .6em; color: var(--el-accent); animation: el-float 2400ms ease-in-out infinite; }
+  .arrow { width: 1.3em; height: 1.3em; color: var(--el-accent); }
+  .spark { width: .6em; height: .6em; color: var(--el-accent); animation: el-float 2400ms ease-in-out infinite; }
   .spark.s2 { animation-duration: 3100ms; }
   .kind-image-badge img { display: block; filter: drop-shadow(0 0 var(--el-glow, 0) var(--el-accent)); }
 

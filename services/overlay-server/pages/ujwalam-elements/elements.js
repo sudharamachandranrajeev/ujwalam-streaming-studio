@@ -17,7 +17,30 @@
     separator: ['none', 'dot', 'bar'], enter: ['none', 'fade', 'slide', 'pop', 'wipe'], exit: ['none', 'fade', 'slide'], loop: ['none', 'pulse', 'float', 'wiggle']
   };
   var KINDS = ['counter-row', 'social-bar', 'text-label', 'cta-pill', 'sticker', 'image-badge'];
-  var GLYPH = { like: '👍', bell: '🔔', straight: '➜', curved: '⤴', hand: '↪', sparkle: '✦' };
+  // Bundled icons (24x24 paths, filled with currentColor): no emoji font, no image files, nothing loaded from outside.
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var ICONS = {
+    like: 'M2 21h4V9H2v12zM23 10c0-1.1-.9-2-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L14.2 1 7.6 7.6C7.2 8 7 8.5 7 9v10c0 1.1.9 2 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2z',
+    bell: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.1-1.6-5.6-4.5-6.3V4c0-.8-.7-1.5-1.5-1.5S10.5 3.2 10.5 4v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1l-2-2z',
+    straight: 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4z',
+    curved: 'M5 20c0-7.2 4.4-11.5 11.2-11.9L13.6 5.4 15 4l5 5-5 5-1.4-1.4 2.6-2.6C10.7 10.4 7 13.9 7 20z',
+    hand: 'M3 13c3-1 5-4 8-4 2.5 0 3.5 2 5.5 2l-1.8-2.6 1.6-1.1L20 12l-4.2 3.3-1.2-1.5 2.1-1.7c-2.4-.1-3.6-2-5.7-2-2.4 0-4.4 2.7-7.4 3.8z',
+    sparkle: 'M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z'
+  };
+  var GLYPH = ICONS;
+  function icon(doc, cls, name) {
+    var s = doc.createElement('span');
+    s.className = 'glyph ' + cls;
+    var svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    var p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', ICONS[name]);
+    p.setAttribute('fill', 'currentColor');
+    svg.appendChild(p);
+    s.appendChild(svg);
+    return s;
+  }
   var IMG_SRC = /^\/_ujwalam\/element-images\/[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
   function sched(e, out) {
     out.showEverySec = typeof e.showEverySec === 'number' && isFinite(e.showEverySec) ? Math.min(3600, Math.max(0, Math.round(e.showEverySec))) : 600;
@@ -205,7 +228,7 @@
       box.appendChild(t);
     } else if (el.kind === 'cta-pill') {
       node.classList.add('pf-' + el.platform);
-      if (el.icons.indexOf('like') >= 0) box.appendChild(span(doc, 'glyph like', GLYPH.like));
+      if (el.icons.indexOf('like') >= 0) box.appendChild(icon(doc, 'like', 'like'));
       var lines = doc.createElement('span');
       lines.className = 'lines';
       lines.appendChild(span(doc, 'text', el.text));
@@ -214,15 +237,15 @@
       if (el.icons.indexOf('bell') >= 0 || el.bellText) {
         var btn = doc.createElement('span');
         btn.className = 'bell';
-        if (el.icons.indexOf('bell') >= 0) btn.appendChild(span(doc, 'glyph ring', GLYPH.bell));
+        if (el.icons.indexOf('bell') >= 0) btn.appendChild(icon(doc, 'ring', 'bell'));
         if (el.bellText) btn.appendChild(span(doc, 'text', el.bellText));
         box.appendChild(btn);
       }
     } else if (el.kind === 'sticker') {
-      if (el.sparkles) box.appendChild(span(doc, 'glyph spark s1', GLYPH.sparkle));
+      if (el.sparkles) box.appendChild(icon(doc, 'spark s1', 'sparkle'));
       box.appendChild(span(doc, 'text', el.text));
-      if (el.arrow !== 'none') box.appendChild(span(doc, 'glyph arrow arrow-' + el.arrow, GLYPH[el.arrow]));
-      if (el.sparkles) box.appendChild(span(doc, 'glyph spark s2', GLYPH.sparkle));
+      if (el.arrow !== 'none') box.appendChild(icon(doc, 'arrow arrow-' + el.arrow, el.arrow));
+      if (el.sparkles) box.appendChild(icon(doc, 'spark s2', 'sparkle'));
     } else if (el.kind === 'image-badge') {
       var img = doc.createElement('img');
       img.setAttribute('alt', '');
