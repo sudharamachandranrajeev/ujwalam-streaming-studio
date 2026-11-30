@@ -3525,3 +3525,44 @@ Evidence: `docs/evidence/2026-11-29-r1-phase4-media-audio.md` (real studio start
 4. The slow-motion factor from settings is clamped to 0.1-1.0.
 
 Evidence: `docs/evidence/2026-11-29-r1-phase6b-beatdrop.md` (run 3).
+
+## D462 — Staged processing speed for post-stream clip work (2026-11-29)
+
+User request 2026-11-29; option B of `docs/plan/2026-11-29-staged-processing-speed.md` approved for release 1.0
+(plan Phase 6e).
+
+1. Stages are data: `data/clip/speed-stages.json` (id, plain name, CPU share, threads, cost line), checked on load
+   (`services/clip/speed_stages.py check_stages`); a new stage needs no code. First set: Paused 0, Very quiet 10,
+   Quiet 25, Light 40, Balanced 50, Steady 60, Fast 75, Very fast 90, Full 100 %. Full is away-only (runs by itself
+   after 5 min without input; cannot be picked). Default at the PC: Balanced (on by default, requested-features-on).
+2. Full-screen game: a stage choice, default **Very quiet (10 %)** instead of the old freeze, because the observed
+   2026-11-29 hold left a job at 0 bytes for 15+ min with no visible reason, and a 10 % hard cap on top of
+   below-normal priority and Efficiency mode should not cost a game frames (UNVERIFIED on a real game). Picking
+   "Paused" keeps the old hold. Live, battery, presentation mode and busy still hold (suspend), as before.
+3. Mechanism: the children's kill-on-close job gets a JOBOBJECT_CPU_RATE_CONTROL hard cap (changed live when the
+   stage or the user's state changes) and each child runs in EcoQoS (Efficiency mode). Suspend stays only for Paused
+   and the holds. Non-Windows: no-op.
+4. Reserved room: every stage is capped so 2 logical cores stay free; when free memory drops under 3 GB or other
+   programs need the reserved cores, the job drops one stage (at most one step per 5 s, never to Paused) and says
+   why on the task; it climbs back one step after 120 s of room.
+5. Estimates: each finished clipper run records its children's processor-seconds, peak private memory and bytes
+   written per job type in `<data>/clips/speed-history.json`; minutes = processor-seconds / (cores x share) / 60,
+   same formula in Python and the studio. Graphics memory is not measured per job (nvidia-smi only when a history
+   entry already has a value), so the graphics-memory warning stays dormant for now.
+6. Memory: every 30 s the job's processes (and, read-only, the studio and host found by exe path under
+   %LOCALAPPDATA%\Ujwalam) are sampled; a steady rise (6 samples, at most one dip, >= 20 MB/min overall and in the
+   second half) is logged as a likely leak. Per-job memory limit (JOB_OBJECT_LIMIT_JOB_MEMORY) = min(8 GB, 50 % of
+   RAM); a child that hits it ends with a clear message and is run once more a stage slower.
+7. The old "Go easy while I use the PC" switch (clips.goEasy) is removed from Settings and no longer read by the
+   clipper; `data/clip/pacing.json` and `choose_pace` stay until the user agrees to delete them (file-delete rule).
+
+Evidence: `docs/evidence/2026-11-29-r1-phase6e-speed-stages.md` (real game smoothness and a real long job UNVERIFIED).
+Review fixes (2026-11-30, independent review):
+- Old switch migration: while clips.speed is unset, goEasy false reads as Very fast and goEasy true as Balanced (Python
+  `migrate_go_easy`, studio `readSettings`); the gaming speed keeps its default; the first Save stores clips.speed.
+- Memory retry only when the child's argv has `-threads`/`--threads`: the retry runs with the slower stage's thread
+  count and the partial output (the watched file) removed first; without a threads argument there is no retry.
+  Exit 0xC0000017, MemoryError, "out of memory" or "Cannot allocate memory" also count as a memory-limit hit.
+- Stall watchdog: at a capped stage the stall time is scaled by 100 / share (at most x20).
+- Efficiency mode is also set on every new process in the job (checked every 5 s). Memory sampling uses
+  PROCESS_QUERY_LIMITED_INFORMATION only, cached DLL handles, and rescans the studio/host pids at most every 5 min.

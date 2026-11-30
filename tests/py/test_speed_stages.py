@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Speed stages (D462, docs/plan/2026-11-29-staged-processing-speed.md): stage data and its checks, the stage choice,
+estimates and history, bottleneck prediction, the reserved-room watcher, leak detection, and the real Windows job
+object (CPU hard cap read back with QueryInformationJobObject; memory limit ends a child that allocates too much)."""
+
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
+
+import clip_common as cc  # noqa: E402
+import speed_stages as ss  # noqa: E402
+
+PY = sys.executable
+CFG = ss.load_stages()
+
+
+def sig(idle=None, state=None, battery=None, pct=None):
+    return {"idleSec": idle, "state": state, "onBattery": battery, "batteryPercent": pct}
+
+
+class StageDataTests(unittest.TestCase):
+    def test_committed_stages(self):
+        self.assertEqual([(s["id"], s["cpuPercent"]) for s in CFG["stages"]],
+                         [("paused", 0), ("very-quiet", 10), ("quiet", 25), ("light", 40), ("balanced", 50),
+                          ("steady", 60), ("fast", 75), ("very-fast", 90), ("full", 100)])
+        self.assertEqual((CFG["defaultStage"], CFG["defaultGamingStage"], CFG["awayStage"]), ("balanced", "very-quiet", "full"))
+        self.assertEqual(CFG["reserve"]["cores"], 2)
+        self.assertEqual(CFG["reserve"]["ramGB"], 3)
+
+    def test_bad_documents_are_refused(self):
+        bad = copy.deepcopy(CFG)
+        bad["stages"][1]["cpuPercent"] = 120
+        self.assertTrue(ss.check_stages(bad))
+        bad = copy.deepcopy(CFG)
+        bad["stages"].append(dict(bad["stages"][0]))  # duplicate id, slower after faster
+        self.assertTrue(any("duplicate" in p for p in ss.check_stages(bad)))
+        bad = copy.deepcopy(CFG)
+        bad["defaultStage"] = "warp"
+        self.assertTrue(ss.check_stages(bad))
+        self.assertEqual(ss.check_stages([]), ["not an object"])
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        p = os.path.join(d, "s.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(bad, f)
+        with self.assertRaises(ss.StageError):
+            ss.load_stages(p)
+
+    def test_a_new_stage_needs_no_code(self):
+        more = copy.deepcopy(CFG)
+        more["stages"].insert(5, {"id": "medium", "name": "Medium", "cpuPercent": 55, "threads": 4, "cost": "In between."})
+        self.assertEqual(ss.check_stages(more), [])
+        self.assertEqual(ss.choose_stage(sig(idle=1, battery=False), more, "medium", "quiet"), "medium")
+
+    def test_user_choice(self):
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        self.assertEqual(ss.user_choice(CFG, d), ("balanced", "very-quiet"))
+        with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"clips": {"speed": "full", "gamingSpeed": "nope"}}, f)
+        self.assertEqual(ss.user_choice(CFG, d), ("balanced", "very-quiet"), "Full is away-only; unknown ids fall back")
+        with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"clips": {"speed": "light", "gamingSpeed": "paused"}}, f)
+        self.assertEqual(ss.user_choice(CFG, d), ("light", "paused"))
+
+
+class ReviewFixTests(unittest.TestCase):
+    def test_go_easy_migration(self):
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        for clips, want in (({"goEasy": False}, ("very-fast", "very-quiet")), ({"goEasy": True}, ("balanced", "very-quiet")),
+                            ({"goEasy": False, "speed": "quiet"}, ("quiet", "very-quiet"))):
+            with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"clips": clips}, f)
+            self.assertEqual(ss.user_choice(CFG, d), want, clips)
+
+    def test_with_threads(self):
+        self.assertEqual(cc.with_threads(["ff", "-threads", "4", "x"], 2), ["ff", "-threads", "2", "x"])
+        self.assertEqual(cc.with_threads(["c", "--threads", "4"], 3), ["c", "--threads", "3"])
+        self.assertIsNone(cc.with_threads(["ff", "x"], 2))
+
+    def test_memory_limit_hit(self):
+        st = {"limitMB": 1000, "peakJobMB": 400}
+        self.assertTrue(cc.memory_limit_hit(0xC0000017, "", st))
+        self.assertTrue(cc.memory_limit_hit(-1073741801, "", st))
+        self.assertTrue(cc.memory_limit_hit(1, "Traceback ... MemoryError", st))
+        self.assertTrue(cc.memory_limit_hit(1, "Cannot allocate memory", st))
+        self.assertTrue(cc.memory_limit_hit(1, "", {"limitMB": 1000, "peakJobMB": 990}))
+        self.assertFalse(cc.memory_limit_hit(1, "bad input", st))
+        self.assertFalse(cc.memory_limit_hit(0xC0000017, "", {"limitMB": None, "peakJobMB": 0}))
+        self.assertFalse(cc.memory_limit_hit(0, "MemoryError", st))
+
+    def test_stall_limit_scales_with_cap(self):
+        self.assertEqual(cc.stall_limit(60, None), 60)
+        self.assertEqual(cc.stall_limit(60, 100), 60)
+        self.assertEqual(cc.stall_limit(60, 50), 120)
+        self.assertEqual(cc.stall_limit(60, 10), 600)
+        self.assertEqual(cc.stall_limit(60, 1), 1200, "at most x20")
+
+
+class ChooseStageTests(unittest.TestCase):
+    def test_states(self):
+        c = lambda s: ss.choose_stage(s, CFG, "balanced", "very-quiet")  # noqa: E731
+        self.assertEqual(c(sig(idle=1, battery=False)), "balanced")
+        self.assertEqual(c(sig()), "balanced", "unknown idle = at the PC")
+        self.assertEqual(c(sig(idle=400, battery=False)), "full")
+        self.assertEqual(c(sig(idle=400, state="fullscreen")), "very-quiet")
+        self.assertEqual(c(sig(state="presentation")), "hold-presentation")
+        self.assertEqual(c(sig(state="busy")), "hold-busy")
+        self.assertEqual(c(sig(idle=400, battery=True, pct=80)), "hold-battery")
+
+    def test_paused_choices(self):
+        self.assertEqual(ss.choose_stage(sig(idle=400), CFG, "paused", "quiet"), "hold-paused")
+        self.assertEqual(ss.choose_stage(sig(state="fullscreen"), CFG, "balanced", "paused"), "hold-fullscreen")
+
+    def test_reserve_caps_every_stage(self):
+        self.assertAlmostEqual(ss.effective_percent(CFG, "full", 16), 87.5)
+        self.assertAlmostEqual(ss.effective_percent(CFG, "very-fast", 4), 50.0)
+        self.assertAlmostEqual(ss.effective_percent(CFG, "balanced", 16), 50.0)
+        self.assertAlmostEqual(ss.effective_percent(CFG, "full", 1), 100.0, msg="one core: nothing to keep back")
+
+    def test_step_down_never_pauses(self):
+        self.assertEqual(ss.step_down(CFG, "balanced"), "light")
+        self.assertEqual(ss.step_down(CFG, "balanced", 2), "quiet")
+        self.assertEqual(ss.step_down(CFG, "very-quiet"), "very-quiet")
+        self.assertEqual(ss.step_down(CFG, "quiet", 9), "very-quiet")
+
+
+class EstimateTests(unittest.TestCase):
+    def test_math(self):
+        # 16 800 processor-seconds on 16 cores at 50 % = 8 cores -> 2 100 s = 35 min
+        self.assertAlmostEqual(ss.estimate_minutes(16800, 50, 16), 35.0)
+        self.assertIsNone(ss.estimate_minutes(16800, 0, 16))
+        self.assertIsNone(ss.estimate_minutes(None, 50, 16))
+        self.assertEqual(ss.estimate_line(CFG, "balanced", 16800, 16), "Balanced: about 35 min")
+        self.assertEqual(ss.estimate_line(CFG, "very-quiet", 16800, 16), "Very quiet: about 2.9 h")
+        self.assertEqual(ss.estimate_line(CFG, "balanced", None, 16), "Balanced")
+
+    def test_history_roundtrip(self):
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        ss.record_job(d, "run", {"cpuSec": 900, "wallSec": 300, "outSec": 60, "peakPrivateMB": 1500, "diskMB": 200})
+        h = ss.record_job(d, "run", {"cpuSec": 1200, "wallSec": 400, "peakPrivateMB": 1200, "diskMB": 300})
+        t = h["types"]["run"]
+        self.assertEqual(t["jobs"], 2)
+        self.assertAlmostEqual(t["cpuSecPerJob"], 1050.0)
+        self.assertAlmostEqual(t["cpuSecPerOutSec"], 15.0)
+        self.assertEqual((t["peakPrivateMB"], t["diskMB"]), (1500.0, 300.0))
+        self.assertTrue(os.path.isfile(os.path.join(d, "clips", "speed-history.json")))
+        self.assertEqual(ss.read_history(d)["types"]["run"]["jobs"], 2)
+        self.assertIsNone(ss.record_job(d, "run", {"cpuSec": "x"}))
+
+
+class BottleneckTests(unittest.TestCase):
+    PEAKS = {"peakPrivateMB": 4096, "peakVramMB": 1500, "diskMB": 10240}
+
+    def test_all_fine(self):
+        w, s = ss.predict_bottlenecks({"freeRamMB": 16000, "freeVramMB": 4000, "freeDiskMB": 100000, "live": False},
+                                      self.PEAKS, CFG, "balanced")
+        self.assertEqual((w, s), ([], None))
+
+    def test_tight_ram_suggests_slower(self):
+        w, s = ss.predict_bottlenecks({"freeRamMB": 5000, "freeDiskMB": 100000}, self.PEAKS, CFG, "balanced")
+        self.assertEqual([x["what"] for x in w], ["ram"])
+        self.assertIn("Memory is tight", w[0]["text"])
+        self.assertEqual(s, "quiet")
+
+    def test_disk_vram_live(self):
+        w, _s = ss.predict_bottlenecks({"freeRamMB": 64000, "freeVramMB": 1000, "freeDiskMB": 9000, "live": True},
+                                       self.PEAKS, CFG, "balanced")
+        self.assertEqual(sorted(x["what"] for x in w), ["disk", "nvenc", "vram"])
+
+    def test_no_history_no_guess(self):
+        self.assertEqual(ss.predict_bottlenecks({"freeRamMB": 100}, {}, CFG, "balanced"), ([], None))
+
+
+class RoomWatcherTests(unittest.TestCase):
+    def test_steps_down_and_back(self):
+        w = ss.RoomWatcher(CFG, 16)
+        ok = {"freeRamMB": 10000, "otherBusyCores": 1, "jobCores": 8}
+        self.assertEqual(w.step(ok, 0, 3), (0, None))
+        low = {"freeRamMB": 2000, "otherBusyCores": 1, "jobCores": 8}
+        self.assertEqual(w.step(low, 1, 3), (-1, "ram"))
+        self.assertEqual(w.step(low, 3, 3), (-1, None), "at most one step per 5 s")
+        self.assertEqual(w.step(low, 7, 3), (-2, "ram"))
+        self.assertEqual(w.step(ok, 10, 3), (-2, None))
+        self.assertEqual(w.step(ok, 10 + 120, 3), (-1, "raised"))
+        self.assertEqual(w.step(ok, 131, 3), (-1, None))
+        self.assertEqual(w.step(ok, 131 + 120, 3), (0, "raised"))
+
+    def test_cpu_room_and_floor(self):
+        w = ss.RoomWatcher(CFG, 16)
+        busy = {"freeRamMB": 10000, "otherBusyCores": 7, "jobCores": 8}  # 16 - 7 - 8 = 1 free < 2
+        self.assertEqual(w.step(busy, 0, 1), (-1, "cpu"))
+        self.assertEqual(w.step(busy, 10, 1), (-1, None), "never past the slowest running stage")
+
+
+class LeakTests(unittest.TestCase):
+    def test_slope(self):
+        self.assertAlmostEqual(ss.slope_mb_per_min([(0, 100), (30, 110), (60, 120)]), 20.0)
+        self.assertIsNone(ss.slope_mb_per_min([(0, 1)]))
+
+    def test_steady_rise_is_a_leak_plateau_is_not(self):
+        rise = [(i * 30, 1000 + i * 50) for i in range(6)]  # 100 MB/min
+        self.assertTrue(ss.looks_like_leak(rise, CFG))
+        plateau = [(i * 30, v) for i, v in enumerate([1000, 2500, 2600, 2600, 2590, 2600])]
+        self.assertFalse(ss.looks_like_leak(plateau, CFG))
+        self.assertFalse(ss.looks_like_leak(rise[:3], CFG), "too few samples")
+        noisy = [(i * 30, v) for i, v in enumerate([1000, 1200, 900, 1300, 1000, 1400])]
+        self.assertFalse(ss.looks_like_leak(noisy, CFG))
+
+    def test_app_memory_watch_flags_growth(self):
+        cc._APP_MEM.clear()
+        vals = iter([500 + i * 40 for i in range(6)])
+        got = []
+        for i in range(6):
+            v = next(vals)
+            got = cc.watch_app_memory(i * 30, CFG, pids=[4242], read=lambda pid, v=v: v)
+        self.assertEqual(got, [4242])
+
+    def test_memory_limit_value(self):
+        gb = 1024 ** 3
+        self.assertEqual(ss.job_memory_limit(CFG, 32 * gb), 8 * gb)
+        self.assertEqual(ss.job_memory_limit(CFG, 8 * gb), 4 * gb)
+
+
+@unittest.skipUnless(os.name == "nt", "job objects are Windows only")
+class JobObjectTests(unittest.TestCase):
+    def test_cpu_cap_set_and_changed_live(self):
+        p = subprocess.Popen([PY, "-I", "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+        job = cc.kill_on_close_job(p._handle)
+        try:
+            self.assertIsNotNone(job)
+            self.assertTrue(ss.set_cpu_cap(job, 50))
+            self.assertEqual(ss.query_cpu_cap(job), (0x5, 5000))
+            self.assertTrue(ss.set_cpu_cap(job, 10))
+            self.assertEqual(ss.query_cpu_cap(job), (0x5, 1000))
+            self.assertTrue(ss.set_cpu_cap(job, 100))
+            self.assertEqual(ss.query_cpu_cap(job)[0], 0)
+            self.assertTrue(ss.eco_qos(p._handle))
+        finally:
+            cc.end_job(job)
+            p.wait(10)
+
+    def test_memory_limit_ends_a_runaway_child(self):
+        p = subprocess.Popen([PY, "-I", "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
+        job = cc.kill_on_close_job(p._handle)
+        try:
+            self.assertTrue(ss.set_job_memory_limit(job, 256 * 1024 ** 2))
+            self.assertAlmostEqual(ss.job_stats(job)["limitMB"], 256.0)
+        finally:
+            cc.end_job(job)
+            p.wait(10)
+        cc._LAST_PACE = None
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        body = "b = []\nfor i in range(40): b.append(bytearray(32 * 1024 * 1024))\nprint('no limit')"
+        r = cc.run_tool([PY, "-I", "-c", body], cwd=d, timeout=60, poll_sec=0.2,
+                        pacing={"cfg": CFG, "speed": "balanced", "gaming": "very-quiet",
+                                "read": lambda: sig(idle=1, battery=False), "memLimit": 300 * 1024 ** 2})
+        self.assertEqual(r.returncode, cc.MEMORY_RC, r.stderr[-400:])
+        self.assertNotIn("no limit", r.stdout)
+        self.assertIn("memory limit reached", r.stderr)
+        self.assertNotIn("trying once more", r.stderr, "no -threads in argv: no retry")
+
+    def test_memory_retry_lowers_threads_and_clears_partial_output(self):
+        cc._LAST_PACE = None
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        body = ("import sys\nopen('out.part','ab').write(sys.argv[2].encode()+b';')\n"
+                "b = []\nfor i in range(40): b.append(bytearray(32 * 1024 * 1024))")
+        r = cc.run_tool([PY, "-I", "-c", body, "--threads", "4"], cwd=d, timeout=60, poll_sec=0.2, watch="out.part",
+                        stall_sec=30, pacing={"cfg": CFG, "speed": "balanced", "gaming": "very-quiet",
+                                              "read": lambda: sig(idle=1, battery=False), "memLimit": 300 * 1024 ** 2})
+        self.assertEqual(r.returncode, cc.MEMORY_RC)
+        with open(os.path.join(d, "out.part"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "3;", "first partial output removed; the retry ran with Light's 3 threads")
+
+    def test_live_stop_ends_a_capped_running_job(self):
+        n = {"i": 0}
+
+        def live():
+            n["i"] += 1
+            return n["i"] > 2  # goes live while the child runs at its cap
+        r = cc.run_tool([PY, "-I", "-c", "import time; time.sleep(60)"], cwd=tempfile.mkdtemp(prefix="ujw-speed-"),
+                        timeout=60, poll_sec=0.2, stop=live,
+                        pacing={"cfg": CFG, "speed": "balanced", "gaming": "very-quiet", "read": lambda: sig(idle=1)})
+        self.assertEqual(r.returncode, cc.STOPPED_RC)
+        self.assertIn("stopped: on air", r.stderr)
+
+    def test_run_tool_counts_cpu(self):
+        cc._RUN_STATS.update(cpuSec=0.0, peakPrivateMB=0.0, diskMB=0.0)
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        r = cc.run_tool([PY, "-I", "-c", "s=0\nfor i in range(3000000): s+=i\nprint(s)"], cwd=d, timeout=60, poll_sec=0.2,
+                        pacing={"cfg": CFG, "speed": "full", "gaming": "very-quiet", "read": lambda: sig(idle=1)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertGreater(cc._RUN_STATS["cpuSec"], 0.05)
+
+
+if __name__ == "__main__":
+    unittest.main()

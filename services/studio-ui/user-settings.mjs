@@ -27,6 +27,10 @@
 //   clips.goEasy: true (default, absent) | false: "Go easy while I use the PC" (2026-11-27): post-stream clip work runs at
 //                 a quarter speed while the user is at the PC and waits during a full-screen game or on battery
 //                 (services/clip/clip_common.py run_tool pacing, values in data/clip/pacing.json). Stored only once set.
+//                 Superseded by clips.speed (D462): kept in old files, no longer read by the clipper.
+//   clips.speed / clips.gamingSpeed: Settings > Clips "Processing speed" (D462): a stage id of data/clip/speed-stages.json
+//                 for while the user is at the PC (absent = Balanced) and while a game is full screen (absent = Very quiet).
+//                 Away-only stages (Full) cannot be picked; Full runs by itself while the user is away.
 //   folders.recordings: where recordings are saved (used from the next start); null = <host data>/recordings
 //   folders.clips: where finished clips are saved; null = <dataDir>/clips
 //   ui.motion (D290), ui.guide (D294 proposed): see the blocks below
@@ -37,6 +41,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pickableIds } from './speed-stages.mjs';
 
 export const SETTINGS_FILE = 'settings.json';
 export const CLIP_MODES = Object.freeze(['ask', 'after', 'while', 'off']);
@@ -655,7 +660,9 @@ export function readSettings(dataDir) {
       ...(readRealismLooks(c.realismLooks) ? { realismLooks: readRealismLooks(c.realismLooks) } : {}), // realism looks
       ...(readSlowMotion(c.slowMotion) ? { slowMotion: readSlowMotion(c.slowMotion) } : {}), // slow motion
       ...(readMontageMusic(c.montageMusic) ? { montageMusic: readMontageMusic(c.montageMusic) } : {}), // montage music
-      ...(typeof c.goEasy === 'boolean' ? { goEasy: c.goEasy } : {}) }, // job pacing (absent = on)
+      ...(typeof c.goEasy === 'boolean' ? { goEasy: c.goEasy } : {}), // job pacing (absent = on; superseded by speed, D462)
+      ...(pickableIds().includes(c.speed) ? { speed: c.speed } : c.speed === undefined && c.goEasy === false ? { speed: 'very-fast' } : {}), // speed stages (D462; absent = Balanced; old goEasy:false = Very fast)
+      ...(pickableIds().includes(c.gamingSpeed) ? { gamingSpeed: c.gamingSpeed } : {}) }, // while gaming (absent = Very quiet)
     folders: { recordings: dir(f.recordings), clips: dir(f.clips) },
     ...uiRead(j), // D290
     ...featuresRead(j), // feature settings (2026-11-26)
@@ -693,6 +700,7 @@ export function settingsProblems(patch, { forbidden = [] } = {}) {
     else if (k === 'montageMusic') out.push(...montageMusicProblems(v)); // montage music
     else if (k === 'recordLive') { if (typeof v !== 'boolean') out.push('clips.recordLive must be true or false'); } // LC2
     else if (k === 'goEasy') { if (typeof v !== 'boolean') out.push('clips.goEasy must be true or false'); } // job pacing
+    else if (k === 'speed' || k === 'gamingSpeed') { if (!pickableIds().includes(v)) out.push(`clips.${k} must be one of ${pickableIds().join(', ')}`); } // speed stages (D462)
     else if (!['recording', 'live'].includes(k)) out.push(`unknown clip setting ${k}`);
     else if (!CLIP_MODES.includes(v)) out.push(`clips.${k} must be one of ${CLIP_MODES.join(', ')}`);
   }

@@ -185,6 +185,20 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(r.saved, null, 'nothing saved');
   });
 
+  test('Settings > Clips: Processing speed shows every pickable stage, Balanced and Very quiet by default; Save sends the picks (D462)', async () => {
+    const q = await probe(['settings-open', 'settings-page:Clips']);
+    assert.equal(q.s.settings.speed.value, 'balanced');
+    assert.equal(q.s.settings.speed.gaming, 'very-quiet');
+    assert.equal(q.s.settings.speed.visible, true);
+    assert.deepEqual(q.s.settings.speed.stages, ['Paused', 'Very quiet', 'Quiet', 'Light', 'Balanced', 'Steady', 'Fast', 'Very fast'], 'Full is away-only, not offered');
+    assert.ok(node(q.p, 'settingsSpeed_balanced') && node(q.p, 'settingsGamingSpeed'), 'the rows are in the tree');
+    assert.equal(node(q.p, 'settingsSpeed_full'), undefined);
+    const p = await probe(['settings-open', 'settings-page:Clips', 'settings-speed:light', 'settings-gaming-speed:paused', 'settings-speed:full', 'settings-save'], 8000);
+    assert.deepEqual(done(p.p).map((x) => x[1]), [true, true, true, true, false, true], 'Full cannot be picked');
+    assert.equal(p.saved.clips.speed, 'light');
+    assert.equal(p.saved.clips.gamingSpeed, 'paused');
+  });
+
   test('Settings > Clips: reel opening rows show on and 2 s per type, Save sends only the changed type', async () => {
     const q = await probe(['settings-open', 'settings-page:Clips']);
     assert.deepEqual(Object.keys(q.s.settings.reelHooks).sort(), ['impact-play', 'live-clip', 'match-reel', 'montage']);

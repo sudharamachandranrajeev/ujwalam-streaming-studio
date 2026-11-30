@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "source": "user decisions 2026-11-29 (option B, D462), docs/plan/2026-11-29-staged-processing-speed.md",
+  "stages": [
+    { "id": "paused", "name": "Paused", "cpuPercent": 0, "threads": 1, "cost": "Nothing runs until you pick another speed." },
+    { "id": "very-quiet", "name": "Very quiet", "cpuPercent": 10, "threads": 2, "cost": "Games and the studio stay smooth; clips take much longer." },
+    { "id": "quiet", "name": "Quiet", "cpuPercent": 25, "threads": 2, "cost": "Light games stay smooth; heavy games may lose a few frames." },
+    { "id": "light", "name": "Light", "cpuPercent": 40, "threads": 3, "cost": "Browsing and video stay smooth; games may stutter now and then." },
+    { "id": "balanced", "name": "Balanced", "cpuPercent": 50, "threads": 4, "cost": "Half the processor; the PC stays responsive for normal use." },
+    { "id": "steady", "name": "Steady", "cpuPercent": 60, "threads": 4, "cost": "Clips come sooner; the fan may spin up." },
+    { "id": "fast", "name": "Fast", "cpuPercent": 75, "threads": 6, "cost": "Clips come fast; games will stutter." },
+    { "id": "very-fast", "name": "Very fast", "cpuPercent": 90, "threads": 8, "cost": "Almost all of the processor; the PC feels slow." },
+    { "id": "full", "name": "Full", "cpuPercent": 100, "threads": 8, "cost": "Everything the PC can give; only while you are away." }
+  ],
+  "defaultStage": "balanced",
+  "defaultGamingStage": "very-quiet",
+  "awayStage": "full",
+  "awayOnly": ["full"],
+  "awaySec": 300,
+  "battery": { "hold": true, "belowPercent": 101 },
+  "holdOn": ["presentation", "busy"],
+  "reserve": { "cores": 2, "ramGB": 3, "vramMB": 1024, "steadySec": 120 },
+  "memory": { "maxGB": 8, "fractionOfRam": 0.5, "sampleSec": 30, "leakSamples": 6, "leakMBPerMin": 20 }
+}
