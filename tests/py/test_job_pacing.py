@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Background job pacing (2026-11-27, docs/plan/2026-11-27-background-job-pacing.md; speed stages D462): choose_pace
-from the user's state (the old pacing.json rules), the stage PaceGate and running-time clock, enable_pacing, and
+"""Background job pacing (2026-11-27, docs/plan/2026-11-27-background-job-pacing.md; speed stages D462): the stage
+PaceGate and running-time clock, enable_pacing, and
 run_tool with a small Python child (no ffmpeg): a held child is not killed as stalled, stop() still wins, the child is
 resumed before it is ended."""
 
@@ -17,7 +17,6 @@ import clip_common as cc  # noqa: E402
 import speed_stages as ss  # noqa: E402
 
 PY = sys.executable
-CFG = cc.pacing_config()
 STAGES = ss.load_stages()
 
 
@@ -27,36 +26,6 @@ def sig(idle=None, state=None, battery=None, pct=None):
 
 def pacing(read, speed="balanced", gaming="very-quiet", **kw):
     return dict({"cfg": STAGES, "speed": speed, "gaming": gaming, "read": read}, **kw)
-
-
-class ChoosePaceTests(unittest.TestCase):
-    def test_committed_values(self):
-        self.assertEqual((CFG["awaySec"], CFG["runSec"], CFG["pauseSec"]), (300.0, 1.0, 3.0))
-        self.assertTrue(CFG["batteryHold"])
-
-    def test_paces(self):
-        self.assertEqual(cc.choose_pace(sig(idle=400, battery=False), CFG), "full")
-        self.assertEqual(cc.choose_pace(sig(idle=5, battery=False), CFG), "gentle")
-        self.assertEqual(cc.choose_pace(sig(idle=400, state="fullscreen"), CFG), "hold-fullscreen")
-        self.assertEqual(cc.choose_pace(sig(idle=1, state="presentation"), CFG), "hold-presentation")
-        self.assertEqual(cc.choose_pace(sig(idle=1, state="busy"), CFG), "hold-busy")
-        self.assertEqual(cc.choose_pace(sig(idle=400, battery=True, pct=90), CFG), "hold-battery")
-
-    def test_unknown_never_holds_and_never_full(self):
-        self.assertEqual(cc.choose_pace(sig(), CFG), "gentle")
-
-    def test_battery_level_rule(self):
-        cfg = dict(CFG, batteryBelowPercent=30)
-        self.assertEqual(cc.choose_pace(sig(idle=400, battery=True, pct=50), cfg), "full")
-        self.assertEqual(cc.choose_pace(sig(idle=400, battery=True, pct=20), cfg), "hold-battery")
-        self.assertEqual(cc.choose_pace(sig(idle=400, battery=True, pct=20), dict(CFG, batteryHold=False)), "full")
-
-    def test_bad_config_keeps_defaults(self):
-        d = tempfile.mkdtemp(prefix="ujw-pace-")
-        p = os.path.join(d, "pacing.json")
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump({"awaySec": -1, "gentle": {"runSec": "x"}, "holdOn": ["nope"]}, f)
-        self.assertEqual(cc.pacing_config(p), cc.PACING_DEFAULTS)
 
 
 class PaceGateTests(unittest.TestCase):

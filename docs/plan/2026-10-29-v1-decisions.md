@@ -3555,6 +3555,7 @@ User request 2026-11-29; option B of `docs/plan/2026-11-29-staged-processing-spe
    RAM); a child that hits it ends with a clear message and is run once more a stage slower.
 7. The old "Go easy while I use the PC" switch (clips.goEasy) is removed from Settings and no longer read by the
    clipper; `data/clip/pacing.json` and `choose_pace` stay until the user agrees to delete them (file-delete rule).
+   Update 2026-11-30: the user said yes; `data/clip/pacing.json`, `pacing_config` and `choose_pace` are removed.
 
 Evidence: `docs/evidence/2026-11-29-r1-phase6e-speed-stages.md` (real game smoothness and a real long job UNVERIFIED).
 Review fixes (2026-11-30, independent review):

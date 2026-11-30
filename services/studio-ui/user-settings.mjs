@@ -26,8 +26,9 @@
 //   clips.montageMusic: the NCS library for BeatDrop montages (D413/D414): { on, folder, mode, fixedTrack, avoidLast }.
 //   clips.goEasy: true (default, absent) | false: "Go easy while I use the PC" (2026-11-27): post-stream clip work runs at
 //                 a quarter speed while the user is at the PC and waits during a full-screen game or on battery
-//                 (services/clip/clip_common.py run_tool pacing, values in data/clip/pacing.json). Stored only once set.
-//                 Superseded by clips.speed (D462): kept in old files, no longer read by the clipper.
+//                 (the old pacing.json duty cycle, removed 2026-11-30). Stored only once set.
+//                 Superseded by clips.speed (D462): kept in old files; read only to pick the first speed stage until
+//                 clips.speed is saved.
 //   clips.speed / clips.gamingSpeed: Settings > Clips "Processing speed" (D462): a stage id of data/clip/speed-stages.json
 //                 for while the user is at the PC (absent = Balanced) and while a game is full screen (absent = Very quiet).
 //                 Away-only stages (Full) cannot be picked; Full runs by itself while the user is away.

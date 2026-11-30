@@ -486,59 +486,14 @@ def _suspend(process_handle):
 
 
 # ---------------------------------------------------------------- pacing (2026-11-27, docs/plan/2026-11-27-background-job-pacing.md)
-# Post-stream clip children give the PC back to the user: full speed while the user is away, a quarter (run ~1 s,
-# suspended ~3 s) while the user is at the PC, held while a full-screen game or presentation runs or on battery.
-# The live clipper never calls enable_pacing, so it is never paced.
+# Post-stream clip children give the PC back to the user. Since D462 the speed comes from the user's stage in
+# data/clip/speed-stages.json (services/clip/speed_stages.py, PaceGate below); the old pacing.json duty cycle and
+# choose_pace were removed 2026-11-30 with the user's yes. The live clipper never calls enable_pacing, so it is never
+# paced.
 
-PACING_FILE = os.path.join(REPO_ROOT, "data", "clip", "pacing.json")
-PACING_DEFAULTS = {"awaySec": 300.0, "runSec": 1.0, "pauseSec": 3.0, "batteryHold": True, "batteryBelowPercent": 101,
-                   "holdOn": ("fullscreen", "presentation", "busy")}
 PACE_PREFIX = "ujwalam-pace "
 PACES = ("full", "gentle", "hold-fullscreen", "hold-presentation", "hold-busy", "hold-battery")
 _QUNS = {2: "busy", 3: "fullscreen", 4: "presentation"}  # SHQueryUserNotificationState: BUSY, RUNNING_D3D_FULL_SCREEN, PRESENTATION_MODE
-
-
-def pacing_config(path=PACING_FILE):
-    """data/clip/pacing.json merged over the defaults; a missing or bad value keeps its default."""
-    out = dict(PACING_DEFAULTS)
-    try:
-        j = load_json(path)
-    except (OSError, ClipError):
-        return out
-    if not isinstance(j, dict):
-        return out
-    num = lambda v, lo, hi: isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi  # noqa: E731
-    if num(j.get("awaySec"), 10, 86400):
-        out["awaySec"] = float(j["awaySec"])
-    g = j.get("gentle") if isinstance(j.get("gentle"), dict) else {}
-    if num(g.get("runSec"), 0.2, 60) and num(g.get("pauseSec"), 0, 600):
-        out["runSec"], out["pauseSec"] = float(g["runSec"]), float(g["pauseSec"])
-    b = j.get("battery") if isinstance(j.get("battery"), dict) else {}
-    if isinstance(b.get("hold"), bool):
-        out["batteryHold"] = b["hold"]
-    if num(b.get("belowPercent"), 0, 101):
-        out["batteryBelowPercent"] = b["belowPercent"]
-    h = j.get("holdOn")
-    if isinstance(h, list) and all(x in _QUNS.values() for x in h):
-        out["holdOn"] = tuple(h)
-    return out
-
-
-def choose_pace(signals, cfg):
-    """Pure: the pace for the user's state. signals: {"idleSec": float|None, "state": "fullscreen"|"presentation"|
-    "busy"|None, "onBattery": bool|None, "batteryPercent": int|None}. Unknown values never hold and never give full
-    speed (unknown idle = gentle). -> one of PACES."""
-    if cfg.get("batteryHold") and signals.get("onBattery") is True:
-        pct = signals.get("batteryPercent")
-        if pct is None or pct < cfg.get("batteryBelowPercent", 101):
-            return "hold-battery"
-    st = signals.get("state")
-    if st in cfg.get("holdOn", ()):
-        return "hold-" + st
-    idle = signals.get("idleSec")
-    if isinstance(idle, (int, float)) and idle >= cfg.get("awaySec", 300.0):
-        return "full"
-    return "gentle"
 
 
 def read_user_signals():
