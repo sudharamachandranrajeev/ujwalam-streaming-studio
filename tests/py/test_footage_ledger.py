@@ -220,6 +220,43 @@ class LedgerStore(unittest.TestCase):
         self.assertEqual((v.posted_short, v.rendered_short), ([], []))
 
 
+class ClipperHooks(unittest.TestCase):
+    LIM = {"minSec": 10, "maxSec": 60}
+
+    def plans(self):
+        return [{"pieces": [{"start": 0.0, "end": 10.0, "kills": 2}, {"start": 50.0, "end": 62.0, "kills": 1}],
+                 "seconds": 22.0, "kills": 3, "score": 5, "peaks": [5.0, 60.0], "medals": [{"t": 6.0}, {"t": 61.0}]}]
+
+    def test_trim_with_empty_ledger_changes_nothing(self):
+        import clipper
+        p = self.plans()
+        self.assertEqual(clipper._footage_trim(fl.View.empty(), p, REC, None, self.LIM, "montage"), p)
+
+    def test_trim_drops_posted_pieces_and_their_peaks(self):
+        import clipper
+        got = clipper._footage_trim(fl.View(posted_short=[sp(0, 10)]), self.plans(), REC, None, self.LIM, "montage")
+        self.assertEqual(len(got), 1)
+        self.assertEqual([p["start"] for p in got[0]["pieces"]], [50.0])
+        self.assertEqual((got[0]["kills"], got[0]["seconds"], got[0]["peaks"]), (1, 12.0, [60.0]))
+        self.assertEqual(got[0]["medals"], [{"t": 61.0}])
+
+    def test_trim_drops_a_reel_below_its_minimum(self):
+        import clipper
+        got = clipper._footage_trim(fl.View(posted_short=[sp(50, 62)]), self.plans(), REC, None,
+                                    {"minSec": 15, "maxSec": 60}, "montage")
+        self.assertEqual(got, [])
+
+    def test_pick_keeps_order_and_items(self):
+        import clipper
+        items = [{"id": "c01", "start": 0, "end": 20, "score": 1}, {"id": "c02", "start": 5, "end": 22, "score": 9}]
+        got = clipper._footage_pick(fl.View.empty(), items, lambda c: "short",
+                                    lambda c: [sp(c["start"], c["end"])], "render")
+        self.assertEqual([c["id"] for c in got], ["c02"])  # 15 of 17 s shared: the better one is made
+        far = [{"id": "c01", "start": 0, "end": 20, "score": 1}, {"id": "c02", "start": 40, "end": 60, "score": 9}]
+        self.assertEqual(clipper._footage_pick(fl.View.empty(), far, lambda c: "short",
+                                               lambda c: [sp(c["start"], c["end"])], "render"), far)
+
+
 class BeatDropOrder(unittest.TestCase):
     def test_view_on_recording_clock(self):
         view = fl.View(posted_short=[fl.span("replay.mkv", 0, 10, wall0=1100.0)],
