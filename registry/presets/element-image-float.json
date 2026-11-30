@@ -1,0 +1,33 @@
+{
+  "id": "element-image-float",
+  "version": "0.1.0",
+  "function": "element-image-badge",
+  "functionVersion": "^0.1.0",
+  "name": "Image badge: float",
+  "params": {
+    "style": {
+      "loop": "float",
+      "loopMs": 4000,
+      "enter": "fade"
+    },
+    "heightPx": 160
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-image-plain"
+  ]
+}

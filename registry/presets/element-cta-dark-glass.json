@@ -1,0 +1,47 @@
+{
+  "id": "element-cta-dark-glass",
+  "version": "0.1.0",
+  "function": "element-cta-pill",
+  "functionVersion": "^0.1.0",
+  "name": "CTA pill: dark glass",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 800,
+      "sizePx": 28,
+      "shape": "pill",
+      "background": "glass",
+      "padX": 20,
+      "padY": 8,
+      "enter": "fade",
+      "loop": "wiggle",
+      "loopMs": 3000
+    },
+    "text": "Don't miss out",
+    "subtext": "Subscribe for more",
+    "icons": [
+      "like",
+      "bell"
+    ],
+    "bellText": "Subscribed",
+    "platform": "youtube"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-cta-classic-pill"
+  ]
+}

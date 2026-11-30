@@ -106,8 +106,7 @@ import { connectTargets, missingSizeKeys, readSetup } from './stream-setup.mjs';
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
-import { createElementsRoutes } from './elements-routes.mjs';
-import { ensureElementsLayers } from '../elements/index.mjs';
+import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
 
 // Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
@@ -636,28 +635,9 @@ export function createStudioServer(opts) {
   }) : null;
   // Element library (D463, phase 6f E1): add / remove / enable elements; the first add on a canvas puts the shared
   // element layer for that canvas into the active scene (not while live: the element is saved, its layer comes later).
-  const elementsRoutes = typeof opts.dataDir === 'string' ? createElementsRoutes({ dataDir: opts.dataDir, flags, ...(opts.elements ?? {}),
-    ensureLayers: opts.elements?.ensureLayers ?? (async (canvases) => {
-      const file = projectSync?.status?.().file;
-      if (typeof file !== 'string') return { added: 0, note: 'Saved. No project is open, so its layer is added when one is.' };
-      let hs = null;
-      try { hs = await host.call('host.status', {}); } catch { hs = null; }
-      if (!hs) return { added: 0, note: 'Saved. The studio engine is not running; its layer is added on the next add.' };
-      if (hs.live !== false) return { added: 0, note: 'Saved. Its layer is added after the stream: scenes do not change while live.' };
-      projectSync.reload();
-      const doc = loadProject(file).project;
-      const r = ensureElementsLayers(doc, doc.activeScene, canvases, newProjectId);
-      if (r.error) return { added: 0, note: `Saved. Its layer could not be added (${r.error}).` };
-      if (!r.added.length) return { added: 0 };
-      if (!validateProject(r.project).ok) return { added: 0, note: 'Saved. Its layer could not be added (project check).' };
-      saveProject(file, r.project);
-      projectSync.reload();
-      let later = 0;
-      for (const l of r.added) {
-        try { await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: doc.activeScene, layer: l.id })); } catch { later += 1; }
-      }
-      return { added: r.added.length, ...(later ? { note: 'Saved. The element layer shows after the next start.' } : {}) };
-    }),
+  const elementsRoutes = typeof opts.dataDir === 'string' ? createElementsRoutes({ dataDir: opts.dataDir, flags, assetsDir,
+    ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId }),
+    ...(opts.elements ?? {}),
   }) : null;
   const flagList = () => (flags ? flags.list() : []);
   // Reads outputs.status and brings the Instagram key state up to date (a start on its way is not judged as ended).

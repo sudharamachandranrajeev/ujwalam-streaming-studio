@@ -57,7 +57,7 @@ export function elementsJsonFn(elements, flags, counters) {
     if (!elements || !on) return { on: false, canvas: null, elements: [] };
     try {
       catalogue ??= loadCatalogue();
-      return elementsDoc({ catalogue, instances: elements.instances(), canvas, handles: elements.handles?.() ?? {}, counters: counters.json(flags), on });
+      return elementsDoc({ catalogue, instances: elements.instances(), canvas, handles: elements.handles?.() ?? {}, counters: counters.json(flags), on, images: elements.images?.() ?? new Set() });
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }
@@ -104,7 +104,7 @@ export function createOverlayServer(opts) {
     if (guards.config.rules?.campop) rule = createCamPopRule({ config: guards.config.rules.campop, fire: (e) => (chatFx() ? bridge.publishEffect(e.name, { source: e.source }) : { ok: false, reason: 'flag-off' }), now: opts.now });
   }
   const counters = createCounterCache();
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters) });
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters), elementImagesDir: opts.elements?.imagesDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;

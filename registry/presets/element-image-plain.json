@@ -1,0 +1,34 @@
+{
+  "id": "element-image-plain",
+  "version": "0.1.0",
+  "function": "element-image-badge",
+  "functionVersion": "^0.1.0",
+  "name": "Image badge: plain",
+  "params": {
+    "style": {
+      "enter": "fade",
+      "shadowBlurPx": 0,
+      "shadowY": 0
+    },
+    "heightPx": 160
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "neutral",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-image-glow",
+    "element-image-float"
+  ]
+}

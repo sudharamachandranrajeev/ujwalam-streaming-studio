@@ -4,11 +4,157 @@
   "category": "layers-graphics",
   "family": "elements",
   "name": "Element: sticker",
-  "description": "Animated text sticker with an arrow and sparkles; the confetti sticker points at a chat command (default !confetti, editable per instance, D463). Sparkle is movement, never a flash. Planned for E2.",
+  "description": "Animated text sticker with an arrow and sparkles. \"{command}\" in the text is replaced by param command (default !confetti, editable per instance, D463): viewers cannot click a stream, so the confetti sticker points at a chat command and the existing chat effect path fires the confetti. Sparkles drift and scale only (never a flash). Timed like the CTA pill (default every 10 min for 8 s). Shared element page.",
   "params": {
-    "schema": {},
-    "defaults": {},
-    "safeRanges": {}
+    "schema": {
+      "type": "object",
+      "required": [
+        "style",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "$ref": "element-style.schema.json"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^![a-z0-9_]{1,24}$"
+        },
+        "arrow": {
+          "enum": [
+            "none",
+            "straight",
+            "curved",
+            "hand"
+          ]
+        },
+        "sparkles": {
+          "type": "boolean"
+        },
+        "showEverySec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "showForSec": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 60
+        }
+      }
+    },
+    "defaults": {
+      "style": {
+        "colourMode": "theme",
+        "font": "display",
+        "weight": 800,
+        "italic": false,
+        "upper": false,
+        "sizePx": 36,
+        "outlinePx": 0,
+        "glowPx": 0,
+        "shadowX": 0,
+        "shadowY": 2,
+        "shadowBlurPx": 6,
+        "shape": "none",
+        "background": "none",
+        "radiusPx": 12,
+        "padX": 12,
+        "padY": 6,
+        "gapPx": 24,
+        "iconStyle": "brand",
+        "layout": "row",
+        "rotateSec": 6,
+        "separator": "none",
+        "enter": "fade",
+        "enterMs": 400,
+        "exit": "fade",
+        "exitMs": 300,
+        "loop": "none",
+        "loopMs": 3000
+      },
+      "command": "!confetti",
+      "arrow": "curved",
+      "sparkles": false,
+      "showEverySec": 600,
+      "showForSec": 8
+    },
+    "safeRanges": {
+      "style.sizePx": [
+        12,
+        160
+      ],
+      "style.outlinePx": [
+        0,
+        8
+      ],
+      "style.glowPx": [
+        0,
+        24
+      ],
+      "style.shadowX": [
+        -12,
+        12
+      ],
+      "style.shadowY": [
+        -12,
+        12
+      ],
+      "style.shadowBlurPx": [
+        0,
+        24
+      ],
+      "style.radiusPx": [
+        0,
+        64
+      ],
+      "style.padX": [
+        0,
+        64
+      ],
+      "style.padY": [
+        0,
+        48
+      ],
+      "style.gapPx": [
+        0,
+        96
+      ],
+      "style.rotateSec": [
+        3,
+        30
+      ],
+      "style.enterMs": [
+        100,
+        550
+      ],
+      "style.exitMs": [
+        100,
+        350
+      ],
+      "style.loopMs": [
+        1500,
+        6000
+      ],
+      "style.weight": [
+        400,
+        900
+      ],
+      "showEverySec": [
+        0,
+        3600
+      ],
+      "showForSec": [
+        3,
+        60
+      ]
+    }
   },
   "canvases": [
     "H",
@@ -24,9 +170,10 @@
     "--font-body"
   ],
   "durationMs": 0,
-  "maxConcurrent": 1,
+  "maxConcurrent": 16,
   "flashesPerSec": 0,
   "budgetCost": 0,
-  "status": "planned",
+  "status": "in-progress",
+  "format": "html",
   "planSection": "4.1"
 }

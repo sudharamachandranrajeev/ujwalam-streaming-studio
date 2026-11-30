@@ -1,0 +1,44 @@
+{
+  "id": "element-sticker-confetti-neon",
+  "version": "0.1.0",
+  "function": "element-sticker",
+  "functionVersion": "^0.1.0",
+  "name": "Confetti sticker: neon tag",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 800,
+      "sizePx": 30,
+      "glowPx": 14,
+      "shape": "tag",
+      "background": "glass",
+      "padX": 14,
+      "padY": 6,
+      "enter": "wipe",
+      "loop": "pulse",
+      "loopMs": 3000
+    },
+    "text": "Type {command} to pop the confetti",
+    "command": "!confetti",
+    "arrow": "straight",
+    "sparkles": true
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-sticker-confetti-burst"
+  ]
+}

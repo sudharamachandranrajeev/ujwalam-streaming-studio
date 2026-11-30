@@ -14,9 +14,16 @@
   var ENUMS = {
     colourMode: ['theme', 'platform', 'mono'], font: ['display', 'body'], shape: ['none', 'pill', 'box', 'banner', 'chip', 'tag'],
     background: ['none', 'glass', 'solid'], iconStyle: ['brand', 'mono', 'outline', 'badge', 'none'], layout: ['row', 'column', 'rotate'],
-    separator: ['none', 'dot', 'bar'], enter: ['none', 'fade', 'slide', 'pop', 'wipe'], exit: ['none', 'fade', 'slide'], loop: ['none', 'pulse', 'float']
+    separator: ['none', 'dot', 'bar'], enter: ['none', 'fade', 'slide', 'pop', 'wipe'], exit: ['none', 'fade', 'slide'], loop: ['none', 'pulse', 'float', 'wiggle']
   };
-  var KINDS = ['counter-row', 'social-bar', 'text-label'];
+  var KINDS = ['counter-row', 'social-bar', 'text-label', 'cta-pill', 'sticker', 'image-badge'];
+  var GLYPH = { like: '👍', bell: '🔔', straight: '➜', curved: '⤴', hand: '↪', sparkle: '✦' };
+  var IMG_SRC = /^\/_ujwalam\/element-images\/[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
+  function sched(e, out) {
+    out.showEverySec = typeof e.showEverySec === 'number' && isFinite(e.showEverySec) ? Math.min(3600, Math.max(0, Math.round(e.showEverySec))) : 600;
+    out.showForSec = typeof e.showForSec === 'number' && isFinite(e.showForSec) ? Math.min(60, Math.max(3, Math.round(e.showForSec))) : 8;
+    if (out.showEverySec > 0 && out.showEverySec <= out.showForSec) out.showEverySec = 0;
+  }
   var ANCHOR = { tl: [0, 0], tc: [-50, 0], tr: [-100, 0], cl: [0, -50], c: [-50, -50], cr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100] };
   var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x'];
   var ICON = { twitch: 'T', youtube: 'Y', kick: 'K', discord: 'D', instagram: 'I', tiktok: 'TT', x: 'X' };
@@ -57,6 +64,30 @@
       if (!out.text) return null;
       return out;
     }
+    if (e.kind === 'cta-pill') {
+      out.text = str(e.text, 60);
+      if (!out.text) return null;
+      out.subtext = str(e.subtext, 60);
+      out.bellText = str(e.bellText, 24);
+      out.icons = (Array.isArray(e.icons) ? e.icons : []).filter(function (i, k, a) { return (i === 'like' || i === 'bell') && a.indexOf(i) === k; });
+      out.platform = ['youtube', 'twitch', 'kick'].indexOf(e.platform) >= 0 ? e.platform : 'youtube';
+      sched(e, out);
+      return out;
+    }
+    if (e.kind === 'sticker') {
+      out.text = str(e.text, 80);
+      if (!out.text) return null;
+      out.arrow = ['straight', 'curved', 'hand'].indexOf(e.arrow) >= 0 ? e.arrow : 'none';
+      out.sparkles = e.sparkles === true;
+      sched(e, out);
+      return out;
+    }
+    if (e.kind === 'image-badge') {
+      if (typeof e.src !== 'string' || !IMG_SRC.test(e.src)) return null;
+      out.src = e.src;
+      out.heightPx = typeof e.heightPx === 'number' && isFinite(e.heightPx) ? Math.min(1080, Math.max(24, Math.round(e.heightPx))) : 160;
+      return out;
+    }
     var items = Array.isArray(e.items) ? e.items.slice(0, 7) : [];
     if (e.kind === 'counter-row') {
       out.missing = e.missing === 'hide' ? 'hide' : 'note';
@@ -88,7 +119,8 @@
 
   // Everything that changes the element's shape (not its counts): a change rebuilds it.
   function shapeKey(el) {
-    return JSON.stringify([el.kind, el.anchor, el.x, el.y, el.scale, el.style, el.text, el.missing, el.noteText,
+    return JSON.stringify([el.kind, el.anchor, el.x, el.y, el.scale, el.style, el.text, el.missing, el.noteText, el.subtext, el.bellText, el.icons, el.platform,
+      el.arrow, el.sparkles, el.src, el.heightPx, el.showEverySec, el.showForSec,
       el.items.map(function (it) { return [it.platform, it.label, it.noun, it.handle]; })]);
   }
 
@@ -110,6 +142,7 @@
     node.style.setProperty('--el-size', s.sizePx + 'px');
     node.style.setProperty('--el-weight', String(s.weight));
     node.style.setProperty('--el-outline', s.outlinePx + 'px');
+    node.style.setProperty('--el-glow', s.glowPx + 'px');
     node.style.setProperty('--el-shadow', textShadow(s));
     node.style.setProperty('--el-radius', s.radiusPx + 'px');
     node.style.setProperty('--el-pad', s.padY + 'px ' + s.padX + 'px');
@@ -155,6 +188,8 @@
     return true;
   }
 
+  function span(doc, cls, text) { var s = doc.createElement('span'); s.className = cls; s.textContent = text; return s; }
+
   // Builds the DOM for one element (not yet shown).
   function build(doc, el) {
     var node = doc.createElement('div');
@@ -168,6 +203,32 @@
       t.className = 'text';
       t.textContent = el.text;
       box.appendChild(t);
+    } else if (el.kind === 'cta-pill') {
+      node.classList.add('pf-' + el.platform);
+      if (el.icons.indexOf('like') >= 0) box.appendChild(span(doc, 'glyph like', GLYPH.like));
+      var lines = doc.createElement('span');
+      lines.className = 'lines';
+      lines.appendChild(span(doc, 'text', el.text));
+      if (el.subtext) lines.appendChild(span(doc, 'text sub', el.subtext));
+      box.appendChild(lines);
+      if (el.icons.indexOf('bell') >= 0 || el.bellText) {
+        var btn = doc.createElement('span');
+        btn.className = 'bell';
+        if (el.icons.indexOf('bell') >= 0) btn.appendChild(span(doc, 'glyph ring', GLYPH.bell));
+        if (el.bellText) btn.appendChild(span(doc, 'text', el.bellText));
+        box.appendChild(btn);
+      }
+    } else if (el.kind === 'sticker') {
+      if (el.sparkles) box.appendChild(span(doc, 'glyph spark s1', GLYPH.sparkle));
+      box.appendChild(span(doc, 'text', el.text));
+      if (el.arrow !== 'none') box.appendChild(span(doc, 'glyph arrow arrow-' + el.arrow, GLYPH[el.arrow]));
+      if (el.sparkles) box.appendChild(span(doc, 'glyph spark s2', GLYPH.sparkle));
+    } else if (el.kind === 'image-badge') {
+      var img = doc.createElement('img');
+      img.setAttribute('alt', '');
+      img.setAttribute('src', el.src);
+      img.style.height = el.heightPx + 'px';
+      box.appendChild(img);
     } else {
       el.items.forEach(function (it, i) {
         if (i > 0 && el.style.separator !== 'none' && el.style.layout === 'row') {
@@ -185,7 +246,7 @@
 
   // Updates counts in place (same shape): only text changes, each change pulses once.
   function update(node, el) {
-    if (el.kind === 'text-label') return;
+    if (el.kind !== 'counter-row' && el.kind !== 'social-bar') return;
     var items = node.querySelectorAll('.item');
     for (var i = 0; i < items.length && i < el.items.length; i++) fillItem(items[i], el, el.items[i]);
   }
@@ -205,6 +266,19 @@
     }, el.style.rotateSec * 1000);
   }
 
+  // Timed elements (CTA pill, sticker): shown at once for showForSec, then every showEverySec. Returns { stop }.
+  function startShows(node, el, win) {
+    var hideT = null;
+    function show() {
+      node.classList.remove('is-leaving');
+      node.classList.add('is-in');
+      hideT = win.setTimeout(function () { node.classList.remove('is-in'); node.classList.add('is-leaving'); }, el.showForSec * 1000);
+    }
+    show();
+    var every = win.setInterval(show, el.showEverySec * 1000);
+    return { stop: function () { win.clearInterval(every); win.clearTimeout(hideT); } };
+  }
+
   // The renderer: keeps the drawn elements in step with the documents it is given.
   function createRenderer(stage, doc, win) {
     var live = {}; // id -> { node, key, timer }
@@ -212,6 +286,7 @@
       var r = live[id];
       delete live[id];
       if (r.timer) win.clearInterval(r.timer);
+      if (r.shows) r.shows.stop();
       r.node.classList.remove('is-in');
       r.node.classList.add('is-leaving');
       win.setTimeout(function () { if (r.node.parentNode) r.node.parentNode.removeChild(r.node); }, r.exitMs + 50);
@@ -230,9 +305,10 @@
         if (r) remove(el.id);
         var node = build(doc, el);
         stage.appendChild(node);
-        live[el.id] = { node: node, key: key, timer: startRotate(node, el, win), exitMs: el.style.exitMs };
+        live[el.id] = { node: node, key: key, timer: startRotate(node, el, win), exitMs: el.style.exitMs, shows: null };
         void node.offsetWidth;
-        node.classList.add('is-in');
+        if (el.showEverySec > 0) live[el.id].shows = startShows(node, el, win);
+        else node.classList.add('is-in');
       });
       Object.keys(live).forEach(function (id) { if (!seen[id]) remove(id); });
       return list.length;
@@ -261,6 +337,6 @@
 
   root.UjwElements = {
     RANGES: RANGES, ENUMS: ENUMS, KINDS: KINDS, POLL_MS: POLL_MS, cleanStyle: cleanStyle, cleanElement: cleanElement,
-    counterText: counterText, textShadow: textShadow, build: build, createRenderer: createRenderer, parseCanvas: parseCanvas, run: run
+    counterText: counterText, textShadow: textShadow, GLYPH: GLYPH, build: build, createRenderer: createRenderer, parseCanvas: parseCanvas, run: run
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -94,6 +94,31 @@
   .bg-solid.kind-text-label .box { background: var(--soot, var(--glass)); }
   .bg-none .box, .bg-none .item { background: none; }
 
+  .loop-wiggle.is-in .box { animation: el-wiggle var(--el-loop, 3000ms) ease-in-out infinite; }
+  @keyframes el-wiggle { 0%, 70%, 100% { transform: rotate(0deg); } 78% { transform: rotate(-4deg); } 86% { transform: rotate(4deg); } 94% { transform: rotate(-2deg); } }
+
+  /* CTA pill: two lines, like icon, bell button in the accent colour (platform token with colourMode platform) */
+  .kind-cta-pill.pf-youtube { --el-accent: var(--platform-youtube, var(--ember)); }
+  .kind-cta-pill.pf-twitch { --el-accent: var(--platform-twitch, var(--ember)); }
+  .kind-cta-pill.pf-kick { --el-accent: var(--platform-kick, var(--ember)); }
+  .colour-theme.kind-cta-pill, .colour-theme.kind-sticker { --el-accent: var(--ember); }
+  .kind-cta-pill .box, .kind-sticker .box, .kind-image-badge .box { padding: var(--el-pad, 6px 12px); }
+  .kind-cta-pill.shape-pill .box { border-radius: 999px; }
+  .kind-cta-pill.bg-solid .box, .kind-sticker.bg-solid .box { background: var(--el-accent); }
+  .kind-cta-pill.bg-glass .box, .kind-sticker.bg-glass .box { background: var(--glass); }
+  .kind-sticker.shape-box .box { border-radius: var(--el-radius, 12px); }
+  .kind-sticker.shape-tag .box { border-left: .2em solid var(--el-accent); }
+  .lines { display: inline-flex; flex-direction: column; line-height: 1.05; }
+  .text.sub { font-size: .6em; font-weight: 600; }
+  .bell { display: inline-flex; align-items: center; gap: .25em; padding: .15em .5em; border-radius: 999px; background: var(--stage); font-size: .6em; }
+  .glyph { font-style: normal; display: inline-block; }
+  .ring { transform-origin: 50% 10%; }
+  .loop-wiggle.is-in .ring { animation: el-wiggle var(--el-loop, 3000ms) ease-in-out infinite; }
+  .arrow { font-size: 1.2em; color: var(--el-accent); }
+  .spark { font-size: .6em; color: var(--el-accent); animation: el-float 2400ms ease-in-out infinite; }
+  .spark.s2 { animation-duration: 3100ms; }
+  .kind-image-badge img { display: block; filter: drop-shadow(0 0 var(--el-glow, 0) var(--el-accent)); }
+
   .sep { display: inline-block; }
   .sep-dot .sep { width: .3em; height: .3em; border-radius: 50%; background: var(--ink); }
   .sep-bar .sep { width: .1em; height: 1em; background: var(--ink); opacity: .6; }

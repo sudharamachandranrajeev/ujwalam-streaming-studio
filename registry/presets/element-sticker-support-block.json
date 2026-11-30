@@ -1,0 +1,43 @@
+{
+  "id": "element-sticker-support-block",
+  "version": "0.1.0",
+  "function": "element-sticker",
+  "functionVersion": "^0.1.0",
+  "name": "Support sticker: bold block",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 900,
+      "upper": true,
+      "sizePx": 30,
+      "outlinePx": 2,
+      "shape": "box",
+      "background": "solid",
+      "radiusPx": 4,
+      "padX": 16,
+      "padY": 8,
+      "enter": "slide"
+    },
+    "text": "Subscribe and support for more",
+    "arrow": "curved",
+    "sparkles": false
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-sticker-support-sparkle"
+  ]
+}

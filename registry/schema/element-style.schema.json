@@ -31,7 +31,7 @@
     "enterMs": { "type": "integer", "minimum": 100, "maximum": 550 },
     "exit": { "enum": ["none", "fade", "slide"] },
     "exitMs": { "type": "integer", "minimum": 100, "maximum": 350 },
-    "loop": { "enum": ["none", "pulse", "float"] },
+    "loop": { "enum": ["none", "pulse", "float", "wiggle"] },
     "loopMs": { "type": "integer", "minimum": 1500, "maximum": 6000 }
   }
 }

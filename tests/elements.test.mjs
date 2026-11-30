@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import vm from 'node:vm';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -18,7 +18,7 @@ import {
 import { OWN_OVERLAYS_DIR, createCounterCache, elementsJsonFn } from '../services/overlay-server/index.mjs';
 import { createStaticServer } from '../services/overlay-server/static.mjs';
 import { createProject, newId, validateProject } from '../services/project/index.mjs';
-import { createElementsRoutes } from '../services/studio-ui/elements-routes.mjs';
+import { createElementsRoutes, projectLayerOps } from '../services/studio-ui/elements-routes.mjs';
 import { loadDefinitions } from '../services/flags/index.mjs';
 
 const cat = loadCatalogue();
@@ -38,7 +38,7 @@ const COUNTS = { on: true, counters: { twitch: { followers: 339 }, youtube: { su
 
 // ---- E0: schemas and registry ----
 
-test('registry validates; 13 element functions, the 3 E1 ones in progress with html format, flash 0', () => {
+test('registry validates; 13 element functions, the 6 E1/E2 ones in progress with html format, flash 0', () => {
   assert.deepEqual(validateRegistry('registry', process.cwd()), []);
   assert.equal(cat.functions.size, 13);
   for (const fn of cat.functions.values()) {
@@ -57,7 +57,7 @@ test('style schema: entrance < 600 ms, exit < 400 ms, loops slow; safeRanges equ
   for (const id of Object.keys(RENDERABLE)) {
     const fn = cat.functions.get(id);
     for (const [k, [lo, hi]] of Object.entries(fn.params.safeRanges)) {
-      const prop = s[k.replace('style.', '')];
+      const prop = k.startsWith('style.') ? s[k.slice(6)] : fn.params.schema.properties[k];
       assert.deepEqual([prop.minimum, prop.maximum], [lo, hi], `${id} ${k}`);
     }
   }
@@ -125,7 +125,7 @@ test('resolveParams: overrides merge over the preset, numbers are clamped to saf
   assert.equal(resolveParams(cat, inst({ overrides: { style: { shape: 'star' } } })).error, 'bad-params');
   assert.equal(resolveParams(cat, inst({ overrides: { items: [] } })).error, 'bad-params');
   assert.equal(resolveParams(cat, inst({ preset: 'element-social-rotate' })).error, 'unknown-preset');
-  assert.equal(resolveParams(cat, inst({ function: 'element-sticker', preset: 'x' })).error, 'not-ready');
+  assert.equal(resolveParams(cat, inst({ function: 'element-goal-bar', preset: 'x' })).error, 'not-ready');
   assert.equal(resolveParams(cat, inst({ function: 'element-nope' })).error, 'unknown-function');
 });
 
@@ -158,7 +158,8 @@ test('elementsDoc: flag off, unknown canvas, disabled, other canvas and broken p
 
 test('handles: from the local profile at render time (handles, else links); placeholders and empty values left out', () => {
   const h = profileHandles(profile);
-  assert.deepEqual(Object.keys(h).sort(), ['discord', 'kick', 'twitch', 'youtube']);
+  assert.deepEqual(Object.keys(h).sort(), ['kick', 'twitch', 'youtube'], 'links.discord is a URL: never on air');
+  assert.deepEqual(profileHandles({ handles: { twitch: 'https://x.invalid/a', kick: 'www.x.invalid' }, links: { youtube: 'y' } }), {});
   assert.deepEqual(profileHandles({ handles: { twitch: '<handle>', kick: '  ' } }), {});
   assert.deepEqual(profileHandles(null), {});
   const instances = { version: 1, elements: [inst({ function: 'element-social-bar', preset: 'element-social-brand-chips', overrides: { prefix: '@' } })] };
@@ -439,7 +440,7 @@ test('studio routes: add (H, V or both), list, enable, remove; bad input refused
     assert.deepEqual(Object.keys(r.j.element.placements), ['V']);
     for (const b of [{ function: 'element-counter-row', preset: 'element-counter-glass-pills', canvases: [] },
       { function: 'element-counter-row', preset: 'element-social-mono-line', canvases: ['H'] },
-      { function: 'element-sticker', preset: 'x', canvases: ['H'] },
+      { function: 'element-goal-bar', preset: 'x', canvases: ['H'] },
       { function: 'element-counter-row', preset: 'element-counter-glass-pills', canvases: ['H'], overrides: { style: { shape: 'star' } } }]) {
       assert.equal((await call('POST', '/ui/api/elements/add', b)).status, 409, JSON.stringify(b));
     }
@@ -448,7 +449,7 @@ test('studio routes: add (H, V or both), list, enable, remove; bad input refused
     assert.equal(r.j.elements.length, 2);
     assert.deepEqual(r.j.handles, ['twitch']);
     assert.ok(!JSON.stringify(r.j).includes('fixture-twitch'), 'handles never in the answer');
-    assert.equal(catalogueView(cat).filter((f) => f.ready).length, 3);
+    assert.equal(catalogueView(cat).filter((f) => f.ready).length, 6);
     r = await call('POST', '/ui/api/elements/enable', { id, on: false });
     assert.equal(r.j.element.enabled, false);
     assert.equal((await call('POST', '/ui/api/elements/remove', { id })).status, 200);
@@ -472,4 +473,161 @@ test('instance store: a broken file reads as empty, never throws', () => {
     assert.deepEqual(store.read(), { version: 1, elements: [] });
     assert.deepEqual(createInstanceStore({}).read(), { version: 1, elements: [] });
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('checkValue: an unknown $ref is a problem (parity with ajv), the style ref is followed', () => {
+  assert.equal(checkValue({ $ref: 'other.schema.json' }, {}, cat).length, 1);
+  assert.deepEqual(checkValue({ $ref: 'element-style.schema.json' }, { sizePx: 20 }, cat), []);
+  assert.equal(checkValue({ $ref: 'element-style.schema.json' }, { sizePx: 2 }, cat).length, 1);
+});
+
+function routeCall(routes) {
+  return async (method, route, body) => {
+    let out = null;
+    const handled = await routes.handle(method, route, body, {}, (_res, status, j) => { out = { status, j }; });
+    return handled ? out : null;
+  };
+}
+
+test('flag elements off: every POST answers 404 elements-off; the list still answers with on: false', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-off-'));
+  try {
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, flags: { isOn: () => false }, handles: () => ({}) }));
+    for (const r of ['/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/enable']) {
+      assert.deepEqual(await call('POST', r, { function: 'element-counter-row', preset: 'element-counter-glass-pills', canvases: ['H'], id: 'el-abcd1234' }), { status: 404, j: { error: 'elements-off' } }, r);
+    }
+    assert.equal((await call('GET', '/ui/api/elements', {})).j.on, false);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('queue: parallel adds are written one at a time, none is lost', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-queue-'));
+  try {
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({}) }));
+    const rs = await Promise.all(Array.from({ length: 12 }, () => call('POST', '/ui/api/elements/add', { function: 'element-text-label', preset: 'element-label-glow', canvases: ['H'] })));
+    assert.ok(rs.every((r) => r.status === 200));
+    assert.equal(createInstanceStore({ dataDir, catalogue: cat }).read().elements.length, 12);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('remove: the last element on a canvas leaves the empty layer unless the click asks removeLayers', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-rm-'));
+  const asked = [];
+  try {
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({}), ensureLayers: async () => ({ added: 0 }), removeLayers: async (c) => { asked.push(c); return { removed: c.length, note: 'Removed' }; } }));
+    const a = (await call('POST', '/ui/api/elements/add', { function: 'element-text-label', preset: 'element-label-glow', canvases: ['H', 'V'] })).j.element.id;
+    const b = (await call('POST', '/ui/api/elements/add', { function: 'element-text-label', preset: 'element-label-glow', canvases: ['V'] })).j.element.id;
+    let r = await call('POST', '/ui/api/elements/remove', { id: a });
+    assert.deepEqual(r.j.emptyCanvases, ['H']);
+    assert.match(r.j.layers.note, /click Remove layer/);
+    assert.deepEqual(asked, [], 'nothing removed without the click');
+    r = await call('POST', '/ui/api/elements/remove', { id: b, removeLayers: true });
+    assert.deepEqual(r.j.emptyCanvases, ['V']);
+    assert.deepEqual(asked, [['V']]);
+    assert.equal((await call('POST', '/ui/api/elements/remove', { id: b, removeLayers: 'yes' })).status, 400);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('project layer ops: live re-checked right before the save; the note names the layer and scene', async () => {
+  const base = createProject({ name: 'T' });
+  base.scenes[0].name = 'Main';
+  let saved = null;
+  const mk = (lives) => {
+    const host = { calls: [], async call(m, p) { this.calls.push(m); if (m === 'host.status') return { live: lives.shift() }; return {}; } };
+    return { host, ops: projectLayerOps({ projectSync: { status: () => ({ file: 'f' }), reload() {} }, host, loadProject: () => ({ project: structuredClone(saved ?? base) }),
+      saveProject: (_f, p) => { saved = p; }, validateProject, addLayerParams: async (_h, p) => p, newId }) };
+  };
+  let { ops } = mk([false, true]);
+  let r = await ops.ensureLayers(['H']);
+  assert.equal(r.added, 0);
+  assert.match(r.note, /after the stream/);
+  assert.equal(saved, null, 'went live between the checks: nothing saved');
+  ({ ops } = mk([false, false]));
+  r = await ops.ensureLayers(['H', 'V']);
+  assert.equal(r.added, 2);
+  assert.equal(r.note, 'Added layer Elements H and Elements V to scene Main.');
+  assert.equal(saved.scenes[0].layers.length, 2);
+  ({ ops } = mk([true]));
+  assert.match((await ops.removeLayers(['H'])).note, /while live/);
+  const m = mk([false]);
+  r = await m.ops.removeLayers(['H']);
+  assert.equal(r.note, 'Removed layer Elements H from scene Main.');
+  assert.deepEqual(saved.scenes[0].layers.map((l) => l.name), ['Elements V']);
+  assert.ok(m.host.calls.includes('layers.remove'));
+});
+// ---- E2: CTA pill, stickers, image badge ----
+
+test('E2 presets: CTA pill 4, confetti sticker 3 pointing at !confetti, support sticker 3, image badge 3', () => {
+  const by = (fn) => [...cat.presets.values()].filter((p) => p.function === fn);
+  assert.equal(by('element-cta-pill').length, 4);
+  const st = by('element-sticker');
+  assert.equal(st.filter((p) => p.params.text.includes('{command}') && p.params.command === '!confetti').length, 3);
+  assert.equal(st.filter((p) => /Subscribe and support/.test(p.params.text)).length, 3);
+  assert.equal(by('element-image-badge').length, 3);
+  const cta = cat.functions.get('element-cta-pill').params.defaults;
+  assert.deepEqual([cta.showEverySec, cta.showForSec], [600, 8], 'every 10 min for 8 s (D463)');
+});
+
+test('sticker: {command} replaced; command editable per instance and checked', () => {
+  const mk = (over) => elementsDoc({ catalogue: cat, canvas: 'H', instances: { version: 1, elements: [inst({ function: 'element-sticker', preset: 'element-sticker-confetti-burst', ...over })] } });
+  assert.equal(mk({}).elements[0].text, 'Type !confetti to pop the confetti');
+  assert.equal(mk({ overrides: { command: '!party' } }).elements[0].text, 'Type !party to pop the confetti');
+  assert.equal(mk({ overrides: { command: 'party; rm' } }).elements.length, 0, 'not a chat command: left out');
+});
+
+test('page: CTA pill shows for showForSec then every showEverySec; sticker glyphs; text stays text', () => {
+  const d = fakeDom();
+  const stage = d.el('div');
+  const r = UE.createRenderer(stage, d.doc, d.win);
+  r.apply(docFor('H', COUNTS, {}, [inst({ function: 'element-cta-pill', preset: 'element-cta-classic-pill', overrides: { showEverySec: 60, showForSec: 8, text: '<b>x</b>' } })]));
+  const n = stage.children[0];
+  assert.ok(n.classList.contains('is-in') && n.classList.contains('loop-wiggle') && n.classList.contains('pf-youtube'));
+  assert.match(n.textContent, /<b>x<\/b>Subscribe for more/);
+  assert.ok(n.textContent.includes('Subscribed'));
+  d.advance(8001); assert.ok(!n.classList.contains('is-in'));
+  d.advance(52000); assert.ok(n.classList.contains('is-in'), 'back after 60 s');
+  r.apply({ on: true, elements: [] });
+  const s = docFor('H', COUNTS, {}, [inst({ id: 'el-ssss1111', function: 'element-sticker', preset: 'element-sticker-support-sparkle', overrides: { showEverySec: 0 } })]);
+  r.apply(s);
+  const sn = stage.children.find((c) => c.attrs['data-id'] === 'el-ssss1111');
+  assert.ok(sn.classList.contains('is-in'), 'showEverySec 0: always on');
+  assert.equal(sn.querySelectorAll('spark').length, 2);
+  assert.equal(sn.querySelectorAll('arrow').length, 1);
+  assert.equal(UE.cleanElement({ id: 'el-iiii1111', kind: 'image-badge', src: 'https://x.invalid/a.png' }), null, 'image only from the element image route');
+  assert.equal(UE.cleanElement({ id: 'el-iiii1111', kind: 'image-badge', src: '/_ujwalam/element-images/../x.png' }), null);
+  assert.equal(UE.cleanElement({ id: 'el-iiii1111', kind: 'image-badge', src: '/_ujwalam/element-images/logo.png', heightPx: 5000 }).heightPx, 1080);
+});
+
+test('image badge: import COPIES an assets-listed image (original kept), drawn only when the file exists; route serves it flat', async () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'elements-img-'));
+  const assetsDir = path.join(tmp, 'assets');
+  const dataDir = path.join(tmp, 'data');
+  mkdirSync(path.join(assetsDir, 'logos'), { recursive: true });
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  writeFileSync(path.join(assetsDir, 'logos', 'My Logo.PNG'), png);
+  writeFileSync(path.join(assetsDir, 'clip.mp4'), 'x');
+  try {
+    const call = routeCall(createElementsRoutes({ dataDir, assetsDir, catalogue: cat, handles: () => ({}) }));
+    assert.equal((await call('POST', '/ui/api/elements/import-image', { rel: '../outside.png' })).status, 409);
+    assert.equal((await call('POST', '/ui/api/elements/import-image', { rel: 'clip.mp4' })).status, 409, 'video is not an image badge');
+    const r = await call('POST', '/ui/api/elements/import-image', { rel: 'logos/My Logo.PNG' });
+    assert.equal(r.status, 200);
+    assert.equal(r.j.image, 'my-logo.png');
+    assert.ok(existsSync(path.join(assetsDir, 'logos', 'My Logo.PNG')), 'original never moved');
+    assert.deepEqual((await call('GET', '/ui/api/elements', {})).j.images, ['my-logo.png']);
+    const el = inst({ function: 'element-image-badge', preset: 'element-image-glow', overrides: { image: 'my-logo.png' } });
+    assert.equal(elementsDoc({ catalogue: cat, canvas: 'H', instances: { version: 1, elements: [el] } }).elements.length, 0, 'file not listed: left out');
+    const d = elementsDoc({ catalogue: cat, canvas: 'H', instances: { version: 1, elements: [el] }, images: new Set(['my-logo.png']) });
+    assert.equal(d.elements[0].src, '/_ujwalam/element-images/my-logo.png');
+    const s = createStaticServer({ root: tmp, port: 0, elementImagesDir: path.join(dataDir, 'elements', 'images') });
+    const port = await s.listen();
+    try {
+      const ok = await get(port, '/_ujwalam/element-images/my-logo.png');
+      assert.equal(ok.status, 200);
+      assert.equal(ok.headers['content-type'], 'image/png');
+      for (const bad of ['/_ujwalam/element-images/..%2fx.png', '/_ujwalam/element-images/a/b.png', '/_ujwalam/element-images/x.html', '/_ujwalam/element-images/none.png']) {
+        assert.ok([400, 403, 404].includes((await get(port, bad)).status), bad);
+      }
+    } finally { await s.close(); }
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

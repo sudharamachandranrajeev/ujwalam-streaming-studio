@@ -40,3 +40,28 @@ overlay route per canvas with the flags read live; project layers valid and not 
   default, so counts read "count not available" until it is switched on.
 - Default positions (`DEFAULT_PLACEMENT`) are proposals, UNVERIFIED on a real layout; the studio panel (E4) moves them.
 - The add route's layer step (host `layers.addFromProject`) is not exercised against a real host here.
+
+## Review fixes (independent review, 2026-11-30)
+
+1. Every elements POST answers 404 `elements-off` while flag `elements` is off.
+2. Add: live is checked again right before the project save (D240); the answer names the change ("Added layer Elements
+   H and Elements V to scene Main."). The project side lives in `projectLayerOps` (`services/studio-ui/elements-routes.mjs`).
+3. Handles: `handles.*` only, never a `links.*` URL; URL-looking values are left out.
+4. Runtime checker: an unknown `$ref` is a problem (parity with ajv); `pattern` is checked too.
+5. Remove: the answer lists `emptyCanvases`; the empty layer is removed only with `removeLayers: true` (the click), else
+   the note says it stays.
+6. instances.json writes go through an in-process queue (12 parallel adds, none lost).
+7. (optional memoise) not done: the child already caches reads for 1 s.
+
+## E2 (2026-11-30)
+
+- Functions now in progress: `element-cta-pill` (every 10 min for 8 s by default, D463), `element-sticker` (`{command}`
+  → `!confetti` by default, editable and checked as a chat command), `element-image-badge`.
+- 13 more presets: CTA pill 4, confetti sticker 3, "Subscribe and support" sticker 3, image badge 3. Style loop
+  `wiggle` (rotation only).
+- Image import: `POST /ui/api/elements/import-image { rel }`. It only takes an image in the assets listing, COPIES it to
+  `<data>/elements/images/` (the original is kept) and serves it flat at `/_ujwalam/element-images/<name>`.
+- Tests: `node --test tests/elements.test.mjs` → 30 pass, 0 fail.
+- The CTA and sticker timing runs in the page for now; in E3 the overlay-server scheduler takes over so H and V stay in step.
+- UNVERIFIED: no headless render or screenshots yet (a heavy job was running for most of the session). The look of the
+  emoji glyphs (like, bell) in the libobs browser is unchecked.

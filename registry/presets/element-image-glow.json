@@ -1,0 +1,32 @@
+{
+  "id": "element-image-glow",
+  "version": "0.1.0",
+  "function": "element-image-badge",
+  "functionVersion": "^0.1.0",
+  "name": "Image badge: glow",
+  "params": {
+    "style": {
+      "glowPx": 14,
+      "enter": "pop"
+    },
+    "heightPx": 160
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-image-plain"
+  ]
+}

@@ -10,7 +10,7 @@
 // time (handles.<platform>, else links.<platform>) and are never stored. A missing count is { value: null } and the page
 // shows the note or hides the item (param `missing`), never an error.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,11 @@ export const INSTANCES_FILE = path.join('elements', 'instances.json');
 export const ELEMENTS_FLAG = 'elements';
 export const ELEMENTS_OVERLAY = 'ujwalam-elements/index.html';
 /** Functions the shared page can draw now (E1). The other element-* functions are planned. */
-export const RENDERABLE = Object.freeze({ 'element-counter-row': 'counter-row', 'element-social-bar': 'social-bar', 'element-text-label': 'text-label' });
+export const RENDERABLE = Object.freeze({ 'element-counter-row': 'counter-row', 'element-social-bar': 'social-bar', 'element-text-label': 'text-label',
+  'element-cta-pill': 'cta-pill', 'element-sticker': 'sticker', 'element-image-badge': 'image-badge' });
+export const IMAGES_DIR = path.join('elements', 'images');
+export const IMAGE_NAME = /^[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
+export const IMAGES_URL = '/_ujwalam/element-images/';
 export const PLATFORMS = Object.freeze(['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x']);
 const ANCHORS = ['tl', 'tc', 'tr', 'cl', 'c', 'cr', 'bl', 'bc', 'br'];
 const MAX_INSTANCES = 64;
@@ -69,7 +73,7 @@ function merge(base, over) {
 export function checkValue(schema, v, cat, p = '') {
   const out = [];
   if (!schema || typeof schema !== 'object') return out;
-  if (schema.$ref) return checkValue(schema.$ref === 'element-style.schema.json' ? cat.style : null, v, cat, p);
+  if (schema.$ref) return schema.$ref === 'element-style.schema.json' ? checkValue(cat.style, v, cat, p) : [`${p || '/'} unknown schema reference ${String(schema.$ref).slice(0, 80)}`];
   if (schema.enum && !schema.enum.includes(v)) { out.push(`${p || '/'} not one of ${schema.enum.join('|')}`); return out; }
   const t = schema.type;
   if (t === 'object' || schema.properties) {
@@ -90,6 +94,7 @@ export function checkValue(schema, v, cat, p = '') {
     if (typeof v !== 'string') return [`${p} must be text`];
     if (schema.minLength !== undefined && v.length < schema.minLength) out.push(`${p} is too short`);
     if (schema.maxLength !== undefined && v.length > schema.maxLength) out.push(`${p} is too long`);
+    if (schema.pattern && !new RegExp(schema.pattern, 'u').test(v)) out.push(`${p} has the wrong form`);
   } else if (t === 'integer' || t === 'number') {
     if (typeof v !== 'number' || !Number.isFinite(v) || (t === 'integer' && !Number.isInteger(v))) return [`${p} must be a number`];
     if (schema.minimum !== undefined && v < schema.minimum) out.push(`${p} below ${schema.minimum}`);
@@ -168,6 +173,9 @@ export const DEFAULT_PLACEMENT = Object.freeze({
   'element-counter-row': { H: { x: 0.5, y: 0.01, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 } },
   'element-social-bar': { H: { x: 0.5, y: 0.99, anchor: 'bc', scale: 1 }, V: { x: 0.5, y: 0.78, anchor: 'bc', scale: 1 } },
   'element-text-label': { H: { x: 0.98, y: 0.12, anchor: 'tr', scale: 1 }, V: { x: 0.5, y: 0.14, anchor: 'tc', scale: 1 } },
+  'element-cta-pill': { H: { x: 0.6, y: 0.03, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.16, anchor: 'tc', scale: 1 } },
+  'element-sticker': { H: { x: 0.98, y: 0.3, anchor: 'tr', scale: 1 }, V: { x: 0.5, y: 0.7, anchor: 'bc', scale: 1 } },
+  'element-image-badge': { H: { x: 0.98, y: 0.98, anchor: 'br', scale: 1 }, V: { x: 0.95, y: 0.75, anchor: 'br', scale: 1 } },
 });
 
 /** Instances file in the data dir: read (a broken or missing file reads as empty), add, remove, set enabled. */
@@ -224,17 +232,19 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
 
 // ---- profile handles ----------------------------------------------------------------------------------------------
 
-/** { <platform>: handle } from the local profile: handles.<p>, else links.<p>; placeholder or empty values are left out. */
+/** { <platform>: handle } from the local profile: handles.<p> only (never a links.<p> URL: no URLs on air); placeholder,
+ *  empty or URL-looking values are left out. */
 export function profileHandles(profile) {
   const out = {};
   for (const pl of PLATFORMS) {
-    const v = [profile?.handles?.[pl], profile?.links?.[pl]].find((x) => typeof x === 'string' && x.trim() && !/^<.*>$/.test(x.trim()));
+    const x = profile?.handles?.[pl];
+    const v = typeof x === 'string' && x.trim() && !/^<.*>$/.test(x.trim()) && !/:\/\/|^www\./i.test(x.trim()) ? x : null;
     if (v) out[pl] = v.trim().slice(0, HANDLE_MAX);
   }
   return out;
 }
 
-/** Reads the local profile (handles and links only); a missing or broken file reads as {}. */
+/** Reads the local profile (handles only); a missing or broken file reads as {}. */
 export function readProfileHandles(file = PROFILE_FILE) {
   try { return profileHandles(readJson(file)); } catch { return {}; }
 }
@@ -248,12 +258,13 @@ function countOf(counters, platform, counter) {
 }
 
 /**
- * elementsDoc({ catalogue, instances, canvas, handles, counters, on }) -> the JSON the element page draws.
+ * elementsDoc({ catalogue, instances, canvas, handles, counters, on, images }) -> the JSON the element page draws.
+ * images: Set of imported image file names (an image badge whose file is missing is left out).
  * canvas: 'H' | 'V' (case-insensitive). counters: the /_ujwalam/counters.json body. on: flag `elements`.
  * -> { on, canvas, elements: [{ id, kind, anchor, x, y, scale, style, items?, text?, missing?, noteText? }] }
  * An element whose params do not check is left out (and counted in `skipped`), never drawn half.
  */
-export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true }) {
+export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set() }) {
   const cv = String(canvas ?? '').toUpperCase();
   if (cv !== 'H' && cv !== 'V') return { on: false, canvas: null, elements: [] };
   if (!on) return { on: false, canvas: cv, elements: [] };
@@ -273,8 +284,17 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
     } else if (kind === 'social-bar') {
       el.items = r.params.platforms.filter((pl2) => handles[pl2]).map((pl2) => ({ platform: pl2, handle: `${r.params.prefix ?? ''}${handles[pl2]}` }));
       if (!el.items.length) { skipped += 1; continue; }
-    } else {
+    } else if (kind === 'text-label') {
       el.text = r.params.text;
+    } else if (kind === 'cta-pill') {
+      Object.assign(el, { text: r.params.text, subtext: r.params.subtext ?? '', icons: r.params.icons ?? [], bellText: r.params.bellText ?? '', platform: r.params.platform ?? 'youtube',
+        showEverySec: r.params.showEverySec ?? 600, showForSec: r.params.showForSec ?? 8 });
+    } else if (kind === 'sticker') {
+      Object.assign(el, { text: r.params.text.split('{command}').join(r.params.command ?? '!confetti'), arrow: r.params.arrow ?? 'none', sparkles: r.params.sparkles === true,
+        showEverySec: r.params.showEverySec ?? 600, showForSec: r.params.showForSec ?? 8 });
+    } else {
+      if (!r.params.image || !images.has(r.params.image)) { skipped += 1; continue; }
+      Object.assign(el, { src: IMAGES_URL + r.params.image, heightPx: r.params.heightPx ?? 160 });
     }
     elements.push(el);
   }
@@ -312,4 +332,53 @@ export function ensureElementsLayers(doc, sceneId, canvases, newId) {
     added.push(layer);
   }
   return { project, added };
+}
+
+/** Canvases ('H'/'V') of `asked` that no enabled-or-disabled instance uses any more (their element layer is empty). */
+export function emptyCanvases(instances, asked) {
+  return asked.filter((c) => !(instances?.elements ?? []).some((e) => e.canvases?.includes(c)));
+}
+
+/**
+ * removeElementsLayers(doc, sceneId, canvases) -> { project, removed: [layer] }: takes the shared element layer of each
+ * asked canvas out of the scene (only on the user's click: the remove route's removeLayers option). Input unchanged.
+ */
+export function removeElementsLayers(doc, sceneId, canvases) {
+  const project = structuredClone(doc);
+  const scene = project.scenes.find((s) => s.id === sceneId);
+  if (!scene) return { error: 'unknown-scene' };
+  const ov = (project.overlays ?? []).find((o) => o.file?.base === 'overlays' && o.file?.rel === ELEMENTS_OVERLAY);
+  if (!ov) return { project, removed: [] };
+  const qs = new Set(canvases.map(elementsQuery));
+  const removed = scene.layers.filter((l) => l.type === 'browser' && l.source?.overlay === ov.id && qs.has(l.source?.query));
+  scene.layers = scene.layers.filter((l) => !removed.includes(l));
+  return { project, removed };
+}
+// ---- user images (E2) -------------------------------------------------------------------------------------------------
+
+/** Imported image names in <data>/elements/images (only names IMAGE_NAME accepts). */
+export function listImages(dataDir) {
+  try { return new Set(readdirSync(path.join(dataDir, IMAGES_DIR)).filter((n) => IMAGE_NAME.test(n))); } catch { return new Set(); }
+}
+
+/** A safe file name for an imported image: lower case, [a-z0-9._-], keeps the extension. null for a non-image. */
+export function imageName(srcName) {
+  const ext = path.extname(String(srcName)).toLowerCase();
+  if (!['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) return null;
+  const stem = path.basename(String(srcName), path.extname(String(srcName))).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 60) || 'image';
+  return `${stem}${ext}`;
+}
+
+/** importImage({ dataDir, src }) -> { image } | { error }: COPIES src (an absolute file the caller has already checked is in
+ *  the user's assets listing) into <data>/elements/images; the original is never moved or changed. At most 20 MB. */
+export function importImage({ dataDir, src }) {
+  const name = imageName(src);
+  if (!name) return { error: 'not-an-image' };
+  let st;
+  try { st = statSync(src); } catch { return { error: 'unknown-asset' }; }
+  if (!st.isFile() || st.size > 20 * 1024 * 1024) return { error: 'too-big' };
+  const dir = path.join(dataDir, IMAGES_DIR);
+  mkdirSync(dir, { recursive: true });
+  copyFileSync(src, path.join(dir, name));
+  return { image: name };
 }
