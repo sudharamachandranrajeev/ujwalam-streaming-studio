@@ -90,3 +90,15 @@ All 25 presets rendered with headless Chrome on H (1920x1080) and V (1080x1920):
 
 Tests: `node --test tests/elements.test.mjs tests/effect-guards.test.mjs tests/overlay-server.test.mjs tests/flags.test.mjs tests/registry.test.mjs` gave 120 pass, 0 fail. New tests: element budget full means reserve is refused while the effect still runs; release frees the area; release on removal and on flag off; canvas-only checks; startup wait; no shows without polls; hidden on air; hash naming and no overwrite.
 UNVERIFIED: whether the studio panel preview loads the page with `preview=1`.
+
+## E4: studio Elements box (2026-11-30)
+
+- Studio box `app/studio/qml/ElementsPanel.qml`, in the right column, shown while flag `elements` is on. It lists the 6 ready element types. Each style of the chosen type has a small native preview (font weight, italic, capitals, outline, shape, background; theme tokens only). The real look opens with Preview H or Preview V.
+- Buttons Add to H, Add to V and Add to both act on the click. The server's sentence ("Added layer Elements H and Elements V to scene <name>.") is shown as it is.
+- Each element has toggles with visible words (H, V, Shown or Hidden, Edit or Close) and a Remove button. Edits (style, words, second line, chat command, show every N minutes for N seconds, rotation group, image) wait for Save; Discard drops them. Handles show where they come from (the profile), with platform names only.
+- Image picker: a list of images in the assets folder; a pick copies the image (the original stays).
+- After Remove empties a canvas, the button "Remove layer Elements H" is offered; its click removes the layer and shows the server's sentence.
+- Preview: the new bridge method `Api.openElementsPreview(url)` accepts only `http://127.0.0.1:<port>/overlays/ujwalam-elements/index.html?canvas=h|v&preview=1`. Anything else is refused, and in test mode it is checked but never opened. URLs come from `overlay.status` through GET `/ui/api/elements` (`previewUrls`).
+- New routes: POST `update` and `remove-layers`. GET adds `assetImages`, `previewUrls`, and presets with resolved params.
+- Tests: `node --test tests/studio-qml-elements.test.mjs` gave 4 pass (headless QML probe, real UI server, fake host). `node --test tests/studio-qml-outputs-bots.test.mjs tests/studio-qml-shell.test.mjs tests/elements.test.mjs` gave 53 pass, 0 fail.
+- UNVERIFIED: the native style previews are an approximation, not the renderer page; a real browser opening from Preview H/V on the laptop; the look on every theme.
