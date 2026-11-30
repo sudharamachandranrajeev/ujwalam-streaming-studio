@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import sys
 import tempfile
+import time
 import wave
 from contextlib import contextmanager
 
@@ -65,12 +68,34 @@ def soundtrack(theme, recording_name, folder, attempt_prefix):
     mood = _mood(cfg["mood"])
     mood = dict(mood, loudness=dict(mood["loudness"], targetLufs=cfg["targetLufs"]))
     seed = seed_for(theme["id"], theme["version"], recording_name)
-    with tempfile.TemporaryDirectory(dir=folder, prefix=attempt_prefix) as work:
+    # 2026-11-30: a render killed at its time limit can still hold soundtrack.wav for a moment while Windows ends it.
+    # The removal is retried briefly and never raises: a PermissionError here replaced the render's real result (even
+    # a finished video). A folder still left is removed by long_video.clear_attempts on the next attempt.
+    work = tempfile.mkdtemp(dir=folder, prefix=attempt_prefix)
+    try:
         path = os.path.abspath(os.path.join(work, "soundtrack.wav"))
         rec = sm.generate(mood, seed, path=path, bars=cfg["bars"])
         with wave.open(path, "rb") as wav:
             loop_frames = wav.getnframes()
         yield {"file": path, "loopFrames": loop_frames, "duck": cfg["duck"]}, dict(rec, source="made-here")
+    finally:
+        _remove_work(work)
+
+
+def _remove_work(work, tries=10, wait_sec=0.5):
+    """Removes the soundtrack folder, retrying while a just-ended child still holds a file. Never raises."""
+    for i in range(tries):
+        try:
+            shutil.rmtree(work)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            if i + 1 < tries:
+                time.sleep(wait_sec)
+    print(f"long video: the soundtrack folder {os.path.basename(work)} is still in use; it is removed next time",
+          file=sys.stderr, flush=True)
+    return False
 
 
 def balance(music_cfg, record, parts, run, cwd):

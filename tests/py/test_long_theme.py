@@ -10,7 +10,7 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
 
@@ -115,6 +115,48 @@ class Theme(unittest.TestCase):
             self.assertNotEqual(start, 0)
             self.assertIn(f"atrim=start_sample={start}:", " ".join(renders[1]))
             self.assertFalse(list((out / lv.SUBDIR).glob(lv.ATTEMPT_PREFIX + "*")))
+
+
+class SoundtrackCleanup(unittest.TestCase):
+    """2026-11-30: a killed render still held soundtrack.wav; the cleanup's PermissionError replaced the real result."""
+
+    def test_a_held_file_is_retried_then_left_without_raising(self):
+        calls = []
+
+        def held(path):
+            calls.append(path)
+            raise PermissionError("in use")
+        with tempfile.TemporaryDirectory() as d, patch.object(long_theme.shutil, "rmtree", held), \
+                patch.object(long_theme.time, "sleep", lambda s: None):
+            self.assertFalse(long_theme._remove_work(d, tries=3))
+        self.assertEqual(len(calls), 3)
+
+    def test_a_file_freed_on_a_retry_is_removed(self):
+        real, calls = long_theme.shutil.rmtree, []
+
+        def late(path):
+            calls.append(path)
+            if len(calls) < 2:
+                raise PermissionError("in use")
+            real(path)
+        with tempfile.TemporaryDirectory() as d:
+            work = tempfile.mkdtemp(dir=d)
+            with patch.object(long_theme.shutil, "rmtree", late), patch.object(long_theme.time, "sleep", lambda s: None):
+                self.assertTrue(long_theme._remove_work(work))
+            self.assertFalse(os.path.exists(work))
+
+    def test_the_render_error_is_not_replaced_by_the_cleanup(self):
+        def held(path):
+            raise PermissionError("in use")
+        with tempfile.TemporaryDirectory() as d, patch.object(long_theme, "on_air", lambda: False), \
+                patch.object(scene_music, "generate", lambda mood, seed, path, bars: (open(path, "wb").close(), {})[1]), \
+                patch.object(long_theme.wave, "open", side_effect=lambda *a: MagicMock()), \
+                patch.object(long_theme, "_mood", lambda m: {"loudness": {}}), \
+                patch.object(long_theme.shutil, "rmtree", held), patch.object(long_theme.time, "sleep", lambda s: None):
+            theme = {"id": "t", "version": 1, "music": {"mood": "m", "targetLufs": -30, "bars": 4, "duck": {}}}
+            with self.assertRaisesRegex(RuntimeError, "render failed"):
+                with long_theme.soundtrack(theme, "rec.mkv", d, lv.ATTEMPT_PREFIX):
+                    raise RuntimeError("render failed")
 
 
 class Looks(unittest.TestCase):
