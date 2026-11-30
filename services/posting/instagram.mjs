@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { createCredentialStore } from '../event-core/streamerbot/credential.mjs';
 import { checkLimits, composeField } from './index.mjs';
 import { loopbackListener } from './oauth.mjs';
+import { pacingProblem } from './instagram-pacing.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const IG_TARGET = 'instagram-reels';
@@ -61,6 +62,7 @@ export function loadIgConfig(file = DEFAULT_IG_CONFIG) {
     if (!okInt(j[k], lo, hi)) throw new InstagramError('bad-config', `${k} must be a whole number from ${lo} to ${hi}`);
   }
   if (j.stuckContainerMs !== undefined && !okInt(j.stuckContainerMs, 60000, 86400000)) throw new InstagramError('bad-config', 'stuckContainerMs must be a whole number from 60000 to 86400000');
+  if (j.pacing !== undefined) { const bad = pacingProblem(j.pacing); if (bad) throw new InstagramError('bad-config', bad); }
   return j;
 }
 
@@ -399,7 +401,13 @@ export async function publishReel(opts) {
     if (st === 'FINISHED' || st === 'IN_PROGRESS') { containerId = opts.resumeContainer; uploaded = true; }
   }
 
-  const limit = await atStep('limit', () => publishingLimit({ ...ctx, igUserId }));
+  // 2026-11-30: the limit read only lowers what may be posted. When Meta's answer is a plain failure of the read itself
+  // (graph-error, transient, network, timeout) it is treated as unreadable: the daily count in instagram.json pacing is then
+  // the only cap. Sign-in, permission, rate and limit answers still stop the post, as before.
+  const limit = await atStep('limit', () => publishingLimit({ ...ctx, igUserId })).catch((e) => {
+    if (['graph-error', 'graph-transient', 'network-error', 'request-timeout'].includes(e?.code)) return { used: null, total: null, left: null, unreadable: true };
+    throw e;
+  });
   if (limit.left === 0) throw new InstagramError('limit-reached', `Instagram's limit of ${limit.total} posts in 24 hours is used up`);
 
   if (!uploaded) {
@@ -437,7 +445,7 @@ export async function publishReel(opts) {
     try {
       const p = await atStep('publish', () => graph(fetchImpl, 'POST', `${g}/${igUserId}/media_publish`, { params: { creation_id: containerId, access_token: token } }));
       if (typeof p?.id !== 'string' || !p.id) throw new InstagramError('publish-failed', 'no media id in the answer', { step: 'publish' });
-      return { mediaId: p.id, containerId, left: limit.left === null ? null : limit.left - 1 };
+      return { mediaId: p.id, containerId, left: limit.left === null ? null : limit.left - 1, total: limit.total };
     } catch (e) {
       if (e?.code !== 'container-not-ready') throw e;
       if (now() + wait > until) throw new InstagramError('processing-timeout', 'Instagram is still processing the video; tried again later', { step: 'publish', meta: e.meta });

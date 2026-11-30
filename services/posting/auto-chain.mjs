@@ -674,6 +674,7 @@ export function createPostChain(opts) {
   // D444: Instagram poster (null = not opted in: the chain behaves exactly as before)
   const ig = !opts.instagram ? null : createInstagramPoster({
     dataDir, flags, log, nowMs, liveBlock: () => liveBlock(outputsStatus), halted: () => halted,
+    seed: () => { const c = scheduleCfg(); return c && Number.isFinite(c.seed) ? c.seed : 0; }, // 2026-11-30: Instagram's seeded 3-6 a day
     gapMs: () => { const c = scheduleCfg(); return c && Number.isFinite(c.intervalHours) ? c.intervalHours * 60 * 60 * 1000 : null; },
     auth: opts.instagram === true || !opts.instagram.auth ? createInstagramAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } }) : opts.instagram.auth,
     ...(opts.instagram === true ? {} : { fetchImpl: opts.instagram.fetchImpl, endpoints: opts.instagram.endpoints, cfg: opts.instagram.cfg, sleep: opts.instagram.sleep }),

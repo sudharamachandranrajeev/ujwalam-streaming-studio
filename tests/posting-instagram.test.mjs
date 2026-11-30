@@ -343,7 +343,7 @@ describe('instagram queue (IP2)', async () => {
     const items = [{ id: 'a', state: 'done' }, { id: 'b', state: 'queued' }, { id: 'c', state: 'queued' }, { id: 'x', state: 'failed' }];
     const off = createInstagramPoster({ dataDir: d, flags: { isOn: () => true }, auth: { status: async () => ({ connected: false }) }, liveBlock: async () => null, nowMs: () => t });
     assert.equal(await off.sync(items, store), 0);
-    const p = createInstagramPoster({ dataDir: d, flags: { isOn: () => true }, auth: { status: async () => ({ connected: true }) }, liveBlock: async () => null, nowMs: () => t, gapMs: () => 15 * 60e3 });
+    const p = createInstagramPoster({ dataDir: d, flags: { isOn: () => true }, auth: { status: async () => ({ connected: true }) }, liveBlock: async () => null, nowMs: () => t, gapMs: () => 15 * 60e3, cfg: { ...cfg, pacing: undefined } }); // the old gap rule: no pacing block
     assert.equal(await p.sync(items, store), 2);
     const q = readInstagramStates(d);
     assert.deepEqual(Object.keys(q).sort(), ['a', 'c']);
