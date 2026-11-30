@@ -1,164 +1,449 @@
 {
   "version": 1,
-  "note": "Help topics shown in the studio (F1, the ? button, Ctrl+K). Plain words. open = 'settings:<page name>' jumps to that Settings page. verified false = written from reading the code, not yet checked by using it.",
+  "note": "Help topics shown in the studio (F1, the ? button, Ctrl+K). Plain words. open = 'settings:<page name>' jumps to that Settings page. verified true = traced against the code (evidence says how); false = not yet traced.",
   "topics": [
     {
       "id": "going-live",
       "title": "Going live and the pre-stream check",
-      "keywords": ["go live", "start stream", "broadcast", "check", "ready", "pre-stream", "on air"],
-      "body": "Click Go live in the top bar. If a YouTube output is on and you are signed in, a window first asks which stream to use: an event on your channel, a past stream, a new stream like the last one, or a new set-up. Then pick a quality for each YouTube output and click Go live again.\nBefore it starts, Ujwalam checks that the outputs, keys and devices are ready. If something is missing it says so in plain words and nothing goes out.\nEnd the stream with one click on the same button. There is no typed phrase and no \"are you sure\".\nTip: Ctrl+K and type \"go live\" does the same as the button.",
-      "related": ["outputs", "stream-keys", "troubleshoot-stutter"],
+      "keywords": [
+        "go live",
+        "start stream",
+        "broadcast",
+        "check",
+        "ready",
+        "pre-stream",
+        "on air"
+      ],
+      "body": "Click Go live in the top bar. If a YouTube output is on and you are signed in, a window called \"Go live on YouTube\" first asks which stream to use: \"Use an event on your channel\", \"Pick from your past streams\", \"New stream like the last one\" or \"Set up a new stream\". Then pick a quality for each YouTube output and click Go live in that window.\nBefore it starts, Ujwalam checks that the outputs, keys and devices are ready. If something is missing it says so in plain words and nothing goes out.\nEnd the stream with one click on the same button, which then says End stream. There is no typed phrase and no \"are you sure\".\nTip: Ctrl+K and type \"go live\" does the same as the button.",
+      "related": [
+        "outputs",
+        "stream-keys",
+        "troubleshoot-stutter"
+      ],
       "open": "settings:Stream",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: OnAirBar streamBtn \"Go live\"/\"End stream\", Store goLiveWanted, GoLiveDialog four choices and Go live button, CommandPalette \"Go live\"."
     },
     {
       "id": "outputs",
       "title": "Outputs: YouTube H and V, Twitch, Kick, Facebook, Instagram",
-      "keywords": ["output", "youtube", "twitch", "kick", "facebook", "instagram", "horizontal", "vertical", "multistream", "destination"],
-      "body": "An output is a place your stream goes. YouTube has two: H (wide, 16:9) and V (tall, 9:16). Twitch and Kick share one lower-quality wide stream. Facebook and Instagram can be added as outputs too.\nThe Outputs panel lists each output with a switch. Switch off the ones you do not want this time.\nOpen an output to change its name, quality or stream key.\nKick events (follows, subs) come through Streamer.bot, not through the output itself.",
-      "related": ["stream-keys", "going-live", "streamerbot"],
+      "keywords": [
+        "output",
+        "youtube",
+        "twitch",
+        "kick",
+        "facebook",
+        "instagram",
+        "horizontal",
+        "vertical",
+        "multistream",
+        "destination"
+      ],
+      "body": "An output is a place your stream goes. YouTube has two: H (wide, 16:9) and V (tall, 9:16). Twitch and Kick share one lower-quality wide stream. Facebook and Instagram can be added as outputs too.\nThe \"Where you go live\" panel lists each output as a card. Each card has a \"Go live here\" switch. Switch off the ones you do not want this time.\nTo add, change or delete an output, go to Settings > Stream. Click Add output, or pick an output in the list and click Edit or Delete. The Edit window has the name, canvas, resolution, bitrate and stream key.\nKick events (follows, subs) come through Streamer.bot, not through the output itself.",
+      "related": [
+        "stream-keys",
+        "going-live",
+        "streamerbot"
+      ],
       "open": "settings:Stream",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: OutputsPanel title \"Where you go live\", \"Go live here\" switch; SettingsStream Add output / Edit / Delete; OutputDialog \"Edit output\"; data/outputs/alpha-live.json (Multi rung shared by twitch and kick)."
     },
     {
       "id": "stream-keys",
       "title": "Stream keys and where they are kept",
-      "keywords": ["key", "stream key", "credential manager", "password", "secret", "paste key", "sign in"],
+      "keywords": [
+        "key",
+        "stream key",
+        "credential manager",
+        "password",
+        "secret",
+        "paste key",
+        "sign in"
+      ],
       "body": "A stream key is the secret that lets Ujwalam send video to a platform.\nUjwalam keeps keys in Windows Credential Manager. They are never written into a file, a log or a message. The screen shows only the last 4 characters.\nTo add or change one: Settings > Connections, then Paste key. For YouTube and Twitch you can sign in instead.\nNever share a key. If one leaks, make a new one on the platform and paste it again.",
-      "related": ["outputs", "going-live"],
+      "related": [
+        "outputs",
+        "going-live"
+      ],
       "open": "settings:Connections",
       "verified": true
     },
     {
       "id": "scenes-layers",
       "title": "Scenes, layers and looks",
-      "keywords": ["scene", "layer", "look", "inspector", "add", "rename", "duplicate", "source", "camera", "image", "text"],
-      "body": "A scene is one screen layout. Layers are the things in it: your game, camera, pictures, text, overlays.\nClick the + above the Scenes or Layers list to add one. Right-click a scene or layer for rename, duplicate, show or hide, and move up or down.\nEach layer has an H (wide) and a V (tall) place, so one scene serves both outputs.\nThe Look panel changes a layer's rounded corners, blur and so on. Copy look and Paste look move a look to another layer.\nEditing stops while you are live. Items are grey and say \"Not while live\".",
-      "related": ["mixer-game-sound", "going-live"],
+      "keywords": [
+        "scene",
+        "layer",
+        "look",
+        "inspector",
+        "add",
+        "rename",
+        "duplicate",
+        "source",
+        "camera",
+        "image",
+        "text"
+      ],
+      "body": "A scene is one screen layout. Layers are the things in it: your game, camera, pictures, text, overlays.\nClick the + in the Scenes or Layers panel heading to add one. Right-click a scene or layer for rename, duplicate, delete and more. A layer's menu also has show or hide, Move up, Move down, Move to top and Move to bottom.\nWhen you have both canvases, the H and V buttons in the Layers heading switch between the wide and the tall canvas.\nThe Look panel changes the selected layer's rounded corners, blur, shadow and so on. In the layer's right-click menu, Copy look and Paste look move a look to another layer.\nEditing stops while you are live. The buttons are grey and say \"Not while live\". The Look panel is the exception: while live, click Apply to send a change.",
+      "related": [
+        "mixer-game-sound",
+        "going-live"
+      ],
       "open": "settings:Editing",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: ScenesPanel/LayersPanel + buttons, SceneMenu, LayerMenu (Copy look, Paste look, Move to ...), canvasH/canvasV toggles, LookPanel Apply while live, \"Not while live\" tips."
     },
     {
       "id": "mixer-game-sound",
       "title": "Mixer, game sound and CUE",
-      "keywords": ["mixer", "audio", "volume", "mute", "cue", "headphones", "game sound", "capture card", "mic", "microphone", "no sound"],
-      "body": "The Mixer shows one strip per sound with a level meter, a volume slider, Mute and CUE.\nCUE lets you hear that one sound in your headphones, so you can check it before viewers hear it.\nFor game sound, add the capture card's audio input (Add audio, Inputs). It is heard in the headphones at once. A capture layer's own sound arrives late, so prefer the input.\nVolume, mute and CUE are saved with the project.",
-      "related": ["troubleshoot-no-game-sound", "character-voices", "spoken-chat"],
-      "verified": false
+      "keywords": [
+        "mixer",
+        "audio",
+        "volume",
+        "mute",
+        "cue",
+        "headphones",
+        "game sound",
+        "capture card",
+        "mic",
+        "microphone",
+        "no sound"
+      ],
+      "body": "The Mixer shows one strip per sound with a level meter, a volume slider, a Mute button (it then says Muted) and CUE.\nCUE lets you hear that one sound in your headphones, so you can check it before viewers hear it.\nFor game sound, add the capture card's audio input (click Add audio, then pick it under \"Inputs: mics, capture card audio, line-in\"; the best one for game sound is marked). It is heard in the headphones at once. A capture layer's own sound arrives late, so prefer the input.\nVolume, mute and CUE are saved with the project.",
+      "related": [
+        "troubleshoot-no-game-sound",
+        "character-voices",
+        "spoken-chat"
+      ],
+      "verified": true,
+      "evidence": "Traced 2026-11-30: MixerPanel strip buttons \"CUE\", \"Mute\"/\"Muted\", \"Add audio\"; AddAudioDialog group \"Inputs: mics, capture card audio, line-in\" with the \"Best for game sound\" note."
     },
     {
       "id": "character-voices",
       "title": "Character voices",
-      "keywords": ["voice", "character", "voice effect", "mic", "auto", "voice changer"],
+      "keywords": [
+        "voice",
+        "character",
+        "voice effect",
+        "mic",
+        "auto",
+        "voice changer"
+      ],
       "body": "A character voice changes your microphone to sound like a game character. It is made from your own voice on this PC.\nPick it in the Mixer: Character voice: Off, a character, or Auto.\nAuto reads the game screen. Until that step is finished, Auto keeps your voice plain.\nThe change works while you are live and fades in with no click.",
-      "related": ["mixer-game-sound"],
-      "verified": false
+      "related": [
+        "mixer-game-sound"
+      ],
+      "verified": true,
+      "evidence": "Traced 2026-11-30: MixerPanel UCombo \"Character voice\" with choices \"Character voice: Off\", one per character, \"Character voice: Auto (from the game)\"; Auto stays plain until the game-screen step (code comment)."
     },
     {
       "id": "spoken-chat",
       "title": "Spoken chat with Speaker.bot",
-      "keywords": ["speaker.bot", "spoken chat", "read aloud", "tts", "voice name", "text to speech", "chat read"],
+      "keywords": [
+        "speaker.bot",
+        "spoken chat",
+        "read aloud",
+        "tts",
+        "voice name",
+        "text to speech",
+        "chat read"
+      ],
       "body": "Spoken chat lets Speaker.bot read chat messages aloud.\nGo to Settings > Chat & bots. Switch spoken chat on, type the Speaker.bot voice name in the Voice name box (empty means its default voice), then click Test spoken chat. It says one fixed sentence.\nThe line under the switch says whether the voice is in the mixer. If it says viewers do not hear it, add the voice strip.\nMute speech silences it without turning it off.",
-      "related": ["streamerbot", "troubleshoot-chat-not-read"],
+      "related": [
+        "streamerbot",
+        "troubleshoot-chat-not-read"
+      ],
       "open": "settings:Chat & bots",
       "verified": true
     },
     {
       "id": "streamerbot",
       "title": "Streamer.bot connection",
-      "keywords": ["streamer.bot", "bots", "connect", "events", "follows", "kick", "alerts", "websocket"],
-      "body": "Streamer.bot brings in chat and events from Twitch, YouTube and Kick. Ujwalam only listens. It never changes Streamer.bot.\nOpen Settings > Chat & bots to see whether it is connected. Start Streamer.bot first, then check the status.\nIf it says not connected, check that Streamer.bot is running and its WebSocket server is switched on.",
-      "related": ["spoken-chat", "troubleshoot-chat-not-read"],
+      "keywords": [
+        "streamer.bot",
+        "bots",
+        "connect",
+        "events",
+        "follows",
+        "kick",
+        "alerts",
+        "websocket"
+      ],
+      "body": "Streamer.bot brings in chat and events from Twitch, YouTube and Kick. Ujwalam only listens. It never changes Streamer.bot.\nStart Streamer.bot first. Then open Settings > Chat & bots and click Test next to the Streamer.bot port. It says \"Connected\" or \"Not reachable\".\nIf it is not reachable, check that Streamer.bot is running and its WebSocket server is switched on, and that the port matches.",
+      "related": [
+        "spoken-chat",
+        "troubleshoot-chat-not-read"
+      ],
       "open": "settings:Chat & bots",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: SettingsChat streamerbotPort, Test button (streamerbotTest) and status text \"Connected (...)\" / \"Not reachable on ... Is it running, with its WebSocket server on?\"."
     },
     {
       "id": "clips-overview",
       "title": "How clips are made",
-      "keywords": ["clip", "clips", "moments", "match filter", "top 3", "kills", "my clips", "recording"],
+      "keywords": [
+        "clip",
+        "clips",
+        "moments",
+        "match filter",
+        "top 3",
+        "kills",
+        "my clips",
+        "recording"
+      ],
       "body": "Ujwalam reads the game screen in your recording or while you stream and finds your best moments.\nThe match filter keeps clips only from matches that went well. By default that is a top 3 finish. You can set a number of kills instead.\nEach moment is cut into a wide (H) clip and a tall (V) clip, and saved in the My clips folder.\nWhile you are live only light work runs. The clip videos are made after the stream.\nChoose when it happens (ask me, after I stop, while I record, never) in Settings > Clips. Save clip and Mark moment work any time.",
-      "related": ["reel-types", "captions", "music", "posting"],
+      "related": [
+        "reel-types",
+        "captions",
+        "music",
+        "posting"
+      ],
       "open": "settings:Clips",
       "verified": true
     },
     {
       "id": "reel-types",
       "title": "Reel types: match reel, impact play, montage, BeatDrop, Top-N countdown, long highlights",
-      "keywords": ["reel", "match reel", "impact play", "montage", "beatdrop", "countdown", "top n", "long highlights", "length", "shorts"],
-      "body": "A reel is a finished video made from clips.\nMatch reel: a whole match, every one of your kills and the result screen.\nImpact-play reel: the MVP animation through to the results page.\nKill montage: your kills joined, best streaks first.\nShort clip: one moment cut from a recording. Live clip: a moment saved while streaming.\nBeatDrop montage: cut to the music's beat, kills on the beats and the best kill on the drop. Find it in More > BeatDrop montage.\nTop-N countdown: the best moments counted down. Long highlights: a longer wide (H) video of the best parts.\nSet the shortest and longest length for each type in Settings > Clips. A reel over its longest length is split into parts. The longest is 60 seconds for now.",
-      "related": ["slow-motion-realism", "clips-overview", "captions", "music"],
+      "keywords": [
+        "reel",
+        "match reel",
+        "impact play",
+        "montage",
+        "beatdrop",
+        "countdown",
+        "top n",
+        "long highlights",
+        "length",
+        "shorts"
+      ],
+      "body": "A reel is a finished video made from clips.\nMatch reel: a whole match, every one of your kills and the result screen.\nImpact-play reel: the MVP animation through to the results page.\nKill montage: your kills joined, best streaks first.\nShort clip: one moment cut from a recording. Live clip: a moment saved while streaming.\nBeatDrop montage: cut to the music's beat, kills on the beats and the best kill on the drop. See it in the Clips menu at the top: BeatDrop montage. Turn it on or off in Settings > Clips, \"BeatDrop montage after each stream\".\nTop 5 countdown reel: your five best vertical clips counted down from number 5.\nLong highlights video: one longer wide (H) video of the best parts of a recording. Switch: \"Long highlights video after each recording\" in Settings > Clips.\nSet the shortest and longest length for the first five types in Settings > Clips, REEL LENGTH. A reel over its longest length is split into parts. The longest is 60 seconds for now.",
+      "related": [
+        "slow-motion-realism",
+        "clips-overview",
+        "captions",
+        "music"
+      ],
       "open": "settings:Clips",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: data/clip/reel-length.json labels and hints; SettingsClips REEL LENGTH and the two after-stream switches; OnAirBar clipsMenu \"BeatDrop montage...\"; flags countdown-reel."
     },
     {
       "id": "slow-motion-realism",
       "title": "Slow motion and realism looks",
-      "keywords": ["slow motion", "slow-mo", "realism", "look", "natural", "random", "first kill", "half speed", "colour"],
-      "body": "Slow motion slows the first kill to half speed for about half a second, then catches up, so the reel keeps its length. It is on by default. You can change the speed (50 to 90 percent) per reel type.\nBeatDrop montages keep their own rhythm. Reels with burned-in captions get no slow motion, so the words stay in step. Countdown reels have no slow-motion switch of their own: they keep the slow motion their clips already have.\nRealism gives a reel natural colour, glow, detail, grain and a vignette. The default is Random from the natural looks (Filmic, Cinematic, Dark cinematic, Gritty war). It can be Off, one look, or Random, per reel type.\nReels are made after the stream ends, never while you are on air, so slow motion and realism never slow your stream.\nChange all of this in Settings > Clips.",
-      "related": ["reel-types", "clips-overview"],
+      "keywords": [
+        "slow motion",
+        "slow-mo",
+        "realism",
+        "look",
+        "natural",
+        "random",
+        "first kill",
+        "half speed",
+        "colour"
+      ],
+      "body": "Slow motion slows the first kill to half speed for about half a second, then catches up, so the reel keeps its length. It is on by default. Under Slow motion in Settings > Clips, each reel type has a switch and a Slow motion speed slider (50 to 90 percent).\nBeatDrop montages keep their own rhythm. Reels with burned-in captions get no slow motion, so the words stay in step. Countdown reels have no slow-motion switch of their own: they keep the slow motion their clips already have.\nRealism gives a reel natural colour, glow, detail, grain and a vignette. The default is Random from the natural looks (Filmic, Cinematic, Dark cinematic, Gritty war). Under Realism look, each reel type can be Off, one look, or \"Random from the looks I tick\".\nReels are made after the stream ends, never while you are on air, so slow motion and realism never slow your stream.\nChange all of this in Settings > Clips.",
+      "related": [
+        "reel-types",
+        "clips-overview"
+      ],
       "open": "settings:Clips",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: SettingsClips \"Slow motion\" (switch + \"Slow motion speed\", range from host info, default 0.5-0.9) and \"Realism look\" combo (Off / Random from the looks I tick / one look)."
     },
     {
       "id": "captions",
       "title": "Captions",
-      "keywords": ["captions", "subtitles", "speech", "whisper", "words", "burned-in", "srt", "malayalam"],
-      "body": "Captions are the spoken words shown on a reel.\nThey need the speech model. If it is missing, Settings > Clips offers a download. Downloads also appear in Settings > Downloads, where you can pause, resume or cancel.\nA reel with burned-in captions keeps its cuts, so a cross fade is not used on it.",
-      "related": ["clips-overview", "music"],
+      "keywords": [
+        "captions",
+        "subtitles",
+        "speech",
+        "whisper",
+        "words",
+        "burned-in",
+        "srt",
+        "malayalam"
+      ],
+      "body": "Captions are the spoken words shown on a reel.\nThey need the speech model. If it is missing, Settings > Clips shows a SPOKEN CAPTIONS card with a Download button. Downloads also appear in Settings > Downloads, where you can Pause, Resume or Cancel.\nA reel with burned-in captions keeps its cuts, so a cross fade is not used on it.",
+      "related": [
+        "clips-overview",
+        "music"
+      ],
       "open": "settings:Downloads",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: SettingsClips \"SPOKEN CAPTIONS\" card (DownloadsList only speech-captions); DownloadsList buttons Download/Resume, Pause, Cancel; SettingsClips transition note on burned-in captions."
     },
     {
       "id": "music",
       "title": "Music for reels",
-      "keywords": ["music", "song", "beat", "soundtrack", "folder", "library", "generate", "auto-match"],
-      "body": "Reels can have music from your own folder or the built-in sources. Set the music in Settings > Clips, under the reel look ticks.\nCuts can snap a quarter second earlier to land on a beat. Clips with captions keep their cuts.\nUse only music you have the right to post.",
-      "related": ["reel-types", "captions"],
+      "keywords": [
+        "music",
+        "song",
+        "beat",
+        "soundtrack",
+        "folder",
+        "library",
+        "generate",
+        "auto-match"
+      ],
+      "body": "Reels can have music from your own folder, the free music pack, or music made on this PC. Set it in Settings > Clips, in the CLIP LOOK card: tick styles under Music, then see \"Music settings\" (Use the free music pack, Make music on this PC when nothing fits, My music folder).\n\"Put joins on the beat\" moves a cut up to a quarter second earlier to land on a beat. Clips with captions keep their cuts.\nUse only music you have the right to post.",
+      "related": [
+        "reel-types",
+        "captions"
+      ],
       "open": "settings:Clips",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: SettingsClips CLIP LOOK card, \"Music settings\", \"Use the free music pack\", \"Make music on this PC when nothing fits\", \"My music folder\", \"Put joins on the beat\" hint (quarter second)."
     },
     {
       "id": "posting",
       "title": "Posting and auto-post",
-      "keywords": ["post", "posts", "upload", "youtube shorts", "tiktok", "instagram", "reels", "approve", "auto-post", "schedule"],
-      "body": "Posts (More menu, when posting is switched on) shows a package for each clip: the video, a cover picture and text. You read, edit and approve it. This step sends nothing.\nAn approved clip can go to YouTube Shorts as a private video. It uploads only when you click Upload. Uploads are refused while you are live.\nTikTok and Instagram Reels: Ujwalam prepares the package and you upload it yourself.\nAutomatic posting is off unless you turn it on and set rules. Nothing posts by itself otherwise.",
-      "related": ["clips-overview"],
+      "keywords": [
+        "post",
+        "posts",
+        "upload",
+        "youtube shorts",
+        "tiktok",
+        "instagram",
+        "reels",
+        "approve",
+        "auto-post",
+        "schedule"
+      ],
+      "body": "Posts (More menu, once \"Posts window\" is switched on in Settings > Posting & growth) shows a package for each clip: the video, a cover picture and text. You read, edit and Save, then click Approve or Reject. This step sends nothing.\nAn approved clip can go to YouTube as a private video. It uploads only when you click \"Upload now (next free time)\". Uploads are refused while you are live. \"Check status\" shows if YouTube has finished.\nTikTok: Ujwalam prepares the package and you upload it yourself. Instagram Reels: posting is automatic only after you connect Instagram in Settings > Posting & growth.\nAutomatic posting is off unless you turn it on and set rules. Nothing posts by itself otherwise.",
+      "related": [
+        "clips-overview"
+      ],
       "open": "settings:Posting & growth",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: OnAirBar moreMenu \"Posts...\" (flag posting, default off), PostsWindow Save/Approve/Reject/\"Upload now (next free time)\"/\"Check status\", server refuses while live; flags auto-post default off; instagram-autopost needs Connect."
     },
     {
       "id": "updates",
       "title": "Updates and rollback",
-      "keywords": ["update", "upgrade", "version", "install", "repair", "roll back", "setup"],
+      "keywords": [
+        "update",
+        "upgrade",
+        "version",
+        "install",
+        "repair",
+        "roll back",
+        "setup"
+      ],
       "body": "When a newer version is ready, the top bar shows Update available. One click installs it. The new version starts the next time you open Ujwalam.\nIt refuses while you are live or recording. Stop first, then click again.\nMore > Check for updates looks now. It never checks in the background.\nYour settings are backed up before every update. To go back: Start menu > Ujwalam setup > Roll back.",
-      "related": ["going-live"],
+      "related": [
+        "going-live"
+      ],
       "verified": true
     },
     {
       "id": "troubleshoot-stutter",
       "title": "Troubleshooting: stutter or dropped frames",
-      "keywords": ["stutter", "lag", "dropped frames", "freeze", "slow", "choppy", "gpu", "cpu"],
-      "body": "1. Close other heavy programs, especially while you stream.\n2. Do not run clip work or tests while live. Clip work after a stream already runs slowly while you use the PC.\n3. Lower the quality on one output in Settings > Stream and try again.\n4. Switch effects to a lighter setting in Settings > Appearance.\nIf it keeps happening, use More > Report a problem so the details are saved.",
-      "related": ["going-live", "outputs"],
+      "keywords": [
+        "stutter",
+        "lag",
+        "dropped frames",
+        "freeze",
+        "slow",
+        "choppy",
+        "gpu",
+        "cpu"
+      ],
+      "body": "1. Close other heavy programs, especially while you stream.\n2. Do not run clip work or tests while live. Clip work pauses while you stream; you can also slow it in Settings > Clips, PROCESSING SPEED.\n3. Lower the resolution or bitrate on one output: Settings > Stream, pick it, click Edit.\n4. Switch on \"Reduce effects\" or \"High performance\" in Settings > Appearance, under EFFECTS.\nIf it keeps happening, use More > Report a problem (when it is switched on) so the details are saved.",
+      "related": [
+        "going-live",
+        "outputs"
+      ],
       "open": "settings:Stream",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: SettingsStream Edit, OutputDialog Resolution/Bitrate, SettingsAppearance EFFECTS switches \"Reduce effects\" and \"High performance\", moreMenu \"Report a problem...\" (flag report-button), PROCESSING SPEED card."
     },
     {
       "id": "troubleshoot-no-game-sound",
       "title": "Troubleshooting: no game sound",
-      "keywords": ["no sound", "no audio", "silent", "game sound", "muted", "capture card", "cue"],
-      "body": "1. In the Mixer, check the game strip is not muted and its level moves.\n2. Press CUE on that strip and listen in your headphones.\n3. If there is no strip, add the capture card's audio as an input (Add audio, Inputs).\n4. Check Windows is not sending that device to another output.",
-      "related": ["mixer-game-sound"],
-      "verified": false
+      "keywords": [
+        "no sound",
+        "no audio",
+        "silent",
+        "game sound",
+        "muted",
+        "capture card",
+        "cue"
+      ],
+      "body": "1. In the Mixer, check the game strip is not Muted and its level moves.\n2. Click CUE on that strip and listen in your headphones.\n3. If there is no strip, click Add audio and pick the capture card's audio under Inputs.\n4. Check Windows is not sending that device to another output.",
+      "related": [
+        "mixer-game-sound"
+      ],
+      "verified": true,
+      "evidence": "Traced 2026-11-30: same MixerPanel and AddAudioDialog names as the mixer topic."
     },
     {
       "id": "troubleshoot-chat-not-read",
       "title": "Troubleshooting: chat is not read aloud",
-      "keywords": ["chat not read", "no speech", "speaker.bot", "silent", "voice name", "spoken chat"],
-      "body": "1. Settings > Chat & bots: is spoken chat on, and is Mute speech off?\n2. Click Test spoken chat. If you hear nothing, Speaker.bot is not running or the voice name is wrong.\n3. Check the line under the switch: if it says the voice is not in the mixer, viewers will not hear it.\n4. Make sure Streamer.bot is connected.",
-      "related": ["spoken-chat", "streamerbot"],
+      "keywords": [
+        "chat not read",
+        "no speech",
+        "speaker.bot",
+        "silent",
+        "voice name",
+        "spoken chat"
+      ],
+      "body": "1. Settings > Chat & bots: does the switch say \"Spoken chat: on\", and does the toggle say \"Mute speech\" (not \"Speech muted\")?\n2. Click Test spoken chat. If you hear nothing, Speaker.bot is not running or the voice name is wrong.\n3. Read the line under the switch. If it says to start Speaker.bot, start it and click Add Spoken chat strip, or viewers will not hear it.\n4. Make sure Streamer.bot is connected (the Test button next to its port).",
+      "related": [
+        "spoken-chat",
+        "streamerbot"
+      ],
       "open": "settings:Chat & bots",
-      "verified": false
+      "verified": true,
+      "evidence": "Traced 2026-11-30: SettingsChat spokenChat switch text, spokenMute toggle text \"Mute speech\"/\"Speech muted\", \"Test spoken chat\", \"Add Spoken chat strip\", spokenStatus line, streamerbotTest."
+    },
+    {
+      "id": "processing-speed",
+      "title": "Clip processing speed",
+      "keywords": [
+        "processing speed",
+        "slow pc",
+        "lag while clipping",
+        "cpu",
+        "balanced",
+        "full speed",
+        "paused",
+        "battery",
+        "game full screen",
+        "clips slow"
+      ],
+      "body": "Clip work after a stream uses your processor. Settings > Clips has a card called PROCESSING SPEED to say how hard it may work.\nPick one speed: Paused, Very quiet, Quiet, Light, Balanced (the default), Steady, Fast, Very fast or Full. Each line says what it costs you, and a time estimate shows after the first clip job on this PC.\n\"While a game is full screen\" is a second pick for when you play. The default is Very quiet.\nClip work always pauses while you stream live or the laptop is on battery. It keeps 2 processor cores and 3 GB of memory free for you. When you are away it runs at Full speed by itself.",
+      "related": [
+        "clips-overview",
+        "troubleshoot-stutter"
+      ],
+      "open": "settings:Clips",
+      "verified": true,
+      "evidence": "Traced 2026-11-30: SettingsClips UCard \"PROCESSING SPEED\" (settingsSpeed radios, settingsGamingSpeed combo \"While a game is full screen\"); stage names, costs, defaults, reserve and battery hold from data/clip/speed-stages.json (D462)."
+    },
+    {
+      "id": "elements",
+      "title": "Elements: counters, social bar, labels on screen",
+      "keywords": [
+        "elements",
+        "counter",
+        "follower goal",
+        "social bar",
+        "label",
+        "sticker",
+        "ticker",
+        "lower third",
+        "move to elements",
+        "overlay",
+        "on screen"
+      ],
+      "body": "Elements are things shown over your stream: counters, a social bar, text labels, goal bars, stickers and more. They are drawn by one shared page for H and one for V, so they do not slow your scenes.\nIn the side column of the studio, the Elements box has \"Add an element\". Pick an Element type, click Choose on a style, then click Add to H, Add to V or Add to both. Preview H and Preview V open the real look in your browser.\nUnder \"On your canvases\", each element has H and V buttons, a Shown or Hidden button, Edit and Remove. In Edit, change the words, chat command, timing and rotation group, then click Save or Discard.\nOld ticker and counter layers: if you have some, the box says what will change. Click \"Move to Elements\" to replace them with elements. It does not work while you are live. Do it after the stream.\nThe Elements card on the web control page lists each element with a Shown or Hidden tick. It works while live, because scenes and layers are never touched.",
+      "related": [
+        "scenes-layers",
+        "going-live"
+      ],
+      "verified": true,
+      "evidence": "Traced 2026-11-30: ElementsPanel title \"Elements\", \"Add an element\", Add to H / Add to V / Add to both, Preview H / Preview V, \"Move to Elements\" (move-plan + move-legacy, refuses \"live-locked\"), Save/Discard; ui/index.html #elements card + ui/js/app.js renderElements (Shown/Hidden); flag elements default on."
     }
   ]
 }
