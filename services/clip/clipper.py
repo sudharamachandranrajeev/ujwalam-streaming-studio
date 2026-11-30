@@ -97,6 +97,7 @@ import clip_signals as sig  # noqa: E402
 import excitement as exc  # noqa: E402
 import clip_validate as val  # noqa: E402
 import game_pack  # noqa: E402
+import footage_ledger as fl  # noqa: E402
 import learning_capture as lcap  # noqa: E402
 import learning_mix as lmix  # noqa: E402
 import match_gate as mg  # noqa: E402
@@ -413,6 +414,77 @@ def v_recording(h_path, given=None):
     return cand if os.path.isfile(cand) else None
 
 
+# ---------------------------------------------------------------- no repeated footage (6h D1+D2, D466)
+
+def _footage_view(a, scope, run=None):
+    """The used-footage ledger as this selection sees it (footage_ledger.View), or None when the flag
+    no-repeated-footage is off or the ledger cannot be read (then the type picks exactly as before)."""
+    try:
+        return fl.view_for(resolve_data_dir(a.data_dir), run or os.path.basename(os.path.normpath(a.out)), scope)
+    except Exception as e:  # noqa: BLE001 - the ledger never stops a render
+        eprint(f"footage ledger: not read ({type(e).__name__}: {str(e)[-120:]}); picking as before")
+        return None
+
+
+def _footage_pick(view, items, kind_of, spans_of, what):
+    """footage_ledger.allocate over items (dicts with "id" and "score"); -> the kept items in their order. Each item
+    left out is printed with its reason."""
+    cfg = fl.load_config()
+    cands = [{"id": it["id"], "kind": kind_of(it), "score": it.get("score") or 0.0, "spans": spans_of(it)}
+             for it in items]
+    kept, decisions = fl.allocate(cands, view, cfg)
+    for d in decisions:
+        if not d["kept"]:
+            print(f"{what} {d['id']}: not made: {d['reason']}")
+    ids = {c["id"] for c in kept}
+    return [it for it in items if it["id"] in ids]
+
+
+def _footage_trim(view, plans, rec, w0, lim, what):
+    """Reels (montages, match reels) without their pieces already posted as short videos (hard limit). A reel whose
+    remaining footage is below its type's minimum, or has no kill left, is not made."""
+    import clip_montage as mont  # noqa: PLC0415
+    cfg = fl.load_config()
+    out = []
+    for m in plans:
+        pairs = [(p, fl.span(rec, p["start"], p["end"], w0)) for p in m["pieces"]]
+        kept = [p for p, _ in fl.trim_posted(pairs, view.posted_short, cfg)]
+        if len(kept) == len(pairs):
+            out.append(m)
+            continue
+        sec = mont._length(kept)
+        kills = sum(int(p.get("kills") or 0) for p in kept)
+        if not kept or kills == 0 or sec < float(lim["minSec"]):
+            print(f"{what}: one reel not made: {len(pairs) - len(kept)} of its {len(pairs)} piece(s) are already "
+                  f"in posted short videos")
+            continue
+
+        def _in(t, kept=kept):
+            return any(p["start"] <= t <= p["end"] for p in kept)
+        m2 = dict(m, pieces=kept, seconds=round(sec, 3), kills=kills)
+        if "peaks" in m:
+            m2["peaks"] = [t for t in m["peaks"] if _in(float(t))]
+        if "medals" in m:
+            m2["medals"] = [md for md in m["medals"] if _in(float(md["t"]))]
+        print(f"{what}: {len(pairs) - len(kept)} piece(s) already in posted short videos left out")
+        out.append(m2)
+    return out
+
+
+def _footage_record(a, scope, render_dir, doc, kind, wall0=None, plan_spans=None, partial=False):
+    """D1: the used-footage ledger from the render.json document just written. Never fails the render."""
+    try:
+        data_dir = resolve_data_dir(a.data_dir)
+        if not data_dir:
+            return
+        if wall0 is None and getattr(a, "recording", None):
+            wall0 = fl.wall_start(a.recording, getattr(a, "record_start", None))
+        fl.record_render(data_dir, os.path.basename(os.path.normpath(a.out)), scope, render_dir, doc, kind=kind,
+                         wall0=wall0, plan_spans=plan_spans, partial=partial)
+    except Exception as e:  # noqa: BLE001
+        eprint(f"footage ledger: not written ({type(e).__name__}: {str(e)[-120:]})")
+
+
 def cmd_render(a):
     ffmpeg, ffprobe = _tools(a)
     doc = load_json(os.path.join(a.out, CANDIDATES))
@@ -435,6 +507,11 @@ def cmd_render(a):
         sources["v"] = (vrec, media_info(ffprobe, vrec))
     only = {x for x in (a.only or "").split(",") if x}
     cands = [c for c in doc["candidates"] if not only or c["id"] in only]
+    view = _footage_view(a, "")  # 6h D2 (D466): no footage already posted or in another video
+    if view is not None:
+        w0 = fl.wall_start(a.recording, getattr(a, "record_start", None))
+        cands = _footage_pick(view, cands, lambda c: "short",
+                              lambda c: [fl.span(doc["recording"], c["start"], c["end"], w0)], "render")
     encoder = rnd.pick_encoder(a.encoder)
     safe = caps.safe_area(targets)
     opts = {"whisper_bin": a.whisper_bin, "whisper_model": a.whisper_model, "language": a.language}
@@ -495,12 +572,14 @@ def cmd_render(a):
         progress_line("render", n, len(cands), f"clip {c['id']} {'failed' if errors else 'done'}")
         if saved:
             safepoint_line("render", n)
-    write_json_atomic(os.path.join(a.out, RENDER), {
+    rdoc = {
         "tool": "clipper", "toolVersion": TOOL_VERSION, "createdAt": _now(), "recording": doc["recording"],
         "musicRecords": 1,  # D414: every clip entry carries "music"; a missing one is unknown (clip_publish)
         "encoder": encoder, "frame": frame, "layoutsVersion": lay_doc.get("version"),
         "seconds": round(time.monotonic() - t0, 2), "failed": failed, "clips": out_rows,
-    })
+    }
+    write_json_atomic(os.path.join(a.out, RENDER), rdoc)
+    _footage_record(a, "", a.out, rdoc, "short", partial=bool(only))  # 6h D1 (D466): the used-footage ledger
     print(f"render: {sum(len(r['files']) for r in out_rows)} file(s), {failed} failed, with {encoder}, "
           f"captions {a.captions}")
     return 0  # failures are carried into render.json; validate turns them into a non-zero exit
@@ -713,6 +792,10 @@ def cmd_live_review(a):
     retimed = _retime_live_clips(a, clips, matches_path, {p: i["duration"] for p, i in infos.items()})
     if retimed:
         print(f"live-review: {retimed} clip(s) re-cut to the recording's kills (dead time between them cut)")
+    view = _footage_view(a, "")  # 6h D2 (D466): live clips are short-form videos, first in the fill order
+    if view is not None:
+        clips = _footage_pick(view, clips, lambda c: "live-clip",
+                              lambda c: fl.row_spans(dict(c, source=os.path.basename(c["file"])), None, None), "live-review")
     lay_doc = load_config("layouts", a.layouts_file)
     frame = lay_doc["output"]
     by_id = {x["id"]: x for x in lay_doc["layouts"]}
@@ -838,12 +921,14 @@ def cmd_live_review(a):
         progress_line("review", n, len(clips), f"clip {c['id']} {'failed' if errors else 'done'}")
         if saved:
             safepoint_line("review", n)
-    write_json_atomic(os.path.join(a.out, RENDER), {
+    rdoc = {
         "tool": "clipper", "toolVersion": TOOL_VERSION, "createdAt": _now(), "recording": "live-saves",
         "musicRecords": 1,  # D414: every clip entry carries "music"; a missing one is unknown (clip_publish)
         "saves": len(rows), "encoder": encoder, "frame": frame, "layoutsVersion": lay_doc.get("version"),
         "failed": failed, "matchGate": gate_info, "clips": out_rows,
-    })
+    }
+    write_json_atomic(os.path.join(a.out, RENDER), rdoc)
+    _footage_record(a, "", a.out, rdoc, "live-clip")  # 6h D1 (D466): each row names its save file and wall start
     print(f"live-review: {len(rows)} save(s) -> {len(clips)} clip(s), {failed} failed render(s)")
     rc = 0
     if a.publish:
@@ -1287,7 +1372,20 @@ def _long_video_steps(a, lv, out):
         cfg = dict(cfg, padSec=theme["padSec"])
     matches, _ = _reel_matches(a, hits_path, info["duration"])
     tr = theme["transition"] if theme else lv.transition(data_dir, cfg, rt)
-    p = lv.plan(hits, ranking, mcfg, info["duration"], matches, cfg, tr)
+    view = _footage_view(a, lv.SUBDIR)  # 6h D2 (D466): at most 30 % from posted short videos; reused footage dropped first
+    w0 = fl.wall_start(rec, getattr(a, "record_start", None))
+    pen = cap_fn = None
+    if view is not None:
+        fcfg = fl.load_config()
+        rname = os.path.basename(rec)
+        used = fl.long_penalty(view, fcfg)
+        pen = lambda g: (float(fcfg["weights"]["score"]), float(fcfg["weights"]["overlap"]),  # noqa: E731
+                         used(fl.span(rname, g["start"], g["end"], w0)))
+        cap_fn = lambda segs: fl.long_limit(segs, lambda g: fl.span(rname, g["start"], g["end"], w0), view, fcfg)  # noqa: E731
+    p = lv.plan(hits, ranking, mcfg, info["duration"], matches, cfg, tr, penalty=pen, limit=cap_fn)
+    if p.get("droppedAsPosted"):
+        print(f"long video: {p['droppedAsPosted']} moment(s) left out: already in posted short videos (limit "
+              f"{float(fl.load_config()['limits']['longMaxPostedShortShare']) * 100:.0f} %)")
     if p["status"] != "planned":
         return p
     print(f"long video: {p['moments']} moment(s) -> {len(p['segments'])} segment(s), {p['seconds']:.0f} s, "
@@ -1386,6 +1484,9 @@ def _long_video_steps(a, lv, out):
                    "slowMotion": [{"start": g["start"], "at": g["ramp"]["at"], "factor": g["ramp"]["factor"]}
                                   for g in segs if g.get("ramp")],
                    "files": files, "errors": errors}]})
+    if ok:  # 6h D1 (D466): the used-footage ledger, from the same segments that were rendered
+        _footage_record(a, lv.SUBDIR, out, {"recording": os.path.basename(rec), "clips": [
+            {"id": lv.CLIP_ID, "kind": "long", "pieces": p["segments"], "files": files}]}, "long", wall0=w0)
     if not ok:
         return {"status": "failed", "reason": err[:200]}
     res = val.validate_file(ffmpeg, ffprobe, os.path.join(wd, lv.FILE), None, frame, {"targets": []},
@@ -2023,6 +2124,13 @@ def cmd_montage(a):
         extra = f"; {d['noReel']}" if d.get("noReel") else ""
         print(f"montage: match {m['index']} {m['start']:.0f}-{m['end']:.0f} s: {verdict} ({d['reason']}{extra})")
     deaths = rank.death_spans(hits, ranking)  # ED1: a reel never opens on a death
+    run_name = os.path.basename(os.path.normpath(a.out))
+    view = _footage_view(a, "montage", run=run_name)  # 6h D2 (D466): pieces already posted as short videos are left out
+    w0 = fl.wall_start(a.recording, getattr(a, "record_start", None)) if view is not None else None
+    if view is not None:
+        rname = os.path.basename(a.recording)
+        plans = _footage_trim(view, plans, rname, w0, lim["montage"], "montage")
+        reels = _footage_trim(view, reels, rname, w0, lim["match-reel"], "match reel")
     montage_jobs = _hook_jobs(plans, "montage", "M", lim["montage"], ex, deaths)
     reel_jobs = _hook_jobs(reels, "match-reel", "W", lim["match-reel"], ex, deaths)
     for _, r in reel_jobs:
@@ -2052,6 +2160,12 @@ def cmd_montage(a):
     if ip_on:
         print(f"montage: {len(impacts)} impact-play reel(s)")
     jobs = montage_jobs + reel_jobs + impact_jobs
+    if view is not None:  # 6h D2: one rule over every reel of the batch (fill order: match reels, then montages)
+        rname = os.path.basename(a.recording)
+        kept = _footage_pick(view, [dict(r, id=cid) for cid, r in jobs], lambda r: KIND_TYPE[r["id"][:1]],
+                             lambda r: [fl.span(rname, p["start"], p["end"], w0) for p in r["pieces"]], "montage")
+        keep_ids = {r["id"] for r in kept}
+        jobs = [(cid, r) for cid, r in jobs if cid in keep_ids]
     rows, failed = [], 0
     old_rows = []
     if getattr(a, "resume", False):  # D411: the rows of the reels an earlier run finished (kept with their decisions)
@@ -2178,6 +2292,8 @@ def cmd_montage(a):
         # of the reels not reached yet, so a stopped run never leaves a finished reel without its decisions
         _write_render(rows + [x for x in old_rows if x.get("id") not in {y["id"] for y in rows}])
     _write_render(rows)
+    _footage_record(a, "montage", out, {"recording": os.path.basename(a.recording), "clips": rows}, "montage",
+                    wall0=fl.wall_start(a.recording, getattr(a, "record_start", None)))  # 6h D1 (D466)
     # candidates.json in the montage folder makes it a clip run folder for posting (services/posting packageRun):
     # times are on the montage's own timeline (0 .. seconds); anchor = the first kill (cover frame); the source
     # recording times are in `pieces`
@@ -2568,11 +2684,21 @@ def cmd_beatdrop(a):
             "recording": os.path.basename(a.recording), "encoder": encoder, "frame": frame,
             "beatdrop": {"flag": cfg["flag"], "version": cfg["version"], "status": cfg["status"]},
             "failed": 0 if res["file"] else 1, "clips": [row]})
+        # 6h D1 (D466): the used-footage ledger from the plan that was rendered (its pieces' source spans)
+        rname = os.path.basename(a.recording)
+        _footage_record(a, "beatdrop", out, {"recording": rname, "clips": [row]}, "beatdrop", plan_spans={
+            "B1": [fl.span(rname, p["src"]["start"], p["src"]["end"], bw0) for p in pl.get("pieces") or []]})
 
+    # 6h D2 (D466): kills and moves never from posted short videos; calm shots and the deliberate reuse prefer unused,
+    # then least-used footage
+    bw0 = fl.wall_start(a.recording, getattr(a, "record_start", None))
+    bview = _footage_view(a, "beatdrop")
+    if bview is not None:
+        cfg = dict(cfg, footage=fl.beatdrop_view(bview, os.path.basename(a.recording), bw0, fl.load_config()))
     res = bd.make(a.recording, mdoc, wd, data_dir, ffmpeg, rnd.ENCODERS[encoder], rnd.AUDIO, frame=frame, style=style,
                   seed_parts=(os.path.basename(a.recording), "beatdrop"), audio_tracks=1 if info["has_audio"] else 0,
                   max_sec=a.max_sec, render_json=render_path, write_render=write_render, profile=a.profile,
-                  vertical=vertical, retake=retake)
+                  vertical=vertical, retake=retake, cfg=cfg if bview is not None else None)
     if res["status"] == bd.STOPPED_ON_AIR:  # nothing written to render.json: the job runs again once off air
         eprint(f"beatdrop B1: {bd.STOPPED_ON_AIR} ({res['reason']})")
         return EXIT_ON_AIR

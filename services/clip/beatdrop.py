@@ -103,6 +103,13 @@ class _Planner:
 
         self.offs = sorted((m for m in ms if m["kind"] in game["offBeatKinds"] and _played(st(m))),
                            key=lambda m: (-m["strength"], m["frame"]))
+        # 6h D2 (D466, footage_ledger.beatdrop_view): never a kill or move from a posted short video; the rest in
+        # overlap-penalised order (with no used footage this is the strength order above)
+        self.footage = cfg.get("footage") or None
+        if self.footage:
+            self.kills, shots, self.offs = (self._ledger_order(q) for q in (self.kills, shots, self.offs))
+            self.on_queue = (self.kills if "kill" in game["onBeatKinds"] else []) + \
+                (shots if "gunshot" in game["onBeatKinds"] else [])
         self.calm_k = sorted((st(m), m["kind"]) for m in ms if m["kind"] in game["calmKinds"])
         self.calms = [t for t, _ in self.calm_k]
         # R1 phase 6b (D455): a calm shot is gameplay only: gameplay activity within calmInMatchSec on each side of
@@ -120,6 +127,22 @@ class _Planner:
         self.song0 = 0.0
 
     # ---------------------------------------------------------------- helpers
+    def _ledger_order(self, queue):
+        """Moments outside posted footage, best gain first: ws * strength/max - wo * IoU of the moment's window with
+        used footage (ties: the queue's own order)."""
+        import footage_ledger as fl  # noqa: PLC0415
+        fv = self.footage
+        pad = float(fv["momentSec"])
+        ws, wo = float(fv["weights"]["score"]), float(fv["weights"]["overlap"])
+        keep = [m for m in queue if not fl.inside(self.st(m), fv["posted"], pad)]
+        top = max((float(m["strength"]) for m in keep), default=0.0) or 1.0
+        pos = {id(m): i for i, m in enumerate(keep)}
+
+        def g(m):
+            t = self.st(m)
+            return ws * float(m["strength"]) / top - wo * fl.window_iou(t - pad, t + pad, fv["used"])
+        return sorted(keep, key=lambda m: (-g(m), pos[id(m)]))
+
     def F(self, song_t):  # song seconds -> output frame
         return int(round((song_t - self.song0) * self.fps))
 
@@ -169,11 +192,18 @@ class _Planner:
         starts = [(max(0.0, c - 0.2), k) for c, k in self.calm_k] +             [(k * 0.5, None) for k in range(int(self.rec_len / 0.5) + 1)]
         if self.rng is not None:
             self.rng.shuffle(starts)
+        fv = self.footage
+        if fv:  # 6h D2 (D466): never posted footage; unused footage first, then the least-used (stable: the order above)
+            import footage_ledger as fl  # noqa: PLC0415
         for reuse in (False, True):
             s = speed
             while s >= sp_min - 1e-9:
                 ln = (f1 - f0) / self.fps * s
-                for a, kind in starts:
+                order = starts
+                if fv:
+                    order = sorted((x for x in starts if not fl.uses(x[0], x[0] + ln, fv["posted"])),
+                                   key=lambda x: fl.uses(x[0], x[0] + ln, fv["used"]))
+                for a, kind in order:
                     b = a + ln
                     if b <= self.rec_len - 1.0 / self.rfps and self._no_kill(a, b) and self._in_match(a, b)                             and (reuse or self._free(a, b)):
                         p = self._add(part, f0, f1, a, s, gain=self.cfg["audio"]["calmGain"], keep=[])
@@ -208,6 +238,8 @@ class _Planner:
         sp = self.cfg["speed"]
         if s < float(sp["min"]) or s > float(sp["max"]):
             return None
+        if self.footage and any(min(b, sa + post * s) > max(a, sa - pre * s) for a, b in self.footage["posted"]):
+            return None  # 6h (D466): the shot around the moment never reaches into posted footage
         return sa - pre * s, s
 
     def anchored(self, part, queue, f0, fa, f1, beat):

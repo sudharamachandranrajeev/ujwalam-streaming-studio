@@ -133,13 +133,23 @@ def video_seconds(segs, tr, batch_pieces=None):
     return total
 
 
-def fit(segs, max_sec, tr, batch_pieces=None):
+def fit(segs, max_sec, tr, batch_pieces=None, penalty=None):
     """Drops the lowest-scored segment first (ties: shorter, then later) until the video, as it is rendered (batches of
-    batch_pieces), fits max_sec. -> (kept segments in time order, dropped segments)."""
+    batch_pieces), fits max_sec. -> (kept segments in time order, dropped segments).
+    penalty (6h D2, D466; footage_ledger): seg -> (score weight, overlap weight, maxOverlap with footage short videos
+    already use); then the lowest gain = ws * score/maxScore - wo * maxOverlap goes first. With no overlap the order is
+    the score order, as without it."""
     keep = sorted(segs, key=lambda g: g["start"])
     dropped = []
+    top = max((float(g["score"]) for g in keep), default=0.0) or 1.0
+
+    def value(g):
+        if penalty is None:
+            return g["score"]
+        ws, wo, mo = penalty(g)
+        return ws * float(g["score"]) / top - wo * mo
     while keep and video_seconds(keep, tr, batch_pieces) > float(max_sec):
-        worst = min(keep, key=lambda g: (g["score"], g["end"] - g["start"], -g["start"]))
+        worst = min(keep, key=lambda g: (value(g), g["end"] - g["start"], -g["start"]))
         keep.remove(worst)
         dropped.append(worst)
     return keep, dropped
@@ -171,8 +181,10 @@ def _minutes(sec):
     return f"{m:.0f} minute{'' if round(m) == 1 else 's'}" if m >= 1 else f"{sec:.0f} seconds"
 
 
-def plan(hits, ranking, mcfg, duration, matches, cfg, tr):
-    """-> {"status": "planned", "segments", "seconds", "dropped", "moments"} or {"status": "skipped", "reason"}."""
+def plan(hits, ranking, mcfg, duration, matches, cfg, tr, penalty=None, limit=None):
+    """-> {"status": "planned", "segments", "seconds", "dropped", "moments"} or {"status": "skipped", "reason"}.
+    6h (D466): penalty -> fit(); limit(segments) -> (kept, dropped): the hard limit on footage from posted short videos,
+    applied after the fit (then the minimum length is checked again)."""
     moms = moments(hits, ranking, mcfg, duration, matches, cfg)
     if not moms:
         return {"status": "skipped", "reason": "no kills or wins were found in the recording", "moments": 0}
@@ -184,13 +196,25 @@ def plan(hits, ranking, mcfg, duration, matches, cfg, tr):
         return {"status": "skipped", "moments": len(moms), "seconds": round(total, 3),
                 "reason": f"the session had only about {_minutes(total)} of highlights; a long video needs at least "
                           f"{_minutes(lo)}"}
-    keep, dropped = fit(segs, hi - CAP_MARGIN_SEC, tr, bp)
+    keep, dropped = fit(segs, hi - CAP_MARGIN_SEC, tr, bp, penalty)
+    reused = 0
+    if limit is not None:
+        keep, out = limit(keep)
+        reused = len(out)
+        dropped = dropped + out
+        if video_seconds(keep, tr, bp) < lo:
+            return {"status": "skipped", "moments": len(moms), "seconds": round(video_seconds(keep, tr, bp), 3),
+                    "reason": f"most of the best moments are already in posted short videos; what is left fits only "
+                              f"about {_minutes(video_seconds(keep, tr, bp))} (a long video needs at least {_minutes(lo)})"}
     secs = video_seconds(keep, tr, bp)
     if secs < lo:  # cannot happen with segments shorter than the band, but never ship below the minimum
         return {"status": "skipped", "moments": len(moms), "seconds": round(secs, 3),
                 "reason": f"the best moments fit only about {_minutes(secs)}; a long video needs at least {_minutes(lo)}"}
-    return {"status": "planned", "segments": keep, "seconds": round(secs, 3), "dropped": len(dropped),
-            "moments": len(moms)}
+    out = {"status": "planned", "segments": keep, "seconds": round(secs, 3), "dropped": len(dropped),
+           "moments": len(moms)}
+    if limit is not None:
+        out["droppedAsPosted"] = reused
+    return out
 
 
 def plan_ramps(segs, spec, max_n):

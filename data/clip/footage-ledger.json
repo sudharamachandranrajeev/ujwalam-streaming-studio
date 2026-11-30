@@ -1,0 +1,31 @@
+{
+  "$comment": "No repeated footage across uploads (phase 6h D1+D2, D466 proposed; user 2026-11-30: 'the same footage must stop repeating across uploads, in 1.0'). Read by services/clip/footage_ledger.py. D1: every render records the source seconds it used (the used-footage ledger, <data dir>/clips/footage-ledger.sqlite, owned by the clip worker). D2: one selection rule for every output type: an overlap-penalised greedy pick (gain = weights.score * score (scaled 0..1 inside its type) - weights.overlap * maxOverlap (time IoU with footage already used)) in fillOrder, plus hard limits. Posted state is read (never written) from <data dir>/posting/ledger.json and posting/instagram-queue.json. Behind the flag no-repeated-footage (on by default, user-requested). Every number here is the agent's heuristic from the 2026-11-30 research note (docs/plan/2026-11-30-footage-dedup-research.md): no platform publishes a duplicate threshold.",
+  "version": "1.0.0",
+  "status": "unverified",
+  "source": "agent heuristic 2026-11-30 from docs/plan/2026-11-30-footage-dedup-research.md; user 2026-11-30 asked for the rule; values not tuned on real posts",
+  "checked": "2026-11-30",
+  "flag": "no-repeated-footage",
+  "weights": { "score": 0.7, "overlap": 0.3 },
+  "windowDays": 30,
+  "fillOrder": ["short", "live-clip", "match-reel", "impact-play", "montage", "beatdrop", "long"],
+  "shortForm": ["short", "live-clip", "match-reel", "impact-play", "montage", "beatdrop"],
+  "longForm": ["long"],
+  "limits": {
+    "$comment": "postedToleranceSec: an overlap up to this long with posted footage is padding at a cut or the 1 s resolution of the recording name stamp (live clips and full recordings are compared on the wall clock), not a repeat. sharedBlockShare: two short-form outputs sharing at least this share of the shorter one's seconds: the later one in fill order is not made. longMaxPostedShortShare: the long video takes at most this share of its seconds from posted short-form videos.",
+    "postedToleranceSec": 1.0,
+    "sharedBlockShare": 0.5,
+    "longMaxPostedShortShare": 0.3
+  },
+  "beatdrop": {
+    "$comment": "A BeatDrop kill or move is one moment: its footage window for the overlap test is momentSec on each side of the moment.",
+    "momentSec": 0.5
+  },
+  "posted": {
+    "$comment": "Which post-store states count as posted (scheduled uploads count: they will be public), and the platform of each posting target. A source second may be used once per platform; at render time the platform is not known yet, so a render avoids every platform in selectionPlatforms.",
+    "statuses": ["uploaded", "approved", "scheduled", "posted"],
+    "instagramStates": ["done"],
+    "targetPlatform": { "youtube-shorts": "youtube", "youtube-video": "youtube", "instagram": "instagram", "instagram-reels": "instagram" },
+    "selectionPlatforms": ["youtube", "instagram"]
+  },
+  "kindByIdPrefix": { "L": "live-clip", "M": "montage", "W": "match-reel", "I": "impact-play", "B": "beatdrop", "X": "long", "R": "countdown" }
+}
