@@ -23,6 +23,10 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import speed_stages  # noqa: E402 - speed stages (D462): data, estimates, job-object CPU cap
+
 # No console window on Windows (D191): every subprocess call passes **NO_WINDOW.
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 
@@ -577,14 +581,20 @@ def read_user_signals():
 
 
 class PaceGate:
-    """Duty cycle and running-time clock for one child. step(now) -> True when the child should be suspended now.
-    The caller suspends/resumes and then calls set_suspended(flag, now). run_time(now) counts only time the child ran
-    (the stall watchdog and the timeout use it, so a paced child is never killed as hung)."""
+    """Speed stage and running-time clock for one child (D462, replaces the 2026-11-27 suspend/resume duty cycle).
+    step(now) -> True when the child should be suspended now (Paused or a hold); otherwise `percent` is the CPU hard
+    cap to set on its job (speed_stages.set_cpu_cap). The caller suspends/resumes and then calls set_suspended(flag,
+    now). run_time(now) counts only time the child was not suspended (the stall watchdog and the timeout use it, so a
+    held child is never killed as hung). pacing: {"cfg": speed stages, "speed", "gaming", "read"}; `offset` is the
+    reserved-room watcher's steps below the chosen stage."""
 
-    def __init__(self, cfg, read_signals=read_user_signals, t0=0.0):
-        self.cfg, self.read_signals = cfg, read_signals
+    def __init__(self, pacing, t0=0.0, cores=None):
+        self.cfg, self.read_signals = pacing["cfg"], pacing.get("read") or read_user_signals
+        self.speed = pacing.get("speed") or self.cfg["defaultStage"]
+        self.gaming = pacing.get("gaming") or self.cfg["defaultGamingStage"]
+        self.cores = cores or os.cpu_count() or 1
         self.t0, self.suspended, self.susp_since, self.susp_total = t0, False, None, 0.0
-        self.pace, self.phase_end = None, None
+        self.pace, self.chosen, self.percent, self.offset = None, None, None, 0
 
     def run_time(self, now):
         held = (now - self.susp_since) if self.suspended and self.susp_since is not None else 0.0
@@ -597,37 +607,32 @@ class PaceGate:
             self.susp_total += now - self.susp_since
             self.suspended, self.susp_since = False, None
 
-    def step(self, now):
+    def step(self, now=None):
         try:
-            pace = choose_pace(self.read_signals(), self.cfg)
-        except Exception:  # noqa: BLE001 - a signal that cannot be read never stops the job
-            pace = "gentle"
-        if pace != self.pace:
-            self.pace = pace
-            self.phase_end = now + self.cfg["runSec"] if pace == "gentle" else None
-        if pace == "full":
-            return False
-        if pace != "gentle":
+            chosen = speed_stages.choose_stage(self.read_signals(), self.cfg, self.speed, self.gaming)
+        except Exception:  # noqa: BLE001 - a signal that cannot be read never stops the job: the chosen speed
+            st = speed_stages.stage_by_id(self.cfg, self.speed)
+            chosen = self.speed if st and st["cpuPercent"] > 0 else "hold-paused"
+        self.chosen = chosen
+        if chosen in speed_stages.HOLDS:
+            self.pace, self.percent = chosen, 0.0
             return True
-        if self.cfg["pauseSec"] <= 0:
-            return False
-        if now >= self.phase_end:  # flip phase: running -> paused for pauseSec, paused -> running for runSec
-            want = not self.suspended
-            self.phase_end = now + (self.cfg["pauseSec"] if want else self.cfg["runSec"])
-            return want
-        return self.suspended
+        self.pace = speed_stages.step_down(self.cfg, chosen, -self.offset) if self.offset else chosen
+        self.percent = speed_stages.effective_percent(self.cfg, self.pace, self.cores)
+        return False
 
-    def next_wake(self, now):
-        """Seconds until the next phase flip (gentle), else None."""
-        return None if self.phase_end is None else max(0.0, self.phase_end - now)
+    def next_wake(self, now):  # no duty cycle any more (kept for the run_tool loop)
+        return None
 
 
-_PACING = None  # the pacing config while enabled (enable_pacing), else None
-_LAST_PACE = None  # the last pace written (one ujwalam-pace line per change, not per child)
+_PACING = None  # {"cfg", "speed", "gaming"} while enabled (enable_pacing), else None
+_LAST_PACE = None  # the last pace line written (one ujwalam-pace line per change, not per child)
+_RUN_STATS = {"cpuSec": 0.0, "peakPrivateMB": 0.0, "diskMB": 0.0, "t0": None}  # this clipper run's children
 
 
 def pacing_on(data_dir):
-    """Settings > Clips "Go easy while I use the PC": <data>/settings.json clips.goEasy, on when unset or invalid."""
+    """The old "Go easy while I use the PC" switch (clips.goEasy, 2026-11-27). Superseded by the speed stages (D462):
+    kept for old settings files; enable_pacing no longer reads it."""
     if not data_dir:
         return True
     try:
@@ -639,23 +644,105 @@ def pacing_on(data_dir):
     return v if isinstance(v, bool) else True
 
 
-def enable_pacing(data_dir, path=PACING_FILE):
-    """Post-stream jobs only (clipper.py main): run_tool paces its children from now on when the user's switch is on.
-    Windows only. -> True when pacing is on."""
+def enable_pacing(data_dir, path=None):
+    """Post-stream jobs only (clipper.py main): run_tool runs its children at the user's speed stage from now on
+    (Settings > Clips "Processing speed", D462; on by default). Windows only; bad stage data = not paced (said on
+    stderr). -> True when pacing is on."""
     global _PACING
-    _PACING = pacing_config(path) if os.name == "nt" and pacing_on(data_dir) else None
-    return _PACING is not None
+    _PACING = None
+    if os.name != "nt":
+        return False
+    try:
+        cfg = speed_stages.load_stages(path or speed_stages.STAGES_FILE)
+    except speed_stages.StageError as e:
+        print(f"clipper: {e}; running without speed stages", file=sys.stderr, flush=True)
+        return False
+    sp, gs = speed_stages.user_choice(cfg, data_dir) if data_dir else (cfg["defaultStage"], cfg["defaultGamingStage"])
+    _PACING = {"cfg": cfg, "speed": sp, "gaming": gs}
+    _RUN_STATS.update(cpuSec=0.0, peakPrivateMB=0.0, diskMB=0.0, t0=time.monotonic())
+    return True
 
 
-def pace_line(pace):
-    """ujwalam-pace {"pace":"<pace>"} on stderr (the studio shows it in plain words on the task). Once per change."""
+def pace_line(pace, percent=None, note=None, cfg=None):
+    """ujwalam-pace {"pace":"<stage id or hold>","cpu":<percent>,"note":"..."} on stderr (the studio shows it in
+    plain words on the task). Once per change."""
     global _LAST_PACE
-    if pace not in PACES or pace == _LAST_PACE:
+    known = pace in PACES or pace in speed_stages.HOLDS or (cfg is not None and speed_stages.stage_by_id(cfg, pace))
+    if not known:
         return None
-    _LAST_PACE = pace
-    line = PACE_PREFIX + json.dumps({"pace": pace}, separators=(",", ":"))
+    body = {"pace": pace}
+    if percent is not None:
+        body["cpu"] = round(float(percent))
+    if note:
+        body["note"] = str(note)[:200]
+    line = PACE_PREFIX + json.dumps(body, separators=(",", ":"))
+    if line == _LAST_PACE:
+        return None
+    _LAST_PACE = line
     print(line, file=sys.stderr, flush=True)
     return line
+
+
+def speed_preflight(data_dir, job_type, out_dir=None, live=False):
+    """Before a post-stream job: the estimate for the chosen stage from this PC's history and the bottleneck warnings
+    (plain words on the task). -> the note written, or None when not paced or nothing to say."""
+    if _PACING is None:
+        return None
+    cfg, sp = _PACING["cfg"], _PACING["speed"]
+    peaks = speed_stages.read_history(data_dir).get("types", {}).get(job_type, {}) if data_dir else {}
+    cores = os.cpu_count() or 1
+    parts = []
+    if peaks.get("cpuSecPerJob"):
+        parts.append(speed_stages.estimate_line(cfg, sp, peaks["cpuSecPerJob"], cores))
+    probe = speed_stages.probe_system(out_dir, live, vram=bool(peaks.get("peakVramMB")))
+    warn, suggest = speed_stages.predict_bottlenecks(probe, peaks, cfg, sp)
+    parts += [w["text"] for w in warn]
+    if suggest:
+        parts.append(f"Try {speed_stages.stage_by_id(cfg, suggest)['name']}.")
+    note = " ".join(p for p in parts if p) or None
+    if note:
+        pace_line(sp, speed_stages.effective_percent(cfg, sp, cores), note, cfg)
+    return note
+
+
+def record_run(data_dir, job_type, out_sec=None):
+    """After a post-stream job: this run's children's CPU seconds, peak memory and bytes written go into the speed
+    history (estimates for next time). No-op when not paced or nothing ran."""
+    if _PACING is None or not data_dir or _RUN_STATS["cpuSec"] <= 0:
+        return None
+    wall = time.monotonic() - _RUN_STATS["t0"] if _RUN_STATS["t0"] else None
+    try:
+        return speed_stages.record_job(data_dir, job_type, {"cpuSec": _RUN_STATS["cpuSec"], "wallSec": wall, "outSec": out_sec,
+                                                            "peakPrivateMB": _RUN_STATS["peakPrivateMB"],
+                                                            "diskMB": _RUN_STATS["diskMB"]})
+    except OSError:
+        return None
+
+
+_APP_MEM = {}  # pid -> [(t, MB)]: the studio and host, sampled read-only while clip work runs (D462 memory watch)
+
+
+def watch_app_memory(now, cfg, pids=None, read=None):
+    """Samples the studio and host processes (by exe path, read only) and says on stderr when one keeps growing.
+    -> the pids flagged this time."""
+    flagged = []
+    read = read or speed_stages.private_mb
+    for pid in (pids if pids is not None else speed_stages.app_pids()):
+        mb = read(pid)
+        if not mb:
+            continue
+        s = _APP_MEM.setdefault(pid, [])
+        s.append((now, mb))
+        del s[:-cfg["memory"]["leakSamples"] * 4]
+        if speed_stages.looks_like_leak(s, cfg):
+            flagged.append(pid)
+            print(f"clipper: Ujwalam process {pid} memory keeps rising ({mb:.0f} MB now): likely a leak",
+                  file=sys.stderr, flush=True)
+            s.clear()
+    return flagged
+
+
+MEMORY_RC = -5  # run_tool: the child passed its job's memory limit and was ended (retried once at a slower stage)
 
 
 def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=2.0, setup_sec=300.0, stop=None,
@@ -677,14 +764,18 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
     Elsewhere the child gets its own session and the group is killed, also after the child's normal exit, so no
     descendant outlives run_tool. timeout: a child that finishes after the deadline counts as timed out.
 
-    pacing (2026-11-27): None = as enable_pacing set it (post-stream jobs), False = never, or {"cfg": pacing_config(),
-    "read": callable -> signals} (tests). While paced the child is suspended and resumed (Windows only); the stall
-    watchdog and timeout count only its running time; stop() still wins; the child is always resumed before any kill."""
+    pacing (2026-11-27, speed stages D462): None = as enable_pacing set it (post-stream jobs), False = never, or
+    {"cfg": speed_stages.load_stages(), "speed", "gaming", "read": callable -> signals, "sample"?: callable -> room
+    sample, "memLimit"?: bytes} (tests). While paced (Windows only) the child's job has a CPU hard cap at the stage's
+    share (changed live), a memory limit (over it: MEMORY_RC, retried once a stage slower) and the child runs in
+    Efficiency mode; Paused and holds suspend it. The stall watchdog and timeout count only its running time; stop()
+    still wins; the child is always resumed before any kill."""
     import tempfile  # noqa: PLC0415
     if pacing is None:
-        pacing = {"cfg": _PACING, "read": read_user_signals} if _PACING is not None else False
+        pacing = dict(_PACING, read=read_user_signals) if _PACING is not None else False
     if pacing and os.name != "nt":
         pacing = False
+    stats = None
     path = None if watch is None or not stall_sec else (watch if os.path.isabs(watch) or not cwd else os.path.join(cwd, watch))
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:  # files, not pipes: no pipe can fill and block
         nt = os.name == "nt"
@@ -701,6 +792,11 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                 p.kill()
                 p.wait()
                 return subprocess.CompletedProcess(argv, NO_JOB_RC, "", "no process job (Windows refused it): not run")
+            if pacing:  # D462: memory limit and Efficiency mode before the child runs a single instruction
+                mem_limit = pacing.get("memLimit") or speed_stages.job_memory_limit(
+                    pacing["cfg"], int((speed_stages.ram_mb()[1] or 0) * 1048576))
+                speed_stages.set_job_memory_limit(job, mem_limit)
+                speed_stages.eco_qos(p._handle)
             if not _resume(p._handle):
                 end_job(job)
                 if p.poll() is None:
@@ -716,13 +812,57 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                 except OSError:
                     pass
 
-        gate = PaceGate(pacing["cfg"], pacing["read"], t0=time.monotonic()) if pacing else None
+        gate = PaceGate(pacing, t0=time.monotonic()) if pacing else None
+        cfg = pacing["cfg"] if pacing else None
+        cores = os.cpu_count() or 1
+        watcher = speed_stages.RoomWatcher(cfg, cores) if pacing else None
+        meter = speed_stages.CpuMeter() if pacing else None
+        mem = {"samples": [], "next": 0.0, "room": 0.0, "note": None, "applied": None}
 
         def set_pace(want, now):
-            if gate is None or want == gate.suspended or p.poll() is not None:
+            if gate is None or p.poll() is not None:
+                return
+            if not want and gate.percent != mem["applied"]:  # the CPU hard cap changes live (D462)
+                if speed_stages.set_cpu_cap(job, gate.percent):
+                    mem["applied"] = gate.percent
+            if want == gate.suspended:
                 return
             if (_suspend if want else _resume)(p._handle):
                 gate.set_suspended(want, now)
+
+        def watch_room(now):
+            """Reserved room (every 5 s) and memory (every sampleSec): steps the stage down/up, flags steady growth."""
+            if gate is None or gate.suspended:
+                return
+            if now >= mem["room"]:
+                mem["room"] = now + 5.0
+                s = pacing["sample"]() if pacing.get("sample") else None
+                if s is None:
+                    free, _t = speed_stages.ram_mb()
+                    busy = meter.busy_cores(cores)
+                    jc = (gate.percent or 0.0) * cores / 100.0
+                    s = {"freeRamMB": free, "otherBusyCores": None if busy is None else max(0.0, busy - jc), "jobCores": jc}
+                most = max(0, speed_stages.stage_index(cfg, gate.chosen) -
+                           next(i for i, x in enumerate(cfg["stages"]) if x["cpuPercent"] > 0))
+                off, why = watcher.step(s, now, most)
+                gate.offset = off
+                if why == "raised":
+                    mem["note"] = None
+                elif why:
+                    gate.step(now)
+                    mem["note"] = f"Slowed to {speed_stages.stage_by_id(cfg, gate.pace)['name']}: {speed_stages.ROOM_TEXT[why]}"
+            if now >= mem["next"]:
+                mem["next"] = now + cfg["memory"]["sampleSec"]
+                mb = sum(x for x in (speed_stages.private_mb(pid) for pid in speed_stages.job_pids(job)) if x)
+                if mb:
+                    _RUN_STATS["peakPrivateMB"] = max(_RUN_STATS["peakPrivateMB"], mb)
+                    mem["samples"].append((now, mb))
+                    if speed_stages.looks_like_leak(mem["samples"], cfg):
+                        print(f"clipper: memory of {os.path.basename(str(argv[0]))} keeps rising "
+                              f"({speed_stages.slope_mb_per_min(mem['samples'][-cfg['memory']['leakSamples']:]):.0f} MB/min): "
+                              "likely a leak", file=sys.stderr, flush=True)
+                        mem["samples"].clear()
+                watch_app_memory(now, cfg)
 
         def kill():
             if gate is not None and gate.suspended:
@@ -745,7 +885,7 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         size, stalled, grew, stopped = -1, False, False, False
         if gate is not None:
             set_pace(gate.step(time.monotonic()), time.monotonic())
-            pace_line(gate.pace)
+            pace_line(gate.pace, gate.percent, None, cfg)
         try:
             while True:
                 wait = poll_sec if timeout is None else max(0.0, min(poll_sec, t0 + timeout - clock()))
@@ -765,7 +905,9 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     break
                 if gate is not None:
                     set_pace(gate.step(time.monotonic()), time.monotonic())
-                    pace_line(gate.pace)
+                    watch_room(time.monotonic())
+                    set_pace(gate.suspended, time.monotonic())
+                    pace_line(gate.pace, gate.percent, mem["note"], cfg)
                 now = clock()
                 if path is not None:
                     try:
@@ -787,6 +929,11 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         finally:
             if p.poll() is None:
                 kill()
+            stats = speed_stages.job_stats(job) if pacing else None
+            if stats:
+                _RUN_STATS["cpuSec"] += stats["cpuSec"]
+                _RUN_STATS["diskMB"] += stats["writeMB"]
+                _RUN_STATS["peakPrivateMB"] = max(_RUN_STATS["peakPrivateMB"], stats["peakJobMB"])
             try:
                 end_job(job)  # also ends anything the child left behind after it exited
             except OSError:
@@ -802,6 +949,19 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         stopped, out = True, ""
     if stopped:
         return subprocess.CompletedProcess(argv, STOPPED_RC, "", err + "\nstopped: on air")
+    # D462: a child that ran into its job's memory limit failed an allocation and ended; retried once a stage slower
+    if not stalled and p.returncode != 0 and stats and stats["limitMB"] and stats["peakJobMB"] >= 0.97 * stats["limitMB"]:
+        msg = f"\nmemory limit reached ({stats['limitMB'] / 1024:.1f} GB): the job was ended"
+        if not pacing.get("retried"):
+            slower = speed_stages.step_down(cfg, gate.pace if gate.pace in [s["id"] for s in cfg["stages"]] else gate.speed, 1)
+            print(f"clipper: memory limit reached; trying once more at {speed_stages.stage_by_id(cfg, slower)['name']}",
+                  file=sys.stderr, flush=True)
+            r = run_tool(argv, cwd=cwd, timeout=timeout, watch=watch, stall_sec=stall_sec, poll_sec=poll_sec,
+                         setup_sec=setup_sec, stop=stop, pacing=dict(pacing, speed=slower, retried=True))
+            if r.returncode != MEMORY_RC:
+                return r
+            err, msg = r.stderr, ""
+        return subprocess.CompletedProcess(argv, MEMORY_RC, out, err + msg)
     if stalled:
         return subprocess.CompletedProcess(argv, STALLED_RC, out,
                                            err + f"\nstalled: no output for {stall_sec:g} s; stopped")

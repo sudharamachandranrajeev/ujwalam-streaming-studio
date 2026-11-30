@@ -110,6 +110,18 @@ User's answers (2026-11-29):
 - Done when: tests pass, and after the stream one rendered reel per type is checked by eye (slow moment on the kill,
   look applied once, ≤ 3 flashes/s).
 
+## Phase 6e — Staged processing speed (user, 2026-11-29: option B of `2026-11-29-staged-processing-speed.md`, D462)
+
+- Settings > Clips "Processing speed": the user picks how hard post-stream clip work may use the PC (stages as data in
+  `data/clip/speed-stages.json`: Paused, Very quiet … Very fast; Full only while away), with the cost line and a time
+  estimate from this PC's own history next to each stage, and a separate speed for while a game is full screen.
+- Windows job-object CPU hard cap plus Efficiency mode replace the suspend/resume duty cycle; live and battery still hold.
+- Bottleneck warnings before a job (memory, graphics memory, disk, encoder busy), reserved room (2 cores, 3 GB) with
+  automatic step-down, memory watch (steady growth flagged) and a per-job memory limit with one retry a stage slower.
+- Done when: unit tests pass (stage data, estimates, bottlenecks, room watcher, leak slope, real job-object cap and
+  memory limit), and one real post-stream job runs at Balanced while the user plays, with the game smooth and the
+  estimate within reason.
+
 ## Phase 7 — Release 1.0
 
 - Version 1.0.0 in the release files, changelog in plain words, README updated (install first).

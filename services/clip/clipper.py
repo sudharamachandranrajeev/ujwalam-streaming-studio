@@ -105,8 +105,8 @@ import music_library as mlib  # noqa: E402
 from clip_common import (  # noqa: E402
     CLIP_DATA, EXIT_FLAG_OFF, EXIT_NOT_STARTED, EXIT_ON_AIR, FLAG, PROFILE_FILE, ClipError, check_out_dir, clips_allowed, contain_children, corpus_dir,
     HeavyJobLock, enable_pacing, end_tree_when_parent_gone, ensure_provenance_since, eprint, find_tool, flag_on, load_config,
-    load_json, lower_own_priority, match_gate_settings, media_info, on_air, progress_line, resolve_data_dir, run_tool,
-    safepoint_line, write_json_atomic,
+    load_json, lower_own_priority, match_gate_settings, media_info, on_air, progress_line, record_run, resolve_data_dir, run_tool,
+    safepoint_line, speed_preflight, write_json_atomic,
 )
 
 TOOL_VERSION = 1
@@ -2827,10 +2827,16 @@ def main(argv=None):
             a.out = os.path.abspath(a.out)
             check_out_dir(a.out, corpus_dir())
         lower_own_priority(background_io=True)  # post-stream job: the user's clicks come first (2026-11-26)
-        enable_pacing(data_dir)  # 2026-11-27: children go easy while the user is at the PC (Settings > Clips)
+        # speed stages (D462, Settings > Clips "Processing speed"): CPU cap, estimate and bottleneck warnings, history
+        job_type = getattr(getattr(a, "fn", None), "__name__", "job").removeprefix("cmd_")
+        if enable_pacing(data_dir):
+            speed_preflight(data_dir, job_type, getattr(a, "out", None))
         contain_children()  # ffmpeg and other children end with this process, however it ends (D311 proposed)
         end_tree_when_parent_gone()  # started by Ujwalam: ends with it, ffmpeg children included (D311 proposed)
-        return a.fn(a)
+        rc = a.fn(a)
+        if rc in (0, None):
+            record_run(data_dir, job_type)
+        return rc
     except ClipError as e:
         eprint(f"clipper: {e}")
         return 1
