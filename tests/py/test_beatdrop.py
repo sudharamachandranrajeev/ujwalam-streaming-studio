@@ -1132,6 +1132,7 @@ class EffectFlashTests(unittest.TestCase):
                 out.append((a[:h].mean(), ch[0].mean(), ch[1].mean()))
         return out
 
+    @unittest.skipUnless(np is not None and HAVE_TOOLS, "numpy/PyAV, ffmpeg or node missing")
     def test_footage_smooth_renders_every_frame_with_true_colour(self):
         """D461: footage-smooth rendered on real moving colour pixels keeps every frame and its colour. With
         `tmix=...:enable=` ffmpeg 8.1 dropped frames and turned the window into green garbage (U and V near 20 instead

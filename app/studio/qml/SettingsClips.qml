@@ -693,7 +693,7 @@ Column {
                 Words { text: "Slow motion speed"; anchors.verticalCenter: parent.verticalCenter; color: sm.v.on ? Theme.c.text : Theme.c.muted }
                 UValueSlider {
                     objectName: "slowSpeed_" + sm.modelData.t
-                    width: 220
+                    width: 190
                     enabled: sm.v.on === true
                     opacity: enabled ? 1 : 0.5
                     label: sm.modelData.title + " slow motion speed"

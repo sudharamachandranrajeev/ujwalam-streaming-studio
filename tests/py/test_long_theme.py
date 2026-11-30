@@ -103,7 +103,9 @@ class Theme(unittest.TestCase):
             self.assertIn("xfade=transition=slideleft", " ".join(renders[0]))
             for argv, ass in zip(renders, cards):
                 g = " ".join(argv)
-                self.assertRegex(g, r"colorbalance=[^\[]*:pl=1,format=yuv420p\[", "graded picture back to 4:2:0")
+                # the theme's grade, or the D459 default realism look (clip_realism: its chain ends in yuv420p)
+                self.assertRegex(g, r"(colorbalance=[^\[]*:pl=1|format=yuv444p[^\[]*),format=yuv420p\[",
+                                 "graded picture back to 4:2:0")
                 self.assertIn("alimiter=", g)
                 self.assertIn(":latency=1,", g, "no look-ahead delay at the batch joins")
                 self.assertIn("[aout1]", argv)
