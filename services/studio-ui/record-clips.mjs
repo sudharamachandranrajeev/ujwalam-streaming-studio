@@ -35,6 +35,7 @@ import path from 'node:path';
 import { PARENT_PIPE_ENV } from '../common/parent-pipe.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
 import { clipsFolder, readSettings, writeSettings } from './user-settings.mjs';
+import { stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, NEXT_START, ackTaskControls, clipJobTaskId, listTaskControls, pushLogEvent, removeTaskFile, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
 import { CLEANUP_FLAG, appendJobRecord, fileIdentity, runRecordingCleanup } from './recording-cleanup.mjs';
@@ -242,7 +243,7 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
     // D406: the long highlights video of the H recording, its own job after the clip job, in the same run folder (the
     // clip job's detector hits are reused). H only; the clipper checks the flag itself and writes <out>/long/long.json.
     if (typeof job.h !== 'string' || !job.h || !exists(job.h)) return { spec: null, reason: 'the stream recording is missing' };
-    argv.push('long', '--threads', '4', '--encoder', 'h264_nvenc', '--recording', job.h, ...projOf(), '--publish', outRoot, '--out', out);
+    argv.push('long', '--threads', speedThreads(dataDir), '--encoder', 'h264_nvenc', '--recording', job.h, ...projOf(), '--publish', outRoot, '--out', out);
     return { spec: { exe: t.py, argv, out, folder: outRoot }, reason: null };
   }
   // The recording is the H canvas, not clean game footage: the project's game layer tells the detectors where the game
@@ -257,7 +258,7 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
     // Match gate on the "while" path (D304 proposed): the stream's own H recording, when there is one, gives the
     // matches (detect + segment in live-review); saves in skipped matches are dropped. Without it every save is kept.
     if (typeof job.h === 'string' && job.h && exists(job.h)) {
-      argv.push('--recording', job.h, '--threads', '4', ...proj);
+      argv.push('--recording', job.h, '--threads', speedThreads(dataDir), ...proj);
       // D322 proposed: the kill montages and match reels of the stream's recording, cut from its V recording, after
       // the short clips. --drop-used-saves still deletes only the live clipper's replay saves, never the recordings.
       if (typeof job.v === 'string' && job.v && exists(job.v)) argv.push('--v-recording', job.v, '--montage');
@@ -265,7 +266,7 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
     argv.push('--encoder', 'h264_nvenc', '--publish', outRoot, '--drop-used-saves', '--out', out);
   } else {
     if (!job.h) return { spec: null, reason: 'there is no recording to make clips from' };
-    argv.push('run', '--detect', '--threads', '4', '--encoder', 'h264_nvenc', '--recording', job.h, ...proj);
+    argv.push('run', '--detect', '--threads', speedThreads(dataDir), '--encoder', 'h264_nvenc', '--recording', job.h, ...proj);
     if (job.v) argv.push('--v-recording', job.v, '--montage');
     const db = path.join(dataDir, 'event-core.db');
     if (exists(db)) argv.push('--chat-db', db);
@@ -374,16 +375,37 @@ export function parseSafepoint(line) {
 }
 // Job pacing (2026-11-27, clip_common.pace_line): `ujwalam-pace {"pace":"<pace>"}` when the clip work changes pace;
 // shown on the running task in plain words.
-const PACE_RE = /^ujwalam-pace (\{.{1,80}\})$/;
+/** --threads for the clipper: the chosen speed stage's threads (D462; the job's CPU cap does the limiting). */
+export function speedThreads(dataDir) {
+  let sp = null;
+  try { sp = readSettings(dataDir).clips?.speed ?? null; } catch { sp = null; }
+  return String(stageThreads(sp));
+}
+// Speed stages (D462): the pace is a stage id of data/clip/speed-stages.json or a hold, with an optional plain-words
+// note (the time estimate, a bottleneck warning, or "Slowed to Light: the PC is short of memory").
+const PACE_RE = /^ujwalam-pace (\{.{1,400}\})$/;
 export const PACE_TEXT = Object.freeze({ full: 'Full speed (you are away)', gentle: 'Going slowly while you use the PC',
   'hold-fullscreen': 'Paused while a game is full screen', 'hold-presentation': 'Paused while you present',
-  'hold-busy': 'Paused while a full-screen app runs', 'hold-battery': 'Paused on battery' });
-/** One clipper stderr line -> the pace id when it is a pace line, else null. */
-export function parsePace(line) {
+  'hold-busy': 'Paused while a full-screen app runs', 'hold-battery': 'Paused on battery',
+  'hold-paused': 'Paused: Processing speed is set to Paused in Settings > Clips' });
+/** The plain words for a pace id (a hold, an old pace or a speed stage), or null. */
+export function paceText(pace) {
+  return Object.hasOwn(PACE_TEXT, pace) ? PACE_TEXT[pace] : stagePaceText(pace);
+}
+function paceJson(line) {
   const m = typeof line === 'string' ? PACE_RE.exec(line.trim()) : null;
   if (!m) return null;
   let j; try { j = JSON.parse(m[1]); } catch { return null; }
-  return j && Object.hasOwn(PACE_TEXT, j.pace) ? j.pace : null;
+  return j && typeof j.pace === 'string' && paceText(j.pace) ? j : null;
+}
+/** One clipper stderr line -> the pace id when it is a pace line, else null. */
+export function parsePace(line) {
+  return paceJson(line)?.pace ?? null;
+}
+/** One pace line -> its note (estimate, warning, slow-down reason) or null. */
+export function parsePaceNote(line) {
+  const n = paceJson(line)?.note;
+  return typeof n === 'string' && n ? n.slice(0, 200) : null;
 }
 /** Is this safe point one where this job may be ended for a pause? */
 export function isSafePoint(sp, job) {
@@ -527,7 +549,8 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       return { ...base, title: j.type === 'beatdrop' ? beatdropTitle(j) : `${STAGE_TITLE[st]} ${nm}`, state: 'running', stage: st, done: p?.done ?? null, total: p?.total ?? null, note: p?.note ?? null,
         ...(p?.note ? {} : { note: j.captionsOk === false ? CAPTIONS_SKIPPED : null }),
         // job pacing: slow or paused shows over the progress note; full speed only when there is no other note
-        ...(j.pace && j.pace !== 'full' ? { note: PACE_TEXT[j.pace] } : j.pace === 'full' && !p?.note && j.captionsOk !== false ? { note: PACE_TEXT.full } : {}),
+        ...(j.pace && j.pace !== 'full' && j.pace !== 'gentle' && j.paceNote ? { note: `${paceText(j.pace)}. ${j.paceNote}` }
+          : j.pace && j.pace !== 'full' ? { note: paceText(j.pace) } : j.pace === 'full' && !p?.note && j.captionsOk !== false ? { note: PACE_TEXT.full } : {}),
         ...(j.pauseAt ? { note: 'Pausing at the next safe point' } : {}),
         stages: jobStages(j), ...words, ...(j.pace?.startsWith('hold') ? { measured: false } : {}), activeAt: j.activeAt ?? null, progressAt: j.progressAt ?? null, parts: partsOf(p ? st : null) };
     }
@@ -698,7 +721,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         const p = parseProgress(line);
         const sp = p ? null : parseSafepoint(line);
         const pc = p || sp ? null : parsePace(line);
-        if (pc) { job.pace = pc; job.progressAt = now(); if (writeOk) writeTasks(); continue; } // held: never called stuck
+        if (pc) { job.pace = pc; job.paceNote = parsePaceNote(line); job.progressAt = now(); if (writeOk) writeTasks(); continue; } // held: never called stuck
         if (p) {
           progress = p; job.progressAt = now();
           pushLogEvent(job.logEvents ??= [], { type: 'progress', stage: p.stage, done: p.done, total: p.total });

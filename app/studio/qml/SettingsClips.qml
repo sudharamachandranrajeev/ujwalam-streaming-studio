@@ -15,6 +15,8 @@ Column {
     readonly property var reelInfo: box.info.reelLengths || {}
     readonly property var hookInfo: box.info.reelHooks || {}
     readonly property var clipsState: box.info.clips || {}
+    readonly property var speedInfo: box.info.speed || {}
+    readonly property var speedStages: speedInfo.stages || []
 
     component Words: Text {
         color: Theme.c.text
@@ -89,15 +91,6 @@ Column {
     UCard {
         title: "AFTER EACH STREAM OR RECORDING"
         objectName: "settingsAfterEach"
-        // job pacing (2026-11-27): settings.json clips.goEasy, on by default (services/clip/clip_common.py run_tool)
-        USwitch {
-            objectName: "settingsGoEasy"
-            width: parent.width
-            text: "Go easy while I use the PC"
-            hint: "Clip work after a stream runs slowly while you use the PC, pauses while a game is full screen or the laptop is on battery, and runs at full speed when you are away."
-            checked: cp.d.goEasy === true
-            onToggled: cp.box.set("goEasy", checked)
-        }
         FeatureSwitch {
             box: cp.box; fid: "beatdrop"
             text: "BeatDrop montage after each stream"
@@ -112,6 +105,56 @@ Column {
             box: cp.box; fid: "delete-processed-recordings"
             text: "Delete a recording once all its clips are made"
             hint: "Permanently deletes a full recording from your recordings folder once every clip and video from it is made and reviewed. Frees disk space; the recording cannot be brought back."
+        }
+    }
+
+    // Speed stages (D462): settings.json clips.speed / clips.gamingSpeed, stages from data/clip/speed-stages.json via
+    // GET ui/api/settings `speed` (each with its cost line and a time estimate from this PC's history). Replaces the
+    // 2026-11-27 "Go easy while I use the PC" switch. Every row is always shown: picking one never moves the layout.
+    UCard {
+        title: "PROCESSING SPEED"
+        objectName: "settingsSpeed"
+        visible: cp.speedStages.length > 0
+        Quiet {
+            text: "How hard clip work after a stream may use this PC while you are at it. It always pauses while you stream live or the laptop is on battery, keeps 2 processor cores and 3 GB of memory free for you, and runs at Full speed by itself while you are away."
+        }
+        Column {
+            width: parent.width
+            spacing: Theme.sp.xs
+            Repeater {
+                model: cp.speedStages.filter(s => s.pickable)
+                delegate: Column {
+                    id: sr
+                    required property var modelData
+                    width: parent.width
+                    spacing: 2
+                    URadio {
+                        objectName: "settingsSpeed_" + sr.modelData.id
+                        width: parent.width
+                        text: sr.modelData.name + (sr.modelData.estimate ? "  ·  " + sr.modelData.estimate : "")
+                        checked: cp.d.speed === sr.modelData.id
+                        onClicked: cp.box.set("speed", sr.modelData.id)
+                    }
+                    Quiet {
+                        leftPadding: 26
+                        text: sr.modelData.cost
+                    }
+                }
+            }
+        }
+        Quiet {
+            objectName: "settingsSpeedBasis"
+            text: (cp.speedInfo.basis ? "Times are for one clip job of the usual size, measured on this PC."
+                                      : "Times appear here after the first clip job on this PC.")
+        }
+        Words { text: "While a game is full screen:" }
+        UCombo {
+            objectName: "settingsGamingSpeed"
+            width: Math.min(parent.width, 520)
+            label: "While a game is full screen"
+            model: cp.speedStages.filter(s => s.pickable).map(s => ({ value: s.id, text: s.id === "paused" ? "Paused (wait until the game closes)" : s.name }))
+            currentIndex: Math.max(0, cp.speedStages.filter(s => s.pickable).findIndex(s => s.id === cp.d.gamingSpeed))
+            onChose: (v) => cp.box.set("gamingSpeed", v)
         }
     }
 

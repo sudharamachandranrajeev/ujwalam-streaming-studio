@@ -181,6 +181,9 @@ Dialog {
             recordLive: c.recordLive !== false,
             hadGoEasy: c.goEasy !== undefined, // job pacing (2026-11-27): on unless set off
             goEasy: c.goEasy !== false,
+            // speed stages (D462): the stage ids; absent = the data file's defaults (Balanced, Very quiet)
+            speed: typeof c.speed === "string" ? c.speed : ((info.speed || {}).defaultStage || "balanced"),
+            gamingSpeed: typeof c.gamingSpeed === "string" ? c.gamingSpeed : ((info.speed || {}).defaultGamingStage || "very-quiet"),
             hadGate: c.matchGate !== undefined,
             top3: gate.top3 !== undefined ? gate.top3 === true : true,
             killsN: kills > 0 ? kills : -1,
@@ -308,7 +311,7 @@ Dialog {
     function transMsNow(d) { return kindRange(d.transKind) ? d.transMs : 0 }
     function isDirty() {
         const d = draft, s = start;
-        for (const k of ["recording", "live", "recordLive", "goEasy", "top3", "theme", "effects", "motion", "snap", "transKind"])
+        for (const k of ["recording", "live", "recordLive", "goEasy", "speed", "gamingSpeed", "top3", "theme", "effects", "motion", "snap", "transKind"])
             if (d[k] !== s[k]) return true;
         if ((d.killsOn ? d.kills : -1) !== s.killsN) return true;
         if (!same(d.reel, s.reel) || !same(d.hooks, s.hooks) || !same(d.look, s.look) || !same(d.reelStyles, s.reelStyles) || !same(d.montageMusic, s.montageMusic) || !same(d.realismLooks, s.realismLooks) || !same(d.slowMotion, s.slowMotion)) return true;
@@ -325,6 +328,8 @@ Dialog {
         if (s.hadGate || d.top3 !== s.top3 || kills !== s.killsN) clips.matchGate = { top3: d.top3, minKills: kills > 0 ? kills : null };
         if (s.hadRecordLive || d.recordLive !== s.recordLive) clips.recordLive = d.recordLive;
         if (s.hadGoEasy || d.goEasy !== s.goEasy) clips.goEasy = d.goEasy;
+        if (d.speed !== s.speed) clips.speed = d.speed; // speed stages (D462)
+        if (d.gamingSpeed !== s.gamingSpeed) clips.gamingSpeed = d.gamingSpeed;
         const reel = {};
         for (const id in d.reel) if (!same(d.reel[id], s.reel[id])) reel[id] = { minSec: d.reel[id].lo, maxSec: d.reel[id].hi };
         if (Object.keys(reel).length) clips.reelLengths = reel;
@@ -987,8 +992,8 @@ Dialog {
             reelTransition: k ? { kind: k.id, label: k.label, ms: transMsNow(draft), msEnabled: !!r, min: r ? r.min : 0, max: r ? r.max : 0 } : null,
             recordLive: { on: draft.recordLive, text: "Record while live", visible: page === "Clips",
                 hint: "Records the stream (H and V) to your recordings folder so reels can be made after it ends. Uses about 10 GB per hour." },
-            goEasy: { on: draft.goEasy, text: "Go easy while I use the PC", visible: page === "Clips",
-                hint: "Clip work after a stream runs slowly while you use the PC, pauses while a game is full screen or the laptop is on battery, and runs at full speed when you are away." },
+            speed: { value: draft.speed, gaming: draft.gamingSpeed, visible: page === "Clips" && ((info.speed || {}).stages || []).length > 0,
+                stages: ((info.speed || {}).stages || []).filter(s => s.pickable).map(s => s.name + (s.estimate ? ": " + s.estimate : "")) }, // D462
             snap: draft.snap, unsavedOpen: unsaved.opened, guide: guide, streamPage: streamPg.active ? streamPg.probe() : null,
             transitionsPage: transPg.active ? transPg.probe() : null,
             postingPage: postPg.active ? postPg.probe() : null,
@@ -1047,6 +1052,9 @@ Dialog {
         case "settings-motion": if (!motionChoices.some(m => m.value === p[1])) return false; set("motion", p[1]); return true;
         case "settings-record-live": set("recordLive", on(p[1])); return true;
         case "settings-go-easy": set("goEasy", on(p[1])); return true;
+        case "settings-speed": case "settings-gaming-speed": // speed stages (D462): settings-speed:<stage id>
+            if (!((info.speed || {}).stages || []).some(s => s.pickable && s.id === p[1])) return false;
+            set(p[0] === "settings-speed" ? "speed" : "gamingSpeed", p[1]); return true;
         case "settings-snap": set("snap", on(p[1])); return true;
         case "settings-theme": if (!Theme.themes().some(t => t.id === p[1])) return false; pickTheme(p[1]); return true;
         case "settings-reduce-effects": if (draft.effects === "performance") return false; setReduce(on(p[1])); return true;
