@@ -537,6 +537,9 @@
     var postingOn = (list || []).some(function (f) { return f.id === 'posting' && f.on; });
     $('btn-posts').hidden = !postingOn;
     if (!postingOn) $('posts').hidden = true;
+    var elementsOn = (list || []).some(function (f) { return f.id === 'elements' && f.on; }); // E4: Shown / Hidden per element
+    $('elements').hidden = !elementsOn;
+    if (elementsOn) loadElements(); else clear($('element-list'));
     var botsOn = (list || []).some(function (f) { return f.id === 'bot-manager' && f.on; });
     $('bots').hidden = !botsOn;
     if (botsOn) loadBots(); else clear($('bot-list'));
@@ -624,6 +627,26 @@
     });
     setText($('bot-note'), 'Stop only ends a bot that Ujwalam started; if it does not close in time it is force-closed, so save your bot changes first.');
   }
+  // ---- Elements card (flag `elements`, E4, D463): each element Shown or Hidden on the click, also while live ----
+  // Only the element's own on/off changes (instances file); scenes and layers are never touched, so this is safe on air.
+  function renderElements(rows) {
+    var ul = $('element-list'); clear(ul);
+    (rows || []).forEach(function (e) {
+      var cb = el('input', { type: 'checkbox', id: 'element-' + e.id, 'aria-label': (e.name || e.id) + ' shown' });
+      cb.checked = e.enabled !== false;
+      var state = el('span', { class: 'muted', text: cb.checked ? ' Shown' : ' Hidden' });
+      cb.addEventListener('change', function () {
+        var want = cb.checked;
+        cb.checked = !want; // the box follows the server, not the click
+        guard(Api.elementShow(e.id, want).then(function () { return loadElements(); }));
+      });
+      var where = (e.canvases || []).join(' + ');
+      ul.appendChild(el('li', { class: 'row flag-row' }, [el('span', { class: 'name', text: e.name || e.id }), el('span', { class: 'muted', text: where ? ' (' + where + ')' : '' }), el('label', null, [cb, state])]));
+    });
+    setText($('element-note'), rows && rows.length ? 'Tick to show an element on stream, untick to hide it. Works while live.' : 'No elements yet: add them in the studio Elements box.');
+  }
+  function loadElements() { return Api.elements().then(function (r) { renderElements(r.elements); }).catch(function (e) { setText($('element-note'), 'Elements: ' + (e.message || 'error')); }); }
+
   function loadBots() { return Api.bots().then(function (r) { renderBots(r.bots); }).catch(function (e) { setText($('bot-note'), 'Bots: ' + (e.message || 'error')); }); }
 
   // ---- Report button (flag `report-button`, D199) ----
