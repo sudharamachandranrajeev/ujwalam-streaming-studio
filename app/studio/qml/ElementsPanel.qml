@@ -331,7 +331,8 @@ UPanel {
                 }
             }
         }
-        Row {
+        Flow {
+            width: body.width
             spacing: Theme.sp.s
             UButton { id: addH; objectName: "elementsAddH"; text: "Add to H"; enabled: panel.addPreset !== ""; onClicked: panel.add(["H"]) }
             UButton { id: addV; objectName: "elementsAddV"; text: "Add to V"; enabled: panel.addPreset !== ""; onClicked: panel.add(["V"]) }
@@ -377,7 +378,8 @@ UPanel {
         }
 
         // ---- preview ----
-        Row {
+        Flow {
+            width: body.width
             spacing: Theme.sp.s
             UButton { objectName: "elementsPreviewH"; text: "Preview H"; enabled: panel.previewUrls !== null; onClicked: panel.openPreview("H") }
             UButton { objectName: "elementsPreviewV"; text: "Preview V"; enabled: panel.previewUrls !== null; onClicked: panel.openPreview("V") }
@@ -407,7 +409,8 @@ UPanel {
                     font.family: Theme.family
                     font.pixelSize: Theme.ty.small
                 }
-                Row {
+                Flow {
+                    width: row.width
                     spacing: Theme.sp.s
                     UToggle { checkable: false; text: "H"; checked: row.el.canvases.indexOf("H") >= 0; onClicked: panel.setCanvases(row.el, (row.el.canvases.indexOf("H") >= 0 ? [] : ["H"]).concat(row.el.canvases.filter((c) => c === "V"))) }
                     UToggle { checkable: false; text: "V"; checked: row.el.canvases.indexOf("V") >= 0; onClicked: panel.setCanvases(row.el, row.el.canvases.filter((c) => c === "H").concat(row.el.canvases.indexOf("V") >= 0 ? [] : ["V"])) }

@@ -31,6 +31,8 @@ export const REPO_DIRS = Object.freeze([
   'services/bots', 'services/common', 'services/event-core', 'services/flags', 'services/learning', 'services/outputs', 'services/overlay-server', 'services/platform-connect', 'services/posting', 'services/project', 'services/studio-ui',
   'services/scene-builder', // studio-ui's scene builder routes import read.mjs and build.mjs (flag scene-builder)
   'services/supervisor', // launch.mjs imports the LU3 swap fronts and slots (D337)
+  'services/elements', // overlay-server, the host overlay child and studio-ui's Elements routes import it (D463)
+  'services/voice', // studio-ui's voice routes import voices.mjs
   'services/local-model', // posting's AI text, cover and rewrite run the local model through runner.mjs (D443 T1-T4)
   'ui', 'registry', 'tools/diag',
 ]);
@@ -82,7 +84,7 @@ export const REPO_FILES = Object.freeze([
   'data/effects/guards.json', 'data/effects/flash-measurements.json',
   'data/moderation/blocklist.json', 'data/moderation/blocklist.schema.json',
   'data/overlays/feed-scopes.json',
-  'data/outputs/alpha-live.json', 'data/outputs/alpha-practice.json', 'data/outputs/guard/live-test-budget.json', 'data/outputs/addons/instagram-live.json', 'data/outputs/addons/facebook-live.json',
+  'data/outputs/alpha-live.json', 'data/outputs/alpha-practice.json', 'data/outputs/guard/live-test-budget.json', 'data/outputs/guard/lag-pause.json', 'data/outputs/addons/instagram-live.json', 'data/outputs/addons/facebook-live.json',
   'data/posting/templates.json', 'data/posting/limits.json',
   'data/posting/instagram.json', // D444 Instagram Reels autopost (services/posting/instagram.mjs)
   'data/posting/post-text-library.json', // 2026-11-27 reach text library (services/posting/reach-text.mjs)
