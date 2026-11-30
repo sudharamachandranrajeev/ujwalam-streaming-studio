@@ -193,14 +193,18 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
       if (a.error) return { error: a.error };
       made = a.elements.map((e) => e.id);
     }
-    if (await notLive() !== true) { if (made.length) undoInstances(made); return { error: 'live-locked' }; }
+    const ok2 = await notLive();
+    if (ok2 !== true) { if (made.length) undoInstances(made); return { error: ok2 === null ? 'host-unavailable' : 'live-locked' }; }
     try { saveProject(file, r.project); } catch { if (made.length) undoInstances(made); return { error: 'save-failed' }; }
     projectSync.reload();
     let later = 0;
-    for (const x of r.removed) await host.call('layers.remove', { scene: x.scene, layer: x.layer }).catch(() => { later += 1; });
-    for (const x of r.added) {
-      try { await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: x.scene, layer: x.layer })); } catch { later += 1; }
-    }
+    // live may have started during the save: the host scenes are then left alone; the file applies at the next start
+    if (await notLive() === true) {
+      for (const x of r.removed) await host.call('layers.remove', { scene: x.scene, layer: x.layer }).catch(() => { later += 1; });
+      for (const x of r.added) {
+        try { await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: x.scene, layer: x.layer })); } catch { later += 1; }
+      }
+    } else later = r.removed.length + r.added.length;
     return { ok: true, sentence: r.sentence, removed: r.removed.length, added: r.added.length, elements: made.length, browser: r.browser,
       skipped: r.skipped, ...(copy ? { backup: path.basename(copy) } : {}), ...(later ? { note: 'Saved. Some layers change in the studio after the next start.' } : {}) };
   }),

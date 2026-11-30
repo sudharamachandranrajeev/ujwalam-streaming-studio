@@ -383,7 +383,11 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
       if (time === null) { skipped += 1; continue; }
       Object.assign(el, { label: time.label, time: time.text });
     } else if (kind === 'ticker') {
-      el.items = r.params.messages.map((text) => ({ text }));
+      // E6: a ticker with platforms scrolls the profile handles (as the old social ticker did); none known: not drawn
+      if (Array.isArray(r.params.platforms)) {
+        el.items = r.params.platforms.filter((pl2) => handles[pl2]).map((pl2) => ({ text: handles[pl2], platform: pl2 }));
+        if (!el.items.length) { skipped += 1; continue; }
+      } else el.items = r.params.messages.map((text) => ({ text }));
       el.mode = r.params.mode ?? 'scroll';
       el.speed = r.params.speedPxPerSec ?? 90;
       if (el.mode === 'rotate') el.style = { ...el.style, layout: 'rotate' };
@@ -484,8 +488,9 @@ export const elementsQuery = (canvasId) => `canvas=${String(canvasId).toLowerCas
  * ensureElementsLayers(doc, sceneId, canvases) -> { project, added: [layer] } with the project overlay entry for the
  * element page and one browser layer per asked canvas ("Elements H", "Elements V") on top of the scene, each placed on
  * its own canvas only at full size. The input is never changed; a layer that is already there is not added again.
+ * at (optional): layer index to insert at instead of on top.
  */
-export function ensureElementsLayers(doc, sceneId, canvases, newId) {
+export function ensureElementsLayers(doc, sceneId, canvases, newId, at = null) {
   const project = structuredClone(doc);
   const scene = project.scenes.find((s) => s.id === sceneId);
   if (!scene) return { error: 'unknown-scene' };
@@ -502,7 +507,9 @@ export function ensureElementsLayers(doc, sceneId, canvases, newId) {
     const layer = { id: newId('elements'), type: 'browser', name: `Elements ${c.toUpperCase()}`,
       source: { overlay: ov.id, query: q, width: cdef.width, height: cdef.height },
       placements: { [c]: { visible: true, x: 0, y: 0, width: cdef.width, height: cdef.height } } };
-    scene.layers.push(layer);
+    // at: index to insert at (E6: where the old layers sat, so the z order stays); default on top
+    if (Number.isInteger(at) && at >= 0 && at <= scene.layers.length) scene.layers.splice(at + added.length, 0, layer);
+    else scene.layers.push(layer);
     added.push(layer);
   }
   return { project, added };

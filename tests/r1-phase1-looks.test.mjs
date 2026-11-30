@@ -112,7 +112,7 @@ test('backupProjectFile: a copy in projects/_old/ before the merge', () => {
   writeFileSync(f, '{"x":1}');
   const b = backupProjectFile(f, 'before-look-merge');
   assert.equal(path.dirname(b), path.join(d, '_old'));
-  assert.match(path.basename(b), /^alpha\.project\.before-look-merge-\d{8}T\d{6}\.json$/);
+  assert.match(path.basename(b), /^alpha\.project\.before-look-merge-\d{8}T\d{9}(-\d+)?\.json$/);
   assert.equal(readFileSync(b, 'utf8'), '{"x":1}');
   assert.equal(readdirSync(path.join(d, '_old')).length, 1);
 });
@@ -159,7 +159,7 @@ test('server: scenes.mergeLooks saves the merged project and says what is left w
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(calls.filter((c) => c === 'scenes.remove').length, 2, 'every removal is tried');
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).scenes.length, 1, 'the merged project is saved');
-    assert.match(r.body.note, /^Merged and saved, but the studio engine did not remove 1 look copy yet; restart Ujwalam to finish\. Backup: p\.project\.before-look-merge-\d{8}T\d{6}\.json in projects\/_old\.$/);
+    assert.match(r.body.note, /^Merged and saved, but the studio engine did not remove 1 look copy yet; restart Ujwalam to finish\. Backup: p\.project\.before-look-merge-\d{8}T\d{9}(-\d+)?\.json in projects\/_old\.$/);
     assert.ok(existsSync(path.join(dir, '_old', r.body.backup)));
   } finally { await srv.close(); }
 });

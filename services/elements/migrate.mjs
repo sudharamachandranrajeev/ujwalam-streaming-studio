@@ -13,16 +13,29 @@
 //                                                 sentence } | { error }
 //     The input is never changed. Runs only on the user's click (the elements move route); the caller backs up the
 //     project file first and writes the instances.
-// Handles are never written: the social bar reads them from the local profile at render time (D463 #8). The test
-// broadcast and the effect pages are not moved (they have their own timing and flags).
-import { ELEMENTS_OVERLAY, PLATFORMS, ensureElementsLayers, elementsQuery } from './index.mjs';
+// Handles are never written: the scrolling ticker element reads them from the local profile at render time (D463 #8).
+// The test broadcast and the effect pages are not moved (they have their own timing and flags).
+// Refused (sentence names the scene) when a scene left as is already has an Elements layer: the shared instances would
+// appear there unasked.
+import { ELEMENTS_OVERLAY, PLATFORMS, ensureElementsLayers, elementsQuery, loadCatalogue, resolveParams } from './index.mjs';
 
 export const LEGACY_PAGES = Object.freeze({ 'social-ticker/index.html': 'social-ticker', 'ujwalam-counter/index.html': 'counter' });
-export const TICKER_PRESET = 'element-social-mono-line';
+export const TICKER_PRESET = 'element-ticker-social';
 export const COUNTER_PRESET = 'element-counter-single-plain';
 const COUNTERS = new Set(['followers', 'subscribers']);
 const COUNTER_PLATFORMS = new Set(['twitch', 'youtube', 'kick']);
 const r4 = (n) => Math.round(n * 10000) / 10000;
+const r2 = (n) => Math.round(n * 100) / 100;
+let CAT = null;
+/** Nominal drawn height (canvas px at scale 1) of a preset: one line of text plus its padding. An estimate, UNVERIFIED. */
+function nominalHeight(fn, preset) {
+  CAT ??= loadCatalogue();
+  const r = resolveParams(CAT, { id: 'el-nominal0', function: fn, preset, canvases: ['H'], placements: { H: { x: 0, y: 0, anchor: 'tl', scale: 1 } } });
+  const s = r.params?.style ?? {};
+  return (s.sizePx ?? 36) * 1.35 + 2 * (s.padY ?? 6);
+}
+/** Scale that keeps the old layer's height, inside the instance schema's 0.25..4. */
+export const scaleFor = (oldHeight, fn, preset) => r2(Math.min(4, Math.max(0.25, oldHeight / nominalHeight(fn, preset))));
 
 function legacyKinds(doc) {
   const m = new Map();
@@ -58,13 +71,15 @@ export function draftFor(x, canvasDef) {
     if (label) item.label = label;
     if (noun) item.noun = noun;
     return { function: 'element-counter-row', preset: COUNTER_PRESET, canvases: [C], name: String(x.layer.name ?? 'Counter').slice(0, 80),
-      enabled: p.visible !== false, placements: { [C]: { x: r4(p.x / W), y: r4(p.y / H), anchor: 'tl', scale: 1 } }, overrides: { items: [item] } };
+      enabled: p.visible !== false, placements: { [C]: { x: r4(p.x / W), y: r4(p.y / H), anchor: 'tl', scale: scaleFor(p.height, 'element-counter-row', COUNTER_PRESET) } }, overrides: { items: [item] } };
   }
-  // social ticker: the platforms its query named (the values are ignored: handles come from the profile)
-  const platforms = PLATFORMS.filter((pl) => (q.get(pl) ?? '').trim());
-  return { function: 'element-social-bar', preset: TICKER_PRESET, canvases: [C], name: String(x.layer.name ?? 'Social ticker').slice(0, 80),
-    enabled: p.visible !== false, placements: { [C]: { x: r4((p.x + p.width / 2) / W), y: r4((p.y + p.height) / H), anchor: 'bc', scale: 1 } },
-    ...(platforms.length ? { overrides: { platforms } } : {}) };
+  // social ticker -> the scrolling ticker element showing the handles of the platforms its query named (the values are
+  // ignored: handles come from the profile at render time)
+  const named = PLATFORMS.filter((pl) => (q.get(pl) ?? '').trim());
+  const platforms = named.length ? named : ['twitch', 'youtube', 'kick', 'discord'];
+  return { function: 'element-ticker', preset: TICKER_PRESET, canvases: [C], name: String(x.layer.name ?? 'Social ticker').slice(0, 80),
+    enabled: p.visible !== false, placements: { [C]: { x: r4(p.x / W), y: r4((p.y + p.height) / H), anchor: 'bl', scale: scaleFor(p.height, 'element-ticker', TICKER_PRESET) } },
+    overrides: { platforms } };
 }
 
 const browserCount = (doc) => doc.scenes.reduce((s, x) => s + x.layers.filter((l) => l.type === 'browser').length, 0);
@@ -102,6 +117,13 @@ export function planLegacyMove(doc, instances = { elements: [] }) {
   const canvasesUsed = [...new Set(elements.map((e) => e.canvases[0].toLowerCase()))];
   let after = browserCount(doc);
   const ovId = (doc.overlays ?? []).find((o) => o.file?.base === 'overlays' && o.file?.rel === ELEMENTS_OVERLAY)?.id;
+  // a scene that is not moved but already has an Elements layer would show the new shared elements unasked: refuse
+  const moved = new Set(scenes.map((s) => s.id));
+  const blocker = ovId && doc.scenes.find((s) => !moved.has(s.id) && s.layers.some((l) => l.type === 'browser' && l.source?.overlay === ovId && canvasesUsed.some((c) => l.source?.query === elementsQuery(c))));
+  if (blocker) {
+    return { ...empty, skipped: [...skipped, { id: blocker.id, name: blocker.name, why: 'has-elements-layer' }],
+      sentence: `Nothing moved: scene ${blocker.name} keeps its own layout but already has an Elements layer, so the moved elements would show there too. Remove that layer or match the layouts first.` };
+  }
   for (const sc of scenes) {
     const s = doc.scenes.find((x) => x.id === sc.id);
     after -= sc.layers.length;
@@ -109,7 +131,7 @@ export function planLegacyMove(doc, instances = { elements: [] }) {
   }
   const n = scenes.reduce((t, s) => t + s.layers.length, 0);
   const sentence = `Replaces ${n} old ticker and counter layer${n === 1 ? '' : 's'} in ${scenes.length} scene${scenes.length === 1 ? '' : 's'} with ${fresh.length} element${fresh.length === 1 ? '' : 's'} on the shared Elements layer`
-    + ` (${canvasesUsed.map((c) => c.toUpperCase()).join(' and ')}), at the same spots. The ticker becomes a still social bar. Browser layers: ${browserCount(doc)} before, ${after} after. A backup of the project is kept.`
+    + ` (${canvasesUsed.map((c) => c.toUpperCase()).join(' and ')}), at the same spots and sizes. The ticker keeps scrolling your handles. Browser layers: ${browserCount(doc)} before, ${after} after. A backup of the project is kept.`
     + (skipped.length ? ` ${skipped.length} scene${skipped.length === 1 ? ' is' : 's are'} left as is (a different layout).` : '');
   return { scenes, skipped, elements: fresh, sentence, browser: { before: browserCount(doc), after } };
 }
@@ -123,9 +145,10 @@ export function moveLegacyLayers(doc, newId, instances = { elements: [] }) {
   for (const sc of plan.scenes) {
     const ids = new Set(sc.layers.map((l) => l.id));
     const s = project.scenes.find((x) => x.id === sc.id);
+    const at = s.layers.findIndex((l) => ids.has(l.id)); // the Elements layers go where the lowest old layer sat
     s.layers = s.layers.filter((l) => !ids.has(l.id));
     for (const id of ids) removed.push({ scene: sc.id, layer: id });
-    const r = ensureElementsLayers(project, sc.id, canvases, newId);
+    const r = ensureElementsLayers(project, sc.id, canvases, newId, at);
     if (r.error) return { error: r.error };
     project = r.project;
     for (const l of r.added) added.push({ scene: sc.id, layer: l.id });

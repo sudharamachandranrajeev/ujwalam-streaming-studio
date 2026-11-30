@@ -287,9 +287,11 @@ export const allLooks = (dataDir) => loadLooks(LOOKS_DIR, typeof dataDir === 'st
 export function backupProjectFile(file, why) {
   const dir = path.join(path.dirname(file), '_old');
   mkdirSync(dir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
-  const out = path.join(dir, `${path.basename(file, '.json')}.${why}-${stamp}.json`);
-  writeFileSync(out, readFileSync(file));
+  // milliseconds in the stamp, plus a counter: two backups in one moment never overwrite each other (wx)
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('.', '').replace(/Z$/, '');
+  let out = path.join(dir, `${path.basename(file, '.json')}.${why}-${stamp}.json`);
+  for (let i = 2; existsSync(out); i++) out = path.join(dir, `${path.basename(file, '.json')}.${why}-${stamp}-${i}.json`);
+  writeFileSync(out, readFileSync(file), { flag: 'wx' });
   return out;
 }
 // D459: every edit type, and the default a type with nothing saved gets (data/clip/reel-edit-defaults.json)

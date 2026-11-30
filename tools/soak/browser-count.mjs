@@ -12,7 +12,6 @@
 // --static prints only the browser-layer counts of the project (no host start; safe next to a running studio).
 // Like the other soak tools it refuses to start while Meld Studio, an installed Ujwalam or a clip job runs.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadProject } from '../../services/project/store.mjs';
@@ -75,7 +74,8 @@ export async function main(argv = process.argv.slice(2)) {
   const check = (name, pass, detail) => { result.checks.push({ name, pass: !!pass, ...(detail === undefined ? {} : { detail }) }); log(pass ? 'PASS' : 'FAIL', name); };
   if (!preflight({ log, check })) return 4;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const workDir = a.workDir ?? path.join(os.tmpdir(), 'ujwalam-browsers', `${a.label}-${stamp}`);
+  // never the system Temp folder (wiped regularly): the scratch folder under C:\AI, or UJWALAM_SCRATCH
+  const workDir = a.workDir ?? path.join(process.env.UJWALAM_SCRATCH || 'C:\\AI\\Claude\\_data\\Ujwalam\\scratch', 'browser-count', `${a.label}-${stamp}`);
   const runDir = path.join(workDir, 'run'); const coreDir = path.join(runDir, 'core'); const hostData = path.join(runDir, 'host');
   const recvDir = path.join(workDir, 'media', 'recv'); const recordingsDir = path.join(workDir, 'media', 'recordings'); const feedbackDir = path.join(workDir, 'media', 'feedback');
   for (const d of [coreDir, hostData, recvDir, recordingsDir, feedbackDir]) mkdirSync(d, { recursive: true });
@@ -84,12 +84,15 @@ export async function main(argv = process.argv.slice(2)) {
   if (prep.elements.length) createInstanceStore({ dataDir: coreDir }).addPlaced(prep.elements);
   const st = await startStack({ runDir, coreDir, hostData, recvDir, recordingsDir, feedbackDir, log, check, profile: path.join(process.cwd(), 'data', 'profile.local.json'), projectFile });
   if (!st) { result.notes = ['the stack did not start']; return finish(1); }
-  await sleep(a.settle * 1000);
-  const tree = (await treeOf(st.host.pid)) ?? [];
-  const b = tree.filter((p) => /^obs-browser-page/i.test(p.name));
-  result.browsers = { count: b.length, privMB: Math.round(b.reduce((s, p) => s + p.privMB, 0)), wsMB: Math.round(b.reduce((s, p) => s + p.wsMB, 0)) };
-  log(`browser processes: ${b.length} (${result.browsers.privMB} MB private)`);
-  await st.teardown();
+  try {
+    await sleep(a.settle * 1000);
+    const tree = (await treeOf(st.host.pid)) ?? [];
+    const b = tree.filter((p) => /^obs-browser-page/i.test(p.name));
+    result.browsers = { count: b.length, privMB: Math.round(b.reduce((s, p) => s + p.privMB, 0)), wsMB: Math.round(b.reduce((s, p) => s + p.wsMB, 0)) };
+    log(`browser processes: ${b.length} (${result.browsers.privMB} MB private)`);
+  } finally {
+    await st.teardown();
+  }
   return finish(0);
 
   function finish(code) {

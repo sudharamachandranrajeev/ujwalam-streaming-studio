@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createProject, newId, validateProject } from '../services/project/index.mjs';
 import { loadCatalogue, createInstanceStore, resolveParams, ELEMENTS_OVERLAY, elementsDoc } from '../services/elements/index.mjs';
-import { planLegacyMove, moveLegacyLayers, draftFor, TICKER_PRESET, COUNTER_PRESET } from '../services/elements/migrate.mjs';
+import { planLegacyMove, moveLegacyLayers, draftFor, scaleFor, TICKER_PRESET, COUNTER_PRESET } from '../services/elements/migrate.mjs';
 import { createElementsRoutes, projectLayerOps } from '../services/studio-ui/elements-routes.mjs';
 
 const cat = loadCatalogue();
@@ -57,15 +57,18 @@ test('plan: one element per legacy layer, at the old spot, with the plain senten
   assert.equal(p.scenes[0].layers.length, 5);
   assert.equal(p.elements.length, 5);
   assert.deepEqual(p.browser, { before: 6, after: 3 }, 'chat list + Elements H + Elements V');
-  assert.match(p.sentence, /^Replaces 5 old ticker and counter layers in 1 scene with 5 elements on the shared Elements layer \(H and V\), at the same spots\. The ticker becomes a still social bar\. Browser layers: 6 before, 3 after\. A backup of the project is kept\.$/);
+  assert.match(p.sentence, /^Replaces 5 old ticker and counter layers in 1 scene with 5 elements on the shared Elements layer \(H and V\), at the same spots and sizes\. The ticker keeps scrolling your handles\. Browser layers: 6 before, 3 after\. A backup of the project is kept\.$/);
   const tw = p.elements.find((e) => e.name === 'lyr-tw');
   assert.equal(tw.preset, COUNTER_PRESET);
   assert.deepEqual(tw.overrides, { items: [{ platform: 'twitch', counter: 'followers', label: 'Twitch', noun: 'Followers' }] });
-  assert.deepEqual(tw.placements, { H: { x: 0.259, y: 0, anchor: 'tl', scale: 1 } });
+  assert.deepEqual(tw.placements, { H: { x: 0.259, y: 0, anchor: 'tl', scale: scaleFor(32.4, 'element-counter-row', COUNTER_PRESET) } });
+  assert.ok(tw.placements.H.scale > 0.5 && tw.placements.H.scale < 0.9, 'a 32 px counter is drawn smaller than the preset size');
   const tv = p.elements.find((e) => e.name === 'lyr-tick-v');
   assert.equal(tv.preset, TICKER_PRESET);
+  assert.equal(tv.function, 'element-ticker', 'the scrolling ticker stays a scrolling ticker');
   assert.deepEqual(tv.overrides, { platforms: ['twitch', 'youtube'] }, 'platforms from the query keys only');
-  assert.deepEqual(tv.placements, { V: { x: 0.5, y: 1, anchor: 'bc', scale: 1 } });
+  assert.deepEqual(tv.placements, { V: { x: 0, y: 1, anchor: 'bl', scale: scaleFor(129.77, 'element-ticker', TICKER_PRESET) } });
+  assert.ok(tv.placements.V.scale > tw.placements.H.scale, 'the tall V ticker is drawn larger');
   for (const e of p.elements) assert.equal(resolveParams(cat, { ...e, id: 'el-test0000' }).error, undefined, e.name);
   assert.ok(!JSON.stringify(p.elements).includes('placeholder'), 'no handle value is copied into an instance');
 });
@@ -107,7 +110,7 @@ test('move: old layers out, one Elements layer per canvas in; input unchanged; s
   assert.equal(JSON.stringify(doc), before);
   assert.equal(validateProject(r.project).ok, true);
   const s = r.project.scenes[0];
-  assert.deepEqual(s.layers.filter((l) => l.type === 'browser').map((l) => l.name), ['lyr-chat', 'Elements H', 'Elements V']);
+  assert.deepEqual(s.layers.map((l) => l.name), ['lyr-chat', 'Elements H', 'Elements V'], 'Elements layers where the lowest old layer sat');
   const ov = r.project.overlays.find((o) => o.file.rel === ELEMENTS_OVERLAY);
   assert.ok(ov);
   assert.deepEqual(s.layers.filter((l) => l.source?.overlay === ov.id).map((l) => l.source.query), ['canvas=h', 'canvas=v']);
@@ -137,9 +140,13 @@ test('migrated elements draw on the shared page (counter row and social bar, per
   const els = planLegacyMove(doc).elements.map((e, i) => ({ ...e, id: `el-e6aa000${i}` }));
   const counters = { on: true, counters: { twitch: { followers: 12 }, youtube: { subscribers: 34 } } };
   const h = elementsDoc({ catalogue: cat, instances: { version: 1, elements: els }, canvas: 'H', handles: { twitch: 'fixture-twitch', youtube: 'fixture-yt' }, counters });
-  assert.deepEqual(h.elements.map((e) => e.kind).sort(), ['counter-row', 'counter-row', 'social-bar']);
+  assert.deepEqual(h.elements.map((e) => e.kind).sort(), ['counter-row', 'counter-row', 'ticker']);
+  assert.deepEqual(h.elements.find((e) => e.kind === 'ticker').items, [{ text: 'fixture-twitch', platform: 'twitch' }, { text: 'fixture-yt', platform: 'youtube' }], 'handles from the profile, at render time');
+  assert.equal(h.elements.find((e) => e.kind === 'ticker').mode, 'scroll');
   const v = elementsDoc({ catalogue: cat, instances: { version: 1, elements: els }, canvas: 'V', handles: { twitch: 'fixture-twitch' }, counters });
-  assert.deepEqual(v.elements.map((e) => e.kind).sort(), ['counter-row', 'social-bar']);
+  assert.deepEqual(v.elements.map((e) => e.kind).sort(), ['counter-row', 'ticker']);
+  const none = elementsDoc({ catalogue: cat, instances: { version: 1, elements: els }, canvas: 'V', handles: {}, counters });
+  assert.deepEqual(none.elements.map((e) => e.kind), ['counter-row'], 'no handle known: the ticker is not drawn');
 });
 
 test('draftFor: hidden legacy layer becomes a disabled element', () => {
@@ -214,6 +221,54 @@ test('route: refused while live; going live between the checks undoes the instan
     call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({}), ...h.ops }));
     assert.deepEqual((await call('POST', '/ui/api/elements/move-legacy', {})).j, { error: 'backup-failed' });
     assert.equal(h.st.saved, null);
+    assert.equal(createInstanceStore({ dataDir, catalogue: cat }).read().elements.length, 0);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('M1: a scene left as is that already has an Elements layer blocks the move and is named', () => {
+  const doc = fixture({ copies: 1 });
+  const other = doc.scenes[1];
+  other.name = 'Other';
+  other.layers.find((l) => l.id.startsWith('lyr-tw')).placements.h.x += 50;
+  const withEl = moveLegacyLayers(fixture(), ids).project; // borrow an Elements overlay + layer
+  doc.overlays.push(withEl.overlays.find((o) => o.file.rel === ELEMENTS_OVERLAY));
+  other.layers.push(structuredClone(withEl.scenes[0].layers.find((l) => l.name === 'Elements H')));
+  const p = planLegacyMove(doc);
+  assert.equal(p.scenes.length, 0);
+  assert.match(p.sentence, /^Nothing moved: scene Other keeps its own layout but already has an Elements layer/);
+  assert.deepEqual(moveLegacyLayers(doc, ids), { error: 'nothing-to-move' });
+});
+
+test('S1: Elements layers keep the old z order (below a layer that was above the old ones)', () => {
+  const doc = fixture();
+  const s = doc.scenes[0];
+  s.layers.push({ id: 'lyr-fx', type: 'browser', name: 'lyr-fx', source: { overlay: 'ov-chat', width: 10, height: 10 }, placements: { h: { visible: true, x: 0, y: 0, width: 10, height: 10 } } });
+  const r = moveLegacyLayers(doc, ids);
+  assert.deepEqual(r.project.scenes[0].layers.map((l) => l.name), ['lyr-chat', 'Elements H', 'Elements V', 'lyr-fx']);
+});
+
+test('S2: live starting during the save leaves the host scenes alone and says so', async () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-e6-'));
+  try {
+    const { st, host, ops } = harness([false, false, true]);
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({}), ...ops }));
+    const r = await call('POST', '/ui/api/elements/move-legacy', {});
+    assert.equal(r.status, 200);
+    assert.ok(st.saved);
+    assert.match(r.j.note, /after the next start/);
+    assert.equal(host.calls.filter(([m]) => m === 'layers.remove' || m === 'layers.addFromProject').length, 0);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('L3: host gone at the second check reads host-unavailable', async () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-e6-'));
+  try {
+    const h = harness([false]);
+    const orig = h.host.call.bind(h.host);
+    let n = 0;
+    h.host.call = async (m, p) => { if (m === 'host.status' && ++n === 2) throw new Error('gone'); return orig(m, p); };
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({}), ...h.ops }));
+    assert.deepEqual((await call('POST', '/ui/api/elements/move-legacy', {})).j, { error: 'host-unavailable' });
     assert.equal(createInstanceStore({ dataDir, catalogue: cat }).read().elements.length, 0);
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
 });

@@ -221,6 +221,8 @@
     node.style.setProperty('--el-tx', a[0] + '%');
     node.style.setProperty('--el-ty', a[1] + '%');
     node.style.setProperty('--el-scale', String(el.scale));
+    // E6: scale about the anchor point, so a scaled element stays at its spot (bottom-left stays bottom-left)
+    node.style.transformOrigin = (-a[0]) + '% ' + (-a[1]) + '%';
     node.style.setProperty('--el-size', s.sizePx + 'px');
     node.style.setProperty('--el-weight', String(s.weight));
     node.style.setProperty('--el-outline', s.outlinePx + 'px');

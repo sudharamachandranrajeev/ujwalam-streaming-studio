@@ -37,6 +37,24 @@
           "type": "integer",
           "minimum": 40,
           "maximum": 240
+        },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "twitch",
+              "youtube",
+              "kick",
+              "discord",
+              "instagram",
+              "tiktok",
+              "x"
+            ]
+          },
+          "description": "E6: show these profile handles (read at render time) instead of the messages"
         }
       }
     },

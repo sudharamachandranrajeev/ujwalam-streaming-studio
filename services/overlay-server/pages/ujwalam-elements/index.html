@@ -159,7 +159,7 @@
   .kind-lower-third.mode-card .lines { align-items: center; text-align: center; gap: .2em; }
   .kind-lower-third.mode-card .sub { font-size: .35em; white-space: normal; max-width: 24em; }
   /* ticker: scroll moves left at a steady speed (transform only); rotate uses the shared item turn */
-  .kind-ticker.mode-scroll { width: 100%; overflow: hidden; }
+  .kind-ticker.mode-scroll { width: calc(100% / var(--el-scale, 1)); overflow: hidden; }
   .kind-ticker.mode-scroll .box { display: block; width: 100%; overflow: hidden; padding: var(--el-pad, 6px 12px); box-sizing: border-box; }
   .kind-ticker.bg-solid .box { background: var(--soot, var(--glass)); }
   .kind-ticker.bg-glass .box { background: var(--glass); }
