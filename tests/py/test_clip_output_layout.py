@@ -215,6 +215,11 @@ class PublishTests(unittest.TestCase):
             target, doc = node.args
             if not (isinstance(target, ast.Call) and any(isinstance(a, ast.Name) and a.id == "RENDER" for a in target.args)):
                 continue
+            if isinstance(doc, ast.Name):  # 6h (D466): the doc is built first, then written and passed to the ledger
+                bound = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and n.lineno < node.lineno
+                         and any(isinstance(t, ast.Name) and t.id == doc.id for t in n.targets)]
+                last = max(bound, key=lambda n: n.lineno, default=None)  # the assignment this write uses
+                doc = last.value if last is not None else doc
             if not isinstance(doc, ast.Dict):
                 continue
             writers += 1
