@@ -38,8 +38,9 @@ Real Windows API checks inside `test_speed_stages.py` (not mocks):
 - Job accounting: a CPU loop child adds its processor-seconds to the run's history counters.
 
 QML: `tests/studio-qml-settings.test.mjs` has a new Processing speed test (rows shown, Full not offered, Save sends
-`speed`/`gamingSpeed`); it runs against the built studio shell (result in the commit notes below / UNVERIFIED until
-the studio build with this change has run).
+`speed`/`gamingSpeed`): run headless against the studio built by the commit hook, 2026-11-30:
+`node --test --test-name-pattern="Processing speed|reel opening" tests/studio-qml-settings.test.mjs` → 2 pass, 0 fail.
+Commit hook quick CI: 9/9 passed on both commits.
 
 ## UNVERIFIED
 
