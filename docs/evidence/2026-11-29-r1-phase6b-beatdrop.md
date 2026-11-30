@@ -79,3 +79,17 @@ Key tests (tests/py/test_beatdrop.py unless named):
 - Render (same recording, read-only; data dir and output in scratch run4): 1852 s, min free RAM 10.7 GB. Flash 2.5/s (limit 3), validate 2/2 PASS. Green check over 3600 frames of each file: 0 green.
 - By eye (contact sheets 4 fps 13-17 s and 28-31 s, every 5 s): no menu or loadout piece. Move anchors used: 604.2, 627.2, 710.8, 773.6, 883.3 and 1390.0 s, all gameplay. Whip frames are lighter.
 - Still blurred (UNVERIFIED as fixed): the flash guard still needs 6-frame smoothing over wider spans (13.9-17.8 s, 26.7-28.5 s, 29.4-31.6 s). The ghosting there remains; 3 or 4 frames did not bring the scan under the limit. Next step: prefer swapping out flicker-heavy pieces before smoothing, or a weighted mix. This needs the user's call: flash safety comes first.
+
+## Run 5: smoothing order and shape (2026-11-30, D464 update)
+
+- Change:
+  - swaps first, up to 24 tries;
+  - then a centre-heavy weighted tmix (3-6 frames, fewest that fit), only around the transitions that break the limit;
+  - kill frames +-1 are never smoothed.
+- Tests: test_beatdrop footage, smoothing, replan, menu and whip tests, 26 run, 25 OK. The one failure was a badly built case in the new test; after fixing it, the 5 affected tests are OK.
+- Render: started only with CI idle and off air, 1574 s, min free RAM 11.8 GB.
+  - Plan: 7 pieces swapped, then 36 narrow smoothing spans at 3 frames, 10.1 s in total (run4: 6 frames over whole windows). No kill frame inside a span.
+  - The first H render measured 3.5/s, so the after-render pass smoothed the failing second (3 frames, kill frames spared). The final file is 3/s pass, V 3/s pass. validate 2/2 PASS.
+  - Green check: 0 of 3600 frames in H and in V.
+- By eye (H contact sheets 13-18 s at 4 fps, 26-32 s at 3 fps): HUD, weapons and kill text are readable. The heavy double images of run3/run4 are gone. The blur that is left follows the camera's own motion and the 12 px whips. Sheets: scratch `r1p6b/frames5`.
+- UNVERIFIED: the flash rate sits at the limit (3/s). Judged on one recording.

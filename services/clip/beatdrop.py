@@ -1118,11 +1118,72 @@ def smooth_series(series, smooths, fps):
         b = a.copy()
         for e in smooths:
             n = int(e["params"]["frames"])
+            w = np.asarray(bfx.mix_weights(n), dtype=np.float64)  # D464 update: centre-heavy, as the render's tmix
             f0, f1 = max(0, int(round(e["at"] * fps))), min(len(a), int(round(e["end"] * fps)))
             for f in range(f0, f1):
-                b[f] = a[max(0, f - n + 1):f + 1].mean()
+                seg = a[max(0, f - n + 1):f + 1]
+                ws = w[n - len(seg):]
+                b[f] = float((seg * ws).sum() / ws.sum())
         out.append(b.tolist())
     return out
+
+
+def _kill_frames(pl):
+    """Output frames of the kill anchors (D464 update: never ghosted by smoothing)."""
+    return [int(p["anchor"]["outFrame"]) for p in pl.get("pieces") or []
+            if (p.get("anchor") or {}).get("kind") == "kill" and p["anchor"].get("outFrame") is not None]
+
+
+def _split_at(spans, frames, fps):
+    """Spans (s) with the frames +-1 cut out (D464 update: a kill frame is never ghosted)."""
+    out = []
+    for a, b in spans:
+        lo = float(a)
+        for k in sorted(int(f) for f in frames if a <= f / fps <= b):
+            if (k - 1) / fps > lo:
+                out.append((round(lo, 4), round((k - 1) / fps, 4)))
+            lo = (k + 2) / fps
+        if float(b) > lo:
+            out.append((round(lo, 4), round(float(b), 4)))
+    return out
+
+
+def flash_spans(per, fps, budget, pad, keep_sharp=()):
+    """D464 update: output-time spans (s) around only the transitions that sit in a 1 s window over budget (any checker
+    window list), each from pad frames before to 2 frames after it, merged when closer than pad frames. Frames in
+    keep_sharp (the kill frames, +-1) are cut out, so a kill is never ghosted."""
+    hot = set()
+    for ends in per:
+        e = sorted(ends)
+        for i, a in enumerate(e):
+            j = i
+            while j < len(e) and e[j] < a + fps:
+                j += 1
+            if j - i > budget:
+                hot.update(e[i:j])
+    frames = set()
+    for f in hot:
+        frames.update(range(max(0, f - pad), f + 3))
+    for k in keep_sharp:
+        frames.difference_update(range(int(k) - 1, int(k) + 2))
+    spans, cur = [], None
+    for f in sorted(frames):
+        if cur and f <= cur[1] + pad:
+            cur[1] = f
+        else:
+            cur = [f, f]
+            spans.append(cur)
+    out = []
+    for a, b in spans:  # a merge across a kill frame is split again around it
+        cuts = sorted(int(k) for k in keep_sharp if a <= k <= b)
+        lo = a
+        for k in cuts:
+            if k - 2 >= lo:
+                out.append((lo, k - 2))
+            lo = k + 2
+        if b >= lo:
+            out.append((lo, b))
+    return [(round(a / fps, 4), round((b + 1) / fps, 4)) for a, b in out]
 
 
 def busy_spans(per, fps, budget):
@@ -1163,7 +1224,7 @@ def footage_scanner(ffmpeg, recording, wd, fl, stop, vertical=None):
     return scan
 
 
-def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
+def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=24):
     """R1 phase 6b (D455): the montage's own flashes (gun fire, explosions, the cuts) are measured before the render, as
     the checker counts them. While a window is over the limit, the piece with the most changes in the worst window is
     swapped for its next candidate (retake swap; the plan's own retake list is left as it was). A swap is kept only
@@ -1219,9 +1280,13 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
     smoothed = 0
     forced = [tuple(x) for x in fl.get("smoothAt") or []]  # where the last render's check measured over the limit
     if worst > limit - 1 or forced:  # still flashing: smooth the footage flicker only where a 1 s window is over (tmix)
-        spans = sorted(busy_spans(per, fps, limit - 1) + forced)
+        # D464 update: only the frames of the transitions that break the limit (not whole windows), and never the kill
+        # frame; the render-measured windows (forced) stay whole, as the render only says which second failed
+        kills = _kill_frames(pl)
         base = [e for e in pl["effects"] if e["fn"] != "footage-smooth"]
         for n in fl.get("smoothFrames") or []:
+            spans = sorted(flash_spans(per, fps, limit - 1, int(n) + 1, keep_sharp=kills)
+                           + _split_at(forced, kills, fps))
             cand = dict(pl, effects=base + [{"fn": "footage-smooth", "at": a, "end": b, "params": {"frames": int(n)}}
                                             for a, b in spans])
             cper = footage_scan(cand, scan_c, fl)
@@ -1251,7 +1316,7 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=16):
 REPLAN_REASON = "flash limit: the rendered montage measures"
 
 
-def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=None):
+def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=None, keep_sharp=()):
     """R1 phase 6b (D455) safety net after the render: while the rendered file fails the flash check, smooth it (tmix,
     flash.smoothFrames in turn) only over the 1 s windows the check measured over the limit, in one filter pass (sound
     copied), and measure again; at most len(smoothFrames) passes. -> (last measurement, [{"window", "frames",
@@ -1272,7 +1337,9 @@ def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=
             if not os.path.isfile(orig):
                 shutil.copyfile(path, orig)
             # D461: never tmix with enable= (ffmpeg 8.1 drops frames and outputs green garbage); bfx.smooth_lines
-            g = ";".join(bfx.smooth_lines([(n, a, b) for a, b in spans], "[0:v]", "[vsm]", fps=fps))
+            # D464 update: the kill frames (keep_sharp, output frames) are never ghosted
+            g = ";".join(bfx.smooth_lines([(n, a, b) for a, b in _split_at(spans, keep_sharp, fps)], "[0:v]", "[vsm]",
+                                          fps=fps))
             tmp = path + ".smooth.mp4"
             r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", orig, "-filter_complex", g, "-map", "[vsm]",
                           "-map", "0:a?", "-c:a", "copy"] + list(encoder_args) + ["-f", "mp4", tmp],
@@ -1506,7 +1573,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     else:
         m, res["flashSmooth"] = smooth_rendered(
             part, m, lambda f: (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(f, on),
-            ffmpeg, encoder_args, fl, pl["fps"], stop=on)
+            ffmpeg, encoder_args, fl, pl["fps"], stop=on, keep_sharp=_kill_frames(pl))
         check()
         res["flash"] = {"peakFlashesPerSecond": m.get("peakFlashesPerSecond"), "limit": m.get("limit"),
                         "pass": bool(m.get("pass")), "worstWindowStartSec": m.get("worstWindowStartSec")}
@@ -1534,7 +1601,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             mv, res["v"]["flashSmooth"] = smooth_rendered(
                 vpart, mv,
                 lambda f: (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(f, on),
-                ffmpeg, encoder_args, fl, pl["fps"], stop=on)
+                ffmpeg, encoder_args, fl, pl["fps"], stop=on, keep_sharp=_kill_frames(pl))
             check()
             res["v"]["flash"] = {"peakFlashesPerSecond": mv.get("peakFlashesPerSecond"), "limit": mv.get("limit"),
                                  "pass": bool(mv.get("pass")), "worstWindowStartSec": mv.get("worstWindowStartSec")}

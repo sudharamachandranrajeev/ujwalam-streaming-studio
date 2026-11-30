@@ -3606,3 +3606,14 @@ User request 2026-11-29: "implement a good element management system and continu
 - Footage smoothing uses the fewest tmix frames that fit, also after a failed render. The smoothing copy is never trimmed: one untrimmed copy per frame count, overlaid inside its spans. A trimmed copy made the overlay hold every earlier frame, so the render stalled and memory grew.
 - Open: the 6-frame smoothing ghosting stays where the flash limit needs it. Flash safety wins over sharpness until the user decides otherwise.
 - Evidence: `docs/evidence/2026-11-29-r1-phase6b-beatdrop.md` (Run 4).
+
+### D464 update — footage smoothing order and shape (2026-11-30, coordinator decision)
+
+- The flash limit stays at 3/s or less.
+- First, flicker-heavy pieces are swapped for other moments (up to 24 tries). Each swap keeps the same beat slot and the same queue: a drop piece takes kills, an on-beat piece takes kills or gunshots, an off-beat piece takes moves.
+- Then, only where still needed, the footage is smoothed:
+  - with a centre-heavy weighted tmix (triangular weights, `beatdrop_fx.mix_weights`), trying 3, 4, 5 and 6 frames and keeping the fewest that fit;
+  - only around the transitions that break the limit (`flash_spans`), not whole 1 s windows;
+  - the scan models the same weights.
+- Kill frames (+-1) are never smoothed: they are cut out of every span, in the plan and in the after-render pass.
+- Render-measured windows (a replan after a failed render) stay whole, because the render only reports which second failed.
