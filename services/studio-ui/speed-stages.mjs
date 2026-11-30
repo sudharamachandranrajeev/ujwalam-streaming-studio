@@ -68,6 +68,7 @@ export function speedInfo(dataDir, { cores = os.cpus().length, file = STAGES_FIL
     stages: cfg.stages.map((s) => ({ id: s.id, name: s.name, cost: s.cost, cpuPercent: s.cpuPercent, pickable: pick.includes(s.id),
       estimate: cpu === null ? null : estimateWords(cpu, Math.min(s.cpuPercent, cap), cores) })),
     defaultStage: cfg.defaultStage, defaultGamingStage: cfg.defaultGamingStage, basis: type,
+    reserve: { cores: cfg.reserve?.cores ?? 2, ramGB: cfg.reserve?.ramGB ?? 3 },
   };
 }
 

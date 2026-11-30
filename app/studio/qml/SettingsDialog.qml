@@ -328,7 +328,7 @@ Dialog {
         if (s.hadGate || d.top3 !== s.top3 || kills !== s.killsN) clips.matchGate = { top3: d.top3, minKills: kills > 0 ? kills : null };
         if (s.hadRecordLive || d.recordLive !== s.recordLive) clips.recordLive = d.recordLive;
         if (s.hadGoEasy || d.goEasy !== s.goEasy) clips.goEasy = d.goEasy;
-        if (d.speed !== s.speed) clips.speed = d.speed; // speed stages (D462)
+        if (d.speed !== s.speed) clips.speed = d.speed; // speed stages (D462; an old goEasy:false reads as Very fast)
         if (d.gamingSpeed !== s.gamingSpeed) clips.gamingSpeed = d.gamingSpeed;
         const reel = {};
         for (const id in d.reel) if (!same(d.reel[id], s.reel[id])) reel[id] = { minSec: d.reel[id].lo, maxSec: d.reel[id].hi };

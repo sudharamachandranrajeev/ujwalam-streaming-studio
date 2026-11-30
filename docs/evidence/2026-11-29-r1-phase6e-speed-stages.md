@@ -48,3 +48,12 @@ Commit hook quick CI: 9/9 passed on both commits.
 - A real long post-stream job: time estimate accuracy, the room watcher stepping on a busy PC, the leak watch on a
   long ffmpeg run, and how the hard cap and EcoQoS combine on the RTX 4050 laptop.
 - Graphics-memory warnings: dormant until a job type records peak graphics memory (not measured per job yet).
+
+## Review fixes (2026-11-30)
+
+`test_speed_stages.py` now 29 tests OK (adds: goEasy migration, threads rewrite, memory-limit detection incl.
+0xC0000017, stall scaling, memory retry with Light's 3 threads and the partial output removed, live stop ending a
+capped running job); `test_job_pacing.py` 15 OK; Node 40 pass (adds migration + reserve values); lint 0 findings.
+EcoQoS: `SetProcessInformation(ProcessPowerThrottling)` exists on Windows 10 1709+, but its effect on frequency and
+core choice is strongest on Windows 11 (hybrid/efficient-core scheduling); tested here on Windows 11 only, Windows 10
+UNVERIFIED.

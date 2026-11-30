@@ -105,6 +105,15 @@ def stage_index(cfg, sid):
     return next((i for i, s in enumerate(cfg["stages"]) if s["id"] == sid), -1)
 
 
+def migrate_go_easy(clips, default):
+    """D462 migration of the old switch while clips.speed is unset: goEasy false (full speed wanted) -> "very-fast",
+    goEasy true -> the default (Balanced). The studio does the same (user-settings.mjs) and the first Save stores
+    clips.speed, after which goEasy is ignored."""
+    if "speed" in clips or not isinstance(clips.get("goEasy"), bool):
+        return default
+    return "very-fast" if clips["goEasy"] is False else default
+
+
 def user_choice(cfg, data_dir):
     """Settings > Clips "Processing speed": (speed, gamingSpeed) from <data>/settings.json clips.speed and
     clips.gamingSpeed; a missing or unknown id (or an away-only stage as the at-the-PC speed) keeps the default."""
@@ -115,6 +124,7 @@ def user_choice(cfg, data_dir):
     except (OSError, ValueError, AttributeError, TypeError):
         c = {}
     if isinstance(c, dict):
+        sp = migrate_go_easy(c, sp)
         if stage_by_id(cfg, c.get("speed")) and c.get("speed") not in cfg.get("awayOnly", []):
             sp = c["speed"]
         if stage_by_id(cfg, c.get("gamingSpeed")) and c.get("gamingSpeed") not in cfg.get("awayOnly", []):
@@ -460,13 +470,39 @@ def eco_qos(process_handle, on=True):
         return False
 
 
-def _open(pid, access=0x1000 | 0x0010):  # PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ
-    import ctypes  # noqa: PLC0415
-    from ctypes import wintypes  # noqa: PLC0415
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.OpenProcess.restype = wintypes.HANDLE
-    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_DLLS = {}
+
+
+def _dll(name):
+    """Cached WinDLL handles (the memory watch runs for hours)."""
+    if name not in _DLLS:
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+        d = ctypes.WinDLL(name, use_last_error=True)
+        if name == "kernel32":
+            d.OpenProcess.restype = wintypes.HANDLE
+            d.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        _DLLS[name] = d
+    return _DLLS[name]
+
+
+def _open(pid, access=0x1000):  # PROCESS_QUERY_LIMITED_INFORMATION only (enough for memory info on Windows 8.1+)
+    k = _dll("kernel32")
     return k, k.OpenProcess(access, False, pid)
+
+
+def eco_qos_pid(pid):
+    """EcoQoS for a process by pid (PROCESS_SET_INFORMATION 0x0200). -> True when taken."""
+    if os.name != "nt":
+        return False
+    from ctypes import wintypes  # noqa: PLC0415
+    k, h = _open(pid, 0x0200)
+    if not h:
+        return False
+    try:
+        return eco_qos(h)
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
 
 
 def private_mb(pid):
@@ -485,7 +521,7 @@ def private_mb(pid):
     if not h:
         return None
     try:
-        ps = ctypes.WinDLL("psapi")
+        ps = _dll("psapi")
         ps.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
         c = PMC()
         c.cb = ctypes.sizeof(c)
@@ -494,15 +530,21 @@ def private_mb(pid):
         k.CloseHandle(wintypes.HANDLE(h))
 
 
-def app_pids(root=None):
+_APP_PIDS = {"at": None, "pids": []}
+
+
+def app_pids(root=None, now=None, every=300.0):
     """PIDs of the studio and host processes of the installed app, matched by their exe path under
-    %LOCALAPPDATA%\\Ujwalam (never by name; read only)."""
+    %LOCALAPPDATA%\\Ujwalam (never by name; read only). Rescanned at most every 5 min."""
     if os.name != "nt":
         return []
+    now = time.monotonic() if now is None else now
+    if _APP_PIDS["at"] is not None and now - _APP_PIDS["at"] < every:
+        return list(_APP_PIDS["pids"])
     root = os.path.normcase(root or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Ujwalam")) + os.sep
     import ctypes  # noqa: PLC0415
     from ctypes import wintypes  # noqa: PLC0415
-    ps = ctypes.WinDLL("psapi")
+    ps = _dll("psapi")
     arr, need = (wintypes.DWORD * 4096)(), wintypes.DWORD()
     if not ps.EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(need)):
         return []
@@ -519,6 +561,7 @@ def app_pids(root=None):
                     out.append(int(pid))
         finally:
             k.CloseHandle(wintypes.HANDLE(h))
+    _APP_PIDS.update(at=now, pids=out)
     return out
 
 

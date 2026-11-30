@@ -742,6 +742,36 @@ def watch_app_memory(now, cfg, pids=None, read=None):
     return flagged
 
 
+_OOM_RCS = (0xC0000017, -1073741801)  # STATUS_NO_MEMORY as an exit code (unsigned / signed)
+
+
+def memory_limit_hit(rc, err, stats):
+    """D462: did a child end because of its job's memory limit? Peak at the limit, or an out-of-memory exit
+    (0xC0000017, MemoryError, "out of memory", "Cannot allocate memory") while a limit was set."""
+    if rc == 0 or not stats or not stats.get("limitMB"):
+        return False
+    if rc in _OOM_RCS or stats["peakJobMB"] >= 0.97 * stats["limitMB"]:
+        return True
+    tail = (err or "")[-2000:].lower()
+    return any(w in tail for w in ("memoryerror", "out of memory", "cannot allocate memory"))
+
+
+def with_threads(argv, n):
+    """argv with every `-threads <k>` / `--threads <k>` value set to n; None when argv has none (cannot lower)."""
+    out, found = list(argv), False
+    for i, a in enumerate(out[:-1]):
+        if a in ("-threads", "--threads"):
+            out[i + 1], found = str(n), True
+    return out if found else None
+
+
+def stall_limit(stall_sec, percent):
+    """D462: a capped child writes more slowly; its stall time scales by 100 / percent (at most x20)."""
+    if not percent or percent >= 100:
+        return stall_sec
+    return stall_sec * min(20.0, 100.0 / max(1.0, percent))
+
+
 MEMORY_RC = -5  # run_tool: the child passed its job's memory limit and was ended (retried once at a slower stage)
 
 
@@ -836,6 +866,10 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                 return
             if now >= mem["room"]:
                 mem["room"] = now + 5.0
+                for pid in speed_stages.job_pids(job):  # Efficiency mode for grandchildren too, once per new pid
+                    if pid not in mem.setdefault("eco", {p.pid}):
+                        mem["eco"].add(pid)
+                        speed_stages.eco_qos_pid(pid)
                 s = pacing["sample"]() if pacing.get("sample") else None
                 if s is None:
                     free, _t = speed_stages.ram_mb()
@@ -917,7 +951,8 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     if s != size:
                         grew = grew or size >= 0 or s > 0
                         size, last = s, now
-                if path is not None and now - last >= (stall_sec if grew else max(stall_sec, setup_sec)):
+                st = stall_limit(stall_sec, gate.percent if gate is not None else None) if path is not None else None
+                if path is not None and now - last >= (st if grew else max(st, setup_sec)):
                     if p.poll() is not None:  # it ended between the wait and this check: its own exit code counts
                         break
                     stalled = True
@@ -950,13 +985,19 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
     if stopped:
         return subprocess.CompletedProcess(argv, STOPPED_RC, "", err + "\nstopped: on air")
     # D462: a child that ran into its job's memory limit failed an allocation and ended; retried once a stage slower
-    if not stalled and p.returncode != 0 and stats and stats["limitMB"] and stats["peakJobMB"] >= 0.97 * stats["limitMB"]:
+    if not stalled and memory_limit_hit(p.returncode, err, stats):
         msg = f"\nmemory limit reached ({stats['limitMB'] / 1024:.1f} GB): the job was ended"
-        if not pacing.get("retried"):
-            slower = speed_stages.step_down(cfg, gate.pace if gate.pace in [s["id"] for s in cfg["stages"]] else gate.speed, 1)
+        slower = speed_stages.step_down(cfg, gate.pace if gate.pace in [s["id"] for s in cfg["stages"]] else gate.speed, 1)
+        argv2 = with_threads(argv, speed_stages.stage_by_id(cfg, slower)["threads"])
+        if not pacing.get("retried") and argv2 is not None:  # fewer threads = less memory; no -threads: no retry
             print(f"clipper: memory limit reached; trying once more at {speed_stages.stage_by_id(cfg, slower)['name']}",
                   file=sys.stderr, flush=True)
-            r = run_tool(argv, cwd=cwd, timeout=timeout, watch=watch, stall_sec=stall_sec, poll_sec=poll_sec,
+            if path is not None:
+                try:
+                    os.remove(path)  # the partial output (ffmpeg rewrites its other outputs with -y)
+                except OSError:
+                    pass
+            r = run_tool(argv2, cwd=cwd, timeout=timeout, watch=watch, stall_sec=stall_sec, poll_sec=poll_sec,
                          setup_sec=setup_sec, stop=stop, pacing=dict(pacing, speed=slower, retried=True))
             if r.returncode != MEMORY_RC:
                 return r

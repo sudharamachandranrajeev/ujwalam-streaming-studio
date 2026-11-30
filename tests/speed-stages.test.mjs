@@ -57,6 +57,13 @@ test('settings: clips.speed and clips.gamingSpeed take pickable stage ids only; 
     assert.equal(speedThreads(d), '6');
     assert.equal(stageThreads('very-quiet'), 2);
     assert.equal(stageThreads('nope'), 4);
+    const e = mkdtempSync(path.join(os.tmpdir(), 'ujw-speed-'));
+    writeFileSync(path.join(e, 'settings.json'), JSON.stringify({ clips: { goEasy: false } }));
+    assert.equal(readSettings(e).clips.speed, 'very-fast', 'D462 migration: old goEasy off = Very fast');
+    writeFileSync(path.join(e, 'settings.json'), JSON.stringify({ clips: { goEasy: true } }));
+    assert.equal(readSettings(e).clips.speed, undefined, 'goEasy on = Balanced (the default)');
+    rmSync(e, { recursive: true, force: true });
+    assert.deepEqual(speedInfo(d, { cores: 8 }).reserve, { cores: 2, ramGB: 3 });
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

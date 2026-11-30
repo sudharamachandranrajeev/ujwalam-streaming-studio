@@ -116,7 +116,9 @@ Column {
         objectName: "settingsSpeed"
         visible: cp.speedStages.length > 0
         Quiet {
-            text: "How hard clip work after a stream may use this PC while you are at it. It always pauses while you stream live or the laptop is on battery, keeps 2 processor cores and 3 GB of memory free for you, and runs at Full speed by itself while you are away."
+            readonly property var res: cp.speedInfo.reserve || {}
+            text: "How hard clip work after a stream may use this PC while you are at it. It always pauses while you stream live or the laptop is on battery, keeps "
+                  + (res.cores || 2) + " processor cores and " + (res.ramGB || 3) + " GB of memory free for you, and runs at Full speed by itself while you are away."
         }
         Column {
             width: parent.width
@@ -147,7 +149,6 @@ Column {
             text: (cp.speedInfo.basis ? "Times are for one clip job of the usual size, measured on this PC."
                                       : "Times appear here after the first clip job on this PC.")
         }
-        Words { text: "While a game is full screen:" }
         UCombo {
             objectName: "settingsGamingSpeed"
             width: Math.min(parent.width, 520)

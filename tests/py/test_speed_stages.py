@@ -68,6 +68,39 @@ class StageDataTests(unittest.TestCase):
         self.assertEqual(ss.user_choice(CFG, d), ("light", "paused"))
 
 
+class ReviewFixTests(unittest.TestCase):
+    def test_go_easy_migration(self):
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        for clips, want in (({"goEasy": False}, ("very-fast", "very-quiet")), ({"goEasy": True}, ("balanced", "very-quiet")),
+                            ({"goEasy": False, "speed": "quiet"}, ("quiet", "very-quiet"))):
+            with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"clips": clips}, f)
+            self.assertEqual(ss.user_choice(CFG, d), want, clips)
+
+    def test_with_threads(self):
+        self.assertEqual(cc.with_threads(["ff", "-threads", "4", "x"], 2), ["ff", "-threads", "2", "x"])
+        self.assertEqual(cc.with_threads(["c", "--threads", "4"], 3), ["c", "--threads", "3"])
+        self.assertIsNone(cc.with_threads(["ff", "x"], 2))
+
+    def test_memory_limit_hit(self):
+        st = {"limitMB": 1000, "peakJobMB": 400}
+        self.assertTrue(cc.memory_limit_hit(0xC0000017, "", st))
+        self.assertTrue(cc.memory_limit_hit(-1073741801, "", st))
+        self.assertTrue(cc.memory_limit_hit(1, "Traceback ... MemoryError", st))
+        self.assertTrue(cc.memory_limit_hit(1, "Cannot allocate memory", st))
+        self.assertTrue(cc.memory_limit_hit(1, "", {"limitMB": 1000, "peakJobMB": 990}))
+        self.assertFalse(cc.memory_limit_hit(1, "bad input", st))
+        self.assertFalse(cc.memory_limit_hit(0xC0000017, "", {"limitMB": None, "peakJobMB": 0}))
+        self.assertFalse(cc.memory_limit_hit(0, "MemoryError", st))
+
+    def test_stall_limit_scales_with_cap(self):
+        self.assertEqual(cc.stall_limit(60, None), 60)
+        self.assertEqual(cc.stall_limit(60, 100), 60)
+        self.assertEqual(cc.stall_limit(60, 50), 120)
+        self.assertEqual(cc.stall_limit(60, 10), 600)
+        self.assertEqual(cc.stall_limit(60, 1), 1200, "at most x20")
+
+
 class ChooseStageTests(unittest.TestCase):
     def test_states(self):
         c = lambda s: ss.choose_stage(s, CFG, "balanced", "very-quiet")  # noqa: E731
@@ -231,6 +264,31 @@ class JobObjectTests(unittest.TestCase):
         self.assertEqual(r.returncode, cc.MEMORY_RC, r.stderr[-400:])
         self.assertNotIn("no limit", r.stdout)
         self.assertIn("memory limit reached", r.stderr)
+        self.assertNotIn("trying once more", r.stderr, "no -threads in argv: no retry")
+
+    def test_memory_retry_lowers_threads_and_clears_partial_output(self):
+        cc._LAST_PACE = None
+        d = tempfile.mkdtemp(prefix="ujw-speed-")
+        body = ("import sys\nopen('out.part','ab').write(sys.argv[2].encode()+b';')\n"
+                "b = []\nfor i in range(40): b.append(bytearray(32 * 1024 * 1024))")
+        r = cc.run_tool([PY, "-I", "-c", body, "--threads", "4"], cwd=d, timeout=60, poll_sec=0.2, watch="out.part",
+                        stall_sec=30, pacing={"cfg": CFG, "speed": "balanced", "gaming": "very-quiet",
+                                              "read": lambda: sig(idle=1, battery=False), "memLimit": 300 * 1024 ** 2})
+        self.assertEqual(r.returncode, cc.MEMORY_RC)
+        with open(os.path.join(d, "out.part"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "3;", "first partial output removed; the retry ran with Light's 3 threads")
+
+    def test_live_stop_ends_a_capped_running_job(self):
+        n = {"i": 0}
+
+        def live():
+            n["i"] += 1
+            return n["i"] > 2  # goes live while the child runs at its cap
+        r = cc.run_tool([PY, "-I", "-c", "import time; time.sleep(60)"], cwd=tempfile.mkdtemp(prefix="ujw-speed-"),
+                        timeout=60, poll_sec=0.2, stop=live,
+                        pacing={"cfg": CFG, "speed": "balanced", "gaming": "very-quiet", "read": lambda: sig(idle=1)})
+        self.assertEqual(r.returncode, cc.STOPPED_RC)
+        self.assertIn("stopped: on air", r.stderr)
 
     def test_run_tool_counts_cpu(self):
         cc._RUN_STATS.update(cpuSec=0.0, peakPrivateMB=0.0, diskMB=0.0)

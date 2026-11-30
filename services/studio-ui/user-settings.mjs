@@ -661,7 +661,7 @@ export function readSettings(dataDir) {
       ...(readSlowMotion(c.slowMotion) ? { slowMotion: readSlowMotion(c.slowMotion) } : {}), // slow motion
       ...(readMontageMusic(c.montageMusic) ? { montageMusic: readMontageMusic(c.montageMusic) } : {}), // montage music
       ...(typeof c.goEasy === 'boolean' ? { goEasy: c.goEasy } : {}), // job pacing (absent = on; superseded by speed, D462)
-      ...(pickableIds().includes(c.speed) ? { speed: c.speed } : {}), // speed stages (D462; absent = Balanced)
+      ...(pickableIds().includes(c.speed) ? { speed: c.speed } : c.speed === undefined && c.goEasy === false ? { speed: 'very-fast' } : {}), // speed stages (D462; absent = Balanced; old goEasy:false = Very fast)
       ...(pickableIds().includes(c.gamingSpeed) ? { gamingSpeed: c.gamingSpeed } : {}) }, // while gaming (absent = Very quiet)
     folders: { recordings: dir(f.recordings), clips: dir(f.clips) },
     ...uiRead(j), // D290

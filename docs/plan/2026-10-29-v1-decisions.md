@@ -3520,3 +3520,12 @@ User request 2026-11-29; option B of `docs/plan/2026-11-29-staged-processing-spe
    clipper; `data/clip/pacing.json` and `choose_pace` stay until the user agrees to delete them (file-delete rule).
 
 Evidence: `docs/evidence/2026-11-29-r1-phase6e-speed-stages.md` (real game smoothness and a real long job UNVERIFIED).
+Review fixes (2026-11-30, independent review):
+- Old switch migration: while clips.speed is unset, goEasy false reads as Very fast and goEasy true as Balanced (Python
+  `migrate_go_easy`, studio `readSettings`); the gaming speed keeps its default; the first Save stores clips.speed.
+- Memory retry only when the child's argv has `-threads`/`--threads`: the retry runs with the slower stage's thread
+  count and the partial output (the watched file) removed first; without a threads argument there is no retry.
+  Exit 0xC0000017, MemoryError, "out of memory" or "Cannot allocate memory" also count as a memory-limit hit.
+- Stall watchdog: at a capped stage the stall time is scaled by 100 / share (at most x20).
+- Efficiency mode is also set on every new process in the job (checked every 5 s). Memory sampling uses
+  PROCESS_QUERY_LIMITED_INFORMATION only, cached DLL handles, and rescans the studio/host pids at most every 5 min.
