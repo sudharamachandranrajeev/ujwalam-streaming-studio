@@ -88,7 +88,7 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
   test('types with a style preview per preset; Add to both on the click names the layers it added; preview opens with preview=1', async () => {
     const r = await probe({ actions: ['elements-type:element-cta-pill', 'elements-style:element-cta-dark-glass', 'elements-add:both', 'elements-preview:V'] });
     assert.equal(r.ep.shown, true);
-    assert.equal(r.ep.types.length, 6, JSON.stringify(r.ep.types));
+    assert.equal(r.ep.types.length, 13, JSON.stringify(r.ep.types));
     assert.equal(r.ep.previews, 4, 'four CTA styles, each with its own preview');
     assert.deepEqual(done(r.p), [true, true, true, true]);
     assert.equal(r.inst.elements.length, 1);

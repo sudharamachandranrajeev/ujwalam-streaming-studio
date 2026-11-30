@@ -4,11 +4,138 @@
   "category": "layers-graphics",
   "family": "elements",
   "name": "Element: timer",
-  "description": "Stream uptime, local clock or countdown. Planned for E5.",
+  "description": "Stream uptime (from the live state) or a countdown to a local time of day (starting soon). The overlay server sends the time text on every poll; the page keeps no clock. Uptime is hidden while off air.",
   "params": {
-    "schema": {},
-    "defaults": {},
-    "safeRanges": {}
+    "schema": {
+      "type": "object",
+      "required": [
+        "style",
+        "mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "$ref": "element-style.schema.json"
+        },
+        "mode": {
+          "enum": [
+            "uptime",
+            "countdown"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "endText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        }
+      }
+    },
+    "defaults": {
+      "style": {
+        "colourMode": "theme",
+        "font": "display",
+        "weight": 800,
+        "italic": false,
+        "upper": false,
+        "sizePx": 36,
+        "outlinePx": 0,
+        "glowPx": 0,
+        "shadowX": 0,
+        "shadowY": 2,
+        "shadowBlurPx": 6,
+        "shape": "none",
+        "background": "none",
+        "radiusPx": 12,
+        "padX": 12,
+        "padY": 6,
+        "gapPx": 24,
+        "iconStyle": "brand",
+        "layout": "row",
+        "rotateSec": 6,
+        "separator": "none",
+        "enter": "fade",
+        "enterMs": 400,
+        "exit": "fade",
+        "exitMs": 300,
+        "loop": "none",
+        "loopMs": 3000
+      },
+      "mode": "uptime",
+      "label": "Live for",
+      "target": "20:00",
+      "endText": "Starting now"
+    },
+    "safeRanges": {
+      "style.sizePx": [
+        12,
+        160
+      ],
+      "style.outlinePx": [
+        0,
+        8
+      ],
+      "style.glowPx": [
+        0,
+        24
+      ],
+      "style.shadowX": [
+        -12,
+        12
+      ],
+      "style.shadowY": [
+        -12,
+        12
+      ],
+      "style.shadowBlurPx": [
+        0,
+        24
+      ],
+      "style.radiusPx": [
+        0,
+        64
+      ],
+      "style.padX": [
+        0,
+        64
+      ],
+      "style.padY": [
+        0,
+        48
+      ],
+      "style.gapPx": [
+        0,
+        96
+      ],
+      "style.rotateSec": [
+        3,
+        30
+      ],
+      "style.enterMs": [
+        100,
+        550
+      ],
+      "style.exitMs": [
+        100,
+        350
+      ],
+      "style.loopMs": [
+        1500,
+        6000
+      ],
+      "style.weight": [
+        400,
+        900
+      ]
+    }
   },
   "canvases": [
     "H",
@@ -24,9 +151,10 @@
     "--font-body"
   ],
   "durationMs": 0,
-  "maxConcurrent": 1,
+  "maxConcurrent": 4,
   "flashesPerSec": 0,
   "budgetCost": 0,
-  "status": "planned",
-  "planSection": "4.1"
+  "status": "in-progress",
+  "planSection": "4.1",
+  "format": "html"
 }

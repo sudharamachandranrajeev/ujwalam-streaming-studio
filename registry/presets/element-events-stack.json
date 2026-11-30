@@ -1,0 +1,39 @@
+{
+  "id": "element-events-stack",
+  "version": "0.1.0",
+  "function": "element-event-list",
+  "functionVersion": "^0.1.0",
+  "name": "Event list: stack",
+  "params": {
+    "count": 5,
+    "showPlatform": true,
+    "style": {
+      "sizePx": 22,
+      "shape": "chip",
+      "background": "glass",
+      "padX": 12,
+      "padY": 4,
+      "gapPx": 6,
+      "layout": "column"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-events-fade",
+    "element-events-compact"
+  ]
+}

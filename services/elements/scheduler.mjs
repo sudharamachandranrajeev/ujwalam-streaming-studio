@@ -28,8 +28,10 @@ const EXIT_PAD_MS = 400;
 /** Approximate size [w, h] of each kind as fractions of the canvas, at scale 1. Proposed, UNVERIFIED (measured from
  *  the 2026-11-30 headless renders of the bold presets; a style with a larger font is bigger). */
 export const APPROX_SIZE = Object.freeze({
-  H: { 'counter-row': [0.7, 0.05], 'social-bar': [0.5, 0.05], 'text-label': [0.2, 0.06], 'cta-pill': [0.27, 0.07], sticker: [0.45, 0.07], 'image-badge': [0.08, 0.15] },
-  V: { 'counter-row': [0.95, 0.03], 'social-bar': [0.8, 0.03], 'text-label': [0.5, 0.04], 'cta-pill': [0.5, 0.04], sticker: [0.82, 0.04], 'image-badge': [0.15, 0.08] },
+  H: { 'counter-row': [0.7, 0.05], 'social-bar': [0.5, 0.05], 'text-label': [0.2, 0.06], 'cta-pill': [0.27, 0.07], sticker: [0.45, 0.07], 'image-badge': [0.08, 0.15],
+    'goal-bar': [0.3, 0.08], timer: [0.14, 0.05], ticker: [1, 0.05], 'now-playing': [0.25, 0.05], 'lower-third': [0.4, 0.12], 'event-list': [0.22, 0.22], 'webcam-frame': [0.25, 0.25] },
+  V: { 'counter-row': [0.95, 0.03], 'social-bar': [0.8, 0.03], 'text-label': [0.5, 0.04], 'cta-pill': [0.5, 0.04], sticker: [0.82, 0.04], 'image-badge': [0.15, 0.08],
+    'goal-bar': [0.6, 0.045], timer: [0.3, 0.03], ticker: [1, 0.03], 'now-playing': [0.6, 0.03], 'lower-third': [0.8, 0.07], 'event-list': [0.5, 0.12], 'webcam-frame': [0.45, 0.14] },
 });
 const ANCHOR = { tl: [0, 0], tc: [0.5, 0], tr: [1, 0], cl: [0, 0.5], c: [0.5, 0.5], cr: [1, 0.5], bl: [0, 1], bc: [0.5, 1], br: [1, 1] };
 

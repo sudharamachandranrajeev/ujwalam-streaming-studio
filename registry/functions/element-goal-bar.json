@@ -4,11 +4,185 @@
   "category": "layers-graphics",
   "family": "elements",
   "name": "Element: goal bar",
-  "description": "Follower / subscriber goal bar from the counters. Planned for E5.",
+  "description": "Follower / subscriber goal bar: the current count from the counters, the goal set by the user. Hidden on air while the count is not known. Shared element page.",
   "params": {
-    "schema": {},
-    "defaults": {},
-    "safeRanges": {}
+    "schema": {
+      "type": "object",
+      "required": [
+        "style",
+        "platform",
+        "counter",
+        "goal"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "$ref": "element-style.schema.json"
+        },
+        "platform": {
+          "enum": [
+            "twitch",
+            "youtube",
+            "kick"
+          ]
+        },
+        "counter": {
+          "enum": [
+            "followers",
+            "subscribers"
+          ]
+        },
+        "goal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "label": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "bar": {
+          "enum": [
+            "thin",
+            "chunky",
+            "segmented"
+          ]
+        },
+        "segments": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 20
+        },
+        "showEverySec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "showForSec": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 60
+        }
+      }
+    },
+    "defaults": {
+      "style": {
+        "colourMode": "theme",
+        "font": "display",
+        "weight": 800,
+        "italic": false,
+        "upper": false,
+        "sizePx": 36,
+        "outlinePx": 0,
+        "glowPx": 0,
+        "shadowX": 0,
+        "shadowY": 2,
+        "shadowBlurPx": 6,
+        "shape": "none",
+        "background": "none",
+        "radiusPx": 12,
+        "padX": 12,
+        "padY": 6,
+        "gapPx": 24,
+        "iconStyle": "brand",
+        "layout": "row",
+        "rotateSec": 6,
+        "separator": "none",
+        "enter": "fade",
+        "enterMs": 400,
+        "exit": "fade",
+        "exitMs": 300,
+        "loop": "none",
+        "loopMs": 3000
+      },
+      "platform": "twitch",
+      "counter": "followers",
+      "goal": 500,
+      "label": "Follower goal",
+      "bar": "thin",
+      "segments": 10,
+      "showEverySec": 0,
+      "showForSec": 8
+    },
+    "safeRanges": {
+      "style.sizePx": [
+        12,
+        160
+      ],
+      "style.outlinePx": [
+        0,
+        8
+      ],
+      "style.glowPx": [
+        0,
+        24
+      ],
+      "style.shadowX": [
+        -12,
+        12
+      ],
+      "style.shadowY": [
+        -12,
+        12
+      ],
+      "style.shadowBlurPx": [
+        0,
+        24
+      ],
+      "style.radiusPx": [
+        0,
+        64
+      ],
+      "style.padX": [
+        0,
+        64
+      ],
+      "style.padY": [
+        0,
+        48
+      ],
+      "style.gapPx": [
+        0,
+        96
+      ],
+      "style.rotateSec": [
+        3,
+        30
+      ],
+      "style.enterMs": [
+        100,
+        550
+      ],
+      "style.exitMs": [
+        100,
+        350
+      ],
+      "style.loopMs": [
+        1500,
+        6000
+      ],
+      "style.weight": [
+        400,
+        900
+      ],
+      "goal": [
+        1,
+        10000000
+      ],
+      "segments": [
+        3,
+        20
+      ],
+      "showEverySec": [
+        0,
+        3600
+      ],
+      "showForSec": [
+        3,
+        60
+      ]
+    }
   },
   "canvases": [
     "H",
@@ -24,9 +198,10 @@
     "--font-body"
   ],
   "durationMs": 0,
-  "maxConcurrent": 1,
+  "maxConcurrent": 4,
   "flashesPerSec": 0,
   "budgetCost": 0,
-  "status": "planned",
-  "planSection": "4.1"
+  "status": "in-progress",
+  "planSection": "4.1",
+  "format": "html"
 }

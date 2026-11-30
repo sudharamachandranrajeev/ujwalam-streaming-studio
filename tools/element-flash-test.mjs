@@ -82,9 +82,10 @@ async function main() {
   writeFileSync(path.join(imgDir, 'fixture.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   const cat = loadCatalogue();
   let current = [];
-  const server = createOverlayServer({ root: path.join(ROOT, 'legacy'), flags: { isOn: () => true }, elements: { catalogue: cat, instances: () => ({ version: 1, elements: current }), handles: () => ({ twitch: 'fixture_twitch', youtube: '@fixture-youtube', kick: 'fixture_kick', discord: 'fixture' }), images: () => new Set(['fixture.png']), imagesDir: imgDir } });
+  const server = createOverlayServer({ root: path.join(ROOT, 'legacy'), flags: { isOn: () => true }, elements: { catalogue: cat, instances: () => ({ version: 1, elements: current }), handles: () => ({ twitch: 'fixture_twitch', youtube: '@fixture-youtube', kick: 'fixture_kick', discord: 'fixture' }), images: () => new Set(['fixture.png']), imagesDir: imgDir, nowPlaying: () => 'Fixture Song' } });
   const { staticPort } = await server.start();
   for (const [platform, counter, value] of [['twitch', 'followers', 339], ['youtube', 'subscribers', 1200], ['kick', 'followers', 42]]) server.counters.onEvent({ kind: 'system.counter', platform, counter, value });
+  server.elementEvents.onEvent({ kind: 'system.livestate', live: true });
   server.elementEvents.onEvent({ kind: 'alert.follow', platform: 'twitch', user: { displayName: 'ViewerOne' } });
   server.elementEvents.onEvent({ kind: 'alert.sub', platform: 'youtube', tier: '1000', user: { displayName: 'ViewerTwo' } });
   const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${path.join(tmp, 'prof')}`, '--window-size=1920,1920', 'about:blank'], { windowsHide: true, stdio: 'ignore' });

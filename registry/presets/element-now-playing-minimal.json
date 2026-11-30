@@ -1,0 +1,36 @@
+{
+  "id": "element-now-playing-minimal",
+  "version": "0.1.0",
+  "function": "element-now-playing",
+  "functionVersion": "^0.1.0",
+  "name": "Now playing: minimal",
+  "params": {
+    "label": "",
+    "disc": false,
+    "style": {
+      "sizePx": 22,
+      "weight": 600,
+      "font": "body",
+      "italic": true
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-now-playing-vinyl",
+    "element-now-playing-bar"
+  ]
+}

@@ -118,7 +118,8 @@ UPanel {
         const base = p ? p.params : {};
         const v = (k) => o[k] !== undefined ? o[k] : base[k];
         return { preset: el.preset, text: v("text") ?? "", subtext: v("subtext") ?? "", command: v("command") ?? "",
-                 every: Math.round((v("showEverySec") ?? 0) / 60), forSec: v("showForSec") ?? 8, group: el.group || "", image: v("image") ?? "" };
+                 every: Math.round((v("showEverySec") ?? 0) / 60), forSec: v("showForSec") ?? 8, group: el.group || "", image: v("image") ?? "",
+                 title: v("title") ?? "", subtitle: v("subtitle") ?? "", label: v("label") ?? "", goal: String(v("goal") ?? ""), target: v("target") ?? "" };
     }
     function setDraft(el, key, value) {
         const d = Object.assign({}, draftOf(el));
@@ -141,6 +142,11 @@ UPanel {
         if (ed.indexOf("showEverySec") >= 0) o.showEverySec = Math.max(0, d.every) * 60;
         if (ed.indexOf("showForSec") >= 0) o.showForSec = d.forSec;
         if (ed.indexOf("image") >= 0 && d.image !== "") o.image = d.image;
+        if (ed.indexOf("title") >= 0 && d.title !== "") o.title = d.title;
+        if (ed.indexOf("subtitle") >= 0) o.subtitle = d.subtitle;
+        if (ed.indexOf("label") >= 0) o.label = d.label;
+        if (ed.indexOf("goal") >= 0 && /^[0-9]{1,8}$/.test(d.goal) && Number(d.goal) >= 1) o.goal = Number(d.goal);
+        if (ed.indexOf("target") >= 0 && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(d.target)) o.target = d.target;
         // a value equal to the style's own is not an override
         const p = presetOf(el.function, d.preset);
         if (p) for (const k of Object.keys(o)) if (JSON.stringify(p.params[k]) === JSON.stringify(o[k])) delete o[k];
@@ -214,6 +220,14 @@ UPanel {
             if (kind === "counter-row") return "Twitch 339 Followers";
             if (kind === "social-bar") return "@your-handle";
             if (kind === "image-badge") return "Your image";
+            if (kind === "goal-bar") return String(p.label || "Goal") + "  320 / " + String(p.goal || 500);
+            if (kind === "timer") return (p.mode === "countdown" ? String(p.label || "") + " 4:59" : String(p.label || "") + " 1:02:33").trim();
+            if (kind === "ticker") return (p.messages || []).join("  \u2022  ");
+            if (kind === "now-playing") return String(p.label || "") + " Song title";
+            if (kind === "lower-third") return String(p.title || "") + (p.subtitle ? " | " + p.subtitle : "");
+            if (kind === "event-list") return "ViewerOne followed";
+            if (kind === "webcam-frame") return "Camera frame";
+            if (p.source === "latest-follower" || p.source === "latest-supporter") return String(p.text || "").split("{user}").join("ViewerOne");
             let t = String(p.text || fnInfo && fnInfo.name || "");
             return t.split("{command}").join(String(p.command || "!confetti"));
         }
@@ -379,6 +393,11 @@ UPanel {
                     StylePreview { fnInfo: row.fn; params: { const p = panel.presetOf(row.el.function, row.d.preset); return Object.assign({}, p ? p.params : {}, { text: row.d.text, command: row.d.command }) } }
                     UField { visible: row.fn && row.fn.editable.indexOf("text") >= 0; width: row.width; label: "Words"; placeholderText: "Words on screen"; text: row.d.text; onTextEdited: panel.setDraft(row.el, "text", text) }
                     UField { visible: row.fn && row.fn.editable.indexOf("subtext") >= 0; width: row.width; label: "Second line"; placeholderText: "Second line"; text: row.d.subtext; onTextEdited: panel.setDraft(row.el, "subtext", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("title") >= 0; width: row.width; label: "Title"; placeholderText: "Big words, like your name or Starting soon"; text: row.d.title; onTextEdited: panel.setDraft(row.el, "title", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("subtitle") >= 0; width: row.width; label: "Second line"; placeholderText: "Smaller words under the title"; text: row.d.subtitle; onTextEdited: panel.setDraft(row.el, "subtitle", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("label") >= 0; width: row.width; label: "Label"; placeholderText: "Small words before it, like Follower goal"; text: row.d.label; onTextEdited: panel.setDraft(row.el, "label", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("goal") >= 0; width: row.width; label: "Goal"; placeholderText: "Goal number, like 500"; text: row.d.goal; onTextEdited: panel.setDraft(row.el, "goal", text) }
+                    UField { visible: row.fn && row.fn.editable.indexOf("target") >= 0; width: row.width; label: "Starts at (24 h clock)"; placeholderText: "Start time, like 20:00 (countdown only)"; text: row.d.target; onTextEdited: panel.setDraft(row.el, "target", text) }
                     UField { visible: row.fn && row.fn.editable.indexOf("command") >= 0; width: row.width; label: "Chat command"; placeholderText: "Chat command, like !confetti"; text: row.d.command; onTextEdited: panel.setDraft(row.el, "command", text) }
                     Row {
                         visible: row.fn && row.fn.editable.indexOf("showEverySec") >= 0

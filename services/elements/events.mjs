@@ -29,11 +29,14 @@ export function cleanName(v) {
   return [...s].slice(0, NAME_MAX).join('');
 }
 
-/** createElementEvents({ now? }) -> { onEvent(ev) -> trigger | null, latest(trigger), recent(n), clear() } */
+/** createElementEvents({ now? }) -> { onEvent(ev) -> trigger | null, latest(trigger), recent(n), liveSince(), clear() }
+ *  system.livestate events set liveSince (the stream uptime clock): the time live started, or null off air. */
 export function createElementEvents({ now = Date.now } = {}) {
   let list = []; // newest first: { kind, platform, user, at, detail? }
   const latest = { follow: null, support: null };
+  let liveSince = null;
   function onEvent(ev) {
+    if (ev?.kind === 'system.livestate') { if (ev.live === true) liveSince ??= now(); else if (ev.live === false) liveSince = null; return null; }
     const k = KINDS[ev?.kind];
     if (!k) return null;
     const user = cleanName(ev.user?.displayName);
@@ -50,6 +53,7 @@ export function createElementEvents({ now = Date.now } = {}) {
   return {
     onEvent,
     latest: (t) => (latest[t] ? { ...latest[t] } : null),
+    liveSince: () => liveSince,
     recent: (n = 5) => list.slice(0, Math.max(0, Math.min(n, MAX_EVENTS))).map((r) => ({ ...r })),
     clear() { list = []; latest.follow = null; latest.support = null; },
   };

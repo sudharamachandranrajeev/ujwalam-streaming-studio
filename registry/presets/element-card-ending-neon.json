@@ -1,0 +1,44 @@
+{
+  "id": "element-card-ending-neon",
+  "version": "0.1.0",
+  "function": "element-lower-third",
+  "functionVersion": "^0.1.0",
+  "name": "Card: ending (neon)",
+  "params": {
+    "mode": "card",
+    "title": "Thanks for watching",
+    "subtitle": "See you next stream",
+    "style": {
+      "sizePx": 84,
+      "weight": 900,
+      "glowPx": 18,
+      "outlinePx": 2,
+      "italic": true,
+      "shape": "box",
+      "background": "solid",
+      "padX": 56,
+      "padY": 36
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-lower-third-slab",
+    "element-lower-third-split",
+    "element-lower-third-glass",
+    "element-card-starting-theme"
+  ]
+}

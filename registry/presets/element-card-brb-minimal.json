@@ -1,0 +1,40 @@
+{
+  "id": "element-card-brb-minimal",
+  "version": "0.1.0",
+  "function": "element-lower-third",
+  "functionVersion": "^0.1.0",
+  "name": "Card: be right back (minimal)",
+  "params": {
+    "mode": "card",
+    "title": "Be right back",
+    "subtitle": "",
+    "style": {
+      "sizePx": 80,
+      "weight": 700,
+      "font": "body",
+      "shape": "none",
+      "background": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-lower-third-slab",
+    "element-lower-third-split",
+    "element-lower-third-glass",
+    "element-card-starting-theme"
+  ]
+}

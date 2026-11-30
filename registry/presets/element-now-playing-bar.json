@@ -1,0 +1,37 @@
+{
+  "id": "element-now-playing-bar",
+  "version": "0.1.0",
+  "function": "element-now-playing",
+  "functionVersion": "^0.1.0",
+  "name": "Now playing: bar",
+  "params": {
+    "label": "Now playing",
+    "disc": false,
+    "style": {
+      "sizePx": 24,
+      "shape": "banner",
+      "background": "solid",
+      "padX": 14,
+      "padY": 6
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-now-playing-vinyl",
+    "element-now-playing-minimal"
+  ]
+}

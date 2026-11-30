@@ -1,0 +1,43 @@
+{
+  "id": "element-ticker-pill",
+  "version": "0.1.0",
+  "function": "element-ticker",
+  "functionVersion": "^0.1.0",
+  "name": "Ticker: pill",
+  "params": {
+    "messages": [
+      "Welcome to the stream",
+      "Follow for more",
+      "Type !commands in chat"
+    ],
+    "mode": "rotate",
+    "style": {
+      "sizePx": 26,
+      "shape": "pill",
+      "background": "glass",
+      "padX": 18,
+      "padY": 6,
+      "rotateSec": 6,
+      "enter": "slide"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-ticker-strip",
+    "element-ticker-social"
+  ]
+}

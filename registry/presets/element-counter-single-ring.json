@@ -1,0 +1,44 @@
+{
+  "id": "element-counter-single-ring",
+  "version": "0.1.0",
+  "function": "element-counter-row",
+  "functionVersion": "^0.1.0",
+  "name": "Single counter: ring",
+  "params": {
+    "items": [
+      {
+        "platform": "youtube",
+        "counter": "subscribers",
+        "noun": "Subs"
+      }
+    ],
+    "style": {
+      "sizePx": 28,
+      "shape": "pill",
+      "background": "solid",
+      "iconStyle": "badge",
+      "colourMode": "platform",
+      "padX": 10,
+      "padY": 6
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-counter-single-badge",
+    "element-counter-single-plain"
+  ]
+}

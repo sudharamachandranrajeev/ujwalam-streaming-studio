@@ -1,0 +1,40 @@
+{
+  "id": "element-timer-countdown-big",
+  "version": "0.1.0",
+  "function": "element-timer",
+  "functionVersion": "^0.1.0",
+  "name": "Countdown: big centre",
+  "params": {
+    "mode": "countdown",
+    "label": "Starting in",
+    "target": "20:00",
+    "endText": "Starting now",
+    "style": {
+      "sizePx": 96,
+      "weight": 900,
+      "glowPx": 10,
+      "enter": "pop"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-timer-uptime-chip",
+    "element-timer-uptime-minimal",
+    "element-timer-uptime-tag",
+    "element-timer-countdown-corner"
+  ]
+}

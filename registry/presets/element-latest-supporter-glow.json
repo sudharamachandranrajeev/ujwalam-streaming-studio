@@ -1,0 +1,38 @@
+{
+  "id": "element-latest-supporter-glow",
+  "version": "0.1.0",
+  "function": "element-text-label",
+  "functionVersion": "^0.1.0",
+  "name": "Latest supporter: glow",
+  "params": {
+    "source": "latest-supporter",
+    "text": "Latest supporter: {user}",
+    "style": {
+      "sizePx": 26,
+      "glowPx": 12,
+      "outlinePx": 1,
+      "weight": 900
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-latest-follower-tag",
+    "element-latest-follower-underline",
+    "element-latest-follower-glow",
+    "element-latest-supporter-tag"
+  ]
+}

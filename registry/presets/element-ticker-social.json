@@ -1,0 +1,44 @@
+{
+  "id": "element-ticker-social",
+  "version": "0.1.0",
+  "function": "element-ticker",
+  "functionVersion": "^0.1.0",
+  "name": "Ticker: social line",
+  "params": {
+    "messages": [
+      "Welcome to the stream",
+      "Follow for more",
+      "Type !commands in chat"
+    ],
+    "mode": "scroll",
+    "speedPxPerSec": 70,
+    "style": {
+      "sizePx": 24,
+      "weight": 700,
+      "shape": "none",
+      "background": "none",
+      "separator": "bar",
+      "gapPx": 40,
+      "shadowBlurPx": 8
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-ticker-strip",
+    "element-ticker-pill"
+  ]
+}

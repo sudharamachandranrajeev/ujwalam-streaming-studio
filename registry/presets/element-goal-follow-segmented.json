@@ -1,0 +1,45 @@
+{
+  "id": "element-goal-follow-segmented",
+  "version": "0.1.0",
+  "function": "element-goal-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Goal (follow): segmented",
+  "params": {
+    "platform": "twitch",
+    "counter": "followers",
+    "goal": 500,
+    "label": "Follower goal",
+    "bar": "segmented",
+    "segments": 10,
+    "style": {
+      "sizePx": 28,
+      "weight": 800,
+      "colourMode": "platform",
+      "shape": "box",
+      "background": "solid",
+      "padX": 14,
+      "padY": 8
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-goal-follow-thin",
+    "element-goal-follow-chunky",
+    "element-goal-sub-thin",
+    "element-goal-sub-chunky"
+  ]
+}

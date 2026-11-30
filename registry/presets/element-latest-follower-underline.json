@@ -1,0 +1,40 @@
+{
+  "id": "element-latest-follower-underline",
+  "version": "0.1.0",
+  "function": "element-text-label",
+  "functionVersion": "^0.1.0",
+  "name": "Latest follower: underline",
+  "params": {
+    "source": "latest-follower",
+    "text": "Latest follower: {user}",
+    "style": {
+      "sizePx": 26,
+      "shape": "pill",
+      "background": "none",
+      "outlinePx": 0,
+      "shadowBlurPx": 8,
+      "weight": 700
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-latest-follower-tag",
+    "element-latest-follower-glow",
+    "element-latest-supporter-tag",
+    "element-latest-supporter-underline"
+  ]
+}
