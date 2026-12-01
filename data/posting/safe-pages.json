@@ -1,0 +1,13 @@
+{
+  "$comment": "Safe Instagram pages (SM13/SM14, user 2026-12-01: add safe instagram pages in the scheduling manager and update them over time). This file holds only the rules; the user's own list lives in <data>/posting/safe-pages.json (local data folder, never in the repo, never committed). types: what each page is for; news and leaks pages may be credited as the source of a text-card news story (words written by the user, no copied media); every listed page (and any follower) may be reshared when it mentions the account. mentionFeed: story mentions reach an app only through an Instagram webhook, which needs a public HTTPS endpoint this local app does not have, so the feed is OFF and UNVERIFIED; the list, the credit line and the reshare/news queue are built and used through the first-click gates (Allow reshares, Allow news stories). No automatic DMs or tags. creditPrefix is put on every reshare and news card.",
+  "status": "unverified",
+  "checked": "2026-12-01",
+  "types": ["official", "news", "leaks", "memes", "gameplay"],
+  "newsTypes": ["news", "leaks"],
+  "maxPages": 100,
+  "noteMax": 140,
+  "newsTextMax": 200,
+  "reshareFollowers": true,
+  "creditPrefix": "via @",
+  "mentionFeed": { "enabled": false, "status": "unverified", "reason": "Instagram story-mention webhooks need a public HTTPS callback; none exists in a local-first app." }
+}

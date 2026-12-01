@@ -3811,3 +3811,28 @@ a story when the stream ends. Plan: `docs/plan/2026-11-30-storage-and-socials-pl
    the click). Inline per-kind switches: `.../stories/switch`. Chat or viewer text never enters a story or post.
 6. Tests (`tests/posting-stories.test.mjs`): mocked HTTP and render only. Not built: QML controls for the gate and the
    switches (routes and manager JSON `stories` field exist); the YouTube community post of SM10 (Posts API partner-only).
+
+## D473 — Stories block in the studio, announcer clock, shipped fonts, safe pages, YouTube post drafts (2026-12-01)
+
+Follow-up to D472 (coordinator request, same day).
+
+1. QML (`app/studio/qml/SocialsBlock.qml`): used in Settings > Posting & growth > Instagram Reels (stories part) and in the
+   scheduling manager ("Stories and socials", a button that opens a fixed-height box, so the list does not jump). Five
+   one-click buttons, no confirm (D332): Allow automatic stories, Allow going-live stories, Allow Facebook Page posts, Allow
+   reshares, Allow news stories; a text switch per kind; drafts waiting; the supply note; the Facebook reconnect note.
+   The manager also shows Safe pages and YouTube post drafts. Headless test: `tests/studio-qml-socials.test.mjs` (a click on
+   Allow reaches the route and is recorded).
+2. Cadence: the announcer is now driven by `chain.tick(status)` (every host status, not the 30 s throttled pass, and not
+   blocked while an upload runs) plus a light unref'd 15 s timer that exists only while an output is live
+   (`announce.mjs`, test seams for a fake clock). It never touches the stream path.
+3. Fonts: `data/posting/stories.json` `fontCandidates`: shipped OFL fonts first (`data/fonts/Barlow-Bold.ttf`), then the system
+   font at run time (`%WINDIR%/Fonts`, never bundled). No font found: the video is rendered without text.
+4. Safe pages (`services/posting/safe-pages.mjs`, rules in `data/posting/safe-pages.json`): the user's list (handle, type
+   official/news/leaks/memes/gameplay, note) lives in `<data>/posting/safe-pages.json`, local only. Reshare: a mention from a
+   listed page or any follower, only a video file inside the data folder, credit "via @handle", gate "Allow reshares".
+   News: a text card in the user's own words credited to a listed news or leaks page, no copied media, gate "Allow news
+   stories". No DMs, no tags. The mention feed itself is OFF and UNVERIFIED: Instagram story mentions come only by webhook to
+   a public HTTPS address, which this local app does not have. Items are queued by the manager's news box or by code.
+5. YouTube posts (`youtube-posts.mjs`, `data/posting/youtube-posts.json`): drafts text (+ optional still), "Open YouTube
+   Studio" copies the text (`clip.exe`, windowsHide, text on stdin) and opens Studio in the default browser.
+   posts.insert is partner-only.

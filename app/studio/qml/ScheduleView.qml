@@ -192,6 +192,29 @@ Item {
                 UButton { objectName: "schedMoveCancel"; text: "Cancel"; focusPolicy: Qt.NoFocus; onClicked: view.center.cancelMove() }
             }
         }
+        UButton {
+            objectName: "schedSocials"
+            text: view.center.socOpen ? "Hide stories and socials" : "Stories and socials"
+            focusPolicy: Qt.NoFocus
+            onClicked: view.center.socOpen = !view.center.socOpen
+        }
+        Flickable {
+            objectName: "schedSocialsBox"
+            visible: view.center.socOpen
+            width: parent.width
+            height: view.center.socOpen ? Math.min(260, contentHeight) : 0
+            contentHeight: socLoader.item ? socLoader.item.height : 0
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Loader {
+                id: socLoader
+                width: parent.width
+                active: view.center.socOpen
+                sourceComponent: SocialsBlock { full: true }
+                onLoaded: view.center.socItem = item
+                onActiveChanged: if (!active) view.center.socItem = null
+            }
+        }
         Text {
             objectName: "schedMessage"
             visible: text !== ""

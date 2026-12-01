@@ -1,0 +1,9 @@
+{
+  "$comment": "YouTube community post drafts (SM8). posts.insert is partner-only, so the app drafts the text and an image and offers 'Open YouTube Studio': it copies the text to the clipboard and opens studioUrl in the default browser; the user pastes and posts. textMax: community post text limit used for the draft (agent default, UNVERIFIED). Texts are made from data and the socials line; chat and viewer text never enters a draft.",
+  "status": "unverified",
+  "checked": "2026-12-01",
+  "studioUrl": "https://studio.youtube.com/",
+  "textMax": 1000,
+  "draftsMax": 20,
+  "kinds": { "live": "Live now", "ended": "Stream ended. Highlights coming", "reel": "New reel" }
+}

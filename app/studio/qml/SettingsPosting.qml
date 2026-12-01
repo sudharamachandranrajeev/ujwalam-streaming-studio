@@ -1394,6 +1394,7 @@ Column {
         }
         Quiet { objectName: "igRedirect"; text: "In your Meta app (Facebook Login > Settings > Valid OAuth Redirect URIs) add exactly: " + (ap.ig.redirectUri || "(not known)") }
         Quiet { objectName: "igMsg"; visible: text !== ""; text: ap.igMsg }
+        SocialsBlock { id: socBlock; objectName: "socBlock"; full: false }
     }
 
     // ---- probe (tests): the same names and values as the widget card's probe ----
@@ -1405,6 +1406,7 @@ Column {
             previewInfo: previewInfo, preview: previewItems.map(i => String(i.title)), gridProblem: gridProblem, offsetsText: offsetsText,
             ig: { loaded: igLoaded, hasApp: ig.hasApp === true, connected: ig.connected === true, username: ig.username || "", flagOn: ig.flagOn === true, connecting: ig.connecting === true,
                 status: igStatus, queue: igQueueText, redirectUri: ig.redirectUri || "", msg: igMsg, appIdTyped: igAppId, secretTyped: igSecret.length > 0 },
+            socials: socBlock.probe(),
             channels: { loaded: chLoaded, adding: chans.adding === true, error: chans.lastError || "", msg: chMsg, pool: chans.pool, full: chFull, labelTyped: chLabel,
                 list: chans.channels.map(c => ({ id: c.id, label: c.label, main: c.main, enabled: c.enabled, signedIn: c.signedIn, postsPerDay: c.postsPerDay, todayCap: c.todayCap, row: chRow(c) })) } };
     }
@@ -1421,6 +1423,7 @@ Column {
         if (a === "ap-ig-save") return saveIgApp();
         if (a === "ap-ig-connect") return connectIg();
         if (a === "ap-ig-disconnect") return disconnectIg();
+        if (a.startsWith("ap-soc-")) return socBlock.probeAction([a.slice(3)].concat(p.slice(1)));
         if (a === "ap-ig-drop") return dropIg();
         if (a === "ap-ig-flag") return setIgFlag(on(arg));
         if (a === "ap-ig-refresh") { loadIg(); return true }

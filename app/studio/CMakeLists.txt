@@ -134,6 +134,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/FloatSurface.qml
 		qml/TaskChip.qml
 		qml/ScheduleCenter.qml
+		qml/SocialsBlock.qml
 		qml/ScheduleView.qml
 		qml/ScheduleWindow.qml
 		qml/UpdateButton.qml

@@ -171,3 +171,89 @@ describe('Facebook Page post', () => {
     assert.match(calls[0].u, /\/123\/feed/); assert.equal(calls[0].m, 'POST');
   });
 });
+
+// ---------------------------------------------------------------- D473
+import { createSafePages } from '../services/posting/safe-pages.mjs';
+import { createYoutubePosts } from '../services/posting/youtube-posts.mjs';
+import { resolveFont } from '../services/posting/stories.mjs';
+
+describe('announcer clock (fake clock, off the stream path)', () => {
+  test('the light timer starts only while live, reaches the 60 s mark without status ticks, and stops with the stream', async () => {
+    let t = T0; let live = true; let fn = null; let cleared = 0; const sp = storyPoster(dir(), { nowMs: () => t });
+    sp.gate.allow('golive-story'); sp.gate.allow('facebook-post');
+    const an = createAnnouncer({ story: sp, profile: () => ({}), nowMs: () => t, log: () => {}, getStatus: async () => ({ sinks: [{ active: live }] }),
+      setIntervalFn: (f) => { fn = f; return { unref() {} }; }, clearIntervalFn: () => { cleared++; } });
+    assert.equal(an.timerRunning(), false);
+    an.observe({ sinks: [{ active: false }] }); assert.equal(an.timerRunning(), false);
+    an.observe({ sinks: [{ active: true }] }); assert.equal(an.timerRunning(), true);
+    for (let i = 0; i < 3; i++) { t += 15e3; fn(); await new Promise((r) => setTimeout(r, 10)); }
+    assert.equal(sp.queue.items().length, 0, 'not before 60 s');
+    t += 15e3; fn(); await new Promise((r) => setTimeout(r, 40));
+    assert.ok(sp.queue.items().some((i) => i.kind === 'golive-story'), 'announced at 60 s');
+    live = false; t += 15e3; fn(); await new Promise((r) => setTimeout(r, 40));
+    assert.equal(an.timerRunning(), false); assert.equal(cleared, 1);
+  });
+});
+
+describe('fonts', () => {
+  test('a shipped font resolves; none found means null, and the render goes ahead without text', async () => {
+    assert.match(resolveFont(loadStoriesConfig().fontCandidates), /Barlow-Bold\.ttf$/);
+    assert.equal(resolveFont(['data/fonts/none.ttf', '%WINDIR%/Fonts/none.ttf'], { env: { WINDIR: 'C:/nowhere' } }), null);
+    assert.equal(resolveFont(['%WINDIR%/Fonts/arial.ttf'], { env: {} }), null);
+    let args = null;
+    assert.equal(await renderCard({ ffmpeg: 'ffmpeg', out: 'o.mp4', seconds: 6, text: 'x', fontFile: null, tmpDir: dir(), run: async (_f, a) => { args = a; return true; } }), true);
+    assert.ok(!args.includes('-vf'));
+    await renderTeaser({ ffmpeg: 'ffmpeg', video: 'v.mp4', out: 'o.mp4', seconds: 12, text: 'x', fontFile: null, tmpDir: dir(), run: async (_f, a) => { args = a; return true; } });
+    assert.ok(!args[args.indexOf('-vf') + 1].includes('drawtext'));
+  });
+});
+
+describe('safe pages, reshares and news (SM13/SM14)', () => {
+  test('add, edit, remove; bad names refused; stored in the data folder', () => {
+    const d = dir(); const sp = createSafePages(d);
+    const id = sp.add({ handle: '@page_one', type: 'news', note: 'placeholder note' });
+    assert.throws(() => sp.add({ handle: 'page_one', type: 'news' }), /already/);
+    assert.throws(() => sp.add({ handle: 'bad name!', type: 'news' }), /letters, numbers/);
+    assert.throws(() => sp.add({ handle: 'x', type: 'weird' }), /type is one of/);
+    assert.equal(sp.update(id, { type: 'leaks' }), id); assert.equal(sp.list()[0].type, 'leaks');
+    assert.equal(sp.creditFor('@page_one'), 'via @page_one'); assert.equal(sp.newsSources().length, 1);
+    assert.equal(sp.remove(id), true); assert.deepEqual(sp.list(), []);
+    assert.ok(readFileSync(path.join(d, 'posting', 'safe-pages.json'), 'utf8').includes('"pages"'));
+  });
+  test('news: only a listed news/leaks page, the user\'s words + credit, a draft until "Allow news stories"; nothing queued otherwise', async () => {
+    const d = dir(); const f = fakeFetch(); const sp = storyPoster(d, { fetchImpl: f }); const pages = createSafePages(d);
+    pages.add({ handle: 'newsy', type: 'news' }); pages.add({ handle: 'memer', type: 'memes' });
+    assert.equal(sp.enqueueNews('memer', 'x'), false); assert.equal(sp.enqueueNews('unknown', 'x'), false); assert.equal(sp.enqueueNews('newsy', '   '), false);
+    assert.equal(sp.enqueueNews('@newsy', 'New season starts Tuesday'), true);
+    const it = sp.queue.items()[0]; assert.equal(it.state, 'draft'); assert.equal(it.payload.text, 'New season starts Tuesday\nvia @newsy');
+    assert.deepEqual(await sp.pass(null), { skipped: 'none-due' }); assert.equal(f.calls.length, 0);
+    sp.allow('news-story'); assert.deepEqual(await sp.pass(null), { posted: it.id }); assert.equal(f.calls.find((c) => c.step === 'container').query.media_type, 'STORIES');
+  });
+  test('reshare: a listed page or a follower, only files inside the data folder, credit "via @handle", gate "Allow reshares"', async () => {
+    const d = dir(); const f = fakeFetch(); let seen = null;
+    const sp = storyPoster(d, { fetchImpl: f, render: { teaser: async (a) => { seen = a; writeFileSync(a.out, Buffer.alloc(64, 1)); return true; }, card: async () => false } });
+    createSafePages(d).add({ handle: 'friend_page', type: 'gameplay' });
+    const vid = path.join(d, 'posting', 'story-in.mp4'); mkdirSync(path.dirname(vid), { recursive: true }); writeFileSync(vid, Buffer.alloc(64, 1));
+    assert.equal(sp.enqueueReshare('stranger', vid), false);
+    assert.equal(sp.enqueueReshare('friend_page', path.join(tmpdir(), 'outside.mp4')), false);
+    assert.equal(sp.enqueueReshare('friend_page', vid), true);
+    assert.equal(sp.enqueueReshare('a_follower', vid, { follower: true }), true);
+    assert.ok(sp.summary().needsClick.some((x) => x.text === 'Allow reshares'));
+    assert.equal(sp.allow('reshare'), 2);
+    assert.ok((await sp.pass(null)).posted); assert.equal(seen.text, 'via @friend_page');
+  });
+});
+
+describe('YouTube post drafts (SM8)', () => {
+  test('drafts text with the socials line, one click copies and opens Studio, a failed copy does not stop the open', async () => {
+    const d = dir(); const copied = []; const opened = [];
+    const yp = createYoutubePosts({ dataDir: d, profile: () => ({ handles: { youtube: 'ytH', twitch: 'twH' } }), nowMs: () => T0, copy: async (t) => { copied.push(t); }, openUrl: async (u) => { opened.push(u); }, renderStill: async () => false });
+    const dr = await yp.draft('live', 'a title'); assert.match(dr.text, /^Live now: a title\nYouTube ytH · Twitch twH$/); assert.equal(dr.image, null);
+    await assert.rejects(yp.draft('nope'), /Unknown/);
+    assert.deepEqual(await yp.open(dr.id), { copied: true, opened: true });
+    assert.equal(opened[0], 'https://studio.youtube.com/'); assert.equal(copied[0], dr.text);
+    const yp2 = createYoutubePosts({ dataDir: d, nowMs: () => T0, copy: async () => { throw new Error('x'); }, openUrl: async () => {} });
+    assert.deepEqual(await yp2.open(dr.id), { copied: false, opened: true });
+    assert.equal(yp.remove(dr.id), true);
+  });
+});

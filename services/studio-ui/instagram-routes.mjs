@@ -13,6 +13,14 @@ import { systemBrowserOpen } from '../platform-connect/index.mjs';
 import { IG_FLAG, createInstagramAuth, loadIgConfig, redirectUriFor } from '../posting/instagram.mjs';
 import { createInstagramPoster } from '../posting/instagram-queue.mjs';
 import { GATE_OF, GATE_TEXT, createStoryPoster } from '../posting/stories.mjs';
+import { SafePageError, createSafePages, loadSafeConfig } from '../posting/safe-pages.mjs';
+import { createYoutubePosts } from '../posting/youtube-posts.mjs';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const localProfile = () => { try { return JSON.parse(readFileSync(path.join(REPO, 'data', 'profile.local.json'), 'utf8')); } catch { return {}; } };
 
 const PLAIN_ERR = {
   'no-app': 'Save the App ID and App Secret first.',
@@ -40,6 +48,7 @@ export function createInstagramRoutes(opts) {
   const getAuth = () => (auth ??= createInstagramAuth({ browserOpen: opts.browserOpen ?? systemBrowserOpen }));
   let connecting = null; let lastError = null;
   const poster = () => (typeof opts.dataDir === 'string' ? createInstagramPoster({ dataDir: opts.dataDir, flags: opts.flags ?? { isOn: () => false }, auth: getAuth(), liveBlock: async () => null }) : null);
+  const ytPosts = () => (typeof opts.dataDir === 'string' ? (opts.ytPosts ?? createYoutubePosts({ dataDir: opts.dataDir, profile: opts.profile ?? localProfile })) : null);
   const view = async () => {
     let st = { hasApp: false, connected: false, username: null, expiresAt: null };
     try { st = await getAuth().status(); } catch { lastError ??= 'The saved Instagram sign-in could not be read.'; }
@@ -48,7 +57,9 @@ export function createInstagramRoutes(opts) {
     try { queue = poster()?.summary() ?? null; } catch { queue = null; }
     let stories = null;
     try { stories = typeof opts.dataDir === 'string' ? createStoryPoster({ dataDir: opts.dataDir }).summary() : null; } catch { stories = null; }
-    return { ...st, stories, redirectUri, flagOn: !!opts.flags && opts.flags.isOn(IG_FLAG), connecting: connecting !== null, lastError, queue };
+    let safePages = null; let ytDrafts = [];
+    try { if (typeof opts.dataDir === 'string') { const sp = createSafePages(opts.dataDir); const c = loadSafeConfig(); safePages = { pages: sp.list(), types: c.types, mentionFeed: c.mentionFeed, noteMax: c.noteMax, newsTextMax: c.newsTextMax, newsSources: sp.newsSources().map((x) => x.handle) }; ytDrafts = ytPosts()?.list() ?? []; } } catch { safePages = null; }
+    return { ...st, stories, safePages, ytDrafts, redirectUri, flagOn: !!opts.flags && opts.flags.isOn(IG_FLAG), connecting: connecting !== null, lastError, queue };
   };
   return {
     async handle(method, route, body, res, json) {
@@ -85,6 +96,31 @@ export function createInstagramRoutes(opts) {
           if (!GATE_OF[body?.kind] || typeof body?.on !== 'boolean') { json(res, 400, { error: 'bad-switch', text: 'Unknown story kind or switch value.' }); return true; }
           sp.gate.setSwitch(body.kind, body.on);
         }
+        json(res, 200, await view()); return true;
+      }
+      if (route === '/ui/api/posts/instagram/safe-pages') {
+        if (typeof opts.dataDir !== 'string') { json(res, 503, { error: 'no-data-dir', text: 'The data folder is not known.' }); return true; }
+        const sp = createSafePages(opts.dataDir);
+        try {
+          if (body?.op === 'add') sp.add(body); else if (body?.op === 'update') sp.update(String(body.id ?? ''), body); else if (body?.op === 'remove') sp.remove(String(body.id ?? ''));
+          else { json(res, 400, { error: 'bad-op', text: 'Unknown action.' }); return true; }
+        } catch (e) { if (e instanceof SafePageError) { json(res, 400, { error: e.code, text: e.message }); return true; } throw e; }
+        json(res, 200, await view()); return true;
+      }
+      if (route === '/ui/api/posts/instagram/news') {
+        if (typeof opts.dataDir !== 'string') { json(res, 503, { error: 'no-data-dir', text: 'The data folder is not known.' }); return true; }
+        const ok = createStoryPoster({ dataDir: opts.dataDir }).enqueueNews(String(body?.source ?? ''), String(body?.text ?? ''));
+        if (!ok) { json(res, 400, { error: 'not-queued', text: 'Pick a news or leaks page from your list and write the news in your own words.' }); return true; }
+        json(res, 200, await view()); return true;
+      }
+      if (route === '/ui/api/posts/instagram/yt-post/draft' || route === '/ui/api/posts/instagram/yt-post/open' || route === '/ui/api/posts/instagram/yt-post/remove') {
+        const yp = ytPosts();
+        if (!yp) { json(res, 503, { error: 'no-data-dir', text: 'The data folder is not known.' }); return true; }
+        try {
+          if (route.endsWith('/draft')) await yp.draft(String(body?.kind ?? ''), String(body?.title ?? ''));
+          else if (route.endsWith('/remove')) yp.remove(String(body?.id ?? ''));
+          else { const r = await yp.open(String(body?.id ?? '')); json(res, 200, { ...(await view()), opened: r }); return true; }
+        } catch (e) { json(res, 400, { error: e?.code ?? 'error', text: e?.message ?? 'Not done.' }); return true; }
         json(res, 200, await view()); return true;
       }
       if (route === '/ui/api/posts/instagram/disconnect') {

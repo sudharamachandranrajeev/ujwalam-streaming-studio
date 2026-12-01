@@ -51,6 +51,8 @@ Item {
     property var busy: ({})            // row key -> true while its click is on its way
     property bool bulkBusy: false
     property var undoList: []          // [{ id, at }]: the last bulk move, to put back
+    property bool socOpen: false       // the Stories and socials section of the list view is open
+    property var socItem: null         // its SocialsBlock while open (probe)
     property var sent: ({})            // route -> clicks that reached the server (probe)
     property var lastPost: null
     property var groups: []            // [{ day, text, count }] of what is shown
@@ -373,6 +375,8 @@ Item {
         if (a === "sched:window-dock") return dockWindow();
         if (a === "sched:window-close") return winLoader.item ? winLoader.item.closeByUser() : false;
         if (a === "sched:refresh") { load(); return true }
+        if (a === "sched:socials") { socOpen = !socOpen; return true }
+        if (a.startsWith("sched:soc-")) return socItem ? socItem.probeAction(a.slice(6).split(":")) : false;
         if (a.startsWith("sched:search:")) { search = decodeURIComponent(a.slice(13)); return true }
         if (a.startsWith("sched:target:")) { fTarget = a.slice(13); return true }
         if (a.startsWith("sched:state:")) { fState = a.slice(12); return true }
@@ -394,6 +398,7 @@ Item {
     function probe() {
         return {
             available: available, open: open, windowOpen: windowOpen, windowMade: windowMade, watching: watching, loaded: loaded, reads: reads, applyMs: applyMs,
+            socOpen: socOpen, socials: socItem ? socItem.probe() : null,
             rowsMade: rowsMade, total: all.length, storage: storageText, shownRows: shownRows, shownKeys: shownKeys, groups: groups, counts: counts, info: info, summary: summaryText,
             search: search, fTarget: fTarget, fState: fState, fChannel: fChannel, channels: channels, multiChannel: multiChannel, sortDir: sortDir, message: message, sent: sent, lastPost: lastPost, undoCount: undoList.length,
             moving: moving, moveText: moveText, bulkBusy: bulkBusy, failedRemovable: failedRemovable, modelCount: rowIds.count,

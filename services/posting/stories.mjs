@@ -10,10 +10,11 @@
 // are drafts. A story never posts while a stream is live except the going-live ones (they are the point and are small).
 // Story text is made by the app (data/posting/stories.json + the socials line); chat and viewer text never enters it.
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createSafePages } from './safe-pages.mjs';
 import { InstagramError, loadIgConfig, publishReel } from './instagram.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -21,11 +22,13 @@ export const STORIES_FILE = path.join(REPO, 'data', 'posting', 'stories.json');
 export const STORY_QUEUE_NAME = 'instagram-stories.json';
 export const APPROVALS_NAME = 'story-approvals.json';
 /** Item kind -> the approval the user gives once. */
-export const GATE_OF = Object.freeze({ 'reel-story': 'story', 'golive-story': 'golive-story', 'ended-story': 'golive-story', 'facebook-post': 'facebook-post' });
+export const GATE_OF = Object.freeze({ 'reel-story': 'story', 'golive-story': 'golive-story', 'ended-story': 'golive-story', 'facebook-post': 'facebook-post', 'reshare-story': 'reshare', 'news-story': 'news-story' });
 export const GATE_TEXT = Object.freeze({
   'story': 'Allow automatic stories',
   'golive-story': 'Allow going-live stories',
   'facebook-post': 'Allow Facebook Page posts',
+  'reshare': 'Allow reshares',
+  'news-story': 'Allow news stories',
 });
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const iso = (t) => new Date(t).toISOString();
@@ -84,6 +87,15 @@ function runFfmpeg(ffmpeg, args, timeoutMs, spawnFn = spawn) {
     p.on('close', (c) => { clearTimeout(t); resolve(c === 0); });
   });
 }
+/** The first existing font of data fontCandidates (repo-relative, or %WINDIR%), or null (then no text is drawn). */
+export function resolveFont(candidates, { repo = REPO, env = process.env } = {}) {
+  for (const c of Array.isArray(candidates) ? candidates : []) {
+    if (typeof c !== 'string' || !c) continue;
+    const abs = c.includes('%WINDIR%') ? (env.WINDIR ? c.replace('%WINDIR%', env.WINDIR) : null) : path.resolve(repo, c);
+    if (abs && existsSync(abs)) return abs;
+  }
+  return null;
+}
 const textFilter = (textFile, fontFile) => `drawtext=fontfile='${esc(fontFile)}':textfile='${esc(textFile)}':x=(w-text_w)/2:y=h*0.12:fontsize=64:line_spacing=18:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=24`;
 const plainText = (s) => String(s ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').slice(0, 300);
 
@@ -93,7 +105,7 @@ export async function renderTeaser({ ffmpeg, video, out, seconds, text, fontFile
   const tf = path.join(tmpDir, `t-${process.pid}-${Date.now()}.txt`);
   writeFileSync(tf, plainText(text));
   try {
-    const vf = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,${textFilter(tf, fontFile)}`;
+    const vf = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2${fontFile ? `,${textFilter(tf, fontFile)}` : ''}`;
     return await run(ffmpeg, ['-y', '-v', 'error', '-i', video, '-t', String(seconds), '-vf', vf, '-r', '30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], timeoutMs);
   } finally { try { rmSync(tf, { force: true }); } catch { /* ignore */ } }
 }
@@ -103,7 +115,7 @@ export async function renderCard({ ffmpeg, out, seconds, text, fontFile, tmpDir,
   const tf = path.join(tmpDir, `c-${process.pid}-${Date.now()}.txt`);
   writeFileSync(tf, plainText(text));
   try {
-    return await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x101820:s=1080x1920:r=30:d=${seconds}`, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', String(seconds), '-vf', textFilter(tf, fontFile).replace('y=h*0.12', 'y=(h-text_h)/2'),
+    return await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x101820:s=1080x1920:r=30:d=${seconds}`, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', String(seconds), ...(fontFile ? ['-vf', textFilter(tf, fontFile).replace('y=h*0.12', 'y=(h-text_h)/2')] : []),
       '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', out], timeoutMs);
   } finally { try { rmSync(tf, { force: true }); } catch { /* ignore */ } }
 }
@@ -136,6 +148,30 @@ export function createStoryPoster(opts) {
   function enqueueNow(kind, key, payload) {
     if (!GATE_OF[kind] || !kindOn(kind)) return false;
     const added = queue.add({ id: `${kind}:${key}`, kind, state: gate.allowed(GATE_OF[kind]) ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { text: plainText(payload?.text), ...(payload?.link ? { link: String(payload.link).slice(0, 300) } : {}) } });
+    if (added) queue.trimDrafts(sc().draftsMax ?? 20);
+    return added;
+  }
+  const safe = () => opts.safePages ?? createSafePages(opts.dataDir);
+  /** SM14: a story mention from a safe page (or a follower) is reshared with credit. file = the mention's video, a local file inside the data folder. */
+  function enqueueReshare(handle, file, { follower = false } = {}) {
+    if (!kindOn('reshare-story')) return false;
+    const sp = safe(); const page = sp.find(handle);
+    if (!page && !(follower && (opts.safeCfg?.reshareFollowers ?? true))) return false;
+    const rel = path.relative(path.resolve(opts.dataDir), path.resolve(String(file ?? '')));
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false; // only files inside the data folder
+    const h = String(handle).replace(/^@/, '');
+    const added = queue.add({ id: `reshare-story:${h.toLowerCase()}:${path.basename(rel)}`, kind: 'reshare-story', state: gate.allowed('reshare') ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { text: sp.creditFor(h), file: path.resolve(String(file)) } });
+    if (added) queue.trimDrafts(sc().draftsMax ?? 20);
+    return added;
+  }
+  /** SM13: a news or leak text card in the user's own words, credited to a listed news or leaks page. No copied media. */
+  function enqueueNews(sourceHandle, text) {
+    if (!kindOn('news-story')) return false;
+    const sp = safe(); const src = sp.newsSources().find((p) => p.handle.toLowerCase() === String(sourceHandle).replace(/^@/, '').toLowerCase());
+    const body = plainText(text).trim().slice(0, 200);
+    if (!src || !body) return false;
+    const added = queue.add({ id: `news-story:${nowMs()}:${src.handle.toLowerCase()}`, kind: 'news-story', state: gate.allowed('news-story') ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { text: `${body}
+${sp.creditFor(src.handle)}` } });
     if (added) queue.trimDrafts(sc().draftsMax ?? 20);
     return added;
   }
@@ -181,10 +217,15 @@ export function createStoryPoster(opts) {
       if (job.kind === 'reel-story') {
         const post = store?.get?.(job.reelId); const video = post ? store.media(job.reelId, 'video') : null;
         if (!video) return fail('video-missing');
-        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, video: video.file, out, seconds: cfg.teaserSeconds, text: cfg.teaserText, fontFile: cfg.fontFile, tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, video: video.file, out, seconds: cfg.teaserSeconds, text: cfg.teaserText, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        file = out;
+      } else if (job.kind === 'reshare-story') {
+        const src = job.payload?.file;
+        if (typeof src !== 'string' || !existsSync(src)) return fail('video-missing');
+        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, video: src, out, seconds: Math.max(cfg.teaserSeconds, 15), text: job.payload.text, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
       } else {
-        if (!(await render.card({ ffmpeg: opts.ffmpeg, out, seconds: cfg.goLive?.cardSeconds ?? 6, text: job.payload?.text ?? '', fontFile: cfg.fontFile, tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        if (!(await render.card({ ffmpeg: opts.ffmpeg, out, seconds: cfg.goLive?.cardSeconds ?? 6, text: job.payload?.text ?? '', fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
       }
       try {
@@ -209,5 +250,5 @@ export function createStoryPoster(opts) {
     return { draft: n('draft'), waiting: n('waiting'), done: n('done'), failed: n('failed'), doneToday: doneToday(), perDayMax: sc().perDayMax, kinds: Object.fromEntries(Object.keys(GATE_OF).map((k) => [k, kindOn(k)])),
       allowed: g.allowed, note: g.note, needsClick: Object.entries(g.allowed).filter(([k, v]) => !v && items.some((i) => i.state === 'draft' && GATE_OF[i.kind] === k)).map(([k]) => ({ gate: k, text: GATE_TEXT[k] })) };
   }
-  return { queue, gate, enqueueReel, enqueueNow, allow, pass, summary };
+  return { queue, gate, enqueueReel, enqueueNow, enqueueReshare, enqueueNews, allow, pass, summary };
 }

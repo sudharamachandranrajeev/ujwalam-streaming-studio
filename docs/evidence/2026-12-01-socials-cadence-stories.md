@@ -16,3 +16,7 @@ Date: 2026-12-01. Mocked HTTP and mocked ffmpeg only; nothing real was posted, n
 
 ## UNVERIFIED
 - Video stories via media_type=STORIES with resumable upload on the real account; ffmpeg drawtext with the Windows font path on this PC; the chain tick frequency (announce observes once per chain step, so the 60 s mark is met only if steps run about every minute or faster); Facebook Page stories (off).
+
+## D473 follow-up
+- Added tests: announcer fake-clock timer, font resolution without a font, safe pages, news and reshare gates, YouTube drafts (tests/posting-stories.test.mjs, 22 pass); headless QML tests/studio-qml-socials.test.mjs (4 pass: Allow click reaches the route and is recorded; switch; manager safe page, news draft, YouTube draft).
+- UNVERIFIED: story-mention webhook (feed off); real clipboard and Studio open on this PC (tested with seams); drawtext with the shipped Barlow font on this PC.

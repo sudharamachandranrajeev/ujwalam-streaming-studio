@@ -691,7 +691,7 @@ export function createPostChain(opts) {
     ...(opts.stories ? { render: opts.stories.render, storiesCfg: opts.stories.storiesCfg } : {}),
     ...(opts.instagram === true ? {} : { fetchImpl: opts.instagram.fetchImpl, endpoints: opts.instagram.endpoints, cfg: opts.instagram.cfg, sleep: opts.instagram.sleep }),
   });
-  const announcer = stories ? createAnnouncer({ story: stories, profile: readProfile, nowMs, log, storiesCfg: opts.stories?.storiesCfg }) : null;
+  const announcer = stories ? createAnnouncer({ story: stories, profile: readProfile, nowMs, log, getStatus: () => outputsStatus(), storiesCfg: opts.stories?.storiesCfg }) : null;
   const getAuth = () => opts.auth ?? createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } });
   // YM2: each channel's own sign-in (its own refresh token in Credential Manager; the OAuth client is shared).
   // opts.authFor(acct) is the test seam; main keeps getAuth (opts.auth) so every single-channel caller is unchanged.
@@ -1300,7 +1300,6 @@ export function createPostChain(opts) {
 
   /** Approvals by the rules, enqueue of auto-approved posts, then the due uploads. Safe to call often. */
   async function step() {
-    if (announcer) { try { announcer.observe(await outputsStatus()); } catch { /* best effort: the stream is never touched */ } }
     if (!flagsOn()) return { skipped: 'flag-off' };
     if (halted) return { skipped: 'stopped' };
     let rules;
@@ -1388,6 +1387,8 @@ export function createPostChain(opts) {
     /** After a successful clip job: package the run's finished clips, then step(). */
     afterRun(runDir, status) {
       if (status) latest = status;
+      // D472: the going-live announcer watches every host status, not only the throttled pass (an upload in progress must not delay it)
+      if (announcer) void outputsStatus().then((o) => announcer.observe(o)).catch(() => {});
       return guarded(async () => {
         if (!flagsOn()) return { skipped: 'flag-off' };
         const profile = readProfile();
