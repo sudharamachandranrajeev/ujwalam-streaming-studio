@@ -724,7 +724,7 @@ Plan build(const json::Value &doc, const Options &o)
 			std::string f = resolve_file(*s.find("file"), o, what, u);
 			st.set("file", f);
 		} else if (ref.type == "media") {
-			chk::only_keys(s, {"file", "loop"}, what + ".source");
+			chk::only_keys(s, {"file", "loop", "hwDecode", "closeWhenInactive"}, what + ".source");
 			chk::require(s, {"file"}, what + ".source");
 			src.obs_type = "ffmpeg_source";
 			// D460: a looping video with a (often silent) sound track must not join libobs audio buffering unless a
@@ -734,8 +734,11 @@ Plan build(const json::Value &doc, const Options &o)
 			st.set("is_local_file", true);
 			st.set("local_file", f);
 			st.set("looping", chk::get_bool(s, "loop", false, what));
-			st.set("hw_decode", false);
-			st.set("close_when_inactive", false);
+			// D470 (render lag 2026-11-30): a layer video decodes on the GPU and closes while no output shows it, unless
+			// its source spec says otherwise (hwDecode / closeWhenInactive in the project). Before D470 every looping
+			// Wordmark of every scene decoded on the CPU all the time (10 decoders for one visible logo per canvas).
+			st.set("hw_decode", chk::get_bool(s, "hwDecode", true, what));
+			st.set("close_when_inactive", chk::get_bool(s, "closeWhenInactive", true, what));
 			st.set("restart_on_activate", false);
 		} else if (ref.type == "text") {
 			chk::only_keys(s, {"text", "font", "size", "color"}, what + ".source");
@@ -1260,6 +1263,10 @@ json::Value to_json(const Plan &p)
 			o.set("url", *s.settings.find("url"));
 			o.set("overlay", s.overlay);
 			o.set("fps", *s.settings.find("fps"));           // idle load (2026-11-18): 30 unless the source asks
+		}
+		if (s.type == "media") { // D470: decoder and idle settings, so tests and the plan show them
+			o.set("hwDecode", *s.settings.find("hw_decode"));
+			o.set("closeWhenInactive", *s.settings.find("close_when_inactive"));
 		}
 		src.push(std::move(o));
 	}

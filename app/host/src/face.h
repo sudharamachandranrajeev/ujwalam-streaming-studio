@@ -56,6 +56,7 @@ constexpr size_t kKeyOff = 80, kKeyBytes = 32;
 
 constexpr uint32_t kWantMask = 1, kWantLandmarks = 2;
 constexpr int kMinIntervalMs = 33;     // at most ~30 frames per second to the worker
+constexpr int kMaxIntervalMs = 1000;   // face.setRate: at least 1 frame per second while the link is used (D470)
 constexpr int64_t kWorkerDeadMs = 2000; // no worker heartbeat for this long: nothing is captured
 constexpr int64_t kClockSkewMs = 1000;  // a heartbeat further in the future than this is not a live worker
 constexpr int64_t kHoldMs = 500;        // a result this old is still used as it is
@@ -112,6 +113,11 @@ public:
 
 	json::Value stats() const; // any thread
 
+	// D470: frames per second sent to the worker (1..30, clamped). The launcher lowers it while a stream is live
+	// (data/outputs/guard/lag-pause.json faceFpsWhileLive) and restores it after. Any thread.
+	void set_rate(double fps);
+	int interval_ms() const { return interval_ms_.load(std::memory_order_relaxed); }
+
 private:
 	static void tick_cb(void *param, float seconds);
 	void on_tick();
@@ -133,6 +139,7 @@ private:
 	uint32_t gen_ = 1; // target generation (0 is never used, so a zeroed result never matches)
 	uint64_t frame_seq_ = 0;
 	int64_t last_capture_ms_ = 0;
+	std::atomic<int> interval_ms_{kMinIntervalMs}; // D470: capture spacing (set_rate)
 	struct Stage {
 		gs_stagesurf_t *ss = nullptr;
 		void *query = nullptr; // ID3D11Query (event) issued right after the copy; null: map after 2 ticks

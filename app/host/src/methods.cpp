@@ -388,6 +388,19 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		}
 		return a.face->stats();
 	});
+	// face.setRate {fps}: frames per second the face link sends to the worker (D470: lowered while live, from
+	// data/outputs/guard/lag-pause.json faceFpsWhileLive; restored after). 1..30; -> face.status.
+	add("face.setRate", [&a](const json::Value &p) {
+		Params q(p, {"fps"});
+		const double fps = q.num("fps", 1, 30);
+		if (!a.face) {
+			json::Value r = json::Value::object();
+			r.set("on", false);
+			return r;
+		}
+		a.face->set_rate(fps);
+		return a.face->stats();
+	});
 	add("host.shutdown", [&a](const json::Value &p) {
 		(void)Params(p, {});
 		if (!a.shutting_down.exchange(true)) {

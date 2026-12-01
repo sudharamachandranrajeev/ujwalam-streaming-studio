@@ -396,7 +396,7 @@ void Link::capture(obs_source_t *src)
 			free_s = &s;
 			break;
 		}
-	if (cx && cy && free_s && mono - last_capture_ms_ >= kMinIntervalMs) {
+	if (cx && cy && free_s && mono - last_capture_ms_ >= interval_ms_.load(std::memory_order_relaxed)) {
 		const double k = std::min({1.0, (double)kFrameMaxW / cx, (double)kFrameMaxH / cy});
 		const uint32_t tw = std::clamp((uint32_t)(cx * k + 0.5), 1u, kFrameMaxW),
 			       th = std::clamp((uint32_t)(cy * k + 0.5), 1u, kFrameMaxH);
@@ -547,6 +547,15 @@ void Link::read_result()
 	last_latency_ms_ = latency;
 }
 
+void Link::set_rate(double fps)
+{
+	if (!(fps > 0))
+		fps = 1000.0 / kMinIntervalMs;
+	const int ms = std::clamp((int)std::lround(1000.0 / fps), kMinIntervalMs, kMaxIntervalMs);
+	if (interval_ms_.exchange(ms, std::memory_order_relaxed) != ms)
+		hlog::info("face: worker frames every %d ms (about %.0f per second)", ms, 1000.0 / ms);
+}
+
 json::Value Link::stats() const
 {
 	json::Value r = json::Value::object();
@@ -555,6 +564,7 @@ json::Value Link::stats() const
 		return r;
 	std::lock_guard<std::mutex> g(sm_);
 	r.set("workerAlive", worker_alive_);
+	r.set("intervalMs", (int64_t)interval_ms());
 	r.set("target", target_name_);
 	r.set("generation", (uint64_t)gen_stat_);
 	r.set("framesSent", frames_sent_);
