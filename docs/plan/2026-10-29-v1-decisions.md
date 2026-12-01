@@ -3747,3 +3747,10 @@ scenes, one layout plus 4 look copies with their own sources).
 5. D460 (Wordmark audio out of libobs buffering) is in the build: `host-media-audio.test.mjs` passes with the new media
    settings.
 Expected effect of 2-4 is UNVERIFIED until the one-hour loopback runs (docs/evidence/2026-12-01-render-lag-fixes.md).
+Review fixes (2026-12-01, independent review): (a) a host.status poll without an answer keeps the OCR mode, and the mode
+switches only after `ocrSwitchPolls` (3) agreeing polls, so a failed poll no longer flips DirectML every 5 s; the
+scanner sets `use_dml` to the current mode when it is rebuilt. (b) `closeWhenInactive` defaults to false again
+(closing reopened the Wordmark on every scene switch and blanked studio previews of scenes not on air); `hwDecode`
+stays true; a layer may turn closing on. (c) the lighter rung applies only to `reencodeRung.platforms` (twitch, kick):
+a YouTube output with its own size keeps its preset. (d) the launcher keeps the face rate with one reused client
+(`createFaceRateSync`): face.setRate on a change, face.status every 30 s to catch a restarted host, one call at a time.

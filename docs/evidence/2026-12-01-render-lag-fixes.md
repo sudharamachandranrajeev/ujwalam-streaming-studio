@@ -7,7 +7,7 @@ Source: render-lag analysis of the 2026-11-30 stream (local scratch notes, not c
 
 | Fix | Where | Data |
 |---|---|---|
-| Media layers decode on the GPU and close while not shown | `app/host/src/model.cpp` (media source) | project source spec `hwDecode`, `closeWhenInactive` (default true; `data/schemas/project.schema.json`) |
+| Media layers decode on the GPU (closing while not shown is opt-in, review fix) | `app/host/src/model.cpp` (media source) | project source spec `hwDecode`, `closeWhenInactive` (hwDecode default true, closeWhenInactive default false; `data/schemas/project.schema.json`) |
 | Twitch/Kick re-encoder rung: p4, one pass, no lookahead | `services/studio-ui/stream-setup.mjs` `toPlan` | `data/stream/stream-options.json` `reencodeRung.nvenc` |
 | Live clipper OCR on the CPU while a stream is live | `services/clip/live_worker.py` `set_streaming` | `data/clip/live-clips.json` `ocrWhileLive` |
 | Face link 12 frames/s while live, 30 after | `app/host/src/face.*` (`face.setRate`), `services/studio-ui/launch.mjs`, `lag-pause.mjs` | `data/outputs/guard/lag-pause.json` `faceFpsWhileLive`, `faceFpsIdle` |
@@ -59,5 +59,9 @@ Pass (each of B, C, D reported; D is the release target):
 - the loopback ffprobe checks of each sink pass.
 
 Record per run: the D468 report file, the host log end totals, browser and media source counts, and the difference
-against A. Until then the expected effects are UNVERIFIED: fewer CPU decoders (10 -> about 2 live), lower NVENC time on
+against A. Until then the expected effects are UNVERIFIED: fewer CPU decoders (GPU decode for all 10 Wordmark copies; about 2 after the merge), lower NVENC time on
 the 6 Mbps rung, and less GPU contention from DirectML OCR and face grabs.
+
+## Review fixes (2026-12-01)
+
+See D470 review fixes. Tests after them: host-render-lag + host-media-audio 6/6, r1-phase1-size + stream-setup 15/15 (YouTube own-size rung stays p5), r1-phase1-lag-pause + studio-launch-d327 11/11 (face rate sync: on change only, one call at a time, restart caught), test_live_worker 16 pass 2 skipped (flapping and unknown polls keep the mode).
