@@ -316,7 +316,9 @@ class Step(unittest.TestCase):
 
     def test_no_recording(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(self._run(d), dict(self._run(d), status="skipped", reason="the stream was not recorded"))
+            st = self._run(d)  # one call: two calls could straddle a second and differ in their time stamp (flaky)
+            self.assertEqual(st["status"], "skipped")
+            self.assertEqual(st["reason"], "the stream was not recorded")
 
     def test_error_is_a_failed_status(self):
         with tempfile.TemporaryDirectory() as d:
