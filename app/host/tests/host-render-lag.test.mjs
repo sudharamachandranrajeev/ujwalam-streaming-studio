@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // D470 (render lag of the 2026-11-30 stream): host side of the fixes.
 //   node --test app/host/tests/host-render-lag.test.mjs
-// 1. A media layer (looping Wordmark) decodes on the GPU and closes while no output shows it, unless its source spec
-//    says otherwise (hwDecode / closeWhenInactive). Checked through project.plan (the settings the host builds).
+// 1. A media layer (looping Wordmark) decodes on the GPU unless its source spec says hwDecode false; it stays open while
+//    not shown unless the spec sets closeWhenInactive (review: closing reopens it on every scene switch). Checked through project.plan (the settings the host builds).
 // 2. face.setRate: the face link's frame spacing follows the asked rate (1..30 per second), shown in face.status.
 // Headless, no device opened. Needs the built host.
 import { test, before, after } from 'node:test';
@@ -27,7 +27,7 @@ function project(extra = {}) {
     canvases: [{ id: 'h', width: 640, height: 360, fps: 30 }],
     devices: [], overlays: [], outputs: [],
     scenes: [
-      { id: 'main', name: 'Main', layers: [layer('wm-default', {}), layer('wm-cpu', { hwDecode: false, closeWhenInactive: false })] },
+      { id: 'main', name: 'Main', layers: [layer('wm-default', {}), layer('wm-cpu', { hwDecode: false, closeWhenInactive: true })] },
       { id: 'other', name: 'Other', layers: [layer('wm-other', {})] },
     ],
     audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
@@ -61,16 +61,16 @@ after(async () => {
   assert.equal(r.code, 0, 'host exits 0');
 });
 
-test('media layers: GPU decode and close while not shown by default; the source spec can keep the old settings', async () => {
+test('media layers: GPU decode by default and stay open; the source spec can turn decode off and closing on', async () => {
   const plan = await c.call('project.plan', { project: project(), bases: { media } });
   const src = (id) => plan.sources.find((s) => s.layer === id);
   for (const id of ['wm-default', 'wm-other']) {
     assert.equal(src(id).obsType, 'ffmpeg_source', id);
     assert.equal(src(id).hwDecode, true, `${id} decodes on the GPU`);
-    assert.equal(src(id).closeWhenInactive, true, `${id} closes while no output shows it`);
+    assert.equal(src(id).closeWhenInactive, false, `${id} stays open (no reopen on a scene switch)`);
   }
   assert.equal(src('wm-cpu').hwDecode, false);
-  assert.equal(src('wm-cpu').closeWhenInactive, false);
+  assert.equal(src('wm-cpu').closeWhenInactive, true, 'a layer may turn closing on');
   const bad = project();
   bad.scenes[0].layers[0].source.hwDecode = 'yes';
   assert.equal((await rpcErr('project.plan', { project: bad, bases: { media } })).code, -32602, 'hwDecode must be a boolean');

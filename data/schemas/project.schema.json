@@ -277,7 +277,7 @@
           "properties": { "file": { "$ref": "#/$defs/pathRef" } } } } } },
         { "if": { "properties": { "type": { "const": "media" } } }, "then": { "properties": { "source": {
           "type": "object", "additionalProperties": false, "required": ["file"],
-          "properties": { "file": { "$ref": "#/$defs/pathRef" }, "loop": { "type": "boolean" }, "hwDecode": { "type": "boolean", "$comment": "D470: GPU decode, default true" }, "closeWhenInactive": { "type": "boolean", "$comment": "D470: close the file while no output shows the layer, default true" } } } } } },
+          "properties": { "file": { "$ref": "#/$defs/pathRef" }, "loop": { "type": "boolean" }, "hwDecode": { "type": "boolean", "$comment": "D470: GPU decode, default true" }, "closeWhenInactive": { "type": "boolean", "$comment": "D470: close the file while no output shows the layer, default false" } } } } } },
         { "if": { "properties": { "type": { "const": "text" } } }, "then": { "properties": { "source": {
           "type": "object", "additionalProperties": false, "required": ["text"],
           "properties": {

@@ -734,11 +734,13 @@ Plan build(const json::Value &doc, const Options &o)
 			st.set("is_local_file", true);
 			st.set("local_file", f);
 			st.set("looping", chk::get_bool(s, "loop", false, what));
-			// D470 (render lag 2026-11-30): a layer video decodes on the GPU and closes while no output shows it, unless
-			// its source spec says otherwise (hwDecode / closeWhenInactive in the project). Before D470 every looping
-			// Wordmark of every scene decoded on the CPU all the time (10 decoders for one visible logo per canvas).
+			// D470 (render lag 2026-11-30): a layer video decodes on the GPU unless its source spec says hwDecode false.
+			// Before D470 every looping Wordmark of every scene decoded on the CPU (10 decoders for one visible logo per
+			// canvas). closeWhenInactive stays off by default (D470 review): closing reopens the file on every scene
+			// switch (late first frame, the loop starts at 0) and a studio preview of a scene not on air shows it blank;
+			// a layer may turn it on.
 			st.set("hw_decode", chk::get_bool(s, "hwDecode", true, what));
-			st.set("close_when_inactive", chk::get_bool(s, "closeWhenInactive", true, what));
+			st.set("close_when_inactive", chk::get_bool(s, "closeWhenInactive", false, what));
 			st.set("restart_on_activate", false);
 		} else if (ref.type == "text") {
 			chk::only_keys(s, {"text", "font", "size", "color"}, what + ".source");
