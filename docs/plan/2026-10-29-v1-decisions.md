@@ -3754,3 +3754,33 @@ scanner sets `use_dml` to the current mode when it is rebuilt. (b) `closeWhenIna
 stays true; a layer may turn closing on. (c) the lighter rung applies only to `reencodeRung.platforms` (twitch, kick):
 a YouTube output with its own size keeps its preset. (d) the launcher keeps the face rate with one reused client
 (`createFaceRateSync`): face.setRate on a change, face.status every 30 s to catch a restarted host, one call at a time.
+
+## D471 — High performance mode rework: an effects switch rebinds no colour, cached tokens, no decoration in plain (2026-12-01)
+
+Status: built; headless studio tests pass (`tests/studio-qml-performance-mode.test.mjs`); not measured on the user's
+laptop or on a stream. Source: plan `docs/plan/2026-11-30-storage-and-socials-plan.md` "High performance mode rework"
+(HP1-HP6, approved). UI only: stream and encode priority and the host's render are untouched.
+1. HP1: every effects switch writes `theme: effects <from> -> <to>` and every on-air change `theme: on air on|off (fx ..)`
+   to the studio log. The probe line now carries `themeReads` (reads of Theme.c, sp, ty, family; fx signals; map
+   rebuilds) and `itemCount` (every Qt Quick item that exists) next to the lag monitor's block counts.
+2. HP2: `theme::setEffects` emits a new `Notifier::effectsChanged`, not `changed`. QmlTheme then emits `fxChanged` only
+   when `fx` really changes and a new `motionChanged` only when `motion` or `performance` changes. `Theme.motion` is on
+   `motionChanged`. Colours, sizes and fonts stay on `changed` (a theme load also emits all four signals).
+   `setOnAir` emits `fxChanged` only when the fx level changes (High performance is already plain, so going live there
+   tells nothing). `setMotionMode` no longer emits `changed`.
+3. HP3: `c`, `spring`, `sp`, `ty`, `elev`, `ring`, `st`, `mo`, `tex`, `art` and the ambient pictures are built once per
+   theme load (`QmlTheme::rebuild`) and handed out as shared copies. In headless test runs each effects switch compares
+   the cache with a fresh build (`checkCache`); every pack in all three modes showed no stale map.
+4. HP4: shadow rectangles (`ShadowLayers`) sit behind a Loader that is inactive in plain, so High performance and on air
+   carry no shadow items; the breadcrumb and step glows are Loaders too. Button looks, textures and the ambient loop were
+   already Loaders or empty in plain.
+5. HP5: in High performance the Store reads the feature switches (`ui/api/flags`) and undo counts (`ui/api/edits`) on
+   every 3rd status poll (`data/studio/performance-mode.json` `cosmeticEvery`, embedded in the exe). The status poll
+   itself (live, recording, errors, alerts) stays at 2 s. Not done: a slower preview refresh (the host draws the
+   previews; changing it would touch the host's render, which this rework must not) and new lazy pages (Settings pages
+   and windows are already lazy, D432).
+6. HP6: the fixed headless scenario (start, Settings, 5 switches there and back, a mock recording start and stop) runs
+   in both modes. Asserted (counts): no map rebuild and under 60 colour or size reads per switch (before: every bound
+   colour and size, about 1,900); no fx signal on air in High performance; fewer items in High performance than in full;
+   no more blocks over 250 ms. Times are only recorded in the evidence (no timing gate in CI).
+Measured (headless, this laptop): see `docs/evidence/2026-12-01-high-performance-rework.md`.
