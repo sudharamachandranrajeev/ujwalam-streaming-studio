@@ -3713,3 +3713,8 @@ User request 2026-11-30 ("remove cached data, already processed and useless vide
    clears unfinished render files, uploaded copies past their days, and old versions once an update runs (the version in
    `current.txt` changed since the last tidy and is the running one). Run folders, logs and caches only on a click.
 7. Limits as data in `data/studio/storage.json` (proposed values, not measured).
+8. Follow-up (2026-12-01): a reel whose `uploads.json` row says `posted: []` still counts as posted when the posting
+   ledger has its file's sha256 as uploaded with a video id (the source `delete-uploaded.mjs` trusts) and, when the
+   Instagram queue is in use, Instagram has it done (the packages rule). The reel's sha256 is streamed in the background
+   scan and cached by path, size and change time. A ledger or queue file that is there but cannot be read keeps every
+   run folder (fail closed).

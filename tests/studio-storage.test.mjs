@@ -249,4 +249,39 @@ describe('storage manager (D469)', () => {
     assert.equal(out[3][0], 200); assert.equal(out[3][1].removed, 4);
     assert.equal(await s.handle('GET', '/ui/api/other', {}, null), false);
   });
+
+  test('a reel the posting ledger has uploaded counts as posted although uploads.json says posted: []; Instagram and unreadable files fail closed', async () => {
+    const setup = (igDone, breakQueue = false) => {
+      const w = world();
+      const run = path.join(w.runs, 'run-ledger');
+      put(path.join(run, 'clips', 'L01', 'stream-v.mp4'), 3000);
+      ageTree(run);
+      const reelFile = path.join(w.base, 'Clips', 'run-ledger-1.mp4');
+      put(reelFile, 0); writeFileSync(reelFile, 'reel-bytes'); utimesSync(reelFile, OLD, OLD);
+      const up = JSON.parse(readFileSync(path.join(w.core, 'clips', 'uploads.json'), 'utf8'));
+      up.files.push({ file: reelFile, run: 'run-ledger', kind: 'short', posted: [] });
+      writeFileSync(path.join(w.core, 'clips', 'uploads.json'), JSON.stringify(up));
+      const lf = path.join(w.core, 'posting', 'ledger.json');
+      const led = JSON.parse(readFileSync(lf, 'utf8'));
+      const h = sha('reel-bytes');
+      led.entries[`${h}:youtube-shorts`] = { sha256: h, target: 'youtube-shorts', status: 'uploaded', videoId: 'vidL', dir: path.join(w.base, 'elsewhere'), updatedAt: new Date(NOW - 20 * DAY).toISOString() };
+      writeFileSync(lf, JSON.stringify(led));
+      const qf = path.join(w.core, 'posting', 'instagram-queue.json');
+      const q = JSON.parse(readFileSync(qf, 'utf8'));
+      if (igDone) q.items.push({ id: `${h.slice(0, 16)}.youtube-shorts`, state: 'done' });
+      writeFileSync(qf, breakQueue ? '{ not json' : JSON.stringify(q));
+      return { w, run };
+    };
+    const a = setup(true);
+    const [, r] = await storage(a.w).clear('runs');
+    assert.equal(existsSync(a.run), false, 'uploaded on YouTube and on Instagram: removed');
+    assert.equal(r.removed, 2);
+    const b = setup(false);
+    await storage(b.w).clear('runs');
+    assert.equal(existsSync(b.run), true, 'not on Instagram yet: kept');
+    const c = setup(true, true);
+    const [, rc] = await storage(c.w).clear('runs');
+    assert.equal(existsSync(c.run), true, 'an unreadable queue keeps everything');
+    assert.equal(rc.removed, 0);
+  });
 });

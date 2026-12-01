@@ -38,9 +38,9 @@
 //     and label file are never in any category (ST4: removing a video never removes its ledger rows).
 // Each clear: one line in <dataDir>\storage\cleared.jsonl ({ category, removed, freedBytes, kept, auto, at }) and one
 // task bar line "Freed X GB".
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
@@ -140,21 +140,43 @@ export async function measure(p, every = 200) {
 const fileId = (f) => { try { const s = statSync(f, { bigint: true }); return { size: String(s.size), dev: String(s.dev), ino: String(s.ino), mtimeNs: String(s.mtimeNs) }; } catch { return null; } };
 const dirsIn = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name); } catch { return []; } };
 const qId = (e) => `${String(e.sha256).slice(0, 16)}.${e.target}`;
-const queueItems = (f) => { const j = readJson(f); return Array.isArray(j?.items) ? j.items.filter(isPlain) : []; };
+/** A queue's items; null when the file is there but cannot be read (fail closed). */
+const queueItems = (f) => { if (!existsSync(f)) return []; const j = readJson(f); return Array.isArray(j?.items) ? j.items.filter(isPlain) : null; };
+const shaCache = new Map(); // path -> { size, mtimeMs, sha }
+/** sha256 of a reel file (streamed, cached by path, size and change time); null when unreadable. */
+async function reelSha(file) {
+  let st; try { st = statSync(file); } catch { return null; }
+  const c = shaCache.get(file);
+  if (c && c.size === st.size && c.mtimeMs === st.mtimeMs) return c.sha;
+  const sha = await new Promise((resolve) => {
+    const h = createHash('sha256'); const s = createReadStream(file);
+    s.on('data', (d) => h.update(d)); s.on('end', () => resolve(h.digest('hex'))); s.on('error', () => resolve(null));
+  });
+  if (sha) shaCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, sha });
+  return sha;
+}
 
 /** What the posting side still needs: ledger entries, queue states, the run names a waiting post belongs to. */
 function postingView(core) {
   const ledger = readJson(path.join(core, 'posting', 'ledger.json'));
   const entries = isPlain(ledger?.entries) ? Object.values(ledger.entries).filter(isPlain) : [];
-  const up = queueItems(path.join(core, 'posting', 'upload-queue.json'));
-  const ig = queueItems(path.join(core, 'posting', 'instagram-queue.json'));
+  let up = queueItems(path.join(core, 'posting', 'upload-queue.json'));
+  let ig = queueItems(path.join(core, 'posting', 'instagram-queue.json'));
+  const queuesOk = up !== null && ig !== null;
+  up ??= []; ig ??= [];
   const pendingIds = new Set([...up, ...ig].filter((i) => i.state !== 'done' && typeof i.id === 'string').map((i) => i.id));
   const igDone = new Set(ig.filter((i) => i.state === 'done' && typeof i.id === 'string').map((i) => i.id));
   const pkgRoot = path.join(core, 'posting', 'packages');
   const runOf = (e) => { if (typeof e.dir !== 'string') return null; const rel = path.relative(pkgRoot, path.resolve(e.dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep)[0].toLowerCase() : null; };
   const waitingRuns = new Set();
   for (const e of entries) if ((e.status !== 'uploaded' && e.status !== 'rejected') || pendingIds.has(qId(e))) { const r = runOf(e); if (r) waitingRuns.add(r); }
-  return { entries, pendingIds, igDone, igUsed: ig.length > 0, waitingRuns, pkgRoot, ledgerOk: ledger !== null || !existsSync(path.join(core, 'posting', 'ledger.json')) };
+  const ledgerOk = queuesOk && (ledger !== null ? isPlain(ledger.entries) : !existsSync(path.join(core, 'posting', 'ledger.json')));
+  // D469 follow-up: a reel counts as posted when the ledger has it uploaded with a video id (what delete-uploaded.mjs
+  // trusts) and, when the Instagram queue is in use, Instagram has it done too (the packages rule).
+  const igUsed = ig.length > 0;
+  const uploadedSha = new Set(entries.filter((e) => e.status === 'uploaded' && typeof e.videoId === 'string' && e.videoId && typeof e.sha256 === 'string')
+    .filter((e) => !igUsed || igDone.has(qId(e))).map((e) => e.sha256));
+  return { entries, pendingIds, igDone, igUsed, waitingRuns, pkgRoot, ledgerOk, uploadedSha };
 }
 
 /**
@@ -175,11 +197,16 @@ export async function planCategory(id, ctx) {
     for (const name of dirsIn(runsDir)) {
       const ln = name.toLowerCase();
       const mine = (rows ?? []).filter((r) => typeof r.run === 'string' && r.run.toLowerCase() === ln);
-      const posted = (r) => (Array.isArray(r.posted) && r.posted.length > 0) || r.supersededBy !== undefined || !(typeof r.file === 'string' && path.isAbsolute(r.file) && existsSync(r.file));
-      const reason = keep.all || keep.names.has(ln) ? 'kept-for-labelling'
+      const posted = async (r) => {
+        if ((Array.isArray(r.posted) && r.posted.length > 0) || r.supersededBy !== undefined) return true;
+        if (!(typeof r.file === 'string' && path.isAbsolute(r.file) && existsSync(r.file))) return true; // deleted from the clips folder
+        const h = pv.ledgerOk ? await reelSha(r.file) : null;
+        return !!h && pv.uploadedSha.has(h);
+      };
+      let reason = keep.all || keep.names.has(ln) ? 'kept-for-labelling'
         : !pv.ledgerOk || pv.waitingRuns.has(ln) ? 'post-waiting'
-          : !rows || mine.length === 0 ? 'reels-unknown'
-            : mine.some((r) => !posted(r)) ? 'reels-not-posted' : null;
+          : !rows || mine.length === 0 ? 'reels-unknown' : null;
+      if (!reason) for (const r of mine) if (!(await posted(r))) { reason = 'reels-not-posted'; break; }
       age(await add(path.join(runsDir, name), runsDir, 'dir', reason), L.runsMinAgeDays * DAY);
     }
   } else if (id === 'intermediates') {
