@@ -178,9 +178,9 @@ class OnAirTests(unittest.TestCase):
 class OcrWhileStreamingTests(unittest.TestCase):
     """D470 (render lag 2026-11-30): OCR leaves DirectML while the host streams (live-clips.json ocrWhileLive "cpu")."""
 
-    def worker(self, gpu=True, policy="cpu"):
+    def worker(self, gpu=True, policy="cpu", polls=1):
         w = object.__new__(lw.Worker)
-        w.gpu, w.ocr_gpu, w.live, w.log = gpu, gpu, {"ocrWhileLive": policy}, lambda m: None
+        w.gpu, w.ocr_gpu, w.live, w.log = gpu, gpu, {"ocrWhileLive": policy, "ocrSwitchPolls": polls}, lambda m: None
         return w
 
     def setUp(self):
@@ -207,10 +207,24 @@ class OcrWhileStreamingTests(unittest.TestCase):
         H = OnAirTests.Host
         self.assertTrue(lw.streaming(H({"live": True, "recording": False})))
         self.assertFalse(lw.streaming(H({"live": False, "recording": True})), "recording alone is not streaming")
-        self.assertFalse(lw.streaming(H(fail=True)))
+        self.assertIsNone(lw.streaming(H(fail=True)), "no answer is unknown, not off")
+        self.assertIsNone(lw.streaming(H({"recording": True})), "no live field is unknown")
+
+    def test_unknown_and_flapping_polls_keep_the_mode(self):
+        w = self.worker(polls=3)
+        self.assertFalse(w.set_streaming(True))
+        self.assertFalse(w.set_streaming(True))
+        self.assertTrue(w.set_streaming(True), "third agreeing poll switches to cpu")
+        self.assertFalse(w.ocr_gpu)
+        for s in [None, False, None, True, False, False, None, True]:  # failed polls and short flaps while live
+            self.assertFalse(w.set_streaming(s), str(s))
+        self.assertFalse(w.ocr_gpu, "still cpu")
+        self.assertEqual(self.params, [{"EngineConfig.onnxruntime.use_dml": False}])
 
     def test_shipped_policy_is_cpu(self):
-        self.assertEqual(cc.load_config("live-clips", None).get("ocrWhileLive"), "cpu")
+        cfg = cc.load_config("live-clips", None)
+        self.assertEqual(cfg.get("ocrWhileLive"), "cpu")
+        self.assertEqual(cfg.get("ocrSwitchPolls"), 3)
 
 
 class ParentPipeTests(unittest.TestCase):

@@ -93,12 +93,15 @@ def on_air(host):
 
 
 def streaming(host):
-    """True while the host streams (host.status live); recording alone is not streaming. No answer counts as not."""
+    """True while the host streams (host.status live), False when it does not (recording alone is not streaming);
+    None when unknown (no answer or a bad answer): the OCR mode then stays as it is (D470 review)."""
     try:
         s = host.call("host.status")
     except cc.ClipError:
-        return False
-    return isinstance(s, dict) and s.get("live") is True
+        return None
+    if not isinstance(s, dict) or not isinstance(s.get("live"), bool):
+        return None
+    return s["live"]
 
 
 def wanted(data_dir, host):
@@ -180,18 +183,26 @@ class Worker:
         if self.scanner is None or self.layout["visible"][2:] != [w, h]:
             self.layout = g1_scan.full_screen_layout(w, h, [0, 0, w, h])
             self.scanner = dp.FrameScanner(self.pack, self.names, self.st, self.layout, threads=self.a.threads)
-            if self.ocr_gpu:
-                g1_scan.set_ocr_params({"EngineConfig.onnxruntime.use_dml": True})
+            g1_scan.set_ocr_params({"EngineConfig.onnxruntime.use_dml": self.ocr_gpu})
             self.log(f"live-clips: scanner {w}x{h}, ocr {'gpu (DirectML)' if self.ocr_gpu else 'cpu'}")
         return self.scanner
 
     def set_streaming(self, streaming):
         """D470 (render lag 2026-11-30): while any output streams, OCR leaves the GPU (compositor and NVENC need it)
         when live-clips.json ocrWhileLive is "cpu"; back on DirectML when the stream ends (recording only). The OCR
-        engine is rebuilt on the next scan; the scanner and its chain state stay. Returns True when the mode changed."""
+        engine is rebuilt on the next scan; the scanner and its chain state stay. Returns True when the mode changed.
+        streaming None (host did not answer) keeps the mode; a switch needs ocrSwitchPolls polls in a row that agree
+        (D470 review: one failed poll flipped the engine every 5 s while live)."""
+        if streaming is None:
+            return False
         want = self.gpu and not (streaming and self.live.get("ocrWhileLive", "gpu") == "cpu")
         if want == self.ocr_gpu:
+            self._agree = 0
             return False
+        self._agree = getattr(self, "_agree", 0) + 1
+        if self._agree < max(1, int(self.live.get("ocrSwitchPolls", 3))):
+            return False
+        self._agree = 0
         self.ocr_gpu = want
         g1_scan.set_ocr_params({"EngineConfig.onnxruntime.use_dml": want})
         self.log(f"live-clips: ocr {'gpu (DirectML)' if want else 'cpu'} ({'streaming' if streaming else 'not streaming'})")

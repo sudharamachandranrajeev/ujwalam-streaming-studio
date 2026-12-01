@@ -14,6 +14,8 @@
   "minClipNote": "2026-11-09: the user's minimum clip length (D236, same as data/clip/montage.json minSec). A live window shorter than this starts earlier (preSec is the normal lead, this is the floor), bounded by the replay buffer and the previous KILLCAM. A death close can still leave a window short because its end is fixed.",
   "ocrWhileLive": "cpu",
   "ocrWhileLiveNote": "D470 (render lag 2026-11-30): while any output streams, OCR runs on the CPU, not DirectML, so the compositor and NVENC keep the GPU; recording only keeps DirectML. gpu = the old behaviour. Effect UNVERIFIED until the one-hour loopback run.",
+  "ocrSwitchPolls": 3,
+  "ocrSwitchNote": "D470 review: the OCR mode changes only after this many host.status polls in a row (5 s apart) agree; a poll without an answer keeps the mode.",
   "replaySec": 60,
   "forceMarginSec": 5.0
 }
