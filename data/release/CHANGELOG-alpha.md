@@ -2,6 +2,17 @@
 
 One section per alpha build (`0.1.0-alpha.N`, D133). The packager copies the section for the build into the zip as `CHANGELOG-alpha.md`.
 
+## 0.1.0-alpha.56 — 2026-12-01
+
+Test build for the one-hour loopback test (stream lag fixes). Not a 1.0 release.
+
+- Smoother streams: the looping logo videos decode on the graphics card, the Twitch and Kick copy uses a lighter encoder setting, and while you are live the on-screen text reading runs on the processor and face tracking runs at 12 frames a second. The logo audio no longer restarts in a loop.
+- Settings > Storage: see what takes space and free it with one click; old render files, uploaded post copies and old versions are tidied automatically (switch "Tidy storage automatically").
+- High performance is now really lighter: switching it is quick and it makes fewer items and checks.
+- Post texts end with your YouTube, Twitch, Kick and Facebook links instead of the "Community:" line.
+- Instagram: 8-10 reels a day around the clock, a story for each reel, going-live stories and Facebook Page posts, a Safe pages list and YouTube post drafts in the scheduling manager. Each new kind of post waits for your first "Allow" click.
+- Footage already used in reels is remembered, so it is not used again.
+
 ## 0.1.0-alpha.55 — 2026-11-28
 
 - Spoken chat: every chat message from YouTube, Twitch, Kick and now your Facebook Page's live comments is read out loud by your Speaker.bot, and viewers hear it through a new "Spoken chat" strip in the mixer. Links, commands, bots, repeats and floods are skipped, long messages are cut, and speech skips ahead when chat is fast. Switch, Skip, Mute speech and words to skip are in Settings > Chat & bots (Skip and Mute also in the mixer). Not yet used on a real stream.
