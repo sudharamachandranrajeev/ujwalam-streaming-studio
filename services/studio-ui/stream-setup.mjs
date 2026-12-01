@@ -284,7 +284,8 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
       encoders.push(rung(enc, 'H', r.w, r.h, o.video.bitrateKbps));
       // D470: the re-encoder rung (Twitch/Kick, 1080p60 6 Mbps) uses the lighter encoder settings of stream-options
       // reencodeRung (NVENC p4, one pass, no lookahead): at 6 Mbps a slower preset adds encode time, not visible detail.
-      const lighter = options.reencodeRung?.[encoder];
+      // Only for the platforms reencodeRung.platforms names (D470 review): a YouTube output with its own size keeps the preset.
+      const lighter = (options.reencodeRung?.platforms ?? []).includes(o.platform) ? options.reencodeRung?.[encoder] : null;
       if (lighter) encoders[encoders.length - 1].encoderOptions = { ...encoders[encoders.length - 1].encoderOptions, ...lighter };
     }
     sinks.push({ id: o.id, platform: o.platform, encoder: enc, proto: 'rtmps', priority: i + 1 });

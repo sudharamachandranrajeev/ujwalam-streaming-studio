@@ -25,6 +25,11 @@ test('toPlan: every NVENC rung encodes in one pass (multipass disabled) with the
   const { config } = toPlan(SETUP_2K, { upscale: true });
   // D470: the Twitch/Kick re-encoder rung takes stream-options reencodeRung (p4, no lookahead); YouTube rungs keep the preset
   for (const e of config.encoders) assert.deepEqual(e.encoderOptions, e.id === 'h-twitch' ? { preset: 'p4', multipass: 'disabled', lookahead: false } : { preset: 'p5', multipass: 'disabled' }, e.id);
+  // D470 review: a YouTube output with its own video size keeps the quality preset (not in reencodeRung.platforms)
+  const yt = { ...SETUP_2K, outputs: SETUP_2K.outputs.map((o) => (o.platform === 'youtube' && o.canvas === 'H' ? { ...o, video: { output: '1080p', bitrateKbps: 12000 } } : o)) };
+  const ytRung = toPlan(yt, { upscale: true }).config.encoders.find((e) => e.id.startsWith('h-youtube'));
+  assert.ok(ytRung, 'own YouTube rung');
+  assert.deepEqual(ytRung.encoderOptions, { preset: 'p5', multipass: 'disabled' });
   const x = toPlan({ ...SETUP_2K, video: { ...SETUP_2K.video, hardware: false } }, { upscale: true }).config;
   for (const e of x.encoders) assert.deepEqual(e.encoderOptions, { preset: 'veryfast' }, e.id);
 });
