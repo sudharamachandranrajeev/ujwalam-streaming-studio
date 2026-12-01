@@ -17,6 +17,7 @@ import path from 'node:path';
 import { IG_DB_NAME, igScores, openIgStore, weeklyWinners } from '../analytics/instagram.mjs';
 import { QUEUE_NAME, createUploadQueue, reasonText, shownPublishAt } from './auto-chain.mjs';
 import { schedulePreview } from './auto-settings.mjs';
+import { createStoryPoster } from './stories.mjs';
 import { createInstagramQueue, IG_QUEUE_NAME, igReasonText } from './instagram-queue.mjs';
 import { MAIN, accountOf, channelLabel, readAccounts } from './accounts.mjs';
 
@@ -93,6 +94,7 @@ export function scheduleManagerView(dataDir, { posts = [], nowMs = Date.now(), b
     nextAt: times.length ? new Date(times[0]).toISOString() : null,
     channels: accounts.map((a) => ({ id: a.id, label: a.label })),
     nextWeekToYoutube: nextWeek,
+    stories: (() => { try { return createStoryPoster({ dataDir }).summary(); } catch { return null; } })(),
   };
   if (!brief) out.rows = rows;
   return out;

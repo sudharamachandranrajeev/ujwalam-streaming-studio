@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// D472: Instagram stories (SM12 a story for each reel, SM10/D going-live and stream-ended stories). Node stdlib only.
+//   loadStoriesConfig(file)            -> data/posting/stories.json (checked)
+//   createStoryGate(dataDir)           -> the user's one click per kind: { allowed(kind), allow(kind), state() }
+//   createStoryQueue(file, nowMs)      -> <data>/posting/instagram-stories.json: items { id, kind, state, ... } (no token, no chat text)
+//   renderTeaser / renderCard          -> ffmpeg 9:16 videos (no console window, below-normal priority); `run` is a test seam
+//   createStoryPoster(opts)            -> { enqueueReel(reelId), enqueueNow(kind, payload), pass(store, { kinds, live }), summary(), allow(kind) }
+// Rules: stories use media_type=STORIES with the Reels resumable upload (publishReel, mediaType STORIES; UNVERIFIED for
+// video stories on the real account). The FIRST real post of each gate kind waits for the user's click: until then items
+// are drafts. A story never posts while a stream is live except the going-live ones (they are the point and are small).
+// Story text is made by the app (data/posting/stories.json + the socials line); chat and viewer text never enters it.
+import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { InstagramError, loadIgConfig, publishReel } from './instagram.mjs';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const STORIES_FILE = path.join(REPO, 'data', 'posting', 'stories.json');
+export const STORY_QUEUE_NAME = 'instagram-stories.json';
+export const APPROVALS_NAME = 'story-approvals.json';
+/** Item kind -> the approval the user gives once. */
+export const GATE_OF = Object.freeze({ 'reel-story': 'story', 'golive-story': 'golive-story', 'ended-story': 'golive-story', 'facebook-post': 'facebook-post' });
+export const GATE_TEXT = Object.freeze({
+  'story': 'Allow automatic stories',
+  'golive-story': 'Allow going-live stories',
+  'facebook-post': 'Allow Facebook Page posts',
+});
+const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const iso = (t) => new Date(t).toISOString();
+const ms = (s) => { const t = typeof s === 'string' ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : null; };
+const DAY = 24 * 3600 * 1000;
+
+export function loadStoriesConfig(file = STORIES_FILE) {
+  const j = JSON.parse(readFileSync(file, 'utf8'));
+  const okN = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (!okN(j.perDayMax, 1, 50) || !okN(j.teaserSeconds, 3, 60) || !isPlain(j.goLive) || !okN(j.goLive.stableSeconds, 10, 600) || typeof j.teaserText !== 'string') throw new Error('stories.json is not valid');
+  return j;
+}
+
+const writeJsonAtomic = (file, obj) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, `${JSON.stringify(obj, null, 2)}\n`); renameSync(`${file}.tmp`, file); };
+const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+
+/** The user's one click per kind, kept in local settings (<data>/posting/story-approvals.json). */
+export function createStoryGate(dataDir, nowMs = () => Date.now()) {
+  const file = path.join(dataDir, 'posting', APPROVALS_NAME);
+  const read = () => { const j = readJson(file); return { allowed: isPlain(j?.allowed) ? j.allowed : {}, off: isPlain(j?.off) ? j.off : {}, note: typeof j?.note === 'string' ? j.note.slice(0, 200) : '' }; };
+  return {
+    allowed: (gate) => typeof read().allowed[gate] === 'string',
+    allow(gate) { if (!GATE_TEXT[gate]) return false; const s = read(); if (!s.allowed[gate]) s.allowed[gate] = iso(nowMs()); writeJsonAtomic(file, { version: 1, ...s }); return true; },
+    /** The user's own switch per item kind (inline in the manager); a kind is on unless switched off here or in the data. */
+    switchOn: (kind) => read().off[kind] !== true,
+    setSwitch(kind, on) { if (!GATE_OF[kind]) return false; const s = read(); if (on) delete s.off[kind]; else s.off[kind] = true; writeJsonAtomic(file, { version: 1, ...s }); return true; },
+    /** A plain one-line note for the manager (e.g. "Reconnect Facebook to allow posts"); '' clears it. */
+    setNote(text) { const s = read(); s.note = typeof text === 'string' ? text.slice(0, 200) : ''; writeJsonAtomic(file, { version: 1, ...s }); },
+    state: () => { const s = read(); return { off: s.off, allowed: Object.fromEntries(Object.keys(GATE_TEXT).map((k) => [k, typeof s.allowed[k] === 'string'])), note: s.note }; },
+  };
+}
+
+/** The story job list. Items: { id, kind, state: draft|waiting|posting|done|failed|dropped, payload?, dueAt, postedAt?, reason? }. */
+export function createStoryQueue(file, nowMs = () => Date.now()) {
+  const load = () => { const j = readJson(file); return { items: Array.isArray(j?.items) ? j.items.filter((i) => isPlain(i) && typeof i.id === 'string') : [] }; };
+  const save = (d) => writeJsonAtomic(file, { version: 1, items: d.items });
+  return {
+    items: () => load().items,
+    get: (id) => load().items.find((i) => i.id === id) ?? null,
+    add(item) { const d = load(); if (d.items.some((i) => i.id === item.id)) return false; d.items.push({ createdAt: iso(nowMs()), ...item }); save(d); return true; },
+    patch(id, p) { const d = load(); const i = d.items.find((x) => x.id === id); if (!i) return false; Object.assign(i, p); save(d); return true; },
+    /** Keeps the newest `max` drafts; older ones are dropped. */
+    trimDrafts(max) { const d = load(); const dr = d.items.filter((i) => i.state === 'draft').sort((a, b) => (ms(b.createdAt) ?? 0) - (ms(a.createdAt) ?? 0)); for (const i of dr.slice(max)) { i.state = 'dropped'; i.reason = 'too-many-drafts'; } save(d); },
+  };
+}
+
+// ---------------------------------------------------------------- ffmpeg
+
+const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:');
+function runFfmpeg(ffmpeg, args, timeoutMs, spawnFn = spawn) {
+  return new Promise((resolve) => {
+    let p; try { p = spawnFn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true }); } catch { return resolve(false); }
+    try { if (p.pid) os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* best effort */ }
+    const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } resolve(false); }, timeoutMs);
+    p.on('error', () => { clearTimeout(t); resolve(false); });
+    p.on('close', (c) => { clearTimeout(t); resolve(c === 0); });
+  });
+}
+const textFilter = (textFile, fontFile) => `drawtext=fontfile='${esc(fontFile)}':textfile='${esc(textFile)}':x=(w-text_w)/2:y=h*0.12:fontsize=64:line_spacing=18:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=24`;
+const plainText = (s) => String(s ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').slice(0, 300);
+
+/** First `seconds` of a reel as a 9:16 story with the text on top. -> true | false. `run` is the test seam. */
+export async function renderTeaser({ ffmpeg, video, out, seconds, text, fontFile, tmpDir, timeoutMs = 120000, run = runFfmpeg }) {
+  mkdirSync(tmpDir, { recursive: true });
+  const tf = path.join(tmpDir, `t-${process.pid}-${Date.now()}.txt`);
+  writeFileSync(tf, plainText(text));
+  try {
+    const vf = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,${textFilter(tf, fontFile)}`;
+    return await run(ffmpeg, ['-y', '-v', 'error', '-i', video, '-t', String(seconds), '-vf', vf, '-r', '30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], timeoutMs);
+  } finally { try { rmSync(tf, { force: true }); } catch { /* ignore */ } }
+}
+/** A plain text card video (live now / stream ended). -> true | false. */
+export async function renderCard({ ffmpeg, out, seconds, text, fontFile, tmpDir, timeoutMs = 120000, run = runFfmpeg }) {
+  mkdirSync(tmpDir, { recursive: true });
+  const tf = path.join(tmpDir, `c-${process.pid}-${Date.now()}.txt`);
+  writeFileSync(tf, plainText(text));
+  try {
+    return await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x101820:s=1080x1920:r=30:d=${seconds}`, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', String(seconds), '-vf', textFilter(tf, fontFile).replace('y=h*0.12', 'y=(h-text_h)/2'),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', out], timeoutMs);
+  } finally { try { rmSync(tf, { force: true }); } catch { /* ignore */ } }
+}
+
+// ---------------------------------------------------------------- poster
+
+/**
+ * opts: { dataDir, auth, ffmpeg, cfg? (instagram.json), storiesCfg?, fetchImpl?, endpoints?, sleep?, nowMs?, log?, gate?, render?: { teaser, card } (test seam),
+ *         liveBlock?: async () => string|null, facebook?: { postToPage } }
+ */
+export function createStoryPoster(opts) {
+  const nowMs = opts.nowMs ?? (() => Date.now());
+  const log = opts.log ?? (() => {});
+  const sc = () => opts.storiesCfg ?? loadStoriesConfig();
+  const queue = createStoryQueue(path.join(opts.dataDir, 'posting', STORY_QUEUE_NAME), nowMs);
+  const gate = opts.gate ?? createStoryGate(opts.dataDir, nowMs);
+  const tmpDir = path.join(opts.dataDir, 'posting', 'story-tmp');
+  const render = opts.render ?? { teaser: renderTeaser, card: renderCard };
+  const kindOn = (kind) => sc().storyKinds?.[kind] !== false && gate.switchOn(kind);
+  const doneToday = () => queue.items().filter((i) => i.state === 'done' && i.kind === 'reel-story' && ms(i.postedAt) !== null && nowMs() - ms(i.postedAt) < DAY).length;
+
+  /** SM12: one story per posted reel (never twice for the same reel). Kept as a draft until the user allows stories. */
+  function enqueueReel(reelId) {
+    if (!kindOn('reel-story')) return false;
+    const added = queue.add({ id: `reel:${reelId}`, kind: 'reel-story', reelId, state: gate.allowed('story') ? 'waiting' : 'draft', dueAt: iso(nowMs()) });
+    if (added) queue.trimDrafts(sc().draftsMax ?? 20);
+    return added;
+  }
+  /** Going-live, stream-ended and Facebook items. payload: { text, link? } (app-made text only). Draft until allowed. */
+  function enqueueNow(kind, key, payload) {
+    if (!GATE_OF[kind] || !kindOn(kind)) return false;
+    const added = queue.add({ id: `${kind}:${key}`, kind, state: gate.allowed(GATE_OF[kind]) ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { text: plainText(payload?.text), ...(payload?.link ? { link: String(payload.link).slice(0, 300) } : {}) } });
+    if (added) queue.trimDrafts(sc().draftsMax ?? 20);
+    return added;
+  }
+  /** The user's click: allows the kind and moves its drafts to waiting (going-live drafts older than staleMinutes expire). */
+  function allow(g) {
+    if (!gate.allow(g)) return 0;
+    const stale = (sc().goLive?.staleMinutes ?? 30) * 60 * 1000; let n = 0;
+    for (const i of queue.items()) {
+      if (i.state !== 'draft' || GATE_OF[i.kind] !== g) continue;
+      if (i.kind !== 'reel-story' && nowMs() - (ms(i.createdAt) ?? 0) > stale) queue.patch(i.id, { state: 'dropped', reason: 'stale' });
+      else { queue.patch(i.id, { state: 'waiting' }); n++; }
+    }
+    return n;
+  }
+
+  /** Posts at most one due story. opts2: { kinds? (default all), live? true = going-live kinds only skip the live check }. -> { posted?, skipped? } */
+  async function pass(store, { kinds = null } = {}) {
+    const cfg = sc();
+    const due = queue.items().filter((i) => i.state === 'waiting' && (!kinds || kinds.includes(i.kind)) && (!i.nextAt || ms(i.nextAt) <= nowMs()) && gate.allowed(GATE_OF[i.kind]));
+    if (!due.length) return { skipped: 'none-due' };
+    const job = due.sort((a, b) => (ms(a.dueAt) ?? 0) - (ms(b.dueAt) ?? 0))[0];
+    const fail = (reason) => { queue.patch(job.id, { state: 'failed', reason }); log(`posting: story ${job.kind} failed (${reason})`); return { skipped: reason }; };
+    const later = (reason, wait = 15 * 60 * 1000) => { queue.patch(job.id, { reason, nextAt: iso(nowMs() + wait) }); return { skipped: reason }; };
+    const live = GATE_OF[job.kind] === 'golive-story' || job.kind === 'facebook-post' ? false : await (opts.liveBlock?.() ?? null);
+    if (live) return { skipped: live === 'output-live' ? 'stream-live' : live };
+    if (job.kind === 'reel-story' && doneToday() >= cfg.perDayMax) return { skipped: 'daily-count' };
+    queue.patch(job.id, { state: 'posting', reason: null });
+    try {
+      if (job.kind === 'facebook-post') {
+        if (!opts.facebook) return fail('no-facebook');
+        try { await opts.facebook.postToPage({ message: job.payload?.text ?? '', link: job.payload?.link }); } catch (e) {
+          if (e?.code === 'reconnect') { gate.setNote(e.message); queue.patch(job.id, { state: 'waiting' }); return later('reconnect-facebook', 60 * 60 * 1000); }
+          if (['no-page', 'not-connected'].includes(e?.code)) return fail(e.code);
+          queue.patch(job.id, { state: 'waiting' }); return later('facebook-error');
+        }
+        gate.setNote('');
+        queue.patch(job.id, { state: 'done', postedAt: iso(nowMs()), reason: null });
+        return { posted: job.id };
+      }
+      let file;
+      mkdirSync(tmpDir, { recursive: true });
+      const out = path.join(tmpDir, `s-${Date.now()}.mp4`);
+      if (job.kind === 'reel-story') {
+        const post = store?.get?.(job.reelId); const video = post ? store.media(job.reelId, 'video') : null;
+        if (!video) return fail('video-missing');
+        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, video: video.file, out, seconds: cfg.teaserSeconds, text: cfg.teaserText, fontFile: cfg.fontFile, tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        file = out;
+      } else {
+        if (!(await render.card({ ffmpeg: opts.ffmpeg, out, seconds: cfg.goLive?.cardSeconds ?? 6, text: job.payload?.text ?? '', fontFile: cfg.fontFile, tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        file = out;
+      }
+      try {
+        const guard = async () => { if (GATE_OF[job.kind] === 'golive-story') return; const b = await (opts.liveBlock?.() ?? null); if (b) throw new InstagramError(b === 'output-live' ? 'stream-live' : b, 'a stream is live or starting'); };
+        const r = await publishReel({ auth: opts.auth, videoPath: file, caption: '', mediaType: 'STORIES', cfg: opts.cfg ?? loadIgConfig(), fetchImpl: opts.fetchImpl, endpoints: opts.endpoints, sleep: opts.sleep, beforeStep: guard });
+        queue.patch(job.id, { state: 'done', mediaId: r.mediaId, postedAt: iso(nowMs()), reason: null });
+        log(`posting: posted 1 Instagram story (${job.kind})`);
+        return { posted: job.id };
+      } catch (e) {
+        const code = typeof e?.code === 'string' ? e.code.slice(0, 40) : 'error';
+        if (['stream-live', 'output-state-unreadable', 'limit-reached', 'rate-limited', 'reauth-needed', 'graph-transient', 'network-error', 'request-timeout', 'processing-timeout'].includes(code)) { queue.patch(job.id, { state: 'waiting' }); return later(code); }
+        const attempts = (job.attempts ?? 0) + 1;
+        if (attempts >= 3) { queue.patch(job.id, { attempts }); return fail(code); }
+        queue.patch(job.id, { state: 'waiting', attempts }); return later(code, 30 * 60 * 1000);
+      } finally { try { rmSync(file, { force: true }); } catch { /* ignore */ } }
+    } catch (e) { queue.patch(job.id, { state: 'waiting' }); return later(typeof e?.code === 'string' ? e.code.slice(0, 40) : 'error'); }
+  }
+
+  function summary() {
+    const items = queue.items(); const n = (s) => items.filter((i) => i.state === s).length;
+    const g = gate.state();
+    return { draft: n('draft'), waiting: n('waiting'), done: n('done'), failed: n('failed'), doneToday: doneToday(), perDayMax: sc().perDayMax, kinds: Object.fromEntries(Object.keys(GATE_OF).map((k) => [k, kindOn(k)])),
+      allowed: g.allowed, note: g.note, needsClick: Object.entries(g.allowed).filter(([k, v]) => !v && items.some((i) => i.state === 'draft' && GATE_OF[i.kind] === k)).map(([k]) => ({ gate: k, text: GATE_TEXT[k] })) };
+  }
+  return { queue, gate, enqueueReel, enqueueNow, allow, pass, summary };
+}

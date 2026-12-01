@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 2026-11-30: Instagram daily pacing (3-6 posts a day, seeded, spread, never above the account's live limit), the
+// 2026-11-30: Instagram daily pacing (8-10 posts (D472) a day, seeded, spread, never above the account's live limit), the
 // unreadable-limit rule, and the one fresh upload of a container-stuck failure after 24 h. A fake fetch only: nothing
 // leaves this process. Times are UTC (pacing.timeZone 'UTC') so the tests do not depend on the PC's zone.
 import { test, describe } from 'node:test';
@@ -21,11 +21,11 @@ const MIN = 60e3;
 const dayOfMs = (t) => new Date(t).toISOString().slice(0, 10);
 
 describe('the shipped pacing data', () => {
-  test('3 to 6 a day, a gap, a window, a source and a checked date; a bad block is refused', () => {
-    assert.equal(real.pacing.postsPerDayMin, 3); assert.equal(real.pacing.postsPerDayMax, 6);
+  test('8 to 10 a day around the clock, a gap, a window, a source and a checked date; a bad block is refused', () => {
+    assert.equal(real.pacing.postsPerDayMin, 8); assert.equal(real.pacing.postsPerDayMax, 10);
     assert.ok(real.pacing.minGapMinutes >= 60); assert.ok(real.pacing.source && real.pacing.checked);
     assert.equal(pacingProblem(real.pacing), null);
-    for (const bad of [null, { ...real.pacing, postsPerDayMin: 0 }, { ...real.pacing, postsPerDayMax: 2 }, { ...real.pacing, windowEnd: '08:00' },
+    for (const bad of [null, { ...real.pacing, postsPerDayMin: 0 }, { ...real.pacing, postsPerDayMax: 2 }, { ...real.pacing, windowEnd: '00:00' },
       { ...real.pacing, minGapMinutes: 0 }, { ...real.pacing, timeZone: 'Mars/Base' }, { ...real.pacing, reviveStuckAfterHours: 0 }]) assert.ok(pacingProblem(bad), JSON.stringify(bad));
   });
 });
@@ -36,16 +36,16 @@ describe('nextSlot', () => {
     for (let i = 0; i < n; i++) { const at = nextSlot({ taken, nowMs: T0, pc, liveTotal }); assert.notEqual(at, null); taken.push(at); }
     return taken.sort((a, b) => a - b);
   }
-  test('every full day gets 3 to 6 posts, inside the window, at least the gap apart, and the counts differ between days', () => {
+  test('every full day gets 8 to 10 posts, inside the window, at least the gap apart, and the counts differ between days', () => {
     const t = fill(80);
     const byDay = new Map();
     for (const x of t) byDay.set(dayOfMs(x), (byDay.get(dayOfMs(x)) ?? 0) + 1);
     const days = [...byDay.keys()].sort();
-    for (const k of days.slice(0, -1)) assert.ok(byDay.get(k) >= 3 && byDay.get(k) <= 6, `${k}: ${byDay.get(k)}`);
-    assert.ok(byDay.get(days.at(-1)) <= 6);
+    for (const k of days.slice(1, -1)) assert.ok(byDay.get(k) >= 8 && byDay.get(k) <= 10, `${k}: ${byDay.get(k)}`);
+    assert.ok(byDay.get(days.at(-1)) <= 10);
     assert.ok(new Set(days.slice(0, -1).map((k) => byDay.get(k))).size > 1, 'the count is random per day');
     for (let i = 1; i < t.length; i++) assert.ok(t[i] - t[i - 1] >= pc.minGapMinutes * MIN, 'gap');
-    for (const x of t) { const h = new Date(x).getUTCHours() + new Date(x).getUTCMinutes() / 60; assert.ok(h >= 9 && h <= 23, `window ${h}`); assert.ok(x >= T0); }
+    for (const x of t) { const h = new Date(x).getUTCHours() + new Date(x).getUTCMinutes() / 60; assert.ok(h >= 0 && h <= 24, `window ${h}`); assert.ok(x >= T0); }
     // spread: a day with 4 or more posts does not have them all within one hour
     for (const k of days.slice(0, -1)) { const d = t.filter((x) => dayOfMs(x) === k); if (d.length >= 4) assert.ok(d.at(-1) - d[0] >= 3 * 3600e3, `spread ${k}`); }
   });
@@ -60,7 +60,7 @@ describe('nextSlot', () => {
     const byDay = new Map(); for (const x of t) byDay.set(dayOfMs(x), (byDay.get(dayOfMs(x)) ?? 0) + 1);
     assert.ok([...byDay.values()].every((n) => n <= 2));
     assert.equal(allowedOnDay('2026-12-01', pc, 1), 1);
-    assert.equal(allowedOnDay('2026-12-01', pc, null) >= 3, true);
+    assert.equal(allowedOnDay('2026-12-01', pc, null) >= 8, true);
   });
   test('a time that is already taken is never given again and a past time is never given', () => {
     const first = nextSlot({ taken: [], nowMs: T0, pc });
@@ -77,13 +77,13 @@ const auth = { status: async () => ({ connected: true }), session: async () => (
 const poster = (d, over = {}) => createInstagramPoster({ dataDir: d, flags: { isOn: () => true }, auth, liveBlock: async () => null, nowMs: () => T0, gapMs: () => 1000, cfg, seed: () => 1833751769, ...over });
 
 describe('the poster', () => {
-  test('sync gives new Shorts the seeded slots (3-6 a day, gap apart)', async () => {
+  test('sync gives new Shorts the seeded slots (8-10 a day, gap apart)', async () => {
     const d = dir(); const p = poster(d);
     const items = Array.from({ length: 30 }, (_, i) => ({ id: `s${i}`, state: 'queued' }));
     assert.equal(await p.sync(items, store), 30);
     const t = p.queue.items().map((i) => Date.parse(i.dueAt)).sort((a, b) => a - b);
     const byDay = new Map(); for (const x of t) byDay.set(dayOfMs(x), (byDay.get(dayOfMs(x)) ?? 0) + 1);
-    for (const k of [...byDay.keys()].sort().slice(0, -1)) assert.ok(byDay.get(k) >= 3 && byDay.get(k) <= 6);
+    for (const k of [...byDay.keys()].sort().slice(1, -1)) assert.ok(byDay.get(k) >= 8 && byDay.get(k) <= 10);
     for (let i = 1; i < t.length; i++) assert.ok(t[i] - t[i - 1] >= pc.minGapMinutes * MIN);
   });
 

@@ -1,0 +1,13 @@
+{
+  "$comment": "Instagram and Facebook stories and going-live announcements (D472; plan SM10, SM12, user 2026-11-30 and 2026-12-01). Read by services/posting/stories.mjs and announce.mjs. All kinds are ON (requested features) but the FIRST real post of each kind waits for the user's one click in the scheduling manager (stored in <data>/posting/story-approvals.json); until then the story waits as a draft. perDayMax: own daily count of stories (reel teasers); the teaser is the first teaserSeconds of the reel as a 9:16 video with the teaserText on it. Stories use media_type=STORIES with the same resumable upload as Reels (UNVERIFIED for video stories: checked in the Instagram Platform content publishing guide 2026-12-01, not yet run on the real account). goLive: stableSeconds after every output is live before the announcement (best effort, never in the go-live path); facebookPost needs pages_manage_posts, a missing scope shows 'Reconnect Facebook to allow posts'; facebookPageStory is UNVERIFIED (no documented Page story publishing for video in the Pages API as checked 2026-12-01) so it stays off. Card videos use fontFile for the text (a Windows system font path, not shipped).",
+  "status": "unverified",
+  "checked": "2026-12-01",
+  "perDayMax": 12,
+  "teaserSeconds": 12,
+  "teaserText": "New reel",
+  "storyKinds": { "reel-story": true, "golive-story": true, "ended-story": true, "facebook-post": true },
+  "goLive": { "stableSeconds": 60, "cardSeconds": 6, "staleMinutes": 30, "liveText": "Live now", "endedText": "Stream ended. Highlights coming", "facebookPageStory": false },
+  "draftsMax": 20,
+  "fontFile": "C:/Windows/Fonts/arial.ttf",
+  "ffmpegTimeoutMs": 120000
+}

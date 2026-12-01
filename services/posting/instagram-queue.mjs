@@ -21,7 +21,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadLimits } from './index.mjs';
 import { IG_FLAG, InstagramError, loadIgConfig, metaErrorText, publishReel, reelCaption } from './instagram.mjs';
-import { allowedOnDay, nextSlot, onDay, pacingConfig } from './instagram-pacing.mjs';
+import { allowedOnDay, loadAudience, nextSlot, onDay, pacingConfig } from './instagram-pacing.mjs';
 import { localDayKey } from './schedule.mjs';
 
 export const IG_QUEUE_NAME = 'instagram-queue.json';
@@ -147,7 +147,7 @@ export function createInstagramPoster(opts) {
   /** The due time for one more job: the next seeded pacing slot, or the old rule (the gap after the latest job) with no pacing. */
   function slotNow(p) {
     const taken = takenTimes();
-    if (p) { const at = nextSlot({ taken, nowMs: nowMs(), pc: p.pc, liveTotal: liveTotal() }); if (at !== null) return at; }
+    if (p) { const at = nextSlot({ taken, nowMs: nowMs(), pc: p.pc, liveTotal: liveTotal(), audience: opts.audience === undefined ? loadAudience() : opts.audience }); if (at !== null) return at; }
     return Math.max(nowMs(), taken.length ? Math.max(...taken) + gap() : nowMs());
   }
 
@@ -251,6 +251,7 @@ export function createInstagramPoster(opts) {
       const at = iso(nowMs());
       if (Number.isInteger(r.total)) queue.setLive(r.total, at);
       queue.patch(job.id, { state: 'done', mediaId: r.mediaId, postedAt: at, reason: null, containerId: null, containerSince: null });
+      try { opts.onPosted?.(job.id); } catch { /* a story problem never undoes a posted reel */ }
       log(`posting: posted 1 clip to Instagram${Number.isFinite(r.left) ? ` (${r.left} left in Instagram's 24 hours)` : ''}`);
       return { posted: job.id };
     } catch (e) {
@@ -305,13 +306,25 @@ export function createInstagramPoster(opts) {
     }
   }
 
+  /** SM6/D472: when today has fewer unused reels than its count, say so in plain words (supply-limited: fewer post, never a repeat). */
+  function supplyNote() {
+    const p = pacing(); if (!p) return null;
+    const t = nowMs(); const tz = p.pc.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone; const key = localDayKey(t, tz);
+    const items = queue.items();
+    const posted = onDay(items.filter((i) => i.state === 'done').map((i) => ms(i.postedAt)).filter((x) => x !== null), key, p.pc).length;
+    const waiting = items.filter((i) => i.state === 'waiting').length;
+    const want = allowedOnDay(key, p.pc, liveTotal());
+    if (posted + waiting >= want) return null;
+    return `Fewer reels today: ${want} are planned but only ${posted + waiting} unused reel${posted + waiting === 1 ? ' is' : 's are'} ready. A reel is never posted twice from the same footage, so fewer go out until new reels are made.`;
+  }
+
   function summary() {
     const items = queue.items();
     const n = (s) => items.filter((i) => i.state === s).length;
     const waiting = items.filter((i) => i.state === 'waiting');
     const reason = waiting.find((i) => i.reason)?.reason ?? null;
     return { waiting: n('waiting'), posting: n('posting'), done: n('done'), failed: n('failed'), dropped: n('dropped'), nextAt: waiting.map((i) => i.dueAt).filter(Boolean).sort()[0] ?? null,
-      lastPostedAt: queue.lastPostedAt(), reason, reasonText: igReasonText(reason) };
+      lastPostedAt: queue.lastPostedAt(), reason, reasonText: igReasonText(reason), supplyNote: supplyNote() };
   }
 
   // auth/net: the same sign-in and test seams for the insights reader (Instagram winners, 2026-11-26)

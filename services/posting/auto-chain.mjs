@@ -81,6 +81,9 @@ import { userKindShares } from './post-prefs.mjs';
 import { removeTaskFile, writeTaskFile } from '../studio-ui/tasks.mjs';
 import { createInstagramAuth } from './instagram.mjs';
 import { createInstagramPoster } from './instagram-queue.mjs';
+import { createStoryPoster } from './stories.mjs';
+import { createAnnouncer } from './announce.mjs';
+import { createFacebookLive } from './facebook-live.mjs';
 import { collectInstagram } from '../analytics/instagram.mjs';
 import { MAIN, accountOf, dayCap, dealPool, doneToday, nextUtcMidnight, pausedNow, readAccounts, readChannelState, refreshTargetFor, utcDay, waitingOf, writeChannelState } from './accounts.mjs';
 import { createCredentialStore } from '../event-core/streamerbot/credential.mjs';
@@ -673,12 +676,22 @@ export function createPostChain(opts) {
   const apiFetch = budget.meter(opts.fetchImpl ?? fetch);
   // D444: Instagram poster (null = not opted in: the chain behaves exactly as before)
   const ig = !opts.instagram ? null : createInstagramPoster({
-    dataDir, flags, log, nowMs, liveBlock: () => liveBlock(outputsStatus), halted: () => halted,
+    dataDir, flags, log, nowMs, liveBlock: () => liveBlock(outputsStatus), halted: () => halted, onPosted: (id) => stories?.enqueueReel(id),
     seed: () => { const c = scheduleCfg(); return c && Number.isFinite(c.seed) ? c.seed : 0; }, // 2026-11-30: Instagram's seeded 3-6 a day
     gapMs: () => { const c = scheduleCfg(); return c && Number.isFinite(c.intervalHours) ? c.intervalHours * 60 * 60 * 1000 : null; },
     auth: opts.instagram === true || !opts.instagram.auth ? createInstagramAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } }) : opts.instagram.auth,
     ...(opts.instagram === true ? {} : { fetchImpl: opts.instagram.fetchImpl, endpoints: opts.instagram.endpoints, cfg: opts.instagram.cfg, sleep: opts.instagram.sleep }),
   });
+  // D472: stories for every posted reel, going-live and stream-ended announcements (opts.stories: false = off; test seams
+  // opts.stories = { render, facebook, ffmpeg, storiesCfg }). The reel story waits for the reel, never the other way round.
+  const igAuth = ig?.auth ?? null;
+  const stories = !ig || opts.stories === false ? null : createStoryPoster({
+    dataDir, nowMs, log, auth: igAuth, ffmpeg: opts.stories?.ffmpeg ?? opts.ffmpeg ?? 'ffmpeg', liveBlock: () => liveBlock(outputsStatus),
+    facebook: opts.stories?.facebook ?? createFacebookLive({ dataDir, ...(opts.instagram === true ? {} : { fetchImpl: opts.instagram.fetchImpl, endpoints: opts.instagram.endpoints, cfg: opts.instagram.cfg }) }),
+    ...(opts.stories ? { render: opts.stories.render, storiesCfg: opts.stories.storiesCfg } : {}),
+    ...(opts.instagram === true ? {} : { fetchImpl: opts.instagram.fetchImpl, endpoints: opts.instagram.endpoints, cfg: opts.instagram.cfg, sleep: opts.instagram.sleep }),
+  });
+  const announcer = stories ? createAnnouncer({ story: stories, profile: readProfile, nowMs, log, storiesCfg: opts.stories?.storiesCfg }) : null;
   const getAuth = () => opts.auth ?? createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } });
   // YM2: each channel's own sign-in (its own refresh token in Credential Manager; the OAuth client is shared).
   // opts.authFor(acct) is the test seam; main keeps getAuth (opts.auth) so every single-channel caller is unchanged.
@@ -1287,6 +1300,7 @@ export function createPostChain(opts) {
 
   /** Approvals by the rules, enqueue of auto-approved posts, then the due uploads. Safe to call often. */
   async function step() {
+    if (announcer) { try { announcer.observe(await outputsStatus()); } catch { /* best effort: the stream is never touched */ } }
     if (!flagsOn()) return { skipped: 'flag-off' };
     if (halted) return { skipped: 'stopped' };
     let rules;
@@ -1354,7 +1368,7 @@ export function createPostChain(opts) {
     }
     if (ig) {
       ig.resetPass();
-      try { await ig.sync(igFeed ?? queue.items(), store); await ig.pass(store); } catch (e) { log(`posting: Instagram error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
+      try { await ig.sync(igFeed ?? queue.items(), store); await ig.pass(store); if (stories) await stories.pass(store); } catch (e) { log(`posting: Instagram error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
     }
     const deleted = await deletePass(store);
     // Last, and only when nothing this pass said more (a sign-in wait outranks it).

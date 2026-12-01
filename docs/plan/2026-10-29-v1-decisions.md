@@ -3784,3 +3784,30 @@ laptop or on a stream. Source: plan `docs/plan/2026-11-30-storage-and-socials-pl
    colour and size, about 1,900); no fx signal on air in High performance; fewer items in High performance than in full;
    no more blocks over 250 ms. Times are only recorded in the evidence (no timing gate in CI).
 Measured (headless, this laptop): see `docs/evidence/2026-12-01-high-performance-rework.md`.
+## D472 — Instagram 8-10 reels a day around the clock, a story per reel, going-live and stream-ended announcements (2026-12-01)
+
+User (2026-11-30 and 2026-12-01): 8-10 reels a day, posted around the clock, about 2.4-3 h apart, only from distinct
+footage; no per-country targeting; a story for each reel; announce going live as Instagram story and Facebook Page post;
+a story when the stream ends. Plan: `docs/plan/2026-11-30-storage-and-socials-plan.md` (SM6 as amended, SM10-SM12, SM16).
+
+1. Pacing (`data/posting/instagram.json`): 8-10 a day, window 00:00-24:00, minimum gap 144 min (agent default derived from
+   "2.4-3 h"). Supply-limited: a slot exists only for a reel that exists; the 6 h no-repeat is D466. When today has fewer
+   unused reels than its count, `summary().supplyNote` says so in plain words (shown in the manager). The 6-8 measured
+   trial (SM6) is dropped, not built: no evidence base, and the new rate already exceeds it.
+2. Audience hours (`data/posting/instagram-audience.json`, status proposed, all weights 1, no invented metrics): among the
+   free slots within 150 min of the first, the one with most regions awake wins. Count and gap never change. Captions
+   stay written once for reach (no per-country text).
+3. Stories (`services/posting/stories.mjs`, `data/posting/stories.json`): media_type=STORIES with the Reels resumable upload
+   (`publishReel` option mediaType). Reel story = first 12 s as 9:16 with "New reel"; own daily count (12); held while
+   a stream is live like reels. Text cards render with ffmpeg (below normal priority, windowsHide).
+4. Announcements (`services/posting/announce.mjs`): observed on every chain tick from the outputs status; after an output has
+   been live 60 s in a row, once per stream: going-live story (+ socials line) and a Facebook Page post (`postToPage`,
+   needs pages_manage_posts, else "Reconnect Facebook to allow posts"). Background, best effort, failures logged, never
+   touches the stream. When an announced stream ends: one "stream ended" story. Facebook Page story stays off
+   (UNVERIFIED API, data switch `goLive.facebookPageStory`, not built).
+5. First-click gate: every kind is ON, but the first real post of each gate (`story`, `golive-story`, `facebook-post`) waits
+   for the user's click ("Allow automatic stories" etc., `POST /ui/api/posts/instagram/stories/allow`), kept in
+   `<data>/posting/story-approvals.json`; until then items are drafts (going-live drafts older than 30 min expire on
+   the click). Inline per-kind switches: `.../stories/switch`. Chat or viewer text never enters a story or post.
+6. Tests (`tests/posting-stories.test.mjs`): mocked HTTP and render only. Not built: QML controls for the gate and the
+   switches (routes and manager JSON `stories` field exist); the YouTube community post of SM10 (Posts API partner-only).

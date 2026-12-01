@@ -12,6 +12,7 @@
 import { systemBrowserOpen } from '../platform-connect/index.mjs';
 import { IG_FLAG, createInstagramAuth, loadIgConfig, redirectUriFor } from '../posting/instagram.mjs';
 import { createInstagramPoster } from '../posting/instagram-queue.mjs';
+import { GATE_OF, GATE_TEXT, createStoryPoster } from '../posting/stories.mjs';
 
 const PLAIN_ERR = {
   'no-app': 'Save the App ID and App Secret first.',
@@ -45,7 +46,9 @@ export function createInstagramRoutes(opts) {
     let redirectUri = null; try { redirectUri = redirectUriFor(loadIgConfig()); } catch { /* shown as unknown */ }
     let queue = null;
     try { queue = poster()?.summary() ?? null; } catch { queue = null; }
-    return { ...st, redirectUri, flagOn: !!opts.flags && opts.flags.isOn(IG_FLAG), connecting: connecting !== null, lastError, queue };
+    let stories = null;
+    try { stories = typeof opts.dataDir === 'string' ? createStoryPoster({ dataDir: opts.dataDir }).summary() : null; } catch { stories = null; }
+    return { ...st, stories, redirectUri, flagOn: !!opts.flags && opts.flags.isOn(IG_FLAG), connecting: connecting !== null, lastError, queue };
   };
   return {
     async handle(method, route, body, res, json) {
@@ -71,6 +74,18 @@ export function createInstagramRoutes(opts) {
         if (!p) { json(res, 503, { error: 'no-data-dir', text: 'The data folder is not known.' }); return true; }
         const dropped = p.dropQueue();
         json(res, 200, { ...(await view()), dropped }); return true;
+      }
+      if (route === '/ui/api/posts/instagram/stories/allow' || route === '/ui/api/posts/instagram/stories/switch') {
+        if (typeof opts.dataDir !== 'string') { json(res, 503, { error: 'no-data-dir', text: 'The data folder is not known.' }); return true; }
+        const sp = createStoryPoster({ dataDir: opts.dataDir });
+        if (route.endsWith('/allow')) {
+          if (!GATE_TEXT[body?.gate]) { json(res, 400, { error: 'bad-gate', text: 'Unknown story kind.' }); return true; }
+          sp.allow(body.gate);
+        } else {
+          if (!GATE_OF[body?.kind] || typeof body?.on !== 'boolean') { json(res, 400, { error: 'bad-switch', text: 'Unknown story kind or switch value.' }); return true; }
+          sp.gate.setSwitch(body.kind, body.on);
+        }
+        json(res, 200, await view()); return true;
       }
       if (route === '/ui/api/posts/instagram/disconnect') {
         try { await getAuth().signOut(); } catch { json(res, 502, { error: 'disconnect-failed', text: 'The saved sign-in could not be removed.' }); return true; }

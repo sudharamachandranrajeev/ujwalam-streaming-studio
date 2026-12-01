@@ -1,0 +1,15 @@
+{
+  "$comment": "SM16 (user 2026-12-01: no per-country targeting; use normal common sense about which part of the world is awake and gets more views). Instagram slots are weighted toward UTC hours when the big gaming-audience regions are awake. Each region has the UTC hours (start, end; end may be below start = across midnight) when most people there are awake and on their phones (roughly 07:00-23:00 local time). Every weight is 1: no audience numbers were measured, so none are invented; the share of a region is changed here only from the account's own Insights. A slot's score is the sum of the weights of the regions awake at that hour; the scheduler takes, among the free slots in the next lookaheadMinutes, the one with the highest score (never changes the daily count or the gap). Status proposed: reasoning is time zones only, not Instagram data.",
+  "status": "proposed",
+  "checked": "2026-12-01",
+  "lookaheadMinutes": 150,
+  "regions": [
+    { "id": "south-asia", "label": "South Asia (UTC+5:30)", "awakeUtc": [1.5, 17.5], "weight": 1 },
+    { "id": "east-southeast-asia", "label": "East and Southeast Asia (UTC+7 to +9)", "awakeUtc": [22, 14], "weight": 1 },
+    { "id": "middle-east-africa", "label": "Middle East and East Africa (UTC+3)", "awakeUtc": [4, 20], "weight": 1 },
+    { "id": "europe", "label": "Europe (UTC+1)", "awakeUtc": [6, 22], "weight": 1 },
+    { "id": "americas-east", "label": "North and South America, east (UTC-4)", "awakeUtc": [11, 3], "weight": 1 },
+    { "id": "americas-west", "label": "North America, west (UTC-8)", "awakeUtc": [15, 7], "weight": 1 }
+  ],
+  "captionNote": "Captions and hashtags are written once for broad reach (a few relevant tags from the post text library), never per country."
+}

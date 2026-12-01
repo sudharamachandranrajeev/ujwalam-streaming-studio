@@ -48,6 +48,7 @@ export const FACEBOOK_TEXT = Object.freeze({
 });
 export const facebookText = (code) => FACEBOOK_TEXT[code] ?? 'Facebook did not answer as expected. Try again later.';
 
+export const RECONNECT_TEXT = 'Reconnect Facebook to allow posts. Open Settings > Posting & growth > Instagram and click Connect again.';
 const clip = (s, n) => (typeof s === 'string' ? s.trim().slice(0, n) : '');
 
 /**
@@ -218,5 +219,27 @@ export function createFacebookLive(opts = {}) {
     return typeof j?.status === 'string' ? clip(j.status, 40) : null;
   }
 
-  return { listPages, choosePage, status, startLive, stopLive, endLeftovers, clearStreamCredentials, liveStatus, readState };
+  /**
+   * D472: a plain post on the saved Page (POST /{page-id}/feed). Needs pages_manage_posts. -> { id } | throws FacebookLiveError
+   * ('reconnect' when the permission is missing, 'no-page', 'not-connected'). The message is plain text made by the app.
+   */
+  async function postToPage({ message, link } = {}) {
+    const st = await status();
+    if (!st.connected) throw new FacebookLiveError('not-connected', facebookText('not-connected'));
+    if (st.missing.includes('pages_manage_posts')) throw new FacebookLiveError('reconnect', RECONNECT_TEXT);
+    const p = await readPage();
+    if (!p) throw new FacebookLiveError('no-page', facebookText('no-page'));
+    const params = { message: clip(message, DESC_MAX), access_token: p.token };
+    if (typeof link === 'string' && /^https:\/\/\S+$/.test(link)) params.link = link;
+    try {
+      const j = await call('POST', `${g()}/${p.pageId}/feed`, params);
+      if (typeof j?.id !== 'string' || !j.id) throw new FacebookLiveError('graph-error', facebookText('graph-error'));
+      return { id: j.id };
+    } catch (e) {
+      if (e?.code === 'not-permitted' || e?.code === 'reauth-needed') throw new FacebookLiveError('reconnect', RECONNECT_TEXT);
+      throw e;
+    }
+  }
+
+  return { postToPage, listPages, choosePage, status, startLive, stopLive, endLeftovers, clearStreamCredentials, liveStatus, readState };
 }

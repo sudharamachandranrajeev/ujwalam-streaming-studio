@@ -84,8 +84,8 @@ describe('new reels reach the Instagram queue', () => {
     const jobs = e.igJobs();
     assert.equal(jobs.length, 2);
     const t = jobs.map((j) => Date.parse(j.dueAt)).sort((a, b) => a - b);
-    assert.ok(t[0] >= NOW && t[1] - t[0] >= 90 * MIN, 'spread: the gap apart, none in the past');
-    for (const x of t) { const h = new Date(x).getUTCHours(); assert.ok(h >= 9 && h <= 23, `window ${h}`); }
+    assert.ok(t[0] >= NOW && t[1] - t[0] >= 144 * MIN, 'spread: the gap apart, none in the past');
+    for (const x of t) { const h = new Date(x).getUTCHours(); assert.ok(h >= 0 && h <= 23, `window ${h}`); }
   });
 
   test('due slots post, one per pass, never above the day count, never before the slot', async () => {

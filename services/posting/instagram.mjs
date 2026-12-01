@@ -414,7 +414,7 @@ export async function publishReel(opts) {
     let bytes;
     try { const st = statSync(opts.videoPath); if (!st.isFile()) throw new Error('not a file'); bytes = st.size; } catch { throw new InstagramError('video-missing', 'the video file is missing'); }
     await guard('container');
-    const c = await atStep('container', () => graph(fetchImpl, 'POST', `${g}/${igUserId}/media`, { params: { media_type: 'REELS', upload_type: 'resumable', caption: opts.caption, access_token: token } }));
+    const c = await atStep('container', () => graph(fetchImpl, 'POST', `${g}/${igUserId}/media`, { params: { media_type: opts.mediaType === 'STORIES' ? 'STORIES' : 'REELS', upload_type: 'resumable', ...(opts.mediaType === 'STORIES' ? {} : { caption: opts.caption }), access_token: token } }));
     if (typeof c?.id !== 'string' || !/^\d{1,30}$/.test(c.id)) throw new InstagramError('container-failed', 'no container id in the answer');
     containerId = c.id;
     opts.onContainer?.(containerId);

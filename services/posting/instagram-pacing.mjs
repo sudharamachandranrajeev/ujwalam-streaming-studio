@@ -4,9 +4,28 @@
 // numbers from data/posting/instagram.json `pacing`: each local day gets a seeded count of posts (postsPerDayMin ..
 // postsPerDayMax), spread over the day's window at least minGapMinutes apart. Never more than the account's live
 // content_publishing_limit total when it has been read (liveTotal); unreadable = this count is the only cap. Pure.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { dayCandidates, dayCount, hash32, hhmmMinutes, localDayKey, windowEndMinutes } from './schedule.mjs';
 
 const MINUTE = 60 * 1000;
+export const AUDIENCE_FILE = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'), 'data', 'posting', 'instagram-audience.json');
+
+/** The audience table (data/posting/instagram-audience.json) or null when missing or malformed (then no weighting). */
+export function loadAudience(file = AUDIENCE_FILE) {
+  try {
+    const j = JSON.parse(readFileSync(file, 'utf8'));
+    const ok = Array.isArray(j?.regions) && j.regions.length && j.regions.every((r) => Array.isArray(r.awakeUtc) && r.awakeUtc.length === 2 && r.awakeUtc.every(Number.isFinite) && Number.isFinite(r.weight) && r.weight >= 0);
+    return ok ? j : null;
+  } catch { return null; }
+}
+/** Sum of the weights of the regions awake at this instant (UTC hour of day, fractional). 0 without a table. */
+export function audienceScore(t, audience) {
+  if (!audience) return 0;
+  const d = new Date(t); const h = d.getUTCHours() + d.getUTCMinutes() / 60;
+  return audience.regions.reduce((n, r) => { const [a, b] = r.awakeUtc; return n + ((a <= b ? h >= a && h < b : h >= a || h < b) ? r.weight : 0); }, 0);
+}
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** The plain-word problem with a pacing block, or null. The block comes from data (instagram.json), never from code. */
@@ -46,16 +65,19 @@ export const onDay = (times, key, pc) => times.filter((t) => localDayKey(t, tzOf
  * count minus the taken times on it) offers its seeded candidates in order (the spread ones first); the first at or after
  * nowMs and at least the gap from every taken time wins. Pure and seeded: the same inputs give the same time.
  */
-export function nextSlot({ taken, nowMs, pc, liveTotal = null, days = 60 }) {
+export function nextSlot({ taken, nowMs, pc, liveTotal = null, days = 60, audience = null }) {
   const gap = pc.minGapMinutes * MINUTE;
   let key = localDayKey(nowMs, tzOf(pc));
   for (let n = 0; n < days; n++, key = keyAfter(key)) {
     const room = allowedOnDay(key, pc, liveTotal) - onDay(taken, key, pc).length;
     if (room <= 0) continue;
-    for (const c of dayCandidates(key, pc)) {
-      if (c < nowMs || taken.some((t) => Math.abs(t - c) < gap)) continue;
-      return c;
-    }
+    const valid = dayCandidates(key, pc).filter((c) => c >= nowMs && !taken.some((t) => Math.abs(t - c) < gap));
+    if (!valid.length) continue;
+    if (!audience) return valid[0];
+    // SM16: among the free slots within lookaheadMinutes of the first one, the hour with the most regions awake wins
+    // (ties: the earlier candidate), so the day stays spread and the count and gap never change.
+    const first = Math.min(...valid); const reach = first + (Number.isFinite(audience.lookaheadMinutes) ? audience.lookaheadMinutes : 0) * MINUTE;
+    return valid.filter((c) => c <= reach).reduce((best, c) => (audienceScore(c, audience) > audienceScore(best, audience) ? c : best), valid.find((c) => c <= reach));
   }
   return null;
 }
