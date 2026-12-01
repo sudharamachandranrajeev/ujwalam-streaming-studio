@@ -78,6 +78,16 @@ Item {
                 }
             }
         }
+        Text { // ST1 (D469): how much room Ujwalam's data takes and what can be freed; always there, so nothing moves
+            objectName: "schedStorage"
+            width: parent.width
+            height: 16
+            elide: Text.ElideRight
+            text: view.center.storageText
+            color: Theme.c.muted
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.caption
+        }
         Flow {
             width: parent.width
             spacing: Theme.sp.s

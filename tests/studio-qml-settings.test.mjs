@@ -5,7 +5,7 @@
 // real UI server and the fake host; the settings land in the test's own data folder. Skipped when the shell is not built.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -93,7 +93,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['settings-open', 'settings-section:Advanced']);
     assert.deepEqual(done(p), [['settings-open', true], ['settings-section:Advanced', true]]);
     assert.deepEqual(s.settings.navGroups, ['GENERAL', 'LIVE', 'STUDIO', 'CLIPS'], 'headings are not pages');
-    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Downloads', 'Advanced']); // Downloads: D404 download manager
+    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469
     assert.equal(s.settings.motionChoices, 3, 'Follow Windows / Always on / Off');
     assert.equal(s.settings.motion, 'system');
     assert.equal(s.flagsInSettings, true);
@@ -128,7 +128,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);
     assert.equal(s.settings.query, '');
-    assert.equal(s.settings.shownPages.length, 13, 'an empty search shows every page');
+    assert.equal(s.settings.shownPages.length, 14, 'an empty search shows every page');
     const q = await probe(['click:settingsBtn', 'settings-search:snap'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Preview']);
     assert.equal(q.s.settings.page, 'Preview', 'the page follows the search');
@@ -454,5 +454,24 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.ok(w('probe settings-open') < 1500, `the open: ${w('probe settings-open')} ms`);
     assert.ok(w('ui/api/settings') < 1500, `the settings answer: ${w('ui/api/settings')} ms`);
     for (const pg of ['Appearance', 'Downloads', 'Clips']) assert.ok(w(`probe settings-page:${pg}`) < 1000, `${pg}: ${w(`probe settings-page:${pg}`)} ms`);
+  });
+
+  test('Storage (D469): sizes per kind in plain words, models never offered, one click frees the old logs', async () => {
+    const old = (Date.now() - 40 * 86_400_000) / 1000;
+    const prepare = (dataDir) => {
+      mkdirSync(path.join(dataDir, 'logs'), { recursive: true });
+      for (const n of ['studio-old-1.log', 'studio-old-2.log']) { const f = path.join(dataDir, 'logs', n); writeFileSync(f, 'x'.repeat(2048)); utimesSync(f, old, old); }
+      writeFileSync(path.join(dataDir, 'logs', 'studio-now.log'), 'y'.repeat(100));
+    };
+    const wait = Array(5).fill('settings-page:Storage');
+    const { p, dataDir } = await probe(['settings-open', ...wait, 'click:storageClear:logs', ...wait.slice(0, 3)], 9000, {}, prepare);
+    assert.equal(node(p, 'settingsPage:Storage').visible, true);
+    for (const id of ['runs', 'intermediates', 'packages', 'versions', 'setup', 'logs', 'caches', 'models']) assert.equal(node(p, `storageRow:${id}`).visible, true, id);
+    assert.equal(node(p, 'storageClear:models').visible, false, 'models are never offered');
+    assert.match(node(p, 'storageSummary').text, /Ujwalam's data uses /);
+    assert.match(node(p, 'storageMessage').text, /^Freed /, 'the click freed the old logs');
+    assert.equal(existsSync(path.join(dataDir, 'logs', 'studio-old-1.log')), false);
+    assert.equal(existsSync(path.join(dataDir, 'logs', 'studio-now.log')), true);
+    assert.equal(node(p, 'feature:storage-auto-tidy').visible, true, 'the automatic tidy switch, with its words');
   });
 });

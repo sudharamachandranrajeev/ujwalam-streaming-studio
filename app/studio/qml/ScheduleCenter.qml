@@ -97,11 +97,23 @@ Item {
         return o;
     }
 
+    // ---- storage line (ST1, D469): one GET of the storage manager's cached sizes with each load; it measures in the
+    // background off air, so this never waits for a disk walk ----
+    property string storageText: ""
+    function gbText(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(b >= 10737418240 ? 0 : 1) + " GB" : Math.round(b / 1048576) + " MB" }
+    function loadStorage() {
+        Api.get("ui/api/storage", (ok, b) => {
+            if (!ok || !b) { storageText = ""; return }
+            storageText = b.at === null ? (b.live ? "Storage: measured when you are off air." : "Storage: measuring...")
+                : "Storage: " + gbText(b.total || 0) + " used, " + gbText(b.removable || 0) + " can be freed in Settings > Storage.";
+        });
+    }
     // ---- reading ----
     function load() {
         if (loading) { again = true; return }
         loading = true;
         reads++;
+        loadStorage();
         Api.get("ui/api/posts/schedule/list", (ok, b, err) => {
             loading = false;
             if (!ok) info = "The scheduled posts are not available: " + err;
@@ -382,7 +394,7 @@ Item {
     function probe() {
         return {
             available: available, open: open, windowOpen: windowOpen, windowMade: windowMade, watching: watching, loaded: loaded, reads: reads, applyMs: applyMs,
-            rowsMade: rowsMade, total: all.length, shownRows: shownRows, shownKeys: shownKeys, groups: groups, counts: counts, info: info, summary: summaryText,
+            rowsMade: rowsMade, total: all.length, storage: storageText, shownRows: shownRows, shownKeys: shownKeys, groups: groups, counts: counts, info: info, summary: summaryText,
             search: search, fTarget: fTarget, fState: fState, fChannel: fChannel, channels: channels, multiChannel: multiChannel, sortDir: sortDir, message: message, sent: sent, lastPost: lastPost, undoCount: undoList.length,
             moving: moving, moveText: moveText, bulkBusy: bulkBusy, failedRemovable: failedRemovable, modelCount: rowIds.count,
             window: winLoader.item ? { visible: winLoader.item.visible } : null,

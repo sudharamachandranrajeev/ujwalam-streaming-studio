@@ -136,6 +136,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/ScheduleWindow.qml
 		qml/UpdateButton.qml
 		qml/DownloadsList.qml
+		qml/SettingsStorage.qml
 		qml/TrayFlow.qml
 		qml/FeedbackWindow.qml
 		qml/ReportDialog.qml
