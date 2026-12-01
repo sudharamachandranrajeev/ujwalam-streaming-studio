@@ -65,3 +65,19 @@ the 6 Mbps rung, and less GPU contention from DirectML OCR and face grabs.
 ## Review fixes (2026-12-01)
 
 See D470 review fixes. Tests after them: host-render-lag + host-media-audio 6/6, r1-phase1-size + stream-setup 15/15 (YouTube own-size rung stays p5), r1-phase1-lag-pause + studio-launch-d327 11/11 (face rate sync: on change only, one call at a time, restart caught), test_live_worker 16 pass 2 skipped (flapping and unknown polls keep the mode).
+
+## Scripted 60-minute loopback soak on alpha.56 code (2026-12-01)
+
+`node tools/soak/live-soak.mjs --minutes 60` (synthetic input, loopback sinks only; not the user's project or devices).
+Report: `docs/evidence/2026-12-01-live-soak-60min-2209.md`.
+
+- 0 dropped frames on all four sinks (216 262-216 270 frames each); 0 timestamp gaps at every listener; no error line,
+  crash, overlay restart or leftover process; 238/238 scene switches, 12/12 clip saves, every hot reload passed.
+- Render-lagged 213 frames (0.10 %), encoder-skipped 404 (0.19 %): under the 1 % target of this test, above the soak
+  gate's 0. Nearly all of it came in one burst at minute 12.5-13 (machine CPU 14 % -> 60 %, encoder load 99 % for one
+  sample, cause not identified); flat for the remaining 47 minutes.
+- The two recording checks failed in the harness, not the recording: `ptsGaps` called `Math.max(...steps)` on ~216k
+  packets ("Maximum call stack size exceeded"). Fixed with a loop and a one-hour regression test
+  (`tests/live-soak.test.mjs`, fails on the old code). The run's recordings were deleted with the run, so they are
+  UNVERIFIED for this run.
+- Still to run: the loopback with the real scene and devices (above), which this soak does not replace.

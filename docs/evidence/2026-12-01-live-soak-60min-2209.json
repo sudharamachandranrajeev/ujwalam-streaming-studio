@@ -1,0 +1,5947 @@
+{
+  "id": "2026-12-01-live-soak-60min-2209",
+  "mode": "60min",
+  "minutes": 60,
+  "sampleS": 10,
+  "record": true,
+  "startedAt": "2026-12-01T22:09:07.658Z",
+  "checks": [
+    {
+      "name": "obs-nvenc.dll patched (build-obs-nvenc --check)",
+      "pass": true
+    },
+    {
+      "name": "host: devices off, real targets off",
+      "pass": true
+    },
+    {
+      "name": "every stream sink is a loopback target",
+      "pass": true,
+      "detail": [
+        "youtube-h:stream:loopback",
+        "youtube-v:stream:loopback",
+        "twitch:stream:loopback",
+        "kick:stream:loopback",
+        "record:record:mkv",
+        "record-v:record:mkv"
+      ]
+    },
+    {
+      "name": "UI server up and one-time login works",
+      "pass": true
+    },
+    {
+      "name": "event core subscribed to the mock Streamer.bot",
+      "pass": true
+    },
+    {
+      "name": "a colour scene to switch to on every canvas",
+      "pass": true,
+      "detail": {
+        "canvases": [
+          "H",
+          "V"
+        ]
+      }
+    },
+    {
+      "name": "the plan has every required stream (youtube-h, youtube-v, twitch, kick)",
+      "pass": true,
+      "detail": {
+        "missing": []
+      }
+    },
+    {
+      "name": "stream start accepted",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "recording start accepted",
+      "pass": true,
+      "detail": {
+        "start": "ok",
+        "sinks": [
+          "record",
+          "record-v"
+        ]
+      }
+    },
+    {
+      "name": "every required stream and the recording live within 20 s",
+      "pass": true,
+      "detail": [
+        "youtube-h",
+        "youtube-v",
+        "twitch",
+        "kick",
+        "record",
+        "record-v"
+      ]
+    },
+    {
+      "name": "a quiet machine: no Meld Studio, installed Ujwalam or detector job started during the run",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "name": "no process exited during the run (host, event core, UI server)",
+      "pass": true,
+      "detail": {
+        "host": null,
+        "core": null,
+        "ui": null
+      }
+    },
+    {
+      "name": "host stopped cleanly on shutdown (exit 0)",
+      "pass": true,
+      "detail": {
+        "exit": 0
+      }
+    },
+    {
+      "name": "0 dropped frames (host)",
+      "pass": true,
+      "detail": {
+        "max": 0
+      }
+    },
+    {
+      "name": "0 render-lagged frames",
+      "pass": false,
+      "detail": {
+        "max": 213
+      }
+    },
+    {
+      "name": "0 encode-skipped frames",
+      "pass": false,
+      "detail": {
+        "max": 404
+      }
+    },
+    {
+      "name": "0 dropped frames on every sink",
+      "pass": true,
+      "detail": {
+        "youtube-h": {
+          "dropped": 0,
+          "total": 216270
+        },
+        "youtube-v": {
+          "dropped": 0,
+          "total": 216266
+        },
+        "twitch": {
+          "dropped": 0,
+          "total": 216262
+        },
+        "kick": {
+          "dropped": 0,
+          "total": 216262
+        },
+        "record": {
+          "dropped": 0,
+          "total": 216150
+        },
+        "record-v": {
+          "dropped": 0,
+          "total": 216266
+        }
+      }
+    },
+    {
+      "name": "every required stream and the recording live in every sample",
+      "pass": true,
+      "detail": {
+        "samplesNotLive": {
+          "youtube-h": 0,
+          "youtube-v": 0,
+          "twitch": 0,
+          "kick": 0,
+          "record": 0,
+          "record-v": 0
+        },
+        "otherStreamsNotLive": 0,
+        "samplesWithError": 0
+      }
+    },
+    {
+      "name": "overlay server: no restart, no failure",
+      "pass": true
+    },
+    {
+      "name": "chat reached the event core",
+      "pass": true,
+      "detail": {
+        "sent": 2588,
+        "noClient": 0
+      }
+    },
+    {
+      "name": "scene switches all applied",
+      "pass": true,
+      "detail": {
+        "ok": 238,
+        "failed": 0
+      }
+    },
+    {
+      "name": "effects fired and some played",
+      "pass": true,
+      "detail": {
+        "fired": 340,
+        "delivered": 4
+      }
+    },
+    {
+      "name": "clip saves all ok",
+      "pass": true,
+      "detail": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "one hot-reload of every data kind ran",
+      "pass": true,
+      "detail": {
+        "missing": []
+      }
+    },
+    {
+      "name": "reload flags-local: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 331,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "reload flags-definitions: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 319,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "reload posting-rules: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 12,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "reload studio-tasks: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 309,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "reload guide-tour: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 311,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "reload guide-hints: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 313,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "reload effect-guards: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 311,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "reload flash-measurements: valid change applied while live, broken file kept the last good version with a notice, fix cleared it",
+      "pass": true,
+      "detail": {
+        "applyMs": 309,
+        "applied": true,
+        "brokenKept": true,
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true
+      }
+    },
+    {
+      "name": "every required loopback listener received the whole run",
+      "pass": true,
+      "detail": {
+        "youtube-h": 3604,
+        "youtube-v": 3604,
+        "twitch": 3603,
+        "kick": 3603
+      }
+    },
+    {
+      "name": "0 video timestamp gaps in what the listeners received (ffprobe, planned fps)",
+      "pass": true,
+      "detail": {
+        "youtube-h": {
+          "gaps": 0,
+          "missingFrames": 0,
+          "endGaps": 1
+        },
+        "youtube-v": {
+          "gaps": 0,
+          "missingFrames": 0,
+          "endGaps": 1
+        },
+        "twitch": {
+          "gaps": 0,
+          "missingFrames": 0,
+          "endGaps": 0
+        },
+        "kick": {
+          "gaps": 0,
+          "missingFrames": 0,
+          "endGaps": 0
+        }
+      }
+    },
+    {
+      "name": "the recording record: started, live throughout, covers the whole run with 0 video timestamp gaps (ffprobe, planned fps)",
+      "pass": false,
+      "detail": [
+        "probe: Maximum call stack size exceeded"
+      ]
+    },
+    {
+      "name": "the recording record-v: started, live throughout, covers the whole run with 0 video timestamp gaps (ffprobe, planned fps)",
+      "pass": false,
+      "detail": [
+        "probe: Maximum call stack size exceeded"
+      ]
+    },
+    {
+      "name": "no crash report",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "name": "no error-level log line (host, overlay child, event core, UI server)",
+      "pass": true,
+      "detail": {
+        "count": 0
+      }
+    },
+    {
+      "name": "no process left after the run",
+      "pass": true,
+      "detail": {
+        "host": 0,
+        "node": 0
+      }
+    }
+  ],
+  "notes": [],
+  "host": {
+    "obsVersion": "32.1.2",
+    "adapter": "NVIDIA GeForce RTX 4050 Laptop GPU"
+  },
+  "streamStart": "ok",
+  "recordStart": "ok",
+  "durationS": 3604,
+  "streamStop": "ok",
+  "recordStop": "ok",
+  "hostExitAfterShutdown": 0,
+  "actions": {
+    "chat": {
+      "sent": 2588,
+      "noClient": 0
+    },
+    "scenes": {
+      "ok": 238,
+      "failed": 0
+    },
+    "effects": {
+      "fired": 340,
+      "delivered": 4,
+      "refused": {
+        "budget": 315,
+        "busy": 21
+      }
+    },
+    "clips": [
+      {
+        "at": 91,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 391,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 691,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 991,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 1291,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 1591,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 1891,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 2191,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 2491,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 2791,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 3091,
+        "ok": true,
+        "files": 2
+      },
+      {
+        "at": 3391,
+        "ok": true,
+        "files": 2
+      }
+    ],
+    "reloads": [
+      {
+        "kind": "flags-local",
+        "owners": [
+          "ui",
+          "overlay"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 331,
+        "brokenKept": true,
+        "why": "not valid JSON",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 1313
+      },
+      {
+        "kind": "flags-definitions",
+        "owners": [
+          "ui",
+          "overlay"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 319,
+        "brokenKept": true,
+        "why": "not valid JSON (line 343)",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 1628
+      },
+      {
+        "kind": "posting-rules",
+        "owners": [
+          "ui"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 12,
+        "brokenKept": true,
+        "why": "rules file: not valid JSON",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 335
+      },
+      {
+        "kind": "studio-tasks",
+        "owners": [
+          "ui"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 309,
+        "brokenKept": true,
+        "why": "not valid JSON (line 3)",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 1230
+      },
+      {
+        "kind": "guide-tour",
+        "owners": [
+          "ui"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 311,
+        "brokenKept": true,
+        "why": "not valid JSON (line 84)",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 1233
+      },
+      {
+        "kind": "guide-hints",
+        "owners": [
+          "ui"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 313,
+        "brokenKept": true,
+        "why": "not valid JSON (line 24)",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 1274
+      },
+      {
+        "kind": "effect-guards",
+        "owners": [
+          "overlay"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 311,
+        "brokenKept": true,
+        "why": "not valid JSON",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 1229
+      },
+      {
+        "kind": "flash-measurements",
+        "owners": [
+          "overlay"
+        ],
+        "loadedBefore": true,
+        "applied": true,
+        "applyMs": 309,
+        "brokenKept": true,
+        "why": "not valid JSON (line 93)",
+        "notice": true,
+        "fixed": true,
+        "noticeCleared": true,
+        "ms": 1234
+      }
+    ]
+  },
+  "samples": 335,
+  "end": {
+    "t": 3604,
+    "sysCpuPct": 19,
+    "gpu": {
+      "sessions": 4,
+      "encFps": 76,
+      "memMB": 2721,
+      "gpuPct": 18,
+      "encPct": 64
+    },
+    "cpu": {
+      "treePct": 3.6,
+      "otherPct": 9.5,
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3
+        ],
+        [
+          "ffmpeg.exe",
+          0.2
+        ],
+        [
+          "obs-browser-page.exe",
+          0.2
+        ],
+        [
+          "obs-ffmpeg-mux.exe",
+          0.1
+        ]
+      ],
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          1.5
+        ],
+        [
+          "System",
+          1.4
+        ],
+        [
+          "dwm.exe",
+          1.2
+        ]
+      ]
+    },
+    "hostCpuPct": 2.533635958504076,
+    "hostGpuPct": 21,
+    "fps": 60.0000024000001,
+    "dropped": 0,
+    "lagged": 213,
+    "skipped": 404,
+    "overlayRestarts": 0,
+    "overlayFailures": 0,
+    "sinks": [
+      {
+        "id": "youtube-h",
+        "state": "live",
+        "dropped": 0,
+        "total": 216270
+      },
+      {
+        "id": "youtube-v",
+        "state": "live",
+        "dropped": 0,
+        "total": 216266
+      },
+      {
+        "id": "twitch",
+        "state": "live",
+        "dropped": 0,
+        "total": 216262
+      },
+      {
+        "id": "kick",
+        "state": "live",
+        "dropped": 0,
+        "total": 216262
+      },
+      {
+        "id": "record",
+        "state": "live",
+        "dropped": 0,
+        "total": 216150
+      },
+      {
+        "id": "record-v",
+        "state": "live",
+        "dropped": 0,
+        "total": 216266
+      }
+    ]
+  },
+  "lagEvents": [
+    {
+      "t": 65.2,
+      "lagged": 27,
+      "skipped": 27,
+      "dropped": 0,
+      "before": [
+        "reload flags-definitions: valid",
+        "reload flags-definitions: broken",
+        "reload flags-definitions: fixed"
+      ],
+      "sysCpuPct": 21.8,
+      "gpuPct": 18,
+      "encPct": 59,
+      "treeCpuPct": 5.7,
+      "otherCpuPct": 13.4,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          8.5
+        ],
+        [
+          "System",
+          1.9
+        ],
+        [
+          "claude.exe",
+          0.6
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.6
+        ],
+        [
+          "obs-browser-page.exe",
+          1.5
+        ],
+        [
+          "node.exe",
+          0.3
+        ],
+        [
+          "ffmpeg.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 247.6,
+      "lagged": 0,
+      "skipped": 29,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 77.5,
+      "gpuPct": 20,
+      "encPct": 60,
+      "treeCpuPct": 6.6,
+      "otherCpuPct": 21.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          5.6
+        ],
+        [
+          "System",
+          5.5
+        ],
+        [
+          "dartaotruntime.exe",
+          3.1
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.4
+        ],
+        [
+          "obs-browser-page.exe",
+          1.4
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 249,
+      "lagged": 0,
+      "skipped": 2,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 77.5,
+      "gpuPct": 20,
+      "encPct": 60,
+      "treeCpuPct": 6.6,
+      "otherCpuPct": 21.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          5.6
+        ],
+        [
+          "System",
+          5.5
+        ],
+        [
+          "dartaotruntime.exe",
+          3.1
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.4
+        ],
+        [
+          "obs-browser-page.exe",
+          1.4
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 251,
+      "lagged": 2,
+      "skipped": 2,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 77.5,
+      "gpuPct": 20,
+      "encPct": 60,
+      "treeCpuPct": 6.6,
+      "otherCpuPct": 21.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          5.6
+        ],
+        [
+          "System",
+          5.5
+        ],
+        [
+          "dartaotruntime.exe",
+          3.1
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.4
+        ],
+        [
+          "obs-browser-page.exe",
+          1.4
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 741.2,
+      "lagged": 2,
+      "skipped": 2,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 31.1,
+      "gpuPct": 18,
+      "encPct": 61,
+      "treeCpuPct": 7.8,
+      "otherCpuPct": 9.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          3.3
+        ],
+        [
+          "System",
+          1.8
+        ],
+        [
+          "claude.exe",
+          0.9
+        ]
+      ],
+      "treeTop": [
+        [
+          "obs-browser-page.exe",
+          3.5
+        ],
+        [
+          "ujwalam-host.exe",
+          3.5
+        ],
+        [
+          "ffmpeg.exe",
+          0.5
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 742.2,
+      "lagged": 7,
+      "skipped": 1,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 31.1,
+      "gpuPct": 18,
+      "encPct": 61,
+      "treeCpuPct": 7.8,
+      "otherCpuPct": 9.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          3.3
+        ],
+        [
+          "System",
+          1.8
+        ],
+        [
+          "claude.exe",
+          0.9
+        ]
+      ],
+      "treeTop": [
+        [
+          "obs-browser-page.exe",
+          3.5
+        ],
+        [
+          "ujwalam-host.exe",
+          3.5
+        ],
+        [
+          "ffmpeg.exe",
+          0.5
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 743.2,
+      "lagged": 0,
+      "skipped": 6,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 745.2,
+      "lagged": 11,
+      "skipped": 11,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 746.2,
+      "lagged": 5,
+      "skipped": 5,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 747.4,
+      "lagged": 5,
+      "skipped": 5,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 748.4,
+      "lagged": 68,
+      "skipped": 6,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 749.4,
+      "lagged": 7,
+      "skipped": 32,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 750.4,
+      "lagged": 31,
+      "skipped": 84,
+      "dropped": 0,
+      "before": [
+        "scene colour H",
+        "scene colour V"
+      ],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 751.4,
+      "lagged": 0,
+      "skipped": 76,
+      "dropped": 0,
+      "before": [
+        "scene colour H",
+        "scene colour V"
+      ],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 752.4,
+      "lagged": 0,
+      "skipped": 36,
+      "dropped": 0,
+      "before": [
+        "scene colour H",
+        "scene colour V"
+      ],
+      "sysCpuPct": 60.4,
+      "gpuPct": 33,
+      "encPct": 99,
+      "treeCpuPct": 8.5,
+      "otherCpuPct": 38.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          22.2
+        ],
+        [
+          "Discord.exe",
+          4.6
+        ],
+        [
+          "System",
+          3.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 769.5,
+      "lagged": 3,
+      "skipped": 3,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 40.2,
+      "gpuPct": 16,
+      "encPct": 60,
+      "treeCpuPct": 4.4,
+      "otherCpuPct": 18.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          7
+        ],
+        [
+          "System",
+          2.4
+        ],
+        [
+          "dwm.exe",
+          1.7
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ],
+        [
+          "obs-ffmpeg-mux.exe",
+          0.1
+        ]
+      ]
+    },
+    {
+      "t": 770.5,
+      "lagged": 10,
+      "skipped": 7,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 40.2,
+      "gpuPct": 16,
+      "encPct": 60,
+      "treeCpuPct": 4.4,
+      "otherCpuPct": 18.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          7
+        ],
+        [
+          "System",
+          2.4
+        ],
+        [
+          "dwm.exe",
+          1.7
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ],
+        [
+          "obs-ffmpeg-mux.exe",
+          0.1
+        ]
+      ]
+    },
+    {
+      "t": 771.5,
+      "lagged": 0,
+      "skipped": 3,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 40.2,
+      "gpuPct": 16,
+      "encPct": 60,
+      "treeCpuPct": 4.4,
+      "otherCpuPct": 18.6,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          7
+        ],
+        [
+          "System",
+          2.4
+        ],
+        [
+          "dwm.exe",
+          1.7
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ],
+        [
+          "obs-ffmpeg-mux.exe",
+          0.1
+        ]
+      ]
+    },
+    {
+      "t": 779.7,
+      "lagged": 12,
+      "skipped": 5,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 32,
+      "gpuPct": 27,
+      "encPct": 62,
+      "treeCpuPct": 5.9,
+      "otherCpuPct": 19.9,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          6.8
+        ],
+        [
+          "Discord.exe",
+          4.8
+        ],
+        [
+          "dwm.exe",
+          2.6
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.6
+        ],
+        [
+          "obs-browser-page.exe",
+          1.5
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 780.7,
+      "lagged": 1,
+      "skipped": 19,
+      "dropped": 0,
+      "before": [
+        "effect burst",
+        "scene home H",
+        "scene home V"
+      ],
+      "sysCpuPct": 32,
+      "gpuPct": 27,
+      "encPct": 62,
+      "treeCpuPct": 5.9,
+      "otherCpuPct": 19.9,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          6.8
+        ],
+        [
+          "Discord.exe",
+          4.8
+        ],
+        [
+          "dwm.exe",
+          2.6
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.6
+        ],
+        [
+          "obs-browser-page.exe",
+          1.5
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 2727.9,
+      "lagged": 2,
+      "skipped": 2,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 46.8,
+      "gpuPct": 24,
+      "encPct": 64,
+      "treeCpuPct": 8.4,
+      "otherCpuPct": 28.4,
+      "otherTop": [
+        [
+          "dartaotruntime.exe",
+          7.9
+        ],
+        [
+          "System",
+          4.1
+        ],
+        [
+          "Discord.exe",
+          3.9
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.7
+        ],
+        [
+          "obs-browser-page.exe",
+          2.9
+        ],
+        [
+          "ffmpeg.exe",
+          0.3
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 3010.6,
+      "lagged": 3,
+      "skipped": 3,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 50.1,
+      "gpuPct": 21,
+      "encPct": 71,
+      "treeCpuPct": 8.3,
+      "otherCpuPct": 16.2,
+      "otherTop": [
+        [
+          "brave.exe",
+          4.4
+        ],
+        [
+          "MsMpEng.exe",
+          3.2
+        ],
+        [
+          "Discord.exe",
+          2.7
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          4.9
+        ],
+        [
+          "obs-browser-page.exe",
+          2.7
+        ],
+        [
+          "ffmpeg.exe",
+          0.3
+        ],
+        [
+          "node.exe",
+          0.3
+        ]
+      ]
+    },
+    {
+      "t": 3028.6,
+      "lagged": 2,
+      "skipped": 2,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 47.8,
+      "gpuPct": 23,
+      "encPct": 64,
+      "treeCpuPct": 9.8,
+      "otherCpuPct": 22.2,
+      "otherTop": [
+        [
+          "brave.exe",
+          4.4
+        ],
+        [
+          "Discord.exe",
+          2.5
+        ],
+        [
+          "dwm.exe",
+          2.4
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          5.2
+        ],
+        [
+          "obs-browser-page.exe",
+          3.8
+        ],
+        [
+          "ffmpeg.exe",
+          0.5
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 3224.9,
+      "lagged": 4,
+      "skipped": 1,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 37.5,
+      "gpuPct": 13,
+      "encPct": 64,
+      "treeCpuPct": 4,
+      "otherCpuPct": 13.8,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          5.4
+        ],
+        [
+          "System",
+          2
+        ],
+        [
+          "Discord.exe",
+          1.6
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.3
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ],
+        [
+          "obs-ffmpeg-mux.exe",
+          0.1
+        ]
+      ]
+    },
+    {
+      "t": 3225.9,
+      "lagged": 0,
+      "skipped": 25,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 37.5,
+      "gpuPct": 13,
+      "encPct": 64,
+      "treeCpuPct": 4,
+      "otherCpuPct": 13.8,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          5.4
+        ],
+        [
+          "System",
+          2
+        ],
+        [
+          "Discord.exe",
+          1.6
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.3
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "node.exe",
+          0.2
+        ],
+        [
+          "obs-ffmpeg-mux.exe",
+          0.1
+        ]
+      ]
+    },
+    {
+      "t": 3475.5,
+      "lagged": 8,
+      "skipped": 8,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 27.4,
+      "gpuPct": 18,
+      "encPct": 64,
+      "treeCpuPct": 4.2,
+      "otherCpuPct": 11.5,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          2.5
+        ],
+        [
+          "dwm.exe",
+          2.1
+        ],
+        [
+          "System",
+          1.9
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          3.5
+        ],
+        [
+          "ffmpeg.exe",
+          0.4
+        ],
+        [
+          "obs-ffmpeg-mux.exe",
+          0.2
+        ],
+        [
+          "node.exe",
+          0.1
+        ]
+      ]
+    },
+    {
+      "t": 3499.5,
+      "lagged": 2,
+      "skipped": 2,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 62.3,
+      "gpuPct": null,
+      "encPct": null,
+      "treeCpuPct": 9,
+      "otherCpuPct": 22.9,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          6.1
+        ],
+        [
+          "System",
+          3.5
+        ],
+        [
+          "Code.exe",
+          2.7
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          6.1
+        ],
+        [
+          "obs-browser-page.exe",
+          2
+        ],
+        [
+          "ffmpeg.exe",
+          0.5
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    },
+    {
+      "t": 3506.6,
+      "lagged": 1,
+      "skipped": 1,
+      "dropped": 0,
+      "before": [],
+      "sysCpuPct": 62.3,
+      "gpuPct": null,
+      "encPct": null,
+      "treeCpuPct": 9,
+      "otherCpuPct": 22.9,
+      "otherTop": [
+        [
+          "MsMpEng.exe",
+          6.1
+        ],
+        [
+          "System",
+          3.5
+        ],
+        [
+          "Code.exe",
+          2.7
+        ]
+      ],
+      "treeTop": [
+        [
+          "ujwalam-host.exe",
+          6.1
+        ],
+        [
+          "obs-browser-page.exe",
+          2
+        ],
+        [
+          "ffmpeg.exe",
+          0.5
+        ],
+        [
+          "node.exe",
+          0.2
+        ]
+      ]
+    }
+  ],
+  "timeline": [
+    [
+      30,
+      "scene colour H"
+    ],
+    [
+      30,
+      "scene colour V"
+    ],
+    [
+      45,
+      "chat burst (15 messages)"
+    ],
+    [
+      60,
+      "effect burst"
+    ],
+    [
+      60,
+      "scene home H"
+    ],
+    [
+      60,
+      "scene home V"
+    ],
+    [
+      60,
+      "reload flags-local: valid"
+    ],
+    [
+      60.3,
+      "reload flags-local: broken"
+    ],
+    [
+      61,
+      "reload flags-local: fixed"
+    ],
+    [
+      63.3,
+      "reload flags-definitions: valid"
+    ],
+    [
+      63.6,
+      "reload flags-definitions: broken"
+    ],
+    [
+      64.6,
+      "reload flags-definitions: fixed"
+    ],
+    [
+      66.9,
+      "reload posting-rules: valid"
+    ],
+    [
+      67,
+      "reload posting-rules: broken"
+    ],
+    [
+      67.3,
+      "reload posting-rules: fixed"
+    ],
+    [
+      69.3,
+      "reload studio-tasks: valid"
+    ],
+    [
+      69.6,
+      "reload studio-tasks: broken"
+    ],
+    [
+      70.2,
+      "reload studio-tasks: fixed"
+    ],
+    [
+      72.5,
+      "reload guide-tour: valid"
+    ],
+    [
+      72.8,
+      "reload guide-tour: broken"
+    ],
+    [
+      73.4,
+      "reload guide-tour: fixed"
+    ],
+    [
+      75.7,
+      "reload guide-hints: valid"
+    ],
+    [
+      76.1,
+      "reload guide-hints: broken"
+    ],
+    [
+      76.7,
+      "reload guide-hints: fixed"
+    ],
+    [
+      79,
+      "reload effect-guards: valid"
+    ],
+    [
+      79.3,
+      "reload effect-guards: broken"
+    ],
+    [
+      79.9,
+      "reload effect-guards: fixed"
+    ],
+    [
+      82.2,
+      "reload flash-measurements: valid"
+    ],
+    [
+      82.6,
+      "reload flash-measurements: broken"
+    ],
+    [
+      83.2,
+      "reload flash-measurements: fixed"
+    ],
+    [
+      90,
+      "clip save"
+    ],
+    [
+      90,
+      "scene colour H"
+    ],
+    [
+      90,
+      "scene colour V"
+    ],
+    [
+      120,
+      "scene home H"
+    ],
+    [
+      120,
+      "scene home V"
+    ],
+    [
+      150,
+      "scene colour H"
+    ],
+    [
+      150,
+      "scene colour V"
+    ],
+    [
+      180,
+      "scene home H"
+    ],
+    [
+      180,
+      "scene home V"
+    ],
+    [
+      210,
+      "scene colour H"
+    ],
+    [
+      210,
+      "scene colour V"
+    ],
+    [
+      240,
+      "effect burst"
+    ],
+    [
+      240,
+      "scene home H"
+    ],
+    [
+      240,
+      "scene home V"
+    ],
+    [
+      270,
+      "scene colour H"
+    ],
+    [
+      270,
+      "scene colour V"
+    ],
+    [
+      285.2,
+      "chat burst (15 messages)"
+    ],
+    [
+      300,
+      "scene home H"
+    ],
+    [
+      300,
+      "scene home V"
+    ],
+    [
+      330,
+      "scene colour H"
+    ],
+    [
+      330,
+      "scene colour V"
+    ],
+    [
+      360,
+      "scene home H"
+    ],
+    [
+      360,
+      "scene home V"
+    ],
+    [
+      390,
+      "clip save"
+    ],
+    [
+      390,
+      "scene colour H"
+    ],
+    [
+      390,
+      "scene colour V"
+    ],
+    [
+      420,
+      "effect burst"
+    ],
+    [
+      420,
+      "scene home H"
+    ],
+    [
+      420,
+      "scene home V"
+    ],
+    [
+      450,
+      "scene colour H"
+    ],
+    [
+      450,
+      "scene colour V"
+    ],
+    [
+      480,
+      "scene home H"
+    ],
+    [
+      480,
+      "scene home V"
+    ],
+    [
+      510.1,
+      "scene colour H"
+    ],
+    [
+      510.1,
+      "scene colour V"
+    ],
+    [
+      525.3,
+      "chat burst (15 messages)"
+    ],
+    [
+      540.1,
+      "scene home H"
+    ],
+    [
+      540.1,
+      "scene home V"
+    ],
+    [
+      570.1,
+      "scene colour H"
+    ],
+    [
+      570.1,
+      "scene colour V"
+    ],
+    [
+      600,
+      "effect burst"
+    ],
+    [
+      600.1,
+      "scene home H"
+    ],
+    [
+      600.1,
+      "scene home V"
+    ],
+    [
+      630.1,
+      "scene colour H"
+    ],
+    [
+      630.1,
+      "scene colour V"
+    ],
+    [
+      660.1,
+      "scene home H"
+    ],
+    [
+      660.1,
+      "scene home V"
+    ],
+    [
+      690,
+      "clip save"
+    ],
+    [
+      690.1,
+      "scene colour H"
+    ],
+    [
+      690.1,
+      "scene colour V"
+    ],
+    [
+      720.1,
+      "scene home H"
+    ],
+    [
+      720.1,
+      "scene home V"
+    ],
+    [
+      750.1,
+      "scene colour H"
+    ],
+    [
+      750.1,
+      "scene colour V"
+    ],
+    [
+      765.5,
+      "chat burst (15 messages)"
+    ],
+    [
+      780,
+      "effect burst"
+    ],
+    [
+      780.1,
+      "scene home H"
+    ],
+    [
+      780.1,
+      "scene home V"
+    ],
+    [
+      810.1,
+      "scene colour H"
+    ],
+    [
+      810.1,
+      "scene colour V"
+    ],
+    [
+      840.1,
+      "scene home H"
+    ],
+    [
+      840.1,
+      "scene home V"
+    ],
+    [
+      870.1,
+      "scene colour H"
+    ],
+    [
+      870.1,
+      "scene colour V"
+    ],
+    [
+      900.1,
+      "scene home H"
+    ],
+    [
+      900.1,
+      "scene home V"
+    ],
+    [
+      930.1,
+      "scene colour H"
+    ],
+    [
+      930.1,
+      "scene colour V"
+    ],
+    [
+      960,
+      "effect burst"
+    ],
+    [
+      960.1,
+      "scene home H"
+    ],
+    [
+      960.1,
+      "scene home V"
+    ],
+    [
+      990,
+      "clip save"
+    ],
+    [
+      990.1,
+      "scene colour H"
+    ],
+    [
+      990.1,
+      "scene colour V"
+    ],
+    [
+      1005.6,
+      "chat burst (15 messages)"
+    ],
+    [
+      1020.1,
+      "scene home H"
+    ],
+    [
+      1020.1,
+      "scene home V"
+    ],
+    [
+      1050.1,
+      "scene colour H"
+    ],
+    [
+      1050.1,
+      "scene colour V"
+    ],
+    [
+      1080.1,
+      "scene home H"
+    ],
+    [
+      1080.1,
+      "scene home V"
+    ],
+    [
+      1110.1,
+      "scene colour H"
+    ],
+    [
+      1110.1,
+      "scene colour V"
+    ],
+    [
+      1140,
+      "effect burst"
+    ],
+    [
+      1140.1,
+      "scene home H"
+    ],
+    [
+      1140.1,
+      "scene home V"
+    ],
+    [
+      1170.1,
+      "scene colour H"
+    ],
+    [
+      1170.1,
+      "scene colour V"
+    ],
+    [
+      1200.1,
+      "scene home H"
+    ],
+    [
+      1200.1,
+      "scene home V"
+    ],
+    [
+      1230.1,
+      "scene colour H"
+    ],
+    [
+      1230.1,
+      "scene colour V"
+    ],
+    [
+      1245.7,
+      "chat burst (15 messages)"
+    ],
+    [
+      1260.1,
+      "scene home H"
+    ],
+    [
+      1260.1,
+      "scene home V"
+    ],
+    [
+      1290,
+      "clip save"
+    ],
+    [
+      1290.1,
+      "scene colour H"
+    ],
+    [
+      1290.1,
+      "scene colour V"
+    ],
+    [
+      1320,
+      "effect burst"
+    ],
+    [
+      1320.1,
+      "scene home H"
+    ],
+    [
+      1320.1,
+      "scene home V"
+    ],
+    [
+      1350.1,
+      "scene colour H"
+    ],
+    [
+      1350.1,
+      "scene colour V"
+    ],
+    [
+      1380.1,
+      "scene home H"
+    ],
+    [
+      1380.1,
+      "scene home V"
+    ],
+    [
+      1410.1,
+      "scene colour H"
+    ],
+    [
+      1410.1,
+      "scene colour V"
+    ],
+    [
+      1440.1,
+      "scene home H"
+    ],
+    [
+      1440.1,
+      "scene home V"
+    ],
+    [
+      1470.1,
+      "scene colour H"
+    ],
+    [
+      1470.1,
+      "scene colour V"
+    ],
+    [
+      1485.9,
+      "chat burst (15 messages)"
+    ],
+    [
+      1500,
+      "effect burst"
+    ],
+    [
+      1500.1,
+      "scene home H"
+    ],
+    [
+      1500.1,
+      "scene home V"
+    ],
+    [
+      1530.1,
+      "scene colour H"
+    ],
+    [
+      1530.1,
+      "scene colour V"
+    ],
+    [
+      1560.1,
+      "scene home H"
+    ],
+    [
+      1560.1,
+      "scene home V"
+    ],
+    [
+      1590,
+      "clip save"
+    ],
+    [
+      1590.1,
+      "scene colour H"
+    ],
+    [
+      1590.2,
+      "scene colour V"
+    ],
+    [
+      1620.2,
+      "scene home H"
+    ],
+    [
+      1620.2,
+      "scene home V"
+    ],
+    [
+      1650.2,
+      "scene colour H"
+    ],
+    [
+      1650.2,
+      "scene colour V"
+    ],
+    [
+      1680,
+      "effect burst"
+    ],
+    [
+      1680.2,
+      "scene home H"
+    ],
+    [
+      1680.2,
+      "scene home V"
+    ],
+    [
+      1710.2,
+      "scene colour H"
+    ],
+    [
+      1710.2,
+      "scene colour V"
+    ],
+    [
+      1726.2,
+      "chat burst (15 messages)"
+    ],
+    [
+      1740.2,
+      "scene home H"
+    ],
+    [
+      1740.2,
+      "scene home V"
+    ],
+    [
+      1770.2,
+      "scene colour H"
+    ],
+    [
+      1770.2,
+      "scene colour V"
+    ],
+    [
+      1800.2,
+      "scene home H"
+    ],
+    [
+      1800.2,
+      "scene home V"
+    ],
+    [
+      1830.2,
+      "scene colour H"
+    ],
+    [
+      1830.2,
+      "scene colour V"
+    ],
+    [
+      1860,
+      "effect burst"
+    ],
+    [
+      1860.2,
+      "scene home H"
+    ],
+    [
+      1860.2,
+      "scene home V"
+    ],
+    [
+      1890,
+      "clip save"
+    ],
+    [
+      1890.2,
+      "scene colour H"
+    ],
+    [
+      1890.2,
+      "scene colour V"
+    ],
+    [
+      1920.2,
+      "scene home H"
+    ],
+    [
+      1920.2,
+      "scene home V"
+    ],
+    [
+      1950.2,
+      "scene colour H"
+    ],
+    [
+      1950.2,
+      "scene colour V"
+    ],
+    [
+      1966,
+      "chat burst (15 messages)"
+    ],
+    [
+      1980.2,
+      "scene home H"
+    ],
+    [
+      1980.2,
+      "scene home V"
+    ],
+    [
+      2010.2,
+      "scene colour H"
+    ],
+    [
+      2010.2,
+      "scene colour V"
+    ],
+    [
+      2040,
+      "effect burst"
+    ],
+    [
+      2040.2,
+      "scene home H"
+    ],
+    [
+      2040.2,
+      "scene home V"
+    ],
+    [
+      2070.2,
+      "scene colour H"
+    ],
+    [
+      2070.2,
+      "scene colour V"
+    ],
+    [
+      2100.2,
+      "scene home H"
+    ],
+    [
+      2100.2,
+      "scene home V"
+    ],
+    [
+      2130.2,
+      "scene colour H"
+    ],
+    [
+      2130.2,
+      "scene colour V"
+    ],
+    [
+      2160.2,
+      "scene home H"
+    ],
+    [
+      2160.2,
+      "scene home V"
+    ],
+    [
+      2190,
+      "clip save"
+    ],
+    [
+      2190.2,
+      "scene colour H"
+    ],
+    [
+      2190.2,
+      "scene colour V"
+    ],
+    [
+      2206.2,
+      "chat burst (15 messages)"
+    ],
+    [
+      2220,
+      "effect burst"
+    ],
+    [
+      2220.2,
+      "scene home H"
+    ],
+    [
+      2220.2,
+      "scene home V"
+    ],
+    [
+      2250.2,
+      "scene colour H"
+    ],
+    [
+      2250.2,
+      "scene colour V"
+    ],
+    [
+      2280.2,
+      "scene home H"
+    ],
+    [
+      2280.2,
+      "scene home V"
+    ],
+    [
+      2310.2,
+      "scene colour H"
+    ],
+    [
+      2310.2,
+      "scene colour V"
+    ],
+    [
+      2340.2,
+      "scene home H"
+    ],
+    [
+      2340.2,
+      "scene home V"
+    ],
+    [
+      2370.2,
+      "scene colour H"
+    ],
+    [
+      2370.2,
+      "scene colour V"
+    ],
+    [
+      2400,
+      "effect burst"
+    ],
+    [
+      2400.2,
+      "scene home H"
+    ],
+    [
+      2400.2,
+      "scene home V"
+    ],
+    [
+      2430.2,
+      "scene colour H"
+    ],
+    [
+      2430.2,
+      "scene colour V"
+    ],
+    [
+      2446.3,
+      "chat burst (15 messages)"
+    ],
+    [
+      2460.2,
+      "scene home H"
+    ],
+    [
+      2460.2,
+      "scene home V"
+    ],
+    [
+      2490,
+      "clip save"
+    ],
+    [
+      2490.2,
+      "scene colour H"
+    ],
+    [
+      2490.2,
+      "scene colour V"
+    ],
+    [
+      2520.2,
+      "scene home H"
+    ],
+    [
+      2520.2,
+      "scene home V"
+    ],
+    [
+      2550.2,
+      "scene colour H"
+    ],
+    [
+      2550.2,
+      "scene colour V"
+    ],
+    [
+      2580,
+      "effect burst"
+    ],
+    [
+      2580.3,
+      "scene home H"
+    ],
+    [
+      2580.3,
+      "scene home V"
+    ],
+    [
+      2610.3,
+      "scene colour H"
+    ],
+    [
+      2610.3,
+      "scene colour V"
+    ],
+    [
+      2640.3,
+      "scene home H"
+    ],
+    [
+      2640.3,
+      "scene home V"
+    ],
+    [
+      2670.3,
+      "scene colour H"
+    ],
+    [
+      2670.3,
+      "scene colour V"
+    ],
+    [
+      2685,
+      "chat burst (15 messages)"
+    ],
+    [
+      2700.3,
+      "scene home H"
+    ],
+    [
+      2700.3,
+      "scene home V"
+    ],
+    [
+      2730.3,
+      "scene colour H"
+    ],
+    [
+      2730.3,
+      "scene colour V"
+    ],
+    [
+      2760,
+      "effect burst"
+    ],
+    [
+      2760.3,
+      "scene home H"
+    ],
+    [
+      2760.3,
+      "scene home V"
+    ],
+    [
+      2790,
+      "clip save"
+    ],
+    [
+      2790.3,
+      "scene colour H"
+    ],
+    [
+      2790.3,
+      "scene colour V"
+    ],
+    [
+      2820.3,
+      "scene home H"
+    ],
+    [
+      2820.3,
+      "scene home V"
+    ],
+    [
+      2850.3,
+      "scene colour H"
+    ],
+    [
+      2850.3,
+      "scene colour V"
+    ],
+    [
+      2880.3,
+      "scene home H"
+    ],
+    [
+      2880.3,
+      "scene home V"
+    ],
+    [
+      2910.3,
+      "scene colour H"
+    ],
+    [
+      2910.3,
+      "scene colour V"
+    ],
+    [
+      2925.3,
+      "chat burst (15 messages)"
+    ],
+    [
+      2940,
+      "effect burst"
+    ],
+    [
+      2940.3,
+      "scene home H"
+    ],
+    [
+      2940.3,
+      "scene home V"
+    ],
+    [
+      2970.3,
+      "scene colour H"
+    ],
+    [
+      2970.3,
+      "scene colour V"
+    ],
+    [
+      3000.3,
+      "scene home H"
+    ],
+    [
+      3000.3,
+      "scene home V"
+    ],
+    [
+      3030.3,
+      "scene colour H"
+    ],
+    [
+      3030.3,
+      "scene colour V"
+    ],
+    [
+      3060.3,
+      "scene home H"
+    ],
+    [
+      3060.3,
+      "scene home V"
+    ],
+    [
+      3090,
+      "clip save"
+    ],
+    [
+      3090.3,
+      "scene colour H"
+    ],
+    [
+      3090.3,
+      "scene colour V"
+    ],
+    [
+      3120,
+      "effect burst"
+    ],
+    [
+      3120.3,
+      "scene home H"
+    ],
+    [
+      3120.3,
+      "scene home V"
+    ],
+    [
+      3150.3,
+      "scene colour H"
+    ],
+    [
+      3150.3,
+      "scene colour V"
+    ],
+    [
+      3165.4,
+      "chat burst (15 messages)"
+    ],
+    [
+      3180.3,
+      "scene home H"
+    ],
+    [
+      3180.3,
+      "scene home V"
+    ],
+    [
+      3210.3,
+      "scene colour H"
+    ],
+    [
+      3210.3,
+      "scene colour V"
+    ],
+    [
+      3240.3,
+      "scene home H"
+    ],
+    [
+      3240.3,
+      "scene home V"
+    ],
+    [
+      3270.3,
+      "scene colour H"
+    ],
+    [
+      3270.3,
+      "scene colour V"
+    ],
+    [
+      3300,
+      "effect burst"
+    ],
+    [
+      3300.3,
+      "scene home H"
+    ],
+    [
+      3300.3,
+      "scene home V"
+    ],
+    [
+      3330.3,
+      "scene colour H"
+    ],
+    [
+      3330.3,
+      "scene colour V"
+    ],
+    [
+      3360.3,
+      "scene home H"
+    ],
+    [
+      3360.3,
+      "scene home V"
+    ],
+    [
+      3390,
+      "clip save"
+    ],
+    [
+      3390.3,
+      "scene colour H"
+    ],
+    [
+      3390.3,
+      "scene colour V"
+    ],
+    [
+      3405.5,
+      "chat burst (15 messages)"
+    ],
+    [
+      3420.3,
+      "scene home H"
+    ],
+    [
+      3420.3,
+      "scene home V"
+    ],
+    [
+      3450.3,
+      "scene colour H"
+    ],
+    [
+      3450.3,
+      "scene colour V"
+    ],
+    [
+      3480,
+      "effect burst"
+    ],
+    [
+      3480.3,
+      "scene home H"
+    ],
+    [
+      3480.3,
+      "scene home V"
+    ],
+    [
+      3510.3,
+      "scene colour H"
+    ],
+    [
+      3510.3,
+      "scene colour V"
+    ],
+    [
+      3540.3,
+      "scene home H"
+    ],
+    [
+      3540.3,
+      "scene home V"
+    ],
+    [
+      3570.3,
+      "scene colour H"
+    ],
+    [
+      3570.3,
+      "scene colour V"
+    ]
+  ],
+  "hostWarnings": [],
+  "load": {
+    "sysCpuPctMax": 100,
+    "stackCpuPctMax": 18,
+    "otherCpuPctMax": 46.8,
+    "gpuPctMax": 46,
+    "encPctMax": 99,
+    "vramMBMax": 3736,
+    "nvencSessionsMax": 4
+  },
+  "disturbed": [],
+  "received": {
+    "kick-1-000.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-001.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-002.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-003.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-004.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-005.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-006.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-007.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-008.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-009.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-010.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-011.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-012.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-013.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-014.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-015.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-016.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-017.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-018.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-019.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-020.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-021.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-022.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-023.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-024.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-025.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-026.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-027.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-028.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-029.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-030.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-031.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-032.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-033.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-034.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-035.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-036.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-037.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-038.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-039.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-040.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-041.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-042.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-043.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-044.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-045.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-046.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-047.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-048.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-049.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-050.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-051.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-052.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-053.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-054.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-055.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-056.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-057.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-058.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-059.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "kick-1-060.mkv": {
+      "sizeMB": 3,
+      "packets": 281,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 4.67
+    },
+    "twitch-1-000.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-001.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-002.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-003.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-004.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-005.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-006.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-007.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-008.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-009.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-010.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-011.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-012.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-013.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-014.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-015.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-016.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-017.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-018.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-019.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-020.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-021.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-022.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-023.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-024.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-025.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-026.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-027.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-028.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-029.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-030.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-031.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-032.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-033.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-034.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-035.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-036.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-037.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-038.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-039.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-040.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-041.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-042.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-043.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-044.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-045.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-046.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-047.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-048.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-049.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-050.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-051.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-052.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-053.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-054.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-055.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-056.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-057.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-058.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-059.mkv": {
+      "sizeMB": 43,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "twitch-1-060.mkv": {
+      "sizeMB": 3,
+      "packets": 281,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 4.67
+    },
+    "youtube-h-1-000.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-001.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-002.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-003.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-004.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-005.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-006.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-007.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-008.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-009.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-010.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-011.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-012.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-013.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-014.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-015.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-016.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-017.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-018.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-019.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-020.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-021.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-022.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-023.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-024.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-025.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-026.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-027.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-028.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-029.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-030.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-031.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-032.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-033.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-034.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-035.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-036.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-037.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-038.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-039.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-040.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-041.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-042.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-043.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-044.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-045.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-046.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-047.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-048.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-049.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-050.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-051.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-052.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-053.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-054.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-055.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-056.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-057.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-058.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-059.mkv": {
+      "sizeMB": 122,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-h-1-060.mkv": {
+      "sizeMB": 10,
+      "packets": 288,
+      "gaps": 0,
+      "endGaps": 1,
+      "missingFrames": 0,
+      "maxStepMs": 34,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 4.8
+    },
+    "youtube-v-1-000.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-001.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-002.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-003.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-004.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-005.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-006.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-007.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-008.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-009.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-010.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-011.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-012.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-013.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-014.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-015.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-016.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-017.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-018.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-019.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-020.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-021.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-022.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-023.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-024.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-025.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-026.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-027.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-028.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-029.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-030.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-031.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-032.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-033.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-034.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-035.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-036.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-037.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-038.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-039.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-040.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-041.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-042.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-043.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-044.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-045.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-046.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-047.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-048.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-049.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-050.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-051.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-052.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-053.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-054.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-055.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-056.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-057.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-058.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-059.mkv": {
+      "sizeMB": 54,
+      "packets": 3600,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "maxStepMs": 17,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 59.98
+    },
+    "youtube-v-1-060.mkv": {
+      "sizeMB": 4,
+      "packets": 284,
+      "gaps": 0,
+      "endGaps": 1,
+      "missingFrames": 0,
+      "maxStepMs": 33,
+      "stepMs": 17,
+      "expectedStepMs": 16.67,
+      "spanSec": 4.73
+    }
+  },
+  "receivedBySink": {
+    "kick": {
+      "spanSec": 3603.4700000000007,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "segments": 61
+    },
+    "twitch": {
+      "spanSec": 3603.4700000000007,
+      "gaps": 0,
+      "endGaps": 0,
+      "missingFrames": 0,
+      "segments": 61
+    },
+    "youtube-h": {
+      "spanSec": 3603.600000000001,
+      "gaps": 0,
+      "endGaps": 1,
+      "missingFrames": 0,
+      "segments": 61
+    },
+    "youtube-v": {
+      "spanSec": 3603.5300000000007,
+      "gaps": 0,
+      "endGaps": 1,
+      "missingFrames": 0,
+      "segments": 61
+    }
+  },
+  "recordings": {
+    "record": {
+      "error": "Maximum call stack size exceeded"
+    },
+    "record-v": {
+      "error": "Maximum call stack size exceeded"
+    }
+  },
+  "logLines": {
+    "host": {
+      "lines": 2433,
+      "errors": 0,
+      "benign": {
+        "libobs plugin probe (no OBS frontend in the host); logged at load, no effect": 1
+      }
+    },
+    "core": {
+      "lines": 12,
+      "errors": 0,
+      "benign": {}
+    },
+    "ui": {
+      "lines": 19,
+      "errors": 0,
+      "benign": {}
+    }
+  },
+  "errorLines": [],
+  "strays": 0,
+  "leftHostOrBrowser": 0,
+  "pass": false,
+  "endedAt": "2026-12-01T23:10:50.092Z"
+}

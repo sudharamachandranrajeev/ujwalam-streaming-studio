@@ -84,6 +84,7 @@ export function ptsGaps(pts, { fps, tailSec = 0 } = {}) {
   const step = 1 / fps;
   const s = pts.filter(Number.isFinite).sort((a, b) => a - b);
   if (s.length < 3) return { packets: s.length, gaps: 0, endGaps: 0, missingFrames: 0, maxStepMs: null, stepMs: null, spanSec: 0 };
+  // no Math.max(...steps): a 60-minute recording has ~216k packets, more arguments than the call stack takes (2026-12-01 soak)
   const steps = []; for (let i = 1; i < s.length; i++) steps.push(s[i] - s[i - 1]);
   const med = [...steps].sort((a, b) => a - b)[Math.floor(steps.length / 2)];
   const last = s[s.length - 1];
@@ -94,7 +95,7 @@ export function ptsGaps(pts, { fps, tailSec = 0 } = {}) {
     if (tailSec > 0 && last - s[i + 1] <= tailSec) { endGaps++; continue; }
     gaps++; missing += Math.round(d / step) - 1;
   }
-  return { packets: s.length, gaps, endGaps, missingFrames: missing, maxStepMs: +(Math.max(...steps) * 1000).toFixed(1), stepMs: +(med * 1000).toFixed(2), expectedStepMs: +(step * 1000).toFixed(2), spanSec: +(last - s[0]).toFixed(2) };
+  return { packets: s.length, gaps, endGaps, missingFrames: missing, maxStepMs: +(steps.reduce((m, d) => (d > m ? d : m), 0) * 1000).toFixed(1), stepMs: +(med * 1000).toFixed(2), expectedStepMs: +(step * 1000).toFixed(2), spanSec: +(last - s[0]).toFixed(2) };
 }
 
 /** Planned fps per sink id from the output plan (pure; tested): the fps of the rung the sink binds to. */

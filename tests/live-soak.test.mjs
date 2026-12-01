@@ -30,6 +30,9 @@ test('timestamp gaps: a steady 60 fps stream has none; a missing run of frames i
   assert.equal(g.gaps, 1);
   assert.equal(g.missingFrames, 3);
   assert.equal(ptsGaps([0, 1], { fps: 60 }).gaps, 0);
+  // a 60-minute recording (2026-12-01 soak: 'Maximum call stack size exceeded' from Math.max(...steps))
+  const hour = Array.from({ length: 60 * 3600 }, (_, i) => i / 60);
+  assert.deepEqual([ptsGaps(hour, { fps: 60 }).gaps, ptsGaps(hour, { fps: 60 }).maxStepMs], [0, 16.7]);
   const jitter = Array.from({ length: 600 }, (_, i) => Math.round((i * 1000) / 60) / 1000); // 16/17 ms steps (ms timebase)
   assert.equal(ptsGaps(jitter, { fps: 60 }).gaps, 0);
 });
