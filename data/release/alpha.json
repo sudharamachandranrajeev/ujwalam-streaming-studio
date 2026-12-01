@@ -66,6 +66,7 @@
     { "n": 52, "date": "2026-11-27", "title": "Make clips again, Facebook Live to your Page, Instagram Live setup" },
     { "n": 53, "date": "2026-11-28", "title": "Realism looks fit, six new scene transitions, Molten Stone theme" },
     { "n": 54, "date": "2026-11-28", "title": "Realism scenes and scenario templates work again" },
-    { "n": 55, "date": "2026-11-28", "title": "Spoken chat through Speaker.bot, Facebook comments, look from a picture waits" }
+    { "n": 55, "date": "2026-11-28", "title": "Spoken chat through Speaker.bot, Facebook comments, look from a picture waits" },
+    { "n": 56, "date": "2026-12-01", "title": "Test build: stream lag fixes, storage page, socials, High performance" }
   ]
 }
