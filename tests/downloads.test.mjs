@@ -372,10 +372,11 @@ test('round 3: a mismatch found while a new download wrote a newer marker leaves
     await d.promise(it.id);
     const f = path.join(root, 'models', 'test', 'big.bin');
     const fs = await import('node:fs');
-    const { mtimeMs, atimeMs } = fs.statSync(f);
     const fd = fs.openSync(f, 'r+'); fs.writeSync(fd, blob(BIG.length, 45), 0, BIG.length, 0); fs.closeSync(fd);
-    utimesSync(f, atimeMs / 1000, mtimeMs / 1000);
     const mf = path.join(root, 'models', 'test', MARKER);
+    // Same-size rewrite that still reads as ready: the marker records the file's new mtime. Restoring the old mtime
+    // with utimesSync loses sub-millisecond precision now and then, so isReady() failed first (flaky in full CI).
+    const m = JSON.parse(readFileSync(mf, 'utf8')); m.files['big.bin'].mtimeMs = Math.round(Number(fs.statSync(f, { bigint: true }).mtimeMs)); writeFileSync(mf, JSON.stringify(m));
     const newer = `${readFileSync(mf, 'utf8').trim()}\n\n`;
     assert.equal(await verifyOnUse(root, it, { between: async () => { writeFileSync(mf, newer); } }), false);
     assert.equal(readFileSync(mf, 'utf8'), newer, 'the newer marker stays');
