@@ -63,3 +63,18 @@ test('lag pause: no status for 1.5 windows, or the studio stopping, ends the pau
   assert.equal(b.lp.reset(), 'resumed');
   assert.equal(b.lp.paused(), false);
 });
+// ---- D470: face worker rate while live
+
+test('D470: face worker rate is faceFpsWhileLive while live and faceFpsIdle after; data values 10-15 while live', () => {
+  const file = loadLagPause();
+  assert.ok(file.faceFpsWhileLive >= 10 && file.faceFpsWhileLive <= 15, `while live ${file.faceFpsWhileLive}`);
+  assert.equal(file.faceFpsIdle, 30);
+  const lp = createLagPause({ cfg: { ...file } });
+  assert.equal(lp.faceFps(), file.faceFpsIdle, 'before any status');
+  lp.feed(status({ lag: 0, rt: 0, sk: 0, et: 0 }), 1000);
+  assert.equal(lp.faceFps(), file.faceFpsWhileLive);
+  lp.feed({ sinks: [{ id: 'youtube-h', kind: 'stream', state: 'stopped' }] }, 6000);
+  assert.equal(lp.faceFps(), file.faceFpsIdle, 'restored when nothing is live');
+  lp.feed({ sinks: [{ id: 'record', kind: 'record', state: 'live' }] }, 11000);
+  assert.equal(lp.faceFps(), file.faceFpsIdle, 'recording alone is not a stream');
+});

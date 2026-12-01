@@ -7,5 +7,8 @@
   "pausePct": 1,
   "resumePct": 0.2,
   "smoothSec": 60,
-  "minFrames": 300
+  "minFrames": 300,
+  "faceFpsWhileLive": 12,
+  "faceFpsIdle": 30,
+  "faceNote": "D470 (render lag 2026-11-30): the host's face link copied up to 30 frames per second on the graphics thread while live. While any stream is live the launcher sets it to faceFpsWhileLive (host face.setRate) and back to faceFpsIdle after. 12 is inside the 10-15 asked for; UNVERIFIED until the one-hour loopback run."
 }

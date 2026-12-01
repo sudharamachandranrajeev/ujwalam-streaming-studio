@@ -124,7 +124,7 @@ import { loadAddon as instagramAddon } from '../outputs/instagram.mjs';
 import { loadFacebookAddon } from '../outputs/facebook.mjs';
 import { migrateLiveExtras } from './live-extras-migrate.mjs';
 import { migrateStreamSize } from './stream-size-migrate.mjs';
-import { createLagPause, LAG_PAUSE_REASON } from './lag-pause.mjs';
+import { counters, createLagPause, LAG_PAUSE_REASON } from './lag-pause.mjs';
 import { createLogTail, createStreamQuality, STREAM_QUALITY_FLAG } from './stream-quality.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
@@ -1691,11 +1691,21 @@ export async function main(argv = process.argv.slice(2)) {
       // D454: while live, late or skipped frames pause the live clipper and the face worker (lag-pause.mjs); they start
       // again once the stream is smooth. The clip jobs from the recording after the stream are not affected.
       let lagPause = null;
+      let faceFpsSent = null;
       try { lagPause = createLagPause(); } catch (e) { console.log(`[studio] lag pause off: ${String(e?.message ?? e).slice(0, 120)}`); }
       lagFeed = (st, at) => {
         const ch = lagPause?.feed(st, at);
         if (ch === 'paused') { console.log(`[studio] stream frames late or skipped (${lagPause.view().worstPct} % over the last seconds): live clipper and face worker paused`); syncWorkers(); }
         else if (ch === 'resumed') { console.log('[studio] stream smooth again: live clipper and face worker start again'); syncWorkers(); }
+        // D470: the face link sends fewer frames while live (lag-pause.json faceFpsWhileLive). Sent at every status while
+        // live (a restarted host starts at its default again) and once when the stream ends; never awaited, errors dropped.
+        const fps = lagPause?.faceFps();
+        if (fps && (counters(st).live || fps !== faceFpsSent)) {
+          try {
+            const d = JSON.parse(readFileSync(hostDiscovery, 'utf8'));
+            new HostClient({ port: d.port, token: hostToken }).call('face.setRate', { fps }).then(() => { faceFpsSent = fps; }, () => {});
+          } catch { /* host restarting: next status */ }
+        }
       };
       lagPaused = () => lagPause?.paused() === true;
       lagReset = () => lagPause?.reset();

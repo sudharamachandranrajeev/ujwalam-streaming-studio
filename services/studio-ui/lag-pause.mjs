@@ -8,6 +8,7 @@
 //   encoderSkippedFrames/encoderTotalFrames, the video its rung encodes from). Over the last cfg.windowSec: pause when
 //   the render-lagged share or any canvas's encode-skipped share passes cfg.pausePct; resume after cfg.smoothSec in a
 //   row under cfg.resumePct, or at once when nothing is live any more. Spans under cfg.minFrames frames are not judged.
+//   faceFps() (D470): the face worker rate for the last status (cfg.faceFpsWhileLive while live, else cfg.faceFpsIdle).
 // Values: data/outputs/guard/lag-pause.json (with source), never in this file. Pure apart from reading that file.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,7 +21,9 @@ export const LAG_PAUSE_REASON = 'paused while the stream catches up: frames were
 export function loadLagPause(file = LAG_PAUSE_FILE) {
   const j = JSON.parse(readFileSync(file, 'utf8'));
   const num = (k, min, max) => { const v = j[k]; if (typeof v !== 'number' || !(v >= min && v <= max)) throw new Error(`lag-pause: ${k} must be ${min}..${max}`); return v; };
-  return Object.freeze({ windowSec: num('windowSec', 2, 300), pausePct: num('pausePct', 0.01, 100), resumePct: num('resumePct', 0, 100), smoothSec: num('smoothSec', 0, 3600), minFrames: num('minFrames', 1, 1e6) });
+  return Object.freeze({ windowSec: num('windowSec', 2, 300), pausePct: num('pausePct', 0.01, 100), resumePct: num('resumePct', 0, 100), smoothSec: num('smoothSec', 0, 3600), minFrames: num('minFrames', 1, 1e6),
+    // D470: face worker frames per second while a stream is live and when not (host face.setRate, 1..30)
+    faceFpsWhileLive: num('faceFpsWhileLive', 1, 30), faceFpsIdle: num('faceFpsIdle', 1, 30) });
 }
 
 const LIVE = new Set(['live', 'starting', 'retrying']);
@@ -57,11 +60,12 @@ export function worstPct(a, b, minFrames) {
 
 export function createLagPause({ cfg = loadLagPause(), now = Date.now } = {}) {
   const hist = []; // [{ at, c }]
-  let paused = false; let since = null; let smoothFrom = null; let lastPct = null; let lastAt = null;
+  let paused = false; let since = null; let smoothFrom = null; let lastPct = null; let lastAt = null; let live = false;
   const self = {
     feed(st, at = now()) {
       lastAt = at;
       const c = counters(st);
+      live = c.live;
       if (!c.live) {
         hist.length = 0;
         if (paused) { paused = false; since = null; smoothFrom = null; return 'resumed'; }
@@ -89,6 +93,8 @@ export function createLagPause({ cfg = loadLagPause(), now = Date.now } = {}) {
     stale(at = now()) { return paused && lastAt !== null && at - lastAt > cfg.windowSec * 1500 ? self.feed({ sinks: [] }, at) : null; },
     reset() { return self.feed({ sinks: [] }); },
     paused: () => paused,
+    /** D470: the face worker rate (frames per second) for the last status: faceFpsWhileLive while live, else faceFpsIdle. */
+    faceFps: () => (live ? cfg.faceFpsWhileLive : cfg.faceFpsIdle),
     view: () => ({ paused, since, worstPct: lastPct === null ? null : Math.round(lastPct * 100) / 100 }),
   };
   return self;

@@ -92,6 +92,15 @@ def on_air(host):
     return isinstance(s, dict) and (s.get("live") is True or s.get("recording") is True)
 
 
+def streaming(host):
+    """True while the host streams (host.status live); recording alone is not streaming. No answer counts as not."""
+    try:
+        s = host.call("host.status")
+    except cc.ClipError:
+        return False
+    return isinstance(s, dict) and s.get("live") is True
+
+
 def wanted(data_dir, host):
     """Scan only while on air (idle load 2026-11-18: with the flag on, the worker scanned frames off air too, about
     3000 CPU seconds in one day). The launcher's live-worker.json is on only while live or recording; the live-clips
@@ -150,6 +159,7 @@ class Worker:
         self.scanner = None
         self.layout = None
         self.gpu = use_gpu()
+        self.ocr_gpu = self.gpu  # D470: DirectML now; off while streaming when live-clips.json ocrWhileLive is "cpu"
         self.session = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.out = os.path.join(a.data_dir, "live-clips", self.session)
         self.stats = {"frames": 0, "saves": 0, "errors": 0}
@@ -170,10 +180,22 @@ class Worker:
         if self.scanner is None or self.layout["visible"][2:] != [w, h]:
             self.layout = g1_scan.full_screen_layout(w, h, [0, 0, w, h])
             self.scanner = dp.FrameScanner(self.pack, self.names, self.st, self.layout, threads=self.a.threads)
-            if self.gpu:
+            if self.ocr_gpu:
                 g1_scan.set_ocr_params({"EngineConfig.onnxruntime.use_dml": True})
-            self.log(f"live-clips: scanner {w}x{h}, ocr {'gpu (DirectML)' if self.gpu else 'cpu'}")
+            self.log(f"live-clips: scanner {w}x{h}, ocr {'gpu (DirectML)' if self.ocr_gpu else 'cpu'}")
         return self.scanner
+
+    def set_streaming(self, streaming):
+        """D470 (render lag 2026-11-30): while any output streams, OCR leaves the GPU (compositor and NVENC need it)
+        when live-clips.json ocrWhileLive is "cpu"; back on DirectML when the stream ends (recording only). The OCR
+        engine is rebuilt on the next scan; the scanner and its chain state stay. Returns True when the mode changed."""
+        want = self.gpu and not (streaming and self.live.get("ocrWhileLive", "gpu") == "cpu")
+        if want == self.ocr_gpu:
+            return False
+        self.ocr_gpu = want
+        g1_scan.set_ocr_params({"EngineConfig.onnxruntime.use_dml": want})
+        self.log(f"live-clips: ocr {'gpu (DirectML)' if want else 'cpu'} ({'streaming' if streaming else 'not streaming'})")
+        return True
 
     def tick(self, img=None):
         """One sample: grab (unless img is given), scan, chain; returns the save row or None."""
@@ -270,6 +292,8 @@ def main(argv=None):
             next_flag = start + FLAG_EVERY_SEC
             if was != on:
                 cc.eprint(f"live-clips: {'on' if on else 'off'}")
+            if on:
+                w.set_streaming(streaming(w.host))
         if not on:
             gone.wait(FLAG_EVERY_SEC)
             continue

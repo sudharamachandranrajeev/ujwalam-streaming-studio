@@ -175,6 +175,44 @@ class OnAirTests(unittest.TestCase):
         self.assertEqual(h.calls, 0)
 
 
+class OcrWhileStreamingTests(unittest.TestCase):
+    """D470 (render lag 2026-11-30): OCR leaves DirectML while the host streams (live-clips.json ocrWhileLive "cpu")."""
+
+    def worker(self, gpu=True, policy="cpu"):
+        w = object.__new__(lw.Worker)
+        w.gpu, w.ocr_gpu, w.live, w.log = gpu, gpu, {"ocrWhileLive": policy}, lambda m: None
+        return w
+
+    def setUp(self):
+        self.params = []
+        orig = lw.g1_scan.set_ocr_params
+        lw.g1_scan.set_ocr_params = lambda p: self.params.append(p)
+        self.addCleanup(setattr, lw.g1_scan, "set_ocr_params", orig)
+
+    def test_cpu_while_streaming_then_gpu_again(self):
+        w = self.worker()
+        self.assertTrue(w.set_streaming(True))
+        self.assertFalse(w.ocr_gpu)
+        self.assertFalse(w.set_streaming(True), "no rebuild while nothing changes")
+        self.assertTrue(w.set_streaming(False))
+        self.assertTrue(w.ocr_gpu)
+        self.assertEqual(self.params, [{"EngineConfig.onnxruntime.use_dml": False}, {"EngineConfig.onnxruntime.use_dml": True}])
+
+    def test_policy_gpu_and_cpu_runtime_never_switch(self):
+        self.assertFalse(self.worker(policy="gpu").set_streaming(True))
+        self.assertFalse(self.worker(gpu=False).set_streaming(True))
+        self.assertEqual(self.params, [])
+
+    def test_streaming_reads_live_only(self):
+        H = OnAirTests.Host
+        self.assertTrue(lw.streaming(H({"live": True, "recording": False})))
+        self.assertFalse(lw.streaming(H({"live": False, "recording": True})), "recording alone is not streaming")
+        self.assertFalse(lw.streaming(H(fail=True)))
+
+    def test_shipped_policy_is_cpu(self):
+        self.assertEqual(cc.load_config("live-clips", None).get("ocrWhileLive"), "cpu")
+
+
 class ParentPipeTests(unittest.TestCase):
     """D234: the worker stops when the launcher's stdin pipe closes."""
 
