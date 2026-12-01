@@ -282,6 +282,10 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
       const r = resolutionOf(options, o.video.output);
       enc = `h-${o.id}`;
       encoders.push(rung(enc, 'H', r.w, r.h, o.video.bitrateKbps));
+      // D470: the re-encoder rung (Twitch/Kick, 1080p60 6 Mbps) uses the lighter encoder settings of stream-options
+      // reencodeRung (NVENC p4, one pass, no lookahead): at 6 Mbps a slower preset adds encode time, not visible detail.
+      const lighter = options.reencodeRung?.[encoder];
+      if (lighter) encoders[encoders.length - 1].encoderOptions = { ...encoders[encoders.length - 1].encoderOptions, ...lighter };
     }
     sinks.push({ id: o.id, platform: o.platform, encoder: enc, proto: 'rtmps', priority: i + 1 });
     targets[o.id] = planTargetOf(setup, o, platforms[o.platform], options);

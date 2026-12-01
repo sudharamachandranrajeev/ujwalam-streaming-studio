@@ -34,7 +34,7 @@ test('seed plans like alpha-live.json: same rungs (twitch and kick share one), a
   assert.equal(config.audio.tracks.length, 1);
   const p = planSetup(s, { allowLive: true, schemes: { 'Ujwalam/stream/twitch-server': { present: true, scheme: 'rtmps' } } });
   assert.equal(p.params.rungs.length, 3);
-  assert.deepEqual(p.params.rungs.map((r) => r.options), [{ preset: 'p5', multipass: 'disabled' }, { preset: 'p5', multipass: 'disabled' }, { preset: 'p5', multipass: 'disabled' }]); // D454: one pass
+  assert.deepEqual(p.params.rungs.map((r) => r.options), [{ preset: 'p5', multipass: 'disabled' }, { preset: 'p5', multipass: 'disabled' }, { preset: 'p4', multipass: 'disabled', lookahead: false }]); // D454: one pass; D470: the Twitch/Kick rung p4, no lookahead
   const t = Object.fromEntries(p.params.sinks.map((x) => [x.id, x.target]));
   assert.equal(t['youtube-h'].keyRef, 'Ujwalam/stream/youtube-h');
   assert.match(t['youtube-h'].url, /^rtmps:\/\//);
@@ -65,6 +65,8 @@ test('round-trip: write then read gives the same setup', () => {
     const { config } = toPlan(back.setup);
     assert.equal(config.encoders[0].encoder, 'x264');
     assert.deepEqual(config.encoders[0].encoderOptions, { preset: 'medium' });
+    // D470: x264 has no reencodeRung entry, so the re-encoder rung keeps the quality preset
+    assert.deepEqual(config.encoders.find((e) => e.id === 'h-twitch')?.encoderOptions ?? { preset: 'medium' }, { preset: 'medium' });
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

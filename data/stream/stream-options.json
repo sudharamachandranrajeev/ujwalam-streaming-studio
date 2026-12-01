@@ -18,6 +18,10 @@
     { "id": "balanced", "label": "Balanced", "nvenc": "p5", "x264": "veryfast" },
     { "id": "performance", "label": "Fastest (least GPU and CPU)", "nvenc": "p3", "x264": "superfast" }
   ],
+  "reencodeRung": {
+    "$comment": "D470 (render lag 2026-11-30): encoder settings of the re-encoder rung that feeds Twitch and Kick (an output with its own video size and bitrate). They replace the quality preset's settings for that rung only; the YouTube H and V rungs keep the chosen quality preset. Expected effect UNVERIFIED until the one-hour loopback run (docs/evidence/2026-12-01-render-lag-fixes.md).",
+    "nvenc": { "preset": "p4", "multipass": "disabled", "lookahead": false }
+  },
   "audioBitratesKbps": [96, 128, 160, 192, 256, 320],
   "videoBitrateKbps": { "min": 500, "max": 100000, "step": 500 },
   "codec": "h264",
