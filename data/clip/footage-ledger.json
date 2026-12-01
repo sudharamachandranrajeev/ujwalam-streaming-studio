@@ -27,5 +27,9 @@
     "targetPlatform": { "youtube-shorts": "youtube", "youtube-video": "youtube", "instagram": "instagram", "instagram-reels": "instagram" },
     "selectionPlatforms": ["youtube", "instagram"]
   },
+  "backfill": {
+    "$comment": "6h D3: at clip-worker start, off air, render.json files made before the ledger existed are recorded (origin backfill). maxSec bounds one start; the rest resumes at the next job. Agent heuristic.",
+    "maxSec": 20
+  },
   "kindByIdPrefix": { "L": "live-clip", "M": "montage", "W": "match-reel", "I": "impact-play", "B": "beatdrop", "X": "long", "R": "countdown" }
 }

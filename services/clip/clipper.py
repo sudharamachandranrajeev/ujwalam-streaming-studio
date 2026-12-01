@@ -2958,6 +2958,7 @@ def main(argv=None):
             a.out = os.path.abspath(a.out)
             check_out_dir(a.out, corpus_dir())
         lower_own_priority(background_io=True)  # post-stream job: the user's clicks come first (2026-11-26)
+        fl.backfill_once(data_dir, log=eprint)  # 6h D3 (D466): footage of older reels, once, off air, time-bounded
         # speed stages (D462, Settings > Clips "Processing speed"): CPU cap, estimate and bottleneck warnings, history
         job_type = getattr(getattr(a, "fn", None), "__name__", "job").removeprefix("cmd_")
         if enable_pacing(data_dir):

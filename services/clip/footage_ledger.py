@@ -55,7 +55,14 @@ CREATE TABLE IF NOT EXISTS file (
   output_id INTEGER NOT NULL REFERENCES output(id), layout TEXT, path TEXT, sha256 TEXT
 );
 CREATE INDEX IF NOT EXISTS file_sha ON file(sha256);
+CREATE TABLE IF NOT EXISTS backfill (
+  path TEXT PRIMARY KEY, outputs INTEGER NOT NULL, done_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 """
+# D3 (backfill): where an output row came from ("render" = written at render time, "backfill" = read later from an older
+# render.json) and that file's path. Added to older ledgers on open.
+_COLUMNS = (("output", "origin", "TEXT NOT NULL DEFAULT 'render'"), ("output", "evidence", "TEXT"))
 
 
 def load_config(path=None):
@@ -276,6 +283,10 @@ def _connect(data_dir):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     con = sqlite3.connect(p, timeout=10)
     con.executescript(SCHEMA)
+    for table, col, decl in _COLUMNS:
+        if col not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+    con.commit()
     return con
 
 
@@ -315,7 +326,7 @@ def row_spans(row, rec, wall0):
 
 
 def record_render(data_dir, run, scope, render_dir, doc, kind="short", wall0=None, plan_spans=None, partial=False,
-                  cfg=None, now=None):
+                  cfg=None, now=None, origin="render", evidence=None, con=None):
     """D1: writes the outputs of one render.json document (the plan that was rendered) into the ledger. plan_spans:
     {row id: [span]} for a type whose source pieces live outside render.json (BeatDrop's plan). Rows without a file are
     not recorded (nothing was made). partial: only the rows in doc replace their older rows (render --only); else every
@@ -324,10 +335,12 @@ def record_render(data_dir, run, scope, render_dir, doc, kind="short", wall0=Non
     now = time.time() if now is None else now
     rec = doc.get("recording")
     longf = set(cfg["longForm"])
-    con = _connect(data_dir)
+    own = con is None
+    con = _connect(data_dir) if own else con
     try:
         with con:
-            rows = [r for r in doc.get("clips") or [] if isinstance(r, dict) and r.get("files")]
+            rows = [r for r in (doc.get("clips") or [])
+                    if isinstance(r, dict) and r.get("files")]
             if partial:
                 for r in rows:
                     con.execute("UPDATE output SET superseded=1 WHERE run=? AND scope=? AND out_id=?",
@@ -341,8 +354,10 @@ def record_render(data_dir, run, scope, render_dir, doc, kind="short", wall0=Non
                 if not sp:
                     continue
                 cur = con.execute(
-                    "INSERT INTO output(run, scope, out_id, kind, form, recording, created_at) VALUES (?,?,?,?,?,?,?)",
-                    (run, scope, str(r.get("id")), k, "long" if k in longf else "short", sp[0].get("rec"), now))
+                    "INSERT INTO output(run, scope, out_id, kind, form, recording, created_at, origin, evidence) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    (run, scope, str(r.get("id")), k, "long" if k in longf else "short", sp[0].get("rec"), now,
+                     origin, evidence))
                 oid = cur.lastrowid
                 con.executemany("INSERT INTO segment(output_id, rec, t0, t1, w0, w1) VALUES (?,?,?,?,?,?)",
                                 [(oid, s.get("rec"), s["t0"], s["t1"], s.get("w0"), s.get("w1")) for s in sp])
@@ -354,7 +369,8 @@ def record_render(data_dir, run, scope, render_dir, doc, kind="short", wall0=Non
                 n += 1
             return n
     finally:
-        con.close()
+        if own:
+            con.close()
 
 
 # ---------------------------------------------------------------- posted state (read-only from the post store)
@@ -459,3 +475,197 @@ def wall_start(recording, explicit=None):
         return sig.recording_start(recording, explicit).timestamp()
     except Exception:  # noqa: BLE001 - a recording without a time stamp is compared on its own clock only
         return None
+
+
+# ---------------------------------------------------------------- D3 backfill (footage used before the ledger existed)
+
+RUNS_DIR = os.path.join("clips", "runs")
+UPLOADS_FILE = os.path.join("clips", "uploads.json")
+RENDER = "render.json"
+DONE_KEY = "backfill-complete"
+
+
+def _scope_kind(scope, doc):
+    """The default kind of a render.json's rows from its folder (the id prefix still wins, as at render time)."""
+    leaf = scope.replace("\\", "/").split("/")[-1] if scope else ""
+    if not leaf:
+        return "live-clip" if doc.get("saves") is not None else "short"
+    if leaf.startswith("montage"):
+        return "montage"
+    if leaf in ("long", "beatdrop"):
+        return leaf
+    return "short"
+
+
+def _render_files(data_dir):
+    """[(run, scope, render folder, render.json path)] under <data>/clips/runs, sorted (oldest run name first)."""
+    root = os.path.join(data_dir, RUNS_DIR)
+    out = []
+    try:
+        runs = sorted(e.name for e in os.scandir(root) if e.is_dir())
+    except OSError:
+        return out
+    for run in runs:
+        base = os.path.join(root, run)
+        for cur, dirs, files in os.walk(base):
+            dirs.sort()
+            if RENDER in files:
+                scope = os.path.relpath(cur, base).replace("\\", "/")
+                out.append((run, "" if scope == "." else scope, cur, os.path.join(cur, RENDER)))
+    return out
+
+
+def _has_pieces(doc):
+    return any(row_spans(r, doc.get("recording"), None) for r in (doc.get("clips") or [])
+               if isinstance(r, dict) and r.get("files"))
+
+
+def backfill(data_dir, dry_run=False, max_sec=None, cfg=None, live=None, clock=time.monotonic):
+    """D3: records the footage of render.json files made before the ledger existed. Idempotent: each render.json is done
+    once (table backfill), and a run folder that already has rows (written at render time) is left as it is. Never
+    deletes or supersedes. Rows carry origin "backfill" and the render.json path as evidence. A recording that no longer
+    exists is still recorded by its name and times, so its footage stays blocked. Stops after max_sec (or when live()
+    is not False) and resumes at the next call. dry_run: nothing is written (the ledger file is not even made).
+    -> summary dict (counts only)."""
+    cfg = cfg or load_config()
+    start = clock()
+    s = {"runs": 0, "renderFiles": 0, "withPieces": 0, "withoutPieces": 0, "runsWithoutRender": 0, "alreadyDone": 0,
+         "skippedRecorded": 0, "added": 0, "outputs": 0, "uploads": 0, "uploadsUnknownRun": 0, "complete": False,
+         "stopped": None, "dryRun": bool(dry_run)}
+    files = _render_files(data_dir)
+    try:
+        s["runs"] = sum(1 for e in os.scandir(os.path.join(data_dir, RUNS_DIR)) if e.is_dir())
+    except OSError:
+        s["runs"] = 0
+    s["runsWithoutRender"] = s["runs"] - len({f[0] for f in files})
+    ups = _read(os.path.join(data_dir, UPLOADS_FILE))
+    if isinstance(ups, dict):  # {"version", "files": [{file, kind, label, run, posted}]} (clip_publish)
+        ups = ups.get("files") or []
+    if not isinstance(ups, list):
+        ups = []
+    rendered_runs = {f[0] for f in files}
+    for u in ups:
+        if isinstance(u, dict):
+            s["uploads"] += 1
+            r = str(u.get("run") or "").replace("\\", "/").rstrip("/")
+            r = r.split("clips/runs/", 1)[1].split("/")[0] if "clips/runs/" in r else r.split("/")[-1]
+            if r and r not in rendered_runs:
+                s["uploadsUnknownRun"] += 1
+    s["renderFiles"] = len(files)
+    con = None
+    if not dry_run:
+        con = _connect(data_dir)
+    elif os.path.isfile(db_path(data_dir)):
+        con = sqlite3.connect(f"file:{db_path(data_dir)}?mode=ro", uri=True, timeout=10)
+    try:
+        def q(sql, args=()):
+            try:
+                return con.execute(sql, args).fetchone() if con else None
+            except sqlite3.OperationalError:  # read-only view of an older ledger without the D3 tables
+                return None
+        for run, scope, rdir, path in files:
+            doc = _read(path)
+            if not isinstance(doc, dict):
+                s["withoutPieces"] += 1
+                continue
+            if _has_pieces(doc):
+                s["withPieces"] += 1
+            else:
+                s["withoutPieces"] += 1
+            key = os.path.relpath(path, data_dir).replace("\\", "/")
+            if q("SELECT 1 FROM backfill WHERE path=?", (key,)):
+                s["alreadyDone"] += 1
+                continue
+            if q("SELECT 1 FROM output WHERE run=? AND scope=? LIMIT 1", (run, scope)):
+                s["skippedRecorded"] += 1
+                if con and not dry_run:
+                    with con:
+                        con.execute("INSERT OR IGNORE INTO backfill(path, outputs, done_at) VALUES (?,?,?)",
+                                    (key, 0, time.time()))
+                continue
+            if s["stopped"] is None and max_sec is not None and clock() - start > float(max_sec):
+                s["stopped"] = "time"
+            if s["stopped"] is None and live is not None and live() is not False:
+                s["stopped"] = "on air"
+            if s["stopped"]:
+                continue  # counted, not written: the next call resumes here
+            rows = [r for r in (doc.get("clips") or [])
+                    if isinstance(r, dict) and r.get("files")]
+            if dry_run:
+                s["added"] += 1
+                s["outputs"] += sum(1 for r in rows if row_spans(r, doc.get("recording"), None))
+                continue
+            created = _epoch(doc.get("createdAt"))
+            if created is None:
+                try:
+                    created = os.path.getmtime(path)
+                except OSError:
+                    created = time.time()
+            rec = doc.get("recording")
+            w0 = wall_start(rec) if rec else None
+            n = record_render(data_dir, run, scope, rdir, doc, kind=_scope_kind(scope, doc), wall0=w0, partial=True,
+                              cfg=cfg, now=created, origin="backfill", evidence=key, con=con)
+            with con:
+                con.execute("INSERT OR IGNORE INTO backfill(path, outputs, done_at) VALUES (?,?,?)",
+                            (key, n, time.time()))
+            s["added"] += 1
+            s["outputs"] += n
+        s["complete"] = s["stopped"] is None
+        if s["complete"] and con and not dry_run:
+            with con:
+                con.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?,?)", (DONE_KEY, str(time.time())))
+    finally:
+        if con:
+            con.close()
+    return s
+
+
+def backfill_once(data_dir, cfg=None, live=None, log=None):
+    """At clip-worker start: the backfill, once (until it has completed), off air only, bounded by backfill.maxSec.
+    Never fails the job. -> the summary, or None when nothing ran."""
+    try:
+        if not data_dir or not on(data_dir):
+            return None
+        cfg = cfg or load_config()
+        if os.path.isfile(db_path(data_dir)):
+            con = sqlite3.connect(db_path(data_dir), timeout=10)
+            try:
+                done = con.execute("SELECT v FROM meta WHERE k=?", (DONE_KEY,)).fetchone()
+            except sqlite3.OperationalError:
+                done = None
+            finally:
+                con.close()
+            if done:
+                return None
+        if live is None:
+            from clip_common import on_air  # noqa: PLC0415
+            live = on_air
+        if live() is not False:  # on air, or unknown: later
+            return None
+        s = backfill(data_dir, max_sec=float(cfg.get("backfill", {}).get("maxSec", 20)), cfg=cfg, live=live)
+        if log:
+            log(f"footage ledger backfill: {s['added']} render file(s), {s['outputs']} output(s) added"
+                f"{'' if s['complete'] else ' (stopped: ' + str(s['stopped']) + ', resumes next job)'}")
+        return s
+    except Exception as e:  # noqa: BLE001 - a backfill failure never stops a clip job
+        if log:
+            log(f"footage ledger backfill: not done ({type(e).__name__}: {str(e)[-120:]})")
+        return None
+
+
+def main(argv=None):
+    import argparse  # noqa: PLC0415
+    p = argparse.ArgumentParser(prog="footage_ledger.py")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("backfill", help="record footage of render.json files made before the ledger existed (D3)")
+    b.add_argument("--data", required=True, help="the app data folder (holds clips/runs)")
+    b.add_argument("--dry-run", action="store_true", help="count only; write nothing")
+    a = p.parse_args(argv)
+    s = backfill(os.path.abspath(a.data), dry_run=a.dry_run)
+    print(json.dumps(s, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys  # noqa: PLC0415
+    sys.exit(main())
