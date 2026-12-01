@@ -59,6 +59,7 @@ The changes in release 1.0, gathered while it is built.
 
 - Overlay and encoder load that made about 15 % of frames late in the 2026-11-28 stream is reduced (see Streaming).
 - Live clips no longer pause for ever: they restart once the stream is smooth.
+- Less work for the graphics card while live: logo videos decode on the graphics card and rest while not shown, the Twitch/Kick stream uses a lighter encoder setting, and live clip reading and face effects use less of the graphics card while you stream.
 
 ### Test streams
 

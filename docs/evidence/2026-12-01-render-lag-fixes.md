@@ -1,0 +1,63 @@
+# 2026-12-01 Render lag fixes (D470)
+
+Source: render-lag analysis of the 2026-11-30 stream (local scratch notes, not committed). Decision: D470 in
+`docs/plan/2026-10-29-v1-decisions.md`. Status: built and tested headless; the effect on a stream is UNVERIFIED.
+
+## What changed
+
+| Fix | Where | Data |
+|---|---|---|
+| Media layers decode on the GPU and close while not shown | `app/host/src/model.cpp` (media source) | project source spec `hwDecode`, `closeWhenInactive` (default true; `data/schemas/project.schema.json`) |
+| Twitch/Kick re-encoder rung: p4, one pass, no lookahead | `services/studio-ui/stream-setup.mjs` `toPlan` | `data/stream/stream-options.json` `reencodeRung.nvenc` |
+| Live clipper OCR on the CPU while a stream is live | `services/clip/live_worker.py` `set_streaming` | `data/clip/live-clips.json` `ocrWhileLive` |
+| Face link 12 frames/s while live, 30 after | `app/host/src/face.*` (`face.setRate`), `services/studio-ui/launch.mjs`, `lag-pause.mjs` | `data/outputs/guard/lag-pause.json` `faceFpsWhileLive`, `faceFpsIdle` |
+
+Not changed:
+- Look copies: D454 already stopped making them and offers a one-click merge with a backup. An automatic merge at load
+  was not built (D454: never on its own; removing scenes needs the user's click). The user's project keeps its
+  4 copies until "Merge look copies into one scene" is clicked. Run B below needs that click on a copy of the project.
+- Browser layers keep `shutdown` false (a hidden page is already paused by obs-browser, measured 2026-11-18; shutdown
+  reloads pages and loses alerts).
+- YouTube H/V rungs: unchanged (the user decides on 1440p).
+
+## Tests (2026-12-01, headless, devices off)
+
+| Command | Result |
+|---|---|
+| `npm run build:host` | built |
+| `node --test app/host/tests/host-render-lag.test.mjs` | 2/2 pass (media settings in `project.plan`; `face.setRate` 12 -> 83 ms, 1 -> 1000 ms, 30 -> 33 ms; 0, 31, "x", extra key refused) |
+| `node --test app/host/tests/host-media-audio.test.mjs host-face.test.mjs host-project.test.mjs` (with the render-lag test: 41 tests) | pass; D460 confirmed in the build |
+| `node --test tests/stream-setup.test.mjs tests/r1-phase1-size.test.mjs tests/r1-phase1-lag-pause.test.mjs` | 20/20 pass (Twitch rung p4 + no lookahead, YouTube rungs p5; x264 unchanged; face rate data and switching) |
+| `node --test tests/outputs/validate.test.mjs tests/package-alpha.test.mjs` | pass (rung config validation) |
+| `node --test tests/project-schema.test.mjs project-structure project-store r1-phase1-looks studio-launch-d327 package-alpha` | 206/206 pass |
+| `python -I -m unittest discover -s tests/py -t tests/py -p test_live_worker.py` | 15 pass, 2 skipped (no numpy) |
+| `npm run lint` | 0 findings |
+
+Full CI was not run (coordinator's instruction).
+
+## One-hour loopback test: TO RUN (needs the user's devices; not run)
+
+Rules: `node tools/live-check.mjs` says off air; the installed app is closed (checked by its install path); outputs go
+to local RTMP loopback sinks only (never a real platform); `UJWALAM_DATA_ROOT` points at a test data folder holding a
+copy of the real project and stream setup; real capture card and facecam; D468 stream-quality timeline on.
+
+Measurement: the D468 timeline of each run (per-second rows: render-lagged and encoder-skipped deltas per mix, NVENC
+and GPU load) plus the host log end totals. Each run 60 minutes, same scene on air, 6 scene switches at fixed minutes
+(10, 20, 30, 40, 50, 55), 3 replay saves.
+
+| Run | Setup |
+|---|---|
+| A baseline | Build before D470 (or D470 values switched back: `hwDecode`/`closeWhenInactive` false on the Wordmark layers, `reencodeRung` removed, `ocrWhileLive` "gpu", `faceFpsWhileLive` 30); project with the 4 look copies |
+| B no copies | A plus "Merge look copies into one scene" on the test copy of the project, and the D470 media settings |
+| C lighter rung | B plus `reencodeRung` p4 / one pass / no lookahead |
+| D AI throttled | C plus `ocrWhileLive` "cpu" and `faceFpsWhileLive` 12 (the shipped D470 state) |
+
+Pass (each of B, C, D reported; D is the release target):
+- render-lagged frames < 1 % of rendered frames over the 60 minutes;
+- encoder-skipped frames < 1 % per mix (H native, H scaled, V) over the 60 minutes;
+- no `Restarting source audio` / `audio is lagging` line for any media layer in the host log;
+- the loopback ffprobe checks of each sink pass.
+
+Record per run: the D468 report file, the host log end totals, browser and media source counts, and the difference
+against A. Until then the expected effects are UNVERIFIED: fewer CPU decoders (10 -> about 2 live), lower NVENC time on
+the 6 Mbps rung, and less GPU contention from DirectML OCR and face grabs.

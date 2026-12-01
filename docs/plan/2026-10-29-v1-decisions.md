@@ -3725,3 +3725,25 @@ User request 2026-11-30 ("remove cached data, already processed and useless vide
    `out/dist` except the newest release and `Ujwalam-Setup.exe(.sha256)`. Never legacy/, node_modules, data/, .git or
    anything outside the repo by real path. Refuses while a full CI (a node process running tools/ci.mjs) or any process
    under the installed app folder runs, or when the process list cannot be read. Dry run 2026-12-01: 3.35 GB.
+
+## D470 — Render lag fixes: GPU-decoded Wordmark media, lighter Twitch/Kick rung, live AI off the GPU (2026-12-01)
+
+Status: built; host and node tests pass (headless, devices off); not measured on a stream or in the one-hour loopback.
+Source: render-lag analysis of the 2026-11-30 stream (1.5 % late frames with 1 scene, 7-15 % since the project had 5
+scenes, one layout plus 4 look copies with their own sources).
+1. Look copies: no new code. D454 already makes a look a setting of one scene (no `-copy` sources are made any more)
+   and offers "Merge look copies into one scene" with a backup and a list of what would be lost. An automatic merge at
+   project load was asked for and not built: D454 decided it never runs on its own, and removing the user's scenes
+   needs the user's click (AGENTS rules). The user's project still has the 4 copies until the merge is clicked.
+2. Media layers (Wordmark and any layer video): `hw_decode` and `close_when_inactive` are now on by default (host
+   `model.cpp`); a project source spec may set `hwDecode` / `closeWhenInactive` false (schema). `project.plan` shows
+   both. Browser layers keep `shutdown` false: obs-browser already pauses a hidden page (measured 2026-11-18) and
+   shutdown would reload every page on each show and lose alerts that arrived while hidden.
+3. Twitch/Kick re-encoder rung: `data/stream/stream-options.json` `reencodeRung.nvenc` = p4, one pass, no lookahead,
+   applied by `toPlan` to the rung of an output with its own video size; YouTube H/V rungs keep the quality preset.
+4. While any stream is live: live clipper OCR leaves DirectML (`data/clip/live-clips.json` `ocrWhileLive: "cpu"`;
+   recording only keeps DirectML), and the face link sends 12 frames per second (`data/outputs/guard/lag-pause.json`
+   `faceFpsWhileLive` 12, `faceFpsIdle` 30, host RPC `face.setRate`), restored when the stream ends.
+5. D460 (Wordmark audio out of libobs buffering) is in the build: `host-media-audio.test.mjs` passes with the new media
+   settings.
+Expected effect of 2-4 is UNVERIFIED until the one-hour loopback runs (docs/evidence/2026-12-01-render-lag-fixes.md).
