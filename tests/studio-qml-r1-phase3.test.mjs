@@ -6,6 +6,7 @@
 //   2. The full URL with the key on its end in the Stream URL box alone also saves.
 //   3. Add output > Facebook > Pick your Page > a Page: picked (fake Facebook, no Meta call); not connected: one sentence.
 //   4. Connections: Paste key... opens the box under the clicked row with the focus in the key box.
+// The Edit output window is a window of its own: UJWALAM_STUDIO_PROBE_SHOT=<png> also saves <png>-win2.png for it.
 // Step pictures: set UJWALAM_QML_SHOTS=<folder> and each test saves a PNG of the Settings window after each step
 // (settings-shot). The URL and key boxes are password boxes, so a picture never shows them; the probe line lists the typing
 // actions without their text (main.cpp shownProbeAction).
@@ -69,7 +70,7 @@ describe('QML studio release 1.0 phase 3: Facebook and Instagram outputs (headle
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
   async function probe({ actions = [], name = 'run', ms = Math.max(10000, 4000 + actions.length * 700), fbConnected = true,
-    flagsOn = ['stream-settings', 'platform-connect'] } = {}) {
+    flagsOn = ['stream-settings', 'platform-connect'], shotDir = SHOTS, env = {} } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-r1p3-')); dirs.push(dataDir);
     const flags = createFlags({ dataDir });
     for (const id of flagsOn) flags.set(id, true);
@@ -89,13 +90,13 @@ describe('QML studio release 1.0 phase 3: Facebook and Instagram outputs (headle
     const { port } = await srv.listen();
     // Step pictures: a settings-shot after each step when UJWALAM_QML_SHOTS is set.
     let all = actions;
-    if (SHOTS) {
-      mkdirSync(SHOTS, { recursive: true });
-      all = actions.flatMap((a, i) => [a, `settings-shot:${path.join(SHOTS, `${name}-${String(i + 1).padStart(2, '0')}.png`)}`]);
+    if (shotDir) {
+      mkdirSync(shotDir, { recursive: true });
+      all = actions.flatMap((a, i) => [a, `settings-shot:${path.join(shotDir, `${name}-${String(i + 1).padStart(2, '0')}.png`)}`]);
     }
     try {
-      const r = await runShell({ UJWALAM_UI_URL: `http://127.0.0.1:${port}/`, UJWALAM_UI_LAUNCH_KEY: key, UJWALAM_STUDIO_PROBE_MS: String(ms + (SHOTS ? all.length * 300 : 0)),
-        UJWALAM_STUDIO_PROBE_ACTIONS: all.join(',') });
+      const r = await runShell({ UJWALAM_UI_URL: `http://127.0.0.1:${port}/`, UJWALAM_UI_LAUNCH_KEY: key, UJWALAM_STUDIO_PROBE_MS: String(ms + (shotDir ? all.length * 300 : 0)),
+        UJWALAM_STUDIO_PROBE_ACTIONS: all.join(','), ...env });
       assert.equal(r.code, 0, r.err);
       const m = /^studio probe: (.+)$/m.exec(r.out);
       assert.ok(m, `no probe line: ${r.out} ${r.err}`);
@@ -147,6 +148,19 @@ describe('QML studio release 1.0 phase 3: Facebook and Instagram outputs (headle
     assert.equal(fb.connectShown, false);
     assert.match(fb.status, /^Goes live on your Page "Test Page"\./);
     assert.equal(r.st.outputEditor.canvas, 'H');
+  });
+
+  test('Edit output window is captured headless: the probe picture also saves every other open window (<name>-win2.png)', async () => {
+    const dir = SHOTS ?? mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-r1p3-shots-')); if (!SHOTS) dirs.push(dir); mkdirSync(dir, { recursive: true });
+    const png = path.join(dir, 'final.png');
+    const r = await probe({ name: 'edit-output', env: { UJWALAM_STUDIO_PROBE_SHOT: png },
+      actions: [...open, 'stream-output-add', ...WAIT, 'stream-output-platform:instagram', ...WAIT, ...WAIT] });
+    const names = new Set(r.p.tree.map((n) => n.name));
+    for (const n of ['outputBox', 'outputPlatform', 'outputName', 'outputInstagramOpen', 'outputInstagramSave', 'outputCancel', 'outputOk']) assert.ok(names.has(n), `${n} missing from the tree`);
+    assert.equal(r.p.shot, true);
+    const files = readdirSync(dir);
+    assert.ok(files.includes('final.png') && files.includes('final-win2.png'), `pictures: ${files.join(',')}`);
+    for (const f of files) assert.ok(statSync(path.join(dir, f)).size > 2000, `${f} is empty`);
   });
 
   test('Facebook not connected: one sentence and the Connect with Facebook button', async () => {

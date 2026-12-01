@@ -606,5 +606,18 @@ bool QmlStudio::probeIdle() const { return !qapi_ || qapi_->inFlight() == 0; }
 
 bool QmlStudio::shot(const QString &png) const
 {
-	return win_ && win_->grabWindow().save(png, "PNG");
+	if (!win_ || !win_->grabWindow().save(png, "PNG"))
+		return false;
+	// Every other open studio window or popup (Edit output is a Popup.Window, a window of its own that a grab of the
+	// main window never shows): <name>-win2.png, <name>-win3.png ... Each is a separate offscreen surface, never on a screen.
+	int n = 2;
+	for (QWindow *w : QGuiApplication::allWindows()) {
+		auto *q = qobject_cast<QQuickWindow *>(w);
+		if (!q || q == win_ || !q->isVisible() || q->width() < 2 || q->height() < 2)
+			continue;
+		const QImage img = q->grabWindow();
+		if (!img.isNull())
+			img.save(QStringLiteral("%1-win%2.png").arg(png.left(png.size() - 4)).arg(n++), "PNG");
+	}
+	return true;
 }
