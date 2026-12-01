@@ -97,8 +97,8 @@ describe('Molten Stone files', () => {
     assert.match(amb, /readonly property bool moving: Theme\.ambient\[kind\] !== undefined && a\.visible && Window\.active/);
     assert.match(amb, /Loader \{\n\s+anchors\.fill: parent\n\s+active: a\.moving/);
     const cpp = text('app', 'studio', 'src', 'qml_bridge.cpp');
-    assert.match(cpp, /if \(fx\(\) != QStringLiteral\("full"\) \|\| onAir_ \|\| !motion\(\)\)\n\t\treturn out;/, 'ambient only in full fx, off air, animations on');
-    assert.match(cpp, /QVariantMap QmlTheme::tex\(\) const\n\{\n\tQVariantMap out;\n\tif \(fx\(\) == QStringLiteral\("plain"\)\)\n\t\treturn out;/, 'no painted surfaces in plain fx');
+    assert.match(cpp, /if \(fx\(\) != QStringLiteral\("full"\) \|\| onAir_ \|\| !motion\(\)\)\n\t\treturn \{\};\n\treturn ambientSrc_;/, 'ambient only in full fx, off air, animations on');
+    assert.match(cpp, /QVariantMap QmlTheme::tex\(\) const \{ return fx\(\) == QStringLiteral\("plain"\) \? QVariantMap\(\) : tex_; \}/, 'no painted surfaces in plain fx');
     const swirl = text('app', 'studio', 'qml', 'UBusySwirl.qml');
     assert.match(swirl, /readonly property bool turning: running && visible && Theme\.motion/);
   });
