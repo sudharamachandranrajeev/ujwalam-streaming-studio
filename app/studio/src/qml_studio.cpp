@@ -428,6 +428,8 @@ QJsonObject QmlStudio::probe() const
 	if (QMetaObject::invokeMethod(win_, "probeState", Q_RETURN_ARG(QVariant, state)))
 		o.insert(QStringLiteral("state"), jsonOf(state));
 	o.insert(QStringLiteral("size"), QJsonArray{win_->width(), win_->height()});
+	// D471 (HP6): every Qt Quick item that exists now (named or not, shown or hidden): decoration cost in plain vs full
+	o.insert(QStringLiteral("itemCount"), int(win_->findChildren<QQuickItem *>().size()));
 	if (!layoutRuns_.isEmpty())
 		o.insert(QStringLiteral("layout"), layoutRuns_);
 	if (!dragSamples_.isEmpty())

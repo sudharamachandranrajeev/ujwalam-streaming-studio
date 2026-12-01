@@ -182,10 +182,57 @@ QVariantList QmlApi::fxTypes() const
 
 QmlTheme::QmlTheme(QObject *parent) : QObject(parent)
 {
-	connect(theme::notifier(), &theme::Notifier::changed, this, &QmlTheme::changed);
-	connect(theme::notifier(), &theme::Notifier::changed, this, &QmlTheme::fxChanged);
-	connect(theme::notifier(), &theme::Notifier::changed, this, &QmlTheme::lookChanged);
+	// D471: a theme load rebuilds the token maps and tells every binding; an effects switch (full, reduced, High
+	// performance) only tells the fx and motion bindings, and only when their value really changes.
+	connect(theme::notifier(), &theme::Notifier::changed, this, [this]() {
+		rebuild();
+		emit changed();
+		emit fxChanged();
+		emit lookChanged();
+		emit motionChanged();
+	});
+	connect(theme::notifier(), &theme::Notifier::effectsChanged, this, &QmlTheme::effectsSwitched);
 	connect(theme::notifier(), &theme::Notifier::rejected, this, &QmlTheme::rejected);
+	rebuild();
+}
+
+namespace {
+struct Reads {
+	qint64 c = 0, sp = 0, ty = 0, family = 0, fxEmits = 0, rebuilds = 0, checks = 0;
+	QStringList stale; // "<theme> <map>": a cached map that differed from a fresh build at an effects switch
+};
+Reads &reads()
+{
+	static Reads r;
+	return r;
+}
+} // namespace
+
+QJsonObject qmlThemeReads()
+{
+	const Reads &r = reads();
+	return {{QStringLiteral("c"), double(r.c)},		{QStringLiteral("sp"), double(r.sp)},
+		{QStringLiteral("ty"), double(r.ty)},		{QStringLiteral("family"), double(r.family)},
+		{QStringLiteral("fxEmits"), double(r.fxEmits)}, {QStringLiteral("rebuilds"), double(r.rebuilds)},
+		{QStringLiteral("checks"), double(r.checks)},	{QStringLiteral("stale"), QJsonArray::fromStringList(r.stale)}};
+}
+
+void QmlTheme::effectsSwitched()
+{
+	if (qEnvironmentVariableIntValue("UJWALAM_HEADLESS") == 1)
+		checkCache(); // tests: the cached maps must still match the pack (no stale colour or size after a switch)
+	const QString f = fx();
+	const bool m = motion();
+	if (f != lastFx_) {
+		lastFx_ = f;
+		reads().fxEmits++;
+		emit fxChanged();
+	}
+	if (m != lastMotion_ || theme::performance() != lastPerf_) {
+		lastMotion_ = m;
+		lastPerf_ = theme::performance();
+		emit motionChanged();
+	}
 }
 
 QString QmlTheme::id() const { return theme::currentId(); }
@@ -196,6 +243,13 @@ bool QmlTheme::dark() const { return theme::currentDark(); }
 
 QVariantMap QmlTheme::colors() const
 {
+	reads().c++;
+	return colors_;
+}
+
+namespace {
+QVariantMap buildColors()
+{
 	QVariantMap m;
 	for (const char *t : {"bg", "panel", "field", "border", "text", "muted", "accent", "accentHi", "danger", "ok", "onAccent", "disabled"})
 		m.insert(QLatin1String(t), theme::color(QLatin1String(t)));
@@ -203,8 +257,13 @@ QVariantMap QmlTheme::colors() const
 	m.insert(QStringLiteral("info"), theme::optionalColor(QStringLiteral("info"), QStringLiteral("accent")));
 	return m;
 }
+} // namespace
 
-QString QmlTheme::family() const { return theme::currentFamily(); }
+QString QmlTheme::family() const
+{
+	reads().family++;
+	return theme::currentFamily();
+}
 
 int QmlTheme::radiusSmall() const { return theme::radius(theme::Radius::Small); }
 int QmlTheme::radiusMedium() const { return theme::radius(theme::Radius::Medium); }
@@ -217,14 +276,17 @@ bool QmlTheme::motion() const { return !theme::performance() && motion::systemAn
 
 QString QmlTheme::fx() const { return theme::fxLevel(theme::effects(), onAir_); }
 
-QVariantMap QmlTheme::spring() const
+QVariantMap QmlTheme::spring() const { return spring_; }
+
+namespace {
+QVariantMap buildSpring()
 {
 	const theme::Spring sp = theme::spring();
 	return {{QStringLiteral("stiffness"), sp.stiffness}, {QStringLiteral("damping"), sp.damping}, {QStringLiteral("mass"), sp.mass}};
 }
 
+
 // ---- design system (D389): defaults, then the pack's "system" block over them ----
-namespace {
 QVariantMap sysGroup(const QString &name, const QVariantMap &defaults)
 {
 	QVariantMap out = defaults;
@@ -240,20 +302,8 @@ QVariantMap sysGroup(const QString &name, const QVariantMap &defaults)
 	}
 	return out;
 }
-} // namespace
 
-QVariantMap QmlTheme::sp() const
-{
-	return sysGroup(QStringLiteral("space"), {{"xs", 4}, {"s", 8}, {"m", 12}, {"l", 16}, {"xl", 24}, {"xxl", 32}});
-}
-
-QVariantMap QmlTheme::ty() const
-{
-	return sysGroup(QStringLiteral("type"), {{"caption", 12}, {"small", 13}, {"body", 14}, {"subtitle", 16}, {"title", 20}, {"display", 28},
-						 {"displayFamily", QStringLiteral("Barlow")}});
-}
-
-QVariantMap QmlTheme::elev() const
+QVariantMap buildElev()
 {
 	// e0 flat, e1 a resting card, e2 a raised control or popover, e3 a menu or toast, e4 a dialog. keyBlur and ambBlur are how far
 	// the soft edge spreads past the item; the alphas are the darkest point of each shadow (a dark pack sets them stronger).
@@ -271,10 +321,7 @@ QVariantMap QmlTheme::elev() const
 	return out;
 }
 
-QVariantMap QmlTheme::ring() const { return sysGroup(QStringLiteral("ring"), {{"width", 2}, {"offset", 2}, {"alpha", 0.55}}); }
-QVariantMap QmlTheme::st() const { return sysGroup(QStringLiteral("state"), {{"hover", 0.07}, {"pressed", 0.13}, {"disabled", 0.55}}); }
-
-QVariantMap QmlTheme::mo() const
+QVariantMap buildMo()
 {
 	QVariantMap m = sysGroup(QStringLiteral("motion"), {{"enter", 240}, {"exit", 160}});
 	m.insert(QStringLiteral("fast"), theme::duration(QStringLiteral("fast")));
@@ -285,19 +332,15 @@ QVariantMap QmlTheme::mo() const
 	return m;
 }
 
-namespace {
 QString texUrl(const QString &name)
 {
 	const QString p = QStringLiteral(":/theme-tex/%1/%2.png").arg(theme::currentId(), name);
 	return QFile::exists(p) ? QStringLiteral("qrc") + p : QString(); // a custom pack without embedded pictures keeps flat fills
 }
-} // namespace
 
-QVariantMap QmlTheme::tex() const
+QVariantMap buildTex()
 {
 	QVariantMap out;
-	if (fx() == QStringLiteral("plain"))
-		return out;
 	const QJsonObject sl = theme::textureBlock().value(QStringLiteral("slices")).toObject();
 	for (auto it = sl.begin(); it != sl.end(); ++it) {
 		const QString src = texUrl(it.key());
@@ -311,7 +354,7 @@ QVariantMap QmlTheme::tex() const
 	return out;
 }
 
-QVariantMap QmlTheme::art() const
+QVariantMap buildArt()
 {
 	// Still pictures in every fx (the user, 2026-11-27: on air the smoke and drips stand still); nothing here moves.
 	QVariantMap out;
@@ -321,11 +364,9 @@ QVariantMap QmlTheme::art() const
 	return out;
 }
 
-QVariantMap QmlTheme::ambient() const
+QVariantMap buildAmbientSrc()
 {
 	QVariantMap out;
-	if (fx() != QStringLiteral("full") || onAir_ || !motion())
-		return out;
 	const QJsonObject a = theme::ambientBlock();
 	for (const char *k : {"smoke", "drip"})
 		if (a.value(QLatin1String(k)).toBool())
@@ -333,11 +374,98 @@ QVariantMap QmlTheme::ambient() const
 				out.insert(QLatin1String(k), src);
 	return out;
 }
+} // namespace
+
+// D471 (HP3): every map is built here, once per theme load (file reads, JSON walks and resource lookups included);
+// the getters below hand out the shared copy, so a binding pass no longer rebuilds them hundreds of times.
+void QmlTheme::rebuild()
+{
+	reads().rebuilds++;
+	colors_ = buildColors();
+	spring_ = buildSpring();
+	sp_ = sysGroup(QStringLiteral("space"), {{"xs", 4}, {"s", 8}, {"m", 12}, {"l", 16}, {"xl", 24}, {"xxl", 32}});
+	ty_ = sysGroup(QStringLiteral("type"), {{"caption", 12}, {"small", 13}, {"body", 14}, {"subtitle", 16}, {"title", 20}, {"display", 28},
+						 {"displayFamily", QStringLiteral("Barlow")}});
+	elev_ = buildElev();
+	ring_ = sysGroup(QStringLiteral("ring"), {{"width", 2}, {"offset", 2}, {"alpha", 0.55}});
+	st_ = sysGroup(QStringLiteral("state"), {{"hover", 0.07}, {"pressed", 0.13}, {"disabled", 0.55}});
+	mo_ = buildMo();
+	tex_ = buildTex();
+	art_ = buildArt();
+	ambientSrc_ = buildAmbientSrc();
+	lastFx_ = fx();
+	lastMotion_ = motion();
+	lastPerf_ = theme::performance();
+}
+
+void QmlTheme::checkCache()
+{
+	Reads &r = reads();
+	r.checks++;
+	const QVariantMap now[] = {buildColors(), buildSpring(), buildElev(), buildMo(), buildTex(), buildArt()};
+	const QVariantMap *had[] = {&colors_, &spring_, &elev_, &mo_, &tex_, &art_};
+	static const char *names[] = {"c", "spring", "elev", "mo", "tex", "art"};
+	for (int i = 0; i < 6; ++i)
+		if (now[i] != *had[i])
+			r.stale.append(theme::currentId() + QLatin1Char(' ') + QLatin1String(names[i]));
+}
+
+bool QmlTheme::performance() const { return theme::performance(); }
+
+QVariantMap QmlTheme::perf() const
+{
+	static const QVariantMap v = [] {
+		QVariantMap m{{QStringLiteral("cosmeticEvery"), 3}};
+		QFile f(QStringLiteral(":/studio/performance-mode.json"));
+		if (f.open(QIODevice::ReadOnly)) {
+			const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+			if (o.value(QStringLiteral("cosmeticEvery")).isDouble())
+				m[QStringLiteral("cosmeticEvery")] = std::clamp(o.value(QStringLiteral("cosmeticEvery")).toInt(), 1, 10);
+		}
+		return m;
+	}();
+	return v;
+}
+
+QVariantMap QmlTheme::sp() const
+{
+	reads().sp++;
+	return sp_;
+}
+
+QVariantMap QmlTheme::ty() const
+{
+	reads().ty++;
+	return ty_;
+}
+
+QVariantMap QmlTheme::elev() const { return elev_; }
+QVariantMap QmlTheme::ring() const { return ring_; }
+QVariantMap QmlTheme::st() const { return st_; }
+QVariantMap QmlTheme::mo() const { return mo_; }
+QVariantMap QmlTheme::tex() const { return fx() == QStringLiteral("plain") ? QVariantMap() : tex_; } // plain: flat fills
+QVariantMap QmlTheme::art() const { return art_; }
+
+QVariantMap QmlTheme::ambient() const
+{
+	if (fx() != QStringLiteral("full") || onAir_ || !motion())
+		return {};
+	return ambientSrc_;
+}
+
+// D471: going live or stopping tells the fx bindings only when the fx level really changes (High performance is
+// already plain, so a stream start there re-runs nothing). The log line names each change (HP1).
 void QmlTheme::setOnAir(bool on)
 {
 	if (on == onAir_)
 		return;
 	onAir_ = on;
+	const QString f = fx();
+	qInfo("theme: on air %s (fx %s)", on ? "on" : "off", qPrintable(f));
+	if (f == lastFx_)
+		return;
+	lastFx_ = f;
+	reads().fxEmits++;
 	emit fxChanged();
 }
 
@@ -390,7 +518,8 @@ QString QmlTheme::effects() const { return theme::effects(); }
 void QmlTheme::setMotionMode(const QString &mode)
 {
 	motion::setMode(mode);
-	emit changed();
+	effectsSwitched(); // D471: only the motion (and, through ambient, fx) bindings
+	emit fxChanged(); // ambient reads motion
 }
 
 QString QmlTheme::motionMode() const { return motion::mode(); }

@@ -1,0 +1,5 @@
+{
+  "$comment": "SPDX-License-Identifier: GPL-3.0-or-later. High performance mode (D471, HP5): how much less often the studio reads cosmetic state while the mode is on. Embedded in the studio exe (:/studio/performance-mode.json). cosmeticEvery = the feature switches (ui/api/flags) and the undo counts (ui/api/edits) are read on every Nth status poll instead of every poll (the status poll itself, 2 s, stays: it carries live, recording, errors and alerts). 1 = no change.",
+  "version": 1,
+  "cosmeticEvery": 3
+}

@@ -53,6 +53,8 @@ qt_add_resources(ujwalam-studio themes PREFIX "/themes" BASE "${CMAKE_CURRENT_SO
 # tools/theme-textures/<id>.mjs) embedded as :/theme-tex/<id>/<name>.png. Read only by a pack whose texture block names them.
 file(GLOB UJW_THEME_TEX CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../../data/theme-textures/*/*.png")
 qt_add_resources(ujwalam-studio themetex PREFIX "/theme-tex" BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../data/theme-textures" FILES ${UJW_THEME_TEX})
+# High performance mode values (D471, HP5): data/studio/performance-mode.json as :/studio/performance-mode.json.
+qt_add_resources(ujwalam-studio studiodata PREFIX "/studio" BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../data/studio" FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../data/studio/performance-mode.json")
 # App icon: PNG sizes embedded for the window icon (QIcon needs no imageformats plugin); the .rc embeds the .ico in the exes.
 file(GLOB UJW_ICON_PNGS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/png/ujwalam-*.png")
 qt_add_resources(ujwalam-studio appicon PREFIX "/icon" BASE "${CMAKE_CURRENT_SOURCE_DIR}/res/png" FILES ${UJW_ICON_PNGS})

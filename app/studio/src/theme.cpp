@@ -698,8 +698,9 @@ void setEffects(const QString &mode)
 	const QString m = (mode == QStringLiteral("reduced") || mode == QStringLiteral("performance")) ? mode : QStringLiteral("full");
 	if (m == g_effects)
 		return;
+	qInfo("theme: effects %s -> %s", qPrintable(g_effects), qPrintable(m)); // HP1: every switch leaves a log line
 	g_effects = m;
-	emit notifier()->changed();
+	emit notifier()->effectsChanged();
 }
 
 QString effects()

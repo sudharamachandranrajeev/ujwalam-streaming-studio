@@ -23,6 +23,7 @@
 //   Headless only (tests): a file ujwalam-studio.test-crash next to the exe makes this build crash at start (its text
 //     is the UJWALAM_STUDIO_TEST_CRASH kind), for the swap rollback test with a build that crashes.
 #include "api_client.h"
+#include "qml_bridge.h"
 #include "qml_studio.h"
 #include "startup_clock.h"
 #include "lag_monitor.h"
@@ -292,6 +293,7 @@ static void afterReveal(QApplication &app, QmlStudio &studio, QmlStudio::Mode mo
 				QJsonObject o = studio.probe();
 				o.insert(QStringLiteral("actions"), run->actions);
 				o.insert(QStringLiteral("lag"), lagmon::report());
+				o.insert(QStringLiteral("themeReads"), qmlThemeReads()); // D471 (HP6): token-map reads = binding evaluations
 #ifdef Q_OS_WIN
 				o.insert(QStringLiteral("appUserModelId"), QString::fromStdWString(taskbarid::current())); // taskbar_id.h
 #endif

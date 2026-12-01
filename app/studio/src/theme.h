@@ -88,7 +88,9 @@ QString component(const QString &key);
 // Every component key and its allowed variants (packProblem refuses anything else).
 const QList<QPair<QString, QStringList>> &componentVariants();
 
-// Emits changed() after a switch (theme, effects, components).
+// Emits changed() after a theme or components switch (colours, sizes, fonts). An effects switch (full, reduced,
+// High performance) emits only effectsChanged() (D471): it changes no colour or size, so the ~1,900 colour and size
+// bindings must not run again.
 // LU2 (D324): the current pack file reloads when it changes on disk (directory watch, debounced). A valid file applies
 // at once (changed()); an invalid one keeps the last good look and emits rejected() with the reason (the window shows
 // it as a notification) plus a warning line in the log.
@@ -96,6 +98,7 @@ class Notifier : public QObject {
 	Q_OBJECT
 signals:
 	void changed();
+	void effectsChanged();
 	void rejected(const QString &title, const QString &why);
 };
 Notifier *notifier();

@@ -77,9 +77,9 @@ class QmlTheme : public QObject {
 	Q_PROPERTY(int radiusLarge READ radiusLarge NOTIFY changed)
 	Q_PROPERTY(int fast READ fast NOTIFY changed)
 	Q_PROPERTY(int normal READ normal NOTIFY changed)
-	Q_PROPERTY(bool motion READ motion NOTIFY changed)
+	Q_PROPERTY(bool motion READ motion NOTIFY motionChanged) // D471: its own signal, so an effects switch rebinds no colour
 	// RareUI slice 0 (D384): "full" | "calm" | "plain" (theme::fxLevel of the effects level and onAir). Notifies on fxChanged
-	// (a theme or effects switch, or onAir flipping) so a flip does not rebind every colour.
+	// (a theme or effects switch, or a real fx change on onAir flipping) so a flip does not rebind every colour.
 	Q_PROPERTY(QString fx READ fx NOTIFY fxChanged)
 	// motion.spring of the pack: {stiffness, damping, mass}, default 300 / 30 / 1 (USpring.qml reads it).
 	Q_PROPERTY(QVariantMap spring READ spring NOTIFY changed)
@@ -110,6 +110,10 @@ class QmlTheme : public QObject {
 	Q_PROPERTY(QVariantMap tex READ tex NOTIFY fxChanged)
 	Q_PROPERTY(QVariantMap art READ art NOTIFY fxChanged)
 	Q_PROPERTY(QVariantMap ambient READ ambient NOTIFY fxChanged)
+	// High performance mode (D471, HP5): true while it is on, and its values from data/studio/performance-mode.json
+	// ({cosmeticEvery}: the Store reads flags and undo counts on every Nth status poll).
+	Q_PROPERTY(bool performance READ performance NOTIFY motionChanged)
+	Q_PROPERTY(QVariantMap perf READ perf CONSTANT)
 public:
 	explicit QmlTheme(QObject *parent = nullptr);
 	QString id() const;
@@ -133,6 +137,8 @@ public:
 	QVariantMap tex() const;
 	QVariantMap art() const;
 	QVariantMap ambient() const;
+	bool performance() const;
+	QVariantMap perf() const;
 	bool onAir() const { return onAir_; }
 	void setOnAir(bool on);
 	bool rareui() const { return rareui_; }
@@ -156,12 +162,23 @@ signals:
 	void changed();
 	void fxChanged();
 	void lookChanged();
+	void motionChanged();
 	// A pack file that changed on disk and was refused (LU2): the last good look stays; the window says why (a toast).
 	void rejected(const QString &title, const QString &why);
 private:
+	void rebuild(); // D471 (HP3): the token maps, built once per theme load, not per read
+	void effectsSwitched();
+	void checkCache();
 	bool onAir_ = false;
 	bool rareui_ = false;
+	QString lastFx_;
+	bool lastMotion_ = true;
+	bool lastPerf_ = false;
+	QVariantMap colors_, sp_, ty_, elev_, ring_, st_, mo_, spring_, tex_, art_, ambientSrc_;
 };
+
+// D471 (HP6): how often QML read the big token maps (Theme.c, sp, ty, family): a binding re-evaluation count for the probe.
+QJsonObject qmlThemeReads();
 
 class IconProvider : public QQuickImageProvider {
 public:
