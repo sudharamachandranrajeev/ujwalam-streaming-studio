@@ -2,7 +2,7 @@
 // Release 1.0 phase 1, "Smooth stream" (D454), fix 3: the lag pause of the live clipper and the face worker. Pure or with temp folders: no host exe, no GPU.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { counters, createLagPause, loadLagPause, worstPct } from '../services/studio-ui/lag-pause.mjs';
+import { counters, createFaceRateSync, createLagPause, loadLagPause, worstPct } from '../services/studio-ui/lag-pause.mjs';
 import { liveClipperTask } from '../services/studio-ui/record-clips.mjs';
 
 // ---- fix 3: lag pause
@@ -77,4 +77,33 @@ test('D470: face worker rate is faceFpsWhileLive while live and faceFpsIdle afte
   assert.equal(lp.faceFps(), file.faceFpsIdle, 'restored when nothing is live');
   lp.feed({ sinks: [{ id: 'record', kind: 'record', state: 'live' }] }, 11000);
   assert.equal(lp.faceFps(), file.faceFpsIdle, 'recording alone is not a stream');
+});
+
+test('D470 review: face rate sync sends on change only, one call at a time, and again after a host restart', async () => {
+  const calls = []; let interval = 33; let hold = null;
+  const call = (m, p) => {
+    calls.push(m);
+    const answer = () => (m === 'face.setRate' ? (interval = Math.round(1000 / p.fps), { on: true, intervalMs: interval }) : { on: true, intervalMs: interval });
+    if (hold) return new Promise((res) => { hold = () => res(answer()); });
+    return Promise.resolve(answer());
+  };
+  const fr = createFaceRateSync({ call, checkSec: 30 });
+  await fr.tick(12, 0);
+  assert.deepEqual(calls, ['face.setRate']);
+  assert.equal(fr.sent(), 12);
+  for (let t = 5000; t < 30000; t += 5000) assert.equal(fr.tick(12, t), null, 'no call while nothing changed');
+  assert.equal(calls.length, 1);
+  interval = 33; // host restarted at its default
+  await fr.tick(12, 30000);
+  assert.deepEqual(calls, ['face.setRate', 'face.status', 'face.setRate'], 'restart seen through face.status');
+  hold = true; // a slow host: ticks during the call do nothing
+  const p = fr.tick(30, 35000);
+  assert.equal(fr.pending(), true);
+  assert.equal(fr.tick(30, 36000), null);
+  assert.equal(calls.length, 4);
+  hold(); await p; hold = null;
+  assert.equal(fr.sent(), 30);
+  const failing = createFaceRateSync({ call: () => Promise.reject(new Error('down')) });
+  await failing.tick(12, 0);
+  assert.equal(failing.sent(), null, 'a failed send is tried again at the next status');
 });

@@ -99,3 +99,31 @@ export function createLagPause({ cfg = loadLagPause(), now = Date.now } = {}) {
   };
   return self;
 }
+
+/**
+ * D470 review: keeps the host face link at the wanted rate without piling up calls. tick(fps, at) is called with every
+ * stream status; it sends face.setRate when the wanted rate changed (or the last send failed), and every checkSec asks
+ * face.status and sends again when the host reports a different interval (a restarted host starts at its default). At
+ * most one call is in flight; a tick during it does nothing. call(method, params) -> Promise (one reused client).
+ */
+export function createFaceRateSync({ call, checkSec = 30, now = Date.now }) {
+  let sent = null; let pending = false; let checkedAt = null;
+  const intervalOf = (fps) => Math.min(1000, Math.max(33, Math.round(1000 / fps)));
+  const run = (p) => { pending = true; return p.catch(() => { sent = null; }).finally(() => { pending = false; }); };
+  return {
+    tick(fps, at = now()) {
+      if (!fps || pending) return null;
+      if (fps !== sent) { checkedAt = at; return run(call('face.setRate', { fps }).then(() => { sent = fps; })); }
+      if (checkedAt !== null && at - checkedAt < checkSec * 1000) return null;
+      checkedAt = at;
+      return run(call('face.status', {}).then((s) => {
+        if (s?.on === true && Number.isFinite(s.intervalMs) && s.intervalMs !== intervalOf(fps)) {
+          return call('face.setRate', { fps }).then(() => { sent = fps; });
+        }
+        return undefined;
+      }));
+    },
+    sent: () => sent,
+    pending: () => pending,
+  };
+}
