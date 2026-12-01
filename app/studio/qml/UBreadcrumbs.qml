@@ -40,13 +40,15 @@ Item {
                     color: crumb.index === 0 ? Theme.c.accent : Qt.lighter(Theme.c.panel, 1.4)
                     border.width: 1
                     border.color: crumb.index === 0 ? Theme.c.accentHi : Theme.c.border
-                    Rectangle { // the glow of the first bead: a soft ring inside the row's spacing, never past it
-                        visible: crumb.index === 0 && Theme.fx !== "plain"
+                    Loader { // the glow of the first bead: a soft ring inside the row's spacing, never past it (D471: none in "plain")
+                        active: crumb.index === 0 && Theme.fx !== "plain"
                         anchors.centerIn: parent
-                        width: 14; height: 14; radius: 7
-                        color: "transparent"
-                        border.width: 3
-                        border.color: Qt.rgba(Theme.c.accent.r, Theme.c.accent.g, Theme.c.accent.b, 0.25)
+                        sourceComponent: Rectangle {
+                            width: 14; height: 14; radius: 7
+                            color: "transparent"
+                            border.width: 3
+                            border.color: Qt.rgba(Theme.c.accent.r, Theme.c.accent.g, Theme.c.accent.b, 0.25)
+                        }
                     }
                 }
                 Text {

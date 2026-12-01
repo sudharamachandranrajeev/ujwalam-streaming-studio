@@ -44,7 +44,10 @@ Item {
     width: target ? target.width : parent ? parent.width : 0
     height: target ? target.height : parent ? parent.height : 0
     z: target ? target.z - 1 : -1
-    visible: (keyAlpha > 0 || ambAlpha > 0) && (level === 0 || plainToo || Theme.fx !== "plain")
+    // D471 (HP4): in "plain" an elevation level makes no rectangles at all (a Loader, not only hidden), so High
+    // performance and on air carry no shadow items; they are made again when the look leaves plain.
+    readonly property bool plainOff: !(level === 0 || plainToo || Theme.fx !== "plain")
+    visible: (keyAlpha > 0 || ambAlpha > 0) && !plainOff
     // D432 (freeze on Settings, 2026-11-22): the rectangles are made the first time this shadow is really on screen
     // (visible here and in every parent), then kept. Every button and switch has shadows, and a shadow is 14 to 28
     // rectangles: making them for the hidden Settings pages too blocked the window for seconds. Once made they stay, so
@@ -89,6 +92,12 @@ Item {
         }
     }
 
-    Stack { spread: shadow.ambBlur; a: shadow.ambAlpha; dy: 0; visible: shadow.ambAlpha > 0 }
-    Stack { spread: shadow.keyBlur; a: shadow.keyAlpha; dy: shadow.keyY }
+    Loader {
+        anchors.fill: parent
+        active: shadow.made && !shadow.plainOff
+        sourceComponent: Item {
+            Stack { spread: shadow.ambBlur; a: shadow.ambAlpha; dy: 0; visible: shadow.ambAlpha > 0 }
+            Stack { spread: shadow.keyBlur; a: shadow.keyAlpha; dy: shadow.keyY }
+        }
+    }
 }

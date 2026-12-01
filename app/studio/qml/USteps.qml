@@ -43,11 +43,13 @@ Item {
             y: st.bubbleH + 14 - d / 2
             width: d
             height: d
-            Rectangle { // the glow ring of the current step, inside the room the links leave
-                visible: s.cur && Theme.fx !== "plain"
+            Loader { // the glow ring of the current step, inside the room the links leave (D471: none in "plain")
+                active: s.cur && Theme.fx !== "plain"
                 anchors.centerIn: parent
-                width: s.d + 8; height: width; radius: width / 2
-                color: Qt.rgba(Theme.c.accent.r, Theme.c.accent.g, Theme.c.accent.b, 0.22)
+                sourceComponent: Rectangle {
+                    width: s.d + 8; height: width; radius: width / 2
+                    color: Qt.rgba(Theme.c.accent.r, Theme.c.accent.g, Theme.c.accent.b, 0.22)
+                }
             }
             Rectangle { // a glossy sphere
                 anchors.fill: parent

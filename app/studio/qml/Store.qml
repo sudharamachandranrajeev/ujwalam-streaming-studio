@@ -739,8 +739,11 @@ QtObject {
             }
             const con = dv && Array.isArray(dv.connectable) ? dv.connectable : [];
             if (JSON.stringify(con) !== JSON.stringify(connectable)) connectable = con;
-            loadFlags();
-            edit.loadEdits();
+            // D471 (HP5): High performance reads the feature switches and the undo counts on every Nth poll only
+            // (data/studio/performance-mode.json); live, recording, errors and alerts above still come every poll.
+            const every = Theme.performance ? Math.max(1, Theme.perf.cosmeticEvery || 1) : 1;
+            if (pCosmetic++ % every === 0) { loadFlags(); edit.loadEdits(); }
+            else flagsRead(); // the Outputs panel keeps its own cadence
             statusRead(s);
         });
     }
@@ -931,6 +934,7 @@ QtObject {
         };
     }
 
+    property int pCosmetic: 0
     property Timer pStatus: Timer { interval: 2000; repeat: true; running: true; onTriggered: store.pollStatus() }
     property Timer pMeters: Timer { interval: 250; repeat: true; running: true; onTriggered: store.pollMeters() }
 }
