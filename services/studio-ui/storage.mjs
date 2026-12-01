@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Storage manager (ST1-ST4, D469; plan docs/plan/2026-11-30-storage-and-socials-plan.md "Storage manager"). Node stdlib
+// only. Settings > Storage shows how much room each kind of Ujwalam data takes, what it is in plain words and what is
+// safe to remove; one click clears a category (D332: no typed phrase, no "are you sure"). The automatic tidy (flag
+// storage-auto-tidy, ON by default: user-requested) clears the safe kinds after each clip job and at start-up.
+//
+//   GET  /ui/api/storage[?fresh=1]   { on, live, scanning, at, categories: [{ id, name, what, safe, bytes, files,
+//                                      removable: { bytes, count }, clearable, kept: { reason: count } }], last }
+//   POST /ui/api/storage/clear { category }  200 { freedBytes, removed, kept, message } | 409 { error, message } | 400
+//
+// Categories (the measured layout of 2026-11-30; dataDir = <data root>\core):
+//   runs           <dataDir>\clips\runs\<run>: clip run folders. Offered only when every reel of the run (clips\uploads.json
+//                  rows of that run) is posted, superseded or deleted from the clips folder, no post of it is waiting
+//                  (posting ledger not uploaded/rejected, upload or Instagram queue not done), it is not on the Keep for
+//                  labelling list and nothing in it changed for runs.minAgeDays. A run with no known reels is kept.
+//   intermediates  attempt-* and tmp* folders and *.part files inside the run folders, older than minAgeHours.
+//   packages       <dataDir>\posting\packages: post copies already uploaded to YouTube (ledger status uploaded) more
+//                  than afterDays ago, publish time passed, nothing queued for them, and posted on Instagram when the
+//                  Instagram queue is in use.
+//   versions       <install root>\<X.Y.Z-alpha.N>: app versions other than the running one, current.txt's and
+//                  previous.txt's (the rollback one). Only with a real install (current.txt beside the running version).
+//   setup          <install root>\.setup-* and .staging-*: installer unpack folders older than minAgeHours.
+//   logs           *.log, *.txt and rotated *.log.N / *.jsonl.N files in <dataDir>\logs, <data root>\host\logs and the
+//                  run-*.log files in <dataDir>\clips, older than olderThanDays. Live .jsonl files are never touched.
+//   caches         the browser layer's caches under <data root>\host (rebuilt by themselves); a folder in use is kept.
+//   models         <data root>\models: shown, NEVER offered for removal.
+// Rules (D405, the same as services/studio-ui/recording-cleanup.mjs and services/posting/delete-uploaded.mjs):
+//   - never while live or recording (outputs.status read first; unknown = refused), and checked again right before
+//     each item (a synchronous gate, no await between it and the move);
+//   - run folders and their intermediates never while a clip job runs, waits or is queued;
+//   - only inside the category's own folder (by real path; a junction or link that leads out is refused). versions
+//     and setup are the one exception to "inside the data dir": only folders named by the installer's own patterns,
+//     directly inside the install root that current.txt marks;
+//   - unchanged since the scan the page showed (newest change time and size; a changed item is kept);
+//   - a folder is moved by one rename into <root>\.ujwalam-deleting first (Windows refuses the rename while a program
+//     has a file in it open: kept as in use), then removed; a file goes through services/common/safe-delete.mjs;
+//   - the footage ledger (<dataDir>\clips\footage-ledger.sqlite) and every other database, queue, schedule, ledger
+//     and label file are never in any category (ST4: removing a video never removes its ledger rows).
+// Each clear: one line in <dataDir>\storage\cleared.jsonl ({ category, removed, freedBytes, kept, auto, at }) and one
+// task bar line "Freed X GB".
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { lstat, readdir, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
+import { readKeepList, statusActive } from './recording-cleanup.mjs';
+
+export const STORAGE_FLAG = 'storage-auto-tidy';
+export const ROUTE = '/ui/api/storage';
+export const CLEAR_ROUTE = '/ui/api/storage/clear';
+export const CLEARED_LOG = 'cleared.jsonl';
+export const TIDY_STATE = 'tidy-state.json';
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const LIMITS_FILE = path.join(REPO, 'data', 'studio', 'storage.json');
+const HERE_INSTALL = REPO; // the running version's folder (<install root>\<version>) when installed
+/** The installer's own version folder names (tools/package/Install-Ujwalam.ps1 $verRe). */
+export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+(\.replaced-[0-9]{8}-[0-9]{6})?$/;
+const SETUP_RE = /^\.(setup|staging)-[A-Za-z0-9_-]{1,80}$/;
+const ATTEMPT_RE = /^(attempt-[A-Za-z0-9_]{1,40}|tmp[A-Za-z0-9_]{4,40})$/;
+const LOG_RE = /(\.(log|txt)|\.log\.\d{1,3}|\.jsonl\.\d{1,3})$/i;
+const HOLD = '.ujwalam-deleting';
+const IN_USE = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
+const DAY = 86_400_000; const HOUR = 3_600_000;
+
+export const CATEGORIES = Object.freeze([
+  { id: 'runs', name: 'Clip work folders', what: 'The clip maker\'s working folders: its own copy of every reel it made, with notes about the stream.', safe: 'Folders whose reels are all posted or deleted and that have not changed for a week. Reels still waiting, kept for labelling or not posted yet stay.' },
+  { id: 'intermediates', name: 'Unfinished render files', what: 'Half-made videos and failed attempts the clip maker left behind.', safe: 'All of them, once no clip job is running. Nothing finished is in here.' },
+  { id: 'packages', name: 'Uploaded post copies', what: 'The copy of each video made for posting. Once it is on YouTube the copy is not needed.', safe: 'Copies uploaded more than a week ago that are not waiting for Instagram or any other post.' },
+  { id: 'versions', name: 'Old app versions', what: 'Earlier versions of Ujwalam kept after updates.', safe: 'Every version except the one running and the one before it (kept so you can go back).' },
+  { id: 'setup', name: 'Setup leftovers', what: 'Folders the installer unpacked and did not clean up.', safe: 'All of them that are older than a day.' },
+  { id: 'logs', name: 'Old logs', what: 'Diary files Ujwalam writes while it runs, used to find problems.', safe: 'Logs older than two weeks.' },
+  { id: 'caches', name: 'Caches', what: 'Temporary files of the browser layers. They are made again when needed.', safe: 'All of them. Files in use right now are kept.' },
+  { id: 'models', name: 'AI models', what: 'The speech, face and clip models Ujwalam uses.', safe: 'Nothing: Ujwalam needs them. Remove a model in Settings > Downloads if you want.' },
+]);
+const CLEARABLE = new Set(['runs', 'intermediates', 'packages', 'versions', 'setup', 'logs', 'caches']);
+/** Plain words for why an item is kept (shown as counts on the page). */
+export const KEEP_WORDS = Object.freeze({
+  'kept-for-labelling': 'kept for labelling', 'post-waiting': 'a post is waiting', 'reels-unknown': 'its reels are not known',
+  'reels-not-posted': 'reels not posted yet', recent: 'changed recently', 'not-uploaded': 'not uploaded yet', 'not-published-yet': 'not published yet',
+  'instagram-not-posted': 'not on Instagram yet', 'queued': 'queued to post', 'running-version': 'the version running', 'current-version': 'the version that starts next',
+  'previous-version': 'kept to go back', 'in-use': 'in use', 'changed-since-scan': 'changed since it was measured', 'outside-folder': 'outside its folder', link: 'a link',
+  'live': 'live or recording', 'clip-job': 'a clip job is running',
+});
+
+const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const lower = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+const inside = (child, parent) => { const rel = path.relative(parent, child); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
+const uncLike = (p) => /^[\\/]{2}/.test(p);
+const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
+const tick = () => new Promise((r) => setImmediate(r));
+
+/** Limits from data/studio/storage.json, with safe defaults for anything missing. */
+export function loadLimits(file = LIMITS_FILE) {
+  const j = readJson(file) ?? {};
+  const g = (k, f, d) => num(j?.[k]?.[f], d);
+  return {
+    runsMinAgeDays: g('runs', 'minAgeDays', 7), intermediatesMinAgeHours: g('intermediates', 'minAgeHours', 6),
+    packagesAfterDays: g('packages', 'afterDays', 7), logsOlderThanDays: g('logs', 'olderThanDays', 14),
+    setupMinAgeHours: g('setupLeftovers', 'minAgeHours', 24), keepPrevious: Math.max(1, Math.floor(g('versions', 'keepPrevious', 1))),
+    caches: Array.isArray(j.caches) ? j.caches.filter((c) => typeof c === 'string' && c && !c.includes('..') && !path.isAbsolute(c)) : [],
+    staleMs: g('scan', 'staleMinutes', 30) * 60_000, yieldEvery: Math.max(10, Math.floor(g('scan', 'yieldEvery', 200))),
+    auto: { intermediates: j?.auto?.intermediates !== false, packages: j?.auto?.packages !== false, versions: j?.auto?.versions !== false },
+  };
+}
+
+/** The folders: dataDir (<data root>\core), data root, and the install root (only for a real install). */
+export function storageRoots({ dataDir, dataRoot = null, installRoot, runningDir = HERE_INSTALL }) {
+  const core = path.resolve(dataDir);
+  const root = dataRoot ? path.resolve(dataRoot) : path.dirname(core);
+  let inst = null;
+  if (installRoot) inst = path.resolve(installRoot);
+  else if (installRoot === undefined) {
+    const cand = path.dirname(path.resolve(runningDir));
+    if (existsSync(path.join(cand, 'current.txt')) && existsSync(path.join(path.resolve(runningDir), 'release.json'))) inst = cand;
+  }
+  return { core, root, install: inst, running: path.basename(path.resolve(runningDir)) };
+}
+
+/** Size, file count and newest change of a folder (or one file). Links and junctions are counted as 0 and never
+ *  followed. Yields to the event loop every `every` entries, so the server keeps answering. */
+export async function measure(p, every = 200) {
+  const out = { bytes: 0, files: 0, newestMs: 0 };
+  let n = 0;
+  const walk = async (q, depth) => {
+    let st; try { st = await lstat(q); } catch { return; }
+    if (++n % every === 0) await tick();
+    out.newestMs = Math.max(out.newestMs, st.mtimeMs);
+    if (st.isSymbolicLink()) return;
+    if (st.isFile()) { out.bytes += st.size; out.files++; return; }
+    if (!st.isDirectory() || depth > 40) return;
+    let names; try { names = await readdir(q); } catch { return; }
+    for (const name of names) await walk(path.join(q, name), depth + 1);
+  };
+  await walk(p, 0);
+  return out;
+}
+
+const fileId = (f) => { try { const s = statSync(f, { bigint: true }); return { size: String(s.size), dev: String(s.dev), ino: String(s.ino), mtimeNs: String(s.mtimeNs) }; } catch { return null; } };
+const dirsIn = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name); } catch { return []; } };
+const qId = (e) => `${String(e.sha256).slice(0, 16)}.${e.target}`;
+const queueItems = (f) => { const j = readJson(f); return Array.isArray(j?.items) ? j.items.filter(isPlain) : []; };
+
+/** What the posting side still needs: ledger entries, queue states, the run names a waiting post belongs to. */
+function postingView(core) {
+  const ledger = readJson(path.join(core, 'posting', 'ledger.json'));
+  const entries = isPlain(ledger?.entries) ? Object.values(ledger.entries).filter(isPlain) : [];
+  const up = queueItems(path.join(core, 'posting', 'upload-queue.json'));
+  const ig = queueItems(path.join(core, 'posting', 'instagram-queue.json'));
+  const pendingIds = new Set([...up, ...ig].filter((i) => i.state !== 'done' && typeof i.id === 'string').map((i) => i.id));
+  const igDone = new Set(ig.filter((i) => i.state === 'done' && typeof i.id === 'string').map((i) => i.id));
+  const pkgRoot = path.join(core, 'posting', 'packages');
+  const runOf = (e) => { if (typeof e.dir !== 'string') return null; const rel = path.relative(pkgRoot, path.resolve(e.dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep)[0].toLowerCase() : null; };
+  const waitingRuns = new Set();
+  for (const e of entries) if ((e.status !== 'uploaded' && e.status !== 'rejected') || pendingIds.has(qId(e))) { const r = runOf(e); if (r) waitingRuns.add(r); }
+  return { entries, pendingIds, igDone, igUsed: ig.length > 0, waitingRuns, pkgRoot, ledgerOk: ledger !== null || !existsSync(path.join(core, 'posting', 'ledger.json')) };
+}
+
+/**
+ * The items of one category with their verdict. ctx: { roots, limits, nowMs }. -> { items: [{ path, root, kind: 'dir'|
+ * 'file', bytes, files, newestMs, id?, reason }], bytes, files }. reason null = safe to remove now.
+ */
+export async function planCategory(id, ctx) {
+  const { roots, limits: L, nowMs } = ctx;
+  const items = [];
+  const add = async (p, root, kind, reason) => { const m = await measure(p, L.yieldEvery); items.push({ path: p, root, kind, ...m, ...(kind === 'file' ? { id: fileId(p) } : {}), reason }); return items[items.length - 1]; };
+  const age = (it, ms, why = 'recent') => { if (!it.reason && nowMs - it.newestMs < ms) it.reason = why; };
+  const runsDir = path.join(roots.core, 'clips', 'runs');
+  if (id === 'runs') {
+    const pv = postingView(roots.core);
+    const keep = readKeepList(roots.core);
+    const up = readJson(path.join(roots.core, 'clips', 'uploads.json'));
+    const rows = Array.isArray(up?.files) ? up.files.filter(isPlain) : null;
+    for (const name of dirsIn(runsDir)) {
+      const ln = name.toLowerCase();
+      const mine = (rows ?? []).filter((r) => typeof r.run === 'string' && r.run.toLowerCase() === ln);
+      const posted = (r) => (Array.isArray(r.posted) && r.posted.length > 0) || r.supersededBy !== undefined || !(typeof r.file === 'string' && path.isAbsolute(r.file) && existsSync(r.file));
+      const reason = keep.all || keep.names.has(ln) ? 'kept-for-labelling'
+        : !pv.ledgerOk || pv.waitingRuns.has(ln) ? 'post-waiting'
+          : !rows || mine.length === 0 ? 'reels-unknown'
+            : mine.some((r) => !posted(r)) ? 'reels-not-posted' : null;
+      age(await add(path.join(runsDir, name), runsDir, 'dir', reason), L.runsMinAgeDays * DAY);
+    }
+  } else if (id === 'intermediates') {
+    const found = [];
+    const walk = (d, depth) => {
+      let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of es) {
+        if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
+        const p = path.join(d, e.name);
+        if (e.isDirectory() && ATTEMPT_RE.test(e.name)) found.push([p, 'dir']);
+        else if (e.isDirectory() && depth < 5) walk(p, depth + 1);
+        else if (e.isFile() && /\.part$/i.test(e.name)) found.push([p, 'file']);
+      }
+    };
+    for (const name of dirsIn(runsDir)) walk(path.join(runsDir, name), 1);
+    for (const [p, kind] of found) age(await add(p, runsDir, kind, null), L.intermediatesMinAgeHours * HOUR);
+  } else if (id === 'packages') {
+    const pv = postingView(roots.core);
+    const seen = new Set();
+    for (const e of pv.entries) {
+      if (typeof e.dir !== 'string' || !path.isAbsolute(e.dir)) continue;
+      const dir = path.resolve(e.dir);
+      if (!inside(lower(dir), lower(pv.pkgRoot)) || seen.has(lower(dir)) || !existsSync(dir)) continue;
+      seen.add(lower(dir));
+      const upAt = Date.parse(e.updatedAt ?? '');
+      const reason = e.status !== 'uploaded' || typeof e.videoId !== 'string' ? 'not-uploaded'
+        : pv.pendingIds.has(qId(e)) ? 'queued'
+          : typeof e.publishAt === 'string' && !(Date.parse(e.publishAt) <= nowMs) ? 'not-published-yet'
+            : pv.igUsed && !pv.igDone.has(qId(e)) ? 'instagram-not-posted'
+              : !(nowMs - upAt >= L.packagesAfterDays * DAY) ? 'recent' : null;
+      await add(dir, pv.pkgRoot, 'dir', reason);
+    }
+  } else if (id === 'versions' || id === 'setup') {
+    const inst = roots.install;
+    if (!inst) return { items, bytes: 0, files: 0, unavailable: true };
+    let names = []; try { names = readdirSync(inst, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { names = []; }
+    if (id === 'versions') {
+      const txt = (f) => { try { return readFileSync(path.join(inst, f), 'utf8').trim(); } catch { return null; } };
+      const current = txt('current.txt'); const previous = txt('previous.txt');
+      if (!current || !VERSION_RE.test(current)) return { items, bytes: 0, files: 0, unavailable: true }; // fail closed
+      for (const n of names.filter((x) => VERSION_RE.test(x))) {
+        const reason = lower(n) === lower(roots.running) ? 'running-version' : n === current ? 'current-version' : n === previous ? 'previous-version' : null;
+        await add(path.join(inst, n), inst, 'dir', reason);
+      }
+    } else {
+      for (const n of names.filter((x) => SETUP_RE.test(x))) age(await add(path.join(inst, n), inst, 'dir', null), L.setupMinAgeHours * HOUR);
+    }
+  } else if (id === 'logs') {
+    const spots = [[path.join(roots.core, 'logs'), 2, () => true], [path.join(roots.root, 'host', 'logs'), 2, () => true], [path.join(roots.core, 'clips'), 0, (n) => /^run-.+\.log$/i.test(n)]];
+    for (const [dir, maxDepth, ok] of spots) {
+      const walk = async (d, depth) => {
+        let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
+        for (const e of es) {
+          if (e.name.startsWith('.') || e.isSymbolicLink()) continue;
+          const p = path.join(d, e.name);
+          if (e.isDirectory() && depth < maxDepth) await walk(p, depth + 1);
+          else if (e.isFile() && LOG_RE.test(e.name) && ok(e.name)) age(await add(p, dir, 'file', null), L.logsOlderThanDays * DAY);
+        }
+      };
+      await walk(dir, 0);
+    }
+  } else if (id === 'caches') {
+    for (const rel of L.caches) { const p = path.join(roots.root, ...rel.split('/')); if (existsSync(p)) await add(p, path.dirname(p), 'dir', null); }
+  } else if (id === 'models') {
+    const p = path.join(roots.root, 'models');
+    if (existsSync(p)) await add(p, roots.root, 'dir', 'needed');
+  }
+  return { items, bytes: items.reduce((s, i) => s + i.bytes, 0), files: items.reduce((s, i) => s + i.files, 0) };
+}
+
+/** Is dir a real folder (no link) inside root by its real path, with no junction in between? -> null or the reason. */
+export function checkDirIn(dir, root) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir) || typeof root !== 'string') return 'outside-folder';
+  if (uncLike(dir) || uncLike(root)) return 'outside-folder';
+  const lex = path.resolve(dir);
+  if (!inside(lower(lex), lower(path.resolve(root)))) return 'outside-folder';
+  let st; try { st = lstatSync(lex); } catch (e) { return e?.code === 'ENOENT' ? 'gone' : 'unreadable'; }
+  if (st.isSymbolicLink()) return 'link';
+  if (!st.isDirectory()) return 'unreadable';
+  let rd; let rr; try { rd = realpathSync.native(lex); rr = realpathSync.native(path.resolve(root)); } catch { return 'unreadable'; }
+  if (!inside(lower(rd), lower(rr))) return 'outside-folder';
+  if (lower(path.relative(rr, rd)) !== lower(path.relative(path.resolve(root), lex))) return 'link';
+  return null;
+}
+
+/** Removes one folder: checks, one rename into <root>\.ujwalam-deleting (refused by Windows while in use), the gate
+ *  right before that rename, then the removal of the held copy. -> { removed, reason? }. */
+export async function removeDir(item, gate) {
+  const why = checkDirIn(item.path, item.root);
+  if (why) return { removed: false, reason: why };
+  let hold; try { hold = holdingDir(item.root); } catch { return { removed: false, reason: 'unreadable' }; }
+  const held = path.join(hold, `${process.pid}-${randomBytes(6).toString('hex')}-${path.basename(item.path)}`);
+  const g = gate ? gate() : null;
+  if (g) return { removed: false, reason: g };
+  try { renameSync(item.path, held); } catch (e) { return { removed: false, reason: e?.code === 'ENOENT' ? 'gone' : IN_USE.has(e?.code) ? 'in-use' : 'unreadable' }; }
+  try { await rm(held, { recursive: true, force: true, maxRetries: 2 }); } catch { /* what is left stays in the holding folder and goes next time */ }
+  try { rmdirSync(hold); } catch { /* not empty: something else is held */ }
+  return { removed: true };
+}
+
+const gb = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(b >= 10 * 1024 ** 3 ? 0 : 1)} GB` : `${Math.max(0, b / 1024 ** 2).toFixed(b < 10 * 1024 ** 2 ? 1 : 0)} MB`);
+export const freedText = (b) => `Freed ${gb(b)}`;
+
+/**
+ * The storage manager. opts: { dataDir, dataRoot?, installRoot?, runningDir?, limits?, json?, log?, now?, liveNow: () =>
+ * bool (sync), status: async () => outputs.status, clipBusy: () => bool, flagOn: () => bool, writeTask?: (dataDir, task) }.
+ * -> { handle, scan, clear, autoTidy, view }.
+ */
+export function createStorage(opts) {
+  const now = opts.now ?? Date.now;
+  const log = opts.log ?? (() => {});
+  const limits = opts.limits ?? loadLimits();
+  const roots = storageRoots(opts);
+  const liveNow = () => { try { return opts.liveNow?.() === true; } catch { return true; } };
+  const clipBusy = () => { try { return opts.clipBusy?.() === true; } catch { return true; } };
+  let last = null; let scanning = null; let clearing = false; let lastClear = null;
+  const plans = new Map(); // category -> Map(path -> item) of the scan the page showed
+
+  async function onAir() {
+    if (liveNow()) return 'live';
+    let st; try { st = await opts.status?.(); } catch { st = null; }
+    if (!isPlain(st)) return 'state-unknown';
+    return statusActive(st) ? 'live' : null;
+  }
+
+  /** Measures every category in the background (off air only). -> the view, or { paused: 'live' }. */
+  function scan() {
+    if (scanning) return scanning;
+    scanning = (async () => {
+      const cats = [];
+      for (const c of CATEGORIES) {
+        if (liveNow()) { log('storage: measuring paused (live)'); return { paused: 'live' }; }
+        const ctx = { roots, limits, nowMs: now() };
+        let p; try { p = await planCategory(c.id, ctx); } catch (e) { p = { items: [], bytes: 0, files: 0, error: String(e?.code ?? 'error') }; }
+        plans.set(c.id, new Map(p.items.map((i) => [lower(i.path), i])));
+        const ok = p.items.filter((i) => !i.reason);
+        const kept = {};
+        for (const i of p.items) if (i.reason) kept[i.reason] = (kept[i.reason] ?? 0) + 1;
+        cats.push({ ...c, bytes: p.bytes, files: p.files, count: p.items.length, removable: { bytes: ok.reduce((s, i) => s + i.bytes, 0), count: ok.length },
+          clearable: CLEARABLE.has(c.id) && !p.unavailable, unavailable: !!p.unavailable, kept, keptText: Object.entries(kept).map(([r, n]) => `${n} ${KEEP_WORDS[r] ?? r}`) });
+      }
+      last = { at: now(), categories: cats };
+      return last;
+    })().finally(() => { scanning = null; });
+    return scanning;
+  }
+
+  function view() {
+    return { on: opts.flagOn ? opts.flagOn() === true : true, live: liveNow(), scanning: !!scanning, clearing, at: last?.at ?? null,
+      total: last ? last.categories.reduce((s, c) => s + c.bytes, 0) : null,
+      removable: last ? last.categories.filter((c) => c.clearable).reduce((s, c) => s + c.removable.bytes, 0) : null,
+      categories: last?.categories ?? [], last: lastClear };
+  }
+
+  /** One category cleared (a click, or the automatic tidy with auto: true). -> [code, body]. */
+  async function clear(id, { auto = false } = {}) {
+    if (!CLEARABLE.has(id)) return [400, { error: 'bad-category', message: 'That kind of data cannot be cleared here.' }];
+    if (clearing) return [409, { error: 'busy', message: 'Another clear is running; try again in a moment.' }];
+    clearing = true;
+    try {
+      const air = await onAir();
+      if (air) return [409, { error: air, message: air === 'live' ? 'Not while you are live or recording. Nothing was removed.' : 'Could not tell whether you are live; nothing was removed.' }];
+      const runSide = id === 'runs' || id === 'intermediates';
+      if (runSide && clipBusy()) return [409, { error: 'clip-job', message: 'A clip job is running or waiting; try again when it is done. Nothing was removed.' }];
+      const seen = auto ? null : plans.get(id) ?? null;
+      const fresh = await planCategory(id, { roots, limits, nowMs: now() });
+      const gate = () => (liveNow() ? 'live' : runSide && clipBusy() ? 'clip-job' : null);
+      let freed = 0; let removed = 0; const kept = {};
+      const keep = (r) => { kept[r] = (kept[r] ?? 0) + 1; };
+      for (const it of fresh.items) {
+        if (it.reason) { keep(it.reason); continue; }
+        const was = seen?.get(lower(it.path));
+        if (seen && (!was || was.reason || was.newestMs !== it.newestMs || was.bytes !== it.bytes)) { keep('changed-since-scan'); continue; }
+        let r;
+        if (it.kind === 'dir') r = await removeDir(it, gate);
+        else {
+          const d = await safeDeleteFile({ file: it.path, folder: it.root, hash: false, expectId: it.id, requireId: true, gate });
+          r = d.deleted ? { removed: true } : { removed: false, reason: d.reason === 'file-in-use' ? 'in-use' : d.reason === 'file-changed-since-clipped' ? 'changed-since-scan' : d.reason };
+          try { rmdirSync(path.join(it.root, HOLD)); } catch { /* not there or not empty */ }
+        }
+        if (r.removed) { removed++; freed += it.bytes; } else { keep(r.reason); if (r.reason === 'live' || r.reason === 'clip-job') break; }
+      }
+      // empty package folders left behind (<packages>\<run>\<kind-sha>) go too
+      if (id === 'packages') for (const run of dirsIn(path.join(roots.core, 'posting', 'packages'))) {
+        const rd = path.join(roots.core, 'posting', 'packages', run);
+        for (const k of dirsIn(rd)) { try { rmdirSync(path.join(rd, k)); } catch { /* not empty */ } }
+        try { rmdirSync(rd); } catch { /* not empty */ }
+      }
+      const at = new Date(now()).toISOString();
+      const message = removed ? `${freedText(freed)} (${CATEGORIES.find((c) => c.id === id).name.toLowerCase()})` : 'Nothing to remove right now.';
+      lastClear = { category: id, removed, freedBytes: freed, kept, auto, at, message };
+      if (removed || !auto) {
+        try { mkdirSync(path.join(roots.core, 'storage'), { recursive: true }); appendFileSync(path.join(roots.core, 'storage', CLEARED_LOG), `${JSON.stringify(lastClear)}\n`); } catch { /* the task line still says so */ }
+      }
+      if (removed && typeof opts.writeTask === 'function') {
+        const ms = now();
+        try { opts.writeTask(roots.core, { id: `storage-${id}-${ms}`, kind: 'clips', category: 'maintenance', title: message, state: 'done', startedAt: ms, updatedAt: ms, note: auto ? 'Automatic tidy (Settings > Storage)' : 'Cleared in Settings > Storage' }); } catch { /* logged */ }
+      }
+      if (removed) log(`storage: ${auto ? 'automatic tidy: ' : ''}${message}, ${removed} item(s)`);
+      plans.delete(id);
+      if (last) { const c = last.categories.find((x) => x.id === id); if (c) { c.bytes = Math.max(0, c.bytes - freed); c.removable = { bytes: Math.max(0, c.removable.bytes - freed), count: Math.max(0, c.removable.count - removed) }; } }
+      return [200, { freedBytes: freed, removed, kept, keptText: Object.entries(kept).map(([r, n]) => `${n} ${KEEP_WORDS[r] ?? r}`), message }];
+    } finally { clearing = false; }
+  }
+
+  /** ST3: the automatic tidy (flag storage-auto-tidy). After a clip job and at start-up, off air: intermediates,
+   *  uploaded packages past afterDays, and old versions once an update has started (current.txt changed since the last
+   *  tidy and the running version is it). -> { ran, results }. */
+  async function autoTidy(why = 'start-up') {
+    if (opts.flagOn && opts.flagOn() !== true) return { ran: false, why: 'flag-off' };
+    if (await onAir()) return { ran: false, why: 'live' };
+    const results = {};
+    if (limits.auto.intermediates && !clipBusy()) results.intermediates = (await clear('intermediates', { auto: true }))[1];
+    if (limits.auto.packages) results.packages = (await clear('packages', { auto: true }))[1];
+    if (limits.auto.versions && roots.install) {
+      const sf = path.join(roots.core, 'storage', TIDY_STATE);
+      let cur = null; try { cur = readFileSync(path.join(roots.install, 'current.txt'), 'utf8').trim(); } catch { cur = null; }
+      const st = readJson(sf);
+      if (cur && cur === roots.running && st?.version && st.version !== cur) results.versions = (await clear('versions', { auto: true }))[1];
+      if (cur) { try { mkdirSync(path.dirname(sf), { recursive: true }); writeFileSync(sf, `${JSON.stringify({ version: cur, at: new Date(now()).toISOString() })}\n`); } catch { /* next time */ } }
+    }
+    log(`storage: automatic tidy after ${why}`);
+    return { ran: true, results };
+  }
+
+  async function handle(method, route, res, body, url = null) {
+    if (route === ROUTE && method === 'GET') {
+      const stale = !last || now() - last.at > limits.staleMs || url?.searchParams?.get('fresh') === '1';
+      if (stale && !scanning && !clearing && !liveNow()) scan().catch(() => {}); // in the background; the page asks again
+      opts.json(res, 200, view());
+      return true;
+    }
+    if (route === CLEAR_ROUTE && method === 'POST') {
+      if (!isPlain(body) || typeof body.category !== 'string' || Object.keys(body).some((k) => k !== 'category')) { opts.json(res, 400, { error: 'bad-params' }); return true; }
+      const [code, out] = await clear(body.category);
+      opts.json(res, code, out);
+      return true;
+    }
+    return false;
+  }
+
+  return { handle, scan, clear, autoTidy, view, roots };
+}

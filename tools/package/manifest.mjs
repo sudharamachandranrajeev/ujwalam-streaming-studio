@@ -75,6 +75,7 @@ export const REPO_FILES = Object.freeze([
   'data/audio/health.json', // audio health watchdog values (launch.mjs loadAudioHealth; D297 proposed)
   'data/guide/tour.json', 'data/guide/hints.json', // tips and tours in the studio window (D294 proposed)
   'data/studio/tasks.json', // task panel: stall warning threshold (2026-11-10)
+  'data/studio/storage.json', // storage manager limits and automatic tidy (services/studio-ui/storage.mjs, D469)
   // F6 live markers (services/event-core/live-markers.mjs): shared ranking rules + live-only values
   'data/clip/ranking.json', 'data/clip/live-markers.json',
   'data/clip/themes/cyberpunk.json', 'data/clip/themes/nuclear-wasteland.json', 'data/clip/themes/hellish-underground.json',

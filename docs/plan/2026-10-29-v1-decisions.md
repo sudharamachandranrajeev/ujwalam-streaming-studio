@@ -3681,3 +3681,35 @@ known only as end-of-stream totals.
 5. Flag `stream-quality` ON by default (user rule: requested features ship ON); switches live.
 6. One-off reader `tools/stream-quality-log.mjs` for a finished host log. Findings for 2026-11-30:
    `docs/evidence/2026-11-30-stream-quality-timeline.md`.
+
+## D469 — Storage manager: Settings > Storage, one-click clears, automatic tidy (2026-12-01)
+
+User request 2026-11-30 ("remove cached data, already processed and useless video / footages"); plan
+`docs/plan/2026-11-30-storage-and-socials-plan.md` ST1-ST4 (approved 2026-11-30).
+
+1. `services/studio-ui/storage.mjs` measures eight kinds of data in the background (async walk that yields every 200
+   entries, never on the studio's GUI thread, off air only; the page polls lightly): clip work folders, unfinished
+   render files (attempt-*, tmp*, *.part), uploaded post copies, old app versions, setup leftovers, old logs, browser
+   layer caches and AI models. Models are shown but never offered.
+2. One click clears one kind (D332). The D405 rules apply: never while live or recording (outputs.status read first,
+   unknown = refused, a synchronous gate again right before each move), run folders and their intermediates never
+   while a clip job runs, waits or is queued, only inside the kind's own folder by real path (junctions and links are
+   never followed), and only what is unchanged since the page measured it. A folder is moved by one rename into a
+   `.ujwalam-deleting` holding folder first (Windows refuses it while a file in it is open: kept as in use); a file goes
+   through `services/common/safe-delete.mjs`. Each clear is logged in `<data>/core/storage/cleared.jsonl` and shown as a
+   task bar line "Freed X GB".
+3. A run folder is offered only when every reel of it in `clips/uploads.json` is posted, superseded or no longer in the
+   clips folder, no post package of it is waiting (posting ledger not uploaded/rejected, upload or Instagram queue
+   not done), it is not on the Keep for labelling list and nothing in it changed for 7 days. A run with no known reels
+   is kept. The footage ledger is used as knowledge only: no category ever contains it, so its rows stay (ST4).
+4. An uploaded post copy is offered when YouTube has it (ledger uploaded with a video id), its publish time passed,
+   nothing is queued for it, it is posted on Instagram when the Instagram queue is in use, and it was uploaded 7+ days
+   ago.
+5. Old app versions and `.setup-*`/`.staging-*` folders live beside the data folder, in the install root: the one
+   exception to "inside the data dir", limited to folders named by the installer's own patterns, directly in the install
+   root that `current.txt` marks. The running version, `current.txt`'s and `previous.txt`'s (rollback) are kept.
+6. Flag `storage-auto-tidy` ON by default (requested feature), inline switch "Tidy storage automatically" on Settings >
+   Storage: after each clip job and at start-up (the recording cleanup's off-air slot, not the 15-minute idle check),
+   clears unfinished render files, uploaded copies past their days, and old versions once an update runs (the version in
+   `current.txt` changed since the last tidy and is the running one). Run folders, logs and caches only on a click.
+7. Limits as data in `data/studio/storage.json` (proposed values, not measured).

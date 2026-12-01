@@ -98,6 +98,7 @@ import { APP_DATA_DIR, alphaBases, alphaFile, buildAlphaProject, prepareAlphaPro
 import { placeholderRoles, rebindPlaceholders } from '../project/rebind-roles.mjs';
 import { upgradeScenes } from '../project/scene-upgrades.mjs';
 import { createRecordClips, isLive, isRecording, pythonIn } from './record-clips.mjs';
+import { STORAGE_FLAG, createStorage } from './storage.mjs';
 import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
@@ -1728,6 +1729,11 @@ export async function main(argv = process.argv.slice(2)) {
           if (r?.ended) qualityTail.reset();
         })().catch(() => {}).finally(() => { qualityBusy = false; });
       };
+      // D469 storage manager for the automatic tidy (the UI server has its own for Settings > Storage).
+      const storageTidy = createStorage({ dataDir, log: (l) => console.log(`[studio] ${l}`),
+        status: async () => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken }).call('outputs.status'); },
+        clipBusy: () => { const s = recordClips?.state?.(); return !!s && (!!s.running || (s.queued?.length ?? 0) > 0); },
+        flagOn: () => flagIsOn(STORAGE_FLAG), writeTask: writeTaskFile });
       recordClips = createRecordClips({ clipRoot: CLIP_ROOT, dataDir, project: alpha ? alphaFile(dataDir) : null, log: (l) => console.log(`[studio] ${l}`), postChain: createPostChain({ dataDir, log: (l) => console.log(`[studio] ${l}`), aiText: true, instagram: true, // D444 IP2: Instagram Reels (flag instagram-autopost; nothing until connected)
  // D443 T2: AI post text after the stream (flags ai-post-text + local-ai-model)
         // The launcher's own profile (2026-11-20): an install keeps it in <install>/data, not beside the version's code,
@@ -1744,6 +1750,9 @@ export async function main(argv = process.argv.slice(2)) {
         // Settings > Clips toggles (settings.json features; flagIsOn reads them first, services/flags):
         // Delete clipped recordings, Long highlights video, BeatDrop montage after each stream.
         cleanupFlag: () => flagIsOn('delete-processed-recordings'), longFlag: () => flagIsOn('long-highlights-video'), beatdropFlag: () => flagIsOn('beatdrop'),
+        // D469 ST3 automatic tidy (Settings > Storage, flag storage-auto-tidy, on by default): unfinished render files,
+        // uploaded post copies past their days and old versions after an update; off air, after each clip job and at start-up.
+        tidy: (why) => storageTidy.autoTidy(why),
         // Codex round 2 (main session): a fresh outputs.status right before each spawn (the same call as the tick's);
         // the clip queue starts the job only when it answers within 1 s that the outputs allow it.
         freshStatus: async () => {

@@ -112,7 +112,7 @@ export function setKeep(dataDir, name, keep) {
   return [...names].sort();
 }
 
-const statusActive = (status) => {
+export const statusActive = (status) => {
   const sinks = Array.isArray(status?.sinks) ? status.sinks : [];
   return sinks.some((s) => (s?.kind === 'stream' || s?.kind === 'record') && ACTIVE.has(s.state));
 };

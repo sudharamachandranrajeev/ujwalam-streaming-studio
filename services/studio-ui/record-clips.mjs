@@ -464,7 +464,7 @@ export const CAPTIONS_SKIPPED = 'Captions skipped: download the speech model in 
 
 export function createRecordClips({ clipRoot, dataDir, project = null, log, spawnFn = spawn, now = Date.now, postChain = null, killTreeFn = killChildTree, liveClipper = null, trainFlag = () => false, resumeHoldMs = 0, captionsModel = speechModelUsable,
   // D403: the recordings folder in use (string or () => string) and the flag check for Delete clipped recordings.
-  recordingsFolder = null, cleanupFlag = () => false, cleanupImpl = runRecordingCleanup,
+  recordingsFolder = null, cleanupFlag = () => false, cleanupImpl = runRecordingCleanup, tidy = null,
   // D406: the flag long-highlights-video (a recording with no clip job waits for its long video while it is on).
   longFlag = () => false,
   // BD7b (D420): the flag beatdrop (a montage after each full clip job; retakes).
@@ -835,8 +835,14 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   const longOnSafe = () => { try { return longFlag() !== false; } catch { return true; } };
   const cleanupSoon = (why) => {
     if (cleaning || stopped || halted || child || liveNow || !lastStatus) return;
-    if (!flagOnSafe()) return;
+    // D469 ST3: the storage manager's automatic tidy runs in the same off-air slot, after the recording cleanup (its own
+    // flag storage-auto-tidy; it checks live, recording and clip jobs itself). Not on the periodic idle check.
+    const tidyNow = typeof tidy === 'function' && why !== 'an idle check';
+    const recOn = flagOnSafe();
+    if (!recOn && !tidyNow) return;
     cleaning = true; lastCleanAt = now();
+    const runTidy = () => (tidyNow ? Promise.resolve().then(() => tidy(why)).catch((e) => log(`clips: storage tidy failed (${String(e?.code ?? e?.message ?? 'error').slice(0, 60)}); nothing more removed`)) : null);
+    if (!recOn) { setImmediate(() => { Promise.resolve(runTidy()).finally(() => { cleaning = false; }); }); return; }
     setImmediate(() => {
       const folder = typeof recordingsFolder === 'function' ? recordingsFolder() : recordingsFolder;
       Promise.resolve(cleanupImpl({ dataDir, folder, flagOn: flagOnSafe(), status: lastStatus, state: { running: current, queued: [...queue], asks: [...asks] }, nowMs: now(), log, writeTask: writeTaskFile, clipperBusy: watching, longOn: longOnSafe(),
@@ -844,6 +850,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         recheck: () => ({ status: lastStatus, state: { running: current, queued: [...queue], asks: [...asks] } }) }))
         .then((r) => { if (r?.deleted?.length) log(`clips: recording cleanup after ${why}: ${r.deleted.length} file(s) deleted`); })
         .catch((e) => log(`clips: recording cleanup failed (${String(e?.code ?? e?.message ?? 'error').slice(0, 60)}); recordings kept`))
+        .then(runTidy)
         .finally(() => { cleaning = false; });
     });
   };

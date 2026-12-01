@@ -1,0 +1,22 @@
+{
+  "$comment": "Storage manager (Settings > Storage, D469; plan docs/plan/2026-11-30-storage-and-socials-plan.md ST1-ST3). Limits for what counts as safe to remove and for the automatic tidy (flag storage-auto-tidy, on by default). Read by services/studio-ui/storage.mjs. runs.minAgeDays: a clip run folder is offered only when nothing in it changed for this long. intermediates.minAgeHours: half-made render files and failed attempts older than this. packages.afterDays: an uploaded post copy is removed this many days after its upload. logs.olderThanDays: log files older than this. setupLeftovers.minAgeHours: installer unpack folders older than this. versions.keepPrevious: app versions kept besides the running one (the rollback one). caches: folders under the data root that rebuild themselves. scan.staleMinutes: sizes older than this are measured again when the page asks. auto: what the automatic tidy clears after each clip job and at start-up (off air only). Values are proposed, not measured.",
+  "version": 1,
+  "runs": { "minAgeDays": 7 },
+  "intermediates": { "minAgeHours": 6 },
+  "packages": { "afterDays": 7 },
+  "logs": { "olderThanDays": 14 },
+  "setupLeftovers": { "minAgeHours": 24 },
+  "versions": { "keepPrevious": 1 },
+  "caches": [
+    "host/obs-config/obs-browser/Cache",
+    "host/obs-config/obs-browser/Code Cache",
+    "host/obs-config/obs-browser/GPUCache",
+    "host/obs-config/obs-browser/ShaderCache",
+    "host/obs-config/obs-browser/GrShaderCache",
+    "host/obs-config/obs-browser/DawnGraphiteCache",
+    "host/obs-config/obs-browser/DawnWebGPUCache",
+    "host/obs-config/obs-browser/GraphiteDawnCache"
+  ],
+  "scan": { "staleMinutes": 30, "yieldEvery": 200 },
+  "auto": { "intermediates": true, "packages": true, "versions": true }
+}

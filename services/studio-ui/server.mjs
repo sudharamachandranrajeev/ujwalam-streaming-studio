@@ -89,6 +89,7 @@ import { createYoutubeControl, setLive as setYtLive } from '../platform-connect/
 import { GET_ROUTES as YT_GET_ROUTES, POST_ROUTES as YT_POST_ROUTES, createYoutubeRoutes } from './youtube-routes.mjs';
 import { createSetupUpdate } from './setup-update.mjs';
 import { createDownloads, FLAG as DOWNLOADS_FLAG } from './downloads.mjs';
+import { STORAGE_FLAG, createStorage } from './storage.mjs';
 import { connectRow as instagramRow, createUseWatcher as createInstagramWatcher, freshnessText as instagramText, keyFreshness as instagramFreshness, loadAddon as instagramAddon, noteKeyStarted as instagramStarted } from '../outputs/instagram.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG, createSettingsRoutes } from './settings-routes.mjs';
 import { createYoutubePresets } from './youtube-presets.mjs';
@@ -1728,6 +1729,17 @@ export function createStudioServer(opts) {
     hostStatus: opts.downloads?.hostStatus ?? (() => host.call('host.status', {})),
   }) : null;
 
+  // Storage manager (ST1-ST3, D469): Settings > Storage sizes per kind of data and one-click clears, never while live or
+  // recording or (run folders) while a clip job runs. opts.storage = { installRoot, runningDir, limits, status } are test seams.
+  const storage = typeof opts.dataDir === 'string' ? createStorage({
+    json, log, now, dataDir: opts.dataDir, ...(opts.storage ?? {}),
+    liveNow: () => live === true,
+    status: opts.storage?.status ?? (() => host.call('outputs.status', {})),
+    clipBusy: () => { const s = clipStatus(); return !!s && s.state !== 'idle'; },
+    flagOn: () => !flags || !flags.ids().includes(STORAGE_FLAG) || flags.isOn(STORAGE_FLAG),
+    writeTask: writeTaskFile,
+  }) : null;
+
   async function handleCoreOutcome(r, summary) {
     // r: { verdict, reason, confirm?, dispatch? } from the event core. The page gets verdict/reason and, when the core
     // asks for an approval (a rule / remote / system write), a pending id for one Allow click. confirmId and actionHash
@@ -1811,6 +1823,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/youtube/events') return ytEventsRoute(req, res, route, null); // D386
     if (req.method === 'GET' && await setupUpdate.handle('GET', route, res, url)) return undefined; // Update available (2026-11-18)
     if (req.method === 'GET' && downloads && await downloads.handle('GET', route, res, null)) return undefined; // download manager (2026-11-19)
+    if (req.method === 'GET' && storage && await storage.handle('GET', route, res, null, url)) return undefined; // storage manager (D469)
     if (req.method === 'GET' && await ytPresets.handle('GET', route, null, res)) return undefined; // D388
     if (req.method === 'GET' && await goLive.handle('GET', route, null, res, url)) return undefined; // D389
     if (req.method === 'GET' && YT_GET_ROUTES.includes(route)) return ytRoutes.handle(req, res, route, null, url); // D388
@@ -2174,6 +2187,7 @@ export function createStudioServer(opts) {
     if (route === '/ui/api/youtube/templates' || route === '/ui/api/youtube/event/set' || route === '/ui/api/youtube/event/auto') return ytEventsRoute(req, res, route, body); // D386, D388
     if (await setupUpdate.handle('POST', route, res, null)) return undefined; // Update available (2026-11-18)
     if (downloads && await downloads.handle('POST', route, res, body)) return undefined; // download manager (2026-11-19)
+    if (storage && await storage.handle('POST', route, res, body)) return undefined; // storage manager (D469)
     if (await ytPresets.handle('POST', route, body, res)) return undefined; // D388
     if (await goLive.handle('POST', route, body, res, null)) return undefined; // D389
     if (YT_POST_ROUTES.includes(route)) return ytRoutes.handle(req, res, route, body, null); // D388
