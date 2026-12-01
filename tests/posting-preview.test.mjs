@@ -251,6 +251,6 @@ describe('templates vs limits.json', () => {
     const T = JSON.parse(JSON.stringify(templates)); T.targets['youtube-shorts'].kinds['won-reel'].title = 'a <b> c';
     assert.equal(checkLimits(renderUploadPost({ templates: T, target: 'youtube-shorts', kind: 'won-reel', profile: PROFILE, ...ctx }), limits).ok, false);
     const bare = renderUploadPost({ templates, target: 'youtube-shorts', kind: 'montage', profile: {}, ...ctx });
-    assert.deepEqual(bare.unresolved, ['handles.youtube', 'links.discord']);
+    assert.deepEqual(bare.unresolved, ['handles.youtube']);
   });
 });

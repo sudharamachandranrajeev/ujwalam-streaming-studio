@@ -25,7 +25,7 @@ test('library: every platform kind has titles, captions and a core hashtag rule;
 test('draft: hook title, caption, CTA, live lines, 3-4 hashtags with the core ones first', () => {
   const d = reachDraft(base);
   assert.ok(d.title.length > 5 && !/\{/.test(d.title + d.description));
-  assert.ok(d.description.includes('Live on YT-HANDLE') && d.description.includes('Community: COMMUNITY-LINK'));
+  assert.ok(d.description.includes('Live on YT-HANDLE') && d.description.includes('YouTube YT-HANDLE · Twitch TW-HANDLE') && !d.description.includes('Community'));
   assert.deepEqual(d.hashtags.slice(0, 3), ['#Shorts', '#Game1', '#Montage']);
   assert.ok(d.hashtags.length >= 3 && d.hashtags.length <= 4);
   assert.deepEqual(reachDraft(base), d, 'same seed, same text');

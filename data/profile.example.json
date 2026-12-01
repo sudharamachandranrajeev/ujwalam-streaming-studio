@@ -46,7 +46,8 @@
   "handles": {
     "twitch": "<twitch-handle>",
     "youtube": "<youtube-handle>",
-    "kick": "<kick-handle>"
+    "kick": "<kick-handle>",
+    "facebook": "<facebook-page-handle>"
   },
   "links": {
     "discord": "<discord-link>",

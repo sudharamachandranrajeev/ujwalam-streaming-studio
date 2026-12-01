@@ -32,7 +32,7 @@ import { cleanFacts, createTextHistory, creditMissing, draftText, folderTrackRes
 import { applyTextPrefs, readPrefs } from './post-prefs.mjs';
 import { keepsParts } from './ai-text-check.mjs';
 import { dropTemplateLead, gameHashtags, gameLines, gamePost, gameTags, gameTitleTags, resolveGame } from './game-text.mjs';
-import { keepsDraftTitle, reachDraft } from './reach-text.mjs';
+import { keepsDraftTitle, reachDraft, socialsLine } from './reach-text.mjs';
 import { makeHookCover } from './ai-cover.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -126,7 +126,9 @@ export function cleanProfile(p) {
 
 /** Fills {date} and {n}, then profile placeholders. Unresolved ones stay literal and are returned in `missing`. */
 export function renderText(tpl, { profile, n, date }, missing) {
-  const s = tpl.replace(/\{(date|n)\}/g, (_m, k) => String(k === 'n' ? n : date));
+  const social = socialsLine(profile ?? {}); // SM17: no handle set = the {socials} line goes, never left literal
+  const s = tpl.replace(/\{(date|n)\}/g, (_m, k) => String(k === 'n' ? n : date))
+    .split('\n').map((l) => l.replace(/\{socials\}/g, social)).filter((l, i, a) => !(a.length > 1 && !l.trim() && /\{socials\}/.test(tpl.split('\n')[i] ?? ''))).join('\n');
   return resolveString(s, profile ?? {}, missing, false);
 }
 

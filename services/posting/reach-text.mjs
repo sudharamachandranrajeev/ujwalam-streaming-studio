@@ -19,6 +19,15 @@ export function loadLibrary(file = LIBRARY_FILE) {
   try { const j = JSON.parse(readFileSync(file, 'utf8')); return isPlain(j?.platforms) ? j : null; } catch { return null; }
 }
 
+// SM17 (user, 2026-12-01): the socials line replaces the "Community:" line in every post text. Order fixed; a platform
+// whose handle is not set is left out, and no handle at all gives '' (the line is dropped).
+const SOCIALS = Object.freeze([['youtube', 'YouTube'], ['twitch', 'Twitch'], ['kick', 'Kick'], ['facebook', 'Facebook']]);
+export function socialsLine(profile = {}) {
+  const h = isPlain(profile?.handles) ? profile.handles : {};
+  return SOCIALS.filter(([k]) => typeof h[k] === 'string' && h[k].trim() && !/^<.*>$/.test(h[k].trim()))
+    .map(([k, label]) => `${label} ${h[k].trim()}`).join(' · ');
+}
+
 /** Slot values for one clip. Missing = undefined (the line is not used). */
 export function slotValues({ facts = {}, game = null, mode = null, profile = {} }) {
   const modeName = typeof mode === 'string' && mode.trim() ? (game?.modeNames?.[mode.trim()] ?? mode.trim()) : null;
@@ -28,7 +37,7 @@ export function slotValues({ facts = {}, game = null, mode = null, profile = {} 
   return {
     game: game?.short, gameFull: game?.name, kills: facts.kills, killsText: facts.killsText, result: facts.result,
     weapon: facts.weapon, map: facts.map, mode: modeName ?? undefined, streamer: h.twitch ?? h.youtube, channel: h.youtube ?? h.twitch,
-    community: l.discord, gameTag: gh[0], gameTag2: gh[1],
+    socials: socialsLine(profile) || undefined, gameTag: gh[0], gameTag2: gh[1],
   };
 }
 const fill = (line, v) => {

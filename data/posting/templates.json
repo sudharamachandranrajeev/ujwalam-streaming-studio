@@ -29,19 +29,19 @@
   "targets": {
     "youtube-shorts": {
       "title": "Stream highlight {n} ({date})",
-      "description": "Highlight {n} from the stream on {date}.\n\nLive on {handles.youtube}\nCommunity: {links.discord}",
+      "description": "Highlight {n} from the stream on {date}.\n\nLive on {handles.youtube}\n{socials}",
       "tags": ["gaming", "highlights", "stream"],
       "hashtags": ["#Shorts", "#gaming"],
       "kinds": {
         "montage": {
           "title": "Stream kill montage {n} ({date})",
-          "description": "Kill montage {n} from the stream on {date}.\n\nLive on {handles.youtube}\nCommunity: {links.discord}",
+          "description": "Kill montage {n} from the stream on {date}.\n\nLive on {handles.youtube}\n{socials}",
           "tags": ["gaming", "montage", "stream"],
           "hashtags": ["#Shorts", "#montage"]
         },
         "won-reel": {
           "title": "Stream victory reel {n} ({date})",
-          "description": "Victory reel {n} from the stream on {date}.\n\nLive on {handles.youtube}\nCommunity: {links.discord}",
+          "description": "Victory reel {n} from the stream on {date}.\n\nLive on {handles.youtube}\n{socials}",
           "tags": ["gaming", "victory", "stream"],
           "hashtags": ["#Shorts", "#victory"]
         }
@@ -50,25 +50,25 @@
     "youtube-video": {
       "uploadsOnly": true,
       "title": "Stream highlight {n} ({date})",
-      "description": "Highlight {n} from the stream on {date}.\n\nLive on {handles.youtube}\nCommunity: {links.discord}",
+      "description": "Highlight {n} from the stream on {date}.\n\nLive on {handles.youtube}\n{socials}",
       "tags": ["gaming", "highlights", "stream"],
       "hashtags": ["#gaming"],
       "kinds": {
         "montage": {
           "title": "Stream kill montage {n} ({date})",
-          "description": "Kill montage {n} from the stream on {date}.\n\nLive on {handles.youtube}\nCommunity: {links.discord}",
+          "description": "Kill montage {n} from the stream on {date}.\n\nLive on {handles.youtube}\n{socials}",
           "tags": ["gaming", "montage", "stream"],
           "hashtags": ["#montage"]
         },
         "won-reel": {
           "title": "Stream victory reel {n} ({date})",
-          "description": "Victory reel {n} from the stream on {date}.\n\nLive on {handles.youtube}\nCommunity: {links.discord}",
+          "description": "Victory reel {n} from the stream on {date}.\n\nLive on {handles.youtube}\n{socials}",
           "tags": ["gaming", "victory", "stream"],
           "hashtags": ["#victory"]
         },
         "long-highlights": {
           "title": "Stream highlights ({date})",
-          "description": "The best moments of the stream on {date}: kills, streaks and wins in the order they happened.\n\nLive on {handles.youtube}\nCommunity: {links.discord}",
+          "description": "The best moments of the stream on {date}: kills, streaks and wins in the order they happened.\n\nLive on {handles.youtube}\n{socials}",
           "tags": ["gaming", "highlights", "stream", "full highlights"],
           "hashtags": ["#gaming", "#highlights"]
         }
@@ -82,7 +82,7 @@
     },
     "instagram-reels": {
       "title": "Stream highlight {n}",
-      "description": "Stream highlight {n} ({date}).\nLive on {handles.twitch}\nCommunity: {links.discord}",
+      "description": "Stream highlight {n} ({date}).\nLive on {handles.twitch}\n{socials}",
       "tags": ["gaming", "highlights"],
       "hashtags": ["#gaming", "#streamer", "#reels"]
     }

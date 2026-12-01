@@ -151,7 +151,7 @@ describe('packager', { skip }, () => {
     assert.equal(post.source.startSec, 10);
     assert.equal(post.cover.atSec, 1);
     assert.match(post.description, /@yt-handle-x/);
-    assert.match(post.description, /invite-x/);
+    assert.match(post.description, /Twitch tw-handle-x/);
     assert.deepEqual(post.unresolved, []);
     assert.equal(post.limits.status, 'verified');
     assert.ok(post.limits.checks.some((c) => c.field === 'description' && c.unit === 'utf8-bytes'));
