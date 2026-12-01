@@ -3718,3 +3718,10 @@ User request 2026-11-30 ("remove cached data, already processed and useless vide
    Instagram queue is in use, Instagram has it done (the packages rule). The reel's sha256 is streamed in the background
    scan and cached by path, size and change time. A ledger or queue file that is there but cannot be read keeps every
    run folder (fail closed).
+9. Follow-up (2026-12-01): `tools/tidy-project.mjs` (plan item 5), `--dry-run` by default, `--apply` to remove. Removes
+   agent worktrees under `.claude/worktrees` that are clean (tracked files) and merged by patch content (`git cherry`
+   has no "+"), after removing every junction/symlink inside without following it, through `git worktree remove`
+   (a worktree with untracked files is then left and reported); non-git leftover folders there; `out/host/tests`; and
+   `out/dist` except the newest release and `Ujwalam-Setup.exe(.sha256)`. Never legacy/, node_modules, data/, .git or
+   anything outside the repo by real path. Refuses while a full CI (a node process running tools/ci.mjs) or any process
+   under the installed app folder runs, or when the process list cannot be read. Dry run 2026-12-01: 3.35 GB.
