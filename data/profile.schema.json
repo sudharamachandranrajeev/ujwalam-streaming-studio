@@ -67,7 +67,8 @@
       "properties": {
         "twitch": { "type": "string" },
         "youtube": { "type": "string" },
-        "kick": { "type": "string" }
+        "kick": { "type": "string" },
+        "facebook": { "type": "string" }
       }
     },
     "bots": {
