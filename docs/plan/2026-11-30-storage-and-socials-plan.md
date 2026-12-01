@@ -1,4 +1,4 @@
-# Storage manager and socials manager additions, 2026-11-30 (approved by the user, 2026-11-30)
+# Storage manager and socials manager additions, 2026-11-30 (proposed)
 
 User, 2026-11-30: "the size of Ujwalam in installed and project is getting higher. Add a feature inside Ujwalam to
 remove cached data, already processed and useless video / footages if any. run a storage optimisation in the Ujwalam
@@ -126,27 +126,19 @@ fires `fxChanged` again even when fx is already plain. Logged GUI blocks (2026-1
 Risks: a property left on the wrong signal shows stale colours (test every theme in all three modes); stream/encode
 priority is never touched (UI only).
 
-## User answers 2026-11-30 (after approval)
-
-- Reels a day: "8 - 10 reels a day" (replaces the SM6 trial). Open: gap and window (2 h over 08:00-02:00 as a start,
-  then the audience's online hours from Insights; or 3 h around the clock). Supply-limited by the 6h no-repeat rule.
-- Story sources: "official codm and other leakers and other codm news and other mobile gaming and pc gaming news, memes,
-  gameplays - with credits of course and let them know that the user is supporting them as well". Open: reposting
-  others' media is copyright infringement even with credit, and hurts the originality score; proposed safe version:
-  text-card stories in the user's words with "via @source" credit; media only where the owner's terms allow.
-- Resharing: "automatic sharing required". Instagram's API has no reshare of others' stories; unofficial automation
-  breaks Instagram's terms (ban risk) and is not built. Proposed safe automatic version: when an account mentions the
-  user in its story, the mention notice (messaging API, UNVERIFIED) is reposted to the user's story with credit.
-  Unsolicited "supporting you" messages or tags are not built (spam rules; the API cannot message people first).
-
-- Window (user, 2026-11-30): "can be posted around the clock. when posting use hashtags for reaching maximum countries.
-  at the time posting the country or section of the world which has most viewers and awake should be targeted".
-  SM16: 8-10 reels a day around the clock (about 2.4-3 h apart). Each slot targets the region that is awake and holds
-  the most of the user's viewers at that hour: audience country/city split and online hours from Instagram Insights
-  (follower demographics need 100+ followers: UNVERIFIED), refreshed weekly; until read, a data table of time zones.
-  Caption language/hashtags chosen per target region (a few relevant tags, not dozens; hashtag counts as data,
-  status proposed); the post time itself cannot be geo-targeted by the API, so targeting = timing + text.
-  Done when: slot-to-region tests on synthetic Insights; tag set per region from data.
-
 Order: after Phase 1 (lag) and the 1.0 must-haves; ST1-ST3 and the project tidy first (disk space is a live risk:
 recordings need about 7.5 GB an hour).
+
+## User answers 2026-12-01
+
+- SM16 reworded (user: "don't need to target country, when posting is scheduled use normal common sense to see which
+  part of the world is awake and gets more views and use hashtags and description reach"): no per-country targeting.
+  Each slot is weighted to the hours when the big gaming-audience regions are awake (data table of regions and waking
+  hours, status proposed); hashtags and description written for reach, not per country.
+- SM17 "Community: {community}" line removed from every post text (user: useless). Replaced by a socials line:
+  YouTube, Twitch, Kick and Facebook (`handles.facebook` added to the profile template; a missing handle drops only
+  its own entry). Files: `data/posting/post-text-library.json`, `data/posting/templates.json`,
+  `services/posting/reach-text.mjs` slotValues. Done when: no post text contains "Community:"; socials line tests.
+- SM13/SM14 resolved: "add option to add safe instagram pages in scheduling manager and I can manually add and update
+  over time". Scheduling manager gets a "Safe pages" list (add, edit, remove; stored in local data only, never
+  committed). Only listed pages are used for credited news/meme story cards and mention reshares.
