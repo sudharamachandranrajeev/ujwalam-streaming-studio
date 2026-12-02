@@ -5,10 +5,12 @@
 // is a 127.0.0.1 RTMP listener, the recordings go to local files).
 //
 //   node tools/soak/smooth-check.mjs --setup <stream-setup.json> --project <project.json> [--minutes 10] [--label x]
-//        [--merge-looks] [--multipass disabled|qres] [--preset p1..p7] [--work-dir DIR] [--out result.json] [--wait]
+//        [--merge-looks] [--devices] [--multipass disabled|qres] [--preset p1..p7] [--work-dir DIR] [--out result.json] [--wait]
 //
 // --setup: a Settings > Stream file (its plan is made with toPlan, as at Go live). --project: a copy of a real project
 // (keep it in a scratch folder: it holds private names; it is never written by this tool, the run uses its own copy).
+// --devices: the host opens the project's real devices (capture card, facecam, mic); only on the user's go, outputs
+// stay loopback.
 // --merge-looks: the project copy gets "Merge look copies into one scene" (services/project/look-merge.mjs) first.
 // Nothing scripted happens during the run (no chat, effects or scene switches): it measures the steady cost.
 // Result (JSON, no paths): render-lagged and encode-skipped frames as counts and % (host.status render totals and each
@@ -35,14 +37,14 @@ export function parseArgs(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
-    if (['merge-looks', 'wait'].includes(k)) o[k] = true; else o[k] = argv[++i];
+    if (['merge-looks', 'wait', 'devices'].includes(k)) o[k] = true; else o[k] = argv[++i];
   }
   if (!o.setup || !o.project) throw new Error('--setup and --project are needed');
   const minutes = Number(o.minutes ?? 10);
   if (!(minutes >= 0.5 && minutes <= 600)) throw new Error('--minutes must be 0.5..600');
   if (o.multipass !== undefined && !['disabled', 'qres', 'fullres'].includes(o.multipass)) throw new Error('--multipass must be disabled, qres or fullres');
   if (o.preset !== undefined && !/^p[1-7]$/.test(o.preset)) throw new Error('--preset must be p1..p7');
-  return { multipass: o.multipass ?? null, preset: o.preset ?? null, setup: path.resolve(o.setup), project: path.resolve(o.project), minutes, label: o.label ?? 'run', mergeLooks: !!o['merge-looks'], wait: !!o.wait,
+  return { multipass: o.multipass ?? null, preset: o.preset ?? null, setup: path.resolve(o.setup), project: path.resolve(o.project), minutes, label: o.label ?? 'run', mergeLooks: !!o['merge-looks'], wait: !!o.wait, devices: !!o.devices,
     workDir: o['work-dir'] ? path.resolve(o['work-dir']) : null, out: o.out ? path.resolve(o.out) : null };
 }
 
@@ -82,7 +84,7 @@ export async function main(argv = process.argv.slice(2)) {
   const recordingsDir = path.join(workDir, 'media', 'recordings');
   const feedbackDir = path.join(workDir, 'media', 'feedback');
   for (const d of [coreDir, hostData, recvDir, recordingsDir, feedbackDir]) mkdirSync(d, { recursive: true });
-  const result = { label: a.label, minutes: a.minutes, startedAt: new Date().toISOString(), checks: [] };
+  const result = { label: a.label, minutes: a.minutes, devices: a.devices === true, startedAt: new Date().toISOString(), checks: [] };
   const check = (name, pass, detail) => { result.checks.push({ name, pass: !!pass, ...(detail === undefined ? {} : { detail }) }); log(pass ? 'PASS' : 'FAIL', name, detail === undefined ? '' : JSON.stringify(detail)); };
   if (!preflight({ log, check })) return 4;
 
@@ -103,7 +105,7 @@ export async function main(argv = process.argv.slice(2)) {
   // --multipass / --preset: the encoder settings of every NVENC rung for this run (the before/after measurements)
   for (const e of live.config.encoders) if (e.encoder === 'nvenc') e.encoderOptions = { ...e.encoderOptions, ...(a.multipass ? { multipass: a.multipass } : {}), ...(a.preset ? { preset: a.preset } : {}) };
   result.encoders = live.config.encoders.map((e) => ({ id: e.id, w: e.w, h: e.h, fps: e.fps, kbps: e.bitrate, options: e.encoderOptions ?? null }));
-  const st = await startStack({ runDir, coreDir, hostData, recvDir, recordingsDir, feedbackDir, log, check, profile: path.join(process.cwd(), 'data', 'profile.local.json'), segmentSec: 600, segmentWrap: 0, live, projectFile });
+  const st = await startStack({ runDir, coreDir, hostData, recvDir, recordingsDir, feedbackDir, log, check, profile: path.join(process.cwd(), 'data', 'profile.local.json'), segmentSec: 600, segmentWrap: 0, live, projectFile, devices: a.devices === true });
   if (!st) { result.notes = ['the stack did not start']; return finish(1); }
   const { c } = st;
   result.planEncoders = st.params.encoders?.map((e) => e.id) ?? null;

@@ -35,7 +35,7 @@ Not changed:
 
 Full CI was not run (coordinator's instruction).
 
-## One-hour loopback test: TO RUN (needs the user's devices; not run)
+## One-hour loopback test: run D PASSED 2026-12-01 (see the result below; runs A-C not run)
 
 Rules: `node tools/live-check.mjs` says off air; the installed app is closed (checked by its install path); outputs go
 to local RTMP loopback sinks only (never a real platform); `UJWALAM_DATA_ROOT` points at a test data folder holding a
@@ -81,3 +81,30 @@ Report: `docs/evidence/2026-12-01-live-soak-60min-2209.md`.
   (`tests/live-soak.test.mjs`, fails on the old code). The run's recordings were deleted with the run, so they are
   UNVERIFIED for this run.
 - Still to run: the loopback with the real scene and devices (above), which this soak does not replace.
+
+## One-hour loopback with the real scene and devices: run D PASS (2026-12-01 23:24 - 00:27 UTC)
+
+User's go ("capture card and face cam free"). Command: `node tools/soak/smooth-check.mjs --setup <copy of the
+user's stream-setup.json> --project <copy of the user's project> --minutes 60 --merge-looks --devices` (copies in the
+local scratch folder; the user's own files untouched). alpha.56 code = the shipped D470 state (run D). New harness
+switch `--devices` (`tools/soak/stack.mjs`): the host gets `--allow-devices` and the project's devices are listed and
+bound as at a real start; the check reads "devices on (asked for), real targets off". Every output loopback.
+
+| Measure | Result | Target |
+|---|---|---|
+| Look copies merged on the copy | 4 removed: 1 scene, 29 layers, 16 browser layers | |
+| Layers not built | 0 (capture card, facecam, mic, game audio all opened) | |
+| Render-lagged | 23 of 216 100 (0.01 %), average frame time 1.38 ms | < 1 % |
+| Encoder-skipped | YouTube H 0.01 %, YouTube V 0.02 %, Twitch 0.01 %, Kick 0.01 %, recordings 0.01 / 0.02 % | < 1 % each |
+| Dropped | 0 on every sink | |
+| Received streams | every probe 60 fps at the planned size | |
+| Media audio restart / audio lagging lines | 0 | 0 |
+| GPU | max 38 %, avg 31 %; NVENC avg 80 %; VRAM max 2 336 MB; 3 sessions | |
+| Browser processes | 21 (live: 451 MB private) | |
+
+Before (the user's streams of 28-30 Nov, same project with the 4 look copies): 7-15 % render lag. Run D: 0.01 %.
+
+Not done, so not claimed: runs A-C (the per-fix split, so how much each fix gave is UNVERIFIED); the scripted
+scene switches and replay saves of the procedure (smooth-check measures the steady cost; the scripted soak covered
+switches and saves on synthetic input); a real platform (that is the next real stream). The NVENC load of 80 % with
+the user's 1440p 34 Mbps YouTube rung leaves limited room for more encoders.

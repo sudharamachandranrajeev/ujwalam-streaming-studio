@@ -7,7 +7,8 @@
 //   await st.teardown();
 //
 // What runs: mock Streamer.bot (127.0.0.1), the event core (`services/event-core/cli.mjs serve --url <mock>`) with the
-// launcher's own environment, ujwalam-host in alpha mode with UJWALAM_HEADLESS=1 (no window), no --allow-devices, no
+// launcher's own environment, ujwalam-host in alpha mode with UJWALAM_HEADLESS=1 (no window), no --allow-devices (unless
+// opts.devices: a run with the user's real devices), no
 // --allow-live, hotkeys off, and an outputs plan whose every stream target is a 127.0.0.1 RTMP listener (ffmpeg
 // -listen 1, segmented .mkv), the alpha project, and the studio UI server (logged in with the one-time launch key).
 // root: where the Node services, the overlay child and data/ come from (default: this repo). The live soak passes a
@@ -263,7 +264,7 @@ export async function startStack(opts) {
   writeFileSync(paramsFile, JSON.stringify(params, null, 2));
   const hostLog = openHostLog(path.join(coreDir, 'logs'));
   st.hostLogFile = hostLog.file;
-  host = track(spawn(hostCfg.exe, [...spec.argv, '--outputs', paramsFile], { stdio: ['ignore', hostLog.fd, hostLog.fd], windowsHide: true, env: { ...process.env, ...spec.env, UJWALAM_HEADLESS: '1', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_HOST_MARKERS_TOKEN: hostMarkersToken, UJWALAM_HOST_DISCOVERY: hostDiscovery } }));
+  host = track(spawn(hostCfg.exe, [...spec.argv, ...(opts.devices === true ? ['--allow-devices'] : []), '--outputs', paramsFile], { stdio: ['ignore', hostLog.fd, hostLog.fd], windowsHide: true, env: { ...process.env, ...spec.env, UJWALAM_HEADLESS: '1', UJWALAM_HOST_TOKEN: hostToken, UJWALAM_HOST_MARKERS_TOKEN: hostMarkersToken, UJWALAM_HOST_DISCOVERY: hostDiscovery } }));
   st.host = host;
   host.once('exit', (c) => { st.hostExit = c; });
   const disc = await waitForDiscovery(hostDiscovery, host);
@@ -272,11 +273,14 @@ export async function startStack(opts) {
   st.c = c;
   const info = await c.call('host.info');
   st.hostInfo = { obsVersion: info.obsVersion, adapter: info.adapter, allowDevices: info.flags?.allowDevices, allowLive: info.flags?.allowLive, disabledModules: info.disabledModules };
-  check('host: devices off, real targets off', info.flags?.allowDevices === false && info.flags?.allowLive !== true);
+  // opts.devices (smooth-check --devices, 2026-12-01): the user's capture card, facecam and mic are opened, for a loopback
+  // run with the real devices on the user's go; real targets stay off either way.
+  if (opts.devices === true) check('host: devices on (asked for), real targets off', info.flags?.allowDevices === true && info.flags?.allowLive !== true);
+  else check('host: devices off, real targets off', info.flags?.allowDevices === false && info.flags?.allowLive !== true);
   const profile = opts.profile !== undefined ? opts.profile : (existsSync(path.join(REPO, 'data', 'profile.local.json')) ? path.join(REPO, 'data', 'profile.local.json') : path.join(runDir, 'no-profile.json'));
   // opts.projectFile: a copy of a real project (scratch only) used as the alpha project of this run (D454)
   if (opts.projectFile) { mkdirSync(path.join(coreDir, 'projects'), { recursive: true }); copyFileSync(opts.projectFile, path.join(coreDir, 'projects', 'alpha.project.json')); }
-  await alphaProject({ client: c, dataDir: coreDir, args: { profile }, hostCfg });
+  await alphaProject({ client: c, dataDir: coreDir, args: { profile, ...(opts.devices === true ? { 'allow-devices': true } : {}) }, hostCfg }); // devices: listed and bound as at a real start
   await alphaStatus(c);
   const ost = await c.call('outputs.status');
   check('every stream sink is a loopback target', ost.sinks.filter((s) => s.kind === 'stream').every((s) => s.target === 'loopback'), ost.sinks.map((s) => `${s.id}:${s.kind}:${s.target ?? s.container ?? ''}`));
