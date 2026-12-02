@@ -171,7 +171,10 @@ struct Ver {
 	std::wstring text;
 };
 
-// "X.Y.Z-alpha.N" (the shape Install-Ujwalam.ps1 accepts).
+// A release ("X.Y.Z", from 1.0.0 on) ranks after every alpha of the same X.Y.Z (services/common/version.mjs).
+constexpr int kReleaseN = 0x7fffffff;
+
+// "X.Y.Z" or "X.Y.Z-alpha.N" (the shapes Install-Ujwalam.ps1 accepts).
 Ver parseVer(const std::wstring &s)
 {
 	Ver v;
@@ -192,15 +195,19 @@ Ver parseVer(const std::wstring &s)
 		} else
 			p = q;
 	}
-	if (s.compare(p, 7, L"-alpha.") != 0)
-		return v;
-	p += 7;
-	size_t q = p;
-	while (q < s.size() && iswdigit(s[q]))
-		q++;
-	if (q == p || q != s.size() || q - p > 6)
-		return v;
-	parts[3] = _wtoi(s.substr(p).c_str());
+	if (p == s.size()) {
+		parts[3] = kReleaseN;
+	} else {
+		if (s.compare(p, 7, L"-alpha.") != 0)
+			return v;
+		p += 7;
+		size_t q = p;
+		while (q < s.size() && iswdigit(s[q]))
+			q++;
+		if (q == p || q != s.size() || q - p > 6)
+			return v;
+		parts[3] = _wtoi(s.substr(p).c_str());
+	}
 	v.a = parts[0];
 	v.b = parts[1];
 	v.c = parts[2];
@@ -826,9 +833,14 @@ int doRollback()
 		return 24;
 	}
 	step(L"Going back to " + s.prev.text);
-	std::wstring script = s.root + L"\\" + s.cur.text + L"\\Install-Ujwalam.ps1";
+	// The newer version's script first (1.0 plan Phase 7): an alpha's Install-Ujwalam.ps1 does not read a release
+	// version such as "1.0.0" in previous.txt, so going from an alpha back to 1.0.0 must run 1.0.0's.
+	const bool prevNewer = cmpVer(s.prev, s.cur) > 0;
+	const Ver &first = prevNewer ? s.prev : s.cur;
+	const Ver &second = prevNewer ? s.cur : s.prev;
+	std::wstring script = s.root + L"\\" + first.text + L"\\Install-Ujwalam.ps1";
 	if (!isFile(script))
-		script = s.root + L"\\" + s.prev.text + L"\\Install-Ujwalam.ps1";
+		script = s.root + L"\\" + second.text + L"\\Install-Ujwalam.ps1";
 	return int(runInstaller(script, L" -Rollback"));
 }
 
@@ -836,7 +848,9 @@ int doUninstall()
 {
 	const State &s = g_state;
 	std::wstring script;
-	for (const Ver &v : {s.cur, s.prev})
+	// The newer version's script first: an alpha's one does not count a release folder ("1.0.0") as Ujwalam's.
+	const bool prevNewer = s.prev.ok && (!s.cur.ok || cmpVer(s.prev, s.cur) > 0);
+	for (const Ver &v : {prevNewer ? s.prev : s.cur, prevNewer ? s.cur : s.prev})
 		if (v.ok && isFile(s.root + L"\\" + v.text + L"\\Install-Ujwalam.ps1")) {
 			script = s.root + L"\\" + v.text + L"\\Install-Ujwalam.ps1";
 			break;

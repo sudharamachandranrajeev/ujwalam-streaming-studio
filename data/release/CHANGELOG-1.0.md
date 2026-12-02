@@ -46,17 +46,23 @@ The changes in release 1.0, gathered while it is built.
 - Settings > Storage: see how much room each kind of Ujwalam data takes (clip work folders, unfinished render files, uploaded post copies, old app versions, setup leftovers, old logs, caches, AI models), what it is and what is safe to remove. One click frees a kind; anything still waiting to post, kept for labelling or in use stays, and nothing is removed while you are live or recording. "Tidy storage automatically" (on) clears leftover render files, uploaded post copies and old versions by itself. The scheduling manager shows a one-line storage summary.
 - No repeated footage: Ujwalam now remembers which seconds of your recordings each video used. New clips, reels, montages and BeatDrop skip moments you already posted as a Short or Reel in the last 30 days, two short videos that share half their footage are not both made, and the long highlights video takes at most 30 % from posted Shorts. On by default; switch "No repeated footage" off among the feature switches on the control page to pick moments as before. Videos posted before this version are not known yet.
 - Older videos count too: the first time a clip job runs while you are off air, Ujwalam reads the plans of the clips, reels and montages it made before this version, so footage you used before is also skipped. It takes a few seconds per job and picks up where it stopped.
+- Reel stories ask viewers to reply: each "New reel" story now has a short question under it, for example "Would you clutch this?", picked at random without repeats. Replies come to your Instagram messages. (Instagram does not let apps add poll or question stickers.)
 - BeatDrop montage: in progress, to be filled. (Plan: the edit keeps its flashes inside the safe limit before it renders.)
 - Included from the alpha builds: Make clips again, several YouTube channels, Instagram Reels auto-post and weekly winners to YouTube, post text made for reach, clip jobs that go easy while you use the PC, captions that cannot freeze a job, Instagram Live setup, six new scene transitions, the Molten Stone theme, realism looks and scenes. See the alpha changelog for details.
 
 ### Voice & face
 
 - Character voices on your mic (Templar, Manta Ray, Urban Tracker): pick one from "Character voice" in the mixer. It uses only the processor, adds about 10 ms and no graphics load. Default is Off. The voices are first guesses to tune by ear.
-- Facial motion capture: in progress, to be filled.
+- Facial motion capture moves to the next version (1.1).
 
 ### Help
 
 - Searchable help: press F1 or click "?" and type what you are looking for. Each topic explains a feature in plain words, and "Open setting" takes you to its page. Ctrl+K finds help topics too.
+
+### Installing 1.0
+
+- Ujwalam now has a normal version number, 1.0.0. If you have an alpha installed, run Ujwalam-Setup-1.0.0.exe once yourself: the alpha's "Check for updates" does not know the new number yet. Your settings and data stay. From 1.0.0 on, updates show in the studio again.
+- Close the alpha before you run it. If the alpha is still open, Setup stops and asks you to close Ujwalam and run Setup again; until then the alpha stays as it was and starts as before.
 
 ### Fixes
 

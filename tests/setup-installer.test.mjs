@@ -191,6 +191,31 @@ test('settings backup: keeps the newest N (only folders it made), refuses bad ve
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+test('settings backup, 1.0 plan Phase 7: release versions ("1.0.0") in backup names are listed, found for a rollback and a roll-forward, and pruned', async () => {
+  const R = '1.0.0';
+  const d = tmp('release');
+  try {
+    writeData(d).close();
+    let t = Date.parse('2026-12-02T10:00:00Z');
+    const now = () => new Date(t += 1000);
+    const up = await backup({ dataRoot: d, from: A, to: R, reason: 'update', now, creds: noCreds });
+    assert.match(path.basename(up.dir), /-update-0\.1\.0-alpha\.1-to-1\.0\.0$/);
+    assert.deepEqual(listBackups(d).map((b) => [b.reason, b.from, b.to]), [['update', A, R]]);
+    assert.equal(findSnapshot(d, R, A)?.name, up.name, 'the rollback 1.0.0 -> alpha finds the update backup');
+    const back = await restore({ dataRoot: d, from: R, to: A, now, creds: noCreds });
+    assert.equal(back.missing, undefined);
+    assert.match(path.basename(back.kept), /-before-rollback-1\.0\.0-to-0\.1\.0-alpha\.1$/);
+    assert.equal(findSnapshot(d, A, R)?.dir, back.kept, 'the roll-forward alpha -> 1.0.0 finds the before-rollback backup');
+    for (let i = 0; i < 4; i++) await backup({ dataRoot: d, from: R, to: '1.0.1', reason: 'update', now, creds: noCreds });
+    await backup({ dataRoot: d, from: 'none', to: R, reason: 'install', now, creds: noCreds });
+    assert.equal(listBackups(d).length, 7, 'update, before-rollback, 4 updates and an install: every release name listed');
+    assert.equal(prune(d, 2).length, 5, 'release-named backups are pruned too');
+    assert.equal(listBackups(d).length, 2);
+    for (const bad of ['1.0', '1.0.0-beta.1', '01.0.0.0', '1.0.0-alpha.']) await assert.rejects(backup({ dataRoot: d, from: A, to: bad, reason: 'update', creds: noCreds }), /versions/, bad);
+    await assert.rejects(backup({ dataRoot: d, from: '1.0', to: R, reason: 'update', creds: noCreds }), /versions/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
 test('settings restore is all or nothing: a failure in the middle of the swap undoes it, an interrupted one is undone on the next run', async () => {
   const d = tmp('atomic');
   try {
@@ -278,11 +303,14 @@ function fakePackage(dir, version, pad = 0) {
   copyFileSync(path.join(REPO, 'tools', 'package', 'Install-Ujwalam.ps1'), path.join(dir, 'Install-Ujwalam.ps1'));
   copyFileSync(path.join(REPO, 'tools', 'package', 'Ujwalam.cmd'), path.join(dir, 'Ujwalam.cmd'));
   copyFileSync(path.join(REPO, 'tools', 'package', 'settings-backup.mjs'), path.join(dir, 'tools', 'package', 'settings-backup.mjs'));
+  // The version grammar settings-backup.mjs imports (1.0 plan Phase 7).
+  mkdirSync(path.join(dir, 'services', 'common'), { recursive: true });
+  copyFileSync(path.join(REPO, 'services', 'common', 'version.mjs'), path.join(dir, 'services', 'common', 'version.mjs'));
   writeFileSync(path.join(dir, 'ujwalam-start.exe'), 'stand-in\n');
   copyFileSync(ICO, path.join(dir, 'ujwalam.ico'));
   writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ version, nodeMin: '22.13.0' }));
   writeFileSync(path.join(dir, 'tools', 'package', 'run-installed.mjs'), `console.log('fake ${version}');\n`);
-  const rels = ['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam.ico', 'release.json', 'tools/package/run-installed.mjs', 'tools/package/settings-backup.mjs'];
+  const rels = ['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam.ico', 'release.json', 'tools/package/run-installed.mjs', 'tools/package/settings-backup.mjs', 'services/common/version.mjs'];
   if (pad) { writeFileSync(path.join(dir, 'pad.bin'), randomBytes(pad)); rels.push('pad.bin'); } // a package of a real-ish size
   writeFileSync(path.join(dir, 'SHA256SUMS.txt'), rels.map((r) => `${sha(readFileSync(path.join(dir, r)))}  ${r}\n`).join(''));
   return { dir, rels };
@@ -447,6 +475,59 @@ test('Install-Ujwalam.ps1: one at a time (install.lock; Ujwalam does not start m
     assert.equal(readFileSync(path.join(victim, 'keep.txt'), 'utf8'), 'mine');
     assert.ok(!existsSync(path.join(ir, '.setup-1-0123456789abcdef')));
   } finally { holder?.kill(); rmSync(t, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
+test('1.0 plan Phase 7, Install-Ujwalam.ps1: alpha -> 1.0.0 with a data folder (settings backup first), roll back to the alpha, roll forward to 1.0.0; the newer version\'s helper does both', {
+  skip: process.platform !== 'win32' && 'Windows only', timeout: 300_000,
+}, (tc) => {
+  const R = '1.0.0';
+  const t = tmp('ps1rel');
+  const ir = path.join(t, 'Ujwalam');
+  const data = path.join(ir, 'data');
+  try {
+    const pa = fakePackage(path.join(t, 'pkg-a'), A);
+    // An alpha's settings helper does not know release names: it stands in as one that always fails, so every step
+    // below passes only when 1.0.0's helper is the one used.
+    writeFileSync(path.join(pa.dir, 'tools', 'package', 'settings-backup.mjs'), "console.log('settings: FAILED: the alpha helper was used'); process.exit(1);\n");
+    writeFileSync(path.join(pa.dir, 'SHA256SUMS.txt'), pa.rels.map((x) => `${sha(readFileSync(path.join(pa.dir, x)))}  ${x}\n`).join(''));
+    let r = ps(path.join(pa.dir, 'Install-Ujwalam.ps1'), ir, '-NoShortcuts');
+    if (r.code === 6) { tc.skip(`prerequisites missing: ${r.out}`); return; }
+    assert.equal(r.code, 0, r.out);
+    writeData(data).close();
+    const before = snapshot(data);
+
+    const pr = fakePackage(path.join(t, 'pkg-r'), R);
+    r = ps(path.join(pr.dir, 'Install-Ujwalam.ps1'), ir, ...shortcutDirs(t));
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /settings backup: 19 files and the event database/);
+    assert.match(r.out, /settings kept: all 20 files are in place/);
+    assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), R);
+    assert.equal(readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim(), A);
+    assert.deepEqual(snapshot(data), before, 'the update changed nothing in the data folder');
+    assert.deepEqual(listBackups(data).map((b) => [b.reason, b.from, b.to]), [['update', A, R]]);
+    // A release's shortcut description does not say "alpha" (the shortcut file keeps its name).
+    const desc = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(New-Object -ComObject WScript.Shell).CreateShortcut('${path.join(t, 'desk', 'Ujwalam (alpha).lnk')}').Description`], { encoding: 'utf8', windowsHide: true });
+    assert.match(desc.stdout, /^Ujwalam, stream targets set up/);
+
+    writeFileSync(path.join(data, 'core', 'settings.json'), '{"fromRelease":true}');
+    const rState = snapshot(data);
+    r = ps(path.join(ir, R, 'Install-Ujwalam.ps1'), ir, '-Rollback');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /settings: 20 files put back/);
+    assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), A);
+    assert.equal(readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim(), R);
+    assert.deepEqual(snapshot(data), before, 'the alpha\'s settings are back');
+
+    // Roll forward, even with the alpha's own script: 1.0.0's helper is found first.
+    r = ps(path.join(ir, A, 'Install-Ujwalam.ps1'), ir, '-Rollback');
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(r.out, /the alpha helper was used/);
+    assert.match(r.out, /settings: 20 files put back/);
+    assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), R);
+    assert.equal(readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim(), A);
+    assert.deepEqual(snapshot(data), rState, '1.0.0\'s settings are back');
+    assert.deepEqual(dbRows(data).rows, ['a-1', 'a-2']);
+  } finally { rmSync(t, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
 // ---- Ujwalam-Setup.exe end to end ---------------------------------------------------------------------------------------

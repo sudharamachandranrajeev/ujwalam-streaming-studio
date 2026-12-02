@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 <#
 .SYNOPSIS
-  Installs an unzipped Ujwalam alpha build for the current user (no admin rights), or rolls back to the previous one.
+  Installs an unzipped Ujwalam build (a release or an alpha) for the current user (no admin rights), or rolls back to the previous one.
 
 .DESCRIPTION
   Run from the unzipped folder:  powershell -ExecutionPolicy Bypass -File .\Install-Ujwalam.ps1
@@ -153,8 +153,17 @@ function Read-Pointer([string]$f) {
   $v = (Get-Content -LiteralPath $f -TotalCount 1)
   if ($null -eq $v) { return $null }
   $v = $v.Trim()
-  if ($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$') { return $null }
+  if ($v -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$') { return $null }
   return $v
+}
+# 1.0 plan Phase 7: "X.Y.Z" is a release (from 1.0.0 on), "X.Y.Z-alpha.N" an alpha (services/common/version.mjs).
+function Test-Release([string]$v) { return [bool]($v -and $v -cmatch '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$') }
+# A version as a [System.Version] that sorts like cmpVersion (a release after every alpha of the same X.Y.Z); $null
+# when it is not a version.
+function Get-VerKey([string]$v) {
+  if (-not $v -or $v -cnotmatch '^([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(-alpha\.([0-9]{1,6}))?$') { return $null }
+  $n = if ($Matches.ContainsKey(5)) { [int]$Matches[5] } else { [int]::MaxValue }
+  return [System.Version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $n)
 }
 
 function Write-Pointer([string]$f, [string]$v) {
@@ -339,8 +348,8 @@ function Invoke-Helper([string]$nodeExe, [string]$helper, [string[]]$helperArgs)
 # ---- uninstall (2026-11-18) ---------------------------------------------------------------------------------------
 if ($Uninstall) {
   if (-not (Test-Path -LiteralPath $InstallRoot -PathType Container)) { Say "nothing to remove: $InstallRoot does not exist"; exit 0 }
-  $verRe = '^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+(\.replaced-[0-9]{8}-[0-9]{6})?$'
-  $ours = @(Get-ChildItem -LiteralPath $InstallRoot -Directory -Force | Where-Object { $_.Name -match $verRe -or $_.Name -match '^\.(staging|setup)-' })
+  $verRe = '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$'
+  $ours = @(Get-ChildItem -LiteralPath $InstallRoot -Directory -Force | Where-Object { $_.Name -cmatch $verRe -or $_.Name -match '^\.(staging|setup)-' })
   if (-not (Test-Path -LiteralPath $currentFile) -and $ours.Count -eq 0) { Fail "no Ujwalam install found in $InstallRoot; nothing was removed" 2 }
   Lock-Install
   $running = @(Get-RunningUnder $InstallRoot)
@@ -394,8 +403,14 @@ if ($Rollback) {
   if ($cur -and $hasData) {
     # The settings go back with the version, all or nothing; without the backup of that update the version stays
     # (-Force: switch anyway and keep the current settings as they are).
-    $nodeExe = Find-Node @((Join-Path $InstallRoot $cur), (Join-Path $InstallRoot $prev), $PSScriptRoot)
-    $helper = Find-Helper @((Join-Path $InstallRoot $cur), (Join-Path $InstallRoot $prev), $PSScriptRoot)
+    # The newer version's helper first (1.0 plan Phase 7): an alpha's helper does not know release names like "1.0.0",
+    # so rolling forward from an alpha to 1.0.0 must use 1.0.0's.
+    $vers = @($cur, $prev)
+    $kc = Get-VerKey $cur; $kp = Get-VerKey $prev
+    if ($kp -and (-not $kc -or $kp -gt $kc)) { $vers = @($prev, $cur) }
+    $dirs = @(($vers | ForEach-Object { Join-Path $InstallRoot $_ }) + $PSScriptRoot)
+    $nodeExe = Find-Node $dirs
+    $helper = Find-Helper $dirs
     if (-not $nodeExe -or -not $helper) {
       if (-not $Force) { Fail 'settings cannot be put back (Node.js or the settings helper was not found); the version was not changed (-Rollback -Force switches anyway and keeps the current settings)' 13 }
       Say 'settings: not put back (-Force); your current settings stay as they are'
@@ -418,7 +433,7 @@ $releaseFile = Join-Path $pkg 'release.json'
 if (-not (Test-Path -LiteralPath $releaseFile)) { Fail 'release.json not found next to this script: run it from the unzipped build folder' 2 }
 $release = Get-Content -LiteralPath $releaseFile -Raw | ConvertFrom-Json
 $version = [string]$release.version
-if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$') { Fail "release.json version '$version' is not 0.1.0-alpha.N" 2 }
+if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$') { Fail "release.json version '$version' is not X.Y.Z or X.Y.Z-alpha.N" 2 }
 Say "Ujwalam $version -> $InstallRoot\$version"
 
 # ---- prerequisites (read only; nothing is installed) --------------------------------------------------------------
@@ -591,6 +606,12 @@ Copy-Top 'ujwalam.ico' $false
 # Setup (2026-11-18): update, repair, roll back and uninstall from the Start menu without the build folder.
 Copy-Top 'Ujwalam-Setup.exe' $false $true
 $cur = Read-Pointer $currentFile
+# 1.0 plan Phase 7: the ujwalam-start.exe of an alpha reads only "X.Y.Z-alpha.N" from current.txt. If the running alpha
+# keeps it in use, switching current.txt to a release ("1.0.0") would leave every shortcut unable to start Ujwalam, so
+# the switch waits: the new version folder stays, and running Setup again after Ujwalam has closed finishes the install.
+if (($keptTop -contains 'ujwalam-start.exe') -and (Test-Release $version) -and -not (Test-Release $cur)) {
+  Fail "Ujwalam is open, so its start program could not be updated for $version. Close Ujwalam, then run Setup again to finish the update. Nothing else was changed: Ujwalam $cur stays as it is and starts as before." 15
+}
 
 # ---- settings backup (2026-11-18), BEFORE current.txt changes ------------------------------------------------------
 # An install that changes an existing install (an update, a repair, a reinstall over kept data) never goes ahead
@@ -700,6 +721,8 @@ if (-not $NoShortcuts) { try {
   $shell = New-Object -ComObject WScript.Shell
   $iconFile = Join-Path $InstallRoot 'ujwalam.ico'
   $iconLoc = if (Test-Path -LiteralPath $iconFile) { "$iconFile,0" } else { (Join-Path $InstallRoot 'ujwalam-start.exe') + ',0' }
+  # The description follows the version: "Ujwalam" for a release (1.0.0 on), "Ujwalam alpha" for an alpha build.
+  $appName = if (Test-Release $version) { 'Ujwalam' } else { 'Ujwalam alpha' }
   foreach ($dir in @($StartMenuDir, $DesktopDir)) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $lnk = $shell.CreateShortcut((Join-Path $dir $ShortcutName))
@@ -707,7 +730,7 @@ if (-not $NoShortcuts) { try {
     $lnk.Arguments = '--live --allow-devices' # capture card, facecam, mic (D282); stream targets set up (D354)
     $lnk.WorkingDirectory = $InstallRoot
     $lnk.IconLocation = $iconLoc
-    $lnk.Description = 'Ujwalam alpha, stream targets set up (going live still needs a Start stream click)'
+    $lnk.Description = "$appName, stream targets set up (going live still needs a Start stream click)"
     $lnk.Save()
     Set-ShortcutAppId (Join-Path $dir $ShortcutName) $AppUserModelId
     Say "shortcut: $(Join-Path $dir $ShortcutName)"
@@ -716,7 +739,7 @@ if (-not $NoShortcuts) { try {
     $lnk.Arguments = '--allow-devices'
     $lnk.WorkingDirectory = $InstallRoot
     $lnk.IconLocation = $iconLoc
-    $lnk.Description = 'Ujwalam alpha, practice: devices, no streaming (runs the version in current.txt)'
+    $lnk.Description = "$appName, practice: devices, no streaming (runs the version in current.txt)"
     $lnk.Save()
     Set-ShortcutAppId (Join-Path $dir $PracticeShortcutName) $AppUserModelId
     Say "shortcut: $(Join-Path $dir $PracticeShortcutName)"
@@ -754,7 +777,7 @@ if (-not $NoShortcuts) { try {
 
 # ---- older versions (reported, never deleted) ---------------------------------------------------------------------
 $keep = @($version, (Read-Pointer $previousFile)) | Where-Object { $_ }
-$older = Get-ChildItem -LiteralPath $InstallRoot -Directory | Where-Object { $_.Name -match '^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+' -and $keep -notcontains $_.Name }
+$older = Get-ChildItem -LiteralPath $InstallRoot -Directory | Where-Object { $_.Name -cmatch '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$' -and $keep -notcontains $_.Name }
 # Live install: the folder the running copy uses is never offered for removal.
 if ($live) { $older = $older | Where-Object { -not (Test-InUse $running ($_.FullName.TrimEnd('\') + '\')) } }
 if ($older) { Say "older folders you may remove by hand: $(($older | ForEach-Object { $_.Name }) -join ', ')" }

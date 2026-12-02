@@ -349,6 +349,8 @@ export function allowProblems(paths) {
     || dirPrefixes.some((d) => p.startsWith(d))
     || REPO_GLOB_DIRS.some(([d, re]) => p.startsWith(`${d}/`) && re.test(p.slice(d.length + 1)))
     || /^notices\/[A-Za-z0-9._-]+$/.test(p)
+    // the build's own changelog section: CHANGELOG-alpha.md for an alpha, the release's file (CHANGELOG-1.0.md) for a release
+    || /^CHANGELOG-[A-Za-z0-9.]{1,20}\.md$/.test(p)
     || new RegExp(`^bin/(ujwalam-host\\.exe|${HELPER_EXES.map((h) => h.replace(/[.-]/g, '\\$&')).join('|')})$`).test(p)
     || /^obs\/bin\/64bit\/[^/]+\.(dll|exe)$/i.test(p)
     || /^studio\/(ujwalam-studio\.exe|Qt6(Core|Gui|Widgets|Network)\.dll|platforms\/q(windows|offscreen)\.dll)$/.test(p)

@@ -309,7 +309,10 @@ function fakePackage(root, version) {
   writeFileSync(path.join(pkg, 'tools', 'package', 'run-installed.mjs'), `// ${version}\nconsole.log('fake ${version}');\n`);
   // The real settings helper: the installer backs the data folder up with it before an update (2026-11-18).
   copyFileSync(path.join(REPO, 'tools', 'package', 'settings-backup.mjs'), path.join(pkg, 'tools', 'package', 'settings-backup.mjs'));
-  const rels = ['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam.ico', 'release.json', 'tools/package/run-installed.mjs', 'tools/package/settings-backup.mjs'];
+  // ...and the version grammar it imports (1.0 plan Phase 7).
+  mkdirSync(path.join(pkg, 'services', 'common'), { recursive: true });
+  copyFileSync(path.join(REPO, 'services', 'common', 'version.mjs'), path.join(pkg, 'services', 'common', 'version.mjs'));
+  const rels = ['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam.ico', 'release.json', 'tools/package/run-installed.mjs', 'tools/package/settings-backup.mjs', 'services/common/version.mjs'];
   writeFileSync(path.join(pkg, 'SHA256SUMS.txt'), rels.map((r) => `${sha(readFileSync(path.join(pkg, r)))}  ${r}\n`).join(''));
   return pkg;
 }
@@ -486,6 +489,21 @@ test('ujwalam-start.exe (the shortcuts\' target): runs current.txt\'s run-instal
     assert.equal(seen.cwd.toLowerCase(), path.join(ir, v).toLowerCase());
     assert.match(text, /^to stderr$/m);
     assert.match(text, /\[ujwalam-start\] launcher ended \(exit 7\)/);
+
+    // 1.0 plan Phase 7: a release version "1.0.0" in current.txt runs that folder too (services/common/version.mjs).
+    const rv = '1.0.0';
+    mkdirSync(path.join(ir, rv, 'tools', 'package'), { recursive: true });
+    writeFileSync(path.join(ir, rv, 'tools', 'package', 'run-installed.mjs'), 'console.log(JSON.stringify({ cwd: process.cwd() }));\nprocess.exit(5);\n');
+    writeFileSync(path.join(ir, 'current.txt'), `${rv}\r\n`);
+    assert.equal(run(path.join(ir, 'ujwalam-start.exe')).status, 5, 'current.txt "1.0.0" runs the 1.0.0 folder');
+    assert.ok(logs().some((n) => readFileSync(path.join(data, 'core', 'logs', n), 'utf8').includes(JSON.stringify({ cwd: path.join(ir, rv) }))), 'ran in the 1.0.0 folder');
+    for (const bad of ['1.0', '1.0.0-beta.1', '1.0.0-alpha.', '1234567.0.0', '1.0.0-alpha.1234567', '1..0.0', '1.0.0-alpha.1.2']) {
+      mkdirSync(path.join(ir, bad, 'tools', 'package'), { recursive: true });
+      writeFileSync(path.join(ir, bad, 'tools', 'package', 'run-installed.mjs'), 'process.exit(5);\n');
+      writeFileSync(path.join(ir, 'current.txt'), `${bad}\r\n`);
+      assert.equal(run(path.join(ir, 'ujwalam-start.exe')).status, 3, `current.txt "${bad}" is not a version`);
+    }
+    writeFileSync(path.join(ir, 'current.txt'), `${v}\r\n`);
 
     rmSync(path.join(ir, v, 'tools', 'package', 'run-installed.mjs'));
     assert.equal(run(path.join(ir, 'ujwalam-start.exe')).status, 3, 'missing version folder');

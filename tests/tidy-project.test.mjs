@@ -64,3 +64,17 @@ test('tidy-project: dry run lists, apply removes only clean merged worktrees, le
   assert.equal(refuseTarget(repo, path.join(repo, 'node_modules', 'x')), 'protected');
   assert.equal(refuseTarget(repo, keep), 'outside-repo');
 });
+
+test('tidy-project: a release (1.0.0) is the newest; every alpha, 1.0.0-alpha.N included, is an old release', () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'ujw-tidy-rel-')); dirs.push(base);
+  const repo = path.join(base, 'repo');
+  mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main');
+  put(path.join(repo, 'a.txt'), 'a'); g(repo, 'add', '.'); g(repo, 'commit', '-q', '-m', 'one');
+  const keepNames = ['Ujwalam-Setup-1.0.0.exe', 'Ujwalam-Setup-1.0.0.exe.sha256', 'ujwalam-1.0.0-win64.zip', 'ujwalam-1.0.0-win64.files.txt', 'Ujwalam-Setup.exe', 'notes.txt'];
+  for (const f of [...keepNames, 'Ujwalam-Setup-0.1.0-alpha.56.exe', 'ujwalam-0.1.0-alpha.56-win64.zip', 'ujwalam-1.0.0-alpha.3-win64.zip']) put(path.join(repo, 'out', 'dist', f), 'd');
+  const plan = planTidy(repo);
+  assert.deepEqual(plan.items.filter((i) => i.kind === 'old-release').map((i) => path.basename(i.path)).sort(),
+    ['Ujwalam-Setup-0.1.0-alpha.56.exe', 'ujwalam-0.1.0-alpha.56-win64.zip', 'ujwalam-1.0.0-alpha.3-win64.zip']);
+  for (const f of keepNames) assert.ok(plan.kept.some((k) => path.basename(k.path) === f), f);
+});

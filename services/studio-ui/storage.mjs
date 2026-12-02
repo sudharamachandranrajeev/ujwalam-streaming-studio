@@ -17,7 +17,7 @@
 //   packages       <dataDir>\posting\packages: post copies already uploaded to YouTube (ledger status uploaded) more
 //                  than afterDays ago, publish time passed, nothing queued for them, and posted on Instagram when the
 //                  Instagram queue is in use.
-//   versions       <install root>\<X.Y.Z-alpha.N>: app versions other than the running one, current.txt's and
+//   versions       <install root>\<X.Y.Z> or <X.Y.Z-alpha.N>: app versions other than the running one, current.txt's and
 //                  previous.txt's (the rollback one). Only with a real install (current.txt beside the running version).
 //   setup          <install root>\.setup-* and .staging-*: installer unpack folders older than minAgeHours.
 //   logs           *.log, *.txt and rotated *.log.N / *.jsonl.N files in <dataDir>\logs, <data root>\host\logs and the
@@ -55,7 +55,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 export const LIMITS_FILE = path.join(REPO, 'data', 'studio', 'storage.json');
 const HERE_INSTALL = REPO; // the running version's folder (<install root>\<version>) when installed
 /** The installer's own version folder names (tools/package/Install-Ujwalam.ps1 $verRe). */
-export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+(\.replaced-[0-9]{8}-[0-9]{6})?$/;
+export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$/; // "X.Y.Z" from 1.0.0 on
 const SETUP_RE = /^\.(setup|staging)-[A-Za-z0-9_-]{1,80}$/;
 const ATTEMPT_RE = /^(attempt-[A-Za-z0-9_]{1,40}|tmp[A-Za-z0-9_]{4,40})$/;
 const LOG_RE = /(\.(log|txt)|\.log\.\d{1,3}|\.jsonl\.\d{1,3})$/i;

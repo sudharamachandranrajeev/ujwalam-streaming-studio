@@ -17,6 +17,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cmpVersion, VERSION_SRC } from '../services/common/version.mjs';
+
+const VER_IN_NAME = new RegExp(String.raw`^(?:Ujwalam-Setup|ujwalam)-(${VERSION_SRC})(?:\.exe|-win64\.)`);
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROTECTED = new Set(['legacy', 'node_modules', 'data', '.git']);
@@ -118,13 +121,13 @@ export function planTidy(repo = REPO) {
   if (existsSync(tests)) { const why = refuseTarget(repo, tests); if (why) kept.push({ path: tests, reason: why }); else items.push({ kind: 'host-tests', path: tests, bytes: sizeOf(tests) }); }
   const dist = path.join(repo, 'out', 'dist');
   let files = []; try { files = readdirSync(dist); } catch { files = []; }
-  const ver = (n) => { const m = /(\d+)\.(\d+)\.(\d+)-alpha\.(\d+)/.exec(n); return m ? m.slice(1).map(Number) : null; };
-  const cmp = (a, b) => { for (let i = 0; i < 4; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
-  const newest = files.map(ver).filter(Boolean).sort(cmp).pop();
-  const tag = newest ? `${newest[0]}.${newest[1]}.${newest[2]}-alpha.${newest[3]}` : null;
+  // The version in a release file name: Ujwalam-Setup-<v>.exe(.sha256), ujwalam-<v>-win64.zip(.sha256)/.files.txt;
+  // <v> is "X.Y.Z-alpha.N" or, from 1.0.0 on, "X.Y.Z" (services/common/version.mjs).
+  const ver = (n) => VER_IN_NAME.exec(n)?.[1] ?? null;
+  const newest = files.map(ver).filter(Boolean).sort(cmpVersion).pop() ?? null;
   for (const f of files) {
     const p = path.join(dist, f);
-    if (/^Ujwalam-Setup\.exe(\.sha256)?$/i.test(f) || (tag && f.includes(tag)) || !ver(f)) { kept.push({ path: p, reason: 'newest release' }); continue; }
+    if (/^Ujwalam-Setup\.exe(\.sha256)?$/i.test(f) || !ver(f) || ver(f) === newest) { kept.push({ path: p, reason: 'newest release' }); continue; }
     const why = refuseTarget(repo, p);
     if (why) kept.push({ path: p, reason: why }); else items.push({ kind: 'old-release', path: p, bytes: sizeOf(p) });
   }

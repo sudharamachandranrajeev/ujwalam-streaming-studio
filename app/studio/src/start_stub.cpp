@@ -44,7 +44,17 @@ std::wstring env(const wchar_t *name)
 	return n > 0 && n < 32768 ? std::wstring(buf, n) : std::wstring();
 }
 
-// current.txt: one line "0.1.0-alpha.N" (the same check as Install-Ujwalam.ps1 Read-Pointer). Empty when invalid.
+// A run of 1-6 ASCII digits starting at p; returns the index after it, or npos.
+size_t digits(const std::wstring &v, size_t p)
+{
+	size_t q = p;
+	while (q < v.size() && v[q] >= L'0' && v[q] <= L'9')
+		q++;
+	return q == p || q - p > 6 ? std::wstring::npos : q;
+}
+
+// current.txt: one line "X.Y.Z" (a release, from 1.0.0 on) or "X.Y.Z-alpha.N" (the same grammar as
+// services/common/version.mjs, app/setup/src/setup.cpp parseVer and Install-Ujwalam.ps1 Read-Pointer). Empty when invalid.
 std::wstring readPointer(const std::wstring &file)
 {
 	HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -63,20 +73,24 @@ std::wstring readPointer(const std::wstring &file)
 			return {};
 		v += wchar_t(c);
 	}
-	// shape: digits.digits.digits-alpha.digits
-	const size_t a = v.find(L"-alpha.");
-	if (a == std::wstring::npos || a == 0 || a + 7 >= v.size())
+	// shape: digits.digits.digits, then optionally -alpha.digits (each run 1-6 digits)
+	size_t p = 0;
+	for (int i = 0; i < 3; i++) {
+		p = digits(v, p);
+		if (p == std::wstring::npos)
+			return {};
+		if (i < 2) {
+			if (p >= v.size() || v[p] != L'.')
+				return {};
+			p++;
+		}
+	}
+	if (p == v.size())
+		return v;
+	if (v.compare(p, 7, L"-alpha.") != 0)
 		return {};
-	int dots = 0;
-	for (size_t i = 0; i < a; i++)
-		if (v[i] == L'.')
-			dots++;
-		else if (v[i] < L'0' || v[i] > L'9')
-			return {};
-	for (size_t i = a + 7; i < v.size(); i++)
-		if (v[i] < L'0' || v[i] > L'9')
-			return {};
-	return dots == 2 ? v : std::wstring();
+	p = digits(v, p + 7);
+	return p == v.size() ? v : std::wstring();
 }
 
 // The arguments after argv[0], exactly as given (CommandLineToArgvW rules for the first token).

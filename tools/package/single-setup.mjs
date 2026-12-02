@@ -9,10 +9,12 @@ import { createHash } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, createWriteStream } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { cmpVersion, VERSION_SRC } from '../../services/common/version.mjs';
 
 export const TRAILER = 160;
 export const KEEP = 2;
-const SETUP_RE = /^Ujwalam-Setup-(\d{1,6}\.\d{1,6}\.\d{1,6}-alpha\.\d{1,6})\.exe$/;
+// <version>: "X.Y.Z-alpha.N" or, from 1.0.0 on, "X.Y.Z" (services/common/version.mjs).
+const SETUP_RE = new RegExp(String.raw`^Ujwalam-Setup-(${VERSION_SRC})\.exe$`);
 
 export function setupName(version) { return `Ujwalam-Setup-${version}.exe`; }
 
@@ -55,8 +57,7 @@ export function readTrailer(file) {
 export function setupsIn(dir) {
   let names = [];
   try { names = readdirSync(dir); } catch { return []; }
-  const cmp = (a, b) => { const p = (v) => v.split(/[.-]/).filter((x) => x !== 'alpha').map(Number); const x = p(a); const y = p(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
-  return names.map((n) => SETUP_RE.exec(n)).filter(Boolean).map((m) => ({ version: m[1], file: path.join(dir, m[0]) })).sort((a, b) => cmp(b.version, a.version));
+  return names.map((n) => SETUP_RE.exec(n)).filter(Boolean).map((m) => ({ version: m[1], file: path.join(dir, m[0]) })).sort((a, b) => cmpVersion(b.version, a.version));
 }
 
 /** Deletes all but the newest `keep` setups (and their .sha256); returns the deleted paths. A file in use stays (logged). */

@@ -254,6 +254,39 @@ test('Install-Ujwalam.ps1 while Ujwalam runs from the install (found by path): s
   assert.deepEqual(readdirSync(ir).filter((n) => n.includes('replaced')), []);
 });
 
+test('1.0 plan Phase 7: alpha -> 1.0.0 while the alpha runs keeps its alpha-only start exe, so current.txt stays (15, plain words); after closing, Setup again finishes; 1.0.0 -> 1.0.1 live goes on', { skip: process.platform !== 'win32' && 'Windows only', timeout: 180_000 }, async (t) => {
+  const root = tmp('live-rel');
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const ir = path.join(root, 'Ujwalam');
+  let r = install(fakePackage(root, '0.1.0-alpha.56', { start: 'start alpha\n' }), root);
+  if (r.code === 6) { t.skip(`prerequisites missing on this machine: ${r.out}`); return; }
+  assert.equal(r.code, 0, r.out);
+  const v1 = path.join(ir, '0.1.0-alpha.56');
+  const running = runningUnder(t, path.join(ir, 'ujwalam-start.exe'), path.join(v1, 'tools', 'package', 'run-installed.mjs'));
+  await sleep(300);
+  r = install(fakePackage(root, '1.0.0', { start: 'start release\n' }), root);
+  assert.equal(r.code, 15, r.out);
+  assert.match(r.out, /Close Ujwalam, then run Setup again to finish the update/);
+  assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), '0.1.0-alpha.56', 'the shortcuts still start the alpha');
+  assert.ok(!existsSync(path.join(ir, 'previous.txt')));
+  assert.equal(readFileSync(path.join(ir, 'ujwalam-start.exe'), 'utf8'), 'start alpha\n');
+  assert.ok(existsSync(path.join(ir, '1.0.0', 'release.json')), 'the new folder stays for the retry');
+  killChildTree(running);
+  await sleep(500);
+  r = install(fakePackage(root, '1.0.0', { start: 'start release\n' }), root);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), '1.0.0');
+  assert.equal(readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim(), '0.1.0-alpha.56');
+  assert.equal(readFileSync(path.join(ir, 'ujwalam-start.exe'), 'utf8'), 'start release\n');
+  // From a release on, the kept start exe reads releases: a live update goes on as before.
+  runningUnder(t, path.join(ir, 'ujwalam-start.exe'), path.join(ir, '1.0.0', 'tools', 'package', 'run-installed.mjs'));
+  await sleep(300);
+  r = install(fakePackage(root, '1.0.1', { start: 'start release 2\n' }), root);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /kept ujwalam-start\.exe/);
+  assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), '1.0.1');
+});
+
 test('Install-Ujwalam.ps1: a program under another folder with a similar name does not count as running (path, not name)', { skip: process.platform !== 'win32' && 'Windows only', timeout: 60_000 }, async (t) => {
   const root = tmp('notlive');
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));

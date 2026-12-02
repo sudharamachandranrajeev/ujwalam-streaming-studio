@@ -36,6 +36,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseVersion, VERSION_SRC } from '../../services/common/version.mjs';
 
 export const KEEP = 10;
 export const MAX_FILE = 4 * 1024 * 1024;
@@ -43,9 +44,9 @@ export const DB = 'core/event-core.db';
 // Folders (data-root relative, '/' separators) that never go into a settings backup.
 export const SKIP_DIRS = Object.freeze(['backups', 'diag', 'feedback', 'core/logs', 'host/logs', 'core/live', 'host/live', 'core/live-clips']);
 export const SKIP_FILES = Object.freeze(['core/api.json']);
-const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$/;
 const REASONS = ['update', 'repair', 'before-rollback', 'install'];
-const NAME_RE = /^(\d{8}T\d{6}(?:\d{3})?Z)-(update|repair|before-rollback|install)-(none|[0-9.]+-alpha\.\d+)-to-([0-9.]+-alpha\.\d+)$/;
+// Versions are "X.Y.Z-alpha.N" or, from 1.0.0 on, "X.Y.Z" (services/common/version.mjs).
+const NAME_RE = new RegExp(String.raw`^(\d{8}T\d{6}(?:\d{3})?Z)-(update|repair|before-rollback|install)-(none|${VERSION_SRC})-to-(${VERSION_SRC})$`);
 const RESTORE_RE = /^\.restore-\d+-\d+$/;
 
 const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
@@ -207,7 +208,7 @@ function undoSwaps(dataRoot, dir, items) {
  */
 export async function backup({ dataRoot, from, to, reason, keep = KEEP, pins = [], now = () => new Date(), creds = credentialTargets }) {
   if (!REASONS.includes(reason)) throw new Error(`reason must be one of ${REASONS.join(', ')}`);
-  if (!VERSION_RE.test(to) || !(from === 'none' || VERSION_RE.test(from))) throw new Error('from/to must be versions like 0.1.0-alpha.N');
+  if (!parseVersion(to) || !(from === 'none' || parseVersion(from))) throw new Error('from/to must be versions like 1.0.0 or 0.1.0-alpha.N');
   recover(dataRoot);
   const scan = scanSettings(dataRoot);
   if (scan.unreadable.length) throw new Error(`cannot read ${scan.unreadable.slice(0, 5).join(', ')}: they could hold settings`);

@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cmpVersion, VERSION_SRC } from '../../../services/common/version.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..', '..');
@@ -62,8 +63,9 @@ function sha256(file) {
 
 function newestSetup() {
   const dist = path.join(REPO, 'out', 'dist');
-  const re = /^Ujwalam-Setup-\d+\.\d+\.\d+-alpha\.(\d+)\.exe$/;
-  const hits = (existsSync(dist) ? readdirSync(dist) : []).filter((n) => re.test(n)).sort((a, b) => Number(a.match(re)[1]) - Number(b.match(re)[1]));
+  // "X.Y.Z-alpha.N" or, from 1.0.0 on, "X.Y.Z" (services/common/version.mjs); a release ranks after its alphas.
+  const re = new RegExp(String.raw`^Ujwalam-Setup-(${VERSION_SRC})\.exe$`);
+  const hits = (existsSync(dist) ? readdirSync(dist) : []).filter((n) => re.test(n)).sort((a, b) => cmpVersion(a.match(re)[1], b.match(re)[1]));
   return hits.length ? path.join(dist, hits.at(-1)) : null;
 }
 

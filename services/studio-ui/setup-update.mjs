@@ -21,19 +21,14 @@ import { createReadStream, existsSync, readdirSync, readFileSync, statSync } fro
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { VERSION_SRC, cmpVersion } from '../common/version.mjs';
 
+export { cmpVersion };
 export const ROUTE = '/ui/api/setup/update';
-const ZIP_RE = /^ujwalam-(\d{1,6}\.\d{1,6}\.\d{1,6}-alpha\.\d{1,6})-win64\.zip$/;
-const EXE_RE = /^Ujwalam-Setup-(\d{1,6}\.\d{1,6}\.\d{1,6}-alpha\.\d{1,6})\.exe$/;
+// "X.Y.Z-alpha.N" or, from 1.0.0 on, "X.Y.Z" (services/common/version.mjs)
+const ZIP_RE = new RegExp(`^ujwalam-(${VERSION_SRC})-win64\\.zip$`);
+const EXE_RE = new RegExp(`^Ujwalam-Setup-(${VERSION_SRC})\\.exe$`);
 const HERE_INSTALL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-/** Compares "X.Y.Z-alpha.N" versions (pure). */
-export function cmpVersion(a, b) {
-  const p = (v) => String(v).split(/[.-]/).filter((x) => x !== 'alpha').map(Number);
-  const x = p(a); const y = p(b);
-  for (let i = 0; i < 4; i++) { if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1; }
-  return 0;
-}
 
 /** The newest package in dir by version: { version, zip, single } (single: a setup exe that carries it; preferred at the same version) or null. */
 export function newestPackage(dir) {

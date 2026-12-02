@@ -7,6 +7,7 @@
 //   node tools/package/build-alpha.mjs [--n N] [--host-exe FILE] [--runtime DIR] [--out-dir DIR] [--profile FILE]
 //                                      [--force] [--keep-staging] [--drop-zip]
 //   N         --n, else data/release/alpha.json "current"; data/release/CHANGELOG-alpha.md needs a "## <version>" section.
+//             A build entry may name a release version ("1.0.0") and its own changelog file (1.0 plan Phase 7).
 //   studio exe  --studio-exe, else out/studio/build/ujwalam-studio.exe (npm run build:studio); required.
 //   host exe  --host-exe, else app/host/lib/config.mjs (UJWALAM_HOST_EXE / host.local.json "exe" / out/host/build).
 //   runtime   --runtime, else the configured OBS runtime (UJWALAM_OBS_RUNTIME / host.local.json "obsRuntime").
@@ -16,7 +17,8 @@
 // Contents (tools/package/manifest.mjs): the host exe and its helper exes in bin/, the OBS runtime subset in obs/
 // (import closure, listed in notices/OBS-RUNTIME-FILES.txt), the Node services, UI, registry and runtime data at their
 // repo paths, Install-Ujwalam.ps1, Ujwalam.cmd, ujwalam-start.exe (the shortcuts' windowless start), Ujwalam-Setup.exe
-// (app/setup: install, update, repair, roll back, uninstall; the install root keeps a copy), README.txt, HOW-TO.md (docs/how-to.md), release.json, CHANGELOG-alpha.md (this build's section),
+// (app/setup: install, update, repair, roll back, uninstall; the install root keeps a copy), README.txt, HOW-TO.md (docs/how-to.md), release.json, the build's changelog file
+// (CHANGELOG-alpha.md, or a release's own CHANGELOG-*.md; this build's section),
 // notices/ (GPL-3.0 and LGPL-3.0 text, source offer, third-party list) and SHA256SUMS.txt, and the bundled runtimes under
 // runtime/ plus the VC++ DLLs next to the exes (tools/package/runtime-bundle.mjs, data/runtime/bundle.json; 2026-11-19):
 // nothing on the PC is needed. Third-party files (OBS runtime, bundled runtimes) are not private-term scanned.
@@ -35,6 +37,7 @@ import { resolveConfig } from '../../app/host/lib/config.mjs';
 import { EXE as STUDIO_EXE, START_EXE, qtDir as studioQtDir } from '../../app/studio/tools/build.mjs';
 import { SETUP_EXE } from '../../app/setup/tools/build.mjs';
 import { buildSingleSetup, setupName } from './single-setup.mjs';
+import { parseVersion } from '../../services/common/version.mjs';
 
 // The studio shell ships self-contained in studio/ (D277): its exe, the Qt 6.8.3 kit DLLs it imports and the platform
 // plugins (qwindows for the window, qoffscreen for headless probes). Qt finds <exe dir>/platforms by itself; the
@@ -98,15 +101,19 @@ export function releaseInfo(repo, n) {
   if (!Number.isInteger(num) || num < 1) throw new Error('alpha N must be a positive integer');
   const build = rel.builds.find((b) => b.n === num);
   if (!build) throw new Error(`data/release/alpha.json has no build ${num}`);
-  const version = `${rel.base}-${rel.channel}.${num}`;
-  return { rel, build, n: num, version };
+  // 1.0 plan Phase 7: a build entry may name a release version ("1.0.0", services/common/version.mjs) and its own
+  // changelog file; otherwise it is the alpha <base>-<channel>.<n> with CHANGELOG-alpha.md.
+  if (build.version !== undefined && !(typeof build.version === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(build.version))) throw new Error(`build ${num}: version must be X.Y.Z`);
+  if (build.changelog !== undefined && !(typeof build.changelog === 'string' && /^CHANGELOG-[A-Za-z0-9.]{1,20}\.md$/.test(build.changelog))) throw new Error(`build ${num}: changelog must be a CHANGELOG-*.md name`);
+  const version = build.version ?? `${rel.base}-${rel.channel}.${num}`;
+  return { rel, build, n: num, version, changelog: build.changelog ?? 'CHANGELOG-alpha.md' };
 }
 
 /** The "## <version>" section of the changelog (heading included), or throws. */
 export function changelogExcerpt(text, version) {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((l) => l.startsWith(`## ${version} `) || l === `## ${version}`);
-  if (start < 0) throw new Error(`CHANGELOG-alpha.md has no section for ${version}`);
+  if (start < 0) throw new Error(`the changelog has no "## ${version}" section`);
   let end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
   if (end < 0) end = lines.length;
   return `# Ujwalam ${version}\n\n${lines.slice(start + 1, end).join('\n').trim()}\n`;
@@ -175,15 +182,18 @@ function sourceOffer({ version, commit, obs }) {
     'LGPL component in it, on a medium customarily used for software interchange, for a charge no more than',
     'the cost of physically performing the distribution. Ask through the channel you received this package from.',
     '',
-    'Alpha builds are made for personal testing. Before a build is given to anyone else, check this offer and',
+    `${parseVersion(version)?.alpha != null ? 'Alpha builds are made for personal testing' : 'This build is made for personal use'}. Before a build is given to anyone else, check this offer and`,
     'the third-party list (docs/third-party-notices.md in the source repository). Status: UNVERIFIED, not legal advice.',
     '',
   ].join('\n');
 }
 
 function readme({ version, nodeMin }) {
+  // 1.0 plan Phase 7: a release ("1.0.0") is not called an alpha. The shortcut keeps its file name "Ujwalam (alpha)"
+  // (Install-Ujwalam.ps1 $ShortcutName: taskbar pins and uninstall find it by that name).
+  const alpha = parseVersion(version)?.alpha != null;
   return [
-    `Ujwalam ${version} (alpha, Windows 11 x64)`,
+    `Ujwalam ${version} (${alpha ? 'alpha, ' : ''}Windows 11 x64)`,
     '',
     'Install or update (no admin rights): double-click Ujwalam-Setup-<version>.exe (one file; it checks itself first).',
     '  It keeps your settings (a backup is taken first) and adds the shortcuts. By hand instead, from this folder:',
@@ -242,7 +252,7 @@ function parseArgs(argv) {
 
 export async function buildAlpha(opts = {}) {
   const log = opts.log ?? ((s) => console.log(`[package] ${s}`));
-  const { rel, build, n, version } = releaseInfo(REPO, opts.n);
+  const { rel, build, n, version, changelog } = releaseInfo(REPO, opts.n);
   const cfg = resolveConfig({ ...(opts.hostExe ? { exe: opts.hostExe } : {}), ...(opts.runtime ? { runtime: opts.runtime } : {}) });
   const hostExe = path.resolve(opts.hostExe ?? cfg.exe);
   const runtime = opts.runtime ? path.resolve(opts.runtime) : cfg.runtime;
@@ -338,7 +348,8 @@ export async function buildAlpha(opts = {}) {
     };
     put('release.json', 'generated', { text: `${JSON.stringify(release, null, 2)}\n` });
     put('package.json', 'generated', { text: `${JSON.stringify({ name: 'ujwalam', version, private: true, license: 'GPL-3.0-or-later', type: 'module', engines: { node: `>=${rel.nodeMin}` } }, null, 2)}\n` });
-    put('CHANGELOG-alpha.md', 'generated', { text: changelogExcerpt(readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-alpha.md'), 'utf8'), version) });
+    // The build's own changelog file (CHANGELOG-alpha.md for an alpha, e.g. CHANGELOG-1.0.md for a release), this build's section.
+    put(changelog, 'generated', { text: changelogExcerpt(readFileSync(path.join(REPO, 'data', 'release', changelog), 'utf8'), version) });
     put('HOW-TO.md', 'generated', { src: path.join(REPO, 'docs', 'how-to.md') });
     put('README.txt', 'generated', { text: readme({ version, nodeMin: rel.nodeMin }) });
     // GPL-3.0 and LGPL-3.0 (for the bundled Qt) are checked in at docs/licenses/ (no equivalent text ships
