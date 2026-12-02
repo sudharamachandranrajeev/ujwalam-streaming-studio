@@ -33,8 +33,9 @@
 //   no action: the window offers what fits (Install, Update to, Repair, Roll back, Uninstall).
 //   --quiet: no window; the installer's lines go to this process's stdout (when it has one); the exit code is the
 //            installer's, or 20 no package, 21 checksum problem, 22 unpack failed, 23 bad arguments, 24 nothing
-//            installed, 26 the package is not newer (--update), 27 roll back refused: the newer version's
-//            Install-Ujwalam.ps1 is missing and the older one cannot read that version (repair it first).
+//            installed, 26 the package is not newer (--update), 27 roll back or uninstall refused: the
+//            needed Install-Ujwalam.ps1 is missing (the newer version's, when the older one cannot read that
+//            version; for uninstall, every installed version's): repair that version first.
 //   --next-start: a running Ujwalam is not handed the new version (the studio's Update button).
 // Nothing stays running: the exe ends when its window closes or (quiet) when the work is done.
 #define NOMINMAX
@@ -826,6 +827,13 @@ int doInstall()
 	return int(code);
 }
 
+// Whether version v's Install-Ujwalam.ps1 reads release versions ("1.0.0"; 1.0 plan Phase 7): a release's always; an
+// alpha's only when it was built with the release form (its script has Test-Release, added in the same change).
+bool scriptReadsReleases(const std::wstring &script, const Ver &v)
+{
+	return v.n == kReleaseN || readSmall(script).find("function Test-Release(") != std::string::npos;
+}
+
 int doRollback()
 {
 	const State &s = g_state;
@@ -841,14 +849,15 @@ int doRollback()
 	const Ver &older = prevNewer ? s.cur : s.prev;
 	std::wstring script = s.root + L"\\" + newer.text + L"\\Install-Ujwalam.ps1";
 	if (!isFile(script)) {
-		// The older version's script only when it reads both versions: both alphas, or the older one is a release.
-		if (newer.n == kReleaseN && older.n != kReleaseN) {
+		// The older version's script only when it reads both versions: both alphas, or it reads releases.
+		const std::wstring olderScript = s.root + L"\\" + older.text + L"\\Install-Ujwalam.ps1";
+		if (newer.n == kReleaseN && !scriptReadsReleases(olderScript, older)) {
 			say(L"The installer of " + newer.text + L" is missing (" + script + L"), and the one of " + older.text +
 			    L" cannot read version " + newer.text + L". Repair " + newer.text + L" first: run Ujwalam-Setup-" + newer.text +
 			    L".exe again and choose Repair, then roll back. Nothing was changed.");
 			return 27;
 		}
-		script = s.root + L"\\" + older.text + L"\\Install-Ujwalam.ps1";
+		script = olderScript;
 	}
 	return int(runInstaller(script, L" -Rollback"));
 }
@@ -869,11 +878,18 @@ int doUninstall()
 			break;
 		}
 	if (script.empty()) {
+		// current.txt names a version but no installer is left to remove it: never "nothing installed".
+		if (newer.ok) {
+			say(L"The installer of " + newer.text + L" is missing (" + s.root + L"\\" + newer.text + L"\\Install-Ujwalam.ps1)" +
+			    (older.ok ? L", and so is the one of " + older.text : std::wstring()) + L". Repair " + newer.text +
+			    L" first: run Ujwalam-Setup-" + newer.text + L".exe again and choose Repair, then uninstall. Nothing was removed.");
+			return 27;
+		}
 		say(L"No Ujwalam install was found in " + s.root + L".");
 		return 24;
 	}
 	// An alpha's script does not count a release folder as Ujwalam's: say so instead of leaving it without a word.
-	if (newer.ok && newer.n == kReleaseN && used.n != kReleaseN)
+	if (newer.ok && newer.n == kReleaseN && !scriptReadsReleases(script, used))
 		say(L"The installer of " + newer.text + L" is missing, so the one of " + used.text + L" removes Ujwalam. It may leave the folder " +
 		    s.root + L"\\" + newer.text + L" behind: delete that folder by hand afterwards.");
 	step(L"Removing Ujwalam");

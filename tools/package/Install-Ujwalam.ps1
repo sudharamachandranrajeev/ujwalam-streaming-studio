@@ -608,20 +608,29 @@ function Copy-Top([string]$name, [bool]$required, [bool]$soft = $false) {
 # The shortcuts' target first: a windowless exe that runs the version in current.txt (no console window, D191;
 # 2026-11-08).
 Copy-Top 'ujwalam-start.exe' $true
+# Setup (2026-11-18): update, repair, roll back and uninstall from the Start menu without the build folder. Before the
+# stop below: an alpha's Setup reads only "X.Y.Z-alpha.N" and would not see the release package of a second run.
+Copy-Top 'Ujwalam-Setup.exe' $false $true
 $cur = Read-Pointer $currentFile
 # 1.0 plan Phase 7: the ujwalam-start.exe of an alpha reads only "X.Y.Z-alpha.N" from current.txt. If the running alpha
 # keeps it in use, switching current.txt to a release ("1.0.0") would leave every shortcut unable to start Ujwalam, so
-# the switch waits, before any other file in the install root is replaced: the new version folder stays, and running
-# Setup again after Ujwalam has closed finishes the install.
+# the switch waits, before the launcher, the icon or any setting is changed: the new version folder stays, and running
+# this version's Setup again after Ujwalam has closed finishes the install. The message names that Setup.
 if (($keptTop -contains 'ujwalam-start.exe') -and (Test-Release $version) -and -not (Test-Release $cur)) {
   $stays = if ($cur) { " Ujwalam $cur stays as it is and starts as before." } else { '' }
-  Fail "Ujwalam is open, so its start program could not be updated for $version. Close Ujwalam, then run Setup again to finish the update. Your settings, shortcuts and the version Ujwalam starts were not changed; the new $version folder is kept for that second run.$stays" 15
+  $again = $null
+  if ($UpdateFolder) { $f = Join-Path $UpdateFolder "Ujwalam-Setup-$version.exe"; if (Test-Path -LiteralPath $f -PathType Leaf) { $again = $f } }
+  $rootSetup = Join-Path $InstallRoot 'Ujwalam-Setup.exe'
+  $pkgSetup = Join-Path $pkg 'Ujwalam-Setup.exe'
+  if (-not $again -and (Test-Path -LiteralPath $rootSetup -PathType Leaf) -and (Test-Path -LiteralPath $pkgSetup -PathType Leaf) -and ((Get-Sha256 $rootSetup) -eq (Get-Sha256 $pkgSetup))) {
+    $again = "$rootSetup (Start menu: $([IO.Path]::GetFileNameWithoutExtension($SetupShortcutName)))"
+  }
+  $run = if ($again) { "run $again" } else { "run the Setup of $version" }
+  Fail "Ujwalam is open, so its start program could not be updated for $version. Close Ujwalam, then $run to finish the update. Your settings, shortcuts and the version Ujwalam starts were not changed; the new $version folder is kept for that second run.$stays" 15
 }
 Copy-Top 'Ujwalam.cmd' $true
 # The shortcuts' icon (app/studio/res/ujwalam.ico), kept in the install root so it survives version switches.
 Copy-Top 'ujwalam.ico' $false
-# Setup (2026-11-18): update, repair, roll back and uninstall from the Start menu without the build folder.
-Copy-Top 'Ujwalam-Setup.exe' $false $true
 
 # ---- settings backup (2026-11-18), BEFORE current.txt changes ------------------------------------------------------
 # An install that changes an existing install (an update, a repair, a reinstall over kept data) never goes ahead

@@ -178,15 +178,16 @@ test('server: a click on the control page server\'s own update is answered first
 // ---- Install-Ujwalam.ps1 while a program runs from the install folder ----
 
 const START_EXE = path.join(REPO, 'out', 'studio', 'build', 'ujwalam-start.exe');
-function fakePackage(root, version, { start = 'stand-in\n' } = {}) {
+function fakePackage(root, version, { start = 'stand-in\n', setup = null } = {}) {
   const pkg = path.join(root, `pkg-${version}`);
   mkdirSync(path.join(pkg, 'tools', 'package'), { recursive: true });
   copyFileSync(path.join(REPO, 'tools', 'package', 'Install-Ujwalam.ps1'), path.join(pkg, 'Install-Ujwalam.ps1'));
   copyFileSync(path.join(REPO, 'tools', 'package', 'Ujwalam.cmd'), path.join(pkg, 'Ujwalam.cmd'));
   if (start !== null) writeFileSync(path.join(pkg, 'ujwalam-start.exe'), start); // null: a broken build without it
+  if (setup !== null) writeFileSync(path.join(pkg, 'Ujwalam-Setup.exe'), setup);
   writeFileSync(path.join(pkg, 'release.json'), JSON.stringify({ version, nodeMin: '22.13.0' }));
   writeFileSync(path.join(pkg, 'tools', 'package', 'run-installed.mjs'), `// ${version}\nconsole.log('fake ${version}');\n`);
-  const rels = ['Install-Ujwalam.ps1', 'Ujwalam.cmd', ...(start !== null ? ['ujwalam-start.exe'] : []), 'release.json', 'tools/package/run-installed.mjs'];
+  const rels = ['Install-Ujwalam.ps1', 'Ujwalam.cmd', ...(start !== null ? ['ujwalam-start.exe'] : []), ...(setup !== null ? ['Ujwalam-Setup.exe'] : []), 'release.json', 'tools/package/run-installed.mjs'];
   writeFileSync(path.join(pkg, 'SHA256SUMS.txt'), rels.map((r) => `${sha(readFileSync(path.join(pkg, r)))}  ${r}\n`).join(''));
   return pkg;
 }
@@ -258,26 +259,37 @@ test('1.0 plan Phase 7: alpha -> 1.0.0 while the alpha runs keeps its alpha-only
   const root = tmp('live-rel');
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   const ir = path.join(root, 'Ujwalam');
-  let r = install(fakePackage(root, '0.1.0-alpha.56', { start: 'start alpha\n' }), root);
+  let r = install(fakePackage(root, '0.1.0-alpha.56', { start: 'start alpha\n', setup: 'setup alpha\n' }), root);
   if (r.code === 6) { t.skip(`prerequisites missing on this machine: ${r.out}`); return; }
   assert.equal(r.code, 0, r.out);
+  assert.equal(readFileSync(path.join(ir, 'Ujwalam-Setup.exe'), 'utf8'), 'setup alpha\n');
   const v1 = path.join(ir, '0.1.0-alpha.56');
   const running = runningUnder(t, path.join(ir, 'ujwalam-start.exe'), path.join(v1, 'tools', 'package', 'run-installed.mjs'));
   await sleep(300);
-  // A marker in the root's Ujwalam.cmd: the stop comes before any other root file is replaced.
+  // A marker in the root's Ujwalam.cmd: the launcher is changed only after the stop.
   writeFileSync(path.join(ir, 'Ujwalam.cmd'), 'rem the alpha launcher\r\n');
-  r = install(fakePackage(root, '1.0.0', { start: 'start release\n' }), root);
+  r = install(fakePackage(root, '1.0.0', { start: 'start release\n', setup: 'setup release\n' }), root);
   assert.equal(r.code, 15, r.out);
-  assert.match(r.out, /Close Ujwalam, then run Setup again to finish the update/);
+  // The root Setup (Start menu "Ujwalam setup") is 1.0.0's already (an alpha's cannot see a release package), and the
+  // message names it for the second run.
+  assert.equal(readFileSync(path.join(ir, 'Ujwalam-Setup.exe'), 'utf8'), 'setup release\n');
+  assert.ok(r.out.includes(`Close Ujwalam, then run ${path.join(ir, 'Ujwalam-Setup.exe')} (Start menu: Ujwalam setup (update, repair, uninstall)) to finish the update.`), r.out);
   assert.match(r.out, /Ujwalam 0\.1\.0-alpha\.56 stays as it is/);
-  assert.equal(readFileSync(path.join(ir, 'Ujwalam.cmd'), 'utf8'), 'rem the alpha launcher\r\n', 'no other root file was replaced');
+  assert.equal(readFileSync(path.join(ir, 'Ujwalam.cmd'), 'utf8'), 'rem the alpha launcher\r\n', 'the launcher is changed only after the stop');
+  // Installed from a single-file setup (Setup passes its folder as -UpdateFolder): that file is named.
+  const dist = path.join(root, 'dist');
+  mkdirSync(dist);
+  writeFileSync(path.join(dist, 'Ujwalam-Setup-1.0.0.exe'), 'single\n');
+  r = install(fakePackage(root, '1.0.0', { start: 'start release\n', setup: 'setup release\n' }), root, '-UpdateFolder', dist);
+  assert.equal(r.code, 15, r.out);
+  assert.ok(r.out.includes(`Close Ujwalam, then run ${path.join(dist, 'Ujwalam-Setup-1.0.0.exe')} to finish the update.`), r.out);
   assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), '0.1.0-alpha.56', 'the shortcuts still start the alpha');
   assert.ok(!existsSync(path.join(ir, 'previous.txt')));
   assert.equal(readFileSync(path.join(ir, 'ujwalam-start.exe'), 'utf8'), 'start alpha\n');
   assert.ok(existsSync(path.join(ir, '1.0.0', 'release.json')), 'the new folder stays for the retry');
   killChildTree(running);
   await sleep(500);
-  r = install(fakePackage(root, '1.0.0', { start: 'start release\n' }), root);
+  r = install(fakePackage(root, '1.0.0', { start: 'start release\n', setup: 'setup release\n' }), root);
   assert.equal(r.code, 0, r.out);
   assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), '1.0.0');
   assert.equal(readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim(), '0.1.0-alpha.56');

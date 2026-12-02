@@ -550,15 +550,18 @@ function legacyFile(rel) {
   return r.status === 0 ? r.stdout : null;
 }
 
-function packageZip(dist, version, { tamper = false, badScript = false, pad = 0, legacy = null } = {}) {
+function packageZip(dist, version, { tamper = false, badScript = false, pad = 0, legacy = null, setupExe = null, start = null } = {}) {
   const stage = path.join(dist, `stage-${version}`);
   const { dir, rels } = fakePackage(stage, version, pad);
   if (badScript) writeFileSync(path.join(dir, 'Install-Ujwalam.ps1'), `${readFileSync(path.join(dir, 'Install-Ujwalam.ps1'), 'utf8')}\r\n# changed\r\n`);
   if (legacy) {
     writeFileSync(path.join(dir, 'Install-Ujwalam.ps1'), legacy.script);
     writeFileSync(path.join(dir, 'tools', 'package', 'settings-backup.mjs'), legacy.helper);
-    writeFileSync(path.join(dir, 'SHA256SUMS.txt'), rels.map((x) => `${sha(readFileSync(path.join(dir, x)))}  ${x}\n`).join(''));
   }
+  // The package's own Ujwalam-Setup.exe (a real build ships one; the install root gets a copy for the Start menu).
+  if (setupExe) { writeFileSync(path.join(dir, 'Ujwalam-Setup.exe'), setupExe); rels.push('Ujwalam-Setup.exe'); }
+  if (start) writeFileSync(path.join(dir, 'ujwalam-start.exe'), start);
+  if (legacy || setupExe || start) writeFileSync(path.join(dir, 'SHA256SUMS.txt'), rels.map((x) => `${sha(readFileSync(path.join(dir, x)))}  ${x}\n`).join(''));
   const top = `ujwalam-${version}-win64`;
   const zip = path.join(dist, `${top}.zip`);
   writeZip(zip, [...rels, 'SHA256SUMS.txt'].map((r) => ({ name: `${top}/${r}`, file: path.join(dir, ...r.split('/')) })));
@@ -640,9 +643,9 @@ test('Ujwalam-Setup.exe --quiet: install from the zip next to it, update, refuse
   } finally { rmSync(t, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
-test('1.0 plan Phase 7, Ujwalam-Setup.exe --quiet: an alpha installed with its own (alpha-only) installer -> 1.0.0, rollback, roll forward, a rollback refused while 1.0.0\'s installer is missing, uninstall; with that installer missing, uninstall says what it leaves', {
+test('1.0 plan Phase 7, Ujwalam-Setup.exe --quiet: an alpha installed with its own (alpha-only) installer -> 1.0.0, rollback, roll forward, a rollback refused while 1.0.0\'s installer is missing, uninstall; stop 15 while the alpha is open, then the root Setup (1.0.0\'s already) finishes; with 1.0.0\'s installer missing, uninstall says what it leaves or asks for a repair; an alpha built with the release form rolls back and uninstalls in its place', {
   skip: (process.platform !== 'win32' || !existsSync(SETUP_EXE)) && 'Ujwalam-Setup.exe not built (npm run build:setup)', timeout: 600_000,
-}, (tc) => {
+}, async (tc) => {
   const legacy = { script: legacyFile('tools/package/Install-Ujwalam.ps1'), helper: legacyFile('tools/package/settings-backup.mjs') };
   if (!legacy.script || !legacy.helper) { tc.skip(`git history ${LEGACY_REV} not available`); return; }
   assert.match(String(legacy.script), /-alpha\\\.\[0-9\]\+\(\\\.replaced/, 'the stand-in is the alpha-only installer');
@@ -656,8 +659,9 @@ test('1.0 plan Phase 7, Ujwalam-Setup.exe --quiet: an alpha installed with its o
   const prev = () => readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim();
   try {
     mkdirSync(dist);
-    const za = packageZip(dist, A, { legacy });
-    const zr = packageZip(dist, R);
+    // The alpha ships a stand-in for its alpha-only Setup; 1.0.0 ships the real one (this build).
+    const za = packageZip(dist, A, { legacy, setupExe: 'the alpha\'s own Setup\n' });
+    const zr = packageZip(dist, R, { setupExe: readFileSync(SETUP_EXE), start: 'the start program of 1.0.0\n' });
     let r = setup('--install', '--package', za, '--install-root', ir, ...sc);
     if (r.code === 6) { tc.skip(`prerequisites missing: ${r.out}`); return; }
     assert.equal(r.code, 0, r.out);
@@ -715,15 +719,59 @@ test('1.0 plan Phase 7, Ujwalam-Setup.exe --quiet: an alpha installed with its o
     // may leave the 1.0.0 folder behind (the alpha's installer does not count it as Ujwalam's).
     r = setup('--install', '--package', za, '--install-root', ir, '--no-shortcuts');
     assert.equal(r.code, 0, r.out);
-    r = setup('--update', '--install-root', ir, '--package', zr, '--no-shortcuts');
-    assert.equal(r.code, 0, r.out);
+    const rootSetup = path.join(ir, 'Ujwalam-Setup.exe');
+    assert.equal(readFileSync(rootSetup, 'utf8'), 'the alpha\'s own Setup\n');
+    // The alpha is open (its start program in use) when the studio's Update button runs Setup: stop 15, current.txt
+    // stays, but the root Setup (Start menu "Ujwalam setup") is 1.0.0's already and the message names it.
+    const open = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', path.join(ir, 'ujwalam-start.exe'), path.join(ir, A, 'tools', 'package', 'run-installed.mjs')], { windowsHide: true, stdio: 'ignore' });
+    try {
+      r = setup('--update', '--install-root', ir, '--package', zr, '--no-shortcuts', '--next-start');
+      assert.equal(r.code, 15, r.out);
+      assert.ok(r.out.includes(`then run ${rootSetup} (Start menu: Ujwalam setup`), r.out);
+      assert.deepEqual(readFileSync(rootSetup), readFileSync(SETUP_EXE), 'the root Setup was replaced before the stop');
+      assert.equal(cur(), A);
+    } finally { open.kill(); }
+    await new Promise((res) => (open.exitCode !== null ? res() : open.on('exit', res)));
+    // Ujwalam closed: that Setup, as the Start menu runs it (no package given: it finds the build folder the alpha was
+    // installed from), finishes the update.
+    r = spawnSync(rootSetup, ['--quiet', ...guardArgs(['--update', '--install-root', ir, '--no-shortcuts'])], { encoding: 'utf8', windowsHide: true, timeout: 180_000, env: childEnv() });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
     assert.deepEqual([cur(), prev()], [R, A]);
+    assert.deepEqual(snap(), rState, 'nothing lost');
     rmSync(rScript);
     r = setup('--uninstall', '--install-root', ir, ...sc);
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /installer of 1\.0\.0 is missing.*may leave the folder .*1\.0\.0 behind/s);
     assert.ok(!existsSync(path.join(ir, A)) && !existsSync(path.join(ir, 'current.txt')), r.out);
     assert.ok(existsSync(path.join(ir, R)), 'left behind, as Setup said');
+    assert.deepEqual(snap(), rState, 'data kept');
+
+    // current.txt names 1.0.0, whose installer is missing, and no other installer is left: not "nothing installed" (24)
+    // but "repair 1.0.0 first" (27), nothing removed.
+    writeFileSync(path.join(ir, 'current.txt'), `${R}\r\n`);
+    r = setup('--uninstall', '--install-root', ir, ...sc);
+    assert.equal(r.code, 27, r.out);
+    assert.match(r.out, /installer of 1\.0\.0 is missing.*Repair 1\.0\.0 first.*Nothing was removed/s);
+    assert.ok(existsSync(path.join(ir, R, 'release.json')) && cur() === R);
+    rmSync(path.join(ir, R), { recursive: true }); rmSync(path.join(ir, 'current.txt'));
+
+    // An alpha built with the release form (its installer reads "1.0.0"): with 1.0.0's installer missing, Setup rolls
+    // back and uninstalls with the alpha's, without a warning, and nothing is left behind.
+    const A9 = '0.1.0-alpha.9';
+    const z9 = packageZip(dist, A9);
+    r = setup('--install', '--package', z9, '--install-root', ir, '--no-shortcuts');
+    assert.equal(r.code, 0, r.out);
+    r = setup('--update', '--install-root', ir, '--package', zr, '--no-shortcuts');
+    assert.equal(r.code, 0, r.out);
+    rmSync(rScript);
+    r = setup('--rollback', '--install-root', ir);
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual([cur(), prev()], [A9, R]);
+    assert.deepEqual(snap(), rState);
+    r = setup('--uninstall', '--install-root', ir, ...sc);
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(r.out, /may leave the folder/);
+    for (const f of [A9, R, 'current.txt', 'previous.txt']) assert.ok(!existsSync(path.join(ir, f)), f);
     assert.deepEqual(snap(), rState, 'data kept');
   } finally { rmSync(t, { recursive: true, force: true, maxRetries: 5 }); }
 });
@@ -929,6 +977,11 @@ test('Update available route: newest verified package only, refused while live o
     s = await get();
     assert.deepEqual([s.installing, s.last.ok, s.last.code], [null, false, 13]);
     assert.match(s.last.message, /settings could not be backed up/);
+    // 15 (an alpha's start program in use): the message names the Setup that ran, for the second run.
+    await post();
+    exitWith(15);
+    s = await get();
+    assert.equal(s.last.message, `Ujwalam is open, so its start program could not be updated for this version. Close Ujwalam, then run ${path.join(dist, 'Ujwalam-Setup.exe')} to finish the update. Nothing you use was changed. (code 15)`);
     await post();
     exitWith(0);
     assert.match((await get()).last.message, /0\.1\.0-alpha\.2 is installed\. Close the studio and open Ujwalam again/);

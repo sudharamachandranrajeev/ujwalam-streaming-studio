@@ -59,7 +59,8 @@ const MESSAGES = {
   10: 'The package is incomplete; build it again.',
   13: 'Your settings could not be backed up, so nothing was changed.',
   14: 'Another Ujwalam setup is working right now; try again when it has finished.',
-  15: 'Ujwalam is open, so its start program could not be updated for this version. Close Ujwalam, then run Setup again to finish the update. Nothing you use was changed.',
+  // An alpha's start program in use (1.0 plan Phase 7): the Setup that ran is named, so the second run is the same one.
+  15: (exe) => `Ujwalam is open, so its start program could not be updated for this version. Close Ujwalam, then run ${exe} to finish the update. Nothing you use was changed.`,
   20: 'No package was found in the build folder.',
   21: 'The package does not match its checksum (it is damaged or incomplete); build or download it again.',
   22: 'The package could not be unpacked; nothing was changed.',
@@ -149,9 +150,10 @@ export function createSetupUpdate(opts) {
     const done = (code) => {
       if (!installing) return;
       const ok = code === 0;
+      const m = MESSAGES[code];
       last = { ok, code, version, at: now(),
         message: ok ? `Ujwalam ${version} is installed. Close the studio and open Ujwalam again to use it.`
-          : `${MESSAGES[code] ?? 'The update stopped.'} (code ${code})`, lines: tail.slice(-12) };
+          : `${(typeof m === 'function' ? m(exe) : m) ?? 'The update stopped.'} (code ${code})`, lines: tail.slice(-12) };
       log(`setup update ${version}: exit ${code}`);
       installing = null;
     };
