@@ -155,8 +155,8 @@ Design: `docs/plan/2026-11-30-footage-dedup-research.md` (phase C0 of `2026-11-3
 
 Still blocking 1.0 (updated 2026-12-02):
 - Phase 1: one-hour loopback test PASSED 2026-12-01 with the real scene and devices (0.01 % late frames,
-  docs/evidence/2026-12-01-render-lag-fixes.md); still to do: the user's "Merge look copies into one scene" click in
-  the real project, then a real stream to confirm.
+  docs/evidence/2026-12-01-render-lag-fixes.md); the user merged the look copies in the real project on 2026-12-02
+  (1 scene, 29 layers, as tested); still to do: a real stream to confirm.
 - Phase 3: done 2026-12-01 (headless capture of every window incl. Edit output; steps can go to the user).
 - Phase 5: spoken chat and the Streamer.bot connection unproven on a real stream.
 - Phase 6b: flash limit and moments decode fixed 2026-11-29 (docs/evidence/2026-11-29-r1-phase6b-beatdrop.md);
