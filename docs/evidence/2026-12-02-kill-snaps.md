@@ -36,3 +36,16 @@ lint: 0 finding(s), 43 allow marker(s)
 
 - Loopback measurement of SM15 (no change in late/skipped frames with snaps on) and a real stream.
 - A real Instagram video story post (shared with D472).
+
+## Review fix: reel teasers and text cards on LGPL ffmpeg (2026-12-02)
+
+Found during SM15: the bundled ffmpeg (`runtime/ffmpeg`, alpha.56) and the winget build are LGPL builds without libx264,
+while the D472 teaser and card renders hard-coded libx264, so every reel teaser and live/ended card story failed with
+`render-failed`. The CPU encoder probe moved to `services/posting/stories.mjs` (`probeCpuEncoder`, `CPU_ENCODERS`,
+`h264Args`; kill-snaps imports it); the story poster probes once and passes the encoder to every render.
+
+| Command | Result |
+|---|---|
+| `node --test tests/posting-stories.test.mjs tests/posting-kill-snaps.test.mjs tests/posting-auto-chain*.test.mjs` | 51/51 pass (new: teaser and card use the given encoder, by bitrate) |
+| probe + `renderCard` with the installed alpha.56 bundled ffmpeg | `libopenh264`, rendered; ffprobe h264 1080x1920 + aac |
+| `npm run lint` | 0 findings |

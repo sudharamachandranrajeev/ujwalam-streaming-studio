@@ -18,7 +18,9 @@ import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from '../overlay-server/guards.mjs';
 import { createLagPause } from '../studio-ui/lag-pause.mjs';
 import { socialsLine } from './reach-text.mjs';
-import { loadStoriesConfig, resolveFont, runFfmpeg } from './stories.mjs';
+import { GPU_ENCODER, h264Args, loadStoriesConfig, probeCpuEncoder, resolveFont, runFfmpeg } from './stories.mjs';
+
+export { GPU_ENCODER, probeCpuEncoder };
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const KILL_SNAPS_FILE = path.join(REPO, 'data', 'posting', 'kill-snaps.json');
@@ -70,7 +72,7 @@ export function snapArgs({ video, out, mode, seconds, back, look, textFile, font
   const fit = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920';
   const txt = fontFile && textFile ? `,drawtext=fontfile=${fq(fontFile)}:textfile=${fq(textFile)}:x=(w-text_w)/2:y=h*0.10:fontsize=64:line_spacing=16:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=22` : '';
   const lk = look ? `,${look}` : '';
-  const common = ['-threads', String(threads), '-filter_threads', '1', '-r', '30', '-c:v', encoder, ...(encoder === 'libx264' ? ['-preset', 'veryfast', '-crf', '23'] : ['-b:v', '6M']), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out];
+  const common = ['-threads', String(threads), '-filter_threads', '1', '-r', '30', ...h264Args(encoder), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out];
   if (mode === 'clip') {
     const from = Math.max(s, Number(back) + s / 2);
     return ['-y', '-v', 'error', '-sseof', `-${from.toFixed(2)}`, '-i', video, '-t', String(s), '-vf', `${fit}${lk}${txt}`, '-map', '0:v:0', '-map', '0:a:0?', ...common];
@@ -78,20 +80,6 @@ export function snapArgs({ video, out, mode, seconds, back, look, textFile, font
   const from = Math.max(0.2, Number(back) || 0.2);
   return ['-y', '-v', 'error', '-sseof', `-${from.toFixed(2)}`, '-i', video, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', String(s),
     '-vf', `trim=end_frame=1,setpts=PTS-STARTPTS,${fit}${lk}${txt},tpad=stop_mode=clone:stop_duration=${s}`, '-map', '0:v:0', '-map', '1:a:0', ...common];
-}
-
-/** The first CPU H.264 encoder of `candidates` (data: cpuEncoders) that this ffmpeg has, or null. Never a GPU one. */
-export const GPU_ENCODER = /nvenc|cuda|qsv|amf|vaapi|vulkan|d3d1[12]va|_mf$|videotoolbox/i;
-export function probeCpuEncoder(ffmpeg, candidates, spawnFn = spawn) {
-  const want = (Array.isArray(candidates) ? candidates : []).filter((c) => typeof c === 'string' && /^[a-z0-9_]+$/.test(c) && !GPU_ENCODER.test(c));
-  return new Promise((resolve) => {
-    let p; let txt = '';
-    try { p = spawnFn(ffmpeg, ['-hide_banner', '-encoders'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { return resolve(null); }
-    const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } resolve(null); }, 15000);
-    p.stdout?.on('data', (b) => { if (txt.length < 200000) txt += b; });
-    p.on('error', () => { clearTimeout(t); resolve(null); });
-    p.on('close', () => { clearTimeout(t); const have = new Set(txt.split(/\r?\n/).map((l) => l.trim().split(/\s+/)[1]).filter(Boolean)); resolve(want.find((c) => have.has(c)) ?? null); });
-  });
 }
 
 // ---------------------------------------------------------------- saves

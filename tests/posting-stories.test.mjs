@@ -114,6 +114,12 @@ describe('ffmpeg renders', () => {
     await renderCard({ ffmpeg: 'ffmpeg', out: 'o.mp4', seconds: 6, text: 'Live now', fontFile: 'C:/Windows/Fonts/arial.ttf', tmpDir: dir(), run: async (_f, a) => { args = a; return true; } });
     assert.ok(args.join(' ').includes('d=6'));
   });
+  test('LGPL ffmpeg without libx264 (2026-12-02): teaser and card use the given CPU encoder, by bitrate', async () => {
+    let t = null; let c = null;
+    await renderTeaser({ ffmpeg: 'ffmpeg', video: 'v.mp4', out: 'o.mp4', seconds: 5, text: 'x', tmpDir: dir(), encoder: 'libopenh264', run: async (_f, a) => { t = a; return true; } });
+    await renderCard({ ffmpeg: 'ffmpeg', out: 'o.mp4', seconds: 6, text: 'x', tmpDir: dir(), encoder: 'libopenh264', run: async (_f, a) => { c = a; return true; } });
+    for (const a of [t, c]) { assert.equal(a[a.indexOf('-c:v') + 1], 'libopenh264'); assert.ok(!a.includes('libx264') && !a.includes('-crf') && a.includes('-b:v')); }
+  });
 });
 
 describe('going live (SM10, D)', () => {

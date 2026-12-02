@@ -97,27 +97,46 @@ export function resolveFont(candidates, { repo = REPO, env = process.env } = {})
   }
   return null;
 }
+// The bundled ffmpeg and the winget one are LGPL builds without libx264 (2026-12-02): every story render probes once for
+// the first CPU H.264 encoder it has (libx264, else libopenh264) and uses it; never a GPU encoder (live budget).
+export const CPU_ENCODERS = Object.freeze(['libx264', 'libopenh264']);
+/** -c:v args of a CPU H.264 encoder: libx264 by quality, others by bitrate. */
+export const h264Args = (encoder = 'libx264') => ['-c:v', encoder, ...(encoder === 'libx264' ? ['-preset', 'veryfast', '-crf', '23'] : ['-b:v', '6M'])];
+/** The first CPU H.264 encoder of `candidates` (data: cpuEncoders) that this ffmpeg has, or null. Never a GPU one. */
+export const GPU_ENCODER = /nvenc|cuda|qsv|amf|vaapi|vulkan|d3d1[12]va|_mf$|videotoolbox/i;
+export function probeCpuEncoder(ffmpeg, candidates, spawnFn = spawn) {
+  const want = (Array.isArray(candidates) ? candidates : []).filter((c) => typeof c === 'string' && /^[a-z0-9_]+$/.test(c) && !GPU_ENCODER.test(c));
+  return new Promise((resolve) => {
+    let p; let txt = '';
+    try { p = spawnFn(ffmpeg, ['-hide_banner', '-encoders'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { return resolve(null); }
+    const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } resolve(null); }, 15000);
+    p.stdout?.on('data', (b) => { if (txt.length < 200000) txt += b; });
+    p.on('error', () => { clearTimeout(t); resolve(null); });
+    p.on('close', () => { clearTimeout(t); const have = new Set(txt.split(/\r?\n/).map((l) => l.trim().split(/\s+/)[1]).filter(Boolean)); resolve(want.find((c) => have.has(c)) ?? null); });
+  });
+}
+
 const textFilter = (textFile, fontFile) => `drawtext=fontfile='${esc(fontFile)}':textfile='${esc(textFile)}':x=(w-text_w)/2:y=h*0.12:fontsize=64:line_spacing=18:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=24`;
 const plainText = (s) => String(s ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').slice(0, 300);
 
 /** First `seconds` of a reel as a 9:16 story with the text on top. -> true | false. `run` is the test seam. */
-export async function renderTeaser({ ffmpeg, video, out, seconds, text, fontFile, tmpDir, timeoutMs = 120000, run = runFfmpeg }) {
+export async function renderTeaser({ ffmpeg, video, out, seconds, text, fontFile, tmpDir, timeoutMs = 120000, run = runFfmpeg, encoder = 'libx264' }) {
   mkdirSync(tmpDir, { recursive: true });
   const tf = path.join(tmpDir, `t-${process.pid}-${Date.now()}.txt`);
   writeFileSync(tf, plainText(text));
   try {
     const vf = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2${fontFile ? `,${textFilter(tf, fontFile)}` : ''}`;
-    return await run(ffmpeg, ['-y', '-v', 'error', '-i', video, '-t', String(seconds), '-vf', vf, '-r', '30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], timeoutMs);
+    return await run(ffmpeg, ['-y', '-v', 'error', '-i', video, '-t', String(seconds), '-vf', vf, '-r', '30', ...h264Args(encoder), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], timeoutMs);
   } finally { try { rmSync(tf, { force: true }); } catch { /* ignore */ } }
 }
 /** A plain text card video (live now / stream ended). -> true | false. */
-export async function renderCard({ ffmpeg, out, seconds, text, fontFile, tmpDir, timeoutMs = 120000, run = runFfmpeg }) {
+export async function renderCard({ ffmpeg, out, seconds, text, fontFile, tmpDir, timeoutMs = 120000, run = runFfmpeg, encoder = 'libx264' }) {
   mkdirSync(tmpDir, { recursive: true });
   const tf = path.join(tmpDir, `c-${process.pid}-${Date.now()}.txt`);
   writeFileSync(tf, plainText(text));
   try {
     return await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x101820:s=1080x1920:r=30:d=${seconds}`, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', String(seconds), ...(fontFile ? ['-vf', textFilter(tf, fontFile).replace('y=h*0.12', 'y=(h-text_h)/2')] : []),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', out], timeoutMs);
+      ...h264Args(encoder), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', out], timeoutMs);
   } finally { try { rmSync(tf, { force: true }); } catch { /* ignore */ } }
 }
 
@@ -135,6 +154,8 @@ export function createStoryPoster(opts) {
   const gate = opts.gate ?? createStoryGate(opts.dataDir, nowMs);
   const tmpDir = path.join(opts.dataDir, 'posting', 'story-tmp');
   const render = opts.render ?? { teaser: renderTeaser, card: renderCard };
+  let encoderP = null; // probed once per poster; no CPU H.264 encoder found -> libx264, and the render reports its own failure
+  const cpuEncoder = async () => (opts.encoder ?? (await (encoderP ??= probeCpuEncoder(opts.ffmpeg ?? 'ffmpeg', CPU_ENCODERS)))) ?? 'libx264';
   const kindOn = (kind) => sc().storyKinds?.[kind] !== false && gate.switchOn(kind);
   const doneToday = () => queue.items().filter((i) => i.state === 'done' && i.kind === 'reel-story' && ms(i.postedAt) !== null && nowMs() - ms(i.postedAt) < DAY).length;
 
@@ -230,7 +251,7 @@ ${sp.creditFor(src.handle)}` } });
       if (job.kind === 'reel-story') {
         const post = store?.get?.(job.reelId); const video = post ? store.media(job.reelId, 'video') : null;
         if (!video) return fail('video-missing');
-        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, video: video.file, out, seconds: cfg.teaserSeconds, text: cfg.teaserText, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, encoder: await cpuEncoder(), video: video.file, out, seconds: cfg.teaserSeconds, text: cfg.teaserText, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
       } else if (job.kind === 'kill-snap') {
         const src = job.payload?.file;
@@ -239,10 +260,10 @@ ${sp.creditFor(src.handle)}` } });
       } else if (job.kind === 'reshare-story') {
         const src = job.payload?.file;
         if (typeof src !== 'string' || !existsSync(src)) return fail('video-missing');
-        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, video: src, out, seconds: Math.max(cfg.teaserSeconds, 15), text: job.payload.text, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, encoder: await cpuEncoder(), video: src, out, seconds: Math.max(cfg.teaserSeconds, 15), text: job.payload.text, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
       } else {
-        if (!(await render.card({ ffmpeg: opts.ffmpeg, out, seconds: cfg.goLive?.cardSeconds ?? 6, text: job.payload?.text ?? '', fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        if (!(await render.card({ ffmpeg: opts.ffmpeg, encoder: await cpuEncoder(), out, seconds: cfg.goLive?.cardSeconds ?? 6, text: job.payload?.text ?? '', fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
       }
       try {
