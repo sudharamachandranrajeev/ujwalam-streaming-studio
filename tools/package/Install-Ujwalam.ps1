@@ -594,6 +594,12 @@ function Copy-Top([string]$name, [bool]$required, [bool]$soft = $false) {
     # refuses an empty backup path ("The path is not of a legal form"; alpha.35 install, the first changed launcher)
     if (Test-Path -LiteralPath $dst -PathType Leaf) { [System.IO.File]::Replace($tmp, $dst, [NullString]::Value) } else { [System.IO.File]::Move($tmp, $dst) }
   } catch {
+    # ERROR_UNABLE_TO_MOVE_REPLACEMENT (1176): Windows already removed $dst; the new copy in $tmp is the only one left,
+    # so it is moved into place instead of being deleted (else the root file, e.g. the Start-menu Setup, is gone).
+    $e0 = $_.Exception; while ($e0.InnerException -and -not ($e0 -is [System.IO.IOException])) { $e0 = $e0.InnerException }
+    if ((($e0.HResult -band 0xFFFF) -eq 1176) -and -not (Test-Path -LiteralPath $dst) -and (Test-Path -LiteralPath $tmp)) {
+      try { [System.IO.File]::Move($tmp, $dst); return } catch { }
+    }
     try { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } } catch { }
     $e = $_.Exception
     while ($e.InnerException -and -not ($e -is [System.IO.IOException])) { $e = $e.InnerException }

@@ -81,3 +81,15 @@ test('tidy-project: a release (1.0.0) is the newest; every alpha, 1.0.0-alpha.N 
     ['Ujwalam-Setup-0.1.0-alpha.56.exe', 'ujwalam-0.1.0-alpha.56-win64', 'ujwalam-0.1.0-alpha.56-win64.zip', 'ujwalam-1.0.0-alpha.3-win64.zip']);
   for (const f of [...keepNames, 'ujwalam-1.0.0-win64', 'ujwalam-1.0.0-win64x', 'ujwalam-1.0.1-win64']) assert.ok(plan.kept.some((k) => path.basename(k.path) === f), f);
 });
+
+test('tidy-project: with no .exe or .zip in out/dist there is no known newest, so no versioned file or folder goes', () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'ujw-tidy-none-')); dirs.push(base);
+  const repo = path.join(base, 'repo');
+  mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main');
+  put(path.join(repo, 'a.txt'), 'a'); g(repo, 'add', '.'); g(repo, 'commit', '-q', '-m', 'one');
+  for (const d of ['ujwalam-0.1.0-alpha.56-win64', 'ujwalam-1.0.0-win64']) put(path.join(repo, 'out', 'dist', d, 'release.json'), '{}');
+  put(path.join(repo, 'out', 'dist', 'ujwalam-1.0.0-win64.files.txt'), 'f');
+  const plan = planTidy(repo);
+  assert.deepEqual(plan.items.filter((i) => i.kind === 'old-release'), []);
+});

@@ -125,11 +125,12 @@ export function planTidy(repo = REPO) {
   // <v> is "X.Y.Z-alpha.N" or, from 1.0.0 on, "X.Y.Z" (services/common/version.mjs).
   const ver = (n) => VER_IN_NAME.exec(n)?.[1] ?? null;
   // The newest complete release counts from its .exe / .zip only: a stray unpacked folder of a newer version never makes
-  // the last complete release "old"; such a folder is kept too (newer than the newest release).
+  // the last complete release "old"; such a folder is kept too (newer than the newest release). With no .exe / .zip at
+  // all there is no known newest, so nothing versioned is removed.
   const newest = files.filter((f) => /\.(exe|zip)$/i.test(f)).map(ver).filter(Boolean).sort(cmpVersion).pop() ?? null;
   for (const f of files) {
     const p = path.join(dist, f);
-    if (/^Ujwalam-Setup\.exe(\.sha256)?$/i.test(f) || !ver(f) || (newest && cmpVersion(ver(f), newest) >= 0)) { kept.push({ path: p, reason: 'newest release' }); continue; }
+    if (/^Ujwalam-Setup\.exe(\.sha256)?$/i.test(f) || !ver(f) || newest === null || cmpVersion(ver(f), newest) >= 0) { kept.push({ path: p, reason: 'newest release' }); continue; }
     const why = refuseTarget(repo, p);
     if (why) kept.push({ path: p, reason: why }); else items.push({ kind: 'old-release', path: p, bytes: sizeOf(p) });
   }
