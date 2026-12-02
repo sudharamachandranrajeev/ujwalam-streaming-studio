@@ -33,12 +33,18 @@
 // 'short') goes before another kind when its score is within SHORT_PREFER_WITHIN of the best one left.
 // Package: the post copy of a clip that is not uploaded is never cleared (studio-ui/storage.mjs packages: uploaded only),
 // so a Reel's package is still there for its whole window.
+// Story winners (S4, D475): a clip that went out whole as a story (stories.mjs clip-story, the overflow past the Reel
+// horizon) is tracked too (kind 'story'). A story's numbers are gone when it expires after 24 h, so they are read once
+// between STORY_READ_FROM_HOURS and 24 h after posting. It is ranked with the Reels on the same formula (replies count
+// as comments; no watch time, so it counts as the low STORY_ASSUMED_WATCH and a story needs clearly more reach or
+// engagement than a Reel to win), with the same caps and the same never-on-YouTube checks.
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createFlags } from '../flags/index.mjs';
 import { INSIGHTS_SCOPE, InstagramError, graphBase, graphRequest, loadIgConfig } from '../posting/instagram.mjs';
 import { IG_QUEUE_NAME, createInstagramQueue } from '../posting/instagram-queue.mjs';
+import { STORY_QUEUE_NAME, createStoryQueue } from '../posting/stories.mjs';
 import { FOOTAGE_FLAG, youtubeCheck } from './youtube-footage.mjs';
 
 export const IG_DB_NAME = path.join('analytics', 'instagram.db');
@@ -53,6 +59,7 @@ export const SHORT_PREFER_WITHIN = 0.05;
 /** Plain words for every reason a ranked Reel is not sent to YouTube (and for the eligible ones that wait). */
 export const WHY_TEXT = Object.freeze({
   'no-48h-numbers': 'no Instagram numbers from 48 hours after posting yet',
+  'no-story-numbers': 'its story numbers were not read before the story expired',
   'already-promoted': 'already sent to YouTube as a winner',
   'on-youtube': 'this clip is already on YouTube (uploaded, scheduled or queued there)',
   'footage-on-youtube': 'its footage is already on YouTube in another short video',
@@ -67,6 +74,12 @@ export const WHY_TEXT = Object.freeze({
 export const REEL_METRICS = Object.freeze(['views', 'reach', 'likes', 'comments', 'saved', 'shares', 'total_interactions', 'ig_reels_avg_watch_time', 'ig_reels_video_view_total_time']);
 /** Asked for again when the full list is refused (Graph error 100: a metric not offered for this media or version). */
 export const CORE_METRICS = Object.freeze(['reach', 'likes', 'comments', 'saved', 'shares', 'total_interactions']);
+/** Story media insights asked for (S4; UNVERIFIED names for v24 STORY media; `reach` and `replies` are the core). */
+export const STORY_METRICS = Object.freeze(['reach', 'views', 'replies', 'shares', 'total_interactions']);
+export const STORY_CORE_METRICS = Object.freeze(['reach', 'replies']);
+/** A story's numbers are read once from this age on, before it expires at 24 h. */
+export const STORY_READ_FROM_HOURS = 12;
+const STORY_LIFE_HOURS = 24;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const WINDOW = Object.freeze({ fromDays: 9, toDays: 2 });
@@ -83,20 +96,23 @@ export function openIgStore(file) {
   db.exec(`CREATE TABLE IF NOT EXISTS promotions (post_id TEXT PRIMARY KEY, media_id TEXT, week TEXT NOT NULL, promoted_at TEXT NOT NULL,
     score REAL, rank INTEGER)`);
   db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
+  // S4: 'story' rows (overflow clip stories); null = a Reel (rows made before S4)
+  if (!db.prepare('PRAGMA table_info(reels)').all().some((c) => c.name === 'kind')) db.exec('ALTER TABLE reels ADD COLUMN kind TEXT');
   const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
-  const upsert = db.prepare(`INSERT INTO reels (media_id, post_id, clip_id, posted_at, length_sec) VALUES (?, ?, ?, ?, ?)
+  const upsert = db.prepare(`INSERT INTO reels (media_id, post_id, clip_id, posted_at, length_sec, kind) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(media_id) DO UPDATE SET post_id = excluded.post_id, clip_id = COALESCE(excluded.clip_id, reels.clip_id),
-      posted_at = COALESCE(reels.posted_at, excluded.posted_at), length_sec = COALESCE(excluded.length_sec, reels.length_sec)`);
+      posted_at = COALESCE(reels.posted_at, excluded.posted_at), length_sec = COALESCE(excluded.length_sec, reels.length_sec),
+      kind = COALESCE(reels.kind, excluded.kind)`);
   const insert = db.prepare('INSERT INTO snapshots (media_id, fetched_at, age_hours, metrics) VALUES (?, ?, ?, ?)');
   const getMeta = db.prepare('SELECT value FROM meta WHERE key = ?');
   const setMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   const promote = db.prepare('INSERT OR IGNORE INTO promotions (post_id, media_id, week, promoted_at, score, rank) VALUES (?, ?, ?, ?, ?, ?)');
   const prom = (r) => ({ postId: r.post_id, mediaId: r.media_id, week: r.week, promotedAt: r.promoted_at, score: r.score, rank: r.rank });
   return {
-    upsertReel: (r) => upsert.run(r.mediaId, r.postId ?? null, r.clipId ?? null, r.postedAt ?? null, Number.isFinite(r.lengthSec) ? r.lengthSec : null),
+    upsertReel: (r) => upsert.run(r.mediaId, r.postId ?? null, r.clipId ?? null, r.postedAt ?? null, Number.isFinite(r.lengthSec) ? r.lengthSec : null, r.kind === 'story' ? 'story' : null),
     addSnapshot: (s) => insert.run(s.mediaId, s.fetchedAt, s.ageHours ?? null, JSON.stringify(s.metrics ?? {})),
     reels: () => db.prepare('SELECT * FROM reels ORDER BY posted_at').all().map((r) => ({
-      mediaId: r.media_id, postId: r.post_id, clipId: r.clip_id, postedAt: r.posted_at, lengthSec: r.length_sec })),
+      mediaId: r.media_id, postId: r.post_id, clipId: r.clip_id, postedAt: r.posted_at, lengthSec: r.length_sec, kind: r.kind === 'story' ? 'story' : 'reel' })),
     snapshots: (mediaId) => db.prepare('SELECT * FROM snapshots WHERE media_id = ? ORDER BY fetched_at').all(mediaId)
       .map((r) => ({ fetchedAt: r.fetched_at, ageHours: r.age_hours, metrics: parse(r.metrics) ?? {} })),
     meta: (k) => getMeta.get(k)?.value ?? null,
@@ -133,19 +149,26 @@ export function reelScore(m, lengthSec) {
   return Math.round(Math.log10(1 + seen) * (2 * watch + 10 * engage) * 1000) / 1000;
 }
 
-/** One Reel's insights. Error 100 on the full list (a metric not offered) -> the core list. A permission refusal ->
+/** A story has no watch time; it counts as this watch ratio (a low one: a typical Reel is 0.3..1), so a story beats a
+ *  Reel only with clearly more reach or engagement. Agent default 2026-12-02; tune here. */
+export const STORY_ASSUMED_WATCH = 0.25;
+/** S4: a story on the Reel formula: replies count as comments; watch = STORY_ASSUMED_WATCH. Pure. */
+export const storyScore = (m) => (m && typeof m === 'object'
+  ? reelScore({ views: m.views, reach: m.reach, comments: m.replies, shares: m.shares, ig_reels_avg_watch_time: STORY_ASSUMED_WATCH * 1000 }, 1) : null);
+
+/** One Reel's (or, story: true, one story's) insights. Error 100 on the full list (a metric not offered) -> the core list. A permission refusal ->
  *  'insights-scope-missing'. */
-export async function readReelInsights({ fetchImpl = fetch, endpoints, cfg, token, mediaId }) {
+export async function readReelInsights({ fetchImpl = fetch, endpoints, cfg, token, mediaId, story = false }) {
   if (!MEDIA_ID.test(String(mediaId))) throw new InstagramError('bad-media-id', 'not an Instagram media id');
   const ask = (metrics) => graphRequest(fetchImpl, 'GET', `${graphBase(endpoints, cfg)}/${mediaId}/insights`, { params: { metric: metrics.join(','), access_token: token } });
   try {
-    return parseInsights(await ask(REEL_METRICS));
+    return parseInsights(await ask(story ? STORY_METRICS : REEL_METRICS));
   } catch (e) {
     if (e?.code === 'not-permitted') throw new InstagramError('insights-scope-missing', 'connect Instagram again to allow reading insights');
     if (e?.code !== 'graph-error' || e.metaCode !== 100) throw e;
   }
   try {
-    return parseInsights(await ask(CORE_METRICS));
+    return parseInsights(await ask(story ? STORY_CORE_METRICS : CORE_METRICS));
   } catch (e) {
     if (e?.code === 'not-permitted') throw new InstagramError('insights-scope-missing', 'connect Instagram again to allow reading insights');
     throw e;
@@ -160,6 +183,13 @@ export function postedReels(dataDir, posts = new Map()) {
   const q = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME));
   return q.items().filter((i) => i.state === 'done' && MEDIA_ID.test(String(i.mediaId ?? '')) && ms(i.postedAt) !== null)
     .map((i) => { const p = posts.get(i.id); return { mediaId: String(i.mediaId), postId: i.id, clipId: p?.clipId ?? null, postedAt: i.postedAt, lengthSec: lengthOf(p) }; });
+}
+
+/** S4: the overflow clip stories Ujwalam posted (story queue: kind clip-story, done, with a media id). */
+export function postedClipStories(dataDir, posts = new Map()) {
+  const q = createStoryQueue(path.join(dataDir, 'posting', STORY_QUEUE_NAME));
+  return q.items().filter((i) => i.kind === 'clip-story' && i.state === 'done' && typeof i.postId === 'string' && MEDIA_ID.test(String(i.mediaId ?? '')) && ms(i.postedAt) !== null)
+    .map((i) => { const p = posts.get(i.postId); return { mediaId: String(i.mediaId), postId: i.postId, clipId: p?.clipId ?? null, postedAt: i.postedAt, lengthSec: lengthOf(p), kind: 'story' }; });
 }
 
 const postMap = (posts) => (posts instanceof Map ? posts : new Map((Array.isArray(posts) ? posts : []).map((p) => [p.id, p])));
@@ -178,12 +208,14 @@ export async function collectInstagram({ dataDir, auth, posts = [], fetchImpl = 
     const st = await auth.status();
     if (!st?.connected) throw new InstagramError('reauth-needed', 'Instagram is not connected');
     if (st.insightsAllowed === false) throw new InstagramError('insights-scope-missing', `connect Instagram again to allow ${INSIGHTS_SCOPE}`);
-    const reels = postedReels(dataDir, postMap(posts));
+    const reels = [...postedReels(dataDir, postMap(posts)), ...postedClipStories(dataDir, postMap(posts))];
     for (const r of reels) store.upsertReel(r);
     const t = now();
     const due = store.reels().filter((r) => {
       const posted = ms(r.postedAt);
       if (posted === null) return false;
+      // a story: one read between STORY_READ_FROM_HOURS and its expiry at 24 h
+      if (r.kind === 'story') return t - posted >= STORY_READ_FROM_HOURS * HOUR && t - posted < STORY_LIFE_HOURS * HOUR && !store.snapshots(r.mediaId).length;
       if (t - posted <= TRACK_HOURS * HOUR) return true;
       return !store.snapshots(r.mediaId).some((s) => s.ageHours >= IG_CHECKPOINTS.at7d); // one late 7 d read if it was missed
     });
@@ -195,7 +227,7 @@ export async function collectInstagram({ dataDir, auth, posts = [], fetchImpl = 
     let n = 0; let failed = 0; let stopped = null;
     for (const r of due) {
       let m;
-      try { m = await readReelInsights({ fetchImpl, endpoints, cfg: c, token, mediaId: r.mediaId }); } catch (e) {
+      try { m = await readReelInsights({ fetchImpl, endpoints, cfg: c, token, mediaId: r.mediaId, story: r.kind === 'story' }); } catch (e) {
         if (['insights-scope-missing', 'reauth-needed'].includes(e?.code)) throw e;
         if (e?.code === 'rate-limited') { stopped = 'rate-limited'; break; }
         failed += 1; continue; // a deleted Reel or a one-off error: no snapshot this time
@@ -247,9 +279,10 @@ export function ranking(store, { atMs, posts = [], check = null }) {
   for (const r of igSummary(store)) {
     const posted = ms(r.postedAt);
     if (posted === null || posted < from || posted >= to) continue;
-    const snap = r.at48h;
+    const story = r.kind === 'story';
+    const snap = story ? r.latest : r.at48h; // a story has its one read before expiry
     const p = byId.get(r.postId);
-    const score = snap ? reelScore(snap.metrics, r.lengthSec) : null;
+    const score = snap ? (story ? storyScore(snap.metrics) : reelScore(snap.metrics, r.lengthSec)) : null;
     let why = null;
     if (store.promoted(r.postId)) why = 'already-promoted';
     else if (p?.status === 'uploaded') why = 'on-youtube';
@@ -258,9 +291,9 @@ export function ranking(store, { atMs, posts = [], check = null }) {
       if (c) why = c;
       else if (!p) why = 'package-missing';
       else if (p.status !== 'approved') why = 'not-approved';
-      else if (score === null) why = 'no-48h-numbers';
+      else if (score === null) why = story ? 'no-story-numbers' : 'no-48h-numbers';
     }
-    rows.push({ postId: r.postId, mediaId: r.mediaId, clipId: r.clipId, title: p?.title ?? null, kind: p?.kind ?? null, postedAt: r.postedAt, lengthSec: r.lengthSec,
+    rows.push({ postId: r.postId, mediaId: r.mediaId, clipId: r.clipId, title: p?.title ?? null, kind: p?.kind ?? null, media: r.kind, postedAt: r.postedAt, lengthSec: r.lengthSec,
       score, metrics: snap?.metrics ?? null, eligible: why === null, why });
   }
   return rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || String(a.postedAt).localeCompare(String(b.postedAt)));
@@ -321,6 +354,9 @@ export function dailyWinners({ dataDir, posts = [], nowMs = Date.now(), perDay =
 /** Score per post id (latest 48 h score) for the scheduling manager. Read only; {} when there is no store yet. */
 export function igScores(store) {
   const out = {};
-  for (const r of igSummary(store)) { const s = r.at48h ? reelScore(r.at48h.metrics, r.lengthSec) : null; if (r.postId && s !== null) out[r.postId] = s; }
+  for (const r of igSummary(store)) {
+    const s = r.kind === 'story' ? (r.latest ? storyScore(r.latest.metrics) : null) : (r.at48h ? reelScore(r.at48h.metrics, r.lengthSec) : null);
+    if (r.postId && s !== null) out[r.postId] = s;
+  }
   return out;
 }

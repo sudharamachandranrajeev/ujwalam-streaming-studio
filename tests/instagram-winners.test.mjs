@@ -118,6 +118,62 @@ describe('collectInstagram', () => {
   });
 });
 
+describe('story winners (S4, D475)', () => {
+  function storyQueue(dataDir, jobs) {
+    mkdirSync(path.join(dataDir, 'posting'), { recursive: true });
+    writeFileSync(path.join(dataDir, 'posting', 'instagram-stories.json'), JSON.stringify({ version: 1, items: jobs.map((j) => ({ id: `clip:${j.postId}`, kind: 'clip-story', state: 'done', ...j })) }));
+  }
+  test('a clip story is read once before it expires, with the story metrics', async () => {
+    const dataDir = mk(); const t0 = Date.parse('2026-11-20T08:00:00Z');
+    storyQueue(dataDir, [{ postId: 's1', mediaId: '555', postedAt: new Date(t0).toISOString() }]);
+    const g = fakeGraph({ media: { 555: { reach: 3000, views: 3500, replies: 12, shares: 9, total_interactions: 30 } } });
+    const run = (h) => collectInstagram({ dataDir, auth: auth(), fetchImpl: g.fetchImpl, endpoints, cfg, now: () => t0 + h * H, force: true });
+    assert.equal((await run(6)).snapshots, 0, 'too early');
+    assert.equal((await run(13)).snapshots, 1);
+    assert.equal((await run(15)).snapshots, 0, 'read once');
+    assert.ok(g.calls[0].searchParams.get('metric').split(',').includes('replies'));
+    const s = openIgStore(path.join(dataDir, IG_DB_NAME));
+    try { const [r] = igSummary(s); assert.equal(r.kind, 'story'); assert.equal(r.latest.metrics.replies, 12); } finally { s.close(); }
+    // missed the window: never read after expiry
+    const d2 = mk(); storyQueue(d2, [{ postId: 's2', mediaId: '556', postedAt: new Date(t0).toISOString() }]);
+    const g2 = fakeGraph({ media: { 556: { reach: 1 } } });
+    assert.equal((await collectInstagram({ dataDir: d2, auth: auth(), fetchImpl: g2.fetchImpl, endpoints, cfg, now: () => t0 + 30 * H })).snapshots, 0);
+    assert.equal(g2.calls.length, 0);
+  });
+  test('a story with clearly higher reach outranks Reels and is promoted; a story without numbers says so', () => {
+    const dataDir = mk(); const s = openIgStore(path.join(dataDir, IG_DB_NAME));
+    const day = dayOf(Date.parse('2026-12-01T12:00:00Z'));
+    const posted = new Date(day.startMs - 4 * D).toISOString();
+    try {
+      s.upsertReel({ mediaId: '1', postId: 'reel1', postedAt: posted, lengthSec: 20 });
+      s.addSnapshot({ mediaId: '1', fetchedAt: posted, ageHours: 49, metrics: { views: 300, reach: 250, likes: 10, ig_reels_avg_watch_time: 8000 } });
+      s.upsertReel({ mediaId: '2', postId: 'story1', postedAt: posted, kind: 'story' });
+      s.addSnapshot({ mediaId: '2', fetchedAt: posted, ageHours: 13, metrics: { reach: 40000, views: 45000, replies: 300, shares: 200 } });
+      s.upsertReel({ mediaId: '3', postId: 'story2', postedAt: posted, kind: 'story' });
+      // a story with the same reach and engagement as the Reel does not beat it (no watch time)
+      s.upsertReel({ mediaId: '4', postId: 'story3', postedAt: posted, kind: 'story' });
+      s.addSnapshot({ mediaId: '4', fetchedAt: posted, ageHours: 13, metrics: { reach: 250, views: 300, replies: 5 } });
+      const posts = ['reel1', 'story1', 'story2', 'story3'].map((id) => ({ id, status: 'approved', target: 'youtube-shorts', kind: 'short' }));
+      const rows = ranking(s, { atMs: day.startMs, posts, check: () => null });
+      assert.equal(rows[0].postId, 'story1'); assert.equal(rows[0].media, 'story'); assert.ok(rows[0].eligible);
+      assert.equal(rows.find((r) => r.postId === 'story2').why, 'no-story-numbers');
+      assert.ok(rows.findIndex((r) => r.postId === 'reel1') < rows.findIndex((r) => r.postId === 'story3'), 'same reach: the Reel first');
+      const w = dailyWinners({ dataDir, posts, nowMs: day.startMs + 2 * H, perDay: 1, store: s, check: () => null });
+      assert.deepEqual(w.winners.map((x) => x.postId), ['story1']);
+    } finally { s.close(); }
+  });
+  test('the overflow clip file is held only while its story waits to post', async () => {
+    const d = mk();
+    const q = createInstagramQueue(path.join(d, 'posting', 'instagram-queue.json'));
+    q.add('c1', null); q.patch('c1', { state: 'story' });
+    const { createInstagramPoster } = await import('../services/posting/instagram-queue.mjs');
+    let pending = true;
+    const p = createInstagramPoster({ dataDir: d, flags: { isOn: () => true }, auth: auth(), liveBlock: async () => null, cfg, storyPending: () => pending });
+    assert.equal(await p.holdsFile('c1'), true);
+    pending = false; assert.equal(await p.holdsFile('c1'), false);
+  });
+});
+
 describe('reelScore', () => {
   test('watch time weighs most; shares and saves weigh more than likes; reach scales it', () => {
     const base = { views: 1000, reach: 900, likes: 0, comments: 0, saved: 0, shares: 0, ig_reels_avg_watch_time: 6000 };

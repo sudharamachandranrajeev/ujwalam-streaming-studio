@@ -203,6 +203,8 @@ export function createInstagramPoster(opts) {
    *     state cannot be read. Long videos and YouTube-failed items are never held. */
   async function holdsFile(postId, { target = null, ytState = null } = {}) {
     const job = queue.get(postId);
+    // S4: a clip sent out as a story is held while its story still waits to post (opts.storyPending; unknown = held)
+    if (job?.state === 'story') { try { return opts.storyPending ? opts.storyPending(postId) !== false : true; } catch { return true; } }
     if (job) return job.state !== 'done' && job.state !== 'dropped';
     if (target !== SHORTS || ytState === 'failed') return false;
     return (await wants()) !== 'no';
