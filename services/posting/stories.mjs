@@ -155,7 +155,8 @@ export function createStoryPoster(opts) {
   const tmpDir = path.join(opts.dataDir, 'posting', 'story-tmp');
   const render = opts.render ?? { teaser: renderTeaser, card: renderCard };
   let encoderP = null; // probed once per poster; no CPU H.264 encoder found -> libx264, and the render reports its own failure
-  const cpuEncoder = async () => (opts.encoder ?? (await (encoderP ??= probeCpuEncoder(opts.ffmpeg ?? 'ffmpeg', CPU_ENCODERS)))) ?? 'libx264';
+  // injected renders (tests) never spawn the probe
+  const cpuEncoder = async () => (opts.encoder ?? (opts.render ? null : await (encoderP ??= probeCpuEncoder(opts.ffmpeg ?? 'ffmpeg', CPU_ENCODERS)))) ?? 'libx264';
   const kindOn = (kind) => sc().storyKinds?.[kind] !== false && gate.switchOn(kind);
   const doneToday = () => queue.items().filter((i) => i.state === 'done' && i.kind === 'reel-story' && ms(i.postedAt) !== null && nowMs() - ms(i.postedAt) < DAY).length;
 
