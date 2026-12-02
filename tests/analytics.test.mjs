@@ -11,6 +11,7 @@ import { DB_NAME, collect, openStore, postedVideos, summary } from '../services/
 import { main } from '../services/analytics/cli.mjs';
 import { AnalyticsError, METRICS, readAnalytics, readVideos } from '../services/analytics/youtube.mjs';
 import { ANALYTICS_SCOPE, READONLY_SCOPE, SCOPE, authUrl, createYoutubeAuth, joinScopes } from '../services/posting/oauth.mjs';
+import { createPostChain } from '../services/posting/auto-chain.mjs';
 
 const dirs = [];
 const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-an1-')); dirs.push(d); return d; };
@@ -154,6 +155,58 @@ describe('collect and the store', () => {
     writeFileSync(path.join(d, 'posting', 'ledger.json'), JSON.stringify({ version: 1, entries }));
     const p = postedVideos(d);
     assert.deepEqual(p.map((v) => [v.videoId, v.kind, v.clipId]), [['vidA', 'short', 'C0a']]);
+  });
+  test('postedVideos: an upload whose package was cleared (D405) still counts, from the ledger (S2, D475)', () => {
+    const d = tmp();
+    mkdirSync(path.join(d, 'posting'), { recursive: true });
+    const gone = path.join(d, 'posting', 'packages', 'gone');
+    const entries = {};
+    for (const [c, clipId, videoId, status] of [['d', 'won-reel-20261120-0001', 'vidD', 'uploaded'], ['e', 'montage-20261121-0002', 'vidE', 'uploaded'], ['f', 'short-20261122-0003', 'vidF', 'approved']]) {
+      entries[`${c.repeat(64)}:youtube-shorts`] = { sha256: c.repeat(64), target: 'youtube-shorts', dir: gone, clipId, status, videoId, updatedAt: '2026-11-22T00:00:00Z' };
+    }
+    writeFileSync(path.join(d, 'posting', 'ledger.json'), JSON.stringify({ version: 1, entries }));
+    assert.deepEqual(postedVideos(d).map((v) => [v.videoId, v.kind, v.postId, v.title]),
+      [['vidD', 'won-reel', `${'d'.repeat(16)}.youtube-shorts`, null], ['vidE', 'montage', `${'e'.repeat(16)}.youtube-shorts`, null]]);
+  });
+  test('a stored title is kept when a later read has none', () => {
+    const s = openStore(path.join(tmp(), DB_NAME));
+    try {
+      s.upsertVideo(POSTED[0]);
+      s.upsertVideo({ ...POSTED[0], title: null });
+      assert.equal(s.videos()[0].title, 'a');
+    } finally { s.close(); }
+  });
+});
+
+describe('the chain records the numbers by itself (S2, D475)', () => {
+  test('growth flag on: read once an hour, off air only; flag off: never', async () => {
+    const d = tmp();
+    mkdirSync(path.join(d, 'posting'), { recursive: true });
+    writeFileSync(path.join(d, 'posting', 'ledger.json'), JSON.stringify({ version: 1, entries: { [`${'a'.repeat(64)}:youtube-shorts`]: { sha256: 'a'.repeat(64), target: 'youtube-shorts', dir: path.join(d, 'gone'), clipId: 'short-1', status: 'uploaded', videoId: 'vidA', updatedAt: '2026-11-10T10:00:00Z' } } }));
+    const rulesFile = path.join(d, 'rules.json');
+    writeFileSync(rulesFile, JSON.stringify({ autoUpload: false, rules: [{ id: 'all', target: 'youtube-shorts', minScore: 0, kinds: ['short'], maxPerDay: 5 }] }));
+    const g = fakeGoogle(VIDEOS, METRIC_ROWS);
+    const clock = { t: T0 };
+    let growth = true;
+    const lines = [];
+    const chain = createPostChain({ dataDir: d, flags: { isOn: (id) => id !== 'growth' || growth }, rulesFile, scanFolder: false, tickEveryMs: 0, now: () => clock.t,
+      log: (l) => lines.push(l), fetchImpl: g.fetchImpl, growth: { auth: auth() } });
+    const IDLE = { sinks: [{ id: 'yt', kind: 'stream', state: 'stopped' }] };
+    const LIVE = { sinks: [{ id: 'yt', kind: 'stream', state: 'active' }] };
+    const videoReads = () => g.calls.filter((c) => /\/videos\?/.test(c.url)).length;
+    await chain.tick(IDLE);
+    assert.equal(videoReads(), 1, 'first pass reads');
+    assert.ok(lines.some((l) => /read the YouTube numbers of 1 video/.test(l)), lines.join('\n'));
+    clock.t += 30 * 60_000; await chain.tick(IDLE);
+    assert.equal(videoReads(), 1, 'not again within the hour');
+    clock.t += 31 * 60_000; await chain.tick(LIVE);
+    assert.equal(videoReads(), 1, 'never while live');
+    await chain.tick(IDLE);
+    assert.equal(videoReads(), 2, 'off air again: the hourly read');
+    growth = false; clock.t += 2 * H; await chain.tick(IDLE);
+    assert.equal(videoReads(), 2, 'flag off: no read');
+    const s = openStore(path.join(d, DB_NAME));
+    try { assert.equal(s.snapshots('vidA').length, 2); } finally { s.close(); }
   });
 });
 

@@ -86,6 +86,7 @@ import { createAnnouncer } from './announce.mjs';
 import { createKillSnaps } from './kill-snaps.mjs';
 import { createFacebookLive } from './facebook-live.mjs';
 import { collectInstagram } from '../analytics/instagram.mjs';
+import { GROWTH_FLAG, collect as collectGrowth } from '../analytics/index.mjs';
 import { MAIN, accountOf, dayCap, dealPool, doneToday, nextUtcMidnight, pausedNow, readAccounts, readChannelState, refreshTargetFor, utcDay, waitingOf, writeChannelState } from './accounts.mjs';
 import { createCredentialStore } from '../event-core/streamerbot/credential.mjs';
 
@@ -98,6 +99,7 @@ export const MAX_ATTEMPTS = 8;
 export const TICK_EVERY_MS = 30 * 1000;
 /** D375: how often the clips folder is scanned for new videos, and how often a posted video's status is checked. */
 export const SCAN_EVERY_MS = 15 * 60 * 1000;
+export const GROWTH_EVERY_MS = 60 * 60 * 1000; // S2: one YouTube numbers read an hour at most
 export const STATUS_EVERY_MS = 15 * 60 * 1000;
 /** At most this many status checks per pass (1 quota unit each). */
 export const STATUS_PER_PASS = 10;
@@ -650,6 +652,7 @@ export function createPostChain(opts) {
   const flags = opts.flags ?? createFlags({ dataDir });
   try { removeStaleLockTemps(dataDir); } catch { /* best effort; temp files are ignored by the lock anyway */ }
   let latest = null; let busy = false; let lastTick = 0; let recovered = false; let halted = false; let lastScan = -Infinity;
+  let growthTriedAt = -Infinity; let growthNote = null; // S2 (D475): the hourly YouTube numbers read
   const readProfile = () => { const pf = opts.profileFile ?? path.join(REPO, 'data', 'profile.local.json'); return existsSync(pf) ? (readJson(pf) ?? {}) : {}; };
   const flagsOn = () => flags.isOn(POSTING_FLAG) && flags.isOn(AUTO_FLAG);
   // LU2: the rules reload when the file changes; a broken file keeps the last good rules (notice in the task area).
@@ -1339,6 +1342,21 @@ export function createPostChain(opts) {
     // D403: with the random-daily placement the backlog goes out shuffled (seeded), kinds mixed, split reels in part order.
     const order = backlogOrderFn(store);
     const r = await runAuto({ store, rules: approvalRules(rules), outputsStatus, logFile: autoLogFile, now: () => new Date(nowMs()), kindShares, unscoredFloor: rankerMinScore(), order });
+    // S2 (D475): the studio records its own YouTube numbers. Until now they were read only by the Growth window's Refresh
+    // button, so the store stayed empty. With the flag growth on: at most one try an hour (a failed try waits the hour
+    // too), never while a stream is live or starting, reads only; Data API reads count against the quota day (apiFetch).
+    // A repeated failure is logged once, not every step.
+    if (opts.growth !== false && flags.isOn(GROWTH_FLAG) && nowMs() - growthTriedAt >= GROWTH_EVERY_MS && !(await liveBlock(outputsStatus))) {
+      growthTriedAt = nowMs();
+      try {
+        const g = await collectGrowth({ dataDir, auth: opts.growth?.auth ?? getAuth(), fetchImpl: apiFetch, now: nowMs });
+        growthNote = null;
+        if (!g.skipped) log(`posting: read the YouTube numbers of ${g.snapshots} video(s)`);
+      } catch (e) {
+        const code = String(e?.code ?? 'error').slice(0, 40);
+        if (code !== growthNote) { growthNote = code; log(`posting: could not read YouTube numbers (${code})`); }
+      }
+    }
     let igFeed = null;
     if (rules.autoUpload && youtubeFromWinners(rules)) {
       // 2026-11-26 (user: "Hold all for Instagram test"): clips no longer go straight to YouTube. Only what the

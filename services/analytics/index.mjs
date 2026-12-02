@@ -16,7 +16,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { LEDGER_NAME, createPostStore } from '../posting/index.mjs';
+import { LEDGER_NAME, createPostStore, postId } from '../posting/index.mjs';
 import { ANALYTICS_SCOPE, READONLY_SCOPE } from '../posting/oauth.mjs';
 import { AnalyticsError, readAnalytics, readVideos } from './youtube.mjs';
 
@@ -40,7 +40,7 @@ export function openStore(file) {
   const upsert = db.prepare(`INSERT INTO videos (video_id, platform, post_id, kind, clip_id, title, uploaded_at)
     VALUES (?, 'youtube', ?, ?, ?, ?, ?)
     ON CONFLICT(video_id) DO UPDATE SET post_id = excluded.post_id, kind = excluded.kind, clip_id = excluded.clip_id,
-      title = excluded.title, uploaded_at = COALESCE(videos.uploaded_at, excluded.uploaded_at)`);
+      title = COALESCE(excluded.title, videos.title), uploaded_at = COALESCE(videos.uploaded_at, excluded.uploaded_at)`);
   const setState = db.prepare('UPDATE videos SET privacy = ?, public_at = COALESCE(public_at, ?) WHERE video_id = ?');
   const insert = db.prepare('INSERT INTO snapshots (video_id, fetched_at, age_hours, data, analytics) VALUES (?, ?, ?, ?, ?)');
   const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
@@ -63,8 +63,19 @@ export function openStore(file) {
 /** The post store's uploaded videos -> [{ videoId, postId, kind, clipId, title, uploadedAt }]. */
 export function postedVideos(dataDir) {
   const posts = createPostStore({ ledgerFile: path.join(dataDir, 'posting', LEDGER_NAME), dataDir });
-  return posts.list().filter((p) => p.status === 'uploaded' && typeof p.videoId === 'string' && p.videoId)
-    .map((p) => ({ videoId: p.videoId, postId: p.id, kind: p.kind, clipId: p.clipId, title: p.title, uploadedAt: p.updatedAt }));
+  const out = new Map();
+  for (const p of posts.list()) {
+    if (p.status === 'uploaded' && typeof p.videoId === 'string' && p.videoId) out.set(p.videoId, { videoId: p.videoId, postId: p.id, kind: p.kind, clipId: p.clipId, title: p.title, uploadedAt: p.updatedAt });
+  }
+  // S2 (D475): list() only shows packages still on disk, and an uploaded package is cleared after upload (D405), so most
+  // posted videos were never read. The ledger keeps every upload: kind from the clip id, no title (the stored one stays).
+  for (const e of posts.ledger.list()) {
+    if (e?.status !== 'uploaded' || typeof e.videoId !== 'string' || !e.videoId || out.has(e.videoId) || typeof e.sha256 !== 'string' || typeof e.target !== 'string') continue;
+    const clipId = typeof e.clipId === 'string' ? e.clipId : null;
+    const kind = clipId ? (/^(won-reel|impact-play|long-highlights)-/.exec(clipId)?.[1] ?? clipId.split('-')[0]) : null;
+    out.set(e.videoId, { videoId: e.videoId, postId: postId(e), kind, clipId, title: null, uploadedAt: typeof e.updatedAt === 'string' ? e.updatedAt : null });
+  }
+  return [...out.values()];
 }
 
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
