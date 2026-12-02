@@ -264,9 +264,13 @@ test('1.0 plan Phase 7: alpha -> 1.0.0 while the alpha runs keeps its alpha-only
   const v1 = path.join(ir, '0.1.0-alpha.56');
   const running = runningUnder(t, path.join(ir, 'ujwalam-start.exe'), path.join(v1, 'tools', 'package', 'run-installed.mjs'));
   await sleep(300);
+  // A marker in the root's Ujwalam.cmd: the stop comes before any other root file is replaced.
+  writeFileSync(path.join(ir, 'Ujwalam.cmd'), 'rem the alpha launcher\r\n');
   r = install(fakePackage(root, '1.0.0', { start: 'start release\n' }), root);
   assert.equal(r.code, 15, r.out);
   assert.match(r.out, /Close Ujwalam, then run Setup again to finish the update/);
+  assert.match(r.out, /Ujwalam 0\.1\.0-alpha\.56 stays as it is/);
+  assert.equal(readFileSync(path.join(ir, 'Ujwalam.cmd'), 'utf8'), 'rem the alpha launcher\r\n', 'no other root file was replaced');
   assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), '0.1.0-alpha.56', 'the shortcuts still start the alpha');
   assert.ok(!existsSync(path.join(ir, 'previous.txt')));
   assert.equal(readFileSync(path.join(ir, 'ujwalam-start.exe'), 'utf8'), 'start alpha\n');

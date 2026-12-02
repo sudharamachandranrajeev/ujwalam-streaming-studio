@@ -29,7 +29,27 @@ refused by Setup, the install script and the studio's update check.
 
 Repo sweep for other alpha-only version checks (app/, tools/, services/, `*.cmd`, `*.ps1`, `*.cpp`, `*.h`, `*.qml`, `*.mjs`; node_modules, legacy/, out/, _vendor, .claude/worktrees skipped): every reader of current.txt / previous.txt (setup.cpp, start_stub.cpp, Install-Ujwalam.ps1, sandbox/in-sandbox.ps1, Ujwalam.cmd, setup-update.mjs, storage.mjs), every `Ujwalam-Setup-*` / `ujwalam-*-win64` name pattern, every version compare. Ujwalam.cmd and in-sandbox.ps1 take current.txt as it is (no alpha check). Left as is: the shortcut file names "Ujwalam (alpha).lnk" (taskbar pins and uninstall find them by name; renaming is a separate change), `run-installed.mjs --alpha` (a studio mode flag, not a version).
 
+Second review fixes (2026-12-02):
+
+| Where | What |
+|---|---|
+| `app/setup/src/setup.cpp` doRollback | Runs the newer version's Install-Ujwalam.ps1. When it is missing and that version is a release while the other is an alpha (whose script cannot read "1.0.0"), Setup stops with exit 27 and plain words ("Repair 1.0.0 first … Nothing was changed"); the older script is used only when it can read both versions. |
+| `app/setup/src/setup.cpp` doUninstall | When the newer (release) version's script is missing and an alpha's removes Ujwalam, Setup says that the release folder may be left behind and must be deleted by hand. |
+| `tools/package/Install-Ujwalam.ps1` | The start exe is copied first, and the exit 15 stop comes right after it, before Ujwalam.cmd, the icon or Setup.exe are replaced; the message says what stays and leaves out the version when current.txt is missing. Uninstall removes a version-named folder only when it holds `release.json` and `Install-Ujwalam.ps1` or `SHA256SUMS.txt`; any other is named and left. Every version pattern caps each number at 1-6 digits (as version.mjs, setup.cpp and start_stub.cpp). |
+| `tools/package/build-alpha.mjs` | An alpha build checks `base` (X.Y.Z, 1-6 digits each), `channel` "alpha" and N (at most 6 digits). |
+| `tools/tidy-project.mjs` | The unpacked `ujwalam-<v>-win64` folders in out/dist count again (old ones are tidied, the newest kept). |
+| `services/studio-ui/setup-update.mjs` | Plain message for exit 15 in the studio's update result. |
+| tests | `tests/setup-installer.test.mjs`: new Ujwalam-Setup.exe --quiet end-to-end test with the alpha package carrying the alpha's own Install-Ujwalam.ps1 and settings-backup.mjs from `3888eba5~1` (`git cat-file --filters`): alpha -> 1.0.0, rollback, roll forward, rollback refused (27) while 1.0.0's script is missing, uninstall (a "9.9.9" non-build folder stays, named), then again alpha -> 1.0.0 and uninstall with 1.0.0's script missing (the alpha's script runs, Setup's warning is shown, the 1.0.0 folder is left as it says). The Install-Ujwalam.ps1 release test gives the installed alpha a failing `runtime\node\node.exe` (where.exe) and 1.0.0 a working one, so both rollback directions pass only with the newer version's Node first; its roll-forward comment no longer claims the alpha's own script. `tests/live-install.test.mjs`: the exit 15 stop leaves the root's Ujwalam.cmd untouched and names the alpha. `tests/version.test.mjs`: the 1-6 digit cap in every ps1 pattern, and build-alpha's base check. `tests/tidy-project.test.mjs`: unpacked folders. |
+
 ## Evidence
+
+Second review fixes (2026-12-02, after `node tools/live-check.mjs`: off air; studio closed):
+
+- `npm run build:setup`: `ujwalam-setup.exe` built.
+- `node --test tests/setup-installer.test.mjs tests/version.test.mjs tests/tidy-project.test.mjs`: tests 24, pass 24, fail 0 (the new Setup.exe end-to-end test ran, 6.4 s).
+- `node --test tests/package-alpha.test.mjs tests/studio-storage.test.mjs tests/live-install.test.mjs tests/live-install-launcher.test.mjs tests/taskbar-id.test.mjs`: tests 47, pass 46, fail 0, skipped 1 (the full package build).
+- `node --test tests/sandbox-check.test.mjs tests/live-test-kit.test.mjs tests/service-swap-launcher.test.mjs tests/studio-ui-alpha.test.mjs`: tests 61, pass 61, fail 0.
+- `node tools/lint.mjs`: 0 findings.
 
 Review fixes (2026-12-02, after `node tools/live-check.mjs`: off air):
 
@@ -60,6 +80,9 @@ Before the review fixes:
   Install-Ujwalam.ps1 directly with a stand-in running program; the plain-words stop (exit 15) is shown by Setup as
   "Stopped: see the lines below (code 15)" with the installer's lines.
 - Leading zeros ("01.0.0") are accepted by every pattern, as before (pre-existing; no build uses them).
+- UNVERIFIED: Setup's window (not --quiet) for the exit 27 refusal and the uninstall warning; the --quiet text is
+  tested.
+- The new Setup.exe test skips itself in a clone without the commit `3888eba5~1` (shallow history).
 - The shortcut files keep the name "Ujwalam (alpha)" in 1.0.0 (only their description changed).
 - When the 1.0.0 build entry is added, `tests/package-alpha.test.mjs` lines 151 and 613 (current version is an alpha;
   the alpha.35 zip pattern matches it) must be updated in the same commit.

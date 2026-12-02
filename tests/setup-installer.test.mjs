@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -493,10 +493,19 @@ test('1.0 plan Phase 7, Install-Ujwalam.ps1: alpha -> 1.0.0 with a data folder (
     let r = ps(path.join(pa.dir, 'Install-Ujwalam.ps1'), ir, '-NoShortcuts');
     if (r.code === 6) { tc.skip(`prerequisites missing: ${r.out}`); return; }
     assert.equal(r.code, 0, r.out);
+    // The same for Node.js: the installed alpha "bundles" a node.exe that cannot run the helper (where.exe stands in),
+    // 1.0.0 bundles a working one, so a rollback either way passes only when the newer version's Node comes first.
+    mkdirSync(path.join(ir, A, 'runtime', 'node'), { recursive: true });
+    copyFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe'), path.join(ir, A, 'runtime', 'node', 'node.exe'));
     writeData(data).close();
     const before = snapshot(data);
 
     const pr = fakePackage(path.join(t, 'pkg-r'), R);
+    mkdirSync(path.join(pr.dir, 'runtime', 'node'), { recursive: true });
+    const rNode = path.join(pr.dir, 'runtime', 'node', 'node.exe');
+    try { linkSync(process.execPath, rNode); } catch { copyFileSync(process.execPath, rNode); }
+    pr.rels.push('runtime/node/node.exe');
+    writeFileSync(path.join(pr.dir, 'SHA256SUMS.txt'), pr.rels.map((x) => `${sha(readFileSync(path.join(pr.dir, x)))}  ${x}\n`).join(''));
     r = ps(path.join(pr.dir, 'Install-Ujwalam.ps1'), ir, ...shortcutDirs(t));
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /settings backup: 19 files and the event database/);
@@ -518,10 +527,11 @@ test('1.0 plan Phase 7, Install-Ujwalam.ps1: alpha -> 1.0.0 with a data folder (
     assert.equal(readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim(), R);
     assert.deepEqual(snapshot(data), before, 'the alpha\'s settings are back');
 
-    // Roll forward, even with the alpha's own script: 1.0.0's helper is found first.
+    // Roll forward with the script in the alpha's folder (this fake carries the current script; an alpha's own older
+    // script is run by the Ujwalam-Setup.exe test below): 1.0.0's helper and Node are found first.
     r = ps(path.join(ir, A, 'Install-Ujwalam.ps1'), ir, '-Rollback');
     assert.equal(r.code, 0, r.out);
-    assert.doesNotMatch(r.out, /the alpha helper was used/);
+    assert.doesNotMatch(r.out, /the alpha helper was used|ERROR: Invalid argument/);
     assert.match(r.out, /settings: 20 files put back/);
     assert.equal(readFileSync(path.join(ir, 'current.txt'), 'utf8').trim(), R);
     assert.equal(readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim(), A);
@@ -532,10 +542,23 @@ test('1.0 plan Phase 7, Install-Ujwalam.ps1: alpha -> 1.0.0 with a data folder (
 
 // ---- Ujwalam-Setup.exe end to end ---------------------------------------------------------------------------------------
 
-function packageZip(dist, version, { tamper = false, badScript = false, pad = 0 } = {}) {
+// The alpha's own Install-Ujwalam.ps1 and settings-backup.mjs from before the release form (1.0 plan Phase 7): they read
+// only "X.Y.Z-alpha.N". As checked out (CRLF for .ps1); null when the history is not there (a shallow clone).
+const LEGACY_REV = '3888eba5~1';
+function legacyFile(rel) {
+  const r = spawnSync('git', ['cat-file', '--filters', `${LEGACY_REV}:${rel}`], { cwd: REPO, windowsHide: true, maxBuffer: 16 << 20 });
+  return r.status === 0 ? r.stdout : null;
+}
+
+function packageZip(dist, version, { tamper = false, badScript = false, pad = 0, legacy = null } = {}) {
   const stage = path.join(dist, `stage-${version}`);
   const { dir, rels } = fakePackage(stage, version, pad);
   if (badScript) writeFileSync(path.join(dir, 'Install-Ujwalam.ps1'), `${readFileSync(path.join(dir, 'Install-Ujwalam.ps1'), 'utf8')}\r\n# changed\r\n`);
+  if (legacy) {
+    writeFileSync(path.join(dir, 'Install-Ujwalam.ps1'), legacy.script);
+    writeFileSync(path.join(dir, 'tools', 'package', 'settings-backup.mjs'), legacy.helper);
+    writeFileSync(path.join(dir, 'SHA256SUMS.txt'), rels.map((x) => `${sha(readFileSync(path.join(dir, x)))}  ${x}\n`).join(''));
+  }
   const top = `ujwalam-${version}-win64`;
   const zip = path.join(dist, `${top}.zip`);
   writeZip(zip, [...rels, 'SHA256SUMS.txt'].map((r) => ({ name: `${top}/${r}`, file: path.join(dir, ...r.split('/')) })));
@@ -614,6 +637,94 @@ test('Ujwalam-Setup.exe --quiet: install from the zip next to it, update, refuse
     assert.equal(r.code, 24, 'nothing installed');
     r = setup('--delete-data', '--install', '--install-root', ir);
     assert.equal(r.code, 23, '--delete-data only with --uninstall');
+  } finally { rmSync(t, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
+test('1.0 plan Phase 7, Ujwalam-Setup.exe --quiet: an alpha installed with its own (alpha-only) installer -> 1.0.0, rollback, roll forward, a rollback refused while 1.0.0\'s installer is missing, uninstall; with that installer missing, uninstall says what it leaves', {
+  skip: (process.platform !== 'win32' || !existsSync(SETUP_EXE)) && 'Ujwalam-Setup.exe not built (npm run build:setup)', timeout: 600_000,
+}, (tc) => {
+  const legacy = { script: legacyFile('tools/package/Install-Ujwalam.ps1'), helper: legacyFile('tools/package/settings-backup.mjs') };
+  if (!legacy.script || !legacy.helper) { tc.skip(`git history ${LEGACY_REV} not available`); return; }
+  assert.match(String(legacy.script), /-alpha\\\.\[0-9\]\+\(\\\.replaced/, 'the stand-in is the alpha-only installer');
+  const R = '1.0.0';
+  const t = tmp('exerel');
+  const ir = path.join(t, 'Ujwalam');
+  const dist = path.join(t, 'dist');
+  const data = path.join(ir, 'data');
+  const sc = ['--start-menu', path.join(t, 'start'), '--desktop', path.join(t, 'desk'), '--taskbar-pin-dir', path.join(t, 'pins')];
+  const cur = () => readFileSync(path.join(ir, 'current.txt'), 'utf8').trim();
+  const prev = () => readFileSync(path.join(ir, 'previous.txt'), 'utf8').trim();
+  try {
+    mkdirSync(dist);
+    const za = packageZip(dist, A, { legacy });
+    const zr = packageZip(dist, R);
+    let r = setup('--install', '--package', za, '--install-root', ir, ...sc);
+    if (r.code === 6) { tc.skip(`prerequisites missing: ${r.out}`); return; }
+    assert.equal(r.code, 0, r.out);
+    assert.equal(cur(), A);
+    writeData(data, { 'ujwalam.json': { overlayRoot: 'C:\\overlays', updateFolder: dist } }).close();
+    const snap = () => { const s = snapshot(data); delete s['ujwalam.json']; return s; };
+    const before = snap();
+
+    // alpha -> 1.0.0: 1.0.0's own installer runs, the settings are backed up first and nothing is lost.
+    r = setup('--update', '--install-root', ir, '--package', zr, '--no-shortcuts');
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual([cur(), prev()], [R, A]);
+    assert.deepEqual(snap(), before, 'nothing lost in the update');
+    assert.deepEqual(listBackups(data).filter((b) => b.reason === 'update').map((b) => [b.from, b.to]), [[A, R]]);
+
+    // Rollback: 1.0.0's installer (the newer one) switches back and puts the alpha's settings back.
+    writeFileSync(path.join(data, 'core', 'settings.json'), '{"fromRelease":true}');
+    const rState = snap();
+    r = setup('--rollback', '--install-root', ir);
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual([cur(), prev()], [A, R]);
+    assert.deepEqual(snap(), before, 'the alpha\'s settings are back');
+
+    // Roll forward from the alpha: the alpha's own installer cannot read "1.0.0", so Setup runs 1.0.0's.
+    r = setup('--rollback', '--install-root', ir);
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual([cur(), prev()], [R, A]);
+    assert.deepEqual(snap(), rState, '1.0.0\'s settings are back');
+    assert.deepEqual(dbRows(data).rows, ['a-1', 'a-2']);
+
+    // 1.0.0's installer missing: the rollback is refused in plain words (exit 27), nothing changes.
+    const rScript = path.join(ir, R, 'Install-Ujwalam.ps1');
+    renameSync(rScript, `${rScript}.away`);
+    r = setup('--rollback', '--install-root', ir);
+    assert.equal(r.code, 27, r.out);
+    assert.match(r.out, /Repair 1\.0\.0 first/);
+    assert.match(r.out, /Nothing was changed/);
+    assert.deepEqual([cur(), prev()], [R, A]);
+    assert.deepEqual(snap(), rState);
+    renameSync(`${rScript}.away`, rScript);
+
+    // Uninstall with 1.0.0's installer: both version folders go; a "9.9.9" folder that is not a build stays, named.
+    mkdirSync(path.join(ir, '9.9.9'));
+    writeFileSync(path.join(ir, '9.9.9', 'mine.txt'), 'not Ujwalam');
+    r = setup('--uninstall', '--install-root', ir, ...sc);
+    assert.equal(r.code, 0, r.out);
+    for (const f of [A, R, 'current.txt', 'previous.txt', 'Ujwalam.cmd', 'ujwalam-start.exe']) assert.ok(!existsSync(path.join(ir, f)), f);
+    assert.equal(readFileSync(path.join(ir, '9.9.9', 'mine.txt'), 'utf8'), 'not Ujwalam');
+    assert.match(r.out, /left 9\.9\.9 in .*may not be Ujwalam's/);
+    assert.ok(!existsSync(path.join(t, 'start', 'Ujwalam (alpha).lnk')));
+    assert.deepEqual(snap(), rState, 'data kept');
+    rmSync(path.join(ir, '9.9.9'), { recursive: true });
+
+    // Again alpha -> 1.0.0, then uninstall while 1.0.0's installer is missing: the alpha's runs and Setup says that it
+    // may leave the 1.0.0 folder behind (the alpha's installer does not count it as Ujwalam's).
+    r = setup('--install', '--package', za, '--install-root', ir, '--no-shortcuts');
+    assert.equal(r.code, 0, r.out);
+    r = setup('--update', '--install-root', ir, '--package', zr, '--no-shortcuts');
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual([cur(), prev()], [R, A]);
+    rmSync(rScript);
+    r = setup('--uninstall', '--install-root', ir, ...sc);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /installer of 1\.0\.0 is missing.*may leave the folder .*1\.0\.0 behind/s);
+    assert.ok(!existsSync(path.join(ir, A)) && !existsSync(path.join(ir, 'current.txt')), r.out);
+    assert.ok(existsSync(path.join(ir, R)), 'left behind, as Setup said');
+    assert.deepEqual(snap(), rState, 'data kept');
   } finally { rmSync(t, { recursive: true, force: true, maxRetries: 5 }); }
 });
 

@@ -153,7 +153,7 @@ function Read-Pointer([string]$f) {
   $v = (Get-Content -LiteralPath $f -TotalCount 1)
   if ($null -eq $v) { return $null }
   $v = $v.Trim()
-  if ($v -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$') { return $null }
+  if ($v -cnotmatch '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-alpha\.[0-9]{1,6})?$') { return $null }
   return $v
 }
 # 1.0 plan Phase 7: "X.Y.Z" is a release (from 1.0.0 on), "X.Y.Z-alpha.N" an alpha (services/common/version.mjs).
@@ -348,8 +348,14 @@ function Invoke-Helper([string]$nodeExe, [string]$helper, [string[]]$helperArgs)
 # ---- uninstall (2026-11-18) ---------------------------------------------------------------------------------------
 if ($Uninstall) {
   if (-not (Test-Path -LiteralPath $InstallRoot -PathType Container)) { Say "nothing to remove: $InstallRoot does not exist"; exit 0 }
-  $verRe = '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$'
-  $ours = @(Get-ChildItem -LiteralPath $InstallRoot -Directory -Force | Where-Object { $_.Name -cmatch $verRe -or $_.Name -match '^\.(staging|setup)-' })
+  $verRe = '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-alpha\.[0-9]{1,6})?(\.replaced-[0-9]{8}-[0-9]{6})?$'
+  # A version-named folder counts as Ujwalam's only when it holds a build's release.json and its Install-Ujwalam.ps1
+  # or SHA256SUMS.txt: an -InstallRoot given by mistake (a shared folder) never loses an unrelated "1.2.3" folder.
+  # (A damaged build missing all of these is named below and left for the user.)
+  $isBuild = { param($d) (Test-Path -LiteralPath (Join-Path $d.FullName 'release.json') -PathType Leaf) -and ((Test-Path -LiteralPath (Join-Path $d.FullName 'Install-Ujwalam.ps1') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $d.FullName 'SHA256SUMS.txt') -PathType Leaf)) }
+  $named = @(Get-ChildItem -LiteralPath $InstallRoot -Directory -Force | Where-Object { $_.Name -cmatch $verRe })
+  $notOurs = @($named | Where-Object { -not (& $isBuild $_) })
+  $ours = @(@($named | Where-Object { & $isBuild $_ }) + @(Get-ChildItem -LiteralPath $InstallRoot -Directory -Force | Where-Object { $_.Name -match '^\.(staging|setup)-' }))
   if (-not (Test-Path -LiteralPath $currentFile) -and $ours.Count -eq 0) { Fail "no Ujwalam install found in $InstallRoot; nothing was removed" 2 }
   Lock-Install
   $running = @(Get-RunningUnder $InstallRoot)
@@ -369,6 +375,7 @@ if ($Uninstall) {
     if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($d.FullName); Say "removed link $($d.Name)"; continue }
     Remove-Item -LiteralPath $d.FullName -Recurse -Force; Say "removed $($d.Name)"
   }
+  foreach ($d in $notOurs) { Say "left $($d.Name) in $InstallRoot`: it has no release.json with Install-Ujwalam.ps1 or SHA256SUMS.txt, so it may not be Ujwalam's; delete it by hand if it is" }
   $keptFiles = @()
   foreach ($n in @('current.txt', 'previous.txt', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam.ico', 'Ujwalam-Setup.exe')) {
     $f = Join-Path $InstallRoot $n
@@ -433,7 +440,7 @@ $releaseFile = Join-Path $pkg 'release.json'
 if (-not (Test-Path -LiteralPath $releaseFile)) { Fail 'release.json not found next to this script: run it from the unzipped build folder' 2 }
 $release = Get-Content -LiteralPath $releaseFile -Raw | ConvertFrom-Json
 $version = [string]$release.version
-if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$') { Fail "release.json version '$version' is not X.Y.Z or X.Y.Z-alpha.N" 2 }
+if ($version -cnotmatch '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-alpha\.[0-9]{1,6})?$') { Fail "release.json version '$version' is not X.Y.Z or X.Y.Z-alpha.N" 2 }
 Say "Ujwalam $version -> $InstallRoot\$version"
 
 # ---- prerequisites (read only; nothing is installed) --------------------------------------------------------------
@@ -598,20 +605,23 @@ function Copy-Top([string]$name, [bool]$required, [bool]$soft = $false) {
     Fail "could not replace $dst ($($e.Message.Trim())); current.txt was not changed, the new version folder $version stays for a retry" 10
   }
 }
-Copy-Top 'Ujwalam.cmd' $true
-# The shortcuts' target: a windowless exe that runs the version in current.txt (no console window, D191; 2026-11-08).
+# The shortcuts' target first: a windowless exe that runs the version in current.txt (no console window, D191;
+# 2026-11-08).
 Copy-Top 'ujwalam-start.exe' $true
+$cur = Read-Pointer $currentFile
+# 1.0 plan Phase 7: the ujwalam-start.exe of an alpha reads only "X.Y.Z-alpha.N" from current.txt. If the running alpha
+# keeps it in use, switching current.txt to a release ("1.0.0") would leave every shortcut unable to start Ujwalam, so
+# the switch waits, before any other file in the install root is replaced: the new version folder stays, and running
+# Setup again after Ujwalam has closed finishes the install.
+if (($keptTop -contains 'ujwalam-start.exe') -and (Test-Release $version) -and -not (Test-Release $cur)) {
+  $stays = if ($cur) { " Ujwalam $cur stays as it is and starts as before." } else { '' }
+  Fail "Ujwalam is open, so its start program could not be updated for $version. Close Ujwalam, then run Setup again to finish the update. Your settings, shortcuts and the version Ujwalam starts were not changed; the new $version folder is kept for that second run.$stays" 15
+}
+Copy-Top 'Ujwalam.cmd' $true
 # The shortcuts' icon (app/studio/res/ujwalam.ico), kept in the install root so it survives version switches.
 Copy-Top 'ujwalam.ico' $false
 # Setup (2026-11-18): update, repair, roll back and uninstall from the Start menu without the build folder.
 Copy-Top 'Ujwalam-Setup.exe' $false $true
-$cur = Read-Pointer $currentFile
-# 1.0 plan Phase 7: the ujwalam-start.exe of an alpha reads only "X.Y.Z-alpha.N" from current.txt. If the running alpha
-# keeps it in use, switching current.txt to a release ("1.0.0") would leave every shortcut unable to start Ujwalam, so
-# the switch waits: the new version folder stays, and running Setup again after Ujwalam has closed finishes the install.
-if (($keptTop -contains 'ujwalam-start.exe') -and (Test-Release $version) -and -not (Test-Release $cur)) {
-  Fail "Ujwalam is open, so its start program could not be updated for $version. Close Ujwalam, then run Setup again to finish the update. Nothing else was changed: Ujwalam $cur stays as it is and starts as before." 15
-}
 
 # ---- settings backup (2026-11-18), BEFORE current.txt changes ------------------------------------------------------
 # An install that changes an existing install (an update, a repair, a reinstall over kept data) never goes ahead
@@ -777,7 +787,7 @@ if (-not $NoShortcuts) { try {
 
 # ---- older versions (reported, never deleted) ---------------------------------------------------------------------
 $keep = @($version, (Read-Pointer $previousFile)) | Where-Object { $_ }
-$older = Get-ChildItem -LiteralPath $InstallRoot -Directory | Where-Object { $_.Name -cmatch '^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$' -and $keep -notcontains $_.Name }
+$older = Get-ChildItem -LiteralPath $InstallRoot -Directory | Where-Object { $_.Name -cmatch '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-alpha\.[0-9]{1,6})?(\.replaced-[0-9]{8}-[0-9]{6})?$' -and $keep -notcontains $_.Name }
 # Live install: the folder the running copy uses is never offered for removal.
 if ($live) { $older = $older | Where-Object { -not (Test-InUse $running ($_.FullName.TrimEnd('\') + '\')) } }
 if ($older) { Say "older folders you may remove by hand: $(($older | ForEach-Object { $_.Name }) -join ', ')" }

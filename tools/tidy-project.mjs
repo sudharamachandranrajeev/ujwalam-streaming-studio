@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cmpVersion, VERSION_SRC } from '../services/common/version.mjs';
 
-const VER_IN_NAME = new RegExp(String.raw`^(?:Ujwalam-Setup|ujwalam)-(${VERSION_SRC})(?:\.exe|-win64\.)`);
+const VER_IN_NAME = new RegExp(String.raw`^(?:Ujwalam-Setup|ujwalam)-(${VERSION_SRC})(?:\.exe|-win64(?:\.|$))`);
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROTECTED = new Set(['legacy', 'node_modules', 'data', '.git']);

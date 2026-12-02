@@ -105,6 +105,8 @@ export function releaseInfo(repo, n) {
   // changelog file; otherwise it is the alpha <base>-<channel>.<n> with CHANGELOG-alpha.md.
   if (build.version !== undefined && !(typeof build.version === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(build.version))) throw new Error(`build ${num}: version must be X.Y.Z`);
   if (build.changelog !== undefined && !(typeof build.changelog === 'string' && /^CHANGELOG-[A-Za-z0-9.]{1,20}\.md$/.test(build.changelog))) throw new Error(`build ${num}: changelog must be a CHANGELOG-*.md name`);
+  // The alpha form is checked like every other version check (1-6 digits each, services/common/version.mjs).
+  if (build.version === undefined && !(typeof rel.base === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(rel.base) && rel.channel === 'alpha' && num <= 999999)) throw new Error('data/release/alpha.json: base must be X.Y.Z (1-6 digits each), channel "alpha" and N at most 6 digits');
   const version = build.version ?? `${rel.base}-${rel.channel}.${num}`;
   return { rel, build, n: num, version, changelog: build.changelog ?? 'CHANGELOG-alpha.md' };
 }

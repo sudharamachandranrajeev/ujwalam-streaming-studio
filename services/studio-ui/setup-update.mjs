@@ -59,6 +59,7 @@ const MESSAGES = {
   10: 'The package is incomplete; build it again.',
   13: 'Your settings could not be backed up, so nothing was changed.',
   14: 'Another Ujwalam setup is working right now; try again when it has finished.',
+  15: 'Ujwalam is open, so its start program could not be updated for this version. Close Ujwalam, then run Setup again to finish the update. Nothing you use was changed.',
   20: 'No package was found in the build folder.',
   21: 'The package does not match its checksum (it is damaged or incomplete); build or download it again.',
   22: 'The package could not be unpacked; nothing was changed.',

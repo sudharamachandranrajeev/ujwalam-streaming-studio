@@ -54,15 +54,22 @@ test('build: a build entry with a release version and its own changelog', () => 
     assert.throws(() => releaseInfo(d), /X\.Y\.Z/);
     rel.builds[1].version = '1.0.0'; rel.builds[1].changelog = '../x.md'; writeFileSync(path.join(d, 'data', 'release', 'alpha.json'), JSON.stringify(rel));
     assert.throws(() => releaseInfo(d), /changelog/);
+    // The alpha form follows the same grammar: base X.Y.Z with 1-6 digits each.
+    for (const base of ['1234567.0.0', '0.1', '0.1.0-alpha.1']) {
+      writeFileSync(path.join(d, 'data', 'release', 'alpha.json'), JSON.stringify({ ...rel, base }));
+      assert.throws(() => releaseInfo(d, 56), /base must be X\.Y\.Z/, base);
+    }
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 test('Install-Ujwalam.ps1 and Setup (setup.cpp) accept the release form (same grammar)', () => {
   const ps = readFileSync(path.join(REPO, 'tools', 'package', 'Install-Ujwalam.ps1'), 'utf8');
-  const res = [...ps.matchAll(/'\^\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+([^']*)'/g)].map((m) => new RegExp(`^[0-9]+\\.[0-9]+\\.[0-9]+${m[1]}`));
-  assert.ok(res.length >= 4, `found ${res.length} version patterns`);
-  for (const re of res) { assert.match('1.0.0', re); assert.match('0.1.0-alpha.56', re); }
-  assert.doesNotMatch(ps, /-alpha\\\.\[0-9\]\+[^)]/, 'no pattern requires -alpha');
+  const res = [...ps.matchAll(/'\^\[0-9\]\{1,6\}\\\.\[0-9\]\{1,6\}\\\.\[0-9\]\{1,6\}([^']*)'/g)].map((m) => new RegExp(`^[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}${m[1]}`));
+  assert.ok(res.length >= 5, `found ${res.length} version patterns`);
+  for (const re of res) { assert.match('1.0.0', re); assert.match('999999.0.0', re); assert.doesNotMatch('1234567.0.0', re); }
+  for (const re of res.filter((r) => r.source.includes('alpha'))) { assert.match('0.1.0-alpha.56', re); assert.doesNotMatch('0.1.0-alpha.1234567', re); }
+  assert.doesNotMatch(ps, /'\^\[0-9\]\+\\\./, 'every version pattern caps each number at 1-6 digits (version.mjs, setup.cpp, start_stub.cpp)');
+  assert.doesNotMatch(ps, /-alpha\\\.\[0-9\]\{1,6\}[^)]/, 'no pattern requires -alpha');
   const cpp = readFileSync(path.join(REPO, 'app', 'setup', 'src', 'setup.cpp'), 'utf8');
   assert.match(cpp, /if \(p == s\.size\(\)\) \{\s*parts\[3\] = kReleaseN;/, 'parseVer takes X.Y.Z as a release');
 });

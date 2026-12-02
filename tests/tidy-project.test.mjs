@@ -73,8 +73,10 @@ test('tidy-project: a release (1.0.0) is the newest; every alpha, 1.0.0-alpha.N 
   put(path.join(repo, 'a.txt'), 'a'); g(repo, 'add', '.'); g(repo, 'commit', '-q', '-m', 'one');
   const keepNames = ['Ujwalam-Setup-1.0.0.exe', 'Ujwalam-Setup-1.0.0.exe.sha256', 'ujwalam-1.0.0-win64.zip', 'ujwalam-1.0.0-win64.files.txt', 'Ujwalam-Setup.exe', 'notes.txt'];
   for (const f of [...keepNames, 'Ujwalam-Setup-0.1.0-alpha.56.exe', 'ujwalam-0.1.0-alpha.56-win64.zip', 'ujwalam-1.0.0-alpha.3-win64.zip']) put(path.join(repo, 'out', 'dist', f), 'd');
+  // The unpacked package folders (ujwalam-<v>-win64) count like their zips; a look-alike name does not.
+  for (const d of ['ujwalam-0.1.0-alpha.56-win64', 'ujwalam-1.0.0-win64', 'ujwalam-1.0.0-win64x']) put(path.join(repo, 'out', 'dist', d, 'release.json'), '{}');
   const plan = planTidy(repo);
   assert.deepEqual(plan.items.filter((i) => i.kind === 'old-release').map((i) => path.basename(i.path)).sort(),
-    ['Ujwalam-Setup-0.1.0-alpha.56.exe', 'ujwalam-0.1.0-alpha.56-win64.zip', 'ujwalam-1.0.0-alpha.3-win64.zip']);
-  for (const f of keepNames) assert.ok(plan.kept.some((k) => path.basename(k.path) === f), f);
+    ['Ujwalam-Setup-0.1.0-alpha.56.exe', 'ujwalam-0.1.0-alpha.56-win64', 'ujwalam-0.1.0-alpha.56-win64.zip', 'ujwalam-1.0.0-alpha.3-win64.zip']);
+  for (const f of [...keepNames, 'ujwalam-1.0.0-win64', 'ujwalam-1.0.0-win64x']) assert.ok(plan.kept.some((k) => path.basename(k.path) === f), f);
 });
