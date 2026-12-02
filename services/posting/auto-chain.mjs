@@ -83,6 +83,7 @@ import { createInstagramAuth } from './instagram.mjs';
 import { createInstagramPoster } from './instagram-queue.mjs';
 import { createStoryPoster } from './stories.mjs';
 import { createAnnouncer } from './announce.mjs';
+import { createKillSnaps } from './kill-snaps.mjs';
 import { createFacebookLive } from './facebook-live.mjs';
 import { collectInstagram } from '../analytics/instagram.mjs';
 import { MAIN, accountOf, dayCap, dealPool, doneToday, nextUtcMidnight, pausedNow, readAccounts, readChannelState, refreshTargetFor, utcDay, waitingOf, writeChannelState } from './accounts.mjs';
@@ -691,6 +692,8 @@ export function createPostChain(opts) {
     ...(opts.stories ? { render: opts.stories.render, storiesCfg: opts.stories.storiesCfg } : {}),
     ...(opts.instagram === true ? {} : { fetchImpl: opts.instagram.fetchImpl, endpoints: opts.instagram.endpoints, cfg: opts.instagram.cfg, sleep: opts.instagram.sleep }),
   });
+  // SM15 (D474): kill snaps while live (opts.killSnaps: false = off; test seams { run, cfg, looks, lag }). Off the stream path.
+  const killSnaps = stories && opts.killSnaps !== false ? (() => { try { return createKillSnaps({ dataDir, story: stories, profile: readProfile, nowMs, log, ffmpeg: opts.stories?.ffmpeg ?? opts.ffmpeg ?? 'ffmpeg', storiesCfg: opts.stories?.storiesCfg, ...(opts.killSnaps ?? {}) }); } catch (e) { log(`posting: kill snaps off (${String(e?.message ?? 'error').slice(0, 60)})`); return null; } })() : null;
   const announcer = stories ? createAnnouncer({ story: stories, profile: readProfile, nowMs, log, getStatus: () => outputsStatus(), storiesCfg: opts.stories?.storiesCfg }) : null;
   const getAuth = () => opts.auth ?? createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in is never started from the background'); } });
   // YM2: each channel's own sign-in (its own refresh token in Credential Manager; the OAuth client is shared).
@@ -1415,6 +1418,7 @@ export function createPostChain(opts) {
     /** Called with each host status: remembers it, and every TICK_EVERY_MS retries what is due. */
     tick(status) {
       if (status) latest = status;
+      if (killSnaps) void outputsStatus().then((o) => killSnaps.observe(o)).catch(() => {});
       // PT3 "Run auto-post now": the studio's request file starts a full pass (folder scan included) on this tick.
       const runNow = takeRunNow(dataDir);
       if (runNow && busy) { requestRunNow(dataDir, nowMs()); return Promise.resolve({ skipped: 'busy' }); } // kept for the next tick

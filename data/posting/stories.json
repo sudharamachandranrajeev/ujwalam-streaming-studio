@@ -5,7 +5,7 @@
   "perDayMax": 12,
   "teaserSeconds": 12,
   "teaserText": "New reel",
-  "storyKinds": { "reel-story": true, "golive-story": true, "ended-story": true, "facebook-post": true, "reshare-story": true, "news-story": true },
+  "storyKinds": { "reel-story": true, "golive-story": true, "ended-story": true, "facebook-post": true, "reshare-story": true, "news-story": true, "kill-snap": true },
   "goLive": { "stableSeconds": 60, "cardSeconds": 6, "staleMinutes": 30, "liveText": "Live now", "endedText": "Stream ended. Highlights coming", "facebookPageStory": false },
   "draftsMax": 20,
   "fontCandidates": ["data/fonts/Barlow-Bold.ttf", "data/fonts/Exo2-Bold.ttf", "%WINDIR%/Fonts/segoeui.ttf", "%WINDIR%/Fonts/arial.ttf"],

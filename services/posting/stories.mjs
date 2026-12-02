@@ -4,7 +4,7 @@
 //   createStoryGate(dataDir)           -> the user's one click per kind: { allowed(kind), allow(kind), state() }
 //   createStoryQueue(file, nowMs)      -> <data>/posting/instagram-stories.json: items { id, kind, state, ... } (no token, no chat text)
 //   renderTeaser / renderCard          -> ffmpeg 9:16 videos (no console window, below-normal priority); `run` is a test seam
-//   createStoryPoster(opts)            -> { enqueueReel(reelId), enqueueNow(kind, payload), pass(store, { kinds, live }), summary(), allow(kind) }
+//   createStoryPoster(opts)            -> { enqueueReel(reelId), enqueueNow(kind, payload), enqueueSnap(key, file), pass(store, { kinds, live }), summary(), allow(kind) }
 // Rules: stories use media_type=STORIES with the Reels resumable upload (publishReel, mediaType STORIES; UNVERIFIED for
 // video stories on the real account). The FIRST real post of each gate kind waits for the user's click: until then items
 // are drafts. A story never posts while a stream is live except the going-live ones (they are the point and are small).
@@ -22,13 +22,14 @@ export const STORIES_FILE = path.join(REPO, 'data', 'posting', 'stories.json');
 export const STORY_QUEUE_NAME = 'instagram-stories.json';
 export const APPROVALS_NAME = 'story-approvals.json';
 /** Item kind -> the approval the user gives once. */
-export const GATE_OF = Object.freeze({ 'reel-story': 'story', 'golive-story': 'golive-story', 'ended-story': 'golive-story', 'facebook-post': 'facebook-post', 'reshare-story': 'reshare', 'news-story': 'news-story' });
+export const GATE_OF = Object.freeze({ 'reel-story': 'story', 'golive-story': 'golive-story', 'ended-story': 'golive-story', 'facebook-post': 'facebook-post', 'reshare-story': 'reshare', 'news-story': 'news-story', 'kill-snap': 'kill-snap' });
 export const GATE_TEXT = Object.freeze({
   'story': 'Allow automatic stories',
   'golive-story': 'Allow going-live stories',
   'facebook-post': 'Allow Facebook Page posts',
   'reshare': 'Allow reshares',
   'news-story': 'Allow news stories',
+  'kill-snap': 'Allow kill snaps',
 });
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const iso = (t) => new Date(t).toISOString();
@@ -78,7 +79,7 @@ export function createStoryQueue(file, nowMs = () => Date.now()) {
 // ---------------------------------------------------------------- ffmpeg
 
 const esc = (p) => p.replace(/\\/g, '/').replace(/:/g, '\\:');
-function runFfmpeg(ffmpeg, args, timeoutMs, spawnFn = spawn) {
+export function runFfmpeg(ffmpeg, args, timeoutMs, spawnFn = spawn) {
   return new Promise((resolve) => {
     let p; try { p = spawnFn(ffmpeg, args, { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true }); } catch { return resolve(false); }
     try { if (p.pid) os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* best effort */ }
@@ -175,12 +176,23 @@ ${sp.creditFor(src.handle)}` } });
     if (added) queue.trimDrafts(sc().draftsMax ?? 20);
     return added;
   }
+  /** SM15 (D474): a kill snap rendered while live (file inside the story tmp folder). Before the user's click only a draft
+   *  marker is kept (no file: a snap is about now, so it is never posted later); the click allows the next ones. */
+  function enqueueSnap(key, file, { look = null } = {}) {
+    if (!kindOn('kill-snap')) { if (file) try { rmSync(file, { force: true }); } catch { /* ignore */ } return false; }
+    const allowed = gate.allowed('kill-snap');
+    if (!allowed && file) { try { rmSync(file, { force: true }); } catch { /* ignore */ } }
+    const added = queue.add({ id: `kill-snap:${key}`, kind: 'kill-snap', state: allowed ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { ...(allowed && file ? { file: path.resolve(String(file)) } : {}), ...(look ? { look: String(look).slice(0, 40) } : {}) } });
+    if (added) queue.trimDrafts(sc().draftsMax ?? 20);
+    return added;
+  }
   /** The user's click: allows the kind and moves its drafts to waiting (going-live drafts older than staleMinutes expire). */
   function allow(g) {
     if (!gate.allow(g)) return 0;
     const stale = (sc().goLive?.staleMinutes ?? 30) * 60 * 1000; let n = 0;
     for (const i of queue.items()) {
       if (i.state !== 'draft' || GATE_OF[i.kind] !== g) continue;
+      if (i.kind === 'kill-snap') { queue.patch(i.id, { state: 'dropped', reason: 'before-allow' }); continue; }
       if (i.kind !== 'reel-story' && nowMs() - (ms(i.createdAt) ?? 0) > stale) queue.patch(i.id, { state: 'dropped', reason: 'stale' });
       else { queue.patch(i.id, { state: 'waiting' }); n++; }
     }
@@ -195,7 +207,8 @@ ${sp.creditFor(src.handle)}` } });
     const job = due.sort((a, b) => (ms(a.dueAt) ?? 0) - (ms(b.dueAt) ?? 0))[0];
     const fail = (reason) => { queue.patch(job.id, { state: 'failed', reason }); log(`posting: story ${job.kind} failed (${reason})`); return { skipped: reason }; };
     const later = (reason, wait = 15 * 60 * 1000) => { queue.patch(job.id, { reason, nextAt: iso(nowMs() + wait) }); return { skipped: reason }; };
-    const live = GATE_OF[job.kind] === 'golive-story' || job.kind === 'facebook-post' ? false : await (opts.liveBlock?.() ?? null);
+    // going-live items and kill snaps (SM15) are made for the live stream; they post while it runs
+    const live = GATE_OF[job.kind] === 'golive-story' || job.kind === 'facebook-post' || job.kind === 'kill-snap' ? false : await (opts.liveBlock?.() ?? null);
     if (live) return { skipped: live === 'output-live' ? 'stream-live' : live };
     if (job.kind === 'reel-story' && doneToday() >= cfg.perDayMax) return { skipped: 'daily-count' };
     queue.patch(job.id, { state: 'posting', reason: null });
@@ -219,6 +232,10 @@ ${sp.creditFor(src.handle)}` } });
         if (!video) return fail('video-missing');
         if (!(await render.teaser({ ffmpeg: opts.ffmpeg, video: video.file, out, seconds: cfg.teaserSeconds, text: cfg.teaserText, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
+      } else if (job.kind === 'kill-snap') {
+        const src = job.payload?.file;
+        if (typeof src !== 'string' || !existsSync(src)) return fail('video-missing');
+        file = src; // rendered by kill-snaps.mjs on the CPU; removed after the upload below
       } else if (job.kind === 'reshare-story') {
         const src = job.payload?.file;
         if (typeof src !== 'string' || !existsSync(src)) return fail('video-missing');
@@ -229,7 +246,7 @@ ${sp.creditFor(src.handle)}` } });
         file = out;
       }
       try {
-        const guard = async () => { if (GATE_OF[job.kind] === 'golive-story') return; const b = await (opts.liveBlock?.() ?? null); if (b) throw new InstagramError(b === 'output-live' ? 'stream-live' : b, 'a stream is live or starting'); };
+        const guard = async () => { if (GATE_OF[job.kind] === 'golive-story' || job.kind === 'kill-snap') return; const b = await (opts.liveBlock?.() ?? null); if (b) throw new InstagramError(b === 'output-live' ? 'stream-live' : b, 'a stream is live or starting'); };
         const r = await publishReel({ auth: opts.auth, videoPath: file, caption: '', mediaType: 'STORIES', cfg: opts.cfg ?? loadIgConfig(), fetchImpl: opts.fetchImpl, endpoints: opts.endpoints, sleep: opts.sleep, beforeStep: guard });
         queue.patch(job.id, { state: 'done', mediaId: r.mediaId, postedAt: iso(nowMs()), reason: null });
         log(`posting: posted 1 Instagram story (${job.kind})`);
@@ -250,5 +267,5 @@ ${sp.creditFor(src.handle)}` } });
     return { draft: n('draft'), waiting: n('waiting'), done: n('done'), failed: n('failed'), doneToday: doneToday(), perDayMax: sc().perDayMax, kinds: Object.fromEntries(Object.keys(GATE_OF).map((k) => [k, kindOn(k)])),
       allowed: g.allowed, note: g.note, needsClick: Object.entries(g.allowed).filter(([k, v]) => !v && items.some((i) => i.state === 'draft' && GATE_OF[i.kind] === k)).map(([k]) => ({ gate: k, text: GATE_TEXT[k] })) };
   }
-  return { queue, gate, enqueueReel, enqueueNow, enqueueReshare, enqueueNews, allow, pass, summary };
+  return { queue, gate, enqueueReel, enqueueNow, enqueueReshare, enqueueNews, enqueueSnap, allow, pass, summary };
 }

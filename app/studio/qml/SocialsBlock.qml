@@ -23,10 +23,12 @@ Column {
     spacing: Theme.sp.s
 
     readonly property var gates: [{ gate: "story", text: "Allow automatic stories" }, { gate: "golive-story", text: "Allow going-live stories" },
-        { gate: "facebook-post", text: "Allow Facebook Page posts" }, { gate: "reshare", text: "Allow reshares" }, { gate: "news-story", text: "Allow news stories" }]
+        { gate: "facebook-post", text: "Allow Facebook Page posts" }, { gate: "reshare", text: "Allow reshares" }, { gate: "news-story", text: "Allow news stories" },
+        { gate: "kill-snap", text: "Allow kill snaps" }]
     readonly property var kinds: [{ kind: "reel-story", text: "A story for each posted reel" }, { kind: "golive-story", text: "Going-live story" },
         { kind: "ended-story", text: "Stream-ended story" }, { kind: "facebook-post", text: "Facebook Page post when going live" },
-        { kind: "reshare-story", text: "Reshare stories that mention you (with credit)" }, { kind: "news-story", text: "News stories from your safe pages" }]
+        { kind: "reshare-story", text: "Reshare stories that mention you (with credit)" }, { kind: "news-story", text: "News stories from your safe pages" },
+        { kind: "kill-snap", text: "Kill snaps while live: a story with a look on each kill (CPU only, at most a few per stream)" }]
     readonly property var s: st.stories
     readonly property int drafts: s ? s.draft : 0
     readonly property string supply: st.queue && st.queue.supplyNote ? st.queue.supplyNote : ""

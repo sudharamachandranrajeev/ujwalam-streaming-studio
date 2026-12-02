@@ -1,0 +1,26 @@
+{
+  "$comment": "SM15 kill snaps while live (D474; plan docs/plan/2026-11-30-storage-and-socials-plan.md SM15, user-approved 2026-12-02). Read by services/posting/kill-snaps.mjs. On a live kill (a new row in the live clipper's saves.jsonl while an output is live) one snap is made from the replay save: mode 'still' = one frame held for seconds, mode 'clip' = seconds of video around the kill. A realism look from looks (data/looks/<id>.json, its LUT, sharpen, clarity, grain and vignette turned into CPU ffmpeg filters; bloom and chromatic are left out) is picked with the seeded weighted no-repeat-last-N pool. The snap is posted as an Instagram story (kind kill-snap) with text (+ the socials line). Live budget: CPU only (the first of cpuEncoders the ffmpeg has, libx264 or libopenh264 on LGPL builds; no NVENC, no GPU filters), below-normal priority, threads, one render at a time; a kill while one runs, over maxPerStream, inside minGapMinutes of the last snap, or while the stream lags (lag-pause.json) is dropped, never queued. The first real post needs the user's click 'Allow kill snaps'. Defaults are agent defaults from the user's request (e.g. max 6 per stream, 8 min apart); UNVERIFIED on a real stream.",
+  "status": "unverified",
+  "checked": "2026-12-02",
+  "mode": "still",
+  "seconds": 5,
+  "maxPerStream": 6,
+  "minGapMinutes": 8,
+  "threads": 2,
+  "cpuEncoders": ["libx264", "libopenh264"],
+  "text": "LIVE NOW\nTap my profile to watch",
+  "seed": 15,
+  "pool": {
+    "noRepeatLast": 2,
+    "looks": [
+      { "id": "filmic", "weight": 1 },
+      { "id": "cinematic", "weight": 1 },
+      { "id": "cold-high-key", "weight": 1 },
+      { "id": "dark-cinematic", "weight": 1 },
+      { "id": "gritty-war", "weight": 1 },
+      { "id": "hdr-vivid", "weight": 1 },
+      { "id": "night-neon", "weight": 1 }
+    ]
+  },
+  "ffmpegTimeoutMs": 90000
+}
