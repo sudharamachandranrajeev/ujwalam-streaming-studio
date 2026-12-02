@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { loadIgConfig } from '../services/posting/instagram.mjs';
 import { audienceScore, loadAudience, nextSlot, pacingConfig } from '../services/posting/instagram-pacing.mjs';
 import { createInstagramPoster } from '../services/posting/instagram-queue.mjs';
-import { createStoryPoster, loadStoriesConfig, renderCard, renderTeaser } from '../services/posting/stories.mjs';
+import { createPromptPicker, createStoryPoster, loadStoriesConfig, renderCard, renderTeaser } from '../services/posting/stories.mjs';
 import { createAnnouncer } from '../services/posting/announce.mjs';
 import { createFacebookLive } from '../services/posting/facebook-live.mjs';
 
@@ -119,6 +119,28 @@ describe('ffmpeg renders', () => {
     await renderTeaser({ ffmpeg: 'ffmpeg', video: 'v.mp4', out: 'o.mp4', seconds: 5, text: 'x', tmpDir: dir(), encoder: 'libopenh264', run: async (_f, a) => { t = a; return true; } });
     await renderCard({ ffmpeg: 'ffmpeg', out: 'o.mp4', seconds: 6, text: 'x', tmpDir: dir(), encoder: 'libopenh264', run: async (_f, a) => { c = a; return true; } });
     for (const a of [t, c]) { assert.equal(a[a.indexOf('-c:v') + 1], 'libopenh264'); assert.ok(!a.includes('libx264') && !a.includes('-crf') && a.includes('-b:v')); }
+  });
+});
+
+describe('story reply prompts (D475 S5)', () => {
+  test('shipped data has prompts; picks rotate with no repeat of the last 2; seeded', () => {
+    const cfg = loadStoriesConfig();
+    assert.ok(cfg.prompts.items.length >= 3);
+    const pick = createPromptPicker(); const seq = Array.from({ length: 30 }, () => pick(cfg));
+    for (let i = 0; i < seq.length; i++) { assert.ok(cfg.prompts.items.includes(seq[i])); assert.ok(!seq.slice(Math.max(0, i - 2), i).includes(seq[i])); }
+    const again = createPromptPicker(); assert.deepEqual(Array.from({ length: 30 }, () => again(cfg)), seq);
+  });
+  test('no prompts -> null (teaser shows only teaserText); one prompt -> always that prompt', () => {
+    const pick = createPromptPicker();
+    assert.equal(pick({ teaserText: 'New reel' }), null);
+    assert.equal(pick({ prompts: { items: ['Only one'] } }), 'Only one');
+    assert.equal(pick({ prompts: { items: ['Only one'] } }), 'Only one');
+  });
+  test('bad prompt data is refused at load', () => {
+    const d = dir(); const f = path.join(d, 'stories.json');
+    const base = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'data', 'posting', 'stories.json'), 'utf8'));
+    writeFileSync(f, JSON.stringify({ ...base, prompts: { items: ['x'.repeat(61)] } }));
+    assert.throws(() => loadStoriesConfig(f), /prompts/);
   });
 });
 

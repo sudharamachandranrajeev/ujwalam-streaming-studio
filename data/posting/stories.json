@@ -5,6 +5,12 @@
   "perDayMax": 12,
   "teaserSeconds": 12,
   "teaserText": "New reel",
+  "prompts": {
+    "$comment": "D475 S5 (user 2026-12-02: add interactions to stories). Meta's IG User Media reference says poll, question and link stickers cannot be published through the API (checked 2026-12-02), so each reel teaser carries one drawn-on reply prompt under teaserText. A story reply arrives as a direct message. Agent defaults, tunable; max 60 characters each, about 24 fit on one line. Picked by a seeded pool with no repeat of the last noRepeatLast.",
+    "items": ["Would you clutch this?", "Rate this 1-10 in a reply", "Reply GG if you agree", "Reply with your loadout", "Full reel on my page"],
+    "noRepeatLast": 2,
+    "seed": 7
+  },
   "storyKinds": { "reel-story": true, "golive-story": true, "ended-story": true, "facebook-post": true, "reshare-story": true, "news-story": true, "kill-snap": true },
   "goLive": { "stableSeconds": 60, "cardSeconds": 6, "staleMinutes": 30, "liveText": "Live now", "endedText": "Stream ended. Highlights coming", "facebookPageStory": false },
   "draftsMax": 20,

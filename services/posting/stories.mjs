@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSafePages } from './safe-pages.mjs';
 import { InstagramError, loadIgConfig, publishReel } from './instagram.mjs';
+import { createPool, mulberry32 } from '../overlay-server/guards.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const STORIES_FILE = path.join(REPO, 'data', 'posting', 'stories.json');
@@ -40,7 +41,25 @@ export function loadStoriesConfig(file = STORIES_FILE) {
   const j = JSON.parse(readFileSync(file, 'utf8'));
   const okN = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   if (!okN(j.perDayMax, 1, 50) || !okN(j.teaserSeconds, 3, 60) || !isPlain(j.goLive) || !okN(j.goLive.stableSeconds, 10, 600) || typeof j.teaserText !== 'string') throw new Error('stories.json is not valid');
+  if (j.prompts !== undefined && !(isPlain(j.prompts) && Array.isArray(j.prompts.items) && j.prompts.items.every((s) => typeof s === 'string' && s.trim() && s.length <= 60))) throw new Error('stories.json prompts are not valid');
   return j;
+}
+
+/** D475 S5: the drawn-on reply prompt for reel teasers (the API cannot publish poll or question stickers). Seeded pool,
+ *  no repeat of the last N; rebuilt when the prompt list in the data changes. -> () => text | null */
+export function createPromptPicker() {
+  let key = null; let pool = null;
+  return (cfg) => {
+    const items = isPlain(cfg?.prompts) && Array.isArray(cfg.prompts.items) ? cfg.prompts.items : [];
+    if (!items.length) return null;
+    const k = JSON.stringify(items);
+    if (k !== key) {
+      key = k;
+      const noRepeatLast = Math.min(Number.isInteger(cfg.prompts.noRepeatLast) ? cfg.prompts.noRepeatLast : 2, items.length - 1);
+      pool = createPool({ items: items.map((id) => ({ id, weight: 1 })), noRepeatLast: Math.max(0, noRepeatLast), rng: mulberry32(Number.isInteger(cfg.prompts.seed) ? cfg.prompts.seed : 1) });
+    }
+    return pool.pick();
+  };
 }
 
 const writeJsonAtomic = (file, obj) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, `${JSON.stringify(obj, null, 2)}\n`); renameSync(`${file}.tmp`, file); };
@@ -150,6 +169,7 @@ export function createStoryPoster(opts) {
   const nowMs = opts.nowMs ?? (() => Date.now());
   const log = opts.log ?? (() => {});
   const sc = () => opts.storiesCfg ?? loadStoriesConfig();
+  const promptFor = createPromptPicker();
   const queue = createStoryQueue(path.join(opts.dataDir, 'posting', STORY_QUEUE_NAME), nowMs);
   const gate = opts.gate ?? createStoryGate(opts.dataDir, nowMs);
   const tmpDir = path.join(opts.dataDir, 'posting', 'story-tmp');
@@ -252,7 +272,7 @@ ${sp.creditFor(src.handle)}` } });
       if (job.kind === 'reel-story') {
         const post = store?.get?.(job.reelId); const video = post ? store.media(job.reelId, 'video') : null;
         if (!video) return fail('video-missing');
-        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, encoder: await cpuEncoder(), video: video.file, out, seconds: cfg.teaserSeconds, text: cfg.teaserText, fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, encoder: await cpuEncoder(), video: video.file, out, seconds: cfg.teaserSeconds, text: [cfg.teaserText, promptFor(cfg)].filter(Boolean).join('\n'), fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
       } else if (job.kind === 'kill-snap') {
         const src = job.payload?.file;

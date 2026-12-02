@@ -162,6 +162,12 @@ Report: `docs/evidence/2026-12-02-youtube-shorts-views-report.md`.
 ## Phase 7 — Release 1.0
 
 - Version 1.0.0 in the release files, changelog in plain words, README updated (install first).
+- Found 2026-12-02: every version check accepts only `X.Y.Z-alpha.N` (`app/setup/src/setup.cpp` parseVer/cmpVer,
+  `tools/package/Install-Ujwalam.ps1` lines 156/342/421/757, `services/studio-ui/setup-update.mjs` ZIP_RE/EXE_RE,
+  `services/studio-ui/storage.mjs` VERSION_RE, `tools/package/build-alpha.mjs` version = base-channel.n, shortcut names
+  "(alpha)"). 1.0 needs a stable version form ("1.0.0", ordered after every 0.x alpha) in all of them, with tests;
+  installer work, so strongest model + independent review. An installed alpha.56 does not see "Ujwalam-Setup-1.0.0.exe"
+  in its in-app update (old EXE_RE): the user runs the 1.0.0 Setup.exe once by hand (no in-between alpha, user's rule).
 - Full checks, Setup.exe, the user pushes and installs.
 - A real test stream (only after the user's "start stream test").
 
