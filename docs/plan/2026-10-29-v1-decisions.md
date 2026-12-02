@@ -3837,3 +3837,30 @@ Follow-up to D472 (coordinator request, same day).
 5. YouTube posts (`youtube-posts.mjs`, `data/posting/youtube-posts.json`): drafts text (+ optional still), "Open YouTube
    Studio" copies the text (`clip.exe`, windowsHide, text on stdin) and opens Studio in the default browser.
    posts.insert is partner-only.
+
+## D474 — Kill snaps while live (SM15) (2026-12-02)
+
+User-approved SM15 (`docs/plan/2026-11-30-storage-and-socials-plan.md`): on a live kill, one snap with a random realism
+look posted as an Instagram story with "live now" text.
+
+1. Trigger: `services/posting/kill-snaps.mjs` `observe(outputsStatus)` from `chain.tick` (every host status, before the
+   throttle, never awaited). While an output is live, a new row in the live clipper's newest `saves.jsonl` (the replay save
+   of a kill, `services/clip/live_worker.py`) is a kill. Only the newest row of a read counts (older ones: dropped).
+2. Snap: mode `still` (one frame at the kill, `anchorBack` else `endBack`, held `seconds`) or `clip` (`seconds` around it),
+   from the V save (else H), 1080x1920, text + socials line. Data: `data/posting/kill-snaps.json` (mode still, 5 s).
+3. Look: the realism looks (`data/looks/*.json`) as CPU ffmpeg filters (`lookFilter`: LUT via lut3d blended by amount,
+   sharpen/clarity via unsharp, grain via noise, vignette); bloom and chromatic have no cheap CPU equivalent and are left
+   out. Picked by the seeded weighted no-repeat-last-N pool (`createPool`/`mulberry32`, noRepeatLast 2, seed in data).
+4. Live budget: CPU only (first of data `cpuEncoders` the ffmpeg has, probed once: libx264, else libopenh264 on LGPL
+   builds; GPU encoders are refused by the loader and the probe), below-normal priority, `-threads 2 -filter_threads 1`,
+   one render at a time. A kill is DROPPED, never queued, when a snap renders, the stream cap (`maxPerStream` 6) or the
+   gap (`minGapMinutes` 8) is hit, the lag pause (`data/outputs/guard/lag-pause.json`) says the stream lags, or the kind
+   is switched off. Agent defaults from the user's request.
+5. Gate: own story kind and gate `kill-snap` ("Allow kill snaps"). Before the click nothing is rendered; a draft marker
+   shows the button; the click drops those markers (`before-allow`: a snap is about now). After it, the snap is queued
+   `waiting` and posted at once; the story pass and the upload guard let `kill-snap` through while live (like going-live
+   stories). Inline switch and Allow button in `SocialsBlock.qml` (ships ON). Chain test seam `opts.killSnaps`.
+6. Finding: the PATH ffmpeg on the dev laptop is an LGPL build without libx264; the D472 teaser/card renders use libx264
+   and would fail there (`render-failed`). Not changed here; kill snaps probe and fall back.
+7. UNVERIFIED: a real stream (no change in late/skipped frames with snaps on, the SM15 loopback measurement), and a real
+   Instagram story post. Evidence: `docs/evidence/2026-12-02-kill-snaps.md`.
