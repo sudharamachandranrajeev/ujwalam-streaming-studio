@@ -23,7 +23,7 @@ export const STORIES_FILE = path.join(REPO, 'data', 'posting', 'stories.json');
 export const STORY_QUEUE_NAME = 'instagram-stories.json';
 export const APPROVALS_NAME = 'story-approvals.json';
 /** Item kind -> the approval the user gives once. */
-export const GATE_OF = Object.freeze({ 'reel-story': 'story', 'golive-story': 'golive-story', 'ended-story': 'golive-story', 'facebook-post': 'facebook-post', 'reshare-story': 'reshare', 'news-story': 'news-story', 'kill-snap': 'kill-snap' });
+export const GATE_OF = Object.freeze({ 'reel-story': 'story', 'clip-story': 'story', 'golive-story': 'golive-story', 'ended-story': 'golive-story', 'facebook-post': 'facebook-post', 'reshare-story': 'reshare', 'news-story': 'news-story', 'kill-snap': 'kill-snap' });
 export const GATE_TEXT = Object.freeze({
   'story': 'Allow automatic stories',
   'golive-story': 'Allow going-live stories',
@@ -41,6 +41,7 @@ export function loadStoriesConfig(file = STORIES_FILE) {
   const j = JSON.parse(readFileSync(file, 'utf8'));
   const okN = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   if (!okN(j.perDayMax, 1, 50) || !okN(j.teaserSeconds, 3, 60) || !isPlain(j.goLive) || !okN(j.goLive.stableSeconds, 10, 600) || typeof j.teaserText !== 'string') throw new Error('stories.json is not valid');
+  if (j.clipStorySeconds !== undefined && !okN(j.clipStorySeconds, 3, 60)) throw new Error('stories.json clipStorySeconds must be a whole number from 3 to 60');
   if (j.prompts !== undefined && !(isPlain(j.prompts) && Array.isArray(j.prompts.items) && j.prompts.items.every((s) => typeof s === 'string' && s.trim() && s.length <= 60))) throw new Error('stories.json prompts are not valid');
   return j;
 }
@@ -178,7 +179,9 @@ export function createStoryPoster(opts) {
   // injected renders (tests) never spawn the probe
   const cpuEncoder = async () => (opts.encoder ?? (opts.render ? null : await (encoderP ??= probeCpuEncoder(opts.ffmpeg ?? 'ffmpeg', CPU_ENCODERS)))) ?? 'libx264';
   const kindOn = (kind) => sc().storyKinds?.[kind] !== false && gate.switchOn(kind);
-  const doneToday = () => queue.items().filter((i) => i.state === 'done' && i.kind === 'reel-story' && ms(i.postedAt) !== null && nowMs() - ms(i.postedAt) < DAY).length;
+  // reel teasers and overflow clip stories (D475 S3) share one daily count
+  const COUNTED = new Set(['reel-story', 'clip-story']);
+  const doneToday = () => queue.items().filter((i) => i.state === 'done' && COUNTED.has(i.kind) && ms(i.postedAt) !== null && nowMs() - ms(i.postedAt) < DAY).length;
 
   /** SM12: one story per posted reel (never twice for the same reel). Kept as a draft until the user allows stories. */
   function enqueueReel(reelId) {
@@ -186,6 +189,13 @@ export function createStoryPoster(opts) {
     const added = queue.add({ id: `reel:${reelId}`, kind: 'reel-story', reelId, state: gate.allowed('story') ? 'waiting' : 'draft', dueAt: iso(nowMs()) });
     if (added) queue.trimDrafts(sc().draftsMax ?? 20);
     return added;
+  }
+  /** D475 S3: a clip with no Instagram Reel slot inside the horizon (30 days) goes out whole as a story instead. Taken only
+   *  while automatic stories are allowed and the kind is on (no drafts: a draft could be trimmed while the Instagram queue
+   *  still counts the clip as a story). -> true when queued. */
+  function enqueueClip(postId) {
+    if (!kindOn('clip-story') || !gate.allowed('story')) return false;
+    return queue.add({ id: `clip:${postId}`, kind: 'clip-story', postId, state: 'waiting', dueAt: iso(nowMs()) });
   }
   /** Going-live, stream-ended and Facebook items. payload: { text, link? } (app-made text only). Draft until allowed. */
   function enqueueNow(kind, key, payload) {
@@ -246,13 +256,14 @@ ${sp.creditFor(src.handle)}` } });
     const cfg = sc();
     const due = queue.items().filter((i) => i.state === 'waiting' && (!kinds || kinds.includes(i.kind)) && (!i.nextAt || ms(i.nextAt) <= nowMs()) && gate.allowed(GATE_OF[i.kind]));
     if (!due.length) return { skipped: 'none-due' };
-    const job = due.sort((a, b) => (ms(a.dueAt) ?? 0) - (ms(b.dueAt) ?? 0))[0];
+    // overflow clip stories go behind every other kind, so a backlog of them never holds back a reel teaser
+    const job = due.sort((a, b) => (a.kind === 'clip-story') - (b.kind === 'clip-story') || (ms(a.dueAt) ?? 0) - (ms(b.dueAt) ?? 0))[0];
     const fail = (reason) => { queue.patch(job.id, { state: 'failed', reason }); log(`posting: story ${job.kind} failed (${reason})`); return { skipped: reason }; };
     const later = (reason, wait = 15 * 60 * 1000) => { queue.patch(job.id, { reason, nextAt: iso(nowMs() + wait) }); return { skipped: reason }; };
     // going-live items and kill snaps (SM15) are made for the live stream; they post while it runs
     const live = GATE_OF[job.kind] === 'golive-story' || job.kind === 'facebook-post' || job.kind === 'kill-snap' ? false : await (opts.liveBlock?.() ?? null);
     if (live) return { skipped: live === 'output-live' ? 'stream-live' : live };
-    if (job.kind === 'reel-story' && doneToday() >= cfg.perDayMax) return { skipped: 'daily-count' };
+    if (COUNTED.has(job.kind) && doneToday() >= cfg.perDayMax) return { skipped: 'daily-count' };
     queue.patch(job.id, { state: 'posting', reason: null });
     try {
       if (job.kind === 'facebook-post') {
@@ -273,6 +284,12 @@ ${sp.creditFor(src.handle)}` } });
         const post = store?.get?.(job.reelId); const video = post ? store.media(job.reelId, 'video') : null;
         if (!video) return fail('video-missing');
         if (!(await render.teaser({ ffmpeg: opts.ffmpeg, encoder: await cpuEncoder(), video: video.file, out, seconds: cfg.teaserSeconds, text: [cfg.teaserText, promptFor(cfg)].filter(Boolean).join('\n'), fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
+        file = out;
+      } else if (job.kind === 'clip-story') {
+        // the whole clip (up to clipStorySeconds) with one reply prompt drawn on
+        const post = store?.get?.(job.postId); const video = post ? store.media(job.postId, 'video') : null;
+        if (!video) return fail('video-missing');
+        if (!(await render.teaser({ ffmpeg: opts.ffmpeg, encoder: await cpuEncoder(), video: video.file, out, seconds: cfg.clipStorySeconds ?? 60, text: promptFor(cfg) ?? '', fontFile: resolveFont(cfg.fontCandidates), tmpDir, timeoutMs: cfg.ffmpegTimeoutMs }))) return fail('render-failed');
         file = out;
       } else if (job.kind === 'kill-snap') {
         const src = job.payload?.file;
@@ -309,5 +326,5 @@ ${sp.creditFor(src.handle)}` } });
     return { draft: n('draft'), waiting: n('waiting'), done: n('done'), failed: n('failed'), doneToday: doneToday(), perDayMax: sc().perDayMax, kinds: Object.fromEntries(Object.keys(GATE_OF).map((k) => [k, kindOn(k)])),
       allowed: g.allowed, note: g.note, needsClick: Object.entries(g.allowed).filter(([k, v]) => !v && items.some((i) => i.state === 'draft' && GATE_OF[i.kind] === k)).map(([k]) => ({ gate: k, text: GATE_TEXT[k] })) };
   }
-  return { queue, gate, enqueueReel, enqueueNow, enqueueReshare, enqueueNews, enqueueSnap, allow, pass, summary };
+  return { queue, gate, enqueueReel, enqueueClip, enqueueNow, enqueueReshare, enqueueNews, enqueueSnap, allow, pass, summary };
 }

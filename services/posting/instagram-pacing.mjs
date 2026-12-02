@@ -41,6 +41,7 @@ export function pacingProblem(p) {
     try { new Intl.DateTimeFormat('en-US', { timeZone: p.timeZone }); } catch { return 'pacing.timeZone is not a known time zone'; }
   }
   if (p.reviveStuckAfterHours !== undefined && !okInt(p.reviveStuckAfterHours, 1, 720)) return 'pacing.reviveStuckAfterHours must be a whole number from 1 to 720';
+  if (p.horizonDays !== undefined && !okInt(p.horizonDays, 1, 60)) return 'pacing.horizonDays must be a whole number from 1 to 60';
   return null;
 }
 

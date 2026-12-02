@@ -84,6 +84,24 @@ describe('a story for each reel (SM12)', () => {
     const bad = storyPoster(dir(), { render: { teaser: async () => false, card: async () => false } }); bad.gate.allow('story'); bad.enqueueReel('x');
     assert.deepEqual(await bad.pass(st), { skipped: 'render-failed' });
   });
+  test('D475 S3: an overflow clip story is taken only when allowed; whole clip with a prompt; behind teasers; shared daily count', async () => {
+    const d = dir(); const sc = { ...loadStoriesConfig(), perDayMax: 2 }; const st = withVideo(d);
+    let seen = null;
+    const sp = storyPoster(d, { storiesCfg: sc, render: { teaser: async (a) => { seen = a; writeFileSync(a.out, Buffer.alloc(512, 1)); return true; }, card: async () => false } });
+    assert.equal(sp.enqueueClip('c1'), false, 'not before the Allow click (no drafts)');
+    sp.gate.allow('story');
+    assert.equal(sp.enqueueClip('c1'), true); assert.equal(sp.enqueueClip('c1'), false);
+    sp.enqueueReel('r1');
+    assert.deepEqual(await sp.pass(st), { posted: 'reel:r1' }, 'the reel teaser goes first');
+    assert.deepEqual(await sp.pass(st), { posted: 'clip:c1' });
+    assert.equal(seen.seconds, 60, 'the whole clip, up to 60 s');
+    assert.ok(sc.prompts.items.includes(seen.text), 'one reply prompt drawn on');
+    sp.enqueueClip('c2');
+    assert.deepEqual(await sp.pass(st), { skipped: 'daily-count' }, 'teasers and clip stories share perDayMax');
+    const off = storyPoster(dir()); off.gate.allow('story'); off.gate.setSwitch('clip-story', false);
+    assert.equal(off.enqueueClip('c3'), false);
+    assert.equal(loadStoriesConfig().storyKinds['clip-story'], true);
+  });
   test('a switched-off kind queues nothing', () => {
     const sp = storyPoster(dir()); sp.gate.setSwitch('reel-story', false);
     assert.equal(sp.enqueueReel('z'), false); assert.equal(sp.summary().kinds['reel-story'], false);

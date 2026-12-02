@@ -87,6 +87,37 @@ describe('the poster', () => {
     for (let i = 1; i < t.length; i++) assert.ok(t[i] - t[i - 1] >= pc.minGapMinutes * MIN);
   });
 
+  test('D475 S3: Reels are planned at most horizonDays ahead; the rest go out as stories once, or wait when stories cannot take them', async () => {
+    assert.equal(real.pacing.horizonDays, 30, 'shipped: 30 days ahead');
+    for (const bad of [0, 61, 2.5, '30']) assert.ok(pacingProblem({ ...real.pacing, horizonDays: bad }), String(bad));
+    const short = { ...cfg, pacing: { ...cfg.pacing, horizonDays: 2 } };
+    const items = Array.from({ length: 40 }, (_, i) => ({ id: `h${i}`, state: 'queued' }));
+    // stories take the overflow
+    const d = dir(); const asked = [];
+    const p = poster(d, { cfg: short, onOverflow: (id) => { asked.push(id); return true; } });
+    const added = await p.sync(items, store);
+    const jobs = p.queue.items();
+    const reels = jobs.filter((j) => j.state === 'waiting'); const storied = jobs.filter((j) => j.state === 'story');
+    assert.equal(reels.length, added);
+    assert.ok(added >= 8 && added < 40, `reels inside 2 days: ${added}`);
+    const lastDay = dayOfMs(T0 + 86400e3);
+    assert.ok(reels.every((j) => dayOfMs(Date.parse(j.dueAt)) <= lastDay), 'no Reel beyond the horizon');
+    assert.equal(storied.length, 40 - added);
+    assert.deepEqual(asked.sort(), storied.map((j) => j.id).sort());
+    assert.ok(storied.every((j) => j.dueAt === null && j.reason === 'overflow-story'));
+    assert.equal(p.summary().story, storied.length);
+    assert.equal(await p.holdsFile(storied[0].id), true, 'the file stays for the story');
+    // never asked again, never added as a Reel later
+    asked.length = 0;
+    assert.equal(await p.sync(items, store), 0); assert.equal(asked.length, 0);
+    // stories off or not allowed: the clip is not queued and waits for a Reel slot
+    const d2 = dir();
+    const p2 = poster(d2, { cfg: short, onOverflow: () => false });
+    const n2 = await p2.sync(items, store);
+    assert.equal(p2.queue.items().length, n2);
+    assert.ok(p2.queue.items().every((j) => j.state === 'waiting'));
+  });
+
   function jobFile(d, items, extra = {}) {
     mkdirSync(path.join(d, 'posting'), { recursive: true });
     const base = { state: 'waiting', attempts: 0, nextAt: null, reason: null, containerId: null, mediaId: null, postedAt: null, enqueuedAt: new Date(T0 - 36e5).toISOString(), updatedAt: new Date(T0 - 36e5).toISOString() };

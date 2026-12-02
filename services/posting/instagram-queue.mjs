@@ -60,6 +60,7 @@ export const IG_REASON_TEXT = Object.freeze({
   'graph-transient': 'Waiting: Instagram had a temporary problem; trying again shortly',
   'container-gone': 'The Instagram upload expired; uploading it again',
   'daily-count': "Waiting: today's number of Instagram posts is reached; the next one is planned for another time",
+  'overflow-story': 'Every Reel slot in the planned days is taken, so this clip goes out as a story',
 });
 export const igReasonText = (code) => (code ? IG_REASON_TEXT[code] ?? `Instagram post failed (${String(code).slice(0, 40)})` : null);
 
@@ -138,16 +139,22 @@ export function createInstagramPoster(opts) {
     const c = cfgOf();
     if (!c?.pacing) return null;
     let seed = 0; try { seed = opts.seed?.() ?? 0; } catch { seed = 0; }
-    return { pc: pacingConfig(c.pacing, seed), reviveMs: Number.isInteger(c.pacing.reviveStuckAfterHours) ? c.pacing.reviveStuckAfterHours * 3600 * 1000 : null };
+    return { pc: pacingConfig(c.pacing, seed), reviveMs: Number.isInteger(c.pacing.reviveStuckAfterHours) ? c.pacing.reviveStuckAfterHours * 3600 * 1000 : null,
+      horizonDays: Number.isInteger(c.pacing.horizonDays) ? c.pacing.horizonDays : null };
   }
   const LIVE_TOTAL_MS = 24 * 3600 * 1000;
   const liveTotal = () => { const l = queue.live(); return l && Number.isInteger(l.total) && ms(l.at) !== null && nowMs() - ms(l.at) < LIVE_TOTAL_MS ? l.total : null; };
   /** The time of every job that holds a place on a day (anything not dropped or failed): posted, else due. */
   const takenTimes = () => queue.items().filter((i) => i.state !== 'dropped' && i.state !== 'failed').map((i) => ms(i.postedAt) ?? ms(i.dueAt)).filter((t) => t !== null);
-  /** The due time for one more job: the next seeded pacing slot, or the old rule (the gap after the latest job) with no pacing. */
+  /** The due time for one more job: the next seeded pacing slot, or the old rule (the gap after the latest job) with no pacing.
+   *  D475 S3: with pacing.horizonDays set, null when no slot is free inside the horizon (the clip overflows to a story). */
   function slotNow(p) {
     const taken = takenTimes();
-    if (p) { const at = nextSlot({ taken, nowMs: nowMs(), pc: p.pc, liveTotal: liveTotal(), audience: opts.audience === undefined ? loadAudience() : opts.audience }); if (at !== null) return at; }
+    if (p) {
+      const at = nextSlot({ taken, nowMs: nowMs(), pc: p.pc, liveTotal: liveTotal(), audience: opts.audience === undefined ? loadAudience() : opts.audience, ...(p.horizonDays ? { days: p.horizonDays } : {}) });
+      if (at !== null) return at;
+      if (p.horizonDays) return null;
+    }
     return Math.max(nowMs(), taken.length ? Math.max(...taken) + gap() : nowMs());
   }
 
@@ -155,16 +162,24 @@ export function createInstagramPoster(opts) {
    *  Then a clip that failed for good as container-stuck gets its one fresh upload once reviveStuckAfterHours have passed. */
   async function sync(ytItems, store) {
     if ((await wants()) !== 'yes') return 0;
-    let added = 0;
+    let added = 0; let storied = 0;
     const p = pacing();
     const known = new Set(queue.items().map((i) => i.id));
     for (const it of ytItems) {
       if (known.has(it.id) || it.state === 'failed' || it.deleteState === 'deleted') continue;
       const post = store.get(it.id);
       if (!post || post.target !== SHORTS) continue;
-      if (queue.add(it.id, iso(slotNow(p)))) { added++; known.add(it.id); }
+      const at = slotNow(p);
+      if (at === null) {
+        // D475 S3: the next horizonDays are full. The clip goes out as a story instead (once; its job keeps the state
+        // 'story' so it is never added again). Stories not allowed or off: it waits here until a Reel slot opens.
+        if (opts.onOverflow?.(it.id) === true && queue.add(it.id, null)) { queue.patch(it.id, { state: 'story', reason: 'overflow-story' }); storied++; known.add(it.id); }
+        continue;
+      }
+      if (queue.add(it.id, iso(at))) { added++; known.add(it.id); }
     }
     if (added) log(`posting: ${added} clip(s) added to the Instagram queue`);
+    if (storied) log(`posting: ${storied} clip(s) go out as Instagram stories (the next ${p.horizonDays} days of Reels are full)`);
     if (p?.reviveMs) {
       let revived = 0;
       const failedAt = (i) => ms(i.failedAt) ?? ms(i.updatedAt) ?? nowMs();
@@ -323,7 +338,7 @@ export function createInstagramPoster(opts) {
     const n = (s) => items.filter((i) => i.state === s).length;
     const waiting = items.filter((i) => i.state === 'waiting');
     const reason = waiting.find((i) => i.reason)?.reason ?? null;
-    return { waiting: n('waiting'), posting: n('posting'), done: n('done'), failed: n('failed'), dropped: n('dropped'), nextAt: waiting.map((i) => i.dueAt).filter(Boolean).sort()[0] ?? null,
+    return { waiting: n('waiting'), posting: n('posting'), done: n('done'), failed: n('failed'), dropped: n('dropped'), story: n('story'), nextAt: waiting.map((i) => i.dueAt).filter(Boolean).sort()[0] ?? null,
       lastPostedAt: queue.lastPostedAt(), reason, reasonText: igReasonText(reason), supplyNote: supplyNote() };
   }
 
