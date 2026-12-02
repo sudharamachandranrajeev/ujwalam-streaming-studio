@@ -153,11 +153,16 @@ Design: `docs/plan/2026-11-30-footage-dedup-research.md` (phase C0 of `2026-11-3
 - Full checks, Setup.exe, the user pushes and installs.
 - A real test stream (only after the user's "start stream test").
 
-Still blocking 1.0 (2026-11-29):
-- Phase 1: one-hour loopback test under 1 % late frames, then a real stream to confirm.
-- Phase 3: Edit output window screenshots not captured yet; steps go to the user only after that.
+Still blocking 1.0 (updated 2026-12-02):
+- Phase 1: one-hour loopback test PASSED 2026-12-01 with the real scene and devices (0.01 % late frames,
+  docs/evidence/2026-12-01-render-lag-fixes.md); still to do: the user's "Merge look copies into one scene" click in
+  the real project, then a real stream to confirm.
+- Phase 3: done 2026-12-01 (headless capture of every window incl. Edit output; steps can go to the user).
 - Phase 5: spoken chat and the Streamer.bot connection unproven on a real stream.
-- Phase 6b: BeatDrop flash limit (4/s against 3/s) and the moments time-out.
+- Phase 6b: flash limit and moments decode fixed 2026-11-29 (docs/evidence/2026-11-29-r1-phase6b-beatdrop.md);
+  one render per reel type for D459 still to be judged by eye (user).
+- SM15 kill snaps (2026-12-02, D474) and the story render encoder fix: real Instagram story post and a real stream
+  UNVERIFIED; first post needs the user's "Allow kill snaps" click.
 - Phase 6c: facial mocap not built; character voices tuned by ear only.
 - Release files: version 1.0.0, full checks, Setup.exe, user push and install, "start stream test".
 - README: Releases link and SmartScreen wording to confirm.
