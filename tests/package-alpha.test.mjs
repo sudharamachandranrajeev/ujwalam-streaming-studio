@@ -145,15 +145,19 @@ test('studioQmlFiles: the listed QML folders, subfolders only where asked, no de
   assert.deepEqual(allowProblems(files), [], 'every file it picks may ship');
 });
 
-test('release info and changelog excerpt for the current alpha and alpha.1; node version check', () => {
+test('release info and changelog excerpt for the current build (1.0.0), the last alpha and alpha.1; node version check', () => {
   const cur = JSON.parse(readFileSync(path.join(REPO, 'data', 'release', 'alpha.json'), 'utf8')).current;
   const r = releaseInfo(REPO);
-  assert.equal(r.version, `0.1.0-alpha.${cur}`);
+  // 1.0 plan Phase 7: the current build is the release 1.0.0 with its own changelog; older entries stay alphas.
+  assert.equal(r.version, '1.0.0');
+  assert.equal(r.changelog, 'CHANGELOG-1.0.md');
+  assert.match(changelogExcerpt(readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-1.0.md'), 'utf8'), r.version), /^# Ujwalam 1\.0\.0\n/);
+  assert.equal(releaseInfo(REPO, cur - 1).version, `0.1.0-alpha.${cur - 1}`);
   assert.equal(releaseInfo(REPO, 1).version, '0.1.0-alpha.1', 'an older listed build can still be packaged');
   assert.throws(() => releaseInfo(REPO, 99));
   assert.throws(() => releaseInfo(REPO, 0));
   const log = readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-alpha.md'), 'utf8');
-  for (const n of [1, cur]) assert.match(changelogExcerpt(log, `0.1.0-alpha.${n}`), new RegExp(`^# Ujwalam 0\\.1\\.0-alpha\\.${n}\\n`));
+  for (const n of [1, cur - 1]) assert.match(changelogExcerpt(log, `0.1.0-alpha.${n}`), new RegExp(`^# Ujwalam 0\\.1\\.0-alpha\\.${n}\\n`));
   assert.throws(() => changelogExcerpt('## 0.1.0-alpha.2\nx', '0.1.0-alpha.1'));
   assert.equal(changelogExcerpt('## 0.1.0-alpha.1 — d\na\n## 0.1.0-alpha.0\nb\n', '0.1.0-alpha.1'), '# Ujwalam 0.1.0-alpha.1\n\na\n');
   assert.equal(nodeOk('v22.13.0', '22.13.0'), true);
@@ -627,7 +631,8 @@ test('transition (Codex review 2026-11-20): the zip and its .sha256 stay next to
   assert.equal(keepZipFor({ dropZip: true }), false);
   // The pattern the alpha.35 updater (services/studio-ui/setup-update.mjs before the single file) scans the folder with.
   const OLD_ZIP_RE = /^ujwalam-(\d{1,6}\.\d{1,6}\.\d{1,6}-alpha\.\d{1,6})-win64\.zip$/;
-  const v = releaseInfo(REPO).version;
+  // An alpha build's zip still matches it; the release 1.0.0 is offered only through Setup.exe (alpha.36 and later).
+  const v = releaseInfo(REPO, 56).version;
   assert.match(`ujwalam-${v}-win64.zip`, OLD_ZIP_RE);
   const src = readFileSync(path.join(REPO, 'tools', 'package', 'build-alpha.mjs'), 'utf8');
   assert.match(src, /if \(!keepZipFor\(opts\)\)/, 'the build removes the zip only through keepZipFor');

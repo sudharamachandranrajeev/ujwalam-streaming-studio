@@ -3,7 +3,7 @@
   "product": "ujwalam",
   "base": "0.1.0",
   "channel": "alpha",
-  "current": 56,
+  "current": 57,
   "nodeMin": "22.13.0",
   "obsRuntime": {
     "version": "32.1.2",
@@ -67,6 +67,7 @@
     { "n": 53, "date": "2026-11-28", "title": "Realism looks fit, six new scene transitions, Molten Stone theme" },
     { "n": 54, "date": "2026-11-28", "title": "Realism scenes and scenario templates work again" },
     { "n": 55, "date": "2026-11-28", "title": "Spoken chat through Speaker.bot, Facebook comments, look from a picture waits" },
-    { "n": 56, "date": "2026-12-01", "title": "Test build: stream lag fixes, storage page, socials, High performance" }
+    { "n": 56, "date": "2026-12-01", "title": "Test build: stream lag fixes, storage page, socials, High performance" },
+    { "n": 57, "date": "2026-12-02", "version": "1.0.0", "changelog": "CHANGELOG-1.0.md", "title": "Ujwalam 1.0" }
   ]
 }

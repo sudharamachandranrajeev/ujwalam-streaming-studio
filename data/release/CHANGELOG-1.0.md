@@ -1,8 +1,8 @@
-# Ujwalam 1.0 changelog (draft)
+# Ujwalam 1.0 changelog
 
-The changes in release 1.0, gathered while it is built.
+The changes in release 1.0.
 
-## 1.0.0 — unreleased
+## 1.0.0 — 2026-12-02
 
 ### Streaming
 
@@ -39,7 +39,7 @@ The changes in release 1.0, gathered while it is built.
 ### Clips & posting
 
 - Instagram Reels: when a post fails, the log and the job now show Meta's own reason in plain text (no tokens). Only errors that can work next time are tried again, with growing waits. A video Instagram rejects is not tried again, and a problem you can fix (for example sign in again) says "Click Connect Instagram again".
-- Instagram: new reels go straight into the Instagram queue again, at 3 to 6 a day. Since 22 Nov no new reel had been posted: songs from your music folder were treated as "render only", so nothing was packaged. A song whose file name is NCS's own is now credited from that name and posts with its credit (BeatDrop montages included); any other song stays render only. Each day gets a random number of posts (3 to 6), spread at least 90 minutes apart and never above the number Instagram allows your account (if Instagram cannot be asked, the daily number alone is the limit). A reel whose upload "never finished" gets one fresh upload 24 hours later, then stops. Nothing is posted while you are live. Not yet proven on a real account.
+- Instagram: new reels go straight into the Instagram queue again. Since 22 Nov no new reel had been posted: songs from your music folder were treated as "render only", so nothing was packaged. A song whose file name is NCS's own is now credited from that name and posts with its credit (BeatDrop montages included); any other song stays render only. The daily number of posts is never above the number Instagram allows your account (if Instagram cannot be asked, the daily number alone is the limit). A reel whose upload "never finished" gets one fresh upload 24 hours later, then stops. Nothing is posted while you are live. Not yet proven on a real account.
 - Instagram: 8 to 10 reels a day, around the clock (no night break), at least 2 hours 24 minutes apart, never twice from the same footage; when too few unused reels are ready, fewer post and the manager says why. Times lean toward hours when big gaming regions are awake. Every posted reel also gets a short story teaser, going live posts an Instagram story and a Facebook Page post once the stream is stable, and ending a stream posts a story. Each kind needs your one click the first time ("Allow automatic stories").
 - Scheduling manager and Settings: a Stories and socials block with one-click Allow buttons for stories, going-live stories, Facebook Page posts, reshares and news stories, a switch for each kind, a Safe pages list (kept only on this PC; reshares and news stories are credited "via @page") and YouTube post drafts with an Open YouTube Studio button that copies the text for you. Story text uses the fonts that ship with Ujwalam.
 - Slow motion and realism on every reel by default: the best kill plays at half speed for about half a second, and each reel gets a natural look at random (Filmic, Cinematic, Dark cinematic or Gritty war). Settings > Clips has a slow motion switch and speed, and a realism choice (Off, one look, or Random), for each reel type. Reels with burned-in captions get no slow motion.
@@ -51,7 +51,7 @@ The changes in release 1.0, gathered while it is built.
 - Instagram is planned up to 30 days ahead (still 8 to 10 Reels a day). When those 30 days are full, a new clip goes out whole as an Instagram story instead, with a reply question on it, and is never posted as a Reel later. This uses the same "Allow automatic stories" click.
 - Stories count too: the numbers of those clip stories are read before the story disappears, and a story with clearly more reach than your Reels can go to YouTube as a winner.
 - The studio records your YouTube numbers by itself, once an hour while you are off air (with the growth switch on), for every video it ever uploaded. Before, only the Growth window's Refresh button read them, and only for some videos.
-- BeatDrop montage: in progress, to be filled. (Plan: the edit keeps its flashes inside the safe limit before it renders.)
+- BeatDrop montage: a new reel type that cuts your plays to the beat of the music. Its flashes stay inside the safe limit (at most 3 a second), menu and loadout footage is skipped, and fast cuts get a light whip blur.
 - Included from the alpha builds: Make clips again, several YouTube channels, Instagram Reels auto-post, post text made for reach, clip jobs that go easy while you use the PC, captions that cannot freeze a job, Instagram Live setup, six new scene transitions, the Molten Stone theme, realism looks and scenes. See the alpha changelog for details.
 
 ### Voice & face
