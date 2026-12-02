@@ -3864,3 +3864,22 @@ look posted as an Instagram story with "live now" text.
    and would fail there (`render-failed`). Not changed here; kill snaps probe and fall back.
 7. UNVERIFIED: a real stream (no change in late/skipped frames with snaps on, the SM15 loopback measurement), and a real
    Instagram story post. Evidence: `docs/evidence/2026-12-02-kill-snaps.md`.
+
+## D475 — Socials push for 1.0: YouTube winners only, 30-day Instagram schedule, stories, TikTok in plan; 1.0 without mocap (2026-12-02)
+
+User, 2026-12-02 ("needs asap"): a report on why YouTube Shorts get few views; Reels to Instagram and the highest ranked to
+YouTube; schedule a month ahead and post the rest as stories; share posts as stories with interactions; high-reach stories
+also to YouTube; TikTok in the plan; release 1.0 with the planned items as soon as possible.
+
+1. Report: `docs/evidence/2026-12-02-youtube-shorts-views-report.md` (median 2 views over 231 public Shorts at ~24 a day vs
+   median 242 on Instagram for the same clips; the winners step never promoted anything because every winner was already
+   on YouTube; the studio's YouTube statistics store is empty).
+2. YouTube gets only winners: Instagram Reels and stories that were never on the channel, at most 1-2 a day, single-moment
+   shorts first, footage ledger respected. New clips go to Instagram first.
+3. Instagram pace stays 8-10 a day (user's choice). The schedule is filled up to 30 days ahead; clips that would fall
+   beyond 30 days are posted as stories instead.
+4. Stories: story numbers are read before each story expires (24 h); high-reach stories count as YouTube winners.
+   Interactions: interactive stickers through the API are UNVERIFIED (likely not offered); fallback is a drawn-on prompt
+   plus the existing reply flow for story replies.
+5. TikTok: a plan document only, no build in 1.0.
+6. 1.0 ships without facial mocap (Phase 6c moves to 1.1; user's choice).

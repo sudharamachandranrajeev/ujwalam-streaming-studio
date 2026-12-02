@@ -147,6 +147,18 @@ Design: `docs/plan/2026-11-30-footage-dedup-research.md` (phase C0 of `2026-11-3
   the game audio), off air only.
 - Done when: tests, plus one real week of posts with no blocked-limit breach.
 
+## Phase 6i — Socials push (user, 2026-12-02, D475)
+
+Report: `docs/evidence/2026-12-02-youtube-shorts-views-report.md`.
+- S1 YouTube winners only: Reels and stories never on the channel, 1-2 a day, single moments first; new clips go to
+  Instagram first.
+- S2 the studio records YouTube numbers again (store empty today; find why).
+- S3 Instagram stays 8-10 a day, schedule filled up to 30 days ahead; clips beyond 30 days go out as stories.
+- S4 story numbers read before expiry; high-reach stories count as YouTube winners.
+- S5 story interactions: drawn-on prompt; stickers only if the API offers them (UNVERIFIED).
+- S6 TikTok plan document (no build in 1.0).
+- Phase 6c (facial mocap) moves to 1.1 (user, 2026-12-02).
+
 ## Phase 7 — Release 1.0
 
 - Version 1.0.0 in the release files, changelog in plain words, README updated (install first).
@@ -163,7 +175,8 @@ Still blocking 1.0 (updated 2026-12-02):
   one render per reel type for D459 still to be judged by eye (user).
 - SM15 kill snaps (2026-12-02, D474) and the story render encoder fix: real Instagram story post and a real stream
   UNVERIFIED; first post needs the user's "Allow kill snaps" click.
-- Phase 6c: facial mocap not built; character voices tuned by ear only.
+- Phase 6c: moved to 1.1 (user, 2026-12-02, D475).
+- Phase 6i: socials push S1-S6.
 - Release files: version 1.0.0, full checks, Setup.exe, user push and install, "start stream test".
 - README: Releases link and SmartScreen wording to confirm.
 
