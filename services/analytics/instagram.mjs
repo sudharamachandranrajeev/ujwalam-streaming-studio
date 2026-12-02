@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Instagram winners (user decision 2026-11-26): Instagram is the test bed; every week the Reels that did best on Instagram
-// in the week before go to YouTube. This module reads the insights of the Reels Ujwalam posted, keeps them in a local
+// Instagram winners (user decision 2026-11-26, D475 2026-12-02): Instagram is the test bed; every day the best Reels of
+// the days before go to YouTube, at most youtubeWinnersPerDay (default 2) and only when neither the clip nor its footage
+// was ever on the channel (Phase 6i S1). This module reads the insights of the Reels Ujwalam posted, keeps them in a local
 // SQLite file <data>/analytics/instagram.db (gitignored app data; this module is its only writer), scores each Reel and
 // picks the week's winners. It never posts; the auto-post chain queues the winners (auto-post.mjs instagramWinnerCandidates).
 //
@@ -9,9 +10,11 @@
 //   reelScore(metrics, lengthSec)                       -> number | null       (pure, the formula below)
 //   collectInstagram({ dataDir, auth, posts?, ... })    -> { reels, snapshots, failed, skipped? }
 //   ranking(store, { nowMs, posts })                    -> [{ postId, mediaId, score, eligible, why, ... }] best first
-//   weeklyWinners({ dataDir, posts, nowMs, perWeek, dryRun? }) -> { week, ran, winners: [row], ranked? }
-// A winner whose package is already uploaded (on YouTube, or held there by hold.mjs) is not promoted (why 'on-youtube'):
-// putting a held video back on a schedule is not done here (a YouTube update with quota care; left for later).
+//   dailyWinners({ dataDir, posts, nowMs, perDay, perWeek?, dryRun? }) -> { day, ran, winners: [row], ranked? }
+// A winner already on YouTube is never promoted: its package uploaded (or held there by hold.mjs), the same video in the
+// post ledger or YouTube queue, or (flag no-repeated-footage) its footage in a short video on YouTube per the used-footage
+// ledger (youtube-footage.mjs). Putting a held video back on a schedule is not done here (left for later).
+// WHY_TEXT says each reason in plain words (cli.mjs instagram winners --dry-run).
 //
 // Score (reelScore), on the snapshot at 48 h after posting:
 //   reach     = max(views, reach, 1)
@@ -22,21 +25,43 @@
 // 0.2..1); shares and saves count more than likes; log10(reach) keeps a Reel seen by 10 people from beating one seen by
 // 10 000 on rates alone. Agent defaults 2026-11-26, not user instructions; tune here.
 //
-// Window: a week's winners are the Reels posted from 9 to 2 days before the weekly run (seven days of posts, each with
-// its full 48 h of numbers). Weekly run: the first call on or after Monday 00:00 local time; its winners are recorded
-// (promotions table), so nothing is promoted twice.
+// Window: a day's winners come from the Reels posted from 9 to 2 days before that day's 00:00 local time (each with its
+// full 48 h of numbers; each Reel is in the window on seven days, so a good one not picked on a busy day can still win
+// later). Daily run (S1, D475; it was weekly): the first call of a local day ranks the window and records the top perDay
+// eligible Reels (promotions table; its week column holds the day key), so nothing is promoted twice. perWeek, when set
+// (rules youtubeWinnersPerWeek), caps the promotions of the last seven days on top. Ties: a single-moment clip (kind
+// 'short') goes before another kind when its score is within SHORT_PREFER_WITHIN of the best one left.
+// Package: the post copy of a clip that is not uploaded is never cleared (studio-ui/storage.mjs packages: uploaded only),
+// so a Reel's package is still there for its whole window.
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createFlags } from '../flags/index.mjs';
 import { INSIGHTS_SCOPE, InstagramError, graphBase, graphRequest, loadIgConfig } from '../posting/instagram.mjs';
 import { IG_QUEUE_NAME, createInstagramQueue } from '../posting/instagram-queue.mjs';
+import { FOOTAGE_FLAG, youtubeCheck } from './youtube-footage.mjs';
 
 export const IG_DB_NAME = path.join('analytics', 'instagram.db');
 export const IG_MIN_INTERVAL_MIN = 60;
 export const IG_CHECKPOINTS = Object.freeze({ at48h: 48, at7d: 168 });
 /** Snapshots are taken until a Reel is this old (and has its 7 d snapshot); older Reels are not read again. */
 export const TRACK_HOURS = 8 * 24;
-export const DEFAULT_WINNERS_PER_WEEK = 21;
+/** D475: YouTube gets at most 1-2 winners a day (rules youtubeWinnersPerDay overrides). Agent default 2026-12-02. */
+export const DEFAULT_WINNERS_PER_DAY = 2;
+/** A 'short' (single moment) goes first when its score is at least (1 - this) of the best one left. Agent default. */
+export const SHORT_PREFER_WITHIN = 0.05;
+/** Plain words for every reason a ranked Reel is not sent to YouTube (and for the eligible ones that wait). */
+export const WHY_TEXT = Object.freeze({
+  'no-48h-numbers': 'no Instagram numbers from 48 hours after posting yet',
+  'already-promoted': 'already sent to YouTube as a winner',
+  'on-youtube': 'this clip is already on YouTube (uploaded, scheduled or queued there)',
+  'footage-on-youtube': 'its footage is already on YouTube in another short video',
+  'footage-unknown': 'the footage list could not be read, so a repeat on YouTube cannot be ruled out (tried again tomorrow)',
+  'package-missing': 'its post copy is gone, so there is nothing to upload',
+  'not-approved': 'the clip is not approved for posting',
+  'day-cap': "good enough, but today's YouTube places are taken (it can still win on a later day while it is 2 to 9 days old)",
+  'week-cap': "good enough, but this week's YouTube winners limit is reached",
+});
 /** Reel media insights asked for (Graph API media insights, REELS). `views` replaced `plays` in 2025; UNVERIFIED names
  *  are listed in docs/evidence/2026-11-26-instagram-winners.md. Watch times come in milliseconds (UNVERIFIED). */
 export const REEL_METRICS = Object.freeze(['views', 'reach', 'likes', 'comments', 'saved', 'shares', 'total_interactions', 'ig_reels_avg_watch_time', 'ig_reels_video_view_total_time']);
@@ -198,16 +223,24 @@ export function weekOf(nowMs) {
   const d = new Date(nowMs);
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  const p = (x) => String(x).padStart(2, '0');
-  return { key: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, startMs: d.getTime() };
+  return { key: dayKey(d), startMs: d.getTime() };
 }
+
+/** 00:00 local time of nowMs's day -> { key: 'YYYY-MM-DD', startMs }. */
+export function dayOf(nowMs) {
+  const d = new Date(nowMs);
+  d.setHours(0, 0, 0, 0);
+  return { key: dayKey(d), startMs: d.getTime() };
+}
+function dayKey(d) { const p = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
 
 /**
  * Every Reel posted inside the window before `atMs` (9..2 days back), scored on its 48 h snapshot, best first.
- * eligible = may go to YouTube now: scored, never promoted, and its package is still approved (an uploaded package is
- * already on YouTube or held there: why 'on-youtube'). posts: post views (id -> { status, target, title, ... }).
+ * eligible = may go to YouTube now: never promoted, not on YouTube (its package uploaded, or check(postId) says
+ * 'on-youtube' | 'footage-on-youtube' | 'footage-unknown'), its package still there and approved, and scored.
+ * posts: post views (id -> { status, target, title, kind, ... }). check: youtube-footage.mjs youtubeCheck().why, or none.
  */
-export function ranking(store, { atMs, posts = [] }) {
+export function ranking(store, { atMs, posts = [], check = null }) {
   const byId = postMap(posts);
   const from = atMs - WINDOW.fromDays * DAY; const to = atMs - WINDOW.toDays * DAY;
   const rows = [];
@@ -218,37 +251,68 @@ export function ranking(store, { atMs, posts = [] }) {
     const p = byId.get(r.postId);
     const score = snap ? reelScore(snap.metrics, r.lengthSec) : null;
     let why = null;
-    if (score === null) why = 'no-48h-numbers';
-    else if (store.promoted(r.postId)) why = 'already-promoted';
-    else if (!p) why = 'package-missing';
-    else if (p.status === 'uploaded') why = 'on-youtube';
-    else if (p.status !== 'approved') why = 'not-approved';
-    rows.push({ postId: r.postId, mediaId: r.mediaId, clipId: r.clipId, title: p?.title ?? null, postedAt: r.postedAt, lengthSec: r.lengthSec,
+    if (store.promoted(r.postId)) why = 'already-promoted';
+    else if (p?.status === 'uploaded') why = 'on-youtube';
+    else {
+      let c = null; try { c = check ? check(r.postId) : null; } catch { c = 'footage-unknown'; }
+      if (c) why = c;
+      else if (!p) why = 'package-missing';
+      else if (p.status !== 'approved') why = 'not-approved';
+      else if (score === null) why = 'no-48h-numbers';
+    }
+    rows.push({ postId: r.postId, mediaId: r.mediaId, clipId: r.clipId, title: p?.title ?? null, kind: p?.kind ?? null, postedAt: r.postedAt, lengthSec: r.lengthSec,
       score, metrics: snap?.metrics ?? null, eligible: why === null, why });
   }
   return rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || String(a.postedAt).localeCompare(String(b.postedAt)));
 }
 
+/** The top n eligible rows (rows best first). A 'short' within SHORT_PREFER_WITHIN of the best one left goes first. */
+export function pickWinners(rows, n, within = SHORT_PREFER_WITHIN) {
+  const left = rows.filter((r) => r.eligible); const out = [];
+  while (out.length < n && left.length) {
+    let i = 0;
+    if (left[0].kind !== 'short') {
+      const j = left.findIndex((r) => r.kind === 'short' && (r.score ?? 0) >= (left[0].score ?? 0) * (1 - within));
+      if (j > 0) i = j;
+    }
+    out.push(left.splice(i, 1)[0]);
+  }
+  return out;
+}
+
+/** flag no-repeated-footage; on when it cannot be read (the stricter way). */
+function footageFlagOn(dataDir) { try { return createFlags({ dataDir }).isOn(FOOTAGE_FLAG); } catch { return true; } }
+
 /**
- * This week's winners. The first call of a week (Monday 00:00 local or later) ranks the window and records the top
- * `perWeek` eligible Reels; later calls in the same week return the same recorded list. dryRun: ranks only, records
- * nothing. -> { week, ran, winners: [{ postId, score, rank, ... }], ranked } (ranked only with dryRun or on the run).
+ * Today's winners (S1, D475). The first call of a local day ranks the window ending at 00:00 and records the top
+ * perDay eligible Reels (never more than perWeek, when set, in the last seven days); later calls that day return the same
+ * recorded list. dryRun: ranks the window ending now, records nothing. Eligible Reels not picked get waits: 'day-cap' or
+ * 'week-cap'. check: (postId) -> code | null (tests); default youtubeCheck on dataDir.
+ * -> { day, ran, winners: [{ postId, score, rank, ... }], ranked } (ranked only with dryRun or on the run).
  */
-export function weeklyWinners({ dataDir, posts = [], nowMs = Date.now(), perWeek = DEFAULT_WINNERS_PER_WEEK, dryRun = false, store: given }) {
+export function dailyWinners({ dataDir, posts = [], nowMs = Date.now(), perDay = DEFAULT_WINNERS_PER_DAY, perWeek = null, dryRun = false, store: given, check }) {
   const store = given ?? openIgStore(path.join(dataDir, IG_DB_NAME));
   try {
-    const wk = weekOf(nowMs);
-    const n = Number.isInteger(perWeek) && perWeek > 0 ? perWeek : DEFAULT_WINNERS_PER_WEEK;
-    if (!dryRun && store.meta('lastWeek') === wk.key) return { week: wk.key, ran: false, winners: store.promotions(wk.key) };
-    // the run's window is anchored at Monday 00:00 (a first start on Wednesday picks the same Reels); a dry run previews
-    // the window ending now
-    const ranked = ranking(store, { atMs: dryRun ? nowMs : wk.startMs, posts });
-    const top = ranked.filter((r) => r.eligible).slice(0, n).map((r, i) => ({ ...r, rank: i + 1 }));
-    if (dryRun) return { week: wk.key, ran: false, dryRun: true, winners: top, ranked };
+    const day = dayOf(nowMs);
+    const n = Number.isInteger(perDay) && perDay > 0 ? perDay : DEFAULT_WINNERS_PER_DAY;
+    if (!dryRun && store.meta('lastDay') === day.key) return { day: day.key, ran: false, winners: store.promotions(day.key) };
+    const why = check !== undefined ? check
+      : youtubeCheck({ dataDir, flagOn: footageFlagOn(dataDir), promotedIds: store.promotions().map((p) => p.postId) }).why;
+    const ranked = ranking(store, { atMs: dryRun ? nowMs : day.startMs, posts, check: why });
+    let room = n;
+    if (Number.isInteger(perWeek) && perWeek > 0) {
+      const since = day.startMs - 6 * DAY;
+      const recent = store.promotions().filter((p) => (ms(p.promotedAt) ?? 0) >= since).length;
+      room = Math.max(0, Math.min(n, perWeek - recent));
+    }
+    const top = pickWinners(ranked, room).map((r, i) => ({ ...r, rank: i + 1 }));
+    const chosen = new Set(top.map((t) => t.postId));
+    for (const r of ranked) if (r.eligible && !chosen.has(r.postId)) r.waits = room < n ? 'week-cap' : 'day-cap';
+    if (dryRun) return { day: day.key, ran: false, dryRun: true, winners: top, ranked };
     const at = new Date(nowMs).toISOString();
-    for (const w of top) store.promote({ postId: w.postId, mediaId: w.mediaId, week: wk.key, promotedAt: at, score: w.score, rank: w.rank });
-    store.setMeta('lastWeek', wk.key);
-    return { week: wk.key, ran: true, winners: store.promotions(wk.key), ranked };
+    for (const w of top) store.promote({ postId: w.postId, mediaId: w.mediaId, week: day.key, promotedAt: at, score: w.score, rank: w.rank });
+    store.setMeta('lastDay', day.key);
+    return { day: day.key, ran: true, winners: store.promotions(day.key), ranked };
   } finally {
     if (!given) store.close();
   }

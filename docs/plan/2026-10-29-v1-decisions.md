@@ -3883,3 +3883,18 @@ also to YouTube; TikTok in the plan; release 1.0 with the planned items as soon 
    plus the existing reply flow for story replies.
 5. TikTok: a plan document only, no build in 1.0.
 6. 1.0 ships without facial mocap (Phase 6c moves to 1.1; user's choice).
+- S1 (Phase 6i, built 2026-12-02): the winners step runs daily, not weekly (`dailyWinners`, services/analytics/instagram.mjs).
+  The first pass of each local day ranks the Reels posted 2 to 9 days before 00:00 and records at most
+  `youtubeWinnersPerDay` (rules file, default 2, 1..MAX_PER_DAY); `youtubeWinnersPerWeek`, when set, caps the last seven
+  days on top. Chosen over a weekly batch drip-fed 2 a day because it is simpler (no backlog of promoted-but-waiting
+  clips) and each Reel gets seven daily chances. A kind 'short' goes first only on a near tie (score within 5 % of the
+  best one left, `SHORT_PREFER_WITHIN`); otherwise score order. Never promoted: the same video already uploaded, scheduled,
+  in the YouTube queue or promoted before (post ledger by SHA-256, so it works when the package is gone), and, while
+  no-repeated-footage is on, a clip whose source seconds overlap a short-form video on YouTube by more than
+  postedToleranceSec (D466 footage ledger, read-only; no 30-day window; another layout of the same clip counts; long
+  videos left out; an unreadable ledger blocks). Module `services/analytics/youtube-footage.mjs`. Packages: a clip that is
+  not uploaded is never cleared by the storage tidy, so its package is there for its whole window (checked; no change).
+  A winner from an earlier day still queued gets its upload pass on days with no new winner. `instagram winners
+  --dry-run` gives each skip in plain words (`WHY_TEXT`). Not changed: the already-scheduled YouTube uploads; one long
+  video queued before the switch (2026-11-26) still uploads with the next winner pass (open question for the user).
+  Evidence: `docs/evidence/2026-12-02-r1-6i-s1-youtube-winners.md`.

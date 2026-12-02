@@ -63,7 +63,7 @@ import { LEDGER_NAME, POSTING_FLAG, createPostStore, loadTemplates, packageRun, 
 import { createTextHistory } from './post-text.mjs';
 import { AI_TEXT_FLAG, withAiText } from './ai-text.mjs';
 import { FLAG as LOCAL_MODEL_FLAG, createModelRunner } from '../local-model/runner.mjs';
-import { AUTO_FLAG, AUTO_LOG_NAME, MAX_PER_DAY, NOTICE_TASK, NOTICE_TEXT, UPLOAD_TARGET, UPLOAD_TARGETS, createAutoLog, createRulesSource, instagramWinnerCandidates, liveBlock, oldestFirst, rankerMinScore, runAuto, youtubeFromWinners } from './auto-post.mjs';
+import { AUTO_FLAG, AUTO_LOG_NAME, MAX_PER_DAY, NOTICE_TASK, NOTICE_TEXT, UPLOAD_TARGET, UPLOAD_TARGETS, createAutoLog, createRulesSource, instagramPromotedIds, instagramWinnerCandidates, liveBlock, oldestFirst, rankerMinScore, runAuto, youtubeFromWinners } from './auto-post.mjs';
 import { scanClipsFolder } from './clips-source.mjs';
 import { outputsOnAir } from '../studio-ui/record-clips.mjs';
 import { DELETED_LOG_NAME, DELETE_FLAG, FINAL_KEEP, deleteUploadedFile } from './delete-uploaded.mjs';
@@ -1352,9 +1352,11 @@ export function createPostChain(opts) {
           if (!got.skipped && got.snapshots) log(`posting: read the Instagram numbers of ${got.snapshots} Reel(s)`);
         } catch (e) { log(`posting: could not read Instagram numbers (${String(e?.code ?? 'error').slice(0, 40)})`); }
       }
-      const winners = instagramWinnerCandidates({ dataDir, store, nowMs: nowMs(), perWeek: rules.youtubeWinnersPerWeek });
+      const winners = instagramWinnerCandidates({ dataDir, store, nowMs: nowMs(), perDay: rules.youtubeWinnersPerDay, perWeek: rules.youtubeWinnersPerWeek });
       for (const id of winners) { const p = store.get(id); if (p && p.status === 'approved' && UPLOAD_TARGETS.includes(p.target)) queue.add(id); }
-      if (winners.length) await runChannels(store, rules);
+      // S1: a winner of an earlier day that could not upload yet (quota, sign-in) still gets its pass on a day with none
+      const promoted = winners.length ? null : instagramPromotedIds(dataDir);
+      if (winners.length || queue.items().some((i) => i.state === 'queued' && promoted.has(i.id))) await runChannels(store, rules);
       const inQueue = new Set(queue.items().map((i) => i.id));
       igFeed = [...queue.items(), ...(order ?? oldestFirst)(store.list()).filter((p) => p.status === 'approved' && autoApproved.has(p.id) && !inQueue.has(p.id)).map((p) => ({ id: p.id, state: 'queued' }))];
     } else if (rules.autoUpload) {
