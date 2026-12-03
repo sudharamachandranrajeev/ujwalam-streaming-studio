@@ -267,7 +267,7 @@ def _reel_matches(a, hits_path, duration):
     matches = mg.segment(mg.read_hits(hits_path), stats, float(duration), mg.stats_config(pack))
     rules = mg.reel_rules(pack)
     for m in matches:
-        m["reel"] = mg.reel_decide(m, rules)
+        m["reel"] = mg.reel_decide(m, rules, mg.skip_rules(pack))
     doc = {"tool": "clipper.montage", "toolVersion": mg.TOOL_VERSION, "createdAt": _now(),
            "recording": os.path.basename(a.recording), "packVersion": pack.get("version"),
            "decision": (pack.get("matchReels") or {}).get("decision"),
@@ -289,6 +289,7 @@ def cmd_gate(a):
     doc = load_json(path)
     _same_recording(a, doc)
     gate = match_gate_settings(resolve_data_dir(a.data_dir))
+    gate = mg.gate_with_skips(gate, _gate_pack(a))  # D476: the pack's skip-match rules
     cands = [{k: v for k, v in c.items() if k not in ("match", "gateReason")}
              for c in doc.get("candidates", []) + doc.get("gatedOut", [])]
     cands.sort(key=lambda c: (c.get("rank", 0), c.get("id", "")))
@@ -309,7 +310,7 @@ def cmd_gate(a):
     write_json_atomic(os.path.join(a.out, mg.MATCHES), {
         "tool": "clipper.gate", "toolVersion": mg.TOOL_VERSION, "createdAt": _now(), "recording": doc["recording"],
         "recordStartUtc": doc.get("recordStartUtc"), "duration": doc.get("duration"),
-        "gate": gate, "packVersion": pack.get("version"),
+        "gate": mg.gate_settings(gate), "packVersion": pack.get("version"),
         "inputs": {"hits": os.path.basename(hits_path) if hits_path else None,
                    "matchStats": mg.STATS if stats else None,
                    "killsFallback": None if stats else "kill-feed hit instances (undercount close kills)"},
@@ -319,7 +320,7 @@ def cmd_gate(a):
         "matches": matches,
     })
     doc["candidates"], doc["gatedOut"] = kept, dropped
-    doc["matchGate"] = {"settings": gate, "file": mg.MATCHES, "matches": len(matches), "kept": len(kept),
+    doc["matchGate"] = {"settings": mg.gate_settings(gate), "file": mg.MATCHES, "matches": len(matches), "kept": len(kept),
                         "dropped": len(dropped)}
     write_json_atomic(path, doc)
     print(f"gate: {len(matches)} match(es) ({sum(1 for m in matches if m['endSeen'])} with an end screen), "
@@ -680,8 +681,8 @@ def _live_matches(a):
     """Matches for live-review from the stream's own recording (--recording, D304 proposed): the detector pass (skipped
     when DIR already holds hits of that recording), then the end-screen segmentation and the gate decision of `gate`.
     -> (path of DIR/matches.json, None) or (None, plain reason why the gate is not applied)."""
-    gate = match_gate_settings(resolve_data_dir(a.data_dir))
-    if not gate.get("top3") and gate.get("minKills") is None:
+    gate = mg.gate_with_skips(match_gate_settings(resolve_data_dir(a.data_dir)), _gate_pack(a))  # D476 skip rules
+    if not gate.get("top3") and gate.get("minKills") is None and not gate.get("skipMatches"):
         return None, "match gate off in Settings: every save kept"
     try:
         if not os.path.isfile(a.recording):
@@ -709,7 +710,7 @@ def _live_matches(a):
         "tool": "clipper.live-review", "toolVersion": mg.TOOL_VERSION, "createdAt": _now(),
         "recording": os.path.basename(a.recording),
         "recordStartUtc": start.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"), "duration": duration,
-        "gate": gate, "packVersion": pack.get("version"),
+        "gate": mg.gate_settings(gate), "packVersion": pack.get("version"),
         "inputs": {"hits": os.path.basename(hits_path), "matchStats": mg.STATS if stats else None,
                    "killsFallback": None if stats else "kill-feed hit instances (undercount close kills)"},
         "matches": matches,
@@ -775,10 +776,10 @@ def cmd_live_review(a):
             gate_info = {"applied": False, "reason": "no saves in the window: nothing to gate"}
     if matches_path:
         mdoc = load_json(matches_path)
-        gate = match_gate_settings(resolve_data_dir(a.data_dir))
+        gate = mg.gate_with_skips(match_gate_settings(resolve_data_dir(a.data_dir)), _gate_pack(a))
         progress_line("gate", 0, 1, "sorting saves by match")
         rows, dropped = mg.gate_saves(rows, mdoc.get("matches") or [], gate, sig.parse_iso)
-        gate_info = {"applied": True, "settings": gate, "matches": len(mdoc.get("matches") or []),
+        gate_info = {"applied": True, "settings": mg.gate_settings(gate), "matches": len(mdoc.get("matches") or []),
                      "keptSaves": len(rows), "droppedSaves": dropped}
         progress_line("gate", 1, 1, f"{len(rows)} save(s) kept, {len(dropped)} skipped")
         print(f"live-review: match gate kept {len(rows)} save(s), skipped {len(dropped)}")

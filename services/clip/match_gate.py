@@ -807,8 +807,46 @@ def game_mode(tops, hits, rounds, end_banner, cfg, header=(), br_ends=()):
 
 # ---------------------------------------------------------------- gate
 
+def skip_rules(pack):
+    """The pack's skip-match rules (match-reels.json `skipMatches`, D476), or [] when it has none."""
+    return [r for r in ((pack or {}).get("matchReels") or {}).get("skipMatches") or [] if isinstance(r, dict)]
+
+
+def gate_with_skips(gate, pack):
+    """The gate dict plus the pack's skip rules (key skipMatches), so decide() sees them. Same gate when none."""
+    rules = skip_rules(pack)
+    return dict(gate, skipMatches=rules) if rules else gate
+
+
+def gate_settings(gate):
+    """The user's gate settings without the pack's skip rules (what reports write as `gate`)."""
+    return {k: v for k, v in gate.items() if k != "skipMatches"}
+
+
+def skip_reason(m, rules):
+    """Plain reason when a pack skip rule applies to match m, else None. A rule applies only when every condition was
+    READ on the match and holds: an unread mode or map never skips (no guessing). Conditions: modes, maps."""
+    for r in rules or []:
+        when = r.get("when") or {}
+        modes = [str(x).lower() for x in when.get("modes") or []]
+        maps = [str(x).upper() for x in when.get("maps") or []]
+        if not modes and not maps:
+            continue
+        gm, mp = m.get("gameMode"), m.get("map")
+        if modes and (not gm or str(gm).lower() not in modes):
+            continue
+        if maps and (not mp or str(mp).upper() not in maps):
+            continue
+        return f"skipped: {r.get('label') or r.get('id')} (pack rule {r.get('id')})"
+    return None
+
+
 def decide(m, gate):
-    """(passed, reason) for one match under gate {"top3": bool, "minKills": int|None}. Plain words, no names."""
+    """(passed, reason) for one match under gate {"top3": bool, "minKills": int|None, "skipMatches": [pack rules]}.
+    A pack skip rule (D476) fails the match first, whatever the gate settings. Plain words, no names."""
+    why_skip = skip_reason(m, gate.get("skipMatches"))
+    if why_skip:
+        return False, why_skip
     top3, min_kills = bool(gate.get("top3")), gate.get("minKills")
     if not m["endSeen"]:
         return True, "no end screen seen (the recording stopped mid-match): clips kept"
@@ -888,11 +926,15 @@ def reel_rule(m, rule):
     return {"id": rule.get("id"), "outcome": outcome, "why": "; ".join(why)}
 
 
-def reel_decide(m, rules):
+def reel_decide(m, rules, skips=()):
     """Reel decision for one match (D315): it qualifies when any rule passes. -> {qualifies, reason, rules: [...],
     pieceRounds}. A match with no end screen seen never qualifies (its result and place are unknown). pieceRounds
     (D326): None = the reel shows every own kill of the match; a list of round indexes = only those rounds' kills
-    (every passing rule has `pieces` "qualifying-rounds")."""
+    (every passing rule has `pieces` "qualifying-rounds"). `skips`: the pack's skip-match rules (D476): a skipped
+    match never gets a reel."""
+    why_skip = skip_reason(m, skips)
+    if why_skip:
+        return {"qualifies": False, "reason": why_skip, "rules": []}
     if not m.get("endSeen"):
         return {"qualifies": False, "reason": "no end screen seen (the recording stopped mid-match)", "rules": []}
     if not rules:

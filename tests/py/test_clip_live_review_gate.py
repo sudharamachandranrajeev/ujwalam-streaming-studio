@@ -94,10 +94,25 @@ class LiveReviewGateTests(unittest.TestCase):
     def test_gate_off_in_settings_runs_nothing(self):
         with open(os.path.join(self.data, "settings.json"), "w", encoding="utf-8") as f:
             json.dump({"clips": {"matchGate": {"top3": False, "minKills": None}}}, f)
-        path, why = clipper._live_matches(self.args("--recording", self.rec))
+        real = clipper._gate_pack
+        clipper._gate_pack = lambda a: {}  # a pack without skip rules (D476): nothing to apply with the gate off
+        try:
+            path, why = clipper._live_matches(self.args("--recording", self.rec))
+        finally:
+            clipper._gate_pack = real
         self.assertIsNone(path)
         self.assertIn("match gate off", why)
         self.assertFalse(os.path.exists(os.path.join(self.out, "matches.json")))
+
+    def test_gate_off_still_applies_the_pack_skip_rules(self):
+        with open(os.path.join(self.data, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"clips": {"matchGate": {"top3": False, "minKills": None}}}, f)
+        path, why = clipper._live_matches(self.args("--recording", self.rec))
+        self.assertIsNone(why)
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["gate"], {"top3": False, "minKills": None})
+        self.assertTrue(all(x["passed"] for x in m["matches"]))  # fixture matches are not BR on Krai
 
     def test_missing_recording_keeps_every_save(self):
         path, why = clipper._live_matches(self.args("--recording", os.path.join(self.td.name, "gone-20261108-132438.mkv")))

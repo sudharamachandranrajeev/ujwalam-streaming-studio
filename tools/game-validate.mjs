@@ -237,6 +237,17 @@ export function checkPack(id, p, rel, repoRoot) {
   for (const r of matchReels.rules) {
     if (r.pieces === 'qualifying-rounds' && r.when.roundKillsAtLeast === undefined) err('match-reels.json', `${r.id}: pieces "qualifying-rounds" needs when.roundKillsAtLeast`);
   }
+  // D476: skip rules: unique ids; maps must be map names the pack reads (S2 stats.mapNames), modes must be mode names the pack knows
+  for (const x of dupes((matchReels.skipMatches || []).map((r) => r.id))) err('match-reels.json', `duplicate skipMatches id "${x}"`);
+  const mapName = (n) => String(typeof n === 'string' ? n : (n && n.mode) || '').toUpperCase();
+  const modeName = (n) => String(typeof n === 'string' ? n : (n && n.mode) || '').toLowerCase();
+  const s2 = detectors.detectors.find((d) => d.id === 'S2');
+  const knownMaps = new Set(((s2 && s2.stats && s2.stats.mapNames) || []).map(mapName));
+  const knownModes = new Set(detectors.detectors.flatMap((d) => ((d.stats && d.stats.modeNames) || []).map(modeName)));
+  for (const r of matchReels.skipMatches || []) {
+    for (const mp of r.when.maps || []) if (!knownMaps.has(mp)) err('match-reels.json', `skipMatches ${r.id}: map "${mp}" is not in S2 stats.mapNames`);
+    for (const md of r.when.modes || []) if (!knownModes.has(md)) err('match-reels.json', `skipMatches ${r.id}: mode "${md}" is not a modeNames entry of the pack`);
+  }
   const ip = matchReels.impactPlay;
   if (ip) {
     for (const k of ['detector', 'resultsDetector']) {

@@ -1,7 +1,7 @@
 {
   "$schema": "../detector-pack.schema.json",
   "$comment": "CODM detector pack. All ROIs, texts and colours are UNVERIFIED until G1/G2 check them on corpus footage (source: docs/evidence/2026-10-27-g1-live-reference.md). Weights, windows and cooldowns are null: G3 proposes them from labelled data. No private names here; names come from data/profile.local.json at runtime. `version` is the pack version for every file in this folder; version history: CHANGELOG.md.",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "engineVersion": "0.1.0",
   "game": "codm",
   "detectors": [
@@ -712,14 +712,15 @@
           "Battle Royale"
         ],
         "mapNames": [
-          "VERDANSK"
+          "VERDANSK",
+          "KRAI"
         ],
         "headings": [
           "GAME OVER",
           "MISSION COMPLETED"
         ],
         "status": "unverified",
-        "note": "D441, 2026-11-22 recording, 6 BR matches (all Battle Royale on VERDANSK). rankRegex runs on the box text with spaces removed: group 1 = own placement, group 2 = number of teams in the lobby (never turned into duo or squad). A card reading needs #N/M in ranking plus the heading or the mode value; a strip reading needs #N/M in strip_rank plus a Mode - Map line. Only these pack texts are returned. Placement 1 is a win. A single frame read #2 without /M: not accepted (the next frame read #2/51)."
+        "note": "KRAI added 2026-12-03 by user decision D476: no Krai end-screen frame seen yet, its OCR text is UNVERIFIED. D441, 2026-11-22 recording, 6 BR matches (all Battle Royale on VERDANSK). rankRegex runs on the box text with spaces removed: group 1 = own placement, group 2 = number of teams in the lobby (never turned into duo or squad). A card reading needs #N/M in ranking plus the heading or the mode value; a strip reading needs #N/M in strip_rank plus a Mode - Map line. Only these pack texts are returned. Placement 1 is a win. A single frame read #2 without /M: not accepted (the next frame read #2/51)."
       },
       "nameRequired": false,
       "weight": null,

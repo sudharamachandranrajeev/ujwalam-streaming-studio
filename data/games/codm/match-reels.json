@@ -5,6 +5,17 @@
   "game": "codm",
   "decision": "D315",
   "user": "for won if top3 go ahead. if defeat if it's top go ahead. if won or defeat if the kills are more than 20 (in hardpoint, domination, control) - go ahead, if it's TDM kills above 7 go ahead, in search if it a win or muliple kills within a round go ahead.",
+  "skipMatches": [
+    {
+      "id": "br-krai",
+      "label": "Battle Royale on Krai (mostly bots)",
+      "when": { "modes": ["battle royale"], "maps": ["KRAI"] },
+      "status": "approved",
+      "user": "yes, the clipper can skip BR matches on Krai against bots from now on",
+      "decision": "D476",
+      "note": "User 2026-12-03 (D476 item 7), after saying the BR Krai map is mostly against bots. It is UNVERIFIED that every Krai match is bot-heavy; the user accepted skipping all of them. A match is skipped only when its mode and map were both read from the BR end screen (S2); an unread map never skips. No Krai end-screen frame has been seen yet, so the OCR of KRAI is unverified."
+    }
+  ],
   "rules": [
     {
       "id": "won-top3",

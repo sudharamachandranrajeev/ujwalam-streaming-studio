@@ -2,6 +2,14 @@
 
 The pack version is `version` in `detectors.json`. It covers every file in this folder (`game.json`, `detectors.json`, `events.json`, `screens.json`, `capture-plan.json`, `match-reels.json`). Validate with `npm run validate:games`.
 
+## 0.9.1 — 2026-12-03 (skip Battle Royale on Krai, D476)
+
+Evidence: `docs/evidence/2026-12-03-d476-track-b.md`.
+
+- S2 `stats.mapNames` gains KRAI (user decision D476; no Krai end-screen frame seen yet, OCR text unverified).
+- `match-reels.json` gains `skipMatches` with rule `br-krai` (mode battle royale, map KRAI, approved by the user: the clipper skips these matches, mostly against bots). Schema `match-reels.schema.json` `$defs/skipMatch`; `tools/game-validate.mjs` checks maps against S2 `mapNames` and modes against the pack's `modeNames`.
+- Match gate (code): a skip rule applies only when mode and map were both read; it fails the match for clips, live saves and reels even with the gate off.
+
 ## 0.9.0 — 2026-11-24 (BR end screen S2, BR top HUD H1, D441)
 
 Evidence: `docs/evidence/2026-11-24-br-end-screen.md` (6 BR matches of the 2026-11-22 recording, OCR 1 fps).
