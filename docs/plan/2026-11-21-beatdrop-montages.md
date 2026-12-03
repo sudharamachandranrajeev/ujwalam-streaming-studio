@@ -89,7 +89,8 @@ tab or the match stats; source: a third-party guide, not checked in game). Wheth
 
 If the replay is first-person only, the TPP/FPP switch cannot come from real footage in MP; Ujwalam then uses
 BR third-person clips, lobby and loadout footage of the character, and a "camera pull-out" transition (zoom out with
-blur) instead. It never fakes a third-person view.
+blur) instead. (2026-12-03, D477: an earlier agent line here limiting BeatDrop to real third-person footage was
+removed; the user never set that limit. Built third-person-style cinematic shots are allowed.)
 
 ## 3. CODM-specific intro elements
 

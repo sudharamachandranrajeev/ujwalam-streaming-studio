@@ -3930,3 +3930,16 @@ text in 3d similar to that". Answers: "install blender - inside the working dire
    match is bot-heavy; the user's words).
 8. **Length:** BeatDrop length unchanged (about 60 s) until the user answers whether it should become a 2-3 minute
    long-form video.
+
+## D477 — Third-person limit removed; creator studio started with workspaces (2026-12-03)
+
+User 2026-12-03: "the plan already says Ujwalam never fakes a third-person view - what's this, I never said about this
+plan - start designing and training Ujwalam creator studio for this as well. let me know when will I get the workspace
+based Ujwalam setup - for streaming, for creation and scheduling socials manager".
+
+1. The line "It never fakes a third-person view" in `docs/plan/2026-11-21-beatdrop-montages.md` was an agent's
+   wording, not the user's. Removed. Built third-person-style cinematic shots (track E) are allowed.
+2. The creator studio plan (`docs/plan/2026-11-30-creator-studio.md`) is started. The user asks for a
+   **workspace-based** setup: Streaming, Creation, Socials (scheduling). Design: one window with three workspaces
+   for the user; heavy work still runs in separate processes off air (the stability rule of option C kept underneath).
+   Track E (Blender cinematic scenes, FAINT reference) and C4 (reference reel to recipe, "training") join Creation.
