@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import unicodedata
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -141,63 +140,38 @@ class SlotTests(unittest.TestCase):
         with open(os.path.join(REPO, "data", "schemas", "beatdrop-plan.schema.json"), encoding="utf-8") as f:
             self.assertEqual(rs.schema_problems(pl, json.load(f), "plan"), [])
 
-    def test_credits_equal_the_music_record_credit(self):
-        import montage_music as mm  # noqa: PLC0415
+    def test_no_credit_text(self):
+        """D476: no credit text in the video: no made-with line, no music line, no clips-and-edit line; the outro is
+        the hero shot fading to black and white with the player's name."""
         pl = mini_plan()
         self.bt.fill(pl, RECORD, "Test Brand", "TestPlayer", self.cfg, self.game)
-        c = pl["slots"]["credits"]["content"]
-        want = mm.credit_text(RECORD["credit"])
-        self.assertEqual(c["musicCredit"], want)
-        self.assertEqual("\n".join(c["lines"][:len(want.split("\n"))]), want)
-        self.assertEqual(c["lines"][-1], self.cfg["titles"]["madeWith"])
-        self.assertIn("Clips and edit: Test Brand", c["lines"])
+        self.assertIsNone(pl["slots"]["credits"]["content"])
+        for k in ("madeWith", "madeHereCredit", "creditLines"):
+            self.assertNotIn(k, self.cfg["titles"])
         self.assertEqual(pl["slots"]["hero"]["content"]["name"], "TestPlayer")
         self.assertEqual(sum(1 for e in pl["effects"] if e["fn"] == "hero-bw"), 1)
-
-    def test_long_credit_wraps_inside_the_frame(self):
-        # Codex BD5 review: a long credit line (max artist + title, a link) stays inside a 9:16 frame, every character kept
-        prm, lk = self.bt.params(self.cfg)["credits-roll"], self.bt.look_of(self.game)
-        frame = {"width": 1080, "height": 1920}
-        lines = ["Music: " + "Artist Name " * 10 + "- " + "Song Title Words " * 9, "Watch: https://youtu.be/" + "x" * 90,
-                 "WMWMWMWM " * 12 + "W" * 60, self.cfg["titles"]["madeWith"]]
-        rows, size = self.bt.credit_layout(lines, prm, lk, frame)
-        width = self.bt.text_width(lk["textFont"])  # the font's own advance widths (wide W and M included)
-        for text, _ in rows:
-            self.assertLessEqual(width(text, size) + 2 * max(1.0, size * 0.06), 0.92 * 1080 + 1e-6, text)
-        for i, line in enumerate(lines):
-            self.assertEqual("".join(t for t, j in rows if j == i).replace(" ", ""), line.replace(" ", ""))
-        bottom = (float(prm["y"]) * 1920 + (len(rows) - 1) * float(prm["lineGap"]) * size + 0.6 * size
-                  + float(prm["rise"]) * 1920)  # the entrance rise included
-        self.assertLessEqual(bottom, 0.96 * 1920)
-        print(f"BD5 credits on 9:16: {len(lines)} lines -> {len(rows)} rows at {size:.1f} px")
-        # a long unspaced word with combining marks is never cut between a base letter and its mark
-        word = "é" * 200
-        for r, _ in self.bt.credit_layout([word], prm, lk, frame)[0]:
-            self.assertNotEqual(unicodedata.category(r[0]), "Mn", "a row starts with a lone combining mark")
-        # a credit that cannot fit whole even at the smallest size fails (the render fails, nothing is posted cut)
-        from clip_common import ClipError  # noqa: PLC0415
-        with self.assertRaises(ClipError):
-            self.bt.credit_layout(["x"] * 400, prm, lk, frame)  # 400 rows pass the bottom even at 4 px
-        # a short credit is not wrapped and keeps the preset size
-        rows2, size2 = self.bt.credit_layout(["Song: A - B"], prm, lk, frame)
-        self.assertEqual((rows2, size2), ([("Song: A - B", 0)], float(prm["sizeOfHeight"]) * 1920))
+        # an old saved plan (a retake keeps its filled slots) still holding credit lines: none is drawn
+        pl["slots"]["credits"]["content"] = {"fn": "credits-roll", "preset": "credits-roll-rise", "musicCredit": None,
+                                             "lines": ["Made with X", "Clips and edit: Test Brand"],
+                                             "from": 10, "to": 200}
+        text, _ = self.bt.to_ass(pl, {"width": 1920, "height": 1080}, self.cfg, self.game)
+        self.assertNotIn("Made with", text)
+        self.assertNotIn("Clips and edit", text)
 
     def test_placeholder_profile_and_no_credit(self):
         b, p = self.bt.profile_names(os.path.join(REPO, "data", "profile.example.json"))
         self.assertEqual((b, p), (None, None), "placeholders are never drawn")
         pl = mini_plan()
-        log = self.bt.fill(pl, {"source": "made-here"}, b, p, self.cfg, self.game)
+        log = self.bt.fill(pl, {"source": "folder", "track": "t"}, b, p, self.cfg, self.game)
         self.assertIsNone(pl["slots"]["title"]["content"])
-        self.assertIsNone(pl["slots"]["credits"]["content"]["musicCredit"])
-        # R1 phase 6b (D455): a bed made here is normal: a plain made-here credit line and no music warning
-        self.assertEqual(pl["slots"]["credits"]["content"]["lines"],
-                         [self.cfg["titles"]["madeHereCredit"], self.cfg["titles"]["madeWith"]])
+        self.assertIsNone(pl["slots"]["credits"]["content"], "D476: no credit text")
+        # a folder song has no title by design: no music warning
         self.assertTrue(any("no brand" in x for x in log))
         self.assertFalse(any("song title" in x or "music credit" in x for x in log), log)
         pl = mini_plan()
         log = self.bt.fill(pl, {"source": "ncs"}, b, p, self.cfg, self.game)  # a library song without a credit warns
-        self.assertEqual(pl["slots"]["credits"]["content"]["lines"], [self.cfg["titles"]["madeWith"]])
-        self.assertTrue(any("no song title" in x for x in log) and any("music credit" in x for x in log))
+        self.assertIsNone(pl["slots"]["credits"]["content"])
+        self.assertTrue(any("no song title" in x for x in log))
 
     def test_timing_limits_from_the_manifests(self):
         prm = self.bt.params(self.cfg)
@@ -458,8 +432,8 @@ class RenderedTitlesTests(unittest.TestCase):
               f"(card moved {truth(k1)[0] - t0[0]:.0f} px, limit {lim} px)")
         self.assertLessEqual(max(errs), lim)
 
-    def test_hero_black_and_white_and_name_and_credits(self):
-        hc, cc = self.pl["slots"]["hero"]["content"], self.pl["slots"]["credits"]["content"]
+    def test_hero_black_and_white_and_name_and_no_credits(self):
+        hc, cs = self.pl["slots"]["hero"]["content"], self.pl["slots"]["credits"]
         ph = self.prm["hero-bw"]
 
         def spread(k):
@@ -472,14 +446,11 @@ class RenderedTitlesTests(unittest.TestCase):
         before = spread(hc["from"] - 3)
         inside = max(spread(k) for k in range(hc["from"] + int(ph["inMs"] / 1000 * FPS) + 1, hc["to"] - int(ph["outMs"] / 1000 * FPS)))
         name_px = white(hc["from"] + 40, ph["nameY"] - 0.08, ph["nameY"] + 0.08)
-        # credits measured settled: after every line's staggered entrance, before the exit fade starts
-        cred_px = white(cc["to"] - int(self.prm["credits-roll"]["outMs"] / 1000 * FPS) - 2, 0.25, 0.75)
-        print(f"BD5 hero: colour spread {before:.1f} before, max {inside:.1f} inside (after the fade); name {name_px} px; "
-              f"credits {cred_px} px; lines {cc['lines']}")
+        self.assertIsNone(cs["content"], "D476: no credit text")
+        print(f"BD5 hero: colour spread {before:.1f} before, max {inside:.1f} inside (after the fade); name {name_px} px")
         self.assertGreater(before, 30)
         self.assertLess(inside, 6)
         self.assertGreater(name_px, 30)
-        self.assertGreater(cred_px, 100)
 
     def test_flash_limit_and_one_audio_encode(self):
         import test_beatdrop as tb  # noqa: PLC0415

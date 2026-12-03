@@ -11,8 +11,10 @@ montage render (clip_montage.render_argv(title=): an ASS file burned by libass a
   few tracked points or too low an inlier share gets the screen-space title and a log line.
 - hero-bw: the outro hero piece fades to black and white with a slow push-in (beatdrop_fx.graph "hero-bw"), the player
   name under it.
-- credits-roll: the music record's credit exactly as montage_music.credit_text gives it (the D414 posting gate's text),
-  then the data lines (titles.creditLines, titles.madeWith).
+- credits: D476 (user 2026-12-03: the end credits "says made with Ujwalam and some random things - not required"): no
+  credit text is drawn. The credits slot stays in the plan's timing with no content; the outro is the hero shot fading
+  to black and white. An old saved plan's credit lines are never drawn either (to_ass). The song's credit still goes
+  with a post (the D414 posting gate), not into the picture.
 
 Every value is data: registry/functions/<fn>.json + the presets named in data/clip/beatdrop.json `titles`; colours and
 fonts from data/games/<game>/beatdrop.json `look` (fonts only from data/fonts). The brand and player name come from
@@ -28,7 +30,6 @@ import math
 import os
 import re
 import shutil
-import unicodedata
 
 import beatdrop_fx as bfx
 from clip_common import ClipError, load_json
@@ -86,9 +87,8 @@ def entrance_ms(fn, p, n_lines=1):
 
 # ------------------------------------------------------------------------------------------------ slots
 def fill(pl, record, brand, player, cfg, game):
-    """Fills pl["slots"] title/hero/credits "content" and adds the hero-bw effect. record: the montage's music record
-    (render.json "music"). -> log lines (also appended to pl["log"])."""
-    import montage_music as mm  # noqa: PLC0415
+    """Fills pl["slots"] title/hero "content" (D476: credits content None, no credit text) and adds the hero-bw effect.
+    record: the montage's music record (render.json "music"). -> log lines (also appended to pl["log"])."""
     tc = cfg["titles"]
     prm = params(cfg)
     look_of(game)
@@ -104,8 +104,8 @@ def fill(pl, record, brand, player, cfg, game):
     ds = [d for d in downs if a - 1e-6 <= d < b - 1e-6]
     credit = (record or {}).get("credit") if isinstance(record, dict) else None
     song = _clean((credit or {}).get("title"), 120)
-    # R1 phase 6b (D455): a bed made on this PC has no title or outside credit by design: plain credit, no warning
-    made_here = isinstance(record, dict) and record.get("source") == "made-here"
+    # a folder song or a generated track has no title or outside credit by design: no title line, no warning
+    plain = isinstance(record, dict) and record.get("source") in ("made-here", "folder")
     lines = []
     if not ds:
         log.append("title: no downbeat inside the title slot: no title")
@@ -118,7 +118,7 @@ def fill(pl, record, brand, player, cfg, game):
             log.append("title: no brand in the local profile: no presents line")
         if song:
             lines.append({"role": "title", "text": song, "from": fr(last), "to": fr(b)})
-        elif not made_here:
+        elif not plain:
             log.append("title: the music record has no song title (no credit): no song title line")
     ts["content"] = {"fn": "title-extrude", "preset": tc["presets"]["title-extrude"], "pin": tc["presets"]["title-pin"],
                      "mode": tc["mode"], "lines": lines} if lines else None
@@ -129,21 +129,7 @@ def fill(pl, record, brand, player, cfg, game):
         log.append("hero: no player name in the local profile: hero without a name")
     pl["effects"].append({"fn": "hero-bw", "at": round(float(hs["start"]), 4), "end": round(float(hs["end"]), 4),
                           "params": prm["hero-bw"]})
-    cs = sl["credits"]
-    music_credit = mm.credit_text(credit) if credit and mm.complete(credit) else None
-    clines = music_credit.split("\n") if music_credit else []
-    if made_here and not music_credit and tc.get("madeHereCredit"):
-        clines.append(tc["madeHereCredit"])
-    for s in tc.get("creditLines") or []:
-        if "{brand}" in s and not brand:
-            continue
-        clines.append(s.format(brand=brand or ""))
-    if tc.get("madeWith"):
-        clines.append(tc["madeWith"])
-    cs["content"] = {"fn": "credits-roll", "preset": tc["presets"]["credits-roll"], "musicCredit": music_credit,
-                     "lines": clines, "from": fr(cs["start"]), "to": fr(cs["end"])}
-    if not music_credit and not made_here:
-        log.append("credits: no complete music credit in the music record: credits without a song credit")
+    sl["credits"]["content"] = None  # D476: no credit text in the video ("Made with ...", music and edit lines gone)
     pl.setdefault("log", []).extend(log)
     return log
 
@@ -409,94 +395,6 @@ def hero_events(c, ph, lk, frame, fps=60):
     return ev
 
 
-CREDIT_WIDTH_OF_FRAME, CREDIT_BOTTOM_OF_FRAME = 0.92, 0.96
-
-
-def _wrap(line, fits):
-    """line split at spaces into rows that fits(row) accepts; a word too wide alone (a link) is cut where it still fits."""
-    rows, cur = [], ""
-    for w in line.split(" "):
-        while not fits(w):
-            if cur:
-                rows.append(cur)
-                cur = ""
-            lo, hi = 1, len(w)  # the longest prefix that fits (prefix width only grows): binary search
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
-                lo, hi = (mid, hi) if fits(w[:mid]) else (lo, mid - 1)
-            k = lo
-            while 1 < k < len(w) and unicodedata.category(w[k]) in ("Mn", "Mc", "Me"):
-                k -= 1  # Codex BD5 verify: a combining mark stays with its base character
-            if 0 < k < len(w) and unicodedata.category(w[k]) in ("Mn", "Mc", "Me"):
-                k = next((j for j in range(k + 1, len(w) + 1) if j == len(w) or unicodedata.category(w[j]) not in ("Mn", "Mc", "Me")))
-            rows.append(w[:k])
-            w = w[k:]
-        if cur and not fits(f"{cur} {w}"):
-            rows.append(cur)
-            cur = w
-        else:
-            cur = f"{cur} {w}" if cur else w
-    if cur:
-        rows.append(cur)
-    return rows or [""]
-
-
-def text_width(font_file):
-    """-> width(text, px size) in px: the font's own advance widths (Pillow/FreeType, as libass), the font from data/fonts."""
-    from PIL import ImageFont  # noqa: PLC0415 - pinned in requirements-bundle.lock.txt
-    font = ImageFont.truetype(os.path.join(FONTS_DIR, font_file), 100)
-    return lambda s, size: font.getlength(s) * size / 100.0
-
-
-def credit_layout(lines, pc, lk, frame):
-    """Codex BD5 review: every credit character stays inside the frame. -> (rows [(text, source line index)], size):
-    lines wrapped to 92 % of the frame width measured with the credit font's own advance widths, and the size lowered
-    only when the rows would pass the bottom of the frame or a row cannot be cut narrow enough (a letter with its marks)."""
-    ow, oh = int(frame["width"]), int(frame["height"])
-    size = float(pc["sizeOfHeight"]) * oh
-    gap, y = float(pc["lineGap"]), float(pc["y"]) * oh
-    width = text_width(lk["textFont"])
-    while True:
-        bord = max(1.0, size * 0.06)
-        room = CREDIT_WIDTH_OF_FRAME * ow - 2 * bord
-        rows = [(r, i) for i, line in enumerate(lines) for r in _wrap(line, lambda s: width(s, size) <= room)]
-        # the lowest row at its lowest point: the entrance starts `rise` below its place (credits_events)
-        bottom = y + (len(rows) - 1) * gap * size + 0.6 * size + float(pc["rise"]) * oh
-        wide = any(width(r, size) > room for r, _ in rows)
-        if bottom <= CREDIT_BOTTOM_OF_FRAME * oh and not wide:
-            return rows, size
-        if size <= 4.0:  # Codex BD5 verify: a credit that cannot be shown whole fails the render (never posted cut)
-            raise ClipError("beatdrop titles: the song credit does not fit the frame even at the smallest size")
-        size *= 0.9
-
-
-def credits_events(c, pc, lk, frame, fps=60):
-    if not c or not c.get("lines"):
-        return []
-    ow, oh = int(frame["width"]), int(frame["height"])
-    rows, size = credit_layout(c["lines"], pc, lk, frame)
-    n = len(c["lines"])
-    in_ms = float(pc["inMs"])
-    stagger = min(float(pc["staggerMs"]), (ENTRANCE_MAX_MS - 1 - in_ms) / max(1, n - 1))
-    ev = []
-    for row, (line, i) in enumerate(rows):
-        text = _txt(line)
-        y0 = float(pc["y"]) * oh + row * float(pc["lineGap"]) * size
-        f_in = c["from"] + int(round(stagger * i / 1000.0 * fps))
-        for k in range(f_in, c["to"]):
-            prog, op = _env(k, f_in, c["to"], in_ms, float(pc["outMs"]), fps)
-            e = _ease_out(prog)
-            o = op * e
-            if o <= 0.0:
-                continue
-            a, b = frame_span(k, fps)
-            y = y0 + (1.0 - e) * float(pc["rise"]) * oh
-            ev.append(f"Dialogue: 6,{a},{b},B,,0,0,0,,{{\\an5\\pos({0.5 * ow:.1f},{y:.1f})\\fs{size:.1f}"
-                      f"\\bord{max(1.0, size * 0.06):.1f}\\shad0\\1c{_bgr(lk['text'])}\\3c{_bgr(lk['outline'])}"
-                      f"\\1a{_alpha(o)}\\3a{_alpha(o)}}}{text}")
-    return ev
-
-
 def to_ass(pl, frame, cfg, game):
     prm, lk = params(cfg), look_of(game)
     ow, oh = int(frame["width"]), int(frame["height"])
@@ -516,7 +414,7 @@ def to_ass(pl, frame, cfg, game):
     for ln in ((sl["title"] or {}).get("content") or {}).get("lines") or []:
         ev += title_events(ln, prm["title-extrude"], lk, frame, fps)
     ev += hero_events(sl["hero"].get("content"), prm["hero-bw"], lk, frame, fps)
-    ev += credits_events(sl["credits"].get("content"), prm["credits-roll"], lk, frame, fps)
+    # D476: no credit text, also for an old saved plan that still holds credit lines
     return "\n".join(head + ev) + "\n", len(ev)
 
 

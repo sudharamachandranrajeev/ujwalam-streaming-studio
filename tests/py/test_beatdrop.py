@@ -1403,7 +1403,6 @@ class RenderedMontageTests(unittest.TestCase):
     def test_bd5_title_on_the_last_downbeat_and_slots(self):
         """BD5 (D416): the song title appears on the intro's last downbeat (within one frame) in the rendered montage;
         hero and credits slots filled; the credits carry the music record's credit exactly."""
-        import montage_music as mm  # noqa: PLC0415
         with open(os.path.join(self.wd, "beatdrop-plan.json"), encoding="utf-8") as f:
             pl = json.load(f)
         with open(os.path.join(self.out, "beatdrop", "render.json"), encoding="utf-8") as f:
@@ -1430,8 +1429,7 @@ class RenderedMontageTests(unittest.TestCase):
         self.assertLessEqual(abs(title_on - lines[1]["from"]), 1)
         self.assertLessEqual(abs(pres_on - lines[0]["from"]), 1)
         self.assertEqual(max(cnt[drop_f - 1:drop_f + 1]), 0, "the title is gone by the drop")
-        cred = pl["slots"]["credits"]["content"]
-        self.assertEqual(cred["musicCredit"], mm.credit_text(row["music"]["credit"]))
+        self.assertIsNone(pl["slots"]["credits"]["content"], "D476: no credit text in the video")
         self.assertEqual(pl["slots"]["hero"]["content"]["name"], "TestPlayer")
         self.assertTrue(any(e["fn"] == "hero-bw" for e in pl["effects"]))
 

@@ -4,7 +4,7 @@
   "category": "ai-clipping",
   "family": "clipping",
   "name": "Credits card (BD5)",
-  "description": "The BeatDrop credits slot: the song credit exactly as the music record's credit (montage_music.credit_text, the D414 posting gate's text), then the data lines (data/clip/beatdrop.json titles.creditLines and madeWith). Lines rise into place one after another (all in under 600 ms), hold, and fade out over outMs (under 400 ms). BeatDrop montages (D416). Real footage UNVERIFIED.",
+  "description": "The BeatDrop credits slot: the song credit exactly as the music record's credit (montage_music.credit_text, the D414 posting gate's text), then data lines. D476 (2026-12-03): BeatDrop draws no credits any more (beatdrop_titles leaves the slot empty); the function is kept for its presets and history. Lines rise into place one after another (all in under 600 ms), hold, and fade out over outMs (under 400 ms). BeatDrop montages (D416). Real footage UNVERIFIED.",
   "params": {
     "schema": {
       "type": "object",
