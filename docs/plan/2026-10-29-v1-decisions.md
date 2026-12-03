@@ -3898,3 +3898,35 @@ also to YouTube; TikTok in the plan; release 1.0 with the planned items as soon 
   --dry-run` gives each skip in plain words (`WHY_TEXT`). Not changed: the already-scheduled YouTube uploads; one long
   video queued before the switch (2026-11-26) still uploads with the next winner pass (open question for the user).
   Evidence: `docs/evidence/2026-12-02-r1-6i-s1-youtube-winners.md`.
+
+## D476 — BeatDrop and reel look rework after the user's 1.0 review (2026-12-03)
+
+User 2026-12-03 after watching the BeatDrop test render (r1p6b run 5) and the D459 slow motion:
+"the slow motion right now looks like stuttering. high frame drops in reels"; "the music, background music - never
+ever use that music"; "beat syncing looks good. can be improved"; "vertical edited with horizontal cramped in
+vertical - that is not needed"; "need more motion blur and effects. text effects outdated and janky. the end credits
+says made with Ujwalam and some random things - not required. look at the reference video provided and design the
+text in 3d similar to that". Answers: "install blender - inside the working directory"; "vertical BeatDrop can be made
+- but it needs to be made with vertical scene"; "the clipper can skip BR matches on Krai against bots from now on".
+
+1. **No synth music:** the made-here synth bed (`reel_music`, `source: "made-here"` without `generator`) is never
+   rendered again, in any clip type or fallback path. Music comes from the user's folder, the pack or a generated
+   track. When none is usable the clip gets no music bed (game sound only); agent decision, the user may change it.
+2. **Slow motion:** the stutter is frame repetition (setpts stretch then fps=60 shows each 60 fps source frame twice at
+   0.5x). Slowed spans get in-between frames (motion-compensated interpolation) blended into a motion-blur trail;
+   the rest of the piece is untouched. Whips and kill moments get more directional blur; scope zoom-through added.
+   Flash safety (<= 3/s) unchanged.
+3. **Frame drops in reels:** measured first (repeated/dropped frames per reel and where they come from) before a fix.
+4. **BeatDrop V:** made only from the studio's V canvas recording (V scene). No V BeatDrop from H footage; without a
+   V recording only the H file is made.
+5. **Credits:** "Made with Ujwalam" and the music line are removed. The outro is the hero shot fading to black and
+   white with no credit text (agent decision; the user did not ask for a line).
+6. **3D titles:** Blender 5.3.0 portable in `.vendor/blender-5.3.0-windows-x64/` (zip sha256 3ac567a6...abfa8 from
+   download.blender.org, gitignored; `C:\AI\Claude\.stignore` already excludes it). Titles are rendered headless with
+   Eevee as real extruded, bevelled, lit text (glow, optional chrome) with alpha, then placed in the shot and moved with
+   the camera, as in the references (large in-scene lettering the camera passes). Off air only; one render at a time.
+7. **Krai bots:** CODM Battle Royale matches on the Krai map are skipped by the clipper (game pack data, not engine
+   code). Bot detection itself is not possible from the screen today; the rule is BR + Krai (UNVERIFIED that every Krai
+   match is bot-heavy; the user's words).
+8. **Length:** BeatDrop length unchanged (about 60 s) until the user answers whether it should become a 2-3 minute
+   long-form video.

@@ -84,3 +84,6 @@ data/games/*/local/
 
 # Stream quality timelines and reports (D468): local only
 data/core/live/quality/
+
+# Blender 5.3.0 portable (D476, user 2026-12-03), never committed
+/.vendor/
