@@ -503,7 +503,7 @@ class PackTests(unittest.TestCase):
         ps = [{"start": 0.0, "end": 5.0, "kills": 1}, {"start": 9.0, "end": 14.0, "kills": 1}]
         _, mp = clipper._look_music_plan(ex, {"music": "full-bed", "transitions": None, "name": None}, ps, 0.22, None,
                                          {"kills": 4, "streaks": 1, "pieces": ps}, "montage", None, "M1")
-        self.assertIsNone(mp, "no pack record: the made-here bed is used")
+        self.assertIsNone(mp, "no pack record: no music bed (D476)")
         rec = {"source": "pack", "track": track["id"], "trackId": "pack-01-a.wav", "credit": {}, "mode": "full-bed",
                "total": 9.78, "levelDb": -16, "segments": [{"at": 0, "from": 0, "len": 9.78, "fadeIn": 0.05, "fadeOut": 1.2}]}
         wd = os.path.join(self.tmp, "wd2")
@@ -511,10 +511,12 @@ class PackTests(unittest.TestCase):
         orig = self.ml.load_config
         self.ml.load_config = lambda path=None: self.cfg
         try:
-            _, new = clipper._recaption_music(self.data, wd, {"music": rec}, ps, 0.22, "r1")
+            mus, new = clipper._recaption_music(self.data, wd, {"music": rec}, ps, 0.22, "r1")
         finally:
             self.ml.load_config = orig
-        self.assertEqual((new["source"], new["fallback"]), ("made-here", "the pack track does not match the pack's checksum"))
+        # D476: no music bed (never the made-here bed) and no pack credit for music that is not there
+        self.assertIsNone(mus)
+        self.assertEqual(new, clipper.NO_MUSIC)
 
     def test_junction_pack_folder_does_not_count(self):
         import subprocess  # noqa: PLC0415
@@ -566,15 +568,7 @@ class PackTests(unittest.TestCase):
                              "the record is made again from the track rendered, never the stored credit")
             os.remove(self.marker)
             mus, new = clipper._recaption_music(self.data, wd, {"music": rec}, ps, 0.22, "r1")
-            self.assertEqual((new["source"], new["fallback"]), ("made-here", "the pack track is gone"))
-            import reel_music as rmu  # noqa: PLC0415
-            plan0 = rmu.plan
-            rmu.plan = lambda *a, **k: (_ for _ in ()).throw(ValueError("no bed"))
-            try:
-                mus, new = clipper._recaption_music(self.data, wd, {"music": rec}, ps, 0.22, "r1")
-            finally:
-                rmu.plan = plan0
-            self.assertIsNone(mus)
+            self.assertIsNone(mus, "D476: the pack track is gone: no music bed, never the made-here bed")
             self.assertEqual(new, clipper.NO_MUSIC, "no music in the video: the pack credit is not kept")
         finally:
             self.ml.load_config = orig

@@ -364,7 +364,7 @@ class MakeTests(Base):
         full = dict({"mode": "full-bed", "segments": [], "levelDb": -16}, **rec)
         prov = cpub.music_provenance({"music": full}, records=True)
         self.assertEqual(prov, {"source": "generated"})
-        self.assertEqual(cd.combined_music([{"music": prov, "musicRaw": full}]), {"source": "made-here"})
+        self.assertEqual(cd.combined_music([{"music": prov, "musicRaw": full}]), {"source": "made-here", "generator": "ace-step-1.5"})
 
     def test_recaption_renders_the_stored_track_again(self):
         import clipper  # noqa: PLC0415
@@ -379,9 +379,11 @@ class MakeTests(Base):
         self.assertTrue(os.path.isfile(os.path.join(wd, mus["file"])))
         self.assertEqual((new["source"], new["generator"]), ("made-here", "ace-step-1.5"))
         os.remove(t["file"])
-        _, new = clipper._recaption_music(self.data, wd, {"music": rec}, ps, 0.22, "r1")
-        self.assertEqual((new["source"], new["fallback"]), ("made-here", "the generated track is gone"))
-        self.assertNotIn("generator", new)
+        mus, new = clipper._recaption_music(self.data, wd, {"music": rec}, ps, 0.22, "r1")
+        # D476: a gone track leaves no music bed (never the made-here synth bed); the record says so
+        self.assertIsNone(mus)
+        self.assertEqual((new["source"], new["generator"], new["fallback"], new["used"]),
+                         ("made-here", "ace-step-1.5", "the generated track is gone", "none"))
 
     def test_clipper_reuses_a_stored_track_without_the_runtime(self):
         import clipper  # noqa: PLC0415
@@ -396,7 +398,7 @@ class MakeTests(Base):
             self.assertIsNone(mg.runtime_python(self.cfg, None, self.data), "no runtime set up")
             self.assertEqual(self._plan_source(), "made-here", "reused through the clipper plan")
             self.assertFalse(self.ran(), "nothing new was made")
-            self.assertIsNone(self._plan_source(ai=False), "AI unticked: the made-here bed")
+            self.assertIsNone(self._plan_source(ai=False), "AI unticked: no track (no music bed, D476)")
         finally:
             if old is not None:
                 os.environ[mg.ENV_RUNTIME] = old

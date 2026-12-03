@@ -8,9 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import wave
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
 
@@ -29,15 +28,7 @@ class Theme(unittest.TestCase):
     def test_no_override_uses_the_old_path(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(long_theme.active(d, {}))
-            with long_theme.soundtrack(None, "example", d, lv.ATTEMPT_PREFIX) as result:
-                self.assertEqual(result, (None, None))
             self.assertEqual(os.listdir(d), [])
-
-    def test_off_air_required_only_for_synthesis(self):
-        for live in (True, None):
-            with patch.object(long_theme, "on_air", return_value=live), self.assertRaisesRegex(cc.ClipError, "off-air"):
-                with long_theme.soundtrack({}, "example", "", lv.ATTEMPT_PREFIX):
-                    self.fail("started synthesis")
 
     def test_long_job_uses_one_theme_for_the_edit_and_all_audio_passes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -59,12 +50,6 @@ class Theme(unittest.TestCase):
             expected = planned["seconds"]
             probes, renders, cards = [], [], []
 
-            def generate(_mood, seed, path, bars):
-                with wave.open(path, "wb") as wav:
-                    wav.setparams((2, 2, 48000, 0, "NONE", "uncompressed"))
-                    wav.writeframes(bytes(48000 * 4))
-                return {"seed": seed, "lufs": -33, "bars": bars}
-
             def fake_job(builder, encoder, folder, name, what):
                 argv = builder(encoder)
                 renders.append(argv)
@@ -82,7 +67,7 @@ class Theme(unittest.TestCase):
 
             info = {"duration": 100, "width": 1920, "height": 1080, "has_audio": True, "audio_tracks": 2}
             check = {"ok": True, "issues": [], "facts": {"duration": expected}}
-            with (patch.object(long_theme, "on_air", return_value=False), patch.object(scene_music, "generate", generate),
+            with (patch.object(scene_music, "generate", side_effect=AssertionError("D476: no theme music is made")),
                   patch.object(lv, "load_config", return_value=cfg), patch.object(clipper, "_tools", return_value=("ffmpeg", "ffprobe")),
                   patch.object(clipper, "media_info", return_value=info), patch.object(clipper, "_render_job", fake_job),
                   patch.object(clipper.rnd, "run_tool", fake_run), patch.object(clipper.val, "validate_file", return_value=check),
@@ -94,9 +79,10 @@ class Theme(unittest.TestCase):
             self.assertEqual(doc["transition"], theme["transition"])
             clip = doc["clips"][0]
             self.assertEqual(clip["pieces"], planned["segments"])
-            self.assertEqual(clip_publish.music_provenance(clip, records=True)["source"], "generated")
-            self.assertEqual(clip["music"]["mixTargetLufs"], -52)
-            self.assertEqual(clip["music"]["bedGainDb"], -19)
+            # D476: no theme music loop (a made-here synth bed): game sound only, and the record says so
+            self.assertIsNone(clip["music"])
+            self.assertIn("game sound only", clip["musicNote"])
+            self.assertEqual(clip_publish.music_provenance(clip, records=True)["source"], "none")
             self.assertEqual(len(clip["cardStyles"]), 3)
             self.assertTrue(set(clip["cardStyles"]).issubset(theme["cardStyles"]))
             self.assertEqual(len(renders), 2)
@@ -111,52 +97,9 @@ class Theme(unittest.TestCase):
                 self.assertIn("[aout1]", argv)
                 self.assertIn(long_teaching._colour(theme["palette"]["accent"]), ass)
                 self.assertIn(loud.probe_argv(argv), probes)
-            start = round(lv.video_seconds(clip["pieces"][:2], theme["transition"]) * 48000) % 48000
-            self.assertNotEqual(start, 0)
-            self.assertIn(f"atrim=start_sample={start}:", " ".join(renders[1]))
+            for argv in renders:  # D476: no theme music loop is mixed into any batch
+                self.assertNotIn("soundtrack.wav", " ".join(argv))
             self.assertFalse(list((out / lv.SUBDIR).glob(lv.ATTEMPT_PREFIX + "*")))
-
-
-class SoundtrackCleanup(unittest.TestCase):
-    """2026-11-30: a killed render still held soundtrack.wav; the cleanup's PermissionError replaced the real result."""
-
-    def test_a_held_file_is_retried_then_left_without_raising(self):
-        calls = []
-
-        def held(path):
-            calls.append(path)
-            raise PermissionError("in use")
-        with tempfile.TemporaryDirectory() as d, patch.object(long_theme.shutil, "rmtree", held), \
-                patch.object(long_theme.time, "sleep", lambda s: None):
-            self.assertFalse(long_theme._remove_work(d, tries=3))
-        self.assertEqual(len(calls), 3)
-
-    def test_a_file_freed_on_a_retry_is_removed(self):
-        real, calls = long_theme.shutil.rmtree, []
-
-        def late(path):
-            calls.append(path)
-            if len(calls) < 2:
-                raise PermissionError("in use")
-            real(path)
-        with tempfile.TemporaryDirectory() as d:
-            work = tempfile.mkdtemp(dir=d)
-            with patch.object(long_theme.shutil, "rmtree", late), patch.object(long_theme.time, "sleep", lambda s: None):
-                self.assertTrue(long_theme._remove_work(work))
-            self.assertFalse(os.path.exists(work))
-
-    def test_the_render_error_is_not_replaced_by_the_cleanup(self):
-        def held(path):
-            raise PermissionError("in use")
-        with tempfile.TemporaryDirectory() as d, patch.object(long_theme, "on_air", lambda: False), \
-                patch.object(scene_music, "generate", lambda mood, seed, path, bars: (open(path, "wb").close(), {})[1]), \
-                patch.object(long_theme.wave, "open", side_effect=lambda *a: MagicMock()), \
-                patch.object(long_theme, "_mood", lambda m: {"loudness": {}}), \
-                patch.object(long_theme.shutil, "rmtree", held), patch.object(long_theme.time, "sleep", lambda s: None):
-            theme = {"id": "t", "version": 1, "music": {"mood": "m", "targetLufs": -30, "bars": 4, "duck": {}}}
-            with self.assertRaisesRegex(RuntimeError, "render failed"):
-                with long_theme.soundtrack(theme, "rec.mkv", d, lv.ATTEMPT_PREFIX):
-                    raise RuntimeError("render failed")
 
 
 class Looks(unittest.TestCase):
@@ -173,7 +116,6 @@ class Looks(unittest.TestCase):
         for t in themes:
             self.assertTrue(set(t["cardStyles"]) <= set(long_teaching.KO_STYLES), t["id"])
             self.assertLess(t["transition"]["ms"], 600, "entrance rule")
-            self.assertEqual(long_theme._mood(t["music"]["mood"])["id"], t["music"]["mood"])
         own = {f[:-5] for f in os.listdir(long_theme.THEME_MOODS_DIR)}
         self.assertFalse(own & set(scene_music.load_moods()), "theme songs stay out of the scene-music library")
 

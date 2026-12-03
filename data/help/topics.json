@@ -286,7 +286,7 @@
         "generate",
         "auto-match"
       ],
-      "body": "Reels can have music from your own folder, the free music pack, or music made on this PC. Set it in Settings > Clips, in the CLIP LOOK card: tick styles under Music, then see \"Music settings\" (Use the free music pack, Make music on this PC when nothing fits, My music folder).\n\"Put joins on the beat\" moves a cut up to a quarter second earlier to land on a beat. Clips with captions keep their cuts.\nUse only music you have the right to post.",
+      "body": "Reels can have music from your own folder, the free music pack, or music made on this PC. Set it in Settings > Clips, in the CLIP LOOK card: tick styles under Music, then see \"Music settings\" (Use the free music pack, Make music on this PC when nothing fits, My music folder).\n\"Put joins on the beat\" moves a cut up to a quarter second earlier to land on a beat. Clips with captions keep their cuts.\nWith no song that fits, a clip keeps the game sound only. BeatDrop also uses My music folder.\nUse only music you have the right to post.",
       "related": [
         "reel-types",
         "captions"

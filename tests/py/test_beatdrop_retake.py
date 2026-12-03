@@ -278,17 +278,13 @@ class VerticalGraphTests(unittest.TestCase):
                                       ["-c:a", "aac"], None, "v.mp4", audio_tracks=0)
         self.assertIn("-an", silent)  # no bed: picture only, as before
 
-    def test_made_here_retake_keeps_the_bed_length(self):
+    def test_made_here_retake_has_no_music_bed(self):
+        """D476: a saved plan whose record is the old made-here bed (or no music) is retaken with no music bed; the
+        bed is never made again."""
         import beatdrop  # noqa: PLC0415
-        seen = []
-        real = beatdrop.made_here_song
-        try:
-            beatdrop.made_here_song = lambda wd, sec, seed: (seen.append(sec), ("m.wav", {"source": "made-here"}))[1]
-            beatdrop.retake_song(None, {"source": "made-here", "bedSec": 47.5}, "wd", 90, beatdrop.load_config(), ())
-            beatdrop.retake_song(None, {"source": "made-here"}, "wd", 30, beatdrop.load_config(), ())
-        finally:
-            beatdrop.made_here_song = real
-        self.assertEqual(seen, [47.5, 38.0])
+        self.assertFalse(hasattr(beatdrop, "made_here_song"))
+        for rec in ({"source": "made-here", "bedSec": 47.5}, {"source": "made-here"}, None):
+            self.assertEqual(beatdrop.retake_song(None, rec, "wd", 90, beatdrop.load_config(), ()), (None, None))
 
 
 def _ffprobe(path):

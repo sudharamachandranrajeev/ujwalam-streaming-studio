@@ -113,7 +113,10 @@ class PickTests(unittest.TestCase):
             {"id": "L5", "score": 8.0, "labels": [], "music": None, "layout": "beatdrop-h"},  # H: skipped
         ])
         write_run(self.root, "run-b", "montage", "clipper.montage", [
-            {"id": "I1", "score": 6.0, "labels": ["VICTORY"], "music": {"source": "made-here", "seed": 1}},
+            {"id": "I1", "score": 6.0, "labels": ["VICTORY"],
+             "music": {"source": "made-here", "generator": "ace-step-1.5", "track": "gen-0011223344556677"}},
+            # D476: an old reel whose sound carries the made-here synth bed is never used again
+            {"id": "I2", "score": 4.0, "labels": [], "music": {"source": "made-here", "seed": 1}},
             {"id": "M1", "score": 99.0, "labels": [], "music": None},  # montage: not a ranked item
         ])
         write_run(self.root, "run-c", None, "clipper.countdown", [{"id": "R1", "score": 50.0, "music": None,

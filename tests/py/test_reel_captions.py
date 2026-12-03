@@ -308,17 +308,23 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rcap.retime(doc, ps, ps[:1], 0.25)
 
-    def test_recaption_falls_back_when_the_folder_track_is_gone(self):
+    def test_recaption_has_no_music_when_the_folder_track_is_gone(self):
         d = tempfile.mkdtemp(prefix="fx4r-")
         try:
             ps = [{"start": 0.0, "end": 8.0, "kills": 1}, {"start": 12.0, "end": 20.0, "kills": 1}]
             row = {"music": {"source": "folder", "track": "gone1", "mode": "full-bed", "total": 15.8, "levelDb": -16,
                              "segments": [{"at": 0, "from": 0, "len": 15.8, "fadeIn": 0.1, "fadeOut": 1}]}}
             mus, rec = clipper._recaption_music(os.path.join(d, "data"), d, row, ps, 0.2, "M9")
-            self.assertEqual(rec["source"], "made-here")
-            self.assertEqual(rec["was"], "gone1")
+            # D476: no music bed (never the made-here bed); the folder record says what happened
+            self.assertIsNone(mus)
+            self.assertEqual((rec["source"], rec["track"], rec["used"]), ("folder", "gone1", "none"))
             self.assertIn("gone", rec["fallback"])
-            self.assertTrue(os.path.isfile(os.path.join(d, mus["file"])), "a bed is made, no KeyError on seed")
+            self.assertFalse(os.path.exists(os.path.join(d, "music.wav")), "no bed is made")
+            # an old record of the made-here bed: no music, the bed is not made again
+            old = {"music": {"source": "made-here", "seed": 7, "total": 15.8, "intro": [0.0, 3.0], "outro": None}}
+            self.assertEqual(clipper._recaption_music(os.path.join(d, "data"), d, old, ps, 0.2, "M9"),
+                             (None, clipper.NO_MUSIC))
+            self.assertFalse(os.path.exists(os.path.join(d, "music.wav")))
         finally:
             shutil.rmtree(d, ignore_errors=True)
 

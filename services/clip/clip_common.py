@@ -191,6 +191,18 @@ EXIT_ON_AIR = 4  # a job stopped because a stream or recording started (or that 
 EXIT_NOT_STARTED = 5  # a job could not start its child safely (NO_JOB_RC): nothing written, run it again later
 
 
+def synth_bed(music):
+    """D476: True for a render record of the made-here synth bed (reel_music RP3 beds, scene_music theme loops):
+    source "made-here" without a generator (an ACE-Step track carries generator "ace-step-1.5" and stays allowed), or
+    the oldest RP3 shape (no source, a seed, no track). That bed is never rendered again in any clip; posting still
+    reads old records that name it (clip_publish.music_provenance)."""
+    if not isinstance(music, dict):
+        return False
+    src = music.get("source")
+    return (src == "made-here" and not music.get("generator")) or (src is None and "track" not in music
+                                                                    and "seed" in music)
+
+
 class ClipError(Exception):
     """A user-facing failure (bad input, missing tool). The CLI prints the message and exits 1."""
 

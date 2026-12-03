@@ -441,7 +441,7 @@ Column {
             text: "Use the free music pack"
             hint: (cp.box.info.look || {}).packReady === true
                   ? "37 free tracks (CC0, Free Music Archive). Posts name the artist and track."
-                  : "Not downloaded yet: get it in Settings > Downloads. Until then clips use your folder or music made on this PC."
+                  : "Not downloaded yet: get it in Settings > Downloads. Until then clips use your own folder; with no song, clips keep the game sound only."
             checked: srcs.includes("pack")
             onToggled: cp.box.setLook("music", "sources", ((cp.box.info.look || {}).sources || []).map(s => s.id).filter(x => x === "pack" ? checked : srcs.includes(x)))
         }
@@ -452,7 +452,7 @@ Column {
             text: "Make music on this PC when nothing fits"
             hint: (cp.box.info.look || {}).aiReady === true
                   ? "Make music on this PC when nothing fits. Takes about 10 s per clip, never while live."
-                  : "Not set up on this PC: the AI music program is not installed. Clips use your folder, the pack or the simple made-here music."
+                  : "Not set up on this PC: the AI music program is not installed. Clips use your folder or the pack; with no song, clips keep the game sound only."
             enabled: (cp.box.info.look || {}).aiReady === true
             checked: srcs.includes("ai")
             onToggled: cp.box.setLook("music", "sources", ((cp.box.info.look || {}).sources || []).map(s => s.id).filter(x => x === "ai" ? checked : srcs.includes(x)))
@@ -481,12 +481,12 @@ Column {
                 }
             }
         }
-        Words { text: "My music folder (tracks are picked to fit each clip; nothing is downloaded)" }
+        Words { text: "My music folder (tracks are picked to fit each clip and BeatDrop; nothing is downloaded)" }
         UField {
             objectName: "lookMusicFolder"
             width: Math.min(parent.width, 520)
             label: "My music folder"
-            placeholderText: "Like D:\\Music\\Clips (empty: music made on this PC)"
+            placeholderText: "Like D:\\Music\\Clips (empty: no songs from a folder)"
             text: cp.d.look ? cp.d.look.music.folder : ""
             onTextEdited: cp.box.setLook("music", "folder", text)
         }

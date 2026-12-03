@@ -851,25 +851,67 @@ class StopGuardTests(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), "ok")
 
 
+def _clip_music_settings(data_dir, folder):
+    """Settings > Clips > Clip look > Music with My music folder ticked and set (what the studio saves)."""
+    with open(os.path.join(data_dir, "settings.json"), "w", encoding="utf-8") as f:
+        json.dump({"clips": {"look": {"music": {"sources": ["folder"], "folder": folder, "packOffered": True,
+                                                "aiOffered": True}}}}, f)
+
+
 @unittest.skipUnless(np is not None, "numpy/PyAV missing (use the project venv)")
 class MusicChoiceTests(unittest.TestCase):
-    """No Montage music folder: the made-here bed is made, mapped and planned on; its record says made here."""
+    """D476: no Montage music folder: the song comes from Settings > Clips music (My music folder) the way normal reels
+    pick it; the song map and the beat-locked plan work with it. Never the made-here bed."""
 
-    def test_made_here_fallback(self):
+    def test_folder_song_from_the_clip_music_settings(self):
         import beatdrop  # noqa: PLC0415
+        import clip_common as cc  # noqa: PLC0415
         import clip_publish  # noqa: PLC0415
         import song_map  # noqa: PLC0415
-        tmp = tempfile.mkdtemp(prefix="ujw-bdmh-")
+        tmp = tempfile.mkdtemp(prefix="ujw-bdfo-")
         try:
             self.assertEqual(beatdrop.pick_music(tmp, None, ("x",)), (None, None))
             self.assertEqual(beatdrop.pick_music(tmp, {"on": True, "folder": ""}, ("x",), live=lambda: False), (None, None))
-            path, rec = beatdrop.made_here_song(tmp, 60.0, ("rec.mkv", "beatdrop"))
-            self.assertEqual(clip_publish.music_provenance({"music": rec}, records=True)["source"], "generated")
-            sm = song_map.song_map(path, tmp, live=lambda: False)
+            folder = os.path.join(tmp, "songs")
+            os.makedirs(folder)
+            write_click_track(os.path.join(folder, "beat.wav"))
+            _clip_music_settings(tmp, folder)
+            song, rec = beatdrop.pick_clip_music(tmp, ("rec.mkv", "beatdrop"), 68.0, live=lambda: False)
+            self.assertIsNotNone(song, "the folder song is used without Montage music")
+            self.assertEqual(os.path.normcase(song["path"]), os.path.normcase(os.path.join(folder, "beat.wav")))
+            self.assertEqual(rec["source"], "folder")
+            self.assertFalse(cc.synth_bed(rec))
+            self.assertEqual(clip_publish.music_provenance({"music": rec}, records=True)["source"], "user-folder")
+            sm = song_map.song_map(song["path"], song["root"], live=lambda: False)
             pl = beatdrop.plan(moments_doc(), sm, max_sec=60)
             drop = next(p for p in pl["pieces"] if p["part"] == "drop")
-            self.assertTrue(drop["anchor"]["onBeat"])
-            self.assertGreaterEqual(pl["song"]["dropAt"], 2 * 4 * sm["period"] - 1e-6, "at least the shortest intro")
+            self.assertTrue(drop["anchor"]["onBeat"], "the beat mapping works with a folder song")
+            # a retake finds the same song again by its track id
+            again, rec2 = beatdrop.retake_song(tmp, rec, tmp, 60, beatdrop.load_config(), ("rec.mkv", "beatdrop"),
+                                               live=lambda: False)
+            self.assertEqual((again, rec2), (song, rec))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class NoSongTests(unittest.TestCase):
+    """D476: no usable song anywhere: no BeatDrop is made (the plan is cut to a song) and nothing is written; never
+    the made-here bed."""
+
+    def test_no_song_no_beatdrop_nothing_written(self):
+        import beatdrop  # noqa: PLC0415
+        tmp = tempfile.mkdtemp(prefix="ujw-bdns-")
+        try:
+            self.assertEqual(beatdrop.pick_clip_music(tmp, ("x",), 60.0, live=lambda: False), (None, None))
+            _clip_music_settings(tmp, os.path.join(tmp, "empty"))  # a folder that does not exist
+            self.assertEqual(beatdrop.pick_clip_music(tmp, ("x",), 60.0, live=lambda: False), (None, None))
+            wd = os.path.join(tmp, "wd")
+            res = beatdrop.make("rec.mkv", {"moments": []}, wd, tmp, "ffmpeg", [], [], live=lambda: False,
+                                lock_dir=tmp, write_render=lambda r: self.fail("render.json written"))
+            self.assertEqual(res["status"], beatdrop.NO_MUSIC)
+            self.assertIn("no usable song", res["reason"])
+            self.assertIsNone(res["music"])
+            self.assertEqual([f for f in os.listdir(wd) if f.endswith((".wav", ".mp4", ".part"))], [])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

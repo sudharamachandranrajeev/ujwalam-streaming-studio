@@ -21,7 +21,7 @@ import random
 import shutil
 
 import clip_captions as caps
-from clip_common import ClipError, NotStarted, flag_on, load_json, on_air
+from clip_common import ClipError, NotStarted, flag_on, load_json, on_air, synth_bed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -127,6 +127,8 @@ def _clip_rows(data_dir):
             for c, f, kind, _when, _label, canvas in pub.name_rows(doc, "game", lays):
                 if kind not in KINDS or not str(canvas).startswith("v") or not f.get("file"):
                     continue
+                if synth_bed(c.get("music")):  # D476: its sound carries the made-here bed, never used again
+                    continue
                 path = os.path.join(sd, "clips", str(c.get("id")), str(f["file"]))
                 if not os.path.isfile(path):
                     continue
@@ -182,7 +184,11 @@ def combined_music(items):
     if all(s == "none" for s in srcs):
         return None
     if all(s in ("none", "generated") for s in srcs):
-        return {"source": "made-here"}
+        # D476: entries made by the AI music program keep its generator, so the record is never read as the old
+        # made-here synth bed (clip_common.synth_bed); old records without one keep the old shape
+        gens = {r.get("generator") for it, s in zip(items, srcs) if s == "generated"
+                for r in [it.get("musicRaw")] if isinstance(r, dict) and r.get("generator")}
+        return dict({"source": "made-here"}, **({"generator": gens.pop()} if len(gens) == 1 else {}))
     raw = [it.get("musicRaw") for it, s in zip(items, srcs) if s in CREDITED]
     if raw and all(isinstance(r, dict) and r.get("source") == "pack" for r in raw):
         # D427: each reel plans the same pack track its own way; what posting needs is the track and its credit

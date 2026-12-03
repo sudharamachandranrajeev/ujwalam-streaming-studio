@@ -22,7 +22,9 @@ and kill; the song is the bed from the plan's songStart; one audio encode with t
 (clip_montage.render_argv, extended, not forked). Effects (BD4) are listed in the plan and drawn by beatdrop_fx.
 
 Music: the NCS library (montage_music.pick, seeded, no repeat of the last N) when Settings > Clips > Montage music is on
-with a folder; else the made-here bed (reel_music). The render always writes the music record.
+with a folder; else (D476) a song from Settings > Clips music (My music folder, the free music pack), picked the way
+normal reels pick it (music_library.match). The made-here synth bed is never used: with no usable song no BeatDrop is
+made (status "skipped: no music"; the beat-locked plan needs a song). The render always writes the music record.
 Real footage UNVERIFIED (synthetic fixtures only: tests/py/test_beatdrop.py).
 """
 
@@ -908,7 +910,7 @@ def music_bed(wd, pl, track_path, root, cfg=None):
 
 def pick_music(data_dir, settings, seed_parts, live=on_air):
     """The montage's song: the NCS library pick (montage_music.pick, seeded, no repeat of the last N) when Montage
-    music is on with a folder -> ({"path", "root"}, record); else (None, None) = the made-here bed."""
+    music is on with a folder -> ({"path", "root"}, record); else (None, None) (then pick_clip_music)."""
     import montage_music as mm  # noqa: PLC0415
     t = mm.pick(data_dir, (settings or {}).get("folder") or "", settings, seed_parts, live=live) if settings else None
     if not t:
@@ -916,17 +918,66 @@ def pick_music(data_dir, settings, seed_parts, live=on_air):
     return {"path": t["path"], "root": (settings or {})["folder"]}, mm.music_record(t)
 
 
-def made_here_song(wd, seconds, seed_parts):
-    """The made-here bed (reel_music, the D411 fallback) over the whole montage, as wd/music.wav -> (path, record)."""
-    import reel_music as rmu  # noqa: PLC0415
-    mcfg = rmu.load_config()
-    rec = rmu.plan([{"start": 0.0, "end": float(seconds)}], 0.0, None, mcfg, rmu.seed_for(*seed_parts))
-    if rec is None:
-        raise ClipError("beatdrop: the made-here bed could not be planned")
-    rec = dict(rec, intro=[0.0, rec["total"]], outro=None)
-    rmu.prepare(wd, rec, mcfg)
-    # bedSec: the length asked for, so a retake makes the very same bed (BD7, Codex)
-    return os.path.join(wd, rmu.WAV), dict(rec, source="made-here", bedSec=round(float(seconds), 3))
+def _clip_music_tracks(data_dir, live, kinds=("folder", "pack")):
+    """D476: the usable tracks of Settings > Clips music, as normal reels read them (clipper._look_library): My music
+    folder when it is ticked and set, the free music pack when it is ticked. -> (tracks, music library config) or
+    ([], None). Never raises: a broken library gives no track from it."""
+    import clip_look as look  # noqa: PLC0415
+    import music_library as mlib  # noqa: PLC0415
+    try:
+        mv = look.effective(data_dir)["music"]
+        mcfg = mlib.load_config()
+    except (OSError, ClipError, KeyError, TypeError, ValueError) as e:
+        print(f"beatdrop: clip music settings not read ({type(e).__name__})", file=sys.stderr)
+        return [], None
+    srcs = mv.get("sources") or []
+    tracks = []
+    if "folder" in kinds and "folder" in srcs and mv.get("folder"):
+        try:
+            tracks += mlib.usable(mlib.refresh(data_dir, mv["folder"], mcfg, live=live))
+        except Exception as e:  # noqa: BLE001 - a broken library never stops the job
+            print(f"beatdrop: music folder not read ({type(e).__name__}: {str(e)[-120:]})", file=sys.stderr)
+    if "pack" in kinds and "pack" in srcs:
+        try:
+            tracks += mlib.usable_pack(mlib.refresh_pack(data_dir, mcfg, live=live), data_dir, mcfg)
+        except Exception as e:  # noqa: BLE001 - a broken pack never stops the job
+            print(f"beatdrop: music pack not read ({type(e).__name__}: {str(e)[-120:]})", file=sys.stderr)
+    return tracks, mcfg
+
+
+def clip_music_record(track):
+    """The render record of a Settings > Clips music track: the same shapes as clipper's reels write (a folder track:
+    source folder, render only, never posted; a pack track: source pack with its credit, clipper.pack_record), plus
+    the track id so a retake finds the same song."""
+    if track.get("pack"):
+        c = track["pack"]
+        return {"source": "pack", "track": track["id"], "trackId": c["file"],
+                "credit": {"artist": c["artist"], "title": c["title"], "licence": c["licence"], "link": c["fma"]}}
+    return {"source": "folder", "track": track["id"]}
+
+
+def pick_clip_music(data_dir, seed_parts, need_sec, live=on_air):
+    """D476: BeatDrop's song from Settings > Clips music (My music folder, the free music pack), picked as normal
+    reels pick (music_library.match: seeded, energy and mood of a kill montage, a song as long as the montage
+    preferred). BeatDrop is cut to a song, so when no track reaches the match threshold the best-scored usable track
+    is taken. A pack track must match the pack's checksum before its credit is used. -> ({"path", "root"}, record)
+    or (None, None)."""
+    import music_library as mlib  # noqa: PLC0415
+    tracks, mcfg = _clip_music_tracks(data_dir, live)
+    if not tracks:
+        return None, None
+    target = {"energy": 1.0, "moods": list(mcfg["targets"].get("streak") or mcfg["targets"]["montage"])}
+    track, _ = mlib.match(tracks, target, float(need_sec), (*seed_parts, "beatdrop"), (), mcfg, n_avoid=0,
+                          prefer_long=True)
+    if track is None:
+        track = max(tracks, key=lambda t: (mlib.score(t, target, float(need_sec), mcfg), t["id"]))
+    if track.get("pack") and not mlib.verify_pick(track):
+        print(f"beatdrop: pack track {track.get('id')} does not match the pack's checksum: not used", file=sys.stderr)
+        tracks = [t for t in tracks if not t.get("pack")]
+        if not tracks:
+            return None, None
+        track = max(tracks, key=lambda t: (mlib.score(t, target, float(need_sec), mcfg), t["id"]))
+    return {"path": track["file"], "root": track["root"]}, clip_music_record(track)
 
 
 def settings_of(data_dir):
@@ -940,13 +991,17 @@ def settings_of(data_dir):
 
 
 STOPPED_ON_AIR = "stopped: on air"
+NO_MUSIC = "skipped: no music"  # D476: no usable song; nothing written or swept, the previous record and video stay
+NO_MUSIC_REASON = ("no usable song: BeatDrop is cut to a song from Montage music, the Settings > Clips music folder or "
+                   "the free music pack, and none gave one (the made-here music is never used)")
 NOT_STARTED = "not started"  # a child could not be started safely (no process job): nothing written, runs again later
 
 
 def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args, frame=None, style=None,
          seed_parts=(), live=on_air, audio_tracks=1, max_sec=None, lock_dir=None, cfg=None, measure=None, poll_sec=2.0,
          render_json=None, write_render=None, profile=None, vertical=None, retake=None):
-    """One BeatDrop montage, off air only, one heavy job at a time: the song (NCS library pick or the made-here bed),
+    """One BeatDrop montage, off air only, one heavy job at a time: the song (NCS library pick, else, D476, the
+    Settings > Clips music folder or pack; none: status "skipped: no music", nothing written or swept),
     its song map, the plan (wd/beatdrop-plan.json; cut edges probed for brightness), the bed, the style's LUT and the
     one ffmpeg run (wd/beatdrop-<id>.mp4.part), then the flash check of the rendered file; only a file that passes
     becomes wd/beatdrop-<id>.mp4.
@@ -972,7 +1027,7 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
     layouts), its own new name, its own flash check: above the limit only the V file is dropped (res["v"]["reason"]).
     Both stay .part until both are measured. retake {"op", "piece"?, "plan" (the saved plan), "music" (its record)}:
     the same song again (no new pick, no song map) and retake() on the saved plan instead of a new plan.
-    -> {"status" ("done" | "failed" | "stopped: on air" | "not started"), "reason", "plan", "music" (the record for render.json),
+    -> {"status" ("done" | "failed" | "stopped: on air" | "not started" | "skipped: no music"), "reason", "plan", "music" (the record for render.json),
         "returncode", "stderr", "file", "argv", "flash", "summary", "v" ({"file", "flash", "reason", "layout"} or None)}."""
     from clip_common import HeavyJobLock  # noqa: PLC0415
     cfg = with_slow_motion(cfg or load_config(), data_dir)
@@ -1028,7 +1083,7 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                 bt.cleanup(wd)
             res.pop("part", None)
             res.pop("vpart", None)
-            if res["status"] not in (STOPPED_ON_AIR, NOT_STARTED) and write_render is not None:
+            if res["status"] not in (STOPPED_ON_AIR, NOT_STARTED, NO_MUSIC) and write_render is not None:
                 write_render(res)
                 sweep_videos(wd, render_json)
             return res
@@ -1436,7 +1491,21 @@ def vertical_source(cfg, layouts, h_path, h_info, v_path=None, v_info=None, fram
 
 
 def retake_song(data_dir, record, wd, max_sec, cfg, seed_parts, live=on_air):
-    """BD7: the saved plan's song again: the same NCS track (by id, fixed) or the same seeded made-here bed."""
+    """BD7: the saved plan's song again: the same NCS track (by id, fixed), or (D476) the same Settings > Clips music
+    track (folder or pack, by its track id). A record of the old made-here synth bed, of no music, or a song that is
+    gone: (None, None) = the retake renders with no music bed (the made-here bed is never made again)."""
+    src = (record or {}).get("source") if isinstance(record, dict) else None
+    if src in ("folder", "pack"):
+        tracks, _ = _clip_music_tracks(data_dir, live, kinds=(src,))
+        track = next((t for t in tracks if t["id"] == record.get("track")), None)
+        if track is not None and src == "pack":
+            import music_library as mlib  # noqa: PLC0415
+            if not mlib.verify_pick(track):
+                track = None
+        if track is None:
+            print(f"beatdrop: the saved plan's {src} song is gone: the retake has no music bed", file=sys.stderr)
+            return None, None
+        return {"path": track["file"], "root": track["root"]}, clip_music_record(track)
     if record and record.get("trackId"):
         s = settings_of(data_dir) or {}
         if not s.get("folder"):
@@ -1446,9 +1515,9 @@ def retake_song(data_dir, record, wd, max_sec, cfg, seed_parts, live=on_air):
         if song is None:
             raise ClipError("beatdrop: the saved plan's song is no longer in the montage music folder")
         return song, rec
-    sec = (record or {}).get("bedSec")  # the saved length; a record from before bedSec: as a new montage would ask
-    path, rec = made_here_song(wd, float(sec) if sec else float(max_sec or cfg["maxSec"]) + 8.0, seed_parts)
-    return {"path": path, "root": wd}, rec
+    print("beatdrop: the saved plan has no song to use again (D476: the made-here bed is never made): no music bed",
+          file=sys.stderr)
+    return None, None
 
 
 def _v_plan(pl):
@@ -1479,11 +1548,12 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         res["music"] = record
     else:
         song, record = pick_music(data_dir, settings_of(data_dir), seed_parts, live=live)
+        if song is None:  # D476: Settings > Clips music (My music folder, the free pack) as normal reels use it
+            song, record = pick_clip_music(data_dir, seed_parts, float(max_sec or cfg["maxSec"]) + 8.0, live=live)
         res["music"] = record
-        if song is None:
-            path, record = made_here_song(wd, float(max_sec or cfg["maxSec"]) + 8.0, seed_parts)
-            song = {"path": path, "root": wd}
-            res["music"] = record
+        if song is None:  # D476: never the made-here bed; the beat-locked plan needs a song, so nothing is made
+            res.update(status=NO_MUSIC, reason=NO_MUSIC_REASON)
+            return res
     check()
     probe = LumaProbe(ffmpeg, recording, wd, int(fl["lumaFps"]), stop=on)
     if retake:
@@ -1528,7 +1598,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     import clip_realism as rreal  # noqa: PLC0415
     realism = vrealism = None
     try:  # Codex BD5 review: the music bed, LUT, graph and title files go on any error before or during the render
-        wav = music_bed(wd, pl, song["path"], song["root"], cfg)
+        wav = music_bed(wd, pl, song["path"], song["root"], cfg) if song else None  # D476: a retake may have none
         # D459: the realism look for BeatDrop (Settings > Clips > Realism look), once on the joined picture of each
         # cut (H and V: same look, same grain seed); it replaces the style's colour LUT (never two grades). The
         # bloom-grade glow stays: it is a glow and saturation effect, not a colour grade.

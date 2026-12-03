@@ -9,7 +9,7 @@ folder, or no Python in it: nothing new is made (stored tracks are still reused)
 (services/clip/ace_worker.py with the runtime's Python, no window, below-normal priority, in a kill-on-close job), so
 the model is unloaded when it ends.
 
-Guards, each a clean "not made" (the caller then uses the made-here bed): never while live or when the live state is
+Guards, each a clean "not made" (the reel then has no music bed, D476): never while live or when the live state is
 unknown (checked first, again inside the heavy-job lock right before the child starts, and while it runs); one heavy
 clip job at a time (clip_common.HeavyJobLock); free GPU memory checked first (data/clip/music-gen.json minFreeMB).
 Every failure removes the partial WAV, the job, the result and the worker's work folder.

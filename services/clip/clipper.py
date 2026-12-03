@@ -107,7 +107,7 @@ from clip_common import (  # noqa: E402
     CLIP_DATA, EXIT_FLAG_OFF, EXIT_NOT_STARTED, EXIT_ON_AIR, FLAG, PROFILE_FILE, ClipError, check_out_dir, clips_allowed, contain_children, corpus_dir,
     HeavyJobLock, enable_pacing, end_tree_when_parent_gone, ensure_provenance_since, eprint, find_tool, flag_on, load_config,
     load_json, lower_own_priority, match_gate_settings, media_info, on_air, progress_line, record_run, resolve_data_dir, run_tool,
-    safepoint_line, speed_preflight, write_json_atomic,
+    safepoint_line, speed_preflight, synth_bed, write_json_atomic,
 )
 
 TOOL_VERSION = 1
@@ -913,7 +913,7 @@ def cmd_live_review(a):
                          "score": c["score"], "labels": c["labels"], "reasons": c["reasons"],
                          **({"pieces": m["pieces"]} if pieces_path else {}), "retimed": bool(c.get("retimed")),
                          "transition": dict(tr, joinSec=xd) if xd else None, "thumbnail": trec,
-                         "title": tirec, "music": murec, "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "slowMotion": m.get("slowMotion"),
+                         "title": tirec, "music": murec, "musicNote": _music_note(ex, pk, murec), "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "slowMotion": m.get("slowMotion"),
                          **({"styleNotApplied": style_skips} if style_skips else {}), "captions": cinfo, "hook": hook, "files": files,
                          "errors": errors})
         _look_remember(ex, pk if files else None, track=(mplan or {}).get("track", {}).get("id"))
@@ -1441,18 +1441,16 @@ def _long_video_steps(a, lv, out):
     os.makedirs(pdir, exist_ok=True)
     realism, rlrec, _ = rreal.for_render(data_dir, "long", pdir, frame, (os.path.basename(rec), "long"))
     grade = None if realism else (theme["grade"] if theme else None)
-    with long_theme.soundtrack(theme, os.path.basename(rec), out, lv.ATTEMPT_PREFIX) as (bed, music_rec):
-        if bed:
-            bed["gainDb"] = long_theme.balance(theme["music"], music_rec, audio_parts(), rnd.run_tool, wd)
-        gain, lrec = _loud_plan(wd, None, _loud_target(data_dir), parts=audio_parts(bed))
-        ok, expected, err = lv.render(ffmpeg, rec, segs, frame, enc0, wd, tracks,
-                                      int(mcfg["audioFadeMs"]), tr, cfg["batchPieces"], _render_job, rnd.run_tool,
-                                      rnd.ENCODERS, rnd.AUDIO, overlay=overlay if ctx else None,
-                                      overlay_failed=overlay_failed, gain_db=gain, music=bed,
-                                      grade=grade, realism=realism,
-                                      # D442: one line per finished batch (total 0 = unknown): the studio's pause point
-                                      on_part=lambda n: (progress_line("long", n, 0, f"part {n} done"), safepoint_line("long", n)),
-                                      part_ok=lambda pth: _has_duration(ffprobe, pth))
+    # D476: no theme music loop (a made-here synth bed): the long video keeps the game sound only
+    gain, lrec = _loud_plan(wd, None, _loud_target(data_dir), parts=audio_parts(None))
+    ok, expected, err = lv.render(ffmpeg, rec, segs, frame, enc0, wd, tracks,
+                                  int(mcfg["audioFadeMs"]), tr, cfg["batchPieces"], _render_job, rnd.run_tool,
+                                  rnd.ENCODERS, rnd.AUDIO, overlay=overlay if ctx else None,
+                                  overlay_failed=overlay_failed, gain_db=gain, music=None,
+                                  grade=grade, realism=realism,
+                                  # D442: one line per finished batch (total 0 = unknown): the studio's pause point
+                                  on_part=lambda n: (progress_line("long", n, 0, f"part {n} done"), safepoint_line("long", n)),
+                                  part_ok=lambda pth: _has_duration(ffprobe, pth))
     if ok:
         lrec = _loud_check(ffmpeg, os.path.join(wd, lv.FILE), lrec, "long video")
         try:  # C1: one caption file for the whole video from every batch's lines (what was said stays, overlay or not)
@@ -1478,7 +1476,8 @@ def _long_video_steps(a, lv, out):
                    "captions": teach["captions"], "chapters": teach["chapters"],
                    "cardStyles": teach["cardStyles"], "callouts": teach["callouts"],
                    "paths": teach["paths"],
-                   "music": music_rec,
+                   "music": None,
+                   "musicNote": "no music bed: game sound only (D476: the made-here theme music is never used)",
                    "loudness": lrec,
                    "realism": rlrec,  # D459
                    "slowMotion": [{"start": g["start"], "at": g["ramp"]["at"], "factor": g["ramp"]["factor"]}
@@ -1557,7 +1556,7 @@ def _reel_extras(a, data_dir):
             "brand": rth.brand() if th_on else None,
             "title": rti.load_config() if ti_on else None,  # FX2: the name display (flag clip-look, or the retired reel-title)
             "tbrand": rth.brand() if ti_on else None,
-            "music": rmu.load_config() if mu_on else None,  # RP3 beds and the FX4 duck + fallback (flag reel-music)
+            "music": rmu.load_config() if mu_on else None,  # the FX4 duck of a song (flag reel-music); D476: no made-here bed
             "style": rcap.load_style(ccfg) if cap_on else None,
             "loud": _loud_target(data_dir),  # D440: the loudness target of finished reels (None = as recorded)
             "safe": caps.safe_area(load_config("targets", getattr(a, "targets", None))),
@@ -1822,7 +1821,7 @@ def _title(wd, pieces, xd, frame, ex, pk=None):
 def _look_library(data_dir, look_now):
     """FX4: the usable tracks of the user's music folder (new files analysed off air) and, FX5 (D427), of the free
     music pack when it is ticked and downloaded, with the library config; ([], cfg) when neither gives a track. Never
-    raises: a library error means the made-here bed."""
+    raises: a library error means no track from it (D476: no music bed when nothing else gives one)."""
     mv = look_now["music"]
     try:
         mcfg = mlib.load_config()
@@ -1835,7 +1834,7 @@ def _look_library(data_dir, look_now):
         try:
             tracks += mlib.usable(mlib.refresh(data_dir, mv["folder"], mcfg, live=on_air))
         except Exception as e:  # noqa: BLE001 - a broken library never stops the clip run
-            eprint(f"music library: not read ({type(e).__name__}: {str(e)[-120:]}); the made-here bed is used")
+            eprint(f"music library: not read ({type(e).__name__}: {str(e)[-120:]})")
     if "pack" in srcs:
         try:
             tracks += mlib.usable_pack(mlib.refresh_pack(data_dir, mcfg, live=on_air), data_dir, mcfg)
@@ -1870,11 +1869,11 @@ def _look_music_plan(ex, pk, pieces, xd, tr, reel, typ, ass, *seed_parts):
         track, why = mgen.make(lk["dataDir"], target, total, mcfg)
         generated = track is not None
         if track is None:
-            eprint(f"music: no AI track ({why}); the made-here bed is used")
+            eprint(f"music: no AI track ({why}); the reel has no music bed")
     if track is None:
         return pieces, None
     if not generated and track.get("pack") and not mlib.verify_pick(track):  # D427: the bytes must be the pack's own before any credit
-        eprint(f"music pack: {track.get('name')} does not match the pack's checksum; the made-here bed is used")
+        eprint(f"music pack: {track.get('name')} does not match the pack's checksum; the reel has no music bed")
         return pieces, None
     name_end = None
     if pk.get("name") in ("lower-third", "kinetic"):
@@ -1923,9 +1922,10 @@ def _music_level(ffmpeg, src, pieces, xd, wd, mv, mcfg, segments=None):
 
 def _music(wd, pieces, xd, title_rec, ex, *seed_parts, pk=None, mplan=None, ffmpeg=None, src=None):
     """RP3/FX4: the music bed of a reel -> (dict for render_argv(music=) or None, record for render.json or None). With
-    the clip look: no music when the look has none; a matched track of the user's folder (mplan); else the made-here
-    bed as the last fallback. D437: a matched track is set under this reel's game mix and lowered while someone speaks
-    (ffmpeg + src given)."""
+    the clip look: no music when the look has none; a matched track of the user's folder, the pack or a generated
+    track (mplan). D476: nothing else; without one the reel has no music bed (game sound only, record None and
+    render.json musicNote says why): the made-here synth bed is never rendered. D437: a matched track is set under this
+    reel's game mix and lowered while someone speaks (ffmpeg + src given)."""
     if pk is not None and not pk.get("music"):
         return None, None
     if mplan:
@@ -1938,22 +1938,25 @@ def _music(wd, pieces, xd, title_rec, ex, *seed_parts, pk=None, mplan=None, ffmp
                     dict(mplan["record"], targetLufs=tgt, level=lrec,
                          voiceSpans=[list(s) for s in voice["spans"]] if voice else None,
                          voiceDuck={k: voice[k] for k in ("depthDb", "attackSec", "releaseSec")} if voice else None))
-        except Exception as e:  # noqa: BLE001 - a track that fails to decode falls back to the made-here bed
-            eprint(f"music: the track is not used ({type(e).__name__}: {str(e)[-120:]}); the made-here bed is used")
+        except Exception as e:  # noqa: BLE001 - a track that fails to decode: no music bed (D476)
+            eprint(f"music: the track is not used ({type(e).__name__}: {str(e)[-120:]}); the reel has no music bed")
             rmu.cleanup(wd)
+    return None, None
+
+
+NO_SONG_NOTE = ("no usable song from the music folder, the free music pack or a generated track: game sound only "
+                "(D476: the made-here bed is never used)")
+
+
+def _music_note(ex, pk, murec):
+    """D476: why a reel has no music bed, in plain words (render.json musicNote), or None when it has one."""
+    if murec is not None:
+        return None
+    if pk is not None and not pk.get("music"):
+        return "the clip look gave this reel no music"
     if not ex.get("music"):
-        return None, None
-    rec = rmu.plan(pieces, xd, title_rec, ex["music"], rmu.seed_for(*seed_parts))
-    if rec is None:
-        return None, None
-    if pk is not None:
-        rec = dict(rec, source="made-here", mode="intro-outro")
-    try:
-        return rmu.prepare(wd, rec, ex["music"]), rec
-    except (OSError, ValueError) as e:
-        eprint(f"music: not made ({str(e)[-120:]}); the reel renders without it")
-        rmu.cleanup(wd)
-        return None, None
+        return "reel music is off"
+    return NO_SONG_NOTE
 
 
 def _live_clip_spans(a):
@@ -2183,7 +2186,7 @@ def cmd_montage(a):
             "reelCaptions": {"version": ex["ccfg"]["version"], "flag": rcap.FLAG, "on": ex["cap_on"]},
             "reelTransition": {"flag": rt.FLAG, "use": ex["transition"]},
             "reelMusic": {"flag": rmu.FLAG, "on": bool(ex["music"]), "version": (ex["music"] or {}).get("version"),
-                          "generator": (ex["music"] or {}).get("generator")},
+                          "madeHereBed": False},  # D476: never rendered; songs come from the folder, pack or AI only
             "reelTitle": {"flag": rti.FLAG, "on": bool(ex["title"]), "version": (ex["title"] or {}).get("version")},
             "reelThumbnail": {"flag": rth.FLAG, "on": bool(ex["thumb"]),
                               "version": (ex["thumb"] or {}).get("version")},
@@ -2279,6 +2282,7 @@ def cmd_montage(a):
         out_sec = _pieces_out_sec(m, xd, thumb, lim[typ]["maxSec"])
         rows.append({"id": cid, "start": 0.0, "end": out_sec, "score": m["score"], "labels": m["labels"],
                      "transition": dict(tr, joinSec=xd) if xd else None, "thumbnail": trec, "title": tirec, "music": murec,
+                     "musicNote": _music_note(exr, pk, murec),
                      "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "slowMotion": m.get("slowMotion"), "loudness": lrec,
                      "pieces": m["pieces"], "part": m.get("part"), "parts": m.get("parts"),
                      # the overlaps of a cross fade can take a reel planned at its shortest length below it
@@ -2331,9 +2335,13 @@ def _no_music(mrec, why):
 
 def _recaption_music(data_dir, wd, row, pieces, xd, rid):
     """The music of a reel rendered again by recaption (same timeline). A folder track: the stored plan rendered again
-    from the same file. Gone (or unreadable): the made-here bed, and the record says so. -> (music dict for
-    render_argv or None, new record or None = unchanged)."""
+    from the same file. Gone (or unreadable): no music bed, and the record says so. D476: an old record of the
+    made-here synth bed renders with no music (the bed is never made again) and becomes no music (NO_MUSIC). ->
+    (music dict for render_argv or None, new record or None = unchanged)."""
     mrec = row["music"]
+    if synth_bed(mrec):
+        eprint(f"recaption {rid}: the old made-here music bed is not made again (D476); the reel has no music bed")
+        return None, NO_MUSIC
     cfg_m = rmu.load_config()
     gen = mrec.get("source") == "made-here" and bool(mrec.get("generator"))  # FX6 (D429): a stored generated track
     if mrec.get("source") in ("folder", "pack") or gen:  # FX5 (D427): a pack track the same way, from the pack's library
@@ -2358,24 +2366,12 @@ def _recaption_music(data_dir, wd, row, pieces, xd, rid):
                 # Codex review: a pack record is made again from the checked track that was rendered, never kept
                 return mus, (dict(mrec, **pack_record(track)) if kind == "pack"
                              else dict(mrec, **mgen.record(track)) if kind == "generated" else None)
-        except Exception as e:  # noqa: BLE001 - a broken track falls back to the made-here bed
+        except Exception as e:  # noqa: BLE001 - a broken track: no music bed (D476)
             why = f"the {kind} track could not be read ({type(e).__name__})"
-        eprint(f"recaption {rid}: {why}; the made-here bed is used")
-        try:
-            rec = rmu.plan(pieces, xd, None, cfg_m, rmu.seed_for(rid, "recaption"))
-            if rec is None:
-                return None, _no_music(mrec, why)
-            return rmu.prepare(wd, rec, cfg_m), dict(rec, source="made-here", fallback=why, was=mrec.get("track"))
-        except (OSError, ClipError, KeyError, TypeError, ValueError) as e:
-            eprint(f"recaption {rid}: the music is not kept ({str(e)[-100:]})")
-            return None, _no_music(mrec, why)
-    try:  # RP3: the same made-here bed (its seed) on the same timeline
-        rec = rmu.plan(pieces, xd, row.get("title") if isinstance(row.get("title"), dict) else None, cfg_m,
-                       int(mrec["seed"]))
-        return (rmu.prepare(wd, rec, cfg_m) if rec else None), None
-    except (OSError, ClipError, KeyError, TypeError, ValueError) as e:
-        eprint(f"recaption {rid}: the music is not kept ({str(e)[-100:]})")
-        return None, None
+        eprint(f"recaption {rid}: {why}; the reel has no music bed")
+        return None, _no_music(mrec, why)
+    eprint(f"recaption {rid}: the music record is not known ({str(mrec.get('source'))[:40]}); the music is not kept")
+    return None, None
 
 
 def cmd_recaption(a):
@@ -2439,9 +2435,13 @@ def cmd_recaption(a):
             eprint(f"recaption {a.id}: the name is not kept ({str(e)[-100:]})")
     mus = None
     if isinstance(row.get("music"), dict) and sinfo.get("has_audio"):
+        was_synth = synth_bed(row["music"])
         mus, mrow = _recaption_music(data_dir, wd, row, pieces, xd, a.id)
         if mrow is not None:
             row["music"] = None if mrow == NO_MUSIC else mrow
+            if mus is None:  # D476: the reel now has no music bed; render.json says why in plain words
+                row["musicNote"] = ("the old made-here music bed is not made again: game sound only (D476)"
+                                    if was_synth else NO_SONG_NOTE)
     if tr_now and isinstance(row.get("sfx"), dict) and sinfo.get("has_audio"):  # FX3: the join sounds again
         try:
             f = rsfx.prepare(wd, tr_now, pieces, xd, int((row.get("look") or {}).get("seed") or 0))
@@ -2575,7 +2575,8 @@ def cmd_run(a):
 
 def cmd_beatdrop(a):
     """BD3/BD4 (D415): one BeatDrop montage of --recording (H canvas) from its BD1 moments (--moments, default
-    DIR/moments.json) and a song (Settings > Clips > Montage music: the NCS library pick; else the made-here bed) ->
+    DIR/moments.json) and a song (Settings > Clips > Montage music: the NCS library pick; else, D476, the Settings > Clips music folder or the
+    free pack; with no song no BeatDrop is made, the made-here bed is never used) ->
     DIR/beatdrop/clips/B1/beatdrop-<id>.mp4 (a new name per render) + beatdrop-plan.json + DIR/beatdrop/render.json (musicRecords 1, the clip's music
     record). Its own kind beside the kill montages (flag beatdrop): the other reels are not touched.
     BD7 (D418): the V (9:16) file is cut from the same plan beside the H one (render.json files beatdrop-h and
@@ -2705,6 +2706,9 @@ def cmd_beatdrop(a):
     if res["status"] == bd.NOT_STARTED:  # nothing written either: the previous record and video stay; runs again later
         eprint(f"beatdrop B1: {bd.NOT_STARTED} ({res['reason']})")
         return EXIT_NOT_STARTED
+    if res["status"] == bd.NO_MUSIC:  # D476: no song, no BeatDrop (never the made-here bed); nothing written or swept
+        eprint(f"beatdrop B1: not made: {res['reason']}")
+        return 1
     pl = res["plan"]
     if not res["file"]:
         eprint(f"beatdrop B1: FAILED: {res['reason']}")
