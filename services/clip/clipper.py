@@ -2580,8 +2580,9 @@ def cmd_beatdrop(a):
     DIR/beatdrop/clips/B1/beatdrop-<id>.mp4 (a new name per render) + beatdrop-plan.json + DIR/beatdrop/render.json (musicRecords 1, the clip's music
     record). Its own kind beside the kill montages (flag beatdrop): the other reels are not touched.
     BD7 (D418): the V (9:16) file is cut from the same plan beside the H one (render.json files beatdrop-h and
-    beatdrop-v; framing from the clip layouts: the V canvas recording (--v-recording or the '-v-' sibling) when there is
-    one, else the blurred fill of the H recording) and render.json carries the plan's plain-word summary.
+    beatdrop-v; framing from the clip layouts: the V canvas recording (--v-recording or the '-v-' sibling) only; D476:
+    without one only the H file is made and the row's "skipped" says why, the H footage is never fitted into 9:16) and
+    render.json carries the plan's plain-word summary.
     --retake <op> [--piece N] re-plans from the saved plan (DIR/beatdrop/clips/B1/beatdrop-plan.json) and the same
     song (render.json's music record): only what the retake names changes; the plan records it.
     BD7c (D419): then `validate --out DIR/beatdrop`; with --publish CLIPS the passing files are published as montages
@@ -2645,10 +2646,13 @@ def cmd_beatdrop(a):
         except bd.NotStarted as e:
             eprint(f"beatdrop B1: {bd.NOT_STARTED} ({e})")
             return EXIT_NOT_STARTED
-        except ClipError as e:  # an unreadable V recording: the fallback framing of the H recording
-            eprint(f"beatdrop B1: the V recording cannot be read ({e}): V framed from the H recording")
+        except ClipError as e:  # an unreadable V recording: no V file (D476: H footage is never fitted into 9:16)
+            eprint(f"beatdrop B1: the V recording cannot be read ({e}): only the H file is made")
             vrec = None
-    vertical = bd.vertical_source(cfg, load_config("layouts", a.layouts_file), a.recording, info, vrec, vinfo, vframe)
+    vertical = bd.vertical_source(cfg, load_config("layouts", a.layouts_file), vrec, vinfo, vframe)
+    no_v = bool((cfg.get("vertical") or {}).get("on")) and vertical is None
+    if no_v:
+        eprint(f"beatdrop B1: {bd.NO_V_REASON}")
 
     def write_render(res):  # called by make() inside the heavy-job lock, before the old video is swept
         pl = res["plan"]
@@ -2679,6 +2683,9 @@ def cmd_beatdrop(a):
                                  "flash": v["flash"], "fileStamp": _file_stamp(os.path.join(wd, v["file"]))})
         elif res["file"] and v:
             row["errors"].append({"layout": "beatdrop-v", "error": (v.get("reason") or "")[:300]})
+        elif res["file"] and no_v:  # D476: the V file is made only from the V canvas recording; not made is not a
+            # failed render (validate counts errors as failures), so the reason goes in its own list
+            row["skipped"] = [{"layout": "beatdrop-v", "reason": bd.NO_V_REASON}]
         write_json_atomic(render_path, {
             "tool": "clipper.beatdrop", "toolVersion": TOOL_VERSION, "createdAt": _now(),
             "musicRecords": 1,  # D414: every clip entry carries "music"; a missing one is unknown (clip_publish)

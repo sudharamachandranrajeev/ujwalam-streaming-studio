@@ -297,7 +297,7 @@ def _ffprobe(path):
 @unittest.skipUnless(tb.np is not None and tb.HAVE_TOOLS, "needs numpy/PyAV, ffmpeg, ffprobe and node")
 class RenderedRetakeTests(unittest.TestCase):
     """clipper.py beatdrop on the synthetic recording: H + V from one plan (V canvas sibling), then --retake swap
-    (the given V recording does not exist: the blurred-fill fallback of the H recording)."""
+    (the given V recording does not exist: D476, only the H file is made, the H footage is never fitted into 9:16)."""
 
     @classmethod
     def setUpClass(cls):
@@ -392,11 +392,12 @@ class RenderedRetakeTests(unittest.TestCase):
         self.assertEqual(self.p2.returncode, 0, self.p2.stderr[-1500:])
         with open(os.path.join(self.data, "clips", "uploads.json"), encoding="utf-8") as f:
             ups = json.load(f)["files"]
-        self.assertEqual(len(ups), 4, ups)  # two takes, H and V each
+        self.assertEqual(len(ups), 3, ups)  # the first take H and V, the retake H only (D476: no V recording)
         self.assertEqual({u["kind"] for u in ups}, {"montage"})
         cur = [u for u in ups if "supersededBy" not in u]
         old = [u for u in ups if "supersededBy" in u]
-        self.assertEqual(len(cur), 2)
+        self.assertEqual(len(cur), 1)
+        self.assertEqual(len(old), 2, "the first take's V (another cut) is superseded too, never posted")
         self.assertEqual({u["supersededBy"] for u in old}, {u["file"] for u in cur})
         for u in cur:
             self.assertTrue(os.path.isfile(u["file"]), u["file"])
@@ -427,10 +428,13 @@ class RenderedRetakeTests(unittest.TestCase):
         for s in ("hero", "credits"):
             self.assertEqual(_dump(self.plan1["slots"][s].get("content")), _dump(self.plan2["slots"][s].get("content")))
         fs1, fs2 = self._files(self.doc1), self._files(self.doc2)
-        self.assertEqual(set(fs2), {"beatdrop-h", "beatdrop-v"}, self.doc2["clips"][0].get("errors"))
-        self.assertEqual(fs2["beatdrop-v"]["geometry"], "blurred-fill", "no V recording: the H recording, fitted")
+        self.assertEqual(set(fs2), {"beatdrop-h"}, "D476: no V recording, no V file")
+        import beatdrop  # noqa: PLC0415
+        self.assertEqual(self.doc2["clips"][0]["errors"], [], "no V file is not a failed render")
+        self.assertEqual(self.doc2["clips"][0]["skipped"], [{"layout": "beatdrop-v", "reason": beatdrop.NO_V_REASON}])
         for lay in fs2:
             self.assertNotEqual(fs1[lay]["file"], fs2[lay]["file"], "a new name per render")
+        for lay in fs1:
             self.assertFalse(os.path.exists(os.path.join(self.wd, fs1[lay]["file"])), "the old file is swept")
         self.assertIn(f"retake: piece swapped ({self.swap_piece})", self.doc2["clips"][0]["summary"])
         left = sorted(f for f in os.listdir(self.wd) if f.endswith((".part", ".wav", ".ass", ".cube", ".txt")))

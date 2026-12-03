@@ -973,16 +973,26 @@ class FootageFlashTests(unittest.TestCase):
         self.assertEqual(per[0], [])
         self.assertEqual(per[26], [10], "the slowed piece's frame 2 shows at output frame 6 + 4")
 
-    def test_v_fill_background_is_smoothed_for_beatdrop_only(self):
+    def test_v_only_from_the_v_canvas_recording(self):
+        """D476: the V file is cut only from the V canvas recording; without one there is no V file (the H footage is
+        never fitted, padded or cropped into 9:16)."""
         import beatdrop  # noqa: PLC0415
-        import clip_render  # noqa: PLC0415
-        layouts = {"layouts": [{"id": "blurred-fill", "kind": "fill", "blur": 24}]}
-        cfg = {"vertical": {"on": True, "layout": "v-canvas", "fallback": "blurred-fill", "bgSmoothFrames": 12,
-                            "frame": {"width": 1080, "height": 1920}}}
-        v = beatdrop.vertical_source(cfg, layouts, "h.mkv", {"width": 1920, "height": 1080})
-        self.assertIn("tmix=frames=12", clip_render.layout_graph(v["layout"], 1920, 1080, 1080, 1920))
-        self.assertNotIn("tmix", clip_render.layout_graph(layouts["layouts"][0], 1920, 1080, 1080, 1920),
-                         "the shared layout (live clips) is unchanged")
+        from clip_common import ClipError  # noqa: PLC0415
+        layouts = {"layouts": [{"id": "v-canvas", "kind": "canvas", "input": "v"},
+                               {"id": "blurred-fill", "kind": "fill", "blur": 24}]}
+        cfg = {"vertical": {"on": True, "layout": "v-canvas", "frame": {"width": 1080, "height": 1920}}}
+        vi = {"width": 1080, "height": 1920, "has_audio": True}
+        v = beatdrop.vertical_source(cfg, layouts, "s-v-1.mkv", vi)
+        self.assertEqual((v["src"], v["layout"]["id"], v["iw"], v["ih"], v["audio_tracks"]),
+                         ("s-v-1.mkv", "v-canvas", 1080, 1920, 1))
+        self.assertIsNone(beatdrop.vertical_source(cfg, layouts), "no V recording: no V file")
+        self.assertIsNone(beatdrop.vertical_source(cfg, layouts, "s-v-1.mkv", None), "an unreadable V recording")
+        self.assertIsNone(beatdrop.vertical_source({"vertical": dict(cfg["vertical"], on=False)}, layouts, "v.mkv", vi))
+        with self.assertRaises(ClipError):  # a layout that would frame the H recording is refused
+            beatdrop.vertical_source({"vertical": dict(cfg["vertical"], layout="blurred-fill")}, layouts, "v.mkv", vi)
+        vc = beatdrop.load_config()["vertical"]
+        self.assertNotIn("fallback", vc)
+        self.assertNotIn("bgSmoothFrames", vc)
 
     def test_calm_shots_only_inside_a_match(self):
         """R1 phase 6b (D455): the 25 Nov montage used a map vote, a result card and a defeat screen as calm shots."""

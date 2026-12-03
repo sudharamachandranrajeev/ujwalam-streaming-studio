@@ -276,8 +276,17 @@ def publish(work, to, data_dir, game, layouts_by_id, det_weights=None, run_name=
             groups = {}
             for r in prev_all + rows:
                 groups.setdefault((r.get("id"), r.get("layout")), []).append(r)
-            for takes in groups.values():
+            # D476: a take without a V file (no V canvas recording) leaves no current V: the earlier V takes are from
+            # another cut, so they are superseded by this take's first listed file and posting never sends them
+            in_render = {}
+            for c in rdoc.get("clips") or []:
+                for f in c.get("files") or []:
+                    in_render.setdefault(c.get("id"), []).append(f.get("layout"))
+            for (cid, lay), takes in groups.items():
                 newest = takes[-1]
+                now = in_render.get(cid) or []
+                if lay not in now and now and groups.get((cid, now[0])):
+                    newest = groups[(cid, now[0])][-1]
                 # every take still on disk is listed (add_uploads keeps a row already listed), so an earlier take whose
                 # first uploads write failed is still marked superseded
                 entries += [_upload_entry(t, run, rdoc, game) for t in takes

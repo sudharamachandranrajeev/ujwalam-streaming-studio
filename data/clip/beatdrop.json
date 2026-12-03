@@ -54,12 +54,9 @@
     "moreThirdPerson": { "convert": 2, "kinds": ["flick", "slide", "jump", "gunshot"], "speed": 0.75 }
   },
   "vertical": {
-    "$comment": "BD7 (D418): the V (9:16) render cut from the same plan beside the H one (same pieces, timing, music, effects, titles). Framing reuses the clip layouts (data/clip/layouts.json, clip_render.layout_graph): `layout` when the session's V canvas recording exists (the vertical stream design, as V clips are cut), else `fallback` on the H recording (blurred fill: the whole H picture fitted, nothing cut off). Titles are screen space in V (the H pin track is in H pixels); credits wrap per frame. On a flash fail only the V file is dropped; the H file stands.",
+    "$comment": "BD7 (D418): the V (9:16) render cut from the same plan beside the H one (same pieces, timing, music, effects, titles). Framing reuses the clip layouts (data/clip/layouts.json, clip_render.layout_graph): `layout` (input v) on the session's V canvas recording (the vertical stream design, as V clips are cut). D476 (user 2026-12-03): the V file is made only from the V canvas recording; without one only the H file is made (render.json errors say why) and the H footage is never fitted, padded or cropped into 9:16. Titles are screen space in V (the H pin track is in H pixels). On a flash fail only the V file is dropped; the H file stands.",
     "on": true,
-    "bgSmoothFrames": 12,
-    "$bgSmoothComment": "R1 phase 6b (D455): on the blurred-fill fallback the background above and below the picture is averaged over this many frames (0.2 s), so the footage's gun flashes do not flash those large areas too (the 25 Nov V file measured 3.5 flashes/s in the top third)",
     "frame": { "width": 1080, "height": 1920 },
-    "layout": "stream-v",
-    "fallback": "blurred-fill"
+    "layout": "stream-v"
   }
 }

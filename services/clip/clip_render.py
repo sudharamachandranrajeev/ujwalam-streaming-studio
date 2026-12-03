@@ -73,12 +73,8 @@ def layout_graph(layout, iw, ih, ow, oh):
     if kind == "fill":
         blur = max(1, int(layout.get("blur", 24)) // 4)
         qw, qh = _even(ow / 4), _even(oh / 4)
-        # bgSmoothFrames (R1 phase 6b, D455; BeatDrop sets it): the blurred fill averaged over that many frames, so a
-        # gun flash in the picture does not also flash the large background areas above and below it
-        sm = int(layout.get("bgSmoothFrames") or 0)
-        tm = f",tmix=frames={sm}" if sm > 1 else ""
         return (f"[0:v]split=2[bg][fg];"
-                f"[bg]{_cover(qw, qh)},gblur=sigma={blur}:steps=2{tm},scale={ow}:{oh}:flags=bilinear[bgb];"
+                f"[bg]{_cover(qw, qh)},gblur=sigma={blur}:steps=2,scale={ow}:{oh}:flags=bilinear[bgb];"
                 f"[fg]scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos[fgs];"
                 f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,setsar=1[vout]")
     if kind == "stack":

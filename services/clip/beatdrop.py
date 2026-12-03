@@ -1023,8 +1023,8 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
     A child that cannot be started safely (run_tool NO_JOB_RC): status "not started", handled like on air (no
     render.json write, no sweep, the previous record and video kept; the job runs again later).
     BD7 (D418): vertical (vertical_source()) also cuts the V (9:16) file from the same plan in a second ffmpeg run
-    (same pieces, timing, bed, LUT, effects; screen-space titles laid out for the V frame; framed with the clip
-    layouts), its own new name, its own flash check: above the limit only the V file is dropped (res["v"]["reason"]).
+    (same pieces, timing, bed, LUT, effects; screen-space titles laid out for the V frame; the V canvas recording
+    only, D476), its own new name, its own flash check: above the limit only the V file is dropped (res["v"]["reason"]).
     Both stay .part until both are measured. retake {"op", "piece"?, "plan" (the saved plan), "music" (its record)}:
     the same song again (no new pick, no song map) and retake() on the saved plan instead of a new plan.
     -> {"status" ("done" | "failed" | "stopped: on air" | "not started" | "skipped: no music"), "reason", "plan", "music" (the record for render.json),
@@ -1469,25 +1469,25 @@ def with_slow_motion(cfg, data_dir):
         return cfg
 
 
-def vertical_source(cfg, layouts, h_path, h_info, v_path=None, v_info=None, frame=None):
-    """BD7 (D418): where and how the V file is cut, from cfg["vertical"] and the clip layouts (layouts.json doc): the
-    `layout` (the V canvas recording, as V clips are cut) when v_path is given and readable, else the `fallback` on the
-    H recording. -> {"src", "layout", "iw", "ih", "frame", "audio_tracks"} or None when vertical.on is false."""
+NO_V_REASON = "no V canvas recording for this run: only the H file is made (D476: H footage is never fitted into 9:16)"
+
+
+def vertical_source(cfg, layouts, v_path=None, v_info=None, frame=None):
+    """BD7 (D418), D476 (user 2026-12-03: the V BeatDrop is made only from the V canvas recording): where and how the V
+    file is cut, from cfg["vertical"] and the clip layouts (layouts.json doc): the `layout` (input "v": the V canvas
+    recording, as V clips are cut). The H recording is never fitted, padded or cropped into 9:16: without a readable V
+    recording there is no V file (NO_V_REASON). -> {"src", "layout", "iw", "ih", "frame", "audio_tracks"}, or None
+    when vertical.on is false or there is no V recording."""
     vc = cfg.get("vertical") or {}
     if not vc.get("on"):
         return None
-    by_id = {x["id"]: x for x in layouts["layouts"]}
-    use_v = bool(v_path and v_info and by_id.get(vc["layout"], {}).get("input") == "v")
-    lid = vc["layout"] if use_v else vc["fallback"]
-    if lid not in by_id:
-        raise ClipError(f"beatdrop: the V layout {lid} is not in the clip layouts")
-    info = v_info if use_v else h_info
-    lay = dict(by_id[lid])
-    if lay.get("kind") == "fill" and vc.get("bgSmoothFrames"):
-        lay["bgSmoothFrames"] = int(vc["bgSmoothFrames"])
-    return {"src": v_path if use_v else h_path, "layout": lay, "iw": int(info["width"]),
-            "ih": int(info["height"]), "frame": dict(frame or vc["frame"]),
-            "audio_tracks": 1 if info.get("has_audio") else 0}
+    lay = next((x for x in layouts["layouts"] if x["id"] == vc["layout"]), None)
+    if lay is None or lay.get("input") != "v":
+        raise ClipError(f"beatdrop: the V layout {vc['layout']} is not a V canvas layout (input v) in the clip layouts")
+    if not (v_path and v_info):
+        return None
+    return {"src": v_path, "layout": dict(lay), "iw": int(v_info["width"]), "ih": int(v_info["height"]),
+            "frame": dict(frame or vc["frame"]), "audio_tracks": 1 if v_info.get("has_audio") else 0}
 
 
 def retake_song(data_dir, record, wd, max_sec, cfg, seed_parts, live=on_air):
@@ -1625,12 +1625,11 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             vt = bt.prepare(wd, _v_plan(pl), vertical["frame"], cfg, game) if titles_on else None
             if not on():
                 # R1 phase 6b (D455): no letterbox in the V file: its bars would sit at the top and bottom of the 9:16
-                # frame, over the framing (the blurred fill), not on the picture
+                # frame, over the V canvas design, not on the picture
                 vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
                 argv = render_argv(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
                                    vname + ".part", lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt,
-                                   layout=None if vertical["layout"]["kind"] == "canvas" else vertical,
-                                   realism=vrealism)
+                                   realism=vrealism)  # D476: the V canvas recording is already 9:16, no layout
                 argv = graph_from_file(argv, wd)
                 res["vargv"] = argv
                 rv = run_tool(argv, cwd=wd, watch=vname + ".part", stall_sec=300, stop=on, poll_sec=poll_sec)
