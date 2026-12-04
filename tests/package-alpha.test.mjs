@@ -145,19 +145,25 @@ test('studioQmlFiles: the listed QML folders, subfolders only where asked, no de
   assert.deepEqual(allowProblems(files), [], 'every file it picks may ship');
 });
 
-test('release info and changelog excerpt for the current build (1.0.0), the last alpha and alpha.1; node version check', () => {
+test('release info and changelog excerpt for the current build (1.0.1), 1.0.0, the last alpha and alpha.1; node version check', () => {
   const cur = JSON.parse(readFileSync(path.join(REPO, 'data', 'release', 'alpha.json'), 'utf8')).current;
   const r = releaseInfo(REPO);
-  // 1.0 plan Phase 7: the current build is the release 1.0.0 with its own changelog; older entries stay alphas.
-  assert.equal(r.version, '1.0.0');
+  // 1.0 plan Phase 7: the current build is a release (1.0.1, build 58) with its own changelog; 1.0.0 is build 57 in the
+  // same changelog file; older entries stay alphas (the last one is build 56).
+  assert.equal(r.version, '1.0.1');
   assert.equal(r.changelog, 'CHANGELOG-1.0.md');
-  assert.match(changelogExcerpt(readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-1.0.md'), 'utf8'), r.version), /^# Ujwalam 1\.0\.0\n/);
-  assert.equal(releaseInfo(REPO, cur - 1).version, `0.1.0-alpha.${cur - 1}`);
+  const log10 = readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-1.0.md'), 'utf8');
+  assert.match(changelogExcerpt(log10, r.version), /^# Ujwalam 1\.0\.1\n/);
+  assert.equal(releaseInfo(REPO, cur - 1).version, '1.0.0');
+  assert.match(changelogExcerpt(log10, '1.0.0'), /^# Ujwalam 1\.0\.0\n/);
+  assert.doesNotMatch(changelogExcerpt(log10, r.version), /## 1\.0\.0/, 'the 1.0.1 excerpt ends before the 1.0.0 section');
+  const lastAlpha = 56;
+  assert.equal(releaseInfo(REPO, lastAlpha).version, `0.1.0-alpha.${lastAlpha}`);
   assert.equal(releaseInfo(REPO, 1).version, '0.1.0-alpha.1', 'an older listed build can still be packaged');
   assert.throws(() => releaseInfo(REPO, 99));
   assert.throws(() => releaseInfo(REPO, 0));
   const log = readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-alpha.md'), 'utf8');
-  for (const n of [1, cur - 1]) assert.match(changelogExcerpt(log, `0.1.0-alpha.${n}`), new RegExp(`^# Ujwalam 0\\.1\\.0-alpha\\.${n}\\n`));
+  for (const n of [1, lastAlpha]) assert.match(changelogExcerpt(log, `0.1.0-alpha.${n}`), new RegExp(`^# Ujwalam 0\\.1\\.0-alpha\\.${n}\\n`));
   assert.throws(() => changelogExcerpt('## 0.1.0-alpha.2\nx', '0.1.0-alpha.1'));
   assert.equal(changelogExcerpt('## 0.1.0-alpha.1 — d\na\n## 0.1.0-alpha.0\nb\n', '0.1.0-alpha.1'), '# Ujwalam 0.1.0-alpha.1\n\na\n');
   assert.equal(nodeOk('v22.13.0', '22.13.0'), true);

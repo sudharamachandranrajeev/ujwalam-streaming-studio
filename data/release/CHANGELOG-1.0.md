@@ -2,6 +2,40 @@
 
 The changes in release 1.0.
 
+## 1.0.1 — 2026-12-04
+
+### Workspaces
+
+- One window, three workspaces: Streaming, Creation and Socials. Switch with the tabs in the On Air bar, or press Ctrl+Alt+1, 2 or 3 (scene keys stay on Ctrl+1 to 9). The studio remembers the last one.
+- Streaming is the studio you know, unchanged.
+- Creation: make clips from a recording, BeatDrop, Review, open the clips folder, clip settings, the running clip jobs and the finished clips. While you are live, clip jobs wait and start after the stream.
+- Socials: Posts, YouTube and Schedule inside the window. The old windows still open from the same buttons.
+- Switching workspace never touches the stream or the recording. The previews stay ready in the background, so going back to Streaming is instant.
+- On a narrow window the workspace button shows only its icon; point at it to see the name.
+- While you type in a text box, Ctrl+Alt+1, 2 and 3 type their character (AltGr keyboards) instead of switching.
+
+### Recording
+
+- New: "Also record the game alone" (Settings > Clips, on by default). Next to your stream recording, Ujwalam records the capture card by itself, full 16:9 with no overlays, so clips can use clean gameplay. About 4.6 GB per hour.
+- It stops by itself if the stream starts to skip frames or the drive runs low, and never stops the stream or your main recording.
+
+### Clips and BeatDrop
+
+- No made-here music in any clip.
+- No credit text at the end of BeatDrop.
+- Smoother slow motion with motion blur, instead of repeated frames.
+- Vertical BeatDrop is made only from the vertical recording.
+- 3D titles in BeatDrop, placed in the shot. They need Blender, and this installer does not carry it. An installed build that makes clips by itself uses the flat titles. The 3D titles appear only when the clip maker runs from a developer folder that holds Blender (the clipRoot setting).
+- Battle Royale matches on Krai are skipped for clips (the map is mostly bots). A match is skipped only when the end screen shows both the mode and the map.
+
+### Socials
+
+- Stories no longer carry a reply prompt; only the reel text is shown.
+
+### Fixes
+
+- The command palette shows first the commands whose name holds every word you typed.
+
 ## 1.0.0 — 2026-12-02
 
 ### Streaming
