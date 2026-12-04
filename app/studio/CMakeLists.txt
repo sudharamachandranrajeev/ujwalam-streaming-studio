@@ -59,6 +59,9 @@ qt_add_resources(ujwalam-studio studiodata PREFIX "/studio" BASE "${CMAKE_CURREN
 file(GLOB UJW_ICON_PNGS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/png/ujwalam-*.png")
 qt_add_resources(ujwalam-studio appicon PREFIX "/icon" BASE "${CMAKE_CURRENT_SOURCE_DIR}/res/png" FILES ${UJW_ICON_PNGS})
 target_link_libraries(ujwalam-studio PRIVATE Qt6::Widgets Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+# The test probe's chord: action sends a key through the shortcut map as a keyboard does (QWindowSystemInterface, a QPA
+# header in the private include folder; Qt is pinned to 6.8.3 in _vendor).
+target_link_libraries(ujwalam-studio PRIVATE Qt6::GuiPrivate)
 # The Qt Quick studio (D355): its screens, compiled into the exe. Api, Theme and PreviewView come from
 # C++ (qml_studio.cpp registers them as module Ujwalam.Core).
 qt_add_qml_module(ujwalam-studio

@@ -118,6 +118,15 @@ Item {
         loadAccount();
         return true;
     }
+    // The Socials page shown again (W1 review): read the open tab again, keeping the tab, a preset being edited and the Event
+    // boxes typed but not saved (takeOutputs keeps a changed box). No gen change, so an answer still on its way (a save)
+    // lands and clears `busy` as it should; show() would drop it.
+    function resume() {
+        if (!hosted) return show();
+        if (!accountLoaded || !signedIn) loadAccount();
+        else loadTab(tab);
+        return true;
+    }
     function setTab(t) {
         if (!tabs.some(x => x.id === t)) return false;
         tab = t;

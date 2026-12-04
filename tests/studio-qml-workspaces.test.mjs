@@ -5,12 +5,14 @@
 // and Socials pages and the components they hold; the dialogs still opening (palette, probe actions); the live guard (a switch
 // sends nothing to the host and hides the previews without unloading them). Skipped when the shell is not built.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readSettings, guideOnly, settingsProblems, UI_WORKSPACES } from '../services/studio-ui/user-settings.mjs';
 import { runQmlProbe as probe, skipReason } from './helpers/qml-probe.mjs';
+import { postId } from '../services/posting/index.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const QML = path.join(ROOT, 'app', 'studio', 'qml');
@@ -48,13 +50,6 @@ describe('workspaces: settings and source (no shell needed)', () => {
     assert.match(m, /objectName: "(scenesPanel|layersPanel|sideColumn|previewArea|mixerPanel|onAirBar|alertBar)"/);
     assert.ok(!/id: (scenes|layers|previews|mixer)\b[\s\S]{0,200}active:/.test(m), 'no Loader around the streaming panels');
     assert.match(m, /readonly property bool streamingShown: workspace === "streaming"/);
-  });
-
-  test('keys: Ctrl+Alt+1/2/3, never the scene keys Ctrl+1..9', () => {
-    const m = src('Main.qml');
-    assert.match(m, /sequence: "Ctrl\+Alt\+" \+ \(index \+ 1\)/);
-    assert.match(m, /sequence: "Ctrl\+" \+ \(index \+ 1\)/, 'the scene keys are still there');
-    assert.ok(src('WorkspaceTabs.qml').includes('Ctrl+Alt+1') && src('WorkspaceTabs.qml').includes('Ctrl+Alt+3'));
   });
 
   test('the dialogs are thin wrappers around the views the Socials page hosts', () => {
@@ -140,12 +135,139 @@ describe('workspaces: the window (headless probe)', { skip: skipReason }, () => 
     assert.deepEqual(s.subs, ['posts', 'schedule', 'youtube']);
     assert.deepEqual(s.made.sort(), ['posts', 'schedule', 'youtube']);
     assert.equal(s.growthShown, true, 'Growth numbers button (flag growth on)');
-    assert.ok(s.posts && s.posts.open === true, 'the Posts view is open on the page');
+    assert.ok(s.posts, 'the Posts view is on the page (it rests while the Posts dialog is open, see below)');
     assert.ok(s.youtube && 'tab' in s.youtube, 'the YouTube view is on the page');
     assert.equal(s.schedule.available, true);
-    // The dialogs are still there, separate from the page's views.
+    // The dialogs are still there, separate from the page's views. While the Posts dialog is open, the page's Posts view
+    // rests (W1 review: one reader at a time); the page is on its Posts sub-tab here.
     assert.equal(r.p.posts.open, true, 'Posts dialog opens');
     assert.equal(r.p.youtube.open, true, 'YouTube dialog opens');
+    assert.equal(s.sub, 'posts');
+    assert.equal(s.posts.open, false, 'the page Posts view rests while the Posts dialog is open');
+  });
+
+  test('YouTube dialog open over the Socials YouTube tab: only the dialog reads and polls (no double polling while live)', { timeout: 120_000 }, async () => {
+    const r = await runQmlProbe({ prepare: FLAGS, live: true, ms: 7000, actions: ['workspace-tab:socials', ...WAIT, 'socials-sub:youtube', ...WAIT, 'yt-open', ...WAIT] });
+    assert.deepEqual(failed(r), []);
+    const s = r.p.workspacePages.socials;
+    assert.equal(s.sub, 'youtube');
+    assert.equal(r.p.youtube.open, true, 'the dialog is open');
+    assert.equal(s.youtube.open, false, 'the page view rests');
+    assert.deepEqual([s.youtube.liveTimer, s.youtube.chatTimer], [false, false], 'no poller of the page runs');
+  });
+
+  // A post package on disk (no ffmpeg), as tests/studio-qml-posts.test.mjs makes it, inside the probe's data folder.
+  const VIDEO = Buffer.from('0123456789abcdefghij'.repeat(10));
+  const SHA = createHash('sha256').update(VIDEO).digest('hex');
+  const POST = postId({ sha256: SHA, target: 'youtube-shorts' });
+  function withPost(dataDir) {
+    FLAGS(dataDir);
+    const dir = path.join(dataDir, 'pkg', 'posts', 'c01', 'youtube-shorts');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'full-crop.mp4'), VIDEO);
+    writeFileSync(path.join(dir, 'cover.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    const stamp = '2026-11-03T18:00:00.000Z';
+    writeFileSync(path.join(dir, 'post.json'), JSON.stringify({
+      version: 1, title: 'Saved title', description: 'Saved description', tags: ['gaming'], hashtags: ['#Shorts'], target: 'youtube-shorts',
+      privacy: 'private', status: 'draft', source: { run: 'run', clipId: 'c01', layout: 'full-crop', startSec: 10, endSec: 12, sha256: SHA },
+      video: { file: 'full-crop.mp4', bytes: VIDEO.length }, cover: { file: 'cover.jpg', atSec: 1 },
+      limits: { status: 'unverified', ok: true, checks: [{ field: 'title', value: 11, max: 100, ok: true }] }, unresolved: [], createdAt: stamp, updatedAt: stamp,
+    }));
+    mkdirSync(path.join(dataDir, 'posting'), { recursive: true });
+    writeFileSync(path.join(dataDir, 'posting', 'ledger.json'), JSON.stringify({ version: 1, entries: { [`${SHA}:youtube-shorts`]: { sha256: SHA, target: 'youtube-shorts', status: 'draft', dir, clipId: 'c01', createdAt: stamp, updatedAt: stamp } } }));
+  }
+
+  test('Socials Posts: the selected clip and a typed, unsaved title survive Streaming -> Socials round trips; the list is read again', { timeout: 120_000 }, async () => {
+    const gets = [];
+    const r = await runQmlProbe({ prepare: withPost, ms: 7000,
+      actions: ['workspace-tab:socials', ...WAIT, 'socials-posts:posts-pick:0', `socials-posts:posts-title:${encodeURIComponent('Typed, not saved')}`,
+        'workspace-tab:streaming', ...WAIT, 'workspace-tab:socials', ...WAIT, 'workspace-tab:creation', 'workspace-tab:socials', ...WAIT],
+      answer: (url) => { gets.push(url); return null; } });
+    assert.doesNotMatch(r.err, NO_QML_ERRORS, r.err.slice(0, 600));
+    assert.deepEqual(failed(r), []);
+    const v = r.p.workspacePages.socials.posts;
+    assert.equal(v.open, true);
+    assert.equal(v.rows.length, 1);
+    assert.equal(v.selected, POST, 'the selection is kept');
+    assert.equal(v.title, 'Typed, not saved', 'the typed title is kept');
+    assert.equal(v.desc, 'Saved description');
+    assert.ok(gets.filter((u) => u === '/ui/api/posts').length >= 3, 'the list was read on the first showing and on each return');
+    assert.equal(gets.filter((u) => u === '/ui/api/posts/auto').length, 1, 'the full load (show) ran once, on the first showing');
+  });
+
+  test('Socials YouTube: the open tab and a typed, unsaved event title survive round trips; the account is read once', { timeout: 120_000 }, async () => {
+    const gets = [];
+    const yt = {
+      '/ui/api/youtube/account': { signedIn: true, canSignIn: true, channel: 'Test channel' },
+      '/ui/api/youtube/presets': { presets: [], activeId: null, sizes: { 'youtube-h': ['1080p'], 'youtube-v': ['1080p'] }, limits: {}, keys: {}, setupInUse: true },
+      '/ui/api/youtube/events': { autoEvent: true, outputs: [{ id: 'youtube-h', label: 'YouTube H', choice: { templateId: 't1', templateTitle: 'Template', title: 'Saved title' } }] },
+      '/ui/api/youtube/templates': { templates: [{ id: 't1', title: 'Template' }] },
+      '/ui/api/youtube/categories': { categories: [] },
+    };
+    const r = await runQmlProbe({ prepare: FLAGS, ms: 7000,
+      actions: ['workspace-tab:socials', ...WAIT, 'socials-sub:youtube', ...WAIT, 'socials-yt:yt-tab:event', ...WAIT, `socials-yt:yt-title:youtube-h:${encodeURIComponent('Typed, not saved')}`,
+        'workspace-tab:streaming', ...WAIT, 'workspace-tab:socials', ...WAIT, 'workspace-tab:creation', 'workspace-tab:socials', ...WAIT],
+      answer: (url) => { gets.push(url); return yt[url] ? [200, yt[url]] : null; } });
+    assert.doesNotMatch(r.err, NO_QML_ERRORS, r.err.slice(0, 600));
+    assert.deepEqual(failed(r), []);
+    const v = r.p.workspacePages.socials.youtube;
+    assert.equal(v.open, true);
+    assert.equal(v.signedIn, true);
+    assert.equal(v.tab, 'event', 'the tab is kept');
+    assert.equal(v.rows[0].title, 'Typed, not saved', 'the typed event title is kept');
+    assert.equal(v.busy, false, 'no request left busy');
+    assert.equal(gets.filter((u) => u === '/ui/api/youtube/account').length, 1, 'the account is read once (first showing)');
+    assert.ok(gets.filter((u) => u === '/ui/api/youtube/events').length >= 3, 'the Event tab is read again on each return');
+  });
+
+  // The native previews off Streaming (W1 review): never shown over another page, never opened while hidden, embedded again
+  // when Streaming shows. The fake host answers preview.open; the counters come from PreviewView itself.
+  const hiddenClean = (pv) => { for (const c of ['h', 'v']) { assert.equal(pv[c].shownHidden, 0, `${c}: never shown while hidden`); assert.equal(pv[c].opensHidden, 0, `${c}: no preview.open while hidden`); } };
+  const embeddedNow = (pv) => { for (const c of ['h', 'v']) assert.deepEqual([pv[c].visible, pv[c].embedded, pv[c].pending, pv[c].surfaceShown], [true, true, false, true], `${c} embedded and shown: ${JSON.stringify(pv[c])}`); };
+
+  test('previews: a resize while on Creation does not show them; back on Streaming they are embedded at the new size', { timeout: 120_000 }, async () => {
+    const r = await runQmlProbe({ ms: 7000, env: { UJWALAM_STUDIO_PROBE_SIZE: '1600x900' },
+      actions: ['workspace-tab:creation', ...WAIT, 'window-size:1300x800', ...WAIT, 'workspace-tab:streaming', ...WAIT] });
+    assert.deepEqual(failed(r), []);
+    const pv = r.p.previewViews;
+    hiddenClean(pv);
+    embeddedNow(pv);
+    for (const c of ['h', 'v']) assert.equal(pv[c].opens, 2, `${c}: once at the start, once at the new size after the return`);
+  });
+
+  test('previews: a host restart while on Creation does not show them; back on Streaming they are embedded again', { timeout: 120_000 }, async () => {
+    const off = await runQmlProbe({ ms: 6000, actions: ['workspace-tab:creation', ...WAIT, 'host-restarted', ...WAIT] });
+    hiddenClean(off.p.previewViews);
+    for (const c of ['h', 'v']) assert.deepEqual([off.p.previewViews[c].surfaceShown, off.p.previewViews[c].embedded, off.p.previewViews[c].pending], [false, false, true], `${c} waits hidden`);
+    const back = await runQmlProbe({ ms: 7000, actions: ['workspace-tab:creation', ...WAIT, 'host-restarted', ...WAIT, 'workspace-tab:streaming', ...WAIT] });
+    hiddenClean(back.p.previewViews);
+    embeddedNow(back.p.previewViews);
+    for (const c of ['h', 'v']) assert.equal(back.p.previewViews[c].opens, 2, `${c}: once at the start, once after the restart, on the return`);
+  });
+
+  test('previews: a start on the saved Creation workspace keeps them hidden; Streaming embeds them', { timeout: 120_000 }, async () => {
+    const saved = (d) => writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ ui: { workspace: 'creation' } }));
+    const off = await runQmlProbe({ ms: 6000, prepare: saved, actions: WAIT });
+    assert.equal(off.p.workspace, 'creation');
+    hiddenClean(off.p.previewViews);
+    for (const c of ['h', 'v']) assert.equal(off.p.previewViews[c].surfaceShown, false, `${c} hidden`);
+    const back = await runQmlProbe({ ms: 7000, prepare: saved, actions: [...WAIT, 'workspace-tab:streaming', ...WAIT] });
+    assert.equal(back.p.workspace, 'streaming');
+    hiddenClean(back.p.previewViews);
+    embeddedNow(back.p.previewViews);
+  });
+
+  test('keys: Ctrl+Alt+2 switches; the same keys with a text box focused type the character (AltGr) and switch nothing', { timeout: 120_000 }, async () => {
+    // The chord: probe action sends the keys through Qt's shortcut map as a keyboard does, then to the focused item.
+    const a = await runQmlProbe({ ms: 6000, actions: ['chord:Ctrl+Alt+3', ...WAIT] });
+    assert.deepEqual(failed(a), []);
+    assert.equal(a.p.workspace, 'socials', 'Ctrl+Alt+3 with no text box focused goes to Socials');
+    // AltGr+2 on a German keyboard is Ctrl+Alt+2 with the text "²": typed into the Posts title, it switches nothing.
+    const b = await runQmlProbe({ ms: 6000, prepare: withPost,
+      actions: ['workspace-tab:socials', ...WAIT, 'socials-posts:posts-pick:0', `chord:Ctrl+Alt+2:${encodeURIComponent('²')}:postsTitle`, `chord:Ctrl+Alt+1:${encodeURIComponent('¹')}:postsTitle`, ...WAIT] });
+    assert.deepEqual(failed(b), []);
+    assert.equal(b.p.workspace, 'socials', 'still on Socials');
+    assert.equal(b.p.workspacePages.socials.posts.title, 'Saved title²¹', 'the characters reached the text box');
   });
 
   test('palette: "Go to Creation" switches; "Posts" still opens the Posts dialog', { timeout: 120_000 }, async () => {

@@ -13,7 +13,11 @@ Item {
     id: page
     required property var store
     required property var scheduleCenter
-    property var windows: ({})           // growth (Main.qml's dialog)
+    property var windows: ({})           // growth, posts, youtube (Main.qml's dialogs)
+    // W1 review: while the Posts or YouTube dialog is open, the page's copy of that view rests (no reads, no polls), so the
+    // two never poll YouTube twice while live. It reads again when the dialog closes.
+    readonly property bool postsDialogOpen: !!windows.posts && windows.posts.opened === true
+    readonly property bool youtubeDialogOpen: !!windows.youtube && windows.youtube.opened === true
     property bool active: false          // this workspace is the one shown
     property string sub: "posts"         // posts | schedule | youtube
     property var made: ({})              // sub-tab id -> its view was made
@@ -105,14 +109,18 @@ Item {
             objectName: "socialsPosts"
             anchors { fill: parent; margins: Theme.sp.m }
             active: page.seen("posts")
+            asynchronous: true
             visible: page.sub === "posts" && page.postingOn
+            // The first showing loads everything (show); each later one only reads the list again (resume), so a
+            // workspace round trip keeps the selected clip and any text typed but not saved yet (W1 review).
             sourceComponent: PostsView {
                 store: page.store
                 hosted: true
-                opened: page.active && page.sub === "posts" && page.postingOn
+                opened: page.active && page.sub === "posts" && page.postingOn && !page.postsDialogOpen
                 property bool primed: false
-                onOpenedChanged: if (opened) { primed = true; show() }
-                Component.onCompleted: if (opened && !primed) { primed = true; show() }
+                function wake() { if (!opened) return; if (primed) resume(); else { primed = true; show() } }
+                onOpenedChanged: wake()
+                Component.onCompleted: if (!primed) wake() // an asynchronous load may have run onOpenedChanged first
             }
         }
         Loader {
@@ -120,6 +128,7 @@ Item {
             objectName: "socialsSchedule"
             anchors { fill: parent; margins: Theme.sp.m }
             active: page.seen("schedule")
+            asynchronous: true
             visible: page.sub === "schedule" && page.postingOn
             sourceComponent: ScheduleView { center: page.scheduleCenter; inline: true }
         }
@@ -128,14 +137,16 @@ Item {
             objectName: "socialsYoutube"
             anchors { fill: parent; margins: Theme.sp.m }
             active: page.seen("youtube")
+            asynchronous: true
             visible: page.sub === "youtube"
             sourceComponent: YoutubeView {
                 store: page.store
                 hosted: true
-                opened: page.active && page.sub === "youtube"
+                opened: page.active && page.sub === "youtube" && !page.youtubeDialogOpen
                 property bool primed: false
-                onOpenedChanged: if (opened) { primed = true; show() }
-                Component.onCompleted: if (opened && !primed) { primed = true; show() }
+                function wake() { if (!opened) return; if (primed) resume(); else { primed = true; show() } }
+                onOpenedChanged: wake()
+                Component.onCompleted: if (!primed) wake() // an asynchronous load may have run onOpenedChanged first
             }
         }
         // Posting is off: the Posts and Schedule lists have nothing to read. Say so, with the way to turn it on.

@@ -79,14 +79,18 @@ Popup {
             list.push({ text: "Help: " + t.title, words: "help how " + (t.keywords || []).join(" "), help: true, run: () => helpWanted(t.id) });
         all = list;
     }
-    // Every typed word must be found in the command's words or its text (any order, any case).
+    // Every typed word must be found in the command's words or its text (any order, any case). Commands whose own name holds
+    // every typed word come first (W1 review: "review" ran "Go to Creation", whose words name the review, before "Review reads").
     readonly property var shown: {
         const words = query.toLowerCase().split(/\s+/).filter(w => w !== "");
-        return all.filter(c => {
+        const hits = all.filter(c => {
             if (c.help === true && words.length === 0) return false; // the help topics stay out of the empty list
             const hay = (c.text + " " + c.words).toLowerCase();
             return words.every(w => hay.includes(w));
         });
+        if (words.length === 0) return hits;
+        const named = c => { const t = c.text.toLowerCase(); return words.every(w => t.includes(w)) };
+        return hits.filter(named).concat(hits.filter(c => !named(c)));
     }
     onShownChanged: index = 0
 

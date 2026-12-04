@@ -95,6 +95,9 @@ void draw(QPainter &p, const QString &n, const QColor &c)
 		p.setBrush(c);
 		for (int i = 0; i < 3; i++)
 			p.drawEllipse(QPointF(5.5 + 6.5 * i, 12), 1.9, 1.9);
+	} else if (n == QLatin1String("workspaces")) { // four tiles: the workspace switch folded to its smallest (W1)
+		for (int i = 0; i < 4; i++)
+			p.drawRoundedRect(QRectF(4.5 + 8.5 * (i % 2), 4.5 + 8.5 * (i / 2), 6.5, 6.5), 1.5, 1.5);
 	} else if (n == QLatin1String("sliders")) {
 		for (int i = 0; i < 3; i++) {
 			const double y = 6.5 + 5.5 * i;

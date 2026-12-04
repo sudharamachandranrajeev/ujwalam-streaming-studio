@@ -2,7 +2,8 @@
 // The workspace switch (D477, W1.1): Streaming, Creation and Socials, as three buttons in the On Air bar. The chosen one is
 // filled. Switching is a window choice only (Store.setWorkspace): it never reaches the host, the outputs or a task, so it is
 // safe while live. When the bar has too little room for three buttons, they fold into one button that shows the current
-// workspace and opens a menu with the three (the bar decides: `collapsed`).
+// workspace and opens a menu with the three (the bar decides: `collapsed`). With even less room (a small window while live,
+// when the task and live chips take the bar) the folded button shows a tiles icon alone; its tip names the workspace (`tight`).
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -11,11 +12,13 @@ Item {
     id: tabs
     required property var store
     property bool collapsed: false
+    property bool tight: false
     readonly property string current: store.workspace
     // The room the three buttons need, measured even while they are folded (the bar compares it with the room it has).
     readonly property real fullWidth: row.implicitWidth
-    readonly property real foldedWidth: foldBtn.implicitWidth
-    implicitWidth: collapsed ? foldedWidth : fullWidth
+    // The folded button with its label; the icon-only form is a square of its height.
+    readonly property real foldedWidth: foldMeasure.implicitWidth
+    implicitWidth: !collapsed ? fullWidth : tight ? foldBtn.implicitHeight : foldedWidth
     implicitHeight: 30
     width: implicitWidth
     height: implicitHeight
@@ -29,7 +32,7 @@ Item {
 
     // ---- probe (tests): workspace-tab:<id> clicks a tab (or the folded menu's row) ----
     function probe() {
-        return { current: current, collapsed: collapsed, fullWidth: fullWidth, foldedWidth: foldedWidth, menuOpen: foldMenu.opened,
+        return { current: current, collapsed: collapsed, tight: tight, width: width, fullWidth: fullWidth, foldedWidth: foldedWidth, menuOpen: foldMenu.opened,
                  tabs: spaces.map(s => ({ id: s.id, text: s.text, tip: s.tip, active: s.id === current })), menu: foldMenu.items() }
     }
     function pick(id) { return store.setWorkspace(id) }
@@ -52,6 +55,14 @@ Item {
             }
         }
     }
+    // Measures the labelled folded button, whichever form shows (never drawn).
+    UButton {
+        id: foldMeasure
+        visible: false
+        implicitHeight: 30
+        text: tabs.textOf(tabs.current)
+        kind: "primary"
+    }
     UButton {
         id: foldBtn
         objectName: "workspaceFold"
@@ -59,7 +70,9 @@ Item {
         implicitHeight: 30
         text: tabs.textOf(tabs.current)
         kind: "primary"
-        tip: "Switch workspace: Streaming, Creation or Socials."
+        iconName: tabs.tight ? "workspaces" : ""
+        iconOnly: tabs.tight
+        tip: (tabs.tight ? "Workspace: " + tabs.textOf(tabs.current) + ". " : "") + "Switch workspace: Streaming, Creation or Socials."
         focusPolicy: Qt.NoFocus
         onClicked: foldMenu.popup(foldBtn, 0, foldBtn.height + 4)
         UMenu {

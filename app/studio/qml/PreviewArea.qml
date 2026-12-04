@@ -22,6 +22,8 @@ Item {
         target: area.store
         function onHostRestarted() { prevH.reembed(); prevV.reembed() }
     }
+    // Probe (tests): each native preview's state and counters (W1 review: hidden off Streaming, embedded on return).
+    function probe() { return { h: prevH.probe(), v: prevV.probe() } }
 
     Repeater {
         model: [

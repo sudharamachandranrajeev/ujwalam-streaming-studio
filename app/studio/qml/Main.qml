@@ -61,6 +61,7 @@ ApplicationWindow {
         s.workspace = studioStore.workspace; // D477 (W1): the page shown, the switch, and each page's own probe (null until first shown)
         s.workspaceTabs = bar.workspaceProbe();
         s.streamingShown = scenes.visible && layers.visible && side.visible && stats.visible && previews.visible && mixer.visible;
+        s.previewViews = previews.probe();
         s.workspacePages = { creation: null, socials: null };
         try { // a page's probe that throws must not blank the whole state
             if (creationLoader.item) s.workspacePages.creation = creationLoader.item.probe();
@@ -135,6 +136,14 @@ ApplicationWindow {
         if (String(action).startsWith("tray:")) return trayFlow.probeAction(String(action));
         if (String(action).startsWith("workspace:")) return studioStore.setWorkspace(String(action).slice(10));
         if (String(action).startsWith("workspace-tab:")) return bar.workspacePick(String(action).slice(14)); // the switch's own click
+        // W1 review: the window resized (window-size:<w>x<h>) and the host restarted (the store's own signal), to test the previews.
+        if (String(action).startsWith("window-size:")) {
+            const wh = String(action).slice(12).split("x").map(Number);
+            if (!(wh[0] >= 640 && wh[1] >= 400)) return false;
+            win.width = wh[0]; win.height = wh[1];
+            return true;
+        }
+        if (action === "host-restarted") { studioStore.hostRestarted(); return true }
         if (String(action).startsWith("creation-")) { if (!creationLoader.item) return false; return creationLoader.item.probeAction(String(action)) }
         if (String(action).startsWith("socials-")) { if (!socialsLoader.item) return false; return socialsLoader.item.probeAction(String(action)) }
         if (String(action).startsWith("tasks:")) return taskCenter.probeAction(String(action));
@@ -358,6 +367,7 @@ ApplicationWindow {
         id: creationLoader
         objectName: "creationPage"
         active: win.visited.creation === true
+        asynchronous: true // made in small steps between frames on its first visit, so the switch does not hitch (W1 review)
         visible: win.workspace === "creation"
         anchors { left: parent.left; right: parent.right; top: alerts.bottom; bottom: statusLine.top; margins: win.pad; bottomMargin: Theme.sp.xs }
         sourceComponent: CreationPage {
@@ -372,12 +382,13 @@ ApplicationWindow {
         id: socialsLoader
         objectName: "socialsPage"
         active: win.visited.socials === true
+        asynchronous: true
         visible: win.workspace === "socials"
         anchors { left: parent.left; right: parent.right; top: alerts.bottom; bottom: statusLine.top; margins: win.pad; bottomMargin: Theme.sp.xs }
         sourceComponent: SocialsPage {
             store: studioStore
             scheduleCenter: win.scheduleCenterItem()
-            windows: ({ growth: growthDlg })
+            windows: ({ growth: growthDlg, posts: postsDlg, youtube: ytWin })
             active: win.workspace === "socials"
         }
     }
@@ -513,12 +524,15 @@ ApplicationWindow {
         onActivated: guide.openHelp("")
     }
     // Workspace keys (D477): Ctrl+Alt+1/2/3. Ctrl+1..9 are the scene keys (flag scene-hotkeys), so these use Alt too.
+    // Off while a text box has the focus (W1 review): on German, Polish or French keyboards AltGr is Ctrl+Alt, so AltGr+2
+    // and AltGr+3 type ² and ³ (or @ and #); the key then goes to the text box instead of switching the workspace.
     Instantiator {
         model: studioStore.workspaceIds
         delegate: Shortcut {
             required property int index
             required property string modelData
             sequence: "Ctrl+Alt+" + (index + 1)
+            enabled: !win.typing
             onActivated: studioStore.setWorkspace(modelData)
         }
     }

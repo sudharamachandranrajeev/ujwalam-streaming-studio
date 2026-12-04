@@ -213,6 +213,8 @@ public:
 	QString message() const { return message_; }
 	bool embedded() const { return embedded_; }
 	Q_INVOKABLE void reembed();
+	// Tests: the native window's state and counters (preview.open calls, shows while this item was hidden).
+	Q_INVOKABLE QVariantMap probe() const;
 
 signals:
 	void canvasChanged();
@@ -228,9 +230,12 @@ private:
 	void place();
 	void embed();
 	void setMessage(const QString &m);
+	void showSurface(bool on);
 	QString canvas_;
 	QString message_;
-	bool embedded_ = false, busy_ = false, again_ = false;
+	// pending_: an embedding was asked for while this item was hidden (another workspace); done when it shows again.
+	bool embedded_ = false, busy_ = false, again_ = false, pending_ = false;
+	int opens_ = 0, opensHidden_ = 0, shownHidden_ = 0;
 	QRect placed_;
 	QSize sent_;
 	QPointer<PreviewSurface> surface_;

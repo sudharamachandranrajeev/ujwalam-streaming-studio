@@ -83,6 +83,7 @@ Rectangle {
         x: brand.visible ? brand.x + brand.implicitWidth + Theme.sp.l : Theme.sp.l
         anchors.verticalCenter: parent.verticalCenter
         collapsed: chips.x - x - Theme.sp.l < fullWidth
+        tight: chips.x - x - Theme.sp.l < foldedWidth
     }
     Text {
         id: sceneName

@@ -103,7 +103,9 @@ Button {
             Canvas { // the premium crown (plan: viewBox 36 by 24, 23 px wide), drawn once
                 id: crown
                 visible: b.look === "premium"
-                width: visible ? 17 : 0
+                // Not `visible ? 17 : 0`: `visible` reads false inside a hidden parent, so a hidden button measured narrower
+                // than a shown one, and a bar that folds on that width (the workspace switch, W1) flipped without end.
+                width: b.look === "premium" ? 17 : 0
                 height: 12
                 anchors.verticalCenter: parent.verticalCenter
                 onPaint: {

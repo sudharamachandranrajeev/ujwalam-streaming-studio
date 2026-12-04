@@ -28,6 +28,9 @@
 #include <QMouseEvent>
 #include <QSGRendererInterface>
 #include <QWheelEvent>
+#include <QKeySequence>
+#include <QUrl>
+#include <qpa/qwindowsysteminterface.h>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QPointer>
@@ -456,6 +459,33 @@ bool QmlStudio::probeAction(const QString &action)
 		const qsizetype eq = action.indexOf(QLatin1Char('='));
 		QObject *t = eq > 5 ? findNamed(win_, action.mid(5, eq - 5)) : nullptr;
 		return t && t->property("enabled").toBool() && t->setProperty("text", action.mid(eq + 1));
+	}
+	if (action.startsWith(QStringLiteral("chord:"))) {
+		// chord:<keys>[:<text, percent-encoded>[:<objectName>]]: a key combination as the keyboard sends it. The window's
+		// shortcuts (Shortcut items) get it first, through the same shortcut map a real key press goes through; if none
+		// takes it, the key press with its text goes to the focused item. <objectName> gets the focus first. Models AltGr
+		// on German, Polish or French keyboards: Ctrl+Alt+2 with the text "²" (W1 review).
+		const QStringList p = action.split(QLatin1Char(':'));
+		const QKeySequence ks = QKeySequence::fromString(p.value(1), QKeySequence::PortableText);
+		if (!win_ || ks.isEmpty())
+			return false;
+		const QString text = QUrl::fromPercentEncoding(p.value(2).toUtf8());
+		if (!p.value(3).isEmpty()) {
+			auto *item = qobject_cast<QQuickItem *>(findNamed(win_, p.mid(3).join(QLatin1Char(':'))));
+			if (!item || !item->isVisible() || !item->isEnabled())
+				return false;
+			win_->requestActivate();
+			QCoreApplication::processEvents();
+			item->forceActiveFocus();
+		}
+		const QKeyCombination kc = ks[0];
+		if (QWindowSystemInterface::handleShortcutEvent(win_, 0, int(kc.key()), kc.keyboardModifiers(), 0, 0, 0, text))
+			return true;
+		for (QEvent::Type t : {QEvent::KeyPress, QEvent::KeyRelease}) {
+			QKeyEvent ev(t, int(kc.key()), kc.keyboardModifiers(), text);
+			QCoreApplication::sendEvent(win_, &ev);
+		}
+		return true;
 	}
 	if (action.startsWith(QStringLiteral("wheel:"))) { // wheel:<notches>:<focus|nofocus>:<objectName>: mouse wheel over its centre
 		const QStringList p = action.split(QLatin1Char(':'));

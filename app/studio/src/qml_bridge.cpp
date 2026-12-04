@@ -613,6 +613,10 @@ void PreviewView::itemChange(ItemChange change, const ItemChangeData &value)
 		place();
 	} else if (change == ItemVisibleHasChanged) {
 		place();
+		// Back on Streaming (W1 review): an embedding that was skipped or failed while hidden (a resize, a start on another
+		// workspace, a host restart) is done now, not only after the next resize.
+		if (isVisible() && (!embedded_ || pending_))
+			schedule();
 	} else if (change == ItemDevicePixelRatioHasChanged) {
 		// Moved to a display with another scale (Codex review of Q2): the same logical rectangle is a new pixel size,
 		// so embed() sends preview.open again (it compares the pixel size it last sent).
@@ -633,7 +637,26 @@ void PreviewView::place()
 		schedule();
 	}
 	if (surface_->isVisible() != show)
-		surface_->setVisible(show);
+		showSurface(show);
+}
+
+// Every show or hide of the native window goes through here, so the probe can count one that happened while this item was
+// hidden (W1 review: a preview flashing over the Creation or Socials page).
+void PreviewView::showSurface(bool on)
+{
+	if (!surface_)
+		return;
+	if (on && !isVisible())
+		shownHidden_++;
+	surface_->setVisible(on);
+}
+
+QVariantMap PreviewView::probe() const
+{
+	return {{QStringLiteral("canvas"), canvas_}, {QStringLiteral("visible"), isVisible()}, {QStringLiteral("embedded"), embedded_},
+		{QStringLiteral("pending"), pending_}, {QStringLiteral("surfaceShown"), surface_ ? surface_->isVisible() : false},
+		{QStringLiteral("opens"), opens_}, {QStringLiteral("opensHidden"), opensHidden_}, {QStringLiteral("shownHidden"), shownHidden_},
+		{QStringLiteral("message"), message_}};
 }
 
 void PreviewView::schedule() { debounce_.start(); }
@@ -653,16 +676,23 @@ void PreviewView::embed()
 		again_ = true;
 		return;
 	}
+	if (!isVisible()) {
+		// Hidden (another workspace, W1): no preview.open and no native window over the page; it waits until shown again.
+		again_ = false;
+		pending_ = true;
+		return;
+	}
+	pending_ = false;
 	const qreal dpr = window()->devicePixelRatio();
 	const int w = (int)std::lround(width() * dpr), h = (int)std::lround(height() * dpr);
 	if (w < 160 || h < 90) {
-		surface_->setVisible(false);
+		showSurface(false);
 		return setMessage(QStringLiteral("Make this area larger to show the preview."));
 	}
 	if (embedded_ && sent_ == QSize(w, h))
 		return; // placed again, same size: the host's window moved with its parent
 	surface_->setGeometry(placed_);
-	surface_->setVisible(true); // the host refuses a parent that is not a real window yet
+	showSurface(true); // the host refuses a parent that is not a real window yet
 	QJsonObject p;
 	p.insert(QStringLiteral("canvas"), canvas_);
 	p.insert(QStringLiteral("parent"), QString::number((qulonglong)surface_->winId()));
@@ -671,6 +701,9 @@ void PreviewView::embed()
 	p.insert(QStringLiteral("width"), w);
 	p.insert(QStringLiteral("height"), h);
 	busy_ = true;
+	opens_++;
+	if (!isVisible())
+		opensHidden_++;
 	QPointer<PreviewView> self(this);
 	g_api->host(QStringLiteral("preview.open"), p, [self, w, h](bool ok, const QJsonObject &b, const QString &err) {
 		if (!self)
@@ -682,7 +715,7 @@ void PreviewView::embed()
 			if (was)
 				emit self->embeddedChanged();
 			if (self->surface_)
-				self->surface_->setVisible(false);
+				self->showSurface(false);
 			const QString detail = b.value(QStringLiteral("detail")).toString();
 			self->setMessage(QStringLiteral("No preview here: ") + (detail.isEmpty() ? err : detail));
 			// The host may still be starting or loading the project (no canvas yet): try again (D280).

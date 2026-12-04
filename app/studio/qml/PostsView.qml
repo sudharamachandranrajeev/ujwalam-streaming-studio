@@ -77,6 +77,13 @@ Item {
         return true;
     }
     onClosed: gen++
+    // The Socials page shown again (W1 review): read the list again but keep the selected clip and the text boxes as typed
+    // (show() would clear both). Answers still on their way stay valid (gen is not changed).
+    function resume() {
+        if (!hosted) return show();
+        reload("", false, true);
+        return true;
+    }
 
     function loadGrowth() {
         const g = gen;
@@ -113,7 +120,8 @@ Item {
     // `said`: the outcome of the action that asked for the reload; it stays on the info line (render would replace it).
     // `release`: the upload or check keeps `busy` until the package's new status is read (else Upload is enabled again
     // on the old "approved" status for a moment).
-    function reload(said, release) {
+    // `keepForm`: the text boxes keep what is typed in them (resume); else they are filled from the package again.
+    function reload(said, release, keepForm) {
         const g = gen;
         Api.get("ui/api/posts", (ok, r, err) => {
             if (release) busy = false;
@@ -122,17 +130,17 @@ Item {
             const q = r.queue;
             queueInfo = !q ? "" : "Upload queue: " + (q.queued || 0) + " waiting, " + (q.uploading || 0) + " uploading, " + (q.done || 0) + " done, "
                                  + (q.failed || 0) + " failed. " + (q.message || "");
-            render(r.posts || []);
+            render(r.posts || [], keepForm === true);
             if (said) info = said;
         });
     }
-    function render(list) {
+    function render(list, keepForm) {
         const keep = selected;
         posts = list;
         if (post === null) selected = "";
         info = posts.length === 0 ? "No packages yet. Make them with services/posting/cli.mjs after a stream."
              : posts.length + " package(s). Private drafts only; approving marks a package. Upload to YouTube is separate (Upload now).";
-        if (selected === keep && post !== null) fillForm();
+        if (selected === keep && post !== null && !keepForm) fillForm();
     }
     function flagged(p) { return (p.limits && p.limits.ok === false) || (p.unresolved || []).length > 0 }
     function rowText(p) {
