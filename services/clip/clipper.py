@@ -894,6 +894,7 @@ def cmd_live_review(a):
                               **({"outSec": out_sec} if out_sec is not None else {}),
                               "sourceAudioTracks": sinfo.get("audio_tracks"),
                               **({"loudness": lo["loudness"]} if lo.get("loudness") else {}),
+                              **({"smoothSlowMotion": lo["smoothSlowMotion"]} if lo.get("smoothSlowMotion") else {}),
                               **({"thumbnail": True} if thumb and pieces_path and by_id[lid].get("kind") == "canvas" else {})})
                 if by_id[lid].get("kind") == "canvas" and hook.get("score") is None:
                     hook = _hook_score(ffmpeg, wd, name, m if pieces_path else dict(m, pieces=[
@@ -1216,6 +1217,27 @@ def _render_job(mk_argv, encoder, wd, part, what):
     return r, encoder
 
 
+def _render_smooth(ffmpeg, src, pieces, frame, wd, mk_argv, encoder, part, what, layout=None):
+    """D476: _render_job with the slowed spans made smooth first (clip_slowmo.smooth_prepare: motion interpolation with
+    a shutter blur instead of repeated frames). mk_argv(encoder, smooth) -> argv. A render that fails with the smooth
+    spans is made once more without them (today's path), and the record says so. -> (CompletedProcess, encoder,
+    record for render.json or None). The span files go on every path."""
+    try:
+        spans, srec = slowmo.smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=layout)
+        r, enc = _render_job(lambda e: mk_argv(e, spans or None), encoder, wd, part, what)
+        if r.returncode != 0 and spans:
+            eprint(f"{what}: the render with smooth slow motion did not finish; trying again with frames repeated")
+            srec = slowmo.smooth_failed(srec, r.stderr or "")
+            try:
+                os.remove(os.path.join(wd, part))
+            except OSError:
+                pass
+            r, enc = _render_job(lambda e: mk_argv(e, None), encoder, wd, part, what)
+        return r, enc, srec
+    finally:
+        slowmo.smooth_cleanup(wd)
+
+
 def _loud_plan(wd, mk_gain, tgt, parts=None):
     """D440: (gain dB or None, record) for one render from the audio-only pre-pass (clip_loudness.plan). mk_gain(gain)
     -> the render argv; parts: [(argv builder(gain), seconds)] instead (the long video's batches). Never raises: a
@@ -1251,13 +1273,16 @@ def _render_pieces(ffmpeg, src, pieces, frame, encoder, wd, lid, sinfo, fade_ms,
     start frame and the RP4 title card -> '<layout>.mp4'."""
     import clip_montage as mont  # noqa: PLC0415
     name = f"{lid}.mp4"
-    def mk(enc, gain=None):
+    def mk(enc, gain=None, smooth=None):
         return mont.render_argv(ffmpeg, src, pieces, frame, rnd.ENCODERS[enc], rnd.AUDIO, fade_ms, name + ".part",
                                 audio_tracks=max(1, int(sinfo.get("audio_tracks") or 1)) if sinfo.get("has_audio") else 0,
                                 max_sec=max_sec, captions=ass, fontsdir=fdir, transition=transition, thumbnail=thumbnail,
-                                title=title, music=music, zoom=zoom, lut=lut, gain_db=gain, realism=realism)
+                                title=title, music=music, zoom=zoom, lut=lut, gain_db=gain, realism=realism, smooth=smooth)
     gain, lrec = _loud_plan(wd, lambda g: mk(encoder, g), loud) if sinfo.get("has_audio") else (None, None)  # D440
-    r, _ = _render_job(lambda enc: mk(enc, gain), encoder, wd, name + ".part", f"render {lid}")
+    r, _, srec = _render_smooth(ffmpeg, src, pieces, frame, wd, lambda enc, sm: mk(enc, gain, sm), encoder,
+                                name + ".part", f"render {lid}")
+    if loud_out is not None and srec:
+        loud_out["smoothSlowMotion"] = srec
     if r.returncode != 0:
         try:
             os.remove(os.path.join(wd, name + ".part"))
@@ -1444,11 +1469,12 @@ def _long_video_steps(a, lv, out):
     grade = None if realism else (theme["grade"] if theme else None)
     # D476: no theme music loop (a made-here synth bed): the long video keeps the game sound only
     gain, lrec = _loud_plan(wd, None, _loud_target(data_dir), parts=audio_parts(None))
+    smooth_recs = []  # D476: one smooth slow-motion record per batch with a slow moment
     ok, expected, err = lv.render(ffmpeg, rec, segs, frame, enc0, wd, tracks,
                                   int(mcfg["audioFadeMs"]), tr, cfg["batchPieces"], _render_job, rnd.run_tool,
                                   rnd.ENCODERS, rnd.AUDIO, overlay=overlay if ctx else None,
                                   overlay_failed=overlay_failed, gain_db=gain, music=None,
-                                  grade=grade, realism=realism,
+                                  grade=grade, realism=realism, smooth_out=smooth_recs,
                                   # D442: one line per finished batch (total 0 = unknown): the studio's pause point
                                   on_part=lambda n: (progress_line("long", n, 0, f"part {n} done"), safepoint_line("long", n)),
                                   part_ok=lambda pth: _has_duration(ffprobe, pth))
@@ -1483,6 +1509,7 @@ def _long_video_steps(a, lv, out):
                    "realism": rlrec,  # D459
                    "slowMotion": [{"start": g["start"], "at": g["ramp"]["at"], "factor": g["ramp"]["factor"]}
                                   for g in segs if g.get("ramp")],
+                   **({"smoothSlowMotion": smooth_recs} if smooth_recs else {}),  # D476
                    "files": files, "errors": errors}]})
     if ok:  # 6h D1 (D466): the used-footage ledger, from the same segments that were rendered
         _footage_record(a, lv.SUBDIR, out, {"recording": os.path.basename(rec), "clips": [
@@ -2227,12 +2254,13 @@ def cmd_montage(a):
         mus, murec = _music(wd, m["pieces"], xd, tirec, exr, cid, os.path.basename(vrec), pk=pk, mplan=mplan,
                             ffmpeg=ffmpeg, src=vrec)  # RP3/FX4, D437
         mus, sfxrec = _with_sfx(wd, exr, tr, m["pieces"], xd, pk, mus)  # FX3
-        def mk(enc, m=m, ass=ass, fdir=fdir, tr=tr, thumb=thumb, ttl=ttl, mus=mus, typ=typ, gain=None, lut=lut, realism=realism):
+        def mk(enc, m=m, ass=ass, fdir=fdir, tr=tr, thumb=thumb, ttl=ttl, mus=mus, typ=typ, gain=None, lut=lut, realism=realism,
+               smooth=None):
             return mont.render_argv(ffmpeg, vrec, m["pieces"], frame, rnd.ENCODERS[enc], rnd.AUDIO,
                                     int(cfg["audioFadeMs"]), "montage-v.mp4.part",
                                     audio_tracks=max(1, vinfo["audio_tracks"]), max_sec=lim[typ]["maxSec"], captions=ass,
                                     fontsdir=fdir, transition=tr, thumbnail=thumb, title=ttl, music=mus, zoom=zoom, lut=lut,
-                                    gain_db=gain, realism=realism)
+                                    gain_db=gain, realism=realism, smooth=smooth)
         if os.path.isfile(done):
             # Codex verify (D411): a finished file with no stored row (the run stopped between the file and its row)
             # is never kept with guessed decisions: it is rendered again with this run's decisions
@@ -2243,8 +2271,9 @@ def cmd_montage(a):
         # leaves an old row next to a new file
         _write_render(rows + [x for x in old_rows if x.get("id") != cid and x.get("id") not in {y["id"] for y in rows}])
         gain, lrec = _loud_plan(wd, lambda g, mk=mk: mk(encoder, gain=g), ex.get("loud"))  # D440 audio-only pre-pass
-        r, _ = _render_job(lambda enc, mk=mk, gain=gain: mk(enc, gain=gain), encoder, wd, "montage-v.mp4.part",
-                           f"montage {cid}")
+        r, _, smrec = _render_smooth(ffmpeg, vrec, m["pieces"], frame, wd,
+                                     lambda enc, sm, mk=mk, gain=gain: mk(enc, gain=gain, smooth=sm), encoder,
+                                     "montage-v.mp4.part", f"montage {cid}")  # D476: smooth slow motion
         _drop_fonts(wd)
         rti.cleanup(wd)
         rmu.cleanup(wd)
@@ -2285,6 +2314,7 @@ def cmd_montage(a):
                      "transition": dict(tr, joinSec=xd) if xd else None, "thumbnail": trec, "title": tirec, "music": murec,
                      "musicNote": _music_note(exr, pk, murec),
                      "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "slowMotion": m.get("slowMotion"), "loudness": lrec,
+                     **({"smoothSlowMotion": smrec} if smrec else {}),  # D476
                      "pieces": m["pieces"], "part": m.get("part"), "parts": m.get("parts"),
                      # the overlaps of a cross fade can take a reel planned at its shortest length below it
                      "trimmed": m.get("trimmed"), "belowMin": m.get("belowMin") or (out_sec < lim[typ]["minSec"]) or None, "kills": m.get("kills"), "streakKills": m.get("streakKills"),

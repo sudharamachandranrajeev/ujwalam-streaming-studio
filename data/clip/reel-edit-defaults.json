@@ -1,5 +1,5 @@
 {
-  "$comment": "D459 (user 2026-11-29): what every edit type gets when the user saved nothing in Settings > Clips: a realism look drawn at random from the natural looks, and one slow-motion moment on the first kill. Read by services/clip/clip_realism.py, services/clip/clip_slowmo.py and services/studio-ui/user-settings.mjs (one source). types: the edit types (live clips are reels). realismLooks: the value of one type in clips.realismLooks.byType. slowMotion: on, factor (playback speed of the slow part; factorRange is what the user may pick), sec (how long the slow part lasts in source seconds; then the piece catches up at catchUp x and keeps its length), preset (the registry preset whose catch-up and sound handling are used). longMaxPerVideo: at most this many slow moments in one long video (the first kill of the best segments). countdown has no slow motion of its own: its entries are finished reels that already carry their own type's slow motion (D459).",
+  "$comment": "D459 (user 2026-11-29): what every edit type gets when the user saved nothing in Settings > Clips: a realism look drawn at random from the natural looks, and one slow-motion moment on the first kill. Read by services/clip/clip_realism.py, services/clip/clip_slowmo.py and services/studio-ui/user-settings.mjs (one source). types: the edit types (live clips are reels). realismLooks: the value of one type in clips.realismLooks.byType. slowMotion: on, factor (playback speed of the slow part; factorRange is what the user may pick), sec (how long the slow part lasts in source seconds; then the piece catches up at catchUp x and keeps its length), preset (the registry preset whose catch-up and sound handling are used). longMaxPerVideo: at most this many slow moments in one long video (the first kill of the best segments). smooth (D476, user 2026-12-03 \"the slow motion right now looks like stuttering\"): the slowed part is made by motion interpolation with a shutter blur instead of repeated frames (services/clip/clip_slowmo.py smooth_*): on, backend (minterpolate; one function to swap), minterpolate options, oversample (frames made per output frame, 1-4), blur (0-1, the share of them blended: 0.75 of 4 = 3 frames), maxSourceSecPerClip (slowed source seconds made smooth per render, key moments first: it bounds render time), timeoutSec (one span's pre-pass limit; over it or on any failure the span keeps the repeated frames and render.json says why). countdown has no slow motion of its own: its entries are finished reels that already carry their own type's slow motion (D459).",
   "version": "1.0.0",
   "status": "proposed",
   "checked": "2026-11-29",
@@ -15,6 +15,15 @@
     "catchUp": 2.0,
     "audio": "sync",
     "preset": "speed-ramp-kill-slowmo",
-    "longMaxPerVideo": 6
+    "longMaxPerVideo": 6,
+    "smooth": {
+      "on": true,
+      "backend": "minterpolate",
+      "minterpolate": "mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+      "oversample": 4,
+      "blur": 0.75,
+      "maxSourceSecPerClip": 1.0,
+      "timeoutSec": 600
+    }
   }
 }

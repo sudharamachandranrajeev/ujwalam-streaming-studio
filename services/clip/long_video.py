@@ -25,6 +25,7 @@ import os
 import shutil
 
 import clip_montage as mont
+import clip_slowmo as slowmo
 from clip_common import CLIP_DATA, flag_on, load_json
 
 CONFIG_FILE = os.path.join(CLIP_DATA, "long-video.json")
@@ -294,7 +295,7 @@ def clear_attempts(wd):
 
 def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, batch_pieces, render_job, run_tool, encoders,
            audio, overlay=None, overlay_failed=None, gain_db=None, music=None, grade=None, on_part=None, part_ok=None,
-           realism=None):
+           realism=None, smooth_out=None):
     """Renders the segments into wd/long-h.mp4. render_job(mk_argv, encoder, wd, part, what) -> (CompletedProcess,
     encoder) (clipper._render_job: stall watch, CPU retry). The parts and their list live in a per-attempt folder that
     is removed in finally (and by the next start, after a kill). overlay (LV1a/LV1b, D421/D422): overlay(chunk, first
@@ -305,7 +306,8 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
     (1-based) is saved with its manifest (never for a batch made without its overlay); the studio may pause there.
     realism (D459): a clip_realism.filter_graph fragment, once per batch on its joined picture (the same look and grain
     seed in every batch); the caller leaves grade out when it is set (one grade only). A segment's "ramp" (plan_ramps)
-    is rendered unless the batch burns captions.
+    is rendered unless the batch burns captions. smooth_out (D476): a list told one clip_slowmo smooth record per batch
+    with slowed spans (the spans made smooth, or why one kept its repeated frames).
     -> (ok, expected seconds, error or None)."""
     clear_attempts(wd)
     # D442 resume: the parts live in a fixed folder (not an attempt folder), each with the key of its inputs, so a run
@@ -333,18 +335,32 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
 
             drop_part(adir, name)  # Codex review: the manifest and the old media go before this batch is made again
 
-            def mk(enc, pieces=pieces, name=name, ov=ov, bed=bed):
+            # D476: the batch's slow moments made smooth first (motion interpolation, shutter blur); a failure keeps
+            # today's repeated frames (recorded in smooth_out)
+            spans, srec = slowmo.smooth_prepare(ffmpeg, src, pieces, frame, adir, tag=f"{i:03d}-")
+
+            def mk(enc, pieces=pieces, name=name, ov=ov, bed=bed, spans=spans):
                 return mont.render_argv(ffmpeg, src, pieces, frame, encoders[enc], PART_AUDIO, fade_ms, name + ".part",
                                         audio_tracks=audio_tracks, transition=tr, captions=ov.get("ass"),
                                         fontsdir=ov.get("fontsdir"), fx=ov.get("fx"), gain_db=gain_db, music=bed, grade=grade,
-                                        container=PART_CONTAINER, realism=realism)
-            r, encoder = render_job(mk, encoder, adir, name + ".part", f"long video part {i + 1}")
+                                        container=PART_CONTAINER, realism=realism, smooth=spans or None)
+            try:
+                r, encoder = render_job(mk, encoder, adir, name + ".part", f"long video part {i + 1}")
+                if r.returncode != 0 and spans:
+                    srec = slowmo.smooth_failed(srec, r.stderr or "")
+                    spans = None
+                    r, encoder = render_job(lambda enc, mk=mk: mk(enc, spans=None), encoder, adir, name + ".part",
+                                            f"long video part {i + 1} with frames repeated")
+            finally:
+                slowmo.smooth_cleanup(adir)
+            if srec and smooth_out is not None:
+                smooth_out.append(dict(srec, batch=i + 1))
             fallback = ov.get("degraded") is True  # Codex round 2: the overlay's preparation failed in part
             if r.returncode != 0 and (ov.get("ass") or ov.get("fx")):
                 fallback = True  # Codex review: a batch made without its overlay is never kept for a resume
                 if overlay_failed:
                     overlay_failed(i, r.stderr)
-                r, encoder = render_job(lambda enc, mk=mk: mk(enc, ov={}), encoder, adir, name + ".part",
+                r, encoder = render_job(lambda enc, mk=mk: mk(enc, ov={}, spans=None), encoder, adir, name + ".part",
                                         f"long video part {i + 1} without captions")
             if r.returncode != 0:
                 finished = True

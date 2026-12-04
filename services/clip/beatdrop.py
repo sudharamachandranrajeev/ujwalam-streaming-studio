@@ -870,13 +870,14 @@ def render_pieces(pl):
 
 
 def render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, music_wav, out_name, lut=None, audio_tracks=1,
-                threads=4, fx=True, titles=None, layout=None, realism=None):
+                threads=4, fx=True, titles=None, layout=None, realism=None, smooth=None):
     """The one ffmpeg run of a plan: clip_montage.render_argv with beat-locked pieces, the bed (no sidechain: the game
     is ducked per piece), the BD4 effects graph and the style's LUT (bloom-grade, lut3d once). One audio encode.
     titles: beatdrop_titles.prepare() dict (BD5), burned by libass after the effects (render_argv title=).
     layout (BD7): the V cut's per-piece framing (clip_montage.render_argv layout=); frame is then the V frame.
     realism (D459): a clip_realism.filter_graph fragment for this frame, once on the joined picture before the effects;
-    it replaces the style's LUT (lut is then left out)."""
+    it replaces the style's LUT (lut is then left out).
+    smooth (D476): clip_slowmo.smooth_prepare spans (the slowed pieces made smooth); None = repeated frames as before."""
     import clip_montage as mont  # noqa: PLC0415
     graph = bfx.graph(pl["effects"], frame, pl["fps"]) if fx else None
     bloom = next((e for e in pl["effects"] if e["fn"] == "bloom-grade"), None)
@@ -884,7 +885,26 @@ def render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, music_wav, out
     music = {"file": music_wav, "duck": None} if music_wav else None
     return mont.render_argv(ffmpeg, src, render_pieces(pl), frame, encoder_args, audio_args, 8, out_name,
                             threads=threads, audio_tracks=audio_tracks, max_sec=pl["total"], music=music, fx=graph,
-                            lut=use_lut, title=titles, layout=layout, realism=realism)
+                            lut=use_lut, title=titles, layout=layout, realism=realism, smooth=smooth)
+
+
+def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, part_name, wd, spans, res, rec_key,
+                       argv_key, on, poll_sec, **kw):
+    """D476: one BeatDrop cut rendered with its smooth slow-motion spans; a render that fails with them (not stopped
+    for air) is made once more with repeated frames, as before, and res[rec_key] says why. -> CompletedProcess."""
+    import clip_slowmo as slowmo  # noqa: PLC0415
+    from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    for sm in ([spans, None] if spans else [None]):
+        argv = graph_from_file(render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, part_name,
+                                           smooth=sm, **kw), wd)
+        res[argv_key] = argv
+        r = run_tool(argv, cwd=wd, watch=part_name, stall_sec=300, stop=on, poll_sec=poll_sec)
+        if r.returncode in (0, STOPPED_RC) or not sm:
+            return r
+        print("beatdrop: the render with smooth slow motion failed; made again with frames repeated", file=sys.stderr)
+        res[rec_key] = slowmo.smooth_failed(res.get(rec_key), r.stderr or "")
+        _drop(os.path.join(wd, part_name))
+    return r
 
 
 def graph_from_file(argv, wd):
@@ -1596,6 +1616,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         res["vpart"] = vpart
     wav = lut = r = None
     import clip_realism as rreal  # noqa: PLC0415
+    import clip_slowmo as slowmo  # noqa: PLC0415
     realism = vrealism = None
     try:  # Codex BD5 review: the music bed, LUT, graph and title files go on any error before or during the render
         wav = music_bed(wd, pl, song["path"], song["root"], cfg) if song else None  # D476: a retake may have none
@@ -1612,11 +1633,12 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             rstyle.write_lut(os.path.join(wd, lut), style["colour"], style["colour"]["strength"], ref)
         titles = bt.prepare(wd, pl, frame, cfg, game) if titles_on else None
         if not on():
-            argv = render_argv(pl, ffmpeg, recording, frame, encoder_args, audio_args, wav, name + ".part",
-                               lut=lut, audio_tracks=audio_tracks, titles=titles, realism=realism)
-            argv = graph_from_file(argv, wd)
-            res["argv"] = argv
-            r = run_tool(argv, cwd=wd, watch=name + ".part", stall_sec=300, stop=on, poll_sec=poll_sec)
+            # D476: the slowed pieces (ragdoll ramps first, then the calm slowed pieces) made smooth first
+            spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, recording, render_pieces(pl), frame, wd,
+                                                                   stop=on, tag="h-")
+            r = _render_smooth_run(pl, ffmpeg, recording, frame, encoder_args, audio_args, wav, name + ".part", wd,
+                                   spans, res, "smoothSlowMotion", "argv", on, poll_sec, lut=lut,
+                                   audio_tracks=audio_tracks, titles=titles, realism=realism)
             res["returncode"], res["stderr"] = r.returncode, (r.stderr or "")[-400:]
         if vertical and r is not None and r.returncode == 0 and os.path.isfile(part) and not on():
             # BD7: the V cut of the same plan: same bed, LUT and effects; titles laid out for the V frame
@@ -1627,14 +1649,15 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
                 # R1 phase 6b (D455): no letterbox in the V file: its bars would sit at the top and bottom of the 9:16
                 # frame, over the V canvas design, not on the picture
                 vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
-                argv = render_argv(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
-                                   vname + ".part", lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt,
-                                   realism=vrealism)  # D476: the V canvas recording is already 9:16, no layout
-                argv = graph_from_file(argv, wd)
-                res["vargv"] = argv
-                rv = run_tool(argv, cwd=wd, watch=vname + ".part", stall_sec=300, stop=on, poll_sec=poll_sec)
+                vspans, res["vSmoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, vertical["src"], render_pieces(vpl),
+                                                                         vertical["frame"], wd, stop=on, tag="v-")
+                # D476: the V canvas recording is already 9:16, no layout
+                rv = _render_smooth_run(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
+                                        vname + ".part", wd, vspans, res, "vSmoothSlowMotion", "vargv", on, poll_sec,
+                                        lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt, realism=vrealism)
     finally:
         rreal.cleanup(wd)
+        slowmo.smooth_cleanup(wd)
         for f in (wav, lut, GRAPH):
             if f:
                 try:

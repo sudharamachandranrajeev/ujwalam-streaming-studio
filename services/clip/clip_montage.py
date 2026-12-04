@@ -490,9 +490,47 @@ def zoom_expr(z):
     return f"1+{s - 1:.4f}*min(1,{'+'.join(terms)})" if terms else "1"
 
 
+def fit_chain(inp, ow, oh, layout, i):
+    """A piece's picture framed into the ow x oh frame -> (filter lines placed before, the chain's head). layout (BD7):
+    the V clips' layout graph (clip_render.layout_chain) writing [vl{i}]; else scale to fit and pad. The head is
+    followed directly by the next filter (setpts...). D476: the smooth slow-motion pre-pass frames its span with the
+    same chain, so the spliced frames match the rest of the piece."""
+    if layout:
+        import clip_render as rnd  # noqa: PLC0415
+        return ([rnd.layout_chain(layout["layout"], int(layout["iw"]), int(layout["ih"]), ow, oh, inp, f"[vl{i}]",
+                                  f"p{i}")], f"[vl{i}]")
+    return [], (f"{inp}scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2,setsar=1,")
+
+
+def _smooth_splice(i, p, sm, k):
+    """D476: piece i's picture with its slowed span replaced by the smooth file (input k, exactly n1 - n0 frames at
+    60 fps): today's frames [0, n0), the smooth frames, today's frames from n1 on ("tail"). -> filter lines writing
+    [v{i}]. A piece slowed whole (n0 0, no tail) is the smooth file alone."""
+    lines, segs = [], []
+    heads = []
+    need = (1 if sm["n0"] > 0 else 0) + (1 if sm.get("tail") else 0)
+    if need == 2:
+        lines.append(f"[vq{i}]split=2[vqa{i}][vqb{i}]")
+        heads = [f"[vqa{i}]", f"[vqb{i}]"]
+    elif need == 1:
+        heads = [f"[vq{i}]"]
+    if sm["n0"] > 0:
+        lines.append(f"{heads.pop(0)}trim=end_frame={int(sm['n0'])},setpts=PTS-STARTPTS[vsa{i}]")
+        segs.append(f"[vsa{i}]")
+    lines.append(f"[{k}:v]setpts=N/(60*TB),fps=60,format=yuv420p,setsar=1,"
+                 f"trim=end_frame={int(sm['n1']) - int(sm['n0'])},setpts=PTS-STARTPTS[vsb{i}]")
+    segs.append(f"[vsb{i}]")
+    if sm.get("tail"):
+        lines.append(f"{heads.pop(0)}trim=start_frame={int(sm['n1'])},setpts=PTS-STARTPTS[vsc{i}]")
+        segs.append(f"[vsc{i}]")
+    lines.append("".join(segs) + f"concat=n={len(segs)}:v=1:a=0,setpts=PTS-STARTPTS{_frames_video(p)}[v{i}]")
+    return lines
+
+
 def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, out_name, threads=4, audio_tracks=1, max_sec=None,
                 captions=None, fontsdir=None, transition=None, thumbnail=None, title=None, music=None, zoom=None, lut=None,
-                fx=None, layout=None, gain_db=None, grade=None, container="mp4", realism=None):
+                fx=None, layout=None, gain_db=None, grade=None, container="mp4", realism=None, smooth=None):
     """One ffmpeg run: each piece is its own input (-ss/-t, exact because it is re-encoded), scaled into the frame,
     audio faded in and out by fade_ms (no pop at a hard cut), then concatenated. Every audio track of the source
     (audio_tracks) is kept as its own track, in source order (track 1 = the studio mix); none is dropped or remixed.
@@ -526,8 +564,13 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     encode.
     realism (RL4, D445): a clip_realism.filter_graph fragment ([rin] -> [rout]) run once on the joined picture after the
     zoom and before the BeatDrop effects; the caller leaves lut out when it is set (the look replaces the style colour).
-    Picture only: the sound is untouched."""
+    Picture only: the sound is untouched.
+    smooth (D476, clip_slowmo.smooth_prepare): [{"piece", "file", "n0", "n1", "tail"}] the slowed spans made smooth
+    (motion-interpolated, shutter blur) by the pre-pass; each file is one more input (after all others) spliced over
+    output frames [n0, n1) of its piece. The sound is untouched (the ramp's atempo as before). None or [] = as before:
+    every piece without a span builds exactly today's chain."""
     ow, oh = int(frame["width"]), int(frame["height"])
+    smooth_by = {int(s["piece"]): s for s in (smooth or [])}
     vol = f"volume={float(gain_db):.2f}dB," if gain_db is not None else ""
     # Astra review: latency=1 removes the 20 ms look-ahead delay. Without it the sound lands 20 ms late and loses its
     # last 20 ms, a gap at every long-video batch join (measured on an impulse, ffmpeg 8.1, 2026-11-23).
@@ -551,16 +594,16 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     xd = crossfade_sec(pieces, transition)
     for i, p in enumerate(pieces):
         d = _out_sec(p)
-        if layout:  # BD7: the V clips' layout graph for this piece, then the same timing chain
-            import clip_render as rnd  # noqa: PLC0415
-            parts.append(rnd.layout_chain(layout["layout"], int(layout["iw"]), int(layout["ih"]), ow, oh, f"[{i}:v]",
-                                          f"[vl{i}]", f"p{i}"))
-            fit = f"[vl{i}]"
-        else:
-            fit = (f"[{i}:v]scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos,"
-                   f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2,setsar=1,")
-        parts.append(f"{fit}setpts=PTS-STARTPTS{_speed_video(p)}{_ramp_video(p)},fps=60,"
-                     f"format=yuv420p,setpts=PTS-STARTPTS{_frames_video(p)}[v{i}]")
+        pre, fit = fit_chain(f"[{i}:v]", ow, oh, layout, i)
+        sm = smooth_by.get(i)
+        if sm is None or sm["n0"] > 0 or sm.get("tail"):  # D476: a piece slowed whole reads its smooth file only
+            parts += pre
+        if sm is None:
+            parts.append(f"{fit}setpts=PTS-STARTPTS{_speed_video(p)}{_ramp_video(p)},fps=60,"
+                         f"format=yuv420p,setpts=PTS-STARTPTS{_frames_video(p)}[v{i}]")
+        elif sm["n0"] > 0 or sm.get("tail"):  # D476: today's frames around the slowed span; the span is spliced in
+            parts.append(f"{fit}setpts=PTS-STARTPTS{_speed_video(p)}{_ramp_video(p)},fps=60,"
+                         f"format=yuv420p,setpts=PTS-STARTPTS[vq{i}]")
         # hard cut: every piece fades in and out (no pop); crossfade: only the reel's own start and end (the joins
         # are the acrossfade)
         af = ["aresample=48000", "asetpts=PTS-STARTPTS"] + _speed_audio(p)
@@ -690,6 +733,10 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         parts.append(f"{''.join(mixin)}amix=inputs={len(mixin)}:duration=first:normalize=0,{vol}{limit}"
                      + (",adelay=delays=800S:all=1" if thumbnail else "") + "[aout0]")
     n_audio = audio_tracks or (1 if bed_only else 0)
+    for i in sorted(smooth_by):  # D476: each smooth span file is one more input, after every other one
+        k = sum(1 for x in argv if x == "-i")
+        argv += ["-i", smooth_by[i]["file"]]
+        parts += _smooth_splice(i, pieces[i], smooth_by[i], k)
     # 2026-11-24 triage: the fx and subtitle filters after the graded picture can hand the encoder 4:4:4 (the long
     # video came out yuv444p, which many players and the concat step do not take); the very last step is always 4:2:0
     parts = [p.replace("[vout]", "[vfin]") for p in parts]
