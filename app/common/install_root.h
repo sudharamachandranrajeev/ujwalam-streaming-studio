@@ -2,11 +2,13 @@
 // Where an installed Ujwalam keeps its data (Inno Setup installer, 2026-12-04). The one place in C++ that knows it;
 // the same rules as services/common/install-root.mjs (JavaScript) and services/clip/install_root.py (Python).
 //
-// An install root holds current.txt, the version folders <root>\<version>\ and data\. The user picks the root in the
-// installer; a program finds it from its own folder: that folder when it holds current.txt (ujwalam-start.exe in the
-// root), else its parent when that holds current.txt (a program in a version folder). %LOCALAPPDATA%\Ujwalam is only
-// the old setup's default, used for a build that is not in an install root (an unzipped build). Win32 only, no CRT
-// beyond the basics.
+// An install root (from 1.0.4, D481: one folder, updated in place) holds ujwalam-install.json (kInstallMarker, written
+// by the setup), the program in <root>\program\ (kProgramDir) and data\. 1.0.2 and 1.0.3 used current.txt and version
+// folders <root>\<version>\; such a root is still found until a 1.0.4 setup has changed it. The user picks the root in
+// the installer; a program finds it from its own folder: that folder when it is an install root (ujwalam-start.exe in
+// the root), else its parent when that is one (a program in <root>\program or a version folder). %LOCALAPPDATA%\Ujwalam
+// is only the old setup's default, used for a build that is not in an install root (an unzipped build). Win32 only, no
+// CRT beyond the basics.
 #pragma once
 
 #define NOMINMAX
@@ -39,13 +41,28 @@ inline std::wstring envVar(const wchar_t *name)
 	return n > 0 && n < 32768 ? std::wstring(buf, n) : std::wstring();
 }
 
-// The install root of a program in dir: dir itself or its parent, whichever holds current.txt; empty when neither.
+constexpr const wchar_t *kInstallMarker = L"ujwalam-install.json";
+constexpr const wchar_t *kProgramDir = L"program";
+
+// A one-folder install root (1.0.4 on): the setup's marker is there.
+inline bool isSingleRoot(const std::wstring &dir)
+{
+	return !dir.empty() && isFile(dir + L"\\" + kInstallMarker);
+}
+
+// An install root of either layout: the marker, or current.txt (1.0.2/1.0.3 not yet changed).
+inline bool isInstallRoot(const std::wstring &dir)
+{
+	return isSingleRoot(dir) || (!dir.empty() && isFile(dir + L"\\current.txt"));
+}
+
+// The install root of a program in dir: dir itself or its parent, whichever is an install root; empty when neither.
 inline std::wstring installRootOf(const std::wstring &dir)
 {
-	if (!dir.empty() && isFile(dir + L"\\current.txt"))
+	if (isInstallRoot(dir))
 		return dir;
 	const std::wstring up = parentOf(dir);
-	if (!up.empty() && isFile(up + L"\\current.txt"))
+	if (isInstallRoot(up))
 		return up;
 	return {};
 }

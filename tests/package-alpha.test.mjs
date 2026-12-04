@@ -525,6 +525,23 @@ test('ujwalam-start.exe (the shortcuts\' target): runs current.txt\'s run-instal
     writeFileSync(path.join(ir, 'current.txt'), '..\\..\\x\r\n');
     assert.equal(run(path.join(ir, 'ujwalam-start.exe')).status, 3, 'current.txt must name a version');
     assert.ok(logs().some((n) => /not a version/.test(readFileSync(path.join(data, 'core', 'logs', n), 'utf8'))));
+
+    // D481, one folder (1.0.4 on): next to ujwalam-install.json it runs <root>\program, also while a current.txt is
+    // still there (a change from version folders that stopped half way); no program folder = 3.
+    writeFileSync(path.join(ir, 'ujwalam-install.json'), '{"layout":"single-folder","program":"program","version":"1.0.4"}\r\n');
+    assert.equal(run(path.join(ir, 'ujwalam-start.exe')).status, 3, 'marker but no program folder');
+    mkdirSync(path.join(ir, 'program', 'tools', 'package'), { recursive: true });
+    writeFileSync(path.join(ir, 'program', 'tools', 'package', 'run-installed.mjs'), 'console.log(JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }));\nprocess.exit(4);\n');
+    assert.equal(run(path.join(ir, 'ujwalam-start.exe')).status, 4, 'the program folder runs');
+    assert.ok(logs().some((n) => readFileSync(path.join(data, 'core', 'logs', n), 'utf8').includes(JSON.stringify({ cwd: path.join(ir, 'program'), argv: ['--live', '--allow-devices'] }))), 'in the program folder, the main shortcut\'s arguments');
+    rmSync(path.join(ir, 'current.txt'));
+    assert.equal(run(path.join(ir, 'ujwalam-start.exe'), ['--mock']).status, 4);
+    // With no UJWALAM_DATA_ROOT, the log goes to <root>\data (install_root.h): the user's data folder next to program.
+    const env2 = { ...process.env, LOCALAPPDATA: path.join(root, 'no-such-local') };
+    delete env2.UJWALAM_DATA_ROOT;
+    assert.equal(spawnSync(path.join(ir, 'ujwalam-start.exe'), [], { encoding: 'utf8', windowsHide: true, env: env2, timeout: 30_000 }).status, 4);
+    assert.ok(readdirSync(path.join(ir, 'data', 'core', 'logs')).some((n) => /^launcher-.*\.log$/.test(n)), 'log in <root>\\data\\core\\logs');
+    assert.ok(!existsSync(path.join(root, 'no-such-local')), 'never the old %LOCALAPPDATA% folder');
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
 });
 

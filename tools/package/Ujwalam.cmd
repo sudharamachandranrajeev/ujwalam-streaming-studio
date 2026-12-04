@@ -1,11 +1,21 @@
 @echo off
 rem SPDX-License-Identifier: GPL-3.0-or-later
-rem Ujwalam alpha launcher (D133). Two places use this same file:
-rem   %LOCALAPPDATA%\Ujwalam\Ujwalam.cmd       reads current.txt and runs that version's copy (the shortcuts point here)
-rem   %LOCALAPPDATA%\Ujwalam\<version>\Ujwalam.cmd  (or an unzipped build) runs this version with system Node.js
+rem Ujwalam launcher (D133). Three places use this same file:
+rem   <install folder>\Ujwalam.cmd           next to ujwalam-install.json (one folder, 1.0.4 on, D481): runs program\Ujwalam.cmd
+rem   <install folder>\Ujwalam.cmd           next to current.txt (1.0.2/1.0.3, or the old setup): runs that version's copy
+rem   <install folder>\program\Ujwalam.cmd   (or a version folder, or an unzipped build) runs this build
 rem Arguments pass through, e.g.  Ujwalam.cmd --mock --no-open --stop-on-stdin   or   Ujwalam.cmd diag
 setlocal
 set "UJ_HERE=%~dp0"
+if not exist "%UJ_HERE%ujwalam-install.json" goto versions
+if not exist "%UJ_HERE%program\Ujwalam.cmd" (
+  echo [ujwalam] the program folder is missing: run the Ujwalam setup again to repair it
+  exit /b 3
+)
+call "%UJ_HERE%program\Ujwalam.cmd" %*
+exit /b %ERRORLEVEL%
+
+:versions
 if not exist "%UJ_HERE%current.txt" goto run
 set "UJ_VER="
 set /p UJ_VER=<"%UJ_HERE%current.txt"

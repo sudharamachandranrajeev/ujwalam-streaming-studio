@@ -2,8 +2,10 @@
 """Where an installed Ujwalam lives (Inno Setup installer, 2026-12-04). The one place in Python that knows it; the same
 rules as services/common/install-root.mjs (JavaScript) and app/common/install_root.h (C++), keep them in step.
 
-An install root holds current.txt, the version folders <root>\\<version>\\ and data\\. The user picks it in the
-installer, which records it in HKCU\\...\\Uninstall\\<APP_ID>_is1, value InstallLocation (read here, never written).
+An install root (from 1.0.4, D481: one folder, updated in place) holds ujwalam-install.json (INSTALL_MARKER), the
+program in <root>\\program\\ and data\\. 1.0.2 and 1.0.3 used current.txt and version folders <root>\\<version>\\;
+such a root is still found until a 1.0.4 setup has changed it. The user picks the root in the installer, which
+records it in HKCU\\...\\Uninstall\\<APP_ID>_is1, value InstallLocation (read here, never written).
 %LOCALAPPDATA%\\Ujwalam is the old setup's root (1.0.1 and older). Stdlib only."""
 from __future__ import annotations
 
@@ -11,6 +13,37 @@ import os
 
 APP_ID = "{5846DED5-EBCD-485F-80F5-D54947A72EB1}"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall" + "\\" + APP_ID + "_is1"
+INSTALL_MARKER = "ujwalam-install.json"
+PROGRAM_DIR = "program"
+
+
+def layout_of(root, is_file=os.path.isfile):
+    """'single' (ujwalam-install.json), 'versions' (current.txt, 1.0.2/1.0.3 not yet changed) or None. The marker
+    wins when both are there."""
+    if is_file(os.path.join(root, INSTALL_MARKER)):
+        return "single"
+    if is_file(os.path.join(root, "current.txt")):
+        return "versions"
+    return None
+
+
+def install_root_of(build_dir, is_file=os.path.isfile):
+    """The install root the build in build_dir sits in (its parent, when that is an install root), or None."""
+    parent = os.path.dirname(os.path.abspath(build_dir))
+    return parent if layout_of(parent, is_file) else None
+
+
+def data_root_for(build_dir, env=None, is_file=os.path.isfile):
+    """UJWALAM_DATA_ROOT; else <install root>\\data; else %LOCALAPPDATA%\\Ujwalam\\data; None when none can be named
+    (services/common/install-root.mjs dataRootFor throws there)."""
+    env = os.environ if env is None else env
+    if env.get("UJWALAM_DATA_ROOT"):
+        return os.path.abspath(env["UJWALAM_DATA_ROOT"])
+    root = install_root_of(build_dir, is_file)
+    if root:
+        return os.path.join(root, "data")
+    legacy = legacy_root(env)
+    return os.path.join(legacy, "data") if legacy else None
 
 
 def legacy_root(env=None):

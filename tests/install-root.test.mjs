@@ -9,7 +9,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { APP_ID, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, legacyRoot, parseRegInstallLocation, regScript, registeredRoot, rootOf, runPowerShell } from '../services/common/install-root.mjs';
+import { APP_ID, INSTALL_MARKER, PROGRAM_DIR, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, layoutOf, legacyRoot, parseRegInstallLocation, regScript, registeredRoot, rootOf, runPowerShell } from '../services/common/install-root.mjs';
+import { installedSpec } from '../tools/package/run-installed.mjs';
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
 import { busyPs } from '../tools/soak/live-soak.mjs';
@@ -43,6 +44,48 @@ test('resolver: data root = UJWALAM_DATA_ROOT, else <install root>\\data, else t
   assert.throws(() => dataRootFor(ver, {}, has(new Set())), /LOCALAPPDATA/);
   assert.equal(legacyRoot({}), null);
   assert.equal(legacyRoot(env), 'C:\\Local\\Ujwalam');
+});
+
+test('resolver (D481): one-folder install = the setup\'s marker next to <root>\\program; data in <root>\\data; the marker wins over current.txt', () => {
+  const env = { LOCALAPPDATA: 'C:\\Local' };
+  const has = (...files) => ({ isFile: (p) => files.map((f) => f.toLowerCase()).includes(p.toLowerCase()) });
+  const picked = 'C:\\Test Folder\\Ujwalam';
+  const prog = path.join(picked, PROGRAM_DIR);
+  assert.equal(PROGRAM_DIR, 'program');
+  assert.equal(INSTALL_MARKER, 'ujwalam-install.json');
+  const single = has(path.join(picked, INSTALL_MARKER));
+  assert.equal(layoutOf(picked, single), 'single');
+  assert.equal(installRootOf(prog, single), picked);
+  assert.equal(dataRootFor(prog, env, single), path.join(picked, 'data'));
+  // Half changed (marker and current.txt): still one install, same data folder.
+  const both = has(path.join(picked, INSTALL_MARKER), path.join(picked, 'current.txt'));
+  assert.equal(layoutOf(picked, both), 'single');
+  assert.equal(dataRootFor(path.join(picked, '1.0.3'), env, both), path.join(picked, 'data'));
+  // Not yet changed (1.0.3): the old rule still finds it.
+  const versions = has(path.join(picked, 'current.txt'));
+  assert.equal(layoutOf(picked, versions), 'versions');
+  assert.equal(dataRootFor(path.join(picked, '1.0.3'), env, versions), path.join(picked, 'data'));
+  // The marker counts only in the parent, never by the folder's name: a "program" folder alone is an unzipped build.
+  assert.equal(layoutOf(picked, has()), null);
+  assert.equal(dataRootFor(prog, env, has()), path.join('C:\\Local', 'Ujwalam', 'data'));
+  assert.equal(dataRootFor(prog, env, has(path.join(prog, INSTALL_MARKER))), path.join('C:\\Local', 'Ujwalam', 'data'), 'a marker inside the program folder does not count');
+});
+
+test('run-installed (D481): the data root <root>\\data next to <root>\\program is allowed; any data root inside the program folder is refused', () => {
+  const t = tmp('spec');
+  try {
+    const root = path.join(t, 'Ujwalam');
+    const prog = path.join(root, PROGRAM_DIR);
+    mkdirSync(path.join(prog, 'data'), { recursive: true });
+    writeFileSync(path.join(root, INSTALL_MARKER), '{}');
+    const data = dataRootFor(prog, { LOCALAPPDATA: path.join(t, 'L') });
+    assert.equal(data, path.join(root, 'data'));
+    const spec = installedSpec({ install: prog, dataRoot: data });
+    assert.equal(spec.dirs.core, path.join(root, 'data', 'core'));
+    assert.equal(spec.env.UJWALAM_OBS_RUNTIME, path.join(prog, 'obs'));
+    assert.throws(() => installedSpec({ install: prog, dataRoot: path.join(prog, 'data') }), /must not be inside the install dir/, 'the program\'s own data folder is never the user\'s');
+    assert.throws(() => installedSpec({ install: prog, dataRoot: prog }), /must not be inside the install dir/);
+  } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
 test('resolver: registered root from the uninstall key (read only), then the old default; unique, case-insensitive', () => {

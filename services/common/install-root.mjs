@@ -2,10 +2,15 @@
 // Where an installed Ujwalam lives (Inno Setup installer, 2026-12-04). The one place in JavaScript that knows it;
 // Python: services/clip/install_root.py, C++: app/common/install_root.h (same rules, keep them in step).
 //
-// An install root holds current.txt (the version that runs), the version folders <root>\<version>\, data\ (the user's
-// settings and history), ujwalam-start.exe and Ujwalam.cmd. The user picks the root in the installer; the app finds it
-// from where its own files are: a version folder's parent that holds current.txt. %LOCALAPPDATA%\Ujwalam is only the
-// default of the old setup (1.0.1 and older), used when a build does not sit in an install root (an unzipped build).
+// An install root (from 1.0.4, D481: one folder, updated in place) holds ujwalam-install.json (INSTALL_MARKER, written
+// by the setup), the program in <root>\program\ (PROGRAM_DIR, replaced as a whole by each setup), data\ (the user's
+// settings and history), ujwalam-start.exe and Ujwalam.cmd. The program has a data\ folder of its own
+// (<root>\program\data\), so it cannot sit directly in the root next to the user's data\.
+// 1.0.2 and 1.0.3 installed into version folders: <root>\current.txt names the version that runs, <root>\<version>\ is
+// the program. Such a root is still found (current.txt) until a 1.0.4 setup has changed it to one folder.
+// The user picks the root in the installer; the app finds it from where its own files are: the parent of the folder
+// it runs from, when that parent holds ujwalam-install.json or current.txt. %LOCALAPPDATA%\Ujwalam is only the default
+// of the old setup (1.0.1 and older), used when a build does not sit in an install root (an unzipped build).
 // A repo checkout never uses any of this: it runs from the repo with its own --data-dir.
 //
 // Tools that must know whether the user's studio runs (live-check, CI guards, the install guard) look in every known
@@ -26,19 +31,36 @@ export function legacyRoot(env = process.env) {
   return env.LOCALAPPDATA ? path.join(path.resolve(env.LOCALAPPDATA), 'Ujwalam') : null;
 }
 
-/** The install root a version folder sits in (its parent, when that holds current.txt), else null. */
-export function installRootOf(versionDir, { isFile = isFileDefault } = {}) {
-  const parent = path.dirname(path.resolve(versionDir));
-  return isFile(path.join(parent, 'current.txt')) ? parent : null;
+/** The marker the setup writes into a one-folder install root (1.0.4 on, D481); its presence is what counts. */
+export const INSTALL_MARKER = 'ujwalam-install.json';
+/** The program folder inside a one-folder install root (the setup replaces it as a whole on each install). */
+export const PROGRAM_DIR = 'program';
+
+/**
+ * The layout of the folder root: 'single' (ujwalam-install.json, 1.0.4 on), 'versions' (current.txt, 1.0.2 and 1.0.3
+ * not yet changed by a 1.0.4 setup) or null (not an install root). The marker wins when both are there (a setup that
+ * stopped half way through the change).
+ */
+export function layoutOf(root, { isFile = isFileDefault } = {}) {
+  if (isFile(path.join(root, INSTALL_MARKER))) return 'single';
+  if (isFile(path.join(root, 'current.txt'))) return 'versions';
+  return null;
+}
+
+/** The install root the build in buildDir sits in (its parent, when that is an install root), else null. */
+export function installRootOf(buildDir, { isFile = isFileDefault } = {}) {
+  const parent = path.dirname(path.resolve(buildDir));
+  return layoutOf(parent, { isFile }) ? parent : null;
 }
 
 /**
- * The data folder of the build in versionDir: UJWALAM_DATA_ROOT when set; else <install root>\data; else (a build
- * that is not in an install root) the old default %LOCALAPPDATA%\Ujwalam\data. Throws when none can be named.
+ * The data folder of the build in buildDir (<root>\program, or <root>\<version> of a not yet changed 1.0.2/1.0.3
+ * install): UJWALAM_DATA_ROOT when set; else <install root>\data; else (a build that is not in an install root) the
+ * old default %LOCALAPPDATA%\Ujwalam\data. Throws when none can be named.
  */
-export function dataRootFor(versionDir, env = process.env, { isFile = isFileDefault } = {}) {
+export function dataRootFor(buildDir, env = process.env, { isFile = isFileDefault } = {}) {
   if (env.UJWALAM_DATA_ROOT) return path.resolve(env.UJWALAM_DATA_ROOT);
-  const root = installRootOf(versionDir, { isFile });
+  const root = installRootOf(buildDir, { isFile });
   if (root) return path.join(root, 'data');
   const legacy = legacyRoot(env);
   if (!legacy) throw new Error('LOCALAPPDATA is not set; set UJWALAM_DATA_ROOT');

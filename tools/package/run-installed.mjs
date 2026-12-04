@@ -4,7 +4,10 @@
 // with every path taken from the install dir and the user's data dir instead of the repo:
 //   install dir   two levels above this file (holds release.json, bin/ujwalam-host.exe, obs/)
 //   data root     UJWALAM_DATA_ROOT, else <install root>\data (the folder picked in the installer: this build's parent
-//                 when it holds current.txt), else %LOCALAPPDATA%\Ujwalam\data (never inside the install dir)
+//                 when it holds ujwalam-install.json, the one-folder layout of 1.0.4 on with this build in
+//                 <root>\program, D481; or current.txt, 1.0.2/1.0.3 with this build in <root>\<version>), else
+//                 %LOCALAPPDATA%\Ujwalam\data. Never inside the install dir: <root>\data sits next to <root>\program,
+//                 whose own data\ folder holds the program's data files.
 //     core/       event-core data dir (--data-dir): projects/, logs/, flags.local.json, host.json ...
 //     host/       host data dir (UJWALAM_HOST_DATA): module config, markers/, recordings/
 //     feedback/   feedback captures (--feedback-dir)
@@ -42,7 +45,8 @@ export function installBusy(root) {
 }
 
 /** The data root (services/common/install-root.mjs dataRootFor): UJWALAM_DATA_ROOT, else <install root>\data (the
- *  root the user picked in the installer, found from where this build sits), else %LOCALAPPDATA%\Ujwalam\data. */
+ *  root the user picked in the installer, found from where this build sits: <root>\program or <root>\<version>), else
+ *  %LOCALAPPDATA%\Ujwalam\data. */
 export function dataRootFrom(env = process.env, install = INSTALL) {
   return dataRootFor(install, env);
 }

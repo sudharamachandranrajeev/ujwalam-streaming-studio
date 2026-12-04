@@ -55,6 +55,45 @@ class InstallRootTest(unittest.TestCase):
         self.assertIsNone(ir.root_of("", roots))
         self.assertIsNone(ir.root_of(None, roots))
 
+    def test_data_root_same_rule_as_javascript(self):
+        """D481: <root>\\data when the build's parent holds ujwalam-install.json (one folder) or current.txt (1.0.2/1.0.3
+        not yet changed); else %LOCALAPPDATA%\\Ujwalam\\data; UJWALAM_DATA_ROOT first. Same cases as
+        tests/install-root.test.mjs."""
+        with open(JS, encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn("INSTALL_MARKER = '" + ir.INSTALL_MARKER + "'", js)
+        self.assertIn("PROGRAM_DIR = '" + ir.PROGRAM_DIR + "'", js)
+        base = os.path.abspath(os.sep + "L")
+        env = {"LOCALAPPDATA": base}
+        picked = os.path.abspath(os.path.join(os.sep, "Test Folder", "Ujwalam"))
+        prog = os.path.join(picked, ir.PROGRAM_DIR)
+
+        def has(*files):
+            want = {os.path.normcase(f) for f in files}
+            return lambda p: os.path.normcase(p) in want
+
+        single = has(os.path.join(picked, ir.INSTALL_MARKER))
+        self.assertEqual(ir.layout_of(picked, single), "single")
+        self.assertEqual(ir.install_root_of(prog, single), picked)
+        self.assertEqual(ir.data_root_for(prog, env, single), os.path.join(picked, "data"))
+        both = has(os.path.join(picked, ir.INSTALL_MARKER), os.path.join(picked, "current.txt"))
+        self.assertEqual(ir.layout_of(picked, both), "single")
+        versions = has(os.path.join(picked, "current.txt"))
+        self.assertEqual(ir.layout_of(picked, versions), "versions")
+        self.assertEqual(ir.data_root_for(os.path.join(picked, "1.0.3"), env, versions), os.path.join(picked, "data"))
+        self.assertIsNone(ir.layout_of(picked, has()))
+        self.assertEqual(ir.data_root_for(prog, env, has()), os.path.join(base, "Ujwalam", "data"))
+        self.assertEqual(ir.data_root_for(prog, env, has(os.path.join(prog, ir.INSTALL_MARKER))), os.path.join(base, "Ujwalam", "data"))
+        d = os.path.abspath(os.path.join(os.sep, "D"))
+        self.assertEqual(ir.data_root_for(prog, {"UJWALAM_DATA_ROOT": d}, single), d)
+        self.assertIsNone(ir.data_root_for(prog, {}, has()))
+        with tempfile.TemporaryDirectory() as t:
+            root = os.path.join(t, "Ujwalam")
+            os.makedirs(os.path.join(root, ir.PROGRAM_DIR))
+            with open(os.path.join(root, ir.INSTALL_MARKER), "w", encoding="utf-8") as f:
+                f.write("{}")
+            self.assertEqual(ir.data_root_for(os.path.join(root, ir.PROGRAM_DIR), env), os.path.join(root, "data"), "real files")
+
     def test_clip_common_uses_the_install_roots(self):
         import clip_common as cc  # noqa: PLC0415
         with tempfile.TemporaryDirectory() as t:

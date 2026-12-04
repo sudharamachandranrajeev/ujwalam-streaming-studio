@@ -3,8 +3,9 @@
 // The shortcuts point here instead of Ujwalam.cmd, which opened a terminal window that stayed open.
 //
 // A GUI-subsystem exe (no console of its own) that does what Ujwalam.cmd does:
-//   - next to current.txt (the install root): runs the version named there; otherwise (a version folder or an unzipped
-//     build) runs the build it sits in;
+//   - next to ujwalam-install.json (a one-folder install root, 1.0.4 on, D481): runs <root>\program; else next to
+//     current.txt (a 1.0.2/1.0.3 install root not yet changed by a 1.0.4 setup): runs the version named there;
+//     otherwise (a version folder or an unzipped build) runs the build it sits in;
 //   - runs  node.exe <build>\tools\package\run-installed.mjs <its own arguments, unchanged>  with CREATE_NO_WINDOW;
 //     with no arguments at all it uses the main shortcut's "--live --allow-devices" (DEFAULT_ARGS);
 //   - the launcher's output (and its children's: host, live clipper, workers) goes to
@@ -16,7 +17,7 @@
 //     relaunch command (app/studio/src/taskbar_id.h);
 //   - waits for it and exits with its exit code.
 // It shows nothing itself: no window, no message box (a box would take focus). A problem (no Node.js on PATH, a
-// missing version folder) is written to the log file and ends with the same exit codes as Ujwalam.cmd (9, 3).
+// missing program or version folder) is written to the log file and ends with the same exit codes as Ujwalam.cmd (9, 3).
 // Stop: close the studio window (D280). No Qt, no CRT beyond the basics, no network, no registry.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -162,7 +163,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	}
 
 	std::wstring build = here;
-	if (isFile(here + L"\\current.txt")) {
+	if (ujwroot::isSingleRoot(here)) {
+		build = here + L"\\" + ujwroot::kProgramDir;
+	} else if (isFile(here + L"\\current.txt")) {
 		const std::wstring ver = readPointer(here + L"\\current.txt");
 		if (ver.empty()) {
 			say(log, "[ujwalam-start] current.txt is empty or not a version: run Install-Ujwalam.ps1 again\n");
@@ -172,7 +175,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	}
 	const std::wstring script = build + L"\\tools\\package\\run-installed.mjs";
 	if (!isFile(script)) {
-		say(log, "[ujwalam-start] " + utf8(script) + " is missing: run Install-Ujwalam.ps1 again, or Install-Ujwalam.ps1 -Rollback\n");
+		say(log, "[ujwalam-start] " + utf8(script) + " is missing: run the Ujwalam setup again to repair it\n");
 		return 3;
 	}
 	// The build's own Node.js (runtime\node\node.exe, bundled since 2026-11-19); else PATH only (as where.exe in
