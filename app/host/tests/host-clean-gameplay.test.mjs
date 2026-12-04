@@ -23,7 +23,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { launchHost, stopHost } from '../lib/launch.mjs';
 import { loadIntoHost } from '../lib/project.mjs';
@@ -147,7 +147,7 @@ function checkSync(fh, fg, syncFile) {
   const errFrames = (tg.t - (th.t + off)) * FPS; const naiveFrames = (tg.t - th.t) * FPS;
   console.log(`sync: offsetSec ${sync.offsetSec.toFixed(4)} (with start times ${off.toFixed(4)} s); the colour change at H ${th.t.toFixed(4)} s, clean ${tg.t.toFixed(4)} s: predicted within ${errFrames.toFixed(2)} frames (with no offset: ${naiveFrames.toFixed(2)} frames)`);
   assert.ok(Math.abs(errFrames) <= 1.01, `the sync file predicts the clean time within a frame (${errFrames.toFixed(2)} frames)`);
-  return { off, errFrames, naiveFrames };
+  return { off, errFrames, naiveFrames, timing: [sync.h.timing, sync.g.timing] };
 }
 const magenta = ([r, g, b]) => r > 150 && b > 150 && g < 90;
 
@@ -210,8 +210,15 @@ test('H + V + clean: the clean file is the capture card alone, 16:9 at the canva
   console.log(`durations: H ${dh.toFixed(3)} s, clean ${dg.toFixed(3)} s`);
   assert.ok(Math.abs(dh - dg) <= 3 / FPS + 0.1, `same length (H ${dh}, clean ${dg})`);
 
-  checkSync(fh, fg, end.clean.syncFile);
+  const cs = checkSync(fh, fg, end.clean.syncFile);
   assert.equal(end.clean.run, 'stopped');
+  assert.deepEqual(cs.timing, ['render', 'render'], 'second review N5: both files timed by the render time of their frames');
+
+  // second review N6: the free space the disk floor is compared with is in GiB (1024^3), as the readiness check counts
+  const sf = statfsSync(path.dirname(fh));
+  const gib = (sf.bavail * sf.bsize) / 1024 ** 3;
+  console.log(`free space: host ${end.clean.freeGb.toFixed(3)} GiB, node ${gib.toFixed(3)} GiB (in 10^9: ${(gib * 1024 ** 3 / 1e9).toFixed(3)}); floor ${end.clean.minFreeGb}`);
+  assert.ok(Math.abs(end.clean.freeGb - gib) < 0.25, `GiB (${end.clean.freeGb} vs ${gib})`);
 
   // pixels: the clean frame is the green test card everywhere; the H frame has the overlay band and the background
   const g = frame(fg, 1); const hf = frame(fh, 1);
@@ -333,6 +340,98 @@ test('a removed card layer stops the clean recording; a re-added one records aga
   assert.equal((await status()).clean.layer, 'cap');
   await c.call('record.stop', {});
   await idle();
+});
+
+test('second review N1: the card layer removed while G renders and records, repeatedly; a project load while recording is refused; H and V untouched', { timeout: 240_000 }, async () => {
+  await configure();
+  const names = async (canvas) => (await c.call('layers.list', { scene: 'main', canvas })).layers.map((l) => l.id).sort();
+  for (let i = 0; i < 6; i++) {
+    await c.call('record.start', {});
+    await until(async () => (await sink('record-clean'))?.state === 'live', `clean live (cycle ${i})`);
+    // a project load while recording is refused (outputs active), the recording goes on
+    await assert.rejects(() => loadIntoHost(c, doc()), /active/i, 'no project load while recording');
+    await sleep(300 + 150 * i); // G renders the card for a while (libobs frees a removed source's item at its next render)
+    await c.call('layers.remove', { scene: 'main', layer: 'cap' });
+    if (i % 2) {
+      // stop at once: the release of the clean item meets the render that prunes it
+      await c.call('record.stop', {});
+    } else {
+      await until(async () => (await sink('record-clean'))?.state === 'stopped', `clean stopped (cycle ${i})`);
+      for (const id of ['rec-h', 'rec-v']) assert.equal((await sink(id)).state, 'live', `${id} goes on (cycle ${i})`);
+      await sleep(500); // more renders of G with the item gone
+      await c.call('record.stop', {});
+    }
+    await idle();
+    assert.deepEqual(await names('H'), ['band', 'bg'], `the H scene items are the H scene's (cycle ${i})`);
+    assert.deepEqual(await names('V'), ['band', 'bg'], `the V scene items are the V scene's (cycle ${i})`);
+    const st = await status();
+    const fh = st.sinks.find((s) => s.id === 'rec-h').path;
+    const last = frame(fh, Math.max(0, probe(fh).durationSec - 0.2));
+    assert.ok(magenta(last(16, 2)), `the H file still shows its overlay band at its end (cycle ${i})`);
+    // the project again (new sources, new items: freed memory is reused), recording from the new card layer
+    await loadIntoHost(c, doc());
+    await until(async () => (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === 'cap')?.width === 64, `frames again (cycle ${i})`);
+    assert.deepEqual(await names('H'), ['band', 'bg', 'cap']);
+    assert.deepEqual(await names('V'), ['band', 'bg', 'cap']);
+    await configure();
+  }
+  await recordFor(1500);
+  const st = await status();
+  assert.deepEqual([st.clean.run, st.clean.layer], ['stopped', 'cap'], 'the clean track records after the cycles');
+  assert.ok(existsSync(st.sinks.find((s) => s.id === 'record-clean').path));
+  assert.ok(Array.isArray((await status()).sinks), 'the host is alive');
+});
+
+test('second review N5: an H rung with no B-frames (the clean rung has 2): the sync file still predicts the clean times within a frame', { timeout: 120_000 }, async () => {
+  const plan = { ...PLAN, rungs: PLAN.rungs.map((r) => r.id === 'rh' ? { ...r, options: { bf: 0 } } : r) };
+  await c.call('outputs.configure', plan);
+  try {
+    await c.call('record.start', {});
+    await until(async () => (await status()).sinks.every((s) => s.state === 'live'), 'recordings live');
+    await sleep(2500);
+    await c.call('devices.testSet', { colour: RED });
+    await sleep(3000);
+    await c.call('record.stop', {});
+    await idle();
+    await c.call('devices.testSet', { colour: GREEN });
+    const end = await status();
+    const fh = end.sinks.find((s) => s.id === 'rec-h').path; const fg = end.sinks.find((s) => s.id === 'record-clean').path;
+    const cs = checkSync(fh, fg, end.clean.syncFile);
+    assert.deepEqual(cs.timing, ['render', 'render']);
+  } finally {
+    await configure();
+  }
+});
+
+test('second review N2: a start right after a stop is not held up by the pending switch\'s set-up probe; the switch is applied later', { timeout: 120_000 }, async () => {
+  await configure();
+  const waits = [];
+  console.log(`set-up probe: ${(await status()).probe?.durationMs} ms`);
+  for (let delay = 0; delay <= 1200; delay += 100) {
+    await c.call('record.start', {});
+    await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live');
+    await c.call('outputs.clean', { on: false }); // while recording: pending
+    await c.call('outputs.clean', { on: true }); // still pending (applied at the next idle, with an NVENC probe)
+    assert.equal((await status()).clean.pending, true);
+    await c.call('record.stop', {});
+    await idle();
+    await sleep(delay); // the supervisor's idle pass starts the probe about now
+    const t0 = Date.now();
+    await c.call('record.start', {});
+    await until(async () => (await sink('rec-h'))?.state === 'live', 'H live', 15_000, 20);
+    waits.push(Date.now() - t0);
+    await c.call('record.stop', {});
+    await idle();
+  }
+  console.log(`H live after a start right after a stop (ms): ${waits.join(', ')}`);
+  // a start that meets a running probe waits for at most one probe encoder start and the forced stop and release of
+  // the started ones (their NVENC sessions must be free before H starts); the whole probe is about 1 s, and before
+  // the fix a start right after it waited 0.7-1.1 s more (2026-12-04)
+  assert.ok(waits.every((ms) => ms < 900), `no start waited for a whole set-up probe (${waits.join(', ')} ms)`);
+  const log = readdirSync(path.join(work, 'host-data', 'logs')).map((f) => readFileSync(path.join(work, 'host-data', 'logs', f), 'utf8')).join('');
+  const gave = (log.match(/set-up probe gave way to a start/g) ?? []).length;
+  console.log(`set-up probes that gave way to a start: ${gave}`);
+  await until(async () => { const x = (await status()).clean; return x.state === 'ready' && !x.pending; }, 'the switch applied once idle', 20_000);
 });
 
 test('the card unplugged at the start: the clean track does not start, H and V do; no capture-card layer = no clean track', { timeout: 120_000 }, async () => {

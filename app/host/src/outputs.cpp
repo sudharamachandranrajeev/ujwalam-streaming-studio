@@ -89,8 +89,13 @@ struct Outputs::Sink {
 	std::string follow; // D413: the H record sink it starts and stops with
 	// D413 review H3: the first video packet of the current file (on_sink_packet; H and clean sinks only): its system
 	// time (os_gettime_ns / 1000, the packet's pts) and its pts in the file's libobs timeline, both microseconds
-	std::atomic<bool> first_seen{false};
-	std::atomic<int64_t> first_wall_us{0}, first_pts_us{0};
+	// Second review N5: the system time is the frame's composition time (encoder_packet_time cts, the render tick both
+	// canvases share), so the encoders' B-frame / reorder delays do not enter it; first_cts = it was there. Without it
+	// (no timing entry for 30 packets) the packet's own system time is used: sys_dts_usec + (pts - dts), which is later
+	// than the true frame time by the encoder's initial reorder delay. first_dts_wall_us keeps that figure for the log.
+	std::atomic<bool> first_seen{false}, first_cts{false};
+	std::atomic<int> first_tries{0};
+	std::atomic<int64_t> first_wall_us{0}, first_pts_us{0}, first_dts_wall_us{0};
 	Rung *rung = nullptr;
 	obs_output_t *out = nullptr;
 	obs_service_t *svc = nullptr;
@@ -133,6 +138,11 @@ static void set_want(Outputs::Sink &s, bool w)
 namespace {
 const char *kCleanSink = "record-clean"; // D413: the clean gameplay record sink and its rung
 const char *kCleanRung = "clean";
+// D413 second review N6: bytes to the "GB" the readiness check and data/live/*.json use (readiness.mjs: 1024^3)
+double clean_gib(uintmax_t bytes)
+{
+	return (double)bytes / (1024.0 * 1024.0 * 1024.0);
+}
 } // namespace
 
 namespace {
@@ -465,14 +475,22 @@ void on_sink_stop(void *data, calldata_t *cd)
 
 // D413 review H3: the first video packet each H / clean recording file gets, in libobs's send path (keep it tiny).
 // Its system time (the dts's, moved to its pts) and its pts in the file's timeline: the two files' time bases.
-void on_sink_packet(obs_output_t *, struct encoder_packet *pkt, struct encoder_packet_time *, void *param)
+void on_sink_packet(obs_output_t *, struct encoder_packet *pkt, struct encoder_packet_time *ept, void *param)
 {
 	auto *s = static_cast<Outputs::Sink *>(param);
 	if (!pkt || pkt->type != OBS_ENCODER_VIDEO || s->first_seen.load(std::memory_order_acquire) || pkt->timebase_den <= 0)
 		return;
 	const double us = 1e6 * (double)pkt->timebase_num / (double)pkt->timebase_den;
-	s->first_wall_us.store(pkt->sys_dts_usec + (int64_t)((double)(pkt->pts - pkt->dts) * us), std::memory_order_relaxed);
-	s->first_pts_us.store((int64_t)((double)pkt->pts * us), std::memory_order_relaxed);
+	const int64_t dts_wall = pkt->sys_dts_usec + (int64_t)((double)(pkt->pts - pkt->dts) * us);
+	const int64_t pts_us = (int64_t)((double)pkt->pts * us);
+	const bool cts = ept && ept->cts != 0 && ept->pts == pkt->pts;
+	// zero = wall - pts is the same for every packet of the file, so a later packet with a timing entry serves as well
+	if (!cts && s->first_tries.fetch_add(1, std::memory_order_relaxed) < 30)
+		return;
+	s->first_wall_us.store(cts ? (int64_t)(ept->cts / 1000) : dts_wall, std::memory_order_relaxed);
+	s->first_dts_wall_us.store(dts_wall, std::memory_order_relaxed);
+	s->first_pts_us.store(pts_us, std::memory_order_relaxed);
+	s->first_cts.store(cts, std::memory_order_relaxed);
 	s->first_seen.store(true, std::memory_order_release);
 }
 
@@ -1486,6 +1504,7 @@ void Outputs::start_sink(Sink &s)
 		if (s.kind == "record") {
 			s.stamp = s.preset_stamp.empty() ? stamp() : s.preset_stamp;
 			s.preset_stamp.clear();
+			s.first_tries.store(0, std::memory_order_relaxed);
 			s.first_seen.store(false, std::memory_order_release); // a new file: its first packet is timed again
 			s.path = (fs::u8path(rec_dir_) / fs::u8path(s.file_base + "-" + s.stamp + "." + s.file_ext))
 					 .generic_u8string();
@@ -1599,7 +1618,9 @@ void Outputs::start_pair(Sink &h, Sink &g)
 
 json::Value Outputs::start(const std::vector<std::string> &ids, const std::string &kind)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	op_waiters_++; // second review N2: a clean set-up probe holding op_m_ stops early for this start
+	std::unique_lock<std::mutex> op(op_m_);
+	op_waiters_--;
 	if (sinks_.empty())
 		throw Error(rpc::CONFLICT, "outputs are not configured (outputs.configure)");
 	std::vector<Sink *> sel = select(ids, kind);
@@ -1862,7 +1883,7 @@ json::Value Outputs::probe_sessions(const std::string &codec, int max)
 	return r;
 }
 
-json::Value Outputs::probe_locked(const std::string &codec, int max)
+json::Value Outputs::probe_locked(const std::string &codec, int max, const std::function<bool()> &cancel)
 {
 	one_of(codec, {"h264", "hevc", "av1"}, "probe codec");
 	if (max < 1 || max > 32)
@@ -1891,7 +1912,13 @@ json::Value Outputs::probe_locked(const std::string &codec, int max)
 	std::vector<std::pair<obs_encoder_t *, obs_output_t *>> made;
 	int started = 0;
 	std::string fail;
+	bool cancelled = false;
 	for (int i = 0; i < max; i++) {
+		if (cancel && cancel()) {
+			cancelled = true;
+			fail = "cancelled: a start is waiting";
+			break;
+		}
 		obs_data_t *es = obs_data_create();
 		obs_data_set_string(es, "rate_control", "cbr");
 		obs_data_set_int(es, "bitrate", 300);
@@ -1931,11 +1958,20 @@ json::Value Outputs::probe_locked(const std::string &codec, int max)
 		}
 		started++;
 	}
-	Sleep(300);
+	for (int t = 0; t < 15 && !cancelled; t++) { // 300 ms with them all running; a waiting start cuts it short
+		if (cancel && cancel())
+			cancelled = true;
+		else
+			Sleep(20);
+	}
 	int during = stats::encoder_sessions();
 	for (auto &m : made)
-		if (obs_output_active(m.second))
-			obs_output_stop(m.second);
+		if (obs_output_active(m.second)) {
+			if (cancelled)
+				obs_output_force_stop(m.second); // a start waits: no graceful replay-buffer stop
+			else
+				obs_output_stop(m.second);
+		}
 	int64_t until = now_ms() + 5000;
 	for (auto &m : made) {
 		while (obs_output_active(m.second) && now_ms() < until)
@@ -1947,7 +1983,8 @@ json::Value Outputs::probe_locked(const std::string &codec, int max)
 	}
 	obs_encoder_release(aac);
 	r.set("started", started);
-	r.set("limitReached", started < max);
+	r.set("limitReached", !cancelled && started < max);
+	r.set("cancelled", cancelled);
 	r.set("firstFailure", fail.empty() ? json::Value() : json::Value(fail));
 	r.set("nvmlSessionsBefore", before >= 0 ? json::Value(before) : json::Value());
 	r.set("nvmlSessionsDuring", during >= 0 ? json::Value(during) : json::Value());
@@ -2008,6 +2045,9 @@ json::Value Outputs::clean_json_locked() const
 	o.set("runReason", clean_run_reason_.empty() ? json::Value() : json::Value(clean_run_reason_));
 	o.set("offsetSec", clean_sync_done_ ? json::Value(clean_offset_s_) : json::Value());
 	o.set("syncFile", clean_sync_file_.empty() ? json::Value() : json::Value(clean_sync_file_));
+	const double free_gb = clean_free_gb(); // second review N6: the figure the disk floor is compared with (GiB)
+	o.set("freeGb", free_gb >= 0 ? json::Value(free_gb) : json::Value());
+	o.set("minFreeGb", clean_cfg_.min_free_gb);
 	const Sink *cs = nullptr;
 	for (auto &s : sinks_)
 		if (s->clean)
@@ -2048,7 +2088,10 @@ int Outputs::nvenc_need_locked() const
 void Outputs::clean_source_set_locked(obs_source_t *src, const std::string &layer)
 {
 	if (clean_item_) {
+		// second review N1: our own reference (taken at obs_scene_add) keeps the item alive even when libobs already
+		// pruned it from G's scene (its source was removed): remove is a no-op then, and the release frees it
 		obs_sceneitem_remove(clean_item_);
+		obs_sceneitem_release(clean_item_);
 		clean_item_ = nullptr;
 	}
 	if (clean_src_) {
@@ -2077,6 +2120,7 @@ void Outputs::clean_source_set_locked(obs_source_t *src, const std::string &laye
 	obs_sceneitem_t *item = obs_scene_add(clean_scene_, src);
 	if (!item)
 		return;
+	obs_sceneitem_addref(item); // second review N1: held until clean_source_set_locked lets it go
 	// The whole capture frame, fitted inside the canvas and centred (a 16:9 card fills a 16:9 canvas exactly).
 	obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
 	struct vec2 pos;
@@ -2299,26 +2343,38 @@ void Outputs::clean_apply_locked()
 		std::lock_guard<std::mutex> l(m_);
 		clean_pending_ = false;
 	}
-	clean_release_locked();
-	if (!clean_cfg_.on)
-		return clean_skip_locked("");
-	if (sinks_.empty())
-		return clean_skip_locked("the outputs are not configured yet");
-	const int need = nvenc_need_locked();
+	if (!clean_cfg_.on || sinks_.empty()) {
+		clean_release_locked();
+		return clean_skip_locked(clean_cfg_.on ? "the outputs are not configured yet" : "");
+	}
+	const int need = nvenc_need_locked(); // the stream and recording rungs (canvas G's is not counted)
 	bool nvenc = false;
 	int free_sessions = 0;
-	if (clean_test_started_ >= 0) // test hooks: the decision with a given probe answer
+	if (clean_test_started_ >= 0) { // test hooks: the decision with a given probe answer
+		clean_release_locked();
 		return clean_build_locked(clean_test_started_ - need, clean_test_available_);
+	}
+	// Second review N2: probed before the current clean part is let go (an idle encoder holds no session), and the
+	// probe stops as soon as a start waits for op_m_: the start goes first with the clean part as it is, and the
+	// switch stays pending for the supervisor's next idle pass.
 	try {
-		json::Value pr = probe_locked("h264", need + 1);
+		json::Value pr = probe_locked("h264", need + 1, [this] { return op_waiters_.load() > 0; });
+		if (const json::Value *c = pr.find("cancelled"); c && c->is_bool() && c->as_bool()) {
+			std::lock_guard<std::mutex> l(m_);
+			clean_pending_ = true;
+			hlog::info("clean gameplay recording: set-up probe gave way to a start; tried again at the next idle");
+			return;
+		}
 		last_probe_ = pr;
 		const json::Value *av = pr.find("available");
 		const json::Value *st = pr.find("started");
 		nvenc = av && av->is_bool() && av->as_bool();
 		free_sessions = (st ? (int)st->as_int() : 0) - need;
 	} catch (const std::exception &e) {
+		clean_release_locked();
 		return clean_skip_locked(std::string("the NVENC session probe failed: ") + e.what());
 	}
+	clean_release_locked();
 	clean_build_locked(free_sessions, nvenc);
 }
 
@@ -2328,7 +2384,7 @@ double Outputs::clean_free_gb() const
 		return clean_test_free_gb_;
 	std::error_code ec;
 	fs::space_info si = fs::space(fs::u8path(rec_dir_), ec);
-	return ec ? -1.0 : (double)si.available / 1e9;
+	return ec ? -1.0 : clean_gib(si.available); // second review N6: GiB, as data/live/readiness.json counts
 }
 
 // May the clean recording start now (op_m_ held, right before its H recording starts)? Review M4: switched on; not
@@ -2360,12 +2416,8 @@ bool Outputs::clean_may_start_locked(std::string &why)
 	obs_source_t *ref = nullptr;
 	std::string layer;
 	bool waiting = true;
-	int got = -1;
-	for (int i = 0; i < 10 && got < 0; i++) {
-		got = studio_.game_source_try(ref, layer, waiting, why);
-		if (got < 0)
-			Sleep(5);
-	}
+	// second review L3: one try, no wait: the studio busy = no clean recording this time, H starts at once
+	const int got = studio_.game_source_try(ref, layer, waiting, why);
 	if (got < 0) {
 		why = "the studio was busy (the H recording was not held up for it)";
 		return false;
@@ -2447,6 +2499,10 @@ void Outputs::clean_watch()
 			const int64_t hz = h->first_wall_us.load() - h->first_pts_us.load();
 			const int64_t gz = g->first_wall_us.load() - g->first_pts_us.load();
 			const double off = (double)(hz - gz) / 1e6;
+			// second review N5: the figure the first-review timing (packet system time) would give, for the log
+			const double off_dts = (double)((h->first_dts_wall_us.load() - h->first_pts_us.load()) -
+						       (g->first_dts_wall_us.load() - g->first_pts_us.load())) / 1e6;
+			const bool hc = h->first_cts.load(), gc = g->first_cts.load();
 			std::string gpath, hpath;
 			{
 				std::lock_guard<std::mutex> l(m_);
@@ -2460,15 +2516,18 @@ void Outputs::clean_watch()
 			json::Value d = json::Value::object();
 			d.set("kind", "ujwalam-clean-gameplay-sync");
 			d.set("version", 1);
-			d.set("meaning", "zeroWallUs: the system time (microseconds) of time 0 of each file's timeline (the first "
-					 "video packet's system time minus its timestamp). The H file at timeline time t shows the "
-					 "same moment as this clean file at t + offsetSec (correct each file's container start time).");
+			d.set("meaning", "zeroWallUs: the system time (microseconds) of time 0 of each file's timeline (a video "
+					 "frame's render time minus its timestamp; timing 'packet' = the packet's system time, when "
+					 "the render time was missing). The H file at timeline time t shows the same moment as this "
+					 "clean file at t + offsetSec (correct each file's container start time).");
 			json::Value jh = json::Value::object();
 			jh.set("file", fs::u8path(hpath).filename().u8string());
 			jh.set("zeroWallUs", hz);
+			jh.set("timing", hc ? "render" : "packet");
 			json::Value jg = json::Value::object();
 			jg.set("file", fs::u8path(gpath).filename().u8string());
 			jg.set("zeroWallUs", gz);
+			jg.set("timing", gc ? "render" : "packet");
 			d.set("h", std::move(jh));
 			d.set("g", std::move(jg));
 			d.set("offsetSec", off);
@@ -2495,7 +2554,9 @@ void Outputs::clean_watch()
 				clean_sync_file_ = ok ? sync : std::string();
 			}
 			if (ok)
-				hlog::info("clean gameplay recording: time bases %.3f s apart (H later by that much), %s", off, sync.c_str());
+				hlog::info("clean gameplay recording: time bases %.3f s apart (H later by that much; timing H %s, G %s; "
+					   "packet-time figure %.3f s), %s",
+					   off, hc ? "render" : "packet", gc ? "render" : "packet", off_dts, sync.c_str());
 			else
 				hlog::warn("clean gameplay recording: could not write %s (the clip maker uses the H recording)", sync.c_str());
 		}
@@ -2507,7 +2568,9 @@ void Outputs::clean_watch()
 			for (auto &r : rungs_) {
 				if (!r->enc || r->canvas == "G" || !obs_encoder_active(r->enc))
 					continue;
-				video_t *v = obs_encoder_video(r->enc);
+				// second review N7: the counter lives on the root video (a frame-rate divisor view reads its parent's),
+				// so rungs sharing that root are counted once; obs_encoder_parent_video is that root (encoder->media)
+				video_t *v = obs_encoder_parent_video(r->enc);
 				if (!v || std::find(seen.begin(), seen.end(), v) != seen.end())
 					continue;
 				seen.push_back(v);
@@ -2555,6 +2618,8 @@ void Outputs::clean_watch()
 	if (any_sink_wanted() || any_active())
 		return;
 	clean_shed_ = false;
+	if (op_waiters_.load() > 0)
+		return; // a start is waiting: it goes first
 	bool pending = false;
 	{
 		std::lock_guard<std::mutex> l(m_);

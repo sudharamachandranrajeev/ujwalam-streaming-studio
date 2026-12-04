@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 export const CLEAN_GAMEPLAY_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'live', 'clean-gameplay.json');
 const KBPS_MIN = 1000; const KBPS_MAX = 100000; // the host's range (host_config.cpp)
+// D413 second review N4: the host's ranges too (host_config.cpp), so a data edit can never make it reject its config
+export const SHED_RANGE = Object.freeze({ windowSec: [1, 600], skippedFrames: [0, 100000], laggedFrames: [0, 100000], graceSec: [0, 600] });
+export const MIN_FREE_RANGE = Object.freeze([0, 100000]);
 
 /** The data file: { kbps, gbPerHour, measured: { gbPerHour, source, checked } | null }. Throws on a bad file. */
 export function loadCleanGameplay(file = CLEAN_GAMEPLAY_FILE) {
@@ -17,9 +20,11 @@ export function loadCleanGameplay(file = CLEAN_GAMEPLAY_FILE) {
   const m = d.measured;
   const measured = m && typeof m === 'object' && typeof m.gbPerHour === 'number' && m.gbPerHour > 0 ? { gbPerHour: m.gbPerHour, source: String(m.source ?? ''), checked: String(m.checked ?? '') } : null;
   const sh = d.shed;
-  const shedKeys = ['windowSec', 'skippedFrames', 'laggedFrames', 'graceSec'];
-  if (sh !== undefined && !(sh && typeof sh === 'object' && shedKeys.every((k) => Number.isInteger(sh[k]) && sh[k] >= 0))) throw new Error(`clean gameplay: shed needs whole numbers ${shedKeys.join(', ')}`);
-  if (d.minFreeGb !== undefined && !(typeof d.minFreeGb === 'number' && d.minFreeGb >= 0)) throw new Error('clean gameplay: minFreeGb must be a number >= 0');
+  const shedKeys = Object.keys(SHED_RANGE);
+  if (sh !== undefined && !(sh && typeof sh === 'object' && shedKeys.every((k) => Number.isInteger(sh[k]) && sh[k] >= SHED_RANGE[k][0] && sh[k] <= SHED_RANGE[k][1]))) {
+    throw new Error(`clean gameplay: shed needs whole numbers ${shedKeys.map((k) => `${k} ${SHED_RANGE[k][0]}..${SHED_RANGE[k][1]}`).join(', ')}`);
+  }
+  if (d.minFreeGb !== undefined && !(typeof d.minFreeGb === 'number' && d.minFreeGb >= MIN_FREE_RANGE[0] && d.minFreeGb <= MIN_FREE_RANGE[1])) throw new Error(`clean gameplay: minFreeGb must be a number ${MIN_FREE_RANGE[0]}..${MIN_FREE_RANGE[1]}`);
   const shed = sh ? Object.fromEntries(shedKeys.map((k) => [k, sh[k]])) : null;
   return { kbps: d.kbps, gbPerHour: d.gbPerHour, measured, shed, minFreeGb: d.minFreeGb ?? null };
 }

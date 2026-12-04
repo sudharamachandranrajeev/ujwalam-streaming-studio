@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { CLEAN_GAMEPLAY_FILE, cleanGameplayHint, cleanGameplayInfo, hostCleanGameplay, loadCleanGameplay } from '../services/studio-ui/clean-gameplay.mjs';
+import { CLEAN_GAMEPLAY_FILE, MIN_FREE_RANGE, SHED_RANGE, cleanGameplayHint, cleanGameplayInfo, hostCleanGameplay, loadCleanGameplay } from '../services/studio-ui/clean-gameplay.mjs';
 import { alphaHostConfig } from '../services/studio-ui/launch.mjs';
 import { readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
 
@@ -47,6 +47,30 @@ test('data file: the bitrate and the disk use an hour come from data/live/clean-
     writeFileSync(bad, JSON.stringify(doc));
     assert.throws(() => loadCleanGameplay(bad), re);
   }
+});
+
+test('second review N4: the loader takes exactly the host ranges, so a data edit can never make the host reject its config', () => {
+  // the ranges are read from the host's parser source, so the two cannot drift apart unnoticed
+  const src = readFileSync(path.join(path.dirname(CLEAN_GAMEPLAY_FILE), '..', '..', 'app', 'host', 'src', 'host_config.cpp'), 'utf8');
+  for (const [k, [lo, hi]] of Object.entries(SHED_RANGE)) {
+    const m = src.match(new RegExp(`find\\("${k}"\\), (\\d+), (\\d+), \\w+, "cleanGameplay\\.shed\\.${k}"`));
+    assert.ok(m, `host parses shed.${k}`);
+    assert.deepEqual([Number(m[1]), Number(m[2])], [lo, hi], `shed.${k}`);
+  }
+  const mf = src.match(/mf->as_double\(\) < (\d+) \|\| mf->as_double\(\) > (\d+)/);
+  assert.deepEqual([Number(mf[1]), Number(mf[2])], [...MIN_FREE_RANGE], 'minFreeGb');
+  const d = tmp(); const f = path.join(d, 'c.json');
+  const base = { kbps: 10000, gbPerHour: 1, shed: { windowSec: 10, skippedFrames: 6, laggedFrames: 12, graceSec: 3 }, minFreeGb: 44 };
+  const load = (patch) => { writeFileSync(f, JSON.stringify({ ...base, ...patch, shed: { ...base.shed, ...patch.shed } })); return loadCleanGameplay(f); };
+  for (const [k, [lo, hi]] of Object.entries(SHED_RANGE)) {
+    assert.equal(load({ shed: { [k]: lo } }).shed[k], lo, `${k} ${lo} accepted`);
+    assert.equal(load({ shed: { [k]: hi } }).shed[k], hi, `${k} ${hi} accepted`);
+    if (lo > 0 || k === 'windowSec') assert.throws(() => load({ shed: { [k]: lo - 1 } }), /shed/, `${k} ${lo - 1} refused`);
+    assert.throws(() => load({ shed: { [k]: hi + 1 } }), /shed/, `${k} ${hi + 1} refused`);
+  }
+  assert.throws(() => load({ shed: { graceSec: -1 } }), /shed/);
+  assert.equal(load({ minFreeGb: 100000 }).minFreeGb, 100000);
+  assert.throws(() => load({ minFreeGb: 100000.5 }), /minFreeGb/);
 });
 
 test('host config: cleanGameplay { on, kbps } from the setting and the data file; absent when the file is not usable', () => {

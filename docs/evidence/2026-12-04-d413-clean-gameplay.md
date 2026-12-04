@@ -34,8 +34,8 @@ says which file was used. V cuts are unchanged.
   sinks, and a crash resume never names `record-clean` (the host pairs it with H when it may).
 - Sync (review fix): the two files do not share a time base. When a stream or the replay buffer already runs the H
   rung's encoder, the H recording joins it at its next keyframe (up to one 2 s GOP late), while the clean recording
-  starts a fresh encoder. The host times the first video packet of each file (libobs packet callback: system time and
-  file timestamp) and writes `<G stem>.sync.json` (`offsetSec`: the H file at time t shows the clean file's t +
+  starts a fresh encoder. The host times the first video packet of each file (libobs packet callback: the frame's
+  render time and its file timestamp; second review N5) and writes `<G stem>.sync.json` (`offsetSec`: the H file at time t shows the clean file's t +
   offsetSec). The clip maker adds the two container start times, uses the clean file only when the sync file is there
   and the gap is within -1..+3 s, and BeatDrop renders the H cut from the clean file at the shifted times while the plan,
   the brightness probe, the footage scan, the V cut and the ledger stay on the H recording.
@@ -134,7 +134,7 @@ stray-mocks). The `test` step had 4 failures:
 | M5 disk | `minFreeGb` 44 (readiness `warnBelowGB`): no start below it, shed during; cleanup orphan rule | host "shedding" test; `recording-cleanup.test.mjs` orphan test |
 | L1 order, exception safety | sequential start: H, then the clean sink with `want` set only once H started | host tests |
 | L2 file-name clash | the clean track is skipped with the reason | code path (UNVERIFIED by test) |
-| L3 Studio lock | `Studio::game_source_try` (try-lock, 10 x 5 ms, then skip) | host tests |
+| L3 Studio lock | `Studio::game_source_try` (try-lock, 10 x 5 ms, then skip; one try since the second review) | host tests |
 | L4 canvas G idle | channel 0 set only while the clean recording runs | code path; idle GPU cost not measured (UNVERIFIED) |
 | L5 audio | known limit, below | - |
 | L7 BeatDrop clean path | `RenderedMontageTests.test_clean_source_with_its_time_offset` | below |
@@ -194,6 +194,61 @@ active: stop them before loading a project", after the overlay-restart test that
 (10/10), and the step passes when rerun on its own (`node tools/ci.mjs --only test-host`: PASS, 467.8 s). It runs
 next to `test-capture` in the full CI; the cause is UNVERIFIED (timing under load is likely; this host plan has no
 clean track, so the new code there is only the supervisor's idle check).
+
+## Second review fixes (2026-12-04)
+
+| Finding | Fix | Test |
+|---|---|---|
+| N1 clean scene item used after libobs freed it | `obs_sceneitem_addref` after `obs_scene_add`; on release `obs_sceneitem_remove` (a no-op when libobs already pruned it) then `obs_sceneitem_release` | host "second review N1": 6 cycles of record, refused project load while recording, card layer removed while G renders (stop at once or after more G renders), project reload; H and V layer lists and the H file's overlay band checked each cycle; no crash |
+| N2 pending-apply probe holds `op_m_` | `Outputs::start` counts itself in `op_waiters_` before it waits for `op_m_`; the supervisor's idle apply skips while one waits; the probe stops before each encoder start and during its 300 ms hold when one waits (forced stop), the old clean part is kept and the switch stays pending | host "second review N2" (below) |
+| N3 orphan G gated on the G stem | `hSessionsOfG`: `<prefix>-g-<ts>` gates on `<prefix>-<ts>` and `<prefix>-h-<ts>` (delete and dry run) | `recording-cleanup.test.mjs`: Keep for labelling on the H name and on the `-h-` name keeps the G file; dry run says `keep` |
+| N4 loader ranges | `SHED_RANGE` and `MIN_FREE_RANGE` equal the host's (windowSec 1..600, skippedFrames 0..100000, laggedFrames 0..100000, graceSec 0..600, minFreeGb 0..100000) | `clean-gameplay.test.mjs`: the ranges read from `host_config.cpp` source, each bound accepted, one past it refused |
+| N5 sync biased by B-frame reorder | each file's zero time from the frame's render time (`encoder_packet_time.cts`, the tick both canvases share); the packet system time is the fallback only when no timing entry comes in 30 packets; the sync file names the timing per file | host "second review N5": H rung `bf: 0`, clean rung `bf: 2` |
+| N6 free space units | `clean_gib`: bytes / 1024^3, as `readiness.mjs` counts; `clean.freeGb` and `clean.minFreeGb` in the status | host test 1: host 399.485 GiB = Node `statfs` 399.485 GiB (428.944 in 10^9) |
+| N7 skipped frames counted twice | dedupe on `obs_encoder_parent_video` (the root `video_t`; `video_output_get_skipped_frames` reads the root's counter) | host "shedding" test |
+| L3 Sleep loop with `op_m_` held | one `game_source_try`; busy = no clean recording this time | host tests |
+
+Host test, all 10 (rebuilt host, BelowNormal, 4 jobs, `live-check: off air`, no process under `%LOCALAPPDATA%\Ujwalam`):
+
+```
+$env:UJWALAM_HEADLESS='1'; node --test app/host/tests/host-clean-gameplay.test.mjs
+sync: offsetSec -0.0667 ...: predicted within 0.02 frames (with no offset: -1.98 frames)
+free space: host 399.485 GiB, node 399.485 GiB (in 10^9: 428.944); floor 44
+✔ H + V + clean ...   ✔ budget ...   ✔ the switch ...   ✔ shedding ...   ✔ a removed card layer ...
+✔ second review N1: the card layer removed while G renders and records, repeatedly; a project load while recording is refused; H and V untouched
+sync: offsetSec -0.0667 ...: predicted within 0.02 frames (with no offset: -1.98 frames)
+✔ second review N5: an H rung with no B-frames (the clean rung has 2): the sync file still predicts the clean times within a frame
+set-up probe: 1032 ms
+H live after a start right after a stop (ms): 170, 172, 162, 163, 164, 164, 162, 174, 170, 166, 709, 710, 556
+set-up probes that gave way to a start: 3
+✔ second review N2: ...   ✔ the card unplugged ...
+sync: offsetSec 0.6000 ...: predicted within 0.00 frames (with no offset: 18.00 frames)
+✔ on air: ...
+ℹ tests 10  ℹ pass 10  ℹ fail 0
+```
+
+N5 in the host log: with both rungs at `bf 2` the render-time and the old packet-time figures agree (-0.067 s); with
+the H rung at `bf 0` the render-time offset is -0.067 s (the content check: within 0.02 frames) and the old
+packet-time figure would have been -0.133 s, 2 frames off.
+
+N2: the idle apply's probe takes about 1 s. A start that lands in it now waits 0.4-0.55 s (H live 556-710 ms against
+160-175 ms otherwise): one probe encoder start and the forced stop and release of the started probe encoders, whose
+NVENC sessions must be free before H starts. Before this fix the same starts took 740-1062 ms. The supervisor skips
+the apply while a start waits, so the wait exists only when the start lands inside a running probe (an apply follows
+only a Settings switch changed while recording).
+
+Unit tests:
+
+```
+node --test tests/clean-gameplay.test.mjs tests/recording-cleanup.test.mjs tests/live-guard.test.mjs
+ℹ tests 51  ℹ pass 51  ℹ fail 0
+cd tests/py; ..\..\.venv\Scripts\python.exe -m unittest test_clean_gameplay
+Ran 8 tests  OK
+```
+
+Full CI after the second review fixes (`npm run ci`, BelowNormal, off air, studio not open): `ci: 17/17 passed in
+2561.2s` (bench advisory: Defender CPU before the start; `test-host` PASS 505.7 s, the host-browser tests included).
+No pass stamp: a header comment and this file changed during the run.
 
 ## Known limits
 

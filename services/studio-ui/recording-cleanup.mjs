@@ -196,7 +196,8 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
   // Codex round 2: synchronous, and called by safeDeleteFile right before its rename (no await in between); the Keep for
   // labelling list is read again there too.
   const STOPS = new Set(['state-unknown', 'live-or-recording', 'jobs-changed']);
-  const gateFor = (name) => () => {
+  // D413 second review N3: a clean gameplay file is gated by its H session's names (the Keep for labelling list holds those)
+  const gateFor = (...names) => () => {
     if (typeof recheck === 'function') {
       let now; try { now = recheck(); } catch { return 'state-unknown'; }
       if (typeof now?.then === 'function' || !isPlain(now?.status)) return 'state-unknown';
@@ -204,7 +205,7 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
       if (stateMark(now.state ?? {}) !== mark) return 'jobs-changed';
     }
     const keep = readKeepList(dataDir);
-    if (keep.all || keep.names.has(name.toLowerCase())) return 'kept-for-labelling';
+    if (keep.all || names.some((n) => keep.names.has(String(n).toLowerCase()))) return 'kept-for-labelling';
     return null;
   };
   for (const s of cleanupPlan({ dataDir, state, longOn })) {
@@ -229,10 +230,11 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
   // lists it). Its time-base file (<g stem>.sync.json, review H3) goes with it.
   const done = new Set();
   const deleteG = async (file, session, reason) => {
+    const sessions = [session, ...hSessionsOfG(path.basename(file))];
     if (done.has(key(file)) || !existsSync(file)) return;
     done.add(key(file));
     if (res.stopped) { res.kept.push({ file, reason: res.stopped }); return; }
-    const r = await deleteImpl({ file, folder, hash: false, expectId: fileIdentity(file), requireId: true, gate: gateFor(session) });
+    const r = await deleteImpl({ file, folder, hash: false, expectId: fileIdentity(file), requireId: true, gate: gateFor(...sessions) });
     if (!r.deleted) { if (STOPS.has(r.reason)) res.stopped = r.reason; res.kept.push({ file, reason: r.reason }); return; }
     res.deleted.push({ file, size: r.size });
     try {
@@ -241,7 +243,7 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
     } catch { /* the file is gone either way */ }
     const sync = file.replace(/\.[A-Za-z0-9]+$/, '.sync.json');
     if (sync !== file && existsSync(sync)) {
-      try { await deleteImpl({ file: sync, folder, hash: false, expectId: fileIdentity(sync), requireId: true, gate: gateFor(session) }); } catch { /* a few bytes; kept */ }
+      try { await deleteImpl({ file: sync, folder, hash: false, expectId: fileIdentity(sync), requireId: true, gate: gateFor(...sessions) }); } catch { /* a few bytes; kept */ }
     }
   };
   if (!res.stopped) {
@@ -312,6 +314,12 @@ export const isPartnerName = (n) => isVName(n) || isGName(n);
 /** D413: the clean gameplay file name of an H file name, as the host names it (outputs.cpp clean_file_base):
  *  alpha-<ts>.mkv -> alpha-g-<ts>.mkv, practice-h-<ts>.mkv -> practice-g-<ts>.mkv; null for any other name. */
 export const gNameOf = (n) => { const r = recName(n); if (!r || r.v || r.g) return null; const base = /-h$/i.test(r.prefix) ? r.prefix.slice(0, -2) : r.prefix; return `${base}-g-${r.stamp}.mkv`; };
+/** D413 second review N3: the H session names a clean gameplay file belongs to (alpha-g-<ts> -> alpha-<ts>,
+ *  alpha-h-<ts>), as the Keep for labelling list names sessions; [] for any other name. */
+export function hSessionsOfG(name) {
+  const r = recName(name);
+  return r?.g ? [`${r.prefix}-${r.stamp}`, `${r.prefix}-h-${r.stamp}`] : [];
+}
 /** D413 review M5: clean gameplay files at the top of `folder` with no H recording of the same session
  *  (<prefix>-<ts>.* or <prefix>-h-<ts>.*), last written at least SETTLE_MS before nowMs. Full paths. */
 export function orphanGFiles(folder, nowMs) {
@@ -487,7 +495,12 @@ export function dryRun({ dataDir, folder, clipsDirOf = clipsFolder, nowMs = Date
     if (gf && existsSync(gf)) rows.push({ file: gf, size: sizeOf(gf), action: r.action, reason: r.action === 'delete' ? 'clean gameplay of a recording that is deleted' : `its H is kept (${r.reason})` });
   }
   const shown = new Set(rows.map((r) => key(r.file)));
-  for (const f of orphanGFiles(folder, nowMs)) if (!shown.has(key(f))) rows.push({ file: f, size: sizeOf(f), action: 'delete', reason: 'clean gameplay whose H recording is gone; in use and live state are checked when it runs' });
+  const keep = readKeepList(dataDir);
+  for (const f of orphanGFiles(folder, nowMs)) {
+    if (shown.has(key(f))) continue;
+    const kept = keep.all || hSessionsOfG(path.basename(f)).some((n) => keep.names.has(n.toLowerCase()));
+    rows.push({ file: f, size: sizeOf(f), action: kept ? 'keep' : 'delete', reason: kept ? 'kept for labelling' : 'clean gameplay whose H recording is gone; in use and live state are checked when it runs' });
+  }
   return rows.sort((a, b) => a.file.localeCompare(b.file));
 }
 

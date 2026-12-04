@@ -67,6 +67,7 @@
 #include <obs.h>
 
 #include <atomic>
+#include <functional>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -188,6 +189,7 @@ private:
 	bool twitch_bw_test_ = false; // --twitch-bandwidth-test: twitch sinks connect with the bandwidth-test suffix
 	Policy policy_;
 	std::mutex op_m_;  // serialises libobs output start/stop/configure; never taken in signal handlers
+	std::atomic<int> op_waiters_{0}; // D413 second review N2: starts waiting for op_m_ (a clean probe gives way)
 	mutable std::mutex m_; // sink state; taken in signal handlers; never held across obs_output_start/stop/release
 	std::vector<std::unique_ptr<Rung>> rungs_;
 	std::vector<std::unique_ptr<Sink>> sinks_;
@@ -255,8 +257,10 @@ private:
 	bool clean_may_start_locked(std::string &why); // on, not shed, disk, the card source current and connected
 	void clean_stop_locked(Sink &g, const char *run, const std::string &why); // stops the clean recording now
 	void clean_watch();                     // supervisor: sync file, shedding, removed layer, pending switch
-	double clean_free_gb() const;           // free space on the recordings drive (or the test value); <0 unknown
-	void clean_apply_locked();              // rebuilds the clean part now (nothing active)
+	double clean_free_gb() const;           // free GiB on the recordings drive (or the test value); <0 unknown
+	// rebuilds the clean part now (nothing active). Second review N2: its NVENC probe stops as soon as a start waits for
+	// op_m_ (op_waiters_); the switch then stays pending and the supervisor applies it at the next idle.
+	void clean_apply_locked();
 	void clean_skip_locked(const std::string &why);
 	json::Value clean_json_locked() const;  // m_ held
 	Sink *clean_sink();                     // the clean record sink, or nullptr
@@ -269,7 +273,8 @@ private:
 	void start_sink(Sink &s);
 	void start_pair(Sink &h, Sink &g); // D413: an H record sink, then its clean track
 	void schedule_retry_locked(Sink &s, int64_t now);
-	json::Value probe_locked(const std::string &codec, int max);
+	// cancel (optional): asked before each probe encoder starts; true = stop early ("cancelled": true in the answer)
+	json::Value probe_locked(const std::string &codec, int max, const std::function<bool()> &cancel = {});
 	json::Value sink_json(const Sink &s) const;
 	std::vector<Sink *> select(const std::vector<std::string> &ids, const std::string &kind);
 	void on_start(Sink &s);

@@ -301,14 +301,18 @@ describe('recordings with no clip job: their clips decide (user 2026-11-20: "Del
     rec(w.folder, 'practice-h-20261106-200000.mkv', local(2026, 11, 6, 22, 0), 700);
     const fresh = rec(w.folder, 'alpha-g-20261107-200000.mkv', T - 60_000, 700); // still settling
     const kept = rec(w.folder, 'solo-g-20261108-200000.mkv', local(2026, 11, 8, 22, 0), 700);
-    setKeep(w.dataDir, 'solo-g-20261108-200000', true);
+    setKeep(w.dataDir, 'solo-20261108-200000', true); // second review N3: the list holds H session names
+    const keptH = rec(w.folder, 'duo-g-20261109-200000.mkv', local(2026, 11, 9, 22, 0), 700);
+    setKeep(w.dataDir, 'duo-h-20261109-200000', true); // the -h- spelling of the session
     const rows = dryRun({ dataDir: w.dataDir, folder: w.folder, clipsDirOf: w.clipsDirOf, nowMs: T });
     assert.equal(rows.find((r) => r.file === orphan).action, 'delete');
     assert.notEqual(rows.find((r) => r.file === orphanH)?.action, 'delete', 'its H is there: the H decides');
     assert.ok(!rows.some((r) => r.file === fresh));
     const r = await runRecordingCleanup({ dataDir: w.dataDir, folder: w.folder, flagOn: true, status: OFF_AIR, nowMs: T, clipsDirOf: w.clipsDirOf });
     assert.ok(r.deleted.some((d) => d.file === orphan)); assert.ok(!existsSync(orphan)); assert.ok(!existsSync(orphanSync), 'its sync file goes with it');
-    assert.ok(existsSync(orphanH)); assert.ok(existsSync(fresh)); assert.ok(existsSync(kept), 'Keep for labelling still applies');
+    assert.ok(existsSync(orphanH)); assert.ok(existsSync(fresh)); assert.ok(existsSync(kept), 'Keep for labelling (its H session name) still applies');
+    assert.ok(existsSync(keptH), 'and with the -h- session name');
+    assert.deepEqual(rows.filter((x) => x.file === kept || x.file === keptH).map((x) => x.action), ['keep', 'keep'], 'the dry run says kept');
     const log = readFileSync(path.join(w.dataDir, 'clips', DELETED_RECORDINGS_LOG), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(log.find((l) => l.file === orphan).reason, 'clean-gameplay-without-h');
   });
