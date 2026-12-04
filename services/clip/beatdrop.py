@@ -440,6 +440,16 @@ class _Planner:
         end_t = (p["outStart"] + p["outFrames"]) / self.fps
         if any(s0 <= sc <= a["srcT"] for sc in self.scopes):
             self.fx("scope-zoom-transition", end_t)
+        # D479 (user 2026-12-04): sparks round every on-beat kill (the drop's included), a smoke puff on the drop and
+        # every smokeEvery-th kill, low beside the kill, alternating sides; Settings > Clips "BeatDrop sparks and smoke" (killFx.on,
+        # set by make() from the beatdrop-kill-fx feature). Drawn by beatdrop_killfx, not by the effects graph.
+        kf = self.cfg.get("killFx") or {}
+        if kf.get("on") and a["kind"] == "kill":
+            k = max(1, int(kill_no))
+            if first or k % max(1, int(kf.get("particlesEvery", 1))) == 0:
+                self.fx("kill-particles", t, variant=k)
+            if first or k % max(1, int(kf.get("smokeEvery", 2))) == 0:
+                self.fx("kill-smoke", t, variant=k // max(1, int(kf.get("smokeEvery", 2))), side=1 if k % 4 < 2 else -1)
         # D459: Settings > Clips > Slow motion for BeatDrop (cfg slowMotion, set by make()): off = no ragdoll slow
         # motion at all; on = the ragdoll rhythm as before at the user's factor. Absent (older callers): as before.
         sm = self.cfg.get("slowMotion")
@@ -491,7 +501,7 @@ def plan(moments_doc, smap, cfg=None, game=None, style=None, max_sec=None, rec_s
 # ---------------------------------------------------------------- BD7 retakes and summary (D418)
 
 RETAKES = ("another-take", "slower-intro", "more-third-person", "swap")
-_ANCHOR_FX = ("shot-shake", "impact-flash", "rgb-split", "ragdoll-slowmo")
+_ANCHOR_FX = ("shot-shake", "impact-flash", "rgb-split", "ragdoll-slowmo", "kill-particles", "kill-smoke")
 
 
 def _state(pl, moments_doc, cfg, game, luma=None, rec_seconds=None):
@@ -870,14 +880,15 @@ def render_pieces(pl):
 
 
 def render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, music_wav, out_name, lut=None, audio_tracks=1,
-                threads=4, fx=True, titles=None, layout=None, realism=None, smooth=None):
+                threads=4, fx=True, titles=None, layout=None, realism=None, smooth=None, sprites=None):
     """The one ffmpeg run of a plan: clip_montage.render_argv with beat-locked pieces, the bed (no sidechain: the game
     is ducked per piece), the BD4 effects graph and the style's LUT (bloom-grade, lut3d once). One audio encode.
     titles: beatdrop_titles.prepare() dict (BD5), burned by libass after the effects (render_argv title=).
     layout (BD7): the V cut's per-piece framing (clip_montage.render_argv layout=); frame is then the V frame.
     realism (D459): a clip_realism.filter_graph fragment for this frame, once on the joined picture before the effects;
     it replaces the style's LUT (lut is then left out).
-    smooth (D476): clip_slowmo.smooth_prepare spans (the slowed pieces made smooth); None = repeated frames as before."""
+    smooth (D476): clip_slowmo.smooth_prepare spans (the slowed pieces made smooth); None = repeated frames as before.
+    sprites (D479): beatdrop_killfx.prepare() sprites for this frame (kill particles and smoke); only with fx."""
     import clip_montage as mont  # noqa: PLC0415
     graph = bfx.graph(pl["effects"], frame, pl["fps"]) if fx else None
     bloom = next((e for e in pl["effects"] if e["fn"] == "bloom-grade"), None)
@@ -885,7 +896,8 @@ def render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, music_wav, out
     music = {"file": music_wav, "duck": None} if music_wav else None
     return mont.render_argv(ffmpeg, src, render_pieces(pl), frame, encoder_args, audio_args, 8, out_name,
                             threads=threads, audio_tracks=audio_tracks, max_sec=pl["total"], music=music, fx=graph,
-                            lut=use_lut, title=titles, layout=layout, realism=realism, smooth=smooth)
+                            lut=use_lut, title=titles, layout=layout, realism=realism, smooth=smooth,
+                            sprites=sprites if fx else None)
 
 
 def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, part_name, wd, spans, res, rec_key,
@@ -1053,7 +1065,7 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
     -> {"status" ("done" | "failed" | "stopped: on air" | "not started" | "skipped: no music"), "reason", "plan", "music" (the record for render.json),
         "returncode", "stderr", "file", "argv", "flash", "summary", "v" ({"file", "flash", "reason", "layout"} or None)}."""
     from clip_common import HeavyJobLock  # noqa: PLC0415
-    cfg = with_slow_motion(cfg or load_config(), data_dir)
+    cfg = with_kill_fx(with_slow_motion(cfg or load_config(), data_dir), data_dir)
     res = {"status": STOPPED_ON_AIR, "reason": "a stream or recording is on (or that cannot be told)", "plan": None,
            "music": None, "returncode": None, "stderr": "", "file": None, "argv": None, "flash": None,
            "summary": None, "v": None}
@@ -1492,7 +1504,42 @@ def with_slow_motion(cfg, data_dir):
         return cfg
 
 
-NO_V_REASON = "no V canvas recording for this run: only the H file is made (D476: H footage is never fitted into 9:16)"
+def kill_fx(wd, pl, frame, cfg, stop, tag=""):
+    """D479: the kill particles and smoke of plan pl for one cut (beatdrop_killfx.prepare) -> sprites or None; its
+    lines go into the plan log (prefixed by tag, "V " for the V cut). Anything but a stream starting only skips them:
+    the clip always renders."""
+    if not any(e.get("fn") in ("kill-particles", "kill-smoke") for e in pl.get("effects") or []):
+        return None
+    import beatdrop_killfx as kfx  # noqa: PLC0415
+    try:
+        sprites, log = kfx.prepare(wd, pl, frame, cfg, stop=stop)
+    except OnAir:
+        raise
+    except Exception as e:  # noqa: BLE001 - the montage renders without them
+        sprites, log = None, [f"kill fx: not drawn ({type(e).__name__}: {str(e)[:160]}): skipped"]
+    pl.setdefault("log", []).extend(tag + x for x in log)
+    return sprites or None
+
+
+def with_kill_fx(cfg, data_dir):
+    """D479: cfg with killFx.on = the Settings > Clips switch "BeatDrop sparks and smoke" (feature beatdrop-kill-fx,
+    on by default) and the data file's own killFx.on both on. A cfg already marked (killFx.fromSettings) is kept."""
+    kf = dict(cfg.get("killFx") or {})
+    if kf.get("fromSettings"):
+        return cfg
+    import beatdrop_killfx as kfx  # noqa: PLC0415
+    from clip_common import flag_on  # noqa: PLC0415
+    try:
+        on = bool(flag_on(data_dir, kfx.FLAG))
+    except (OSError, ValueError, KeyError, TypeError, ClipError) as e:
+        print(f"beatdrop: the sparks and smoke switch not read ({type(e).__name__}); on as the data file says",
+              file=sys.stderr)
+        on = True
+    kf.update(on=bool(kf.get("on")) and on, fromSettings=True)
+    return dict(cfg, killFx=kf)
+
+
+NO_V_REASON ="no V canvas recording for this run: only the H file is made (D476: H footage is never fitted into 9:16)"
 
 
 def vertical_source(cfg, layouts, v_path=None, v_info=None, frame=None):
@@ -1667,13 +1714,14 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             lut = rstyle.LUT_FILE  # named first: a half-written LUT is removed too
             rstyle.write_lut(os.path.join(wd, lut), style["colour"], style["colour"]["strength"], ref)
         titles = bt.prepare(wd, pl, frame, cfg, game, stop=on) if titles_on else None
+        sprites = kill_fx(wd, pl, frame, cfg, on, "")
         if not on():
             # D476: the slowed pieces (ragdoll ramps first, then the calm slowed pieces) made smooth first
             spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, hsrc, render_pieces(hpl), frame, wd,
                                                                    stop=on, tag="h-")
             r = _render_smooth_run(hpl, ffmpeg, hsrc, frame, encoder_args, audio_args, wav, name + ".part", wd,
                                    spans, res, "smoothSlowMotion", "argv", on, poll_sec, lut=lut,
-                                   audio_tracks=audio_tracks, titles=titles, realism=realism)
+                                   audio_tracks=audio_tracks, titles=titles, realism=realism, sprites=sprites)
             res["returncode"], res["stderr"] = r.returncode, (r.stderr or "")[-400:]
         if vertical and r is not None and r.returncode == 0 and os.path.isfile(part) and not on():
             # BD7: the V cut of the same plan: same bed, LUT and effects; titles laid out for the V frame
@@ -1689,12 +1737,14 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
                 # R1 phase 6b (D455): no letterbox in the V file: its bars would sit at the top and bottom of the 9:16
                 # frame, over the V canvas design, not on the picture
                 vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
+                vsprites = kill_fx(wd, vpl, vertical["frame"], cfg, on, "V ")
                 vspans, res["vSmoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, vertical["src"], render_pieces(vpl),
                                                                          vertical["frame"], wd, stop=on, tag="v-")
                 # D476: the V canvas recording is already 9:16, no layout
                 rv = _render_smooth_run(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
                                         vname + ".part", wd, vspans, res, "vSmoothSlowMotion", "vargv", on, poll_sec,
-                                        lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt, realism=vrealism)
+                                        lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt, realism=vrealism,
+                                        sprites=vsprites)
     finally:
         rreal.cleanup(wd)
         slowmo.smooth_cleanup(wd)

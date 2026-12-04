@@ -105,6 +105,12 @@ Column {
             text: "BeatDrop montage after each stream"
             hint: "After the clips of each stream or recording are made, a montage cut to the music's beat is made too: kills on the beats, the best kill on the drop. Review it in More > BeatDrop montage. Runs only when nothing is live or recording."
         }
+        // D479: sparks and smoke on BeatDrop kills (services/clip/beatdrop_killfx.py), on by default
+        FeatureSwitch {
+            box: cp.box; fid: "beatdrop-kill-fx"
+            text: "BeatDrop sparks and smoke"
+            hint: "Adds a short burst of sparks round each kill and a soft smoke puff on the drop and every second kill in BeatDrop montages. Kept small so the action stays clear. Off: montages are made without them."
+        }
         FeatureSwitch {
             box: cp.box; fid: "long-highlights-video"
             text: "Long highlights video after each recording"

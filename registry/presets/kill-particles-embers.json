@@ -1,0 +1,52 @@
+{
+  "id": "kill-particles-embers",
+  "version": "1.0.0",
+  "function": "kill-particles",
+  "functionVersion": "^1.0.0",
+  "name": "Slow embers",
+  "params": {
+    "count": 16,
+    "debris": 2,
+    "sizeOfShort": 0.26,
+    "durationMs": 700,
+    "startRadius": 0.06,
+    "speed": 0.8,
+    "gravity": 0.4,
+    "drag": 1.5,
+    "lifeMin": 0.5,
+    "sparkSize": 0.012,
+    "glow": 5.0,
+    "colour": "#FF5A1F",
+    "hotColour": "#FFB070",
+    "debrisColour": "#2A241E",
+    "hotShare": 0.2,
+    "upBias": 0.6,
+    "shutter": 0.6,
+    "opacity": 0.75,
+    "posX": 0.5,
+    "posY": 0.5,
+    "posYV": 0.48,
+    "variants": 3,
+    "samples": 16,
+    "maxSwing": 0.04
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "kill-particles-sparks-subtle",
+    "kill-smoke-wisp-subtle"
+  ]
+}

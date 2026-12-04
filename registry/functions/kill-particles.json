@@ -1,0 +1,257 @@
+{
+  "id": "kill-particles",
+  "version": "1.0.0",
+  "category": "ai-clipping",
+  "family": "clipping",
+  "name": "Kill particles (BeatDrop, Blender)",
+  "description": "D479 (user 2026-12-04: particle effects on BeatDrop kills): a short spark, ember and debris burst round the kill on an on-beat kill anchor, rendered by the local Blender (background, Eevee, transparent film, motion blur at shutter; every shape made in the script, no assets or add-ons) as cached straight-alpha frames, composited at opacity in a square box sizeOfShort x the frame's shorter side, centred at posX, posY (posYV in the V frame). count sparks (emissive, colour and hotColour, hotShare of them hot, strength glow) start on a ring startRadius x the box (the kill itself stays clear), fly out at speed (box widths per second; upBias lifts the burst), pulled by gravity and slowed by drag, shrinking to nothing over lifeMin..1 of durationMs; debris dark chips tumble slower. variants seeded renders (cached by job and Blender version) alternate per kill. Flash safety: the composite's worst luminance swing in any one-third window is held under maxSwing (opacity lowered when over), so it adds no flash. Without Blender (missing, failing, over the time limit) a light 2D burst drawn with numpy and OpenCV, else skipped with a plan log line; the clip always renders. Real footage UNVERIFIED.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 40
+        },
+        "debris": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "sizeOfShort": {
+          "type": "number",
+          "minimum": 0.12,
+          "maximum": 0.4
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 250,
+          "maximum": 800
+        },
+        "startRadius": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 0.15
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.4,
+          "maximum": 1.8
+        },
+        "gravity": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 3.0
+        },
+        "drag": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 6.0
+        },
+        "lifeMin": {
+          "type": "number",
+          "minimum": 0.3,
+          "maximum": 1.0
+        },
+        "sparkSize": {
+          "type": "number",
+          "minimum": 0.004,
+          "maximum": 0.02
+        },
+        "glow": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 10.0
+        },
+        "colour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "hotColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "debrisColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "hotShare": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "upBias": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.8
+        },
+        "shutter": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 0.9
+        },
+        "posX": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 0.8
+        },
+        "posY": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 0.8
+        },
+        "posYV": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 0.8
+        },
+        "variants": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 64
+        },
+        "maxSwing": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 0.08
+        }
+      }
+    },
+    "defaults": {
+      "count": 24,
+      "debris": 4,
+      "sizeOfShort": 0.26,
+      "durationMs": 450,
+      "startRadius": 0.06,
+      "speed": 1.3,
+      "gravity": 1.2,
+      "drag": 2.5,
+      "lifeMin": 0.5,
+      "sparkSize": 0.012,
+      "glow": 5.0,
+      "colour": "#FF7A1A",
+      "hotColour": "#FFD98A",
+      "debrisColour": "#2A241E",
+      "hotShare": 0.35,
+      "upBias": 0.3,
+      "shutter": 1.0,
+      "opacity": 0.85,
+      "posX": 0.5,
+      "posY": 0.5,
+      "posYV": 0.48,
+      "variants": 3,
+      "samples": 16,
+      "maxSwing": 0.04
+    },
+    "safeRanges": {
+      "count": [
+        6,
+        40
+      ],
+      "debris": [
+        0,
+        12
+      ],
+      "sizeOfShort": [
+        0.12,
+        0.4
+      ],
+      "durationMs": [
+        250,
+        800
+      ],
+      "startRadius": [
+        0.02,
+        0.15
+      ],
+      "speed": [
+        0.4,
+        1.8
+      ],
+      "gravity": [
+        0.0,
+        3.0
+      ],
+      "drag": [
+        0.0,
+        6.0
+      ],
+      "lifeMin": [
+        0.3,
+        1.0
+      ],
+      "sparkSize": [
+        0.004,
+        0.02
+      ],
+      "glow": [
+        1.0,
+        10.0
+      ],
+      "hotShare": [
+        0.0,
+        1.0
+      ],
+      "upBias": [
+        0.0,
+        0.8
+      ],
+      "shutter": [
+        0.0,
+        1.0
+      ],
+      "opacity": [
+        0.2,
+        0.9
+      ],
+      "posX": [
+        0.2,
+        0.8
+      ],
+      "posY": [
+        0.2,
+        0.8
+      ],
+      "posYV": [
+        0.2,
+        0.8
+      ],
+      "variants": [
+        1,
+        4
+      ],
+      "samples": [
+        8,
+        64
+      ],
+      "maxSwing": [
+        0.01,
+        0.08
+      ]
+    }
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "themeTokens": [],
+  "durationMs": 450,
+  "maxConcurrent": 2,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "post-render",
+  "planSection": "D479"
+}

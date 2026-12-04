@@ -20,7 +20,7 @@ const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-featset-')
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const settingsOf = (d) => JSON.parse(readFileSync(path.join(d, 'settings.json'), 'utf8'));
 
-const MOVED = ['beatdrop', 'long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy'];
+const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

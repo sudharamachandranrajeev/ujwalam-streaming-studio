@@ -1,0 +1,48 @@
+{
+  "id": "kill-smoke-puff",
+  "version": "1.0.0",
+  "function": "kill-smoke",
+  "functionVersion": "^1.0.0",
+  "name": "Thicker smoke puff",
+  "params": {
+    "sizeOfShort": 0.34,
+    "durationMs": 1400,
+    "opacity": 0.5,
+    "colour": "#D2D2CE",
+    "density": 18.0,
+    "noiseScale": 4.5,
+    "drift": 0.25,
+    "sideDrift": 0.06,
+    "radiusStart": 0.16,
+    "radiusEnd": 0.4,
+    "evolve": 1.2,
+    "fadeIn": 0.2,
+    "light": 6.0,
+    "volumeSamples": 48,
+    "posX": 0.3,
+    "posY": 0.62,
+    "posYV": 0.6,
+    "variants": 2,
+    "samples": 16,
+    "maxSwing": 0.04
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "drift",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "kill-smoke-wisp-subtle",
+    "kill-particles-sparks-subtle"
+  ]
+}

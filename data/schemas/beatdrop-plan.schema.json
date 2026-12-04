@@ -84,10 +84,12 @@
       "items": {
         "type": "object", "additionalProperties": false, "required": ["fn", "at", "params"],
         "properties": {
-          "fn": { "enum": ["scope-zoom-transition", "whip-pan", "impact-flash", "rgb-split", "shot-shake", "letterbox", "ragdoll-slowmo", "bloom-grade", "cut-soften", "hero-bw", "footage-smooth"] },
+          "fn": { "enum": ["scope-zoom-transition", "whip-pan", "impact-flash", "rgb-split", "shot-shake", "letterbox", "ragdoll-slowmo", "bloom-grade", "cut-soften", "hero-bw", "footage-smooth", "kill-particles", "kill-smoke"] },
           "at": { "type": "number", "minimum": 0 },
           "end": { "type": "number", "minimum": 0 },
           "mode": { "enum": ["flash", "pulse"] },
+          "variant": { "type": "integer", "minimum": 0 },
+          "side": { "enum": [-1, 1] },
           "params": { "type": "object" }
         }
       }

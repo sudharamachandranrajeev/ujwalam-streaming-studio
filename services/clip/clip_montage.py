@@ -530,7 +530,8 @@ def _smooth_splice(i, p, sm, k):
 
 def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, out_name, threads=4, audio_tracks=1, max_sec=None,
                 captions=None, fontsdir=None, transition=None, thumbnail=None, title=None, music=None, zoom=None, lut=None,
-                fx=None, layout=None, gain_db=None, grade=None, container="mp4", realism=None, smooth=None):
+                fx=None, layout=None, gain_db=None, grade=None, container="mp4", realism=None, smooth=None,
+                sprites=None):
     """One ffmpeg run: each piece is its own input (-ss/-t, exact because it is re-encoded), scaled into the frame,
     audio faded in and out by fade_ms (no pop at a hard cut), then concatenated. Every audio track of the source
     (audio_tracks) is kept as its own track, in source order (track 1 = the studio mix); none is dropped or remixed.
@@ -571,7 +572,11 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     smooth (D476, clip_slowmo.smooth_prepare): [{"piece", "file", "n0", "n1", "tail"}] the slowed spans made smooth
     (motion-interpolated, shutter blur) by the pre-pass; each file is one more input (after all others) spliced over
     output frames [n0, n1) of its piece. The sound is untouched (the ramp's atempo as before). None or [] = as before:
-    every piece without a span builds exactly today's chain."""
+    every piece without a span builds exactly today's chain.
+    sprites (D479, beatdrop_killfx.prepare): [{"pattern" (wd-relative PNG sequence, straight-alpha RGBA, from 1),
+    "from" (output frame), "x", "y" (top-left px), "opacity"}] the kill particles and smoke, each one more input laid
+    over the joined picture after the BeatDrop effects and before the title; outside its frames the picture passes
+    untouched. None or [] = as before."""
     ow, oh = int(frame["width"]), int(frame["height"])
     smooth_by = {int(s["piece"]): s for s in (smooth or [])}
     vol = f"volume={float(gain_db):.2f}dB," if gain_db is not None else ""
@@ -635,7 +640,8 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     if post:  # Astra review: lut3d and colorbalance work in RGB; the encoder must still get 4:2:0 (players, concat)
         post.append("format=yuv420p")
     vgraded = vlast
-    if post or fx or realism:
+    sprites = list(sprites or [])
+    if post or fx or realism or sprites:
         vlast = "[vgr]"
     alast = "ab" if thumbnail else "aout"  # RP6: the sound is delayed by the thumbnail frame
     # Codex BD7a: a BeatDrop bed (duck None: it is the montage's own sound) over a source without sound (a silent V
@@ -672,8 +678,13 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         stages.append(lambda i, o: fx.replace("[fxin]", i).replace("[fxout]", o))
     cur = "[vgr]"
     for k, st in enumerate(stages):
-        nxt = vgraded if k == len(stages) - 1 else ("[vpost]" if k == 0 else f"[vst{k}]")
+        last = vgraded if not sprites else "[vspr0]"
+        nxt = last if k == len(stages) - 1 else ("[vpost]" if k == 0 else f"[vst{k}]")
         parts.append(st(cur, nxt))
+        cur = nxt
+    for j, sp in enumerate(sprites):  # D479: the kill particles and smoke, in time order, over the effects
+        nxt = vgraded if j == len(sprites) - 1 else f"[vspr{j + 1}]"
+        parts.append(f"{cur}[spin{j}]overlay=x={int(sp['x'])}:y={int(sp['y'])}:eof_action=pass:format=auto{nxt}")
         cur = nxt
     if title and title.get("overlay"):
         # D476 track D: the 3D title, a straight-alpha PNG sequence (wd-relative pattern; its input is added after
@@ -748,6 +759,11 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         k = sum(1 for x in argv if x == "-i")
         argv += ["-framerate", "60", "-start_number", "0", "-i", title["overlay"]]
         parts.append(f"[{k}:v]format=rgba,setpts=PTS-STARTPTS+{int(title['overlayFrom'])}/(60*TB)[t3d]")
+    for j, sp in enumerate(sprites):  # D479: each kill effect sequence is one more input
+        k = sum(1 for x in argv if x == "-i")
+        argv += ["-framerate", "60", "-start_number", "1", "-i", sp["pattern"]]
+        parts.append(f"[{k}:v]format=rgba,colorchannelmixer=aa={float(sp['opacity']):.3f},"
+                     f"setpts=PTS-STARTPTS+{int(sp['from'])}/(60*TB)[spin{j}]")
     for i in sorted(smooth_by):  # D476: each smooth span file is one more input, after every other one
         k = sum(1 for x in argv if x == "-i")
         argv += ["-i", smooth_by[i]["file"]]

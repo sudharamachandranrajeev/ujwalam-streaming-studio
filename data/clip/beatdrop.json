@@ -37,7 +37,16 @@
     "shot-shake": "shot-shake-tight",
     "letterbox": "letterbox-cinema",
     "ragdoll-slowmo": "ragdoll-slowmo-half",
-    "bloom-grade": "bloom-grade-teal-white"
+    "bloom-grade": "bloom-grade-teal-white",
+    "kill-particles": "kill-particles-sparks-subtle",
+    "kill-smoke": "kill-smoke-wisp-subtle"
+  },
+  "killFx": {
+    "$comment": "D479 (user 2026-12-04: particles and realistic smoke on BeatDrop, subtle; the shake stays shot-shake-tight): sparks round every on-beat kill (particlesEvery), a smoke puff on the drop and every smokeEvery-th kill, low beside the kill, alternating sides. Rendered by the local Blender of the 3D titles (titles.blender: exe, timeLimitSec, threads) as cached frame sequences in the job folder (beatdrop-killfx, the cacheKeep most recently used kept), a 2D version when Blender is missing or fails, skipped (plan log) when that fails too. on: also Settings > Clips 'BeatDrop sparks and smoke' (feature beatdrop-kill-fx, on by default). Proposed numbers; real footage UNVERIFIED.",
+    "on": true,
+    "particlesEvery": 1,
+    "smokeEvery": 2,
+    "cacheKeep": 8
   },
   "effectParams": {
     "$comment": "R1 phase 6b (D455): BeatDrop's own tuning over the presets (beatdrop_fx.params_for `over`, clamped to the manifest's safeRanges). A light default grade so gameplay looks like the game: the 1.0 teal-white bloom (sigma 14, glow 0.3, saturation 1.1) hazed whites purple; a demoted flash is a faint neutral dip, not a pink wash",

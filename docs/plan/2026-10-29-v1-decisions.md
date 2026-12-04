@@ -3943,3 +3943,20 @@ based Ujwalam setup - for streaming, for creation and scheduling socials manager
    **workspace-based** setup: Streaming, Creation, Socials (scheduling). Design: one window with three workspaces
    for the user; heavy work still runs in separate processes off air (the stability rule of option C kept underneath).
    Track E (Blender cinematic scenes, FAINT reference) and C4 (reference reel to recipe, "training") join Creation.
+
+## D479 — BeatDrop sparks and smoke on kills (2026-12-04)
+
+User 2026-12-04: "a slight addition to beatdrop if it's not already there - particle effects, slight screen shake
+effects, realistic smoke effects".
+
+1. Shake already exists: BeatDrop uses `shot-shake-tight` (1.2 % of height, 6 frames, 12 Hz, decaying). Unchanged.
+2. New core functions `kill-particles` (sparks, embers, a few debris chips) and `kill-smoke` (a soft drifting puff),
+   each with a subtle default preset (`kill-particles-sparks-subtle`, `kill-smoke-wisp-subtle`) and one alternative.
+   Particles on every on-beat kill; smoke on the drop and every second kill, low beside the kill, alternating sides.
+3. Rendered off air by the local Blender (Eevee, no add-ons) as cached RGBA frames, shared by H and V. Without Blender
+   (missing, failing, over the time limit) a light 2D version; if that fails too, the effect is skipped with a plan log
+   line. The clip always renders.
+4. Flash safety: no flashes added. Opacity is lowered until the worst luminance swing in any one-third window stays
+   under 0.04 (the checker counts a flash at 0.1).
+5. Flag `beatdrop-kill-fx` ON by default (requested feature), inline switch "BeatDrop sparks and smoke" on Settings >
+   Clips. Evidence: `docs/evidence/2026-12-04-d479-beatdrop-particles-smoke.md`.

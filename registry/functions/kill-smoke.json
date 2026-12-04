@@ -1,0 +1,227 @@
+{
+  "id": "kill-smoke",
+  "version": "1.0.0",
+  "category": "ai-clipping",
+  "family": "clipping",
+  "name": "Kill smoke (BeatDrop, Blender)",
+  "description": "D479 (user 2026-12-04: realistic smoke on BeatDrop kills): a soft smoke puff that opens and drifts up low beside the kill on an on-beat kill (the drop and every smokeEvery-th kill), alternating sides, never over the centre of the action. Rendered by the local Blender (Eevee volumetrics: a Principled Volume whose density is a 4D noise, scale noiseScale, evolving by evolve, times a soft sphere growing from radiusStart to radiusEnd of the box; lit by a soft sun of strength light with volume shadows, never emissive) as cached straight-alpha frames over durationMs, faded in over fadeIn of it and out at the end; composited at opacity in a square box sizeOfShort x the frame's shorter side, its centre posX from the side edge and posY down (posYV in the V frame). Flash safety: worst luminance swing in any one-third window held under maxSwing (opacity lowered when over). Without Blender a light 2D puff (blurred noise, numpy and OpenCV), else skipped with a plan log line. Real footage UNVERIFIED.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sizeOfShort": {
+          "type": "number",
+          "minimum": 0.15,
+          "maximum": 0.45
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 600,
+          "maximum": 2000
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.55
+        },
+        "colour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "density": {
+          "type": "number",
+          "minimum": 2.0,
+          "maximum": 24.0
+        },
+        "noiseScale": {
+          "type": "number",
+          "minimum": 2.0,
+          "maximum": 8.0
+        },
+        "drift": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.35
+        },
+        "sideDrift": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.15
+        },
+        "radiusStart": {
+          "type": "number",
+          "minimum": 0.08,
+          "maximum": 0.3
+        },
+        "radiusEnd": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 0.45
+        },
+        "evolve": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 3.0
+        },
+        "fadeIn": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.5
+        },
+        "light": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 10.0
+        },
+        "volumeSamples": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 96
+        },
+        "posX": {
+          "type": "number",
+          "minimum": 0.08,
+          "maximum": 0.45
+        },
+        "posY": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 0.92
+        },
+        "posYV": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 0.92
+        },
+        "variants": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 64
+        },
+        "maxSwing": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 0.08
+        }
+      }
+    },
+    "defaults": {
+      "sizeOfShort": 0.34,
+      "durationMs": 1100,
+      "opacity": 0.45,
+      "colour": "#D2D2CE",
+      "density": 14.0,
+      "noiseScale": 4.5,
+      "drift": 0.2,
+      "sideDrift": 0.06,
+      "radiusStart": 0.16,
+      "radiusEnd": 0.36,
+      "evolve": 1.2,
+      "fadeIn": 0.2,
+      "light": 6.0,
+      "volumeSamples": 48,
+      "posX": 0.3,
+      "posY": 0.62,
+      "posYV": 0.6,
+      "variants": 2,
+      "samples": 16,
+      "maxSwing": 0.04
+    },
+    "safeRanges": {
+      "sizeOfShort": [
+        0.15,
+        0.45
+      ],
+      "durationMs": [
+        600,
+        2000
+      ],
+      "opacity": [
+        0.1,
+        0.55
+      ],
+      "density": [
+        2.0,
+        24.0
+      ],
+      "noiseScale": [
+        2.0,
+        8.0
+      ],
+      "drift": [
+        0.0,
+        0.35
+      ],
+      "sideDrift": [
+        0.0,
+        0.15
+      ],
+      "radiusStart": [
+        0.08,
+        0.3
+      ],
+      "radiusEnd": [
+        0.2,
+        0.45
+      ],
+      "evolve": [
+        0.0,
+        3.0
+      ],
+      "fadeIn": [
+        0.05,
+        0.5
+      ],
+      "light": [
+        1.0,
+        10.0
+      ],
+      "volumeSamples": [
+        16,
+        96
+      ],
+      "posX": [
+        0.08,
+        0.45
+      ],
+      "posY": [
+        0.5,
+        0.92
+      ],
+      "posYV": [
+        0.5,
+        0.92
+      ],
+      "variants": [
+        1,
+        4
+      ],
+      "samples": [
+        8,
+        64
+      ],
+      "maxSwing": [
+        0.01,
+        0.08
+      ]
+    }
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "themeTokens": [],
+  "durationMs": 1100,
+  "maxConcurrent": 2,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "post-render",
+  "planSection": "D479"
+}

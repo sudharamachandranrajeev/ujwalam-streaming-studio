@@ -1,0 +1,49 @@
+{
+  "id": "kill-smoke-wisp-subtle",
+  "version": "1.0.0",
+  "function": "kill-smoke",
+  "functionVersion": "^1.0.0",
+  "name": "Subtle smoke wisp",
+  "params": {
+    "sizeOfShort": 0.34,
+    "durationMs": 1100,
+    "opacity": 0.45,
+    "colour": "#D2D2CE",
+    "density": 14.0,
+    "noiseScale": 4.5,
+    "drift": 0.2,
+    "sideDrift": 0.06,
+    "radiusStart": 0.16,
+    "radiusEnd": 0.36,
+    "evolve": 1.2,
+    "fadeIn": 0.2,
+    "light": 6.0,
+    "volumeSamples": 48,
+    "posX": 0.3,
+    "posY": 0.62,
+    "posYV": 0.6,
+    "variants": 2,
+    "samples": 16,
+    "maxSwing": 0.04
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "neutral",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "kill-smoke-puff",
+    "kill-particles-sparks-subtle",
+    "kill-particles-embers"
+  ]
+}
