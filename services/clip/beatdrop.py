@@ -1553,6 +1553,18 @@ def _v_plan(pl):
     return v
 
 
+def clean_misfit(pl, sec):
+    """D413 final review L-b: why the clean gameplay recording cannot serve this plan at offset `sec`, or None. A piece
+    whose start + sec falls before the clean file's start (the clean file started later than H) has no clean footage
+    for its first part; shift_src would pin it to 0 and show other footage. Then the whole render uses the H recording
+    (one source per render: the cut, the title pin, the colour and the slow motion all read the same file)."""
+    for p in pl["pieces"]:
+        if float(p["src"]["start"]) + float(sec) < 0:
+            return (f"a piece starts at {float(p['src']['start']):.2f} s, before the clean gameplay recording "
+                    f"starts ({float(sec):+.2f} s): the H recording is used for this montage")
+    return None
+
+
 def shift_src(pl, sec):
     """D413 review H3: the plan as the H cut reads it from the clean gameplay recording: each piece's source times plus
     `sec` (never before the file's start; the piece keeps its length). Slots, effects and log are the same objects as
@@ -1604,6 +1616,10 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     pl, _ = footage_guard(pl, footage_scanner(ffmpeg, recording, wd, fl, on, vertical), cfg, moments_doc=moments_doc,
                           luma=probe)
     check()
+    if render_src and (why := clean_misfit(pl, src_offset)):  # final review L-b
+        pl.setdefault("log", []).append(why)
+        res["cleanDropped"] = why
+        render_src, src_offset = None, 0.0
     tcfg = cfg.get("titles") or {}
     titles_on = bool(tcfg.get("on"))
     if titles_on:  # BD5 (D416): slots filled from the music record and the local profile, the title tracked

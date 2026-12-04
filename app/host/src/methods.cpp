@@ -1236,13 +1236,15 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 	});
 	// outputs.cleanTestLoad {skipped, freeGb, diskDelayMs, busy}: test hooks only. Skipped frames added to the clean
 	// track's load check, the free space (GB) its disk check sees (freeGb < 0: the real drive), a delay before each
-	// free-space read (a slow drive), and how many next Studio tries answer "busy".
+	// free-space read (a slow drive), how many next Studio tries answer "busy", and diskStuckMs: each read blocks this
+	// long and does not see a stop (a hung drive; final review L-a).
 	add("outputs.cleanTestLoad", [&a](const json::Value &p) {
 		if (!a.test_hooks)
 			throw Error(rpc::FORBIDDEN, "outputs.cleanTestLoad needs a host started with --test-hooks");
-		Params q(p, {"skipped", "freeGb", "diskDelayMs", "busy"});
+		Params q(p, {"skipped", "freeGb", "diskDelayMs", "busy", "diskStuckMs"});
 		a.outputs->set_clean_test_load((uint64_t)q.integer("skipped", 0, 1000000), (double)q.integer("freeGb", -1, 1000000),
-					       (int)q.int_or("diskDelayMs", 0, 0, 60000), (int)q.int_or("busy", 0, 0, 1000));
+					       (int)q.int_or("diskDelayMs", 0, 0, 60000), (int)q.int_or("busy", 0, 0, 1000),
+					       (int)q.int_or("diskStuckMs", 0, 0, 600000));
 		return json::Value::object();
 	});
 	add("stream.start", [&a](const json::Value &p) {

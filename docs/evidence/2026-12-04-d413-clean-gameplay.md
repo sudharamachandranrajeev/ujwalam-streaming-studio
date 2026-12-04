@@ -280,7 +280,19 @@ Full CI was not run this round: another agent was working on studio files on the
 build and test its unfinished work next to its own runs. The commit hook's quick checks ran.
 
 Known limit added: on exit the host waits for a free-space read in progress (a hung network drive delays exit by that
-one read).
+one read). Fixed in the final review lows (L-a, below).
+
+## Final review lows (2026-12-04)
+
+| Finding | Fix | Test |
+|---|---|---|
+| L-a exit waits for a stuck free-space read | the sampler's state is a `shared_ptr<DiskSampler>` its thread holds; at exit the host signals stop, waits up to 2 s for the thread's done flag, then joins, or detaches it with a log line (the thread writes only to its own `DiskSampler`) | host "final review L-a": each read blocks 30 s (`outputs.cleanTestLoad {diskStuckMs}`), the host exits 0 well before that |
+| L-b a piece before the clean file's start | `beatdrop.clean_misfit`: when any piece's start + offset is below 0, the whole render uses the H recording (logged; render.json `source` says so). One source per render, because the cut, title pin, colour and slow motion all read one file; a per-piece mix would need a second source in every render step. Such a plan has a piece in the first 2.5 s of the recording, which is rare | `test_clean_gameplay.py` `test_a_piece_before_the_clean_start_uses_the_h_recording` (the decision; the render path was not re-rendered: UNVERIFIED by a render test) |
+| L-c a sync file about other files | `read_g_sync(g_path, h_path)` requires `h.file` = the H recording's name and `g.file` = the clean file's name, else the H recording is used | `test_clean_gameplay.py` `test_sync_file_next_to_the_clean_file` (another H, another clean file, no names) |
+
+Host test, all 14 (rebuilt host, BelowNormal, 4 jobs, headless, `live-check: off air`, no studio or host running):
+`host exit with a stuck free-space read: 2313 ms, code 0` (the read would have blocked 30 s); `tests 14, pass 14,
+fail 0`. Python: `test_clean_gameplay` 10/10 OK; `test_clip_live_review_gate`, `test_g1_coverage` OK.
 
 ## Known limits
 

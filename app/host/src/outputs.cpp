@@ -668,7 +668,9 @@ Outputs::Outputs(Studio &studio, std::string recordings_dir, bool allow_live, bo
 {
 	g_allow_live = allow_live;
 	sup_ = std::thread([this] { supervise(); });
-	disk_ = std::thread([this] { disk_sampler(); });
+	disk_st_ = std::make_shared<DiskSampler>();
+	disk_st_->dir = rec_dir_;
+	disk_ = std::thread(&Outputs::disk_sampler, disk_st_);
 }
 
 Outputs::~Outputs()
@@ -681,35 +683,47 @@ Outputs::~Outputs()
 	}
 	if (sup_.joinable())
 		sup_.join();
-	{
-		std::lock_guard<std::mutex> l(disk_m_);
-		disk_stop_ = true;
-		disk_cv_.notify_all();
+	if (disk_.joinable()) {
+		// final review L-a: a read stuck on a hung drive never holds up the exit for more than 2 s; the detached
+		// thread keeps its DiskSampler alive (shared_ptr) and touches nothing else
+		std::unique_lock<std::mutex> l(disk_st_->m);
+		disk_st_->stop = true;
+		disk_st_->cv.notify_all();
+		const bool done = disk_st_->cv.wait_for(l, std::chrono::seconds(2), [this] { return disk_st_->done; });
+		l.unlock();
+		if (done) {
+			disk_.join();
+		} else {
+			hlog::warn("free-space read still running after 2 s at exit (a slow drive): left to finish on its own");
+			disk_.detach();
+		}
 	}
-	if (disk_.joinable())
-		disk_.join(); // a read in progress on a hung drive delays exit by that read only
 	std::lock_guard<std::mutex> op(op_m_);
 	release_graph();
 }
 
 // D413 third review 1: the recordings drive's free space, read here only (no lock of ours held: a slow or
 // disconnected drive delays this thread, never a status call, a start or the libobs output thread).
-void Outputs::disk_sampler()
+void Outputs::disk_sampler(std::shared_ptr<DiskSampler> d)
 {
-	std::unique_lock<std::mutex> l(disk_m_);
-	while (!disk_stop_) {
-		if (const int d = clean_test_disk_delay_ms_.load(); d > 0)
-			disk_cv_.wait_for(l, std::chrono::milliseconds(d), [this] { return disk_stop_.load(); });
-		if (disk_stop_)
+	std::unique_lock<std::mutex> l(d->m);
+	while (!d->stop) {
+		if (const int ms = d->delay_ms.load(); ms > 0)
+			d->cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return d->stop; });
+		if (d->stop)
 			break;
 		l.unlock();
+		if (const int ms = d->stuck_ms.load(); ms > 0)
+			Sleep((DWORD)ms); // test hooks: a read that hangs (stop is not seen during it)
 		std::error_code ec;
-		const fs::space_info si = fs::space(fs::u8path(rec_dir_), ec);
-		clean_free_gb_sample_ = ec ? -1.0 : clean_gib(si.available); // second review N6: GiB
-		clean_free_at_ms_ = now_ms();
+		const fs::space_info si = fs::space(fs::u8path(d->dir), ec);
+		d->free_gb = ec ? -1.0 : clean_gib(si.available); // second review N6: GiB
+		d->at_ms = now_ms();
 		l.lock();
-		disk_cv_.wait_for(l, std::chrono::seconds(5), [this] { return disk_stop_.load(); });
+		d->cv.wait_for(l, std::chrono::seconds(5), [&] { return d->stop; });
 	}
+	d->done = true;
+	d->cv.notify_all();
 }
 
 void Outputs::supervise()
@@ -2056,11 +2070,12 @@ void Outputs::set_clean_test_probe(int started, bool available, int hold_ms)
 	clean_test_available_ = available;
 }
 
-void Outputs::set_clean_test_load(uint64_t skipped, double free_gb, int disk_delay_ms, int busy)
+void Outputs::set_clean_test_load(uint64_t skipped, double free_gb, int disk_delay_ms, int busy, int disk_stuck_ms)
 {
+	disk_st_->stuck_ms = disk_stuck_ms;
 	clean_test_skipped_ = skipped; // atomics (third review 1): no lock, and none of the readers' locks
 	clean_test_free_gb_ = free_gb;
-	clean_test_disk_delay_ms_ = disk_delay_ms;
+	disk_st_->delay_ms = disk_delay_ms;
 	clean_test_busy_ = busy;
 }
 
@@ -2095,7 +2110,7 @@ json::Value Outputs::clean_json_locked() const
 	const double free_gb = clean_free_gb(); // second review N6 (GiB); third review 1: the last sample, no disk read
 	o.set("freeGb", free_gb >= 0 ? json::Value(free_gb) : json::Value());
 	o.set("minFreeGb", clean_cfg_.min_free_gb);
-	const int64_t at = clean_free_at_ms_.load();
+	const int64_t at = disk_st_->at_ms.load();
 	o.set("freeGbAgeMs", at ? json::Value(now_ms() - at) : json::Value()); // how old the free-space sample is
 	const Sink *cs = nullptr;
 	for (auto &s : sinks_)
@@ -2432,7 +2447,7 @@ double Outputs::clean_free_gb() const
 	const double t = clean_test_free_gb_.load();
 	if (t >= 0)
 		return t;
-	return clean_free_gb_sample_.load(); // third review 1: the sampler's figure, no filesystem call here
+	return disk_st_->free_gb.load(); // third review 1: the sampler's figure, no filesystem call here
 }
 
 // May the clean recording start now (op_m_ held, right before its H recording starts)? Review M4: switched on; not

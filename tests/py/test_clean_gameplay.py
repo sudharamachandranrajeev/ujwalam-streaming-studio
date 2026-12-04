@@ -4,6 +4,7 @@ next to its H recording by the host's name (g_name / g_recording), and an H mont
 (video, the H recording's shape, as long as the H recording), else from the H recording, with the reason (render.json
 "source"). Names and numbers only: no footage."""
 
+import json
 import os
 import sys
 import tempfile
@@ -96,13 +97,29 @@ class CleanGameplayPick(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             g = os.path.join(d, "alpha-g-20261204-200000.mkv")
             self.assertEqual(clipper.g_sync_path(g), os.path.join(d, "alpha-g-20261204-200000.sync.json"))
-            self.assertIsInstance(clipper.read_g_sync(g), Exception, "missing")
+            h = os.path.join(d, "alpha-20261204-200000.mkv")
+            self.assertIsInstance(clipper.read_g_sync(g, h), Exception, "missing")
             with open(clipper.g_sync_path(g), "w", encoding="utf-8") as f:
                 f.write('{"kind": "other", "offsetSec": 1}')
-            self.assertIsInstance(clipper.read_g_sync(g), Exception, "not ours")
+            self.assertIsInstance(clipper.read_g_sync(g, h), Exception, "not ours")
+            with open(clipper.g_sync_path(g), "w", encoding="utf-8") as f:
+                json.dump({"kind": "ujwalam-clean-gameplay-sync", "version": 1, "offsetSec": 0.75,
+                           "h": {"file": "alpha-20261204-200000.mkv"}, "g": {"file": "alpha-g-20261204-200000.mkv"}}, f)
+            self.assertEqual(clipper.read_g_sync(g, h)["offsetSec"], 0.75)
+            # final review L-c: a sync file about another H recording (or another clean file) is not used
+            other = clipper.read_g_sync(g, os.path.join(d, "alpha-20261204-210000.mkv"))
+            self.assertIsInstance(other, Exception)
+            self.assertIn("not alpha-20261204-210000.mkv", str(other))
+            with open(clipper.g_sync_path(g), "w", encoding="utf-8") as f:
+                json.dump({"kind": "ujwalam-clean-gameplay-sync", "version": 1, "offsetSec": 0.75,
+                           "h": {"file": "alpha-20261204-200000.mkv"}, "g": {"file": "beta-g-20261204-200000.mkv"}}, f)
+            self.assertIsInstance(clipper.read_g_sync(g, h), Exception, "another clean file's")
             with open(clipper.g_sync_path(g), "w", encoding="utf-8") as f:
                 f.write('{"kind": "ujwalam-clean-gameplay-sync", "version": 1, "offsetSec": 0.75}')
-            self.assertEqual(clipper.read_g_sync(g)["offsetSec"], 0.75)
+            self.assertIsInstance(clipper.read_g_sync(g, h), Exception, "no file names")
+            # with the fallback: the H recording is used
+            p, s = self.pick(g, {"width": 1920, "height": 1080, "duration": 600.0}, other)
+            self.assertEqual(s["h"], "stream")
 
     def test_shift_src_keeps_the_plan_in_h_time(self):
         import beatdrop  # noqa: PLC0415
@@ -115,6 +132,17 @@ class CleanGameplayPick(unittest.TestCase):
         neg = beatdrop.shift_src(pl, -0.5)
         self.assertEqual(neg["pieces"][0]["src"], {"start": 0.0, "end": 1.0}, "never before the file start, same length")
         self.assertIs(beatdrop.shift_src(pl, 0), pl)
+
+    def test_a_piece_before_the_clean_start_uses_the_h_recording(self):
+        """Final review L-b: the clean file started 0.5 s after H (offset -0.5 s); a piece at 0.2 s in H time has no
+        clean footage for its start, so the whole render uses the H recording (never footage pinned to 0)."""
+        import beatdrop  # noqa: PLC0415
+        pl = {"pieces": [{"src": {"start": 0.2, "end": 1.2}}, {"src": {"start": 10.0, "end": 11.5}}]}
+        self.assertIsNone(beatdrop.clean_misfit(pl, 0.5))
+        self.assertIsNone(beatdrop.clean_misfit(pl, -0.2), "exactly at the clean file's start is fine")
+        why = beatdrop.clean_misfit(pl, -0.5)
+        self.assertIn("the H recording is used", why)
+        self.assertIsNone(beatdrop.clean_misfit({"pieces": pl["pieces"][1:]}, -2.5), "later pieces fit")
 
     def test_same_shape_at_another_size_is_fine(self):
         p, s = self.pick("/r/alpha-g-20261204-200000.mkv", {"width": 2560, "height": 1440, "duration": 600.0})

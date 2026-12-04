@@ -461,13 +461,19 @@ def g_sync_path(g_path):
     return os.path.splitext(g_path)[0] + ".sync.json" if g_path else None
 
 
-def read_g_sync(g_path):
-    """The host's sync file of g_path as a dict, or an Exception (missing, unreadable, not ours)."""
+def read_g_sync(g_path, h_path):
+    """The host's sync file of g_path as a dict, or an Exception (missing, unreadable, not ours, or about other files:
+    final review L-c, its H file must be h_path and its clean file g_path, else its offset is not this pair's)."""
     try:
         with open(g_sync_path(g_path), encoding="utf-8") as f:
             d = json.load(f)
         if not isinstance(d, dict) or d.get("kind") != SYNC_KIND or not isinstance(d.get("offsetSec"), (int, float)):
             raise ValueError("not a clean gameplay sync file")
+        hf = (d.get("h") or {}).get("file") if isinstance(d.get("h"), dict) else None
+        gf = (d.get("g") or {}).get("file") if isinstance(d.get("g"), dict) else None
+        if hf != os.path.basename(h_path) or gf != os.path.basename(g_path):
+            raise ValueError(f"the sync file is about {hf} and {gf}, not {os.path.basename(h_path)} and "
+                             f"{os.path.basename(g_path)}")
         return d
     except Exception as e:  # noqa: BLE001 - no usable sync file only means the H recording is used
         return e
@@ -476,7 +482,7 @@ def read_g_sync(g_path):
 def pick_h_source(h_path, h_info, g_path, g_info, sync=None):
     """D413: the H footage a montage cuts from: the clean gameplay file when it is there and fits (video, the H
     recording's shape, a measured time base, and it covers the H recording, so the moments' times hold), else the H
-    recording. g_info: media_info() of g_path, or an Exception when it could not be read. sync: read_g_sync(g_path)
+    recording. g_info: media_info() of g_path, or an Exception when it could not be read. sync: read_g_sync(g_path, h_path)
     (review H3: the host's measured time bases; missing or outside CLEAN_OFFSET_RANGE = the H recording). Pure.
     -> (path, {"h": "clean" | "stream", "file": basename, "reason": plain words, "offsetSec": the seconds to add to an
     H time (as ffmpeg -ss counts it) to find the same moment in the clean file (clean only)})."""
@@ -2770,7 +2776,7 @@ def cmd_beatdrop(a):
             ginfo = media_info(ffprobe, grec)
         except Exception as e:  # noqa: BLE001 - an unreadable clean file only means the H recording is used
             ginfo = e
-    hsrc, hsource = pick_h_source(a.recording, info, grec, ginfo, read_g_sync(grec) if grec else None)
+    hsrc, hsource = pick_h_source(a.recording, info, grec, ginfo, read_g_sync(grec, a.recording) if grec else None)
     eprint(f"beatdrop B1: H footage from the {'clean gameplay' if hsource['h'] == 'clean' else 'H'} recording "
            f"{hsource['file']} ({hsource['reason']})")
     vrec = v_recording(a.recording, a.v_recording)
@@ -2825,7 +2831,10 @@ def cmd_beatdrop(a):
             "tool": "clipper.beatdrop", "toolVersion": TOOL_VERSION, "createdAt": _now(),
             "musicRecords": 1,  # D414: every clip entry carries "music"; a missing one is unknown (clip_publish)
             "recording": os.path.basename(a.recording), "encoder": encoder, "frame": frame,
-            "source": hsource,  # D413: which file the H footage came from (clean gameplay or the H recording)
+            # D413: which file the H footage came from (clean gameplay or the H recording); final review L-b: a plan
+            # with a piece before the clean file's start was rendered from the H recording
+            "source": hsource if not res.get("cleanDropped") else
+            {"h": "stream", "file": os.path.basename(a.recording), "reason": res["cleanDropped"]},
             "beatdrop": {"flag": cfg["flag"], "version": cfg["version"], "status": cfg["status"]},
             "failed": 0 if res["file"] else 1, "clips": [row]})
         # 6h D1 (D466): the used-footage ledger from the plan that was rendered (its pieces' source spans)

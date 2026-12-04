@@ -155,7 +155,7 @@ public:
 	void set_clean_test_probe(int started, bool available, int hold_ms = 0);
 	// Test hooks only (outputs.cleanTestLoad): skipped frames added to the load check, and the free space it sees
 	// (free_gb < 0: the real drive).
-	void set_clean_test_load(uint64_t skipped, double free_gb, int disk_delay_ms, int busy);
+	void set_clean_test_load(uint64_t skipped, double free_gb, int disk_delay_ms, int busy, int disk_stuck_ms = 0);
 
 	static void register_loopback_service(); // call once after module load (registers ujwalam_loopback + ujwalam_live)
 	static bool valid_live_url(const std::string &url, const std::string &transport);
@@ -262,17 +262,24 @@ private:
 	int64_t clean_disk_at_ = 0;
 	// D413 third review 1: free space is read by its own thread (disk_), never under m_ or op_m_; status, the start
 	// check and the watch read the last sample. Test hooks are atomics (written by an RPC thread, read under m_/op_m_).
-	std::atomic<double> clean_free_gb_sample_{-1};
-	std::atomic<int64_t> clean_free_at_ms_{0};      // when the last sample finished (0: none yet)
+	// Final review L-a: the sampler's state is shared (shared_ptr) with its thread, so a thread stuck in a read on a
+	// hung drive can be detached at exit and still writes only to memory it keeps alive.
+	struct DiskSampler {
+		std::string dir;
+		std::mutex m;
+		std::condition_variable cv;
+		bool stop = false, done = false;    // guarded by m
+		std::atomic<double> free_gb{-1};
+		std::atomic<int64_t> at_ms{0};      // when the last sample finished (0: none yet)
+		std::atomic<int> delay_ms{0};       // test hooks: each sample waits this long first (a slow drive)
+		std::atomic<int> stuck_ms{0};       // test hooks: each read blocks this long, deaf to stop (a hung drive)
+	};
+	std::shared_ptr<DiskSampler> disk_st_;
+	std::thread disk_;
+	static void disk_sampler(std::shared_ptr<DiskSampler> d); // the disk_ thread: a sample now, then every 5 s
 	std::atomic<uint64_t> clean_test_skipped_{0};
 	std::atomic<double> clean_test_free_gb_{-1};
-	std::atomic<int> clean_test_disk_delay_ms_{0};  // test hooks: each sample waits this long first (a slow drive)
 	std::atomic<int> clean_test_busy_{0};           // test hooks: this many next Studio tries answer "busy"
-	std::thread disk_;
-	std::mutex disk_m_;
-	std::condition_variable disk_cv_;
-	std::atomic<bool> disk_stop_{false};
-	void disk_sampler();                            // the disk_ thread: a sample now, then every 5 s
 	// D413 third review 2: the studio was busy at the H start: the supervisor tries the clean start again until this
 	// time (ms, 0: not retrying)
 	std::atomic<int64_t> clean_retry_until_{0}; // written under op_m_, read by the supervisor's wait

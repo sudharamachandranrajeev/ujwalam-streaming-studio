@@ -598,3 +598,19 @@ test('on air: H joins the running stream encoder; the sync file still predicts t
   const { off } = checkSync(fh, fg, end.clean.syncFile);
   assert.ok(off >= -2.5 && off <= 3, `the gap is in the clip maker's usable range (${off.toFixed(3)} s)`);
 });
+
+test('final review L-a: a free-space read stuck on a hung drive does not hold up the host exit', { timeout: 120_000 }, async () => {
+  // each read now blocks 30 s and does not see the stop; the sampler reads every 5 s, so one is stuck after 6 s
+  await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1, diskStuckMs: 30_000 });
+  await sleep(6500);
+  const t0 = Date.now();
+  const r = await stopHost(h);
+  const ms = Date.now() - t0;
+  h = null;
+  const logs = path.join(work, 'host-data-onair', 'logs');
+  const log = readdirSync(logs).map((f) => readFileSync(path.join(logs, f), 'utf8')).join('');
+  console.log(`host exit with a stuck free-space read: ${ms} ms, code ${r.code}`);
+  assert.equal(r.code, 0, 'the host exits 0');
+  assert.ok(ms < 15_000, `the exit did not wait for the 30 s read (${ms} ms)`);
+  assert.match(log, /free-space read still running after 2 s at exit/);
+});
