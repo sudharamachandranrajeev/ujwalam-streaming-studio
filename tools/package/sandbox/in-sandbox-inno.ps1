@@ -2,15 +2,18 @@
 <#
 .SYNOPSIS
   Runs INSIDE Windows Sandbox (started by tools/package/sandbox/inno-check.mjs): the Inno Setup installer's scenarios
-  a, e, d1, b, c, d2 on a fresh Windows (see inno-check.mjs). Results: <Out>\results.json (one entry per scenario: ok,
+  a, e, d1, r, m, b, f, g, c, d2 on a fresh Windows (see inno-check.mjs; one folder, updated in place: D481). Results: <Out>\results.json (one entry per scenario: ok,
   seconds, detail), setup logs, screenshots and file lists next to it, then <Out>\done.json. Shuts the Sandbox down
   unless -KeepOpen.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$New,
   [Parameter(Mandatory = $true)][string]$Plus1,
+  [Parameter(Mandatory = $true)][string]$Prev,
   [Parameter(Mandatory = $true)][string]$Old,
   [Parameter(Mandatory = $true)][string]$Out,
+  [string]$Version = '1.0.4',
+  [string]$Plus1Version = '1.0.4+1',
   [int]$StartTimeoutS = 300,
   [switch]$KeepOpen
 )
@@ -23,6 +26,11 @@ Note "started as $env:USERNAME"
 $AppKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-EBCD-485F-80F5-D54947A72EB1}_is1'
 $RootA = 'C:\Test Folder\Ujwalam'
 $RootB = 'C:\Ujwalam B'
+$RootM = 'C:\Ujwalam M'
+# The name the studio sees for the +1 test setup in scenario g: a version above $Version.
+$vp = $Version.Split('.')
+$Higher = '{0}.{1}.{2}' -f $vp[0], $vp[1], ([int]$vp[2] + 1)
+$UpdName = "Ujwalam-Setup-$Higher.exe"
 $OldRoot = Join-Path $env:LOCALAPPDATA 'Ujwalam'
 $StartMenu = [Environment]::GetFolderPath('Programs')
 $Desktop = [Environment]::GetFolderPath('Desktop')
@@ -43,6 +51,21 @@ function Step([string]$name, [scriptblock]$body) {
 function Fails($checks) { @($checks.Keys | Where-Object { -not $checks[$_] }) }
 function Key { if (Test-Path $AppKey) { Get-ItemProperty $AppKey } else { $null } }
 function Read-Text([string]$f) { if (Test-Path -LiteralPath $f) { (Get-Content -LiteralPath $f -Raw).Trim() } else { $null } }
+function Lnk-Target([string]$lnk) { if (-not (Test-Path -LiteralPath $lnk)) { return $null }; (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath }
+# One folder (D481): the marker and program\ are there; no version folder (a folder holding release.json directly in
+# the root, other than program), no current.txt or previous.txt, no old program copy left by Setup.
+function One-Folder([string]$root) {
+  $vers = @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'program' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'release.json')) })
+  [ordered]@{
+    marker = Test-Path -LiteralPath "$root\ujwalam-install.json"
+    program = Test-Path -LiteralPath "$root\program\release.json"
+    noVersionFolders = ($vers.Count -eq 0)
+    noCurrentTxt = -not (Test-Path -LiteralPath "$root\current.txt")
+    noPreviousTxt = -not (Test-Path -LiteralPath "$root\previous.txt")
+    noOldProgramCopy = -not (Test-Path -LiteralPath "$root\.setup-old-program")
+  }
+}
+function Add-Checks($c, $more) { foreach ($k in @($more.Keys)) { $c[$k] = $more[$k] }; $c }
 
 function Save-Screenshot([string]$name) {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -193,17 +216,17 @@ $aOk = Step 'a-install' {
   $k = Key
   $c = [ordered]@{
     exit0 = ($code -eq 0)
-    current = ((Read-Text "$RootA\current.txt") -eq '1.0.2')
-    versionFolder = Test-Path "$RootA\1.0.2\release.json"
     startExe = Test-Path "$RootA\ujwalam-start.exe"
     uninstaller = Test-Path "$RootA\unins000.exe"
     shortcuts = (@($Lnks | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 3)
     keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootA\")
-    keyVersion = [bool]($k -and $k.DisplayVersion -eq '1.0.2')
+    keyVersion = [bool]($k -and $k.DisplayVersion -eq $Version)
     updateFolder = ((Read-Text "$RootA\data\ujwalam.json") -match 'ujw\\\\dist')
     noOldRoot = -not (Test-Path $OldRoot)
     noDefaultRoot = -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Ujwalam'))
+    shortcutToRoot = ((Lnk-Target (Join-Path $Desktop 'Ujwalam.lnk')) -eq "$RootA\ujwalam-start.exe")
   }
+  $c = Add-Checks $c (One-Folder $RootA)
   @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); key = if ($k) { @{ InstallLocation = $k.InstallLocation; DisplayName = $k.DisplayName; DisplayVersion = $k.DisplayVersion; Publisher = $k.Publisher; DisplayIcon = $k.DisplayIcon } } else { $null } }
 }
 $f1 = Snap-Files; $r1 = Snap-Reg 'r1'
@@ -251,7 +274,58 @@ if ($aOk) {
     $c.nothingLeftOutside = ($leftOutside.Count -eq 0)
     @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftInRoot = $left; leftOutside = $leftOutside }
   })
+  # ---- r: a new install into the folder that uninstall left with the settings: accepted, the settings are used ----
+  [void](Step 'r-reinstall-kept-data' {
+    $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootA`" /LOG=`"$Out\r-setup.log`""
+    $c = [ordered]@{ exit0 = ($code -eq 0); markerKept = ((Read-Text "$RootA\data\core\marker-d1.txt") -eq 'keep me'); keyThere = (Test-Path $AppKey) }
+    $c = Add-Checks $c (One-Folder $RootA)
+    $code2 = Run-Uninstall $RootA ''
+    $left = @(Get-ChildItem -LiteralPath $RootA -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $c['uninstalledAgain'] = ($code2 -eq 0 -and -not (Test-Path $AppKey))
+    $c['onlyDataLeft'] = (($left -join ',') -eq 'data')
+    @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftInRoot = $left }
+  })
 }
+
+# ---- m: an install of 1.0.3 (version folders, current.txt) changed to one folder by the new setup ----
+[void](Step 'm-migrate-103' {
+  $code0 = Run-Setup $Prev "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootM`" /LOG=`"$Out\m-setup-prev.log`""
+  $prevVer = Read-Text "$RootM\current.txt"
+  $prevHad = [bool]($prevVer -and (Test-Path -LiteralPath "$RootM\$prevVer\release.json"))
+  # An older version folder kept to go back to, as 1.0.3 leaves one after an update, and the user's own things.
+  New-Item -ItemType Directory -Force -Path "$RootM\1.0.2", "$RootM\data\core", "$RootM\notes" | Out-Null
+  Set-Content -LiteralPath "$RootM\1.0.2\release.json" -Value '{"version": "1.0.2"}'
+  Set-Content -LiteralPath "$RootM\previous.txt" -Value '1.0.2'
+  Set-Content -LiteralPath "$RootM\data\core\marker-m.txt" -Value 'kept over the change'
+  Set-Content -LiteralPath "$RootM\notes\mine.txt" -Value 'mine'
+  @(Get-ChildItem -LiteralPath $RootM -Force | ForEach-Object { $_.Name }) | Set-Content (Join-Path $Out 'm-before.txt')
+  $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootM`" /LOG=`"$Out\m-setup.log`""
+  @(Get-ChildItem -LiteralPath $RootM -Force | ForEach-Object { $_.Name }) | Set-Content (Join-Path $Out 'm-after.txt')
+  $k = Key
+  $c = [ordered]@{
+    prevExit0 = ($code0 -eq 0)
+    prevHadVersionFolder = $prevHad
+    exit0 = ($code -eq 0)
+    prevFolderGone = [bool]($prevVer -and -not (Test-Path -LiteralPath "$RootM\$prevVer"))
+    olderFolderGone = -not (Test-Path -LiteralPath "$RootM\1.0.2")
+    dataKept = ((Read-Text "$RootM\data\core\marker-m.txt") -eq 'kept over the change')
+    ownFolderKept = ((Read-Text "$RootM\notes\mine.txt") -eq 'mine')
+    keyVersion = [bool]($k -and $k.DisplayVersion -eq $Version)
+    keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootM\")
+    shortcutToRoot = ((Lnk-Target (Join-Path $StartMenu 'Ujwalam.lnk')) -eq "$RootM\ujwalam-start.exe")
+  }
+  $c = Add-Checks $c (One-Folder $RootM)
+  $t0 = Get-Date
+  [void](Start-Lnk (Join-Path $StartMenu 'Ujwalam.lnk'))
+  $w = Wait-Ui "$RootM\data" $t0
+  $c['ui'] = $w.ui; $c['host'] = $w.host
+  $leftRunning = Close-Ujwalam $RootM
+  $code2 = Run-Uninstall $RootM ''
+  $left = @(Get-ChildItem -LiteralPath $RootM -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+  $c['uninstalled'] = ($code2 -eq 0 -and -not (Test-Path $AppKey))
+  $c['dataAndOwnFolderLeft'] = (($left -join ',') -eq 'data,notes')
+  @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; prevVersion = $prevVer; checks = $c; failed = (Fails $c); launcherLog = $w.log; leftAfterClose = $leftRunning; leftAfterUninstall = $left }
+})
 
 # ---- b: the old setup's install, then the new installer's wizard into another folder, settings copied ----
 $oldHash = $null
@@ -312,12 +386,12 @@ if ($bOk) {
     Page 'b-4-shortcuts.png' '{ENTER}'
     Page 'b-5-ready.png' '{ENTER}'
     $deadline = (Get-Date).AddSeconds(900)
-    while ((Get-Date) -lt $deadline -and -not ((Read-Text "$RootB\current.txt") -eq '1.0.2' -and (Test-Path "$RootB\unins000.exe"))) { Start-Sleep -Seconds 3 }
+    while ((Get-Date) -lt $deadline -and -not (((Read-Text "$RootB\install.log") -match 'updateFolder') -and (Test-Path "$RootB\unins000.exe"))) { Start-Sleep -Seconds 3 }
     Start-Sleep -Seconds 10
     Page 'b-6-finish.png' '{ENTER}'
     $wizard = $true
     if (-not $p.WaitForExit(120000)) { $wizard = $false; Note 'wizard did not finish: stopped, silent install instead'; Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup*' } | Stop-Process -Force -ErrorAction SilentlyContinue }
-    if (-not ((Read-Text "$RootB\current.txt") -eq '1.0.2')) {
+    if (-not (Test-Path -LiteralPath "$RootB\program\release.json")) {
       $wizard = $false
       [void](Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootB`" /LOG=`"$Out\b-setup-silent.log`"")
       [void](Start-Lnk (Join-Path $StartMenu 'Ujwalam.lnk'))
@@ -332,7 +406,7 @@ if ($bOk) {
     $cfg = Read-Text "$RootB\data\ujwalam.json"
     $c = [ordered]@{
       wizardClickedThrough = $wizard
-      current = ((Read-Text "$RootB\current.txt") -eq '1.0.2')
+      installed = (Test-Path -LiteralPath "$RootB\program\release.json")
       markerCopied = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install')
       profileCopied = Test-Path "$RootB\data\profile.local.json"
       profileRepointed = ($cfg -match [regex]::Escape(("$RootB\data\profile.local.json").Replace('\', '\\')))
@@ -342,11 +416,12 @@ if ($bOk) {
       oldUnchanged = ($after.sha256 -eq $script:oldHash.sha256 -and $after.files -eq $script:oldHash.files)
       oldStill101 = ((Read-Text "$OldRoot\current.txt") -eq '1.0.1')
     }
+    $c = Add-Checks $c (One-Folder $RootB)
     @{ ok = (@(Fails $c).Count -eq 0); checks = $c; failed = (Fails $c); pages = $pages; config = $cfg; launcherLog = $w.log; leftAfterClose = $left; oldSha256After = $after.sha256 }
   }
   # ---- c: update while Ujwalam runs, the way the studio's "Update available" does ----
   # c and d2 need only the install from b, not every b check passing (so one failed check still shows c and d2).
-  if ((Read-Text "$RootB\current.txt") -eq '1.0.2') {
+  if (Test-Path -LiteralPath "$RootB\program\release.json") {
     # ---- g: the update started from the studio's own code, by a Node process inside the install folder (review M1):
     # the installer is that process's child; it must not be closed or killed with it, and must finish ----
     [void](Step 'g-studio-update' {
@@ -354,30 +429,30 @@ if ($bOk) {
       $upd = 'C:\upd'
       New-Item -ItemType Directory -Force -Path $upd | Out-Null
       # The +1 test setup under a newer version name, as a build folder would hold it (name and .sha256 are what the
-      # studio checks; it installs 1.0.2+1 into the 1.0.2 folder).
-      $exe = Join-Path $upd 'Ujwalam-Setup-1.0.3.exe'
+      # studio checks; it installs $Plus1Version into the same program folder, in place).
+      $exe = Join-Path $upd $UpdName
       Copy-Item -LiteralPath $Plus1 -Destination $exe -Force
       $h = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-      Set-Content -LiteralPath "$exe.sha256" -Value "$h  Ujwalam-Setup-1.0.3.exe" -Encoding ASCII
+      Set-Content -LiteralPath "$exe.sha256" -Value "$h  $UpdName" -Encoding ASCII
       $t0 = Get-Date
       [void](Start-Lnk (Join-Path $StartMenu 'Ujwalam.lnk'))
       $w0 = Wait-Ui "$RootB\data" $t0
       $before = @(Procs-Under $RootB | ForEach-Object { $_.Id })
       $studio = @(Procs-Under $RootB | Where-Object { $_.ProcessName -like 'ujwalam-studio*' } | Select-Object -First 1)
       $studioPid = if ($studio.Count) { $studio[0].Id } else { 0 }
-      $node = Join-Path $RootB '1.0.2\runtime\node\node.exe'
+      $node = Join-Path $RootB 'program\runtime\node\node.exe'
       $sim = Join-Path $PSScriptRoot 'studio-update-sim.mjs'
       $answerFile = Join-Path $Out 'g-answer.json'
       $tempBefore = @(Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
       $t1 = Get-Date
-      $p = Start-Process -FilePath $node -ArgumentList $sim, '--install-dir', "`"$RootB\1.0.2`"", '--update-dir', $upd, '--out', "`"$answerFile`"", '--studio-pid', $studioPid -PassThru -WindowStyle Hidden
+      $p = Start-Process -FilePath $node -ArgumentList $sim, '--install-dir', "`"$RootB\program`"", '--update-dir', $upd, '--out', "`"$answerFile`"", '--studio-pid', $studioPid -PassThru -WindowStyle Hidden
       $null = $p.Handle
       # Wait for the setup the simulated server started (by its file name) to start and to end.
       $deadline = (Get-Date).AddSeconds(60)
-      while ((Get-Date) -lt $deadline -and -not (Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup-1.0.3*' })) { Start-Sleep -Milliseconds 500 }
-      $setupSeen = [bool](Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup-1.0.3*' })
+      while ((Get-Date) -lt $deadline -and -not (Get-Process | Where-Object { $_.ProcessName -like "Ujwalam-Setup-$Higher*" })) { Start-Sleep -Milliseconds 500 }
+      $setupSeen = [bool](Get-Process | Where-Object { $_.ProcessName -like "Ujwalam-Setup-$Higher*" })
       $deadline = (Get-Date).AddSeconds(900)
-      while ((Get-Date) -lt $deadline -and (Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup-1.0.3*' -or $_.ProcessName -like 'Ujwalam-Setup-1.0.3*.tmp' -or ($_.Path -and $_.Path -like "$env:TEMP\is-*") })) { Start-Sleep -Seconds 2 }
+      while ((Get-Date) -lt $deadline -and (Get-Process | Where-Object { $_.ProcessName -like "Ujwalam-Setup-$Higher*" -or $_.ProcessName -like "Ujwalam-Setup-$Higher*.tmp" -or ($_.Path -and $_.Path -like "$env:TEMP\is-*") })) { Start-Sleep -Seconds 2 }
       $w1 = Wait-Ui "$RootB\data" $t1
       $simGone = $p.HasExited
       $log = Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' -ErrorAction SilentlyContinue | Where-Object { $tempBefore -notcontains $_.FullName } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -395,7 +470,7 @@ if ($bOk) {
         accepted = [bool]($answer -and $answer.status -eq 202)
         setupStarted = $setupSeen
         setupSucceeded = ($logText -match 'Installation process succeeded')
-        keyVersion = [bool]($k -and $k.DisplayVersion -eq '1.0.2+1')
+        keyVersion = [bool]($k -and $k.DisplayVersion -eq $Plus1Version)
         sameFolder = [bool]($k -and $k.InstallLocation -eq "$RootB\")
         markerGKept = ((Read-Text "$RootB\data\core\marker-g.txt") -eq 'kept over the studio update')
         markerBKept = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install')
@@ -403,10 +478,13 @@ if ($bOk) {
         simServerEnded = $simGone
         startedAgain = ($w1.ui -and $w1.host)
       }
+      $c = Add-Checks $c (One-Folder $RootB)
       @{ ok = (@(Fails $c).Count -eq 0); checks = $c; failed = (Fails $c); answer = $answer; leftAfterClose = $left; launcherLogAfter = $w1.log; setupLog = [bool]$log }
     })
     [void](Step 'c-upgrade-running' {
       Set-Content -LiteralPath "$RootB\data\core\marker-c.txt" -Value 'kept over the update'
+      # A file the new version does not have: an update in place must not leave it behind (D481).
+      Set-Content -LiteralPath "$RootB\program\stale-marker.txt" -Value 'from the version before'
       $t0 = Get-Date
       [void](Start-Lnk (Join-Path $StartMenu 'Ujwalam.lnk'))
       $w0 = Wait-Ui "$RootB\data" $t0
@@ -423,14 +501,15 @@ if ($bOk) {
       $c = [ordered]@{
         wasRunning = ($w0.ui -and $before.Count -gt 0)
         exit0 = ($code -eq 0)
-        keyVersion = [bool]($k -and $k.DisplayVersion -eq '1.0.2+1')
+        keyVersion = [bool]($k -and $k.DisplayVersion -eq $Plus1Version)
         sameFolder = [bool]($k -and $k.InstallLocation -eq "$RootB\")
         markerCKept = ((Read-Text "$RootB\data\core\marker-c.txt") -eq 'kept over the update')
         markerBKept = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install')
-        oneVersionFolder = (@(Get-ChildItem $RootB -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'release.json') }).Count -eq 1)
+        staleFileGone = -not (Test-Path -LiteralPath "$RootB\program\stale-marker.txt")
         oldProcessesClosed = ($oldStillThere.Count -eq 0)
         startedAgain = ($w1.ui -and $w1.host)
       }
+      $c = Add-Checks $c (One-Folder $RootB)
       @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftAfterClose = $left; launcherLogAfter = $w1.log }
     })
     # ---- d2: uninstall and delete the settings ----
@@ -446,7 +525,7 @@ if ($bOk) {
   }
 }
 
-$all = [ordered]@{ finished = (Get-Date).ToString('o'); steps = $steps; ok = (@($steps | Where-Object { -not $_.ok }).Count -eq 0 -and $steps.Count -eq 10) }
+$all = [ordered]@{ finished = (Get-Date).ToString('o'); steps = $steps; ok = (@($steps | Where-Object { -not $_.ok }).Count -eq 0 -and $steps.Count -eq 12) }
 $all | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'results.json') -Encoding UTF8
 @{ ok = $all.ok } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'done.json') -Encoding UTF8
 if (-not $KeepOpen) { shutdown.exe /s /t 5 }

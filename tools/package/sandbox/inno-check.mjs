@@ -1,23 +1,33 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Clean-PC check of the Inno Setup installer (2026-12-04) in Windows Sandbox, networking off. in-sandbox-inno.ps1 runs
-// these scenarios in order on a fresh Windows:
-//   a  fresh install into "C:\Test Folder\Ujwalam" (a path with a space), then the first start from the desktop
-//      shortcut: the app must use C:\Test Folder\Ujwalam\data and never %LOCALAPPDATA%\Ujwalam
+// these scenarios in order on a fresh Windows (one folder, updated in place, from 1.0.4 on: D481):
+//   a  fresh install into "C:\Test Folder\Ujwalam" (a path with a space): ujwalam-install.json, program\, no version
+//      folder, no current.txt; then the first start from the desktop shortcut: the app must use
+//      C:\Test Folder\Ujwalam\data and never %LOCALAPPDATA%\Ujwalam
 //   e  file system (C:\ outside C:\Windows) and registry (HKCU, HKLM\SOFTWARE) before and after install a: nothing
 //      outside the chosen folder except the shortcuts and the HKCU uninstall key
-//   d1 uninstall a, keeping the settings (the default): only data\ is left
+//   d1 uninstall a, keeping the settings (the default): only data\ is left; r: a new install into that folder is
+//      accepted and uses the kept settings, then is uninstalled again (keeping them)
+//   m  migration: the 1.0.3 setup (--prev, version folders) installs into "C:\Ujwalam M", an older version folder and
+//      previous.txt are added; the new setup over it: one folder, version folders, current.txt and previous.txt gone,
+//      data\ and a folder of the user's own kept; it starts; uninstall keeps data\
 //   b  the old setup 1.0.1 installs into %LOCALAPPDATA%\Ujwalam; then the new installer's wizard is clicked through
 //      (keyboard, screenshots of every page) into another folder with "Copy my settings" ticked; every file of the
 //      old install is hashed before and after. Before the wizard, f: the setup is started the way the 1.0.1 studio's
 //      "Update available" starts it (hidden, --update --quiet --next-start --install-root): exit 15 at once, nothing changed
-//   c  with Ujwalam running, the "1.0.2+1" test installer updates the same folder the way the studio's "Update
-//      available" button does (/SILENT /CLOSEAPPLICATIONS /STARTAFTER ...): settings kept, Ujwalam open again
-//   g  the same update started by the installed build's own setup-update.mjs, from a node.exe inside the install folder
-//      (studio-update-sim.mjs, the studio's POST): the setup is that node's child and must not close or kill itself
+//   g  the "1.0.4+1" test update started by the installed build's own setup-update.mjs, from a node.exe inside the
+//      program folder (studio-update-sim.mjs, the studio's POST): the setup is that node's child and must not close or
+//      kill itself, and replaces the program folder once that node has ended
+//   c  with Ujwalam running, the "1.0.4+1" test installer updates the same folder the way the studio's "Update
+//      available" button does (/SILENT /CLOSEAPPLICATIONS /STARTAFTER ...): a file planted in program\ is gone (no
+//      stale file), settings kept, Ujwalam open again
 //   d2 uninstall with /DELETEDATA: the folder is gone; the old install is still unchanged
-//   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE --old FILE [--out DIR] [--timeout-min 75] [--keep-open]
-// The three setups are hard-linked (same drive) or copied into one folder the Sandbox reads; the out folder (under
+//   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE --prev FILE --old FILE [--version 1.0.4]
+//     [--plus1-version 1.0.4+1] [--out DIR] [--timeout-min 90] [--keep-open]
+//   (--new: this version's setup; --plus1: a test build of it with --version X.Y.Z+1; --prev: the 1.0.3 setup with
+//   version folders; --old: the 1.0.1 single-file setup)
+// The four setups are hard-linked (same drive) or copied into one folder the Sandbox reads; the out folder (under
 // C:\AI\Claude\_data\Ujwalam\scratch) is the only one it can write. Exit 0 only when every scenario passed.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -34,12 +44,13 @@ const IN = 'C:\\ujw';
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The .wsb configuration (pure; tested). Networking off: the installer needs none. */
-export function innoWsb({ distDir, harnessDir, outDir, names, keepOpen }) {
+export function innoWsb({ distDir, harnessDir, outDir, names, version = '1.0.4', plus1Version = `${version}+1`, keepOpen }) {
   const script = `${IN}\\harness\\in-sandbox-inno.ps1`;
   const q = (n) => `'${IN}\\dist\\${n}'`;
   const cmd = `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "`
     + `for ($i = 0; $i -lt 300 -and -not ((Test-Path '${script}') -and (Test-Path '${IN}\\out')); $i++) { Start-Sleep 1 }; `
-    + `& '${script}' -New ${q(names.new)} -Plus1 ${q(names.plus1)} -Old ${q(names.old)} -Out '${IN}\\out'${keepOpen ? ' -KeepOpen' : ''}"`;
+    + `& '${script}' -New ${q(names.new)} -Plus1 ${q(names.plus1)} -Prev ${q(names.prev)} -Old ${q(names.old)}`
+    + ` -Version '${version}' -Plus1Version '${plus1Version}' -Out '${IN}\\out'${keepOpen ? ' -KeepOpen' : ''}"`;
   const map = (host, box, ro) => `    <MappedFolder><HostFolder>${xml(host)}</HostFolder><SandboxFolder>${xml(box)}</SandboxFolder><ReadOnly>${ro}</ReadOnly></MappedFolder>`;
   return ['<Configuration>', '  <vGPU>Disable</vGPU>', '  <Networking>Disable</Networking>', '  <AudioInput>Disable</AudioInput>',
     '  <VideoInput>Disable</VideoInput>', '  <ClipboardRedirection>Disable</ClipboardRedirection>', '  <PrinterRedirection>Disable</PrinterRedirection>',
@@ -61,7 +72,10 @@ async function main() {
     const k = process.argv[i].replace(/^--/, '');
     if (k === 'keep-open') a[k] = true; else a[k] = process.argv[++i];
   }
-  for (const k of ['new', 'plus1', 'old']) if (!a[k] || !existsSync(a[k])) throw new Error(`--${k} FILE is needed (an existing setup exe)`);
+  for (const k of ['new', 'plus1', 'prev', 'old']) if (!a[k] || !existsSync(a[k])) throw new Error(`--${k} FILE is needed (an existing setup exe)`);
+  const version = a.version ?? '1.0.4';
+  const plus1Version = a['plus1-version'] ?? `${version}+1`;
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[0-9A-Za-z.+-]{1,40}$/.test(plus1Version)) throw new Error('--version X.Y.Z, --plus1-version X.Y.Z+N');
   if (!existsSync(SANDBOX_EXE)) throw new Error('Windows Sandbox is not installed');
   const live = spawnSync(process.execPath, [path.join(REPO, 'tools', 'live-check.mjs')], { encoding: 'utf8', windowsHide: true });
   if (!/off air/.test(live.stdout ?? '')) throw new Error(`not off air: ${(live.stdout ?? '').trim()}`);
@@ -76,19 +90,19 @@ async function main() {
   mkdirSync(distDir, { recursive: true });
   if (readdirSync(outDir).length) throw new Error(`out folder not empty: ${outDir}`);
   const names = {};
-  for (const k of ['new', 'plus1', 'old']) names[k] = path.basename(place(path.resolve(a[k]), distDir));
+  for (const k of ['new', 'plus1', 'prev', 'old']) names[k] = path.basename(place(path.resolve(a[k]), distDir));
   // The dist folder is a build folder of the new setup (the marker the build writes next to it), so install a sets it
   // as the update folder; a setup run from any other folder must not (review M2).
   writeFileSync(path.join(distDir, BUILD_MARKER), JSON.stringify({ setups: { [names.new]: sha256(path.join(distDir, names.new)) } }, null, 2));
   const wsb = path.join(SCRATCH, `sandbox-inno-${stamp}.wsb`);
-  writeFileSync(wsb, innoWsb({ distDir, harnessDir: HERE, outDir, names, keepOpen: a['keep-open'] === true }));
+  writeFileSync(wsb, innoWsb({ distDir, harnessDir: HERE, outDir, names, version, plus1Version, keepOpen: a['keep-open'] === true }));
   console.log(`[inno-sandbox] ${JSON.stringify(names)} -> ${outDir}`);
   const t0 = Date.now();
   spawn(SANDBOX_EXE, [wsb], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  const limit = Number(a['timeout-min'] ?? 75) * 60_000;
+  const limit = Number(a['timeout-min'] ?? 90) * 60_000;
   const done = path.join(outDir, 'done.json');
   while (!existsSync(done)) {
-    if (Date.now() - t0 > limit) throw new Error(`no result after ${a['timeout-min'] ?? 75} min (${outDir})`);
+    if (Date.now() - t0 > limit) throw new Error(`no result after ${a['timeout-min'] ?? 90} min (${outDir})`);
     await new Promise((r) => setTimeout(r, 5000));
   }
   await new Promise((r) => setTimeout(r, 1000));

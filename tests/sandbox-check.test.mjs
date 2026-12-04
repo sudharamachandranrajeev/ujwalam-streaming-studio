@@ -2,6 +2,7 @@
 // tools/package/sandbox/sandbox-check.mjs: the Sandbox sees the setup and the harness read-only and writes only the
 // out folder; paths are XML-escaped.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { wsbConfig } from '../tools/package/sandbox/sandbox-check.mjs';
 import { innoWsb } from '../tools/package/sandbox/inno-check.mjs';
@@ -17,10 +18,24 @@ test('wsb maps setup and harness read-only, only the out folder writable', () =>
 });
 
 test('Inno installer check (2026-12-04): networking off, setups and harness read-only, only the out folder writable', () => {
-  const x = innoWsb({ distDir: 'C:\\d', harnessDir: 'C:\\h', outDir: 'C:\\o', names: { new: 'Ujwalam-Setup-1.0.2.exe', plus1: 'Ujwalam-Setup-1.0.2+1-test.exe', old: 'Ujwalam-Setup-1.0.1.exe' }, keepOpen: false });
+  const x = innoWsb({ distDir: 'C:\\d', harnessDir: 'C:\\h', outDir: 'C:\\o', names: { new: 'Ujwalam-Setup-1.0.4.exe', plus1: 'Ujwalam-Setup-1.0.4+1-test.exe', prev: 'Ujwalam-Setup-1.0.3.exe', old: 'Ujwalam-Setup-1.0.1.exe' }, keepOpen: false });
   const maps = [...x.matchAll(/<HostFolder>([^<]*)<\/HostFolder><SandboxFolder>([^<]*)<\/SandboxFolder><ReadOnly>(\w+)<\/ReadOnly>/g)].map((m) => m.slice(1));
   assert.deepEqual(maps, [['C:\\d', 'C:\\ujw\\dist', 'true'], ['C:\\h', 'C:\\ujw\\harness', 'true'], ['C:\\o', 'C:\\ujw\\out', 'false']]);
   assert.match(x, /<Networking>Disable<\/Networking>/);
-  assert.match(x, /in-sandbox-inno\.ps1' -New 'C:\\ujw\\dist\\Ujwalam-Setup-1\.0\.2\.exe' -Plus1 'C:\\ujw\\dist\\Ujwalam-Setup-1\.0\.2\+1-test\.exe' -Old 'C:\\ujw\\dist\\Ujwalam-Setup-1\.0\.1\.exe' -Out 'C:\\ujw\\out'&quot;/);
+  // D481: the 1.0.3 setup (version folders) for the migration scenario, and the versions the checks expect.
+  assert.match(x, /in-sandbox-inno\.ps1' -New 'C:\\ujw\\dist\\Ujwalam-Setup-1\.0\.4\.exe' -Plus1 'C:\\ujw\\dist\\Ujwalam-Setup-1\.0\.4\+1-test\.exe' -Prev 'C:\\ujw\\dist\\Ujwalam-Setup-1\.0\.3\.exe' -Old 'C:\\ujw\\dist\\Ujwalam-Setup-1\.0\.1\.exe' -Version '1\.0\.4' -Plus1Version '1\.0\.4\+1' -Out 'C:\\ujw\\out'&quot;/);
   assert.doesNotMatch(x, /KeepOpen/);
+});
+
+test('Inno installer check (D481): the in-Sandbox script covers the one-folder scenarios', () => {
+  const ps = readFileSync(new URL('../tools/package/sandbox/in-sandbox-inno.ps1', import.meta.url), 'utf8');
+  for (const name of ['a-install', 'e-outside-writes', 'a-first-start', 'd1-uninstall-keep', 'r-reinstall-kept-data', 'm-migrate-103', 'b-old-install', 'f-old-updater-args', 'b-wizard-copy-settings', 'g-studio-update', 'c-upgrade-running', 'd2-uninstall-delete']) {
+    assert.ok(ps.includes(`Step '${name}'`), name);
+  }
+  assert.ok(ps.includes('$steps.Count -eq 12'));
+  assert.ok(ps.includes('stale-marker.txt'), 'c: a file planted in program\\ must be gone after the update');
+  assert.ok(!/\$Root[AB]\\current\.txt|\$Root[AB]\\1\.0\.2/.test(ps), 'no version-folder checks left for the new installs');
+  assert.ok(ps.includes("Step 'm-migrate-103'") && ps.includes('$Prev '), 'm installs the 1.0.3 setup first');
+  assert.ok(ps.includes("program\\runtime\\node\\node.exe"), 'g: the studio server runs from the program folder');
+  assert.ok(ps.includes('\r\n') && !/[^\r]\n/.test(ps), 'CRLF (.gitattributes)');
 });

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Windows Sandbox only (in-sandbox-inno.ps1, scenario g): starts an update exactly the way the studio's "Update
 // available" button does, from a Node process inside the install folder. It runs with the installed build's own
-// node.exe (<root>\<version>\runtime\node\node.exe) and the installed build's own setup-update.mjs, sends the same
+// node.exe (<root>\program\runtime\node\node.exe, D481) and the installed build's own setup-update.mjs, sends the same
 // POST the button sends, writes the answer to --out, then stays alive like the studio's server until the studio
 // window (--studio-pid) is gone. The installer it starts is its child (detached), so the installer must neither close
-// itself through this parent nor be killed with it (review M1, 2026-12-04).
-//   <root>\<version>\runtime\node\node.exe studio-update-sim.mjs --install-dir <root>\<version> --update-dir DIR
+// itself through this parent nor be killed with it (review M1, 2026-12-04). Its node.exe holds the program folder
+// open until it ends, so the installer must wait for it before it replaces that folder (D481).
+//   <root>\program\runtime\node\node.exe studio-update-sim.mjs --install-dir <root>\program --update-dir DIR
 //     --out FILE [--studio-pid PID]
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
