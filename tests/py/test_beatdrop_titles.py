@@ -353,6 +353,8 @@ class RenderedTitlesTests(unittest.TestCase):
         cls.rec = os.path.join(cls.tmp, "card.mkv")
         write_clip(cls.rec)
         cfg, game = bd.load_config(), bd.load_game("codm")
+        # these tests measure the ASS title (orange face); the 3D backend has its own tests (test_beatdrop_title3d)
+        cfg = dict(cfg, titles=dict(cfg["titles"], backend="ass"))
         cls.pl = pl = mini_plan()
         bt.fill(pl, RECORD, "Test Brand", "TestPlayer", cfg, game)
         cls.pin_log = bt.pin(pl, cls.rec, "ffmpeg", cls.tmp, {"width": W, "height": H}, cfg)

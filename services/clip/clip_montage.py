@@ -542,6 +542,9 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     sound starts one frame later.
     title (FX2, D411; replaces the RP4 card over blur): reel_title.prepare() dict {ass, fontsdir}; the name display
     burned over the joined picture with libass (the picture itself is never blurred or darkened; sound untouched).
+    D476 track D: title may also carry "overlay" (a wd-relative PNG sequence pattern, straight-alpha RGBA, from
+    beatdrop_title3d.compose) and "overlayFrom" (its first output frame): laid over the joined picture before the ASS
+    burn; "ass" may then be absent (nothing left for libass).
     music (RP3/FX4): {"file"?, "duck"?, "sfx"?}; the bed WAV "file" (as long as the reel, level and fades applied) is
     mixed under audio track 1 (the studio mix) with a sidechain duck keyed by that track; the FX3 join sound effects
     WAV "sfx" is mixed into track 1 as it is; the other tracks are untouched. All in this one run: audio is encoded
@@ -672,7 +675,15 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         nxt = vgraded if k == len(stages) - 1 else ("[vpost]" if k == 0 else f"[vst{k}]")
         parts.append(st(cur, nxt))
         cur = nxt
-    if title:  # FX2 (D411): the name display, an ASS file burned by libass over the joined picture (never blurred)
+    if title and title.get("overlay"):
+        # D476 track D: the 3D title, a straight-alpha PNG sequence (wd-relative pattern; its input is added after
+        # the thumbnail and music inputs, below) laid over the joined picture from output frame overlayFrom; before
+        # and after it the picture passes untouched (eof_action=pass); then the ASS file (the hero name), if any
+        tout = "[vt3d]" if title.get("ass") else vfinal
+        parts.append(f"[vjoin][t3d]overlay=eof_action=pass:format=auto{tout}")
+        if title.get("ass"):
+            parts.append(f"[vt3d]subtitles={title['ass']}:fontsdir={title['fontsdir']}{vfinal}")
+    elif title:  # FX2 (D411): the name display, an ASS file burned by libass over the joined picture (never blurred)
         parts.append(f"[vjoin]subtitles={title['ass']}:fontsdir={title['fontsdir']}{vfinal}")
     if captions:
         parts.append(f"[vcat]subtitles={captions}" + (f":fontsdir={fontsdir}" if fontsdir else "")
@@ -733,6 +744,10 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         parts.append(f"{''.join(mixin)}amix=inputs={len(mixin)}:duration=first:normalize=0,{vol}{limit}"
                      + (",adelay=delays=800S:all=1" if thumbnail else "") + "[aout0]")
     n_audio = audio_tracks or (1 if bed_only else 0)
+    if title and title.get("overlay"):  # D476 track D: the 3D title's PNG sequence input
+        k = sum(1 for x in argv if x == "-i")
+        argv += ["-framerate", "60", "-start_number", "0", "-i", title["overlay"]]
+        parts.append(f"[{k}:v]format=rgba,setpts=PTS-STARTPTS+{int(title['overlayFrom'])}/(60*TB)[t3d]")
     for i in sorted(smooth_by):  # D476: each smooth span file is one more input, after every other one
         k = sum(1 for x in argv if x == "-i")
         argv += ["-i", smooth_by[i]["file"]]

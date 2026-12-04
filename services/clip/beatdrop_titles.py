@@ -9,6 +9,10 @@ montage render (clip_montage.render_argv(title=): an ASS file burned by libass a
 - title-pin: the title tracked onto a flat area of each shot it covers (OpenCV corners + pyramidal Lucas-Kanade with a
   forward-backward check + RANSAC homography, CPU, low resolution, at most maxFrames decoded frames); a piece with too
   few tracked points or too low an inlier share gets the screen-space title and a log line.
+- title-3d (D476 track D, user 2026-12-03: 3D text like the reference videos): with titles.backend "blender-3d" (the
+  default) the title lines are real 3D text rendered by Blender and warped onto the tracked surface with the pin's
+  per-frame homography (beatdrop_title3d); title-extrude (ASS) stays the fallback per line (Blender missing, failing,
+  too slow, or on air) and the backend "ass".
 - hero-bw: the outro hero piece fades to black and white with a slow push-in (beatdrop_fx.graph "hero-bw"), the player
   name under it.
 - credits: D476 (user 2026-12-03: the end credits "says made with Ujwalam and some random things - not required"): no
@@ -36,6 +40,7 @@ from clip_common import ClipError, load_json
 from reel_title import FONTS_DIR, _bgr, _esc
 
 FUNCTIONS = ("title-extrude", "title-pin", "hero-bw", "credits-roll")
+TITLE_3D = "title-3d"  # D476 track D: the 3D title backend's look and timing (beatdrop_title3d)
 ASS_FILE = "beatdrop-titles.ass"
 FONT_SUBDIR = "beatdrop-fonts"
 TRACK_FILE = "beatdrop-track.gray"
@@ -47,7 +52,9 @@ def params(cfg):
     """{fn: params} from the presets named in cfg["titles"]["presets"] (manifest defaults, preset, safe ranges)."""
     pr = cfg["titles"]["presets"]
     out = {fn: bfx.params_for(fn, preset_id=pr[fn]) for fn in FUNCTIONS}
-    for fn in ("title-extrude", "hero-bw", "credits-roll"):
+    if pr.get(TITLE_3D):
+        out[TITLE_3D] = bfx.params_for(TITLE_3D, preset_id=pr[TITLE_3D])
+    for fn in [f for f in ("title-extrude", "hero-bw", "credits-roll", TITLE_3D) if f in out]:
         if int(out[fn]["inMs"]) >= ENTRANCE_MAX_MS or int(out[fn]["outMs"]) >= EXIT_MAX_MS:
             raise ClipError(f"beatdrop titles: {fn} must enter under 600 ms and leave under 400 ms")
     return out
@@ -235,6 +242,7 @@ def pin(pl, recording, ffmpeg, wd, frame, cfg, stop=None, decode=None):
     """Tracks each title line over the pieces it covers -> line["segments"] = [{"from", "to", "place": "pin" | "screen",
     "xform": [[x, y, scale, roll], ...] (output px, one per frame; pin only)}]. Screen-space fallback per piece with a
     plan log line. decode(piece, n, size) -> frames (default decode_piece; tests inject frames)."""
+    import numpy as np  # noqa: PLC0415
     c = (pl["slots"]["title"] or {}).get("content")
     if not c:
         return []
@@ -281,11 +289,15 @@ def pin(pl, recording, ffmpeg, wd, frame, cfg, stop=None, decode=None):
             if hs is None:
                 log.append(f"title pin: piece {i + 1} low tracking confidence ({info['reason']}): screen-space title")
                 continue
-            xf = []
+            xf, hom = [], []
+            sk, ski = np.diag([k, k, 1.0]), np.diag([1.0 / k, 1.0 / k, 1.0])
             for hm in hs:
                 x, y, s, rot = transform_at(hm, ax / k, ay / k)
                 xf.append([round(x * k, 2), round(y * k, 2), round(s, 4), round(rot, 2)])
-            seg.update(place="pin", xform=xf, points=info["points"], worstInlierRatio=info["worstInlierRatio"])
+                # D476 track D: the whole homography in output px (the 3D title is warped by it, not only moved)
+                hom.append([float(f"{v:.9g}") for v in (sk @ hm @ ski).ravel()])
+            seg.update(place="pin", xform=xf, hom=hom, points=info["points"],
+                       worstInlierRatio=info["worstInlierRatio"])
         ln["segments"] = segs
     pl.setdefault("log", []).extend(log)
     return log
@@ -395,7 +407,8 @@ def hero_events(c, ph, lk, frame, fps=60):
     return ev
 
 
-def to_ass(pl, frame, cfg, game):
+def to_ass(pl, frame, cfg, game, skip=()):
+    """skip: indices of title lines drawn by the 3D backend (D476 track D), left out of the ASS file."""
     prm, lk = params(cfg), look_of(game)
     ow, oh = int(frame["width"]), int(frame["height"])
     fps = int(pl["fps"])
@@ -411,30 +424,52 @@ def to_ass(pl, frame, cfg, game):
     ]
     sl = pl["slots"]
     ev = []
-    for ln in ((sl["title"] or {}).get("content") or {}).get("lines") or []:
-        ev += title_events(ln, prm["title-extrude"], lk, frame, fps)
+    for i, ln in enumerate(((sl["title"] or {}).get("content") or {}).get("lines") or []):
+        if i not in skip:
+            ev += title_events(ln, prm["title-extrude"], lk, frame, fps)
     ev += hero_events(sl["hero"].get("content"), prm["hero-bw"], lk, frame, fps)
     # D476: no credit text, also for an old saved plan that still holds credit lines
     return "\n".join(head + ev) + "\n", len(ev)
 
 
-def prepare(wd, pl, frame, cfg, game):
+def prepare(wd, pl, frame, cfg, game, stop=None, run=None, version=None):
     """Writes wd/beatdrop-titles.ass and copies the look's two fonts into wd/beatdrop-fonts -> the dict
-    clip_montage.render_argv(title=) takes, or None when there is nothing to draw."""
-    text, n = to_ass(pl, frame, cfg, game)
-    if not n:
-        return None
+    clip_montage.render_argv(title=) takes, or None when there is nothing to draw.
+    D476 track D: with titles.backend "blender-3d" the title lines are rendered as 3D text (beatdrop_title3d) and
+    composited into a PNG sequence (keys "overlay", "overlayFrom"), drawn before the ASS file; a line Blender cannot
+    make (missing, failed, over its time limit, on air: stop()) stays in the ASS file, with a plan log line.
+    run/version: test stand-ins for the Blender run."""
+    import beatdrop_title3d as t3d  # noqa: PLC0415
     lk = look_of(game)
-    fd = os.path.join(wd, FONT_SUBDIR)
-    os.makedirs(fd, exist_ok=True)
-    for f in {lk["titleFont"], lk["textFont"]}:
-        shutil.copyfile(os.path.join(FONTS_DIR, f), os.path.join(fd, f))
-    with open(os.path.join(wd, ASS_FILE), "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    return {"ass": ASS_FILE, "fontsdir": FONT_SUBDIR}
+    ov, done = None, set()
+    lines = ((pl["slots"]["title"] or {}).get("content") or {}).get("lines") or []
+    prm = params(cfg)
+    if lines and t3d.settings(cfg)["backend"] == "blender-3d":
+        if TITLE_3D not in prm:
+            log = ["title 3D: no title-3d preset in titles.presets: ASS title"]
+        else:
+            ov, done, log = t3d.prepare(wd, lines, frame, prm[TITLE_3D], os.path.join(FONTS_DIR, lk["titleFont"]),
+                                        _line_y(None, prm["title-extrude"], int(frame["height"])), cfg,
+                                        fps=int(pl["fps"]), stop=stop, run=run, version=version)
+        pl.setdefault("log", []).extend(log)
+    text, n = to_ass(pl, frame, cfg, game, skip=done)
+    if not n and not ov:
+        return None
+    out = dict(ov or {})
+    if n:
+        fd = os.path.join(wd, FONT_SUBDIR)
+        os.makedirs(fd, exist_ok=True)
+        for f in {lk["titleFont"], lk["textFont"]}:
+            shutil.copyfile(os.path.join(FONTS_DIR, f), os.path.join(fd, f))
+        with open(os.path.join(wd, ASS_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        out.update(ass=ASS_FILE, fontsdir=FONT_SUBDIR)
+    return out
 
 
 def cleanup(wd):
+    import beatdrop_title3d as t3d  # noqa: PLC0415
+    t3d.cleanup(wd)  # the composited 3D title goes; the render cache stays for retakes
     shutil.rmtree(os.path.join(wd, FONT_SUBDIR), ignore_errors=True)
     for f in (ASS_FILE, TRACK_FILE):
         try:

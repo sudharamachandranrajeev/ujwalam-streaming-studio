@@ -1631,7 +1631,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             ref = rstyle.clip_colour(recording, render_pieces(pl))
             lut = rstyle.LUT_FILE  # named first: a half-written LUT is removed too
             rstyle.write_lut(os.path.join(wd, lut), style["colour"], style["colour"]["strength"], ref)
-        titles = bt.prepare(wd, pl, frame, cfg, game) if titles_on else None
+        titles = bt.prepare(wd, pl, frame, cfg, game, stop=on) if titles_on else None
         if not on():
             # D476: the slowed pieces (ragdoll ramps first, then the calm slowed pieces) made smooth first
             spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, recording, render_pieces(pl), frame, wd,
@@ -1642,9 +1642,14 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             res["returncode"], res["stderr"] = r.returncode, (r.stderr or "")[-400:]
         if vertical and r is not None and r.returncode == 0 and os.path.isfile(part) and not on():
             # BD7: the V cut of the same plan: same bed, LUT and effects; titles laid out for the V frame
+            vt = None
             if titles_on:
                 bt.cleanup(wd)
-            vt = bt.prepare(wd, _v_plan(pl), vertical["frame"], cfg, game) if titles_on else None
+                vtp = _v_plan(pl)
+                n0 = len(vtp.get("log") or [])
+                vt = bt.prepare(wd, vtp, vertical["frame"], cfg, game, stop=on)
+                # D476 track D: the V title's own lines (3D render or its ASS fallback) in the saved plan's log
+                pl.setdefault("log", []).extend("V " + x for x in (vtp.get("log") or [])[n0:])
             if not on():
                 # R1 phase 6b (D455): no letterbox in the V file: its bars would sit at the top and bottom of the 9:16
                 # frame, over the V canvas design, not on the picture

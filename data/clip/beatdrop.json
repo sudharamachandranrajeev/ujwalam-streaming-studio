@@ -18,7 +18,10 @@
     "$comment": "BD5 (D416): the intro title, the in-scene pin, the outro hero (services/clip/beatdrop_titles.py; D476: no credit text). Each is a registry core function with presets (registry/functions/<fn>.json); the look (colours, fonts) comes from data/games/<game>/beatdrop.json `look`. Text: the brand and player name from data/profile.local.json at run time (never committed), the song title and the credit from the music record (the exact D414 credit text). `mode` pin: the title is tracked onto a flat area of the shot (OpenCV, CPU, bounded frames) and falls back to screen space when tracking is unsure (logged).",
     "on": true,
     "mode": "pin",
-    "presets": { "title-extrude": "title-extrude-codm", "title-pin": "title-pin-surface", "hero-bw": "hero-bw-push", "credits-roll": "credits-roll-rise" },
+    "presets": { "title-extrude": "title-extrude-codm", "title-pin": "title-pin-surface", "hero-bw": "hero-bw-push", "credits-roll": "credits-roll-rise", "title-3d": "title-3d-ice" },
+    "$backendComment": "D476 track D (user 2026-12-03: 3D text like the reference videos): backend blender-3d renders each title line as 3D text in Blender (registry title-3d, presets title-3d-ice (default, the teal/ice references) and title-3d-chrome), pinned with the tracked homography; ass = the libass title only. Blender: exe relative to the app folder (never an absolute path); missing, failing, over timeLimitSec (per line) or on air -> that line is the ASS title (plan log). Renders cached in the job folder (beatdrop-title3d), the cacheKeep most recently used kept. threads: Blender's render threads (laptop budget).",
+    "backend": "blender-3d",
+    "blender": { "exe": ".vendor/blender-5.3.0-windows-x64/blender.exe", "timeLimitSec": 600, "cacheKeep": 6, "threads": 4 },
     "presentsTemplate": "{brand} presents",
     "$creditsComment": "D476 (user 2026-12-03): no credit text in the video (the made-with line, the music line and the clips-and-edit line are gone); the outro is the hero shot fading to black and white. The credits slot keeps its time in the plan with no content."
   },

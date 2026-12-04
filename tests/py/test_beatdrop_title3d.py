@@ -1,0 +1,359 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""D476 track D: the "blender-3d" BeatDrop title backend (services/clip/beatdrop_title3d.py, blender/title3d.py).
+
+Synthetic fixtures made here (placeholder text only, no real footage): hand-made RGBA "renders" (a white square on
+transparent), a stand-in for the Blender run that writes such frames, a tiny colour clip made with ffmpeg lavfi.
+
+Covers: the job file (pure data, sizes, entrance, colours), the cache key, the fallback to the ASS title when Blender
+is missing, fails, runs over its time limit or a stream starts, the cache (a second run renders nothing), the
+compositor maths (a known homography and the screen-space anchor, measured on the composited frames), the montage
+render's overlay input (the title appears from overlayFrom, not before), and one small real Blender render (skipped
+when Blender is not there: CI has none).
+Needs numpy and OpenCV (the project venv); the render test needs ffmpeg with libopenh264."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
+CLIP = os.path.join(REPO, "services", "clip")
+sys.path.insert(0, CLIP)
+
+try:
+    import cv2
+    import numpy as np
+except ImportError:
+    np = None
+
+NOWIN = 0x08000000 if os.name == "nt" else 0
+HAVE_FFMPEG = bool(shutil.which("ffmpeg"))
+W, H, FPS = 320, 180, 60
+
+
+def _mods():
+    import beatdrop  # noqa: PLC0415
+    import beatdrop_title3d as t3d  # noqa: PLC0415
+    import beatdrop_titles as bt  # noqa: PLC0415
+    return beatdrop, bt, t3d
+
+
+def square_rgba(w=W, h=H, half=10):
+    """A white opaque square centred in the frame on transparent (the render's text sits at the frame centre)."""
+    a = np.zeros((h, w, 4), np.uint8)
+    cx, cy = w // 2, h // 2
+    a[cy - half:cy + half, cx - half:cx + half] = 255
+    return a
+
+
+def fake_run(writes=True, rc=0, frames_from_job=True, calls=None):
+    """A stand-in for clip_common.run_tool: reads the job file and writes its frames as white squares."""
+    def run(argv, cwd=None, timeout=None, stop=None, poll_sec=None):
+        if calls is not None:
+            calls.append(argv)
+        with open(argv[-1], encoding="utf-8") as fh:
+            job = json.load(fh)
+        if writes:
+            img = square_rgba(job["width"], job["height"])
+            for i in range(1, int(job["frames"]) + 1):
+                cv2.imwrite(os.path.join(job["out"], f"f_{i:04d}.png"), img)
+        return subprocess.CompletedProcess(argv, rc, "", "boom" if rc else "")
+    return run
+
+
+def alpha_centroid(path):
+    img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    a = img[:, :, 3].astype(np.float64)
+    m = a > 128
+    ys, xs = np.nonzero(m)
+    return (xs.mean(), ys.mean(), int(m.sum())) if len(xs) else (None, None, 0)
+
+
+@unittest.skipIf(np is None, "numpy / OpenCV not installed")
+class JobAndCacheTests(unittest.TestCase):
+    def setUp(self):
+        bd, self.bt, self.t3d = _mods()
+        self.cfg = bd.load_config()
+        self.p = self.bt.params(self.cfg)["title-3d"]
+
+    def test_config_default_is_blender_ice_with_relative_exe(self):
+        tc = self.cfg["titles"]
+        self.assertEqual(tc["backend"], "blender-3d")
+        self.assertEqual(tc["presets"]["title-3d"], "title-3d-ice")
+        self.assertFalse(os.path.isabs(tc["blender"]["exe"]), "never an absolute path in data")
+        st = self.t3d.settings(self.cfg)
+        self.assertTrue(st["exe"].startswith(os.path.normpath(REPO)))
+        self.assertLess(self.p["inMs"], 600)
+        self.assertLess(self.p["outMs"], 400)
+
+    def test_settings_refuse_absolute_or_escaping_paths(self):
+        for bad in ("C:/x/blender.exe", "/usr/bin/blender", "../outside/blender.exe"):
+            c = dict(self.cfg, titles=dict(self.cfg["titles"], blender={"exe": bad}))
+            self.assertIsNone(self.t3d.settings(c)["exe"], bad)
+
+    def test_job_file_is_data_sized_to_the_cut(self):
+        font = os.path.join(REPO, "data", "fonts", "Anton-Regular.ttf")
+        j = self.t3d.job_for("Song Title", "title", font, self.p, {"width": 1080, "height": 1920}, 90)
+        self.assertEqual(j["text"], "SONG TITLE", "allCaps (default): block capitals like the references")
+        plain = self.t3d.job_for("Ab", "title", font, dict(self.p, allCaps=False), {"width": 8, "height": 8}, 1)
+        self.assertEqual(plain["text"], "Ab")
+        self.assertEqual((j["width"], j["height"], j["frames"], j["fps"]), (1080, 1920, 90, 60))
+        self.assertEqual(j["entrance"]["inFrames"], round(self.p["inMs"] / 1000 * 60))
+        self.assertEqual(j["fit"]["scale"], 1.0)
+        jp = self.t3d.job_for("X PRESENTS", "presents", font, self.p, {"width": 1920, "height": 1080}, 30)
+        self.assertEqual(jp["fit"]["scale"], self.p["presentsScale"])
+        for c in j["material"]["base"] + j["world"]["sky"]:
+            self.assertTrue(0.0 <= c <= 1.0)
+        self.assertEqual(json.loads(json.dumps(j)), j, "plain JSON, no code")
+        self.assertEqual(self.t3d._rgb("#FFFFFF"), [1.0, 1.0, 1.0])
+        self.assertAlmostEqual(self.t3d._rgb("#808080")[0], 0.21586, places=4)  # sRGB -> linear
+
+    def test_cache_key(self):
+        font = os.path.join(REPO, "data", "fonts", "Anton-Regular.ttf")
+        fr = {"width": 1920, "height": 1080}
+        j = self.t3d.job_for("ABC", "title", font, self.p, fr, 60)
+        k = self.t3d.cache_key(j, "Blender 5.3.0")
+        self.assertEqual(k, self.t3d.cache_key(dict(j, out="elsewhere", threads=2), "Blender 5.3.0"))
+        others = [self.t3d.job_for("ABD", "title", font, self.p, fr, 60),
+                  self.t3d.job_for("ABC", "title", font, self.p, fr, 61),
+                  self.t3d.job_for("ABC", "title", font, self.p, {"width": 1080, "height": 1920}, 60),
+                  self.t3d.job_for("ABC", "title", font, dict(self.p, baseColour="#E6EAF2"), fr, 60),
+                  self.t3d.job_for("ABC", "presents", font, self.p, fr, 60)]
+        keys = {self.t3d.cache_key(o, "Blender 5.3.0") for o in others}
+        self.assertEqual(len(keys), len(others))
+        self.assertNotIn(k, keys)
+        self.assertNotEqual(k, self.t3d.cache_key(j, "Blender 5.4.0"))
+
+
+@unittest.skipIf(np is None, "numpy / OpenCV not installed")
+class FallbackAndCacheTests(unittest.TestCase):
+    def setUp(self):
+        bd, self.bt, self.t3d = _mods()
+        self.cfg = bd.load_config()
+        self.game = bd.load_game("codm")
+        self.p = self.bt.params(self.cfg)["title-3d"]
+        self.tmp = tempfile.mkdtemp(prefix="ujw-t3d-")
+        self.st = dict(self.t3d.settings(self.cfg), exe=sys.executable)  # any existing file stands in for Blender
+        self.job = self.t3d.job_for("ABC", "title", "font.ttf", self.p, {"width": W, "height": H}, 6)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _plan(self):
+        sys.path.insert(0, HERE)
+        from test_beatdrop_titles import RECORD, mini_plan  # noqa: PLC0415
+        pl = mini_plan()
+        self.bt.fill(pl, RECORD, "Test Brand", "TestPlayer", self.cfg, self.game)
+        return pl
+
+    def test_missing_failing_slow_or_on_air_falls_back(self):
+        F = self.t3d.Fallback
+        with self.assertRaisesRegex(F, "not found"):
+            self.t3d.render_line(os.path.join(self.tmp, "nope.exe"), "v", self.job, self.tmp, self.st)
+        with self.assertRaisesRegex(F, "failed"):
+            self.t3d.render_line(sys.executable, "v", self.job, self.tmp, self.st, run=fake_run(rc=1))
+        with self.assertRaisesRegex(F, "failed"):  # exit 0 but no frames
+            self.t3d.render_line(sys.executable, "v", self.job, self.tmp, self.st, run=fake_run(writes=False))
+
+        def slow(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+        with self.assertRaisesRegex(F, "longer than"):
+            self.t3d.render_line(sys.executable, "v", self.job, self.tmp, self.st, run=slow)
+        with self.assertRaisesRegex(F, "on air"):
+            self.t3d.render_line(sys.executable, "v", self.job, self.tmp, self.st, run=lambda argv, **kw:
+                                 subprocess.CompletedProcess(argv, self.t3d.STOPPED_RC, "", "stopped"))
+        calls = []
+        with self.assertRaisesRegex(F, "off air"):
+            self.t3d.render_line(sys.executable, "v", self.job, self.tmp, self.st, stop=lambda: True,
+                                 run=fake_run(calls=calls))
+        self.assertEqual(calls, [], "Blender never starts on air")
+        root = os.path.join(self.tmp, self.t3d.CACHE_DIR)
+        self.assertEqual(os.listdir(root) if os.path.isdir(root) else [], [], "no half render left")
+
+    def test_cached_render_is_not_run_again(self):
+        calls = []
+        d1, c1 = self.t3d.render_line(sys.executable, "v", self.job, self.tmp, self.st, run=fake_run(calls=calls))
+        d2, c2 = self.t3d.render_line(sys.executable, "v", self.job, self.tmp, self.st, run=fake_run(calls=calls))
+        self.assertEqual((d1, c1, c2, len(calls)), (d2, False, True, 1))
+        self.assertFalse(os.path.exists(os.path.join(d1, "job.json")), "the job (it holds the text) is removed")
+        argv = calls[0]
+        self.assertIn("--factory-startup", argv)
+        self.assertEqual(argv[argv.index("-P") + 1], self.t3d.SCRIPT)
+
+    def test_cache_trim_keeps_the_newest(self):
+        root = os.path.join(self.tmp, self.t3d.CACHE_DIR)
+        for i in range(5):
+            os.makedirs(os.path.join(root, f"k{i}"))
+            os.utime(os.path.join(root, f"k{i}"), (1000 + i, 1000 + i))
+        gone = self.t3d.trim_cache(self.tmp, 2, protect={"k0"})
+        self.assertEqual(sorted(os.listdir(root)), ["k0", "k3", "k4"])
+        self.assertEqual(sorted(gone), ["k1", "k2"])
+
+    def test_prepare_without_blender_draws_the_ass_title(self):
+        pl = self._plan()
+        cfg = dict(self.cfg, titles=dict(self.cfg["titles"], blender={"exe": "no-such-folder/blender.exe"}))
+        out = self.bt.prepare(self.tmp, pl, {"width": W, "height": H}, cfg, self.game)
+        self.assertNotIn("overlay", out)
+        with open(os.path.join(self.tmp, out["ass"]), encoding="utf-8") as f:
+            ass = f.read()
+        self.assertIn("Test Brand presents", ass)
+        self.assertTrue(any("Blender not found" in x and "ASS title instead" in x for x in pl["log"]), pl["log"])
+        self.bt.cleanup(self.tmp)
+
+    def test_prepare_with_blender_overlays_and_keeps_the_hero_in_ass(self):
+        pl = self._plan()
+        cfg = dict(self.cfg, titles=dict(self.cfg["titles"], blender={"exe": os.path.relpath(sys.executable, REPO)}))
+        if os.path.isabs(cfg["titles"]["blender"]["exe"]) or cfg["titles"]["blender"]["exe"].startswith(".."):
+            self.skipTest("the interpreter is outside the app folder: no relative stand-in exe")
+        out = self.bt.prepare(self.tmp, pl, {"width": W, "height": H}, cfg, self.game, run=fake_run(),
+                              version="Blender test")
+        lines = pl["slots"]["title"]["content"]["lines"]
+        self.assertEqual(out["overlayFrom"], lines[0]["from"])
+        self.assertEqual(out["overlayFrames"], lines[-1]["to"] - lines[0]["from"])
+        n = len(os.listdir(os.path.join(self.tmp, self.t3d.COMP_DIR)))
+        self.assertEqual(n, out["overlayFrames"])
+        with open(os.path.join(self.tmp, out["ass"]), encoding="utf-8") as f:
+            ass = f.read()
+        self.assertNotIn("presents", ass, "3D lines are not drawn twice")
+        self.assertIn("TestPlayer", ass, "the hero name stays ASS")
+        self.bt.cleanup(self.tmp)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, self.t3d.COMP_DIR)))
+        self.assertTrue(os.listdir(os.path.join(self.tmp, self.t3d.CACHE_DIR)), "the render cache stays for retakes")
+
+
+@unittest.skipIf(np is None, "numpy / OpenCV not installed")
+class CompositorTests(unittest.TestCase):
+    """A white square at the render centre must land on the anchor (screen) or on H(anchor) (pin)."""
+
+    def setUp(self):
+        bd, self.bt, self.t3d = _mods()
+        self.p = dict(self.bt.params(bd.load_config())["title-3d"], glowAlpha=0.0)
+        self.tmp = tempfile.mkdtemp(prefix="ujw-t3dc-")
+        self.rd = os.path.join(self.tmp, "render")
+        os.makedirs(self.rd)
+        for i in range(1, 31):
+            cv2.imwrite(os.path.join(self.rd, f"f_{i:04d}.png"), square_rgba())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_screen_and_pinned_placement(self):
+        ay = 0.3 * H
+        hs = []
+        for j in range(15):  # moves right/down, grows, with a little perspective
+            hs.append([1.0 + 0.01 * j, 0.0, 2.0 * j, 0.0, 1.0 + 0.01 * j, 1.0 * j, 0.0, 0.0002 * j, 1.0])
+        ln = {"role": "title", "text": "ABC", "from": 10, "to": 40,
+              "segments": [{"from": 10, "to": 25, "place": "pin", "hom": hs}, {"from": 25, "to": 40, "place": "screen"}]}
+        ov = self.t3d.compose(self.tmp, [(ln, self.rd)], {"width": W, "height": H}, self.p, ay)
+        self.assertEqual((ov["overlayFrom"], ov["overlayFrames"]), (10, 30))
+        comp = os.path.join(self.tmp, self.t3d.COMP_DIR)
+        for k in (10, 14, 24):
+            hm = np.array(hs[k - 10]).reshape(3, 3)
+            v = hm @ [W / 2, ay, 1.0]
+            x, y, n = alpha_centroid(os.path.join(comp, self.t3d.COMP_PATTERN % (k - 10)))
+            self.assertGreater(n, 100)
+            self.assertAlmostEqual(x, v[0] / v[2], delta=1.0, msg=f"frame {k}")
+            self.assertAlmostEqual(y, v[1] / v[2], delta=1.0, msg=f"frame {k}")
+        x, y, _ = alpha_centroid(os.path.join(comp, self.t3d.COMP_PATTERN % 16))  # frame 26: screen, on the anchor
+        self.assertAlmostEqual(x, W / 2, delta=1.0)
+        self.assertAlmostEqual(y, ay, delta=1.0)
+        last = cv2.imread(os.path.join(comp, self.t3d.COMP_PATTERN % 29), cv2.IMREAD_UNCHANGED)
+        self.assertLess(int(last[:, :, 3].max()), 255, "fading out on the last frame")
+
+    def test_glow_goes_under_and_outside_the_text(self):
+        p = dict(self.p, glowAlpha=0.6, glowOfHeight=0.03)
+        ln = {"role": "title", "text": "ABC", "from": 0, "to": 30}
+        self.t3d.compose(self.tmp, [(ln, self.rd)], {"width": W, "height": H}, p, H / 2)
+        img = cv2.imread(os.path.join(self.tmp, self.t3d.COMP_DIR, self.t3d.COMP_PATTERN % 5), cv2.IMREAD_UNCHANGED)
+        self.assertEqual(int(img[H // 2, W // 2, 3]), 255)
+        self.assertTrue(0 < int(img[H // 2, W // 2 + 14, 3]) < 255, "a soft halo just outside the square")
+        self.assertGreater(int(img[H // 2, W // 2 + 14, 0]), int(img[H // 2, W // 2 + 14, 2]), "in the glow colour (cyan)")
+
+
+@unittest.skipIf(np is None or not HAVE_FFMPEG, "numpy / OpenCV / ffmpeg not available")
+class OverlayRenderTests(unittest.TestCase):
+    """clip_montage.render_argv with title["overlay"]: the PNG sequence is laid over from overlayFrom."""
+
+    def test_overlay_appears_from_its_frame(self):
+        import clip_montage as mont  # noqa: PLC0415
+        import clip_render as rnd  # noqa: PLC0415
+        _, _, t3d = _mods()
+        tmp = tempfile.mkdtemp(prefix="ujw-t3do-")
+        try:
+            src = os.path.join(tmp, "src.mkv")
+            r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                                f"color=c=0x203040:s={W}x{H}:r=60:d=2", "-c:v", "ffv1", src],
+                               capture_output=True, text=True, timeout=120, creationflags=NOWIN)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            comp = os.path.join(tmp, t3d.COMP_DIR)
+            os.makedirs(comp)
+            for i in range(20):
+                cv2.imwrite(os.path.join(comp, t3d.COMP_PATTERN % i), square_rgba())
+            title = {"overlay": f"{t3d.COMP_DIR}/{t3d.COMP_PATTERN}", "overlayFrom": 30}
+            argv = mont.render_argv("ffmpeg", src, [{"start": 0.0, "end": 2.0}], {"width": W, "height": H},
+                                    rnd.ENCODERS["libopenh264"], rnd.AUDIO, 8, "out.mp4", audio_tracks=0, title=title)
+            r = subprocess.run(argv, cwd=tmp, capture_output=True, text=True, timeout=300, creationflags=NOWIN)
+            self.assertEqual(r.returncode, 0, r.stderr[-800:])
+            cap = cv2.VideoCapture(os.path.join(tmp, "out.mp4"))
+            lum = []
+            while True:
+                ok, f = cap.read()
+                if not ok:
+                    break
+                lum.append(float(f[H // 2 - 5:H // 2 + 5, W // 2 - 5:W // 2 + 5].mean()))
+            cap.release()
+            self.assertGreaterEqual(len(lum), 110)
+            self.assertLess(lum[29], 100, "not before overlayFrom")
+            self.assertGreater(lum[30], 200, "from overlayFrom")
+            self.assertGreater(lum[49], 200)
+            self.assertLess(lum[50], 100, "gone after the sequence ends (eof_action=pass)")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _blender():
+    try:
+        bd, _, t3d = _mods()
+        exe = t3d.settings(bd.load_config())["exe"]
+    except Exception:  # noqa: BLE001
+        return None
+    return exe if exe and os.path.isfile(exe) else None
+
+
+@unittest.skipIf(np is None or _blender() is None, "Blender not installed (CI has none)")
+class RealBlenderTests(unittest.TestCase):
+    """One small real render: low resolution, few frames, placeholder text."""
+
+    def test_small_render_and_cache(self):
+        bd, bt, t3d = _mods()
+        cfg = bd.load_config()
+        p = dict(bt.params(cfg)["title-3d"], samples=4)
+        exe = _blender()
+        ver = t3d.blender_version(exe)
+        self.assertTrue(ver and ver.startswith("Blender "), ver)
+        tmp = tempfile.mkdtemp(prefix="ujw-t3db-")
+        try:
+            job = t3d.job_for("AB", "title", os.path.join(REPO, "data", "fonts", "Anton-Regular.ttf"), p,
+                              {"width": 160, "height": 90}, 6)
+            st = t3d.settings(cfg)
+            d, cached = t3d.render_line(exe, ver, job, tmp, st)
+            self.assertFalse(cached)
+            for i in range(1, 7):
+                img = cv2.imread(os.path.join(d, f"f_{i:04d}.png"), cv2.IMREAD_UNCHANGED)
+                self.assertEqual(img.shape, (90, 160, 4))
+                x, y, n = alpha_centroid(os.path.join(d, f"f_{i:04d}.png"))
+                self.assertGreater(n, 50, "text drawn")
+                self.assertAlmostEqual(x, 80, delta=16, msg="centred")
+                self.assertEqual(int(img[0, 0, 3]), 0, "transparent film")
+            self.assertTrue(t3d.render_line(exe, ver, job, tmp, st)[1], "from the cache the second time")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

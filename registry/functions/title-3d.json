@@ -1,0 +1,359 @@
+{
+  "id": "title-3d",
+  "version": "1.0.0",
+  "category": "ai-clipping",
+  "family": "clipping",
+  "name": "3D title (BeatDrop, Blender)",
+  "description": "D476 track D (user 2026-12-03: the 2D title effects looked outdated; 3D text like the reference videos): each BeatDrop title line ('<brand> presents', the song title) rendered by Blender (background, Eevee, transparent film, motion blur at shutter) as extruded, bevelled 3D text with a Principled look (base, metallic, roughness, emission, coat) lit by a key and a rim light and reflecting a sky/ground gradient. The camera orbits the text centre from the start to the end azimuth, elevation and distance (distance as a multiple of the fitted distance that keeps the text, at its pop size, inside widthOfFrame x heightOfFrame of the cut's frame; presents line at presentsScale). Slam entrance: scale pop -> 1 and a settleDeg turn over inMs (under 600 ms); exit: fade over outMs (under 400 ms); a soft glow (glowColour, glowAlpha, blur glowOfHeight x frame height) under the text. allCaps: the line in capitals (the references' block lettering). Composited onto the tracked surface with the pin's per-frame homography (title-pin), screen space without a track. Falls back to title-extrude (ASS) when Blender is missing, fails, runs over titles.blender.timeLimitSec or a stream starts. Real footage UNVERIFIED.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 550
+        },
+        "outMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 350
+        },
+        "pop": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 1.4
+        },
+        "settleDeg": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "widthOfFrame": {
+          "type": "number",
+          "minimum": 0.4,
+          "maximum": 0.92
+        },
+        "heightOfFrame": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.4
+        },
+        "presentsScale": {
+          "type": "number",
+          "minimum": 0.3,
+          "maximum": 0.8
+        },
+        "extrude": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.5
+        },
+        "bevel": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.08
+        },
+        "bevelResolution": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "spacing": {
+          "type": "number",
+          "minimum": 0.9,
+          "maximum": 1.3
+        },
+        "metallic": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 0.8
+        },
+        "emissionStrength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 3.0
+        },
+        "coat": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "worldStrength": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 3.0
+        },
+        "keyLight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3000
+        },
+        "rimLight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "lensMm": {
+          "type": "number",
+          "minimum": 18,
+          "maximum": 85
+        },
+        "azimuthStartDeg": {
+          "type": "number",
+          "minimum": -45,
+          "maximum": 45
+        },
+        "azimuthEndDeg": {
+          "type": "number",
+          "minimum": -45,
+          "maximum": 45
+        },
+        "elevationStartDeg": {
+          "type": "number",
+          "minimum": -10,
+          "maximum": 30
+        },
+        "elevationEndDeg": {
+          "type": "number",
+          "minimum": -10,
+          "maximum": 30
+        },
+        "distanceStart": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 2.5
+        },
+        "distanceEnd": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 2.5
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 64
+        },
+        "shutter": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "glowAlpha": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.8
+        },
+        "glowOfHeight": {
+          "type": "number",
+          "minimum": 0.002,
+          "maximum": 0.05
+        },
+        "baseColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "emissionColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "skyColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "groundColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "glowColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "viewTransform": {
+          "type": "string",
+          "enum": [
+            "Standard",
+            "AgX"
+          ]
+        },
+        "allCaps": {
+          "type": "boolean"
+        }
+      }
+    },
+    "defaults": {
+      "inMs": 400,
+      "outMs": 300,
+      "pop": 1.18,
+      "settleDeg": 14,
+      "widthOfFrame": 0.8,
+      "heightOfFrame": 0.24,
+      "presentsScale": 0.55,
+      "extrude": 0.18,
+      "bevel": 0.02,
+      "bevelResolution": 3,
+      "spacing": 1.05,
+      "metallic": 0.6,
+      "roughness": 0.2,
+      "emissionStrength": 0.35,
+      "coat": 0.5,
+      "worldStrength": 1.0,
+      "keyLight": 900,
+      "rimLight": 600,
+      "lensMm": 35,
+      "azimuthStartDeg": -24,
+      "azimuthEndDeg": 12,
+      "elevationStartDeg": 6,
+      "elevationEndDeg": 2,
+      "distanceStart": 1.35,
+      "distanceEnd": 1.05,
+      "samples": 16,
+      "shutter": 0.8,
+      "glowAlpha": 0.35,
+      "glowOfHeight": 0.012,
+      "baseColour": "#CFF4FC",
+      "emissionColour": "#A0F2FF",
+      "skyColour": "#F2FFFF",
+      "groundColour": "#3E9199",
+      "glowColour": "#2EE6FF",
+      "viewTransform": "Standard",
+      "allCaps": true
+    },
+    "safeRanges": {
+      "inMs": [
+        100,
+        550
+      ],
+      "outMs": [
+        100,
+        350
+      ],
+      "pop": [
+        1.0,
+        1.4
+      ],
+      "settleDeg": [
+        0,
+        30
+      ],
+      "widthOfFrame": [
+        0.4,
+        0.92
+      ],
+      "heightOfFrame": [
+        0.1,
+        0.4
+      ],
+      "presentsScale": [
+        0.3,
+        0.8
+      ],
+      "extrude": [
+        0.05,
+        0.5
+      ],
+      "bevel": [
+        0.0,
+        0.08
+      ],
+      "bevelResolution": [
+        0,
+        6
+      ],
+      "spacing": [
+        0.9,
+        1.3
+      ],
+      "metallic": [
+        0.0,
+        1.0
+      ],
+      "roughness": [
+        0.02,
+        0.8
+      ],
+      "emissionStrength": [
+        0.0,
+        3.0
+      ],
+      "coat": [
+        0.0,
+        1.0
+      ],
+      "worldStrength": [
+        0.0,
+        3.0
+      ],
+      "keyLight": [
+        0,
+        3000
+      ],
+      "rimLight": [
+        0,
+        2000
+      ],
+      "lensMm": [
+        18,
+        85
+      ],
+      "azimuthStartDeg": [
+        -45,
+        45
+      ],
+      "azimuthEndDeg": [
+        -45,
+        45
+      ],
+      "elevationStartDeg": [
+        -10,
+        30
+      ],
+      "elevationEndDeg": [
+        -10,
+        30
+      ],
+      "distanceStart": [
+        1.0,
+        2.5
+      ],
+      "distanceEnd": [
+        1.0,
+        2.5
+      ],
+      "samples": [
+        4,
+        64
+      ],
+      "shutter": [
+        0.0,
+        1.0
+      ],
+      "glowAlpha": [
+        0.0,
+        0.8
+      ],
+      "glowOfHeight": [
+        0.002,
+        0.05
+      ]
+    }
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "themeTokens": [],
+  "durationMs": 550,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "post-render",
+  "planSection": "BD5"
+}

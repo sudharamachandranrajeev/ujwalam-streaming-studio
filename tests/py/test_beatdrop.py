@@ -1422,13 +1422,18 @@ class RenderedMontageTests(unittest.TestCase):
         drop_f = round(pl["song"]["dropAt"] * 60)
         last_down = max(d for d in pl["song"]["downbeats"] if d < pl["song"]["dropAt"] - 1e-6)
         self.assertEqual(lines[1]["from"], round(last_down * 60))
+        # D476 track D: with Blender present the title is the 3D ice title (cyan-white), else the ASS title (orange)
+        three_d = sum(1 for x in pl["log"] if x.startswith("title 3D: line") and "ASS title instead" not in x) == 2
         cnt = []
         with av.open(self.video) as c:
             for i, fr in enumerate(c.decode(c.streams.video[0])):
                 if i > drop_f:
                     break
                 a = fr.to_ndarray(format="rgb24").astype(np.int32)[: int(0.6 * H)]
-                cnt.append(int(((a[:, :, 0] > 170) & (a[:, :, 0] - a[:, :, 2] > 100)).sum()))
+                if three_d:
+                    cnt.append(int(((a[:, :, 2] > 180) & (a[:, :, 2] - a[:, :, 0] > 40)).sum()))
+                else:
+                    cnt.append(int(((a[:, :, 0] > 170) & (a[:, :, 0] - a[:, :, 2] > 100)).sum()))
         on = [i for i in range(1, len(cnt)) if cnt[i] > 8 and cnt[i - 1] <= 8]
         title_on = min(on, key=lambda i: abs(i - lines[1]["from"]))
         pres_on = min(on, key=lambda i: abs(i - lines[0]["from"]))

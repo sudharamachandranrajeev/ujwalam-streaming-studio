@@ -1,0 +1,37 @@
+{
+  "id": "title-3d-ice",
+  "version": "1.0.0",
+  "function": "title-3d",
+  "functionVersion": "^1.0.0",
+  "name": "Ice 3D title (teal)",
+  "params": {
+    "baseColour": "#CFF4FC",
+    "metallic": 0.6,
+    "roughness": 0.2,
+    "emissionColour": "#A0F2FF",
+    "emissionStrength": 0.35,
+    "skyColour": "#F2FFFF",
+    "groundColour": "#3E9199",
+    "glowColour": "#2EE6FF",
+    "glowAlpha": 0.35
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "title-3d-chrome",
+    "title-extrude-codm"
+  ]
+}

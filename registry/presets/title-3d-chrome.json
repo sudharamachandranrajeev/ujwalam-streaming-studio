@@ -1,0 +1,38 @@
+{
+  "id": "title-3d-chrome",
+  "version": "1.0.0",
+  "function": "title-3d",
+  "functionVersion": "^1.0.0",
+  "name": "Chrome 3D title",
+  "params": {
+    "baseColour": "#E6EAF2",
+    "metallic": 1.0,
+    "roughness": 0.08,
+    "emissionColour": "#9BE6FF",
+    "emissionStrength": 0.05,
+    "skyColour": "#FFFFFF",
+    "groundColour": "#1B2A33",
+    "glowColour": "#9BE6FF",
+    "glowAlpha": 0.25,
+    "coat": 0.8
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "title-3d-ice",
+    "title-extrude-codm"
+  ]
+}
