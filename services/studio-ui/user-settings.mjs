@@ -37,6 +37,7 @@
 //   folders.recordings: where recordings are saved (used from the next start); null = <host data>/recordings
 //   folders.clips: where finished clips are saved; null = <dataDir>/clips
 //   ui.motion (D290), ui.guide (D294 proposed): see the blocks below
+//   ui.workspace (D477): "streaming" | "creation" | "socials": the workspace the studio window opens on (the last one chosen).
 //   ui.snap (D335): true = layers dragged on the preview snap to the canvas edges and centre and to the other layers;
 //                   absent or false (default) = no snapping
 // Read by the launcher (record-clips.mjs), the UI server and the Python clipper (clip_common.clip_settings).
@@ -551,6 +552,8 @@ function readMatchGate(g) {
 // ui.motion: how the studio window animates: "system" (follow the Windows animation setting) | "on" | "off".
 // Present in the file and in readSettings() only once the user has chosen. UJWALAM_REDUCE_MOTION still overrides.
 export const UI_MOTION = Object.freeze(['system', 'on', 'off']);
+// ui.workspace (D477, W1.1): which of the studio window's three workspaces was open last. It only changes what the window shows.
+export const UI_WORKSPACES = Object.freeze(['streaming', 'creation', 'socials']);
 
 // ---- guide settings (D294 proposed) begin: ui.guide = { tips, dismissed, tourDone } for the tips and the welcome tour
 // (app/studio/src/guide.*, data/guide/*.json). tips: show tips and hints; dismissed: ids ticked "Don't show again"
@@ -583,9 +586,9 @@ function readGuide(g) {
   return { tips: typeof g.tips === 'boolean' ? g.tips : d.tips, dismissed: ids, tourDone: typeof g.tourDone === 'boolean' ? g.tourDone : d.tourDone };
 }
 
-/** A settings patch that changes nothing but ui.guide (allowed while live: it only changes what the window shows). */
+/** A settings patch that changes nothing but ui.guide or ui.workspace (allowed while live: it only changes what the window shows). */
 export const guideOnly = (patch) => !!patch && typeof patch === 'object' && Object.keys(patch).length === 1 && !!patch.ui && typeof patch.ui === 'object'
-  && !Array.isArray(patch.ui) && Object.keys(patch.ui).length === 1 && patch.ui.guide !== undefined;
+  && !Array.isArray(patch.ui) && Object.keys(patch.ui).length === 1 && (patch.ui.guide !== undefined || patch.ui.workspace !== undefined);
 // ---- guide settings end
 
 const uiProblems = (ui) => {
@@ -595,6 +598,7 @@ const uiProblems = (ui) => {
     if (k === 'theme' || k === 'effects') out.push(...themeProblems(k, v)); // D293
     else if (k === 'guide') out.push(...guideProblems(v)); // guide
     else if (k === 'snap') { if (typeof v !== 'boolean') out.push('ui.snap must be true or false'); } // D335
+    else if (k === 'workspace') { if (!UI_WORKSPACES.includes(v)) out.push(`ui.workspace must be one of ${UI_WORKSPACES.join(', ')}`); } // D477
     else if (k !== 'motion') out.push(`unknown ui setting ${k}`);
     else if (!UI_MOTION.includes(v)) out.push(`ui.motion must be one of ${UI_MOTION.join(', ')}`);
   }
@@ -604,6 +608,7 @@ const uiRead = (j) => {
   const ui = { ...(j?.ui && typeof j.ui === 'object' && UI_MOTION.includes(j.ui.motion) ? { motion: j.ui.motion } : {}), ...themeRead(j?.ui) }; // D293
   if (j?.ui && typeof j.ui === 'object' && j.ui.guide !== undefined) ui.guide = readGuide(j.ui.guide); // guide
   if (typeof j?.ui?.snap === 'boolean') ui.snap = j.ui.snap; // D335
+  if (UI_WORKSPACES.includes(j?.ui?.workspace)) ui.workspace = j.ui.workspace; // D477
   return Object.keys(ui).length ? { ui } : {};
 };
 /** ui after a checked patch: motion replaces; guide merges part by part (dismissed is replaced whole, de-duplicated). */

@@ -78,7 +78,7 @@ export async function runQmlProbe({ actions = [], ms = Math.max(5000, 3000 + act
         UJWALAM_STUDIO_PROBE_ACTIONS: actions.join(','), ...env }, killMs);
       const m = /^studio probe: (.+)$/m.exec(r.out);
       if (!m) throw new Error(`no probe line (exit ${r.code}): ${r.out} ${r.err}`);
-      return { p: JSON.parse(m[1]), err: r.err, code: r.code };
+      return { p: JSON.parse(m[1]), err: r.err, out: r.out, code: r.code };
     } finally { if (front) await front.close(); await srv.close(); }
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
 }

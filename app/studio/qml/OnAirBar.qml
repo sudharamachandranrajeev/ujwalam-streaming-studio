@@ -31,6 +31,8 @@ Rectangle {
         return h + ":" + (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
     }
     // ---- probe (tests): more-open, more:<item id> (import, feedback, posts, growth, report); clips-open, clips:<id> ----
+    function workspaceProbe() { return workspaceTabs.probe() }
+    function workspacePick(id) { return workspaceTabs.pick(id) }
     function moreProbe() { return { open: moreMenu.opened, items: moreMenu.items(), clipsOpen: clipsMenu.opened, clips: clipsMenu.items() } }
     function moreAction(a) {
         if (a === "more-open") { moreBtn.clicked(); return true }
@@ -65,16 +67,27 @@ Rectangle {
         anchors { left: parent.left; leftMargin: Theme.sp.l; verticalCenter: parent.verticalCenter }
         text: "Ujwalam"
         // Even the compact bar can be wider than a very small window: the name steps aside rather than sit under a button.
-        visible: chips.x >= bar.nameEnd - Theme.sp.l
+        // It also steps aside when the workspace button (folded to its smallest) would not fit after it (D477).
+        visible: chips.x >= bar.nameEnd - Theme.sp.l + workspaceTabs.foldedWidth + Theme.sp.l
         color: Theme.c.text
         font.family: Theme.ty.displayFamily
         font.pixelSize: Theme.ty.title
         font.weight: Font.Bold
     }
+    // The workspace switch (D477, W1.1): after the name, so the panels below keep their places. Three buttons while they fit,
+    // else one button with a menu. The scene name takes what is left.
+    WorkspaceTabs {
+        id: workspaceTabs
+        objectName: "workspaceTabs"
+        store: bar.store
+        x: brand.visible ? brand.x + brand.implicitWidth + Theme.sp.l : Theme.sp.l
+        anchors.verticalCenter: parent.verticalCenter
+        collapsed: chips.x - x - Theme.sp.l < fullWidth
+    }
     Text {
         id: sceneName
         objectName: "barScene"
-        anchors { left: brand.right; leftMargin: Theme.sp.l; verticalCenter: parent.verticalCenter }
+        anchors { left: workspaceTabs.right; leftMargin: Theme.sp.l; verticalCenter: parent.verticalCenter }
         width: Math.max(0, chips.x - x - 16)
         elide: Text.ElideRight
         text: bar.store.activeSceneObj ? bar.store.activeSceneObj.name : ""

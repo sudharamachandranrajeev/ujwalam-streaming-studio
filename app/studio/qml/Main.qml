@@ -2,7 +2,8 @@
 // The Qt Quick studio window (D355, flag studio-qml; plan Q2): the on-air bar on top; the left column with the scenes
 // above and the layers below (the layers get the larger share, user feedback on alpha.33); the H and V previews in the
 // middle; the right column with the side panels (inspector, Look, outputs, transitions, bots) above the stream stats;
-// the mixer below and a status line at the bottom. The frame uses anchors only, so it is placed in a window that is
+// the mixer below and a status line at the bottom. Since D477 (W1) that is the Streaming workspace; Creation and Socials are
+// two more pages over the same area, switched from the On Air bar (WorkspaceTabs.qml). The frame uses anchors only, so it is placed in a window that is
 // never shown too (hidden test mode: the previews embed there).
 // qml_studio.cpp calls start() once the window is placed, and probeState() for the tests' probe.
 import QtQuick
@@ -57,6 +58,14 @@ ApplicationWindow {
         s.clips = { text: studioStore.clipsText, tip: studioStore.clipsTip, asks: (studioStore.clips.asks || []).length, ask: clipsAskDlg.probe(),
                     reviewShown: studioStore.flags["learning-review"] === true && studioStore.reviewCount > 0, reviewCount: studioStore.reviewCount };
         s.alerts = alerts.probe();
+        s.workspace = studioStore.workspace; // D477 (W1): the page shown, the switch, and each page's own probe (null until first shown)
+        s.workspaceTabs = bar.workspaceProbe();
+        s.streamingShown = scenes.visible && layers.visible && side.visible && stats.visible && previews.visible && mixer.visible;
+        s.workspacePages = { creation: null, socials: null };
+        try { // a page's probe that throws must not blank the whole state
+            if (creationLoader.item) s.workspacePages.creation = creationLoader.item.probe();
+            if (socialsLoader.item) s.workspacePages.socials = socialsLoader.item.probe();
+        } catch (e) { s.workspaceError = String(e) }
         s.tasks = taskCenter.probe();
         s.schedule = scheduleCenter.probe();
         s.tray = Object.assign(Tray.probe(), { closeAsked: closeDlg.asked, closeChoice: closeDlg.choice, stay: trayFlow.stay });
@@ -124,6 +133,10 @@ ApplicationWindow {
         if (action === "close") { Qt.callLater(win.close); return true } // as the window's X; the question opens on the next turn
         if (String(action).startsWith("close-choice:")) return closeDlg.choose(String(action).slice(13));
         if (String(action).startsWith("tray:")) return trayFlow.probeAction(String(action));
+        if (String(action).startsWith("workspace:")) return studioStore.setWorkspace(String(action).slice(10));
+        if (String(action).startsWith("workspace-tab:")) return bar.workspacePick(String(action).slice(14)); // the switch's own click
+        if (String(action).startsWith("creation-")) { if (!creationLoader.item) return false; return creationLoader.item.probeAction(String(action)) }
+        if (String(action).startsWith("socials-")) { if (!socialsLoader.item) return false; return socialsLoader.item.probeAction(String(action)) }
         if (String(action).startsWith("tasks:")) return taskCenter.probeAction(String(action));
         if (String(action).startsWith("sched:")) return scheduleCenter.probeAction(String(action));
         // Editing (plan Q4): the layer and scene menus, their keys, reorder and the window keys (undo, redo, arrows).
@@ -137,6 +150,21 @@ ApplicationWindow {
         }
         return false;
     }
+
+    // Workspaces (D477, W1): Streaming is the layout below, as before; Creation and Socials are pages over the same area,
+    // made on their first visit and kept (a switch never unloads a page, never touches the host, the outputs or a task).
+    // The On Air bar, the alert strip and the status line stay on every workspace. The streaming panels are hidden, not
+    // destroyed, when another page shows: the previews' native windows hide and come back as they were.
+    readonly property string workspace: studioStore.workspace
+    readonly property bool streamingShown: workspace === "streaming"
+    function taskCenterItem() { return taskCenter }
+    function scheduleCenterItem() { return scheduleCenter }
+    property var visited: ({ streaming: true })
+    onWorkspaceChanged: {
+        if (visited[workspace] === true) return;
+        const v = Object.assign({}, visited); v[workspace] = true; visited = v;
+    }
+    Component.onCompleted: if (visited[workspace] !== true) { const v = Object.assign({}, visited); v[workspace] = true; visited = v }
 
     // Scene keys (D382, flag scene-hotkeys): Ctrl+1..9 = the 1st..9th scene of the list, the same as a click on it.
     readonly property bool sceneKeysOn: studioStore.flags["scene-hotkeys"] === true
@@ -255,6 +283,7 @@ ApplicationWindow {
         id: scenes
         objectName: "scenesPanel"
         store: studioStore
+        visible: win.streamingShown
         anchors { left: parent.left; top: alerts.bottom; leftMargin: win.pad; topMargin: win.pad }
         width: win.leftW
         height: win.scenesH
@@ -265,6 +294,7 @@ ApplicationWindow {
         id: layers
         objectName: "layersPanel"
         store: studioStore
+        visible: win.streamingShown
         anchors { left: parent.left; top: scenes.bottom; bottom: mixer.top; leftMargin: win.pad; topMargin: win.pad; bottomMargin: win.pad }
         width: win.leftW
     }
@@ -274,6 +304,7 @@ ApplicationWindow {
     Flickable {
         id: side
         objectName: "sideColumn"
+        visible: win.streamingShown
         anchors { right: parent.right; top: alerts.bottom; rightMargin: win.pad; topMargin: win.pad }
         width: win.rightW
         height: Math.min(sideCol.implicitHeight, Math.max(0, stats.y - win.pad - y))
@@ -299,6 +330,7 @@ ApplicationWindow {
         id: stats
         store: studioStore
         compact: win.shortWindow
+        visible: win.streamingShown
         anchors { right: parent.right; bottom: mixer.top; rightMargin: win.pad; bottomMargin: win.pad }
         width: win.rightW
         height: implicitHeight
@@ -308,6 +340,7 @@ ApplicationWindow {
         id: previews
         objectName: "previewArea"
         store: studioStore
+        visible: win.streamingShown // hidden, never destroyed: PreviewView hides its native window and keeps the host preview (D477, W1.4)
         anchors { left: scenes.right; right: side.left; top: alerts.bottom; bottom: mixer.top; margins: win.pad }
     }
 
@@ -315,8 +348,38 @@ ApplicationWindow {
         id: mixer
         objectName: "mixerPanel"
         store: studioStore
+        visible: win.streamingShown
         anchors { left: parent.left; right: parent.right; bottom: statusLine.top; margins: win.pad; bottomMargin: Theme.sp.xs }
         height: win.mixerH
+    }
+
+    // The Creation and Socials pages (W1.2, W1.3): the area between the On Air bar's alerts and the status line.
+    Loader {
+        id: creationLoader
+        objectName: "creationPage"
+        active: win.visited.creation === true
+        visible: win.workspace === "creation"
+        anchors { left: parent.left; right: parent.right; top: alerts.bottom; bottom: statusLine.top; margins: win.pad; bottomMargin: Theme.sp.xs }
+        sourceComponent: CreationPage {
+            store: studioStore
+            taskCenter: win.taskCenterItem() // not `taskCenter: taskCenter`: inside this component that names the page's own property
+            windows: ({ fromRecording: fromRecordingDlg, beatdrop: beatdropDlg, review: reviewDlg })
+            active: win.workspace === "creation"
+            onSocialsWanted: studioStore.setWorkspace("socials")
+        }
+    }
+    Loader {
+        id: socialsLoader
+        objectName: "socialsPage"
+        active: win.visited.socials === true
+        visible: win.workspace === "socials"
+        anchors { left: parent.left; right: parent.right; top: alerts.bottom; bottom: statusLine.top; margins: win.pad; bottomMargin: Theme.sp.xs }
+        sourceComponent: SocialsPage {
+            store: studioStore
+            scheduleCenter: win.scheduleCenterItem()
+            windows: ({ growth: growthDlg })
+            active: win.workspace === "socials"
+        }
     }
 
     Item {
@@ -448,6 +511,16 @@ ApplicationWindow {
     Shortcut {
         sequence: "F1"
         onActivated: guide.openHelp("")
+    }
+    // Workspace keys (D477): Ctrl+Alt+1/2/3. Ctrl+1..9 are the scene keys (flag scene-hotkeys), so these use Alt too.
+    Instantiator {
+        model: studioStore.workspaceIds
+        delegate: Shortcut {
+            required property int index
+            required property string modelData
+            sequence: "Ctrl+Alt+" + (index + 1)
+            onActivated: studioStore.setWorkspace(modelData)
+        }
     }
     Instantiator {
         model: 9

@@ -25,7 +25,9 @@ Item {
     property bool open: false
     property bool windowOpen: false
     property bool windowMade: false
-    readonly property bool watching: open || windowOpen
+    // hosted: the Socials page shows the list (W1.3, D477), so it is read and kept fresh like the panel's.
+    property bool hosted: false
+    readonly property bool watching: open || windowOpen || hosted
     readonly property bool available: store.flags["posting"] === true
     property var all: []               // every decorated row, as the server sent them
     property var byKey: ({})

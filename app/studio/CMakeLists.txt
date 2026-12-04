@@ -131,6 +131,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/AlertStrip.qml
 		qml/TaskCenter.qml
 		qml/TaskWindow.qml
+		qml/TaskView.qml
 		qml/FloatSurface.qml
 		qml/TaskChip.qml
 		qml/ScheduleCenter.qml
@@ -147,9 +148,15 @@ qt_add_qml_module(ujwalam-studio
 		qml/SceneBuilderWindow.qml
 		qml/ScenarioWindow.qml
 		qml/PostsWindow.qml
+		qml/PostsView.qml
 		qml/ClipsAsk.qml
 		qml/ClipsFromRecording.qml
 		qml/YoutubeWindow.qml
+		qml/YoutubeView.qml
+		qml/WorkspaceTabs.qml
+		qml/CreationPage.qml
+		qml/SocialsPage.qml
+		qml/ClipLibrary.qml
 		qml/GoLiveDialog.qml
 		qml/EditOps.qml
 		qml/UMenu.qml

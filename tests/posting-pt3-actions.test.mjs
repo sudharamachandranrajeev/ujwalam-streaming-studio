@@ -219,7 +219,7 @@ describe('D409 Upload now: queued at the next free time; no video is ever sent w
     assert.notEqual(r.status, 200); assert.equal(sentInit(c), false); assert.equal(c.queue.get(c.id), null);
     closeAll(c);
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-    const qml = readFileSync(path.join(root, 'app', 'studio', 'qml', 'PostsWindow.qml'), 'utf8');
+    const qml = readFileSync(path.join(root, 'app', 'studio', 'qml', 'PostsView.qml'), 'utf8');
     assert.ok(!/postsPublicNow|public-now|canPublicNow/.test(qml));
     for (const f of ['auto-chain.mjs', 'auto-settings.mjs', 'youtube.mjs']) {
       const src = readFileSync(path.join(root, 'services', 'posting', f), 'utf8');

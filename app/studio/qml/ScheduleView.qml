@@ -11,6 +11,7 @@ Item {
     id: view
     required property var center
     property bool inWindow: false
+    property bool inline: false // the Socials page (W1.3, D477): no own-window, Dock or Hide buttons; the page is the place
 
     Column {
         id: top
@@ -52,7 +53,7 @@ Item {
                 }
                 UButton {
                     objectName: "schedOwnWindow"
-                    visible: !view.inWindow
+                    visible: !view.inWindow && !view.inline
                     text: "Open in own window"
                     implicitHeight: 26
                     tip: "Open the list in its own window, with more room"
@@ -61,7 +62,7 @@ Item {
                 }
                 UButton {
                     objectName: "schedDock"
-                    visible: view.inWindow
+                    visible: view.inWindow && !view.inline
                     text: "Dock"
                     implicitHeight: 26
                     tip: "Close this window and go back to the small panel"
@@ -70,7 +71,7 @@ Item {
                 }
                 UButton {
                     objectName: "schedHide"
-                    visible: !view.inWindow
+                    visible: !view.inWindow && !view.inline
                     text: "Hide"
                     implicitHeight: 26
                     focusPolicy: Qt.NoFocus

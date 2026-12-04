@@ -41,6 +41,10 @@ Popup {
         list.push({ text: s.recording ? "Stop recording" : "Start recording", words: "record recording start stop", run: () => s.toggleRecord() });
         list.push({ text: "Save clip", words: "clip replay buffer save last 60 seconds keep", run: () => s.saveClip() });
         list.push({ text: "Mark moment", words: "mark marker moment flag clipper highlight", run: () => s.markMoment() });
+        // Workspaces (D477): a window choice only; the stream is not touched.
+        list.push({ text: "Go to Streaming", words: "workspace streaming scenes outputs mixer live page", run: () => s.setWorkspace("streaming") });
+        list.push({ text: "Go to Creation", words: "workspace creation clips beatdrop review jobs tasks page", run: () => s.setWorkspace("creation") });
+        list.push({ text: "Go to Socials", words: "workspace socials posts schedule youtube instagram page", run: () => s.setWorkspace("socials") });
         list.push({ text: "Add a scene", words: "new scene add create", run: () => s.addScene() });
         if (s.activeScene !== "")
             list.push({ text: "Add a layer to this scene", words: "new layer add source image video text browser", run: () => s.addLayer(s.activeScene) });

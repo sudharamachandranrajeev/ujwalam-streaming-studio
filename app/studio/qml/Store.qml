@@ -52,6 +52,10 @@ QtObject {
     property string note: ""
     property var clips: ({})         // status "clips" (D283, D284): settings, the clip job's state, questions, the last run
     property int reviewCount: 0      // Review reads waiting (flag learning-review, D340)
+    // Workspaces (D477, W1): which of the window's three pages shows. A pure window choice: it never reaches the host, the
+    // outputs or any task. Saved as settings.json ui.workspace (allowed while live: it only changes what the window shows).
+    readonly property var workspaceIds: ["streaming", "creation", "socials"]
+    property string workspace: "streaming"
     // D442: unfinished jobs that wait for the user's choice (the start notice in TaskCenter)
     readonly property int waitingForYou: typeof clips.waitingForYou === "number" ? clips.waitingForYou : 0
     readonly property string clipsText: clipsWords(clips)
@@ -920,7 +924,20 @@ QtObject {
         Api.get("ui/api/settings", (ok, b) => {
             const m = ok && b.settings && b.settings.ui ? b.settings.ui.motion : undefined;
             if (m === "system" || m === "on" || m === "off") Theme.setMotionMode(m);
+            const w = ok && b.settings && b.settings.ui ? b.settings.ui.workspace : undefined;
+            if (!workspaceTouched && workspaceIds.indexOf(w) >= 0) workspace = w; // a click before the answer arrived wins
         });
+    }
+    property bool workspaceTouched: false
+    // Switch the page. Nothing but the window changes; the save is best effort (a failed save only means the window opens
+    // on Streaming next time).
+    function setWorkspace(id) {
+        if (workspaceIds.indexOf(id) < 0) return false;
+        workspaceTouched = true;
+        if (workspace === id) return true;
+        workspace = id;
+        Api.post("ui/api/settings", { ui: { workspace: id } }, (ok) => {});
+        return true;
     }
 
     function probeState() {
