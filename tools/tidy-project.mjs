@@ -11,13 +11,15 @@
 //   4. out/dist except the newest release's files and Ujwalam-Setup.exe(.sha256).
 // Never touches legacy/, node_modules, data/ or .git (a target there is refused), never follows a link, never
 // leaves the repo (by real path). Refuses to run while a full CI runs (a node process running tools/ci.mjs) or while
-// the installed studio runs (any process under %LOCALAPPDATA%\Ujwalam, by path; an unreadable list = refused).
+// the installed studio runs (any process under a known install root, services/common/install-root.mjs: the folder
+// the installer recorded and the old %LOCALAPPDATA%\Ujwalam; by path; an unreadable list = refused).
 //   node tools/tidy-project.mjs [--dry-run | --apply]
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cmpVersion, VERSION_SRC } from '../services/common/version.mjs';
+import { installRoots, rootOf } from '../services/common/install-root.mjs';
 
 const VER_IN_NAME = new RegExp(String.raw`^(?:Ujwalam-Setup|ujwalam)-(${VERSION_SRC})(?:\.exe|-win64(?:\.|$))`);
 
@@ -71,17 +73,16 @@ export function refuseTarget(repo, p) {
 }
 
 /** Is a full CI or the installed studio running? -> null (free) or the reason. Windows: one process query. */
-export function busyReason({ base = process.env.LOCALAPPDATA, selfPid = process.pid } = {}) {
+export function busyReason({ roots = installRoots(), selfPid = process.pid } = {}) {
   if (process.platform !== 'win32') return null;
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     "Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.ExecutablePath, ($_.CommandLine -replace '[\\r\\n|]', ' ') }"],
   { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0 || r.error) return 'the process list cannot be read';
-  const inst = base ? lower(path.join(base, 'Ujwalam') + path.sep) : null;
   for (const line of r.stdout.split(/\r?\n/)) {
     const [pid, exe = '', cmd = ''] = line.split('|');
     if (Number(pid) === selfPid) continue;
-    if (inst && exe && lower(exe).startsWith(inst)) return `the installed studio is running (${path.basename(exe)})`;
+    if (exe && rootOf(exe, roots)) return `the installed studio is running (${path.basename(exe)})`;
     if (/node(\.exe)?\b/i.test(exe) && /tools[\\/]ci\.mjs/i.test(cmd)) return 'a full CI is running';
   }
   return null;

@@ -534,14 +534,16 @@ _APP_PIDS = {"at": None, "pids": []}
 
 
 def app_pids(root=None, now=None, every=300.0):
-    """PIDs of the studio and host processes of the installed app, matched by their exe path under
-    %LOCALAPPDATA%\\Ujwalam (never by name; read only). Rescanned at most every 5 min."""
+    """PIDs of the studio and host processes of the installed app, matched by their exe path under a known install
+    root (install_root.install_roots: the folder the installer recorded and the old %LOCALAPPDATA%\\Ujwalam; or the
+    given root) - never by name; read only. Rescanned at most every 5 min."""
     if os.name != "nt":
         return []
     now = time.monotonic() if now is None else now
     if _APP_PIDS["at"] is not None and now - _APP_PIDS["at"] < every:
         return list(_APP_PIDS["pids"])
-    root = os.path.normcase(root or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Ujwalam")) + os.sep
+    import install_root  # noqa: PLC0415 - sibling module (services/clip on sys.path)
+    roots = [root] if root else install_root.install_roots()
     import ctypes  # noqa: PLC0415
     from ctypes import wintypes  # noqa: PLC0415
     ps = _dll("psapi")
@@ -557,7 +559,7 @@ def app_pids(root=None, now=None, every=300.0):
             buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
             k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.c_void_p]
             if k.QueryFullProcessImageNameW(wintypes.HANDLE(h), 0, buf, ctypes.byref(n)):
-                if os.path.normcase(buf.value).startswith(root) and buf.value.lower().endswith(".exe"):
+                if install_root.root_of(buf.value, roots) and buf.value.lower().endswith(".exe"):
                     out.append(int(pid))
         finally:
             k.CloseHandle(wintypes.HANDLE(h))

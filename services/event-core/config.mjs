@@ -20,6 +20,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installRoots } from '../common/install-root.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const KEY_FILE = 'pseudo.key';
@@ -36,14 +37,16 @@ export function resolveDataDir({ dataDir, profilePath = path.join(REPO, 'data', 
 }
 
 /** Folder the installed app keeps its event-core data in: <data root>/core, data root = UJWALAM_DATA_ROOT, else
- *  %LOCALAPPDATA%/Ujwalam/data (same rule as tools/package/run-installed.mjs). null when none of its files exist. */
-export function installedDataDir(env = process.env) {
-  let root;
-  if (env.UJWALAM_DATA_ROOT) root = path.resolve(env.UJWALAM_DATA_ROOT);
-  else if (env.LOCALAPPDATA) root = path.join(path.resolve(env.LOCALAPPDATA), 'Ujwalam', 'data');
-  else return null;
-  const core = path.join(root, 'core');
-  return ['flags.local.json', 'event-core.db', KEY_FILE].some((f) => existsSync(path.join(core, f))) ? core : null;
+ *  <install root>/data of the first known install (services/common/install-root.mjs installRoots: the folder the
+ *  installer recorded, then the old %LOCALAPPDATA%/Ujwalam). null when none of its files exist. query: tests. */
+export function installedDataDir(env = process.env, { query } = {}) {
+  const roots = env.UJWALAM_DATA_ROOT ? [path.resolve(env.UJWALAM_DATA_ROOT)]
+    : installRoots({ env, ...(query ? { query } : {}) }).map((r) => path.join(r, 'data'));
+  for (const root of roots) {
+    const core = path.join(root, 'core');
+    if (['flags.local.json', 'event-core.db', KEY_FILE].some((f) => existsSync(path.join(core, f)))) return core;
+  }
+  return null;
 }
 
 /** For user-facing CLIs. Order: 1 explicit dataDir (--data-dir), 2 the installed app's data dir (when one exists),

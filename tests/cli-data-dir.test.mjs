@@ -21,15 +21,20 @@ function profile(dir, dev) {
   return p;
 }
 
-test('installedDataDir: UJWALAM_DATA_ROOT or LOCALAPPDATA, only when its files exist', () => {
+test('installedDataDir: UJWALAM_DATA_ROOT, the registered install, or LOCALAPPDATA, only when its files exist', () => {
   const t = tmp();
   try {
+    const noReg = { query: () => null };
     assert.equal(installedDataDir({ UJWALAM_DATA_ROOT: path.join(t, 'none') }), null);
-    assert.equal(installedDataDir({}), null);
+    assert.equal(installedDataDir({}, noReg), null);
     const core = installed(path.join(t, 'root'));
     assert.equal(installedDataDir({ UJWALAM_DATA_ROOT: path.join(t, 'root') }), core);
     const core2 = installed(path.join(t, 'la', 'Ujwalam', 'data'), 'event-core.db');
-    assert.equal(installedDataDir({ LOCALAPPDATA: path.join(t, 'la') }), core2);
+    assert.equal(installedDataDir({ LOCALAPPDATA: path.join(t, 'la') }, noReg), core2);
+    // Inno install (2026-12-04): the folder the installer recorded comes first, the old default after it.
+    const core3 = installed(path.join(t, 'picked', 'data'), 'event-core.db');
+    const reg = { query: () => `\r\n${'HKEY_CURRENT_USER'}\\x\r\n    InstallLocation    REG_SZ    ${path.join(t, 'picked')}\\\r\n` };
+    assert.equal(installedDataDir({ LOCALAPPDATA: path.join(t, 'la') }, reg), core3);
     installed(path.join(t, 'empty'), null);
     assert.equal(installedDataDir({ UJWALAM_DATA_ROOT: path.join(t, 'empty') }), null);
   } finally { rmSync(t, { recursive: true, force: true }); }

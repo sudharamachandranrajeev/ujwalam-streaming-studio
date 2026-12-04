@@ -14,7 +14,7 @@
 // clipper and face worker run only while wanted; off air with default flags they are not started).
 //   node tools/perf-idle.mjs [--minutes 5] [--warmup 60]
 // Refuses (exit 1) while tools/live-check.mjs says live, and while the installed studio runs (found by its exe path
-// under %LOCALAPPDATA%\Ujwalam, never by process name; a check that fails counts as running): a second host next to
+// under a known install root, tools/ci.mjs installedUjwalamProcesses; never by process name; a check that fails counts as running): a second host next to
 // it reset the GPU on 2026-11-12. Everything runs BelowNormal; no window opens. Temporary files: out/perf-idle/.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';

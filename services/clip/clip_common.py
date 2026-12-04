@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import speed_stages  # noqa: E402 - speed stages (D462): data, estimates, job-object CPU cap
+import install_root  # noqa: E402 - where the installed app lives (2026-12-04, Inno installer)
 
 # No console window on Windows (D191): every subprocess call passes **NO_WINDOW.
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
@@ -995,10 +996,13 @@ _SINK_LINE = re.compile(rb"\[host\] sink (\S+) (live|stopped|failed|dropped)\b")
 _EXIT_LINE = re.compile(rb"\[host\] exit\b")
 
 
-def host_logs_dir():
-    """The installed app's host log folder (%LOCALAPPDATA%\\Ujwalam\\data\\host\\logs), or None off Windows."""
-    base = os.environ.get("LOCALAPPDATA")
-    return os.path.join(base, "Ujwalam", "data", "host", "logs") if base else None
+def host_logs_dir(root=None):
+    """The host log folder <root>\\data\\host\\logs of an install root (default: the first known one,
+    install_root.install_roots: the folder the installer recorded, else %LOCALAPPDATA%\\Ujwalam), or None."""
+    if root is None:
+        roots = install_root.install_roots()
+        root = roots[0] if roots else None
+    return os.path.join(root, "data", "host", "logs") if root else None
 
 
 HOST_EXE = "ujwalam-host.exe"
@@ -1006,13 +1010,15 @@ LOG_BIND_SEC = 120  # a host's log is named after its start (UTC): the name lies
 _LOG_NAME = re.compile(r"^host-(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)\.log$")
 
 
-def installed_hosts(base=None):
+def installed_hosts(base=None, with_root=False):
     """Start times (UTC, timezone-aware datetime) of the running installed hosts: every ujwalam-host.exe whose image is
-    under %LOCALAPPDATA%\\Ujwalam (by path, never by name alone: agents' test hosts run from the repo). [] when none
-    runs. None when it cannot be told: the process list fails, or a process named ujwalam-host.exe whose path or
-    start time cannot be read (an elevated host, say) - it may be the user's."""
-    base = base or os.environ.get("LOCALAPPDATA")
-    if os.name != "nt" or not base:
+    under a known install root (install_root.install_roots: the folder the installer recorded and the old
+    %LOCALAPPDATA%\\Ujwalam; base: only <base>\\Ujwalam) - by path, never by name alone: agents' test hosts run from
+    the repo. with_root: (start, root) pairs. [] when none runs. None when it cannot be told: the process list fails,
+    or a process named ujwalam-host.exe whose path or start time cannot be read (an elevated host, say) - it may be
+    the user's."""
+    roots = [os.path.join(base, "Ujwalam")] if base else install_root.install_roots()
+    if os.name != "nt" or not roots:
         return None
     import ctypes
     import datetime
@@ -1023,7 +1029,6 @@ def installed_hosts(base=None):
                     ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", wintypes.DWORD),
                     ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
                     ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
-    root = os.path.normcase(os.path.join(base, "Ujwalam")) + os.sep
     k = ctypes.WinDLL("kernel32")  # its own instance: argtypes below name this call's _Entry class
     k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
@@ -1060,14 +1065,15 @@ def installed_hosts(base=None):
             n = wintypes.DWORD(len(buf))
             if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) or not buf.value:
                 return None
-            if not os.path.normcase(buf.value).startswith(root):
+            root = install_root.root_of(buf.value, roots)
+            if root is None:
                 continue  # a dev or test host from a repo checkout
             t = [wintypes.FILETIME() for _ in range(4)]
             if not k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
                 return None
             ft = (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
             utc = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(microseconds=ft // 10)
-            out.append(utc)  # Codex: UTC throughout; a local clock repeats an hour each autumn
+            out.append((utc, root) if with_root else utc)  # Codex: UTC throughout; a local clock repeats an hour each autumn
         finally:
             k.CloseHandle(h)
     return out
@@ -1130,24 +1136,30 @@ def on_air(logs_dir=None, hosts=None):
     process: off air. For each running installed host, its own log (named after its start, log_for_start): each
     sink's last live / stopped / failed / dropped line; a live or dropped sink counts however old the log is (a long
     stream can log nothing for minutes) until the host's exit line. True = on air, False = off air, None = unknown
-    (callers treat it as on air): the process check failed, or a running host's log is missing or unreadable."""
+    (callers treat it as on air): the process check failed, or a running host's log is missing or unreadable.
+    logs_dir / hosts (tests): one log folder for every host; without them each host reads <its install root>\\data\\
+    host\\logs (the root it runs from: the folder picked in the installer, or the old %LOCALAPPDATA%\\Ujwalam)."""
     try:
-        running = (hosts or installed_hosts)()
+        if hosts is None and logs_dir is None:
+            running = installed_hosts(with_root=True)
+        else:
+            running = (hosts or installed_hosts)()
+            running = None if running is None else [(s, None) for s in running]
     except (OSError, ValueError, TypeError, AttributeError, ctypes_error()):
         running = None  # the check itself failed: unknown
     if running is None:
         return None
     if not running:
         return False
-    d = host_logs_dir() if logs_dir is None else logs_dir
-    try:
-        names = os.listdir(d) if d else None
-    except OSError:
-        return None
-    if not names:
-        return None
     result = False
-    for start in running:
+    for start, root in running:
+        d = logs_dir if logs_dir is not None else host_logs_dir(root)
+        try:
+            names = os.listdir(d) if d else None
+        except OSError:
+            return None
+        if not names:
+            return None
         f = log_for_start(names, start)
         if f is None:
             return None

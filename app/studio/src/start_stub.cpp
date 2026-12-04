@@ -7,8 +7,9 @@
 //     build) runs the build it sits in;
 //   - runs  node.exe <build>\tools\package\run-installed.mjs <its own arguments, unchanged>  with CREATE_NO_WINDOW;
 //   - the launcher's output (and its children's: host, live clipper, workers) goes to
-//     <data root>\core\logs\launcher-<UTC time>-p<pid>.log, the data root being UJWALAM_DATA_ROOT or
-//     %LOCALAPPDATA%\Ujwalam\data (as run-installed.mjs); stdin is NUL;
+//     <data root>\core\logs\launcher-<UTC time>-p<pid>.log, the data root being UJWALAM_DATA_ROOT, else
+//     <install root>\data (the folder picked in the installer), else %LOCALAPPDATA%\Ujwalam\data (as
+//     run-installed.mjs; app/common/install_root.h); stdin is NUL;
 //   - sets UJWALAM_NO_CONSOLE=1 and UJWALAM_LAUNCH_LOG=<that file> for the launcher;
 //   - sets UJWALAM_RELAUNCH_EXE=<this exe> and UJWALAM_RELAUNCH_ARGS=<its arguments> for the studio window's taskbar
 //     relaunch command (app/studio/src/taskbar_id.h);
@@ -22,6 +23,8 @@
 #include <shlobj.h>
 
 #include <string>
+
+#include "../../common/install_root.h"
 
 namespace {
 
@@ -137,13 +140,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	const DWORD sn = GetModuleFileNameW(nullptr, self, MAX_PATH * 2);
 	const std::wstring here = dirOf(std::wstring(self, sn));
 
-	// The log file first, so every problem below is written somewhere.
-	std::wstring dataRoot = env(L"UJWALAM_DATA_ROOT");
-	if (dataRoot.empty()) {
-		const std::wstring la = env(L"LOCALAPPDATA");
-		if (!la.empty())
-			dataRoot = la + L"\\Ujwalam\\data";
-	}
+	// The log file first, so every problem below is written somewhere. The data root follows the install root the user
+	// picked (app/common/install_root.h, the same rule as run-installed.mjs).
+	const std::wstring dataRoot = ujwroot::dataRootFor(here);
 	HANDLE log = INVALID_HANDLE_VALUE;
 	std::wstring logFile;
 	if (!dataRoot.empty()) {

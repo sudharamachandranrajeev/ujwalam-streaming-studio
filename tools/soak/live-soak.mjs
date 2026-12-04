@@ -23,7 +23,7 @@
 // reload applied and every broken file kept. Writes <out-dir>/YYYY-MM-DD-live-soak-<mode>-HHMM.{json,md} (numbers,
 // base names, no paths, no tokens) and exits 1 on any failure.
 //
-// Refuses to start (exit 4) while Meld Studio, an installed Ujwalam (a process under %LOCALAPPDATA%\Ujwalam) or a
+// Refuses to start (exit 4) while Meld Studio, an installed Ujwalam (a process under a known install root) or a
 // clip detector job (clipper.py) runs; --wait waits for those processes to exit instead (Wait-Process, no polling).
 // Every process runs BelowNormal. Nothing can reach a real platform: no --allow-live and loopback targets only.
 
@@ -33,6 +33,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFlags } from '../../services/flags/index.mjs';
+import { installRoots } from '../../services/common/install-root.mjs';
 import { initUserRules } from '../../services/posting/auto-post.mjs';
 import { scanStrays } from '../stray-procs.mjs';
 import { envelope } from './replay.mjs';
@@ -172,12 +173,17 @@ export function noteChange(j, tag) {
 
 /** Processes that must not run during a soak: Meld Studio, an installed Ujwalam, a clip detector job. -> [{pid,what}] */
 export function busyProcesses() {
-  return parseBusy(spawnSync('powershell.exe', ['-NoProfile', '-Command', BUSY_PS], { encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout);
+  return parseBusy(spawnSync('powershell.exe', ['-NoProfile', '-Command', busyPs()], { encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout);
 }
-const BUSY_PS = '$ErrorActionPreference="SilentlyContinue"; $l=[IO.Path]::Combine($env:LOCALAPPDATA,"Ujwalam").ToLower(); Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { $p=[string]$_.ExecutablePath; $c=[string]$_.CommandLine; if ($p.ToLower().StartsWith($l + "\\")) { "{0}|installed Ujwalam ({1})" -f $_.ProcessId,$_.Name } elseif ($c -match "clipper\\.py|python\\.exe.* detect( |$)") { "{0}|clip detector job" -f $_.ProcessId } elseif ($_.Name -like "MeldStudio*") { "{0}|Meld Studio" -f $_.ProcessId } elseif ($c.ToLower().Contains($l + "\\")) { "{0}|a process using the installed Ujwalam ({1})" -f $_.ProcessId,$_.Name } }';
+// The installed Ujwalam: any known install root (services/common/install-root.mjs: the folder the installer recorded
+// and the old %LOCALAPPDATA%\Ujwalam), as PowerShell single-quoted literals.
+export function busyPs(roots = installRoots()) {
+  const list = roots.map((r) => `'${(r.toLowerCase() + '\\').replace(/'/g, "''")}'`).join(',');
+  return `$ErrorActionPreference="SilentlyContinue"; $ls=@(${list}); Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { $p=([string]$_.ExecutablePath).ToLower(); $c=[string]$_.CommandLine; $lc=$c.ToLower(); if (@($ls | Where-Object { $p.StartsWith($_) }).Count) { "{0}|installed Ujwalam ({1})" -f $_.ProcessId,$_.Name } elseif ($c -match "clipper\\.py|python\\.exe.* detect( |$)") { "{0}|clip detector job" -f $_.ProcessId } elseif ($_.Name -like "MeldStudio*") { "{0}|Meld Studio" -f $_.ProcessId } elseif (@($ls | Where-Object { $lc.Contains($_) }).Count) { "{0}|a process using the installed Ujwalam ({1})" -f $_.ProcessId,$_.Name } }`;
+}
 const parseBusy = (out) => String(out ?? '').split(/\r?\n/).filter(Boolean).map((l) => { const [pid, what] = l.split('|'); return { pid: Number(pid), what }; }).filter((p) => p.pid !== process.pid);
 /** The same check without blocking the event loop (during the run). */
-export async function busyProcessesAsync() { return parseBusy(await execText('powershell.exe', ['-NoProfile', '-Command', BUSY_PS], 60000)); }
+export async function busyProcessesAsync() { return parseBusy(await execText('powershell.exe', ['-NoProfile', '-Command', busyPs()], 60000)); }
 
 /** Log text for the committed report: file paths (they hold the user name and asset names) become <path>. */
 export const noPaths = (s) => String(s).replace(/(?:\b[A-Za-z]:[\\/]|\\\\)[^'"\r\n]*/g, '<path>');

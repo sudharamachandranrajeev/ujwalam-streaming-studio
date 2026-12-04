@@ -4,9 +4,9 @@
 // CI, model loads, ffmpeg): a stream on air must never compete with agent work for the CPU or GPU (2026-11-18: agent
 // tests and builds during a live stream lined up with 183 capture-audio restarts).
 //   node tools/live-check.mjs        exit 0 = off air, exit 1 = live or recording (sinks listed), exit 2 = unknown
-// Rule (same as services/clip/clip_common.py on_air()): no installed host process (an ujwalam-host.exe under
-// %LOCALAPPDATA%\Ujwalam) = off air. For each running installed host, its own log in
-// %LOCALAPPDATA%\Ujwalam\data\host\logs (host-<start time>.log, named at the host's start): each sink's last
+// Rule (same as services/clip/clip_common.py on_air()): no installed host process (an ujwalam-host.exe under a known
+// install root: the folder the installer recorded, or the old %LOCALAPPDATA%\Ujwalam) = off air. For each running
+// installed host, its own log in <its root>\data\host\logs (host-<start time>.log, named at the host's start): each sink's last
 // "live" / "stopped" / "failed" / "dropped" line; "dropped" (retrying) stays live; a live sink counts however old the
 // log is, until the host's "exit" line. Unknown (exit 2): an ujwalam-host.exe whose path or start time cannot be read
 // (an elevated host), the process list failing, or a running host whose log is missing or unreadable. Read only;
@@ -15,6 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installRoots, rootOf } from '../services/common/install-root.mjs';
 
 export const LOG_BIND_SEC = 120;
 
@@ -64,38 +65,45 @@ export function decide(hosts, readLog) {
     : { code: 0, line: 'live-check: off air (studio open, nothing live)' };
 }
 
-/** Start times (s since 1970, UTC) of running installed hosts, by path, never by name alone; null when any
- *  ujwalam-host.exe cannot be resolved or the process list fails. Codex: the start comes as epoch seconds from
- *  Process.StartTime (a FILETIME), never as a local clock stamp, which repeats an hour each autumn. */
-export function installedHosts(base = process.env.LOCALAPPDATA) {
-  if (process.platform !== 'win32' || !base) return null;
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    "Get-CimInstance Win32_Process -Filter \"Name='ujwalam-host.exe'\" | ForEach-Object { $t = try { [DateTimeOffset]::new([Diagnostics.Process]::GetProcessById($_.ProcessId).StartTime.ToUniversalTime()).ToUnixTimeSeconds() } catch { '' }; '{0}|{1}' -f $_.ExecutablePath, $t }"],
-  { encoding: 'utf8', windowsHide: true, timeout: 30000 });
-  if (r.status !== 0 || r.error) return null;
-  const root = path.join(base, 'Ujwalam').toLowerCase() + path.sep;
+/** "exe|start" lines -> [{ start, root }] of the hosts under one of roots; null when a line cannot be read (pure). */
+export function hostsFromLines(text, roots) {
   const out = [];
-  for (const line of r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+  for (const line of String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
     const [exe, stamp] = line.split('|');
     if (!exe) return null; // an ujwalam-host.exe whose path cannot be read: maybe the user's
-    if (!exe.toLowerCase().startsWith(root)) continue; // a dev or test host from a repo checkout
+    const root = rootOf(exe, roots);
+    if (!root) continue; // a dev or test host from a repo checkout
     if (!/^\d+$/.test(stamp ?? '')) return null; // the start time cannot be read: maybe the user's host
-    const t = Number(stamp);
-    out.push(t);
+    out.push({ start: Number(stamp), root });
   }
   return out;
 }
 
+/** Running installed hosts [{ start (s since 1970, UTC), root (its install root) }], by path, never by name alone:
+ *  under any known install root (services/common/install-root.mjs installRoots: the folder the installer recorded,
+ *  and the old %LOCALAPPDATA%\Ujwalam). null when any ujwalam-host.exe cannot be resolved or the process list fails.
+ *  Codex: the start comes as epoch seconds from Process.StartTime (a FILETIME), never as a local clock stamp, which
+ *  repeats an hour each autumn. */
+export function installedHosts(roots = installRoots()) {
+  if (process.platform !== 'win32' || !roots.length) return null;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "Get-CimInstance Win32_Process -Filter \"Name='ujwalam-host.exe'\" | ForEach-Object { $t = try { [DateTimeOffset]::new([Diagnostics.Process]::GetProcessById($_.ProcessId).StartTime.ToUniversalTime()).ToUnixTimeSeconds() } catch { '' }; '{0}|{1}' -f $_.ExecutablePath, $t }"],
+  { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  if (r.status !== 0 || r.error) return null;
+  return hostsFromLines(r.stdout, roots);
+}
+
+/** The log text of one running host ({ start, root }): <root>\data\host\logs\host-<start>.log, or null. */
+export function readHostLog(h) {
+  const dir = path.join(h.root, 'data', 'host', 'logs');
+  try {
+    const f = logForStart(readdirSync(dir), h.start);
+    return f ? readFileSync(path.join(dir, f), 'utf8') : null;
+  } catch { return null; } // missing folder, or the file went between the listing and the read
+}
+
 function main() {
-  const base = process.env.LOCALAPPDATA;
-  const dir = base ? path.join(base, 'Ujwalam', 'data', 'host', 'logs') : null;
-  const hosts = installedHosts(base);
-  const { code, line } = decide(hosts, (start) => {
-    try {
-      const f = logForStart(readdirSync(dir), start);
-      return f ? readFileSync(path.join(dir, f), 'utf8') : null;
-    } catch { return null; } // missing folder, or the file went between the listing and the read
-  });
+  const { code, line } = decide(installedHosts(), readHostLog);
   console.log(line);
   return code;
 }

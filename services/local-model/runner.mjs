@@ -16,13 +16,14 @@
 // - No console window (D191): windowsHide on every child; the server's output is kept in memory (last 64 KiB) only.
 // - Only a 127.0.0.1 address is ever called (services/common/local-ai.mjs).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { localAiUrl } from '../common/local-ai.mjs';
 import { loadItems } from '../studio-ui/downloads.mjs';
-import { decide, installedHosts, logForStart } from '../../tools/live-check.mjs';
+import { decide, installedHosts, readHostLog } from '../../tools/live-check.mjs';
+import { installRoots, rootOf } from '../common/install-root.mjs';
 
 export const FLAG = 'local-ai-model';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -58,22 +59,19 @@ export function nvidiaFreeMiB() {
   return Number.isFinite(v) ? v : null;
 }
 
-/** True when a Python process of Ujwalam (the installed app under %LOCALAPPDATA%\Ujwalam, or this checkout) uses the
- *  GPU: the clip worker's GPU Whisper. null when it cannot be told (counts as busy for the GPU; the CPU is used). */
-export function ujwalamGpuPython({ base = process.env.LOCALAPPDATA, repo = REPO } = {}) {
+/** True when a Python process of Ujwalam (an installed app under any known install root, services/common/install-root.mjs,
+ *  or this checkout) uses the GPU: the clip worker's GPU Whisper. null when it cannot be told (counts as busy for the
+ *  GPU; the CPU is used). */
+export function ujwalamGpuPython({ roots = installRoots(), repo = REPO } = {}) {
   const r = spawnSync('nvidia-smi', ['--query-compute-apps=process_name', '--format=csv,noheader'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
   if (r.status !== 0 || r.error) return null;
-  const roots = [base && path.join(base, 'Ujwalam'), repo].filter(Boolean).map((p) => p.toLowerCase() + path.sep);
-  return r.stdout.split(/\r?\n/).map((l) => l.trim().toLowerCase()).some((p) => /python[^\\/]*\.exe$/.test(p) && roots.some((x) => p.startsWith(x)));
+  const all = [...roots, repo].filter(Boolean);
+  return r.stdout.split(/\r?\n/).map((l) => l.trim()).some((p) => /python[^\\/]*\.exe$/i.test(p) && rootOf(p, all) !== null);
 }
 
 /** On air now? true / false / null (unknown). The same rule as tools/live-check.mjs, read fresh each call. */
 export async function liveCheckOnAir() {
-  const base = process.env.LOCALAPPDATA;
-  const dir = base ? path.join(base, 'Ujwalam', 'data', 'host', 'logs') : null;
-  const { code } = decide(installedHosts(base), (start) => {
-    try { const f = logForStart(readdirSync(dir), start); return f ? readFileSync(path.join(dir, f), 'utf8') : null; } catch { return null; }
-  });
+  const { code } = decide(installedHosts(), readHostLog);
   return code === 0 ? false : code === 1 ? true : null;
 }
 

@@ -3,7 +3,8 @@
 // no console window; its output goes to <data>\core\logs\launcher-*.log, UJWALAM_LAUNCH_LOG). Same as `npm run alpha` from a checkout,
 // with every path taken from the install dir and the user's data dir instead of the repo:
 //   install dir   two levels above this file (holds release.json, bin/ujwalam-host.exe, obs/)
-//   data root     UJWALAM_DATA_ROOT, else %LOCALAPPDATA%\Ujwalam\data (never inside the install dir)
+//   data root     UJWALAM_DATA_ROOT, else <install root>\data (the folder picked in the installer: this build's parent
+//                 when it holds current.txt), else %LOCALAPPDATA%\Ujwalam\data (never inside the install dir)
 //     core/       event-core data dir (--data-dir): projects/, logs/, flags.local.json, host.json ...
 //     host/       host data dir (UJWALAM_HOST_DATA): module config, markers/, recordings/
 //     feedback/   feedback captures (--feedback-dir)
@@ -18,6 +19,7 @@
 import { closeSync, constants as fsConstants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dataRootFor } from '../../services/common/install-root.mjs';
 
 const INSTALL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -39,10 +41,10 @@ export function installBusy(root) {
   try { closeSync(openSync(f, 'r')); return false; } catch (e) { return e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES'; }
 }
 
-export function dataRootFrom(env = process.env) {
-  if (env.UJWALAM_DATA_ROOT) return path.resolve(env.UJWALAM_DATA_ROOT);
-  if (!env.LOCALAPPDATA) throw new Error('LOCALAPPDATA is not set; set UJWALAM_DATA_ROOT');
-  return path.join(path.resolve(env.LOCALAPPDATA), 'Ujwalam', 'data');
+/** The data root (services/common/install-root.mjs dataRootFor): UJWALAM_DATA_ROOT, else <install root>\data (the
+ *  root the user picked in the installer, found from where this build sits), else %LOCALAPPDATA%\Ujwalam\data. */
+export function dataRootFrom(env = process.env, install = INSTALL) {
+  return dataRootFor(install, env);
 }
 
 /** Paths, environment and launcher argv for an installed run (pure apart from reading ujwalam.json; tested). */
@@ -62,7 +64,7 @@ export function installedSpec({ install = INSTALL, dataRoot, userArgs = [] }) {
   // clipRoot: developer override, a checkout holding services/clip and its Python venv. Unset: the build's own clip
   // maker and its bundled Python (runtime\python, since 2026-11-19).
   const clipRoot = fromCfg('clipRoot', null);
-  // updateFolder: the build folder the studio looks in for a newer package (Update available; Ujwalam-Setup.exe writes
+  // updateFolder: the build folder the studio looks in for a newer package (Update available; the installer writes
   // the folder it installed from). Unset: no update check.
   const updateFolder = fromCfg('updateFolder', null);
   for (const [k, p] of [['overlayRoot', overlayRoot], ['profile', profile]]) {
