@@ -234,3 +234,13 @@ tree: a push needs one more full `npm run ci`.
 - LOW 1 refusals (old root, a foreign folder with `current.txt`) are checked in the script text only. UNVERIFIED in the
   wizard.
 - LOW 4: not identified (its text was not passed on). UNVERIFIED.
+
+## LOW 4 confirmed on the real move and fixed (2026-12-04)
+
+After the user's move (44200.6 MiB, 8375 files copied), two live files in the new data folder still named the old
+folder: `core\posting\ledger.json` (378 entries: 263 uploaded, 115 approved and waiting) and `core\clips\status.json`
+(one failed run). Posting loads `post.json` and the video from each entry's absolute `dir`, so deleting the old
+folder would have dropped the 115 waiting posts. Fix: `repointDataFiles` in `tools/package/inno-post.mjs` rewrites
+every .json in the new data folder (backups excepted) that names the old data folder; `repointConfig` now walks
+nested objects and arrays. Tests: `tests/install-root.test.mjs` 15/15. The user's own copy is not changed yet: that
+waits on the user's yes (studio closed, ledger backed up first).

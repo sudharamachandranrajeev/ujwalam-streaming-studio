@@ -13,7 +13,7 @@ import { APP_ID, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, legacy
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
 import { busyPs } from '../tools/soak/live-soak.mjs';
-import { BUILD_MARKER, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, versionFolders } from '../tools/package/inno-post.mjs';
+import { BUILD_MARKER, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
 import { ISS, isccArgs, numVersion, writeBuildMarker } from '../tools/package/inno-setup.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -91,6 +91,26 @@ test('inno-post: repointConfig moves only paths inside the old data folder', () 
   assert.deepEqual(repointConfig({ profile: `${o}\\profile.local.json`, clipRoot: 'D:\\clips', updateFolder: 'C:\\L\\Ujwalam\\dist', x: 1, rel: 'data\\a' }, o, n),
     { profile: `${n}\\profile.local.json`, clipRoot: 'D:\\clips', updateFolder: 'C:\\L\\Ujwalam\\dist', x: 1, rel: 'data\\a' });
   assert.deepEqual(repointConfig({ a: 'C:\\L\\Ujwalam\\database' }, o, n), { a: 'C:\\L\\Ujwalam\\database' }, 'a sibling with the same prefix stays');
+  assert.deepEqual(repointConfig({ entries: { k: { dir: `${o}\\core\\p`, n: 2 } }, list: [`${o}\\a`, null] }, o, n),
+    { entries: { k: { dir: `${n}\\core\\p`, n: 2 } }, list: [`${n}\\a`, null] }, 'nested objects and arrays too');
+});
+
+test('inno-post: repointDataFiles rewrites every .json naming the old data folder, never backups', () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'repoint-'));
+  try {
+    const oldData = path.join(base, 'old', 'data'), data = path.join(base, 'new', 'data');
+    const put = (rel, v) => { mkdirSync(path.dirname(path.join(data, rel)), { recursive: true }); writeFileSync(path.join(data, rel), JSON.stringify(v)); };
+    put('core/posting/ledger.json', { entries: { a: { status: 'approved', dir: path.join(oldData, 'core', 'posting', 'packages', 'x') } } });
+    put('core/other.json', { dir: 'D:\\elsewhere' });
+    put('backups/settings/s1/files/core/posting/ledger.json', { dir: path.join(oldData, 'core') });
+    put('core/bad.json', 'x');
+    writeFileSync(path.join(data, 'core', 'broken.json'), `{ "dir": ${JSON.stringify(oldData)}`);
+    const r = repointDataFiles(data, oldData);
+    assert.deepEqual(r.changed, [path.join('core', 'posting', 'ledger.json')]);
+    assert.deepEqual(r.failed.map((x) => x.file), [path.join('core', 'broken.json')], 'unparsable file reported, not thrown');
+    assert.equal(JSON.parse(readFileSync(path.join(data, 'core', 'posting', 'ledger.json'), 'utf8')).entries.a.dir, path.join(data, 'core', 'posting', 'packages', 'x'));
+    assert.equal(JSON.parse(readFileSync(path.join(data, 'backups', 'settings', 's1', 'files', 'core', 'posting', 'ledger.json'), 'utf8')).dir, path.join(oldData, 'core'), 'backups left as they were');
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
 function fakeVersion(root, v) {

@@ -5,8 +5,8 @@
 //                                                     [--setup <setup exe>] [--copy-from <old root>]
 // In order, each step logged to <root>\install.log:
 //   1. copy settings (only with --copy-from, and only when <root>\data does not exist yet): <old root>\data is copied
-//      into <root>\data, files only, links never followed; the old folder is only read. Paths in data\ujwalam.json that
-//      pointed into the old data folder are pointed at the new one. Stream keys are not files: they stay in Windows
+//      into <root>\data, files only, links never followed; the old folder is only read. Paths in any .json file of the new
+//      data folder (backups excepted) that pointed into the old data folder are pointed at the new one. Stream keys are not files: they stay in Windows
 //      Credential Manager under fixed names and keep working.
 //   2. current.txt names <version>; the version it replaces is kept and named in previous.txt.
 //   3. older version folders (a version name with release.json in it) other than these two are removed.
@@ -68,13 +68,53 @@ export function copyTree(src, dest) {
   return n;
 }
 
-/** ujwalam.json values that named a path in oldData now name the same path in newData (pure; tested). */
+/**
+ * Every string in cfg (nested objects and arrays included) that names a path in oldData now names the same path in
+ * newData (pure; tested). Other values are returned as they are.
+ */
 export function repointConfig(cfg, oldData, newData) {
-  const out = { ...cfg };
-  for (const [k, v] of Object.entries(cfg)) {
-    if (typeof v !== 'string' || !path.isAbsolute(v) || !inside(v, oldData)) continue;
-    out[k] = path.join(newData, path.relative(oldData, v));
-  }
+  const walk = (v) => {
+    if (typeof v === 'string') return path.isAbsolute(v) && inside(v, oldData) ? path.join(newData, path.relative(oldData, v)) : v;
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(cfg);
+}
+
+/** Largest .json file repointDataFiles reads; bigger ones are logged and left as they are. */
+export const REPOINT_MAX_BYTES = 64 * 1048576;
+
+/**
+ * After the copy: every .json file in newData that names a path in oldData is rewritten to name the same path in
+ * newData (the post ledger, clip run status and ujwalam.json store absolute paths; review LOW 4, 2026-12-04: 115
+ * queued posts still pointed into the old folder after a real move). The backups folder is skipped: those are
+ * snapshots of how things were. A file that cannot be read or written is reported and left as it is.
+ * Returns { changed: [relative paths], failed: [{ file, why }] }.
+ */
+export function repointDataFiles(newData, oldData) {
+  const out = { changed: [], failed: [] };
+  const needle = [oldData, oldData.replaceAll('\\', '\\\\')].map((s) => s.toLowerCase());
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) { if (!(dir === newData && e.name === 'backups')) walk(f); continue; }
+      if (!e.isFile() || !e.name.toLowerCase().endsWith('.json')) continue;
+      const rel = path.relative(newData, f);
+      try {
+        if (lstatSync(f).size > REPOINT_MAX_BYTES) { out.failed.push({ file: rel, why: 'too big' }); continue; }
+        const text = readFileSync(f, 'utf8');
+        const low = text.toLowerCase();
+        if (!needle.some((n) => low.includes(n))) continue;
+        const v = JSON.parse(text.replace(/^﻿/, ''));
+        const next = repointConfig(v, oldData, newData);
+        if (JSON.stringify(next) === JSON.stringify(v)) continue;
+        writeJson(f, next);
+        out.changed.push(rel);
+      } catch (err) { out.failed.push({ file: rel, why: err.code ?? err.message }); }
+    }
+  };
+  walk(newData);
   return out;
 }
 
@@ -133,12 +173,9 @@ export function postInstall(o, log = () => {}) {
       try {
         const n = copyTree(oldData, data);
         log(`settings copied from ${oldData}: ${n.files} files, ${(n.bytes / 1048576).toFixed(1)} MiB${n.skipped.length ? `; ${n.skipped.length} links skipped` : ''}`);
-        const cfgFile = path.join(data, 'ujwalam.json');
-        const cfg = readJson(cfgFile);
-        if (cfg && typeof cfg === 'object') {
-          const next = repointConfig(cfg, oldData, data);
-          if (JSON.stringify(next) !== JSON.stringify(cfg)) { writeJson(cfgFile, next); log('ujwalam.json: paths into the old data folder now point at the new one'); }
-        }
+        const r = repointDataFiles(data, oldData);
+        if (r.changed.length) log(`paths into the old data folder now point at the new one in ${r.changed.length} files: ${r.changed.join(', ')}`);
+        for (const x of r.failed) log(`WARNING: ${x.file} not checked for old paths (${x.why})`);
       } catch (e) { log(`STOP: settings could not be copied (${e.code ?? e.message}); the old folder is unchanged`); return 4; }
     }
   }
