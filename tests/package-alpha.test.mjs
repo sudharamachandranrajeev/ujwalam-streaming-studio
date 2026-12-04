@@ -145,18 +145,19 @@ test('studioQmlFiles: the listed QML folders, subfolders only where asked, no de
   assert.deepEqual(allowProblems(files), [], 'every file it picks may ship');
 });
 
-test('release info and changelog excerpt for the current build (1.0.2), 1.0.1, 1.0.0, the last alpha and alpha.1; node version check', () => {
+test('release info and changelog excerpt for the current build (1.0.3), 1.0.2, 1.0.1, 1.0.0, the last alpha and alpha.1; node version check', () => {
   const cur = JSON.parse(readFileSync(path.join(REPO, 'data', 'release', 'alpha.json'), 'utf8')).current;
   const r = releaseInfo(REPO);
-  // 1.0 plan Phase 7: the current build is a release (1.0.2, build 59; the Inno Setup installer) with its own changelog;
-  // 1.0.1 (58) and 1.0.0 (57) are in the same changelog file; older entries stay alphas (the last one is build 56).
-  assert.equal(r.version, '1.0.2');
+  // 1.0 plan Phase 7: the current build is a release (1.0.3, build 60) with its own changelog; 1.0.2 (59, the Inno
+  // Setup installer), 1.0.1 (58) and 1.0.0 (57) are in the same changelog file; older entries stay alphas (last: 56).
+  assert.equal(r.version, '1.0.3');
   assert.equal(r.changelog, 'CHANGELOG-1.0.md');
   const log10 = readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-1.0.md'), 'utf8');
-  assert.match(changelogExcerpt(log10, r.version), /^# Ujwalam 1\.0\.2\n/);
-  assert.equal(releaseInfo(REPO, cur - 1).version, '1.0.1');
-  assert.doesNotMatch(changelogExcerpt(log10, r.version), /## 1\.0\.1/, 'the 1.0.2 excerpt ends before the 1.0.1 section');
-  assert.equal(releaseInfo(REPO, cur - 2).version, '1.0.0');
+  assert.match(changelogExcerpt(log10, r.version), /^# Ujwalam 1\.0\.3\n/);
+  assert.equal(releaseInfo(REPO, cur - 1).version, '1.0.2');
+  assert.doesNotMatch(changelogExcerpt(log10, r.version), /## 1\.0\.2/, 'the 1.0.3 excerpt ends before the 1.0.2 section');
+  assert.equal(releaseInfo(REPO, cur - 2).version, '1.0.1');
+  assert.equal(releaseInfo(REPO, cur - 3).version, '1.0.0');
   assert.match(changelogExcerpt(log10, '1.0.0'), /^# Ujwalam 1\.0\.0\n/);
   assert.doesNotMatch(changelogExcerpt(log10, r.version), /## 1\.0\.0/, 'no 1.0.0 section in the current excerpt');
   const lastAlpha = 56;

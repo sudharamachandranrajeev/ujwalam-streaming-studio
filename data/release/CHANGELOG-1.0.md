@@ -2,6 +2,17 @@
 
 The changes in release 1.0.
 
+## 1.0.3 — 2026-12-04
+
+### Fixes
+
+- Opening Ujwalam from a taskbar pin or by double-clicking ujwalam-start.exe now turns on the capture card, camera and mic, the same as the "Ujwalam" shortcut. Before, the game capture and camera layers were missing after such a start.
+- When Setup copies your settings from the old install, posts waiting to go out now use the copied videos in the new folder. Before, they still pointed at the old folder and would have stopped loading once it was removed.
+
+### BeatDrop
+
+- Small sparks on each kill and a soft smoke puff on the drop and every second kill. Turn them off in Settings > Clips.
+
 ## 1.0.2 — 2026-12-04
 
 ### A normal installer
