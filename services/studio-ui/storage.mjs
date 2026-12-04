@@ -18,11 +18,15 @@
 //                  than afterDays ago (0: at once, user 2026-12-04; a scheduled upload counts), nothing queued for
 //                  them, and posted on Instagram when the Instagram queue is in use.
 //   versions       <install root>\<X.Y.Z> or <X.Y.Z-alpha.N>: app versions other than the running one, current.txt's and
-//                  previous.txt's (the rollback one). Only with a version-folder install (1.0.2/1.0.3: current.txt beside
+//                  previous.txt's (the rollback one), with a version-folder install (1.0.2/1.0.3: current.txt beside
 //                  the running version). A one-folder install (1.0.4 on, D481: ujwalam-install.json, the program in
-//                  <install root>\program, replaced in place by each setup) has no old versions: nothing is offered.
+//                  <install root>\program, replaced in place by each setup) uses no version folder: what the change to
+//                  one folder left is offered (D482): a folder with a version name directly in the install root that
+//                  holds release.json or is empty, and .setup-old-<version> (a version folder the installer moved aside
+//                  and did not finish deleting). Never anything else, never program\ or data\.
 //   setup          <install root>\.setup-* and .staging-*: installer unpack folders older than minAgeHours (also the
-//                  old program folder .setup-old-program that a stopped one-folder setup left).
+//                  old program folder .setup-old-program that a stopped one-folder setup left; .setup-old-<version> is
+//                  under versions in a one-folder install).
 //   logs           *.log, *.txt and rotated *.log.N / *.jsonl.N files in <dataDir>\logs, <data root>\host\logs and the
 //                  run-*.log files in <dataDir>\clips, older than olderThanDays. Live .jsonl files are never touched.
 //   caches         the browser layer's caches under <data root>\host (rebuilt by themselves); a folder in use is kept.
@@ -62,6 +66,8 @@ const HERE_INSTALL = REPO; // the running build's folder (<install root>\program
 export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$/; // "X.Y.Z" from 1.0.0 on
 // .setup-old-<version> too (a version folder the installer moved aside, D481): dots and + allowed.
 const SETUP_RE = /^\.(setup|staging)-[A-Za-z0-9_.+-]{1,80}$/;
+/** Prefix of a folder the installer moved aside before deleting it (tools/package/inno-post.mjs ASIDE_PREFIX). */
+const ASIDE_PREFIX = '.setup-old-';
 const ATTEMPT_RE = /^(attempt-[A-Za-z0-9_]{1,40}|tmp[A-Za-z0-9_]{4,40})$/;
 const LOG_RE = /(\.(log|txt)|\.log\.\d{1,3}|\.jsonl\.\d{1,3})$/i;
 const HOLD = '.ujwalam-deleting';
@@ -72,7 +78,7 @@ export const CATEGORIES = Object.freeze([
   { id: 'runs', name: 'Clip work folders', what: 'The clip maker\'s working folders: its own copy of every reel it made, with notes about the stream.', safe: 'Folders whose reels are all posted or deleted. Folders with a reel still waiting, kept for labelling or not posted yet stay. Cleared by themselves too.' },
   { id: 'intermediates', name: 'Unfinished render files', what: 'Half-made videos and failed attempts the clip maker left behind.', safe: 'All of them, once no clip job is running. Nothing finished is in here.' },
   { id: 'packages', name: 'Uploaded post copies', what: 'The copy of each video made for posting. Once it is on YouTube the copy is not needed.', safe: 'Copies already on YouTube (scheduled ones too) that are not waiting for Instagram or any other post. Cleared by themselves too.' },
-  { id: 'versions', name: 'Old app versions', what: 'Earlier versions of Ujwalam kept after updates.', safe: 'Every version except the one running and the one before it (kept so you can go back).' },
+  { id: 'versions', name: 'Old app versions', what: 'Earlier versions of Ujwalam kept after updates.', safe: 'Every version Ujwalam no longer uses. Before 1.0.4, the version before the running one is kept so you can go back.' },
   { id: 'setup', name: 'Setup leftovers', what: 'Folders the installer unpacked and did not clean up.', safe: 'All of them that are older than a day.' },
   { id: 'logs', name: 'Old logs', what: 'Diary files Ujwalam writes while it runs, used to find problems.', safe: 'Logs older than two weeks.' },
   { id: 'caches', name: 'Caches', what: 'Temporary files of the browser layers. They are made again when needed.', safe: 'All of them. Files in use right now are kept.' },
@@ -250,7 +256,17 @@ export async function planCategory(id, ctx) {
     if (!inst) return { items, bytes: 0, files: 0, unavailable: true };
     let names = []; try { names = readdirSync(inst, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { names = []; }
     if (id === 'versions') {
-      if (roots.single) return { items, bytes: 0, files: 0 }; // one folder: no old versions, nothing to offer (D481)
+      if (roots.single) {
+        // One folder (D481): only what the change from version folders left (D482). program\ and data\ never match.
+        const emptyDir = (p) => { try { return readdirSync(p).length === 0; } catch { return false; } };
+        for (const n of names) {
+          const p = path.join(inst, n);
+          const leftover = VERSION_RE.test(n) ? existsSync(path.join(p, 'release.json')) || emptyDir(p)
+            : n.startsWith(ASIDE_PREFIX) && VERSION_RE.test(n.slice(ASIDE_PREFIX.length));
+          if (leftover && ![PROGRAM_DIR, 'data'].includes(lower(n))) await add(p, inst, 'dir', lower(n) === lower(roots.running) ? 'running-version' : null);
+        }
+        return { items, bytes: items.reduce((s, i) => s + i.bytes, 0), files: items.reduce((s, i) => s + i.files, 0) };
+      }
       const txt = (f) => { try { return readFileSync(path.join(inst, f), 'utf8').trim(); } catch { return null; } };
       const current = txt('current.txt'); const previous = txt('previous.txt');
       if (!current || !VERSION_RE.test(current)) return { items, bytes: 0, files: 0, unavailable: true }; // fail closed
@@ -263,7 +279,9 @@ export async function planCategory(id, ctx) {
       // keeps its old times). The program folder moved aside is never offered while program\ has no release.json: it
       // is then the last good program (a restore after a failed install did not finish; D481 review).
       const noProgram = roots.single && !existsSync(path.join(inst, PROGRAM_DIR, 'release.json'));
-      for (const n of names.filter((x) => SETUP_RE.test(x))) {
+      // .setup-old-<version> is an old version (versions) in a one-folder install, never counted twice.
+      const oldVersion = (n) => roots.single && n.startsWith(ASIDE_PREFIX) && VERSION_RE.test(n.slice(ASIDE_PREFIX.length));
+      for (const n of names.filter((x) => SETUP_RE.test(x) && !oldVersion(x))) {
         const reason = noProgram && lower(n) === '.setup-old-program' ? 'last-good-program' : null;
         age(await add(path.join(inst, n), inst, 'dir', reason), L.setupMinAgeHours * HOUR);
       }
@@ -428,7 +446,7 @@ export function createStorage(opts) {
 
   /** ST3: the automatic tidy (flag storage-auto-tidy). After a clip job, at start-up and on the studio's timer, off
    *  air: intermediates, run folders whose posts are all out (auto.runs, no clip job), uploaded packages past afterDays, and old versions once an update has started (current.txt changed since the last
-   *  tidy and the running version is it). -> { ran, results }. */
+   *  tidy and the running version is it; in a one-folder install the leftover version folders at every run, D482). -> { ran, results }. */
   async function autoTidy(why = 'start-up') {
     if (opts.flagOn && opts.flagOn() !== true) return { ran: false, why: 'flag-off' };
     if (await onAir()) return { ran: false, why: 'live' };
@@ -436,6 +454,8 @@ export function createStorage(opts) {
     if (limits.auto.intermediates && !clipBusy()) results.intermediates = (await clear('intermediates', { auto: true }))[1];
     if (limits.auto.runs && !clipBusy()) results.runs = (await clear('runs', { auto: true }))[1];
     if (limits.auto.packages) results.packages = (await clear('packages', { auto: true }))[1];
+    // One folder (D482): leftover old version folders go whenever the tidy runs (nothing of them is used any more).
+    if (limits.auto.versions && roots.install && roots.single) results.versions = (await clear('versions', { auto: true }))[1];
     if (limits.auto.versions && roots.install && !roots.single) {
       const sf = path.join(roots.core, 'storage', TIDY_STATE);
       let cur = null; try { cur = readFileSync(path.join(roots.install, 'current.txt'), 'utf8').trim(); } catch { cur = null; }
