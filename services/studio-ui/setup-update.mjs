@@ -15,6 +15,8 @@
 // Install: that installer runs detached (it outlives the studio) with
 //   /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /STARTAFTER /DIR="<this install root>"
 // It closes Ujwalam, installs the new version into the same folder (the data folder is kept) and starts Ujwalam again.
+// From 1.0.4 on (D481) the program sits in <install root>/program and is replaced in place; 1.0.2/1.0.3 version folders
+// are changed to that layout by the same installer.
 // Never while live or recording (or when that cannot be read).
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,6 +24,7 @@ import { createReadStream, existsSync, readdirSync, readFileSync, statSync } fro
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { layoutOf } from '../common/install-root.mjs';
 import { VERSION_SRC, cmpVersion } from '../common/version.mjs';
 
 export { cmpVersion };
@@ -72,7 +75,8 @@ export function innoArgs(root) {
 
 /**
  * opts: { json, log, updateDir, installDir, hostStatus: async () => host.status, spawnImpl, now }.
- * installDir is the running version's folder (<install root>\<version>); a checkout run has no install root.
+ * installDir is the running build's folder (<install root>\program, or <install root>\<version> of 1.0.2/1.0.3); a
+ * checkout run has no install root.
  * Returns { handle(method, route, res, url) -> Promise<boolean> }.
  */
 export function createSetupUpdate(opts) {
@@ -91,7 +95,8 @@ export function createSetupUpdate(opts) {
   const current = () => {
     try { return JSON.parse(readFileSync(path.join(installDir, 'release.json'), 'utf8')).version ?? null; } catch { return null; }
   };
-  const installed = () => existsSync(path.join(root, 'current.txt')) && existsSync(path.join(installDir, 'release.json'));
+  // An install root of either layout (ujwalam-install.json or current.txt) around a build with release.json.
+  const installed = () => !!layoutOf(root) && existsSync(path.join(installDir, 'release.json'));
 
   async function verified(zip, fresh) {
     let st;

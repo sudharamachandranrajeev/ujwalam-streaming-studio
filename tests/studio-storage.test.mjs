@@ -240,6 +240,40 @@ describe('storage manager (D469)', () => {
     assert.equal(flags.find((f) => f.id === 'storage-auto-tidy').default, true, 'requested feature: on by default');
   });
 
+  test('one-folder install (D481): "Old app versions" offers nothing (no error, no item); setup leftovers still work', async () => {
+    const w = world();
+    // The 1.0.4 setup changed this root: marker, program\ replaced in place, current.txt/previous.txt gone. A version
+    // folder it could not remove and the old program copy of a stopped setup are left.
+    rmSync(path.join(w.inst, 'current.txt')); rmSync(path.join(w.inst, 'previous.txt'));
+    for (const v of ['52', '53', '54', '55']) rmSync(path.join(w.inst, `0.1.0-alpha.${v}`), { recursive: true });
+    writeFileSync(path.join(w.inst, 'ujwalam-install.json'), '{"layout": "single-folder", "program": "program", "version": "1.0.4"}\n');
+    put(path.join(w.inst, 'program', 'release.json'), 10);
+    put(path.join(w.inst, '1.0.3', 'release.json'), 1500);
+    put(path.join(w.inst, '.setup-old-program', 'bin', 'old.dll'), 2500); ageTree(path.join(w.inst, '.setup-old-program'));
+    // Found by itself from the running program folder, as installed.
+    const s = storage(w, { installRoot: undefined, runningDir: path.join(w.inst, 'program') });
+    const v = await s.scan();
+    const ver = cat(v, 'versions');
+    assert.equal(ver.unavailable, false);
+    assert.equal(ver.count, 0);
+    assert.equal(ver.bytes, 0);
+    assert.equal(ver.removable.count, 0);
+    assert.equal(ver.error, undefined);
+    const setup = cat(v, 'setup');
+    assert.equal(setup.removable.count, 2, '.setup-1234-abcdef and .setup-old-program');
+    assert.equal(setup.removable.bytes, 3000 + 2500);
+    assert.equal((await s.clear('versions'))[1].removed, 0);
+    assert.ok(existsSync(path.join(w.inst, '1.0.3', 'release.json')) && existsSync(path.join(w.inst, 'program', 'release.json')));
+    // The automatic tidy never looks for old versions here, and never writes its version note.
+    writeFileSync(path.join(w.core, 'storage', 'tidy-state.json'), JSON.stringify({ version: '1.0.3' }));
+    const r = await storage(w, { installRoot: undefined, runningDir: path.join(w.inst, 'program') }).autoTidy('start-up');
+    assert.equal(r.results.versions, undefined);
+    assert.equal(JSON.parse(readFileSync(path.join(w.core, 'storage', 'tidy-state.json'), 'utf8')).version, '1.0.3');
+    assert.equal((await s.clear('setup'))[1].removed, 2);
+    assert.ok(!existsSync(path.join(w.inst, '.setup-old-program')));
+    assert.ok(existsSync(path.join(w.inst, 'program', 'release.json')) && existsSync(path.join(w.inst, 'notes', 'mine.txt')) && existsSync(path.join(w.root, 'models', 'speech.onnx')));
+  });
+
   test('routes: GET starts a background scan and answers at once; POST clear checks its body', async () => {
     const w = world(); const s = storage(w);
     const out = [];

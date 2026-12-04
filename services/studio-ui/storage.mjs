@@ -18,8 +18,11 @@
 //                  than afterDays ago (0: at once, user 2026-12-04; a scheduled upload counts), nothing queued for
 //                  them, and posted on Instagram when the Instagram queue is in use.
 //   versions       <install root>\<X.Y.Z> or <X.Y.Z-alpha.N>: app versions other than the running one, current.txt's and
-//                  previous.txt's (the rollback one). Only with a real install (current.txt beside the running version).
-//   setup          <install root>\.setup-* and .staging-*: installer unpack folders older than minAgeHours.
+//                  previous.txt's (the rollback one). Only with a version-folder install (1.0.2/1.0.3: current.txt beside
+//                  the running version). A one-folder install (1.0.4 on, D481: ujwalam-install.json, the program in
+//                  <install root>\program, replaced in place by each setup) has no old versions: nothing is offered.
+//   setup          <install root>\.setup-* and .staging-*: installer unpack folders older than minAgeHours (also the
+//                  old program folder .setup-old-program that a stopped one-folder setup left).
 //   logs           *.log, *.txt and rotated *.log.N / *.jsonl.N files in <dataDir>\logs, <data root>\host\logs and the
 //                  run-*.log files in <dataDir>\clips, older than olderThanDays. Live .jsonl files are never touched.
 //   caches         the browser layer's caches under <data root>\host (rebuilt by themselves); a folder in use is kept.
@@ -30,7 +33,7 @@
 //   - run folders and their intermediates never while a clip job runs, waits or is queued;
 //   - only inside the category's own folder (by real path; a junction or link that leads out is refused). versions
 //     and setup are the one exception to "inside the data dir": only folders named by the installer's own patterns,
-//     directly inside the install root that current.txt marks;
+//     directly inside the install root that current.txt or ujwalam-install.json marks;
 //   - unchanged since the scan the page showed (newest change time and size; a changed item is kept);
 //   - a folder is moved by one rename into <root>\.ujwalam-deleting first (Windows refuses the rename while a program
 //     has a file in it open: kept as in use), then removed; a file goes through services/common/safe-delete.mjs;
@@ -43,6 +46,7 @@ import { lstat, readdir, rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { layoutOf } from '../common/install-root.mjs';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
 import { readKeepList, statusActive } from './recording-cleanup.mjs';
 
@@ -53,7 +57,7 @@ export const CLEARED_LOG = 'cleared.jsonl';
 export const TIDY_STATE = 'tidy-state.json';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const LIMITS_FILE = path.join(REPO, 'data', 'studio', 'storage.json');
-const HERE_INSTALL = REPO; // the running version's folder (<install root>\<version>) when installed
+const HERE_INSTALL = REPO; // the running build's folder (<install root>\program, or <install root>\<version>) when installed
 /** The installer's own version folder names (tools/package/Install-Ujwalam.ps1 $verRe). */
 export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$/; // "X.Y.Z" from 1.0.0 on
 const SETUP_RE = /^\.(setup|staging)-[A-Za-z0-9_-]{1,80}$/;
@@ -105,7 +109,8 @@ export function loadLimits(file = LIMITS_FILE) {
   };
 }
 
-/** The folders: dataDir (<data root>\core), data root, and the install root (only for a real install). */
+/** The folders: dataDir (<data root>\core), data root, the install root (only for a real install: its marker or
+ *  current.txt beside the running build) and single (a one-folder install, D481: no version folders). */
 export function storageRoots({ dataDir, dataRoot = null, installRoot, runningDir = HERE_INSTALL }) {
   const core = path.resolve(dataDir);
   const root = dataRoot ? path.resolve(dataRoot) : path.dirname(core);
@@ -113,9 +118,9 @@ export function storageRoots({ dataDir, dataRoot = null, installRoot, runningDir
   if (installRoot) inst = path.resolve(installRoot);
   else if (installRoot === undefined) {
     const cand = path.dirname(path.resolve(runningDir));
-    if (existsSync(path.join(cand, 'current.txt')) && existsSync(path.join(path.resolve(runningDir), 'release.json'))) inst = cand;
+    if (layoutOf(cand) && existsSync(path.join(path.resolve(runningDir), 'release.json'))) inst = cand;
   }
-  return { core, root, install: inst, running: path.basename(path.resolve(runningDir)) };
+  return { core, root, install: inst, single: !!inst && layoutOf(inst) === 'single', running: path.basename(path.resolve(runningDir)) };
 }
 
 /** Size, file count and newest change of a folder (or one file). Links and junctions are counted as 0 and never
@@ -244,6 +249,7 @@ export async function planCategory(id, ctx) {
     if (!inst) return { items, bytes: 0, files: 0, unavailable: true };
     let names = []; try { names = readdirSync(inst, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { names = []; }
     if (id === 'versions') {
+      if (roots.single) return { items, bytes: 0, files: 0 }; // one folder: no old versions, nothing to offer (D481)
       const txt = (f) => { try { return readFileSync(path.join(inst, f), 'utf8').trim(); } catch { return null; } };
       const current = txt('current.txt'); const previous = txt('previous.txt');
       if (!current || !VERSION_RE.test(current)) return { items, bytes: 0, files: 0, unavailable: true }; // fail closed
@@ -422,7 +428,7 @@ export function createStorage(opts) {
     if (limits.auto.intermediates && !clipBusy()) results.intermediates = (await clear('intermediates', { auto: true }))[1];
     if (limits.auto.runs && !clipBusy()) results.runs = (await clear('runs', { auto: true }))[1];
     if (limits.auto.packages) results.packages = (await clear('packages', { auto: true }))[1];
-    if (limits.auto.versions && roots.install) {
+    if (limits.auto.versions && roots.install && !roots.single) {
       const sf = path.join(roots.core, 'storage', TIDY_STATE);
       let cur = null; try { cur = readFileSync(path.join(roots.install, 'current.txt'), 'utf8').trim(); } catch { cur = null; }
       const st = readJson(sf);

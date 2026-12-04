@@ -989,5 +989,27 @@ test('Update available route: newest verified package only, refused while live o
     const res = fakeRes();
     await checkout.handle('GET', '/ui/api/setup/update', res, null);
     assert.equal(res.body.reason, 'not-installed');
+
+    // D481, one folder (1.0.4 on): the program runs from <root>\program next to ujwalam-install.json (no current.txt).
+    // Same button: the same installer arguments, /DIR = the install root (never the program folder).
+    const ir2 = path.join(t, 'One');
+    const prog = path.join(ir2, 'program');
+    mkdirSync(prog, { recursive: true });
+    writeFileSync(path.join(prog, 'release.json'), JSON.stringify({ version: A }));
+    writeFileSync(path.join(ir2, 'ujwalam-install.json'), '{"layout": "single-folder", "program": "program", "version": "x"}\n');
+    const one = createSetupUpdate({ json, installDir: prog, updateDir: dist, hostStatus: async () => status, spawnImpl });
+    const r1 = fakeRes();
+    await one.handle('GET', '/ui/api/setup/update', r1, new URL('http://x/ui/api/setup/update?fresh=1'));
+    assert.deepEqual([r1.body.installed, r1.body.available, r1.body.current], [true, true, A], JSON.stringify(r1.body));
+    const before = spawned.length;
+    const r2 = fakeRes(); await one.handle('POST', '/ui/api/setup/update', r2, null);
+    assert.equal(r2.code, 202);
+    assert.deepEqual(spawned[before].args, innoArgs(ir2));
+    assert.ok(spawned[before].args.includes(`/DIR=${ir2}`));
+    // A "program" folder whose parent has no marker is not an install (never guessed from the folder's name).
+    rmSync(path.join(ir2, 'ujwalam-install.json'));
+    const none = createSetupUpdate({ json, installDir: prog, updateDir: dist, hostStatus: async () => status, spawnImpl });
+    const r3 = fakeRes(); await none.handle('GET', '/ui/api/setup/update', r3, null);
+    assert.equal(r3.body.reason, 'not-installed');
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
