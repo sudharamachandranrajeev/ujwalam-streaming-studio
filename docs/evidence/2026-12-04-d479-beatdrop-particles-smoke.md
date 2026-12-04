@@ -83,3 +83,13 @@ lower corner. The 2D samples use the tuned values: small orange sparks around th
 - V placement: `posYV` assumes the gameplay band sits around the middle of the V frame.
 - Flash check of a full montage render with the effects (only the 4 s samples were measured).
 - Real stream use (a live feature is done only after use on a real stream with no high-severity feedback).
+
+## Full CI and tuned Blender re-render (2026-12-04, studio closed, off air)
+
+- Tuned defaults re-rendered in Blender (`scratch\d479\sample.py`, out `scratch\d479\s3\`): flash check H peak 1.5/s,
+  V 1.0/s, pass, the same with and without the effects; window swing 0.001-0.026.
+- `npm run ci` (tree 0999be7b): 15/17. `test`: 4 of 3540 failed under parallel load (live-install "1.0 plan Phase 7",
+  posting-e2e "D409-3", posting-kill-snaps "still and clip snaps", service-swap-launcher "swap over IPC"); each file
+  run alone passed (14/14, 69/69, 13/13, 4/4). `bench`: registry-validate-wall 140 -> 164 ms, private-scan-worktree
+  4.0 -> 5.1 s, event-core-audit-full events/s -11.4 %; baseline not changed (needs the user's yes). Studio tests
+  538/538 of the run, test-py, test-host, test-capture PASS.
