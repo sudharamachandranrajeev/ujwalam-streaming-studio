@@ -66,6 +66,8 @@ void register_test_capture_type();
 void set_test_present(const std::vector<std::string> &obs_ids);
 void test_remove(const std::vector<std::string> &obs_ids);
 void test_fail_activations(const std::string &obs_id, int n);
+// The colour every fake capture source sends from its next frame (0xRRGGBB; default 0x00B000, green). Tests only.
+void set_test_colour(uint32_t rgb);
 json::Value test_frames();
 
 } // namespace devwatch

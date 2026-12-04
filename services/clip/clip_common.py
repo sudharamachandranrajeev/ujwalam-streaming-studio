@@ -1199,6 +1199,7 @@ def media_info(ffprobe, path):
         "has_audio": a is not None,
         "audio_tracks": sum(1 for s in j.get("streams", []) if s.get("codec_type") == "audio"),
         "size": int(j.get("format", {}).get("size") or 0),
+        "start": float(j.get("format", {}).get("start_time") or 0.0),  # D413 review H3: where ffmpeg -ss counts from
     }
 
 

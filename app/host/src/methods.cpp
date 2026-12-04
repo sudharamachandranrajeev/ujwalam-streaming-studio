@@ -518,11 +518,15 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 	//   viaWatcher   the removals and one arrival go to the device watcher (debounce) instead of a pass at once;
 	//                returns {queued: true}
 	//   peek         changes nothing; returns {frames}
+	//   colour       0xRRGGBB the fake capture sources send from their next frame (default green); alone it changes
+	//                nothing else and returns {frames}
 	add("devices.testSet", [&a](const json::Value &p) {
-		Params q(p, {"devices", "removed", "viaWatcher", "peek"});
+		Params q(p, {"devices", "removed", "viaWatcher", "peek", "colour"});
 		if (!a.test_hooks)
 			throw Error(rpc::FORBIDDEN, "devices.testSet needs a host started with --test-hooks");
-		if (q.has("peek") && q.boolean("peek")) {
+		if (q.has("colour")) // D413 review H3: the colour every fake capture sends from its next frame; nothing else
+			devwatch::set_test_colour((uint32_t)q.integer("colour", 0, 0xFFFFFF));
+		if ((q.has("peek") && q.boolean("peek")) || (q.has("colour") && !q.has("devices"))) {
 			json::Value r = json::Value::object();
 			r.set("frames", devwatch::test_frames());
 			return r;
@@ -1209,8 +1213,9 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		Params q(p, {"sinks"});
 		return a.outputs->stop(sink_ids(q), "");
 	});
-	// D413 clean gameplay recording: outputs.clean {on} switches it (applied now when nothing runs, else at the next
-	// idle start); outputs.clean {} only reads its state. outputs.status carries the same object as "clean".
+	// D413 clean gameplay recording: outputs.clean {on} switches it (applied now when nothing runs; while something
+	// runs, off stops the clean recording at once and on waits until everything stops); outputs.clean {} only reads its
+	// state. outputs.status carries the same object as "clean".
 	add("outputs.clean", [&a](const json::Value &p) {
 		Params q(p, {"on"});
 		if (!q.has("on"))
@@ -1225,6 +1230,15 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 			throw Error(rpc::FORBIDDEN, "outputs.cleanTestProbe needs a host started with --test-hooks");
 		Params q(p, {"started", "available"});
 		a.outputs->set_clean_test_probe((int)q.integer("started", -1, 64), q.boolean("available"));
+		return json::Value::object();
+	});
+	// outputs.cleanTestLoad {skipped, freeGb}: test hooks only. Skipped frames added to the clean track's load check, and
+	// the free space (GB) its disk check sees (freeGb < 0: the real drive).
+	add("outputs.cleanTestLoad", [&a](const json::Value &p) {
+		if (!a.test_hooks)
+			throw Error(rpc::FORBIDDEN, "outputs.cleanTestLoad needs a host started with --test-hooks");
+		Params q(p, {"skipped", "freeGb"});
+		a.outputs->set_clean_test_load((uint64_t)q.integer("skipped", 0, 1000000), (double)q.integer("freeGb", -1, 1000000));
 		return json::Value::object();
 	});
 	add("stream.start", [&a](const json::Value &p) {

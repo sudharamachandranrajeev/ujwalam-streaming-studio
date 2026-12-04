@@ -87,6 +87,10 @@ struct Outputs::Sink {
 	std::string preset_stamp; // D413: the stamp start_pair gave this start (H and its clean track share it)
 	bool clean = false; // D413: the clean gameplay record sink
 	std::string follow; // D413: the H record sink it starts and stops with
+	// D413 review H3: the first video packet of the current file (on_sink_packet; H and clean sinks only): its system
+	// time (os_gettime_ns / 1000, the packet's pts) and its pts in the file's libobs timeline, both microseconds
+	std::atomic<bool> first_seen{false};
+	std::atomic<int64_t> first_wall_us{0}, first_pts_us{0};
 	Rung *rung = nullptr;
 	obs_output_t *out = nullptr;
 	obs_service_t *svc = nullptr;
@@ -125,6 +129,11 @@ static void set_want(Outputs::Sink &s, bool w)
 	s.want = w;
 	sync_hold(s);
 }
+
+namespace {
+const char *kCleanSink = "record-clean"; // D413: the clean gameplay record sink and its rung
+const char *kCleanRung = "clean";
+} // namespace
 
 namespace {
 
@@ -454,6 +463,28 @@ void on_sink_stop(void *data, calldata_t *cd)
 	s->owner->on_stop(*s, code, err);
 }
 
+// D413 review H3: the first video packet each H / clean recording file gets, in libobs's send path (keep it tiny).
+// Its system time (the dts's, moved to its pts) and its pts in the file's timeline: the two files' time bases.
+void on_sink_packet(obs_output_t *, struct encoder_packet *pkt, struct encoder_packet_time *, void *param)
+{
+	auto *s = static_cast<Outputs::Sink *>(param);
+	if (!pkt || pkt->type != OBS_ENCODER_VIDEO || s->first_seen.load(std::memory_order_acquire) || pkt->timebase_den <= 0)
+		return;
+	const double us = 1e6 * (double)pkt->timebase_num / (double)pkt->timebase_den;
+	s->first_wall_us.store(pkt->sys_dts_usec + (int64_t)((double)(pkt->pts - pkt->dts) * us), std::memory_order_relaxed);
+	s->first_pts_us.store((int64_t)((double)pkt->pts * us), std::memory_order_relaxed);
+	s->first_seen.store(true, std::memory_order_release);
+}
+
+// D413 review M1: the capture-card source of canvas G is being removed (its layer was deleted or the project changes):
+// the supervisor's watch stops the clean recording and lets the source (and its device) go.
+void on_clean_src_remove(void *data, calldata_t *)
+{
+	auto *o = static_cast<Outputs *>(data);
+	o->clean_src_gone_ = true;
+	o->sup_cv_.notify_all();
+}
+
 // The connect attempt is over (rtmp_output copied the connect info before connecting): wipe the service's buffers.
 static void wipe_sink_secrets(Outputs::Sink &s)
 {
@@ -475,6 +506,10 @@ void Outputs::on_start(Sink &s)
 	s.kbps = 0;
 	if (!s.want) // stop was requested while it was still connecting
 		s.stop_pending = true;
+	else if (s.clean) {
+		clean_run_ = "recording";
+		clean_run_reason_.clear();
+	}
 	update_clocks_locked(now);
 	hlog::info("sink %s live (attempt %d)", s.id.c_str(), s.attempts);
 	sup_cv_.notify_all();
@@ -515,12 +550,30 @@ void Outputs::on_stop(Sink &s, int code, const char *err)
 	if (!s.want) {
 		s.state = SinkState::Stopped;
 		sync_hold(s);
+		if (s.clean && clean_run_ == "recording")
+			clean_run_ = "stopped";
 		hlog::info("sink %s stopped (code %d)", s.id.c_str(), code);
 	} else if (s.kind == "record") {
-		// A recording that stops on its own is not retried: a new file would hide the gap.
+		// A recording that stops on its own is not retried: a new file would hide the gap. D413: the clean track is
+		// never a failed record sink (its own state says so), and it stops with its H recording (review M2).
 		set_want(s, false);
-		s.state = code == OBS_OUTPUT_SUCCESS ? SinkState::Stopped : SinkState::Failed;
+		s.state = code == OBS_OUTPUT_SUCCESS || s.clean ? SinkState::Stopped : SinkState::Failed;
 		sync_hold(s);
+		if (s.clean) {
+			clean_run_ = "failed";
+			clean_run_reason_ = "it stopped on its own: " + (s.last_error.empty() ? std::string("no reason given") : s.last_error);
+		}
+		for (auto &c : sinks_) {
+			if (!c->clean || c->follow != s.id || !c->want)
+				continue;
+			set_want(*c, false);
+			if (c->state == SinkState::Live)
+				c->stop_pending = true; // the supervisor stops it (Starting: on_start sees it is not wanted)
+			c->last_change_ms = now;
+			clean_run_ = "stopped";
+			clean_run_reason_ = "the H recording it goes with stopped on its own";
+			hlog::warn("sink %s stopping: its H recording %s stopped on its own", c->id.c_str(), s.id.c_str());
+		}
 		hlog::warn("record sink %s stopped unexpectedly (code %d)", s.id.c_str(), code);
 	} else {
 		hlog::warn("sink %s dropped (code %d, live %lld ms)", s.id.c_str(), code, (long long)live_for);
@@ -613,6 +666,7 @@ Outputs::~Outputs()
 void Outputs::supervise()
 {
 	while (!sup_stop_) {
+		clean_watch(); // D413: the clean track's sync file, load and disk shedding, removed layer, pending switch
 		// On-air-only replay buffer: a sink that ended on its own (record start failed, retries used up) leaves the
 		// replays bound with nothing wanted; detach them here (checked at least once a second).
 		if (replay_want_ && replay_on_air_ && !replay_manual_ && !any_sink_wanted()) {
@@ -1368,6 +1422,8 @@ std::vector<Outputs::Sink *> Outputs::select(const std::vector<std::string> &ids
 	}
 	for (auto &id : ids) {
 		Sink *s = find(id);
+		if (!s && id == kCleanSink)
+			continue; // D413 review H1: the clean track may be skipped in this graph (a resume after a restart names it)
 		if (!s)
 			throw Error(rpc::INVALID_PARAMS, "unknown sink " + json::Value(id.substr(0, 64)).dump());
 		if (!kind.empty() && s->kind != kind)
@@ -1378,8 +1434,8 @@ std::vector<Outputs::Sink *> Outputs::select(const std::vector<std::string> &ids
 }
 
 // D413: the clean track goes with its H recording: when the H record sink is selected, the clean sink is selected too
-// (start: it is started together with it, start_pair; stop: stopped with it). A clean sink selected alone stays in the
-// selection; its start refuses (it never records alone or late, which would break the shared time base).
+// (start: it is started right after it, start_pair; stop: stopped with it). A clean sink selected alone stays in the
+// selection; its start refuses (it never records alone or later than its H recording).
 static void add_clean(std::vector<Outputs::Sink *> &sel, const std::vector<std::unique_ptr<Outputs::Sink>> &all)
 {
 	for (auto &c : all) {
@@ -1397,18 +1453,13 @@ static void add_clean(std::vector<Outputs::Sink *> &sel, const std::vector<std::
 
 void Outputs::start_sink(Sink &s)
 {
-	// D413: the clean track starts only together with its H recording (start_pair gives both the same file stamp) and
-	// only while the capture card is connected. Otherwise it is not started (logged, shown in its lastError); nothing
-	// else changes.
+	// D413: the clean track starts only with its H recording (start_pair checked the card and gave the file stamp).
+	// Otherwise it is not started (outputs.status clean.run "skipped" with the reason); nothing else changes.
 	std::string clean_no;
 	if (s.clean) {
-		{
-			std::lock_guard<std::mutex> l(m_);
-			if (s.preset_stamp.empty())
-				clean_no = "it starts only together with the H recording";
-		}
-		if (clean_no.empty() && studio_.game_source_waiting(clean_layer_))
-			clean_no = "the capture card is not connected";
+		std::lock_guard<std::mutex> l(m_);
+		if (s.preset_stamp.empty())
+			clean_no = "it starts only together with the H recording";
 	}
 	{
 		std::lock_guard<std::mutex> l(m_);
@@ -1419,10 +1470,12 @@ void Outputs::start_sink(Sink &s)
 		if (!clean_no.empty()) {
 			s.preset_stamp.clear();
 			set_want(s, false);
-			s.state = SinkState::Failed;
+			s.state = SinkState::Stopped;
 			sync_hold(s);
 			s.last_error = "clean gameplay recording not started: " + clean_no;
 			s.last_change_ms = now_ms();
+			clean_run_ = "skipped";
+			clean_run_reason_ = clean_no;
 			hlog::warn("sink %s not started: %s", s.id.c_str(), clean_no.c_str());
 			return;
 		}
@@ -1433,6 +1486,7 @@ void Outputs::start_sink(Sink &s)
 		if (s.kind == "record") {
 			s.stamp = s.preset_stamp.empty() ? stamp() : s.preset_stamp;
 			s.preset_stamp.clear();
+			s.first_seen.store(false, std::memory_order_release); // a new file: its first packet is timed again
 			s.path = (fs::u8path(rec_dir_) / fs::u8path(s.file_base + "-" + s.stamp + "." + s.file_ext))
 					 .generic_u8string();
 		}
@@ -1484,8 +1538,12 @@ void Outputs::start_sink(Sink &s)
 	s.last_error = e && *e ? e : "start failed";
 	if (s.kind == "record") {
 		set_want(s, false);
-		s.state = SinkState::Failed;
+		s.state = s.clean ? SinkState::Stopped : SinkState::Failed; // D413: the clean track has its own state
 		sync_hold(s);
+		if (s.clean) {
+			clean_run_ = "failed";
+			clean_run_reason_ = "it did not start: " + s.last_error;
+		}
 		hlog::warn("record sink %s did not start", s.id.c_str());
 	} else {
 		hlog::warn("sink %s did not start", s.id.c_str());
@@ -1493,56 +1551,50 @@ void Outputs::start_sink(Sink &s)
 	}
 }
 
-// D413: the H recording and its clean gameplay track start at the same moment, so both files share one time base:
-// one file stamp, and the two obs_output_start calls run side by side (each spends most of its time starting its own
-// mux process; one after the other put the clean file about four frames behind). The H start runs on this thread and
-// is the same call as without the clean track; the clean one runs on a helper thread that is joined before returning.
-// If the H recording did not start, the clean one is stopped again: it never records alone.
+// D413: the H recording, then its clean gameplay track with the same file stamp, only when the H recording started and
+// the clean track may start (clean_may_start_locked: switched on, not shed, disk, the card's current source,
+// connected). The two files' time bases are measured from their first packets (on_sink_packet, clean_watch).
 void Outputs::start_pair(Sink &h, Sink &g)
 {
-	bool go = false;
+	std::string no;
+	bool go = clean_may_start_locked(no);
 	{
 		std::lock_guard<std::mutex> l(m_);
-		go = !(g.want || g.state == SinkState::Live || g.state == SinkState::Starting ||
-		       g.state == SinkState::Stopping);
-		const std::string st = stamp();
-		h.preset_stamp = st;
-		if (go) {
-			set_want(g, true);
-			g.fails = 0;
-			g.stop_pending = false;
-			g.preset_stamp = st;
+		if (go && (g.want || g.state == SinkState::Live || g.state == SinkState::Starting ||
+			   g.state == SinkState::Stopping)) {
+			go = false; // still running from before (a stop on its way): left alone
+			no = "the previous clean recording is still stopping";
+		}
+		h.preset_stamp = stamp();
+		if (!go) {
+			clean_run_ = "skipped";
+			clean_run_reason_ = no;
+			if (!g.want && g.state != SinkState::Live && g.state != SinkState::Starting && g.state != SinkState::Stopping)
+				g.last_error = "clean gameplay recording not started: " + no;
 		}
 	}
 	if (!go)
-		return start_sink(h);
-	std::thread t([this, &g] {
-		try {
-			start_sink(g);
-		} catch (const std::exception &e) {
-			hlog::warn("clean gameplay recording: start failed: %s", e.what());
-		}
-	});
+		hlog::warn("clean gameplay recording not started: %s (the H recording starts as usual)", no.c_str());
 	start_sink(h);
-	t.join();
-	bool stop_g = false;
+	if (!go)
+		return;
 	{
 		std::lock_guard<std::mutex> l(m_);
 		if (!(h.state == SinkState::Starting || h.state == SinkState::Live)) {
-			set_want(g, false);
-			if (g.state == SinkState::Live) {
-				g.state = SinkState::Stopping;
-				sync_hold(g);
-				stop_g = true;
-			}
-			g.last_error = "clean gameplay recording stopped: the H recording did not start";
-			g.last_change_ms = now_ms();
+			clean_run_ = "skipped";
+			clean_run_reason_ = "the H recording did not start";
+			return;
 		}
+		set_want(g, true);
+		g.fails = 0;
+		g.stop_pending = false;
+		g.preset_stamp = h.stamp;
+		clean_sync_done_ = false;
+		clean_sync_file_.clear();
+		clean_offset_s_ = 0;
 	}
-	if (stop_g) {
-		hlog::warn("sink %s stopped: the H recording did not start", g.id.c_str());
-		obs_output_stop(g.out);
-	}
+	clean_load_.clear();
+	start_sink(g);
 }
 
 json::Value Outputs::start(const std::vector<std::string> &ids, const std::string &kind)
@@ -1550,13 +1602,6 @@ json::Value Outputs::start(const std::vector<std::string> &ids, const std::strin
 	std::lock_guard<std::mutex> op(op_m_);
 	if (sinks_.empty())
 		throw Error(rpc::CONFLICT, "outputs are not configured (outputs.configure)");
-	// D413: a clean-track switch made while something ran is applied now, before the first start of an idle graph
-	// (idle_soon: a recording that just stopped can read active for a few ms).
-	if (clean_pending_ && idle_soon(1000)) {
-		ReplayReattach g{[this] { replay_attach_locked(); }};
-		replay_detach_locked();
-		clean_apply_locked();
-	}
 	std::vector<Sink *> sel = select(ids, kind);
 	if (sel.empty())
 		throw Error(rpc::CONFLICT, "no " + (kind.empty() ? std::string("") : kind + " ") + "sinks are configured");
@@ -1914,11 +1959,6 @@ json::Value Outputs::probe_locked(const std::string &codec, int max)
 
 // ---- clean gameplay recording (D413; outputs.h header comment) ------------------------------------------------
 
-namespace {
-const char *kCleanSink = "record-clean";
-const char *kCleanRung = "clean";
-} // namespace
-
 void Outputs::set_clean_config(const CleanConfig &c)
 {
 	std::lock_guard<std::mutex> op(op_m_);
@@ -1933,11 +1973,26 @@ void Outputs::set_clean_test_probe(int started, bool available)
 	clean_test_available_ = available;
 }
 
+void Outputs::set_clean_test_load(uint64_t skipped, double free_gb)
+{
+	std::lock_guard<std::mutex> op(op_m_);
+	clean_test_skipped_ = skipped;
+	clean_test_free_gb_ = free_gb;
+}
+
 std::string Outputs::clean_file_base(const std::string &h_base)
 {
 	if (h_base.size() > 2 && h_base.compare(h_base.size() - 2, 2, "-h") == 0)
 		return h_base.substr(0, h_base.size() - 2) + "-g";
 	return h_base + "-g";
+}
+
+Outputs::Sink *Outputs::clean_sink()
+{
+	for (auto &s : sinks_)
+		if (s->clean)
+			return s.get();
+	return nullptr;
 }
 
 json::Value Outputs::clean_json_locked() const
@@ -1949,6 +2004,10 @@ json::Value Outputs::clean_json_locked() const
 	o.set("reason", clean_reason_.empty() ? json::Value() : json::Value(clean_reason_));
 	o.set("layer", clean_layer_.empty() ? json::Value() : json::Value(clean_layer_));
 	o.set("pending", clean_pending_);
+	o.set("run", clean_run_);
+	o.set("runReason", clean_run_reason_.empty() ? json::Value() : json::Value(clean_run_reason_));
+	o.set("offsetSec", clean_sync_done_ ? json::Value(clean_offset_s_) : json::Value());
+	o.set("syncFile", clean_sync_file_.empty() ? json::Value() : json::Value(clean_sync_file_));
 	const Sink *cs = nullptr;
 	for (auto &s : sinks_)
 		if (s->clean)
@@ -1984,10 +2043,60 @@ int Outputs::nvenc_need_locked() const
 	return n;
 }
 
+// The capture-card source drawn on canvas G: swapped (a removed or re-added layer, review M1), or dropped (nullptr).
+// The old source's "remove" signal is disconnected and our reference released, so its device is not held open.
+void Outputs::clean_source_set_locked(obs_source_t *src, const std::string &layer)
+{
+	if (clean_item_) {
+		obs_sceneitem_remove(clean_item_);
+		clean_item_ = nullptr;
+	}
+	if (clean_src_) {
+		signal_handler_disconnect(obs_source_get_signal_handler(clean_src_), "remove", on_clean_src_remove, this);
+		obs_source_release(clean_src_);
+		clean_src_ = nullptr;
+	}
+	clean_src_gone_ = false;
+	{
+		std::lock_guard<std::mutex> l(m_);
+		clean_layer_ = src ? layer : std::string();
+	}
+	if (!src)
+		return;
+	clean_src_ = src;
+	signal_handler_connect(obs_source_get_signal_handler(src), "remove", on_clean_src_remove, this);
+	if (!clean_scene_)
+		return;
+	uint32_t cw = 0, ch = 0;
+	if (clean_vc_) {
+		struct obs_video_info ovi = {};
+		obs_canvas_get_video_info(clean_vc_, &ovi);
+		cw = ovi.base_width;
+		ch = ovi.base_height;
+	}
+	obs_sceneitem_t *item = obs_scene_add(clean_scene_, src);
+	if (!item)
+		return;
+	// The whole capture frame, fitted inside the canvas and centred (a 16:9 card fills a 16:9 canvas exactly).
+	obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	struct vec2 pos;
+	vec2_set(&pos, 0.0f, 0.0f);
+	obs_sceneitem_set_pos(item, &pos);
+	obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
+	struct vec2 b;
+	vec2_set(&b, (float)cw, (float)ch);
+	obs_sceneitem_set_bounds(item, &b);
+	obs_sceneitem_set_bounds_alignment(item, 0);
+	obs_sceneitem_set_visible(item, true);
+	clean_item_ = item;
+}
+
 void Outputs::clean_view_release()
 {
 	if (clean_vc_)
 		obs_canvas_set_channel(clean_vc_, 0, nullptr);
+	clean_channel_ = false;
+	clean_source_set_locked(nullptr, "");
 	if (clean_scene_) {
 		obs_source_remove(obs_scene_get_source(clean_scene_));
 		obs_scene_release(clean_scene_);
@@ -1997,10 +2106,6 @@ void Outputs::clean_view_release()
 		obs_canvas_remove(clean_vc_);
 		obs_canvas_release(clean_vc_);
 		clean_vc_ = nullptr;
-	}
-	if (clean_src_) {
-		obs_source_release(clean_src_);
-		clean_src_ = nullptr;
 	}
 }
 
@@ -2024,9 +2129,12 @@ void Outputs::clean_release_locked()
 			}
 	}
 	if (cs) {
+		if (Sink *h = find(cs->follow); h && h->out)
+			obs_output_remove_packet_callback(h->out, on_sink_packet, h);
 		cs->state = SinkState::Stopped;
 		set_want(*cs, false);
 		if (cs->out) {
+			obs_output_remove_packet_callback(cs->out, on_sink_packet, cs.get());
 			signal_handler_t *sh = obs_output_get_signal_handler(cs->out);
 			signal_handler_disconnect(sh, "start", on_sink_start, cs.get());
 			signal_handler_disconnect(sh, "stop", on_sink_stop, cs.get());
@@ -2042,6 +2150,14 @@ void Outputs::clean_release_locked()
 
 void Outputs::clean_build_locked(int free_sessions, bool nvenc)
 {
+	{
+		std::lock_guard<std::mutex> l(m_);
+		clean_run_ = "idle";
+		clean_run_reason_.clear();
+		clean_sync_done_ = false;
+		clean_sync_file_.clear();
+	}
+	clean_shed_ = false;
 	Sink *h = nullptr;
 	for (auto &s : sinks_)
 		if (!h && s->kind == "record" && !s->clean && s->rung && s->rung->canvas == "H")
@@ -2061,45 +2177,45 @@ void Outputs::clean_build_locked(int free_sessions, bool nvenc)
 	for (auto &r : rungs_)
 		if (r->id == kCleanRung)
 			return clean_skip_locked(std::string("the output plan already has an encoder named ") + kCleanRung);
+	const std::string gbase = clean_file_base(h->file_base);
+	for (auto &s : sinks_) // review L2: its files would collide with another recording's
+		if (s->kind == "record" && s->file_base == gbase)
+			return clean_skip_locked("the output plan already records to files named " + gbase + "-<time>");
 	std::string layer, why;
 	obs_source_t *src = studio_.game_source_ref(layer, why);
 	if (!src)
 		return clean_skip_locked(why);
-	clean_src_ = src;
 	uint32_t cw = 0, ch = 0, cfps = 0;
 	const std::string enc_id = nvenc_id("h264");
 	obs_encoder_t *enc = nullptr;
 	obs_output_t *out = nullptr;
 	try {
-		if (!studio_.canvas_size("H", cw, ch, cfps))
+		if (!studio_.canvas_size("H", cw, ch, cfps)) {
+			obs_source_release(src);
 			throw std::runtime_error("the project has no H canvas");
+		}
 		struct obs_video_info ovi = {};
 		obs_get_video_info(&ovi); // same graphics module/adapter/format as the main mix (as the V canvas)
 		ovi.base_width = ovi.output_width = cw;
 		ovi.base_height = ovi.output_height = ch;
 		ovi.fps_num = cfps;
 		ovi.fps_den = 1;
+		// Review L4: canvas G exists while the clean track is set up (creating it at record start would add to the
+		// start), but its channel holds the scene only while the clean recording runs (start_pair .. clean_watch), so
+		// idle it draws nothing.
 		clean_vc_ = obs_canvas_create("G", &ovi, ACTIVATE | EPHEMERAL); // no MIX_AUDIO: the main mix is the audio
-		if (!clean_vc_ || !obs_canvas_has_video(clean_vc_))
+		if (!clean_vc_ || !obs_canvas_has_video(clean_vc_)) {
+			obs_source_release(src);
 			throw std::runtime_error("canvas G could not be created");
+		}
 		clean_scene_ = obs_canvas_scene_create(clean_vc_, "ujw:G:clean");
-		if (!clean_scene_)
+		if (!clean_scene_) {
+			obs_source_release(src);
 			throw std::runtime_error("its scene could not be created");
-		obs_sceneitem_t *item = obs_scene_add(clean_scene_, src);
-		if (!item)
+		}
+		clean_source_set_locked(src, layer); // takes our reference
+		if (!clean_item_)
 			throw std::runtime_error("the capture card could not be added to its scene");
-		// The whole capture frame, fitted inside the canvas and centred (a 16:9 card fills a 16:9 canvas exactly).
-		obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
-		struct vec2 pos;
-		vec2_set(&pos, 0.0f, 0.0f);
-		obs_sceneitem_set_pos(item, &pos);
-		obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
-		struct vec2 b;
-		vec2_set(&b, (float)cw, (float)ch);
-		obs_sceneitem_set_bounds(item, &b);
-		obs_sceneitem_set_bounds_alignment(item, 0);
-		obs_sceneitem_set_visible(item, true);
-		obs_canvas_set_channel(clean_vc_, 0, obs_scene_get_source(clean_scene_));
 
 		obs_data_t *es = obs_data_create();
 		obs_data_set_string(es, "rate_control", "cbr"); // CBR: the disk use per hour is the bitrate (shown in Settings)
@@ -2154,7 +2270,7 @@ void Outputs::clean_build_locked(int free_sessions, bool nvenc)
 	s->transport = "file";
 	s->priority = std::min(1000, h->priority + 1);
 	s->rung_id = kCleanRung;
-	s->file_base = clean_file_base(h->file_base);
+	s->file_base = gbase;
 	s->file_ext = "mkv"; // crash-safe
 	s->clean = true;
 	s->follow = h->id;
@@ -2163,13 +2279,15 @@ void Outputs::clean_build_locked(int free_sessions, bool nvenc)
 	signal_handler_t *sh = obs_output_get_signal_handler(out);
 	signal_handler_connect(sh, "start", on_sink_start, s.get());
 	signal_handler_connect(sh, "stop", on_sink_stop, s.get());
+	// review H3: the first video packet of both files is timed (their time bases differ when H joins a running encoder)
+	obs_output_add_packet_callback(out, on_sink_packet, s.get());
+	obs_output_add_packet_callback(h->out, on_sink_packet, h);
 	{
 		std::lock_guard<std::mutex> l(m_);
 		rungs_.push_back(std::move(r));
 		sinks_.push_back(std::move(s));
 		clean_state_ = "ready";
 		clean_reason_.clear();
-		clean_layer_ = layer;
 	}
 	hlog::info("clean gameplay recording ready: layer %s, %ux%u@%u, %u kbps, follows %s", layer.c_str(), cw, ch, cfps,
 		   clean_cfg_.kbps, h->id.c_str());
@@ -2204,24 +2322,276 @@ void Outputs::clean_apply_locked()
 	clean_build_locked(free_sessions, nvenc);
 }
 
+double Outputs::clean_free_gb() const
+{
+	if (clean_test_free_gb_ >= 0)
+		return clean_test_free_gb_;
+	std::error_code ec;
+	fs::space_info si = fs::space(fs::u8path(rec_dir_), ec);
+	return ec ? -1.0 : (double)si.available / 1e9;
+}
+
+// May the clean recording start now (op_m_ held, right before its H recording starts)? Review M4: switched on; not
+// shed in this on-air period; M5: enough free disk; M1: the project's current capture-card source (a re-added layer
+// gets its new source), connected. L3: Studio's lock is only tried (a busy studio means no clean file this time, never
+// a slower H start). Sets canvas G's channel when it may.
+bool Outputs::clean_may_start_locked(std::string &why)
+{
+	if (!clean_cfg_.on) {
+		why = "switched off in Settings";
+		return false;
+	}
+	if (clean_shed_) {
+		why = "it was stopped earlier to protect the stream; it starts again once everything has stopped";
+		return false;
+	}
+	if (!clean_vc_ || !clean_scene_) {
+		why = "it is not set up";
+		return false;
+	}
+	const double free_gb = clean_free_gb();
+	if (free_gb >= 0 && free_gb < clean_cfg_.min_free_gb) {
+		char b[160];
+		snprintf(b, sizeof(b), "only %.0f GB free on the recordings drive (it needs %.0f GB, kept for the stream recordings)",
+			 free_gb, clean_cfg_.min_free_gb);
+		why = b;
+		return false;
+	}
+	obs_source_t *ref = nullptr;
+	std::string layer;
+	bool waiting = true;
+	int got = -1;
+	for (int i = 0; i < 10 && got < 0; i++) {
+		got = studio_.game_source_try(ref, layer, waiting, why);
+		if (got < 0)
+			Sleep(5);
+	}
+	if (got < 0) {
+		why = "the studio was busy (the H recording was not held up for it)";
+		return false;
+	}
+	if (got == 0)
+		return false; // why: no capture-card layer now
+	if (ref != clean_src_)
+		clean_source_set_locked(ref, layer); // takes the reference
+	else
+		obs_source_release(ref);
+	if (!clean_item_) {
+		why = "the capture card could not be added to its scene";
+		return false;
+	}
+	if (waiting) {
+		why = "the capture card is not connected";
+		return false;
+	}
+	obs_canvas_set_channel(clean_vc_, 0, obs_scene_get_source(clean_scene_));
+	clean_channel_ = true;
+	return true;
+}
+
+void Outputs::clean_stop_locked(Sink &g, const char *run, const std::string &why)
+{
+	bool call = false;
+	{
+		std::lock_guard<std::mutex> l(m_);
+		const bool running = g.want || g.state == SinkState::Starting || g.state == SinkState::Live;
+		set_want(g, false);
+		if (g.state == SinkState::Live) {
+			g.state = SinkState::Stopping;
+			sync_hold(g);
+			call = true;
+		}
+		// Starting: on_start sees it is not wanted and the supervisor stops it
+		if (!running)
+			return;
+		clean_run_ = run;
+		clean_run_reason_ = why;
+		g.last_change_ms = now_ms();
+		update_clocks_locked(g.last_change_ms);
+	}
+	hlog::warn("clean gameplay recording %s: %s (the stream and the H/V recordings continue)", run, why.c_str());
+	if (call)
+		obs_output_stop(g.out);
+}
+
+// The supervisor's clean-track watch (each pass, at least once a second). op_m_ is only tried: a busy graph is looked
+// at on the next pass.
+void Outputs::clean_watch()
+{
+	std::unique_lock<std::mutex> op(op_m_, std::try_to_lock);
+	if (!op.owns_lock())
+		return;
+	Sink *g = clean_sink();
+	if (clean_src_gone_.exchange(false)) { // review M1: the layer was removed
+		if (g)
+			clean_stop_locked(*g, "stopped", "its capture card layer was removed");
+		clean_source_set_locked(nullptr, "");
+	}
+	SinkState gs = SinkState::Idle;
+	int64_t live_since = 0;
+	if (g) {
+		std::lock_guard<std::mutex> l(m_);
+		gs = g->state;
+		live_since = g->live_since_ms;
+	}
+	const int64_t now = now_ms();
+	if (g && gs == SinkState::Live) {
+		// review H3: the two files' time bases, once both have their first video packet
+		bool done = false;
+		{
+			std::lock_guard<std::mutex> l(m_);
+			done = clean_sync_done_;
+		}
+		Sink *h = find(g->follow);
+		if (!done && h && h->first_seen.load(std::memory_order_acquire) && g->first_seen.load(std::memory_order_acquire)) {
+			const int64_t hz = h->first_wall_us.load() - h->first_pts_us.load();
+			const int64_t gz = g->first_wall_us.load() - g->first_pts_us.load();
+			const double off = (double)(hz - gz) / 1e6;
+			std::string gpath, hpath;
+			{
+				std::lock_guard<std::mutex> l(m_);
+				gpath = g->path;
+				hpath = h->path;
+			}
+			std::string sync = gpath;
+			if (sync.size() > 4 && sync.compare(sync.size() - 4, 4, ".mkv") == 0)
+				sync.resize(sync.size() - 4);
+			sync += ".sync.json";
+			json::Value d = json::Value::object();
+			d.set("kind", "ujwalam-clean-gameplay-sync");
+			d.set("version", 1);
+			d.set("meaning", "zeroWallUs: the system time (microseconds) of time 0 of each file's timeline (the first "
+					 "video packet's system time minus its timestamp). The H file at timeline time t shows the "
+					 "same moment as this clean file at t + offsetSec (correct each file's container start time).");
+			json::Value jh = json::Value::object();
+			jh.set("file", fs::u8path(hpath).filename().u8string());
+			jh.set("zeroWallUs", hz);
+			json::Value jg = json::Value::object();
+			jg.set("file", fs::u8path(gpath).filename().u8string());
+			jg.set("zeroWallUs", gz);
+			d.set("h", std::move(jh));
+			d.set("g", std::move(jg));
+			d.set("offsetSec", off);
+			bool ok = false;
+			{
+				const std::string tmp = sync + ".tmp";
+				FILE *f = _wfopen(fs::u8path(tmp).wstring().c_str(), L"wb");
+				if (f) {
+					const std::string text = d.dump() + "\n";
+					ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+					ok = fclose(f) == 0 && ok;
+					std::error_code ec;
+					if (ok)
+						fs::rename(fs::u8path(tmp), fs::u8path(sync), ec);
+					ok = ok && !ec;
+					if (!ok)
+						fs::remove(fs::u8path(tmp), ec);
+				}
+			}
+			{
+				std::lock_guard<std::mutex> l(m_);
+				clean_sync_done_ = true;
+				clean_offset_s_ = off;
+				clean_sync_file_ = ok ? sync : std::string();
+			}
+			if (ok)
+				hlog::info("clean gameplay recording: time bases %.3f s apart (H later by that much), %s", off, sync.c_str());
+			else
+				hlog::warn("clean gameplay recording: could not write %s (the clip maker uses the H recording)", sync.c_str());
+		}
+		// review H4: the other encoders skipping frames or the compositor lagging = the clean recording stops
+		const int64_t grace = (int64_t)clean_cfg_.shed_grace_s * 1000;
+		if (live_since && now - live_since >= grace) {
+			uint64_t sk = clean_test_skipped_;
+			std::vector<video_t *> seen;
+			for (auto &r : rungs_) {
+				if (!r->enc || r->canvas == "G" || !obs_encoder_active(r->enc))
+					continue;
+				video_t *v = obs_encoder_video(r->enc);
+				if (!v || std::find(seen.begin(), seen.end(), v) != seen.end())
+					continue;
+				seen.push_back(v);
+				sk += (uint64_t)video_output_get_skipped_frames(v);
+			}
+			const uint64_t lg = (uint64_t)obs_get_lagged_frames();
+			clean_load_.push_back({now, sk, lg});
+			const int64_t win = (int64_t)std::max<uint32_t>(1, clean_cfg_.shed_window_s) * 1000;
+			while (clean_load_.size() > 1 && now - clean_load_.front().t > win)
+				clean_load_.erase(clean_load_.begin());
+			const LoadSample &b = clean_load_.front();
+			const uint64_t dsk = sk >= b.skipped ? sk - b.skipped : 0, dlg = lg >= b.lagged ? lg - b.lagged : 0;
+			std::string why;
+			if (clean_cfg_.shed_skipped && dsk >= clean_cfg_.shed_skipped)
+				why = "the stream and recording encoders skipped " + std::to_string(dsk) + " frames";
+			else if (clean_cfg_.shed_lagged && dlg >= clean_cfg_.shed_lagged)
+				why = "the compositor missed " + std::to_string(dlg) + " frames";
+			if (!why.empty()) {
+				why += " in " + std::to_string((now - b.t + 500) / 1000) + " s: stopped to protect the stream";
+				clean_shed_ = true;
+				clean_stop_locked(*g, "shed", why);
+			}
+		}
+		// review M5: the recordings drive running low (checked every 5 s)
+		if (!clean_shed_ && now - clean_disk_at_ >= 5000) {
+			clean_disk_at_ = now;
+			const double free_gb = clean_free_gb();
+			if (free_gb >= 0 && free_gb < clean_cfg_.min_free_gb) {
+				char b[200];
+				snprintf(b, sizeof(b), "only %.0f GB free on the recordings drive (below %.0f GB): stopped first to keep "
+						       "room for the stream recordings", free_gb, clean_cfg_.min_free_gb);
+				clean_shed_ = true;
+				clean_stop_locked(*g, "shed", b);
+			}
+		}
+	} else if (!(gs == SinkState::Starting || gs == SinkState::Stopping)) {
+		clean_load_.clear();
+		if (clean_channel_ && clean_vc_) { // review L4: idle, canvas G draws nothing
+			obs_canvas_set_channel(clean_vc_, 0, nullptr);
+			clean_channel_ = false;
+		}
+	}
+	// Idle (nothing wanted or active): a shed clean track may start again, and a switch made while something ran is
+	// applied now (review M3: never inside a start, so Go Live is never slowed by it).
+	if (any_sink_wanted() || any_active())
+		return;
+	clean_shed_ = false;
+	bool pending = false;
+	{
+		std::lock_guard<std::mutex> l(m_);
+		pending = clean_pending_ && !sinks_.empty();
+	}
+	if (pending) {
+		ReplayReattach rr{[this] { replay_attach_locked(); }};
+		replay_detach_locked(); // the probe counts free sessions with nothing of ours running
+		clean_apply_locked();
+	}
+}
+
+// outputs.clean {on}. Review M3: the same value with nothing pending changes nothing (no new probe). Idle: applied
+// now. While something runs: review H4, switched off = the clean recording stops at once (its encoder and canvas go
+// once everything stops); switched on = set up once everything stops.
 json::Value Outputs::clean_set(bool on)
 {
 	std::lock_guard<std::mutex> op(op_m_);
 	{
 		std::lock_guard<std::mutex> l(m_);
+		if (on == clean_cfg_.on && !clean_pending_)
+			return clean_json_locked();
 		clean_cfg_.on = on;
 	}
-	if (idle_soon(1000)) {
+	if (!any_sink_wanted() && !any_active()) {
 		ReplayReattach g{[this] { replay_attach_locked(); }};
 		replay_detach_locked(); // the probe counts free sessions with nothing of ours running
 		clean_apply_locked();
 	} else {
+		if (Sink *g = clean_sink(); g && !on)
+			clean_stop_locked(*g, "stopped", "switched off in Settings");
 		std::lock_guard<std::mutex> l(m_);
 		clean_pending_ = true;
-		clean_state_ = "pending";
-		clean_reason_ = std::string("switched ") + (on ? "on" : "off") +
-				" while a stream or recording runs: applied at the next start after they stop";
-		hlog::info("clean gameplay recording: switched %s; applied at the next idle start", on ? "on" : "off");
+		clean_state_ = on ? "pending" : "off";
+		clean_reason_ = on ? "switched on while a stream or recording runs: it is set up once they all stop"
+				   : "switched off: any clean recording stopped now; its encoder is removed once everything stops";
+		hlog::info("clean gameplay recording: switched %s while something runs", on ? "on" : "off");
 	}
 	std::lock_guard<std::mutex> l(m_);
 	return clean_json_locked();

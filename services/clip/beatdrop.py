@@ -1019,7 +1019,7 @@ NOT_STARTED = "not started"  # a child could not be started safely (no process j
 
 def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args, frame=None, style=None,
          seed_parts=(), live=on_air, audio_tracks=1, max_sec=None, lock_dir=None, cfg=None, measure=None, poll_sec=2.0,
-         render_json=None, write_render=None, profile=None, vertical=None, retake=None):
+         render_json=None, write_render=None, profile=None, vertical=None, retake=None, render_src=None, src_offset=0.0):
     """One BeatDrop montage, off air only, one heavy job at a time: the song (NCS library pick, else, D476, the
     Settings > Clips music folder or pack; none: status "skipped: no music", nothing written or swept),
     its song map, the plan (wd/beatdrop-plan.json; cut edges probed for brightness), the bed, the style's LUT and the
@@ -1047,6 +1047,9 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
     only, D476), its own new name, its own flash check: above the limit only the V file is dropped (res["v"]["reason"]).
     Both stay .part until both are measured. retake {"op", "piece"?, "plan" (the saved plan), "music" (its record)}:
     the same song again (no new pick, no song map) and retake() on the saved plan instead of a new plan.
+    D413 review H3: render_src (the clean gameplay recording) is what the H cut shows; `recording` (the H recording) still
+    plans (brightness probe, footage scan) and the plan stays in its time. src_offset: seconds added to each piece's
+    source times to find the same moment in render_src (clipper.pick_h_source, from the host's sync file).
     -> {"status" ("done" | "failed" | "stopped: on air" | "not started" | "skipped: no music"), "reason", "plan", "music" (the record for render.json),
         "returncode", "stderr", "file", "argv", "flash", "summary", "v" ({"file", "flash", "reason", "layout"} or None)}."""
     from clip_common import HeavyJobLock  # noqa: PLC0415
@@ -1070,7 +1073,7 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                 _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args, frame,
                              style, seed_parts, live, audio_tracks, max_sec, cfg, measure, poll_sec,
                              started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
-                             vertical=vertical, retake=retake)
+                             vertical=vertical, retake=retake, render_src=render_src, src_offset=src_offset)
                 if res["status"] == "failed" and str(res.get("reason") or "").startswith(REPLAN_REASON):
                     # R1 phase 6b (D455): the plan budgets flashes as the checker counts them, so this is a safety
                     # net; when it still fires (flashes in the footage), plan again with one flash per second fewer
@@ -1083,7 +1086,7 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                     _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                                  frame, style, seed_parts, live, audio_tracks, max_sec, tight, measure, poll_sec,
                                  started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
-                                 vertical=vertical, retake=retake)
+                                 vertical=vertical, retake=retake, render_src=render_src, src_offset=src_offset)
                     res["flashReplan"] = {"first": first,
                                           "budget": tight["flash"]["plannedTransitionsPerSec"]}
             except Exception as e:  # noqa: BLE001 - only the on-air stops are handled, the rest re-raised
@@ -1550,9 +1553,23 @@ def _v_plan(pl):
     return v
 
 
+def shift_src(pl, sec):
+    """D413 review H3: the plan as the H cut reads it from the clean gameplay recording: each piece's source times plus
+    `sec` (never before the file's start; the piece keeps its length). Slots, effects and log are the same objects as
+    pl's (the title pin writes into them). sec 0: pl itself."""
+    if not sec:
+        return pl
+    pl.setdefault("log", [])
+    out = []
+    for p in pl["pieces"]:
+        d = max(float(sec), -float(p["src"]["start"]))
+        out.append(dict(p, src=dict(p["src"], start=round(p["src"]["start"] + d, 4), end=round(p["src"]["end"] + d, 4))))
+    return dict(pl, pieces=out)
+
+
 def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args, frame, style,
                  seed_parts, live, audio_tracks, max_sec, cfg, measure, poll_sec, started=None, profile=None,
-                 vertical=None, retake=None):
+                 vertical=None, retake=None, render_src=None, src_offset=0.0):
     import hashlib  # noqa: PLC0415
     import json  # noqa: PLC0415
     import time  # noqa: PLC0415
@@ -1599,9 +1616,11 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         if not (retake and any(e.get("fn") == "hero-bw" for e in pl["effects"])):
             brand, player = bt.profile_names(profile or PROFILE_FILE, gid)
             bt.fill(pl, res["music"], brand, player, cfg, game)
-        bt.pin(pl, recording, ffmpeg, wd, frame, cfg, stop=on)
+        bt.pin(shift_src(pl, src_offset) if render_src else pl, render_src or recording, ffmpeg, wd, frame, cfg, stop=on)
         check()
     res["plan"] = pl
+    # D413 review H3: what the H cut reads (the clean gameplay recording at its own times), else the H recording
+    hsrc, hpl = (render_src, shift_src(pl, src_offset)) if render_src else (recording, pl)
     res["summary"] = summary(pl)
     # a new name per render (plan, music record and the time): render.json points at it once it is written
     pid = hashlib.sha1(json.dumps([pl, res["music"], time.time_ns()], sort_keys=True, default=str)
@@ -1628,15 +1647,15 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         vrealism = vx[0] if vx else None
         if style and style.get("colour") and not realism:
             import reel_style as rstyle  # noqa: PLC0415
-            ref = rstyle.clip_colour(recording, render_pieces(pl))
+            ref = rstyle.clip_colour(hsrc, render_pieces(hpl))
             lut = rstyle.LUT_FILE  # named first: a half-written LUT is removed too
             rstyle.write_lut(os.path.join(wd, lut), style["colour"], style["colour"]["strength"], ref)
         titles = bt.prepare(wd, pl, frame, cfg, game, stop=on) if titles_on else None
         if not on():
             # D476: the slowed pieces (ragdoll ramps first, then the calm slowed pieces) made smooth first
-            spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, recording, render_pieces(pl), frame, wd,
+            spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, hsrc, render_pieces(hpl), frame, wd,
                                                                    stop=on, tag="h-")
-            r = _render_smooth_run(pl, ffmpeg, recording, frame, encoder_args, audio_args, wav, name + ".part", wd,
+            r = _render_smooth_run(hpl, ffmpeg, hsrc, frame, encoder_args, audio_args, wav, name + ".part", wd,
                                    spans, res, "smoothSlowMotion", "argv", on, poll_sec, lut=lut,
                                    audio_tracks=audio_tracks, titles=titles, realism=realism)
             res["returncode"], res["stderr"] = r.returncode, (r.stderr or "")[-400:]

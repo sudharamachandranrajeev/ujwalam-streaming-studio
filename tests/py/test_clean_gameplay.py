@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(REPO, "services", "clip"))
 import clipper  # noqa: E402
 
 H = {"width": 1920, "height": 1080, "duration": 600.0}
+SYNC = {"kind": "ujwalam-clean-gameplay-sync", "offsetSec": 0.0}
 
 
 class CleanGameplayNames(unittest.TestCase):
@@ -38,13 +39,14 @@ class CleanGameplayNames(unittest.TestCase):
 
 
 class CleanGameplayPick(unittest.TestCase):
-    def pick(self, g_path, g_info):
-        return clipper.pick_h_source("/r/alpha-20261204-200000.mkv", H, g_path, g_info)
+    def pick(self, g_path, g_info, sync=SYNC, h=H):
+        return clipper.pick_h_source("/r/alpha-20261204-200000.mkv", h, g_path, g_info, sync)
 
     def test_prefers_the_clean_file_when_it_fits(self):
         p, s = self.pick("/r/alpha-g-20261204-200000.mkv", {"width": 1920, "height": 1080, "duration": 599.9})
         self.assertEqual(p, "/r/alpha-g-20261204-200000.mkv")
-        self.assertEqual(s, {"h": "clean", "file": "alpha-g-20261204-200000.mkv", "reason": "the game alone, no overlays"})
+        self.assertEqual(s, {"h": "clean", "file": "alpha-g-20261204-200000.mkv", "reason": "the game alone, no overlays",
+                             "offsetSec": 0.0})
 
     def test_falls_back_to_the_h_recording_with_the_reason(self):
         g = "/r/alpha-g-20261204-200000.mkv"
@@ -59,6 +61,49 @@ class CleanGameplayPick(unittest.TestCase):
             self.assertEqual(p, "/r/alpha-20261204-200000.mkv", why)
             self.assertEqual((s["h"], s["file"]), ("stream", "alpha-20261204-200000.mkv"))
             self.assertIn(why, s["reason"])
+        G = {"width": 1920, "height": 1080, "duration": 600.0}
+        for sync, why in [(None, "no time-base file"), (FileNotFoundError("x"), "no time-base file"),
+                          (dict(SYNC, offsetSec=3.5), "time base is +3.50 s"), (dict(SYNC, offsetSec=-1.5), "time base is -1.50 s")]:
+            p, s = self.pick(g, G, sync)
+            self.assertEqual(p, "/r/alpha-20261204-200000.mkv", why)
+            self.assertEqual((s["h"], s["file"]), ("stream", "alpha-20261204-200000.mkv"))
+            self.assertIn(why, s["reason"])
+
+    def test_offset_from_the_sync_file_and_the_start_times(self):
+        """review H3: the seconds to add to an H time = the host's measured gap + H's container start - G's; the clean
+        file must also cover the H recording shifted by it."""
+        g = "/r/alpha-g-20261204-200000.mkv"
+        p, s = self.pick(g, {"width": 1920, "height": 1080, "duration": 602.0, "start": 0.02},
+                         dict(SYNC, offsetSec=1.25), dict(H, start=0.05))
+        self.assertEqual((p, s["h"]), (g, "clean"))
+        self.assertAlmostEqual(s["offsetSec"], 1.28, places=4)
+        p, s = self.pick(g, {"width": 1920, "height": 1080, "duration": 599.0}, dict(SYNC, offsetSec=2.0))
+        self.assertEqual(s["h"], "stream", "599 s does not cover 600 s shifted by 2 s")
+        self.assertIn("is shorter", s["reason"])
+
+    def test_sync_file_next_to_the_clean_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = os.path.join(d, "alpha-g-20261204-200000.mkv")
+            self.assertEqual(clipper.g_sync_path(g), os.path.join(d, "alpha-g-20261204-200000.sync.json"))
+            self.assertIsInstance(clipper.read_g_sync(g), Exception, "missing")
+            with open(clipper.g_sync_path(g), "w", encoding="utf-8") as f:
+                f.write('{"kind": "other", "offsetSec": 1}')
+            self.assertIsInstance(clipper.read_g_sync(g), Exception, "not ours")
+            with open(clipper.g_sync_path(g), "w", encoding="utf-8") as f:
+                f.write('{"kind": "ujwalam-clean-gameplay-sync", "version": 1, "offsetSec": 0.75}')
+            self.assertEqual(clipper.read_g_sync(g)["offsetSec"], 0.75)
+
+    def test_shift_src_keeps_the_plan_in_h_time(self):
+        import beatdrop  # noqa: PLC0415
+        pl = {"pieces": [{"src": {"start": 0.2, "end": 1.2}, "speed": 1}, {"src": {"start": 10.0, "end": 11.5}}],
+              "slots": {"title": None}, "effects": []}
+        sh = beatdrop.shift_src(pl, 0.5)
+        self.assertEqual([p["src"] for p in sh["pieces"]], [{"start": 0.7, "end": 1.7}, {"start": 10.5, "end": 12.0}])
+        self.assertEqual(pl["pieces"][0]["src"], {"start": 0.2, "end": 1.2}, "the plan itself is unchanged")
+        self.assertIs(sh["slots"], pl["slots"]); self.assertIs(sh["log"], pl["log"])
+        neg = beatdrop.shift_src(pl, -0.5)
+        self.assertEqual(neg["pieces"][0]["src"], {"start": 0.0, "end": 1.0}, "never before the file start, same length")
+        self.assertIs(beatdrop.shift_src(pl, 0), pl)
 
     def test_same_shape_at_another_size_is_fine(self):
         p, s = self.pick("/r/alpha-g-20261204-200000.mkv", {"width": 2560, "height": 1440, "duration": 600.0})

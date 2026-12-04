@@ -293,6 +293,26 @@ describe('recordings with no clip job: their clips decide (user 2026-11-20: "Del
     assert.equal(r3.refused, 'live-or-recording'); assert.ok(existsSync(late));
   });
 
+  test('D413 review M5: a settled clean gameplay file with no H recording goes (with its sync file); a fresh one, one with an H, or one kept for labelling stays', async () => {
+    const w = world();
+    const orphan = rec(w.folder, 'alpha-g-20261103-200000.mkv', local(2026, 11, 3, 22, 0), 700); // no alpha-20261103-200000.*
+    const orphanSync = path.join(w.folder, 'alpha-g-20261103-200000.sync.json'); writeFileSync(orphanSync, '{}');
+    const orphanH = rec(w.folder, 'practice-g-20261106-200000.mkv', local(2026, 11, 6, 22, 0), 700); // practice-h-<ts> exists
+    rec(w.folder, 'practice-h-20261106-200000.mkv', local(2026, 11, 6, 22, 0), 700);
+    const fresh = rec(w.folder, 'alpha-g-20261107-200000.mkv', T - 60_000, 700); // still settling
+    const kept = rec(w.folder, 'solo-g-20261108-200000.mkv', local(2026, 11, 8, 22, 0), 700);
+    setKeep(w.dataDir, 'solo-g-20261108-200000', true);
+    const rows = dryRun({ dataDir: w.dataDir, folder: w.folder, clipsDirOf: w.clipsDirOf, nowMs: T });
+    assert.equal(rows.find((r) => r.file === orphan).action, 'delete');
+    assert.notEqual(rows.find((r) => r.file === orphanH)?.action, 'delete', 'its H is there: the H decides');
+    assert.ok(!rows.some((r) => r.file === fresh));
+    const r = await runRecordingCleanup({ dataDir: w.dataDir, folder: w.folder, flagOn: true, status: OFF_AIR, nowMs: T, clipsDirOf: w.clipsDirOf });
+    assert.ok(r.deleted.some((d) => d.file === orphan)); assert.ok(!existsSync(orphan)); assert.ok(!existsSync(orphanSync), 'its sync file goes with it');
+    assert.ok(existsSync(orphanH)); assert.ok(existsSync(fresh)); assert.ok(existsSync(kept), 'Keep for labelling still applies');
+    const log = readFileSync(path.join(w.dataDir, 'clips', DELETED_RECORDINGS_LOG), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(log.find((l) => l.file === orphan).reason, 'clean-gameplay-without-h');
+  });
+
   test('dry run lists what would go and what stays, with sizes and reasons, and changes nothing', () => {
     const w = world(); setKeep(w.dataDir, 'alpha-20261104-200000', true);
     const before = readdirSync(w.dataDir, { recursive: true }).sort();

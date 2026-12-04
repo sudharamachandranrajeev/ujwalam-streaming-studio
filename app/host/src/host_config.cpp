@@ -56,7 +56,7 @@ bool parse_host_config(const json::Value &doc, HostConfig &cfg, std::string &err
 	if (!only(doc, {"$comment", "replay", "hotkeys", "feedbackDir", "markersDir", "eventCore", "monitoringDevice", "audio", "audioHealth", "graphicsWatch", "cleanGameplay"}, "host config", err))
 		return false;
 	if (const json::Value *c = doc.find("cleanGameplay")) { // D413
-		if (!only(*c, {"on", "kbps"}, "cleanGameplay", err))
+		if (!only(*c, {"on", "kbps", "shed", "minFreeGb"}, "cleanGameplay", err))
 			return false;
 		const json::Value *on = c->find("on");
 		if (!on || !on->is_bool()) {
@@ -68,6 +68,28 @@ bool parse_host_config(const json::Value &doc, HostConfig &cfg, std::string &err
 			return false;
 		cfg.clean.on = on->as_bool();
 		cfg.clean.kbps = (uint32_t)k;
+		if (const json::Value *sh = c->find("shed")) { // review H4: load shedding (data/live/clean-gameplay.json)
+			if (!only(*sh, {"windowSec", "skippedFrames", "laggedFrames", "graceSec"}, "cleanGameplay.shed", err))
+				return false;
+			int64_t w = cfg.clean.shed_window_s, sk = cfg.clean.shed_skipped, lg = cfg.clean.shed_lagged,
+				gr = cfg.clean.shed_grace_s;
+			if (!int_in(sh->find("windowSec"), 1, 600, w, "cleanGameplay.shed.windowSec", err) ||
+			    !int_in(sh->find("skippedFrames"), 0, 100000, sk, "cleanGameplay.shed.skippedFrames", err) ||
+			    !int_in(sh->find("laggedFrames"), 0, 100000, lg, "cleanGameplay.shed.laggedFrames", err) ||
+			    !int_in(sh->find("graceSec"), 0, 600, gr, "cleanGameplay.shed.graceSec", err))
+				return false;
+			cfg.clean.shed_window_s = (uint32_t)w;
+			cfg.clean.shed_skipped = (uint32_t)sk;
+			cfg.clean.shed_lagged = (uint32_t)lg;
+			cfg.clean.shed_grace_s = (uint32_t)gr;
+		}
+		if (const json::Value *mf = c->find("minFreeGb")) { // review M5
+			if (!mf->is_number() || mf->as_double() < 0 || mf->as_double() > 100000) {
+				err = "cleanGameplay.minFreeGb must be a number 0..100000";
+				return false;
+			}
+			cfg.clean.min_free_gb = mf->as_double();
+		}
 	}
 	if (const json::Value *g = doc.find("graphicsWatch")) {
 		// Both required: the values come from the data file (data/live/host-watch.json), the host has none built in.

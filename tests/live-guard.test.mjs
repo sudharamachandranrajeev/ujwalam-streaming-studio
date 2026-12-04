@@ -258,3 +258,18 @@ test('guard report notes: Twitch bandwidth-test mode; Twitch/Kick without it are
   assert.deepEqual(r.notes, ['twitch: Twitch bandwidth-test mode (received by Twitch, not broadcast)', 'kick: public when live; the stream title is set by the user on the platform, not by Ujwalam']);
   assert.match(formatReport(r), /note: kick: public when live/);
 });
+test('D413 review H2: the clean gameplay track failing, stopping or going away never stops the test streams', () => {
+  const states = (t) => (t < 60_000 ? 'live' : t < 120_000 ? 'failed' : t < 180_000 ? 'stopped' : null);
+  const { g, t } = drive({ 'youtube-h': { fn: () => ({}) }, record: { kind: 'record', platform: 'local', fn: () => ({}) } }, {
+    minutes: 5,
+    statusAt: (t, sim) => {
+      const st = sim(t);
+      const s = states(t);
+      if (s) st.sinks.push({ id: 'record-clean', kind: 'record', clean: true, platform: 'local', state: s, retries: 0, lastCode: 0, totalFrames: 0, droppedFrames: 0, bytes: 0 });
+      return st;
+    },
+  });
+  assert.deepEqual(g.ended(), { reason: 'time-limit', code: 0, sink: null, detail: null });
+  assert.equal(t, 4000 + 5 * 60_000);
+  assert.ok(!g.report(t).sinks.some((s) => s.id === 'record-clean'), 'not tracked at all');
+});

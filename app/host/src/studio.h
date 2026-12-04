@@ -179,8 +179,9 @@ public:
 	// shared source itself, never a layer's effects wrapper, so no crop, effect or overlay reaches it. The caller
 	// releases it. nullptr and `why` (plain words) when the project has none. `layer` = that layer's id.
 	obs_source_t *game_source_ref(std::string &layer, std::string &why) const;
-	// true while the capture source of `layer` waits for its device (not connected), or the layer is gone.
-	bool game_source_waiting(const std::string &layer) const;
+	// D413 review L3: game_source_ref without waiting for the studio's lock (the record start path): -1 = the lock is
+	// busy, 0 = none (why), 1 = ref (a new reference), its layer and whether it waits for its device.
+	int game_source_try(obs_source_t *&ref, std::string &layer, bool &waiting, std::string &why) const;
 	// Audio health (D297 proposed; audio_health.h). no_data_ms: a source with no audio packet for this long is
 	// "missing" (0 = not configured: receiving is reported as null). recreate: the watchdog replaces a missing device
 	// audio source (a fresh libobs source, same type/settings/volume/mute/tracks/monitoring/sync offset/balance/flags/
@@ -275,6 +276,7 @@ public:
 	uint32_t rebuild_missing_files();
 
 private:
+	obs_source_t *game_source_locked(std::string &layer, bool &waiting, std::string &why) const; // m_ held
 	struct Meter;
 	struct Src { // one libobs source; shared by every item that shows it (H, V, duplicates)
 		obs_source_t *src = nullptr;

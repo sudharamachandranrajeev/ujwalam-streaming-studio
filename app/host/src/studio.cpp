@@ -3183,6 +3183,21 @@ obs_source_t *Studio::layer_source_ref(const std::string &layer_id, std::string 
 obs_source_t *Studio::game_source_ref(std::string &layer, std::string &why) const
 {
 	std::lock_guard<std::recursive_mutex> lk(m_);
+	bool waiting = true;
+	return game_source_locked(layer, waiting, why);
+}
+
+int Studio::game_source_try(obs_source_t *&ref, std::string &layer, bool &waiting, std::string &why) const
+{
+	std::unique_lock<std::recursive_mutex> lk(m_, std::try_to_lock);
+	if (!lk.owns_lock())
+		return -1;
+	ref = game_source_locked(layer, waiting, why);
+	return ref ? 1 : 0;
+}
+
+obs_source_t *Studio::game_source_locked(std::string &layer, bool &waiting, std::string &why) const
+{
 	if (format_ != "project-v1") {
 		why = "the loaded project is not a project v1 document (no capture card is known)";
 		return nullptr;
@@ -3204,21 +3219,12 @@ obs_source_t *Studio::game_source_ref(std::string &layer, std::string &why) cons
 				if (!ref)
 					continue;
 				layer = l.src->owner;
+				waiting = l.src->waiting;
 				return ref;
 			}
 		}
 	why = "the project has no capture card layer";
 	return nullptr;
-}
-
-bool Studio::game_source_waiting(const std::string &layer) const
-{
-	std::lock_guard<std::recursive_mutex> lk(m_);
-	for (auto &s : scenes_)
-		for (auto &l : s.layers)
-			if (l.src && l.src->owner == layer && l.dup_of.empty())
-				return l.src->waiting;
-	return true;
 }
 
 int Studio::audio_peak_db(const std::string &audio_id, float &peak_db) const

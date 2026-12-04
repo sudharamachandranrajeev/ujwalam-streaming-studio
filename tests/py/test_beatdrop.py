@@ -1494,6 +1494,30 @@ class RenderedMontageTests(unittest.TestCase):
         with open(os.path.join(self.wd, "beatdrop-luma.json"), encoding="utf-8") as f:
             self.assertGreater(len(json.load(f)["values"]), 10, "cut edges probed and cached")
 
+    def test_clean_source_with_its_time_offset(self):
+        """D413 review L7/H3: the H cut read from a clean gameplay file whose time base is 0.5 s later than the H
+        recording's (the same footage with 0.5 s more at its start): the plan stays in H time, the render reads the
+        clean file at H time + 0.5 s, and the kills still land on the beats within one frame."""
+        off = 0.5
+        clean = os.path.join(self.tmp, "rec-g.mkv")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", self.rec, "-vf",
+                            f"tpad=start_duration={off}:start_mode=clone", "-af", f"adelay={int(off * 1000)}:all=1",
+                            "-c:v", "ffv1", "-c:a", "pcm_s16le", clean], capture_output=True, text=True, creationflags=NOWIN)
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        res = self._make(os.path.join(self.tmp, "clean"), live=lambda: False, render_src=clean, src_offset=off)
+        self.assertEqual(res["status"], "done", res["reason"])
+        argv = " ".join(map(str, res["argv"] or []))
+        self.assertIn("rec-g.mkv", argv, "the H cut reads the clean file")
+        self.assertNotIn(os.path.basename(self.rec) + " ", argv + " ")
+        pl = res["plan"]
+        on = green_onsets(os.path.join(self.tmp, "clean", res["file"]))
+        beats = [b - pl["songStart"] for b in TRUE_BEATS]
+        err = [min(abs(t - b) for b in beats) for t in on]
+        share = sum(1 for e in err if e <= 1 / 60 + 1e-3) / max(1, len(on))
+        print(f"D413 clean source: {len(on)} kills, {100 * share:.1f} % within one frame of a beat at offset {off} s")
+        self.assertGreaterEqual(len(on), 20)
+        self.assertGreaterEqual(share, 0.80)
+
     def _make(self, wd, **kw):
         import beatdrop  # noqa: PLC0415
         import clip_render as rnd  # noqa: PLC0415

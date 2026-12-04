@@ -448,13 +448,36 @@ def g_recording(h_path, given=None):
 
 
 CLEAN_MIN_COVER_SEC = 2.0  # the clean file may end this much before the H file (it stops right after it)
+# D413 review H3: the time-base gap the clean file may have (H joins the running stream encoder at its next keyframe,
+# up to one 2 s GOP late; the clean file starts right after H). Outside it the H recording is used.
+CLEAN_OFFSET_RANGE = (-1.0, 3.0)
+SYNC_KIND = "ujwalam-clean-gameplay-sync"
 
 
-def pick_h_source(h_path, h_info, g_path, g_info):
+def g_sync_path(g_path):
+    """D413 review H3: the host's time-base file of a clean gameplay recording (<g stem>.sync.json)."""
+    return os.path.splitext(g_path)[0] + ".sync.json" if g_path else None
+
+
+def read_g_sync(g_path):
+    """The host's sync file of g_path as a dict, or an Exception (missing, unreadable, not ours)."""
+    try:
+        with open(g_sync_path(g_path), encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict) or d.get("kind") != SYNC_KIND or not isinstance(d.get("offsetSec"), (int, float)):
+            raise ValueError("not a clean gameplay sync file")
+        return d
+    except Exception as e:  # noqa: BLE001 - no usable sync file only means the H recording is used
+        return e
+
+
+def pick_h_source(h_path, h_info, g_path, g_info, sync=None):
     """D413: the H footage a montage cuts from: the clean gameplay file when it is there and fits (video, the H
-    recording's shape, and it runs as long as the H recording, so the moments' times hold), else the H recording.
-    g_info: media_info() of g_path, or an Exception when it could not be read. Pure.
-    -> (path, {"h": "clean" | "stream", "file": basename, "reason": plain words})."""
+    recording's shape, a measured time base, and it covers the H recording, so the moments' times hold), else the H
+    recording. g_info: media_info() of g_path, or an Exception when it could not be read. sync: read_g_sync(g_path)
+    (review H3: the host's measured time bases; missing or outside CLEAN_OFFSET_RANGE = the H recording). Pure.
+    -> (path, {"h": "clean" | "stream", "file": basename, "reason": plain words, "offsetSec": the seconds to add to an
+    H time (as ffmpeg -ss counts it) to find the same moment in the clean file (clean only)})."""
     def stream(why):
         return h_path, {"h": "stream", "file": os.path.basename(h_path), "reason": why}
     if not g_path:
@@ -466,10 +489,19 @@ def pick_h_source(h_path, h_info, g_path, g_info):
     hw, hh = h_info.get("width") or 0, h_info.get("height") or 0
     if hw and hh and abs(g_info["width"] / g_info["height"] - hw / hh) > 0.01:
         return stream(f"the clean gameplay recording is {g_info['width']}x{g_info['height']}, the H recording {hw}x{hh}")
-    if (g_info.get("duration") or 0) < (h_info.get("duration") or 0) - CLEAN_MIN_COVER_SEC:
+    if not isinstance(sync, dict):
+        return stream(f"the clean gameplay recording has no time-base file ({sync})"[:200])
+    # file times as ffmpeg counts them start at each file's own start time
+    off = float(sync["offsetSec"]) + float(h_info.get("start") or 0.0) - float(g_info.get("start") or 0.0)
+    lo, hi = CLEAN_OFFSET_RANGE
+    if not lo <= off <= hi:
+        return stream(f"the clean gameplay recording's time base is {off:+.2f} s from the H recording's "
+                      f"(usable {lo:+.0f}..{hi:+.0f} s)")
+    if (g_info.get("duration") or 0) < (h_info.get("duration") or 0) + off - CLEAN_MIN_COVER_SEC:
         return stream(f"the clean gameplay recording is shorter ({g_info.get('duration') or 0:.1f} s) than the H "
-                      f"recording ({h_info.get('duration') or 0:.1f} s)")
-    return g_path, {"h": "clean", "file": os.path.basename(g_path), "reason": "the game alone, no overlays"}
+                      f"recording ({h_info.get('duration') or 0:.1f} s, {off:+.2f} s apart)")
+    return g_path, {"h": "clean", "file": os.path.basename(g_path), "reason": "the game alone, no overlays",
+                    "offsetSec": round(off, 4)}
 
 
 # ---------------------------------------------------------------- no repeated footage (6h D1+D2, D466)
@@ -2726,8 +2758,9 @@ def cmd_beatdrop(a):
     vframe = None
     if a.width and a.height:  # a smaller test frame: the V frame is the same size turned upright
         vframe = {"width": max(2, int(a.width) * 9 // 16 // 2 * 2), "height": int(a.width) // 2 * 2}
-    # D413: the H cut prefers the clean gameplay recording (same start and time base, no overlays or face cam); else
-    # the H recording. The moments, the ledger and render.json "recording" stay keyed by the H recording.
+    # D413: the H cut prefers the clean gameplay recording (no overlays or face cam; its time base measured by the host,
+    # review H3); else the H recording. The H recording still plans (brightness, footage scan); the moments, the plan,
+    # the ledger and render.json "recording" stay in its time.
     grec = g_recording(a.recording, a.g_recording)
     ginfo = None
     if grec:
@@ -2735,9 +2768,7 @@ def cmd_beatdrop(a):
             ginfo = media_info(ffprobe, grec)
         except Exception as e:  # noqa: BLE001 - an unreadable clean file only means the H recording is used
             ginfo = e
-    hsrc, hsource = pick_h_source(a.recording, info, grec, ginfo)
-    if hsrc != a.recording:
-        info = ginfo
+    hsrc, hsource = pick_h_source(a.recording, info, grec, ginfo, read_g_sync(grec) if grec else None)
     eprint(f"beatdrop B1: H footage from the {'clean gameplay' if hsource['h'] == 'clean' else 'H'} recording "
            f"{hsource['file']} ({hsource['reason']})")
     vrec = v_recording(a.recording, a.v_recording)
@@ -2806,10 +2837,11 @@ def cmd_beatdrop(a):
     bview = _footage_view(a, "beatdrop")
     if bview is not None:
         cfg = dict(cfg, footage=fl.beatdrop_view(bview, os.path.basename(a.recording), bw0, fl.load_config()))
-    res = bd.make(hsrc, mdoc, wd, data_dir, ffmpeg, rnd.ENCODERS[encoder], rnd.AUDIO, frame=frame, style=style,
+    res = bd.make(a.recording, mdoc, wd, data_dir, ffmpeg, rnd.ENCODERS[encoder], rnd.AUDIO, frame=frame, style=style,
                   seed_parts=(os.path.basename(a.recording), "beatdrop"), audio_tracks=1 if info["has_audio"] else 0,
                   max_sec=a.max_sec, render_json=render_path, write_render=write_render, profile=a.profile,
-                  vertical=vertical, retake=retake, cfg=cfg if bview is not None else None)
+                  vertical=vertical, retake=retake, cfg=cfg if bview is not None else None,
+                  render_src=hsrc if hsource["h"] == "clean" else None, src_offset=hsource.get("offsetSec") or 0.0)
     if res["status"] == bd.STOPPED_ON_AIR:  # nothing written to render.json: the job runs again once off air
         eprint(f"beatdrop B1: {bd.STOPPED_ON_AIR} ({res['reason']})")
         return EXIT_ON_AIR

@@ -52,6 +52,11 @@ test('active sinks: starting, live and retrying count; idle, stopping, stopped, 
   assert.deepEqual(activeSinks({ sinks: 'bad' }, 'stream'), []);
 });
 
+test('D413 review H1: a resume never names the clean gameplay track (the host pairs it with its H recording when it may)', () => {
+  const o = { sinks: [{ id: 'rec-h', kind: 'record', state: 'live' }, { id: 'record-clean', kind: 'record', clean: true, follows: 'rec-h', state: 'live' }, { id: 'rec-v', kind: 'record', state: 'live' }] };
+  assert.deepEqual(activeSinks(o, 'record'), ['rec-h', 'rec-v']);
+});
+
 function runLauncher(extra, env, until) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), '--alpha', '--mock', '--no-open', '--stop-on-stdin', ...extra], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });

@@ -1,6 +1,13 @@
 # D413 item 1: clean gameplay recording (2026-12-04)
 
-Result: PASS (headless loopback and unit tests). Real stream use: UNVERIFIED (awaiting live test).
+Result: PASS (headless loopback and unit tests), after the independent review's fixes (H1-H4, M1-M5, L1-L5, L7;
+section "Review fixes" below). Real stream use: UNVERIFIED (awaiting live test).
+
+Correction: the first version of this file said the clean file "starts within 8 ms of H", "never affects streams"
+and "stops with H". The 8 ms was the gap between the two start signals, not the files' timestamps; on air the H file
+starts up to one GOP later than the clean file (measured below: 0.57 s). The clean recording is a fourth NVENC encode
+next to the live rungs, so it can load the GPU; it is now shed when the live encoders skip frames. It now also stops
+on its own for the reasons listed under "Stops".
 
 What it is: while the H recording runs, the capture card alone (no overlays, no face cam, its full frame fitted into
 the H canvas size) is recorded to `<H base>-g-<stamp>.mkv` next to it. Setting: Settings > Clips "Also record the game
@@ -10,19 +17,41 @@ says which file was used. V cuts are unchanged.
 ## Design
 
 - Graph: compositor (canvas H, canvas V, and a private canvas G) -> rungs -> sinks. Canvas G holds one private scene
-  with the capture-card layer's shared source, fitted (scale inner) to the H canvas size. Rung `clean` (canvas G,
-  NVENC h264 CBR, `data/live/clean-gameplay.json` kbps, keyframe every 2 s) feeds one record sink `record-clean`,
-  which uses the shared AAC encoder (audio encoded once). The sink does not own an encoder.
+  with the capture-card layer's source, fitted (scale inner) to the H canvas size. Rung `clean` (canvas G, NVENC h264
+  CBR, `data/live/clean-gameplay.json` kbps, keyframe every 2 s) feeds one record sink `record-clean`, which uses the
+  shared AAC encoder (audio encoded once). The sink does not own an encoder. Canvas G exists while the clean track is
+  set up, but its channel holds the scene only while the clean recording runs (idle it draws nothing).
 - Budget: the output build probes the plan's NVENC sessions plus one, at runtime (no hard-coded limit). Fewer than
   the plan needs: the existing refusal. The plan fits but no extra session, or no NVENC: the clean track is skipped,
   with the reason in `outputs.status` `clean` and in the configure warnings. The plan's rungs and sinks are unchanged.
-- Start and stop: `record-clean` follows the H record sink. `outputs.start` of the H sink starts both side by side
-  (one file stamp, the two `obs_output_start` calls on two threads, joined before returning). If H did not start, the
-  clean sink is stopped again. It never starts alone, and not while the card is unplugged. It stops with H.
-- Switch: RPC `outputs.clean {on}` (the server sends it after Settings is saved). Applied at once when idle, else at
-  the next start from idle (`pending`).
+- Start (review fix): `record-clean` follows the H record sink. The H recording starts first; the clean recording
+  starts right after it with the same file stamp, only if H started and the clean track may start: switched on, not
+  shed in this on-air period, enough free disk, the project's current capture-card source (looked up again at every
+  start, the studio lock only tried so H is never held up), and the card connected. Otherwise it is skipped and H and
+  V start as usual.
+- Own state (review fix): the clean sink is never a failed record sink. `outputs.status` `clean.run` is `idle`,
+  `recording`, `stopped`, `skipped`, `failed` or `shed`, with `clean.runReason`. The live-test guard ignores clean
+  sinks, and a crash resume never names `record-clean` (the host pairs it with H when it may).
+- Sync (review fix): the two files do not share a time base. When a stream or the replay buffer already runs the H
+  rung's encoder, the H recording joins it at its next keyframe (up to one 2 s GOP late), while the clean recording
+  starts a fresh encoder. The host times the first video packet of each file (libobs packet callback: system time and
+  file timestamp) and writes `<G stem>.sync.json` (`offsetSec`: the H file at time t shows the clean file's t +
+  offsetSec). The clip maker adds the two container start times, uses the clean file only when the sync file is there
+  and the gap is within -1..+3 s, and BeatDrop renders the H cut from the clean file at the shifted times while the plan,
+  the brightness probe, the footage scan, the V cut and the ledger stay on the H recording.
+- Stops (review fix): with its H recording (asked, or H stopping on its own); at once when switched off while
+  recording; when its capture-card layer is removed (the source and its device are let go); and it is shed when the
+  live encoders skip frames or the compositor lags (`shed` in the data file: 6 skipped or 12 lagged frames in 10 s,
+  3 s grace; proposed values, not tuned on a stream) or when free space on the recordings drive drops below
+  `minFreeGb` (44 GB, the agreed readiness warning). Each stop is logged with its reason. A shed clean track starts
+  again only after everything has stopped.
+- Switch: RPC `outputs.clean {on}` (the server sends it after Settings is saved). The same value changes nothing.
+  Idle: applied at once. While something runs: off stops the clean recording at once and its encoder and canvas go
+  once everything stops; on is set up once everything stops (the supervisor applies it at idle, never inside a start,
+  so Go Live is not slowed).
 - Cleanup: "Delete clipped recordings" deletes a session's `-g-` file once its H file is deleted as clipped and
-  reviewed. A `-g-` file is never treated as an H session.
+  reviewed, and a settled `-g-` file whose H recording is gone; each time with its `.sync.json`. Same gates (Keep for
+  labelling, live state, in use, inside the recordings folder). A `-g-` file is never treated as an H session.
 
 ## Commands and results
 
@@ -36,6 +65,7 @@ $env:CMAKE_BUILD_PARALLEL_LEVEL='4'; cmd /c "start /belownormal /b /wait node ap
 built ...\out\host\build\ujwalam-host.exe
 ```
 
+First run, before the review (kept for the record; its "start gap" line is the start-signal gap, not file sync).
 Headless loopback test (H 1280x720@30, V 720x1280, a test capture card windowed in H under a magenta overlay band):
 
 ```
@@ -89,10 +119,96 @@ stray-mocks). The `test` step had 4 failures:
 - 1 was `tests/posting-e2e.test.mjs` "nothing is sent to Instagram while a stream is live". It does not touch this
   change, and it passes when run alone. It is timing under the full parallel run (UNVERIFIED cause).
 
+## Review fixes (2026-12-04)
+
+| Finding | Fix | Test |
+|---|---|---|
+| H1 resume names record-clean | `activeSinks` skips clean sinks; `select()` ignores a missing `record-clean` | crash-recovery unit test; host "budget" test starts `{sinks: [rec-h, rec-v, record-clean]}` with the clean track skipped |
+| H2 a clean failure stops test streams | clean sink never `failed` (own `clean.run`); live guard skips `clean: true` | live-guard unit test (clean live, failed, stopped, gone: the test runs to its time limit); host "unplugged" test |
+| H3 sync | first-packet timing per file, `<G stem>.sync.json`, clip maker offset with fallback, BeatDrop renders from the clean file at shifted times | host tests 1 and 7 (content check below); `test_clean_gameplay.py`; L7 BeatDrop render |
+| H4 load, switch off | off while recording stops it at once; shedding on skipped/lagged frames | host "switch" and "shedding" tests |
+| M1 removed layer | the source's `remove` signal stops the clean recording and releases the source; looked up again at each start | host "removed card layer" test |
+| M2 H stops on its own | its clean follower is stopped | code path in `on_stop` (not forced in a test: UNVERIFIED by test) |
+| M3 no-op, no apply in start | same value returns at once; pending applied by the supervisor at idle | host "switch" test |
+| M4 start checks the switch | `clean_may_start_locked` | host "switch" and "shedding" tests |
+| M5 disk | `minFreeGb` 44 (readiness `warnBelowGB`): no start below it, shed during; cleanup orphan rule | host "shedding" test; `recording-cleanup.test.mjs` orphan test |
+| L1 order, exception safety | sequential start: H, then the clean sink with `want` set only once H started | host tests |
+| L2 file-name clash | the clean track is skipped with the reason | code path (UNVERIFIED by test) |
+| L3 Studio lock | `Studio::game_source_try` (try-lock, 10 x 5 ms, then skip) | host tests |
+| L4 canvas G idle | channel 0 set only while the clean recording runs | code path; idle GPU cost not measured (UNVERIFIED) |
+| L5 audio | known limit, below | - |
+| L7 BeatDrop clean path | `RenderedMontageTests.test_clean_source_with_its_time_offset` | below |
+
+Checks before GPU work, each time: `live-check: off air`; no process under `%LOCALAPPDATA%\Ujwalam`.
+
+Host test, after the fixes (rebuilt host, BelowNormal, 4 jobs):
+
+```
+$env:UJWALAM_HEADLESS='1'; node --test --test-timeout=600000 app/host/tests/host-clean-gameplay.test.mjs
+probe: {"codec":"h264","encoderId":"obs_nvenc_h264_tex","requested":3,"available":true,"started":3,...}
+sync: offsetSec -0.0333 (with start times -0.0333 s); the colour change at H 2.6330 s, clean 2.6000 s: predicted within 0.01 frames (with no offset: -0.99 frames)
+✔ H + V + clean: the clean file is the capture card alone, 16:9 at the canvas size, same stamp, starts with H
+✔ budget: no free NVENC session or no NVENC = no clean track, with the reason; H and V record as before
+✔ the switch: off while idle removes it at once; off while recording stops it at once and removes it once idle
+✔ shedding: skipped encoder frames or low disk stop the clean recording alone; low disk at the start skips it
+✔ a removed card layer stops the clean recording; a re-added one records again
+✔ the card unplugged at the start: the clean track does not start, H and V do; no capture-card layer = no clean track
+sync: offsetSec 0.5667 (with start times 0.5667 s); the colour change at H 2.4330 s, clean 3.0000 s: predicted within 0.01 frames (with no offset: 17.01 frames)
+✔ on air: H joins the running stream encoder; the sync file still predicts the clean times within a frame
+ℹ tests 7  ℹ pass 7  ℹ fail 0
+```
+
+How sync is checked: while recording, the test capture card changes from green to red (`devices.testSet {colour}`,
+test hooks only). The first red frame is found in the H file (the game window) and in the clean file, as ffmpeg
+`-ss` counts time. The sync file's offset plus the two container start times predicts the clean time from the H time
+within 0.01 frames in both runs. Off air (fresh encoders) the files are 1 frame apart. On air (a stream to an ffmpeg
+RTMP listener on 127.0.0.1 and the replay buffer running, recording started 1.3 s later) H starts 0.57 s (17 frames)
+after the clean file: without the sync file a montage would be 17 frames off.
+
+The on-air shedding thresholds and the low-disk path are driven with `outputs.cleanTestLoad` (test hooks only):
+1000 extra skipped frames stop the clean recording (`clean.run` "shed", reason "the stream and
+recording encoders skipped 1000 frames in N s: stopped to protect the stream"), H and V stay live; 10 GB free stops
+it, and at the start skips it.
+
+BeatDrop on synthetic footage (L7): the same recording with 0.5 s more at its start stands in for the clean file.
+
+```
+cd tests/py; ..\..\.venv\Scripts\python.exe -m unittest -v test_beatdrop.RenderedMontageTests
+D413 clean source: 48 kills, 100.0 % within one frame of a beat at offset 0.5 s
+Ran 15 tests in 834.456s  OK
+```
+
+Unit tests:
+
+```
+node --test tests/clean-gameplay.test.mjs tests/recording-cleanup.test.mjs tests/live-guard.test.mjs tests/studio-ui-crash-recovery.test.mjs tests/record-clips.test.mjs tests/studio-ui-alpha.test.mjs tests/package-alpha.test.mjs app/host/tests/host-api.test.mjs
+ℹ tests 169  ℹ pass 168  ℹ fail 0
+python -I -m unittest discover -s tests/py -t tests/py -p "test_clean_gameplay.py"
+Ran 8 tests  OK
+```
+
+Full CI after the fixes (`npm run ci`, BelowNormal, off air, studio not open): 16/17 steps passed (build, lint,
+build-host, build-studio, build-setup, bench, test, test-py, test-ocr, the validators, private-scan, legacy-verify,
+test-capture, stray-mocks). `test-host` failed in 3 tests of `app/host/tests/host-browser.test.mjs` ("outputs are
+active: stop them before loading a project", after the overlay-restart test that records). That file passes alone
+(10/10), and the step passes when rerun on its own (`node tools/ci.mjs --only test-host`: PASS, 467.8 s). It runs
+next to `test-capture` in the full CI; the cause is UNVERIFIED (timing under load is likely; this host plan has no
+clean track, so the new code there is only the supervisor's idle check).
+
+## Known limits
+
+- L5: the clean file carries the full stream audio mix (mic, music, alerts, TTS), not game audio only: audio is
+  encoded once and shared. BeatDrop uses its own music bed, so this matters only for a montage that would use game
+  sound from the clean file.
+- Only BeatDrop's H cut uses the clean file. The full frame of the card is fitted into the H canvas; it does not copy
+  the H layer's crop or position.
+- The shedding thresholds are proposed, not tuned on a real stream.
+
 ## Not checked
 
 - UNVERIFIED: real stream use (a real capture card, a full live session with three stream rungs plus the clean rung).
 - UNVERIFIED: NVENC throughput with a fourth encode next to the live rungs on the RTX 4050. The probe checks only the
-  session count, not encoder load.
+  session count, not encoder load; the shedding stops the clean recording when the live encoders skip frames.
+- UNVERIFIED: canvas G's idle GPU cost with its channel cleared (not measured).
 - UNVERIFIED: real-game disk use per hour.
 - The clean file fits the card's full frame into the H canvas. It does not copy the H layer's crop or position.

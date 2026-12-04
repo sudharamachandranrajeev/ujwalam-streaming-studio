@@ -204,9 +204,11 @@ export function restartPolicy({ max = HOST_RESTART_MAX, windowMs = HOST_RESTART_
   };
 }
 
-/** Sink ids of one kind ('record' | 'stream') that were running in an outputs.status result (pure; tested). */
+/** Sink ids of one kind ('record' | 'stream') that were running in an outputs.status result (pure; tested). D413 review
+ *  H1: never the clean gameplay track (clean: true): the host starts it with its H recording when it may, and a
+ *  restarted host may have skipped it (no NVENC session after a driver reset, no capture-card layer). */
 export function activeSinks(outputs, kind) {
-  return (Array.isArray(outputs?.sinks) ? outputs.sinks : []).filter((s) => s.kind === kind && ACTIVE_STATES.has(s.state)).map((s) => s.id).filter((id) => typeof id === 'string');
+  return (Array.isArray(outputs?.sinks) ? outputs.sinks : []).filter((s) => s.kind === kind && s.clean !== true && ACTIVE_STATES.has(s.state)).map((s) => s.id).filter((id) => typeof id === 'string');
 }
 
 const exitText = (code, signal) => (signal ? `signal ${signal}` : `code ${code}${code > 255 ? ` (0x${(code >>> 0).toString(16).toUpperCase()})` : ''}`);

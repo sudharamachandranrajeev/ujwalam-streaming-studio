@@ -5,10 +5,16 @@
 //     stops all three;
 //   - the clean file is <H base>-g-<the H file's stamp>.mkv, 16:9 at the H canvas size, H.264 + one AAC track, and shows
 //     the capture card alone over the whole frame (an overlay band and the background seen in the H file are absent);
-//   - it starts within a frame or two of the H file (liveForMs of both sinks in one status answer) and runs as long;
+//   - sync (review H3): the host writes <G stem>.sync.json with the two files' measured time bases; a colour change of
+//     the capture card is found in both files at the times the sync file predicts (within a frame), also when H joins
+//     the stream's already running encoder (stream + replay buffer on air before record.start);
 //   - the encoder budget: with a probe answer of no free session (or no NVENC) the clean track is skipped with the
-//     reason, and the H and V recordings run as before; switched off while idle it is gone; switched while recording it
-//     waits for the next start; no capture-card layer = no clean track;
+//     reason, and the H and V recordings run as before; a resume that names record-clean still starts (review H1);
+//   - the switch (review H4/M3): off while idle removes it at once; off while recording stops the clean recording at
+//     once (H and V go on) and removes it once everything stops; on while idle sets it up at once;
+//   - shedding (review H4/M5): skipped encoder frames or low disk stop the clean recording alone (clean.run "shed"),
+//     low disk at the start skips it; a removed card layer stops it (review M1) and a re-added one records again;
+//   - the card unplugged at the start: not started, sink "stopped" (never "failed", review H2), clean.run "skipped";
 //   - its bytes per hour are measured (test pattern content: a flat colour, so a lower bound; the CBR budget is in
 //     data/live/clean-gameplay.json).
 // The capture card is the host's test source (--test-hooks: devices.testSet + ujw_test_capture, 64 x 36 green frames);
@@ -16,8 +22,8 @@
 //   node --test app/host/tests/host-clean-gameplay.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { launchHost, stopHost } from '../lib/launch.mjs';
 import { loadIntoHost } from '../lib/project.mjs';
@@ -26,6 +32,7 @@ import { probe } from '../lib/ffprobe.mjs';
 
 const OUT = path.join(REPO_ROOT, 'out', 'host', 'tests');
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+const FFPROBE = process.env.FFPROBE || 'ffprobe';
 const HEADLESS = { UJWALAM_HEADLESS: '1' };
 const KBPS = 10000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -83,8 +90,9 @@ async function configure() {
     }
   }
 }
-async function recordFor(ms) {
-  await c.call('record.start', {});
+const idle = () => until(async () => (await status()).sinks.every((s) => !['starting', 'live', 'stopping', 'retrying'].includes(s.state)), 'everything stopped');
+async function recordFor(ms, params = {}) {
+  await c.call('record.start', params);
   const ids = (await status()).sinks.filter((s) => s.kind === 'record' && s.state !== 'failed').map((s) => s.id);
   await until(async () => { const st = await status(); return ids.every((id) => st.sinks.find((s) => s.id === id).state === 'live'); }, 'recordings live');
   const live = await status();
@@ -105,6 +113,42 @@ function frame(file, t) {
   return (x, y) => px[y * 32 + x];
 }
 const green = ([r, g, b]) => g > 150 && r < 90 && b < 90;
+const red = ([r, g, b]) => r > 150 && g < 90 && b < 90;
+const RED = 0xFF0000; const GREEN = 0x00B000;
+/** -ss time (seconds from the container start, as ffmpeg and the clip maker count) of the first frame whose pixel
+ *  (x, y) of a 32 x 18 scale passes test, or null. */
+function firstFrameAt(file, x, y, test) {
+  const pr = spawnSync(FFPROBE, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', file],
+    { maxBuffer: 1 << 26, windowsHide: true });
+  assert.equal(pr.status, 0, String(pr.stderr));
+  const j = JSON.parse(pr.stdout);
+  const times = j.frames.map((f) => Number(f.best_effort_timestamp_time)); const start = Number(j.format.start_time || 0);
+  const r = spawnSync(FFMPEG, ['-v', 'error', '-i', file, '-map', '0:v:0', '-vf', 'scale=32:18:flags=area', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+    { maxBuffer: 1 << 28, windowsHide: true });
+  assert.equal(r.status, 0, String(r.stderr));
+  const fsz = 32 * 18 * 3;
+  assert.equal(r.stdout.length / fsz, times.length, 'one decoded frame per probed frame');
+  for (let i = 0; i < times.length; i++) {
+    const o = i * fsz + (y * 32 + x) * 3;
+    if (test([r.stdout[o], r.stdout[o + 1], r.stdout[o + 2]])) return { t: times[i] - start, start };
+  }
+  return null;
+}
+/** The colour change in the H file (the game window, 16,10) and the clean file (the whole frame, 16,9), against the
+ *  sync file: the clean time = the H time + offsetSec + H start - G start. -> { off, errFrames, naiveFrames }. */
+function checkSync(fh, fg, syncFile) {
+  assert.ok(syncFile && existsSync(syncFile), `sync file ${syncFile}`);
+  const sync = JSON.parse(readFileSync(syncFile, 'utf8'));
+  assert.equal(sync.kind, 'ujwalam-clean-gameplay-sync');
+  assert.deepEqual([sync.h.file, sync.g.file], [path.basename(fh), path.basename(fg)]);
+  const th = firstFrameAt(fh, 16, 10, red); const tg = firstFrameAt(fg, 16, 9, red);
+  assert.ok(th && tg, 'the colour change is in both files');
+  const off = sync.offsetSec + th.start - tg.start;
+  const errFrames = (tg.t - (th.t + off)) * FPS; const naiveFrames = (tg.t - th.t) * FPS;
+  console.log(`sync: offsetSec ${sync.offsetSec.toFixed(4)} (with start times ${off.toFixed(4)} s); the colour change at H ${th.t.toFixed(4)} s, clean ${tg.t.toFixed(4)} s: predicted within ${errFrames.toFixed(2)} frames (with no offset: ${naiveFrames.toFixed(2)} frames)`);
+  assert.ok(Math.abs(errFrames) <= 1.01, `the sync file predicts the clean time within a frame (${errFrames.toFixed(2)} frames)`);
+  return { off, errFrames, naiveFrames };
+}
 const magenta = ([r, g, b]) => r > 150 && b > 150 && g < 90;
 
 before(async () => {
@@ -137,11 +181,17 @@ test('H + V + clean: the clean file is the capture card alone, 16:9 at the canva
   assert.ok(!(conf.warnings ?? []).some((w) => /clean/.test(w)), 'no clean warning');
   assert.equal(st.rungs.length, 3, 'one more rung than the plan: H, V, clean');
 
-  const { live, before } = await recordFor(6000);
-  const [lh, lg] = ['rec-h', 'record-clean'].map((id) => live.sinks.find((s) => s.id === id));
-  const gapMs = lh.liveForMs - lg.liveForMs;
-  console.log(`start gap H -> clean: ${gapMs} ms (${(gapMs / (1000 / FPS)).toFixed(2)} frames at ${FPS} fps)`);
-  assert.ok(Math.abs(gapMs) <= 2 * 1000 / FPS, `clean starts within two frames of H (${gapMs} ms)`);
+  await c.call('record.start', {});
+  await until(async () => (await status()).sinks.every((s) => s.state === 'live'), 'recordings live');
+  await sleep(2500);
+  await c.call('devices.testSet', { colour: RED });
+  await sleep(3500);
+  const mid = await status();
+  await c.call('record.stop', {});
+  await idle();
+  await c.call('devices.testSet', { colour: GREEN });
+  assert.equal(mid.clean.run, 'recording', JSON.stringify(mid.clean));
+  assert.equal(typeof mid.clean.offsetSec, 'number', 'the time bases are measured');
 
   const end = await status();
   const fh = end.sinks.find((s) => s.id === 'rec-h').path; const fv = end.sinks.find((s) => s.id === 'rec-v').path;
@@ -160,8 +210,11 @@ test('H + V + clean: the clean file is the capture card alone, 16:9 at the canva
   console.log(`durations: H ${dh.toFixed(3)} s, clean ${dg.toFixed(3)} s`);
   assert.ok(Math.abs(dh - dg) <= 3 / FPS + 0.1, `same length (H ${dh}, clean ${dg})`);
 
+  checkSync(fh, fg, end.clean.syncFile);
+  assert.equal(end.clean.run, 'stopped');
+
   // pixels: the clean frame is the green test card everywhere; the H frame has the overlay band and the background
-  const g = frame(fg, 2); const hf = frame(fh, 2);
+  const g = frame(fg, 1); const hf = frame(fh, 1);
   for (const [x, y] of [[1, 1], [16, 2], [30, 1], [16, 9], [1, 16], [30, 16]]) assert.ok(green(g(x, y)), `clean pixel ${x},${y} is the game: ${g(x, y)}`);
   assert.ok(magenta(hf(16, 2)), `control: the H file shows the overlay band (${hf(16, 2)})`);
   assert.ok(!green(hf(1, 16)), `control: the H file shows the background around the game (${hf(1, 16)})`);
@@ -170,7 +223,6 @@ test('H + V + clean: the clean file is the capture card alone, 16:9 at the canva
   const bytes = statSync(fg).size;
   const gbh = bytes / dg * 3600 / 1e9;
   console.log(`clean file: ${bytes} bytes in ${dg.toFixed(2)} s = ${gbh.toFixed(3)} GB per hour (test pattern; CBR budget ${((KBPS + 160) * 1000 / 8 * 3600 / 1e9).toFixed(2)} GB/h)`);
-  void before;
 });
 
 test('budget: no free NVENC session or no NVENC = no clean track, with the reason; H and V record as before', { timeout: 120_000 }, async () => {
@@ -185,7 +237,7 @@ test('budget: no free NVENC session or no NVENC = no clean track, with the reaso
     assert.ok(conf.warnings.some((w) => /clean gameplay recording skipped/.test(w)), 'the configure answer says so');
     assert.deepEqual(st.sinks.map((s) => s.id).sort(), ['rec-h', 'rec-v'], 'no clean sink');
     assert.equal(st.rungs.length, 2, 'the plan unchanged');
-    await recordFor(1500);
+    await recordFor(1500, { sinks: ['rec-h', 'rec-v', 'record-clean'] }); // review H1: a resume names it; skipped here
     const done = await status();
     for (const id of ['rec-h', 'rec-v']) assert.ok(existsSync(done.sinks.find((s) => s.id === id).path), `${id} recorded`);
   }
@@ -195,29 +247,92 @@ test('budget: no free NVENC session or no NVENC = no clean track, with the reaso
   assert.equal((await status()).clean.state, 'ready');
 });
 
-test('the switch: off while idle removes it at once; a switch while recording waits for the next start', { timeout: 120_000 }, async () => {
+test('the switch: off while idle removes it at once; off while recording stops it at once and removes it once idle', { timeout: 120_000 }, async () => {
   await configure();
   assert.equal((await status()).clean.state, 'ready');
-  let r = await c.call('outputs.clean', { on: false });
+  let r = await c.call('outputs.clean', { on: true });
+  assert.deepEqual([r.state, r.pending], ['ready', false], 'the same value changes nothing (review M3)');
+  r = await c.call('outputs.clean', { on: false });
   assert.equal(r.state, 'off');
   assert.ok(!(await status()).sinks.some((s) => s.clean), 'no clean sink');
   r = await c.call('outputs.clean', { on: true });
   assert.equal(r.state, 'ready', JSON.stringify(r));
-  // while recording: kept, applied at the next start
+  // while recording: the clean recording stops at once, H and V go on
   await c.call('record.start', {});
   await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live');
   r = await c.call('outputs.clean', { on: false });
-  assert.deepEqual([r.state, r.pending], ['pending', true]);
-  assert.equal((await sink('record-clean')).state, 'live', 'the running clean recording is not touched');
-  await c.call('record.stop', {});
-  await until(async () => (await status()).sinks.every((s) => !['starting', 'live', 'stopping'].includes(s.state)), 'stopped');
-  await c.call('record.start', {});
+  assert.deepEqual([r.state, r.pending], ['off', true]);
+  await until(async () => (await sink('record-clean'))?.state === 'stopped', 'the clean recording stopped at once');
   const st = await status();
-  assert.equal(st.clean.state, 'off'); assert.ok(!st.sinks.some((s) => s.clean), 'applied at the next start');
-  await until(async () => (await sink('rec-h'))?.state === 'live', 'H live');
+  assert.deepEqual([st.clean.run, st.clean.runReason], ['stopped', 'switched off in Settings']);
+  for (const id of ['rec-h', 'rec-v']) assert.equal(st.sinks.find((s) => s.id === id).state, 'live', `${id} goes on`);
   await c.call('record.stop', {});
-  await until(async () => (await status()).sinks.every((s) => !['starting', 'live', 'stopping'].includes(s.state)), 'stopped');
-  await c.call('outputs.clean', { on: true });
+  await idle();
+  // idle: the supervisor removes its encoder and canvas
+  await until(async () => { const x = await status(); return !x.sinks.some((s) => s.clean) && x.clean.state === 'off' && !x.clean.pending; }, 'removed once idle');
+  r = await c.call('outputs.clean', { on: true });
+  assert.equal(r.state, 'ready', 'on while idle: set up at once');
+});
+
+test('shedding: skipped encoder frames or low disk stop the clean recording alone; low disk at the start skips it', { timeout: 120_000 }, async () => {
+  await configure();
+  try {
+    await c.call('record.start', {});
+    await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live');
+    await sleep(4000); // past the grace after its start
+    await c.call('outputs.cleanTestLoad', { skipped: 1000, freeGb: -1 });
+    await until(async () => (await status()).clean.run === 'shed', 'shed on skipped frames');
+    let st = await status();
+    assert.match(st.clean.runReason, /skipped 1000 frames .* to protect the stream/);
+    await until(async () => (await sink('record-clean')).state === 'stopped', 'clean stopped');
+    st = await status();
+    for (const id of ['rec-h', 'rec-v']) assert.equal(st.sinks.find((s) => s.id === id).state, 'live', `${id} goes on`);
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1 });
+    await c.call('record.stop', {});
+    await idle();
+    await sleep(1500); // the supervisor's idle pass lets a shed clean track start again
+    // the disk: below the floor at the start = not started; during the recording = stopped
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: 10 });
+    await c.call('record.start', {});
+    await until(async () => (await sink('rec-h'))?.state === 'live', 'H live');
+    st = await status();
+    assert.equal(st.clean.run, 'skipped'); assert.match(st.clean.runReason, /only 10 GB free/);
+    assert.ok(['idle', 'stopped'].includes(st.sinks.find((s) => s.id === 'record-clean').state), 'not started, not failed');
+    await c.call('record.stop', {});
+    await idle();
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: 500 });
+    await c.call('record.start', {});
+    await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live with room');
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: 10 });
+    await until(async () => (await status()).clean.run === 'shed', 'shed on low disk', 15_000);
+    assert.match((await status()).clean.runReason, /only 10 GB free .* keep room for the stream recordings/);
+    assert.equal((await sink('rec-h')).state, 'live');
+    await c.call('record.stop', {});
+    await idle();
+  } finally {
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1 });
+  }
+});
+
+test('a removed card layer stops the clean recording; a re-added one records again', { timeout: 120_000 }, async () => {
+  await configure();
+  await c.call('record.start', {});
+  await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live');
+  await c.call('layers.remove', { scene: 'main', layer: 'cap' });
+  await until(async () => (await sink('record-clean'))?.state === 'stopped', 'clean stopped');
+  const st = await status();
+  assert.deepEqual([st.clean.run, st.clean.runReason], ['stopped', 'its capture card layer was removed']);
+  assert.equal(st.clean.layer, null, 'the source is let go');
+  assert.equal(st.sinks.find((s) => s.id === 'rec-h').state, 'live');
+  await c.call('record.stop', {});
+  await idle();
+  await loadIntoHost(c, doc());
+  await until(async () => (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === 'cap')?.width === 64, 'frames again');
+  await c.call('record.start', {});
+  await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live from the new layer\'s source');
+  assert.equal((await status()).clean.layer, 'cap');
+  await c.call('record.stop', {});
+  await idle();
 });
 
 test('the card unplugged at the start: the clean track does not start, H and V do; no capture-card layer = no clean track', { timeout: 120_000 }, async () => {
@@ -226,7 +341,9 @@ test('the card unplugged at the start: the clean track does not start, H and V d
   await c.call('record.start', {});
   await until(async () => (await sink('rec-h'))?.state === 'live', 'H live');
   const cs = await sink('record-clean');
-  assert.equal(cs.state, 'failed'); assert.match(cs.lastError, /capture card is not connected/);
+  assert.ok(['idle', 'stopped'].includes(cs.state), `never a failed record sink (review H2): ${cs.state}`); assert.match(cs.lastError, /capture card is not connected/);
+  const cl = (await status()).clean;
+  assert.equal(cl.run, 'skipped'); assert.match(cl.runReason, /capture card is not connected/);
   assert.equal((await sink('rec-v')).state, 'live');
   await c.call('record.stop', {});
   await until(async () => (await status()).sinks.every((s) => !['starting', 'live', 'stopping'].includes(s.state)), 'stopped');
@@ -237,4 +354,55 @@ test('the card unplugged at the start: the clean track does not start, H and V d
   const st = await status();
   assert.equal(st.clean.state, 'skipped'); assert.match(st.clean.reason, /no capture card layer/);
   assert.deepEqual(st.sinks.map((s) => s.id).sort(), ['rec-h', 'rec-v']);
+});
+
+// Review H3: on air, the replay buffer (on air only) and a stream already run the H rung's encoder when the recording
+// starts, so H joins it at its next keyframe while the clean track starts a fresh encoder. A second host with the
+// replay buffer on; the stream goes to an ffmpeg RTMP listener on 127.0.0.1 (no platform, no key).
+test('on air: H joins the running stream encoder; the sync file still predicts the clean times within a frame', { timeout: 180_000 }, async () => {
+  const r0 = await stopHost(h);
+  assert.equal(r0.code, 0, 'the first host exits 0');
+  h = null;
+  const PORT = 19900 + Math.floor(Math.random() * 90);
+  const cfg = path.join(work, 'host-config-onair.json');
+  writeFileSync(cfg, JSON.stringify({ cleanGameplay: { on: true, kbps: KBPS }, replay: { seconds: 10, autoStart: true, onAirOnly: true, fallbackKbps: { H: 4000, V: 2500 } } }));
+  h = await launchHost({ dataDir: path.join(work, 'host-data-onair'), extraArgs: ['--test-hooks', '--headless', '--host-config', cfg], env: HEADLESS, timeoutMs: 60000 });
+  c = h.client;
+  await c.call('devices.testSet', { devices: [{ kind: 'video', name: NAME, path: P1 }], colour: GREEN });
+  await loadIntoHost(c, doc());
+  await until(async () => (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === 'cap')?.width === 64, 'frames from the test capture card');
+  const plan = { ...PLAN, sinks: [...PLAN.sinks, { id: 'st', rung: 'rh', platform: 'twitch', proto: 'rtmp', priority: 1, target: { transport: 'rtmp', port: PORT, app: 'live', stream: 'x' } }] };
+  await c.call('outputs.configure', plan);
+  assert.equal((await status()).clean.state, 'ready');
+  const lf = path.join(work, 'listener.mkv');
+  const ff = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-listen', '1', '-i', `rtmp://127.0.0.1:${PORT}/live/x`, '-c', 'copy', '-f', 'matroska', '-y', lf],
+    { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  ff.stderr.resume();
+  const ffExit = new Promise((r) => ff.on('exit', r));
+  try {
+    await sleep(800);
+    await c.call('stream.start', { sinks: ['st'] });
+    await until(async () => (await sink('st'))?.state === 'live', 'the stream live', 30_000);
+    const rp = await c.call('replay.status');
+    assert.ok(rp.canvases.some((x) => x.canvas === 'H' && x.state === 'running'), `the replay buffer runs on air: ${JSON.stringify(rp.canvases)}`);
+    await sleep(1300); // mid-GOP (2 s): H joins the running encoder at its next keyframe
+    await c.call('record.start', {});
+    await until(async () => (await status()).sinks.filter((s) => s.kind === 'record').every((s) => s.state === 'live'), 'recordings live');
+    await sleep(3000);
+    await c.call('devices.testSet', { colour: RED });
+    await sleep(3000);
+    await c.call('record.stop', {});
+    await until(async () => (await status()).sinks.filter((s) => s.kind === 'record').every((s) => s.state === 'stopped'), 'recordings stopped');
+    assert.equal((await sink('st')).state, 'live', 'the stream goes on');
+    await c.call('stream.stop', {});
+    await idle();
+  } finally {
+    try { await c.call('devices.testSet', { colour: GREEN }); } catch { /* host gone */ }
+    try { ff.stdin.write('q'); } catch { /* gone */ }
+    await Promise.race([ffExit, sleep(8000).then(() => ff.kill())]);
+  }
+  const end = await status();
+  const fh = end.sinks.find((s) => s.id === 'rec-h').path; const fg = end.sinks.find((s) => s.id === 'record-clean').path;
+  const { off } = checkSync(fh, fg, end.clean.syncFile);
+  assert.ok(off >= -1 && off <= 3, `the gap is in the clip maker's usable range (${off.toFixed(3)} s)`);
 });

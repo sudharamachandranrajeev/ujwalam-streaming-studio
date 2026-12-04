@@ -38,7 +38,12 @@ test('data file: the bitrate and the disk use an hour come from data/live/clean-
   assert.ok(Math.abs(c.gbPerHour - ((c.kbps + Number(audio)) * 1000 / 8 * 3600) / 1e9) < 0.1, `gbPerHour ${c.gbPerHour}`);
   assert.ok(c.gbPerHour >= 4 && c.gbPerHour <= 6, 'near the plan estimate (4-6 GB an hour, beatdrop-montages 6.1)');
   const d = tmp(); const bad = path.join(d, 'c.json');
-  for (const [doc, re] of [[{ kbps: 500, gbPerHour: 1 }, /kbps/], [{ kbps: 9.5, gbPerHour: 1 }, /kbps/], [{ kbps: 10000 }, /gbPerHour/]]) {
+  // review H4/M5: load shedding and the disk floor, the floor equal to the agreed readiness warning
+  assert.deepEqual(Object.keys(c.shed), ['windowSec', 'skippedFrames', 'laggedFrames', 'graceSec']);
+  const ready = JSON.parse(readFileSync(path.join(path.dirname(CLEAN_GAMEPLAY_FILE), 'readiness.json'), 'utf8'));
+  assert.equal(c.minFreeGb, ready.disk.warnBelowGB);
+  for (const [doc, re] of [[{ kbps: 500, gbPerHour: 1 }, /kbps/], [{ kbps: 9.5, gbPerHour: 1 }, /kbps/], [{ kbps: 10000 }, /gbPerHour/],
+    [{ kbps: 10000, gbPerHour: 1, shed: { windowSec: 1 } }, /shed/], [{ kbps: 10000, gbPerHour: 1, minFreeGb: -1 }, /minFreeGb/]]) {
     writeFileSync(bad, JSON.stringify(doc));
     assert.throws(() => loadCleanGameplay(bad), re);
   }
@@ -46,12 +51,12 @@ test('data file: the bitrate and the disk use an hour come from data/live/clean-
 
 test('host config: cleanGameplay { on, kbps } from the setting and the data file; absent when the file is not usable', () => {
   const d = tmp();
-  assert.deepEqual(hostCleanGameplay(true), { on: true, kbps: loadCleanGameplay().kbps });
-  assert.deepEqual(hostCleanGameplay(undefined), { on: true, kbps: loadCleanGameplay().kbps }, 'unset = on');
-  assert.deepEqual(hostCleanGameplay(false), { on: false, kbps: loadCleanGameplay().kbps });
+  assert.deepEqual(hostCleanGameplay(true), { on: true, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb });
+  assert.deepEqual(hostCleanGameplay(undefined), { on: true, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb }, 'unset = on');
+  assert.deepEqual(hostCleanGameplay(false), { on: false, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb });
   assert.equal(hostCleanGameplay(true, () => { throw new Error('broken'); }), null);
   const c = alphaHostConfig({ dataDir: d, cleanGameplay: hostCleanGameplay(true) });
-  assert.deepEqual(c.cleanGameplay, { on: true, kbps: loadCleanGameplay().kbps });
+  assert.deepEqual(c.cleanGameplay, { on: true, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb });
   assert.equal(Object.hasOwn(alphaHostConfig({ dataDir: d }), 'cleanGameplay'), false, 'absent: the host keeps it off');
 });
 
@@ -60,6 +65,7 @@ test('Settings words: what it does, its disk use (the measured figure when there
   assert.match(h, /records the game alone from the capture card \(no overlays, no face cam, the full frame\)/);
   assert.match(h, /Uses about 4\.6 GB more per hour\./);
   assert.match(h, /the stream is not affected/);
+  assert.match(h, /stops on its own if the stream starts dropping frames or the recordings drive runs low/);
   assert.match(cleanGameplayHint({ gbPerHour: 4.6, measured: { gbPerHour: 3.21 } }), /about 3\.2 GB/, 'measured wins');
   assert.doesNotMatch(cleanGameplayHint(null), /GB/, 'no number when it is not known');
   assert.match(cleanGameplayInfo().hint, /GB more per hour/);

@@ -175,6 +175,9 @@ export function createGuard({ budget, minutes, sinkMinutes = {} }) {
     const seen = new Set();
     for (const s of list) {
       if (!s || typeof s.id !== 'string' || (s.kind !== 'stream' && s.kind !== 'record')) continue;
+      // D413 review H2: the clean gameplay track is best effort (switched off, shed or skipped while live): never a
+      // reason to stop the test streams
+      if (s.clean === true) continue;
       let tr = tracks.get(s.id);
       if (!tr) {
         if (!ACTIVE.has(s.state)) continue;

@@ -20,6 +20,8 @@
 //     "cleanGameplay": { "on": true, "kbps": 10000 } } D413 clean gameplay recording (outputs.h): the capture card alone,
 //                                                     recorded next to the H recording. Absent: off. kbps 1000..100000
 //                                                     (default 10000; the launcher copies data/live/clean-gameplay.json).
+//                                                     Optional: shed {windowSec, skippedFrames, laggedFrames, graceSec}
+//                                                     (load shedding) and minFreeGb (disk), from the same file.
 //
 // Defaults keep a bare host (tests, tools) quiet: no global hotkeys and no replay buffer unless the config turns them
 // on (npm run alpha does). A hotkey value of null disables that binding. Combos: modifiers Ctrl, Alt, Shift, Win

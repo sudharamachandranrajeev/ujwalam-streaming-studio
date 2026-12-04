@@ -48,12 +48,18 @@
 //                  session, so the build probes the live rungs' sessions plus one at once (never assumed); no NVENC, or
 //                  no free session = no clean track;
 //   delivery pool: one record sink "record-clean" bound to that rung and to the shared AAC encoder (audio encoded once).
-// It follows the H record sink (the first record sink on an H rung): started at the same moment in the same call
-// (start_pair) with the same file stamp (<H base>-g-<stamp>.mkv; an H base <x>-h gives <x>-g-<stamp>.mkv) and stopped
-// with it. Everything
-// about it is best effort: a clean track that cannot be built (no capture-card layer, no session, an error) or started
-// (the card is not connected) is logged and shown in outputs.status "clean"; streams and the H/V recordings never
-// depend on it. A switch while a stream or recording runs is kept and applied at the next idle configure or start.
+// It follows the H record sink (the first record sink on an H rung): started right after it in the same call
+// (start_pair) with the same file stamp (<H base>-g-<stamp>.mkv; an H base <x>-h gives <x>-g-<stamp>.mkv), stopped
+// with it, and stopped when it stops on its own. The two files do not start at the same instant (an H recording that
+// joins an encoder already running for the stream starts at its next keyframe, up to one keyframe interval later):
+// the first video packet of each is timed (obs_output_add_packet_callback) and <G file>.sync.json says how far apart
+// their time bases are (the clip maker applies it, or uses the H recording when it is missing).
+// It is best effort and gives way: a clean track that cannot be built (no capture-card layer, no session, an error) or
+// started (switched off, the card not connected, the layer gone, low disk) is logged and shown in outputs.status
+// "clean" (never as a failed record sink); while it records it is stopped at once when switched off, when its capture
+// layer is removed, when the stream and recording encoders skip frames or the compositor lags (cleanGameplay.shed),
+// or when the recordings drive runs low (cleanGameplay.minFreeGb). Its own NVENC session and encode still add GPU
+// load next to the live rungs until then. Switching it on while something runs is applied once everything stops.
 #pragma once
 
 #include "json.h"
@@ -130,6 +136,11 @@ public:
 	struct CleanConfig {
 		bool on = false;       // host default off (a bare host stays as it was); the studio launcher turns it on
 		uint32_t kbps = 10000; // video bitrate of the clean rung (data/live/clean-gameplay.json)
+		// Load shedding (data/live/clean-gameplay.json shed): the clean recording stops when, within window_s, the
+		// other encoders skipped skipped_frames or more frames or the compositor lagged lagged_frames or more,
+		// counted from grace_s after it started (0 = that check off). It is not started again until all stop.
+		uint32_t shed_window_s = 10, shed_skipped = 6, shed_lagged = 12, shed_grace_s = 3;
+		double min_free_gb = 44; // below this free space on the recordings drive it stops (or does not start)
 	};
 	void set_clean_config(const CleanConfig &c); // before the first configure (host config cleanGameplay)
 	// outputs.clean {on}: applied now when nothing runs (the clean part only is rebuilt, with its own session probe);
@@ -141,6 +152,9 @@ public:
 	// Test hooks only (outputs.cleanTestProbe): the session probe answer the clean-track decision uses instead of the
 	// real one (started < 0: the real probe again). The main graph's own check always uses the real probe.
 	void set_clean_test_probe(int started, bool available);
+	// Test hooks only (outputs.cleanTestLoad): skipped frames added to the load check, and the free space it sees
+	// (free_gb < 0: the real drive).
+	void set_clean_test_load(uint64_t skipped, double free_gb);
 
 	static void register_loopback_service(); // call once after module load (registers ujwalam_loopback + ujwalam_live)
 	static bool valid_live_url(const std::string &url, const std::string &transport);
@@ -208,18 +222,44 @@ private:
 	bool clean_pending_ = false;            // a switch arrived while something ran
 	int clean_test_started_ = -1;           // test hooks: probe override (see set_clean_test_probe)
 	bool clean_test_available_ = false;
-	std::string clean_state_ = "off";       // off | ready | skipped | pending; guarded by m_ (status)
+	std::string clean_state_ = "off";       // the build: off | ready | skipped | pending; guarded by m_ (status)
 	std::string clean_reason_, clean_layer_; // guarded by m_
+	// the recording itself: idle | recording | stopped | skipped | failed | shed (never a failed record sink, so the
+	// live-test guard and the studio's failure checks never see it); guarded by m_
+	std::string clean_run_ = "idle", clean_run_reason_;
+	bool clean_shed_ = false;               // shed (load, disk) while something runs: not started again until idle
 	obs_source_t *clean_src_ = nullptr;     // the capture-card source (our reference)
+	obs_sceneitem_t *clean_item_ = nullptr; // it, in the private scene
+	std::atomic<bool> clean_src_gone_{false}; // its "remove" signal fired (the layer was removed): the watch drops it
+	bool clean_channel_ = false;            // canvas G draws the scene only while the clean recording runs
 	obs_canvas_t *clean_vc_ = nullptr;      // canvas G
 	obs_scene_t *clean_scene_ = nullptr;    // its private scene
+	// time bases (D413 review H3): guarded by m_
+	bool clean_sync_done_ = false;
+	double clean_offset_s_ = 0;
+	std::string clean_sync_file_;
+	// load watch (supervisor, op_m_ held)
+	struct LoadSample {
+		int64_t t;
+		uint64_t skipped, lagged;
+	};
+	std::vector<LoadSample> clean_load_;
+	int64_t clean_disk_at_ = 0;
+	uint64_t clean_test_skipped_ = 0;
+	double clean_test_free_gb_ = -1;
 	int nvenc_need_locked() const;          // NVENC sessions the created rungs use (the clean rung not counted)
 	void clean_build_locked(int free_sessions, bool nvenc); // graph built, nothing active; never throws
 	void clean_release_locked();            // removes the clean sink, rung and canvas (nothing active)
 	void clean_view_release();              // canvas G, its scene and the source reference (after the encoder)
+	void clean_source_set_locked(obs_source_t *src, const std::string &layer); // swaps the scene's card source
+	bool clean_may_start_locked(std::string &why); // on, not shed, disk, the card source current and connected
+	void clean_stop_locked(Sink &g, const char *run, const std::string &why); // stops the clean recording now
+	void clean_watch();                     // supervisor: sync file, shedding, removed layer, pending switch
+	double clean_free_gb() const;           // free space on the recordings drive (or the test value); <0 unknown
 	void clean_apply_locked();              // rebuilds the clean part now (nothing active)
 	void clean_skip_locked(const std::string &why);
 	json::Value clean_json_locked() const;  // m_ held
+	Sink *clean_sink();                     // the clean record sink, or nullptr
 
 	void update_clocks_locked(int64_t now); // m_ held
 	void supervise();
@@ -227,7 +267,7 @@ private:
 	json::Value build(const json::Value &params); // op_m_ held
 	Sink *find(const std::string &id);
 	void start_sink(Sink &s);
-	void start_pair(Sink &h, Sink &g); // D413: an H record sink and its clean track, together
+	void start_pair(Sink &h, Sink &g); // D413: an H record sink, then its clean track
 	void schedule_retry_locked(Sink &s, int64_t now);
 	json::Value probe_locked(const std::string &codec, int max);
 	json::Value sink_json(const Sink &s) const;
@@ -236,4 +276,6 @@ private:
 	void on_stop(Sink &s, int code, const char *err);
 	friend void on_sink_start(void *, calldata_t *);
 	friend void on_sink_stop(void *, calldata_t *);
+	friend void on_clean_src_remove(void *, calldata_t *);
+	friend void on_sink_packet(obs_output_t *, struct encoder_packet *, struct encoder_packet_time *, void *);
 };

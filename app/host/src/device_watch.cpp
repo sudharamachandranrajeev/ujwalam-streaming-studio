@@ -194,6 +194,7 @@ std::set<std::string> g_present;          // obs_ids of the connected fake video
 std::map<std::string, uint64_t> g_gen;    // removals per obs_id: a source activated before the last one is dead
 std::map<std::string, int> g_fail;        // activations of that id still to fail
 std::map<std::string, uint64_t> g_frames; // frames sent per obs_id
+std::atomic<uint32_t> g_colour{0x00B000};  // 0xRRGGBB of the fake frames (set_test_colour)
 
 struct FakeCapture {
 	obs_source_t *src = nullptr;
@@ -239,11 +240,17 @@ void *cap_create(obs_data_t *s, obs_source_t *src)
 	f->th = std::thread([f]() {
 		SetThreadDescription(GetCurrentThread(), L"ujw: test capture");
 		std::vector<uint8_t> px(kW * kH * 4, 0);
-		for (size_t i = 0; i < px.size(); i += 4) { // opaque green
-			px[i + 1] = 0xB0;
-			px[i + 3] = 0xFF;
-		}
+		uint32_t have = 0xFFFFFFFF;
 		while (!f->quit) {
+			if (const uint32_t c = g_colour.load(); c != have) { // opaque, BGRA (default green)
+				have = c;
+				for (size_t i = 0; i < px.size(); i += 4) {
+					px[i] = (uint8_t)(c & 0xFF);
+					px[i + 1] = (uint8_t)((c >> 8) & 0xFF);
+					px[i + 2] = (uint8_t)((c >> 16) & 0xFF);
+					px[i + 3] = 0xFF;
+				}
+			}
 			std::string id;
 			if (alive(f, id)) {
 				obs_source_frame fr = {};
@@ -304,6 +311,11 @@ void test_fail_activations(const std::string &obs_id, int n)
 {
 	std::lock_guard<std::mutex> lk(g_present_m);
 	g_fail[obs_id] = n;
+}
+
+void set_test_colour(uint32_t rgb)
+{
+	g_colour = rgb & 0xFFFFFF;
 }
 
 json::Value test_frames()
