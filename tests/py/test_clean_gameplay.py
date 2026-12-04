@@ -63,11 +63,22 @@ class CleanGameplayPick(unittest.TestCase):
             self.assertIn(why, s["reason"])
         G = {"width": 1920, "height": 1080, "duration": 600.0}
         for sync, why in [(None, "no time-base file"), (FileNotFoundError("x"), "no time-base file"),
-                          (dict(SYNC, offsetSec=3.5), "time base is +3.50 s"), (dict(SYNC, offsetSec=-1.5), "time base is -1.50 s")]:
+                          (dict(SYNC, offsetSec=3.5), "time base is +3.50 s"), (dict(SYNC, offsetSec=-2.6), "time base is -2.60 s")]:
             p, s = self.pick(g, G, sync)
             self.assertEqual(p, "/r/alpha-20261204-200000.mkv", why)
             self.assertEqual((s["h"], s["file"]), ("stream", "alpha-20261204-200000.mkv"))
             self.assertIn(why, s["reason"])
+
+    def test_a_late_clean_start_is_usable(self):
+        """Third review 2: the host starts the clean file up to 1.5 s after H when the studio was busy (plus its
+        encoder start): offsets down to -2.5 s keep the clean file; the reason names the usable range."""
+        g = "/r/alpha-g-20261204-200000.mkv"
+        G = {"width": 1920, "height": 1080, "duration": 598.0}
+        p, s = self.pick(g, G, dict(SYNC, offsetSec=-2.0))
+        self.assertEqual((p, s["h"], s["offsetSec"]), (g, "clean", -2.0))
+        p, s = self.pick(g, G, dict(SYNC, offsetSec=-2.6))
+        self.assertEqual(s["h"], "stream")
+        self.assertIn("usable -2.5..+3.0 s", s["reason"])
 
     def test_offset_from_the_sync_file_and_the_start_times(self):
         """review H3: the seconds to add to an H time = the host's measured gap + H's container start - G's; the clean

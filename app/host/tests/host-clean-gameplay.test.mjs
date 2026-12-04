@@ -429,9 +429,102 @@ test('second review N2: a start right after a stop is not held up by the pending
   // the fix a start right after it waited 0.7-1.1 s more (2026-12-04)
   assert.ok(waits.every((ms) => ms < 900), `no start waited for a whole set-up probe (${waits.join(', ')} ms)`);
   const log = readdirSync(path.join(work, 'host-data', 'logs')).map((f) => readFileSync(path.join(work, 'host-data', 'logs', f), 'utf8')).join('');
-  const gave = (log.match(/set-up probe gave way to a start/g) ?? []).length;
+  const gave = (log.match(/set-up probe gave way to a waiting action/g) ?? []).length;
   console.log(`set-up probes that gave way to a start: ${gave}`);
   await until(async () => { const x = (await status()).clean; return x.state === 'ready' && !x.pending; }, 'the switch applied once idle', 20_000);
+});
+
+const hostLog = () => readdirSync(path.join(work, 'host-data', 'logs')).map((f) => readFileSync(path.join(work, 'host-data', 'logs', f), 'utf8')).join('');
+const gaveWay = () => (hostLog().match(/set-up probe gave way to a waiting action/g) ?? []).length;
+
+test('third review 3: outputs.configure, outputs.stop and record.start all make a running set-up probe give way', { timeout: 180_000 }, async () => {
+  await configure();
+  const tc = Date.now(); await configure(); const plain = Date.now() - tc; // its own NVENC probe included
+  const ts = Date.now(); await c.call('outputs.stop', {}); const plainStop = Date.now() - ts;
+  console.log(`no probe running: outputs.configure ${plain} ms, outputs.stop ${plainStop} ms`);
+  await c.call('outputs.cleanTestProbe', { started: -1, available: false, holdMs: 6000 }); // the idle probe holds 6 s
+  try {
+    const rows = [];
+    for (const [what, act] of [['outputs.configure', () => c.call('outputs.configure', PLAN)], ['outputs.stop', () => c.call('outputs.stop', {})],
+      ['record.start', async () => { await c.call('record.start', {}); await until(async () => (await sink('rec-h'))?.state === 'live', 'H live', 15_000, 20); }]]) {
+      await c.call('record.start', {});
+      await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live');
+      await c.call('outputs.clean', { on: false });
+      await c.call('outputs.clean', { on: true }); // pending: the supervisor applies it at the next idle, with a probe
+      await c.call('record.stop', {});
+      await idle();
+      const before = gaveWay();
+      await sleep(2000); // the supervisor's idle pass (at most 1 s) has started the probe, which now holds 6 s
+      const t0 = Date.now();
+      await act();
+      const ms = Date.now() - t0;
+      await until(async () => gaveWay() > before, `the probe gave way to ${what}`, 5000);
+      rows.push(`${what} ${ms} ms`);
+      // waited at most one probe encoder start and the forced stop of the started ones, never the 6 s hold
+      assert.ok(ms < (what === 'outputs.configure' ? plain : plainStop) + 1500, `${what} took ${ms} ms`);
+      if (what === 'record.start') { await c.call('record.stop', {}); await idle(); }
+    }
+    console.log(`with a set-up probe running (6 s hold): ${rows.join(', ')}`);
+  } finally {
+    await c.call('outputs.cleanTestProbe', { started: -1, available: false });
+  }
+  await until(async () => { const x = (await status()).clean; return x.state === 'ready' && !x.pending; }, 'the switch applied once idle', 20_000);
+});
+
+test('third review 1: status stays fast while the free-space read is slow (it reads the last sample)', { timeout: 120_000 }, async () => {
+  await configure();
+  await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1, diskDelayMs: 4000 }); // each read waits 4 s first
+  try {
+    let worst = 0; let oldest = 0; const end = Date.now() + 12_000;
+    while (Date.now() < end) {
+      const t0 = Date.now(); const st = await status(); worst = Math.max(worst, Date.now() - t0);
+      oldest = Math.max(oldest, st.clean.freeGbAgeMs ?? 0);
+      assert.equal(typeof st.clean.freeGb, 'number', 'the last sample is shown');
+      await sleep(50);
+    }
+    // the start path reads the sample too: a recording starts at once
+    const t1 = Date.now(); await c.call('record.start', {}); await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live', 15_000, 20);
+    const startMs = Date.now() - t1;
+    await c.call('record.stop', {}); await idle();
+    console.log(`slow drive (4 s a read): slowest outputs.status ${worst} ms, oldest sample ${oldest} ms, record.start to clean live ${startMs} ms`);
+    assert.ok(oldest > 6000, `the sampler was slowed (sample age up to ${oldest} ms)`);
+    assert.ok(worst < 250, `status never waited for the drive (${worst} ms)`);
+    assert.ok(startMs < 2500, `the start never waited for the drive (${startMs} ms)`);
+  } finally {
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1, diskDelayMs: 0 });
+  }
+});
+
+test('third review 2: a busy studio at the H start: the clean start is tried again while H records; the sync file still holds', { timeout: 120_000 }, async () => {
+  await configure();
+  // busy for the first 4 tries (the start and 3 retry passes, about 0.3 s): starts late
+  await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1, busy: 4 });
+  await c.call('record.start', {});
+  await until(async () => (await sink('rec-h'))?.state === 'live', 'H live');
+  await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live after the retries', 5000, 20);
+  await sleep(2500);
+  await c.call('devices.testSet', { colour: RED });
+  await sleep(2500);
+  await c.call('record.stop', {});
+  await idle();
+  await c.call('devices.testSet', { colour: GREEN });
+  const end = await status();
+  const fh = end.sinks.find((s) => s.id === 'rec-h').path; const fg = end.sinks.find((s) => s.id === 'record-clean').path;
+  const cs = checkSync(fh, fg, end.clean.syncFile);
+  assert.ok(cs.off < -0.15, `the clean file started later (${cs.off.toFixed(3)} s)`);
+  assert.ok(cs.off >= -2.5, 'inside the clip maker\'s usable range (-2.5..+3 s)');
+  assert.match(hostLog(), /clean gameplay recording: started \d+ ms after its H recording/);
+  // busy for longer than the retry time: skipped with the reason, H and V record
+  await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1, busy: 1000 });
+  try {
+    await c.call('record.start', {});
+    await until(async () => (await status()).clean.run === 'skipped' && /stayed busy/.test((await status()).clean.runReason ?? ''), 'given up after the retry time', 5000);
+    for (const id of ['rec-h', 'rec-v']) assert.equal((await sink(id)).state, 'live', `${id} records`);
+    assert.ok(['idle', 'stopped'].includes((await sink('record-clean')).state), 'never failed');
+    await c.call('record.stop', {}); await idle();
+  } finally {
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1, busy: 0 });
+  }
 });
 
 test('the card unplugged at the start: the clean track does not start, H and V do; no capture-card layer = no clean track', { timeout: 120_000 }, async () => {
@@ -503,5 +596,5 @@ test('on air: H joins the running stream encoder; the sync file still predicts t
   const end = await status();
   const fh = end.sinks.find((s) => s.id === 'rec-h').path; const fg = end.sinks.find((s) => s.id === 'record-clean').path;
   const { off } = checkSync(fh, fg, end.clean.syncFile);
-  assert.ok(off >= -1 && off <= 3, `the gap is in the clip maker's usable range (${off.toFixed(3)} s)`);
+  assert.ok(off >= -2.5 && off <= 3, `the gap is in the clip maker's usable range (${off.toFixed(3)} s)`);
 });

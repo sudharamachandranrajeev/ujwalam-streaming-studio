@@ -37,7 +37,7 @@ says which file was used. V cuts are unchanged.
   starts a fresh encoder. The host times the first video packet of each file (libobs packet callback: the frame's
   render time and its file timestamp; second review N5) and writes `<G stem>.sync.json` (`offsetSec`: the H file at time t shows the clean file's t +
   offsetSec). The clip maker adds the two container start times, uses the clean file only when the sync file is there
-  and the gap is within -1..+3 s, and BeatDrop renders the H cut from the clean file at the shifted times while the plan,
+  and the gap is within -2.5..+3 s (-1..+3 s before the third review), and BeatDrop renders the H cut from the clean file at the shifted times while the plan,
   the brightness probe, the footage scan, the V cut and the ledger stay on the H recording.
 - Stops (review fix): with its H recording (asked, or H stopping on its own); at once when switched off while
   recording; when its capture-card layer is removed (the source and its device are let go); and it is shed when the
@@ -249,6 +249,38 @@ Ran 8 tests  OK
 Full CI after the second review fixes (`npm run ci`, BelowNormal, off air, studio not open): `ci: 17/17 passed in
 2561.2s` (bench advisory: Defender CPU before the start; `test-host` PASS 505.7 s, the host-browser tests included).
 No pass stamp: a header comment and this file changed during the run.
+
+## Third review fixes (2026-12-04)
+
+| Finding | Fix | Test |
+|---|---|---|
+| 1 free-space read under `m_` on every status | a `disk_` thread reads the recordings drive (a sample at once, then every 5 s) with no lock of ours held; status (`clean.freeGb`, new `clean.freeGbAgeMs`), the start check and the watch read the last sample; the test hooks are atomics | host "third review 1": each read delayed 4 s (`outputs.cleanTestLoad {diskDelayMs}`) |
+| 2 a busy Studio lock drops the clean file | the supervisor tries the clean start again every 100 ms for 1.5 s while H records (`kCleanRetryMs`), then gives up with the reason; the clip maker's usable offset range widened from -1..+3 s to -2.5..+3 s (1.5 s plus the encoder start) | host "third review 2" (`busy` test hook: N tries answer busy); `test_clean_gameplay.py` `test_a_late_clean_start_is_usable` |
+| 3 only `start()` made the probe give way | `OpLock` (counts in `op_waiters_` while it waits) on every `op_m_` entry a user action drives: start, stop, stop_all, configure, clear, release_for_reload (project load), defer_configure, reconfigure, probe_sessions, clean_set, set_replay_config, replay_start/stop/defer/resume; the supervisor's own passes take `op_m_` directly | host "third review 3": the idle probe held 6 s (`outputs.cleanTestProbe {holdMs}`), then `outputs.configure`, `outputs.stop` and `record.start` each made it give way (host log) |
+
+Host test, all 13 (rebuilt host, BelowNormal, 4 jobs, `live-check: off air`, no process under `%LOCALAPPDATA%\Ujwalam`):
+
+```
+$env:UJWALAM_HEADLESS='1'; node --test app/host/tests/host-clean-gameplay.test.mjs
+no probe running: outputs.configure 1076 ms, outputs.stop 1 ms
+with a set-up probe running (6 s hold): outputs.configure 1205 ms, outputs.stop 115 ms, record.start 265 ms
+✔ third review 3: outputs.configure, outputs.stop and record.start all make a running set-up probe give way
+slow drive (4 s a read): slowest outputs.status 21 ms, oldest sample 8957 ms, record.start to clean live 364 ms
+✔ third review 1: status stays fast while the free-space read is slow (it reads the last sample)
+sync: offsetSec -0.7000 (with start times -0.7000 s); the colour change at H 3.2670 s, clean 2.5670 s: predicted within 0.00 frames (with no offset: -21.00 frames)
+✔ third review 2: a busy studio at the H start: the clean start is tried again while H records; the sync file still holds
+(the 10 earlier tests pass as before: sync within 0.02 frames off air, 0.00 frames on air, N1 cycles, N2 sweep 162-211 ms / 605-737 ms)
+ℹ tests 13  ℹ pass 13  ℹ fail 0
+```
+
+Unit tests: `node --test tests/clean-gameplay.test.mjs tests/recording-cleanup.test.mjs tests/live-guard.test.mjs`
+51/51 pass; `test_clean_gameplay` 9/9 OK.
+
+Full CI was not run this round: another agent was working on studio files on the same branch, and a full run would
+build and test its unfinished work next to its own runs. The commit hook's quick checks ran.
+
+Known limit added: on exit the host waits for a free-space read in progress (a hung network drive delays exit by that
+one read).
 
 ## Known limits
 

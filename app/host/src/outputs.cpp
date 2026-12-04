@@ -138,6 +138,9 @@ static void set_want(Outputs::Sink &s, bool w)
 namespace {
 const char *kCleanSink = "record-clean"; // D413: the clean gameplay record sink and its rung
 const char *kCleanRung = "clean";
+// D413 third review 2: how long the supervisor tries a clean start again after a busy studio at the H start (the clip
+// maker's usable offset range, services/clip/clipper.py CLEAN_OFFSET_RANGE, covers this plus the encoder start)
+constexpr int64_t kCleanRetryMs = 1500;
 // D413 second review N6: bytes to the "GB" the readiness check and data/live/*.json use (readiness.mjs: 1024^3)
 double clean_gib(uintmax_t bytes)
 {
@@ -665,6 +668,7 @@ Outputs::Outputs(Studio &studio, std::string recordings_dir, bool allow_live, bo
 {
 	g_allow_live = allow_live;
 	sup_ = std::thread([this] { supervise(); });
+	disk_ = std::thread([this] { disk_sampler(); });
 }
 
 Outputs::~Outputs()
@@ -677,8 +681,35 @@ Outputs::~Outputs()
 	}
 	if (sup_.joinable())
 		sup_.join();
+	{
+		std::lock_guard<std::mutex> l(disk_m_);
+		disk_stop_ = true;
+		disk_cv_.notify_all();
+	}
+	if (disk_.joinable())
+		disk_.join(); // a read in progress on a hung drive delays exit by that read only
 	std::lock_guard<std::mutex> op(op_m_);
 	release_graph();
+}
+
+// D413 third review 1: the recordings drive's free space, read here only (no lock of ours held: a slow or
+// disconnected drive delays this thread, never a status call, a start or the libobs output thread).
+void Outputs::disk_sampler()
+{
+	std::unique_lock<std::mutex> l(disk_m_);
+	while (!disk_stop_) {
+		if (const int d = clean_test_disk_delay_ms_.load(); d > 0)
+			disk_cv_.wait_for(l, std::chrono::milliseconds(d), [this] { return disk_stop_.load(); });
+		if (disk_stop_)
+			break;
+		l.unlock();
+		std::error_code ec;
+		const fs::space_info si = fs::space(fs::u8path(rec_dir_), ec);
+		clean_free_gb_sample_ = ec ? -1.0 : clean_gib(si.available); // second review N6: GiB
+		clean_free_at_ms_ = now_ms();
+		l.lock();
+		disk_cv_.wait_for(l, std::chrono::seconds(5), [this] { return disk_stop_.load(); });
+	}
 }
 
 void Outputs::supervise()
@@ -702,7 +733,7 @@ void Outputs::supervise()
 		{
 			std::unique_lock<std::mutex> l(m_);
 			int64_t now = now_ms();
-			int64_t wake = now + 1000;
+			int64_t wake = now + (clean_retry_until_ > now ? 100 : 1000); // third review 2: retry passes 100 ms apart
 			for (auto &s : sinks_) {
 				if (s->state == SinkState::Retrying && s->want) {
 					if (s->next_retry_ms <= now)
@@ -894,7 +925,7 @@ struct ReplayReattach {
 
 json::Value Outputs::configure(const json::Value &params)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	if (!idle_soon(3000))
 		throw Error(rpc::CONFLICT, "outputs are active; stop them before configuring");
 	ReplayReattach g{[this] { replay_attach_locked(); }};
@@ -904,7 +935,7 @@ json::Value Outputs::configure(const json::Value &params)
 
 json::Value Outputs::clear()
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	if (!idle_soon(3000))
 		throw Error(rpc::CONFLICT, "outputs are active; stop them before clearing");
 	release_graph();
@@ -918,7 +949,7 @@ json::Value Outputs::clear()
 
 bool Outputs::release_for_reload()
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	if (!idle_soon(3000))
 		return false;
 	release_graph(); // config_ is kept for reconfigure()
@@ -927,7 +958,7 @@ bool Outputs::release_for_reload()
 
 void Outputs::defer_configure(const json::Value &params)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	if (!params.is_object())
 		throw Error(rpc::INVALID_PARAMS, "outputs.configure: params must be an object");
 	config_ = params; // checked and built by reconfigure() after the project load
@@ -935,7 +966,7 @@ void Outputs::defer_configure(const json::Value &params)
 
 json::Value Outputs::reconfigure()
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	ReplayReattach g{[this] { replay_attach_locked(); }}; // after a project load: the new canvases
 	if (config_.is_null())
 		return json::Value();
@@ -1576,7 +1607,9 @@ void Outputs::start_sink(Sink &s)
 void Outputs::start_pair(Sink &h, Sink &g)
 {
 	std::string no;
-	bool go = clean_may_start_locked(no);
+	bool busy = false;
+	bool go = clean_may_start_locked(no, &busy);
+	clean_retry_until_ = 0;
 	{
 		std::lock_guard<std::mutex> l(m_);
 		if (go && (g.want || g.state == SinkState::Live || g.state == SinkState::Starting ||
@@ -1595,8 +1628,21 @@ void Outputs::start_pair(Sink &h, Sink &g)
 	if (!go)
 		hlog::warn("clean gameplay recording not started: %s (the H recording starts as usual)", no.c_str());
 	start_sink(h);
-	if (!go)
+	if (!go) {
+		if (busy && no != "the previous clean recording is still stopping") {
+			// third review 2: tried again by the supervisor while H records (the sync file takes the later start)
+			clean_retry_until_ = now_ms() + kCleanRetryMs;
+			std::lock_guard<std::mutex> l(m_);
+			clean_run_reason_ = "the studio was busy at the start: trying again";
+			sup_cv_.notify_all();
+		}
 		return;
+	}
+	clean_start_follow_locked(h, g);
+}
+
+void Outputs::clean_start_follow_locked(Sink &h, Sink &g)
+{
 	{
 		std::lock_guard<std::mutex> l(m_);
 		if (!(h.state == SinkState::Starting || h.state == SinkState::Live)) {
@@ -1618,9 +1664,7 @@ void Outputs::start_pair(Sink &h, Sink &g)
 
 json::Value Outputs::start(const std::vector<std::string> &ids, const std::string &kind)
 {
-	op_waiters_++; // second review N2: a clean set-up probe holding op_m_ stops early for this start
-	std::unique_lock<std::mutex> op(op_m_);
-	op_waiters_--;
+	OpLock op(*this); // second review N2 / third review 3: a clean set-up probe holding op_m_ stops early for this start
 	if (sinks_.empty())
 		throw Error(rpc::CONFLICT, "outputs are not configured (outputs.configure)");
 	std::vector<Sink *> sel = select(ids, kind);
@@ -1663,7 +1707,7 @@ json::Value Outputs::start(const std::vector<std::string> &ids, const std::strin
 
 json::Value Outputs::stop(const std::vector<std::string> &ids, const std::string &kind)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	std::vector<Sink *> sel = select(ids, kind);
 	add_clean(sel, sinks_); // D413: the clean track stops with its H recording
 	for (Sink *s : sel) {
@@ -1719,7 +1763,7 @@ void Outputs::stop_all(int wait_ms)
 			break;
 		Sleep(50);
 	}
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	for (auto &s : sinks_) {
 		if (s->out && obs_output_active(s->out)) {
 			hlog::warn("sink %s did not stop in %d ms; forcing", s->id.c_str(), wait_ms);
@@ -1875,7 +1919,7 @@ json::Value Outputs::status() const
 
 json::Value Outputs::probe_sessions(const std::string &codec, int max)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	if (!idle_soon(3000))
 		throw Error(rpc::CONFLICT, "outputs are active; the probe would compete for sessions");
 	json::Value r = probe_locked(codec, max);
@@ -1958,7 +2002,8 @@ json::Value Outputs::probe_locked(const std::string &codec, int max, const std::
 		}
 		started++;
 	}
-	for (int t = 0; t < 15 && !cancelled; t++) { // 300 ms with them all running; a waiting start cuts it short
+	const int hold = cancel && clean_test_probe_hold_ms_.load() > 0 ? clean_test_probe_hold_ms_.load() : 300;
+	for (int t = 0; t < hold / 20 && !cancelled; t++) { // 300 ms with them all running; a waiting action cuts it short
 		if (cancel && cancel())
 			cancelled = true;
 		else
@@ -2003,18 +2048,20 @@ void Outputs::set_clean_config(const CleanConfig &c)
 	clean_cfg_ = c;
 }
 
-void Outputs::set_clean_test_probe(int started, bool available)
+void Outputs::set_clean_test_probe(int started, bool available, int hold_ms)
 {
+	clean_test_probe_hold_ms_ = hold_ms;
 	std::lock_guard<std::mutex> op(op_m_);
 	clean_test_started_ = started;
 	clean_test_available_ = available;
 }
 
-void Outputs::set_clean_test_load(uint64_t skipped, double free_gb)
+void Outputs::set_clean_test_load(uint64_t skipped, double free_gb, int disk_delay_ms, int busy)
 {
-	std::lock_guard<std::mutex> op(op_m_);
-	clean_test_skipped_ = skipped;
+	clean_test_skipped_ = skipped; // atomics (third review 1): no lock, and none of the readers' locks
 	clean_test_free_gb_ = free_gb;
+	clean_test_disk_delay_ms_ = disk_delay_ms;
+	clean_test_busy_ = busy;
 }
 
 std::string Outputs::clean_file_base(const std::string &h_base)
@@ -2045,9 +2092,11 @@ json::Value Outputs::clean_json_locked() const
 	o.set("runReason", clean_run_reason_.empty() ? json::Value() : json::Value(clean_run_reason_));
 	o.set("offsetSec", clean_sync_done_ ? json::Value(clean_offset_s_) : json::Value());
 	o.set("syncFile", clean_sync_file_.empty() ? json::Value() : json::Value(clean_sync_file_));
-	const double free_gb = clean_free_gb(); // second review N6: the figure the disk floor is compared with (GiB)
+	const double free_gb = clean_free_gb(); // second review N6 (GiB); third review 1: the last sample, no disk read
 	o.set("freeGb", free_gb >= 0 ? json::Value(free_gb) : json::Value());
 	o.set("minFreeGb", clean_cfg_.min_free_gb);
+	const int64_t at = clean_free_at_ms_.load();
+	o.set("freeGbAgeMs", at ? json::Value(now_ms() - at) : json::Value()); // how old the free-space sample is
 	const Sink *cs = nullptr;
 	for (auto &s : sinks_)
 		if (s->clean)
@@ -2362,7 +2411,7 @@ void Outputs::clean_apply_locked()
 		if (const json::Value *c = pr.find("cancelled"); c && c->is_bool() && c->as_bool()) {
 			std::lock_guard<std::mutex> l(m_);
 			clean_pending_ = true;
-			hlog::info("clean gameplay recording: set-up probe gave way to a start; tried again at the next idle");
+			hlog::info("clean gameplay recording: set-up probe gave way to a waiting action; tried again at the next idle");
 			return;
 		}
 		last_probe_ = pr;
@@ -2380,19 +2429,20 @@ void Outputs::clean_apply_locked()
 
 double Outputs::clean_free_gb() const
 {
-	if (clean_test_free_gb_ >= 0)
-		return clean_test_free_gb_;
-	std::error_code ec;
-	fs::space_info si = fs::space(fs::u8path(rec_dir_), ec);
-	return ec ? -1.0 : clean_gib(si.available); // second review N6: GiB, as data/live/readiness.json counts
+	const double t = clean_test_free_gb_.load();
+	if (t >= 0)
+		return t;
+	return clean_free_gb_sample_.load(); // third review 1: the sampler's figure, no filesystem call here
 }
 
 // May the clean recording start now (op_m_ held, right before its H recording starts)? Review M4: switched on; not
 // shed in this on-air period; M5: enough free disk; M1: the project's current capture-card source (a re-added layer
 // gets its new source), connected. L3: Studio's lock is only tried (a busy studio means no clean file this time, never
 // a slower H start). Sets canvas G's channel when it may.
-bool Outputs::clean_may_start_locked(std::string &why)
+bool Outputs::clean_may_start_locked(std::string &why, bool *busy)
 {
+	if (busy)
+		*busy = false;
 	if (!clean_cfg_.on) {
 		why = "switched off in Settings";
 		return false;
@@ -2416,10 +2466,17 @@ bool Outputs::clean_may_start_locked(std::string &why)
 	obs_source_t *ref = nullptr;
 	std::string layer;
 	bool waiting = true;
-	// second review L3: one try, no wait: the studio busy = no clean recording this time, H starts at once
-	const int got = studio_.game_source_try(ref, layer, waiting, why);
+	// second review L3: one try, no wait: the studio busy = not now, H starts at once; third review 2: the supervisor
+	// tries again for a short while (clean_watch)
+	int got = -1;
+	if (clean_test_busy_.load() > 0)
+		clean_test_busy_--; // test hooks: this try answers "busy"
+	else
+		got = studio_.game_source_try(ref, layer, waiting, why);
 	if (got < 0) {
 		why = "the studio was busy (the H recording was not held up for it)";
+		if (busy)
+			*busy = true;
 		return false;
 	}
 	if (got == 0)
@@ -2487,6 +2544,40 @@ void Outputs::clean_watch()
 		live_since = g->live_since_ms;
 	}
 	const int64_t now = now_ms();
+	if (const int64_t until = clean_retry_until_.load(); until) {
+		// third review 2: the studio was busy at the H start: try the clean start again while H records
+		Sink *h = g ? find(g->follow) : nullptr;
+		bool h_on = false, g_idle = false;
+		if (h) {
+			std::lock_guard<std::mutex> l(m_);
+			h_on = h->want && (h->state == SinkState::Starting || h->state == SinkState::Live);
+			g_idle = !g->want && g->state != SinkState::Starting && g->state != SinkState::Live &&
+				 g->state != SinkState::Stopping;
+		}
+		std::string no;
+		bool busy = false;
+		if (!h_on || !g_idle) {
+			clean_retry_until_ = 0; // H stopped (or the clean sink runs): nothing to retry
+		} else if (clean_may_start_locked(no, &busy)) {
+			clean_retry_until_ = 0;
+			hlog::info("clean gameplay recording: started %lld ms after its H recording (the studio was busy then)",
+				   (long long)(now - (until - kCleanRetryMs)));
+			clean_start_follow_locked(*h, *g);
+			gs = SinkState::Starting;
+		} else if (!busy || now >= until) {
+			clean_retry_until_ = 0;
+			if (busy)
+				no = "the studio stayed busy for " + std::to_string(kCleanRetryMs / 1000.0).substr(0, 3) +
+				     " s after the start (the H recording was not held up for it)";
+			{
+				std::lock_guard<std::mutex> l(m_);
+				clean_run_ = "skipped";
+				clean_run_reason_ = no;
+				g->last_error = "clean gameplay recording not started: " + no;
+			}
+			hlog::warn("clean gameplay recording not started: %s", no.c_str());
+		}
+	}
 	if (g && gs == SinkState::Live) {
 		// review H3: the two files' time bases, once both have their first video packet
 		bool done = false;
@@ -2637,7 +2728,7 @@ void Outputs::clean_watch()
 // once everything stops); switched on = set up once everything stops.
 json::Value Outputs::clean_set(bool on)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	{
 		std::lock_guard<std::mutex> l(m_);
 		if (on == clean_cfg_.on && !clean_pending_)

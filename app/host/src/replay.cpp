@@ -114,7 +114,7 @@ std::string Outputs::replay_dir() const
 
 void Outputs::set_replay_config(const ReplayConfig &c)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	rcfg_ = c;
 	replay_on_air_ = c.on_air_only;
 }
@@ -326,7 +326,7 @@ void Outputs::replay_detach_locked()
 
 json::Value Outputs::replay_start(int seconds, bool manual)
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	if (seconds && (seconds < 5 || seconds > 600))
 		throw Error(rpc::INVALID_PARAMS, "seconds must be 5..600");
 	bool changed = seconds && seconds != rcfg_.seconds;
@@ -343,13 +343,13 @@ json::Value Outputs::replay_start(int seconds, bool manual)
 
 void Outputs::replay_defer()
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	replay_want_ = true; // replay_attach_locked() runs at the next reconfigure()
 }
 
 json::Value Outputs::replay_stop()
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	replay_want_ = false;
 	replay_manual_ = false;
 	replay_detach_locked();
@@ -358,7 +358,7 @@ json::Value Outputs::replay_stop()
 
 void Outputs::replay_resume()
 {
-	std::lock_guard<std::mutex> op(op_m_);
+	OpLock op(*this); // third review 3: a user action (a clean set-up probe gives way)
 	replay_attach_locked();
 }
 

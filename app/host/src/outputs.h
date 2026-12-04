@@ -152,10 +152,10 @@ public:
 	static std::string clean_file_base(const std::string &h_base);
 	// Test hooks only (outputs.cleanTestProbe): the session probe answer the clean-track decision uses instead of the
 	// real one (started < 0: the real probe again). The main graph's own check always uses the real probe.
-	void set_clean_test_probe(int started, bool available);
+	void set_clean_test_probe(int started, bool available, int hold_ms = 0);
 	// Test hooks only (outputs.cleanTestLoad): skipped frames added to the load check, and the free space it sees
 	// (free_gb < 0: the real drive).
-	void set_clean_test_load(uint64_t skipped, double free_gb);
+	void set_clean_test_load(uint64_t skipped, double free_gb, int disk_delay_ms, int busy);
 
 	static void register_loopback_service(); // call once after module load (registers ujwalam_loopback + ujwalam_live)
 	static bool valid_live_url(const std::string &url, const std::string &transport);
@@ -189,7 +189,19 @@ private:
 	bool twitch_bw_test_ = false; // --twitch-bandwidth-test: twitch sinks connect with the bandwidth-test suffix
 	Policy policy_;
 	std::mutex op_m_;  // serialises libobs output start/stop/configure; never taken in signal handlers
-	std::atomic<int> op_waiters_{0}; // D413 second review N2: starts waiting for op_m_ (a clean probe gives way)
+	std::atomic<int> op_waiters_{0}; // D413 second review N2: user actions waiting for op_m_ (a clean probe gives way)
+	// D413 third review 3: op_m_ for every entry point a user action drives (start, stop, configure, project load,
+	// replay, Settings switch): counted in op_waiters_ while it waits, so a clean set-up probe holding op_m_ stops early.
+	// The supervisor's own passes take op_m_ directly (they never make a probe give way).
+	struct OpLock {
+		std::unique_lock<std::mutex> l;
+		explicit OpLock(Outputs &o)
+		{
+			o.op_waiters_++;
+			l = std::unique_lock<std::mutex>(o.op_m_);
+			o.op_waiters_--;
+		}
+	};
 	mutable std::mutex m_; // sink state; taken in signal handlers; never held across obs_output_start/stop/release
 	std::vector<std::unique_ptr<Rung>> rungs_;
 	std::vector<std::unique_ptr<Sink>> sinks_;
@@ -223,6 +235,7 @@ private:
 	CleanConfig clean_cfg_;
 	bool clean_pending_ = false;            // a switch arrived while something ran
 	int clean_test_started_ = -1;           // test hooks: probe override (see set_clean_test_probe)
+	std::atomic<int> clean_test_probe_hold_ms_{0}; // test hooks: the set-up probe's hold (0: 300 ms)
 	bool clean_test_available_ = false;
 	std::string clean_state_ = "off";       // the build: off | ready | skipped | pending; guarded by m_ (status)
 	std::string clean_reason_, clean_layer_; // guarded by m_
@@ -247,17 +260,33 @@ private:
 	};
 	std::vector<LoadSample> clean_load_;
 	int64_t clean_disk_at_ = 0;
-	uint64_t clean_test_skipped_ = 0;
-	double clean_test_free_gb_ = -1;
+	// D413 third review 1: free space is read by its own thread (disk_), never under m_ or op_m_; status, the start
+	// check and the watch read the last sample. Test hooks are atomics (written by an RPC thread, read under m_/op_m_).
+	std::atomic<double> clean_free_gb_sample_{-1};
+	std::atomic<int64_t> clean_free_at_ms_{0};      // when the last sample finished (0: none yet)
+	std::atomic<uint64_t> clean_test_skipped_{0};
+	std::atomic<double> clean_test_free_gb_{-1};
+	std::atomic<int> clean_test_disk_delay_ms_{0};  // test hooks: each sample waits this long first (a slow drive)
+	std::atomic<int> clean_test_busy_{0};           // test hooks: this many next Studio tries answer "busy"
+	std::thread disk_;
+	std::mutex disk_m_;
+	std::condition_variable disk_cv_;
+	std::atomic<bool> disk_stop_{false};
+	void disk_sampler();                            // the disk_ thread: a sample now, then every 5 s
+	// D413 third review 2: the studio was busy at the H start: the supervisor tries the clean start again until this
+	// time (ms, 0: not retrying)
+	std::atomic<int64_t> clean_retry_until_{0}; // written under op_m_, read by the supervisor's wait
+	void clean_start_follow_locked(Sink &h, Sink &g); // starts g next to its running H (start_pair and the retry)
 	int nvenc_need_locked() const;          // NVENC sessions the created rungs use (the clean rung not counted)
 	void clean_build_locked(int free_sessions, bool nvenc); // graph built, nothing active; never throws
 	void clean_release_locked();            // removes the clean sink, rung and canvas (nothing active)
 	void clean_view_release();              // canvas G, its scene and the source reference (after the encoder)
 	void clean_source_set_locked(obs_source_t *src, const std::string &layer); // swaps the scene's card source
-	bool clean_may_start_locked(std::string &why); // on, not shed, disk, the card source current and connected
+	// on, not shed, disk, the card source current and connected; busy (optional): set when only the studio's lock failed
+	bool clean_may_start_locked(std::string &why, bool *busy = nullptr);
 	void clean_stop_locked(Sink &g, const char *run, const std::string &why); // stops the clean recording now
 	void clean_watch();                     // supervisor: sync file, shedding, removed layer, pending switch
-	double clean_free_gb() const;           // free GiB on the recordings drive (or the test value); <0 unknown
+	double clean_free_gb() const;           // free GiB on the recordings drive: the last sample (or the test value); <0 unknown
 	// rebuilds the clean part now (nothing active). Second review N2: its NVENC probe stops as soon as a start waits for
 	// op_m_ (op_waiters_); the switch then stays pending and the supervisor applies it at the next idle.
 	void clean_apply_locked();

@@ -1224,21 +1224,25 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 	});
 	// outputs.cleanTestProbe {started: n | -1, available}: test hooks only. The NVENC session answer the clean-track
 	// decision uses (n sessions started, NVENC there or not) instead of probing; -1 = probe again. Applied at the next
-	// configure or outputs.clean.
+	// configure or outputs.clean. holdMs (optional, D413 third review 3): the supervisor's set-up probe keeps its
+	// encoders running this long instead of 300 ms, so a test can act while it runs.
 	add("outputs.cleanTestProbe", [&a](const json::Value &p) {
 		if (!a.test_hooks)
 			throw Error(rpc::FORBIDDEN, "outputs.cleanTestProbe needs a host started with --test-hooks");
-		Params q(p, {"started", "available"});
-		a.outputs->set_clean_test_probe((int)q.integer("started", -1, 64), q.boolean("available"));
+		Params q(p, {"started", "available", "holdMs"});
+		a.outputs->set_clean_test_probe((int)q.integer("started", -1, 64), q.boolean("available"),
+						(int)q.int_or("holdMs", 0, 0, 60000));
 		return json::Value::object();
 	});
-	// outputs.cleanTestLoad {skipped, freeGb}: test hooks only. Skipped frames added to the clean track's load check, and
-	// the free space (GB) its disk check sees (freeGb < 0: the real drive).
+	// outputs.cleanTestLoad {skipped, freeGb, diskDelayMs, busy}: test hooks only. Skipped frames added to the clean
+	// track's load check, the free space (GB) its disk check sees (freeGb < 0: the real drive), a delay before each
+	// free-space read (a slow drive), and how many next Studio tries answer "busy".
 	add("outputs.cleanTestLoad", [&a](const json::Value &p) {
 		if (!a.test_hooks)
 			throw Error(rpc::FORBIDDEN, "outputs.cleanTestLoad needs a host started with --test-hooks");
-		Params q(p, {"skipped", "freeGb"});
-		a.outputs->set_clean_test_load((uint64_t)q.integer("skipped", 0, 1000000), (double)q.integer("freeGb", -1, 1000000));
+		Params q(p, {"skipped", "freeGb", "diskDelayMs", "busy"});
+		a.outputs->set_clean_test_load((uint64_t)q.integer("skipped", 0, 1000000), (double)q.integer("freeGb", -1, 1000000),
+					       (int)q.int_or("diskDelayMs", 0, 0, 60000), (int)q.int_or("busy", 0, 0, 1000));
 		return json::Value::object();
 	});
 	add("stream.start", [&a](const json::Value &p) {

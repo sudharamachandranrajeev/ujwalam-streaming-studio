@@ -449,8 +449,10 @@ def g_recording(h_path, given=None):
 
 CLEAN_MIN_COVER_SEC = 2.0  # the clean file may end this much before the H file (it stops right after it)
 # D413 review H3: the time-base gap the clean file may have (H joins the running stream encoder at its next keyframe,
-# up to one 2 s GOP late; the clean file starts right after H). Outside it the H recording is used.
-CLEAN_OFFSET_RANGE = (-1.0, 3.0)
+# up to one 2 s GOP late; the clean file starts right after H). Third review 2: the clean file may also start up to
+# 1.5 s after H (the host tries again while the studio is busy, kCleanRetryMs in app/host/src/outputs.cpp) plus its
+# encoder start, so down to -2.5 s. Outside it the H recording is used.
+CLEAN_OFFSET_RANGE = (-2.5, 3.0)
 SYNC_KIND = "ujwalam-clean-gameplay-sync"
 
 
@@ -496,7 +498,7 @@ def pick_h_source(h_path, h_info, g_path, g_info, sync=None):
     lo, hi = CLEAN_OFFSET_RANGE
     if not lo <= off <= hi:
         return stream(f"the clean gameplay recording's time base is {off:+.2f} s from the H recording's "
-                      f"(usable {lo:+.0f}..{hi:+.0f} s)")
+                      f"(usable {lo:+.1f}..{hi:+.1f} s)")
     if (g_info.get("duration") or 0) < (h_info.get("duration") or 0) + off - CLEAN_MIN_COVER_SEC:
         return stream(f"the clean gameplay recording is shorter ({g_info.get('duration') or 0:.1f} s) than the H "
                       f"recording ({h_info.get('duration') or 0:.1f} s, {off:+.2f} s apart)")
