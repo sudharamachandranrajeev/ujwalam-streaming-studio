@@ -1006,6 +1006,9 @@ test('Update available route: newest verified package only, refused while live o
     assert.equal(r2.code, 202);
     assert.deepEqual(spawned[before].args, innoArgs(ir2));
     assert.ok(spawned[before].args.includes(`/DIR=${ir2}`));
+    // Review HIGH (D481): Setup must not inherit this server's working folder (<root>\program), which Setup renames.
+    assert.equal(spawned[before].o.cwd, path.dirname(spawned[before].exe), 'Setup runs in its own folder');
+    assert.ok(!path.resolve(spawned[before].o.cwd).toLowerCase().startsWith(path.resolve(prog).toLowerCase()), 'never inside program\\');
     // A "program" folder whose parent has no marker is not an install (never guessed from the folder's name).
     rmSync(path.join(ir2, 'ujwalam-install.json'));
     const none = createSetupUpdate({ json, installDir: prog, updateDir: dist, hostStatus: async () => status, spawnImpl });

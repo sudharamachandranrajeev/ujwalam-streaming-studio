@@ -5,7 +5,7 @@
 // (tools/package/inno-setup.mjs). No registry, process list or real install is touched: every outside read is injected.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { installedSpec } from '../tools/package/run-installed.mjs';
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
 import { busyPs } from '../tools/soak/live-soak.mjs';
-import { BUILD_MARKER, OLD_LAYOUT_FILES, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
+import { ASIDE_PREFIX, BUILD_MARKER, OLD_LAYOUT_FILES, asideLeftovers, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, renameRetry, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
 import { ISS, isccArgs, numVersion, writeBuildMarker } from '../tools/package/inno-setup.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -251,6 +251,42 @@ test('inno-post (D481): a 1.0.2/1.0.3 install root becomes one folder; data, oth
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
+test('inno-post (D481 review MEDIUM): a version folder is renamed aside before its delete; in use = kept whole; leftovers removed next run', () => {
+  const t = tmp('aside');
+  try {
+    const root = path.join(t, 'Ujwalam');
+    fakeVersion(root, '1.0.3');
+    fakeProgram(root, '1.0.4');
+    // A stopped delete of an earlier run left .setup-old-1.0.2 (no release.json); not this prefix + a version: kept.
+    mkdirSync(path.join(root, `${ASIDE_PREFIX}1.0.2`, 'bin'), { recursive: true });
+    writeFileSync(path.join(root, `${ASIDE_PREFIX}1.0.2`, 'bin', 'x.dll'), 'x');
+    mkdirSync(path.join(root, `${ASIDE_PREFIX}mine`));
+    mkdirSync(path.join(root, 'data'));
+    assert.deepEqual(asideLeftovers(root), [`${ASIDE_PREFIX}1.0.2`]);
+    // In use: every rename is refused (EBUSY), so 1.0.3 stays whole with its release.json, still a version folder.
+    const busy = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
+    let waits = 0;
+    const l1 = [];
+    assert.equal(postInstall({ root }, (s) => l1.push(s), { retry: { tries: 3, waitMs: 1, rename: busy, sleep: () => { waits++; } } }), 0, l1.join('\n'));
+    assert.equal(waits, 2, 'retried, then given up');
+    assert.ok(existsSync(path.join(root, '1.0.3', 'release.json')) && l1.some((l) => /1\.0\.3 kept whole/.test(l)), l1.join('\n'));
+    assert.deepEqual(versionFolders(root), ['1.0.3']);
+    assert.ok(!existsSync(path.join(root, `${ASIDE_PREFIX}1.0.2`)), 'the leftover of an earlier run is removed');
+    assert.ok(existsSync(path.join(root, `${ASIDE_PREFIX}mine`)) && existsSync(path.join(root, 'data')));
+    // Free again (the next Setup run): renamed aside, then deleted.
+    const moves = [];
+    const l2 = [];
+    assert.equal(postInstall({ root }, (s) => l2.push(s), { retry: { rename: (a, b) => { moves.push([path.basename(a), path.basename(b)]); renameSync(a, b); } } }), 0, l2.join('\n'));
+    assert.deepEqual(moves, [['1.0.3', `${ASIDE_PREFIX}1.0.3`]]);
+    assert.ok(!existsSync(path.join(root, '1.0.3')) && !existsSync(path.join(root, `${ASIDE_PREFIX}1.0.3`)));
+    assert.ok(existsSync(path.join(root, PROGRAM_DIR, 'release.json')) && existsSync(path.join(root, 'data')));
+    // A failure other than "in use" is not retried.
+    let calls = 0;
+    assert.equal(renameRetry('a', 'b', { tries: 5, rename: () => { calls++; throw Object.assign(new Error('gone'), { code: 'ENOENT' }); }, sleep: () => {} }), false);
+    assert.equal(calls, 1);
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
 test('inno-post: refusals and edge cases', () => {
   const t = tmp('post2');
   try {
@@ -403,7 +439,19 @@ test('installer script (D481): one folder, updated in place; only its own names 
   // when the install does not finish.
   assert.match(iss, /function PrepareToInstall[\s\S]*?EnsureClosed\(App, 'Ujwalam'\)[\s\S]*?SetProgramAside\(App\)[\s\S]*?end;/);
   has('RenameFile(Prog, Aside)');
-  assert.match(iss, /procedure CurStepChanged[\s\S]*?FilesDone := True;[\s\S]*?SaveStringToFile\(App \+ '\\' \+ Marker[\s\S]*?DeleteTreeNoLinks\(App \+ '\\' \+ AsideDir\)/);
+  assert.match(iss, /procedure CurStepChanged[\s\S]*?FilesDone := True;[\s\S]*?DeleteTreeNoLinks\(App \+ '\\' \+ AsideDir\)/);
+  // Review LOW: the marker is a [Files] entry (a write failure fails the install), the last one, after the program.
+  const files = iss.slice(iss.indexOf('[Files]'), iss.indexOf('[Icons]')).trim().split('\n').filter((l) => l.startsWith('Source:'));
+  assert.equal(files.at(-1), `Source: "{#SourcePath}one-folder-marker.json"; DestDir: "{app}"; DestName: "${INSTALL_MARKER}"; Flags: ignoreversion`);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(path.dirname(ISS), 'one-folder-marker.json'), 'utf8')), { layout: 'single-folder', program: PROGRAM_DIR });
+  assert.ok(!/SaveStringToFile\(App \+ '\\' \+ Marker/.test(iss), 'no marker written by code');
+  // Review HIGH: Setup leaves any inherited working folder before it renames program\.
+  assert.match(iss, /function PrepareToInstall[\s\S]*?SetCurrentDir\(ExpandConstant\('\{tmp\}'\)\)[\s\S]*?SetProgramAside\(App\)/);
+  // Review LOW: the folder moved aside gets a stamp (its age in Settings > Storage); the stamp goes on a restore.
+  has(`AsidePrefix = '${ASIDE_PREFIX}';`);
+  has("AsideStamp = '.setup-moved-aside.txt';");
+  assert.match(iss, /if RenameFile\(Prog, Aside\) then[\s\S]{0,200}SaveStringToFile\(Aside \+ '\\' \+ AsideStamp/);
+  assert.match(iss, /if RenameFile\(Aside, Prog\) then[\s\S]{0,40}DeleteFile\(Prog \+ '\\' \+ AsideStamp\)/);
   assert.match(iss, /procedure DeinitializeSetup;[\s\S]*?if \(not AsideMade\) or FilesDone then[\s\S]*?RenameFile\(Aside, Prog\)/);
   // No wildcard delete in the install folder: [UninstallDelete] names single files; no filesandordirs at all.
   const ud = iss.slice(iss.indexOf('[UninstallDelete]'), iss.indexOf('[Code]'));
@@ -415,7 +463,7 @@ test('installer script (D481): one folder, updated in place; only its own names 
   assert.ok(calls.length >= 6, calls.join('\n'));
   for (const c of calls) assert.match(c, /ProgramDir\)|AsideDir\)|\(Aside\)|\(Prog\)|\(P\)|F\.Name\)|'\\data'\)/, c);
   assert.match(iss, /if DeleteData then\s+DeleteTreeNoLinks\(App \+ '\\data'\)/);
-  has("(CompareText(F.Name, 'data') <> 0) and FileExists(App + '\\' + F.Name + '\\release.json')");
+  has("(CompareText(F.Name, 'data') <> 0) and (FileExists(App + '\\' + F.Name + '\\release.json') or (CompareText(Copy(F.Name, 1, Length(AsidePrefix)), AsidePrefix) = 0))");
   // A folder an uninstall left with only the kept settings can be installed into again.
   has('function FolderIsEmptyOrKeptData');
 });

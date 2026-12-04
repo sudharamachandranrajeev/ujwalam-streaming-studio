@@ -445,7 +445,7 @@ if ($bOk) {
       $answerFile = Join-Path $Out 'g-answer.json'
       $tempBefore = @(Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
       $t1 = Get-Date
-      $p = Start-Process -FilePath $node -ArgumentList $sim, '--install-dir', "`"$RootB\program`"", '--update-dir', $upd, '--out', "`"$answerFile`"", '--studio-pid', $studioPid -PassThru -WindowStyle Hidden
+      $p = Start-Process -FilePath $node -ArgumentList $sim, '--install-dir', "`"$RootB\program`"", '--update-dir', $upd, '--out', "`"$answerFile`"", '--studio-pid', $studioPid -WorkingDirectory "$RootB\program" -PassThru -WindowStyle Hidden
       $null = $p.Handle
       # Wait for the setup the simulated server started (by its file name) to start and to end.
       $deadline = (Get-Date).AddSeconds(60)

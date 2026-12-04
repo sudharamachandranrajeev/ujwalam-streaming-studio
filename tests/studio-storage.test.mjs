@@ -274,6 +274,30 @@ describe('storage manager (D469)', () => {
     assert.ok(existsSync(path.join(w.inst, 'program', 'release.json')) && existsSync(path.join(w.inst, 'notes', 'mine.txt')) && existsSync(path.join(w.root, 'models', 'speech.onnx')));
   });
 
+  test('one-folder install (D481 review): a folder moved aside just now is recent (its stamp); the last good program copy is never offered', async () => {
+    const w = world();
+    rmSync(path.join(w.inst, 'current.txt')); rmSync(path.join(w.inst, 'previous.txt'));
+    writeFileSync(path.join(w.inst, 'ujwalam-install.json'), '{"layout": "single-folder", "program": "program"}\n');
+    put(path.join(w.inst, 'program', 'release.json'), 10);
+    // Old files (a rename keeps their times) plus the stamp Setup writes when it moves the folder aside.
+    put(path.join(w.inst, '.setup-old-program', 'bin', 'old.dll'), 2500); ageTree(path.join(w.inst, '.setup-old-program'));
+    writeFileSync(path.join(w.inst, '.setup-old-program', '.setup-moved-aside.txt'), 'now\n');
+    // A version folder whose delete stopped half way (inno-post.mjs ASIDE_PREFIX): a setup leftover, aged as usual.
+    put(path.join(w.inst, '.setup-old-1.0.3', 'bin', 'x.dll'), 700); ageTree(path.join(w.inst, '.setup-old-1.0.3'));
+    const s = storage(w, { installRoot: undefined, runningDir: path.join(w.inst, 'program') });
+    let v = await s.scan();
+    assert.deepEqual(cat(v, 'setup').kept, { recent: 1 }, 'moved aside now: not offered yet');
+    assert.equal(cat(v, 'setup').removable.count, 2, '.setup-1234-abcdef and .setup-old-1.0.3 (dots in the name)');
+    // program\ incomplete (a restore after a failed install did not finish): the copy aside is the last good one.
+    ageTree(path.join(w.inst, '.setup-old-program'));
+    rmSync(path.join(w.inst, 'program', 'release.json'));
+    v = await s.scan();
+    assert.deepEqual(cat(v, 'setup').kept, { 'last-good-program': 1 });
+    await s.clear('setup');
+    assert.ok(existsSync(path.join(w.inst, '.setup-old-program', 'bin', 'old.dll')), 'kept');
+    assert.ok(!existsSync(path.join(w.inst, '.setup-old-1.0.3')));
+  });
+
   test('routes: GET starts a background scan and answers at once; POST clear checks its body', async () => {
     const w = world(); const s = storage(w);
     const out = [];

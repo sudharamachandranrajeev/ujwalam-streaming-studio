@@ -90,6 +90,10 @@ Source: "{#Stage}\*"; DestDir: "{app}\program"; Flags: ignoreversion recursesubd
 Source: "{#Stage}\ujwalam-start.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\Ujwalam.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\ujwalam.ico"; DestDir: "{app}"; Flags: ignoreversion
+; The one-folder marker last, once the program files are in. A normal file of this setup: if it cannot be written,
+; Setup reports the error and the install fails (the old program folder is put back), never an install without it
+; (review LOW, D481: without it the start program would fall back to the old data folder in %LOCALAPPDATA%).
+Source: "{#SourcePath}one-folder-marker.json"; DestDir: "{app}"; DestName: "ujwalam-install.json"; Flags: ignoreversion
 
 [Icons]
 ; The taskbar id must match taskbarid::kId (app/studio/src/taskbar_id.h; tests/taskbar-id.test.mjs).
@@ -113,6 +117,10 @@ Type: files; Name: "{app}\current.txt.new"
 const
   ProgramDir = 'program';
   AsideDir = '.setup-old-program';
+  // Folders moved aside before they are deleted (inno-post.mjs ASIDE_PREFIX, ASIDE_STAMP): the program folder here,
+  // the 1.0.2/1.0.3 version folders there. The stamp's time is the time of the move (Settings > Storage ages by it).
+  AsidePrefix = '.setup-old-';
+  AsideStamp = '.setup-moved-aside.txt';
   Marker = 'ujwalam-install.json';
 
 var
@@ -485,6 +493,8 @@ begin
     begin
       AsideMade := True;
       Log('program folder moved aside: ' + Aside);
+      if not SaveStringToFile(Aside + '\' + AsideStamp, GetDateTimeString('yyyy-mm-dd hh:nn:ss', '-', ':') + #13#10, False) then
+        Log('could not write ' + AsideStamp + ' into ' + Aside);
       Exit;
     end;
     Sleep(1000);
@@ -497,6 +507,10 @@ var
   App: String;
 begin
   App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  // Not in the folder Setup renames: a working folder inherited from whatever started Setup (the studio's server runs
+  // in <root>\program) would make the rename below fail (review HIGH, D481).
+  if not SetCurrentDir(ExpandConstant('{tmp}')) then
+    Log('could not change the working folder to ' + ExpandConstant('{tmp}'));
   Result := FolderProblem(App);
   if Result <> '' then
     Exit;
@@ -518,9 +532,8 @@ begin
   FilesDone := True;
   App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   Prog := App + '\' + ProgramDir;
-  // The one-folder marker first: from here on the start program runs <root>\program, even if the step below stops.
-  if not SaveStringToFile(App + '\' + Marker, '{"layout": "single-folder", "program": "' + ProgramDir + '", "version": "{#AppVersion}"}' + #13#10, False) then
-    Log('the install marker could not be written');
+  // The one-folder marker is in already (the last entry of the Files section): the start program runs <root>\program from here on,
+  // even if the step below stops.
   Node := Prog + '\runtime\node\node.exe';
   Params := AddQuotes(Prog + '\tools\package\inno-post.mjs') + ' --root ' + AddQuotes(App)
     + ' --source ' + AddQuotes(RemoveBackslashUnlessRoot(ExpandConstant('{src}')))
@@ -562,7 +575,10 @@ begin
   if DirExists(Prog) then
     DeleteTreeNoLinks(Prog);
   if RenameFile(Aside, Prog) then
-    Log('install did not finish: the program folder from before is back')
+  begin
+    DeleteFile(Prog + '\' + AsideStamp);
+    Log('install did not finish: the program folder from before is back');
+  end
   else
     Log('install did not finish, and the program folder from before could not be put back: it is in ' + Aside);
 end;
@@ -589,8 +605,9 @@ begin
   end;
   if CurUninstallStep = usPostUninstall then
   begin
-    // The program folder and what runs left in it, a copy aside left by a stopped Setup, and version folders of the
-    // 1.0.2/1.0.3 layout (a folder holding release.json directly in the install folder).
+    // The program folder and what runs left in it, a copy aside left by a stopped Setup, version folders of the
+    // 1.0.2/1.0.3 layout (a folder holding release.json directly in the install folder) and what a stopped delete of
+    // one left (.setup-old-<version>; only this installer's own prefix).
     DeleteTreeNoLinks(App + '\' + ProgramDir);
     if DirExists(App + '\' + AsideDir) then
       DeleteTreeNoLinks(App + '\' + AsideDir);
@@ -598,7 +615,7 @@ begin
     begin
       try
         repeat
-          if ((F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and (F.Name <> '.') and (F.Name <> '..') and (CompareText(F.Name, 'data') <> 0) and FileExists(App + '\' + F.Name + '\release.json') then
+          if ((F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and (F.Name <> '.') and (F.Name <> '..') and (CompareText(F.Name, 'data') <> 0) and (FileExists(App + '\' + F.Name + '\release.json') or (CompareText(Copy(F.Name, 1, Length(AsidePrefix)), AsidePrefix) = 0)) then
             DeleteTreeNoLinks(App + '\' + F.Name);
         until not FindNext(F);
       finally

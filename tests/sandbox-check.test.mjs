@@ -37,5 +37,7 @@ test('Inno installer check (D481): the in-Sandbox script covers the one-folder s
   assert.ok(!/\$Root[AB]\\current\.txt|\$Root[AB]\\1\.0\.2/.test(ps), 'no version-folder checks left for the new installs');
   assert.ok(ps.includes("Step 'm-migrate-103'") && ps.includes('$Prev '), 'm installs the 1.0.3 setup first');
   assert.ok(ps.includes("program\\runtime\\node\\node.exe"), 'g: the studio server runs from the program folder');
+  // Review HIGH: the stand-in server's working folder is program\, as the start exe gives the real one.
+  assert.ok(ps.includes('-WorkingDirectory "$RootB\\program"'), 'g: the server works in program\\');
   assert.ok(ps.includes('\r\n') && !/[^\r]\n/.test(ps), 'CRLF (.gitattributes)');
 });

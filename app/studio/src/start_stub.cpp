@@ -144,6 +144,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	wchar_t self[MAX_PATH * 2];
 	const DWORD sn = GetModuleFileNameW(nullptr, self, MAX_PATH * 2);
 	const std::wstring here = dirOf(std::wstring(self, sn));
+	// This exe waits as long as Ujwalam runs: its working folder is its own (the install root), never one Setup renames
+	// (<root>\program, D481), whatever a pin or a hand-made shortcut passed.
+	SetCurrentDirectoryW(here.c_str());
 
 	// The log file first, so every problem below is written somewhere. The data root follows the install root the user
 	// picked (app/common/install_root.h, the same rule as run-installed.mjs).

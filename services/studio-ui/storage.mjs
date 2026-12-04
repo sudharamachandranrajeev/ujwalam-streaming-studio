@@ -46,7 +46,7 @@ import { lstat, readdir, rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { layoutOf } from '../common/install-root.mjs';
+import { PROGRAM_DIR, layoutOf } from '../common/install-root.mjs';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
 import { readKeepList, statusActive } from './recording-cleanup.mjs';
 
@@ -60,7 +60,8 @@ export const LIMITS_FILE = path.join(REPO, 'data', 'studio', 'storage.json');
 const HERE_INSTALL = REPO; // the running build's folder (<install root>\program, or <install root>\<version>) when installed
 /** The installer's own version folder names (tools/package/Install-Ujwalam.ps1 $verRe). */
 export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?(\.replaced-[0-9]{8}-[0-9]{6})?$/; // "X.Y.Z" from 1.0.0 on
-const SETUP_RE = /^\.(setup|staging)-[A-Za-z0-9_-]{1,80}$/;
+// .setup-old-<version> too (a version folder the installer moved aside, D481): dots and + allowed.
+const SETUP_RE = /^\.(setup|staging)-[A-Za-z0-9_.+-]{1,80}$/;
 const ATTEMPT_RE = /^(attempt-[A-Za-z0-9_]{1,40}|tmp[A-Za-z0-9_]{4,40})$/;
 const LOG_RE = /(\.(log|txt)|\.log\.\d{1,3}|\.jsonl\.\d{1,3})$/i;
 const HOLD = '.ujwalam-deleting';
@@ -84,7 +85,7 @@ export const KEEP_WORDS = Object.freeze({
   'reels-not-posted': 'reels not posted yet', recent: 'changed recently', 'not-uploaded': 'not uploaded yet', 'not-published-yet': 'not published yet',
   'instagram-not-posted': 'not on Instagram yet', 'queued': 'queued to post', 'running-version': 'the version running', 'current-version': 'the version that starts next',
   'previous-version': 'kept to go back', 'in-use': 'in use', 'changed-since-scan': 'changed since it was measured', 'outside-folder': 'outside its folder', link: 'a link',
-  'live': 'live or recording', 'clip-job': 'a clip job is running',
+  'live': 'live or recording', 'clip-job': 'a clip job is running', 'last-good-program': 'the last working copy of the program',
 });
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -258,7 +259,14 @@ export async function planCategory(id, ctx) {
         await add(path.join(inst, n), inst, 'dir', reason);
       }
     } else {
-      for (const n of names.filter((x) => SETUP_RE.test(x))) age(await add(path.join(inst, n), inst, 'dir', null), L.setupMinAgeHours * HOUR);
+      // The age is the newest change inside: Setup writes a stamp file into a folder it moves aside (a renamed folder
+      // keeps its old times). The program folder moved aside is never offered while program\ has no release.json: it
+      // is then the last good program (a restore after a failed install did not finish; D481 review).
+      const noProgram = roots.single && !existsSync(path.join(inst, PROGRAM_DIR, 'release.json'));
+      for (const n of names.filter((x) => SETUP_RE.test(x))) {
+        const reason = noProgram && lower(n) === '.setup-old-program' ? 'last-good-program' : null;
+        age(await add(path.join(inst, n), inst, 'dir', reason), L.setupMinAgeHours * HOUR);
+      }
     }
   } else if (id === 'logs') {
     const spots = [[path.join(roots.core, 'logs'), 2, () => true], [path.join(roots.root, 'host', 'logs'), 2, () => true], [path.join(roots.core, 'clips'), 0, (n) => /^run-.+\.log$/i.test(n)]];

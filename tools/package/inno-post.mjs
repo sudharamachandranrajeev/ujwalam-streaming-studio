@@ -12,7 +12,10 @@
 //   2. one folder (D481): what the 1.0.2/1.0.3 layout left in <root> is removed: the version folders (a version name,
 //      directly in <root>, holding release.json; never one Setup runs from) and current.txt, previous.txt,
 //      current.txt.new. data\ is never touched. Only when the marker is there, so the start program never loses the
-//      version it runs.
+//      version it runs. Each version folder is first renamed to .setup-old-<version> (one rename, retried while a file
+//      in it is in use; when it stays in use the folder is kept whole and still counts as a version folder), then
+//      deleted. A delete that stops half way leaves .setup-old-<version>: the next Setup run (this step) and the
+//      uninstall remove it (review MEDIUM, 2026-12-04).
 //   3. data\ujwalam.json "updateFolder" = --source (the folder Setup ran from), where the studio looks for newer setups
 //      ("Update available"), only when that folder is a build folder of this project: it holds ujwalam-build.json
 //      (BUILD_MARKER, written by inno-setup.mjs next to the setups it builds) and that file names --setup (the exe
@@ -160,10 +163,36 @@ export function versionFolders(root) {
   return names.filter((n) => parseVersion(n) && existsSync(path.join(root, n, 'release.json')));
 }
 
+/** Name prefix of the folders the installer moves aside before deleting them: ujwalam.iss AsideDir
+ *  ('.setup-old-program') and the version folders here ('.setup-old-<version>'). */
+export const ASIDE_PREFIX = '.setup-old-';
+/** Written into a folder when it is moved aside: its change time is the time of the move (Settings > Storage ages
+ *  setup leftovers by the newest change in them; a renamed folder keeps its old times). */
+export const ASIDE_STAMP = '.setup-moved-aside.txt';
+const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+/** Renames from to to, retrying while a file in it is in use. true when moved. */
+export function renameRetry(from, to, { tries = 15, waitMs = 1000, rename = renameSync, sleep = sleepSync } = {}) {
+  for (let i = 1; i <= tries; i++) {
+    try { rename(from, to); return true; } catch (e) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || i === tries) return false;
+      sleep(waitMs);
+    }
+  }
+  return false;
+}
+
+/** Folders a moved-aside version folder left when its delete stopped half way: .setup-old-<version>, directly in root. */
+export function asideLeftovers(root) {
+  let es = [];
+  try { es = readdirSync(root, { withFileTypes: true }); } catch { return []; }
+  return es.filter((e) => e.isDirectory() && e.name.startsWith(ASIDE_PREFIX) && parseVersion(e.name.slice(ASIDE_PREFIX.length))).map((e) => e.name);
+}
+
 /** The files of the 1.0.2/1.0.3 layout in the install root, removed once it is one folder. */
 export const OLD_LAYOUT_FILES = ['current.txt', 'previous.txt', 'current.txt.new'];
 
-export function postInstall(o, log = () => {}) {
+export function postInstall(o, log = () => {}, { retry = {} } = {}) {
   const root = path.resolve(o.root);
   const prog = path.join(root, PROGRAM_DIR);
   if (!existsSync(path.join(prog, 'release.json'))) { log(`STOP: ${prog} has no release.json`); return 3; }
@@ -190,9 +219,21 @@ export function postInstall(o, log = () => {}) {
   // 2. one folder: remove the version-folder layout (1.0.2/1.0.3)
   if (!existsSync(path.join(root, INSTALL_MARKER))) { log(`STOP: ${INSTALL_MARKER} is missing; the old version folders are kept`); return 5; }
   const setup = o.setup ? path.resolve(o.setup) : null;
+  // rm never follows a link or junction inside (it removes the link itself).
+  const removeAside = (name) => {
+    try { rmSync(path.join(root, name), { recursive: true, force: true, maxRetries: 3 }); return true; } catch (e) {
+      log(`${name} not fully removed (${e.code ?? e.message}); the next Setup run or the uninstall removes it`);
+      return false;
+    }
+  };
+  for (const n of asideLeftovers(root)) if (removeAside(n)) log(`removed ${n} (left by an earlier Setup)`);
   for (const v of versionFolders(root)) {
     if (setup && inside(setup, path.join(root, v))) { log(`old version folder ${v} kept: Setup runs from it`); continue; }
-    try { rmSync(path.join(root, v), { recursive: true, force: true, maxRetries: 3 }); log(`removed old version folder ${v}`); } catch (e) { log(`old version folder ${v} kept (${e.code ?? e.message})`); }
+    const aside = `${ASIDE_PREFIX}${v}`;
+    if (existsSync(path.join(root, aside))) { log(`old version folder ${v} kept: ${aside} is still there`); continue; }
+    if (!renameRetry(path.join(root, v), path.join(root, aside), retry)) { log(`old version folder ${v} kept whole: a file in it is in use (removed by the next Setup run)`); continue; }
+    try { writeFileSync(path.join(root, aside, ASIDE_STAMP), `${new Date().toISOString()}\n`); } catch { /* the age falls back to the files' times */ }
+    if (removeAside(aside)) log(`removed old version folder ${v}`);
   }
   for (const f of OLD_LAYOUT_FILES) {
     if (!existsSync(path.join(root, f))) continue;

@@ -138,9 +138,11 @@ export function createSetupUpdate(opts) {
   }
 
   // Starts the installer; throws when it cannot be started (the caller clears `installing`). Detached: it closes this
-  // studio (and this server) on its way, so it must not be a child that dies with it.
+  // studio (and this server) on its way, so it must not be a child that dies with it. Its working folder is the
+  // setup's own folder, never this server's (<root>\program): Windows refuses to rename a folder that is a running
+  // process's working folder, and Setup renames program\ aside before it copies the new files (D481, review HIGH).
   function runSetup(exe, version) {
-    const c = spawnImpl(exe, innoArgs(root), { windowsHide: true, detached: true, stdio: 'ignore' });
+    const c = spawnImpl(exe, innoArgs(root), { windowsHide: true, detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
     if (!c || typeof c.on !== 'function') throw new Error('the installer did not start');
     try { os.setPriority(c.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it still runs */ }
     const done = (code) => {
