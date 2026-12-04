@@ -174,6 +174,13 @@ public:
 	// scene on any canvas; a duplicate resolves to its target's source; a layer's effects wrapper is never returned).
 	// The caller releases it. type = the layer type. Throws rpc::Error: no such layer, layer has no source / video.
 	obs_source_t *layer_source_ref(const std::string &layer_id, std::string &type) const;
+	// D413 clean gameplay recording (outputs.h): a new reference to the shared source of the project's capture-card
+	// layer (a project v1 layer whose device has kind "capture-card"; the first one, H canvas scenes first). It is the
+	// shared source itself, never a layer's effects wrapper, so no crop, effect or overlay reaches it. The caller
+	// releases it. nullptr and `why` (plain words) when the project has none. `layer` = that layer's id.
+	obs_source_t *game_source_ref(std::string &layer, std::string &why) const;
+	// true while the capture source of `layer` waits for its device (not connected), or the layer is gone.
+	bool game_source_waiting(const std::string &layer) const;
 	// Audio health (D297 proposed; audio_health.h). no_data_ms: a source with no audio packet for this long is
 	// "missing" (0 = not configured: receiving is reported as null). recreate: the watchdog replaces a missing device
 	// audio source (a fresh libobs source, same type/settings/volume/mute/tracks/monitoring/sync offset/balance/flags/

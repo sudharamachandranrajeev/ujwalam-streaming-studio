@@ -80,6 +80,15 @@ Column {
             checked: cp.d.recordLive === true
             onToggled: cp.box.set("recordLive", checked)
         }
+        // D413: the capture card alone, recorded next to the H recording (services/studio-ui/clean-gameplay.mjs)
+        USwitch {
+            objectName: "settingsCleanGameplay"
+            width: parent.width
+            text: "Also record the game alone"
+            hint: (cp.box.info.cleanGameplay || {}).hint || "While you record, also records the game alone from the capture card (no overlays, no face cam, the full frame), so montages show only the game."
+            checked: cp.d.cleanGameplay === true
+            onToggled: cp.box.set("cleanGameplay", checked)
+        }
         // Finished features with their own toggle (2026-11-26; stored in settings.json, switchable while live)
         FeatureSwitch {
             box: cp.box; fid: "live-clips"

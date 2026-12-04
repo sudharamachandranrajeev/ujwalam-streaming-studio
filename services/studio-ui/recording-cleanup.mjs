@@ -223,6 +223,29 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
       } catch { /* the file is gone either way; the task bar line still says so */ }
     }
   }
+  // D413: the clean gameplay file of each H recording this cleanup deleted (now or in an earlier pass; the deleted log
+  // lists them) goes too: it is only a montage source of that session, and that session is clipped and reviewed. Same
+  // gates as above (live state, jobs, Keep for labelling, in use); its identity is taken now (the host wrote it, no job
+  // lists it).
+  if (!res.stopped) {
+    const done = new Set();
+    for (const d of readDeletedRecordings(dataDir)) {
+      const gName = typeof d.file === 'string' && d.reason === 'clipped-and-reviewed' ? gNameOf(path.basename(d.file)) : null;
+      if (!gName) continue;
+      const file = path.join(path.dirname(d.file), gName);
+      if (done.has(key(file)) || !existsSync(file)) continue;
+      done.add(key(file));
+      if (res.stopped) { res.kept.push({ file, reason: res.stopped }); continue; }
+      const session = typeof d.session === 'string' && d.session ? d.session : sessionName(d.file);
+      const r = await deleteImpl({ file, folder, hash: false, expectId: fileIdentity(file), requireId: true, gate: gateFor(session) });
+      if (!r.deleted) { if (STOPS.has(r.reason)) res.stopped = r.reason; res.kept.push({ file, reason: r.reason }); continue; }
+      res.deleted.push({ file, size: r.size });
+      try {
+        mkdirSync(path.dirname(logFile), { recursive: true });
+        appendFileSync(logFile, `${JSON.stringify({ file, size: r.size, fileId: `${r.id.dev}:${r.id.ino}`, reason: 'clean-gameplay-of-deleted', session, at: new Date(nowMs).toISOString() })}\n`);
+      } catch { /* the file is gone either way */ }
+    }
+  }
   if (res.deleted.length) {
     const bytes = res.deleted.reduce((n, d) => n + (Number(d.size) || 0), 0);
     const gb = (bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1);
@@ -260,12 +283,20 @@ const readJson = (f) => { try { const j = JSON.parse(readFileSync(f, 'utf8')); r
 const STAMP = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/;
 /** "YYYYMMDD-HHMMSS" (local time, as the host and the clip maker name files) -> ms, or null. */
 export const stampMs = (s) => { const m = STAMP.exec(String(s ?? '')); if (!m) return null; const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); return Number.isFinite(t) ? t : null; };
-/** A recording file name -> { prefix, v, stamp } (alpha-20261118-200000.mkv / alpha-v-20261118-200000.mkv), else null. */
+/** A recording file name -> { prefix, v, g, stamp } (alpha-20261118-200000.mkv / alpha-v-20261118-200000.mkv /
+ *  D413 clean gameplay alpha-g-20261118-200000.mkv), else null. */
 export function recName(name) {
-  const m = /^(.*?)(-v)?-(\d{8}-\d{6})\.[A-Za-z0-9]+$/i.exec(name);
-  return m ? { prefix: m[1], v: !!m[2], stamp: m[3] } : null;
+  const m = /^(.*?)(-[vg])?-(\d{8}-\d{6})\.[A-Za-z0-9]+$/i.exec(name);
+  return m ? { prefix: m[1], v: m[2]?.toLowerCase() === '-v', g: m[2]?.toLowerCase() === '-g', stamp: m[3] } : null;
 }
 const isVName = (n) => { const r = recName(n); return r ? r.v : /-v$/i.test(sessionName(n)); };
+/** D413: the clean gameplay file of a session (alpha-g-<ts>, practice-g-<ts>): never an H session of its own. */
+export const isGName = (n) => recName(n)?.g === true;
+/** A partner file (V or clean gameplay), never an H recording of its own. */
+export const isPartnerName = (n) => isVName(n) || isGName(n);
+/** D413: the clean gameplay file name of an H file name, as the host names it (outputs.cpp clean_file_base):
+ *  alpha-<ts>.mkv -> alpha-g-<ts>.mkv, practice-h-<ts>.mkv -> practice-g-<ts>.mkv; null for any other name. */
+export const gNameOf = (n) => { const r = recName(n); if (!r || r.v || r.g) return null; const base = /-h$/i.test(r.prefix) ? r.prefix.slice(0, -2) : r.prefix; return `${base}-g-${r.stamp}.mkv`; };
 /** The V partner's file name of an H file name: alpha-<ts>.mkv -> alpha-v-<ts>.mkv; else <stem>-v.<ext> (vRecordName). */
 export const vNameOf = (n) => { const r = recName(n); const ext = path.extname(n); return r && !r.v ? `${r.prefix}-v-${r.stamp}${ext}` : `${sessionName(n)}-v${ext}`; };
 
@@ -361,8 +392,8 @@ export function planBackfill({ dataDir, folder, nowMs = Date.now(), clipsDirOf =
   const times = root ? clipTimes(root) : [];
   const at = new Date(nowMs).toISOString();
   const verdicts = []; const records = []; const pairedV = new Set();
-  const windows = names.filter((x) => !isVName(x)).map((x) => { const f = path.join(folder, x); return { file: f, start: stampMs(recName(x)?.stamp), end: statOf(f)?.mtimeMs ?? null }; }).filter((w) => w.start !== null && w.end !== null);
-  for (const n of names.filter((x) => !isVName(x))) {
+  const windows = names.filter((x) => !isPartnerName(x)).map((x) => { const f = path.join(folder, x); return { file: f, start: stampMs(recName(x)?.stamp), end: statOf(f)?.mtimeMs ?? null }; }).filter((w) => w.start !== null && w.end !== null);
+  for (const n of names.filter((x) => !isPartnerName(x))) { // D413: a clean gameplay file is never an H session
     const h = path.join(folder, n);
     if (known.has(key(h))) continue;
     const vName = byLower.get(vNameOf(n).toLowerCase());
@@ -417,6 +448,11 @@ export function dryRun({ dataDir, folder, clipsDirOf = clipsFolder, nowMs = Date
   }
   const listed = new Set(rows.map((r) => key(r.file)));
   for (const v of bf.verdicts) if (v.decision === 'kept' && !listed.has(key(v.file))) rows.push({ file: v.file, size: v.size, action: 'keep', reason: v.reason });
+  // D413: a clean gameplay file goes once its H recording is deleted.
+  for (const r of [...rows]) {
+    const g = gNameOf(path.basename(r.file)); const gf = g ? path.join(path.dirname(r.file), g) : null;
+    if (gf && existsSync(gf)) rows.push({ file: gf, size: sizeOf(gf), action: r.action, reason: r.action === 'delete' ? 'clean gameplay of a recording that is deleted' : `its H is kept (${r.reason})` });
+  }
   return rows.sort((a, b) => a.file.localeCompare(b.file));
 }
 

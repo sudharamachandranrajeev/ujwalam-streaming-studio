@@ -53,8 +53,22 @@ bool int_in(const json::Value *v, int64_t lo, int64_t hi, int64_t &dst, const ch
 
 bool parse_host_config(const json::Value &doc, HostConfig &cfg, std::string &err)
 {
-	if (!only(doc, {"$comment", "replay", "hotkeys", "feedbackDir", "markersDir", "eventCore", "monitoringDevice", "audio", "audioHealth", "graphicsWatch"}, "host config", err))
+	if (!only(doc, {"$comment", "replay", "hotkeys", "feedbackDir", "markersDir", "eventCore", "monitoringDevice", "audio", "audioHealth", "graphicsWatch", "cleanGameplay"}, "host config", err))
 		return false;
+	if (const json::Value *c = doc.find("cleanGameplay")) { // D413
+		if (!only(*c, {"on", "kbps"}, "cleanGameplay", err))
+			return false;
+		const json::Value *on = c->find("on");
+		if (!on || !on->is_bool()) {
+			err = "cleanGameplay.on must be true or false";
+			return false;
+		}
+		int64_t k = cfg.clean.kbps;
+		if (!int_in(c->find("kbps"), 1000, 100000, k, "cleanGameplay.kbps", err))
+			return false;
+		cfg.clean.on = on->as_bool();
+		cfg.clean.kbps = (uint32_t)k;
+	}
 	if (const json::Value *g = doc.find("graphicsWatch")) {
 		// Both required: the values come from the data file (data/live/host-watch.json), the host has none built in.
 		if (!only(*g, {"stallMs", "checkIntervalMs"}, "graphicsWatch", err))

@@ -1209,6 +1209,24 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		Params q(p, {"sinks"});
 		return a.outputs->stop(sink_ids(q), "");
 	});
+	// D413 clean gameplay recording: outputs.clean {on} switches it (applied now when nothing runs, else at the next
+	// idle start); outputs.clean {} only reads its state. outputs.status carries the same object as "clean".
+	add("outputs.clean", [&a](const json::Value &p) {
+		Params q(p, {"on"});
+		if (!q.has("on"))
+			return a.outputs->clean_status();
+		return a.outputs->clean_set(q.boolean("on"));
+	});
+	// outputs.cleanTestProbe {started: n | -1, available}: test hooks only. The NVENC session answer the clean-track
+	// decision uses (n sessions started, NVENC there or not) instead of probing; -1 = probe again. Applied at the next
+	// configure or outputs.clean.
+	add("outputs.cleanTestProbe", [&a](const json::Value &p) {
+		if (!a.test_hooks)
+			throw Error(rpc::FORBIDDEN, "outputs.cleanTestProbe needs a host started with --test-hooks");
+		Params q(p, {"started", "available"});
+		a.outputs->set_clean_test_probe((int)q.integer("started", -1, 64), q.boolean("available"));
+		return json::Value::object();
+	});
 	add("stream.start", [&a](const json::Value &p) {
 		Params q(p, {"sinks"});
 		return a.outputs->start(sink_ids(q), "stream");

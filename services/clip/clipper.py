@@ -67,6 +67,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -413,6 +414,62 @@ def v_recording(h_path, given=None):
         return None
     cand = os.path.join(d, base.replace("-h-", "-v-", 1))
     return cand if os.path.isfile(cand) else None
+
+
+_REC_STAMP = re.compile(r"^(.*?)-(\d{8}-\d{6})\.[A-Za-z0-9]+$")
+
+
+def g_name(h_base):
+    """D413: the clean gameplay file name of an H recording's file name, as the host names it (outputs.cpp
+    clean_file_base): practice-h-<ts>.mkv -> practice-g-<ts>.mkv, alpha-<ts>.mkv -> alpha-g-<ts>.mkv; None for a
+    name without the host's stamp, or one that is already a V or clean file."""
+    m = _REC_STAMP.match(h_base)
+    if not m:
+        return None
+    prefix, stamp = m.group(1), m.group(2)
+    if re.search(r"-[vg]$", prefix, re.I):
+        return None
+    if re.search(r"-h$", prefix, re.I):
+        prefix = prefix[:-2]
+    return f"{prefix}-g-{stamp}.mkv"
+
+
+def g_recording(h_path, given=None):
+    """D413: the clean gameplay recording of the same session (the capture card alone, no overlays, recorded by the
+    host next to the H recording with the same start and file stamp): --g-recording, else the sibling g_name()."""
+    if given:
+        return given if os.path.isfile(given) else None
+    d, base = os.path.split(h_path)
+    name = g_name(base)
+    if not name:
+        return None
+    cand = os.path.join(d, name)
+    return cand if os.path.isfile(cand) else None
+
+
+CLEAN_MIN_COVER_SEC = 2.0  # the clean file may end this much before the H file (it stops right after it)
+
+
+def pick_h_source(h_path, h_info, g_path, g_info):
+    """D413: the H footage a montage cuts from: the clean gameplay file when it is there and fits (video, the H
+    recording's shape, and it runs as long as the H recording, so the moments' times hold), else the H recording.
+    g_info: media_info() of g_path, or an Exception when it could not be read. Pure.
+    -> (path, {"h": "clean" | "stream", "file": basename, "reason": plain words})."""
+    def stream(why):
+        return h_path, {"h": "stream", "file": os.path.basename(h_path), "reason": why}
+    if not g_path:
+        return stream("no clean gameplay recording next to it")
+    if isinstance(g_info, Exception) or not isinstance(g_info, dict):
+        return stream(f"the clean gameplay recording cannot be read ({g_info})"[:200])
+    if not g_info.get("width") or not g_info.get("height"):
+        return stream("the clean gameplay recording has no video")
+    hw, hh = h_info.get("width") or 0, h_info.get("height") or 0
+    if hw and hh and abs(g_info["width"] / g_info["height"] - hw / hh) > 0.01:
+        return stream(f"the clean gameplay recording is {g_info['width']}x{g_info['height']}, the H recording {hw}x{hh}")
+    if (g_info.get("duration") or 0) < (h_info.get("duration") or 0) - CLEAN_MIN_COVER_SEC:
+        return stream(f"the clean gameplay recording is shorter ({g_info.get('duration') or 0:.1f} s) than the H "
+                      f"recording ({h_info.get('duration') or 0:.1f} s)")
+    return g_path, {"h": "clean", "file": os.path.basename(g_path), "reason": "the game alone, no overlays"}
 
 
 # ---------------------------------------------------------------- no repeated footage (6h D1+D2, D466)
@@ -2669,6 +2726,20 @@ def cmd_beatdrop(a):
     vframe = None
     if a.width and a.height:  # a smaller test frame: the V frame is the same size turned upright
         vframe = {"width": max(2, int(a.width) * 9 // 16 // 2 * 2), "height": int(a.width) // 2 * 2}
+    # D413: the H cut prefers the clean gameplay recording (same start and time base, no overlays or face cam); else
+    # the H recording. The moments, the ledger and render.json "recording" stay keyed by the H recording.
+    grec = g_recording(a.recording, a.g_recording)
+    ginfo = None
+    if grec:
+        try:
+            ginfo = media_info(ffprobe, grec)
+        except Exception as e:  # noqa: BLE001 - an unreadable clean file only means the H recording is used
+            ginfo = e
+    hsrc, hsource = pick_h_source(a.recording, info, grec, ginfo)
+    if hsrc != a.recording:
+        info = ginfo
+    eprint(f"beatdrop B1: H footage from the {'clean gameplay' if hsource['h'] == 'clean' else 'H'} recording "
+           f"{hsource['file']} ({hsource['reason']})")
     vrec = v_recording(a.recording, a.v_recording)
     vinfo = None
     if vrec:
@@ -2721,6 +2792,7 @@ def cmd_beatdrop(a):
             "tool": "clipper.beatdrop", "toolVersion": TOOL_VERSION, "createdAt": _now(),
             "musicRecords": 1,  # D414: every clip entry carries "music"; a missing one is unknown (clip_publish)
             "recording": os.path.basename(a.recording), "encoder": encoder, "frame": frame,
+            "source": hsource,  # D413: which file the H footage came from (clean gameplay or the H recording)
             "beatdrop": {"flag": cfg["flag"], "version": cfg["version"], "status": cfg["status"]},
             "failed": 0 if res["file"] else 1, "clips": [row]})
         # 6h D1 (D466): the used-footage ledger from the plan that was rendered (its pieces' source spans)
@@ -2734,7 +2806,7 @@ def cmd_beatdrop(a):
     bview = _footage_view(a, "beatdrop")
     if bview is not None:
         cfg = dict(cfg, footage=fl.beatdrop_view(bview, os.path.basename(a.recording), bw0, fl.load_config()))
-    res = bd.make(a.recording, mdoc, wd, data_dir, ffmpeg, rnd.ENCODERS[encoder], rnd.AUDIO, frame=frame, style=style,
+    res = bd.make(hsrc, mdoc, wd, data_dir, ffmpeg, rnd.ENCODERS[encoder], rnd.AUDIO, frame=frame, style=style,
                   seed_parts=(os.path.basename(a.recording), "beatdrop"), audio_tracks=1 if info["has_audio"] else 0,
                   max_sec=a.max_sec, render_json=render_path, write_render=write_render, profile=a.profile,
                   vertical=vertical, retake=retake, cfg=cfg if bview is not None else None)
@@ -2938,6 +3010,9 @@ def build_parser():
                    help="profile JSON for the BD5 title brand and player name (default data/profile.local.json)")
     s.add_argument("--v-recording", type=os.path.abspath,
                    help="V canvas recording for the V cut (default: the '-v-' sibling of --recording)")
+    s.add_argument("--g-recording", type=os.path.abspath,
+                   help="D413 clean gameplay recording for the H cut (default: the '-g-' sibling of --recording; "
+                        "the H recording when there is none or it does not fit)")
     s.add_argument("--retake", choices=["another-take", "slower-intro", "more-third-person", "swap"],
                    help="BD7: change the saved plan only where named and render again")
     s.add_argument("--piece", type=int, help="the piece number for --retake swap (1-based)")

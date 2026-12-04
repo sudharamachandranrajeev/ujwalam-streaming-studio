@@ -3180,6 +3180,47 @@ obs_source_t *Studio::layer_source_ref(const std::string &layer_id, std::string 
 	throw Error(rpc::INVALID_PARAMS, found ? "layer has no source" : "no such layer");
 }
 
+obs_source_t *Studio::game_source_ref(std::string &layer, std::string &why) const
+{
+	std::lock_guard<std::recursive_mutex> lk(m_);
+	if (format_ != "project-v1") {
+		why = "the loaded project is not a project v1 document (no capture card is known)";
+		return nullptr;
+	}
+	for (int pass = 0; pass < 2; pass++) // H canvas scenes first, then the others
+		for (auto &s : scenes_) {
+			if ((pass == 0) != (s.canvas == "H"))
+				continue;
+			for (auto &l : s.layers) {
+				if (!l.dup_of.empty() || !l.src || !l.src->src || l.src->device.empty())
+					continue;
+				const json::Value *spec = model_device(l.src->device);
+				const json::Value *kind = spec ? spec->find("kind") : nullptr;
+				if (!kind || !kind->is_string() || kind->as_string() != "capture-card")
+					continue;
+				if (!(obs_source_get_output_flags(l.src->src) & OBS_SOURCE_VIDEO))
+					continue;
+				obs_source_t *ref = obs_source_get_ref(l.src->src);
+				if (!ref)
+					continue;
+				layer = l.src->owner;
+				return ref;
+			}
+		}
+	why = "the project has no capture card layer";
+	return nullptr;
+}
+
+bool Studio::game_source_waiting(const std::string &layer) const
+{
+	std::lock_guard<std::recursive_mutex> lk(m_);
+	for (auto &s : scenes_)
+		for (auto &l : s.layers)
+			if (l.src && l.src->owner == layer && l.dup_of.empty())
+				return l.src->waiting;
+	return true;
+}
+
 int Studio::audio_peak_db(const std::string &audio_id, float &peak_db) const
 {
 	std::unique_lock<std::recursive_mutex> lk(m_, std::try_to_lock);

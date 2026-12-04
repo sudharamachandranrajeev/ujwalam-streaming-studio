@@ -358,6 +358,20 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(saved.saved.clips.recordLive, false);
   });
 
+  test('Settings > Clips: Also record the game alone (D413) is a switch row with its explanation and disk use, on by default; off is saved at Save', async () => {
+    const p = await probe(['settings-open', 'settings-page:Clips']);
+    const c = p.s.settings.cleanGameplay;
+    assert.deepEqual([c.on, c.text, c.visible], [true, 'Also record the game alone', true]);
+    assert.match(c.hint, /capture card \(no overlays, no face cam, the full frame\)/);
+    assert.match(c.hint, /Uses about [\d.]+ GB more per hour\./, 'its disk use is shown next to the switch');
+    assert.equal(node(p.p, 'settingsCleanGameplay').checked, true);
+    assert.equal(p.s.settings.dirty, false);
+    const draft = await probe(['settings-open', 'click:settingsCleanGameplay']);
+    assert.deepEqual([draft.s.settings.cleanGameplay.on, draft.s.settings.dirty], [false, true], 'a draft until Save (D332)');
+    const saved = await probe(['settings-open', 'settings-clean-gameplay:off', 'settings-save'], 8000);
+    assert.equal(saved.saved.clips.cleanGameplay, false);
+  });
+
   test('Settings > Appearance: a theme card click previews it, Save stores ui.theme and ui.effects', async () => {
     const p = await probe(['settings-open', 'settings-page:Appearance', 'click:themeCard:retro-wave', 'settings-reduce-effects:on', 'settings-save'], 22000);
     assert.deepEqual(done(p.p).map((x) => x[1]), [true, true, true, true, true]);

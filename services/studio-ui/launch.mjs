@@ -103,6 +103,7 @@ import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
 import { folderProblem, readSettings, SETTINGS_FILE } from './user-settings.mjs';
+import { hostCleanGameplay } from './clean-gameplay.mjs';
 import { createStatCache } from '../common/stat-cache.mjs';
 import { createWorkerSlot } from './worker-slot.mjs';
 import { createModelGate } from './downloads.mjs';
@@ -257,7 +258,7 @@ export function hostGraphicsWatch(load = loadHostWatchConfig) {
 }
 
 /** The alpha host config (keys of app/host/src/host_config.cpp; pure; tested). Combos: host defaults unless overridden. */
-export function alphaHostConfig({ dataDir, feedbackDir = DEFAULT_FEEDBACK_DIR, hotkeys = {}, monitoringOutput = null, audioHealth = loadAudioHealth(), graphicsWatch = hostGraphicsWatch() }) {
+export function alphaHostConfig({ dataDir, feedbackDir = DEFAULT_FEEDBACK_DIR, hotkeys = {}, monitoringOutput = null, audioHealth = loadAudioHealth(), graphicsWatch = hostGraphicsWatch(), cleanGameplay = null }) {
   return {
     $comment: 'Written by services/studio-ui/launch.mjs --alpha at every start (edits are overwritten; use --hotkey-panic/--hotkey-feedback/--hotkey-marker). Host defaults: panic Ctrl+Alt+P, feedback Ctrl+Alt+F, marker Ctrl+Alt+Shift+M.',
     // Idle load (2026-11-18): the replay buffer runs only while a stream or recording runs (no encoder off air).
@@ -273,6 +274,8 @@ export function alphaHostConfig({ dataDir, feedbackDir = DEFAULT_FEEDBACK_DIR, h
     ...(graphicsWatch ? { graphicsWatch } : {}),
     // Headphones for monitored sources (profile devices.monitoringOutput.name); absent: the Windows default output.
     ...(typeof monitoringOutput === 'string' && monitoringOutput ? { monitoringDevice: monitoringOutput } : {}),
+    // D413: the capture card alone recorded next to the H recording (clean-gameplay.mjs; absent: the host keeps it off).
+    ...(cleanGameplay ? { cleanGameplay } : {}),
   };
 }
 
@@ -1499,7 +1502,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (alpha) {
       try {
         const monitoringOutput = readProfile(typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json'))?.devices?.monitoringOutput?.name ?? null;
-        hostConfigFile = writeHostConfig(dataDir, alphaHostConfig({ dataDir, feedbackDir, hotkeys: hk.overrides, monitoringOutput }));
+        hostConfigFile = writeHostConfig(dataDir, alphaHostConfig({ dataDir, feedbackDir, hotkeys: hk.overrides, monitoringOutput, cleanGameplay: hostCleanGameplay(readSettings(dataDir).clips.cleanGameplay) }));
         console.log(`[studio] host config: ${hostConfigFile} (hotkeys on, replay ${ALPHA_REPLAY_SECONDS} s autostart, feedback folder ${feedbackDir}, monitoring output ${monitoringOutput ? 'from the profile' : 'Windows default'})`);
       } catch (e) { console.log(`[studio] host config could not be written owner-only (${e.message}); stopping`); await stopAll(); return 1; }
     }

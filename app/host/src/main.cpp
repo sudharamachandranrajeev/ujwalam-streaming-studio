@@ -546,6 +546,8 @@ int wmain(int argc, wchar_t **wargv)
 		app.outputs = std::make_unique<Outputs>(*app.studio, app.recordings_dir, app.allow_live,
 							app.twitch_bandwidth_test);
 		app.outputs->set_replay_config(app.config.replay);
+		app.outputs->set_clean_config(app.config.clean); // D413: before the boot configure below
+		hlog::info("clean gameplay recording %s (%u kbps)", app.config.clean.on ? "on" : "off", app.config.clean.kbps);
 		hlog::info("real stream targets %s", app.allow_live ? "ALLOWED (--allow-live)" : "off (loopback only)");
 		hlog::info("twitch bandwidth test %s",
 			   app.twitch_bandwidth_test ? "ON (--twitch-bandwidth-test: twitch sinks are not broadcast)" : "off");

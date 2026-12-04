@@ -12,7 +12,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { readJobRecords, recName, sessionName, vNameOf } from './recording-cleanup.mjs';
+import { isPartnerName, readJobRecords, sessionName, vNameOf } from './recording-cleanup.mjs';
 import { DEFAULT_NEXT_START, NEXT_START } from './tasks.mjs';
 
 export const AGAIN_DIR = 'again';
@@ -67,7 +67,7 @@ export function jobFromAgain(rec, { exists = existsSync } = {}) {
 }
 
 const key = (p) => (typeof p === 'string' && p ? path.resolve(p).toLowerCase() : null);
-const isV = (n) => { const r = recName(n); return r ? r.v : /-v$/i.test(sessionName(n)); };
+const isV = (n) => isPartnerName(n); // a V or a clean gameplay (D413) file is never an H recording
 
 /**
  * Recent recordings with no finished run, newest first: [{ name, h, v|null, at (ms), size }]. H file = a recording file whose

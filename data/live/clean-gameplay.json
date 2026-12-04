@@ -1,0 +1,6 @@
+{
+  "$comment": "D413 item 1: the clean gameplay recording (Settings > Clips, settings.json clips.cleanGameplay, default on). The host records the capture-card source alone (no overlays, no face cam, its full frame fitted into the H canvas size) next to the H recording, on its own NVENC session (probed at every output build; no free session = no clean track, the stream and the H/V recordings are never touched). kbps: the clean rung's CBR video bitrate, chosen to keep disk use near the plan's 4-6 GB an hour (docs/plan/2026-11-21-beatdrop-montages.md 6.1). gbPerHour: what Settings shows next to the switch: the CBR budget (video + the shared AAC audio) in GB (10^9 bytes) an hour; measured: the bytes per hour of a headless loopback recording (docs/evidence/2026-12-04-d413-clean-gameplay.md). Test content is a flat test pattern; the real-game figure stays UNVERIFIED until a real stream.",
+  "kbps": 10000,
+  "gbPerHour": 4.6,
+  "measured": { "gbPerHour": 4.46, "source": "headless loopback run, app/host/tests/host-clean-gameplay.test.mjs: 7589293 bytes in 6.13 s at 10000 kbps CBR (1280x720@30 test card; NVENC CBR holds the rate, so real gameplay should land at the budget, UNVERIFIED until a real stream)", "checked": "2026-12-04" }
+}

@@ -42,6 +42,8 @@
 #include <random>
 #include <regex>
 #include <set>
+#include <stdexcept>
+#include <thread>
 
 namespace fs = std::filesystem;
 using rpc::Error;
@@ -81,6 +83,10 @@ struct Outputs::Sink {
 	bool bandwidth_test = false; // twitch + keyRef + --twitch-bandwidth-test: key gets ?bandwidthtest=true at connect
 	bool key_present = false, url_present = false; // last presence check (configure, each start attempt)
 	std::string file_base, file_ext, path;
+	std::string stamp;        // record: the stamp of the current file
+	std::string preset_stamp; // D413: the stamp start_pair gave this start (H and its clean track share it)
+	bool clean = false; // D413: the clean gameplay record sink
+	std::string follow; // D413: the H record sink it starts and stops with
 	Rung *rung = nullptr;
 	obs_output_t *out = nullptr;
 	obs_service_t *svc = nullptr;
@@ -711,6 +717,10 @@ void Outputs::release_graph()
 			obs_encoder_release(r->enc);
 	if (aac)
 		obs_encoder_release(aac);
+	clean_view_release(); // D413: canvas G goes after the clean rung's encoder that encoded it
+	std::lock_guard<std::mutex> l(m_);
+	if (clean_state_ == "ready")
+		clean_state_ = "off";
 }
 
 bool Outputs::any_active() const
@@ -1152,8 +1162,17 @@ json::Value Outputs::build(const json::Value &params)
 		if (is_nvenc(r->encoder_id) && !r->sinks.empty())
 			need++;
 	release_graph();
+	// D413: the clean gameplay track needs one more session next to these; it is probed in the same run (all at once,
+	// as they would run together) but its shortfall never refuses the graph: the clean track is then skipped.
+	bool clean_try = false;
+	if (clean_cfg_.on)
+		for (auto &d : defs)
+			if (d.s->kind == "record" && d.s->rung && d.s->rung->canvas == "H")
+				clean_try = true;
+	int clean_free = 0;
+	bool clean_nvenc = false;
 	if (need > 0) {
-		json::Value pr = probe_locked("h264", need);
+		json::Value pr = probe_locked("h264", need + (clean_try ? 1 : 0));
 		last_probe_ = pr;
 		const json::Value *st = pr.find("started");
 		int started = st ? (int)st->as_int() : 0;
@@ -1162,6 +1181,20 @@ json::Value Outputs::build(const json::Value &params)
 			Error e(rpc::CONFLICT, "NVENC sessions available: " + std::to_string(started) + ", needed: " +
 						       std::to_string(need) + " (see encoders.probe)");
 			throw e;
+		}
+		const json::Value *av = pr.find("available");
+		clean_nvenc = av && av->is_bool() && av->as_bool();
+		clean_free = started - need;
+	} else if (clean_try) {
+		try { // no NVENC rung in the plan: the clean track alone needs one session
+			json::Value pr = probe_locked("h264", 1);
+			last_probe_ = pr;
+			const json::Value *av = pr.find("available");
+			const json::Value *st = pr.find("started");
+			clean_nvenc = av && av->is_bool() && av->as_bool();
+			clean_free = st ? (int)st->as_int() : 0;
+		} catch (const std::exception &e) {
+			hlog::warn("clean gameplay: session probe failed: %s", e.what());
 		}
 	}
 
@@ -1296,11 +1329,28 @@ json::Value Outputs::build(const json::Value &params)
 	}
 	config_ = params;
 	configured_at_ = hlog::utc_now();
+	{
+		std::lock_guard<std::mutex> l(m_);
+		clean_pending_ = false;
+	}
+	if (clean_test_started_ >= 0) { // test hooks: the decision with a given probe answer
+		clean_nvenc = clean_test_available_;
+		clean_free = clean_test_started_ - need;
+	}
+	if (clean_try)
+		clean_build_locked(clean_free, clean_nvenc); // never throws: a clean track that fails is skipped
+	else
+		clean_skip_locked(clean_cfg_.on ? "no H recording is set up in this output plan" : "");
 	hlog::info("outputs configured: %zu rungs, %zu sinks, audio %u kbps", rungs_.size(), sinks_.size(), a_kbps);
 	json::Value r = status();
 	json::Value w = json::Value::array();
 	for (auto &s : warnings)
 		w.push(s);
+	{
+		std::lock_guard<std::mutex> l(m_);
+		if (clean_state_ == "skipped")
+			w.push("clean gameplay recording skipped: " + clean_reason_);
+	}
 	r.set("warnings", std::move(w));
 	return r;
 }
@@ -1327,19 +1377,65 @@ std::vector<Outputs::Sink *> Outputs::select(const std::vector<std::string> &ids
 	return out;
 }
 
+// D413: the clean track goes with its H recording: when the H record sink is selected, the clean sink is selected too
+// (start: it is started together with it, start_pair; stop: stopped with it). A clean sink selected alone stays in the
+// selection; its start refuses (it never records alone or late, which would break the shared time base).
+static void add_clean(std::vector<Outputs::Sink *> &sel, const std::vector<std::unique_ptr<Outputs::Sink>> &all)
+{
+	for (auto &c : all) {
+		if (!c->clean)
+			continue;
+		bool follow = false;
+		for (Outputs::Sink *s : sel)
+			follow = follow || s->id == c->follow;
+		if (!follow)
+			continue;
+		sel.erase(std::remove(sel.begin(), sel.end(), c.get()), sel.end());
+		sel.push_back(c.get());
+	}
+}
+
 void Outputs::start_sink(Sink &s)
 {
+	// D413: the clean track starts only together with its H recording (start_pair gives both the same file stamp) and
+	// only while the capture card is connected. Otherwise it is not started (logged, shown in its lastError); nothing
+	// else changes.
+	std::string clean_no;
+	if (s.clean) {
+		{
+			std::lock_guard<std::mutex> l(m_);
+			if (s.preset_stamp.empty())
+				clean_no = "it starts only together with the H recording";
+		}
+		if (clean_no.empty() && studio_.game_source_waiting(clean_layer_))
+			clean_no = "the capture card is not connected";
+	}
 	{
 		std::lock_guard<std::mutex> l(m_);
-		if (!s.want)
+		if (!s.want) {
+			s.preset_stamp.clear();
 			return;
+		}
+		if (!clean_no.empty()) {
+			s.preset_stamp.clear();
+			set_want(s, false);
+			s.state = SinkState::Failed;
+			sync_hold(s);
+			s.last_error = "clean gameplay recording not started: " + clean_no;
+			s.last_change_ms = now_ms();
+			hlog::warn("sink %s not started: %s", s.id.c_str(), clean_no.c_str());
+			return;
+		}
 		s.state = SinkState::Starting;
 		sync_hold(s);
 		s.attempts++;
 		s.last_change_ms = now_ms();
-		if (s.kind == "record")
-			s.path = (fs::u8path(rec_dir_) / fs::u8path(s.file_base + "-" + stamp() + "." + s.file_ext))
+		if (s.kind == "record") {
+			s.stamp = s.preset_stamp.empty() ? stamp() : s.preset_stamp;
+			s.preset_stamp.clear();
+			s.path = (fs::u8path(rec_dir_) / fs::u8path(s.file_base + "-" + s.stamp + "." + s.file_ext))
 					 .generic_u8string();
+		}
 	}
 	if (s.kind == "record") {
 		obs_data_t *os = obs_data_create();
@@ -1397,15 +1493,82 @@ void Outputs::start_sink(Sink &s)
 	}
 }
 
+// D413: the H recording and its clean gameplay track start at the same moment, so both files share one time base:
+// one file stamp, and the two obs_output_start calls run side by side (each spends most of its time starting its own
+// mux process; one after the other put the clean file about four frames behind). The H start runs on this thread and
+// is the same call as without the clean track; the clean one runs on a helper thread that is joined before returning.
+// If the H recording did not start, the clean one is stopped again: it never records alone.
+void Outputs::start_pair(Sink &h, Sink &g)
+{
+	bool go = false;
+	{
+		std::lock_guard<std::mutex> l(m_);
+		go = !(g.want || g.state == SinkState::Live || g.state == SinkState::Starting ||
+		       g.state == SinkState::Stopping);
+		const std::string st = stamp();
+		h.preset_stamp = st;
+		if (go) {
+			set_want(g, true);
+			g.fails = 0;
+			g.stop_pending = false;
+			g.preset_stamp = st;
+		}
+	}
+	if (!go)
+		return start_sink(h);
+	std::thread t([this, &g] {
+		try {
+			start_sink(g);
+		} catch (const std::exception &e) {
+			hlog::warn("clean gameplay recording: start failed: %s", e.what());
+		}
+	});
+	start_sink(h);
+	t.join();
+	bool stop_g = false;
+	{
+		std::lock_guard<std::mutex> l(m_);
+		if (!(h.state == SinkState::Starting || h.state == SinkState::Live)) {
+			set_want(g, false);
+			if (g.state == SinkState::Live) {
+				g.state = SinkState::Stopping;
+				sync_hold(g);
+				stop_g = true;
+			}
+			g.last_error = "clean gameplay recording stopped: the H recording did not start";
+			g.last_change_ms = now_ms();
+		}
+	}
+	if (stop_g) {
+		hlog::warn("sink %s stopped: the H recording did not start", g.id.c_str());
+		obs_output_stop(g.out);
+	}
+}
+
 json::Value Outputs::start(const std::vector<std::string> &ids, const std::string &kind)
 {
 	std::lock_guard<std::mutex> op(op_m_);
 	if (sinks_.empty())
 		throw Error(rpc::CONFLICT, "outputs are not configured (outputs.configure)");
+	// D413: a clean-track switch made while something ran is applied now, before the first start of an idle graph
+	// (idle_soon: a recording that just stopped can read active for a few ms).
+	if (clean_pending_ && idle_soon(1000)) {
+		ReplayReattach g{[this] { replay_attach_locked(); }};
+		replay_detach_locked();
+		clean_apply_locked();
+	}
 	std::vector<Sink *> sel = select(ids, kind);
 	if (sel.empty())
 		throw Error(rpc::CONFLICT, "no " + (kind.empty() ? std::string("") : kind + " ") + "sinks are configured");
+	add_clean(sel, sinks_);
+	Sink *co = nullptr; // D413: the clean sink started together with its H record sink (start_pair)
+	for (Sink *c : sel)
+		for (Sink *f : sel)
+			if (c->clean && f->id == c->follow)
+				co = c;
 	for (Sink *s : sel) {
+		if (s == co)
+			continue; // started with its H recording below
 		{
 			std::lock_guard<std::mutex> l(m_);
 			if (s->want || s->state == SinkState::Live || s->state == SinkState::Starting ||
@@ -1415,7 +1578,10 @@ json::Value Outputs::start(const std::vector<std::string> &ids, const std::strin
 			s->fails = 0;
 			s->stop_pending = false;
 		}
-		start_sink(*s);
+		if (co && s->id == co->follow)
+			start_pair(*s, *co);
+		else
+			start_sink(*s);
 	}
 	replay_sync_locked(); // on-air-only replay buffer: starts with the first wanted stream or recording
 	json::Value r = json::Value::object();
@@ -1433,6 +1599,7 @@ json::Value Outputs::stop(const std::vector<std::string> &ids, const std::string
 {
 	std::lock_guard<std::mutex> op(op_m_);
 	std::vector<Sink *> sel = select(ids, kind);
+	add_clean(sel, sinks_); // D413: the clean track stops with its H recording
 	for (Sink *s : sel) {
 		bool call_stop = false;
 		{
@@ -1527,6 +1694,10 @@ json::Value Outputs::sink_json(const Sink &s) const
 	} else {
 		o.set("path", s.path.empty() ? json::Value() : json::Value(s.path));
 		o.set("container", s.file_ext);
+		if (s.clean) { // D413: the clean gameplay track and the H recording it goes with
+			o.set("clean", true);
+			o.set("follows", s.follow);
+		}
 	}
 	o.set("state", state_name(s.state));
 	o.set("attempts", s.attempts);
@@ -1619,6 +1790,7 @@ json::Value Outputs::status() const
 	for (auto &s : sinks_)
 		sinks.push(sink_json(*s));
 	r.set("sinks", std::move(sinks));
+	r.set("clean", clean_json_locked());
 	r.set("probe", last_probe_);
 	json::Value pol = json::Value::object();
 	pol.set("dropThresholdMs", policy_.drop_threshold_ms);
@@ -1738,4 +1910,319 @@ json::Value Outputs::probe_locked(const std::string &codec, int max)
 	hlog::info("nvenc probe %s: %d of %d started (nvml before %d, during %d)", codec.c_str(), started, max, before,
 		   during);
 	return r;
+}
+
+// ---- clean gameplay recording (D413; outputs.h header comment) ------------------------------------------------
+
+namespace {
+const char *kCleanSink = "record-clean";
+const char *kCleanRung = "clean";
+} // namespace
+
+void Outputs::set_clean_config(const CleanConfig &c)
+{
+	std::lock_guard<std::mutex> op(op_m_);
+	std::lock_guard<std::mutex> l(m_);
+	clean_cfg_ = c;
+}
+
+void Outputs::set_clean_test_probe(int started, bool available)
+{
+	std::lock_guard<std::mutex> op(op_m_);
+	clean_test_started_ = started;
+	clean_test_available_ = available;
+}
+
+std::string Outputs::clean_file_base(const std::string &h_base)
+{
+	if (h_base.size() > 2 && h_base.compare(h_base.size() - 2, 2, "-h") == 0)
+		return h_base.substr(0, h_base.size() - 2) + "-g";
+	return h_base + "-g";
+}
+
+json::Value Outputs::clean_json_locked() const
+{
+	json::Value o = json::Value::object();
+	o.set("on", clean_cfg_.on);
+	o.set("kbps", clean_cfg_.kbps);
+	o.set("state", clean_state_);
+	o.set("reason", clean_reason_.empty() ? json::Value() : json::Value(clean_reason_));
+	o.set("layer", clean_layer_.empty() ? json::Value() : json::Value(clean_layer_));
+	o.set("pending", clean_pending_);
+	const Sink *cs = nullptr;
+	for (auto &s : sinks_)
+		if (s->clean)
+			cs = s.get();
+	o.set("sink", cs ? json::Value(cs->id) : json::Value());
+	o.set("rung", cs ? json::Value(cs->rung_id) : json::Value());
+	o.set("follows", cs ? json::Value(cs->follow) : json::Value());
+	return o;
+}
+
+json::Value Outputs::clean_status() const
+{
+	std::lock_guard<std::mutex> l(m_);
+	return clean_json_locked();
+}
+
+void Outputs::clean_skip_locked(const std::string &why)
+{
+	std::lock_guard<std::mutex> l(m_);
+	clean_state_ = why.empty() ? "off" : "skipped";
+	clean_reason_ = why;
+	clean_layer_.clear();
+	if (!why.empty())
+		hlog::warn("clean gameplay recording skipped: %s (streams and recordings are not affected)", why.c_str());
+}
+
+int Outputs::nvenc_need_locked() const
+{
+	int n = 0;
+	for (auto &r : rungs_)
+		if (r->enc && is_nvenc(r->encoder_id) && r->canvas != "G")
+			n++;
+	return n;
+}
+
+void Outputs::clean_view_release()
+{
+	if (clean_vc_)
+		obs_canvas_set_channel(clean_vc_, 0, nullptr);
+	if (clean_scene_) {
+		obs_source_remove(obs_scene_get_source(clean_scene_));
+		obs_scene_release(clean_scene_);
+		clean_scene_ = nullptr;
+	}
+	if (clean_vc_) {
+		obs_canvas_remove(clean_vc_);
+		obs_canvas_release(clean_vc_);
+		clean_vc_ = nullptr;
+	}
+	if (clean_src_) {
+		obs_source_release(clean_src_);
+		clean_src_ = nullptr;
+	}
+}
+
+void Outputs::clean_release_locked()
+{
+	std::unique_ptr<Sink> cs;
+	std::unique_ptr<Rung> cr;
+	{
+		std::lock_guard<std::mutex> l(m_);
+		for (auto it = sinks_.begin(); it != sinks_.end(); ++it)
+			if ((*it)->clean) {
+				cs = std::move(*it);
+				sinks_.erase(it);
+				break;
+			}
+		for (auto it = rungs_.begin(); it != rungs_.end(); ++it)
+			if ((*it)->canvas == "G") {
+				cr = std::move(*it);
+				rungs_.erase(it);
+				break;
+			}
+	}
+	if (cs) {
+		cs->state = SinkState::Stopped;
+		set_want(*cs, false);
+		if (cs->out) {
+			signal_handler_t *sh = obs_output_get_signal_handler(cs->out);
+			signal_handler_disconnect(sh, "start", on_sink_start, cs.get());
+			signal_handler_disconnect(sh, "stop", on_sink_stop, cs.get());
+			if (obs_output_active(cs->out))
+				obs_output_force_stop(cs->out);
+			obs_output_release(cs->out);
+		}
+	}
+	if (cr && cr->enc)
+		obs_encoder_release(cr->enc);
+	clean_view_release();
+}
+
+void Outputs::clean_build_locked(int free_sessions, bool nvenc)
+{
+	Sink *h = nullptr;
+	for (auto &s : sinks_)
+		if (!h && s->kind == "record" && !s->clean && s->rung && s->rung->canvas == "H")
+			h = s.get();
+	if (!h)
+		return clean_skip_locked("no H recording is set up in this output plan");
+	if (!aac_)
+		return clean_skip_locked("the outputs have no audio encoder");
+	if (!nvenc)
+		return clean_skip_locked("NVENC is not available (the clean track never encodes on the CPU next to the game)");
+	if (free_sessions < 1)
+		return clean_skip_locked("no free NVENC session next to the stream and recording encoders (probed with one "
+					 "more: see outputs.status probe)");
+	for (auto &s : sinks_)
+		if (s->id == kCleanSink)
+			return clean_skip_locked(std::string("the output plan already has an output named ") + kCleanSink);
+	for (auto &r : rungs_)
+		if (r->id == kCleanRung)
+			return clean_skip_locked(std::string("the output plan already has an encoder named ") + kCleanRung);
+	std::string layer, why;
+	obs_source_t *src = studio_.game_source_ref(layer, why);
+	if (!src)
+		return clean_skip_locked(why);
+	clean_src_ = src;
+	uint32_t cw = 0, ch = 0, cfps = 0;
+	const std::string enc_id = nvenc_id("h264");
+	obs_encoder_t *enc = nullptr;
+	obs_output_t *out = nullptr;
+	try {
+		if (!studio_.canvas_size("H", cw, ch, cfps))
+			throw std::runtime_error("the project has no H canvas");
+		struct obs_video_info ovi = {};
+		obs_get_video_info(&ovi); // same graphics module/adapter/format as the main mix (as the V canvas)
+		ovi.base_width = ovi.output_width = cw;
+		ovi.base_height = ovi.output_height = ch;
+		ovi.fps_num = cfps;
+		ovi.fps_den = 1;
+		clean_vc_ = obs_canvas_create("G", &ovi, ACTIVATE | EPHEMERAL); // no MIX_AUDIO: the main mix is the audio
+		if (!clean_vc_ || !obs_canvas_has_video(clean_vc_))
+			throw std::runtime_error("canvas G could not be created");
+		clean_scene_ = obs_canvas_scene_create(clean_vc_, "ujw:G:clean");
+		if (!clean_scene_)
+			throw std::runtime_error("its scene could not be created");
+		obs_sceneitem_t *item = obs_scene_add(clean_scene_, src);
+		if (!item)
+			throw std::runtime_error("the capture card could not be added to its scene");
+		// The whole capture frame, fitted inside the canvas and centred (a 16:9 card fills a 16:9 canvas exactly).
+		obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+		struct vec2 pos;
+		vec2_set(&pos, 0.0f, 0.0f);
+		obs_sceneitem_set_pos(item, &pos);
+		obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
+		struct vec2 b;
+		vec2_set(&b, (float)cw, (float)ch);
+		obs_sceneitem_set_bounds(item, &b);
+		obs_sceneitem_set_bounds_alignment(item, 0);
+		obs_sceneitem_set_visible(item, true);
+		obs_canvas_set_channel(clean_vc_, 0, obs_scene_get_source(clean_scene_));
+
+		obs_data_t *es = obs_data_create();
+		obs_data_set_string(es, "rate_control", "cbr"); // CBR: the disk use per hour is the bitrate (shown in Settings)
+		obs_data_set_int(es, "bitrate", clean_cfg_.kbps);
+		obs_data_set_int(es, "keyint_sec", 2);
+		obs_data_set_string(es, "preset", "p4"); // lighter than the live rungs' p5: a local montage source
+		obs_data_set_string(es, "tune", "hq");
+		obs_data_set_string(es, "profile", "high");
+		obs_data_set_string(es, "multipass", "disabled");
+		obs_data_set_int(es, "bf", 2);
+		enc = obs_video_encoder_create(enc_id.c_str(), "ujw:enc:clean", es, nullptr);
+		obs_data_release(es);
+		if (!enc)
+			throw std::runtime_error("could not create " + enc_id);
+		obs_encoder_set_video(enc, obs_canvas_get_video(clean_vc_));
+		obs_data_t *os = obs_data_create();
+		obs_data_set_string(os, "path", "");
+		obs_data_set_string(os, "muxer_settings", "");
+		out = obs_output_create("ffmpeg_muxer", "ujw:out:record-clean", os, nullptr);
+		obs_data_release(os);
+		if (!out)
+			throw std::runtime_error("could not create its file output");
+		obs_output_set_video_encoder(out, enc);
+		obs_output_set_audio_encoder(out, aac_, 0); // audio encoded once: the shared AAC
+	} catch (const std::exception &e) {
+		if (out)
+			obs_output_release(out);
+		if (enc)
+			obs_encoder_release(enc);
+		clean_view_release();
+		return clean_skip_locked(std::string("could not be built: ") + e.what());
+	}
+	auto r = std::make_unique<Rung>();
+	r->id = kCleanRung;
+	r->canvas = "G";
+	r->codec = "h264";
+	r->encoder_id = enc_id;
+	r->rc = "cbr";
+	r->w = cw;
+	r->h = ch;
+	r->fps = cfps;
+	r->bitrate = clean_cfg_.kbps;
+	r->gop = 2;
+	r->enc = enc;
+	r->sinks.push_back(kCleanSink);
+	auto s = std::make_unique<Sink>();
+	s->owner = this;
+	s->id = kCleanSink;
+	s->kind = "record";
+	s->platform = "local";
+	s->proto = "file";
+	s->transport = "file";
+	s->priority = std::min(1000, h->priority + 1);
+	s->rung_id = kCleanRung;
+	s->file_base = clean_file_base(h->file_base);
+	s->file_ext = "mkv"; // crash-safe
+	s->clean = true;
+	s->follow = h->id;
+	s->rung = r.get();
+	s->out = out;
+	signal_handler_t *sh = obs_output_get_signal_handler(out);
+	signal_handler_connect(sh, "start", on_sink_start, s.get());
+	signal_handler_connect(sh, "stop", on_sink_stop, s.get());
+	{
+		std::lock_guard<std::mutex> l(m_);
+		rungs_.push_back(std::move(r));
+		sinks_.push_back(std::move(s));
+		clean_state_ = "ready";
+		clean_reason_.clear();
+		clean_layer_ = layer;
+	}
+	hlog::info("clean gameplay recording ready: layer %s, %ux%u@%u, %u kbps, follows %s", layer.c_str(), cw, ch, cfps,
+		   clean_cfg_.kbps, h->id.c_str());
+}
+
+void Outputs::clean_apply_locked()
+{
+	{
+		std::lock_guard<std::mutex> l(m_);
+		clean_pending_ = false;
+	}
+	clean_release_locked();
+	if (!clean_cfg_.on)
+		return clean_skip_locked("");
+	if (sinks_.empty())
+		return clean_skip_locked("the outputs are not configured yet");
+	const int need = nvenc_need_locked();
+	bool nvenc = false;
+	int free_sessions = 0;
+	if (clean_test_started_ >= 0) // test hooks: the decision with a given probe answer
+		return clean_build_locked(clean_test_started_ - need, clean_test_available_);
+	try {
+		json::Value pr = probe_locked("h264", need + 1);
+		last_probe_ = pr;
+		const json::Value *av = pr.find("available");
+		const json::Value *st = pr.find("started");
+		nvenc = av && av->is_bool() && av->as_bool();
+		free_sessions = (st ? (int)st->as_int() : 0) - need;
+	} catch (const std::exception &e) {
+		return clean_skip_locked(std::string("the NVENC session probe failed: ") + e.what());
+	}
+	clean_build_locked(free_sessions, nvenc);
+}
+
+json::Value Outputs::clean_set(bool on)
+{
+	std::lock_guard<std::mutex> op(op_m_);
+	{
+		std::lock_guard<std::mutex> l(m_);
+		clean_cfg_.on = on;
+	}
+	if (idle_soon(1000)) {
+		ReplayReattach g{[this] { replay_attach_locked(); }};
+		replay_detach_locked(); // the probe counts free sessions with nothing of ours running
+		clean_apply_locked();
+	} else {
+		std::lock_guard<std::mutex> l(m_);
+		clean_pending_ = true;
+		clean_state_ = "pending";
+		clean_reason_ = std::string("switched ") + (on ? "on" : "off") +
+				" while a stream or recording runs: applied at the next start after they stop";
+		hlog::info("clean gameplay recording: switched %s; applied at the next idle start", on ? "on" : "off");
+	}
+	std::lock_guard<std::mutex> l(m_);
+	return clean_json_locked();
 }

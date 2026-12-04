@@ -37,6 +37,23 @@
 // while some sink is wanted (a stream or a recording started and not stopped; a stream that is retrying counts) and
 // detaches when the last one ends, so off air no replay encoder or memory buffer runs. An explicit replay.start is a
 // manual start: it runs at once and stays on until replay.stop, whatever the sinks do.
+//
+// Clean gameplay recording (D413 item 1; host config cleanGameplay, RPC outputs.clean): the capture-card source alone
+// (no overlays, no face cam, its full frame fitted into the H canvas size) recorded next to the H recording, for
+// montages. In the graph:
+//   compositor:    a private canvas "G" (obs_canvas, no audio mix) whose channel 0 is a private scene holding only the
+//                  shared source of the project's capture-card layer (Studio::game_source_ref), fitted inside the
+//                  canvas (16:9 at the H canvas size and fps);
+//   encoder pool:  its own rung "clean" on canvas G (NVENC H.264 CBR, cleanGameplay.kbps). It is one more NVENC
+//                  session, so the build probes the live rungs' sessions plus one at once (never assumed); no NVENC, or
+//                  no free session = no clean track;
+//   delivery pool: one record sink "record-clean" bound to that rung and to the shared AAC encoder (audio encoded once).
+// It follows the H record sink (the first record sink on an H rung): started at the same moment in the same call
+// (start_pair) with the same file stamp (<H base>-g-<stamp>.mkv; an H base <x>-h gives <x>-g-<stamp>.mkv) and stopped
+// with it. Everything
+// about it is best effort: a clean track that cannot be built (no capture-card layer, no session, an error) or started
+// (the card is not connected) is logged and shown in outputs.status "clean"; streams and the H/V recordings never
+// depend on it. A switch while a stream or recording runs is kept and applied at the next idle configure or start.
 #pragma once
 
 #include "json.h"
@@ -109,6 +126,22 @@ public:
 				int timeout_ms);
 	std::string replay_dir() const;
 
+	// ---- clean gameplay recording (D413; see the header comment)
+	struct CleanConfig {
+		bool on = false;       // host default off (a bare host stays as it was); the studio launcher turns it on
+		uint32_t kbps = 10000; // video bitrate of the clean rung (data/live/clean-gameplay.json)
+	};
+	void set_clean_config(const CleanConfig &c); // before the first configure (host config cleanGameplay)
+	// outputs.clean {on}: applied now when nothing runs (the clean part only is rebuilt, with its own session probe);
+	// otherwise kept and applied at the next idle configure or start. Returns clean_status().
+	json::Value clean_set(bool on);
+	json::Value clean_status() const;
+	// The clean file's base from the H record sink's: "alpha" -> "alpha-g", "practice-h" -> "practice-g".
+	static std::string clean_file_base(const std::string &h_base);
+	// Test hooks only (outputs.cleanTestProbe): the session probe answer the clean-track decision uses instead of the
+	// real one (started < 0: the real probe again). The main graph's own check always uses the real probe.
+	void set_clean_test_probe(int started, bool available);
+
 	static void register_loopback_service(); // call once after module load (registers ujwalam_loopback + ujwalam_live)
 	static bool valid_live_url(const std::string &url, const std::string &transport);
 	bool allow_live() const { return allow_live_; }
@@ -169,12 +202,32 @@ private:
 	void replay_sync_locked();            // op_m_ held: attach or detach to follow the gate
 	bool any_sink_wanted() const;
 
+	// clean gameplay recording. op_m_ held for all of these; clean_cfg_, clean_pending_ and the strings below are
+	// written with m_ held too (outputs.status reads them under m_ only).
+	CleanConfig clean_cfg_;
+	bool clean_pending_ = false;            // a switch arrived while something ran
+	int clean_test_started_ = -1;           // test hooks: probe override (see set_clean_test_probe)
+	bool clean_test_available_ = false;
+	std::string clean_state_ = "off";       // off | ready | skipped | pending; guarded by m_ (status)
+	std::string clean_reason_, clean_layer_; // guarded by m_
+	obs_source_t *clean_src_ = nullptr;     // the capture-card source (our reference)
+	obs_canvas_t *clean_vc_ = nullptr;      // canvas G
+	obs_scene_t *clean_scene_ = nullptr;    // its private scene
+	int nvenc_need_locked() const;          // NVENC sessions the created rungs use (the clean rung not counted)
+	void clean_build_locked(int free_sessions, bool nvenc); // graph built, nothing active; never throws
+	void clean_release_locked();            // removes the clean sink, rung and canvas (nothing active)
+	void clean_view_release();              // canvas G, its scene and the source reference (after the encoder)
+	void clean_apply_locked();              // rebuilds the clean part now (nothing active)
+	void clean_skip_locked(const std::string &why);
+	json::Value clean_json_locked() const;  // m_ held
+
 	void update_clocks_locked(int64_t now); // m_ held
 	void supervise();
 	void release_graph(); // op_m_ held, nothing active
 	json::Value build(const json::Value &params); // op_m_ held
 	Sink *find(const std::string &id);
 	void start_sink(Sink &s);
+	void start_pair(Sink &h, Sink &g); // D413: an H record sink and its clean track, together
 	void schedule_retry_locked(Sink &s, int64_t now);
 	json::Value probe_locked(const std::string &codec, int max);
 	json::Value sink_json(const Sink &s) const;

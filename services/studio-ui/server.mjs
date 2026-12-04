@@ -71,6 +71,7 @@ import { createUserLooks } from './user-looks.mjs';
 import { createMontageMusic } from './montage-music.mjs';
 import { createBeatdropReview } from './beatdrop-review.mjs';
 import { clipsFolder, EDIT_TYPES, guideOnly, lookInfo, lookOverrideProblems, montageMusicInfo, readSettings, realismDefault, reelHookInfo, reelLengthInfo, reelTransitionInfo, SETTINGS_FILE, settingsProblems, slowMotionInfo, writeSettings } from './user-settings.mjs';
+import { cleanGameplayInfo } from './clean-gameplay.mjs';
 import { speedInfo } from './speed-stages.mjs'; // D462: Settings > Clips Processing speed
 import { NEXT_START, TASKS_CONFIG, TASK_CONTROLS, createTasks, currentClipTaskIds, loadTaskConfig, parseTaskConfig, readTaskFiles, writeTaskControl, writeTaskFile } from './tasks.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../common/data-reload.mjs';
@@ -1010,7 +1011,15 @@ export function createStudioServer(opts) {
     if (problems.length) return json(res, 400, { error: 'bad-settings', detail: problems.join('; ').slice(0, 400) });
     if (guideOnly(body)) { try { return json(res, 200, { settings: writeSettings(opts.dataDir, body) }); } catch (e) { return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); } } // guide: no task, no toast
     const t = tasks.start({ title: 'Saving your settings', kind: 'settings' });
-    try { const settings = writeSettings(opts.dataDir, body); t.done(); return json(res, 200, { settings }); } catch (e) { t.fail('Could not save'); return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); }
+    let settings;
+    try { settings = writeSettings(opts.dataDir, body); t.done(); } catch (e) { t.fail('Could not save'); return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); }
+    // D413: the clean gameplay switch reaches the host at once (applied now when nothing records, else at the next
+    // start). Best effort: a host that is not there or refuses only logs; the setting is saved and goes with the next
+    // host start (host config).
+    if (typeof body.clips?.cleanGameplay === 'boolean') {
+      try { await host.call('outputs.clean', { on: body.clips.cleanGameplay }); } catch (e) { log(`[studio-ui] clean gameplay switch not sent to the host: ${String(e?.message ?? e).slice(0, 160)}`); }
+    }
+    return json(res, 200, { settings });
   }
   // Tips and tours (D294 proposed): data/guide/tour.json and hints.json, plain text for the studio window. A missing or
   // broken file gives an empty list: the window then shows no tips, and nothing else changes. LU2: a file that breaks
@@ -1788,7 +1797,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/montage-music') return montageMusic ? json(res, 200, await montageMusic.info()) : json(res, 404, { error: 'no-data-dir' }); // D414
     if (req.method === 'GET' && route === '/ui/api/beatdrop') { if (!beatdropReview) return json(res, 404, { error: 'no-data-dir' }); const r = beatdropReview.info(url.searchParams.get('run') ?? ''); return json(res, r.status, r.body); } // BD7b
     if (req.method === 'GET' && route === '/ui/api/reel-styles') return reelStyles ? json(res, 200, await reelStyles.info()) : json(res, 404, { error: 'no-data-dir' }); // RS3
-    if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir), slowMotion: slowMotionInfo(opts.dataDir), speed: speedInfo(opts.dataDir) } : { settings: null });
+    if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir), slowMotion: slowMotionInfo(opts.dataDir), speed: speedInfo(opts.dataDir), cleanGameplay: cleanGameplayInfo() } : { settings: null });
     if (req.method === 'GET' && route === '/ui/api/edits') return json(res, 200, history.state());
     if (req.method === 'GET' && route === '/ui/api/project/structure') return structureChoices(res);
     // D454: what Merge look copies into one scene would change (read only): the copies, their looks, and every difference

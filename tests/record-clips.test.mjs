@@ -57,7 +57,7 @@ test('settings: defaults ask/ask, plain folders only, bad values refused, merge 
   const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-set-'));
   try {
     const gate = { top3: true, minKills: null }; // D286 proposed defaults (tests/user-settings-match-gate.test.mjs)
-    assert.deepEqual(readSettings(d), { exists: false, clips: { recording: 'ask', live: 'ask', recordLive: true, matchGate: gate }, folders: { recordings: null, clips: null } });
+    assert.deepEqual(readSettings(d), { exists: false, clips: { recording: 'ask', live: 'ask', recordLive: true, cleanGameplay: true, matchGate: gate }, folders: { recordings: null, clips: null } });
     assert.deepEqual(settingsProblems({ clips: { recordLive: 'yes' } }), ['clips.recordLive must be true or false'], 'LC2: a plain on/off');
     assert.deepEqual(settingsProblems({ clips: { recordLive: false } }), []);
     assert.deepEqual(settingsProblems({ clips: { goEasy: 'on' } }), ['clips.goEasy must be true or false'], 'job pacing switch');
@@ -70,7 +70,7 @@ test('settings: defaults ask/ask, plain folders only, bad values refused, merge 
     writeSettings(d, { clips: { live: 'while' } });
     const clips = path.join(d, 'my clips');
     writeSettings(d, { folders: { clips } });
-    assert.deepEqual(readSettings(d), { exists: true, clips: { recording: 'ask', live: 'while', recordLive: true, matchGate: gate }, folders: { recordings: null, clips } });
+    assert.deepEqual(readSettings(d), { exists: true, clips: { recording: 'ask', live: 'while', recordLive: true, cleanGameplay: true, matchGate: gate }, folders: { recordings: null, clips } });
     writeSettings(d, { clips: { recordLive: false } });
     assert.equal(readSettings(d).clips.recordLive, false, 'LC2: off is kept');
     assert.equal(readSettings(d).clips.live, 'while', 'and the other clip choices with it');

@@ -10,7 +10,7 @@ import { after, describe, test } from 'node:test';
 import { safeRoot } from './helpers/data-root-guard.mjs';
 import { safeDeleteFile } from '../services/common/safe-delete.mjs';
 import {
-  BACKFILL_LOG, CLEANUP_FLAG, DELETED_RECORDINGS_LOG, appendJobRecord, backfillVerdict, dryRun, fileIdentity, planBackfill, recName, vNameOf, cleanupPlan, readKeepList, runRecordingCleanup, setKeep,
+  BACKFILL_LOG, CLEANUP_FLAG, DELETED_RECORDINGS_LOG, appendJobRecord, backfillVerdict, dryRun, fileIdentity, gNameOf, isPartnerName, planBackfill, recName, vNameOf, cleanupPlan, readKeepList, runRecordingCleanup, setKeep,
 } from '../services/studio-ui/recording-cleanup.mjs';
 import { loadDefinitions, DEFAULT_FLAGS_FILE } from '../services/flags/index.mjs';
 
@@ -250,9 +250,47 @@ describe('recordings with no clip job: their clips decide (user 2026-11-20: "Del
   }
 
   test('names: H and V of a session; clip times; V name of an H', () => {
-    assert.deepEqual(recName('alpha-v-20261101-200000.mkv'), { prefix: 'alpha', v: true, stamp: '20261101-200000' });
+    assert.deepEqual(recName('alpha-v-20261101-200000.mkv'), { prefix: 'alpha', v: true, g: false, stamp: '20261101-200000' });
     assert.equal(vNameOf('alpha-20261101-200000.mkv'), 'alpha-v-20261101-200000.mkv');
     assert.equal(vNameOf('practice.mkv'), 'practice-v.mkv');
+  });
+
+  test('D413 names: the clean gameplay file of a session is a partner, never an H recording', () => {
+    assert.deepEqual(recName('alpha-g-20261101-200000.mkv'), { prefix: 'alpha', v: false, g: true, stamp: '20261101-200000' });
+    assert.equal(gNameOf('alpha-20261101-200000.mkv'), 'alpha-g-20261101-200000.mkv');
+    assert.equal(gNameOf('practice-h-20261101-200000.mkv'), 'practice-g-20261101-200000.mkv', 'the host swaps -h for -g');
+    for (const n of ['alpha-v-20261101-200000.mkv', 'alpha-g-20261101-200000.mkv', 'practice.mkv']) assert.equal(gNameOf(n), null, n);
+    assert.equal(isPartnerName('alpha-g-20261101-200000.mkv'), true);
+    assert.equal(isPartnerName('alpha-v-20261101-200000.mkv'), true);
+    assert.equal(isPartnerName('alpha-20261101-200000.mkv'), false);
+    assert.equal(isPartnerName('dragon-gate-20261101-200000.mkv'), false, 'a name that only ends in g is an H recording');
+  });
+
+  test('D413: a clean gameplay file goes with its deleted H (now or in a later pass), stays with a kept H, and is never an H session', async () => {
+    const w = world(); setKeep(w.dataDir, 'alpha-20261104-200000', true);
+    const g1 = rec(w.folder, 'alpha-g-20261101-200000.mkv', local(2026, 11, 1, 22, 0), 6000); // H proven
+    const g2 = rec(w.folder, 'alpha-g-20261102-200000.mkv', local(2026, 11, 2, 22, 0), 6000); // H kept (no clips)
+    const g4 = rec(w.folder, 'alpha-g-20261104-200000.mkv', local(2026, 11, 4, 22, 0), 6000); // H kept for labelling
+    const rows = dryRun({ dataDir: w.dataDir, folder: w.folder, clipsDirOf: w.clipsDirOf, nowMs: T });
+    const row = (f) => rows.find((r) => r.file === f);
+    assert.equal(row(g1).action, 'delete'); assert.equal(row(g1).size, 6000);
+    assert.equal(row(g2).action, 'keep'); assert.equal(row(g4).action, 'keep');
+    for (const g of [g1, g2, g4]) assert.ok(existsSync(g), 'dry run deletes nothing');
+    const r = await runRecordingCleanup({ dataDir: w.dataDir, folder: w.folder, flagOn: true, status: OFF_AIR, nowMs: T, clipsDirOf: w.clipsDirOf });
+    assert.deepEqual(r.deleted.map((d) => path.basename(d.file)).sort(),
+      ['alpha-20261101-200000.mkv', 'alpha-g-20261101-200000.mkv', 'alpha-v-20261101-200000.mkv', 'practice-h-1.mkv']);
+    assert.ok(!existsSync(g1)); assert.ok(existsSync(g2)); assert.ok(existsSync(g4));
+    assert.ok(!verdicts(w.dataDir).some(([n]) => /-g-/.test(n)), 'a clean gameplay file never gets a verdict of its own');
+    const log = readFileSync(path.join(w.dataDir, 'clips', DELETED_RECORDINGS_LOG), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(log.find((l) => path.basename(l.file) === 'alpha-g-20261101-200000.mkv').reason, 'clean-gameplay-of-deleted');
+    // a clean file that turns up after its H was deleted (e.g. in use at the first pass) goes in a later pass
+    const late = rec(w.folder, 'alpha-g-20261101-200000.mkv', local(2026, 11, 1, 22, 0), 100);
+    const r2 = await runRecordingCleanup({ dataDir: w.dataDir, folder: w.folder, flagOn: true, status: OFF_AIR, nowMs: T, clipsDirOf: w.clipsDirOf });
+    assert.deepEqual(r2.deleted.map((d) => path.basename(d.file)), ['alpha-g-20261101-200000.mkv']); assert.ok(!existsSync(late));
+    // refused while recording: nothing at all is deleted
+    rec(w.folder, 'alpha-g-20261101-200000.mkv', local(2026, 11, 1, 22, 0), 100);
+    const r3 = await runRecordingCleanup({ dataDir: w.dataDir, folder: w.folder, flagOn: true, status: { sinks: [{ id: 'record-clean', kind: 'record', state: 'live' }] }, nowMs: T, clipsDirOf: w.clipsDirOf });
+    assert.equal(r3.refused, 'live-or-recording'); assert.ok(existsSync(late));
   });
 
   test('dry run lists what would go and what stays, with sizes and reasons, and changes nothing', () => {
