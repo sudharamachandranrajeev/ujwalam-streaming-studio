@@ -32,7 +32,10 @@ If Ujwalam is open, Setup asks before it closes it (**OK**), or stops (**Cancel*
 **Update.** Run the newer `Ujwalam-Setup-<version>.exe`. It installs into the same folder and keeps your `data` folder.
 The newest version and the one before it are kept (`current.txt`, `previous.txt`).
 
-**Update from the studio.** When the build folder has a newer installer whose checksum matches, the top bar shows
+**Update from the studio.** The build folder is the folder you ran the installer from, but only when it is a build
+folder of this project (`out\dist`: the build writes `ujwalam-build.json` there, naming each installer and its
+checksum). An installer run from anywhere else, such as Downloads, sets no build folder. When the build folder has a
+newer installer whose checksum matches, the top bar shows
 **Update available: <version>**. One click runs that installer: Ujwalam closes, updates and opens again by itself.
 While you are live or recording it refuses and says why: stop first, then click again. The studio checks when it starts
 and when you click **More > Check for updates**. It does not check in the background.
@@ -44,6 +47,24 @@ Credential Manager (entries named `Ujwalam/...`); remove them there by hand if y
 **The old install (1.0.1 and older).** It lives in `%LOCALAPPDATA%\Ujwalam` and is not listed in Settings > Apps. The
 new installer never changes it. Remove it with its own Start menu shortcut **Ujwalam setup (update, repair,
 uninstall)** > **Uninstall**.
+
+**Move from the old install to a folder you pick (once).** This example uses the work folder
+`C:\AI\Claude\_data\Ujwalam\install`. Do not use `out\install` in the project: `out` holds build output that is
+rebuilt and cleaned.
+
+1. Stop any stream and recording, then close Ujwalam.
+2. Run `out\dist\Ujwalam-Setup-<version>.exe`. On **Welcome to the Ujwalam Setup Wizard**, click **Next**.
+3. On **Select Destination Location**, type `C:\AI\Claude\_data\Ujwalam\install` (a new or empty folder), then click
+   **Next**.
+4. On **Your settings from the old install**, leave **Copy my settings from the old install** ticked, then click
+   **Next**. The old folder is only read.
+5. On **Select Additional Tasks**, tick or untick the desktop shortcut, then click **Next**.
+6. On **Ready to Install**, click **Install**.
+7. On **Completing the Ujwalam Setup Wizard**, leave **Start Ujwalam** ticked and click **Finish**.
+8. Check your scenes, settings and stream outputs in the new install. Only then remove the old install with its Start
+   menu shortcut **Ujwalam setup (update, repair, uninstall)** > **Uninstall**. Stream keys stay in Windows Credential
+   Manager and work in both.
+
 ## 1. Install from the zip
 
 Use these steps only when you want to install from the zip by hand instead of with the installer.

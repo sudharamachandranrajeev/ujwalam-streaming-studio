@@ -42,51 +42,47 @@ analytics. See [PRIVACY.md](PRIVACY.md).
   they wait for one click from you.
 - 🔑 **Keys stay safe** – stream keys and Google sign-in tokens live only in Windows Credential
   Manager.
-- 🧰 **Easy install, update, repair and roll back** – one setup program, no admin rights, and a
-  settings backup before every switch.
+- 🧰 **Easy install, update and uninstall** – a normal Windows installer, no admin rights; you
+  pick the folder and your settings stay in it.
 - 🚩 **New features behind switches** – off by default, and you can switch them from the control
   page while live.
 
 ## 🚀 Get started
 
-You need Windows 11, Node.js 22.13 or newer on PATH, and the Microsoft Visual C++ 2015-2022 x64
-runtime. The installer checks both and says if one is missing; it installs nothing itself.
+You need Windows 10 (1809) or Windows 11, 64-bit. Node.js and the Visual C++ runtime come with
+Ujwalam; you install nothing else.
 
-1. **Download the setup program.** Open the project's **Releases** page and download
-   `Ujwalam-Setup-<version>.exe` (one file; it checks itself first).
-   <!-- TODO: no Releases page exists yet. Today the file is built locally (npm run build:setup, then npm run package:alpha) into out\dist. Confirm the Releases link before 1.0. -->
+1. **Download the installer.** Open the project's **Releases** page and download
+   `Ujwalam-Setup-<version>.exe`.
+   <!-- TODO: no Releases page exists yet. Today the file is built locally (npm run package:alpha) into out\dist. Confirm the Releases link before 1.0. -->
    Windows may show a blue **Windows protected your PC** (SmartScreen) box because the file is
-   new. Click **More info**, then **Run anyway**.
-   <!-- TODO: confirm the setup file is unsigned -->
-2. **Double-click `Ujwalam-Setup-<version>.exe`.** It needs no admin rights and installs into
-   `%LOCALAPPDATA%\Ujwalam`. The window offers one button: **Install**, **Update to
-   <version>**, or **Repair**.
-3. **Add your profile.** Copy `data\profile.example.json` (inside the installed version folder)
-   to `%LOCALAPPDATA%\Ujwalam\data\profile.local.json` and fill in your own values. Without this
-   file nothing starts. The file stays on your PC.
-4. **Start Ujwalam** from the **Ujwalam (alpha)** shortcut. It opens the capture devices;
-   **Record**, **Save clip** and **Mark moment** work. To also set up the stream targets, use
-   **Ujwalam (alpha, LIVE)**.
+   new and not signed. Click **More info**, then **Run anyway**.
+2. **Double-click `Ujwalam-Setup-<version>.exe`.** It needs no admin rights. Click **Next**, pick
+   the folder on **Select Destination Location** (the default is
+   `%LOCALAPPDATA%\Programs\Ujwalam`), click **Next**, choose the desktop shortcut, click
+   **Install**, then **Finish**. Your settings live in the `data` folder inside the folder you
+   picked. Installs made by older versions (1.0.1 and before) keep theirs in
+   `%LOCALAPPDATA%\Ujwalam\data`; the installer offers to copy them.
+3. **Start Ujwalam** from the **Ujwalam** shortcut (Start menu or desktop). The first start makes
+   your profile file, `data\profile.local.json` in the install folder; it stays on your PC.
+   **Ujwalam (practice)** opens the devices without streaming.
 
 The full plain-steps guide is [docs/how-to.md](docs/how-to.md).
 
 ## ⬆️ Updating
 
-When the build folder has a newer package, the top bar shows **Update available: <version>**.
-One click installs it. The studio keeps running, and the new version starts the next time you
-open Ujwalam. While you are live or recording it refuses and says why: stop first, then click
-again. The studio checks when it starts and when you click **More > Check for updates**. It does
-not check in the background.
+Run the newer `Ujwalam-Setup-<version>.exe`: it installs into the same folder and keeps your
+`data` folder. When you installed from the project's build folder, the top bar shows **Update
+available: <version>** for a newer installer there. One click runs it: Ujwalam closes, updates and
+opens again by itself. While you are live or recording it refuses and says why: stop first, then
+click again. The studio checks when it starts and when you click **More > Check for updates**. It
+does not check in the background.
 
-Before anything switches, setup copies your settings into `data\backups\settings\`.
-
-- **Roll back:** Start menu > **Ujwalam setup (update, repair, uninstall)** > **Roll back to
-  <version>**. Ujwalam must be closed.
-- **Repair:** in the same window, with the installed version's package in the build folder, the
-  button says **Repair**. Your data is not touched.
-- **Uninstall:** in the same window, press **Uninstall**. Your data folder is kept unless you
-  tick "Also delete my data". Stream keys stay in Windows Credential Manager (entries named
-  `Ujwalam/...`); remove them there by hand if you want.
+- **Repair:** run the same installer again.
+- **Uninstall:** Windows **Settings > Apps > Installed apps > Ujwalam > Uninstall**. It asks
+  "Keep your Ujwalam settings?": **Yes** keeps the `data` folder, **No** deletes it too. Stream
+  keys stay in Windows Credential Manager (entries named `Ujwalam/...`); remove them there by
+  hand if you want.
 
 ## 🧩 How it works
 
@@ -136,7 +132,8 @@ Node.js 22.13+ services and tools, a C++ libobs host, a studio app and a setup p
 | --- | --- |
 | `app/host/` | The libobs video engine host (`ujwalam-host.exe`) |
 | `app/studio/` | The studio app (`ujwalam-studio.exe`) |
-| `app/setup/` | Ujwalam setup (install, update, repair, roll back, uninstall) |
+| `tools/package/ujwalam.iss` | The Windows installer (Inno Setup 6, compiler in the gitignored `.vendor\innosetup`) |
+| `app/setup/` | The old setup program of 1.0.1 and older |
 | `services/` | Local services, including the studio UI launcher |
 | `registry/`, `data/` | Presets, manifests and platform limits |
 | `tools/` | CI, lint, packaging, diagnostics, soak and bench tools |

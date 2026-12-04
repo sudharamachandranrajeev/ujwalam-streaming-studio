@@ -1,4 +1,4 @@
-# 2026-12-04: Inno Setup installer (1.0.2): PASS (clean-PC Sandbox, 9 of 9 scenarios)
+# 2026-12-04: Inno Setup installer (1.0.2): PASS (clean-PC Sandbox, 10 of 10 scenarios, after the review fixes)
 
 Result: **PASS** for the installer on a clean Windows (Windows Sandbox, networking off), run on the exact official
 `out\dist\Ujwalam-Setup-1.0.2.exe`. Full CI: see "CI" below.
@@ -33,36 +33,39 @@ node tools/package/inno-setup.mjs --stage <kept staging> --version 1.0.2+1 --ver
 ```
 
 ```
-[package] zip ujwalam-1.0.2-win64.zip: 475.1 MiB, 5558 files, 1128.3 MiB unpacked, sha256 72a9ab61e6b183d6e9ecd115520777406146dc9244d5b8891739a5289587dfe8
-[package] wrote ...\out\dist\Ujwalam-Setup-1.0.2.exe (409.1 MiB, sha256 bb37533f8f1157480ce611e1a5f65350a636b68968046b06bb3314b086c73216, 54 s)
-[inno] wrote ...\scratch\innotest\Ujwalam-Setup-1.0.2+1-test.exe (409.1 MiB, sha256 2f5110044f11bac34b4303ab8372189a47f1e5b7f0a446adae41a7d6ed767413, 35 s)
+[package] zip ujwalam-1.0.2-win64.zip: 475.1 MiB, 5558 files, 1128.3 MiB unpacked, sha256 8b1d8e5205255fbed182def6f32ac0c46bbe3c6aa5a432409c0481a1863dcdc5
+[package] wrote ...\out\dist\Ujwalam-Setup-1.0.2.exe (409.1 MiB, sha256 ea19548e6acb4602f61531dad561babd3144c3a068c70bfbdad6127be5327ca3, 48 s)
+[inno] ...\scratch\innotest\Ujwalam-Setup-1.0.2+1-test.exe: sha256 26b7cdc85142e1497be89dc56f8d5627d1801191a71b6c1c526382e42f9a58a9 (28 s)
 ```
 
-Official installer: 428,982,194 bytes, sha256 `bb37533f8f1157480ce611e1a5f65350a636b68968046b06bb3314b086c73216`.
+Official installer (rebuilt after the review fixes): 428,990,665 bytes, sha256
+`ea19548e6acb4602f61531dad561babd3144c3a068c70bfbdad6127be5327ca3`. The build also writes `out\dist\ujwalam-build.json`
+(the build-folder marker, review M2), naming each installer there and its sha256.
 The "+1" exe is a test build only (same files, version `1.0.2+1`), used to test an update over a running install; it
 is not shipped.
 
 ## Clean-PC test (Windows Sandbox)
 
 ```
-node tools/package/sandbox/inno-check.mjs --new out\dist\Ujwalam-Setup-1.0.2.exe --plus1 <scratch>\innotest\Ujwalam-Setup-1.0.2+1-test.exe --old out\dist\Ujwalam-Setup-1.0.1.exe --timeout-min 40
+node tools/package/sandbox/inno-check.mjs --new out\dist\Ujwalam-Setup-1.0.2.exe --plus1 <scratch>\innotest\Ujwalam-Setup-1.0.2+1-test.exe --old out\dist\Ujwalam-Setup-1.0.1.exe --timeout-min 45
 ```
 
-The three setups are hard-linked into the Sandbox's read-only folder. Hashes of the files the Sandbox read, taken
-after the run: `BB37533F...C73216` (1.0.2, the same as `out\dist`), `2F511004...767413` (+1),
-`01DD0677...F5575A` (1.0.1).
+The three setups are hard-linked into the Sandbox's read-only folder, with a `ujwalam-build.json` naming the 1.0.2
+setup. Hashes taken after the run: `EA19548E...5327CA3` (1.0.2, the same as `out\dist`), `26B7CDC8...2F9A58A9` (+1),
+`01DD0677...F5575A` (1.0.1). Before the run: no Sandbox process, `hcsdiag list` showed only the saved template.
 
 ```
-[inno-sandbox] PASS a-install (53.6 s)
-[inno-sandbox] PASS e-outside-writes (1.4 s)
-[inno-sandbox] PASS a-first-start (37.7 s)
-[inno-sandbox] PASS d1-uninstall-keep (7.3 s)
-[inno-sandbox] PASS b-old-install (22.9 s)
-[inno-sandbox] PASS f-old-updater-args (12.9 s)
-[inno-sandbox] PASS b-wizard-copy-settings (142.4 s)
-[inno-sandbox] PASS c-upgrade-running (207.6 s)
-[inno-sandbox] PASS d2-uninstall-delete (15.9 s)
-[inno-sandbox] all scenarios passed in 9.1 min; ...\scratch\sandbox-inno-2026-12-04T11-57-30\results.json
+[inno-sandbox] PASS a-install (51.1 s)
+[inno-sandbox] PASS e-outside-writes (1.5 s)
+[inno-sandbox] PASS a-first-start (37.9 s)
+[inno-sandbox] PASS d1-uninstall-keep (8.1 s)
+[inno-sandbox] PASS b-old-install (23.4 s)
+[inno-sandbox] PASS f-old-updater-args (12.3 s)
+[inno-sandbox] PASS b-wizard-copy-settings (151.2 s)
+[inno-sandbox] PASS g-studio-update (132.3 s)
+[inno-sandbox] PASS c-upgrade-running (147.7 s)
+[inno-sandbox] PASS d2-uninstall-delete (15.5 s)
+[inno-sandbox] all scenarios passed in 10.4 min; ...\scratch\sandbox-inno-2026-12-04T13-54-20\results.json
 ```
 
 Checks per scenario (all true):
@@ -76,6 +79,7 @@ Checks per scenario (all true):
 | b-old-install | old 1.0.1 setup `--install --quiet` into `%LOCALAPPDATA%\Ujwalam`, marker files, hash of all 5564 files | exit0, current 1.0.1, oldSetupShortcut |
 | f-old-updater-args | the new setup started the way the 1.0.1 **Update available** starts it (hidden, `--update --quiet --next-start --install-root`) | exitedQuickly, exit15, noKey, noDefaultRoot, oldUnchanged |
 | b-wizard-copy-settings | the wizard driven by keyboard only, screenshots of every page, into `C:\Ujwalam B`, copy ticked, **Finish** with "Start Ujwalam" | wizardClickedThrough, current, markerCopied, profileCopied, profileRepointed, noOldPathInConfig, ui, host, keyLocation, oldUnchanged (same sha256 and file count), oldStill101 |
+| g-studio-update | Ujwalam open; the installed build's own `node.exe` (inside the install folder) runs the installed `setup-update.mjs` and sends the studio's POST (`tools/package/sandbox/studio-update-sim.mjs`), with the +1 setup as `C:\upd\Ujwalam-Setup-1.0.3.exe` + `.sha256`. The setup is that node's detached child; the node stays until the studio window is gone, like the studio's server | wasRunning, accepted (202), setupStarted, setupSucceeded ("Installation process succeeded." in the Inno log), keyVersion (1.0.2+1), sameFolder, markerGKept, markerBKept, oldProcessesClosed, simServerEnded, startedAgain |
 | c-upgrade-running | Ujwalam open; the +1 setup with the studio's arguments | wasRunning, exit0, keyVersion (1.0.2+1), sameFolder, markerCKept, markerBKept, oneVersionFolder, oldProcessesClosed, startedAgain |
 | d2-uninstall-delete | uninstall with `/DELETEDATA` | exit0, folderGone, keyGone, shortcutsGone, oldUnchanged, oldShortcutKept |
 
@@ -105,6 +109,56 @@ Checks per scenario (all true):
   install has a full profile; the harness now plants the profile that a first start made in scenario a. The harness
   now keeps the launcher, studio and host logs of every start (`logs-1` to `logs-4`).
 
+## Review fixes (independent review of 2fc93369, a7aa1a53, 9c15301f)
+
+- **M1, the installer could kill itself.** The forced stop (after 30 s) used `taskkill /F /T` (whole process tree). A
+  studio-started update is a child of the studio's `node.exe` inside the install folder, so `/T` from that node could
+  reach Setup. Now each listed process is stopped by its own id (`taskkill /F /PID`, no `/T`), and the list
+  (`ProcessesUnder`, WMI) never holds Setup itself or its parent chain (a parent counts only when it started before its
+  child, so a reused process id is not skipped). This also covers LOW 8 (a setup exe inside the install folder).
+  Covered by the new Sandbox scenario g. Unit test: `.iss` has no `/T`, has `GetCurrentProcessId`.
+- **M2, Downloads as an update folder.** `inno-post.mjs` set `updateFolder` to whatever folder Setup ran from, so a
+  `Ujwalam-Setup-<higher>.exe` + `.sha256` dropped into Downloads would be offered for one-click install. Now Setup
+  passes its own path (`--setup {srcexe}`) and `updateFolder` is set only when that folder holds `ujwalam-build.json`
+  (written by `inno-setup.mjs` next to the official exe) naming that exact file and its sha256; otherwise it stays as
+  it was. The studio's own sha256 check is unchanged. Unit tests: no marker, another hash, another name, setup outside
+  the folder, no `--setup`: refused; the real marker: set.
+- **M3, move target.** The move goes to `C:\AI\Claude\_data\Ujwalam\install` (not `out\install`: `out` is build
+  output). `docs/how-to.md` has the steps. `tools/tidy-project.mjs` refuses `out\install` and anything under it
+  ('protected'; test added).
+- **LOW 1.** The old root `%LOCALAPPDATA%\Ujwalam` (and any folder inside it) is always refused as the target, with or
+  without data. A folder that holds `current.txt` is refused unless it is an Inno install of ours (`unins000.exe`
+  there, or our uninstall key's `InstallLocation` points there).
+- **LOW 2.** When Windows' process list cannot be read (`'?'`), Setup stops with "Setup cannot tell whether ... is
+  open ... Nothing was changed." instead of going on.
+- **LOW 3.** `install-root.mjs` reads `InstallLocation` through PowerShell `Get-ItemProperty` with UTF-8 output
+  (hidden window) instead of `reg.exe` (console code page). Unit test: a path with letters outside the code page
+  (`C:\Müller Ščř 日本\Ujwalam`) survives the same PowerShell call and parse; a missing key gives null. The real key
+  is never read in tests.
+- **LOW 4.** Its text was not in the fix list this session had, so it is not identified here. UNVERIFIED.
+- **LOW 5.** `README.md` (Get started, Updating, developer table) and `PRIVACY.md` now say the data lives in
+  `<install folder>\data`, older installs in `%LOCALAPPDATA%\Ujwalam\data`.
+- **LOW 7.** The uninstall's "delete settings" and the old-version cleanup use `DeleteTreeNoLinks` instead of
+  `DelTree`: a junction or symlink inside is removed as a link, never followed out of the folder.
+
+Risk kept: Setup now leaves its parent chain running. If the studio's server process (the parent) did not exit when
+the studio closes, its files would stay locked. In scenarios g and c every process under the folder exited when the
+studio window closed, and the update succeeded.
+
+## Moving the laptop install (for the user, once)
+
+Not done by any agent. Steps (button names from the Sandbox screenshots):
+
+1. Stop any stream and recording, then close Ujwalam.
+2. Run `C:\AI\Claude\Ujwalam\out\dist\Ujwalam-Setup-1.0.2.exe`. On **Welcome to the Ujwalam Setup Wizard** click
+   **Next**.
+3. On **Select Destination Location** type `C:\AI\Claude\_data\Ujwalam\install`, click **Next**.
+4. On **Your settings from the old install** leave **Copy my settings from the old install** ticked, click **Next**.
+5. On **Select Additional Tasks** choose the desktop shortcut, click **Next**.
+6. On **Ready to Install** click **Install**.
+7. On **Completing the Ujwalam Setup Wizard** leave **Start Ujwalam** ticked, click **Finish**.
+8. Check scenes, settings and outputs. Then remove the old install: Start menu **Ujwalam setup (update, repair,
+   uninstall)** > **Uninstall**.
 ## CI
 
 Run with live-check off air, no installed studio process (checked by path), BelowNormal priority, TEMP/TMP in the
@@ -147,6 +201,20 @@ ci: full pass stamped for tree cfc0b37e38a8 (a push of a commit with this conten
 
 The evidence file was finished after that run; the code is the same.
 
+After the review fixes (14:06-14:50), same conditions:
+
+```
+build PASS, lint PASS, build-host PASS, build-studio PASS, build-setup PASS,
+bench FAIL (registry-validate-wall.wall_ms: 140.07 -> 169.50 ms, 21.0 % worse, limit 10 %),
+test PASS (1888.6 s), test-py PASS, test-ocr PASS, validate-registry PASS, validate-outputs PASS, validate-games PASS,
+private-scan PASS, legacy-verify PASS, test-host PASS (527.7 s), test-capture PASS, stray-mocks PASS
+ci: 16/17 passed in 2628.8s
+```
+
+The review fixes do not touch the registry or its validator. `npm run bench` alone right after: registry-validate-wall
+150.34 ms, `bench: PASS`. So it was timing noise under load; the baseline was not changed. No full-pass stamp for this
+tree: a push needs one more full `npm run ci`.
+
 ## Not checked (UNVERIFIED)
 
 - SmartScreen: the setup is not code-signed. On a real PC Windows may show "Windows protected your PC" (**More info** >
@@ -158,4 +226,11 @@ The evidence file was finished after that run; the code is the same.
   tests of `inno-post.mjs` only; scenario c used the same version folder (`1.0.2+1` installs into `1.0.2`).
   UNVERIFIED in the Sandbox.
 - With the GPU (Sandbox has `vGPU` off): the first start ran on the software path only.
-- Moving the user's own install (laptop) to the new folder: not done here; it needs the user's go.
+- Moving the user's own install (laptop) to `C:\AI\Claude\_data\Ujwalam\install`: not done here; it needs the user's go.
+- Scenario g runs the studio's own update code from a stand-in server (`studio-update-sim.mjs`), not the real studio
+  server clicking **Update available** on screen. UNVERIFIED with the real button.
+- LOW 2 (process list unreadable) and LOW 7 (a junction inside `data` at uninstall) are checked in the script text
+  only; no Sandbox scenario makes WMI fail or plants a junction. UNVERIFIED at run time.
+- LOW 1 refusals (old root, a foreign folder with `current.txt`) are checked in the script text only. UNVERIFIED in the
+  wizard.
+- LOW 4: not identified (its text was not passed on). UNVERIFIED.

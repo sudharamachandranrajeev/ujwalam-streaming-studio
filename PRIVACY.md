@@ -51,7 +51,8 @@ By signing in to YouTube through Ujwalam, the user agrees to the
 - Sign out in Ujwalam (`node services/posting/cli.mjs youtube signout`); this deletes the stored tokens.
 - Or revoke Ujwalam's access at any time at https://myaccount.google.com/permissions or through the
   [Google security settings page](https://security.google.com/settings/security/permissions).
-- Deleting the Ujwalam data folder (`%LOCALAPPDATA%\Ujwalam\data`) deletes all locally stored data. Upload
+- Deleting the Ujwalam data folder (`<install folder>\data`, the folder picked in the installer; installs made by
+  version 1.0.1 and older use `%LOCALAPPDATA%\Ujwalam\data`) deletes all locally stored data. Upload
   records stay in that folder until the user deletes them.
 
 ## Changes
