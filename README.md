@@ -60,8 +60,9 @@ Ujwalam; you install nothing else.
 2. **Double-click `Ujwalam-Setup-<version>.exe`.** It needs no admin rights. Click **Next**, pick
    the folder on **Select Destination Location** (the default is
    `%LOCALAPPDATA%\Programs\Ujwalam`), click **Next**, choose the desktop shortcut, click
-   **Install**, then **Finish**. Your settings live in the `data` folder inside the folder you
-   picked. Installs made by older versions (1.0.1 and before) keep theirs in
+   **Install**, then **Finish**. Everything stays in the folder you picked: the program in its
+   `program` folder, your settings in its `data` folder. Installs made by older versions (1.0.1
+   and before) keep theirs in
    `%LOCALAPPDATA%\Ujwalam\data`; the installer offers to copy them.
 3. **Start Ujwalam** from the **Ujwalam** shortcut (Start menu or desktop). The first start makes
    your profile file, `data\profile.local.json` in the install folder; it stays on your PC.
@@ -71,14 +72,17 @@ The full plain-steps guide is [docs/how-to.md](docs/how-to.md).
 
 ## ⬆️ Updating
 
-Run the newer `Ujwalam-Setup-<version>.exe`: it installs into the same folder and keeps your
-`data` folder. When you installed from the project's build folder, the top bar shows **Update
+Run the newer `Ujwalam-Setup-<version>.exe`: it installs into the same folder, replaces the
+program files in place (nothing of the older version is left behind) and keeps your `data`
+folder. When you installed from the project's build folder, the top bar shows **Update
 available: <version>** for a newer installer there. One click runs it: Ujwalam closes, updates and
 opens again by itself. While you are live or recording it refuses and says why: stop first, then
 click again. The studio checks when it starts and when you click **More > Check for updates**. It
 does not check in the background.
 
 - **Repair:** run the same installer again.
+- **Go back a version:** run the older `Ujwalam-Setup-<version>.exe` (1.0.4 or newer) from the
+  build folder into the same folder. Your `data` folder is kept.
 - **Uninstall:** Windows **Settings > Apps > Installed apps > Ujwalam > Uninstall**. It asks
   "Keep your Ujwalam settings?": **Yes** keeps the `data` folder, **No** deletes it too. Stream
   keys stay in Windows Credential Manager (entries named `Ujwalam/...`); remove them there by

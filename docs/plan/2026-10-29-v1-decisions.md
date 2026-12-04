@@ -3977,3 +3977,34 @@ corresponding platforms". Changes D469 rules 3, 4 and 6:
 
 On 2026-12-04 this frees nothing yet: all 115 remaining copies are approved but not uploaded (YouTube backlog on hold),
 and 27 run folders hold reels of them. Tests: `tests/studio-storage.test.mjs` 8/8.
+
+## D481 — One install folder, updated in place (1.0.4, 2026-12-04)
+
+User 2026-12-04 (approved plan): the installer keeps one folder instead of one folder per version, and an update
+leaves no stale files. Replaces the 1.0.2/1.0.3 layout (`<root>\<version>\`, `current.txt`, `previous.txt`).
+
+1. Layout: `<root>\program\` (the build), `<root>\data\` (the user's data), `<root>\ujwalam-install.json` (the
+   one-folder marker, written by Setup), plus `ujwalam-start.exe`, `Ujwalam.cmd`, `ujwalam.ico` and Setup's own
+   `unins000.*`, `install.log`. The build has its own `data\` (models, overlays, presets), so it cannot sit in the root
+   next to the user's `data\`: it goes in `program\`.
+2. Data root, the same in all three resolvers (`services/common/install-root.mjs`, `services/clip/install_root.py`,
+   `app/common/install_root.h`): `UJWALAM_DATA_ROOT`; else, when the build's parent holds the marker, `<root>\data`;
+   else the old `current.txt` rule; else `%LOCALAPPDATA%\Ujwalam\data`. Never guessed from a folder name.
+   `run-installed.mjs` uses `<root>\data` (next to `program\`) and still refuses a data root inside `program\`.
+3. Update in place: after the running app is closed, Setup renames `program\` to `.setup-old-program` (retried for up
+   to 60 s; the studio's own server, which starts a studio update, exits after the studio closes), copies the new
+   build, writes the marker, runs the after-install step, then deletes the old copy (links never followed, LOW 7).
+   A failed or cancelled install deletes the half-copied `program\` and puts the old one back. Setup deletes only names
+   it owns (the list above); never a wildcard over the root, never `data\`.
+4. Migration from 1.0.2/1.0.3 (`tools/package/inno-post.mjs`): the version folders directly in the root (version-pattern
+   name with a `release.json`, never the folder Setup runs from), `current.txt`, `previous.txt` and `current.txt.new`
+   are removed; `data\` and anything else stays. Shortcuts and the uninstall entry point at `<root>\ujwalam-start.exe`.
+5. Uninstall removes the program; `data\` is kept or deleted per the existing question (default keep).
+6. Going back: run the older setup (1.0.4 or newer) into the same folder. Setups of 1.0.3 and older refuse a one-folder
+   root ("already has other files") and change nothing.
+7. Studio: Settings > Storage "Old app versions" offers nothing in a one-folder install; "setup leftovers" still work
+   (`.setup-old-program` matches). "Update available" still runs the setup with `/DIR=<root>` (review M1/M2 kept).
+   The 1.0.1 updater guard (exit 15) is kept.
+8. Unchanged: the zip + `Install-Ujwalam.ps1` path still uses version folders under `%LOCALAPPDATA%\Ujwalam`.
+
+Release 1.0.4 (build 61). Evidence: `docs/evidence/2026-12-04-inno-installer.md` (section D481).

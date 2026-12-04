@@ -2,6 +2,21 @@
 
 The changes in release 1.0.
 
+## 1.0.4 — 2026-12-04
+
+### One install folder
+
+- Ujwalam now keeps everything in the one folder you picked: the program in its "program" folder, your settings in its "data" folder. There are no more folders named after each version.
+- An update replaces the program files in place. Files of the older version are not left behind. Your settings are kept.
+- If you installed 1.0.2 or 1.0.3, this Setup changes that folder for you: it removes the old version folders, and keeps your "data" folder and anything else of yours that is there.
+- To go back to an earlier version, run that version's Ujwalam-Setup from your build folder (1.0.4 or newer). It installs into the same folder and keeps your settings. Setups older than 1.0.4 refuse the folder and change nothing.
+- If Setup cannot replace the program files because one is still in use, it stops and says so. Nothing is changed. Close Ujwalam (or restart the PC) and run Setup again.
+
+### Storage
+
+- Post copies are removed as soon as the video is on YouTube (scheduled uploads count), unless it still waits for Instagram or another post. Clip work folders are removed as soon as all their reels are posted. Ujwalam tidies this every hour while you are not live, and after each clip job.
+- In Settings > Storage, "Old app versions" now shows nothing to clear: an update leaves no old versions behind.
+
 ## 1.0.3 — 2026-12-04
 
 ### Fixes

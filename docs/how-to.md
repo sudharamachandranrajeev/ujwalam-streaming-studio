@@ -26,11 +26,20 @@ folder with `npm run package:alpha`. The build folder `out\dist` then holds `Ujw
 The pages in between also have **Back** and **Cancel**; the first page has **Cancel**, the last only **Finish**
 (page titles and buttons checked on screenshots of the wizard in Windows Sandbox, 2026-12-04).
 
-If Ujwalam is open, Setup asks before it closes it (**OK**), or stops (**Cancel**). Ujwalam keeps its settings in the
-`data` folder inside the folder you picked. The Start menu gets **Ujwalam** and **Ujwalam (practice)**.
+If Ujwalam is open, Setup asks before it closes it (**OK**), or stops (**Cancel**). From 1.0.4 everything is in the
+one folder you picked: the program in its `program` folder, your settings in its `data` folder. The Start menu gets
+**Ujwalam** and **Ujwalam (practice)**.
 
-**Update.** Run the newer `Ujwalam-Setup-<version>.exe`. It installs into the same folder and keeps your `data` folder.
-The newest version and the one before it are kept (`current.txt`, `previous.txt`).
+**Update.** Run the newer `Ujwalam-Setup-<version>.exe`. It installs into the same folder and replaces the program
+files in place: no files of the older version are left behind, and your `data` folder is kept. If a program file is
+still in use, Setup stops and says so, and nothing is changed: close Ujwalam (or restart the PC) and run it again.
+A folder installed by 1.0.2 or 1.0.3 (one folder per version, `current.txt`, `previous.txt`) is changed to the one
+folder layout by the 1.0.4 setup: the version folders, `current.txt` and `previous.txt` go; `data` and anything else
+of yours stays.
+
+**Go back to an earlier version.** Run that version's `Ujwalam-Setup-<version>.exe` from your build folder
+(`out\dist`) and install into the same folder. It replaces the program and keeps your `data` folder. This works with
+setups from 1.0.4 on; a 1.0.3 or older setup refuses the folder ("already has other files") and changes nothing.
 
 **Update from the studio.** The build folder is the folder you ran the installer from, but only when it is a build
 folder of this project (`out\dist`: the build writes `ujwalam-build.json` there, naming each installer and its
