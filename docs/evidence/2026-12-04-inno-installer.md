@@ -244,3 +244,12 @@ folder would have dropped the 115 waiting posts. Fix: `repointDataFiles` in `too
 every .json in the new data folder (backups excepted) that names the old data folder; `repointConfig` now walks
 nested objects and arrays. Tests: `tests/install-root.test.mjs` 15/15. The user's own copy is not changed yet: that
 waits on the user's yes (studio closed, ledger backed up first).
+
+## Bare start left devices off (user report 2026-12-04, 1.0.2)
+
+User: no game capture or camera layer. Launcher logs in the new data folder: the 15:19 start (wizard **Start Ujwalam**,`n`--live --allow-devices`) had devices ALLOWED; the 20:09 and 20:12 starts ran `ujwalam-start.exe` with no arguments,
+so the host loaded without win-dshow and 14 layers were "not built: capture devices are disabled". Which shortcut or
+pin started it is UNVERIFIED (reading the user's shortcuts is outside C:\AI). Fix: `app/studio/src/start_stub.cpp`
+uses the main shortcut's `--live --allow-devices` when it gets no arguments (relaunch args the same). Checked with a
+stand-in run-installed.mjs in `scratch\2026-12-04-start-args`: no arguments -> `["--live","--allow-devices"]`;
+`--mock --no-open` passed unchanged. Reaches the user's install only with the next setup.

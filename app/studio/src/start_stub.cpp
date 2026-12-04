@@ -6,6 +6,7 @@
 //   - next to current.txt (the install root): runs the version named there; otherwise (a version folder or an unzipped
 //     build) runs the build it sits in;
 //   - runs  node.exe <build>\tools\package\run-installed.mjs <its own arguments, unchanged>  with CREATE_NO_WINDOW;
+//     with no arguments at all it uses the main shortcut's "--live --allow-devices" (DEFAULT_ARGS);
 //   - the launcher's output (and its children's: host, live clipper, workers) goes to
 //     <data root>\core\logs\launcher-<UTC time>-p<pid>.log, the data root being UJWALAM_DATA_ROOT, else
 //     <install root>\data (the folder picked in the installer), else %LOCALAPPDATA%\Ujwalam\data (as
@@ -27,6 +28,9 @@
 #include "../../common/install_root.h"
 
 namespace {
+
+// The main shortcut's arguments (tools/package/ujwalam.iss "Ujwalam"); used when the exe is started with none.
+constexpr const wchar_t *DEFAULT_ARGS = L"--live --allow-devices";
 
 std::wstring dirOf(const std::wstring &p)
 {
@@ -185,7 +189,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	}
 
 	std::wstring cmd = L"\"" + nodeExe + L"\" \"" + script + L"\"";
-	const std::wstring rest = tailArgs();
+	// No arguments (the exe opened from Explorer, a pin or a shortcut made by hand): start as the main "Ujwalam"
+	// shortcut does (ujwalam.iss), with the capture card, camera and mic on. Before 2026-12-04 a bare start left
+	// devices off, so the game capture and camera layers were not built (user report on 1.0.2).
+	std::wstring rest = tailArgs();
+	if (rest.empty())
+		rest = DEFAULT_ARGS;
 	if (!rest.empty())
 		cmd += L" " + rest;
 	say(log, "[ujwalam-start] " + utf8(build) + " (no console window; close the studio window to stop)\n");
