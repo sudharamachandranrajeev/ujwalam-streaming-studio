@@ -332,3 +332,8 @@ unrelated tool files).
 Still UNVERIFIED: every Sandbox scenario; whether the Inno loader process (`Ujwalam-Setup-*.exe`, which starts
 `setup.tmp`) keeps a working folder handle: the studio now starts it outside `program\`, but a 1.0.3 studio's update
 starts it inside `<root>\1.0.3`, so that folder is kept whole and removed by the next Setup run.
+
+## 2026-12-04 evening: Sandbox and full CI on the rebuilt 1.0.4 (D481)
+
+- Sandbox: `node tools/package/sandbox/inno-check.mjs --new out\dist\Ujwalam-Setup-1.0.4.exe --plus1 <scratch>\innotest104\Ujwalam-Setup-1.0.4+1-test.exe --prev out\dist\Ujwalam-Setup-1.0.3.exe --old <the 1.0.1 setup> --plus1-version 1.0.4+1`: all 12 scenarios PASS in 13.5 min (a-install, e-outside-writes, a-first-start, d1-uninstall-keep, r-reinstall-kept-data, m-migrate-103, b-old-install, f-old-updater-args, b-wizard-copy-settings, g-studio-update, c-upgrade-running, d2-uninstall-delete). Results: `<scratch>\sandbox-inno-2026-12-04T21-52-03\results.json`.
+- Full CI: 13/17. bench FAIL (over its limits; waits on the user's yes to a new baseline, as before). test FAIL (posting-kill-snaps: 13/13 alone) and test-py FAIL (test_caption_gpu_hang: 7 OK alone): load timing. test-host FAIL: `host-clean-gameplay` "second review N2" fails alone too (H live after a start right after a stop: 243, 307, 230, 229, 245, 234, 217, 240, 235, 217, 970, 1087, 647 ms; limit < 900; set-up probe 1062 ms). The host has no source change since it passed at 06:21 (44ba217d; only `app/common/install_root.h` was added, used by the start exe alone), so it is not caused by this change: every start is about 70 ms slower than in the D413 evidence (165 ms) and the probe about as long as the limit. UNVERIFIED cause (GPU/driver timing); open as its own item.
