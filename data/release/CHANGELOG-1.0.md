@@ -2,6 +2,18 @@
 
 The changes in release 1.0.
 
+## 1.0.2 — 2026-12-04
+
+### A normal installer
+
+- Ujwalam now installs like other Windows programs. Double-click Ujwalam-Setup-1.0.2.exe and follow the steps: Welcome, choose the folder, shortcuts, Install, Finish. No administrator rights are needed.
+- You choose where Ujwalam goes. The default is your user's Programs folder; click Browse to pick another one. Ujwalam keeps its settings in a "data" folder inside the folder you choose.
+- If you already have Ujwalam 1.0.1 or older, Setup offers "Copy my settings from the old install" (ticked). It copies your settings, projects, profile and history into the new folder. The old install is only read, never changed. Your stream keys stay in Windows Credential Manager and keep working.
+- Ujwalam is listed in Settings > Apps. Uninstall it from there. It asks if you want to keep your settings; Yes (the default) keeps them.
+- If Ujwalam is open when you install, Setup offers to close it for you.
+- "Update available" in the studio now runs the new installer: Ujwalam closes, updates and opens again by itself. Your settings are kept.
+- Shortcuts: "Ujwalam" and "Ujwalam (practice)" in the Start menu, and a desktop shortcut if you tick it.
+- The old install (in your AppData\Local\Ujwalam folder) is not removed by the new installer. When the new one works, remove the old one with its Start menu shortcut "Ujwalam setup (update, repair, uninstall)", then Uninstall.
 ## 1.0.1 — 2026-12-04
 
 ### Workspaces
