@@ -5,7 +5,7 @@
 // (tools/package/inno-setup.mjs). No registry, process list or real install is touched: every outside read is injected.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { installedSpec } from '../tools/package/run-installed.mjs';
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
 import { busyPs } from '../tools/soak/live-soak.mjs';
-import { BUILD_MARKER, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
+import { BUILD_MARKER, OLD_LAYOUT_FILES, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
 import { ISS, isccArgs, numVersion, writeBuildMarker } from '../tools/package/inno-setup.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -122,10 +122,10 @@ test('running-studio checks find hosts and processes in any install root by path
 });
 
 test('inno-post: arguments', () => {
-  assert.deepEqual(parseArgs(['--root', 'C:\\R', '--version', '1.0.2']), { root: 'C:\\R', version: '1.0.2' });
-  assert.throws(() => parseArgs(['--root', 'C:\\R']), /needed/);
-  assert.throws(() => parseArgs(['--root', 'C:\\R', '--version', '1.0.2+1']), /not a version/);
-  assert.throws(() => parseArgs(['--root', 'C:\\R', '--version', '1.0.2', '--evil', 'x']), /bad argument/);
+  assert.deepEqual(parseArgs(['--root', 'C:\\R', '--setup', 'C:\\d\\s.exe']), { root: 'C:\\R', setup: 'C:\\d\\s.exe' });
+  assert.throws(() => parseArgs(['--setup', 'C:\\s.exe']), /needed/);
+  assert.throws(() => parseArgs(['--root', 'C:\\R', '--version', '1.0.2']), /bad argument/, 'no version folder any more (D481)');
+  assert.throws(() => parseArgs(['--root', 'C:\\R', '--evil', 'x']), /bad argument/);
   assert.throws(() => parseArgs(['--root']), /bad argument/);
 });
 
@@ -161,7 +161,14 @@ function fakeVersion(root, v) {
   writeFileSync(path.join(root, v, 'release.json'), JSON.stringify({ version: v }));
 }
 
-test('inno-post: first install with settings copied; old folder only read; then an upgrade keeps data and the previous version', () => {
+/** What Setup leaves before the after-install step (D481): <root>\program with release.json, and the marker. */
+function fakeProgram(root, v, { marker = true } = {}) {
+  fakeVersion(root, PROGRAM_DIR);
+  writeFileSync(path.join(root, PROGRAM_DIR, 'release.json'), JSON.stringify({ version: v }));
+  if (marker) writeFileSync(path.join(root, INSTALL_MARKER), JSON.stringify({ layout: 'single-folder', program: PROGRAM_DIR, version: v }));
+}
+
+test('inno-post: first install with settings copied; old folder only read; then an update in place keeps data', () => {
   const t = tmp('post');
   try {
     const old = path.join(t, 'Local', 'Ujwalam');
@@ -175,39 +182,72 @@ test('inno-post: first install with settings copied; old folder only read; then 
     const before = snapshot();
 
     const root = path.join(t, 'Test Folder', 'Ujwalam');
-    fakeVersion(root, '1.0.2');
+    fakeProgram(root, '1.0.4');
     const lines = [];
     // Setup ran from a build folder (ujwalam-build.json names this exe with its checksum): that folder is the update folder.
     const dist = path.join(t, 'dist');
     mkdirSync(dist);
-    writeFileSync(path.join(dist, 'Ujwalam-Setup-1.0.2.exe'), 'setup');
-    writeFileSync(path.join(dist, 'Ujwalam-Setup-1.0.2.exe.sha256'), `${sha('setup')}  Ujwalam-Setup-1.0.2.exe\n`);
+    writeFileSync(path.join(dist, 'Ujwalam-Setup-1.0.4.exe'), 'setup');
+    writeFileSync(path.join(dist, 'Ujwalam-Setup-1.0.4.exe.sha256'), `${sha('setup')}  Ujwalam-Setup-1.0.4.exe\n`);
     writeBuildMarker(dist);
-    assert.equal(postInstall({ root, version: '1.0.2', source: dist, setup: path.join(dist, 'Ujwalam-Setup-1.0.2.exe'), 'copy-from': old }, (s) => lines.push(s)), 0, lines.join('\n'));
-    assert.equal(readFileSync(path.join(root, 'current.txt'), 'utf8'), '1.0.2\n');
-    assert.ok(!existsSync(path.join(root, 'previous.txt')));
+    assert.equal(postInstall({ root, source: dist, setup: path.join(dist, 'Ujwalam-Setup-1.0.4.exe'), 'copy-from': old }, (s) => lines.push(s)), 0, lines.join('\n'));
+    for (const f of OLD_LAYOUT_FILES) assert.ok(!existsSync(path.join(root, f)), `no ${f}`);
     assert.equal(readFileSync(path.join(root, 'data', 'core', 'flags.local.json'), 'utf8'), '{"a":1}');
     const cfg = JSON.parse(readFileSync(path.join(root, 'data', 'ujwalam.json'), 'utf8'));
     assert.deepEqual(cfg, { profile: path.join(root, 'data', 'profile.local.json'), clipRoot: 'D:\\clips', updateFolder: path.join(t, 'dist') });
     assert.equal(snapshot(), before, 'the old data folder is unchanged');
     assert.ok(existsSync(path.join(old, '1.0.1', 'release.json')) && readFileSync(path.join(old, 'current.txt'), 'utf8') === '1.0.1\r\n');
     assert.ok(!existsSync(path.join(root, 'data.copying')));
+    assert.deepEqual(readdirSync(root).sort(), ['data', INSTALL_MARKER, PROGRAM_DIR].sort());
 
-    // Upgrade into the same folder: data kept (never copied over again), previous kept, older pruned.
+    // Update in place (Setup replaced program\): data kept (never copied over again), nothing else made.
     writeFileSync(path.join(root, 'data', 'core', 'flags.local.json'), '{"a":2}');
-    fakeVersion(root, '1.0.3');
-    assert.equal(postInstall({ root, version: '1.0.3', 'copy-from': old }, (s) => lines.push(s)), 0);
+    fakeProgram(root, '1.0.5');
+    assert.equal(postInstall({ root, 'copy-from': old }, (s) => lines.push(s)), 0);
     assert.equal(readFileSync(path.join(root, 'data', 'core', 'flags.local.json'), 'utf8'), '{"a":2}', 'existing data is never replaced');
     assert.ok(lines.some((l) => /exists already/.test(l)));
-    assert.equal(readFileSync(path.join(root, 'previous.txt'), 'utf8'), '1.0.2\n');
-    fakeVersion(root, '1.0.4');
-    assert.equal(postInstall({ root, version: '1.0.4' }, (s) => lines.push(s)), 0);
-    assert.deepEqual(versionFolders(root).sort(), ['1.0.3', '1.0.4']);
     assert.equal(readFileSync(path.join(root, 'data', 'ujwalam.json'), 'utf8').includes('updateFolder'), true, 'kept from the first install');
+    assert.deepEqual(readdirSync(root).sort(), ['data', INSTALL_MARKER, PROGRAM_DIR].sort());
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
 
-    // A reinstall of the same version (repair): previous stays as it was.
-    assert.equal(postInstall({ root, version: '1.0.4' }, () => {}), 0);
-    assert.equal(readFileSync(path.join(root, 'previous.txt'), 'utf8'), '1.0.3\n');
+test('inno-post (D481): a 1.0.2/1.0.3 install root becomes one folder; data, other folders and files untouched', () => {
+  const t = tmp('migrate');
+  try {
+    const root = path.join(t, 'Ujwalam');
+    for (const v of ['1.0.2', '1.0.3']) fakeVersion(root, v);
+    writeFileSync(path.join(root, 'current.txt'), '1.0.3\n');
+    writeFileSync(path.join(root, 'previous.txt'), '1.0.2\n');
+    writeFileSync(path.join(root, 'current.txt.new'), '1.0.3\n');
+    mkdirSync(path.join(root, 'data', 'core'), { recursive: true });
+    writeFileSync(path.join(root, 'data', 'core', 'flags.local.json'), '{"keep":1}');
+    writeFileSync(path.join(root, 'data', 'release.json'), '{}'); // data\ is never a version folder, whatever it holds
+    // Not the installer's: a version name without release.json, a folder with release.json but no version name, a file.
+    mkdirSync(path.join(root, '9.9.9'));
+    writeFileSync(path.join(root, '9.9.9', 'mine.txt'), 'x');
+    fakeVersion(root, 'my-build');
+    writeFileSync(path.join(root, 'notes.txt'), 'n');
+    for (const f of ['unins000.exe', 'unins000.dat', 'ujwalam-start.exe', 'Ujwalam.cmd', 'ujwalam.ico']) writeFileSync(path.join(root, f), f);
+    // Setup stopped before the marker: nothing of the old layout goes (the start program still needs current.txt).
+    fakeProgram(root, '1.0.4', { marker: false });
+    const l0 = [];
+    assert.equal(postInstall({ root }, (s) => l0.push(s)), 5);
+    assert.ok(existsSync(path.join(root, '1.0.3', 'release.json')) && existsSync(path.join(root, 'current.txt')));
+    // Setup inside a version folder (LOW 8): that folder is kept.
+    fakeProgram(root, '1.0.4');
+    const lines = [];
+    assert.equal(postInstall({ root, setup: path.join(root, '1.0.2', 'Ujwalam-Setup-1.0.4.exe') }, (s) => lines.push(s)), 0, lines.join('\n'));
+    assert.ok(existsSync(path.join(root, '1.0.2')) && lines.some((l) => /1\.0\.2 kept: Setup runs from it/.test(l)));
+    assert.ok(!existsSync(path.join(root, '1.0.3')), 'old version folder removed');
+    for (const f of OLD_LAYOUT_FILES) assert.ok(!existsSync(path.join(root, f)), `no ${f}`);
+    assert.equal(readFileSync(path.join(root, 'data', 'core', 'flags.local.json'), 'utf8'), '{"keep":1}');
+    assert.ok(existsSync(path.join(root, 'data', 'release.json')));
+    assert.ok(existsSync(path.join(root, '9.9.9', 'mine.txt')) && existsSync(path.join(root, 'my-build', 'release.json')) && existsSync(path.join(root, 'notes.txt')));
+    for (const f of ['unins000.exe', 'unins000.dat', 'ujwalam-start.exe', 'Ujwalam.cmd', 'ujwalam.ico', INSTALL_MARKER]) assert.ok(existsSync(path.join(root, f)), f);
+    // Again (a repair, Setup not in a version folder): the last one goes; nothing else changes.
+    assert.equal(postInstall({ root }, () => {}), 0);
+    assert.deepEqual(versionFolders(root), []);
+    assert.ok(existsSync(path.join(root, '9.9.9', 'mine.txt')) && existsSync(path.join(root, PROGRAM_DIR, 'release.json')));
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -216,23 +256,25 @@ test('inno-post: refusals and edge cases', () => {
   try {
     const root = path.join(t, 'R');
     mkdirSync(root);
-    assert.equal(postInstall({ root, version: '1.0.2' }, () => {}), 3, 'no release.json: stop');
-    assert.ok(!existsSync(path.join(root, 'current.txt')));
-    fakeVersion(root, '1.0.2');
+    fakeVersion(root, '1.0.3');
+    writeFileSync(path.join(root, 'current.txt'), '1.0.3\n');
+    assert.equal(postInstall({ root }, () => {}), 3, 'no program\\release.json: stop');
+    assert.ok(existsSync(path.join(root, 'current.txt')) && existsSync(path.join(root, '1.0.3')), 'nothing removed');
+    fakeProgram(root, '1.0.4');
     // Overlapping folders are never copied (the old root inside the new one or the other way).
     const lines = [];
-    assert.equal(postInstall({ root, version: '1.0.2', 'copy-from': t }, (s) => lines.push(s)), 0);
+    assert.equal(postInstall({ root, 'copy-from': t }, (s) => lines.push(s)), 0);
     assert.ok(lines.some((l) => /overlap/.test(l)));
     assert.ok(!existsSync(path.join(root, 'data')) || !existsSync(path.join(root, 'data', 'R')));
     // Setup run from inside the install folder: no updateFolder.
     const l2 = [];
-    postInstall({ root, version: '1.0.2', source: path.join(root, '1.0.2') }, (s) => l2.push(s));
+    postInstall({ root, source: path.join(root, PROGRAM_DIR) }, (s) => l2.push(s));
     assert.ok(l2.some((l) => /inside the install folder/.test(l)));
     // A data\ujwalam.json that is not an object is left alone.
     mkdirSync(path.join(root, 'data'), { recursive: true });
     writeFileSync(path.join(root, 'data', 'ujwalam.json'), '[1]');
     const l3 = [];
-    assert.equal(postInstall({ root, version: '1.0.2', source: path.join(t, 'dist') }, (s) => l3.push(s)), 0);
+    assert.equal(postInstall({ root, source: path.join(t, 'dist') }, (s) => l3.push(s)), 0);
     assert.equal(readFileSync(path.join(root, 'data', 'ujwalam.json'), 'utf8'), '[1]');
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
@@ -265,12 +307,13 @@ test('installer build: compiler arguments and the four-number version', () => {
   assert.equal(numVersion('1.0.2'), '1.0.2.0');
   assert.equal(numVersion('0.1.0-alpha.7'), '0.1.0.7');
   assert.throws(() => numVersion('1.0.2+1'));
-  const a = isccArgs({ stage: 'C:\\s\\ujw', version: '1.0.2', outDir: 'C:\\out' });
-  assert.deepEqual(a.slice(0, 4), ['/Q', '/DAppVersion=1.0.2', '/DVersionDir=1.0.2', '/DNumVersion=1.0.2.0']);
-  assert.ok(a.includes('/DOutName=Ujwalam-Setup-1.0.2'));
+  const a = isccArgs({ stage: 'C:\\s\\ujw', version: '1.0.4', outDir: 'C:\\out' });
+  assert.deepEqual(a.slice(0, 3), ['/Q', '/DAppVersion=1.0.4', '/DNumVersion=1.0.4.0']);
+  assert.ok(a.includes('/DOutName=Ujwalam-Setup-1.0.4'));
+  assert.ok(!a.some((x) => /VersionDir/.test(x)), 'no version folder (D481)');
   assert.equal(a.at(-1), ISS);
-  const b = isccArgs({ stage: 'C:\\s', version: '1.0.2', outDir: 'C:\\o', name: 'Ujwalam-Setup-1.0.2+1-test', num: '1.0.2.1' });
-  assert.ok(b.includes('/DOutName=Ujwalam-Setup-1.0.2+1-test') && b.includes('/DNumVersion=1.0.2.1') && b.includes('/DVersionDir=1.0.2'));
+  const b = isccArgs({ stage: 'C:\\s', version: '1.0.4+1', outDir: 'C:\\o', name: 'Ujwalam-Setup-1.0.4+1-test', num: '1.0.4.1' });
+  assert.ok(b.includes('/DOutName=Ujwalam-Setup-1.0.4+1-test') && b.includes('/DNumVersion=1.0.4.1') && b.includes('/DAppVersion=1.0.4+1'));
 });
 
 test('installer script: per-user, keeps data, never touches the old install, closes a running Ujwalam', () => {
@@ -291,7 +334,7 @@ test('inno-post (review M2): the update folder is set only to a build folder tha
   const t = tmp('m2');
   try {
     const root = path.join(t, 'R');
-    fakeVersion(root, '1.0.2');
+    fakeProgram(root, '1.0.2');
     // Downloads: a setup with a .sha256 but no build marker. updateFolder stays as it was.
     const dl = path.join(t, 'Downloads');
     mkdirSync(dl);
@@ -300,7 +343,7 @@ test('inno-post (review M2): the update folder is set only to a build folder tha
     mkdirSync(path.join(root, 'data'));
     writeFileSync(path.join(root, 'data', 'ujwalam.json'), JSON.stringify({ updateFolder: 'C:\\AI\\build\\out\\dist' }));
     const lines = [];
-    assert.equal(postInstall({ root, version: '1.0.2', source: dl, setup: path.join(dl, 'Ujwalam-Setup-1.0.2.exe') }, (s) => lines.push(s)), 0);
+    assert.equal(postInstall({ root, source: dl, setup: path.join(dl, 'Ujwalam-Setup-1.0.2.exe') }, (s) => lines.push(s)), 0);
     assert.equal(JSON.parse(readFileSync(path.join(root, 'data', 'ujwalam.json'), 'utf8')).updateFolder, 'C:\\AI\\build\\out\\dist');
     assert.ok(lines.some((l) => /updateFolder not changed: no ujwalam-build\.json/.test(l)), lines.join('\n'));
     // The marker names another file, or the same name with another checksum, or the setup is elsewhere: refused.
@@ -315,7 +358,7 @@ test('inno-post (review M2): the update folder is set only to a build folder tha
     const m = writeBuildMarker(dl);
     assert.deepEqual(m.setups, { 'Ujwalam-Setup-1.0.2.exe': sha('setup') });
     assert.equal(notBuildFolder(dl, path.join(dl, 'Ujwalam-Setup-1.0.2.exe')), null);
-    assert.equal(postInstall({ root, version: '1.0.2', source: dl, setup: path.join(dl, 'Ujwalam-Setup-1.0.2.exe') }, () => {}), 0);
+    assert.equal(postInstall({ root, source: dl, setup: path.join(dl, 'Ujwalam-Setup-1.0.2.exe') }, () => {}), 0);
     assert.equal(JSON.parse(readFileSync(path.join(root, 'data', 'ujwalam.json'), 'utf8')).updateFolder, dl);
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
@@ -339,9 +382,40 @@ test('installer script (review M1, LOW 1, LOW 2, LOW 7): no tree kill, never its
   assert.match(iss, /SELECT ProcessId, ParentProcessId, ExecutablePath, CreationDate FROM Win32_Process/);
   // The old root is refused whatever it holds (no OldInstallFound condition in front).
   assert.match(iss, /^\s*if SamePath\(Dir, OldRoot\) or IsInside\(Dir, OldRoot\) then$/m);
-  assert.match(iss, /FileExists\(AddBackslash\(Dir\) \+ 'current\.txt'\) and \(not OurInstallAt\(Dir\)\)/);
+  assert.match(iss, /HoldsUjwalam\(Dir\) and \(not OurInstallAt\(Dir\)\)/);
+  assert.match(iss, /function HoldsUjwalam[\s\S]{0,200}FileExists\(AddBackslash\(Dir\) \+ Marker\) or FileExists\(AddBackslash\(Dir\) \+ 'current\.txt'\)/);
   assert.match(iss, /if Pids = '\?' then[\s\S]{0,80}Setup cannot tell whether/);
   assert.ok(!/DelTree\(/.test(iss), 'DeleteTreeNoLinks instead of DelTree');
   assert.match(iss, /DeleteTreeNoLinks\(App \+ '\\data'\)/);
   assert.match(iss, /' --setup ' \+ AddQuotes\(ExpandConstant\('\{srcexe\}'\)\)/);
+});
+
+test('installer script (D481): one folder, updated in place; only its own names in the install folder; data never removed by the program steps', () => {
+  const iss = readFileSync(ISS, 'utf8');
+  const has = (text) => assert.ok(iss.includes(text), text);
+  assert.ok(!/VersionDir/.test(iss), 'no version folders');
+  has('Source: "{#Stage}\\*"; DestDir: "{app}\\program"; Flags: ignoreversion recursesubdirs createallsubdirs');
+  // The names Setup owns in the install folder (constants; the checks below hold the code to them).
+  has(`ProgramDir = '${PROGRAM_DIR}';`);
+  has("AsideDir = '.setup-old-program';");
+  has(`Marker = '${INSTALL_MARKER}';`);
+  // In place: the old program folder is moved aside after Ujwalam is closed, deleted once the new one is in, put back
+  // when the install does not finish.
+  assert.match(iss, /function PrepareToInstall[\s\S]*?EnsureClosed\(App, 'Ujwalam'\)[\s\S]*?SetProgramAside\(App\)[\s\S]*?end;/);
+  has('RenameFile(Prog, Aside)');
+  assert.match(iss, /procedure CurStepChanged[\s\S]*?FilesDone := True;[\s\S]*?SaveStringToFile\(App \+ '\\' \+ Marker[\s\S]*?DeleteTreeNoLinks\(App \+ '\\' \+ AsideDir\)/);
+  assert.match(iss, /procedure DeinitializeSetup;[\s\S]*?if \(not AsideMade\) or FilesDone then[\s\S]*?RenameFile\(Aside, Prog\)/);
+  // No wildcard delete in the install folder: [UninstallDelete] names single files; no filesandordirs at all.
+  const ud = iss.slice(iss.indexOf('[UninstallDelete]'), iss.indexOf('[Code]'));
+  assert.ok(!/filesandordirs|\*/.test(ud), ud);
+  assert.ok(ud.includes(`Type: files; Name: "{app}\\${INSTALL_MARKER}"`), ud);
+  // Every DeleteTreeNoLinks call names the program folder, the copy aside, a release.json folder that is not data
+  // (uninstall), a path inside the tree it walks, or data (only when the user said so).
+  const calls = iss.split('\n').filter((l) => l.includes('DeleteTreeNoLinks(') && !l.includes('procedure DeleteTreeNoLinks'));
+  assert.ok(calls.length >= 6, calls.join('\n'));
+  for (const c of calls) assert.match(c, /ProgramDir\)|AsideDir\)|\(Aside\)|\(Prog\)|\(P\)|F\.Name\)|'\\data'\)/, c);
+  assert.match(iss, /if DeleteData then\s+DeleteTreeNoLinks\(App \+ '\\data'\)/);
+  has("(CompareText(F.Name, 'data') <> 0) and FileExists(App + '\\' + F.Name + '\\release.json')");
+  // A folder an uninstall left with only the kept settings can be installed into again.
+  has('function FolderIsEmptyOrKeptData');
 });

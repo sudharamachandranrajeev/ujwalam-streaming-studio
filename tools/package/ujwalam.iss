@@ -3,16 +3,24 @@
 ; installer for one user, no admin rights: Welcome, choose a folder, copy settings from the old install (only when one
 ; is found), shortcuts, Install, Finish with "Start Ujwalam". Listed in Settings > Apps, where it is uninstalled.
 ;
-; Layout of the folder the user picks (<root>, the same as the old setup's %LOCALAPPDATA%\Ujwalam):
-;   <root>\<version>\       this build (Setup copies it)
-;   <root>\current.txt      the version that runs, previous.txt the one before (tools/package/inno-post.mjs)
+; Layout of the folder the user picks (<root>): one folder, updated in place (1.0.4 on, D481; 1.0.2 and 1.0.3 kept
+; each version in its own folder <root>\<version>\ with current.txt/previous.txt):
+;   <root>\program\         this build. Each install first moves the old program folder aside (<root>\.setup-old-program,
+;                           which fails while a file in it is open), copies the new one, then deletes the old copy: no
+;                           file of an older version is left behind. A failed or cancelled install puts the old one back.
+;   <root>\ujwalam-install.json   the one-folder marker (services/common/install-root.mjs INSTALL_MARKER)
 ;   <root>\ujwalam-start.exe, Ujwalam.cmd, ujwalam.ico   the start program the shortcuts run
-;   <root>\data\            the user's settings, projects and history (made by the app; Setup never overwrites it)
-; The app finds <root> from where its files are (services/common/install-root.mjs). The old install in
-; %LOCALAPPDATA%\Ujwalam is never changed: its data folder is only read when the user ticks "Copy my settings".
+;   <root>\data\            the user's settings, projects and history (made by the app; Setup never overwrites it).
+;                           The program's own data files are in <root>\program\data\, never here.
+; Setup owns only these names in <root> (and unins000.*, install.log); it never deletes by wildcard in <root>.
+; A 1.0.2/1.0.3 root is changed to this layout by the after-install step (tools/package/inno-post.mjs): its version
+; folders, current.txt and previous.txt are removed, data\ is kept. Going back a version = run the older setup (1.0.4
+; or newer; 1.0.3 and older refuse this folder, nothing changes). The app finds <root> from where its files are
+; (services/common/install-root.mjs). The old install in %LOCALAPPDATA%\Ujwalam is never changed: its data folder is
+; only read when the user ticks "Copy my settings".
 ;
-; Defines (ISCC /D...): AppVersion (X.Y.Z), VersionDir (the version folder's name), NumVersion (X.Y.Z.B for the exe's
-; version info), Stage (the staged build), IconFile, OutDir, OutName.
+; Defines (ISCC /D...): AppVersion (X.Y.Z, or X.Y.Z+N for a test build), NumVersion (X.Y.Z.B for the exe's version
+; info), Stage (the staged build), IconFile, OutDir, OutName.
 ;
 ; Command line extras (besides Inno's own /SILENT, /VERYSILENT, /DIR=, /CLOSEAPPLICATIONS, /SUPPRESSMSGBOXES):
 ;   /NOCOPY       do not copy settings from an old install
@@ -78,7 +86,7 @@ FinishedLabel=Ujwalam is installed. You can start it from the Start menu or the 
 Name: "desktopicon"; Description: "Put a Ujwalam shortcut on the desktop"; GroupDescription: "Shortcuts:"
 
 [Files]
-Source: "{#Stage}\*"; DestDir: "{app}\{#VersionDir}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Stage}\*"; DestDir: "{app}\program"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\ujwalam-start.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\Ujwalam.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\ujwalam.ico"; DestDir: "{app}"; Flags: ignoreversion
@@ -94,17 +102,25 @@ Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; Worki
 Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Flags: nowait; Check: StartAfterSilent
 
 [UninstallDelete]
+; The program folder is removed by DeleteTreeNoLinks at the end of the uninstall (links never followed, review LOW 7).
+Type: files; Name: "{app}\ujwalam-install.json"
 Type: files; Name: "{app}\current.txt"
 Type: files; Name: "{app}\previous.txt"
 Type: files; Name: "{app}\install.log"
 Type: files; Name: "{app}\current.txt.new"
-Type: filesandordirs; Name: "{app}\{#VersionDir}"
 
 [Code]
+const
+  ProgramDir = 'program';
+  AsideDir = '.setup-old-program';
+  Marker = 'ujwalam-install.json';
+
 var
   CopyPage: TInputOptionWizardPage;
   CopyWanted: Boolean;
   DeleteData: Boolean;
+  AsideMade: Boolean;
+  FilesDone: Boolean;
 
 function HasParam(const Name: String): Boolean;
 var
@@ -155,7 +171,9 @@ begin
   Result := Pos(Lowercase(AddBackslash(Parent)), Lowercase(AddBackslash(Child))) = 1;
 end;
 
-function FolderIsEmpty(const Dir: String): Boolean;
+// True when Dir is empty, or holds only what an uninstall that kept the settings left: a Ujwalam data folder (with
+// core\ or ujwalam.json in it) and install.log. The uninstall promises that a new install into that folder uses them.
+function FolderIsEmptyOrKeptData(const Dir: String): Boolean;
 var
   F: TFindRec;
 begin
@@ -165,12 +183,23 @@ begin
     try
       repeat
         if (F.Name <> '.') and (F.Name <> '..') then
-          Result := False;
+        begin
+          if CompareText(F.Name, 'data') = 0 then
+            Result := DirExists(AddBackslash(Dir) + 'data\core') or FileExists(AddBackslash(Dir) + 'data\ujwalam.json')
+          else if CompareText(F.Name, 'install.log') <> 0 then
+            Result := False;
+        end;
       until (not Result) or (not FindNext(F));
     finally
       FindClose(F);
     end;
   end;
+end;
+
+// A Ujwalam install root of either layout: the one-folder marker (1.0.4 on) or current.txt (1.0.2, 1.0.3, the old setup).
+function HoldsUjwalam(const Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + Marker) or FileExists(AddBackslash(Dir) + 'current.txt');
 end;
 
 // True when Dir is an install made by this installer: its uninstaller is there, or the uninstall key of this AppId
@@ -184,18 +213,65 @@ begin
     Result := (Loc <> '') and SamePath(Loc, Dir);
 end;
 
+// Deletes the folder Dir and what is in it, but never follows a link: a junction or symbolic link inside is removed
+// as a link (its target, which may be outside the folder, is not touched; review LOW 7).
+procedure DeleteTreeNoLinks(const Dir: String);
+var
+  F: TFindRec;
+  P: String;
+begin
+  // Dir itself a link: remove the link only.
+  if FindFirst(RemoveBackslashUnlessRoot(Dir), F) then
+  begin
+    try
+      if (F.Attributes and $400) <> 0 then
+      begin
+        RemoveDir(Dir);
+        Exit;
+      end;
+    finally
+      FindClose(F);
+    end;
+  end;
+  if FindFirst(AddBackslash(Dir) + '*', F) then
+  begin
+    try
+      repeat
+        if (F.Name <> '.') and (F.Name <> '..') then
+        begin
+          P := AddBackslash(Dir) + F.Name;
+          if (F.Attributes and $400) <> 0 then // FILE_ATTRIBUTE_REPARSE_POINT: the link only
+          begin
+            if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+              RemoveDir(P)
+            else
+              DeleteFile(P);
+          end
+          else if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+            DeleteTreeNoLinks(P)
+          else
+            DeleteFile(P);
+        end;
+      until not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+  end;
+  RemoveDir(Dir);
+end;
+
 // Why this folder cannot be used, or '' when it can: never the old setup's folder %LOCALAPPDATA%\Ujwalam or anything
-// inside it, whatever it holds (it stays untouched); never another Ujwalam install (a current.txt) that this
+// inside it, whatever it holds (it stays untouched); never another Ujwalam install (a marker or current.txt) that this
 // installer did not make; never a folder that already holds other files (its data folder would be mixed with
-// Ujwalam's, and an uninstall that deletes settings would take it).
+// Ujwalam's, and an uninstall that deletes settings would take it), except the settings an uninstall kept there.
 function FolderProblem(const Dir: String): String;
 begin
   Result := '';
   if SamePath(Dir, OldRoot) or IsInside(Dir, OldRoot) then
     Result := 'This is the folder of the old Ujwalam setup, which this Setup leaves as it is. Please pick another folder, for example ' + ExpandConstant('{localappdata}\Programs\Ujwalam') + '.'
-  else if DirExists(Dir) and FileExists(AddBackslash(Dir) + 'current.txt') and (not OurInstallAt(Dir)) then
+  else if DirExists(Dir) and HoldsUjwalam(Dir) and (not OurInstallAt(Dir)) then
     Result := 'This folder holds a Ujwalam that was not installed by this Setup. Please pick an empty folder or a new one (Setup makes it for you).'
-  else if DirExists(Dir) and (not FileExists(AddBackslash(Dir) + 'current.txt')) and (not FolderIsEmpty(Dir)) then
+  else if DirExists(Dir) and (not HoldsUjwalam(Dir)) and (not FolderIsEmptyOrKeptData(Dir)) then
     Result := 'This folder already has other files in it. Please pick an empty folder or a new one (Setup makes it for you).';
 end;
 
@@ -371,6 +447,51 @@ begin
     Result := What + ' could not be closed. Close it yourself (or restart the PC), then run Setup again. Nothing was changed.';
 end;
 
+// In-place update (D481): the program folder of the install there now is moved aside as a whole (one rename; Windows
+// refuses it while a file in the folder is open), so the new files land in an empty folder and nothing of the older
+// version is left behind. The copy aside is deleted once the new files are in (CurStepChanged) and put back when the
+// install fails or is cancelled (DeinitializeSetup). A copy aside left by a Setup that was stopped (power loss) is the
+// last good one when the program folder has no release.json. '' when done, else the message that stops Setup.
+function SetProgramAside(const App: String): String;
+var
+  Prog, Aside: String;
+  I: Integer;
+begin
+  Result := '';
+  Prog := App + '\' + ProgramDir;
+  Aside := App + '\' + AsideDir;
+  if DirExists(Aside) then
+  begin
+    if DirExists(Prog) and FileExists(Prog + '\release.json') then
+    begin
+      Log('an old copy of the program folder was left by an earlier Setup: deleted');
+      DeleteTreeNoLinks(Aside);
+    end
+    else
+    begin
+      Log('the program folder is incomplete and an earlier Setup left a copy aside: that copy is kept to go back to');
+      if DirExists(Prog) then
+        DeleteTreeNoLinks(Prog);
+      AsideMade := True;
+      Exit;
+    end;
+  end;
+  if not DirExists(Prog) then
+    Exit;
+  // Up to a minute: the studio's server, which started a studio update, ends a few seconds after the studio closes.
+  for I := 1 to 60 do
+  begin
+    if RenameFile(Prog, Aside) then
+    begin
+      AsideMade := True;
+      Log('program folder moved aside: ' + Aside);
+      Exit;
+    end;
+    Sleep(1000);
+  end;
+  Result := 'Setup cannot replace the program files in ' + Prog + ': a file in it is still in use. Close Ujwalam (or restart the PC), then run Setup again. Nothing was changed.';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   App: String;
@@ -383,19 +504,25 @@ begin
   Result := EnsureClosed(App, 'Ujwalam');
   if (Result = '') and CopyWanted then
     Result := EnsureClosed(OldRoot, 'The old Ujwalam (in ' + OldRoot + ')');
+  if Result = '' then
+    Result := SetProgramAside(App);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  App, Ver, Node, Params: String;
+  App, Prog, Node, Params: String;
   Rc: Integer;
 begin
   if CurStep <> ssPostInstall then
     Exit;
+  FilesDone := True;
   App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
-  Ver := App + '\{#VersionDir}';
-  Node := Ver + '\runtime\node\node.exe';
-  Params := AddQuotes(Ver + '\tools\package\inno-post.mjs') + ' --root ' + AddQuotes(App) + ' --version {#VersionDir}'
+  Prog := App + '\' + ProgramDir;
+  // The one-folder marker first: from here on the start program runs <root>\program, even if the step below stops.
+  if not SaveStringToFile(App + '\' + Marker, '{"layout": "single-folder", "program": "' + ProgramDir + '", "version": "{#AppVersion}"}' + #13#10, False) then
+    Log('the install marker could not be written');
+  Node := Prog + '\runtime\node\node.exe';
+  Params := AddQuotes(Prog + '\tools\package\inno-post.mjs') + ' --root ' + AddQuotes(App)
     + ' --source ' + AddQuotes(RemoveBackslashUnlessRoot(ExpandConstant('{src}')))
     + ' --setup ' + AddQuotes(ExpandConstant('{srcexe}'));
   if CopyWanted then
@@ -406,11 +533,38 @@ begin
   else
     WizardForm.StatusLabel.Caption := 'Finishing...';
   Log('after-install step: ' + Node + ' ' + Params);
-  if not Exec(Node, Params, Ver, SW_HIDE, ewWaitUntilTerminated, Rc) then
+  if not Exec(Node, Params, Prog, SW_HIDE, ewWaitUntilTerminated, Rc) then
     Rc := -1;
   Log('after-install step exit ' + IntToStr(Rc));
+  if DirExists(App + '\' + AsideDir) then
+  begin
+    WizardForm.StatusLabel.Caption := 'Removing the old program files...';
+    DeleteTreeNoLinks(App + '\' + AsideDir);
+    if DirExists(App + '\' + AsideDir) then
+      Log('the old program files could not all be deleted: ' + App + '\' + AsideDir + ' (Settings > Storage, Setup leftovers)');
+  end;
   if Rc <> 0 then
     SuppressibleMsgBox('Ujwalam was copied, but the last step did not finish (code ' + IntToStr(Rc) + '). Details are in ' + App + '\install.log. Run this Setup again to repair it.' + #13#10#13#10 + 'Your old install was not changed.', mbError, MB_OK, IDOK);
+end;
+
+// A failed or cancelled install: the program folder moved aside goes back (what this Setup copied is deleted first).
+procedure DeinitializeSetup;
+var
+  App, Prog, Aside: String;
+begin
+  if (not AsideMade) or FilesDone then
+    Exit;
+  App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  Prog := App + '\' + ProgramDir;
+  Aside := App + '\' + AsideDir;
+  if not DirExists(Aside) then
+    Exit;
+  if DirExists(Prog) then
+    DeleteTreeNoLinks(Prog);
+  if RenameFile(Aside, Prog) then
+    Log('install did not finish: the program folder from before is back')
+  else
+    Log('install did not finish, and the program folder from before could not be put back: it is in ' + Aside);
 end;
 
 function StartAfterSilent: Boolean;
@@ -419,53 +573,6 @@ begin
 end;
 
 // ---- uninstall ----
-
-// Deletes the folder Dir and what is in it, but never follows a link: a junction or symbolic link inside is removed
-// as a link (its target, which may be outside the folder, is not touched; review LOW 7).
-procedure DeleteTreeNoLinks(const Dir: String);
-var
-  F: TFindRec;
-  P: String;
-begin
-  // Dir itself a link: remove the link only.
-  if FindFirst(RemoveBackslashUnlessRoot(Dir), F) then
-  begin
-    try
-      if (F.Attributes and $400) <> 0 then
-      begin
-        RemoveDir(Dir);
-        Exit;
-      end;
-    finally
-      FindClose(F);
-    end;
-  end;
-  if FindFirst(AddBackslash(Dir) + '*', F) then
-  begin
-    try
-      repeat
-        if (F.Name <> '.') and (F.Name <> '..') then
-        begin
-          P := AddBackslash(Dir) + F.Name;
-          if (F.Attributes and $400) <> 0 then // FILE_ATTRIBUTE_REPARSE_POINT: the link only
-          begin
-            if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-              RemoveDir(P)
-            else
-              DeleteFile(P);
-          end
-          else if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-            DeleteTreeNoLinks(P)
-          else
-            DeleteFile(P);
-        end;
-      until not FindNext(F);
-    finally
-      FindClose(F);
-    end;
-  end;
-  RemoveDir(Dir);
-end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
@@ -482,12 +589,16 @@ begin
   end;
   if CurUninstallStep = usPostUninstall then
   begin
-    // Version folders the install left behind (older versions, files made at run time).
+    // The program folder and what runs left in it, a copy aside left by a stopped Setup, and version folders of the
+    // 1.0.2/1.0.3 layout (a folder holding release.json directly in the install folder).
+    DeleteTreeNoLinks(App + '\' + ProgramDir);
+    if DirExists(App + '\' + AsideDir) then
+      DeleteTreeNoLinks(App + '\' + AsideDir);
     if FindFirst(App + '\*', F) then
     begin
       try
         repeat
-          if ((F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and (F.Name <> '.') and (F.Name <> '..') and FileExists(App + '\' + F.Name + '\release.json') then
+          if ((F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and (F.Name <> '.') and (F.Name <> '..') and (CompareText(F.Name, 'data') <> 0) and FileExists(App + '\' + F.Name + '\release.json') then
             DeleteTreeNoLinks(App + '\' + F.Name);
         until not FindNext(F);
       finally

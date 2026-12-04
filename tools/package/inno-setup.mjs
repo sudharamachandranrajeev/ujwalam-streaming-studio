@@ -4,9 +4,9 @@
 // UJWALAM_ISCC). The script is tools/package/ujwalam.iss. Writes <exe>.sha256 next to it and keeps the newest KEEP
 // setups (single-setup.mjs pruneSetups). The compiler runs hidden, below-normal priority, 4 compression threads.
 //   node tools/package/inno-setup.mjs --stage DIR --version X.Y.Z [--out-dir DIR] [--name NAME] [--num-version X.Y.Z.B]
-//                                     [--version-dir X.Y.Z]
-//   (normally called by build-alpha.mjs; --name, --num-version and --version-dir make test builds such as a rebuilt
-//   "1.0.2+1": --version 1.0.2+1 --version-dir 1.0.2 --num-version 1.0.2.1, the Sandbox upgrade check)
+//   (normally called by build-alpha.mjs; --name and --num-version make test builds such as a rebuilt "1.0.4+1":
+//   --version 1.0.4+1 --num-version 1.0.4.1 --name ..., the Sandbox in-place update check. The program always goes
+//   into <install folder>\program, whatever the version: D481)
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -33,8 +33,8 @@ export function numVersion(version) {
 }
 
 /** ISCC arguments (pure; tested). */
-export function isccArgs({ stage, version, versionDir = version, outDir, name, num }) {
-  return ['/Q', `/DAppVersion=${version}`, `/DVersionDir=${versionDir}`, `/DNumVersion=${num ?? numVersion(version)}`,
+export function isccArgs({ stage, version, outDir, name, num }) {
+  return ['/Q', `/DAppVersion=${version}`, `/DNumVersion=${num ?? numVersion(version)}`,
     `/DStage=${stage}`, `/DIconFile=${ICON}`, `/DOutDir=${outDir}`, `/DOutName=${name ?? path.basename(setupName(version), '.exe')}`, ISS];
 }
 
@@ -46,13 +46,13 @@ function hashFile(file) {
 }
 
 /** Compiles the installer. Returns { file, bytes, sha256, deleted, seconds }. */
-export async function buildInnoSetup({ stage, version, versionDir, outDir, name, num, log = () => {}, prune = true }) {
+export async function buildInnoSetup({ stage, version, outDir, name, num, log = () => {}, prune = true }) {
   const iscc = isccPath();
   if (!existsSync(iscc)) throw new Error(`Inno Setup compiler not found: ${iscc} (vendor Inno Setup 6 into .vendor/innosetup, or set UJWALAM_ISCC)`);
   for (const f of ['ujwalam-start.exe', 'Ujwalam.cmd', 'ujwalam.ico', 'release.json', 'tools/package/inno-post.mjs', 'runtime/node/node.exe']) {
     if (!existsSync(path.join(stage, ...f.split('/')))) throw new Error(`staged build has no ${f}`);
   }
-  const args = isccArgs({ stage, version, versionDir, outDir, name, num });
+  const args = isccArgs({ stage, version, outDir, name, num });
   const t0 = Date.now();
   const out = [];
   const code = await new Promise((resolve, reject) => {
@@ -98,7 +98,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   for (let i = 2; i < process.argv.length; i += 2) a[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
   try {
     if (!a.stage || !a.version) throw new Error('usage: --stage DIR --version X.Y.Z [--out-dir DIR] [--name NAME] [--num-version X.Y.Z.B]');
-    const r = await buildInnoSetup({ stage: path.resolve(a.stage), version: a.version, versionDir: a['version-dir'], outDir: path.resolve(a['out-dir'] ?? path.join(REPO, 'out', 'dist')),
+    const r = await buildInnoSetup({ stage: path.resolve(a.stage), version: a.version, outDir: path.resolve(a['out-dir'] ?? path.join(REPO, 'out', 'dist')),
       name: a.name, num: a['num-version'], prune: !a.name, log: (s) => console.log(`[inno] ${s}`) });
     console.log(JSON.stringify(r, null, 2));
   } catch (e) { console.error(`[inno] FAILED: ${e.message}`); process.exit(1); }

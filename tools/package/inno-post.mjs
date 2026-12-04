@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// After-install step of the Inno Setup installer (tools/package/ujwalam.iss, 2026-12-04). Setup copies the files, then
-// runs this with the build's own Node.js (hidden window):
-//   node <root>\<version>\tools\package\inno-post.mjs --root <root> --version <version> [--source <dir>]
-//                                                     [--setup <setup exe>] [--copy-from <old root>]
+// After-install step of the Inno Setup installer (tools/package/ujwalam.iss, 2026-12-04). Setup copies the program
+// into <root>\program and writes <root>\ujwalam-install.json (the one-folder marker, 1.0.4 on, D481), then runs this
+// with the build's own Node.js (hidden window):
+//   node <root>\program\tools\package\inno-post.mjs --root <root> [--source <dir>] [--setup <setup exe>]
+//                                                   [--copy-from <old root>]
 // In order, each step logged to <root>\install.log:
 //   1. copy settings (only with --copy-from, and only when <root>\data does not exist yet): <old root>\data is copied
 //      into <root>\data, files only, links never followed; the old folder is only read. Paths in any .json file of the new
 //      data folder (backups excepted) that pointed into the old data folder are pointed at the new one. Stream keys are not files: they stay in Windows
 //      Credential Manager under fixed names and keep working.
-//   2. current.txt names <version>; the version it replaces is kept and named in previous.txt.
-//   3. older version folders (a version name with release.json in it) other than these two are removed.
-//   4. data\ujwalam.json "updateFolder" = --source (the folder Setup ran from), where the studio looks for newer setups
+//   2. one folder (D481): what the 1.0.2/1.0.3 layout left in <root> is removed: the version folders (a version name,
+//      directly in <root>, holding release.json; never one Setup runs from) and current.txt, previous.txt,
+//      current.txt.new. data\ is never touched. Only when the marker is there, so the start program never loses the
+//      version it runs.
+//   3. data\ujwalam.json "updateFolder" = --source (the folder Setup ran from), where the studio looks for newer setups
 //      ("Update available"), only when that folder is a build folder of this project: it holds ujwalam-build.json
 //      (BUILD_MARKER, written by inno-setup.mjs next to the setups it builds) and that file names --setup (the exe
 //      that runs) with its SHA-256. A setup run from anywhere else (Downloads, a USB stick) leaves updateFolder as it
 //      was: otherwise any Ujwalam-Setup-<higher>.exe with a .sha256 dropped there would be offered for one-click
 //      install (review M2, 2026-12-04). Never a folder inside the install root.
-// Exit 0 = done; 2 = bad arguments; 3 = the version folder is incomplete; 4 = the copy failed (nothing else changed);
-// 5 = current.txt could not be written. A failed prune or updateFolder is logged and is not an error.
+// Exit 0 = done; 2 = bad arguments; 3 = the program folder is incomplete; 4 = the copy failed (nothing else changed);
+// 5 = the one-folder marker is missing (nothing of the old layout removed). A folder or file of the old layout that
+// cannot be removed, or a failed updateFolder, is logged and is not an error.
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { INSTALL_MARKER, PROGRAM_DIR } from '../../services/common/install-root.mjs';
 import { parseVersion } from '../../services/common/version.mjs';
 
 const inside = (child, parent) => {
@@ -33,11 +38,10 @@ export function parseArgs(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (!['--root', '--version', '--source', '--setup', '--copy-from'].includes(k) || argv[i + 1] === undefined) throw new Error(`bad argument ${k}`);
+    if (!['--root', '--source', '--setup', '--copy-from'].includes(k) || argv[i + 1] === undefined) throw new Error(`bad argument ${k}`);
     o[k.slice(2)] = argv[++i];
   }
-  if (!o.root || !o.version) throw new Error('--root and --version are needed');
-  if (!parseVersion(o.version)) throw new Error(`not a version: ${o.version}`);
+  if (!o.root) throw new Error('--root is needed');
   return o;
 }
 
@@ -149,17 +153,20 @@ export function notBuildFolder(src, setup, { hash = sha256File } = {}) {
   return got.toLowerCase() === want.toLowerCase() ? null : `${BUILD_MARKER} names another ${path.basename(setup)} (checksum differs)`;
 }
 
-/** The version folders in root (a version name holding release.json). */
+/** The version folders of the 1.0.2/1.0.3 layout in root: a version name, directly in root, holding release.json. */
 export function versionFolders(root) {
   let names = [];
   try { names = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; }
   return names.filter((n) => parseVersion(n) && existsSync(path.join(root, n, 'release.json')));
 }
 
+/** The files of the 1.0.2/1.0.3 layout in the install root, removed once it is one folder. */
+export const OLD_LAYOUT_FILES = ['current.txt', 'previous.txt', 'current.txt.new'];
+
 export function postInstall(o, log = () => {}) {
   const root = path.resolve(o.root);
-  const verDir = path.join(root, o.version);
-  if (!existsSync(path.join(verDir, 'release.json'))) { log(`STOP: ${verDir} has no release.json`); return 3; }
+  const prog = path.join(root, PROGRAM_DIR);
+  if (!existsSync(path.join(prog, 'release.json'))) { log(`STOP: ${prog} has no release.json`); return 3; }
   const data = path.join(root, 'data');
 
   // 1. copy settings
@@ -180,29 +187,19 @@ export function postInstall(o, log = () => {}) {
     }
   }
 
-  // 2. current.txt / previous.txt
-  const curFile = path.join(root, 'current.txt');
-  let prev = null;
-  try { prev = readFileSync(curFile, 'utf8').split(/\r?\n/)[0].trim(); } catch { /* first install */ }
-  try {
-    if (prev && prev !== o.version && parseVersion(prev) && existsSync(path.join(root, prev, 'release.json'))) {
-      writeFileSync(path.join(root, 'previous.txt'), `${prev}\n`);
-      log(`previous.txt: ${prev}`);
-    }
-    writeFileSync(`${curFile}.new`, `${o.version}\n`);
-    renameSync(`${curFile}.new`, curFile);
-    log(`current.txt: ${o.version}`);
-  } catch (e) { log(`STOP: current.txt could not be written (${e.code ?? e.message})`); return 5; }
-
-  // 3. prune
-  let keepPrev = null;
-  try { keepPrev = readFileSync(path.join(root, 'previous.txt'), 'utf8').split(/\r?\n/)[0].trim(); } catch { /* none */ }
+  // 2. one folder: remove the version-folder layout (1.0.2/1.0.3)
+  if (!existsSync(path.join(root, INSTALL_MARKER))) { log(`STOP: ${INSTALL_MARKER} is missing; the old version folders are kept`); return 5; }
+  const setup = o.setup ? path.resolve(o.setup) : null;
   for (const v of versionFolders(root)) {
-    if (v === o.version || v === keepPrev) continue;
+    if (setup && inside(setup, path.join(root, v))) { log(`old version folder ${v} kept: Setup runs from it`); continue; }
     try { rmSync(path.join(root, v), { recursive: true, force: true, maxRetries: 3 }); log(`removed old version folder ${v}`); } catch (e) { log(`old version folder ${v} kept (${e.code ?? e.message})`); }
   }
+  for (const f of OLD_LAYOUT_FILES) {
+    if (!existsSync(path.join(root, f))) continue;
+    try { rmSync(path.join(root, f), { force: true }); log(`removed ${f}`); } catch (e) { log(`${f} kept (${e.code ?? e.message})`); }
+  }
 
-  // 4. update folder
+  // 3. update folder
   if (o.source) {
     const src = path.resolve(o.source);
     const why = inside(src, root) ? 'Setup ran from inside the install folder' : notBuildFolder(src, o.setup);
@@ -226,6 +223,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(`[inno-post] ${e.message}`); process.exit(2); }
   const logFile = path.join(path.resolve(o.root), 'install.log');
   const log = (s) => { const l = `${new Date().toISOString()} [inno-post] ${s}`; console.log(l); try { appendFileSync(logFile, `${l}\n`); } catch { /* console only */ } };
-  log(`install ${o.version} into ${path.resolve(o.root)}`);
+  const rel = readJson(path.join(path.resolve(o.root), PROGRAM_DIR, 'release.json'));
+  log(`install ${rel?.version ?? '(no version)'} into ${path.resolve(o.root)}`);
   process.exit(postInstall(o, log));
 }
