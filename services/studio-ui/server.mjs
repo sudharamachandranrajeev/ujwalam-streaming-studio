@@ -1715,7 +1715,7 @@ export function createStudioServer(opts) {
   });
 
   // Update available (setup installer, 2026-11-18): a newer verified package in the build folder, installed with one
-  // click through Ujwalam-Setup.exe; never while live or recording. opts.setupUpdate = { installDir, updateDir,
+  // click through the Inno Setup installer (2026-12-04); never while live or recording. opts.setupUpdate = { installDir, updateDir,
   // hostStatus, spawnImpl } are test seams.
   const setupUpdate = createSetupUpdate({
     json, log, now, updateDir: opts.setupUpdate?.updateDir ?? process.env.UJWALAM_UPDATE_DIR ?? null,

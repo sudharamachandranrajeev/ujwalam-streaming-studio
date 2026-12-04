@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Clean-PC check of a release build in Windows Sandbox (D443 release items, 2026-11-24; the user enabled Sandbox):
 // install, first start, one model download, uninstall, on a fresh Windows with nothing else installed.
+// For the single-file setups of app/setup (1.0.1 and older). From 1.0.2 on the installer is Inno Setup's: check it with
+// tools/package/sandbox/inno-check.mjs (2026-12-04).
 //   node tools/package/sandbox/sandbox-check.mjs [--setup FILE] [--out DIR] [--download ID] [--timeout-min 30]
 //                                                [--keep-open]
 //   setup     default: the newest out/dist/Ujwalam-Setup-*.exe; checked against its .sha256 first.

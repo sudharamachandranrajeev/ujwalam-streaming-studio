@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds the single-file setup (2026-11-19): out/dist/Ujwalam-Setup-<base>-alpha.<N>.exe (+ .sha256), which carries the
-// package zip ujwalam-<base>-alpha.<N>-win64.zip (D133). The zip and its .sha256 stay next to it by default:
-// installs from before the single file (alpha.35 and older) update only from ujwalam-*-win64.zip (Codex review
-// 2026-11-20); --drop-zip removes them once no such install is left. The newest 2 setups stay.
+// Builds the installer (Inno Setup, 2026-12-04; was the single-file setup of app/setup): out/dist/Ujwalam-Setup-<version>.exe
+// (+ .sha256; tools/package/inno-setup.mjs, tools/package/ujwalam.iss) from the staged build, and the package zip
+// ujwalam-<version>-win64.zip (D133; a by-hand install with Install-Ujwalam.ps1). --drop-zip removes the zip.
+// --no-installer skips the installer (zip only). The newest 2 setups stay.
 //   node tools/package/build-alpha.mjs [--n N] [--host-exe FILE] [--runtime DIR] [--out-dir DIR] [--profile FILE]
-//                                      [--force] [--keep-staging] [--drop-zip]
+//                                      [--force] [--keep-staging] [--drop-zip] [--no-installer]
 //   N         --n, else data/release/alpha.json "current"; data/release/CHANGELOG-alpha.md needs a "## <version>" section.
 //             A build entry may name a release version ("1.0.0") and its own changelog file (1.0 plan Phase 7).
 //   studio exe  --studio-exe, else out/studio/build/ujwalam-studio.exe (npm run build:studio); required.
@@ -16,8 +16,8 @@
 //             without a profile.
 // Contents (tools/package/manifest.mjs): the host exe and its helper exes in bin/, the OBS runtime subset in obs/
 // (import closure, listed in notices/OBS-RUNTIME-FILES.txt), the Node services, UI, registry and runtime data at their
-// repo paths, Install-Ujwalam.ps1, Ujwalam.cmd, ujwalam-start.exe (the shortcuts' windowless start), Ujwalam-Setup.exe
-// (app/setup: install, update, repair, roll back, uninstall; the install root keeps a copy), README.txt, HOW-TO.md (docs/how-to.md), release.json, the build's changelog file
+// repo paths, Install-Ujwalam.ps1, Ujwalam.cmd, ujwalam-start.exe (the shortcuts' windowless start),
+// tools/package/inno-post.mjs (the installer's after-install step), README.txt, HOW-TO.md (docs/how-to.md), release.json, the build's changelog file
 // (CHANGELOG-alpha.md, or a release's own CHANGELOG-*.md; this build's section),
 // notices/ (GPL-3.0 and LGPL-3.0 text, source offer, third-party list) and SHA256SUMS.txt, and the bundled runtimes under
 // runtime/ plus the VC++ DLLs next to the exes (tools/package/runtime-bundle.mjs, data/runtime/bundle.json; 2026-11-19):
@@ -35,8 +35,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveConfig } from '../../app/host/lib/config.mjs';
 import { EXE as STUDIO_EXE, START_EXE, qtDir as studioQtDir } from '../../app/studio/tools/build.mjs';
-import { SETUP_EXE } from '../../app/setup/tools/build.mjs';
-import { buildSingleSetup, setupName } from './single-setup.mjs';
+import { buildInnoSetup, isccPath } from './inno-setup.mjs';
 import { parseVersion } from '../../services/common/version.mjs';
 
 // The studio shell ships self-contained in studio/ (D277): its exe, the Qt 6.8.3 kit DLLs it imports and the platform
@@ -197,27 +196,27 @@ function readme({ version, nodeMin }) {
   return [
     `Ujwalam ${version} (${alpha ? 'alpha, ' : ''}Windows 11 x64)`,
     '',
-    'Install or update (no admin rights): double-click Ujwalam-Setup-<version>.exe (one file; it checks itself first).',
-    '  It keeps your settings (a backup is taken first) and adds the shortcuts. By hand instead, from this folder:',
+    'Install or update (no admin rights): double-click Ujwalam-Setup-<version>.exe and follow the steps. You pick the',
+    '  folder (default %LOCALAPPDATA%\\Programs\\Ujwalam); an update keeps your settings. Uninstall from Settings > Apps.',
+    '  <install folder> below is the folder you picked. By hand instead, from this folder:',
     '  1. Unzip this folder anywhere.',
-    '  2. In it run:  powershell -ExecutionPolicy Bypass -File .\\Install-Ujwalam.ps1',
+    '  2. In it run:  powershell -ExecutionPolicy Bypass -File .\\Install-Ujwalam.ps1 [-InstallRoot <folder>]',
     '     This build carries everything it needs (Node.js, Python with the clip maker, ffmpeg, the Visual C++ runtime',
     '     files; runtime\\ and notices\\THIRD-PARTY.txt), so nothing else has to be on the PC. It verifies',
-    '     SHA256SUMS.txt, copies this build to %LOCALAPPDATA%\\Ujwalam\\<version>, keeps the previous version and',
-    `     adds Start-menu and desktop shortcuts. It installs nothing system-wide (older builds needed Node.js ${nodeMin}+).`,
+    '     SHA256SUMS.txt, copies this build to <install folder>\\<version> (default %LOCALAPPDATA%\\Ujwalam), keeps the',
+    `     previous version and adds shortcuts. It installs nothing system-wide (older builds needed Node.js ${nodeMin}+).`,
     '  Roll back:  powershell -ExecutionPolicy Bypass -File .\\Install-Ujwalam.ps1 -Rollback',
-    '  3. First run only: copy data\\profile.example.json from the installed version folder to',
-    '     %LOCALAPPDATA%\\Ujwalam\\data\\profile.local.json and fill in your values. Without it nothing starts.',
+    '  3. The first start makes <install folder>\\data\\profile.local.json from the example; fill in your values any time.',
     '',
-    'Run: the "Ujwalam (alpha)" shortcut (ujwalam-start.exe: no console window; close the studio window to stop),',
-    '  or %LOCALAPPDATA%\\Ujwalam\\Ujwalam.cmd [flags] from a terminal. Logs: %LOCALAPPDATA%\\Ujwalam\\data\\core\\logs\\',
+    'Run: the "Ujwalam" shortcut (ujwalam-start.exe: no console window; close the studio window to stop),',
+    '  or <install folder>\\Ujwalam.cmd [flags] from a terminal. Logs: <install folder>\\data\\core\\logs\\',
     '  The studio window (Qt) opens by default.  --shell browser   open the web control page instead',
     '  --allow-devices   open the capture devices (game capture, facecam, mic)',
     '  --live            configure the real stream targets (streaming starts only on Start stream)',
     '  --mock --no-open --stop-on-stdin   smoke test without Streamer.bot or a browser',
-    '  diag              write a redacted diagnostics zip to %LOCALAPPDATA%\\Ujwalam\\data\\diag\\',
+    '  diag              write a redacted diagnostics zip to <install folder>\\data\\diag\\',
     '',
-    'Your data lives in %LOCALAPPDATA%\\Ujwalam\\data (projects, logs, feedback, markers, recordings). Overlays and the',
+    'Your data lives in <install folder>\\data (projects, logs, feedback, markers, recordings). Overlays and the',
     'profile come from there too: data\\overlays\\ and data\\profile.local.json, or paths in data\\ujwalam.json',
     '{ "overlayRoot": "...", "profile": "..." }. Stream keys stay in Windows Credential Manager.',
     '',
@@ -246,7 +245,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) throw new Error(`unexpected argument ${a}`);
     const k = a.slice(2);
-    if (['force', 'keep-staging', 'drop-zip'].includes(k)) o[k] = true;
+    if (['force', 'keep-staging', 'drop-zip', 'no-installer'].includes(k)) o[k] = true;
     else { o[k] = argv[++i]; if (o[k] === undefined) throw new Error(`${a} needs a value`); }
   }
   return o;
@@ -265,10 +264,9 @@ export async function buildAlpha(opts = {}) {
   // The shortcuts' windowless start stub (app/studio/src/start_stub.cpp), built with the studio; beside studioExe.
   const startExe = path.resolve(opts.startExe ?? (opts.studioExe ? path.join(path.dirname(studioExe), 'ujwalam-start.exe') : START_EXE));
   if (!existsSync(startExe)) throw new Error(`start stub not found: ${startExe} (build it: npm run build:studio)`);
-  // Ujwalam-Setup.exe (app/setup, 2026-11-18): in the zip (the install root gets a copy for update, repair, uninstall)
-  // and next to the zips in out/dist (double-click to install or update from the build folder).
-  const setupExe = path.resolve(opts.setupExe ?? SETUP_EXE);
-  if (!existsSync(setupExe)) throw new Error(`setup exe not found: ${setupExe} (build it: npm run build:setup)`);
+  // The installer is Inno Setup's from 1.0.2 on (tools/package/inno-setup.mjs, 2026-12-04); app/setup's
+  // Ujwalam-Setup.exe is no longer packaged. Fail early when the compiler is missing.
+  if (!opts.noInstaller && !existsSync(isccPath())) throw new Error(`Inno Setup compiler not found: ${isccPath()} (vendor Inno Setup 6 into .vendor/innosetup)`);
   const qtKit = opts.qtDir ? path.resolve(opts.qtDir) : studioQtDir();
   const studioQt = STUDIO_QT.map(([dest, rel]) => ({ dest, src: qtKit ? path.join(qtKit, ...rel.split('/')) : null }));
   const noQt = studioQt.filter((f) => !f.src || !existsSync(f.src)).map((f) => f.dest);
@@ -335,7 +333,6 @@ export async function buildAlpha(opts = {}) {
     put('Ujwalam.cmd', 'repo', { src: path.join(REPO, 'tools', 'package', 'Ujwalam.cmd') });
     put('ujwalam-start.exe', 'host', { src: startExe }); // the shortcuts run it: no console window (D191)
     put('ujwalam.ico', 'repo', { src: path.join(REPO, 'app', 'studio', 'res', 'ujwalam.ico') }); // the shortcuts' icon (IconLocation)
-    put('Ujwalam-Setup.exe', 'host', { src: setupExe }); // update, repair, roll back, uninstall (2026-11-18)
     const hostSha = sha256(readFileSync(hostExe));
     const release = {
       product: rel.product, version, n, date: build.date, title: build.title, nodeMin: rel.nodeMin,
@@ -434,15 +431,14 @@ export async function buildAlpha(opts = {}) {
       obsModules: obs.modules.shipped, systemDlls: obs.systemDlls, skipped: obs.skipped, commit,
     };
     writeFileSync(path.join(outDir, `${name}.files.txt`), `${sums.join('\n')}\n`);
-    // 6. the single file (2026-11-19): Ujwalam-Setup-<version>.exe carries the zip. The zip stays too (keepZipFor).
+    // 6. the installer (2026-12-04): Inno Setup's Ujwalam-Setup-<version>.exe from the staged build. The zip stays
+    //    for a by-hand install (Install-Ujwalam.ps1) unless --drop-zip.
     log(`zip ${path.basename(zipFile)}: ${(z.bytes / 1048576).toFixed(1)} MiB, ${z.entries} files, ${(unpacked / 1048576).toFixed(1)} MiB unpacked, sha256 ${zipSha}`);
-    const t0 = Date.now();
-    summary.single = await buildSingleSetup({ stub: setupExe, zip: zipFile, version, outDir, log });
-    summary.single.seconds = (Date.now() - t0) / 1000;
+    if (!opts.noInstaller) summary.single = await buildInnoSetup({ stage, version, outDir, log });
     if (!keepZipFor(opts)) {
       for (const f of [zipFile, `${zipFile}.sha256`]) rmSync(f, { force: true });
       summary.zip = null;
-      log(`zip folded into ${path.basename(summary.single.file)} and removed (--drop-zip)`);
+      log('zip removed (--drop-zip)');
     }
     if (opts.keepStaging) log(`staging kept: ${stage}`);
     return summary;
@@ -455,8 +451,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const a = parseArgs(process.argv.slice(2));
     const s = await buildAlpha({
-      n: a.n !== undefined ? Number(a.n) : undefined, hostExe: a['host-exe'], studioExe: a['studio-exe'], startExe: a['start-exe'], setupExe: a['setup-exe'], qtDir: a['qt-dir'], runtime: a.runtime, outDir: a['out-dir'],
-      profile: a.profile, force: a.force === true, keepStaging: a['keep-staging'] === true, dropZip: a['drop-zip'] === true,
+      n: a.n !== undefined ? Number(a.n) : undefined, hostExe: a['host-exe'], studioExe: a['studio-exe'], startExe: a['start-exe'], qtDir: a['qt-dir'], runtime: a.runtime, outDir: a['out-dir'],
+      profile: a.profile, force: a.force === true, keepStaging: a['keep-staging'] === true, dropZip: a['drop-zip'] === true, noInstaller: a['no-installer'] === true,
     });
     console.log(JSON.stringify({ ...s, zip: s.zip && path.basename(s.zip) }, null, 2));
   } catch (e) {

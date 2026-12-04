@@ -18,6 +18,11 @@ test('studio, host and installer use the same taskbar id', () => {
   assert.equal(studio, 'Ujwalam.Studio');
   assert.equal(host, studio);
   assert.equal(installer, studio);
+  // The Inno Setup installer (2026-12-04): every shortcut it makes carries the same id.
+  const iss = read('tools/package/ujwalam.iss');
+  const icons = iss.split(/\r?\n/).filter((l) => /^Name: "\{auto(programs|desktop)\}/.test(l));
+  assert.equal(icons.length, 3);
+  for (const l of icons) assert.equal(/AppUserModelID: "([^"]+)"/.exec(l)?.[1], studio, l);
   // Windows limit: at most 128 characters, no spaces.
   assert.ok(studio.length <= 128 && !/\s/.test(studio));
 });

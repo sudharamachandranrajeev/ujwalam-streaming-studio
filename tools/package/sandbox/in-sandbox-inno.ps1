@@ -1,0 +1,394 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+<#
+.SYNOPSIS
+  Runs INSIDE Windows Sandbox (started by tools/package/sandbox/inno-check.mjs): the Inno Setup installer's scenarios
+  a, e, d1, b, c, d2 on a fresh Windows (see inno-check.mjs). Results: <Out>\results.json (one entry per scenario: ok,
+  seconds, detail), setup logs, screenshots and file lists next to it, then <Out>\done.json. Shuts the Sandbox down
+  unless -KeepOpen.
+#>
+param(
+  [Parameter(Mandatory = $true)][string]$New,
+  [Parameter(Mandatory = $true)][string]$Plus1,
+  [Parameter(Mandatory = $true)][string]$Old,
+  [Parameter(Mandatory = $true)][string]$Out,
+  [int]$StartTimeoutS = 300,
+  [switch]$KeepOpen
+)
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+$transcript = Join-Path $Out 'in-sandbox.log'
+function Note([string]$m) { Add-Content -LiteralPath $transcript -Value ("{0:HH:mm:ss} {1}" -f (Get-Date), $m) }
+Note "started as $env:USERNAME"
+
+$AppKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-EBCD-485F-80F5-D54947A72EB1}_is1'
+$RootA = 'C:\Test Folder\Ujwalam'
+$RootB = 'C:\Ujwalam B'
+$OldRoot = Join-Path $env:LOCALAPPDATA 'Ujwalam'
+$StartMenu = [Environment]::GetFolderPath('Programs')
+$Desktop = [Environment]::GetFolderPath('Desktop')
+$Lnks = @((Join-Path $StartMenu 'Ujwalam.lnk'), (Join-Path $StartMenu 'Ujwalam (practice).lnk'), (Join-Path $Desktop 'Ujwalam.lnk'))
+$steps = New-Object System.Collections.ArrayList
+$script:uiWaits = 0
+
+function Step([string]$name, [scriptblock]$body) {
+  Note "== $name"
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  $r = [ordered]@{ name = $name; ok = $false; seconds = 0; detail = @{} }
+  try { $r.detail = & $body; $r.ok = [bool]$r.detail.ok } catch { $r.detail = @{ error = "$($_.Exception.Message) at $($_.InvocationInfo.ScriptLineNumber)" } }
+  $r.seconds = [math]::Round($t.Elapsed.TotalSeconds, 1)
+  Note ("   ok={0} {1}s" -f $r.ok, $r.seconds)
+  [void]$steps.Add($r)
+  return $r.ok
+}
+function Fails($checks) { @($checks.Keys | Where-Object { -not $checks[$_] }) }
+function Key { if (Test-Path $AppKey) { Get-ItemProperty $AppKey } else { $null } }
+function Read-Text([string]$f) { if (Test-Path -LiteralPath $f) { (Get-Content -LiteralPath $f -Raw).Trim() } else { $null } }
+
+function Save-Screenshot([string]$name) {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $b = [Windows.Forms.SystemInformation]::VirtualScreen
+  $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+  $bmp.Save((Join-Path $Out $name), [Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+}
+
+function Procs-Under([string]$root) {
+  $r = $root.TrimEnd('\') + '\'
+  @(Get-Process | Where-Object { try { $_.Path -and $_.Path.StartsWith($r, [StringComparison]::OrdinalIgnoreCase) } catch { $false } })
+}
+
+if (-not ('UjwWin' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class UjwWin {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static int CloseAll(uint pid) {
+    var hits = new List<IntPtr>();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) hits.Add(h); return true; }, IntPtr.Zero);
+    foreach (var h in hits) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    return hits.Count;
+  }
+}
+'@
+}
+
+# Closes Ujwalam running from $root like a user (WM_CLOSE to the studio's windows), then stops what is left.
+function Close-Ujwalam([string]$root) {
+  $deadline = (Get-Date).AddSeconds(90)
+  while ((Get-Date) -lt $deadline -and @(Procs-Under $root).Count -gt 0) {
+    foreach ($s in @(Procs-Under $root | Where-Object { $_.ProcessName -like 'ujwalam-studio*' })) { [void][UjwWin]::CloseAll([uint32]$s.Id) }
+    Start-Sleep -Seconds 3
+  }
+  $left = @(Procs-Under $root | ForEach-Object { "$($_.ProcessName) $($_.Id)" })
+  Procs-Under $root | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 2
+  return $left
+}
+
+# Waits for a launcher log newer than $since in <data>\core\logs that says the UI is up and the host started.
+function Wait-Ui([string]$data, [datetime]$since) {
+  Note "   waiting for the UI ($data)"
+  $logs = Join-Path $data 'core\logs'
+  $deadline = (Get-Date).AddSeconds($StartTimeoutS)
+  $ui = $false; $hostLine = $null; $name = $null
+  while ((Get-Date) -lt $deadline) {
+    $l = Get-ChildItem $logs -Filter 'launcher-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($l) {
+      $name = $l.Name
+      $text = Get-Content -LiteralPath $l.FullName -Raw -ErrorAction SilentlyContinue
+      if ($text -match '\[studio\] libobs host [^\r\n]*') { $hostLine = $Matches[0] }
+      if ($text -match '\[studio\] UI at http://127\.0\.0\.1:\d+/') { $ui = $true }
+      if ($ui -and $hostLine) { break }
+    }
+    Start-Sleep -Seconds 2
+  }
+  # Keep this start's logs next to the results (the Sandbox and its folders are gone afterwards).
+  $script:uiWaits++
+  $keep = Join-Path $Out ("logs-{0}" -f $script:uiWaits)
+  New-Item -ItemType Directory -Force -Path $keep | Out-Null
+  Get-ChildItem $logs -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since } | Copy-Item -Destination $keep -ErrorAction SilentlyContinue
+  @{ ui = $ui; host = [bool]($hostLine -and $hostLine -match 'host started'); hostLine = $hostLine; log = $name; logsKept = (Split-Path -Leaf $keep) }
+}
+
+function Start-Lnk([string]$lnk) {
+  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+  Start-Process -FilePath $s.TargetPath -ArgumentList $s.Arguments -WorkingDirectory $s.WorkingDirectory | Out-Null
+  @{ target = $s.TargetPath; args = $s.Arguments; dir = $s.WorkingDirectory }
+}
+
+# Process.WaitForExit, not Start-Process -Wait: that also waits for every process the setup started (it hung here).
+function Wait-Exit([string]$exe, [string]$argLine) {
+  $p = [Diagnostics.Process]::Start($exe, $argLine)
+  $p.WaitForExit()
+  Note "   $(Split-Path -Leaf $exe) exit $($p.ExitCode)"
+  return $p.ExitCode
+}
+function Run-Setup([string]$exe, [string]$argLine) { Wait-Exit $exe $argLine }
+
+# Uninstall with the folder's own uninstaller; waits until the uninstall key is gone (the uninstaller runs a copy).
+function Run-Uninstall([string]$root, [string]$extra) {
+  $u = Join-Path $root 'unins000.exe'
+  if (-not (Test-Path -LiteralPath $u)) { return -100 }
+  $code = Wait-Exit $u "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $extra"
+  $deadline = (Get-Date).AddSeconds(180)
+  while ((Get-Date) -lt $deadline -and ((Test-Path $AppKey) -or (Test-Path -LiteralPath $u))) { Start-Sleep -Seconds 2 }
+  Start-Sleep -Seconds 3
+  return $code
+}
+
+function Hash-Tree([string]$dir) {
+  $base = $dir.TrimEnd('\').Length + 1
+  $lines = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -File -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($base), (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $all = ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))) | ForEach-Object { $_.ToString('x2') }) -join ''
+  @{ files = $lines.Count; sha256 = $all; lines = $lines }
+}
+
+# Every file on C:\ outside Windows and the mapped folders: path -> "length|last write".
+function Snap-Files {
+  $h = @{}
+  foreach ($top in @(Get-ChildItem C:\ -Force -ErrorAction SilentlyContinue)) {
+    if ($top.Name -in @('Windows', 'ujw')) { continue }
+    if (-not $top.PSIsContainer) { $h[$top.FullName] = "$($top.Length)|$($top.LastWriteTimeUtc.Ticks)"; continue }
+    Get-ChildItem -LiteralPath $top.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $h[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
+  }
+  $h
+}
+function Snap-Reg([string]$tag) {
+  $set = New-Object 'System.Collections.Generic.HashSet[string]'
+  foreach ($k in @('HKCU', 'HKLM\SOFTWARE')) {
+    $f = Join-Path $env:TEMP "reg-$tag-$($k.Replace('\', '_')).reg"
+    & reg.exe export $k $f /y | Out-Null
+    $key = ''
+    foreach ($l in [IO.File]::ReadLines($f)) {
+      if ($l.StartsWith('[')) { $key = $l; [void]$set.Add($key) } elseif ($l.Trim()) { [void]$set.Add("$key $l") }
+    }
+    Remove-Item -LiteralPath $f -Force
+  }
+  , $set
+}
+function Diff-Files($before, $after) {
+  $changed = New-Object System.Collections.ArrayList
+  foreach ($k in $after.Keys) { if (-not $before.ContainsKey($k)) { [void]$changed.Add("+ $k") } elseif ($before[$k] -ne $after[$k]) { [void]$changed.Add("~ $k") } }
+  foreach ($k in $before.Keys) { if (-not $after.ContainsKey($k)) { [void]$changed.Add("- $k") } }
+  @($changed | Sort-Object)
+}
+function Diff-Reg($before, $after) {
+  $d = New-Object System.Collections.ArrayList
+  foreach ($l in $after) { if (-not $before.Contains($l)) { [void]$d.Add("+ $l") } }
+  foreach ($l in $before) { if (-not $after.Contains($l)) { [void]$d.Add("- $l") } }
+  @($d | Sort-Object)
+}
+
+# ---- a + e: fresh install into a folder with a space; what changed outside it ----
+$f0 = Snap-Files; $r0 = Snap-Reg 'r0'
+$aOk = Step 'a-install' {
+  $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=desktopicon /DIR=`"$RootA`" /LOG=`"$Out\a-setup.log`""
+  $k = Key
+  $c = [ordered]@{
+    exit0 = ($code -eq 0)
+    current = ((Read-Text "$RootA\current.txt") -eq '1.0.2')
+    versionFolder = Test-Path "$RootA\1.0.2\release.json"
+    startExe = Test-Path "$RootA\ujwalam-start.exe"
+    uninstaller = Test-Path "$RootA\unins000.exe"
+    shortcuts = (@($Lnks | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 3)
+    keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootA\")
+    keyVersion = [bool]($k -and $k.DisplayVersion -eq '1.0.2')
+    updateFolder = ((Read-Text "$RootA\data\ujwalam.json") -match 'ujw\\\\dist')
+    noOldRoot = -not (Test-Path $OldRoot)
+    noDefaultRoot = -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Ujwalam'))
+  }
+  @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); key = if ($k) { @{ InstallLocation = $k.InstallLocation; DisplayName = $k.DisplayName; DisplayVersion = $k.DisplayVersion; Publisher = $k.Publisher; DisplayIcon = $k.DisplayIcon } } else { $null } }
+}
+$f1 = Snap-Files; $r1 = Snap-Reg 'r1'
+[void](Step 'e-outside-writes' {
+  $fd = Diff-Files $f0 $f1
+  $rd = Diff-Reg $r0 $r1
+  $rootP = "$RootA\"
+  $inRoot = @($fd | Where-Object { $_.Substring(2).StartsWith($rootP, [StringComparison]::OrdinalIgnoreCase) })
+  $lnk = @($fd | Where-Object { $Lnks -contains $_.Substring(2) })
+  $otherFiles = @($fd | Where-Object { -not $_.Substring(2).StartsWith($rootP, [StringComparison]::OrdinalIgnoreCase) -and -not ($Lnks -contains $_.Substring(2)) })
+  $keyName = '[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-EBCD-485F-80F5-D54947A72EB1}_is1]'
+  $appRegs = @($rd | Where-Object { $_.Substring(2).StartsWith($keyName) })
+  $otherRegs = @($rd | Where-Object { -not $_.Substring(2).StartsWith($keyName) })
+  $otherFiles | Set-Content (Join-Path $Out 'e-other-files.txt')
+  $otherRegs | Set-Content (Join-Path $Out 'e-other-registry.txt')
+  $appRegs | Set-Content (Join-Path $Out 'e-uninstall-key.txt')
+  # Pass: the shortcuts and the key are there, and nothing outside the folder names Ujwalam. Every other change is
+  # listed for a look (Windows itself writes in the background).
+  $ujwOutside = @($otherFiles + $otherRegs | Where-Object { $_ -match 'ujwalam|5846DED5' })
+  @{ ok = ($lnk.Count -eq 3 -and $appRegs.Count -gt 0 -and $ujwOutside.Count -eq 0 -and $inRoot.Count -gt 0); filesInRoot = $inRoot.Count; shortcuts = $lnk; uninstallKeyLines = $appRegs.Count
+     otherFiles = $otherFiles.Count; otherRegistry = $otherRegs.Count; ujwalamOutside = $ujwOutside; otherFilesHead = @($otherFiles | Select-Object -First 40); otherRegistryHead = @($otherRegs | Select-Object -First 40) }
+})
+if ($aOk) {
+  [void](Step 'a-first-start' {
+    $t0 = Get-Date
+    $sc = Start-Lnk (Join-Path $Desktop 'Ujwalam.lnk')
+    $w = Wait-Ui "$RootA\data" $t0
+    Start-Sleep -Seconds 15
+    Save-Screenshot 'a-first-start.png'
+    $running = @(Procs-Under $RootA | ForEach-Object { $_.ProcessName })
+    $left = Close-Ujwalam $RootA
+    Get-ChildItem "$RootA\data" -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($RootA.Length) } | Set-Content (Join-Path $Out 'a-data-files.txt')
+    $c = [ordered]@{ ui = $w.ui; host = $w.host; dataInChosenFolder = Test-Path "$RootA\data\core"; profileMade = Test-Path "$RootA\data\profile.local.json"; noOldRoot = -not (Test-Path $OldRoot) }
+    @{ ok = (@(Fails $c).Count -eq 0); checks = $c; failed = (Fails $c); shortcut = $sc; launcherLog = $w.log; hostLine = $w.hostLine; running = $running; leftAfterClose = $left }
+  })
+  # ---- d1: uninstall, keep settings (the default) ----
+  [void](Step 'd1-uninstall-keep' {
+    Set-Content -LiteralPath "$RootA\data\core\marker-d1.txt" -Value 'keep me'
+    $code = Run-Uninstall $RootA ''
+    $left = @(Get-ChildItem -LiteralPath $RootA -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $c = [ordered]@{ exit0 = ($code -eq 0); keyGone = -not (Test-Path $AppKey); shortcutsGone = (@($Lnks | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0)
+      onlyDataLeft = (($left -join ',') -eq 'data'); markerKept = ((Read-Text "$RootA\data\core\marker-d1.txt") -eq 'keep me') }
+    $f2 = Snap-Files
+    $leftOutside = @(Diff-Files $f0 $f2 | Where-Object { $_ -match 'ujwalam' -and -not $_.Substring(2).StartsWith("$RootA\", [StringComparison]::OrdinalIgnoreCase) })
+    $c.nothingLeftOutside = ($leftOutside.Count -eq 0)
+    @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftInRoot = $left; leftOutside = $leftOutside }
+  })
+}
+
+# ---- b: the old setup's install, then the new installer's wizard into another folder, settings copied ----
+$oldHash = $null
+$bOk = Step 'b-old-install' {
+  $dl = Join-Path $env:USERPROFILE 'Downloads'
+  New-Item -ItemType Directory -Force -Path $dl | Out-Null
+  $copy = Join-Path $dl (Split-Path -Leaf $Old)
+  Copy-Item -LiteralPath $Old -Destination $copy
+  $p = Start-Process -FilePath $copy -ArgumentList '--install', '--quiet' -PassThru -RedirectStandardOutput (Join-Path $Out 'b-old-setup.log') -WindowStyle Hidden
+  $null = $p.Handle # without the handle cached, ExitCode stays empty
+  $p.WaitForExit()
+  New-Item -ItemType Directory -Force -Path "$OldRoot\data\core" | Out-Null
+  Set-Content -LiteralPath "$OldRoot\data\core\marker-b.txt" -Value 'from the old install'
+  # A real profile, as a first start makes it (a's, kept by d1): the studio refuses to start on an incomplete one.
+  if (-not (Test-Path "$OldRoot\data\profile.local.json")) { Copy-Item -LiteralPath "$RootA\data\profile.local.json" -Destination "$OldRoot\data\profile.local.json" }
+  $cfgFile = "$OldRoot\data\ujwalam.json"
+  $cfg = if (Test-Path $cfgFile) { Get-Content $cfgFile -Raw | ConvertFrom-Json } else { New-Object psobject }
+  $cfg | Add-Member -NotePropertyName profile -NotePropertyValue "$OldRoot\data\profile.local.json" -Force
+  $cfg | ConvertTo-Json | Set-Content -LiteralPath $cfgFile
+  $script:oldHash = Hash-Tree $OldRoot
+  $script:oldHash.lines | Set-Content (Join-Path $Out 'b-old-hash-before.txt')
+  $c = [ordered]@{ exit0 = ($p.ExitCode -eq 0); current = ((Read-Text "$OldRoot\current.txt") -eq '1.0.1'); oldSetupShortcut = Test-Path (Join-Path $StartMenu 'Ujwalam setup (update, repair, uninstall).lnk') }
+  @{ ok = (@(Fails $c).Count -eq 0); exitCode = $p.ExitCode; checks = $c; failed = (Fails $c); oldFiles = $script:oldHash.files; oldSha256 = $script:oldHash.sha256 }
+}
+if ($bOk) {
+  # ---- f: the 1.0.1 studio's "Update available" runs a newer setup exe hidden with the old setup's arguments ----
+  [void](Step 'f-old-updater-args' {
+    $p = New-Object Diagnostics.ProcessStartInfo $New, "--update --quiet --next-start --install-root `"$OldRoot`""
+    $p.UseShellExecute = $false; $p.CreateNoWindow = $true; $p.WindowStyle = 'Hidden'
+    $proc = [Diagnostics.Process]::Start($p)
+    $exited = $proc.WaitForExit(120000)
+    if (-not $exited) { $proc.Kill() }
+    $after = Hash-Tree $OldRoot
+    $c = [ordered]@{ exitedQuickly = $exited; exit15 = ($exited -and $proc.ExitCode -eq 15); noKey = -not (Test-Path $AppKey)
+      noDefaultRoot = -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Ujwalam')); oldUnchanged = ($after.sha256 -eq $script:oldHash.sha256) }
+    @{ ok = (@(Fails $c).Count -eq 0); exitCode = $(if ($exited) { $proc.ExitCode } else { $null }); checks = $c; failed = (Fails $c) }
+  })
+  $bInstalled = Step 'b-wizard-copy-settings' {
+    New-Item -ItemType Directory -Force -Path $RootB | Out-Null # an empty folder: the wizard accepts it without a question
+    $shell = New-Object -ComObject WScript.Shell
+    Add-Type -AssemblyName System.Windows.Forms
+    $t0 = Get-Date
+    $p = Start-Process -FilePath $New -ArgumentList "/LOG=`"$Out\b-setup.log`"" -PassThru
+    $title = 'Setup - Ujwalam'
+    $pages = New-Object System.Collections.ArrayList
+    function Page([string]$shot, [string]$keys) {
+      for ($i = 0; $i -lt 30 -and -not $shell.AppActivate($title); $i++) { Start-Sleep -Seconds 1 }
+      Start-Sleep -Seconds 2
+      Save-Screenshot $shot
+      [void]$pages.Add($shot)
+      [Windows.Forms.SendKeys]::SendWait($keys)
+      Start-Sleep -Seconds 3
+    }
+    Start-Sleep -Seconds 8
+    Page 'b-1-welcome.png' '{ENTER}'
+    Page 'b-2-folder.png' ('^a' + $RootB + '{ENTER}')
+    Page 'b-3-copy-settings.png' '{ENTER}'
+    Page 'b-4-shortcuts.png' '{ENTER}'
+    Page 'b-5-ready.png' '{ENTER}'
+    $deadline = (Get-Date).AddSeconds(900)
+    while ((Get-Date) -lt $deadline -and -not ((Read-Text "$RootB\current.txt") -eq '1.0.2' -and (Test-Path "$RootB\unins000.exe"))) { Start-Sleep -Seconds 3 }
+    Start-Sleep -Seconds 10
+    Page 'b-6-finish.png' '{ENTER}'
+    $wizard = $true
+    if (-not $p.WaitForExit(120000)) { $wizard = $false; Note 'wizard did not finish: stopped, silent install instead'; Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup*' } | Stop-Process -Force -ErrorAction SilentlyContinue }
+    if (-not ((Read-Text "$RootB\current.txt") -eq '1.0.2')) {
+      $wizard = $false
+      [void](Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootB`" /LOG=`"$Out\b-setup-silent.log`"")
+      [void](Start-Lnk (Join-Path $StartMenu 'Ujwalam.lnk'))
+    }
+    $w = Wait-Ui "$RootB\data" $t0
+    Start-Sleep -Seconds 10
+    Save-Screenshot 'b-7-first-start.png'
+    $left = Close-Ujwalam $RootB
+    $after = Hash-Tree $OldRoot
+    $after.lines | Set-Content (Join-Path $Out 'b-old-hash-after.txt')
+    $k = Key
+    $cfg = Read-Text "$RootB\data\ujwalam.json"
+    $c = [ordered]@{
+      wizardClickedThrough = $wizard
+      current = ((Read-Text "$RootB\current.txt") -eq '1.0.2')
+      markerCopied = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install')
+      profileCopied = Test-Path "$RootB\data\profile.local.json"
+      profileRepointed = ($cfg -match [regex]::Escape(("$RootB\data\profile.local.json").Replace('\', '\\')))
+      noOldPathInConfig = -not ($cfg -match [regex]::Escape($OldRoot.Replace('\', '\\')))
+      ui = $w.ui; host = $w.host
+      keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootB\")
+      oldUnchanged = ($after.sha256 -eq $script:oldHash.sha256 -and $after.files -eq $script:oldHash.files)
+      oldStill101 = ((Read-Text "$OldRoot\current.txt") -eq '1.0.1')
+    }
+    @{ ok = (@(Fails $c).Count -eq 0); checks = $c; failed = (Fails $c); pages = $pages; config = $cfg; launcherLog = $w.log; leftAfterClose = $left; oldSha256After = $after.sha256 }
+  }
+  # ---- c: update while Ujwalam runs, the way the studio's "Update available" does ----
+  # c and d2 need only the install from b, not every b check passing (so one failed check still shows c and d2).
+  if ((Read-Text "$RootB\current.txt") -eq '1.0.2') {
+    [void](Step 'c-upgrade-running' {
+      Set-Content -LiteralPath "$RootB\data\core\marker-c.txt" -Value 'kept over the update'
+      $t0 = Get-Date
+      [void](Start-Lnk (Join-Path $StartMenu 'Ujwalam.lnk'))
+      $w0 = Wait-Ui "$RootB\data" $t0
+      $before = @(Procs-Under $RootB | ForEach-Object { $_.Id })
+      $t1 = Get-Date
+      $code = Run-Setup $Plus1 "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /STARTAFTER /NOCOPY /DIR=`"$RootB`" /LOG=`"$Out\c-setup.log`""
+      $w1 = Wait-Ui "$RootB\data" $t1
+      $afterIds = @(Procs-Under $RootB | ForEach-Object { $_.Id })
+      $oldStillThere = @($before | Where-Object { $afterIds -contains $_ })
+      Start-Sleep -Seconds 10
+      Save-Screenshot 'c-after-update.png'
+      $left = Close-Ujwalam $RootB
+      $k = Key
+      $c = [ordered]@{
+        wasRunning = ($w0.ui -and $before.Count -gt 0)
+        exit0 = ($code -eq 0)
+        keyVersion = [bool]($k -and $k.DisplayVersion -eq '1.0.2+1')
+        sameFolder = [bool]($k -and $k.InstallLocation -eq "$RootB\")
+        markerCKept = ((Read-Text "$RootB\data\core\marker-c.txt") -eq 'kept over the update')
+        markerBKept = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install')
+        oneVersionFolder = (@(Get-ChildItem $RootB -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'release.json') }).Count -eq 1)
+        oldProcessesClosed = ($oldStillThere.Count -eq 0)
+        startedAgain = ($w1.ui -and $w1.host)
+      }
+      @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftAfterClose = $left; launcherLogAfter = $w1.log }
+    })
+    # ---- d2: uninstall and delete the settings ----
+    [void](Step 'd2-uninstall-delete' {
+      $code = Run-Uninstall $RootB '/DELETEDATA'
+      $after = Hash-Tree $OldRoot
+      $c = [ordered]@{ exit0 = ($code -eq 0); folderGone = -not (Test-Path -LiteralPath $RootB); keyGone = -not (Test-Path $AppKey)
+        shortcutsGone = (@($Lnks | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0)
+        oldUnchanged = ($after.sha256 -eq $script:oldHash.sha256); oldShortcutKept = Test-Path (Join-Path $StartMenu 'Ujwalam setup (update, repair, uninstall).lnk') }
+      $leftover = @(Get-ChildItem -LiteralPath $RootB -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+      @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftover = $leftover }
+    })
+  }
+}
+
+$all = [ordered]@{ finished = (Get-Date).ToString('o'); steps = $steps; ok = (@($steps | Where-Object { -not $_.ok }).Count -eq 0 -and $steps.Count -eq 9) }
+$all | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'results.json') -Encoding UTF8
+@{ ok = $all.ok } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'done.json') -Encoding UTF8
+if (-not $KeepOpen) { shutdown.exe /s /t 5 }

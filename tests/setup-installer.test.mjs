@@ -16,7 +16,7 @@ import { SETUP_EXE } from '../app/setup/tools/build.mjs';
 import { backup, findSnapshot, listBackups, MAX_FILE, prune, recover, restore, scanSettings, settingsFiles, verify, wanted } from '../tools/package/settings-backup.mjs';
 import { installBusy } from '../tools/package/run-installed.mjs';
 import { writeZip } from '../tools/package/zip.mjs';
-import { cmpVersion, createSetupUpdate, newestPackage } from '../services/studio-ui/setup-update.mjs';
+import { cmpVersion, createSetupUpdate, innoArgs, newestPackage } from '../services/studio-ui/setup-update.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ICO = path.join(REPO, 'app', 'studio', 'res', 'ujwalam.ico');
@@ -930,16 +930,17 @@ test('Update available route: newest verified package only, refused while live o
     const zipFile = (v) => { const z = path.join(dist, `ujwalam-${v}-win64.zip`); writeFileSync(z, `zip ${v}`); writeFileSync(`${z}.sha256`, `${sha(Buffer.from(`zip ${v}`))}  x\n`); return z; };
     zipFile(A);
     assert.equal((await get()).reason, 'up-to-date');
-    const zb = zipFile(B);
-    assert.equal((await get()).reason, 'no-setup', 'no Ujwalam-Setup.exe next to the package or in the install root');
-    writeFileSync(path.join(dist, 'Ujwalam-Setup.exe'), 'stand-in');
-    assert.equal((await get(true)).reason, 'no-setup', 'a Setup.exe in the build folder without a matching .sha256 is not run');
-    writeFileSync(path.join(dist, 'Ujwalam-Setup.exe.sha256'), `${sha(Buffer.from('stand-in'))}  Ujwalam-Setup.exe\n`);
+    zipFile(B);
+    assert.equal((await get()).reason, 'no-setup', 'Inno installer (2026-12-04): a newer zip alone is never installed from the studio');
+    const exeB = path.join(dist, `Ujwalam-Setup-${B}.exe`);
+    writeFileSync(exeB, 'inno stand-in');
+    assert.equal((await get(true)).reason, 'not-verified', 'an installer without a matching .sha256 is never offered');
+    writeFileSync(`${exeB}.sha256`, `${sha(Buffer.from('inno stand-in'))}  ${path.basename(exeB)}\n`);
     let s = await get(true);
     assert.deepEqual([s.available, s.latest, s.current, s.zip], [true, { version: B, verified: true }, A, undefined]);
-    writeFileSync(`${zb}.sha256`, `${'0'.repeat(64)}  x\n`);
+    writeFileSync(`${exeB}.sha256`, `${'0'.repeat(64)}  x\n`);
     assert.equal((await get(true)).reason, 'not-verified', 'a checksum mismatch is never offered');
-    writeFileSync(`${zb}.sha256`, `${sha(Buffer.from(`zip ${B}`))}\n`);
+    writeFileSync(`${exeB}.sha256`, `${sha(Buffer.from('inno stand-in'))}\n`);
 
     status = { live: true, recording: false };
     let r = await post();
@@ -966,25 +967,23 @@ test('Update available route: newest verified package only, refused while live o
 
     status = { live: false, recording: false };
     r = await post();
-    assert.deepEqual([r.code, r.body], [202, { started: true, version: B }]);
+    assert.deepEqual([r.code, r.body.started, r.body.version], [202, true, B]);
+    assert.match(r.body.message, /Ujwalam closes now and opens again by itself/);
     assert.equal(spawned.length, 1);
-    assert.equal(spawned[0].exe, path.join(dist, 'Ujwalam-Setup.exe'));
-    assert.deepEqual(spawned[0].args, ['--update', '--quiet', '--next-start', '--package', zb, '--install-root', ir]);
-    assert.equal(spawned[0].o.windowsHide, true);
+    assert.equal(spawned[0].exe, exeB);
+    // The Inno installer, silent, into this same install root, closing and restarting Ujwalam; never copying settings.
+    assert.deepEqual(spawned[0].args, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/STARTAFTER', '/NOCOPY', `/DIR=${ir}`]);
+    assert.deepEqual(spawned[0].args, innoArgs(ir));
+    assert.deepEqual([spawned[0].o.windowsHide, spawned[0].o.detached], [true, true], 'detached: it outlives the studio it closes');
     assert.equal((await post()).body.error, 'busy', 'one install at a time');
     assert.equal((await get()).installing, B);
-    exitWith(13);
+    exitWith(7);
     s = await get();
-    assert.deepEqual([s.installing, s.last.ok, s.last.code], [null, false, 13]);
-    assert.match(s.last.message, /settings could not be backed up/);
-    // 15 (an alpha's start program in use): the message names the Setup that ran, for the second run.
-    await post();
-    exitWith(15);
-    s = await get();
-    assert.equal(s.last.message, `Ujwalam is open, so its start program could not be updated for this version. Close Ujwalam, then run ${path.join(dist, 'Ujwalam-Setup.exe')} to finish the update. Nothing you use was changed. (code 15)`);
+    assert.deepEqual([s.installing, s.last.ok, s.last.code], [null, false, 7]);
+    assert.match(s.last.message, /could not be closed|cannot be used/);
     await post();
     exitWith(0);
-    assert.match((await get()).last.message, /0\.1\.0-alpha\.2 is installed\. Close the studio and open Ujwalam again/);
+    assert.match((await get()).last.message, /0\.1\.0-alpha\.2 is installed\./);
 
     const checkout = createSetupUpdate({ json, installDir: path.join(t, 'checkout'), updateDir: dist, hostStatus: async () => status, spawnImpl });
     const res = fakeRes();

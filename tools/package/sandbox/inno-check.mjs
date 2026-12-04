@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Clean-PC check of the Inno Setup installer (2026-12-04) in Windows Sandbox, networking off. in-sandbox-inno.ps1 runs
+// these scenarios in order on a fresh Windows:
+//   a  fresh install into "C:\Test Folder\Ujwalam" (a path with a space), then the first start from the desktop
+//      shortcut: the app must use C:\Test Folder\Ujwalam\data and never %LOCALAPPDATA%\Ujwalam
+//   e  file system (C:\ outside C:\Windows) and registry (HKCU, HKLM\SOFTWARE) before and after install a: nothing
+//      outside the chosen folder except the shortcuts and the HKCU uninstall key
+//   d1 uninstall a, keeping the settings (the default): only data\ is left
+//   b  the old setup 1.0.1 installs into %LOCALAPPDATA%\Ujwalam; then the new installer's wizard is clicked through
+//      (keyboard, screenshots of every page) into another folder with "Copy my settings" ticked; every file of the
+//      old install is hashed before and after. Before the wizard, f: the setup is started the way the 1.0.1 studio's
+//      "Update available" starts it (hidden, --update --quiet --next-start --install-root): exit 15 at once, nothing changed
+//   c  with Ujwalam running, the "1.0.2+1" test installer updates the same folder the way the studio's "Update
+//      available" button does (/SILENT /CLOSEAPPLICATIONS /STARTAFTER ...): settings kept, Ujwalam open again
+//   d2 uninstall with /DELETEDATA: the folder is gone; the old install is still unchanged
+//   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE --old FILE [--out DIR] [--timeout-min 75] [--keep-open]
+// The three setups are hard-linked (same drive) or copied into one folder the Sandbox reads; the out folder (under
+// C:\AI\Claude\_data\Ujwalam\scratch) is the only one it can write. Exit 0 only when every scenario passed.
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..', '..', '..');
+const SANDBOX_EXE = path.join(process.env.windir ?? 'C:\\Windows', 'System32', 'WindowsSandbox.exe');
+const SCRATCH = 'C:\\AI\\Claude\\_data\\Ujwalam\\scratch';
+const IN = 'C:\\ujw';
+const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** The .wsb configuration (pure; tested). Networking off: the installer needs none. */
+export function innoWsb({ distDir, harnessDir, outDir, names, keepOpen }) {
+  const script = `${IN}\\harness\\in-sandbox-inno.ps1`;
+  const q = (n) => `'${IN}\\dist\\${n}'`;
+  const cmd = `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "`
+    + `for ($i = 0; $i -lt 300 -and -not ((Test-Path '${script}') -and (Test-Path '${IN}\\out')); $i++) { Start-Sleep 1 }; `
+    + `& '${script}' -New ${q(names.new)} -Plus1 ${q(names.plus1)} -Old ${q(names.old)} -Out '${IN}\\out'${keepOpen ? ' -KeepOpen' : ''}"`;
+  const map = (host, box, ro) => `    <MappedFolder><HostFolder>${xml(host)}</HostFolder><SandboxFolder>${xml(box)}</SandboxFolder><ReadOnly>${ro}</ReadOnly></MappedFolder>`;
+  return ['<Configuration>', '  <vGPU>Disable</vGPU>', '  <Networking>Disable</Networking>', '  <AudioInput>Disable</AudioInput>',
+    '  <VideoInput>Disable</VideoInput>', '  <ClipboardRedirection>Disable</ClipboardRedirection>', '  <PrinterRedirection>Disable</PrinterRedirection>',
+    '  <MappedFolders>', map(distDir, `${IN}\\dist`, 'true'), map(harnessDir, `${IN}\\harness`, 'true'), map(outDir, `${IN}\\out`, 'false'),
+    '  </MappedFolders>', `  <LogonCommand><Command>${xml(cmd)}</Command></LogonCommand>`, '</Configuration>', ''].join('\n');
+}
+
+const place = (src, dir) => {
+  const dst = path.join(dir, path.basename(src));
+  if (existsSync(dst)) return dst;
+  try { linkSync(src, dst); } catch { copyFileSync(src, dst); }
+  return dst;
+};
+
+async function main() {
+  const a = {};
+  for (let i = 2; i < process.argv.length; i++) {
+    const k = process.argv[i].replace(/^--/, '');
+    if (k === 'keep-open') a[k] = true; else a[k] = process.argv[++i];
+  }
+  for (const k of ['new', 'plus1', 'old']) if (!a[k] || !existsSync(a[k])) throw new Error(`--${k} FILE is needed (an existing setup exe)`);
+  if (!existsSync(SANDBOX_EXE)) throw new Error('Windows Sandbox is not installed');
+  const live = spawnSync(process.execPath, [path.join(REPO, 'tools', 'live-check.mjs')], { encoding: 'utf8', windowsHide: true });
+  if (!/off air/.test(live.stdout ?? '')) throw new Error(`not off air: ${(live.stdout ?? '').trim()}`);
+  // Only one Sandbox at a time, and a stopped one keeps its VM (vmmemWindowsSandbox) for a while: a Sandbox started
+  // then never boots and writes nothing (2026-12-04, Hyper-V "Terminate compute system 0xC0370103").
+  const busy = spawnSync('tasklist.exe', ['/NH'], { encoding: 'utf8', windowsHide: true }).stdout ?? '';
+  if (/WindowsSandboxRemoteSession|WindowsSandboxServer|vmmemWindowsSandbox/i.test(busy)) throw new Error('a Windows Sandbox (or its VM) is still running; wait until it has closed');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const outDir = path.resolve(a.out ?? path.join(SCRATCH, `sandbox-inno-${stamp}`));
+  const distDir = path.join(SCRATCH, `sandbox-inno-dist-${stamp}`);
+  mkdirSync(outDir, { recursive: true });
+  mkdirSync(distDir, { recursive: true });
+  if (readdirSync(outDir).length) throw new Error(`out folder not empty: ${outDir}`);
+  const names = {};
+  for (const k of ['new', 'plus1', 'old']) names[k] = path.basename(place(path.resolve(a[k]), distDir));
+  const wsb = path.join(SCRATCH, `sandbox-inno-${stamp}.wsb`);
+  writeFileSync(wsb, innoWsb({ distDir, harnessDir: HERE, outDir, names, keepOpen: a['keep-open'] === true }));
+  console.log(`[inno-sandbox] ${JSON.stringify(names)} -> ${outDir}`);
+  const t0 = Date.now();
+  spawn(SANDBOX_EXE, [wsb], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  const limit = Number(a['timeout-min'] ?? 75) * 60_000;
+  const done = path.join(outDir, 'done.json');
+  while (!existsSync(done)) {
+    if (Date.now() - t0 > limit) throw new Error(`no result after ${a['timeout-min'] ?? 75} min (${outDir})`);
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  await new Promise((r) => setTimeout(r, 1000));
+  const res = JSON.parse(readFileSync(path.join(outDir, 'results.json'), 'utf8').replace(/^\uFEFF/, ''));
+  for (const s of res.steps) console.log(`[inno-sandbox] ${s.ok ? 'PASS' : 'FAIL'} ${s.name} (${s.seconds} s)`);
+  console.log(`[inno-sandbox] ${res.ok ? 'all scenarios passed' : 'FAILED'} in ${((Date.now() - t0) / 60000).toFixed(1)} min; ${path.join(outDir, 'results.json')}`);
+  return res.ok ? 0 : 1;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().then((c) => process.exit(c), (e) => { console.error(`[inno-sandbox] ${e.message}`); process.exit(2); });
+}

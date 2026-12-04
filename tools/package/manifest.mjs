@@ -102,6 +102,7 @@ export const REPO_FILES = Object.freeze([
   'data/posting/text-style.json', 'data/posting/growth-timing.json',
   'data/posting/ai-text.json', 'data/posting/ai-text-vocab.json', // AI post text prompt and checker vocabulary (D443 T2)
   'tools/package/run-installed.mjs', 'tools/package/zip.mjs',
+  'tools/package/inno-post.mjs', // the Inno Setup installer's after-install step (tools/package/ujwalam.iss, 2026-12-04)
   'tools/package/settings-backup.mjs', // settings backup before an update, restore on rollback (Install-Ujwalam.ps1)
   // Qt shell exe path (services/studio-ui/launch.mjs imports EXE and qtDir)
   'app/studio/tools/build.mjs',
@@ -339,8 +340,9 @@ export function selectObsRuntime(runtime, { hostExe, disabled, cefLocales = ['en
 }
 
 // ujwalam-start.exe: the shortcuts' windowless start (app/studio/src/start_stub.cpp; 2026-11-08, no console window).
-// Ujwalam-Setup.exe: install, update, repair, roll back, uninstall (app/setup/src/setup.cpp; 2026-11-18).
-export const TOP_FILES = Object.freeze(['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'Ujwalam-Setup.exe', 'ujwalam.ico', 'README.txt', 'HOW-TO.md', 'CHANGELOG-alpha.md', 'SHA256SUMS.txt', 'release.json', 'package.json', 'LICENSE']);
+// Ujwalam-Setup.exe (app/setup, 2026-11-18) is no longer packaged from 1.0.2 on: the Inno Setup installer
+// (tools/package/ujwalam.iss, 2026-12-04) installs, updates and uninstalls.
+export const TOP_FILES = Object.freeze(['Install-Ujwalam.ps1', 'Ujwalam.cmd', 'ujwalam-start.exe', 'ujwalam.ico', 'README.txt', 'HOW-TO.md', 'CHANGELOG-alpha.md', 'SHA256SUMS.txt', 'release.json', 'package.json', 'LICENSE']);
 
 /** Every packaged path must match the allowlist (package-relative, '/' separators). */
 export function allowProblems(paths) {
