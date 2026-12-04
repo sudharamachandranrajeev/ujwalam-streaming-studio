@@ -95,7 +95,7 @@ describe('a story for each reel (SM12)', () => {
     assert.deepEqual(await sp.pass(st), { posted: 'reel:r1' }, 'the reel teaser goes first');
     assert.deepEqual(await sp.pass(st), { posted: 'clip:c1' });
     assert.equal(seen.seconds, 60, 'the whole clip, up to 60 s');
-    assert.ok(sc.prompts.items.includes(seen.text), 'one reply prompt drawn on');
+    assert.ok(!seen.text, 'D478: no reply prompt drawn on (shipped prompts removed)');
     sp.enqueueClip('c2');
     assert.deepEqual(await sp.pass(st), { skipped: 'daily-count' }, 'teasers and clip stories share perDayMax');
     const off = storyPoster(dir()); off.gate.allow('story'); off.gate.setSwitch('clip-story', false);
@@ -141,9 +141,9 @@ describe('ffmpeg renders', () => {
 });
 
 describe('story reply prompts (D475 S5)', () => {
-  test('shipped data has prompts; picks rotate with no repeat of the last 2; seeded', () => {
-    const cfg = loadStoriesConfig();
-    assert.ok(cfg.prompts.items.length >= 3);
+  test('D478: shipped data has no prompts; given prompts rotate with no repeat of the last 2; seeded', () => {
+    assert.deepEqual(loadStoriesConfig().prompts.items, [], 'D478: prompts removed by the user');
+    const cfg = { prompts: { items: ['p1', 'p2', 'p3', 'p4'], noRepeatLast: 2, seed: 7 } };
     const pick = createPromptPicker(); const seq = Array.from({ length: 30 }, () => pick(cfg));
     for (let i = 0; i < seq.length; i++) { assert.ok(cfg.prompts.items.includes(seq[i])); assert.ok(!seq.slice(Math.max(0, i - 2), i).includes(seq[i])); }
     const again = createPromptPicker(); assert.deepEqual(Array.from({ length: 30 }, () => again(cfg)), seq);
