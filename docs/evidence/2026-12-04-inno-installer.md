@@ -253,3 +253,49 @@ pin started it is UNVERIFIED (reading the user's shortcuts is outside C:\AI). Fi
 uses the main shortcut's `--live --allow-devices` when it gets no arguments (relaunch args the same). Checked with a
 stand-in run-installed.mjs in `scratch\2026-12-04-start-args`: no arguments -> `["--live","--allow-devices"]`;
 `--mock --no-open` passed unchanged. Reaches the user's install only with the next setup.
+
+## D481: one install folder, updated in place (1.0.4, 2026-12-04)
+
+Status: built and unit-tested; the clean-PC Sandbox run is NOT done yet (the user's studio was running).
+
+Commits: c99be021 (resolvers, marker, start stub, Ujwalam.cmd), b649ba88 (installer + after-install step), acbfddfa
+(studio Storage and Update available), 832335fa (Sandbox harness), d6269375 (release 1.0.4, docs, D481).
+
+Layout: `<root>\program\` (the build), `<root>\data\`, `<root>\ujwalam-install.json` (marker), `ujwalam-start.exe`,
+`Ujwalam.cmd`, `ujwalam.ico`, `unins000.*`, `install.log`. The build carries its own `data\` (models, overlays), so it
+cannot sit directly in the root: it goes in `program\` (deviation from "program files in the root", on purpose).
+
+Stale files: Setup renames `program\` to `.setup-old-program` before copying (the explicit list of names Setup owns
+is in the `.iss` header and `[UninstallDelete]`; no wildcard over the root, never `data\`), then deletes the old copy
+with `DeleteTreeNoLinks`. On a failed or cancelled install `DeinitializeSetup` puts the old copy back.
+
+Targeted tests (BelowNormal, `UJWALAM_HEADLESS=1`, TEMP under scratch; the full CI was not run, studio open):
+
+| Test | Result |
+|---|---|
+| `node --test tests/install-root.test.mjs` | 19/19 pass |
+| `python -m unittest tests.py.test_install_root` | 7 OK |
+| `node --test tests/studio-storage.test.mjs` | 9/9 pass |
+| `node --test tests/setup-installer.test.mjs` | 16/16 pass |
+| `node --test tests/sandbox-check.test.mjs` | 3/3 pass |
+| `node --test tests/package-alpha.test.mjs` | 21/21 pass |
+| ISCC compile of `tools/package/ujwalam.iss` | OK |
+| `in-sandbox-inno.ps1` PowerShell parser | 0 errors |
+| Commit hook quick checks (each commit) | 9/9 pass |
+
+Build: `node tools/package/build-alpha.mjs --force --keep-staging` (BelowNormal, off air), exit 0:
+`out\dist\Ujwalam-Setup-1.0.4.exe`, 429038998 bytes, sha256
+`5c52ebdd2896a80b1d84fdb795e7706fe620483028094ce2d3f3534ddd8432bb` (built from d6269375; the only uncommitted files
+were two unrelated tool files, `.claude/hooks/keep-going.mjs` and `.gitignore`).
+
+Next check (not run): `node tools/package/sandbox/inno-check.mjs --new out\dist\Ujwalam-Setup-1.0.4.exe --plus1 <a
+1.0.4+1 test build> --prev out\dist\Ujwalam-Setup-1.0.3.exe --old <the 1.0.1 setup>`: 12 scenarios (a, e, a-first-start,
+d1, r, m, b, f, b-wizard, g, c, d2).
+
+UNVERIFIED:
+- Every Sandbox scenario: fresh install, migration of a 1.0.3 root, in-place update with a planted stale file,
+  studio-started update, uninstall keeping data, settings copy from the old install.
+- The rename of `program\` during a studio-started update: the studio's server node runs from `program\` and is skipped
+  by the close step (M1); Setup retries the rename for 60 s while it exits.
+- Antivirus or indexer handles on `program\` files during the rename (the retries should cover a short hold).
+- Going back with a 1.0.3 or older setup: by reading its code it refuses the folder and changes nothing.
