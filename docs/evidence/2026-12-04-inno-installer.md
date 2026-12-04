@@ -286,7 +286,8 @@ Targeted tests (BelowNormal, `UJWALAM_HEADLESS=1`, TEMP under scratch; the full 
 Build: `node tools/package/build-alpha.mjs --force --keep-staging` (BelowNormal, off air), exit 0:
 `out\dist\Ujwalam-Setup-1.0.4.exe`, 429038998 bytes, sha256
 `5c52ebdd2896a80b1d84fdb795e7706fe620483028094ce2d3f3534ddd8432bb` (built from d6269375; the only uncommitted files
-were two unrelated tool files, `.claude/hooks/keep-going.mjs` and `.gitignore`).
+were two unrelated tool files, `.claude/hooks/keep-going.mjs` and `.gitignore`). Replaced by the build after the
+review fixes (below).
 
 Next check (not run): `node tools/package/sandbox/inno-check.mjs --new out\dist\Ujwalam-Setup-1.0.4.exe --plus1 <a
 1.0.4+1 test build> --prev out\dist\Ujwalam-Setup-1.0.3.exe --old <the 1.0.1 setup>`: 12 scenarios (a, e, a-first-start,
@@ -299,3 +300,35 @@ UNVERIFIED:
   by the close step (M1); Setup retries the rename for 60 s while it exits.
 - Antivirus or indexer handles on `program\` files during the rename (the retries should cover a short hold).
 - Going back with a 1.0.3 or older setup: by reading its code it refuses the folder and changes nothing.
+
+### Review fixes (independent Opus review of the 1.0.4 commits, 2026-12-04)
+
+The review found no data-loss path. Fixed in 63273e41:
+
+- HIGH (Setup could never rename `program\` in a studio-started update): the studio's server runs with `program\` as
+  its working folder, and Setup inherited it. `setup-update.mjs` now starts Setup in the setup's own folder; Setup
+  also moves its own working folder to its temp folder before the rename (`SetCurrentDir`); `ujwalam-start.exe` sets
+  its working folder to the install root. Sandbox scenario g now starts its stand-in server with
+  `-WorkingDirectory "$RootB\program"`. Test: `tests/setup-installer.test.mjs` (spawn `cwd` = the setup's folder).
+- MEDIUM (a half-deleted 1.0.3 folder): `inno-post.mjs` renames each version folder to `.setup-old-<version>` first
+  (retried 15 x 1 s while in use; still in use = kept whole, still a version folder), then deletes it. Leftovers
+  `.setup-old-<version>` are removed by the next Setup run and by the uninstall (this prefix only). Test:
+  `tests/install-root.test.mjs` (rename refused, kept whole; next run renames and deletes; leftover removed).
+- LOW (marker write only logged): the marker is now the last `[Files]` entry (`tools/package/one-folder-marker.json`),
+  so a failed write is a normal copy error and the install fails with the old program folder put back.
+- LOW (age of `.setup-old-program`): Setup writes `.setup-moved-aside.txt` into a folder it moves aside, so Settings >
+  Storage ages it from the move. Storage also never offers `.setup-old-program` while `program\release.json` is
+  missing (the last good copy). Test: `tests/studio-storage.test.mjs`.
+- MEDIUM-3 (saved absolute paths into `<root>\1.0.3\`): no code change. The coordinator searched the user's data
+  read-only: no .json, .txt, .ass or .srt file names a path in `install\1.0.2\` or `install\1.0.3\`.
+
+Tests after the fixes: install-root 20/20, Python 7 OK, studio-storage 10/10, setup-installer 16/16, sandbox-check
+3/3, ISCC compile (stand-in stage) OK, commit hook 9/9.
+
+Build after the fixes: `out\dist\Ujwalam-Setup-1.0.4.exe`, 429041881 bytes, sha256
+`640399f82f6e8c65a40edf9d85afba0388c69d409a20092971deb020a5043acd` (from 63273e41; uncommitted only the two
+unrelated tool files).
+
+Still UNVERIFIED: every Sandbox scenario; whether the Inno loader process (`Ujwalam-Setup-*.exe`, which starts
+`setup.tmp`) keeps a working folder handle: the studio now starts it outside `program\`, but a 1.0.3 studio's update
+starts it inside `<root>\1.0.3`, so that folder is kept whole and removed by the next Setup run.
