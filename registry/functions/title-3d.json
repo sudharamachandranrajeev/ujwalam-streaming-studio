@@ -1,10 +1,10 @@
 {
   "id": "title-3d",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "ai-clipping",
   "family": "clipping",
   "name": "3D title (BeatDrop, Blender)",
-  "description": "D476 track D (user 2026-12-03: the 2D title effects looked outdated; 3D text like the reference videos): each BeatDrop title line ('<brand> presents', the song title) rendered by Blender (background, Eevee, transparent film, motion blur at shutter) as extruded, bevelled 3D text with a Principled look (base, metallic, roughness, emission, coat) lit by a key and a rim light and reflecting a sky/ground gradient. The camera orbits the text centre from the start to the end azimuth, elevation and distance (distance as a multiple of the fitted distance that keeps the text, at its pop size, inside widthOfFrame x heightOfFrame of the cut's frame; presents line at presentsScale). Slam entrance: scale pop -> 1 and a settleDeg turn over inMs (under 600 ms); exit: fade over outMs (under 400 ms); a soft glow (glowColour, glowAlpha, blur glowOfHeight x frame height) under the text. allCaps: the line in capitals (the references' block lettering). Composited onto the tracked surface with the pin's per-frame homography (title-pin), screen space without a track. Falls back to title-extrude (ASS) when Blender is missing, fails, runs over titles.blender.timeLimitSec or a stream starts. Real footage UNVERIFIED.",
+  "description": "D476 track D (user 2026-12-03: the 2D title effects looked outdated; 3D text like the reference videos): each BeatDrop title line ('<brand> presents', the song title) rendered by Blender (background, Eevee, transparent film, motion blur at shutter) as extruded, bevelled 3D text with a Principled look (base, metallic, roughness, emission, coat) lit by a key and a rim light and reflecting a sky/ground gradient. The camera orbits the text centre from the start to the end azimuth, elevation and distance (distance as a multiple of the fitted distance that keeps the text, at its pop size, inside widthOfFrame x heightOfFrame of the cut's frame; presents line at presentsScale). Slam entrance: scale pop -> 1 and a settleDeg turn over inMs (under 600 ms); exit: fade over outMs (under 400 ms); a soft glow (glowColour, glowAlpha, blur glowOfHeight x frame height) under the text. Letter and word spacing (spacing, wordSpacing: Blender's character and word spacing) keep glyphs and their extrude sides apart at the camera angles. Contrast: the extrude and bevel sides in sideColour (no emission), a dark rim (outlineColour, outlineAlpha, outlineOfHeight x frame height) and a soft drop shadow (shadowColour, shadowAlpha, offset and blur as fractions of the frame height) in the composite, so the text reads on bright skies and dark footage. allCaps: the line in capitals (the references' block lettering). Composited onto the tracked surface with the pin's per-frame homography (title-pin), screen space without a track. Falls back to title-extrude (ASS) when Blender is missing, fails, runs over titles.blender.timeLimitSec or a stream starts. Real footage UNVERIFIED.",
   "params": {
     "schema": {
       "type": "object",
@@ -63,7 +63,7 @@
         "spacing": {
           "type": "number",
           "minimum": 0.9,
-          "maximum": 1.3
+          "maximum": 1.5
         },
         "metallic": {
           "type": "number",
@@ -184,6 +184,48 @@
         },
         "allCaps": {
           "type": "boolean"
+        },
+        "wordSpacing": {
+          "type": "number",
+          "minimum": 0.8,
+          "maximum": 2.5
+        },
+        "outlineOfHeight": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.01
+        },
+        "outlineAlpha": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "shadowAlpha": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.8
+        },
+        "shadowOffsetOfHeight": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.03
+        },
+        "shadowBlurOfHeight": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.03
+        },
+        "sideColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "outlineColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "shadowColour": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
         }
       }
     },
@@ -195,10 +237,10 @@
       "widthOfFrame": 0.8,
       "heightOfFrame": 0.24,
       "presentsScale": 0.55,
-      "extrude": 0.18,
+      "extrude": 0.12,
       "bevel": 0.02,
       "bevelResolution": 3,
-      "spacing": 1.05,
+      "spacing": 1.3,
       "metallic": 0.6,
       "roughness": 0.2,
       "emissionStrength": 0.35,
@@ -206,9 +248,9 @@
       "worldStrength": 1.0,
       "keyLight": 900,
       "rimLight": 600,
-      "lensMm": 35,
-      "azimuthStartDeg": -24,
-      "azimuthEndDeg": 12,
+      "lensMm": 50,
+      "azimuthStartDeg": -12,
+      "azimuthEndDeg": 10,
       "elevationStartDeg": 6,
       "elevationEndDeg": 2,
       "distanceStart": 1.35,
@@ -223,7 +265,16 @@
       "groundColour": "#3E9199",
       "glowColour": "#2EE6FF",
       "viewTransform": "Standard",
-      "allCaps": true
+      "allCaps": true,
+      "wordSpacing": 1.5,
+      "outlineOfHeight": 0.0025,
+      "outlineAlpha": 0.8,
+      "shadowAlpha": 0.45,
+      "shadowOffsetOfHeight": 0.006,
+      "shadowBlurOfHeight": 0.006,
+      "sideColour": "#1E5C66",
+      "outlineColour": "#06202A",
+      "shadowColour": "#000000"
     },
     "safeRanges": {
       "inMs": [
@@ -268,7 +319,7 @@
       ],
       "spacing": [
         0.9,
-        1.3
+        1.5
       ],
       "metallic": [
         0.0,
@@ -341,6 +392,30 @@
       "glowOfHeight": [
         0.002,
         0.05
+      ],
+      "wordSpacing": [
+        0.8,
+        2.5
+      ],
+      "outlineOfHeight": [
+        0.0,
+        0.01
+      ],
+      "outlineAlpha": [
+        0.0,
+        1.0
+      ],
+      "shadowAlpha": [
+        0.0,
+        0.8
+      ],
+      "shadowOffsetOfHeight": [
+        0.0,
+        0.03
+      ],
+      "shadowBlurOfHeight": [
+        0.0,
+        0.03
       ]
     }
   },

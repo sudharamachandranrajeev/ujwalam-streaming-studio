@@ -80,8 +80,9 @@ def job_for(text, role, font, p, frame, frames, fps=60, threads=4):
         "fps": int(fps), "samples": int(p["samples"]), "shutter": float(p["shutter"]),
         "viewTransform": p["viewTransform"], "threads": int(threads),
         "geometry": {"extrude": float(p["extrude"]), "bevel": float(p["bevel"]),
-                     "bevelResolution": int(p["bevelResolution"]), "spacing": float(p["spacing"])},
-        "material": {"base": _rgb(p["baseColour"]), "metallic": float(p["metallic"]), "roughness": float(p["roughness"]),
+                     "bevelResolution": int(p["bevelResolution"]), "spacing": float(p["spacing"]),
+                     "wordSpacing": float(p["wordSpacing"])},
+        "material": {"base": _rgb(p["baseColour"]), "side": _rgb(p["sideColour"]), "metallic": float(p["metallic"]), "roughness": float(p["roughness"]),
                      "emission": _rgb(p["emissionColour"]), "emissionStrength": float(p["emissionStrength"]),
                      "coat": float(p["coat"])},
         "world": {"sky": _rgb(p["skyColour"]), "ground": _rgb(p["groundColour"]), "strength": float(p["worldStrength"])},
@@ -237,6 +238,36 @@ def glow_under(rgb, a, colour_bgr, alpha, sigma):
     return rgb + c[None, None, :] * (g[:, :, None] * rest), a + g * (1.0 - a)
 
 
+def _under(rgb, a, colour_bgr, la):
+    """A flat colour layer with alpha la under the premultiplied (rgb, a)."""
+    import numpy as np  # noqa: PLC0415
+    c = np.asarray(colour_bgr, np.float32) / 255.0
+    rest = (1.0 - a)
+    return rgb + c[None, None, :] * (la * rest)[:, :, None], a + la * rest
+
+
+def outline_and_shadow(rgb, a, p, oh):
+    """Track D contrast: a thin dark rim round the text and a soft drop shadow under it (premultiplied, 'over'), so
+    the ice text reads on a bright sky as well as on dark footage. Sizes are fractions of the frame height."""
+    import cv2  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+    r = float(p["outlineOfHeight"]) * oh
+    if float(p["outlineAlpha"]) > 0 and r > 0:
+        k = max(1, int(round(r)))
+        ring = cv2.dilate(a, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1)))
+        rgb, a = _under(rgb, a, _bgr8(p["outlineColour"]), ring * float(p["outlineAlpha"]))
+    sa = float(p["shadowAlpha"])
+    if sa > 0:
+        off = float(p["shadowOffsetOfHeight"]) * oh
+        sh = cv2.warpAffine(a, np.float32([[1, 0, off], [0, 1, off]]), (a.shape[1], a.shape[0]),
+                            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        bl = float(p["shadowBlurOfHeight"]) * oh
+        if bl > 0:
+            sh = cv2.GaussianBlur(sh, (0, 0), bl)
+        return rgb, a, _bgr8(p["shadowColour"]), np.clip(sh * sa, 0.0, 1.0)
+    return rgb, a, None, None
+
+
 def to_png_rgba(rgb, a):
     """Premultiplied float -> straight-alpha BGRA uint8 (cv2.imwrite order)."""
     import numpy as np  # noqa: PLC0415
@@ -280,7 +311,7 @@ def line_matrix(ln, k, frame, anchor):
 def compose(wd, lines, frame, p, anchor_y, fps=60, stop=None):
     """lines: [(line, render folder)] -> writes wd/beatdrop-title3d-comp/c_00000.png ... one per output frame from
     the first line's start to the last line's end; -> {"overlay": pattern (relative to wd), "overlayFrom": frame}.
-    Exit fade over outMs (the entrance is in the render), glow under the text."""
+    Exit fade over outMs (the entrance is in the render); under the text: a dark rim, the glow, a soft drop shadow."""
     import cv2  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
     from beatdrop_titles import _env  # noqa: PLC0415
@@ -293,6 +324,9 @@ def compose(wd, lines, frame, p, anchor_y, fps=60, stop=None):
     anchor = (0.5 * ow, float(anchor_y))
     glow_c = _bgr8(p["glowColour"])
     sigma = float(p["glowOfHeight"]) * oh
+    # room round the text for the glow, the rim and the offset, blurred shadow
+    pad = 3.0 * sigma + (float(p["outlineOfHeight"]) + float(p["shadowOffsetOfHeight"])
+                         + 3.0 * float(p["shadowBlurOfHeight"])) * oh + 2.0
     empty = None
     for k in range(f0, f1):
         if stop is not None and stop():
@@ -319,14 +353,17 @@ def compose(wd, lines, frame, p, anchor_y, fps=60, stop=None):
             # drawn part, placed into the output box it lands in (padded for the glow)
             src = src[sy:sy + sh, sx:sx + sw]
             m = line_matrix(ln, k, frame, anchor) @ np.array([[1.0, 0.0, sx], [0.0, 1.0, sy], [0.0, 0.0, 1.0]])
-            box = roi(src[:, :, 3], m, (ow, oh), 3.0 * sigma + 2.0)
+            box = roi(src[:, :, 3], m, (ow, oh), pad)
             if box is None:
                 continue
             x0, y0, x1, y1 = box
             mr = np.array([[1.0, 0.0, -x0], [0.0, 1.0, -y0], [0.0, 0.0, 1.0]]) @ m
             lrgb, la = place(src, mr, (x1 - x0, y1 - y0))
             ub = box if ub is None else (min(ub[0], x0), min(ub[1], y0), max(ub[2], x1), max(ub[3], y1))
+            lrgb, la, sc_, sh = outline_and_shadow(lrgb, la, p, oh)
             lrgb, la = glow_under(lrgb, la, glow_c, float(p["glowAlpha"]), sigma)
+            if sh is not None:
+                lrgb, la = _under(lrgb, la, sc_, sh)
             lrgb, la = lrgb * op, la * op
             rgb[y0:y1, x0:x1] = lrgb + rgb[y0:y1, x0:x1] * (1.0 - la)[:, :, None]
             a[y0:y1, x0:x1] = la + a[y0:y1, x0:x1] * (1.0 - la)

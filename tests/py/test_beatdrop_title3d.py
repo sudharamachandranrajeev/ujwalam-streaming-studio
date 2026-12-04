@@ -12,6 +12,7 @@ when Blender is not there: CI has none).
 Needs numpy and OpenCV (the project venv); the render test needs ffmpeg with libopenh264."""
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -112,6 +113,20 @@ class JobAndCacheTests(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(j)), j, "plain JSON, no code")
         self.assertEqual(self.t3d._rgb("#FFFFFF"), [1.0, 1.0, 1.0])
         self.assertAlmostEqual(self.t3d._rgb("#808080")[0], 0.21586, places=4)  # sRGB -> linear
+
+    def test_default_spacing_clears_the_extrude_sides(self):
+        # The outer glyph is seen at the camera azimuth plus the perspective angle to the line's edge (the line fills
+        # widthOfFrame x pop of the 36 mm-wide view at the entrance). From there an extrude side shows
+        # extrude x tan(angle) wide; it must fit in the extra letter gap, (spacing - 1) x an advance of about 0.5 em
+        # (Anton capitals), less a bevel on each glyph. 35 mm with spacing 1.05 failed this and touched on the
+        # 2026-12-04 real check.
+        p = self.p
+        edge = math.atan(p["widthOfFrame"] * p["pop"] * 18.0 / p["lensMm"])
+        az = math.radians(max(abs(p["azimuthStartDeg"]), abs(p["azimuthEndDeg"])))
+        side = p["extrude"] * math.tan(az + edge)
+        gap = (p["spacing"] - 1.0) * 0.5 - 2.0 * p["bevel"]
+        self.assertLess(side, gap, f"extrude side {side:.3f} em would cover the next glyph (gap {gap:.3f} em)")
+        self.assertGreater(p["wordSpacing"], p["spacing"])
 
     def test_cache_key(self):
         font = os.path.join(REPO, "data", "fonts", "Anton-Regular.ttf")
@@ -232,7 +247,7 @@ class CompositorTests(unittest.TestCase):
 
     def setUp(self):
         bd, self.bt, self.t3d = _mods()
-        self.p = dict(self.bt.params(bd.load_config())["title-3d"], glowAlpha=0.0)
+        self.p = dict(self.bt.params(bd.load_config())["title-3d"], glowAlpha=0.0, outlineAlpha=0.0, shadowAlpha=0.0)
         self.tmp = tempfile.mkdtemp(prefix="ujw-t3dc-")
         self.rd = os.path.join(self.tmp, "render")
         os.makedirs(self.rd)
@@ -273,6 +288,26 @@ class CompositorTests(unittest.TestCase):
         self.assertEqual(int(img[H // 2, W // 2, 3]), 255)
         self.assertTrue(0 < int(img[H // 2, W // 2 + 14, 3]) < 255, "a soft halo just outside the square")
         self.assertGreater(int(img[H // 2, W // 2 + 14, 0]), int(img[H // 2, W // 2 + 14, 2]), "in the glow colour (cyan)")
+
+    def test_dark_rim_and_drop_shadow_for_bright_backgrounds(self):
+        # rim 0.02 x 180 = 4 px round the square (x 150..169), shadow offset 0.05 x 180 = 9 px down-right
+        p = dict(self.p, outlineAlpha=1.0, outlineOfHeight=0.02, outlineColour="#000000",
+                 shadowAlpha=0.6, shadowOffsetOfHeight=0.05, shadowBlurOfHeight=0.002, shadowColour="#000000")
+        ln = {"role": "title", "text": "ABC", "from": 0, "to": 30}
+        self.t3d.compose(self.tmp, [(ln, self.rd)], {"width": W, "height": H}, p, H / 2)
+        img = cv2.imread(os.path.join(self.tmp, self.t3d.COMP_DIR, self.t3d.COMP_PATTERN % 5), cv2.IMREAD_UNCHANGED)
+        cx, cy = W // 2, H // 2
+        self.assertEqual(int(img[cy, cx, 3]), 255)
+        self.assertGreater(int(img[cy, cx, :3].min()), 240, "the text itself stays bright")
+        rim = img[cy, cx + 12]
+        self.assertGreater(int(rim[3]), 200, "an opaque rim just outside the text")
+        self.assertLess(int(rim[:3].max()), 40, "in the dark rim colour")
+        sh, other = img[cy + 16, cx + 16], img[cy - 16, cx - 16]
+        self.assertTrue(80 < int(sh[3]) < 200 and int(sh[:3].max()) < 40, "a soft dark shadow down-right")
+        self.assertEqual(int(other[3]), 0, "no shadow up-left")
+        self.assertEqual(self.t3d.job_for("A B", "title", os.path.join(REPO, "data", "fonts", "Anton-Regular.ttf"),
+                                          dict(self.p, wordSpacing=1.7), {"width": 8, "height": 8}, 1)
+                         ["geometry"]["wordSpacing"], 1.7)
 
 
 @unittest.skipIf(np is None or not HAVE_FFMPEG, "numpy / OpenCV / ffmpeg not available")

@@ -80,6 +80,7 @@ def main(job):
     cu.bevel_depth = float(g["bevel"])
     cu.bevel_resolution = int(g["bevelResolution"])
     cu.space_character = float(g["spacing"])
+    cu.space_word = float(g.get("wordSpacing", 1.0))
     txt = bpy.data.objects.new("title", cu)
     sc.collection.objects.link(txt)
     txt.rotation_euler = (math.radians(90.0), 0.0, 0.0)  # stands up, faces -Y
@@ -91,12 +92,47 @@ def main(job):
     mat = bpy.data.materials.new("look")
     mat.use_nodes = True
     b = mat.node_tree.nodes["Principled BSDF"]
-    _set_input(b, ("Base Color",), _rgba(m["base"]))
+    # darker extrude sides (track D contrast): the face (object normal along the text's own z) gets the base
+    # colour and the emission, the extrude and bevel sides fade to the side colour with no emission
+    mt = mat.node_tree
+    geo = mt.nodes.new("ShaderNodeNewGeometry")
+    vt = mt.nodes.new("ShaderNodeVectorTransform")
+    vt.vector_type, vt.convert_from, vt.convert_to = "NORMAL", "WORLD", "OBJECT"
+    sep_n = mt.nodes.new("ShaderNodeSeparateXYZ")
+    absz = mt.nodes.new("ShaderNodeMath")
+    absz.operation = "ABSOLUTE"
+    mt.links.new(geo.outputs["Normal"], vt.inputs["Vector"])
+    mt.links.new(vt.outputs["Vector"], sep_n.inputs[0])
+    mt.links.new(sep_n.outputs["Z"], absz.inputs[0])
+    face = mt.nodes.new("ShaderNodeValToRGB")
+    fe = face.color_ramp.elements
+    fe[0].position, fe[0].color = 0.35, _rgba(m.get("side", m["base"]))
+    fe[1].position, fe[1].color = 0.85, _rgba(m["base"])
+    mt.links.new(absz.outputs[0], face.inputs["Fac"])
+    mt.links.new(face.outputs["Color"], b.inputs["Base Color"])
+    face_k = mt.nodes.new("ShaderNodeMath")  # (|z| - 0.35) / 0.5 clamped: 0 on the sides, 1 on the face
+    face_k.operation, face_k.use_clamp = "MULTIPLY_ADD", True
+    mt.links.new(absz.outputs[0], face_k.inputs[0])
+    face_k.inputs[1].default_value, face_k.inputs[2].default_value = 2.0, -0.7
+    emit_k = mt.nodes.new("ShaderNodeMath")
+    emit_k.operation = "MULTIPLY"
+    mt.links.new(face_k.outputs[0], emit_k.inputs[0])
+    emit_k.inputs[1].default_value = float(m["emissionStrength"])
     _set_input(b, ("Metallic",), float(m["metallic"]))
     _set_input(b, ("Roughness",), float(m["roughness"]))
     _set_input(b, ("Emission Color", "Emission"), _rgba(m["emission"]))
-    _set_input(b, ("Emission Strength",), float(m["emissionStrength"]))
-    _set_input(b, ("Coat Weight", "Clearcoat"), float(m.get("coat", 0.0)))
+    mt.links.new(emit_k.outputs[0], b.inputs["Emission Strength"])
+    # coat and white specular on the face only: on the sides they mirror the bright sky and undo the dark colour
+    for names, v in ((("Coat Weight", "Clearcoat"), float(m.get("coat", 0.0))),
+                     (("Specular IOR Level", "Specular"), 0.5)):
+        mul = mt.nodes.new("ShaderNodeMath")
+        mul.operation = "MULTIPLY"
+        mt.links.new(face_k.outputs[0], mul.inputs[0])
+        mul.inputs[1].default_value = v
+        for name in names:
+            if name in b.inputs:
+                mt.links.new(mul.outputs[0], b.inputs[name])
+                break
     cu.materials.append(mat)
 
     # a sky/ground gradient for the reflections (film is transparent: never drawn itself)
