@@ -13,9 +13,12 @@
 //      directly in <root>, holding release.json; never one Setup runs from) and current.txt, previous.txt,
 //      current.txt.new. data\ is never touched. Only when the marker is there, so the start program never loses the
 //      version it runs. Each version folder is first renamed to .setup-old-<version> (one rename, retried while a file
-//      in it is in use; when it stays in use the folder is kept whole and still counts as a version folder), then
-//      deleted. A delete that stops half way leaves .setup-old-<version>: the next Setup run (this step) and the
-//      uninstall remove it (review MEDIUM, 2026-12-04).
+//      in it is in use), then deleted. A delete that stops half way leaves .setup-old-<version>: the next Setup run
+//      (this step) and the uninstall remove it (review MEDIUM, 2026-12-04). When the rename is still refused (often only
+//      a window or command prompt has the folder itself open, D482), the folder is deleted file by file instead,
+//      release.json last and only when all else went (a partial result is still a version folder), links removed as
+//      links; how much was freed and what is left is logged. An empty version folder left that way is removed by the
+//      next run (rmdir: only when empty).
 //   3. data\ujwalam.json "updateFolder" = --source (the folder Setup ran from), where the studio looks for newer setups
 //      ("Update available"), only when that folder is a build folder of this project: it holds ujwalam-build.json
 //      (BUILD_MARKER, written by inno-setup.mjs next to the setups it builds) and that file names --setup (the exe
@@ -26,7 +29,7 @@
 // 5 = the one-folder marker is missing (nothing of the old layout removed). A folder or file of the old layout that
 // cannot be removed, or a failed updateFolder, is logged and is not an error.
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INSTALL_MARKER, PROGRAM_DIR } from '../../services/common/install-root.mjs';
@@ -189,10 +192,76 @@ export function asideLeftovers(root) {
   return es.filter((e) => e.isDirectory() && e.name.startsWith(ASIDE_PREFIX) && parseVersion(e.name.slice(ASIDE_PREFIX.length))).map((e) => e.name);
 }
 
+/** Deletes one file; a read-only file is made writable first. */
+function unlinkFile(p) {
+  try { unlinkSync(p); } catch (e) {
+    if (e.code !== 'EPERM') throw e;
+    chmodSync(p, 0o666);
+    unlinkSync(p);
+  }
+}
+
+/** Removes a link or junction itself, never what it points at. */
+function unlinkLink(p) {
+  try { unlinkSync(p); } catch { rmdirSync(p); }
+}
+
+/**
+ * D482: deletes what is in dir file by file, for a version folder that cannot be renamed aside although no file in it
+ * is open (a directory handle, such as an Explorer window or a command prompt whose working folder is inside, makes
+ * Windows refuse the rename while every file can still be deleted). release.json directly in dir goes last, and only
+ * when everything else went, so a partial result keeps it and stays a version folder (versionFolders) that the next
+ * Setup run, the uninstall and Settings > Storage find. Links and junctions are removed as links, never followed (the
+ * DeleteTreeNoLinks rule of ujwalam.iss). The emptied folders are removed, dir too when Windows allows it.
+ * opts.unlink deletes one file (tests). -> { freedBytes, freedFiles, leftBytes, leftFiles, dirGone }.
+ */
+export function emptyInPlace(dir, { unlink = unlinkFile } = {}) {
+  const n = { freedBytes: 0, freedFiles: 0, leftBytes: 0, leftFiles: 0, dirGone: false };
+  const del = (p, size) => {
+    try { unlink(p); n.freedBytes += size; n.freedFiles++; return true; } catch { n.leftBytes += size; n.leftFiles++; return false; }
+  };
+  const walk = (d, top) => {
+    let es = [];
+    try { es = readdirSync(d); } catch { n.leftFiles++; return; }
+    for (const name of es) {
+      if (top && name === 'release.json') continue;
+      const p = path.join(d, name);
+      let st;
+      try { st = lstatSync(p); } catch { n.leftFiles++; continue; }
+      if (st.isSymbolicLink()) { // junctions read as links too (lstat)
+        try { unlinkLink(p); } catch { n.leftFiles++; } continue; }
+      if (st.isDirectory()) { walk(p, false); try { rmdirSync(p); } catch { /* something in it is left (counted) */ } continue; }
+      del(p, st.size);
+    }
+  };
+  walk(dir, true);
+  const rel = path.join(dir, 'release.json');
+  if (existsSync(rel)) {
+    let size = 0;
+    try { size = lstatSync(rel).size; } catch { /* counted below */ }
+    if (n.leftFiles === 0) del(rel, size);
+    else { n.leftBytes += size; n.leftFiles++; }
+  }
+  if (n.leftFiles === 0) { try { rmdirSync(dir); } catch { /* an empty folder is left: Windows removes it once nothing has it open */ } }
+  n.dirGone = !existsSync(dir);
+  return n;
+}
+
+/** Empty folders with a version name directly in root: what emptyInPlace leaves while a window has the folder open. */
+export function emptyVersionFolders(root) {
+  let es = [];
+  try { es = readdirSync(root, { withFileTypes: true }); } catch { return []; }
+  return es.filter((e) => e.isDirectory() && parseVersion(e.name)).map((e) => e.name).filter((name) => {
+    try { return readdirSync(path.join(root, name)).length === 0; } catch { return false; }
+  });
+}
+
+const mib = (b) => `${(b / 1048576).toFixed(1)} MiB`;
+
 /** The files of the 1.0.2/1.0.3 layout in the install root, removed once it is one folder. */
 export const OLD_LAYOUT_FILES = ['current.txt', 'previous.txt', 'current.txt.new'];
 
-export function postInstall(o, log = () => {}, { retry = {} } = {}) {
+export function postInstall(o, log = () => {}, { retry = {}, empty: emptyOpts = {} } = {}) {
   const root = path.resolve(o.root);
   const prog = path.join(root, PROGRAM_DIR);
   if (!existsSync(path.join(prog, 'release.json'))) { log(`STOP: ${prog} has no release.json`); return 3; }
@@ -227,11 +296,20 @@ export function postInstall(o, log = () => {}, { retry = {} } = {}) {
     }
   };
   for (const n of asideLeftovers(root)) if (removeAside(n)) log(`removed ${n} (left by an earlier Setup)`);
+  for (const n of emptyVersionFolders(root)) { try { rmdirSync(path.join(root, n)); log(`removed the empty old version folder ${n}`); } catch { /* still open in a window */ } }
   for (const v of versionFolders(root)) {
     if (setup && inside(setup, path.join(root, v))) { log(`old version folder ${v} kept: Setup runs from it`); continue; }
     const aside = `${ASIDE_PREFIX}${v}`;
     if (existsSync(path.join(root, aside))) { log(`old version folder ${v} kept: ${aside} is still there`); continue; }
-    if (!renameRetry(path.join(root, v), path.join(root, aside), retry)) { log(`old version folder ${v} kept whole: a file in it is in use (removed by the next Setup run)`); continue; }
+    if (!renameRetry(path.join(root, v), path.join(root, aside), retry)) {
+      // D482: the rename is refused also when only the folder itself is open (an Explorer window, a command prompt in
+      // it) while every file can be deleted: delete it file by file, release.json last.
+      const r = emptyInPlace(path.join(root, v), emptyOpts);
+      if (r.dirGone) log(`removed old version folder ${v} file by file (its folder could not be renamed): freed ${mib(r.freedBytes)} in ${r.freedFiles} files`);
+      else if (r.leftFiles === 0) log(`old version folder ${v} emptied file by file: freed ${mib(r.freedBytes)} in ${r.freedFiles} files; the empty folder is left while a window has it open (removed by the next Setup run or Settings > Storage)`);
+      else log(`old version folder ${v} could not be renamed; deleted file by file: freed ${mib(r.freedBytes)} in ${r.freedFiles} files, left ${mib(r.leftBytes)} in ${r.leftFiles} files or folders in use (removed by the next Setup run, the uninstall or Settings > Storage)`);
+      continue;
+    }
     try { writeFileSync(path.join(root, aside, ASIDE_STAMP), `${new Date().toISOString()}\n`); } catch { /* the age falls back to the files' times */ }
     if (removeAside(aside)) log(`removed old version folder ${v}`);
   }

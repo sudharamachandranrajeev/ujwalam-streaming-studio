@@ -5,7 +5,7 @@
 // (tools/package/inno-setup.mjs). No registry, process list or real install is touched: every outside read is injected.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { installedSpec } from '../tools/package/run-installed.mjs';
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
 import { busyPs } from '../tools/soak/live-soak.mjs';
-import { ASIDE_PREFIX, BUILD_MARKER, OLD_LAYOUT_FILES, asideLeftovers, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, renameRetry, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
+import { ASIDE_PREFIX, BUILD_MARKER, OLD_LAYOUT_FILES, asideLeftovers, copyTree, emptyInPlace, emptyVersionFolders, notBuildFolder, parseArgs, postInstall, repointConfig, renameRetry, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
 import { ISS, isccArgs, numVersion, writeBuildMarker } from '../tools/package/inno-setup.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -263,13 +263,14 @@ test('inno-post (D481 review MEDIUM): a version folder is renamed aside before i
     mkdirSync(path.join(root, `${ASIDE_PREFIX}mine`));
     mkdirSync(path.join(root, 'data'));
     assert.deepEqual(asideLeftovers(root), [`${ASIDE_PREFIX}1.0.2`]);
-    // In use: every rename is refused (EBUSY), so 1.0.3 stays whole with its release.json, still a version folder.
+    // In use: every rename is refused (EBUSY) and every file too, so 1.0.3 stays whole with its release.json, still a
+    // version folder (D482: the file-by-file delete keeps release.json while anything else is left).
     const busy = () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
     let waits = 0;
     const l1 = [];
-    assert.equal(postInstall({ root }, (s) => l1.push(s), { retry: { tries: 3, waitMs: 1, rename: busy, sleep: () => { waits++; } } }), 0, l1.join('\n'));
+    assert.equal(postInstall({ root }, (s) => l1.push(s), { retry: { tries: 3, waitMs: 1, rename: busy, sleep: () => { waits++; } }, empty: { unlink: busy } }), 0, l1.join('\n'));
     assert.equal(waits, 2, 'retried, then given up');
-    assert.ok(existsSync(path.join(root, '1.0.3', 'release.json')) && l1.some((l) => /1\.0\.3 kept whole/.test(l)), l1.join('\n'));
+    assert.ok(existsSync(path.join(root, '1.0.3', 'release.json')) && l1.some((l) => /1\.0\.3 could not be renamed; deleted file by file: freed 0\.0 MiB in 0 files, left/.test(l)), l1.join('\n'));
     assert.deepEqual(versionFolders(root), ['1.0.3']);
     assert.ok(!existsSync(path.join(root, `${ASIDE_PREFIX}1.0.2`)), 'the leftover of an earlier run is removed');
     assert.ok(existsSync(path.join(root, `${ASIDE_PREFIX}mine`)) && existsSync(path.join(root, 'data')));
@@ -284,6 +285,62 @@ test('inno-post (D481 review MEDIUM): a version folder is renamed aside before i
     let calls = 0;
     assert.equal(renameRetry('a', 'b', { tries: 5, rename: () => { calls++; throw Object.assign(new Error('gone'), { code: 'ENOENT' }); }, sleep: () => {} }), false);
     assert.equal(calls, 1);
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('inno-post (D482): a version folder that cannot be renamed (only the folder is open) is deleted file by file, release.json last, links never followed', () => {
+  const t = tmp('inplace');
+  try {
+    const root = path.join(t, 'Ujwalam');
+    const outside = path.join(t, 'outside');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(path.join(outside, 'precious.txt'), 'keep me');
+    fakeVersion(root, '1.0.3');
+    mkdirSync(path.join(root, '1.0.3', 'runtime', 'node'), { recursive: true });
+    writeFileSync(path.join(root, '1.0.3', 'runtime', 'node', 'node.exe'), Buffer.alloc(3000, 1));
+    writeFileSync(path.join(root, '1.0.3', 'ro.txt'), 'read only');
+    chmodSync(path.join(root, '1.0.3', 'ro.txt'), 0o444);
+    let linked = true;
+    try { symlinkSync(outside, path.join(root, '1.0.3', 'link'), 'junction'); } catch { linked = false; }
+    fakeProgram(root, '1.0.4');
+    mkdirSync(path.join(root, 'data'));
+    writeFileSync(path.join(root, 'data', 'keep.json'), '{}');
+    const busy = () => { throw Object.assign(new Error('busy'), { code: 'EPERM' }); };
+    const order = [];
+    const l1 = [];
+    const rc = postInstall({ root }, (s) => l1.push(s), { retry: { tries: 2, rename: busy, sleep: () => {} },
+      empty: { unlink: (p) => { order.push(path.basename(p)); chmodSync(p, 0o666); unlinkSync(p); } } });
+    assert.equal(rc, 0, l1.join('\n'));
+    assert.ok(!existsSync(path.join(root, '1.0.3')), 'the whole folder went');
+    assert.equal(order.at(-1), 'release.json', 'release.json last');
+    assert.ok(l1.some((l) => /removed old version folder 1\.0\.3 file by file .*freed 0\.0 MiB in 3 files/.test(l)), l1.join('\n'));
+    assert.equal(readFileSync(path.join(outside, 'precious.txt'), 'utf8'), 'keep me', 'the junction was not followed');
+    assert.ok(existsSync(path.join(root, 'data', 'keep.json')) && existsSync(path.join(root, PROGRAM_DIR, 'release.json')) && existsSync(path.join(root, INSTALL_MARKER)));
+    if (linked) assert.ok(!order.includes('precious.txt'));
+
+    // One file still in use: everything else goes, release.json stays, so it is still a version folder for next time.
+    fakeVersion(root, '1.0.2');
+    mkdirSync(path.join(root, '1.0.2', 'bin'), { recursive: true });
+    writeFileSync(path.join(root, '1.0.2', 'bin', 'locked.dll'), Buffer.alloc(2048, 2));
+    writeFileSync(path.join(root, '1.0.2', 'bin', 'free.dll'), Buffer.alloc(1024, 3));
+    const l2 = [];
+    postInstall({ root }, (s) => l2.push(s), { retry: { tries: 1, rename: busy }, empty: { unlink: (p) => { if (path.basename(p) === 'locked.dll') busy(); unlinkSync(p); } } });
+    assert.ok(existsSync(path.join(root, '1.0.2', 'release.json')) && existsSync(path.join(root, '1.0.2', 'bin', 'locked.dll')));
+    assert.ok(!existsSync(path.join(root, '1.0.2', 'bin', 'free.dll')));
+    assert.deepEqual(versionFolders(root), ['1.0.2']);
+    assert.ok(l2.some((l) => /1\.0\.2 could not be renamed; deleted file by file: freed 0\.0 MiB in 1 files, left 0\.0 MiB in 2 files/.test(l)), l2.join('\n'));
+
+    // emptyInPlace on its own: sizes counted; an empty version folder left behind is removed by the next run.
+    const r = emptyInPlace(path.join(root, '1.0.2'));
+    assert.deepEqual({ ...r }, { freedBytes: 2048 + Buffer.byteLength(JSON.stringify({ version: '1.0.2' })), freedFiles: 2, leftBytes: 0, leftFiles: 0, dirGone: true });
+    mkdirSync(path.join(root, '1.0.1'));
+    mkdirSync(path.join(root, '9.9.9'));
+    writeFileSync(path.join(root, '9.9.9', 'mine.txt'), 'x');
+    assert.deepEqual(emptyVersionFolders(root), ['1.0.1']);
+    const l3 = [];
+    postInstall({ root }, (s) => l3.push(s));
+    assert.ok(!existsSync(path.join(root, '1.0.1')) && l3.some((l) => /removed the empty old version folder 1\.0\.1/.test(l)), l3.join('\n'));
+    assert.ok(existsSync(path.join(root, '9.9.9', 'mine.txt')), 'a version-named folder that is not empty and has no release.json stays');
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -354,7 +411,9 @@ test('installer build: compiler arguments and the four-number version', () => {
 
 test('installer script: per-user, keeps data, never touches the old install, closes a running Ujwalam', () => {
   const iss = readFileSync(ISS, 'utf8');
-  for (const want of [/^PrivilegesRequired=lowest$/m, /^DefaultDirName=\{localappdata\}\\Programs\\Ujwalam$/m, /^UsePreviousAppDir=yes$/m,
+  // The folder page always shows, prefilled with the previous folder on an update (D482: never auto-skipped).
+  assert.ok(!/^DisableDirPage=(auto|yes)$/m.test(iss), 'the folder page is never skipped');
+  for (const want of [/^PrivilegesRequired=lowest$/m, /^DefaultDirName=\{localappdata\}\\Programs\\Ujwalam$/m, /^UsePreviousAppDir=yes$/m, /^DisableDirPage=no$/m,
     /^CloseApplications=yes$/m, /'Copy my settings from the old install'/, /^Name: "desktopicon"/m, /Description: "Start Ujwalam"; Flags: postinstall nowait skipifsilent/,
     /HasParam\('\/DELETEDATA'\)/, /MB_DEFBUTTON1\) = IDNO/]) assert.match(iss, want, String(want));
   // 1.0.1's "Update available" runs a newer setup hidden with --update ...: this installer stops at once with 15.

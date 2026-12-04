@@ -44,8 +44,11 @@ VersionInfoDescription=Ujwalam installer
 VersionInfoProductVersion={#NumVersion}
 VersionInfoProductTextVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\Ujwalam
+; The folder page always shows, also on an update: prefilled with the folder of the install there now (user
+; 2026-12-04, D482: an update must never pick the folder without the user seeing it). Silent runs (/SILENT, /VERYSILENT:
+; the studio's "Update available", the Sandbox tests) show no pages and use /DIR= or the previous folder.
 UsePreviousAppDir=yes
-DisableDirPage=auto
+DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 DisableReadyPage=no
@@ -79,7 +82,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel2=This installs Ujwalam {#AppVersion} on your computer.%n%nYou do not need administrator rights. Your stream keys stay in Windows Credential Manager.%n%nClose Ujwalam before you continue.
-SelectDirLabel3=Ujwalam and its settings will be kept in this folder. Pick an empty folder or a new one.
+SelectDirLabel3=Ujwalam and its settings will be kept in this folder.%n%nTo update Ujwalam, keep the folder shown here. For a new install, pick an empty folder or a new one.
 FinishedLabel=Ujwalam is installed. You can start it from the Start menu or the desktop shortcut.
 
 [Tasks]
