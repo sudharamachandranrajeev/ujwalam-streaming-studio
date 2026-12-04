@@ -67,6 +67,10 @@ export function refuseTarget(repo, p) {
   if (!inside(lower(t), lower(r))) return 'outside-repo';
   const first = path.relative(r, t).split(path.sep)[0];
   if (PROTECTED.has(lower(first))) return 'protected';
+  // out\install: a user install may have been put there by hand (installs belong in C:\AI\Claude\_data\Ujwalam\install,
+  // review M3 2026-12-04); never tidied, whatever is in it.
+  const rel = lower(path.relative(r, t));
+  if (rel === lower(path.join('out', 'install')) || rel.startsWith(lower(path.join('out', 'install')) + path.sep)) return 'protected';
   try { if (!inside(lower(realpathSync.native(t)), lower(realpathSync.native(r)))) return 'outside-repo'; } catch { return 'unreadable'; }
   try { if (lstatSync(t).isSymbolicLink()) return 'link'; } catch { return 'unreadable'; }
   return null;

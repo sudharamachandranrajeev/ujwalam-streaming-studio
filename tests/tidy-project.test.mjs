@@ -62,6 +62,8 @@ test('tidy-project: dry run lists, apply removes only clean merged worktrees, le
   assert.ok(existsSync(path.join(repo, 'data', 'x.json')));
   assert.equal(refuseTarget(repo, path.join(repo, 'data')), 'protected');
   assert.equal(refuseTarget(repo, path.join(repo, 'node_modules', 'x')), 'protected');
+  assert.equal(refuseTarget(repo, path.join(repo, 'out', 'install')), 'protected', 'an install by hand in out\\install');
+  assert.equal(refuseTarget(repo, path.join(repo, 'OUT', 'Install', 'data')), 'protected');
   assert.equal(refuseTarget(repo, keep), 'outside-repo');
 });
 

@@ -347,6 +347,64 @@ if ($bOk) {
   # ---- c: update while Ujwalam runs, the way the studio's "Update available" does ----
   # c and d2 need only the install from b, not every b check passing (so one failed check still shows c and d2).
   if ((Read-Text "$RootB\current.txt") -eq '1.0.2') {
+    # ---- g: the update started from the studio's own code, by a Node process inside the install folder (review M1):
+    # the installer is that process's child; it must not be closed or killed with it, and must finish ----
+    [void](Step 'g-studio-update' {
+      Set-Content -LiteralPath "$RootB\data\core\marker-g.txt" -Value 'kept over the studio update'
+      $upd = 'C:\upd'
+      New-Item -ItemType Directory -Force -Path $upd | Out-Null
+      # The +1 test setup under a newer version name, as a build folder would hold it (name and .sha256 are what the
+      # studio checks; it installs 1.0.2+1 into the 1.0.2 folder).
+      $exe = Join-Path $upd 'Ujwalam-Setup-1.0.3.exe'
+      Copy-Item -LiteralPath $Plus1 -Destination $exe -Force
+      $h = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+      Set-Content -LiteralPath "$exe.sha256" -Value "$h  Ujwalam-Setup-1.0.3.exe" -Encoding ASCII
+      $t0 = Get-Date
+      [void](Start-Lnk (Join-Path $StartMenu 'Ujwalam.lnk'))
+      $w0 = Wait-Ui "$RootB\data" $t0
+      $before = @(Procs-Under $RootB | ForEach-Object { $_.Id })
+      $studio = @(Procs-Under $RootB | Where-Object { $_.ProcessName -like 'ujwalam-studio*' } | Select-Object -First 1)
+      $studioPid = if ($studio.Count) { $studio[0].Id } else { 0 }
+      $node = Join-Path $RootB '1.0.2\runtime\node\node.exe'
+      $sim = Join-Path $PSScriptRoot 'studio-update-sim.mjs'
+      $answerFile = Join-Path $Out 'g-answer.json'
+      $tempBefore = @(Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+      $t1 = Get-Date
+      $p = Start-Process -FilePath $node -ArgumentList $sim, '--install-dir', "`"$RootB\1.0.2`"", '--update-dir', $upd, '--out', "`"$answerFile`"", '--studio-pid', $studioPid -PassThru -WindowStyle Hidden
+      $null = $p.Handle
+      # Wait for the setup the simulated server started (by its file name) to start and to end.
+      $deadline = (Get-Date).AddSeconds(60)
+      while ((Get-Date) -lt $deadline -and -not (Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup-1.0.3*' })) { Start-Sleep -Milliseconds 500 }
+      $setupSeen = [bool](Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup-1.0.3*' })
+      $deadline = (Get-Date).AddSeconds(900)
+      while ((Get-Date) -lt $deadline -and (Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup-1.0.3*' -or $_.ProcessName -like 'Ujwalam-Setup-1.0.3*.tmp' -or ($_.Path -and $_.Path -like "$env:TEMP\is-*") })) { Start-Sleep -Seconds 2 }
+      $w1 = Wait-Ui "$RootB\data" $t1
+      $simGone = $p.HasExited
+      $log = Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' -ErrorAction SilentlyContinue | Where-Object { $tempBefore -notcontains $_.FullName } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      $logText = ''
+      if ($log) { Copy-Item -LiteralPath $log.FullName -Destination (Join-Path $Out 'g-setup.log'); $logText = Get-Content -LiteralPath $log.FullName -Raw }
+      $answer = if (Test-Path $answerFile) { Get-Content $answerFile -Raw | ConvertFrom-Json } else { $null }
+      $afterIds = @(Procs-Under $RootB | ForEach-Object { $_.Id })
+      $oldStillThere = @($before | Where-Object { $afterIds -contains $_ })
+      Start-Sleep -Seconds 10
+      Save-Screenshot 'g-after-update.png'
+      $left = Close-Ujwalam $RootB
+      $k = Key
+      $c = [ordered]@{
+        wasRunning = ($w0.ui -and $before.Count -gt 0 -and $studioPid -gt 0)
+        accepted = [bool]($answer -and $answer.status -eq 202)
+        setupStarted = $setupSeen
+        setupSucceeded = ($logText -match 'Installation process succeeded')
+        keyVersion = [bool]($k -and $k.DisplayVersion -eq '1.0.2+1')
+        sameFolder = [bool]($k -and $k.InstallLocation -eq "$RootB\")
+        markerGKept = ((Read-Text "$RootB\data\core\marker-g.txt") -eq 'kept over the studio update')
+        markerBKept = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install')
+        oldProcessesClosed = ($oldStillThere.Count -eq 0)
+        simServerEnded = $simGone
+        startedAgain = ($w1.ui -and $w1.host)
+      }
+      @{ ok = (@(Fails $c).Count -eq 0); checks = $c; failed = (Fails $c); answer = $answer; leftAfterClose = $left; launcherLogAfter = $w1.log; setupLog = [bool]$log }
+    })
     [void](Step 'c-upgrade-running' {
       Set-Content -LiteralPath "$RootB\data\core\marker-c.txt" -Value 'kept over the update'
       $t0 = Get-Date
@@ -388,7 +446,7 @@ if ($bOk) {
   }
 }
 
-$all = [ordered]@{ finished = (Get-Date).ToString('o'); steps = $steps; ok = (@($steps | Where-Object { -not $_.ok }).Count -eq 0 -and $steps.Count -eq 9) }
+$all = [ordered]@{ finished = (Get-Date).ToString('o'); steps = $steps; ok = (@($steps | Where-Object { -not $_.ok }).Count -eq 0 -and $steps.Count -eq 10) }
 $all | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'results.json') -Encoding UTF8
 @{ ok = $all.ok } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'done.json') -Encoding UTF8
 if (-not $KeepOpen) { shutdown.exe /s /t 5 }

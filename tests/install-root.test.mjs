@@ -6,15 +6,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { APP_ID, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, legacyRoot, parseRegInstallLocation, registeredRoot, rootOf } from '../services/common/install-root.mjs';
+import { APP_ID, UNINSTALL_KEY, dataRootFor, installRootOf, installRoots, legacyRoot, parseRegInstallLocation, regScript, registeredRoot, rootOf, runPowerShell } from '../services/common/install-root.mjs';
 import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
 import { busyPs } from '../tools/soak/live-soak.mjs';
-import { copyTree, parseArgs, postInstall, repointConfig, versionFolders } from '../tools/package/inno-post.mjs';
-import { ISS, isccArgs, numVersion } from '../tools/package/inno-setup.mjs';
+import { BUILD_MARKER, copyTree, notBuildFolder, parseArgs, postInstall, repointConfig, versionFolders } from '../tools/package/inno-post.mjs';
+import { ISS, isccArgs, numVersion, writeBuildMarker } from '../tools/package/inno-setup.mjs';
 
+const sha = (s) => createHash('sha256').update(s).digest('hex');
 const tmp = (p) => mkdtempSync(path.join(os.tmpdir(), `ujw-iroot-${p}-`));
 const regOut = (p) => `\r\nHKEY_CURRENT_USER\\${UNINSTALL_KEY.slice(5)}\r\n    InstallLocation    REG_SZ    ${p}\r\n\r\n`;
 
@@ -112,7 +114,13 @@ test('inno-post: first install with settings copied; old folder only read; then 
     const root = path.join(t, 'Test Folder', 'Ujwalam');
     fakeVersion(root, '1.0.2');
     const lines = [];
-    assert.equal(postInstall({ root, version: '1.0.2', source: path.join(t, 'dist'), 'copy-from': old }, (s) => lines.push(s)), 0, lines.join('\n'));
+    // Setup ran from a build folder (ujwalam-build.json names this exe with its checksum): that folder is the update folder.
+    const dist = path.join(t, 'dist');
+    mkdirSync(dist);
+    writeFileSync(path.join(dist, 'Ujwalam-Setup-1.0.2.exe'), 'setup');
+    writeFileSync(path.join(dist, 'Ujwalam-Setup-1.0.2.exe.sha256'), `${sha('setup')}  Ujwalam-Setup-1.0.2.exe\n`);
+    writeBuildMarker(dist);
+    assert.equal(postInstall({ root, version: '1.0.2', source: dist, setup: path.join(dist, 'Ujwalam-Setup-1.0.2.exe'), 'copy-from': old }, (s) => lines.push(s)), 0, lines.join('\n'));
     assert.equal(readFileSync(path.join(root, 'current.txt'), 'utf8'), '1.0.2\n');
     assert.ok(!existsSync(path.join(root, 'previous.txt')));
     assert.equal(readFileSync(path.join(root, 'data', 'core', 'flags.local.json'), 'utf8'), '{"a":1}');
@@ -214,4 +222,63 @@ test('installer script: per-user, keeps data, never touches the old install, clo
   assert.ok(!/^Type: filesandordirs; Name: "\{app\}\\data"/m.test(iss));
   // The old root is read only: the script never deletes or writes there.
   for (const l of iss.split(/\r?\n/).filter((x) => /OldRoot/.test(x))) assert.ok(!/DelTree|DeleteFile|SaveString|RenameFile/.test(l), l);
+});
+
+test('inno-post (review M2): the update folder is set only to a build folder that names the running setup and its checksum', () => {
+  const t = tmp('m2');
+  try {
+    const root = path.join(t, 'R');
+    fakeVersion(root, '1.0.2');
+    // Downloads: a setup with a .sha256 but no build marker. updateFolder stays as it was.
+    const dl = path.join(t, 'Downloads');
+    mkdirSync(dl);
+    writeFileSync(path.join(dl, 'Ujwalam-Setup-1.0.2.exe'), 'setup');
+    writeFileSync(path.join(dl, 'Ujwalam-Setup-1.0.2.exe.sha256'), `${sha('setup')}  Ujwalam-Setup-1.0.2.exe\n`);
+    mkdirSync(path.join(root, 'data'));
+    writeFileSync(path.join(root, 'data', 'ujwalam.json'), JSON.stringify({ updateFolder: 'C:\\AI\\build\\out\\dist' }));
+    const lines = [];
+    assert.equal(postInstall({ root, version: '1.0.2', source: dl, setup: path.join(dl, 'Ujwalam-Setup-1.0.2.exe') }, (s) => lines.push(s)), 0);
+    assert.equal(JSON.parse(readFileSync(path.join(root, 'data', 'ujwalam.json'), 'utf8')).updateFolder, 'C:\\AI\\build\\out\\dist');
+    assert.ok(lines.some((l) => /updateFolder not changed: no ujwalam-build\.json/.test(l)), lines.join('\n'));
+    // The marker names another file, or the same name with another checksum, or the setup is elsewhere: refused.
+    writeFileSync(path.join(dl, BUILD_MARKER), JSON.stringify({ setups: { 'Ujwalam-Setup-1.0.2.exe': sha('other') } }));
+    assert.match(notBuildFolder(dl, path.join(dl, 'Ujwalam-Setup-1.0.2.exe')), /checksum differs/);
+    writeFileSync(path.join(dl, BUILD_MARKER), JSON.stringify({ setups: { 'Ujwalam-Setup-9.9.9.exe': sha('setup') } }));
+    assert.match(notBuildFolder(dl, path.join(dl, 'Ujwalam-Setup-1.0.2.exe')), /not a build folder/);
+    assert.match(notBuildFolder(dl, path.join(t, 'Ujwalam-Setup-1.0.2.exe')), /not in that folder/);
+    assert.match(notBuildFolder(dl, undefined), /did not name/);
+    // A real build folder: the marker the build writes (only setups with a valid .sha256 are listed).
+    writeFileSync(path.join(dl, 'Ujwalam-Setup-0.9.0.exe'), 'no checksum');
+    const m = writeBuildMarker(dl);
+    assert.deepEqual(m.setups, { 'Ujwalam-Setup-1.0.2.exe': sha('setup') });
+    assert.equal(notBuildFolder(dl, path.join(dl, 'Ujwalam-Setup-1.0.2.exe')), null);
+    assert.equal(postInstall({ root, version: '1.0.2', source: dl, setup: path.join(dl, 'Ujwalam-Setup-1.0.2.exe') }, () => {}), 0);
+    assert.equal(JSON.parse(readFileSync(path.join(root, 'data', 'ujwalam.json'), 'utf8')).updateFolder, dl);
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('resolver (review LOW 3): the install folder is read as UTF-8, so a folder name outside the console code page survives', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const p = 'C:\\Müller Ščř 日本\\Ujwalam';
+  // The same output line regScript prints, through the same PowerShell call and decoding (no registry is read).
+  const out = runPowerShell(`[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $v = '${p}'; [Console]::Out.Write('    InstallLocation    REG_SZ    ' + $v + [char]10)`);
+  assert.equal(parseRegInstallLocation(out), p);
+  assert.match(regScript(), /OutputEncoding = \[Text\.UTF8Encoding\]/);
+  assert.ok(regScript().includes(`Registry::HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_ID}_is1`));
+  // A key that does not exist: null, no throw.
+  assert.equal(registeredRoot({ query: () => runPowerShell(regScript('HKCU\\Software\\UjwalamTestNoSuchKey-7f3a')) }), null);
+});
+
+test('installer script (review M1, LOW 1, LOW 2, LOW 7): no tree kill, never itself or its parents, old root always refused, links never followed', () => {
+  const iss = readFileSync(ISS, 'utf8');
+  assert.ok(!/taskkill[^\r\n]*\/T/.test(iss), 'no taskkill /T');
+  assert.match(iss, /'\/F \/PID '/);
+  assert.match(iss, /GetCurrentProcessId/);
+  assert.match(iss, /SELECT ProcessId, ParentProcessId, ExecutablePath, CreationDate FROM Win32_Process/);
+  // The old root is refused whatever it holds (no OldInstallFound condition in front).
+  assert.match(iss, /^\s*if SamePath\(Dir, OldRoot\) or IsInside\(Dir, OldRoot\) then$/m);
+  assert.match(iss, /FileExists\(AddBackslash\(Dir\) \+ 'current\.txt'\) and \(not OurInstallAt\(Dir\)\)/);
+  assert.match(iss, /if Pids = '\?' then[\s\S]{0,80}Setup cannot tell whether/);
+  assert.ok(!/DelTree\(/.test(iss), 'DeleteTreeNoLinks instead of DelTree');
+  assert.match(iss, /DeleteTreeNoLinks\(App \+ '\\data'\)/);
+  assert.match(iss, /' --setup ' \+ AddQuotes\(ExpandConstant\('\{srcexe\}'\)\)/);
 });

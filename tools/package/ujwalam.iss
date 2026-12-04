@@ -117,6 +117,7 @@ begin
 end;
 
 procedure ExitProcess(uExitCode: Cardinal); external 'ExitProcess@kernel32.dll stdcall';
+function GetCurrentProcessId: Integer; external 'GetCurrentProcessId@kernel32.dll stdcall';
 
 // The "Update available" button of 1.0.1 and older runs a newer Ujwalam-Setup-<version>.exe hidden, with the old
 // setup's arguments (--update --quiet --next-start --install-root <root>), as a child that dies with the studio. This
@@ -172,14 +173,28 @@ begin
   end;
 end;
 
-// Why this folder cannot be used, or '' when it can: never the old install's folder (it stays untouched), never a
-// folder that already holds other files (its data folder would be mixed with Ujwalam's, and an uninstall that deletes
-// settings would take it).
+// True when Dir is an install made by this installer: its uninstaller is there, or the uninstall key of this AppId
+// points at it.
+function OurInstallAt(const Dir: String): Boolean;
+var
+  Loc: String;
+begin
+  Result := FileExists(AddBackslash(Dir) + 'unins000.exe');
+  if (not Result) and RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-EBCD-485F-80F5-D54947A72EB1}_is1', 'InstallLocation', Loc) then
+    Result := (Loc <> '') and SamePath(Loc, Dir);
+end;
+
+// Why this folder cannot be used, or '' when it can: never the old setup's folder %LOCALAPPDATA%\Ujwalam or anything
+// inside it, whatever it holds (it stays untouched); never another Ujwalam install (a current.txt) that this
+// installer did not make; never a folder that already holds other files (its data folder would be mixed with
+// Ujwalam's, and an uninstall that deletes settings would take it).
 function FolderProblem(const Dir: String): String;
 begin
   Result := '';
-  if OldInstallFound and (SamePath(Dir, OldRoot) or IsInside(Dir, OldRoot)) then
-    Result := 'This folder holds your old Ujwalam install, which Setup leaves as it is. Please pick another folder, for example ' + ExpandConstant('{localappdata}\Programs\Ujwalam') + '.'
+  if SamePath(Dir, OldRoot) or IsInside(Dir, OldRoot) then
+    Result := 'This is the folder of the old Ujwalam setup, which this Setup leaves as it is. Please pick another folder, for example ' + ExpandConstant('{localappdata}\Programs\Ujwalam') + '.'
+  else if DirExists(Dir) and FileExists(AddBackslash(Dir) + 'current.txt') and (not OurInstallAt(Dir)) then
+    Result := 'This folder holds a Ujwalam that was not installed by this Setup. Please pick an empty folder or a new one (Setup makes it for you).'
   else if DirExists(Dir) and (not FileExists(AddBackslash(Dir) + 'current.txt')) and (not FolderIsEmpty(Dir)) then
     Result := 'This folder already has other files in it. Please pick an empty folder or a new one (Setup makes it for you).';
 end;
@@ -219,39 +234,79 @@ begin
 end;
 
 // Process ids (space separated) of programs running from inside Root, by path; '?' when the list cannot be read.
+// Never this Setup itself or a process it was started from (its parent chain): a Setup inside Root, or the studio
+// server that started the update, must not be closed under Setup's feet (review M1). A parent counts only when it
+// started before its child (a process id can be reused).
 function ProcessesUnder(const Root: String): String;
 var
   Locator, Svc, Items, Item: Variant;
-  I, Pid: Integer;
-  Exe, R: String;
+  I, J, N, Pid, Cur, Steps: Integer;
+  Exe, R, Skip: String;
+  Pids, Parents: array of Integer;
+  Paths, Started: array of String;
 begin
   Result := '';
   R := Lowercase(AddBackslash(Root));
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Svc := Locator.ConnectServer('.', 'root\CIMV2');
-    Items := Svc.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process');
-    for I := 0 to Items.Count - 1 do
+    Items := Svc.ExecQuery('SELECT ProcessId, ParentProcessId, ExecutablePath, CreationDate FROM Win32_Process');
+    N := Items.Count;
+    SetArrayLength(Pids, N);
+    SetArrayLength(Parents, N);
+    SetArrayLength(Paths, N);
+    SetArrayLength(Started, N);
+    for I := 0 to N - 1 do
     begin
       Item := Items.ItemIndex(I);
+      Pids[I] := Item.ProcessId;
+      Parents[I] := Item.ParentProcessId;
+      Paths[I] := '';
+      Started[I] := '';
       if not VarIsNull(Item.ExecutablePath) then
       begin
         Exe := Item.ExecutablePath;
-        Exe := Lowercase(Exe);
-        if Pos(R, Exe) = 1 then
-        begin
-          Pid := Item.ProcessId;
-          Result := Result + IntToStr(Pid) + ' ';
-        end;
+        Paths[I] := Lowercase(Exe);
+      end;
+      if not VarIsNull(Item.CreationDate) then
+      begin
+        Exe := Item.CreationDate;
+        Started[I] := Exe;
       end;
     end;
+    // This Setup and its parent chain.
+    Cur := GetCurrentProcessId;
+    Skip := ' ' + IntToStr(Cur) + ' ';
+    Steps := 0;
+    while Steps < 16 do
+    begin
+      Steps := Steps + 1;
+      I := 0;
+      while (I < N) and (Pids[I] <> Cur) do
+        I := I + 1;
+      if (I >= N) or (Parents[I] = 0) or (Pos(' ' + IntToStr(Parents[I]) + ' ', Skip) > 0) then
+        Break;
+      Pid := Parents[I];
+      J := 0;
+      while (J < N) and (Pids[J] <> Pid) do
+        J := J + 1;
+      // Gone, or a newer process that got the parent's id: the chain ends here.
+      if (J >= N) or (Started[J] = '') or (Started[I] = '') or (CompareStr(Started[J], Started[I]) > 0) then
+        Break;
+      Skip := Skip + IntToStr(Pid) + ' ';
+      Cur := Pid;
+    end;
+    for I := 0 to N - 1 do
+      if (Paths[I] <> '') and (Pos(R, Paths[I]) = 1) and (Pos(' ' + IntToStr(Pids[I]) + ' ', Skip) = 0) then
+        Result := Result + IntToStr(Pids[I]) + ' ';
   except
     Result := '?';
   end;
 end;
 
 // Ends every program running from Root: a polite close first (like clicking the window's X), then, after 30 s, a
-// forced stop. True when none is left.
+// forced stop of each listed process by its own id (no /T: a tree kill could reach this Setup when it was started by
+// one of them, review M1). True when none is left; False also when the process list cannot be read any more.
 function CloseUnder(const Root: String): Boolean;
 var
   Pids, Pid: String;
@@ -260,14 +315,14 @@ begin
   Pids := ProcessesUnder(Root);
   for I := 1 to 2 do
   begin
-    while Pids <> '' do
+    while (Pids <> '') and (Pids <> '?') do
     begin
       Pid := Copy(Pids, 1, Pos(' ', Pids) - 1);
       Delete(Pids, 1, Pos(' ', Pids));
       if I = 1 then
         Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + Pid, '', SW_HIDE, ewWaitUntilTerminated, Rc)
       else
-        Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /PID ' + Pid, '', SW_HIDE, ewWaitUntilTerminated, Rc);
+        Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /PID ' + Pid, '', SW_HIDE, ewWaitUntilTerminated, Rc);
     end;
     Rc := 0;
     repeat
@@ -278,19 +333,27 @@ begin
     if (Pids = '') or (Pids = '?') then
       Break;
   end;
-  Result := (Pids = '') or (Pids = '?');
+  Result := (Pids = '');
 end;
 
 // Ujwalam open in Root: close it (silent with /CLOSEAPPLICATIONS: at once; otherwise after the user's OK). '' when
-// it is closed or was not open, else the message that stops Setup.
+// it is closed or was not open, else the message that stops Setup. When Windows' process list cannot be read, Setup
+// cannot tell and stops (review LOW 2); a folder that does not exist has nothing running from it.
 function EnsureClosed(const Root, What: String): String;
 var
   Pids: String;
 begin
   Result := '';
-  Pids := ProcessesUnder(Root);
-  if (Pids = '') or (Pids = '?') then
+  if not DirExists(Root) then
     Exit;
+  Pids := ProcessesUnder(Root);
+  if Pids = '' then
+    Exit;
+  if Pids = '?' then
+  begin
+    Result := 'Setup cannot tell whether ' + What + ' is open (the Windows list of running programs could not be read). Close it if it is open, restart the PC if this repeats, then run Setup again. Nothing was changed.';
+    Exit;
+  end;
   if WizardSilent then
   begin
     if not HasParam('/CLOSEAPPLICATIONS') then
@@ -333,7 +396,8 @@ begin
   Ver := App + '\{#VersionDir}';
   Node := Ver + '\runtime\node\node.exe';
   Params := AddQuotes(Ver + '\tools\package\inno-post.mjs') + ' --root ' + AddQuotes(App) + ' --version {#VersionDir}'
-    + ' --source ' + AddQuotes(RemoveBackslashUnlessRoot(ExpandConstant('{src}')));
+    + ' --source ' + AddQuotes(RemoveBackslashUnlessRoot(ExpandConstant('{src}')))
+    + ' --setup ' + AddQuotes(ExpandConstant('{srcexe}'));
   if CopyWanted then
   begin
     Params := Params + ' --copy-from ' + AddQuotes(OldRoot);
@@ -356,6 +420,53 @@ end;
 
 // ---- uninstall ----
 
+// Deletes the folder Dir and what is in it, but never follows a link: a junction or symbolic link inside is removed
+// as a link (its target, which may be outside the folder, is not touched; review LOW 7).
+procedure DeleteTreeNoLinks(const Dir: String);
+var
+  F: TFindRec;
+  P: String;
+begin
+  // Dir itself a link: remove the link only.
+  if FindFirst(RemoveBackslashUnlessRoot(Dir), F) then
+  begin
+    try
+      if (F.Attributes and $400) <> 0 then
+      begin
+        RemoveDir(Dir);
+        Exit;
+      end;
+    finally
+      FindClose(F);
+    end;
+  end;
+  if FindFirst(AddBackslash(Dir) + '*', F) then
+  begin
+    try
+      repeat
+        if (F.Name <> '.') and (F.Name <> '..') then
+        begin
+          P := AddBackslash(Dir) + F.Name;
+          if (F.Attributes and $400) <> 0 then // FILE_ATTRIBUTE_REPARSE_POINT: the link only
+          begin
+            if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+              RemoveDir(P)
+            else
+              DeleteFile(P);
+          end
+          else if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+            DeleteTreeNoLinks(P)
+          else
+            DeleteFile(P);
+        end;
+      until not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+  end;
+  RemoveDir(Dir);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   App: String;
@@ -377,14 +488,14 @@ begin
       try
         repeat
           if ((F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and (F.Name <> '.') and (F.Name <> '..') and FileExists(App + '\' + F.Name + '\release.json') then
-            DelTree(App + '\' + F.Name, True, True, True);
+            DeleteTreeNoLinks(App + '\' + F.Name);
         until not FindNext(F);
       finally
         FindClose(F);
       end;
     end;
     if DeleteData then
-      DelTree(App + '\data', True, True, True);
+      DeleteTreeNoLinks(App + '\data');
     RemoveDir(App);
   end;
 end;

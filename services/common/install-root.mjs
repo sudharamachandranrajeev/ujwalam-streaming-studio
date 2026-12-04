@@ -53,10 +53,25 @@ export function parseRegInstallLocation(text) {
   return path.isAbsolute(p) ? path.resolve(p) : null;
 }
 
+/**
+ * The PowerShell that prints InstallLocation in reg.exe's line format, as UTF-8 (pure; tested). reg.exe prints in the
+ * console code page, which loses letters outside it (a folder such as C:\Müller\Ujwalam; review LOW 3).
+ */
+export function regScript(key = UNINSTALL_KEY) {
+  const ps = `Registry::${key.replace(/^HKCU\\/, 'HKEY_CURRENT_USER\\')}`.replace(/'/g, "''");
+  return `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $v = (Get-ItemProperty -LiteralPath '${ps}' -Name InstallLocation -ErrorAction Stop).InstallLocation; [Console]::Out.Write('    InstallLocation    REG_SZ    ' + $v + [char]10)`;
+}
+
+/** Runs a PowerShell command hidden and returns its UTF-8 output, or null when it fails. */
+export function runPowerShell(script, { timeout = 15000 } = {}) {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { encoding: 'utf8', windowsHide: true, timeout });
+  return r.status === 0 && !r.error ? r.stdout : null;
+}
+
 function regQuery() {
   if (process.platform !== 'win32') return null;
-  const r = spawnSync('reg.exe', ['query', UNINSTALL_KEY, '/v', 'InstallLocation'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-  return r.status === 0 && !r.error ? r.stdout : null;
+  return runPowerShell(regScript());
 }
 
 /** The root the Inno installer recorded (read only), or null when there is none. */

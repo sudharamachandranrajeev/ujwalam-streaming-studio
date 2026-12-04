@@ -9,11 +9,12 @@
 //   "1.0.2+1": --version 1.0.2+1 --version-dir 1.0.2 --num-version 1.0.2.1, the Sandbox upgrade check)
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseVersion } from '../../services/common/version.mjs';
+import { BUILD_MARKER } from './inno-post.mjs';
 import { pruneSetups, setupName } from './single-setup.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -70,7 +71,26 @@ export async function buildInnoSetup({ stage, version, versionDir, outDir, name,
   const seconds = (Date.now() - t0) / 1000;
   log(`wrote ${file} (${(bytes / 1048576).toFixed(1)} MiB, sha256 ${sha}, ${seconds.toFixed(0)} s)`);
   const deleted = prune ? pruneSetups(outDir, { log }) : [];
+  writeBuildMarker(outDir);
   return { file, bytes, sha256: sha, deleted, seconds };
+}
+
+/**
+ * Writes outDir\ujwalam-build.json naming every Ujwalam-Setup-*.exe there with the SHA-256 of its .sha256 file (both
+ * written by this build). The installer sets the studio's update folder only to a folder with this marker
+ * (inno-post.mjs notBuildFolder). Returns the marker's content.
+ */
+export function writeBuildMarker(outDir) {
+  const setups = {};
+  for (const n of readdirSync(outDir).filter((x) => /^Ujwalam-Setup-.+\.exe$/i.test(x)).sort()) {
+    try {
+      const sha = readFileSync(path.join(outDir, `${n}.sha256`), 'utf8').trim().slice(0, 64).toLowerCase();
+      if (/^[0-9a-f]{64}$/.test(sha)) setups[n] = sha;
+    } catch { /* no checksum: not listed */ }
+  }
+  const m = { note: 'Ujwalam build folder (tools/package/inno-setup.mjs): setups built here and their SHA-256', setups };
+  writeFileSync(path.join(outDir, BUILD_MARKER), `${JSON.stringify(m, null, 2)}\n`);
+  return m;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

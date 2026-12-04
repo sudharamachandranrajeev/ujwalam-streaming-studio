@@ -2,7 +2,7 @@
 // After-install step of the Inno Setup installer (tools/package/ujwalam.iss, 2026-12-04). Setup copies the files, then
 // runs this with the build's own Node.js (hidden window):
 //   node <root>\<version>\tools\package\inno-post.mjs --root <root> --version <version> [--source <dir>]
-//                                                     [--copy-from <old root>]
+//                                                     [--setup <setup exe>] [--copy-from <old root>]
 // In order, each step logged to <root>\install.log:
 //   1. copy settings (only with --copy-from, and only when <root>\data does not exist yet): <old root>\data is copied
 //      into <root>\data, files only, links never followed; the old folder is only read. Paths in data\ujwalam.json that
@@ -11,10 +11,15 @@
 //   2. current.txt names <version>; the version it replaces is kept and named in previous.txt.
 //   3. older version folders (a version name with release.json in it) other than these two are removed.
 //   4. data\ujwalam.json "updateFolder" = --source (the folder Setup ran from), where the studio looks for newer setups
-//      ("Update available"), unless that folder is inside the install root.
+//      ("Update available"), only when that folder is a build folder of this project: it holds ujwalam-build.json
+//      (BUILD_MARKER, written by inno-setup.mjs next to the setups it builds) and that file names --setup (the exe
+//      that runs) with its SHA-256. A setup run from anywhere else (Downloads, a USB stick) leaves updateFolder as it
+//      was: otherwise any Ujwalam-Setup-<higher>.exe with a .sha256 dropped there would be offered for one-click
+//      install (review M2, 2026-12-04). Never a folder inside the install root.
 // Exit 0 = done; 2 = bad arguments; 3 = the version folder is incomplete; 4 = the copy failed (nothing else changed);
 // 5 = current.txt could not be written. A failed prune or updateFolder is logged and is not an error.
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseVersion } from '../../services/common/version.mjs';
@@ -28,7 +33,7 @@ export function parseArgs(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (!['--root', '--version', '--source', '--copy-from'].includes(k) || argv[i + 1] === undefined) throw new Error(`bad argument ${k}`);
+    if (!['--root', '--version', '--source', '--setup', '--copy-from'].includes(k) || argv[i + 1] === undefined) throw new Error(`bad argument ${k}`);
     o[k.slice(2)] = argv[++i];
   }
   if (!o.root || !o.version) throw new Error('--root and --version are needed');
@@ -75,6 +80,34 @@ export function repointConfig(cfg, oldData, newData) {
 
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8').replace(/^﻿/, '')); } catch { return null; } };
 const writeJson = (f, v) => { const t = `${f}.new`; writeFileSync(t, `${JSON.stringify(v, null, 2)}\n`); renameSync(t, f); };
+
+/** The build marker inno-setup.mjs writes next to the setups it builds: { setups: { "<exe name>": "<sha256>" } }. */
+export const BUILD_MARKER = 'ujwalam-build.json';
+
+function sha256File(file) {
+  const h = createHash('sha256');
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1 << 20);
+    for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n));
+  } finally { closeSync(fd); }
+  return h.digest('hex');
+}
+
+/**
+ * Why folder src is not a build folder for setup (the exe that runs), or null when it is: setup sits in src, and
+ * src\ujwalam-build.json names setup's file name with setup's SHA-256.
+ */
+export function notBuildFolder(src, setup, { hash = sha256File } = {}) {
+  if (!setup) return 'Setup did not name its own file';
+  if (path.resolve(path.dirname(setup)).toLowerCase() !== path.resolve(src).toLowerCase()) return 'Setup is not in that folder';
+  const m = readJson(path.join(src, BUILD_MARKER));
+  const want = m && typeof m.setups === 'object' && m.setups ? m.setups[path.basename(setup)] : null;
+  if (typeof want !== 'string' || !/^[0-9a-f]{64}$/i.test(want)) return `no ${BUILD_MARKER} naming ${path.basename(setup)} (not a build folder)`;
+  let got;
+  try { got = hash(setup); } catch (e) { return `Setup could not be read (${e.code ?? e.message})`; }
+  return got.toLowerCase() === want.toLowerCase() ? null : `${BUILD_MARKER} names another ${path.basename(setup)} (checksum differs)`;
+}
 
 /** The version folders in root (a version name holding release.json). */
 export function versionFolders(root) {
@@ -135,7 +168,8 @@ export function postInstall(o, log = () => {}) {
   // 4. update folder
   if (o.source) {
     const src = path.resolve(o.source);
-    if (inside(src, root)) log('updateFolder not set: Setup ran from inside the install folder');
+    const why = inside(src, root) ? 'Setup ran from inside the install folder' : notBuildFolder(src, o.setup);
+    if (why) log(`updateFolder not changed: ${why}`);
     else {
       try {
         mkdirSync(data, { recursive: true });

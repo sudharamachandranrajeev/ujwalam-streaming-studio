@@ -13,14 +13,18 @@
 //      "Update available" starts it (hidden, --update --quiet --next-start --install-root): exit 15 at once, nothing changed
 //   c  with Ujwalam running, the "1.0.2+1" test installer updates the same folder the way the studio's "Update
 //      available" button does (/SILENT /CLOSEAPPLICATIONS /STARTAFTER ...): settings kept, Ujwalam open again
+//   g  the same update started by the installed build's own setup-update.mjs, from a node.exe inside the install folder
+//      (studio-update-sim.mjs, the studio's POST): the setup is that node's child and must not close or kill itself
 //   d2 uninstall with /DELETEDATA: the folder is gone; the old install is still unchanged
 //   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE --old FILE [--out DIR] [--timeout-min 75] [--keep-open]
 // The three setups are hard-linked (same drive) or copied into one folder the Sandbox reads; the out folder (under
 // C:\AI\Claude\_data\Ujwalam\scratch) is the only one it can write. Exit 0 only when every scenario passed.
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILD_MARKER } from '../inno-post.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..', '..');
@@ -43,6 +47,7 @@ export function innoWsb({ distDir, harnessDir, outDir, names, keepOpen }) {
     '  </MappedFolders>', `  <LogonCommand><Command>${xml(cmd)}</Command></LogonCommand>`, '</Configuration>', ''].join('\n');
 }
 
+const sha256 = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
 const place = (src, dir) => {
   const dst = path.join(dir, path.basename(src));
   if (existsSync(dst)) return dst;
@@ -72,6 +77,9 @@ async function main() {
   if (readdirSync(outDir).length) throw new Error(`out folder not empty: ${outDir}`);
   const names = {};
   for (const k of ['new', 'plus1', 'old']) names[k] = path.basename(place(path.resolve(a[k]), distDir));
+  // The dist folder is a build folder of the new setup (the marker the build writes next to it), so install a sets it
+  // as the update folder; a setup run from any other folder must not (review M2).
+  writeFileSync(path.join(distDir, BUILD_MARKER), JSON.stringify({ setups: { [names.new]: sha256(path.join(distDir, names.new)) } }, null, 2));
   const wsb = path.join(SCRATCH, `sandbox-inno-${stamp}.wsb`);
   writeFileSync(wsb, innoWsb({ distDir, harnessDir: HERE, outDir, names, keepOpen: a['keep-open'] === true }));
   console.log(`[inno-sandbox] ${JSON.stringify(names)} -> ${outDir}`);
