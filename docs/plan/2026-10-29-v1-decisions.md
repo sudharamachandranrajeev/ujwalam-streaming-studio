@@ -4008,3 +4008,31 @@ leaves no stale files. Replaces the 1.0.2/1.0.3 layout (`<root>\<version>\`, `cu
 8. Unchanged: the zip + `Install-Ujwalam.ps1` path still uses version folders under `%LOCALAPPDATA%\Ujwalam`.
 
 Release 1.0.4 (build 61). Evidence: `docs/evidence/2026-12-04-inno-installer.md` (section D481).
+
+## D482 — Folder page always shown; old version folders removed file by file (2026-12-04)
+
+User 2026-12-04, after installing 1.0.4 over 1.0.3: (a) Setup picked the install folder without asking; (b) the
+1.0.3 folder (1.1 GB) was left, `install.log`: "old version folder 1.0.3 kept whole: a file in it is in use". No
+process had a file open after Setup; a directory handle (an Explorer window or a shell in the folder) blocked the
+rename of the folder while every file could be deleted.
+
+1. `tools/package/ujwalam.iss`: `DisableDirPage=no` (was `auto`, which skips the page when the AppId is installed).
+   The folder page always shows; `UsePreviousAppDir=yes` prefills it with the folder of the install there now. Every
+   folder check stays (`FolderProblem`: the old `%LOCALAPPDATA%\Ujwalam` root refused, another Ujwalam refused, a
+   folder with other files refused). Page text: "To update Ujwalam, keep the folder shown here." Silent runs show no
+   pages: the studio's "Update available" (`/SILENT ... /DIR=<root>`, `services/studio-ui/setup-update.mjs`) and the
+   Sandbox scenarios (`/VERYSILENT` or `/SILENT` with `/DIR=`) are unchanged; Sandbox b (the wizard) types its folder
+   on the folder page, which is now always there.
+2. `tools/package/inno-post.mjs`: when the rename of a version folder to `.setup-old-<version>` still fails after its
+   retries, the folder is deleted file by file (`emptyInPlace`): `release.json` last and only when everything else
+   went (a partial result is still a version folder), links and junctions removed as links and never followed, a
+   read-only file made writable first, then the emptied folders removed. `install.log` says how much was freed and
+   what is left. An empty version-named folder left that way (a window still has it open) is removed by the next run
+   (rmdir, only when empty).
+3. `services/studio-ui/storage.mjs`, Settings > Storage "Old app versions" in a one-folder install: offers the
+   leftovers only: a version-pattern folder directly in the install root that holds `release.json` or is empty, and
+   `.setup-old-<version>`. Never anything else, never `program\` or `data\`; links refused as before. The automatic
+   tidy (`limits.auto.versions`) removes them off air at each run. `.setup-old-<version>` is no longer also counted
+   under "Setup leftovers" there.
+
+Evidence: `docs/evidence/2026-12-04-inno-installer.md` (section D482).
