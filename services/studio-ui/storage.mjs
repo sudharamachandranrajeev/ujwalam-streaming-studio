@@ -15,8 +15,8 @@
 //                  labelling list and nothing in it changed for runs.minAgeDays. A run with no known reels is kept.
 //   intermediates  attempt-* and tmp* folders and *.part files inside the run folders, older than minAgeHours.
 //   packages       <dataDir>\posting\packages: post copies already uploaded to YouTube (ledger status uploaded) more
-//                  than afterDays ago, publish time passed, nothing queued for them, and posted on Instagram when the
-//                  Instagram queue is in use.
+//                  than afterDays ago (0: at once, user 2026-12-04; a scheduled upload counts), nothing queued for
+//                  them, and posted on Instagram when the Instagram queue is in use.
 //   versions       <install root>\<X.Y.Z> or <X.Y.Z-alpha.N>: app versions other than the running one, current.txt's and
 //                  previous.txt's (the rollback one). Only with a real install (current.txt beside the running version).
 //   setup          <install root>\.setup-* and .staging-*: installer unpack folders older than minAgeHours.
@@ -64,9 +64,9 @@ const IN_USE = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
 const DAY = 86_400_000; const HOUR = 3_600_000;
 
 export const CATEGORIES = Object.freeze([
-  { id: 'runs', name: 'Clip work folders', what: 'The clip maker\'s working folders: its own copy of every reel it made, with notes about the stream.', safe: 'Folders whose reels are all posted or deleted and that have not changed for a week. Reels still waiting, kept for labelling or not posted yet stay.' },
+  { id: 'runs', name: 'Clip work folders', what: 'The clip maker\'s working folders: its own copy of every reel it made, with notes about the stream.', safe: 'Folders whose reels are all posted or deleted. Folders with a reel still waiting, kept for labelling or not posted yet stay. Cleared by themselves too.' },
   { id: 'intermediates', name: 'Unfinished render files', what: 'Half-made videos and failed attempts the clip maker left behind.', safe: 'All of them, once no clip job is running. Nothing finished is in here.' },
-  { id: 'packages', name: 'Uploaded post copies', what: 'The copy of each video made for posting. Once it is on YouTube the copy is not needed.', safe: 'Copies uploaded more than a week ago that are not waiting for Instagram or any other post.' },
+  { id: 'packages', name: 'Uploaded post copies', what: 'The copy of each video made for posting. Once it is on YouTube the copy is not needed.', safe: 'Copies already on YouTube (scheduled ones too) that are not waiting for Instagram or any other post. Cleared by themselves too.' },
   { id: 'versions', name: 'Old app versions', what: 'Earlier versions of Ujwalam kept after updates.', safe: 'Every version except the one running and the one before it (kept so you can go back).' },
   { id: 'setup', name: 'Setup leftovers', what: 'Folders the installer unpacked and did not clean up.', safe: 'All of them that are older than a day.' },
   { id: 'logs', name: 'Old logs', what: 'Diary files Ujwalam writes while it runs, used to find problems.', safe: 'Logs older than two weeks.' },
@@ -101,7 +101,7 @@ export function loadLimits(file = LIMITS_FILE) {
     setupMinAgeHours: g('setupLeftovers', 'minAgeHours', 24), keepPrevious: Math.max(1, Math.floor(g('versions', 'keepPrevious', 1))),
     caches: Array.isArray(j.caches) ? j.caches.filter((c) => typeof c === 'string' && c && !c.includes('..') && !path.isAbsolute(c)) : [],
     staleMs: g('scan', 'staleMinutes', 30) * 60_000, yieldEvery: Math.max(10, Math.floor(g('scan', 'yieldEvery', 200))),
-    auto: { intermediates: j?.auto?.intermediates !== false, packages: j?.auto?.packages !== false, versions: j?.auto?.versions !== false },
+    auto: { intermediates: j?.auto?.intermediates !== false, runs: j?.auto?.runs === true, packages: j?.auto?.packages !== false, versions: j?.auto?.versions !== false },
   };
 }
 
@@ -187,7 +187,7 @@ export async function planCategory(id, ctx) {
   const { roots, limits: L, nowMs } = ctx;
   const items = [];
   const add = async (p, root, kind, reason) => { const m = await measure(p, L.yieldEvery); items.push({ path: p, root, kind, ...m, ...(kind === 'file' ? { id: fileId(p) } : {}), reason }); return items[items.length - 1]; };
-  const age = (it, ms, why = 'recent') => { if (!it.reason && nowMs - it.newestMs < ms) it.reason = why; };
+  const age = (it, ms, why = 'recent') => { if (ms > 0 && !it.reason && nowMs - it.newestMs < ms) it.reason = why; }; // 0 = no wait
   const runsDir = path.join(roots.core, 'clips', 'runs');
   if (id === 'runs') {
     const pv = postingView(roots.core);
@@ -234,9 +234,9 @@ export async function planCategory(id, ctx) {
       const upAt = Date.parse(e.updatedAt ?? '');
       const reason = e.status !== 'uploaded' || typeof e.videoId !== 'string' ? 'not-uploaded'
         : pv.pendingIds.has(qId(e)) ? 'queued'
-          : typeof e.publishAt === 'string' && !(Date.parse(e.publishAt) <= nowMs) ? 'not-published-yet'
-            : pv.igUsed && !pv.igDone.has(qId(e)) ? 'instagram-not-posted'
-              : !(nowMs - upAt >= L.packagesAfterDays * DAY) ? 'recent' : null;
+          // a scheduled (not yet public) upload is on YouTube already: its copy goes too (user 2026-12-04)
+          : pv.igUsed && !pv.igDone.has(qId(e)) ? 'instagram-not-posted'
+            : !(nowMs - upAt >= L.packagesAfterDays * DAY) ? 'recent' : null;
       await add(dir, pv.pkgRoot, 'dir', reason);
     }
   } else if (id === 'versions' || id === 'setup') {
@@ -412,14 +412,15 @@ export function createStorage(opts) {
     } finally { clearing = false; }
   }
 
-  /** ST3: the automatic tidy (flag storage-auto-tidy). After a clip job and at start-up, off air: intermediates,
-   *  uploaded packages past afterDays, and old versions once an update has started (current.txt changed since the last
+  /** ST3: the automatic tidy (flag storage-auto-tidy). After a clip job, at start-up and on the studio's timer, off
+   *  air: intermediates, run folders whose posts are all out (auto.runs, no clip job), uploaded packages past afterDays, and old versions once an update has started (current.txt changed since the last
    *  tidy and the running version is it). -> { ran, results }. */
   async function autoTidy(why = 'start-up') {
     if (opts.flagOn && opts.flagOn() !== true) return { ran: false, why: 'flag-off' };
     if (await onAir()) return { ran: false, why: 'live' };
     const results = {};
     if (limits.auto.intermediates && !clipBusy()) results.intermediates = (await clear('intermediates', { auto: true }))[1];
+    if (limits.auto.runs && !clipBusy()) results.runs = (await clear('runs', { auto: true }))[1];
     if (limits.auto.packages) results.packages = (await clear('packages', { auto: true }))[1];
     if (limits.auto.versions && roots.install) {
       const sf = path.join(roots.core, 'storage', TIDY_STATE);

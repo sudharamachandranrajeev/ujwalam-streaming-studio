@@ -165,7 +165,7 @@ Column {
         FeatureSwitch {
             box: sp.box; fid: "storage-auto-tidy"
             text: "Tidy storage automatically"
-            hint: "After each clip job and when Ujwalam starts, when you are not live: removes unfinished render files, post copies uploaded more than a week ago, and old app versions after an update. Changes when you click Save."
+            hint: "Every hour, after each clip job and when Ujwalam starts, when you are not live: removes unfinished render files, clip work folders and post copies once their posts are out, and old app versions after an update. Changes when you click Save."
         }
     }
 }

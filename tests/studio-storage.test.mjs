@@ -134,23 +134,26 @@ describe('storage manager (D469)', () => {
     assert.equal(cat(v, 'models').bytes, 9000);
     assert.equal(cat(v, 'models').clearable, false);
     assert.equal(cat(v, 'models').removable.bytes, 0);
-    assert.equal(cat(v, 'runs').removable.count, 1, 'only the posted, old, unlabelled run');
-    assert.deepEqual(cat(v, 'runs').kept, { 'reels-not-posted': 1, 'kept-for-labelling': 1, 'post-waiting': 1, recent: 1, 'reels-unknown': 1 });
-    assert.deepEqual(cat(v, 'packages').kept, { 'not-published-yet': 1, 'instagram-not-posted': 1, recent: 1, 'not-uploaded': 1 });
+    // user 2026-12-04: gone as soon as every post is out (no week's wait; a scheduled upload is on YouTube already)
+    assert.equal(cat(v, 'runs').removable.count, 2, 'the posted, unlabelled runs, the fresh one too');
+    assert.deepEqual(cat(v, 'runs').kept, { 'reels-not-posted': 1, 'kept-for-labelling': 1, 'post-waiting': 1, 'reels-unknown': 1 });
+    assert.deepEqual(cat(v, 'packages').kept, { 'instagram-not-posted': 1, 'not-uploaded': 1 });
   });
 
   test('ST2: one click per category removes only what is safe, logs it and says "Freed"', async () => {
     const w = world(); const s = storage(w);
     await s.scan();
     const [c1, r1] = await s.clear('runs');
-    assert.equal(c1, 200); assert.equal(r1.removed, 1);
+    assert.equal(c1, 200); assert.equal(r1.removed, 2);
     assert.equal(existsSync(path.join(w.runs, 'run-posted')), false);
-    for (const k of ['run-open', 'run-label', 'run-queued', 'run-fresh', 'run-noreels']) assert.ok(existsSync(path.join(w.runs, k)), k);
+    assert.equal(existsSync(path.join(w.runs, 'run-fresh')), false);
+    for (const k of ['run-open', 'run-label', 'run-queued', 'run-noreels']) assert.ok(existsSync(path.join(w.runs, k)), k);
     assert.ok(existsSync(path.join(w.outside, 'precious.mp4')), 'never through a junction');
     assert.match(r1.message, /^Freed /);
     const [, r2] = await s.clear('packages');
-    assert.equal(r2.removed, 1); assert.equal(existsSync(w.L.done.dir), false);
-    for (const k of ['future', 'igWait', 'recent', 'draft']) assert.ok(existsSync(w.L[k].dir), k);
+    assert.equal(r2.removed, 3);
+    for (const k of ['done', 'future', 'recent']) assert.equal(existsSync(w.L[k].dir), false, k);
+    for (const k of ['igWait', 'draft']) assert.ok(existsSync(w.L[k].dir), k);
     const [, r3] = await s.clear('versions');
     assert.equal(r3.removed, 2);
     assert.deepEqual(readdirSync(w.inst).filter((n) => n.startsWith('0.')).sort(), ['0.1.0-alpha.54', '0.1.0-alpha.55']);
@@ -192,7 +195,7 @@ describe('storage manager (D469)', () => {
     await s.scan();
     put(path.join(w.runs, 'run-posted', 'render.json'), 150);
     const [, r] = await s.clear('runs');
-    assert.equal(r.removed, 0); assert.equal(r.kept['changed-since-scan'], 1);
+    assert.equal(r.removed, 1, 'only run-fresh'); assert.equal(r.kept['changed-since-scan'], 1);
     assert.ok(existsSync(path.join(w.runs, 'run-posted', 'render.json')));
   });
 
@@ -213,13 +216,18 @@ describe('storage manager (D469)', () => {
     const w = world();
     assert.deepEqual((await storage(w, { flagOn: () => false }).autoTidy('start-up')), { ran: false, why: 'flag-off' });
     assert.equal((await storage(w, { liveNow: () => true }).autoTidy('start-up')).ran, false);
+    const wb = world();
+    const busy = await storage(wb, { clipBusy: () => true }).autoTidy('timer');
+    assert.equal(busy.results.runs, undefined, 'a clip job running or waiting: run folders stay');
+    assert.ok(existsSync(path.join(wb.runs, 'run-posted', 'render.json')));
     const s = storage(w);
     const r = await s.autoTidy('start-up');
     assert.equal(r.ran, true);
     assert.equal(r.results.intermediates.removed, 3);
-    assert.equal(r.results.packages.removed, 1);
+    assert.equal(r.results.runs.removed, 2, 'run folders whose posts are all out go at once (user 2026-12-04)');
+    assert.equal(r.results.packages.removed, 3);
     assert.equal(r.results.versions, undefined, 'first start: only the version is noted');
-    assert.ok(existsSync(path.join(w.runs, 'run-posted', 'render.json')), 'run folders only on a click');
+    for (const k of ['run-open', 'run-label', 'run-queued', 'run-noreels']) assert.ok(existsSync(path.join(w.runs, k)), k);
     assert.ok(existsSync(path.join(w.inst, '0.1.0-alpha.52')) && existsSync(path.join(w.inst, '.setup-1234-abcdef')));
     assert.ok(existsSync(path.join(w.core, 'logs', 'studio-2026-10-01.log')));
     // an update ran: the state names an older version, the running one is current
@@ -275,7 +283,7 @@ describe('storage manager (D469)', () => {
     const a = setup(true);
     const [, r] = await storage(a.w).clear('runs');
     assert.equal(existsSync(a.run), false, 'uploaded on YouTube and on Instagram: removed');
-    assert.equal(r.removed, 2);
+    assert.equal(r.removed, 3, 'run-posted, run-fresh and run-ledger');
     const b = setup(false);
     await storage(b.w).clear('runs');
     assert.equal(existsSync(b.run), true, 'not on Instagram yet: kept');

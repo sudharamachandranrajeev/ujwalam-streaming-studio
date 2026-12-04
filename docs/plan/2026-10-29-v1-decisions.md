@@ -3960,3 +3960,20 @@ effects, realistic smoke effects".
    under 0.04 (the checker counts a flash at 0.1).
 5. Flag `beatdrop-kill-fx` ON by default (requested feature), inline switch "BeatDrop sparks and smoke" on Settings >
    Clips. Evidence: `docs/evidence/2026-12-04-d479-beatdrop-particles-smoke.md`.
+
+## D480 — Post copies and clip work folders go as soon as their posts are out (2026-12-04)
+
+User 2026-12-04 (on 35 GB in the data folder): "these old files ... needs to be deleted as soon as they go to the
+corresponding platforms". Changes D469 rules 3, 4 and 6:
+
+1. `data/studio/storage.json`: `packages.afterDays` 7 -> 0, `runs.minAgeDays` 7 -> 0, `auto.runs` true. A wait of 0 means no
+   age check at all (`planCategory` `age`), so a clock ahead of the file times cannot keep an item.
+2. A post copy no longer waits for its publish time: a scheduled upload is on YouTube already. Still kept: not uploaded
+   (or no video id), queued, not done on Instagram while the Instagram queue is in use.
+3. The automatic tidy also clears run folders (only with no clip job running or waiting; the D469 run rule stands: every
+   reel posted, superseded or gone, no waiting post package of that run, not kept for labelling).
+4. The tidy also runs hourly from the studio (`launch.mjs` `STORAGE_TIDY_EVERY_MS`), off air only, besides after each clip
+   job and at start-up.
+
+On 2026-12-04 this frees nothing yet: all 115 remaining copies are approved but not uploaded (YouTube backlog on hold),
+and 27 run folders hold reels of them. Tests: `tests/studio-storage.test.mjs` 8/8.
