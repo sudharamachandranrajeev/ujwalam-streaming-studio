@@ -4079,5 +4079,25 @@ space"); the groups as proposed; each option with a clear explanation for the in
    setup in the install folder for it; "Repair this install" in the same setup does the job).
 7. Kept: exit 15 for the 1.0.1 updater's arguments, review M1/M2/M3 and LOW 1-7, the program-folder swap with
    rollback, the marker as the last file.
+8. Review of 2026-12-05 (independent Opus review: 2 high, 4 medium, 4 low), all fixed:
+   - High 1: a silent run never uses the earlier installs page, so `/DIR=` always wins.
+   - High 2: `core/clips` is split. The finished clips (day folders, `uploads.json`, status files) are a new group,
+     ticked. Only `core/clips/runs` is clip work. A group can name files whose paths must travel with it (`refs`).
+     The posting queue names `core/posting/ledger.json` `dir` (packageRun writes packages into
+     `runs/<run>/posts`), so a run folder a queued post uses comes with the queue. An uninstall that removes clip
+     work keeps it. The wizard says so under the list.
+   - Medium 3: "Start Ujwalam now" and `/STARTAFTER` need a good after-install step and no journal.
+     `run-installed.mjs` refuses to start (exit 16) while the journal exists. On resume, a target counts as the
+     importer's own only when its file id and creation time match the ones saved before its rename.
+   - Medium 4: each copy carries its source's change time. The source is deleted only when size and change time still
+     match; otherwise both are kept and logged.
+   - Medium 5: a path is repointed only when its item was brought, and a folder only when everything in it was.
+   - Medium 6: no `uninsdeletevalue`. The uninstall removes the Run value only when it starts this copy. When Windows
+     lists another copy, its uninstall entry and shortcuts are saved and put back.
+   - Low: a silent import has the space check; a silent run finishes a half-done move only with `/RESUME`;
+     forward-slash and `file://` forms are repointed in the same form; an old data folder that is a link or
+     junction is refused.
+   - The Sandbox check keeps the 1.0.3 and 1.0.1 setups in `scratchsandbox-setups` (no build prunes it) and uses
+     them when `--prev` / `--old` are not given.
 
 Evidence: `docs/evidence/2026-12-05-customised-installer.md`.

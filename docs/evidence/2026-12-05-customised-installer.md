@@ -70,6 +70,35 @@ Real build, `node tools/package/build-alpha.mjs --force --keep-staging` at below
 `Ujwalam-Setup-1.0.3.exe`, which the Sandbox migration scenario m needs as `--prev`: rebuild it from its commit, or
 take it from a backup, before the Sandbox run.
 
+## Review fixes (2026-12-05)
+
+An independent Opus review found 2 high, 4 medium and 4 low issues. All are fixed; the list is in D483 item 8
+(`docs/plan/2026-10-29-v1-decisions.md`).
+
+| Fix | Test |
+|---|---|
+| High 1: `/DIR=` wins in a silent run | `install-root`: ShouldSkipPage and NextButtonClick use `WizardSilent` (script check) |
+| High 2: finished clips ticked, run folders a queued post uses come along | `import-groups`: group of each clips path; pull in scan and import; uninstall keeps the used run |
+| Medium 3: no start while an import is half done; resume never claims a file it did not make | `package-alpha`: `run-installed.mjs` exits 16 with the journal; `import-groups`: a same-size file made at the target is a conflict; `install-root`: `Check: PostOk` |
+| Medium 4: delete only when size and change time still match | `import-groups`: a file changed after its copy is kept in both and logged |
+| Medium 5: repoint only what was brought | `import-groups`: `repointFilter` cases |
+| Medium 6: the uninstall of one copy keeps another copy's entry, shortcuts and Run value | `install-root`: script checks only (UNVERIFIED in use) |
+| Low a, b: silent space check, `/RESUME` | `install-root`: script checks only |
+| Low c: forward-slash and `file://` paths | `import-groups`: `repointConfig` keeps the form |
+| Low d: a junction data folder is refused | `import-groups`: `runImport` returns null, nothing copied |
+| Sandbox `--prev` pruned by the build | `sandbox-check`: `oldSetups` keeps and reuses the 1.0.3/1.0.1 setups |
+
+Targeted tests after the fixes: import-groups 16/16, install-root 23/23, sandbox-check 4/4, package-alpha 21/21,
+setup-installer 16/16, live-install 14/14. Lint: 0 findings.
+
+The Sandbox harness (`in-sandbox-inno.ps1`) now makes the new clips layout and a post ledger that names a run
+folder; scenarios i, j and l check the finished clips, the pulled run and the kept run. Not run (no Sandbox in this
+session). The 1.0.3 and 1.0.1 setups are in `C:AIClaude_dataUjwalamscratchsandbox-setups`.
+
+Rebuild after the fixes (off air, below-normal priority, the Inno compile ended with exit 0; its warnings are not in the build log): `out\dist\Ujwalam-Setup-1.0.5.exe`, 429,288,973 bytes, sha256
+`e912519a9894a225824a213303f7ac52593ff0338e544a40f3045270af83fea0`; zip sha256
+`b9c8a573511078f8a4dd99f84029a850c3957e055ea68c636b2b056e06138743`. Nothing was pruned.
+
 ## Not checked (UNVERIFIED)
 
 - Every page on screen: layout, the two-line tick-box captions in the group lists, the dark mode look.
@@ -78,6 +107,9 @@ take it from a backup, before the Sandbox run.
 - That a task added in 1.0.5 (`startmenu`) is ticked on a silent update from 1.0.3/1.0.4 (Inno's previous-tasks
   memory; Sandbox m and c check the Start menu shortcut).
 - All Sandbox scenarios (a, e, d1, r, m, b, f, g, c, d2, i, j, k, l).
+- Review fixes in use: that Inno deletes its own uninstall key before `usPostUninstall` (the other copy's entry is
+  written back then), the shortcut restore, the silent page skipping with an install already registered, the silent
+  space check, and the wizard note about pulled run folders.
 
 ## Known limits
 

@@ -31,9 +31,11 @@ the titles of the two new pages are from the script, UNVERIFIED on screen until 
      them.
    - **Copy (needs ... free)**: the old folder stays as it is.
    Below, one tick box per part of your data, with its size, what it is, and what happens if you leave it out:
-   settings and connections; scenes, layers and devices; recordings and live clips; projects, looks and music; the
-   posting queue; clip work folders (not ticked: they can be rebuilt and take much space); AI models; logs (not
-   ticked); and other files Setup does not know (ticked, so nothing is dropped). Stream keys are in Windows
+   settings and connections; scenes, layers and devices; recordings and live clips; projects, looks and music;
+   finished clips (the clips made for you, one folder per day); the posting queue; clip work folders (not ticked:
+   the working files of each clip run, which take much space); AI models; logs (not ticked); and other files Setup
+   does not know (ticked, so nothing is dropped). A queued post can use files in a clip work folder: then that run's
+   folder comes along with the posting queue, and a line under the list says so. Stream keys are in Windows
    Credential Manager; Setup does not touch them. Click **Next**.
 5. **Select Additional Tasks**: "Put a Ujwalam shortcut on the desktop", "Add Ujwalam and Ujwalam (practice) to the
    Start menu" (both ticked), "Start Ujwalam when Windows starts" (not ticked; going live still needs your Start
@@ -41,8 +43,8 @@ the titles of the two new pages are from the script, UNVERIFIED on screen until 
 6. **Ready to Install**: all your choices and the space needed. If the drive is too full, Setup says so and stays
    on this page. Click **Install**.
 7. **Installing**: closing Ujwalam, the program files, then your data item by item.
-8. **Completing the Ujwalam Setup Wizard**: "Start Ujwalam now" (ticked), "Open the install log", "Show what
-   changed". Click **Finish**.
+8. **Completing the Ujwalam Setup Wizard**: "Start Ujwalam now" (ticked; shown only when bringing the data over
+   finished), "Open the install log", "Show what changed". Click **Finish**.
 
 Every page but the first has **Back**; the wizard follows the Windows light or dark mode.
 
@@ -50,8 +52,10 @@ If Ujwalam is open, Setup asks before it closes it (**OK**), or stops (**Cancel*
 picked: the program in its `program` folder, your settings in its `data` folder.
 
 **When a move stops half way** (power cut, a file in use): nothing is lost. Each item is in the old folder, the new
-one, or both; `ujwalam-import.json` in the install folder lists them. Run the same Setup again and leave **Finish
-bringing the data over** ticked. A silent run finishes it too.
+one, or both; `ujwalam-import.json` in the install folder lists them. Until it is finished, Ujwalam does not start
+(it says why in its start log). Run the same Setup again and leave **Finish bringing the data over** ticked. A silent
+run finishes it only with `/RESUME`. A file changed after it was copied is kept in both folders (the install log
+lists it).
 
 **Setup from the command line** (for tests and scripts; Inno's own `/SILENT`, `/VERYSILENT`, `/DIR=`, `/TASKS=`,
 `/MERGETASKS=` work too). A silent run updates in place and brings nothing over unless asked:
@@ -64,12 +68,15 @@ bringing the data over** ticked. A silent run finishes it too.
 | `/NOCOPY` | Bring nothing over (the studio's update uses it) |
 | `/STARTUP` | Start Ujwalam when Windows starts (same as `/MERGETASKS="startup"`) |
 | `/REPAIR` | Note the run as a repair in `install.log` |
-| `/STARTAFTER` | Start Ujwalam when a silent install ends |
+| `/STARTAFTER` | Start Ujwalam when a silent install ends (not when bringing the data over is unfinished) |
+| `/RESUME` | Finish a data move or copy an earlier Setup stopped half way |
 | Uninstaller `/DELETEDATA` | Delete the whole `data` folder in a silent uninstall |
 | Uninstaller `/DELETEGROUPS=logs,clipwork` | Delete only those parts of `data` in a silent uninstall |
 
 Without `/IMPORTFROM` and `/NOCOPY`, a silent first install next to the old setup's folder copies its default parts
-(the 1.0.4 behaviour; the old folder is only read).
+(the 1.0.4 behaviour; the old folder is only read). In a silent run `/DIR=` always wins, also when Ujwalam is
+already installed elsewhere. A silent run that brings data over stops before installing when the drive has too little
+free space. An old `data` folder that is a link or junction is never followed: nothing is brought over from it.
 
 **Update.** Run the newer `Ujwalam-Setup-<version>.exe`. It installs into the same folder and replaces the program
 files in place: no files of the older version are left behind, and your `data` folder is kept. If a program file is

@@ -64,7 +64,7 @@ Ujwalam; you install nothing else.
    picked: the program in its `program` folder, your settings in its `data` folder.
    Already have Ujwalam? Setup finds it and asks: **Update this install**, **Install a fresh copy
    in another folder** or **Repair this install**. For a fresh copy, **What to bring over** lets
-   you tick each part of your data (settings, scenes, projects, posting queue, AI models and
+   you tick each part of your data (settings, scenes, projects, finished clips, posting queue, AI models and
    more) and choose **Move** (fast, no extra space) or **Copy** (the old folder stays as it is).
 3. **Start Ujwalam** from the **Ujwalam** shortcut (Start menu or desktop). The first start makes
    your profile file, `data\profile.local.json` in the install folder; it stays on your PC.
