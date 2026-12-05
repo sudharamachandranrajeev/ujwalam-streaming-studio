@@ -406,7 +406,10 @@ test('second review N5: an H rung with no B-frames (the clean rung has 2): the s
 test('second review N2: a start right after a stop is not held up by the pending switch\'s set-up probe; the switch is applied later', { timeout: 120_000 }, async () => {
   await configure();
   const waits = [];
-  console.log(`set-up probe: ${(await status()).probe?.durationMs} ms`);
+  const probeMs = (await status()).probe?.durationMs; // the whole set-up probe, measured now on this GPU
+  assert.equal(typeof probeMs, 'number', 'the configure probe was measured');
+  console.log(`set-up probe: ${probeMs} ms`);
+  const sweepFrom = Date.now();
   for (let delay = 0; delay <= 1200; delay += 100) {
     await c.call('record.start', {});
     await until(async () => (await sink('record-clean'))?.state === 'live', 'clean live');
@@ -424,18 +427,52 @@ test('second review N2: a start right after a stop is not held up by the pending
     await idle();
   }
   console.log(`H live after a start right after a stop (ms): ${waits.join(', ')}`);
-  // a start that meets a running probe waits for at most one probe encoder start and the forced stop and release of
-  // the started ones (their NVENC sessions must be free before H starts); the whole probe is about 1 s, and before
-  // the fix a start right after it waited 0.7-1.1 s more (2026-12-04)
-  assert.ok(waits.every((ms) => ms < 900), `no start waited for a whole set-up probe (${waits.join(', ')} ms)`);
-  const log = readdirSync(path.join(work, 'host-data', 'logs')).map((f) => readFileSync(path.join(work, 'host-data', 'logs', f), 'utf8')).join('');
-  const gave = (log.match(/set-up probe gave way to a waiting action/g) ?? []).length;
-  console.log(`set-up probes that gave way to a start: ${gave}`);
+  // A start that meets a running probe waits for at most one probe encoder start and the forced stop and release of
+  // the started ones (their NVENC sessions must be free before H starts), never for the probe's further encoder
+  // starts or its 300 ms hold. Checked from the host log, so the check holds at any GPU speed (D484):
+  const met = probeMeetings(sweepFrom).filter((p) => p.arrivals.length);
+  console.log(`set-up probes a start met: ${met.length}, gave way: ${met.filter((p) => p.gaveWay).length}; ` +
+    `probe encoders created: ${met.map((p) => `${p.created.length} of ${p.requested}`).join(', ')}`);
+  assert.ok(met.length >= 1, 'the sweep met a running set-up probe at least once (else this test proves nothing)');
+  for (const p of met) {
+    const a = Math.min(...p.arrivals);
+    assert.ok(p.gaveWay, `the probe a start met at +${Math.round(a - p.start)} ms gave way`);
+    // the encoder already in obs_output_start finishes; no further one is created (5 ms: the log's ms resolution)
+    const later = p.created.filter((t) => t > a + 5).map((t) => `+${Math.round(t - a)} ms`);
+    assert.deepEqual(later, [], 'no probe encoder created after the start came');
+  }
+  // ... and, in time, no start waited for a whole set-up probe: a start's extra wait over the run's typical start
+  // stays under the probe measured on this GPU in this run. The extra wait is one encoder start, the forced stop
+  // (libobs ends a replay buffer at its next packet, about 0.5 s after the first probe encoder starts) and the
+  // release, whose NVENC teardown took 38-109 ms on 2026-12-04 morning and 105-405 ms that evening; a fixed limit
+  // (900 ms until D484) failed with the GPU slower while the logic above worked (evidence 2026-12-05-n2-start-timing).
+  const typical = [...waits].sort((x, y) => x - y)[Math.floor(waits.length / 2)];
+  const extra = waits.map((ms) => ms - typical);
+  console.log(`typical start ${typical} ms; extra waits ${extra.join(', ')} ms against the ${probeMs} ms probe`);
+  assert.ok(extra.every((ms) => ms < probeMs), `no start waited for a whole set-up probe (${waits.join(', ')} ms; probe ${probeMs} ms)`);
   await until(async () => { const x = (await status()).clean; return x.state === 'ready' && !x.pending; }, 'the switch applied once idle', 20_000);
 });
 
 const hostLog = () => readdirSync(path.join(work, 'host-data', 'logs')).map((f) => readFileSync(path.join(work, 'host-data', 'logs', f), 'utf8')).join('');
 const gaveWay = () => (hostLog().match(/set-up probe gave way to a waiting action/g) ?? []).length;
+/** The NVENC set-up probes in the host log from `since` (ms, this machine's clock, as the log's): start (its audio
+ *  encoder created), the probe encoders' create times, done (its result line), requested, gaveWay, and the
+ *  record.start calls that arrived while it ran (arrival = the call's log time minus its duration). */
+function probeMeetings(since) {
+  const lines = hostLog().split(/\r?\n/).map((l) => ({ t: Date.parse(l.slice(0, 24)), l })).filter((x) => x.t >= since);
+  const probes = []; let p = null;
+  for (const { t, l } of lines) {
+    if (l.includes("encoder 'ujw:probe:audio' (ffmpeg_aac) created")) p = { start: t, created: [] };
+    else if (p && /encoder 'ujw:probe:\d+' \(\w+\) created/.test(l)) p.created.push(t);
+    else if (p && /\[host\] nvenc probe \w+: \d+ of (\d+) started/.test(l)) {
+      probes.push({ ...p, done: t, requested: Number(l.match(/ of (\d+) started/)[1]) });
+      p = null;
+    }
+  }
+  const gave = lines.filter((x) => x.l.includes('set-up probe gave way to a waiting action')).map((x) => x.t);
+  const starts = lines.flatMap(({ t, l }) => { const m = l.match(/rpc record\.start role=\w+ ok ([\d.]+)ms/); return m ? [t - Number(m[1])] : []; });
+  return probes.map((pr) => ({ ...pr, gaveWay: gave.some((g) => g >= pr.done && g <= pr.done + 50), arrivals: starts.filter((a) => a >= pr.start && a <= pr.done) }));
+}
 
 test('third review 3: outputs.configure, outputs.stop and record.start all make a running set-up probe give way', { timeout: 180_000 }, async () => {
   await configure();

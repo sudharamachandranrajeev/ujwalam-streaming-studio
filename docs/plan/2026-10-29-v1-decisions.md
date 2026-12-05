@@ -4101,3 +4101,22 @@ space"); the groups as proposed; each option with a clear explanation for the in
      them when `--prev` / `--old` are not given.
 
 Evidence: `docs/evidence/2026-12-05-customised-installer.md`.
+
+## D484 — N2 start timing is checked from the host log and the measured probe, not a fixed 900 ms (2026-12-05)
+
+The host test "second review N2" failed on the evening of 2026-12-04. The host source and binary were the ones that
+passed that morning. The give-way worked in every run: 3 of 3 probes gave way, and no probe encoder was created after
+a start came. The NVENC work was slower that evening, during and just after a full host suite. The release of the
+probe encoders took 105-405 ms instead of 38-109 ms, and every start took 50-70 ms longer. The cause of that slowdown
+is UNVERIFIED. It was not a driver change, the power plan, another encoder or a slow NVML read.
+
+The N2 assertion changes. No host code changes.
+
+1. From the host log: the sweep met a running set-up probe at least once, every probe a start met gave way, and no
+   probe encoder was created after the start came. This is the invariant itself, independent of GPU speed, and it
+   fails without the fix.
+2. In time: each start's wait, minus the run's median start, is less than the set-up probe measured in the same run
+   (`outputs.status` `probe.durationMs`). The failing evening run gives 730 / 847 / 407 ms against 1062 ms. Today's
+   run gives 525 / 492 / 395 ms against 1042 ms.
+
+Evidence: `docs/evidence/2026-12-05-n2-start-timing.md`.
