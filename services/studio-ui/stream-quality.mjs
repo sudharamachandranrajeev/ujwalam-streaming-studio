@@ -8,13 +8,14 @@
 // per-minute shares, the worst minutes with the events and load around them, and a plain one-line verdict.
 //
 // Files: <dataDir>/live/quality/<stamp>.jsonl (rows + events), <stamp>.report.json, <stamp>.report.txt (local only).
+// Kept cfg.keepDays (D488 review; pruneQuality at each new timeline, also for the load log's files).
 // Read-only towards the host: it never calls anything that changes an output, and every error is swallowed (the stream
 // always wins). Counter resets (host restart, a retried output) count from zero again instead of going negative.
 // Values: data/outputs/guard/stream-quality.json (with source and status), never in this file.
 //
 // Pure parts (tested): sampleOf, deltaRow, parseHostLogLine, buildReport, reportText. createStreamQuality wires them to
 // files; the launcher feeds it (services/studio-ui/launch.mjs, the 5 s clip tick).
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +39,30 @@ export function loadStreamQuality(file = STREAM_QUALITY_FILE) {
     sampleSec: num(j.sampleSec, 'sampleSec', 2, 300), endGraceSec: num(j.endGraceSec, 'endGraceSec', 0, 3600),
     minFrames: num(j.minFrames, 'minFrames', 1, 1e6), worstMinutes: num(j.worstMinutes, 'worstMinutes', 1, 60),
     eventWindowSec: num(j.eventWindowSec, 'eventWindowSec', 0, 3600), thresholds: Object.freeze(thresholds),
+    keepDays: num(j.keepDays ?? 60, 'keepDays', 1, 3650),
   });
+}
+
+// The files this folder holds: the quality timeline (D468) and the load log (D488 e), named by their start stamp.
+const QUALITY_FILE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.(jsonl|report\.json|report\.txt|load\.jsonl|load\.json|load\.txt)$/;
+
+/**
+ * Retention (D488 review): deletes the quality and load-log files in `dir` older than keepDays (by modified time).
+ * Only files with the names above; anything else in the folder is left alone. Never throws. -> files deleted.
+ */
+export function pruneQuality(dir, keepDays, now = Date.now(), fs = { readdir: readdirSync, stat: statSync, rm: rmSync }) {
+  let n = 0;
+  let names = [];
+  try { names = fs.readdir(dir); } catch { return 0; }
+  const cut = now - keepDays * 86_400_000;
+  for (const f of names) {
+    if (!QUALITY_FILE.test(f)) continue;
+    try {
+      const p = path.join(dir, f);
+      if (fs.stat(p).mtimeMs < cut) { fs.rm(p, { force: true }); n++; }
+    } catch { /* next file */ }
+  }
+  return n;
 }
 
 const fin = (v) => (Number.isFinite(v) ? v : null);
@@ -226,7 +250,7 @@ export function createLogTail({ maxBytes = 1 << 20 } = {}) {
  * tick: one sample (host/overlay optional). state: { liveClipper, lagPaused, clipJob } from the launcher; a change is an event.
  * loadSummary() (D488 e, load-log.mjs): the load log's plain summary line, put into the report and its log line.
  */
-export function createStreamQuality({ dataDir, cfg = loadStreamQuality(), now = Date.now, log = () => {}, loadSummary = null, write = { append: appendFileSync, write: writeFileSync, mkdir: mkdirSync } } = {}) {
+export function createStreamQuality({ dataDir, cfg = loadStreamQuality(), now = Date.now, log = () => {}, loadSummary = null, prune = null, write = { append: appendFileSync, write: writeFileSync, mkdir: mkdirSync } } = {}) {
   const dir = path.join(dataDir, 'live', 'quality');
   let s = null; // { stamp, file, startAt, prev, prevAt, rows, events, lastLiveAt, lastState, lastGfx, lastFx }
   const line = (o) => { try { write.append(s.file, JSON.stringify(o) + '\n'); } catch { /* the stream wins */ } };
@@ -262,6 +286,8 @@ export function createStreamQuality({ dataDir, cfg = loadStreamQuality(), now = 
         }
         if (!s) {
           try { write.mkdir(dir, { recursive: true }); } catch { /* reported by the append */ }
+          const gone = pruneQuality(dir, cfg.keepDays, at, prune ?? undefined);
+          if (gone) log(`stream quality: removed ${gone} file(s) older than ${cfg.keepDays} days`);
           const stamp = stampOf(at);
           s = { stamp, file: path.join(dir, `${stamp}.jsonl`), startAt: at, prev: cur, prevAt: at, rows: [], events: [], lastLiveAt: at, lastState: null, lastGfx: cur.gfx, lastFx: cur.effects };
           line({ type: 'start', at, sinks: (outputs?.sinks ?? []).filter((x) => x.kind === 'stream' && LIVE.has(x.state) && x.bandwidthTest !== true).map((x) => String(x.id)) });

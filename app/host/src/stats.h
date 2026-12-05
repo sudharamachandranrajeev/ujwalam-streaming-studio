@@ -11,8 +11,8 @@
 
 namespace stats {
 
-void init();     // loads NVML if present; call after obs_startup
-void shutdown(); // nvmlShutdown
+void init();     // loads NVML if present and starts the sampler thread (D488 review); call after obs_startup
+void shutdown(); // stops the sampler (waits at most 3 s), then nvmlShutdown
 
 // {fps, targetFps, avgFrameTimeMs, renderLagged, renderTotal, encodeSkipped, encodeTotal}
 json::Value render();
@@ -22,6 +22,8 @@ double cpu_pct();
 json::Value memory();
 // {available, index, name, gpuPct, memPct, encoderPct, encoderSessions, encoderAvgFps, encoderAvgLatencyUs,
 //  memUsedMB, memTotalMB}. NVML device 0 (the only NVIDIA GPU on this machine; multi-GPU mapping UNVERIFIED).
+// The cached answer of the NVML sampler thread (one sample a second; after an NVML failure {available: false} and a
+// device setup retry with a 1 s .. 60 s backoff). Never calls NVML on the caller's thread.
 json::Value gpu();
 // NVENC sessions open on the GPU right now (all processes), -1 if NVML is unavailable.
 int encoder_sessions();

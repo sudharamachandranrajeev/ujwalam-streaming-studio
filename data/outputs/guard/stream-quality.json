@@ -12,5 +12,7 @@
     "networkDropPct": { "badMinutePct": 1, "smoothPct": 0.5, "poorPct": 3 }
   },
   "worstMinutes": 5,
-  "eventWindowSec": 60
+  "eventWindowSec": 60,
+  "keepDays": 60,
+  "$keepDays": "D488 review (2026-12-05): files in <data>/live/quality (the quality timelines and reports, and the D488 e load logs) older than keepDays are deleted when a new timeline or load log starts. Proposed: about 2 MB a streamed hour at most, so 60 days of daily streams stay well under 200 MB. Before this the folder had no cleanup."
 }

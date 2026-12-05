@@ -1230,17 +1230,19 @@ json::Value Outputs::build(const json::Value &params)
 			throw Error(rpc::INVALID_PARAMS, what + ": width and height must be even");
 		if (r->fps > cfps || cfps % r->fps != 0)
 			throw Error(rpc::INVALID_PARAMS, what + ": fps must divide the canvas fps (" + std::to_string(cfps) + ")");
+		bool fell_back = false; // D1: asked for NVENC, got x264 (its NVENC-only options are dropped below)
 		if (enc == "x264") {
 			if (r->codec != "h264")
 				throw Error(rpc::INVALID_PARAMS, what + ": x264 encodes h264 only");
 			r->encoder_id = "obs_x264";
 		} else {
 			r->encoder_id = nvenc_id(r->codec);
-			if (!obsrt::has_encoder(r->encoder_id.c_str())) {
+			if (test_no_nvenc_ || !obsrt::has_encoder(r->encoder_id.c_str())) {
 				if (r->codec != "h264")
 					throw Error(rpc::CONFLICT, what + ": " + r->encoder_id + " is not available");
 				warnings.push_back(what + ": NVENC not available, using x264 (D1 fallback)");
 				r->encoder_id = "obs_x264";
+				fell_back = true;
 			}
 		}
 		if (!obsrt::has_encoder(r->encoder_id.c_str()))
@@ -1248,7 +1250,9 @@ json::Value Outputs::build(const json::Value &params)
 		json::Value opts = json::Value::object();
 		if (const json::Value *o = rv.find("options")) {
 			only_keys(*o, {"preset", "tune", "profile", "bf", "multipass", "lookahead", "psychoVisual"}, what + " options");
-			bool nv = is_nvenc(r->encoder_id);
+			// Checked against the encoder the plan asked for: after a D1 fallback the plan is still an NVENC plan
+			// (D488 review: psychoVisual false on every NVENC rung must not make the fallback refuse the plan).
+			bool nv = is_nvenc(r->encoder_id) || fell_back;
 			if (o->find("preset")) {
 				std::string p = req_str(*o, "preset", what);
 				if (nv)
@@ -1286,6 +1290,25 @@ json::Value Outputs::build(const json::Value &params)
 				if (!pv->is_bool() || !nv)
 					throw Error(rpc::INVALID_PARAMS, what + ": bad psychoVisual");
 				opts.set("psychoVisual", pv->as_bool());
+			}
+			if (fell_back) {
+				// x264 has no NVENC preset, tune, multipass, lookahead or Psycho Visual Tuning, and h264 x264 no
+				// main10: those are left out (x264 defaults), bf and the other profiles stay. Logged as a warning.
+				json::Value kept = json::Value::object();
+				std::string dropped;
+				for (const auto &[k, v] : opts.members()) {
+					bool nv_only = k == "preset" || k == "tune" || k == "multipass" || k == "lookahead" ||
+						       k == "psychoVisual" || (k == "profile" && v.as_string() == "main10");
+					if (nv_only)
+						dropped += (dropped.empty() ? "" : ", ") + k;
+					else
+						kept.set(k, v);
+				}
+				if (!dropped.empty()) {
+					warnings.push_back(what + ": x264 fallback ignores the NVENC options " + dropped);
+					hlog::warn("%s: x264 fallback ignores the NVENC options %s", what.c_str(), dropped.c_str());
+				}
+				opts = std::move(kept);
 			}
 		}
 		new_rungs.push_back(std::move(r));

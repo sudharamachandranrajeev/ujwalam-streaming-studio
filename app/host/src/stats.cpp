@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 
 namespace stats {
 
@@ -44,14 +46,33 @@ struct Nvml {
 	nvmlReturn_t (*GetMemoryInfo)(nvmlDevice_t, nvmlMemory_t *) = nullptr;
 	nvmlDevice_t dev = nullptr;
 	std::string name;
-	bool ok = false;
+	bool inited = false; // nvmlInit succeeded (Shutdown owed)
+	bool ok = false;     // device handle valid
 };
 
+// D488 review: NVML is called only by the sampler thread (and encoder_sessions for encoders.probe), under g_nvml_m.
+// host.status and host.processes read the cached answer under g_cache_m, so an NVML stall (a driver reset) can never
+// hold the RPC workers. g_m guards the CPU counter only.
 Nvml g_nvml;
+std::mutex g_nvml_m;
+std::mutex g_cache_m;
+json::Value g_cache;      // the last gpu() answer
+bool g_cache_set = false; // false until the first sample
 std::mutex g_m;
 os_cpu_usage_info_t *g_cpu = nullptr;
 double g_cpu_last = -1;
 uint64_t g_cpu_last_ns = 0;
+
+constexpr int kSampleMs = 1000;       // host.status polls at most a few times a second; NVML updates about 6x/s
+constexpr int kRetryMinMs = 1000;     // device setup retry after a failure: 1 s, doubling ...
+constexpr int kRetryMaxMs = 60000;    // ... up to 60 s
+constexpr DWORD kStopWaitMs = 3000;   // shutdown waits this long for a sampler stuck in NVML, then leaves it
+
+std::mutex g_thr_m;
+std::condition_variable g_thr_cv;
+bool g_stop = false;
+std::thread g_thread;
+HANDLE g_done = nullptr; // set by the sampler when it returns
 
 template <class F> bool load_fn(HMODULE m, const char *name, F &out)
 {
@@ -59,13 +80,133 @@ template <class F> bool load_fn(HMODULE m, const char *name, F &out)
 	return out != nullptr;
 }
 
+// Under g_nvml_m. nvmlInit + device 0; false (and nothing held) on failure.
+bool setup_device()
+{
+	Nvml &v = g_nvml;
+	if (!v.inited) {
+		if (v.Init() != 0)
+			return false;
+		v.inited = true;
+	}
+	if (v.GetHandleByIndex(0, &v.dev) != 0) {
+		v.dev = nullptr;
+		v.Shutdown();
+		v.inited = false;
+		return false;
+	}
+	char name[96] = {};
+	if (v.GetName(v.dev, name, sizeof(name)) == 0)
+		v.name = name;
+	v.ok = true;
+	return true;
+}
+
+// Under g_nvml_m. Drops the device after a failed sample (setup is retried with a backoff).
+void drop_device()
+{
+	Nvml &v = g_nvml;
+	if (v.inited && v.Shutdown)
+		v.Shutdown();
+	v.inited = false;
+	v.ok = false;
+	v.dev = nullptr;
+}
+
+// Under g_nvml_m. One sample; false when every query failed (the device is lost: driver reset).
+bool sample(json::Value &o)
+{
+	Nvml &v = g_nvml;
+	o = json::Value::object();
+	o.set("available", true);
+	o.set("index", 0);
+	o.set("name", v.name);
+	int good = 0;
+	nvmlUtilization_t u = {};
+	if (v.GetUtilization(v.dev, &u) == 0) {
+		o.set("gpuPct", (int)u.gpu);
+		o.set("memPct", (int)u.memory);
+		good++;
+	}
+	unsigned int enc = 0, period = 0;
+	if (v.GetEncoderUtilization(v.dev, &enc, &period) == 0) {
+		o.set("encoderPct", (int)enc);
+		good++;
+	}
+	unsigned int sessions = 0, avg_fps = 0, avg_lat = 0;
+	if (v.GetEncoderStats(v.dev, &sessions, &avg_fps, &avg_lat) == 0) {
+		o.set("encoderSessions", (int)sessions);
+		o.set("encoderAvgFps", (int)avg_fps);
+		o.set("encoderAvgLatencyUs", (int)avg_lat);
+		good++;
+	}
+	nvmlMemory_t mem = {};
+	if (v.GetMemoryInfo(v.dev, &mem) == 0) {
+		o.set("memUsedMB", (double)mem.used / (1024.0 * 1024.0));
+		o.set("memTotalMB", (double)mem.total / (1024.0 * 1024.0));
+		good++;
+	}
+	return good > 0;
+}
+
+void store(json::Value o)
+{
+	std::lock_guard<std::mutex> l(g_cache_m);
+	g_cache = std::move(o);
+	g_cache_set = true;
+}
+
+json::Value unavailable()
+{
+	json::Value o = json::Value::object();
+	o.set("available", false);
+	return o;
+}
+
+void sampler()
+{
+	int retry_ms = kRetryMinMs;
+	bool was_ok = true; // log the first loss and each recovery once
+	for (;;) {
+		int wait_ms = kSampleMs;
+		{
+			std::lock_guard<std::mutex> l(g_nvml_m);
+			if (!g_nvml.ok && setup_device()) {
+				if (!was_ok)
+					hlog::info("stats: NVML device 0 back: %s", g_nvml.name.c_str());
+				was_ok = true;
+				retry_ms = kRetryMinMs;
+			}
+			json::Value o;
+			if (g_nvml.ok && sample(o)) {
+				store(std::move(o));
+			} else {
+				if (g_nvml.ok || was_ok)
+					hlog::warn("stats: NVML not answering; GPU fields null, retrying in %d ms", retry_ms);
+				drop_device();
+				was_ok = false;
+				store(unavailable());
+				wait_ms = retry_ms;
+				retry_ms = (std::min)(retry_ms * 2, kRetryMaxMs);
+			}
+		}
+		std::unique_lock<std::mutex> l(g_thr_m);
+		if (g_thr_cv.wait_for(l, std::chrono::milliseconds(wait_ms), [] { return g_stop; }))
+			break;
+	}
+	SetEvent(g_done);
+}
+
 } // namespace
 
 void init()
 {
-	std::lock_guard<std::mutex> l(g_m);
-	if (!g_cpu)
-		g_cpu = os_cpu_usage_info_start();
+	{
+		std::lock_guard<std::mutex> l(g_m);
+		if (!g_cpu)
+			g_cpu = os_cpu_usage_info_start();
+	}
+	std::lock_guard<std::mutex> l(g_nvml_m);
 	if (g_nvml.dll)
 		return;
 	wchar_t sys[MAX_PATH];
@@ -76,6 +217,7 @@ void init()
 	HMODULE m = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
 	if (!m) {
 		hlog::info("stats: NVML not available (no nvml.dll in System32); GPU fields will be null");
+		store(unavailable());
 		return;
 	}
 	Nvml &v = g_nvml;
@@ -87,28 +229,60 @@ void init()
 		  load_fn(m, "nvmlDeviceGetEncoderUtilization", v.GetEncoderUtilization) &&
 		  load_fn(m, "nvmlDeviceGetEncoderStats", v.GetEncoderStats) &&
 		  load_fn(m, "nvmlDeviceGetMemoryInfo", v.GetMemoryInfo);
-	if (!ok || v.Init() != 0 || v.GetHandleByIndex(0, &v.dev) != 0) {
-		hlog::warn("stats: NVML present but could not be initialised; GPU fields will be null");
-		v.dev = nullptr;
+	if (!ok) {
+		hlog::warn("stats: NVML present but its functions are missing; GPU fields will be null");
+		FreeLibrary(m);
+		v = Nvml{};
+		store(unavailable());
 		return;
 	}
-	char name[96] = {};
-	if (v.GetName(v.dev, name, sizeof(name)) == 0)
-		v.name = name;
-	v.ok = true;
-	hlog::info("stats: NVML device 0: %s", v.name.c_str());
+	if (setup_device()) {
+		hlog::info("stats: NVML device 0: %s", v.name.c_str());
+		json::Value o;
+		if (sample(o))
+			store(std::move(o)); // the first answer is there before the RPC server starts
+	} else {
+		hlog::warn("stats: NVML present but could not be initialised; retrying in the background");
+	}
+	if (!g_cache_set)
+		store(unavailable());
+	g_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	g_stop = false;
+	g_thread = std::thread(sampler);
 }
 
 void shutdown()
 {
+	bool clean = true;
+	if (g_thread.joinable()) {
+		{
+			std::lock_guard<std::mutex> l(g_thr_m);
+			g_stop = true;
+		}
+		g_thr_cv.notify_all();
+		if (WaitForSingleObject(g_done, kStopWaitMs) == WAIT_OBJECT_0) {
+			g_thread.join();
+		} else {
+			// stuck inside NVML (driver reset): leave it; the process is ending, and freeing nvml.dll under it
+			// would crash
+			hlog::warn("stats: NVML sampler did not stop in %lu ms; left running at exit", kStopWaitMs);
+			g_thread.detach();
+			clean = false;
+		}
+	}
+	if (g_done) {
+		if (clean)
+			CloseHandle(g_done);
+		g_done = nullptr;
+	}
+	if (clean) {
+		std::lock_guard<std::mutex> l(g_nvml_m);
+		drop_device();
+		if (g_nvml.dll)
+			FreeLibrary(g_nvml.dll);
+		g_nvml = Nvml{};
+	}
 	std::lock_guard<std::mutex> l(g_m);
-	if (g_nvml.ok && g_nvml.Shutdown)
-		g_nvml.Shutdown();
-	g_nvml.ok = false;
-	g_nvml.dev = nullptr;
-	if (g_nvml.dll)
-		FreeLibrary(g_nvml.dll);
-	g_nvml.dll = nullptr;
 	if (g_cpu)
 		os_cpu_usage_info_destroy(g_cpu);
 	g_cpu = nullptr;
@@ -159,39 +333,15 @@ json::Value memory()
 
 json::Value gpu()
 {
-	std::lock_guard<std::mutex> l(g_m);
-	json::Value o = json::Value::object();
-	Nvml &v = g_nvml;
-	o.set("available", v.ok);
-	if (!v.ok)
-		return o;
-	o.set("index", 0);
-	o.set("name", v.name);
-	nvmlUtilization_t u = {};
-	if (v.GetUtilization(v.dev, &u) == 0) {
-		o.set("gpuPct", (int)u.gpu);
-		o.set("memPct", (int)u.memory);
-	}
-	unsigned int enc = 0, period = 0;
-	if (v.GetEncoderUtilization(v.dev, &enc, &period) == 0)
-		o.set("encoderPct", (int)enc);
-	unsigned int sessions = 0, avg_fps = 0, avg_lat = 0;
-	if (v.GetEncoderStats(v.dev, &sessions, &avg_fps, &avg_lat) == 0) {
-		o.set("encoderSessions", (int)sessions);
-		o.set("encoderAvgFps", (int)avg_fps);
-		o.set("encoderAvgLatencyUs", (int)avg_lat);
-	}
-	nvmlMemory_t mem = {};
-	if (v.GetMemoryInfo(v.dev, &mem) == 0) {
-		o.set("memUsedMB", (double)mem.used / (1024.0 * 1024.0));
-		o.set("memTotalMB", (double)mem.total / (1024.0 * 1024.0));
-	}
-	return o;
+	std::lock_guard<std::mutex> l(g_cache_m); // the sampler's last answer; never NVML on the caller's thread
+	return g_cache_set ? g_cache : unavailable();
 }
 
 int encoder_sessions()
 {
-	std::lock_guard<std::mutex> l(g_m);
+	// encoders.probe counts sessions before and during its test encoders, so it asks NVML now. It waits for the
+	// sampler's lock at most once per probe (user action, not polled).
+	std::lock_guard<std::mutex> l(g_nvml_m);
 	if (!g_nvml.ok)
 		return -1;
 	unsigned int sessions = 0, avg_fps = 0, avg_lat = 0;

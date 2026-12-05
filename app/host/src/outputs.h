@@ -167,6 +167,9 @@ public:
 	static bool valid_live_url(const std::string &url, const std::string &transport);
 	bool allow_live() const { return allow_live_; }
 	bool twitch_bandwidth_test() const { return twitch_bw_test_; }
+	// --test-no-nvenc (needs --test-hooks; tests only): configure treats NVENC as missing, so h264 rungs take the D1
+	// x264 fallback. Before the first configure.
+	void set_test_no_nvenc(bool on) { test_no_nvenc_ = on; }
 
 	struct Sink;   // internal
 	struct Replay; // internal (replay.cpp)
@@ -193,6 +196,7 @@ private:
 	std::string rec_dir_;
 	bool allow_live_ = false; // --allow-live: real targets may be configured and started
 	bool twitch_bw_test_ = false; // --twitch-bandwidth-test: twitch sinks connect with the bandwidth-test suffix
+	bool test_no_nvenc_ = false; // --test-no-nvenc (tests only): NVENC treated as missing in configure
 	Policy policy_;
 	std::mutex op_m_;  // serialises libobs output start/stop/configure; never taken in signal handlers
 	std::atomic<int> op_waiters_{0}; // D413 second review N2: user actions waiting for op_m_ (a clean probe gives way)

@@ -4229,6 +4229,27 @@ scenes) is not part of it: Ujwalam never changes the user's scenes for performan
 
 Evidence: `docs/evidence/2026-12-05-performance-options.md`.
 
+### D488 review fixes (independent Opus review of b98635dc, 2026-12-05)
+
+- **x264 fallback (D1):** when NVENC is missing, an h264 rung that asked for NVENC falls back to x264. Its
+  NVENC-only options (preset, tune, multipass, lookahead, psychoVisual, profile main10) are still checked as NVENC
+  values. Then they are dropped, with a configure warning and a host log line. bf stays. Before this fix,
+  psychoVisual false on every NVENC rung made the fallback refuse the whole plan. So a host that lost NVENC could not
+  configure outputs. The D486 preset plans have the same fix. An explicit x264 rung with NVENC options is still
+  refused. Test switch: `--test-no-nvenc` (needs `--test-hooks`).
+- **NVML off the RPC threads:** one sampler thread asks NVML once a second and caches the answer. host.status and
+  host.processes read the cache only, so an NVML stall cannot hold the RPC workers. After a failure, device setup is
+  retried with a backoff of 1 s, doubling up to 60 s, and the GPU fields read unavailable meanwhile. Shutdown waits
+  at most 3 s for the sampler, then leaves it. encoders.probe still asks NVML directly for its before and during
+  session counts; it is a user action, not polled.
+- **Load log:** a host.processes call that has not answered blocks the next one, so calls never stack. The
+  launcher's client waits up to 60 s for the answer; the log waits 2 s.
+- **Retention (new, decided here):** before this, `<data>/live/quality` had no cleanup. Now, when a quality timeline
+  or a load log starts, its files older than `keepDays` are deleted. `keepDays` is 60, in
+  `data/outputs/guard/stream-quality.json` (status proposed). That is about 2 MB a streamed hour at most.
+- The engine priority is never set on an exited host. shader-cost checks live-check again before every run and
+  stops if the studio goes on air.
+
 ## D488 b — Clean gameplay recording paused while streaming (2026-12-05)
 
 Part of the D488 performance options. The clean gameplay recording (D413) no longer runs while a stream runs: one video

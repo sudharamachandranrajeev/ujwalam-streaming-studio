@@ -5,7 +5,8 @@
 //   node tools/shader-cost.mjs --project <file.json>    the STRUCTURE of a project: its scenes, layer sizes and effects
 //   options: --scene <id> (default: the project's active scene), --seconds <n> sample time per run (default 4),
 //            --max <n> at most n effect types measured one by one (default 12)
-// It refuses to start when tools/live-check.mjs does not say "off air".
+// It refuses to start when tools/live-check.mjs does not say "off air", and checks again before every run: a
+// stream or recording that starts meanwhile stops it (its host is shut down, nothing is printed but the reason).
 //
 // What it does: starts its own headless host (no window, no output, no device, no browser, Below Normal priority,
 // a temporary data folder under out/), loads a copy of the scene in which every picture layer (capture, media,
@@ -98,10 +99,16 @@ function arg(name, def) {
   return i > 0 && i + 1 < process.argv.length ? process.argv[i + 1] : def;
 }
 
-async function main() {
+/** null when off air, else what tools/live-check.mjs said (live, recording or unknown). */
+function onAir() {
   const live = spawnSync(process.execPath, [path.join(REPO, 'tools', 'live-check.mjs')], { encoding: 'utf8', windowsHide: true });
-  if (live.status !== 0) {
-    console.error(`shader-cost: not started: ${String(live.stdout || live.stderr).trim() || 'live check failed'} (run it when the studio is off air)`);
+  return live.status === 0 ? null : String(live.stdout || live.stderr).trim() || 'live check failed';
+}
+
+async function main() {
+  const why = onAir();
+  if (why) {
+    console.error(`shader-cost: not started: ${why} (run it when the studio is off air)`);
     process.exit(2);
   }
   const seconds = Math.min(30, Math.max(1, Number(arg('--seconds', 4)) || 4));
@@ -132,7 +139,11 @@ async function main() {
     return { frameMs: avg(ft), gpuPct: avg(gpu) };
   };
   const runs = [];
+  let stopped = null;
   const run = async (name, d) => {
+    if (stopped) return;
+    const live = onAir(); // checked again before every run: a stream that starts meanwhile stops the tool
+    if (live) { stopped = live; return; }
     const r = await loadIntoHost(c, d, { bases: { luts: path.join(REPO, 'data', 'luts') }, skipUnavailable: true });
     runs.push({ name, unavailable: r?.unavailable ?? [], ...(await measure()) });
     process.stderr.write(`shader-cost: ${name} done\n`);
@@ -145,6 +156,10 @@ async function main() {
   } finally {
     await stopHost(h);
     try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* left under out/ */ }
+  }
+  if (stopped) {
+    console.error(`shader-cost: stopped after ${runs.length} run(s): ${stopped} (the studio went on air)`);
+    process.exit(2);
   }
   const f = (v, d = 2) => (v == null ? 'n/a' : v.toFixed(d));
   const on = (runs[0].frameMs + runs.at(-1).frameMs) / 2;

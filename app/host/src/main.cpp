@@ -15,6 +15,7 @@
 // from the overlay root and the read-only bridge feed, both on 127.0.0.1, never on 8093 (the real Streamer.bot).
 // --host-config (host_config.h): replay buffer, global hotkeys, feedback and markers folders, event-core system file.
 // --test-hooks enables hotkeys.trigger (tests only).
+// --test-no-nvenc (needs --test-hooks; tests only): outputs.configure treats NVENC as missing (D1 x264 fallback).
 // --test-crash <kind> (needs --test-hooks; tests only): crash on purpose right after the crash reporter is installed and
 // before libobs starts (no GPU), to test the report (crash.h).
 // --headless (or UJWALAM_HEADLESS=1; every test run sets it): no preview window is ever created; preview.open fails
@@ -150,7 +151,7 @@ void usage()
 			"         [--recordings <dir>] [--port <n>] [--project <file.json>] [--outputs <file.json>] [--defer-outputs]\n"
 			"         [--preview h,v] [--adapter <n>] [--allow-devices] [--allow-browser] [--allow-live]\n"
 			"         [--allow-screen-capture]\n"
-			"         [--twitch-bandwidth-test] [--host-config <file.json>] [--test-hooks [--test-crash <kind>]] [--headless]\n"
+			"         [--twitch-bandwidth-test] [--host-config <file.json>] [--test-hooks [--test-crash <kind>] [--test-no-nvenc]] [--headless]\n"
 			"         [--overlay-root <dir> --overlay-script <child.mjs> [--node <node.exe>] [--overlay-port <n>]\n"
 			"          [--overlay-feed-port <n>] [--overlay-events-url <url>]]\n");
 }
@@ -181,6 +182,7 @@ int wmain(int argc, wchar_t **wargv)
 	bool headless = false;
 	bool defer_outputs = false;
 	std::string test_crash;
+	bool test_no_nvenc = false;
 	for (size_t i = 0; i < args.size(); i++) {
 		const std::string &a = args[i];
 		auto next = [&](std::string &dst) {
@@ -226,6 +228,8 @@ int wmain(int argc, wchar_t **wargv)
 			app.test_hooks = true;
 		else if (a == "--test-crash") // crash.h test trigger; needs --test-hooks
 			next(test_crash);
+		else if (a == "--test-no-nvenc") // D1 x264 fallback test (outputs.h); needs --test-hooks
+			test_no_nvenc = true;
 		else if (a == "--headless") // no preview windows (tests)
 			headless = true;
 		else if (a == "--overlay-root")
@@ -251,6 +255,10 @@ int wmain(int argc, wchar_t **wargv)
 	}
 	if (!test_crash.empty() && !app.test_hooks) {
 		fprintf(stderr, "--test-crash needs --test-hooks\n");
+		return 64;
+	}
+	if (test_no_nvenc && !app.test_hooks) {
+		fprintf(stderr, "--test-no-nvenc needs --test-hooks\n");
 		return 64;
 	}
 	if (env(L"UJWALAM_HEADLESS") == "1")
@@ -547,6 +555,10 @@ int wmain(int argc, wchar_t **wargv)
 							app.twitch_bandwidth_test);
 		app.outputs->set_replay_config(app.config.replay);
 		app.outputs->set_clean_config(app.config.clean); // D413: before the boot configure below
+		if (test_no_nvenc) {
+			app.outputs->set_test_no_nvenc(true);
+			hlog::warn("test-no-nvenc: NVENC treated as missing (--test-hooks)");
+		}
 		hlog::info("clean gameplay recording %s (%u kbps)", app.config.clean.on ? "on" : "off", app.config.clean.kbps);
 		hlog::info("real stream targets %s", app.allow_live ? "ALLOWED (--allow-live)" : "off (loopback only)");
 		hlog::info("twitch bandwidth test %s",

@@ -10,8 +10,8 @@
 // on the matches, plus NVML), no process started per sample, nothing on the host's render or encode threads. The
 // launcher never awaits it; one sample at a time, a 2 s timeout, every error dropped (the stream always wins).
 // Each row carries its own cost (host scan time, RPC round trip, Node time), so the log measures itself.
-// Files next to the D468 timeline, same folder and retention (<dataDir>/live/quality, local only, kept until the
-// user deletes them): <stamp>.load.jsonl (rows), and at the end <stamp>.load.json (summary) and <stamp>.load.txt.
+// Files next to the D468 timeline, same folder and retention (<dataDir>/live/quality, local only; older than the
+// stream-quality keepDays are deleted when a new log starts, pruneQuality): <stamp>.load.jsonl (rows), and at the end <stamp>.load.json (summary) and <stamp>.load.txt.
 // The plain summary ("Top load: ...; frames dropped by: ...") also goes into the D468 report (stream-quality.mjs
 // loadSummary) and the launcher's log line.
 //
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { counters } from './lag-pause.mjs';
-import { deltaRow, sampleOf } from './stream-quality.mjs';
+import { deltaRow, loadStreamQuality, pruneQuality, sampleOf } from './stream-quality.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const LOAD_LOG_FILE = path.join(REPO, 'data', 'outputs', 'guard', 'load-log.json');
@@ -176,11 +176,15 @@ function withTimeout(p, ms) {
  * tick: never throws; a call while one runs returns null at once. summary(): the running session's summary so far, or
  * the last finished one (null before the first).
  */
-export function createLoadLog({ dataDir, call, cfg = loadLoadLog(), rootPid = process.pid, extraExe = {}, now = Date.now, log = () => {}, write = { append: appendFileSync, write: writeFileSync, mkdir: mkdirSync } } = {}) {
+export function createLoadLog({ dataDir, call, cfg = loadLoadLog(), keepDays = loadStreamQuality().keepDays, rootPid = process.pid, extraExe = {}, now = Date.now, log = () => {}, prune = null, write = { append: appendFileSync, write: writeFileSync, mkdir: mkdirSync } } = {}) {
   const dir = path.join(dataDir, 'live', 'quality');
   const names = [...new Set(cfg.groups.flatMap((g) => [...g.exe, ...(extraExe[g.id] ?? [])]))].slice(0, 32);
   let s = null; // { stamp, file, startAt, lastOnAt, prevAt, prevCpu, prevFrames, rows }
   let last = null; let busy = false;
+  // D488 review: one host.processes call at a time. The tick gives up waiting after cfg.rpcTimeoutMs, but the call
+  // itself stays in flight until the host answers (or the client's own longer timeout); until then no new call is
+  // sent, so calls never stack on the host's RPC workers. A sample without it keeps the frames only.
+  let inflight = false;
   const line = (o) => { try { write.append(s.file, JSON.stringify(o) + '\n'); } catch { /* the stream wins */ } };
   const finish = (at) => {
     if (!s) return null;
@@ -217,11 +221,20 @@ export function createLoadLog({ dataDir, call, cfg = loadLoadLog(), rootPid = pr
       try {
         const t0 = performance.now();
         let ans = null;
-        try { ans = await withTimeout(Promise.resolve().then(() => call('host.processes', { names })), cfg.rpcTimeoutMs); } catch { /* host busy or restarting: frames only */ }
+        let skipped = false;
+        if (inflight) skipped = true;
+        else {
+          inflight = true;
+          const pr = Promise.resolve().then(() => call('host.processes', { names }));
+          pr.then(() => { inflight = false; }, () => { inflight = false; });
+          try { ans = await withTimeout(pr, cfg.rpcTimeoutMs); } catch { /* host busy or restarting: frames only */ }
+        }
         const t1 = performance.now();
         const frames = sampleOf(outputs);
         if (!s) {
           try { write.mkdir(dir, { recursive: true }); } catch { /* reported by the append */ }
+          const gone = pruneQuality(dir, keepDays, at, prune ?? undefined);
+          if (gone) log(`stream load: removed ${gone} file(s) older than ${keepDays} days`);
           const stamp = stampOf(at);
           s = { stamp, file: path.join(dir, `${stamp}.load.jsonl`), startAt: at, lastOnAt: at, prevAt: at, prevCpu: null, prevFrames: frames, rows: [] };
           line({ type: 'start', at, sampleSec: cfg.sampleSec, groups: cfg.groups.map((g) => g.id), cpus: ans?.cpus ?? null });
@@ -239,7 +252,7 @@ export function createLoadLog({ dataDir, call, cfg = loadLoadLog(), rootPid = pr
           cpu: u?.cpu ?? null, memMB: u?.memMB ?? null, count: u?.count ?? null,
           gpu: { gpuPct: fin(g.gpuPct), encoderPct: fin(g.encoderPct), vramMB: fin(g.memUsedMB) === null ? null : Math.round(g.memUsedMB), encoderSessions: fin(g.encoderSessions) },
           frames: { render: d.render, skip: d.skip, drop: d.drop, reset: d.reset },
-          cost: { hostUs: fin(ans?.tookUs), rpcMs: r1(t1 - t0), nodeMs: null },
+          cost: { hostUs: fin(ans?.tookUs), rpcMs: skipped ? null : r1(t1 - t0), nodeMs: null, ...(skipped ? { skipped: true } : {}) },
         };
         row.cost.nodeMs = Math.round((performance.now() - t1) * 1000) / 1000;
         if (s.rows.length < MAX_ROWS) s.rows.push(row);

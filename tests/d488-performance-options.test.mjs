@@ -80,7 +80,7 @@ test('d: the setting is on by default, a Settings > Stream switch with plain tex
   const qml = readFileSync(path.join(REPO, 'app', 'studio', 'qml', 'SettingsStream.qml'), 'utf8');
   assert.match(qml, /FeatureSwitch \{\s*box: sp\.box; fid: "host-priority-live"\s*text: "Give the studio priority while live or recording"/);
   const launch = readFileSync(path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), 'utf8');
-  assert.match(launch, /hostPriority\.tick\(\{ pid: hostChild\?\.pid, flagOn: flagIsOn\(HOST_PRIORITY_FLAG\), onAir: isLive\(st\) \|\| isRecording\(st\) \}\)/);
+  assert.match(launch, /hostPriority\.tick\(\{ pid: hostChild && hostChild\.exitCode === null && hostChild\.signalCode === null \? hostChild\.pid : undefined, flagOn: flagIsOn\(HOST_PRIORITY_FLAG\), onAir: isLive\(st\) \|\| isRecording\(st\) \}\)/, 'an exited host is never touched (D488 review)');
   // the clip and AI workers keep lowering themselves to Below Normal
   assert.match(readFileSync(path.join(REPO, 'services', 'clip', 'live_worker.py'), 'utf8'), /cc\.lower_own_priority\(\)/);
   assert.match(readFileSync(path.join(REPO, 'services', 'face', 'face_worker.py'), 'utf8'), /SetPriorityClass\(k\.GetCurrentProcess\(\), 0x4000\)/);
@@ -232,7 +232,8 @@ test('e: the host not answering keeps the frames, the RPC never blocks past its 
   const rows = readFileSync(ll.file(), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.type === 'load');
   assert.equal(rows.length, 1); assert.equal(rows[0].cpu, null);
   assert.deepEqual(rows[0].frames.render, [3, 300]);
-  assert.equal(n, 2);
+  assert.equal(n, 1, 'the first call never answered: no second call is sent (calls never stack, D488 review)');
+  assert.equal(rows[0].cost.skipped, true);
   const bad = createLoadLog({ dataDir: tmp(), call: () => { throw new Error('boom'); }, rootPid: LAUNCHER, write: { append: () => { throw new Error('disk full'); }, write: () => { throw new Error('disk full'); }, mkdir: () => {} } });
   await bad.tick(outputs(0), T0); await bad.tick(outputs(1), T0 + 5000);
   assert.equal(bad.end(T0 + 6000).samples, 1, 'the summary is still made in memory');
@@ -348,4 +349,55 @@ test('e: shader-cost keeps the layout and look filters, never the user\'s pictur
   const { validateOrThrow } = await import('../app/host/lib/project.mjs');
   validateOrThrow(structureOf(demoProject()).doc);
   validateOrThrow(doc);
+});
+
+// ---- D488 review fixes ----
+
+test('review: a call that answers late is waited for before the next one; then sampling goes on', async () => {
+  let n = 0; let release;
+  const ll = createLoadLog({ dataDir: tmp(), cfg: { ...cfg, rpcTimeoutMs: 50 }, rootPid: LAUNCHER,
+    call: () => { n++; if (n === 2) return new Promise((r) => { release = () => r({ cpus: 1, processes: [] }); }); return Promise.resolve({ cpus: 1, processes: [] }); } });
+  await ll.tick(outputs(0), T0); // call 1
+  await ll.tick(outputs(1), T0 + 5000); // call 2 hangs past the 50 ms wait
+  await ll.tick(outputs(2), T0 + 10_000); // skipped
+  assert.equal(n, 2);
+  release(); await new Promise((r) => setImmediate(r));
+  await ll.tick(outputs(3), T0 + 15_000); // call 3
+  assert.equal(n, 3);
+});
+
+test('review: quality and load files older than keepDays are removed when a new timeline or load log starts', async () => {
+  const { pruneQuality } = await import('../services/studio-ui/stream-quality.mjs');
+  assert.equal(loadStreamQuality().keepDays, 60);
+  const { writeFileSync, utimesSync, mkdirSync } = await import('node:fs');
+  const dataDir = tmp(); const dir = path.join(dataDir, 'live', 'quality'); mkdirSync(dir, { recursive: true });
+  const old = ['2026-01-01T10-00-00-000Z.jsonl', '2026-01-01T10-00-00-000Z.report.txt', '2026-01-01T10-00-05-000Z.load.jsonl', '2026-01-01T10-00-05-000Z.load.txt'];
+  const keep = ['2026-12-01T10-00-00-000Z.jsonl', '2026-12-01T10-00-05-000Z.load.json', 'notes.txt'];
+  for (const f of [...old, ...keep]) writeFileSync(path.join(dir, f), 'x');
+  const oldT = new Date(T0 - 61 * 86_400_000);
+  for (const f of [...old, 'notes.txt']) utimesSync(path.join(dir, f), oldT, oldT);
+  assert.equal(pruneQuality(path.join(dataDir, 'nope'), 60, T0), 0, 'a missing folder is fine');
+  const logs = [];
+  const ll = createLoadLog({ dataDir, call: () => Promise.resolve({ cpus: 1, processes: [] }), rootPid: LAUNCHER, log: (l) => logs.push(l) });
+  await ll.tick(outputs(0), T0);
+  const left = readdirSync(dir);
+  for (const f of old) assert.ok(!left.includes(f), `${f} removed`);
+  for (const f of keep) assert.ok(left.includes(f), `${f} kept (new, or not a quality file)`);
+  assert.ok(logs.some((l) => /removed 4 file\(s\) older than 60 days/.test(l)));
+  // the quality timeline prunes too
+  writeFileSync(path.join(dir, old[0]), 'x'); utimesSync(path.join(dir, old[0]), oldT, oldT);
+  const q = createStreamQuality({ dataDir, cfg: loadStreamQuality(), now: () => T0 });
+  q.tick({ outputs: outputs(0) }, T0);
+  assert.ok(!readdirSync(dir).includes(old[0]));
+});
+
+test('review: the x264 fallback drops NVENC-only options in the host instead of refusing the plan', () => {
+  const out = readFileSync(path.join(REPO, 'app', 'host', 'src', 'outputs.cpp'), 'utf8');
+  assert.match(out, /bool nv = is_nvenc\(r->encoder_id\) \|\| fell_back;/);
+  assert.match(out, /x264 fallback ignores the NVENC options/);
+  const stats = readFileSync(path.join(REPO, 'app', 'host', 'src', 'stats.cpp'), 'utf8');
+  const gpuFn = stats.slice(stats.indexOf('json::Value gpu()'), stats.indexOf('int encoder_sessions()'));
+  assert.doesNotMatch(gpuFn, /g_nvml\.|GetUtilization|g_nvml_m/, 'gpu() reads the cache only');
+  const shader = readFileSync(path.join(REPO, 'tools', 'shader-cost.mjs'), 'utf8');
+  assert.match(shader, /const live = onAir\(\); \/\/ checked again before every run/);
 });

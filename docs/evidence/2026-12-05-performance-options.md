@@ -105,6 +105,21 @@ came from this change, and all 3 are fixed:
 Re-run of `flags`, `stream-setup` and `d488-performance-options`: 37/37 pass. `node tools/lint.mjs`: 0 findings.
 Host build and studio build: OK. No full CI (task rule).
 
+## Review fixes (independent Opus review of b98635dc)
+
+These are listed in the decisions file under "D488 review fixes".
+
+| File | Result |
+|---|---|
+| `app/host/tests/host-x264-fallback.test.mjs` (new; host with `--test-hooks --test-no-nvenc`) | 4/4 pass. An NVENC rung with every NVENC option configures on x264 with a warning, and bf is kept. The quality, balanced and performance plans configure. A bad NVENC preset and psychoVisual on an explicit x264 rung are still refused. |
+| `tests/d488-performance-options.test.mjs` | 20/20 pass. New: calls never stack, retention, the cache-only gpu(), the shader-cost live recheck. |
+| `app/host/tests/host-load-log.test.mjs` | 4/4 pass |
+| `tests/d468-stream-quality.test.mjs` | pass |
+| `host-stream-preset` (D486, real NVENC), `host-api`, `outputs-plan`, `stream-setup`, `flags`, `stream-presets` | 65/65 pass |
+
+host.processes after the NVML cache: average 5.8 ms in the host, p95 10.1 ms. It ran next to three other test
+files, so this is higher than the 3.9 ms measured alone.
+
 ## UNVERIFIED
 
 - That Above Normal priority for the engine reduces stutter on a real stream: not yet tested live.
@@ -112,3 +127,6 @@ Host build and studio build: OK. No full CI (task rule).
 - That Psycho Visual Tuning off reduces NVENC load or stutter on this GPU.
 - The effect of HAGS on or off on this laptop: it needs the two streams above.
 - The shader-cost result on the user's own scene: not run (by design, only by hand and off air).
+- The NVML sampler under a real driver reset (nvlddmkm): the backoff and the 3 s shutdown wait are not exercised by a
+  test.
+- The retention value of 60 days (proposed).

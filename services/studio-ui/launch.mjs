@@ -1730,7 +1730,7 @@ export async function main(argv = process.argv.slice(2)) {
       try {
         loadLog = createLoadLog({ dataDir, log: (l) => console.log(`[studio] ${l}`), rootPid: process.pid,
           extraExe: { node: [path.basename(process.execPath).toLowerCase()] },
-          call: (m, p) => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken, timeoutMs: 2000 }).call(m, p); } });
+          call: (m, p) => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken, timeoutMs: 60_000 }).call(m, p); } }); // the log stops waiting at 2 s; the call stays in flight until the host answers, so calls never stack (D488 review)
       } catch (e) { console.log(`[studio] stream load log off: ${String(e?.message ?? e).slice(0, 120)}`); }
       loadFeed = (st, at) => { if (loadLog && flagIsOn(STREAM_QUALITY_FLAG)) void loadLog.tick(st, at).catch(() => {}); };
       let quality = null;
@@ -1766,7 +1766,7 @@ export async function main(argv = process.argv.slice(2)) {
       // D488 d: the host at Above Normal while a stream or recording runs, Normal otherwise (setting host-priority-live, ON).
       const hostPriority = createHostPriority({ log: (l) => console.log(`[studio] ${l}`) });
       const priorityFeed = (st) => {
-        try { hostPriority.tick({ pid: hostChild?.pid, flagOn: flagIsOn(HOST_PRIORITY_FLAG), onAir: isLive(st) || isRecording(st) }); } catch { /* never in the way of the tick */ }
+        try { hostPriority.tick({ pid: hostChild && hostChild.exitCode === null && hostChild.signalCode === null ? hostChild.pid : undefined, flagOn: flagIsOn(HOST_PRIORITY_FLAG), onAir: isLive(st) || isRecording(st) }); } catch { /* never in the way of the tick */ }
       };
       // D469 storage manager for the automatic tidy (the UI server has its own for Settings > Storage).
       const storageTidy = createStorage({ dataDir, log: (l) => console.log(`[studio] ${l}`),
