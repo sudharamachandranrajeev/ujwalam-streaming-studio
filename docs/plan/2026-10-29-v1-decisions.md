@@ -4162,3 +4162,48 @@ Open (not D485, cause not traced): at twice the CPU load used here, an H recordi
 than 15 s, on the old code too. See the evidence file.
 
 New test: `app/host/tests/host-shared-encoder-restart.test.mjs`. Evidence: `docs/evidence/2026-12-05-host-crash-ci.md`.
+
+## D486 — Stream presets: Performance 1080p, and checks on every platform when one is loaded (2026-12-05)
+
+The user asked for stream presets. The first is a performance preset at 1080p that every platform accepts. Loading a
+preset must pick the right key for each platform, check every platform for errors and report back. The user chose
+option (a): one shared landscape rung feeds YouTube H, Twitch, Kick and Facebook.
+
+- **Preset "Performance 1080p"** (`data/stream/stream-presets.json`, data, not code): 1920x1080 at 60 fps, H.264 High,
+  CBR 6000 kbps, keyframe every 2 s, AAC 48 kHz stereo at 160 kbps. NVENC p4, tune hq, one pass, no lookahead,
+  2 B-frames, psycho-visual tuning off. YouTube V gets its own 1080x1920 at 60 fps, 7500 kbps rung; Instagram keeps its
+  own 720x1280 at 30 fps add-on rung. Three video encoders in all. The source of each value is in the file.
+- The encoder values travel as a new quality preset `steady` in `data/stream/stream-options.json` with
+  `nvencOptions` (tune, bf, lookahead, psychoVisual). The host maps `psychoVisual` to obs-nvenc's
+  `adaptive_quantization` (`app/host/src/outputs.cpp`); it is refused for a non-NVENC rung.
+- A test proves the preset passes `services/outputs/validate.mjs` against every platform file with no error, and only
+  NOT_RECOMMENDED and UNVERIFIED_LIMIT warnings (`tests/stream-presets.test.mjs`).
+- UNVERIFIED: YouTube may call 6 Mbps low for 1080p60 (its table recommends 17000). It is a recommendation, not a limit;
+  the page says so in plain words.
+- **Settings > Stream > Preset:** a list, two plain lines (what it means, what it costs), Load preset (one click, refused
+  while live, through the normal stream-setup save path), Check again, and Run Twitch speed test.
+- **Checks** (`services/studio-ui/preset-checks.mjs`), one row per platform with OK, Warning or Problem and a sentence:
+  key present (presence only, the value is never read out or logged); the YouTube key for the output size (D454);
+  the server reachable (a TCP or TLS connect only, nothing is sent); Twitch's nearest server from its ingest list,
+  compared with the stored one; Kick key and server only, through Streamer.bot (D2); YouTube stream and event status
+  (read-only API, when signed in); the platform limits; free NVENC sessions (`encoders.probe`, or "checked when you go
+  live" when something runs); Streamer.bot and Speaker.bot answering.
+- **Test encode** (`services/studio-ui/preset-loopback.mjs`): after a load, a second headless host with the generated
+  test card encodes each used rung of the exact plan to a file for 10 s at below-normal priority; ffprobe checks size,
+  frame rate, bitrate within 15 %, keyframes and audio. Only while nothing streams or records. Files are deleted.
+- **Twitch speed test:** only on its own click. The host starts the Twitch output with Twitch's bandwidth-test mode
+  (`stream.start {bandwidthTest:true}`, per start, so a normal start always clears it) for 20 s, then stops it. The
+  row gives the speed sent and the dropped frames.
+
+## D488 b — Clean gameplay recording paused while streaming (2026-12-05)
+
+Part of the D488 performance options. The clean gameplay recording (D413) no longer runs while a stream runs: one video
+encoder less on air. Record-only sessions still record it.
+
+- A visible switch in Settings > Clips, ON by default: "Pause the clean gameplay recording while streaming", with the
+  hint that it saves one video encoder (`clips.cleanGameplayPauseLive`).
+- Host: `cleanGameplay.pauseWhileLive` in the host config and `outputs.clean {pauseWhileLive}`. A start with a stream
+  does not start the clean recording (`clean.run` "paused"); a stream that starts during a record-only session stops
+  it; H and V recordings are not touched. It does not come back when that stream ends; the next recording start
+  records it again.
+- Host test: `app/host/tests/host-clean-gameplay.test.mjs` "D488 b" (not run yet: the studio was open).
