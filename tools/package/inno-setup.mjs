@@ -56,7 +56,7 @@ export function pascalString(s) {
 }
 
 /** The first bullet lines of a changelog excerpt, without markdown: the Welcome page's "What is new" (pure; tested). */
-export function whatsNew(excerpt, { max = 4, width = 130 } = {}) {
+export function whatsNew(excerpt, { max = 3, width = 100 } = {}) {
   const out = [];
   for (const l of String(excerpt).split(/\r?\n/)) {
     if (!/^- /.test(l)) continue;

@@ -9,26 +9,67 @@ From 1.0.2 (2026-12-04) Ujwalam has a normal Windows installer (Inno Setup). Eve
 folder with `npm run package:alpha`. The build folder `out\dist` then holds `Ujwalam-Setup-<version>.exe` (with its
 `.sha256` file) and the package zip.
 
-**Install.** Double-click `Ujwalam-Setup-<version>.exe`. It needs no admin rights. The pages are:
+**Install.** Double-click `Ujwalam-Setup-<version>.exe`. It needs no admin rights. The pages are (from 1.0.5, D483;
+the titles of the two new pages are from the script, UNVERIFIED on screen until the Sandbox run):
 
-1. **Welcome to the Ujwalam Setup Wizard**: click **Next**.
-2. **Select Destination Location**: the folder Ujwalam goes into. The default is
+1. **Welcome to the Ujwalam Setup Wizard**: the version, what is new, and the space Setup needs. Click **Next**.
+2. **Ujwalam is already on this computer** (only when Setup finds one): the installs it found, each with its folder,
+   version and data size. Not listed? Click **Add a folder...** and pick the folder that has its `data` folder. Pick
+   one install, then one of:
+   - **Update this install**: the new version goes into the same folder. Your data stays where it is.
+   - **Install a fresh copy in another folder**: you pick a new folder next, then what to bring over.
+   - **Repair this install**: puts the program files back as they should be. Your data is not touched.
+   The old setup's folder (`%LOCALAPPDATA%\Ujwalam`, 1.0.1 and older) can only be a fresh copy: Setup never installs
+   into it. If an earlier Setup stopped while it brought data over, a tick box **Finish bringing the data over** is
+   shown; leave it ticked. Click **Next**.
+3. **Select Destination Location**: the folder Ujwalam goes into. The default is
    `%LOCALAPPDATA%\Programs\Ujwalam`; click **Browse...** to pick another one. Pick an empty folder or a new one:
    Setup refuses a folder that already holds other files, and the old install's folder. Click **Next**.
-3. **Your settings from the old install** (only when Ujwalam 1.0.1 or older is installed in
-   `%LOCALAPPDATA%\Ujwalam`): "Copy my settings from the old install" is ticked. It copies the old `data` folder
-   (settings, projects, profile, history, recordings kept there) into the new folder. The old folder is only read.
-   Stream keys are in Windows Credential Manager and keep working. Click **Next**.
-4. **Select Additional Tasks**: "Put a Ujwalam shortcut on the desktop". Click **Next**.
-5. **Ready to Install**: click **Install**.
-6. **Completing the Ujwalam Setup Wizard**: "Start Ujwalam" is ticked; click **Finish**.
+4. **What to bring over** (only for a fresh copy, when the new folder has no `data` folder yet). Setup measures the old
+   data first (a short "Please wait"). At the top:
+   - **Move (fast, needs no extra space)** (the default): the files go to the new folder, the old folder no longer has
+     them.
+   - **Copy (needs ... free)**: the old folder stays as it is.
+   Below, one tick box per part of your data, with its size, what it is, and what happens if you leave it out:
+   settings and connections; scenes, layers and devices; recordings and live clips; projects, looks and music; the
+   posting queue; clip work folders (not ticked: they can be rebuilt and take much space); AI models; logs (not
+   ticked); and other files Setup does not know (ticked, so nothing is dropped). Stream keys are in Windows
+   Credential Manager; Setup does not touch them. Click **Next**.
+5. **Select Additional Tasks**: "Put a Ujwalam shortcut on the desktop", "Add Ujwalam and Ujwalam (practice) to the
+   Start menu" (both ticked), "Start Ujwalam when Windows starts" (not ticked; going live still needs your Start
+   stream click). Click **Next**.
+6. **Ready to Install**: all your choices and the space needed. If the drive is too full, Setup says so and stays
+   on this page. Click **Install**.
+7. **Installing**: closing Ujwalam, the program files, then your data item by item.
+8. **Completing the Ujwalam Setup Wizard**: "Start Ujwalam now" (ticked), "Open the install log", "Show what
+   changed". Click **Finish**.
 
-The pages in between also have **Back** and **Cancel**; the first page has **Cancel**, the last only **Finish**
-(page titles and buttons checked on screenshots of the wizard in Windows Sandbox, 2026-12-04).
+Every page but the first has **Back**; the wizard follows the Windows light or dark mode.
 
-If Ujwalam is open, Setup asks before it closes it (**OK**), or stops (**Cancel**). From 1.0.4 everything is in the
-one folder you picked: the program in its `program` folder, your settings in its `data` folder. The Start menu gets
-**Ujwalam** and **Ujwalam (practice)**.
+If Ujwalam is open, Setup asks before it closes it (**OK**), or stops (**Cancel**). Everything is in the one folder you
+picked: the program in its `program` folder, your settings in its `data` folder.
+
+**When a move stops half way** (power cut, a file in use): nothing is lost. Each item is in the old folder, the new
+one, or both; `ujwalam-import.json` in the install folder lists them. Run the same Setup again and leave **Finish
+bringing the data over** ticked. A silent run finishes it too.
+
+**Setup from the command line** (for tests and scripts; Inno's own `/SILENT`, `/VERYSILENT`, `/DIR=`, `/TASKS=`,
+`/MERGETASKS=` work too). A silent run updates in place and brings nothing over unless asked:
+
+| Switch | What it does |
+|---|---|
+| `/IMPORTFROM="<folder>"` | Bring data over from the Ujwalam in that folder |
+| `/IMPORT=move`, `copy` or `none` | How (default `copy`) |
+| `/GROUPS=settings,scenes,...` | Which parts (ids in `data/install/import-groups.json`; default: the ones ticked by default) |
+| `/NOCOPY` | Bring nothing over (the studio's update uses it) |
+| `/STARTUP` | Start Ujwalam when Windows starts (same as `/MERGETASKS="startup"`) |
+| `/REPAIR` | Note the run as a repair in `install.log` |
+| `/STARTAFTER` | Start Ujwalam when a silent install ends |
+| Uninstaller `/DELETEDATA` | Delete the whole `data` folder in a silent uninstall |
+| Uninstaller `/DELETEGROUPS=logs,clipwork` | Delete only those parts of `data` in a silent uninstall |
+
+Without `/IMPORTFROM` and `/NOCOPY`, a silent first install next to the old setup's folder copies its default parts
+(the 1.0.4 behaviour; the old folder is only read).
 
 **Update.** Run the newer `Ujwalam-Setup-<version>.exe`. It installs into the same folder and replaces the program
 files in place: no files of the older version are left behind, and your `data` folder is kept. If a program file is
@@ -49,12 +90,20 @@ newer installer whose checksum matches, the top bar shows
 While you are live or recording it refuses and says why: stop first, then click again. The studio checks when it starts
 and when you click **More > Check for updates**. It does not check in the background.
 
-**Uninstall.** Windows **Settings > Apps > Installed apps > Ujwalam > Uninstall**. It asks "Keep your Ujwalam
-settings?": **Yes** (the default) keeps the `data` folder, **No** deletes it too. Stream keys stay in Windows
-Credential Manager (entries named `Ujwalam/...`); remove them there by hand if you want.
+**Repair.** Run the same `Ujwalam-Setup-<version>.exe` and choose **Repair this install**. It puts the program files
+back and does not touch your `data` folder. (Settings > Apps has no **Modify** button for Ujwalam: that would need a
+second copy of the 400 MB installer in the install folder.)
+
+**Uninstall.** Windows **Settings > Apps > Installed apps > Ujwalam > Uninstall**. A small window asks what to do with
+your data: **Keep all my data (recommended)** (the default) keeps the `data` folder, so a new install into the same
+folder uses it again. **Remove the data I tick below** lists the same parts as the install, each with its size; only
+the ticked ones are deleted, and only inside the install folder. Click **Continue**. Stream keys stay in Windows
+Credential Manager (entries named `Ujwalam/...`); remove them there by hand if you want. "Start Ujwalam when Windows
+starts" is removed by the uninstall.
 
 **The old install (1.0.1 and older).** It lives in `%LOCALAPPDATA%\Ujwalam` and is not listed in Settings > Apps. The
-new installer never changes it. Remove it with its own Start menu shortcut **Ujwalam setup (update, repair,
+new installer never installs into it. Only when you choose **Move** are the ticked parts of its `data` folder moved
+out; its program files stay. Remove it with its own Start menu shortcut **Ujwalam setup (update, repair,
 uninstall)** > **Uninstall**.
 
 **Move from the old install to a folder you pick (once).** This example uses the work folder
@@ -63,14 +112,17 @@ rebuilt and cleaned.
 
 1. Stop any stream and recording, then close Ujwalam.
 2. Run `out\dist\Ujwalam-Setup-<version>.exe`. On **Welcome to the Ujwalam Setup Wizard**, click **Next**.
-3. On **Select Destination Location**, type `C:\AI\Claude\_data\Ujwalam\install` (a new or empty folder), then click
+3. On **Ujwalam is already on this computer**, pick `%LOCALAPPDATA%\Ujwalam` (marked "old setup"). **Install a fresh
+   copy in another folder** is chosen for you. Click **Next**.
+4. On **Select Destination Location**, type `C:\AI\Claude\_data\Ujwalam\install` (a new or empty folder), then click
    **Next**.
-4. On **Your settings from the old install**, leave **Copy my settings from the old install** ticked, then click
-   **Next**. The old folder is only read.
-5. On **Select Additional Tasks**, tick or untick the desktop shortcut, then click **Next**.
-6. On **Ready to Install**, click **Install**.
-7. On **Completing the Ujwalam Setup Wizard**, leave **Start Ujwalam** ticked and click **Finish**.
-8. Check your scenes, settings and stream outputs in the new install. Only then remove the old install with its Start
+5. On **What to bring over**, choose **Move** (fast, the old install no longer has those files) or **Copy** (the old
+   install keeps working as before, until you have checked the new one). Leave the default ticks, then click
+   **Next**.
+6. On **Select Additional Tasks**, tick or untick the shortcuts and the start with Windows, then click **Next**.
+7. On **Ready to Install**, check the summary and click **Install**.
+8. On **Completing the Ujwalam Setup Wizard**, leave **Start Ujwalam now** ticked and click **Finish**.
+9. Check your scenes, settings and stream outputs in the new install. Only then remove the old install with its Start
    menu shortcut **Ujwalam setup (update, repair, uninstall)** > **Uninstall**. Stream keys stay in Windows Credential
    Manager and work in both.
 

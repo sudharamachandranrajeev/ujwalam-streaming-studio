@@ -2,6 +2,25 @@
 
 The changes in release 1.0.
 
+## 1.0.5 — 2026-12-05
+
+### A customised installer
+
+- Setup finds the Ujwalam you have now and asks what to do: "Update this install", "Install a fresh copy in another folder" or "Repair this install". Not listed? Click "Add a folder..." to find it.
+- For a fresh copy, you choose what to bring over: settings, scenes, recordings, projects, the posting queue, clip work folders, AI models and logs. Each item says what it is, how big it is, and what happens if you leave it out.
+- Move (the default) is fast and needs no extra space. Copy keeps the old folder as it is. If the move stops half way, nothing is lost: the next Setup offers to finish it.
+- New options: Start menu entries, and "Start Ujwalam when Windows starts" (off unless you tick it; going live still needs your Start stream click).
+- The Welcome page shows what is new and how much space Setup needs. The Ready page shows all your choices and stops you if the drive is too full.
+- At the end you can start Ujwalam, open the install log, or see what changed.
+- Uninstall asks: keep all your data (the default), or remove only the parts you tick.
+- Setup follows the Windows light or dark mode.
+- Your stream keys stay in Windows Credential Manager. Setup never touches them.
+
+### Install folder
+
+- The folder page now always shows, also on an update, so you always see where Ujwalam goes.
+- Old version folders from 1.0.2 and 1.0.3 are removed even when Windows will not let Setup rename them: Setup deletes them file by file. Anything still in use is left and shown in Settings > Storage.
+
 ## 1.0.4 — 2026-12-04
 
 ### One install folder

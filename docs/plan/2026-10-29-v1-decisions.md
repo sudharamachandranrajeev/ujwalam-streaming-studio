@@ -4036,3 +4036,48 @@ rename of the folder while every file could be deleted.
    under "Setup leftovers" there.
 
 Evidence: `docs/evidence/2026-12-04-inno-installer.md` (section D482).
+
+## D483 — A customised installer: earlier installs, what to bring over, move or copy, options (1.0.5, 2026-12-05)
+
+User 2026-12-04: "the installer should be more customised. user should be able to choose custom installation
+directory. installer should be able check for previous installation and if there is should ask for users
+confirmation on whether to multiple functions - like import settings, scenes and other relevant items as well as
+most modern installer capabilities". Approved: bringing data over defaults to Move ("move and needs fast with no extra
+space"); the groups as proposed; each option with a clear explanation for the installing user.
+
+1. One group file, `data/install/import-groups.json`, used by the wizard (as a generated Pascal include, built by
+   `tools/package/inno-setup.mjs wizardInclude` from the staged copy), the after-install step and the uninstaller
+   (`tools/package/import-groups.mjs`). Groups, derived from where the code writes each `data` subfolder (its
+   `$comment` lists the sources): settings (ticked), scenes (ticked), recordings and live clips (ticked; added to the
+   proposed list because `host/recordings` is the default recordings folder), projects/looks/music (ticked), posting
+   (ticked), clip work folders (not ticked), AI models (ticked), logs (not ticked), other (ticked; every item no group
+   names, so nothing is dropped silently). The most exact path wins.
+2. Move is crash-safe (`runImport`): the journal `<root>\ujwalam-import.json` is written before anything moves and
+   saved before each step of each item. Same drive: one rename per item. Another drive, or a rename refused: copy into
+   `<target>.copying`, check every file's size, rename into place, then delete only source files that exist in the
+   target with the same size. Every item is in the source, the target or both at every moment; a stop leaves the
+   journal, and the next Setup (wizard tick box, or any silent run) finishes it. Absolute paths into the old data
+   folder in `.json` files are repointed for the items brought over only (`repointDataFiles` with `only`).
+3. Wizard (`tools/package/ujwalam.iss`, `WizardStyle=modern dynamic`): Welcome (version, first lines of this
+   version's changelog, space needed); "Ujwalam is already on this computer" (this AppId's install, the old
+   `%LOCALAPPDATA%\Ujwalam`, "Add a folder..."; "Update this install" / "Install a fresh copy in another folder" /
+   "Repair this install"; the old root and foreign folders only as a fresh copy); folder page (D482 checks, plus a
+   fresh copy refused inside or around its source); "What to bring over" (Move default / Copy with its size, a tick
+   box per group with size, explanation and what leaving it out means, a note that stream keys are not touched);
+   options (desktop, Start menu, "Start Ujwalam when Windows starts" via the HKCU Run value, off by default, removed
+   by the uninstall); Ready (summary; Next refused when the drive has too little space); Installing (status per step,
+   each item's result under the bar); Finish ("Start Ujwalam now", "Open the install log", "Show what changed").
+4. Uninstall: a small window, "Keep all my data (recommended)" (default) or "Remove the data I tick below" (the same
+   groups with sizes); the chosen groups are removed by the program's own script, only inside `<root>\data`; every
+   group ticked = the whole data folder (as `/DELETEDATA`).
+5. Silent runs show nothing and bring nothing over unless asked: `/IMPORTFROM= /IMPORT=move|copy|none /GROUPS=
+   /NOCOPY /STARTUP /REPAIR`, uninstaller `/DELETEGROUPS=`. The studio's update passes `/NOCOPY` (unchanged). A silent
+   first install next to the old root copies its default groups (as 1.0.4 did). A silent run never removes options
+   chosen before.
+6. Left out: a "Check for updates" option (the app has no on/off setting for it: it checks at start and on "More >
+   Check for updates"; adding one is a separate change); Settings > Apps "Modify" (Inno needs a copy of the 400 MB
+   setup in the install folder for it; "Repair this install" in the same setup does the job).
+7. Kept: exit 15 for the 1.0.1 updater's arguments, review M1/M2/M3 and LOW 1-7, the program-folder swap with
+   rollback, the marker as the last file.
+
+Evidence: `docs/evidence/2026-12-05-customised-installer.md`.

@@ -422,8 +422,8 @@ test('wizard include (D483): groups from the one group file, plain ASCII Pascal 
   });
   assert.ok(inc.includes("StrToInt64('1234567890')"));
   assert.ok(/^[\t\n\r\x20-\x7e]*$/.test(inc), 'ASCII only');
-  assert.ok(!inc.includes('- Five'), 'four lines at most');
-  assert.deepEqual(whatsNew(`${bullet}\n- b\n- c\n- d\n- e`), ["- Choose what to bring over - it's move by default.", '- b', '- c', '- d']);
+  assert.ok(!inc.includes('- Four'), 'three lines at most');
+  assert.deepEqual(whatsNew(`${bullet}\n- b\n- c\n- d\n- e`), ["- Choose what to bring over - it's move by default.", '- b', '- c']);
   assert.deepEqual(whatsNew('nothing'), ['- See "Show what changed" at the end of Setup.']);
   assert.equal(pascalString("it's"), "'it''s'");
   assert.equal(pascalString('x'.repeat(250)), `'${'x'.repeat(200)}' + '${'x'.repeat(50)}'`);
