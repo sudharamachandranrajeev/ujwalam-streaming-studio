@@ -810,6 +810,7 @@ void Studio::teardown()
 {
 	campop_unhook(); // D487: before m_, so no tick of ours runs while the scenes go
 	std::lock_guard<std::recursive_mutex> l(m_);
+	campop_neon_clear(); // D491: the glow filters come off before their sources go
 	drop_relay();
 	easer_.reset(); // the tick callback goes before the transitions it drives
 	for (auto &c : canvases_) {
@@ -1031,14 +1032,15 @@ void Studio::apply_placement(Layer &l)
 	if (l.fx)
 		fx::set_box(l.fx, std::max(w, 1.0), std::max(h, 1.0), l.effects);
 	struct vec2 b;
-	const double k = campop_audio_layer(l) ? 1.0 : campop_scale(l.id); // D487: a pop in progress keeps its size through a placement edit
-	vec2_set(&b, (float)((std::max(w, 1.0) + 2 * out) * k), (float)((std::max(h, 1.0) + 2 * out) * k));
+	// D487/D491: a pop in progress keeps its look (size, shake offset, tilt) through a placement edit
+	const campop::Sample k = campop_audio_layer(l) ? campop::Sample{} : campop_look(l.id);
+	vec2_set(&b, (float)((std::max(w, 1.0) + 2 * out) * k.sx), (float)((std::max(h, 1.0) + 2 * out) * k.sy));
 	obs_sceneitem_set_bounds(l.item, &b);
 	obs_sceneitem_set_bounds_alignment(l.item, 0);
 	struct vec2 pos;
-	vec2_set(&pos, (float)(x + w / 2), (float)(y + h / 2));
+	vec2_set(&pos, (float)(x + w / 2 + k.dx * std::max(w, 1.0)), (float)(y + h / 2 + k.dy * std::max(h, 1.0)));
 	obs_sceneitem_set_pos(l.item, &pos);
-	obs_sceneitem_set_rot(l.item, (float)get_num(p, "rotation", 0, -360, 360, "placement"));
+	obs_sceneitem_set_rot(l.item, (float)(get_num(p, "rotation", 0, -360, 360, "placement") + k.rot));
 	struct obs_sceneitem_crop cr = {};
 	if (const json::Value *c = p.find("crop")) {
 		cr.left = (int)std::lround(get_num(*c, "left", 0, 0, 16384, "crop"));
@@ -1254,6 +1256,7 @@ json::Value Studio::load_test_format(const json::Value &project, const LoadOptio
 	}
 	format_ = TEST_FORMAT;
 	hlog::info("project loaded (host test format): %zu canvases, %zu scenes", canvases_.size(), scenes_.size());
+	campop_neon_sync(); // D491: the neon glow on the new items
 	campop_rehook(); // D487: teardown unhooked the camera pop tick; a pop that is up goes on with the new items
 	return get();
 }
@@ -1903,6 +1906,7 @@ json::Value Studio::load_model(const json::Value &doc, const LoadOptions &o)
 		r.set("unavailable", p.unavailable);
 		r.set("waiting", p.waiting);
 		r.set("warnings", p.warnings);
+		campop_neon_sync(); // D491: the neon glow on the new items
 		campop_rehook(); // D487: teardown unhooked the camera pop tick; a pop that is up goes on with the new items
 		return r;
 	} catch (...) {
@@ -2982,6 +2986,7 @@ json::Value Studio::layer_set_effects(const std::string &sid, const std::string 
 	for (obs_source_t *f : old_fx)
 		if (f)
 			obs_source_release(f);
+	campop_neon_sync(); // D491: the new wrapper is the item's source now; the camera pop glow moves to it
 	dirty_ = true;
 	json::Value r = json::Value::object();
 	r.set("scene", sid);

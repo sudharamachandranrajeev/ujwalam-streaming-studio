@@ -19,7 +19,9 @@
 //                        OBS's own color_filter_v2 (obs-filters).
 //   ujw_pass             filter (D291): one shader pass picked by `kind`: vignette, grain, pixelate, posterize, flip
 //                        (mirror / flip), opacity (opacity and the blend effects), gradient (gradient fade mask), shape
-//                        (circle / rounded camera mask with a border ring). Each shader compiles once per process.
+//                        (circle / rounded camera mask with a border ring), neon (D491: the camera pop's glowing
+//                        edge, studio_campop.cpp; skipped while its strength p0 is 0). Each shader compiles once per
+//                        process.
 //   ujw_image_mask       filter (D291): alpha from an image file's luma or alpha, inverted on request, feathered
 //                        once with the blur's Gaussian when it loads.
 //   ujw_local            filter (D445 realism looks): bloom (half-size bright pass, blurred, added back) or clarity
@@ -61,5 +63,10 @@ void set_box(obs_source_t *wrap, double w, double h, const std::vector<model::Ef
 
 // Compositing (D291): the scene item's blending mode for the layer's blend effect (normal without one).
 enum obs_blending_type blending(const std::vector<model::Effect> &effects);
+
+// D491: one of a ujw_pass filter's p0..p3 (i = 0..3), set from any thread (an atomic; the next frame draws it); read
+// back for the probes. Any other source: nothing (set) or 0 (get).
+void pass_set(obs_source_t *filter, int i, float v);
+float pass_get(obs_source_t *filter, int i);
 
 } // namespace fx

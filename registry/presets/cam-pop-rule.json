@@ -1,15 +1,16 @@
 {
   "id": "cam-pop-rule",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "function": "camera-pop",
-  "functionVersion": "^0.1.0",
+  "functionVersion": "^0.2.0",
   "name": "Cam Pop rule",
   "params": {
     "fromScale": 0.72,
     "steps": 6,
     "inMs": 360,
     "outMs": 300,
-    "anchor": "centre"
+    "anchor": "centre",
+    "effect": "grow"
   },
   "themeOverrides": {},
   "family": "frame-effects",
@@ -29,6 +30,9 @@
   "legacySource": "legacy/tools/cam-pop.mjs",
   "legacyNote": "Config in legacy/tools/cam-pop.json. Steps, scales and timing match on the host trace (docs/evidence/2026-12-05-camera-pop.md); parity stays pending until used on a real stream.",
   "similar": [
-    "cam-pop-frame"
+    "cam-pop-frame",
+    "cam-pop-punch",
+    "cam-pop-flip",
+    "cam-pop-neon"
   ]
 }

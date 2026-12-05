@@ -12,7 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOverlayServer, OWN_OVERLAYS_DIR } from '../services/overlay-server/index.mjs';
 import { createStaticServer } from '../services/overlay-server/static.mjs';
-import { CAMPOP_FILE, camPopTargets, cameraChoices, createCamPop, levelsToThreshold, presetCamPopKeys, readCamPopFile } from '../services/studio-ui/campop.mjs';
+import { CAMPOP_FILE, camPopFx, camPopTargets, cameraChoices, createCamPop, FX_NAMES, levelsToThreshold, presetCamPopKeys, readCamPopFile } from '../services/studio-ui/campop.mjs';
+import { loadGuardConfig } from '../services/overlay-server/guards.mjs';
 import { validateRegistry } from '../tools/registry-validate.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -238,6 +239,41 @@ test('sync (D491): no decider in the host (overlay child down or without switche
   } finally { r.done(); }
 });
 
+test('pop effects (D491): the switched-on effects and the guards.json numbers reach campop.set; values are in range', () => {
+  const E = GUARDS.rules.campop.effects;
+  const fx = camPopFx(E, (id) => id === 'campop-fx-punch' || id === 'campop-fx-neon');
+  assert.deepEqual(fx.enabled, ['punch', 'neon']);
+  assert.equal(fx.neon.color, 0x83a1dc, 'brand token --hud-cyan');
+  assert.equal(E.neon.colorToken, '--hud-cyan');
+  const { source: _s, status: _t, ...punch } = E.punch;
+  assert.deepEqual(fx.punch, punch);
+  assert.ok(E.punch.inMs < 600 && E.flip.inMs < 600 && E.punch.outMs < 400 && E.flip.outMs < 400, 'entrance < 600 ms, exit < 400 ms');
+  // region: the overshoot past each side plus the shake stay inside the camera region's pad
+  assert.ok((E.punch.overshoot - 1) / 2 + E.punch.shakePct / 100 <= GUARDS.rules.campop.regionPad);
+  assert.deepEqual(camPopFx(E, () => false).enabled, [], 'none on: the host grows');
+  for (const k of ['punch', 'flip', 'neon']) assert.ok(E[k].source && ['unverified', 'verified'].includes(E[k].status), k);
+  // the guard file loader checks the block (a bad value is refused)
+  const dir = mkdtempSync(path.join(tmpdir(), 'ujw-campop-fx-'));
+  try {
+    const bad = JSON.parse(JSON.stringify(GUARDS));
+    bad.rules.campop.effects.punch.inMs = 900;
+    writeFileSync(path.join(dir, 'g.json'), JSON.stringify(bad));
+    assert.throws(() => loadGuardConfig(path.join(dir, 'g.json')), /punch\.inMs/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sync (D491): campop.set carries the pop effects; a switch flip sends a new set', async () => {
+  const r = rig({ flags: ['campop', 'campop-fx-grow', 'campop-fx-flip'] });
+  try {
+    await r.cp.sync({ campop: { key: '' } });
+    const sets = () => r.calls.filter((c) => c.method === 'campop.set');
+    assert.deepEqual(sets()[0].params.fx.enabled, ['grow', 'flip']);
+    r.on.add('campop-fx-punch');
+    await r.cp.sync({ campop: { key: r.host.key } });
+    assert.deepEqual(sets().at(-1).params.fx.enabled, ['grow', 'punch', 'flip']);
+  } finally { r.done(); }
+});
+
 test('routes: GET status, POST layer (saved in campop.json per project), POST voice (saved level, refusals)', async () => {
   const levels = Array.from({ length: CAL.sampleMs / 50 }, () => 0.2);
   const r = rig({ levels });
@@ -298,11 +334,19 @@ test('registry: camera-pop function, cam-pop-rule and cam-pop-frame presets vali
   const frame = readJson('registry/presets/cam-pop-frame.json');
   assert.equal(rule.function, 'camera-pop');
   const { fromScale, steps, inMs, outMs, anchor } = MOTION;
-  assert.deepEqual(rule.params, { fromScale, steps, inMs, outMs, anchor }, 'preset = guards.json motion');
+  assert.deepEqual(rule.params, { fromScale, steps, inMs, outMs, anchor, effect: 'grow' }, 'preset = guards.json motion');
   assert.deepEqual(fn.params.defaults, rule.params);
+  // D491: one preset per pop effect, each naming its effect, all similar to each other
+  for (const fx of ['punch', 'flip', 'neon']) {
+    const p = readJson(`registry/presets/cam-pop-${fx}.json`);
+    assert.equal(p.function, 'camera-pop');
+    assert.deepEqual(p.params, { ...rule.params, effect: fx });
+    assert.ok(rule.similar.includes(p.id) && p.similar.includes('cam-pop-rule'));
+  }
+  assert.deepEqual(fn.params.schema.properties.effect.enum, FX_NAMES);
   assert.equal(fn.durationMs, GUARDS.effects.campop.durationMs);
   assert.ok(fn.flashesPerSec <= 3);
-  assert.deepEqual(rule.similar, ['cam-pop-frame']);
+  assert.deepEqual(rule.similar, ['cam-pop-frame', 'cam-pop-punch', 'cam-pop-flip', 'cam-pop-neon']);
   assert.deepEqual(frame.similar, ['cam-pop-rule']);
   assert.equal(frame.params.page, 'ujwalam-campop-frame');
   assert.equal(frame.params.enterMs, F.ENTER_MS);

@@ -1,20 +1,48 @@
 {
   "id": "camera-pop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "category": "effects",
   "family": "frame-effects",
   "name": "Camera pop",
-  "description": "D487. The camera layer (a project layer whose scene preset rule names it, else the layer picked in Settings > Chat > Camera pops) is hidden while nothing happens and pops in on a trigger: your voice above a level, each chat message, a burst of chat, or a random timer, each with its own switch. The host draws it frame by frame (app/host/src/campop.h, obs tick callback): shown and grown from fromScale to full size in steps over inMs about the layer's centre, held for the effect's durationMs (data/effects/guards.json effects.campop), shrunk in steps over outMs, then hidden. A trigger while it is up keeps it up for another durationMs; during the shrink it grows back without a jump. Admitted by the effect guards (budget, region, flash rule) and the overlay server's cam-pop rule. Camera always visible stops it. The animated frame around it is the cam-pop-frame preset (camera-frame-decorator, html page ujwalam-campop-frame). Motion values come from the legacy cam-pop tool (legacy/tools/cam-pop.mjs:129-146).",
+  "description": "D487. The camera layer (a project layer whose scene preset rule names it, else the layer picked in Settings > Camera) is hidden while nothing happens and pops in on a trigger: your voice above a level, each chat message, a burst of chat, or a random timer, each with its own switch. The host draws it frame by frame (app/host/src/campop.h, obs tick callback): shown and grown from fromScale to full size in steps over inMs about the layer's centre, held for the effect's durationMs (data/effects/guards.json effects.campop), shrunk in steps over outMs, then hidden. A trigger while it is up keeps it up for another durationMs; during the shrink it grows back without a jump. Admitted by the effect guards (budget, region, flash rule) and the overlay server's cam-pop rule. Camera always visible stops it. The animated frame around it is the cam-pop-frame preset (camera-frame-decorator, html page ujwalam-campop-frame). Motion values come from the legacy cam-pop tool (legacy/tools/cam-pop.mjs:129-146). D491: four pop effects (param effect, each with its own switch in Settings > Camera; the host picks one of the switched-on ones at random for each new pop): grow (the motion above), punch (zoom past full size, settle with a short fading shake), flip (the width opens like a card, a small swing that dies out) and neon (the grow plus a glowing edge in the brand token --hud-cyan, one fade in and one fade out per pop). Their numbers live in guards.json rules.campop.effects (app/host/src/campop.h).",
   "params": {
     "schema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "fromScale": { "type": "number", "minimum": 0.05, "maximum": 1 },
-        "steps": { "type": "integer", "minimum": 1, "maximum": 60 },
-        "inMs": { "type": "integer", "minimum": 0, "maximum": 2000 },
-        "outMs": { "type": "integer", "minimum": 0, "maximum": 2000 },
-        "anchor": { "enum": ["centre"] }
+        "fromScale": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 1
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "inMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "outMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "anchor": {
+          "enum": [
+            "centre"
+          ]
+        },
+        "effect": {
+          "enum": [
+            "grow",
+            "punch",
+            "flip",
+            "neon"
+          ]
+        }
       }
     },
     "defaults": {
@@ -22,13 +50,26 @@
       "steps": 6,
       "inMs": 360,
       "outMs": 300,
-      "anchor": "centre"
+      "anchor": "centre",
+      "effect": "grow"
     },
     "safeRanges": {
-      "fromScale": [0.05, 1],
-      "steps": [1, 60],
-      "inMs": [0, 2000],
-      "outMs": [0, 2000]
+      "fromScale": [
+        0.05,
+        1
+      ],
+      "steps": [
+        1,
+        60
+      ],
+      "inMs": [
+        0,
+        2000
+      ],
+      "outMs": [
+        0,
+        2000
+      ]
     }
   },
   "canvases": [

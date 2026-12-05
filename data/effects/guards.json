@@ -129,6 +129,25 @@
         "sampleMs": 10000, "percentile": 75, "fraction": 0.5, "minLevel": 0.01, "maxLevel": 0.6,
         "source": "D487 proposal: Set from my voice reads the mic meter (the same post-filter level the trigger reads) for sampleMs while the user talks normally; the threshold is fraction x the percentile-th level of that talk, clamped to minLevel..maxLevel, so normal talking held for holdMs pops the camera. Levels only, no audio is kept",
         "status": "unverified"
+      },
+      "effects": {
+        "punch": {
+          "inMs": 300, "outMs": 250, "overshoot": 1.1, "peakAt": 0.55, "shakePct": 2.5, "shakeMs": 420, "shakeHz": 12,
+          "source": "D491 (user 2026-12-05: zoom punch + shake). Own values: a 10 % overshoot is 5 % past each side of the camera box and the shake adds 2.5 % of its width, together 7.5 %, inside the 18 % regionPad; in 300 ms (entrance < 600 ms), out 250 ms (exit < 400 ms). Sizes and positions only, no brightness change, so it adds no flashes",
+          "status": "unverified"
+        },
+        "flip": {
+          "inMs": 420, "outMs": 300, "edge": 0.04, "swingDeg": 4, "swingMs": 900, "decayMs": 1200,
+          "source": "D491 (user 2026-12-05: 3D flip / swing). Own values: the width opens from 4 % (a card seen side-on) in 420 ms (entrance < 600 ms) and closes in 300 ms (exit < 400 ms); a 4 degree swing that dies out over about 1.2 s, so the camera is still for most of the 5 s pop (small, short motion: docs/evidence/2026-12-05-campop-effects-research.md). A 4 degree tilt moves a corner of a 394 x 374 camera by about 13 px, inside the 18 % regionPad",
+          "status": "unverified"
+        },
+        "neon": {
+          "color": "#83a1dc", "colorToken": "--hud-cyan", "rimPct": 1.2, "glowPct": 4,
+          "source": "D491 (user 2026-12-05: neon frame + glow). Colour = brand token --hud-cyan (legacy/brand/tokens.css). Rim 1.2 % and glow reach 4 % of the camera's shorter side, drawn inside its frame (no outset, no layout change). Strength rises once over the grow's inMs and falls once over its outMs: 2 brightness changes per 5 s pop, under the 3 flashes a second rule; not yet measured with tools/fx-test.mjs",
+          "status": "unverified"
+        },
+        "weights": { "grow": 1, "punch": 1, "flip": 1, "neon": 1 },
+        "weightsSource": "D491: equal weights; the host picks one of the switched-on effects for each new pop (seeded RNG, never the same one twice in a row while another is on; data/flags.json campop-fx-*)"
       }
     }
   }

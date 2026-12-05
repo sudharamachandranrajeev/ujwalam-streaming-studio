@@ -4391,3 +4391,39 @@ Evidence: `docs/evidence/2026-12-05-snap-redesign.md`; research: `docs/evidence/
 - **Switch:** `kill-snap-style` in the Socials block, ON by default; off gives the plain snap.
 - **Not done:** speed ramp (a still has no motion; a clip needs re-timed audio).
 - Measured: snap render 0.9-2.4 s before, 1.2-6.7 s after (budget 30 s). UNVERIFIED on a real stream.
+
+## D491 — Camera pops: the overlay child's switches, a Camera page, four pop effects, Streamer.bot platform status (2026-12-05)
+
+User report 2026-12-05: the camera never popped on that day's stream; camera pops should have their own clear place in
+Settings; Twitch and Kick chat read 0. User request the same day: more pop effects (zoom punch + shake, 3D flip / swing,
+neon frame + glow) next to the grow, each with its own switch, picked at random. Evidence:
+`docs/evidence/2026-12-05-camera-pop.md` (D491 section); research: `docs/evidence/2026-12-05-campop-effects-research.md`.
+
+- **Root cause, no pop (fixed, 7b2169b2):** the installed host started the overlay child without a data dir, so the
+  child's switches failed to load (`flags: dataDir required`) and read as off: the cam-pop rule never ran, while the
+  host still hid the camera at rest for the whole stream. The studio now passes the event core's data dir
+  (`--overlay-data-dir`, absolute, checked by the host and the child). Safety net: the child says in its ready line
+  whether it can decide pops (`campop`); `host.status` carries `campop.decider`; when nothing can pop the camera the
+  studio sends camera pops off, so the camera stays on screen.
+- **Settings > Camera:** a page of its own in the Live group (after Stream), with every camera pop switch, the camera
+  layer, "Set from my voice" and the pop effect switches. "Chat & bots" no longer holds them. Search word "facecam".
+- **Pop effects (`campop-fx-grow`, `campop-fx-punch`, `campop-fx-flip`, `campop-fx-neon`;
+  Settings switches, ON by default, onBy D491):** drawn by the host's
+  tick per frame (`app/host/src/campop.h`). Grow = the D487 legacy steps, unchanged. Punch = zoom past full size (10 %),
+  settle, a 2.5 % shake that fades over 420 ms. Flip = the width opens from a 4 % edge with a tilt, then a 4 degree
+  swing that dies out over about 1.2 s. Neon = the grow plus a glowing edge in the brand token `--hud-cyan` (a new
+  `ujw_pass` kind `neon`, filter added by `campop.set`, never on the tick; strength 0 at rest, one rise and one fall per
+  pop). Each new pop picks one switched-on effect: weighted, seeded `std::mt19937`, never the same one twice in a row
+  while another is on; none on = grow. Values are data in `guards.json rules.campop.effects` with source and status
+  (unverified). Entrances < 600 ms, exits < 400 ms; overshoot + shake inside the 18 % region pad; no layout change.
+  The D487 hide/restore safety holds for every effect (off or "Camera always visible" mid-pop puts size, centre, tilt
+  and glow back at once).
+- **Twitch / Kick 0 (counts only):** not a mapping bug. Streamer.bot's own Kick connection dropped mid-stream and did
+  not come back for about two hours; Twitch had no chat events (likely real, UNVERIFIED). The connector now asks
+  `GetBroadcaster` (read-only) after connect and every 60 s and logs a plain line when Streamer.bot is not connected to
+  a platform ("Kick chat reader: Streamer.bot is not connected to Kick ..."), and again when it is back. Only the
+  platform names are read. Whether Streamer.bot lists Kick in that answer is UNVERIFIED.
+- **Not built (research shortlist):** voice bounce, squash and stretch, slide-in, glitch / RGB split, spotlight
+  reaction cam, circle iris.
+- UNVERIFIED: every effect on a real stream; the neon on a camera layer without layer effects is added to the shared
+  source, so another item of the same source would glow too; the Cam-Pop Frame page follows only the grow motion.

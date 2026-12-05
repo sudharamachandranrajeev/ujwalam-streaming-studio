@@ -160,6 +160,7 @@ function validateCamPopMotion(r, bad) {
     else if (!Number.isInteger(r.cap.restMs) || r.cap.restMs < 0 || r.cap.restMs > 120_000) bad('rules.campop.cap.restMs must be an integer 0..120000');
   }
   if (r.regionPad !== undefined && !num(r.regionPad, 0, 0.5)) bad('rules.campop.regionPad must be 0..0.5');
+  validateCamPopEffects(r.effects, bad);
   const k = r.calibrate;
   if (k !== undefined) {
     if (!isObj(k)) bad('rules.campop.calibrate must be an object');
@@ -169,6 +170,47 @@ function validateCamPopMotion(r, bad) {
       if (!num(k.fraction, 0.05, 1)) bad('rules.campop.calibrate.fraction must be 0.05..1');
       if (!num(k.minLevel, 0.001, 1) || !num(k.maxLevel, 0.001, 1) || k.minLevel > k.maxLevel) bad('rules.campop.calibrate.minLevel and maxLevel must be 0.001..1, min <= max');
     }
+  }
+}
+
+// D491: rules.campop.effects (the pop effects the host draws; ranges = the ones campop.set accepts, studio_campop.cpp).
+// Entrances stay under 600 ms and exits under 400 ms (the overlay motion rule), each block has a source and a status.
+const HEX = /^#[0-9a-f]{6}$/i;
+export const CAMPOP_FX = Object.freeze(['grow', 'punch', 'flip', 'neon']);
+function validateCamPopEffects(e, bad) {
+  if (e === undefined) return;
+  if (!isObj(e)) { bad('rules.campop.effects must be an object'); return; }
+  const src = (k) => {
+    if (!isObj(e[k])) { bad(`rules.campop.effects.${k} must be an object`); return false; }
+    if (typeof e[k].source !== 'string' || !e[k].source.trim()) bad(`rules.campop.effects.${k}.source is required`);
+    if (e[k].status !== 'unverified' && e[k].status !== 'verified') bad(`rules.campop.effects.${k}.status must be unverified or verified`);
+    return true;
+  };
+  const ms = (k, o, lo, hi) => { if (!Number.isInteger(o) || o < lo || o > hi) bad(`rules.campop.effects.${k} must be an integer ${lo}..${hi}`); };
+  if (src('punch')) {
+    const p = e.punch;
+    ms('punch.inMs', p.inMs, 1, 599); ms('punch.outMs', p.outMs, 0, 399); ms('punch.shakeMs', p.shakeMs, 0, 2000);
+    if (!num(p.overshoot, 1, 1.25)) bad('rules.campop.effects.punch.overshoot must be 1..1.25');
+    if (!num(p.peakAt, 0.1, 0.9)) bad('rules.campop.effects.punch.peakAt must be 0.1..0.9');
+    if (!num(p.shakePct, 0, 6)) bad('rules.campop.effects.punch.shakePct must be 0..6');
+    if (!num(p.shakeHz, 0, 30)) bad('rules.campop.effects.punch.shakeHz must be 0..30');
+  }
+  if (src('flip')) {
+    const f = e.flip;
+    ms('flip.inMs', f.inMs, 1, 599); ms('flip.outMs', f.outMs, 0, 399); ms('flip.swingMs', f.swingMs, 0, 5000); ms('flip.decayMs', f.decayMs, 1, 20000);
+    if (!num(f.edge, 0.01, 1)) bad('rules.campop.effects.flip.edge must be 0.01..1');
+    if (!num(f.swingDeg, 0, 10)) bad('rules.campop.effects.flip.swingDeg must be 0..10');
+  }
+  if (src('neon')) {
+    const n = e.neon;
+    if (typeof n.color !== 'string' || !HEX.test(n.color)) bad('rules.campop.effects.neon.color must be #rrggbb');
+    if (typeof n.colorToken !== 'string' || !/^--[a-z0-9-]+$/.test(n.colorToken)) bad('rules.campop.effects.neon.colorToken must be a brand token name');
+    if (!num(n.rimPct, 0, 10)) bad('rules.campop.effects.neon.rimPct must be 0..10');
+    if (!num(n.glowPct, 0, 20)) bad('rules.campop.effects.neon.glowPct must be 0..20');
+  }
+  if (e.weights !== undefined) {
+    if (!isObj(e.weights)) bad('rules.campop.effects.weights must be an object');
+    else for (const [k, w] of Object.entries(e.weights)) if (!CAMPOP_FX.includes(k) || !num(w, 0, 100)) bad(`rules.campop.effects.weights.${k} must be a known effect with weight 0..100`);
   }
 }
 

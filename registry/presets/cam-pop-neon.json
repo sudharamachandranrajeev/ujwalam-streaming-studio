@@ -1,0 +1,35 @@
+{
+  "id": "cam-pop-neon",
+  "version": "0.1.0",
+  "function": "camera-pop",
+  "functionVersion": "^0.2.0",
+  "name": "Cam Pop neon glow",
+  "params": {
+    "fromScale": 0.72,
+    "steps": 6,
+    "inMs": 360,
+    "outMs": 300,
+    "anchor": "centre",
+    "effect": "neon"
+  },
+  "themeOverrides": {},
+  "family": "frame-effects",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "cam-pop-rule",
+    "cam-pop-punch",
+    "cam-pop-flip"
+  ]
+}

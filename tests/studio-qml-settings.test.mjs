@@ -93,7 +93,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['settings-open', 'settings-section:Advanced']);
     assert.deepEqual(done(p), [['settings-open', true], ['settings-section:Advanced', true]]);
     assert.deepEqual(s.settings.navGroups, ['GENERAL', 'LIVE', 'STUDIO', 'CLIPS'], 'headings are not pages');
-    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469
+    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Camera', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469
     assert.equal(s.settings.motionChoices, 3, 'Follow Windows / Always on / Off');
     assert.equal(s.settings.motion, 'system');
     assert.equal(s.flagsInSettings, true);
@@ -124,11 +124,30 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     for (const n of sw) assert.equal(n.text, rows.find((r) => `flag:${r.id}` === n.name).label);
   });
 
+  test('Settings > Camera (D491): camera pops have their own page with every trigger and pop effect switch; "facecam" finds it; Chat & bots no longer holds them', async () => {
+    const { p, s } = await probe(['settings-open', 'settings-page:Camera'], 7000);
+    assert.deepEqual(done(p), [['settings-open', true], ['settings-page:Camera', true]]);
+    assert.equal(s.settings.page, 'Camera');
+    for (const n of ['campopCard', 'campopFxCard']) assert.equal(node(p, n)?.visible, true, n);
+    const ids = DEFS.filter((d) => d.id.startsWith('campop')).map((d) => d.id);
+    assert.ok(ids.includes('campop-fx-punch') && ids.includes('campop-fx-neon'));
+    for (const id of ids) {
+      assert.equal(DEFS.find((d) => d.id === id).page, 'camera', id);
+      assert.equal(node(p, `feature:${id}`)?.visible, true, `${id}: its switch is on the Camera page`);
+    }
+    assert.equal(s.settings.cameraPage.campopDecider, null, 'a fake host without the field: no "paused" line');
+    assert.equal(node(p, 'campopDecider')?.visible, false);
+    const c = await probe(['settings-open', 'settings-page:Chat%20%26%20bots'], 7000);
+    for (const id of ids) assert.notEqual(node(c.p, `feature:${id}`)?.visible, true, `${id} is not on Chat & bots`);
+    const q = await probe(['click:settingsBtn', 'settings-search:facecam'], 6000);
+    assert.deepEqual(q.s.settings.shownPages, ['Camera']);
+  });
+
   test('the Settings button opens the window on Clips; the search box narrows the list and picks a shown page', async () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);
     assert.equal(s.settings.query, '');
-    assert.equal(s.settings.shownPages.length, 14, 'an empty search shows every page');
+    assert.equal(s.settings.shownPages.length, 15, 'an empty search shows every page');
     const q = await probe(['click:settingsBtn', 'settings-search:snap'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Preview']);
     assert.equal(q.s.settings.page, 'Preview', 'the page follows the search');

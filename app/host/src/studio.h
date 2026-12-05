@@ -168,7 +168,11 @@ public:
 	size_t restore_layers(const std::vector<LayerRef> &refs);
 
 	// ---- camera pop (D487, campop.h) ----
-	// campop.set: {on, alwaysVisible, layers: [project layer ids], motion?: {fromScale, steps, inMs, outMs}, key?}.
+	// campop.set: {on, alwaysVisible, layers: [project layer ids], motion?: {fromScale, steps, inMs, outMs}, key?,
+	//   fx?: {enabled: ["grow"|"punch"|"flip"|"neon"], seed?, weights?: {name: w}, punch?: {...}, flip?: {...},
+	//   neon?: {color: 0xRRGGBB, rimPct, glowPct}}} (D491; campop.h). Each new pop picks one of the enabled effects.
+	//   neon puts a ujw_pass "neon" filter on each target item's source here (never on the tick); the tick only sets
+	//   its strength, 0 at rest (the filter then draws nothing).
 	// While on and not alwaysVisible, every item of those layers (every scene, every canvas) is hidden at rest and
 	// shown, grown, held, shrunk and hidden again by the pop timeline; the model's own visibility (the eye) is kept and
 	// a layer the user hid stays hidden. Off or alwaysVisible: the layers show as the model says, at full size. The
@@ -178,7 +182,8 @@ public:
 	// A pop the overlay child's guards admitted ("start") or a trigger that lengthens the one that is up ("extend");
 	// durationMs = effects.campop.durationMs. Any thread; never takes the model lock. Returns {phase, up, endInMs}.
 	json::Value campop_trigger(const std::string &phase, uint32_t duration_ms, const std::string &source);
-	// {on, alwaysVisible, layers, key, motion, up, phase, step, scale, starts, extends, busyTicks, ticks, trace?}
+	// {on, alwaysVisible, layers, key, motion, fx, effect, up, phase, step, scale, starts, extends, busyTicks, ticks,
+	//  trace?}
 	// trace (with_trace): the last frames where the picture changed, ms after the first trigger of the pop (parity
 	// evidence against the legacy step times).
 	// probe_layer: with_trace, the item of this layer is read back instead of the first target (tests).
@@ -378,7 +383,20 @@ private:
 		std::vector<json::Value> trace; // newest last, at most kTrace
 		uint64_t gen = 0;        // campop.set count: a tick that read an older layer list applies nothing
 		bool wanted = false;     // campop.set was called: a project load (teardown unhooks) hooks the tick again
+		std::vector<std::string> fx_on; // D491: the effects switched on (names), for the status
+		uint32_t neon_color = 0x83a1dc; // D491 neon: 0xRRGGBB, rim and glow in % of the shorter side
+		double neon_rim = 1.2, neon_glow = 4.0;
 	};
+	// D491 neon filters, under m_ (the tick sets their strength with m_ held). key = scene id + "/" + layer id.
+	struct CamPopNeon {
+		obs_source_t *filter = nullptr;      // our reference
+		obs_weak_source_t *parent = nullptr; // the item's source it was added to
+	};
+	std::map<std::string, CamPopNeon> cp_neon_;
+	// Never on the graphics thread (takes m_): a neon filter on each target item's source while neon is on, none
+	// otherwise (after campop.set, a project load and an effects swap, which replace the item's source). clear: all.
+	void campop_neon_sync();
+	void campop_neon_clear();
 	static constexpr size_t kCamPopTrace = 64;
 	mutable std::mutex cp_m_; // CamPop only; taken alone or inside m_, never the other way (the tick only tries m_)
 	CamPop cp_;
@@ -386,16 +404,17 @@ private:
 	void campop_tick();
 	void campop_unhook();
 	void campop_rehook(); // after a load: the tick again, when campop.set was called before
-	// m_ held: true when the camera pop hides this layer's items right now; the scale its bounds get (1 otherwise).
+	// m_ held: true when the camera pop hides this layer's items right now; the look its items get (rest otherwise).
 	bool campop_hides(const std::string &layer_id) const;
-	double campop_scale(const std::string &layer_id) const;
+	campop::Sample campop_look(const std::string &layer_id) const;
 	// m_ held: the item visibility a layer should have (its model visibility unless the camera pop hides it).
 	// Only project v1 layers (with a placement) take part: the tick moves those alone.
 	bool item_shown(const Layer &l) const { return l.visible && (l.placement.is_null() || campop_audio_layer(l) || !campop_hides(l.id)); }
 	// A layer whose source carries its own device audio into the mix (a capture with device audio on). A hidden scene
 	// item drops out of the audio mix, so the camera pop leaves such a layer alone (shown, full size) and reports it.
 	static bool campop_audio_layer(const Layer &l);
-	// m_ held: puts the pop's visibility and scale on every item of the target layers (the tick's work).
+	// m_ held: puts the pop's visibility, size, offset, tilt and glow on every item of the target layers (the tick's
+	// work). At rest every value is the placement's own, so nothing is left behind.
 	void campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers);
 	// m_ held: what the first target item holds {canvas, layer, visible, w, h, baseW, baseH, x, y} (bounds and centre
 	// in canvas px, read back from the item), or null when no item is a target. For the trace and campop.status.

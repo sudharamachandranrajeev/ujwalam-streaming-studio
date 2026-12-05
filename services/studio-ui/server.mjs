@@ -1677,7 +1677,7 @@ export function createStudioServer(opts) {
     speakerbotExe: () => (opts.botConfig ?? (() => loadBotConfig(opts.profileFile ? { profilePath: opts.profileFile } : {})))()?.speakerbot?.exe ?? null });
   // D450 Spoken chat (spoken-chat-routes.mjs): Settings > Chat toggle, Skip, Mute speech, the Spoken chat strip. No flag.
   const spokenChatRoutes = createSpokenChatRoutes({ dataDir: opts.dataDir, json, audio: audioRoutes, log });
-  // D487 camera pops: host sync on the status tick, Settings > Chat > Camera pops routes (campop.mjs)
+  // D487 camera pops: host sync on the status tick, Settings > Camera routes (campop.mjs)
   const camPop = createCamPop({ host, flags, dataDir: opts.dataDir, projectFile: () => projectSync?.status?.().file ?? null, json, guardsFile: opts.campopGuardsFile });
   // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
   let voiceTimer = null;

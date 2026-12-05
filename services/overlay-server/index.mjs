@@ -71,7 +71,7 @@ export function elementsJsonFn(elements, flags, counters, scheduler = createElem
 }
 /** Gates chat-fired effects (pages at /effects/<name>); read by the server, never sent to a page. */
 export const CHAT_EFFECTS_FLAG = 'chat-effects';
-/** Camera pop switches (D487; data/flags.json, Settings > Chat > Camera pops, mirrored on the control page). The
+/** Camera pop switches (D487; data/flags.json, Settings > Camera, mirrored on the control page). The
  *  master switch and "Camera always visible" decide whether the rule fires at all; one switch per trigger kind of
  *  services/overlay-server/campop-rule.mjs. Read on every decision, so a flip acts at once, also while live. Since
  *  D487 the cam-pop rule no longer follows chat-effects (D204). */

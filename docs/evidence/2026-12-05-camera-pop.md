@@ -148,3 +148,44 @@ An independent review of 75b7cfb4 found the threading sound and listed these. Ea
   - a new event kind (model, schema, validator);
   - the kind added to the overlay child's remote bus;
   - a privacy decision on transcript text.
+
+## D491: why the camera never popped on the 2026-12-05 stream, the Camera page, pop effects (2026-12-05)
+
+### Root causes (from the installed app's logs; counts only, no chat text or names)
+
+- **No pop:** the installed host started the overlay child without a data dir. The child's switches failed to load
+  (`overlay flags off (flags: dataDir required)`), so every overlay switch read as off and the cam-pop rule never ran.
+  The host still had camera pops on, so it hid the camera at rest for the whole stream. Fixed in 7b2169b2: the studio
+  passes `--overlay-data-dir` (the event core's data dir, absolute, checked by host and child); the child reports
+  `campop` in its ready line; `host.status` has `campop.decider`; with no decider the studio sends camera pops off and
+  the camera stays on screen.
+- **Hard to find:** the switches sat low on the Chat & bots page under Spoken chat. They now have their own page,
+  Settings > Camera (Live group, after Stream).
+- **Twitch / Kick 0:** the event-core database had 13 YouTube chat messages for the stream and none from Twitch or
+  Kick. Streamer.bot's own Kick connection dropped at 18:32:44 and came back at 20:34, while Ujwalam's socket to
+  Streamer.bot stayed up, so the log said "Kick chat reader: connected". Not a mapping bug. Twitch: no events reached
+  Streamer.bot (likely no chat; UNVERIFIED). The connector now asks `GetBroadcaster` (read-only) after connect and every
+  60 s and logs "Kick chat reader: Streamer.bot is not connected to Kick ..." and "connected again".
+
+### Pop effects (host, per frame)
+
+| Effect | What the host does | Numbers (`guards.json rules.campop.effects`) |
+|---|---|---|
+| grow | D487 legacy steps, bit-identical | `rules.campop.motion` |
+| punch | in 300 ms from 72 % to 110 % at 55 %, settle to 100 %; a shake of 2.5 % x / 1 % y at 12 Hz fading over 420 ms; out 250 ms | overshoot 1.1, shakePct 2.5 |
+| flip | width opens from 4 % in 420 ms with a tilt from -4 degrees; a 4 degree swing, period 900 ms, decay 1200 ms; out 300 ms closes the width | edge 0.04, swingDeg 4 |
+| neon | the grow, plus a `ujw_pass` kind `neon` filter (rim 1.2 %, glow 4 % of the shorter side, colour `--hud-cyan`) at strength 0 at rest, rising over inMs, 1 in the hold, falling over outMs | rimPct 1.2, glowPct 4 |
+
+Region: overshoot past each side (5 %) plus the shake (2.5 %) is 7.5 %, inside the 18 % pad (`tests/campop.test.mjs`).
+Flashes: only the neon changes brightness, once up and once down per pop (a test counts the turns). Entrances < 600 ms,
+exits < 400 ms (checked by the guard loader).
+
+### Tests
+
+- `app/host/tests/host-campop-fx.test.mjs` (new): punch, flip, neon, the seeded pick, hide/restore for every effect,
+  bad params: 6/6. `app/host/tests/host-campop.test.mjs` (D487, unchanged): 8/8. One earlier run of the fx file failed
+  once: the flip trace had no out steps and the rest came about 390 ms late (the host's tick did not run for that
+  time); a debug run and the next full run were clean. Cause UNVERIFIED (machine load next to the open studio).
+- `tests/campop.test.mjs` (fx params, guards, registry), `tests/flags.test.mjs`, `tests/effect-guards.test.mjs`,
+  `tests/event-core-streamerbot.test.mjs` (GetBroadcaster: off, on again, noted once; old answer notes nothing),
+  `tests/spoken-chat-e2e.test.mjs`: 96/96 after the fixes.

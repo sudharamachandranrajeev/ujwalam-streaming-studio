@@ -4,7 +4,7 @@
 // (services/overlay-server/campop-rule.mjs). Nothing here writes the project file.
 //
 // Which layer is the camera (data, never a name in code):
-//   1. the layer the user picked in Settings > Chat > Camera pops ("Camera layer"), saved per project in
+//   1. the layer the user picked in Settings > Camera ("Camera layer"), saved per project in
 //      <dataDir>/campop.json projects[<project id>].layers; else
 //   2. every layer a scene preset marked: a layer whose origin is { importer: 'preset', id: '<preset>/<key>' } where
 //      registry/presets/<preset>.json has params.rules [{ type: 'campop', target: { layerKey: <key> } }] (the
@@ -12,8 +12,10 @@
 // No such layer: the pop has nothing to move and the status says so.
 //
 // Sync (every status tick, like the transitions): the wanted state is { on, alwaysVisible, layers, motion, info } with
-//   on            flag campop (Settings > Chat > Camera pops), alwaysVisible flag campop-always-visible
+//   on            flag campop (Settings > Camera), alwaysVisible flag campop-always-visible
 //   motion        data/effects/guards.json rules.campop.motion (the legacy steps)
+//   fx            D491: { enabled: the pop effects switched on (flags campop-fx-<name>), weights, punch, flip, neon }
+//                 from guards.json rules.campop.effects (numbers only; neon.color as 0xRRGGBB). None on: the host grows
 //   info          for the overlay child: spikeLevel (the user's voice level, else null = guards.json) and the camera
 //                 rectangle per canvas (its project placement) for the Cam-Pop Frame page
 // and a key over all of it; host.status campop.key different -> campop.set. A host restart (key "") is set again.
@@ -35,6 +37,20 @@ export const CAMPOP_FILE = 'campop.json';
 export const CAMPOP_ROUTES = Object.freeze(['/ui/api/campop', '/ui/api/campop/voice', '/ui/api/campop/layer']);
 export const FLAG = 'campop';
 export const ALWAYS_FLAG = 'campop-always-visible';
+export const FX_NAMES = Object.freeze(['grow', 'punch', 'flip', 'neon']); // flag campop-fx-<name> each (D491)
+const numbersOf = (o, keys) => Object.fromEntries(keys.filter((k) => typeof o?.[k] === 'number' && Number.isFinite(o[k])).map((k) => [k, o[k]]));
+
+/** D491: the fx part of campop.set from the switches and guards.json rules.campop.effects (numbers only). */
+export function camPopFx(effects, isOn) {
+  const e = isPlain(effects) ? effects : {};
+  const fx = { enabled: FX_NAMES.filter((n) => isOn(`campop-fx-${n}`)) };
+  if (isPlain(e.weights)) fx.weights = numbersOf(e.weights, FX_NAMES);
+  fx.punch = numbersOf(e.punch, ['inMs', 'outMs', 'overshoot', 'peakAt', 'shakePct', 'shakeMs', 'shakeHz']);
+  fx.flip = numbersOf(e.flip, ['inMs', 'outMs', 'edge', 'swingDeg', 'swingMs', 'decayMs']);
+  fx.neon = numbersOf(e.neon, ['rimPct', 'glowPct']);
+  if (typeof e.neon?.color === 'string' && /^#[0-9a-f]{6}$/i.test(e.neon.color)) fx.neon.color = parseInt(e.neon.color.slice(1), 16);
+  return fx;
+}
 export const DEFAULT_PRESETS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'registry', 'presets');
 const PRESET_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LAYER_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
@@ -176,7 +192,7 @@ export function createCamPop(opts) {
     const m = r?.motion ?? {};
     const motion = { fromScale: m.fromScale ?? 0.72, steps: m.steps ?? 6, inMs: m.inMs ?? 360, outMs: m.outMs ?? 300, anchor: 'centre' };
     const spikeLevel = typeof per.spikeLevel === 'number' && per.spikeLevel > 0 && per.spikeLevel <= 1 ? per.spikeLevel : null;
-    const p = { on: flagOn(FLAG) && decider !== false, alwaysVisible: flagOn(ALWAYS_FLAG), layers: t.layers, motion, info: { spikeLevel, rects: t.rects, canvases: t.canvases } };
+    const p = { on: flagOn(FLAG) && decider !== false, alwaysVisible: flagOn(ALWAYS_FLAG), layers: t.layers, motion, fx: camPopFx(r?.effects, flagOn), info: { spikeLevel, rects: t.rects, canvases: t.canvases } };
     return { params: p, from: t.from, key: JSON.stringify(p).slice(0, 4096) };
   }
 

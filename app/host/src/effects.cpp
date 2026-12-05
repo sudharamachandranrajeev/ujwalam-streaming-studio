@@ -985,9 +985,9 @@ const char *blinds_name(void *)
 // seed (p.w, from the filter's name). Each kind's shader compiles once per process (shared_effect), so changing effects
 // while live does not stall the graphics thread on a shader compile after the first use of a kind.
 
-enum PassKind { K_VIGNETTE, K_GRAIN, K_PIXELATE, K_POSTERIZE, K_FLIP, K_OPACITY, K_GRADIENT, K_SHAPE, K_CHROMATIC, K_COUNT };
+enum PassKind { K_VIGNETTE, K_GRAIN, K_PIXELATE, K_POSTERIZE, K_FLIP, K_OPACITY, K_GRADIENT, K_SHAPE, K_CHROMATIC, K_NEON, K_COUNT };
 const char *const PASS_KINDS[K_COUNT] = {"vignette", "grain", "pixelate", "posterize", "flip", "opacity", "gradient", "shape",
-					 "chromatic"};
+					 "chromatic", "neon"}; // neon: D491 camera pop glow (studio_campop.cpp), never a layer effect
 
 gs_effect_t *shared_effect(int kind)
 {
@@ -996,10 +996,11 @@ gs_effect_t *shared_effect(int kind)
 	static bool tried[K_COUNT] = {};
 	static const char *const src[K_COUNT] = {ujw_vignette_effect, ujw_grain_effect, ujw_pixelate_effect, ujw_posterize_effect,
 						 ujw_flip_effect, ujw_opacity_effect, ujw_gradient_mask_effect, ujw_shape_mask_effect,
-						 ujw_chromatic_effect};
+						 ujw_chromatic_effect, ujw_neon_effect};
 	static const char *const file[K_COUNT] = {"ujw_vignette.effect", "ujw_grain.effect", "ujw_pixelate.effect",
 						  "ujw_posterize.effect", "ujw_flip.effect", "ujw_opacity.effect",
-						  "ujw_gradient_mask.effect", "ujw_shape_mask.effect", "ujw_chromatic.effect"};
+						  "ujw_gradient_mask.effect", "ujw_shape_mask.effect", "ujw_chromatic.effect",
+						  "ujw_neon.effect"};
 	if (kind < 0 || kind >= K_COUNT)
 		return nullptr;
 	std::lock_guard<std::mutex> g(lock);
@@ -1069,7 +1070,7 @@ void pass_render(void *data, gs_effect_t *)
 	auto *t = static_cast<Pass *>(data);
 	obs_source_t *target = obs_filter_get_target(t->ctx);
 	const uint32_t w = target ? obs_source_get_base_width(target) : 0, h = target ? obs_source_get_base_height(target) : 0;
-	if (!t->effect || !w || !h) {
+	if (!t->effect || !w || !h || (t->kind == K_NEON && t->p[0] <= 0.001f)) { // neon at rest draws nothing
 		obs_source_skip_video_filter(t->ctx);
 		return;
 	}
@@ -1082,6 +1083,10 @@ void pass_render(void *data, gs_effect_t *)
 	if (t->kind == K_GRAIN) {
 		p.z = (float)t->frame;
 		p.w = t->seed;
+	} else if (t->kind == K_NEON) { // rim and glow are % of the shorter side
+		const float k = (float)std::min(w, h) / 100.0f;
+		p.y *= k;
+		p.z *= k;
 	} else if (t->kind == K_SHAPE) { // radius, feather and border are % of the shorter side
 		const float k = (float)std::min(w, h) / 100.0f;
 		p.y *= k;
@@ -1103,6 +1108,12 @@ void pass_render(void *data, gs_effect_t *)
 const char *pass_name(void *)
 {
 	return "Ujwalam shader pass";
+}
+
+Pass *pass_of(obs_source_t *f)
+{
+	const char *id = f ? obs_source_get_unversioned_id(f) : nullptr;
+	return id && std::strcmp(id, PASS_ID) == 0 ? static_cast<Pass *>(obs_obj_get_data(f)) : nullptr;
 }
 
 // The ujw_pass kind for a D291 effect type, or null.
@@ -1992,6 +2003,18 @@ void set_box(obs_source_t *wrap, double w, double h, const std::vector<model::Ef
 		w += 2 * p;
 		h += 2 * p;
 	}
+}
+
+void pass_set(obs_source_t *filter, int i, float v)
+{
+	if (Pass *t = i >= 0 && i < 4 ? pass_of(filter) : nullptr)
+		t->p[i] = std::isfinite(v) ? v : 0.0f;
+}
+
+float pass_get(obs_source_t *filter, int i)
+{
+	const Pass *t = i >= 0 && i < 4 ? pass_of(filter) : nullptr;
+	return t ? t->p[i].load() : 0.0f;
 }
 
 } // namespace fx

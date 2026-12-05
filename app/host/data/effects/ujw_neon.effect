@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ujwalam-host: ujw_neon (src/effects.cpp "ujw_pass" kind neon; D491 camera pop "Neon frame and glow"). Embedded into the
+// host exe at build time (CMakeLists.txt generates ujw_effects.h). Direct3D 11 (libobs-d3d11) only.
+// A glowing edge drawn inside the camera's own frame (no outset, so the layout never changes): a solid rim plus a soft
+// glow that fades inwards. d = distance in px from the nearest edge. p.x = strength 0..1 (the camera pop's glow, 0 at
+// rest: the filter is skipped then), p.y = rim width px, p.z = glow reach px (pass_render turns % of the shorter side
+// into px). color = the rim colour (brand token --hud-cyan by default). Alpha is kept.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 size;
+uniform float4 p;
+uniform float4 color;
+
+sampler_state clampSampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSNeon(VertData v_in) : TARGET
+{
+	float4 rgba = image.Sample(clampSampler, v_in.uv);
+	float2 px = v_in.uv * size;
+	float d = min(min(px.x, size.x - px.x), min(px.y, size.y - px.y));
+	float rim = 1.0 - smoothstep(p.y * 0.5, max(p.y, 0.001), d);
+	float glow = exp(-d / max(p.z, 0.001));
+	float a = saturate(p.x * (rim + 0.55 * glow));
+	rgba.rgb = lerp(rgba.rgb, color.rgb, a);
+	return rgba;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSNeon(v_in);
+	}
+}

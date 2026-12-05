@@ -1,0 +1,35 @@
+{
+  "id": "cam-pop-flip",
+  "version": "0.1.0",
+  "function": "camera-pop",
+  "functionVersion": "^0.2.0",
+  "name": "Cam Pop flip and swing",
+  "params": {
+    "fromScale": 0.72,
+    "steps": 6,
+    "inMs": 360,
+    "outMs": 300,
+    "anchor": "centre",
+    "effect": "flip"
+  },
+  "themeOverrides": {},
+  "family": "frame-effects",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "cam-pop-rule",
+    "cam-pop-punch",
+    "cam-pop-neon"
+  ]
+}

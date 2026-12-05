@@ -41,65 +41,6 @@ Column {
     property string spInfo: ""
     property string spStatusLine: ""       // the event core's status (R1 phase 5): "Spoken chat: listening on ...", "Speaker.bot not reachable"
 
-    // ---- Camera pops (D487): the switches are features (Save applies them, also while live); the camera layer and
-    // "Set from my voice" act on their own click ----
-    property bool cpLoaded: false
-    property int cpGen: 0
-    property var cpChoices: []             // [{id, name, scene}] capture and duplicate layers of the project
-    property string cpChosen: ""           // "" = the scene's own camera layer
-    property int cpLayers: 0               // how many layers the pop moves now
-    property string cpFrom: "none"         // choice | preset | none
-    property var cpLevel: null             // the saved voice level, or null
-    property var cpDefault: null
-    property int cpSampleMs: 10000
-    property bool cpListening: false
-    property string cpInfo: ""
-
-    function loadCamPop() {
-        const g = ++cpGen;
-        Api.get("ui/api/campop", (ok, b, err) => {
-            if (g !== cpGen) return;
-            if (!ok) { cpInfo = "Camera pops not available: " + err; return }
-            cpChoices = Array.isArray(b.choices) ? b.choices : [];
-            cpChosen = Array.isArray(b.chosen) && b.chosen.length ? String(b.chosen[0]) : "";
-            cpLayers = Array.isArray(b.layers) ? b.layers.length : 0;
-            cpFrom = typeof b.from === "string" ? b.from : "none";
-            cpLevel = typeof b.spikeLevel === "number" ? b.spikeLevel : null;
-            cpDefault = typeof b.defaultSpikeLevel === "number" ? b.defaultSpikeLevel : null;
-            cpSampleMs = typeof b.sampleMs === "number" ? b.sampleMs : 10000;
-            cpListening = b.calibrating === true;
-            cpInfo = typeof b.error === "string" && b.error !== "" ? "The studio did not take the camera pop settings: " + b.error : "";
-            cpLoaded = true;
-        });
-    }
-    function setCamLayer(id) {
-        if (!cpLoaded) return false;
-        const g = cpGen;
-        Api.post("ui/api/campop/layer", { layer: id === "" ? null : id }, (ok, b, err) => {
-            if (g !== cpGen) return;
-            if (!ok) { cpInfo = "Camera layer not saved: " + err; return }
-            cpInfo = "";
-            loadCamPop();
-        });
-        return true;
-    }
-    function setFromVoice() {
-        if (!cpLoaded || cpListening) return false;
-        cpListening = true;
-        cpInfo = "Listening for " + Math.round(cpSampleMs / 1000) + " seconds: talk the way you normally do on stream.";
-        const g = cpGen;
-        Api.post("ui/api/campop/voice", {}, (ok, b, err) => {
-            if (g !== cpGen) return;
-            cpListening = false;
-            if (ok) { cpLevel = b.spikeLevel; cpInfo = "Saved. Talking at about this level now pops the camera."; return }
-            const e = b && b.error;
-            cpInfo = e === "too-quiet" ? "Your mic was too quiet. Check the Mic in the mixer, then try again while talking."
-                : e === "too-few-samples" || e === "no-mic-feed" ? "The studio did not hear the Mic. Check that the Mic is in the mixer and not muted, then try again."
-                : e === "busy" ? "Already listening." : "Not set: " + (e || err);
-        }, cpSampleMs + 15000);
-        return true;
-    }
-
     function loadSpoken() {
         const g = ++spGen;
         Api.get("ui/api/spoken-chat", (ok, b, err) => {
@@ -380,76 +321,6 @@ Column {
     }
 
     UCard {
-        title: "CAMERA POPS"
-        objectName: "campopCard"
-        FeatureSwitch {
-            box: ch.box; fid: "campop"
-            text: "Camera pops in when you talk or chat is busy"
-            hint: "Hides your camera until something happens, then grows it in, keeps it up 5 seconds and shrinks it away. Each new trigger keeps it up 5 seconds longer."
-        }
-        FeatureSwitch {
-            box: ch.box; fid: "campop-voice"
-            text: "Pop when I talk"
-            hint: "Your voice above your voice level pops the camera. Only the mic level is read; nothing is recorded."
-        }
-        FeatureSwitch {
-            box: ch.box; fid: "campop-chat-message"
-            text: "Pop on each chat message"
-            hint: "Every chat message on any platform pops the camera. The message text is never read."
-        }
-        FeatureSwitch {
-            box: ch.box; fid: "campop-chat-burst"
-            text: "Pop when chat is busy"
-            hint: "5 chat messages inside 10 seconds pop the camera."
-        }
-        FeatureSwitch {
-            box: ch.box; fid: "campop-random"
-            text: "Pop now and then"
-            hint: "Pops the camera at random, about once every 12 minutes, so a quiet stream still shows you."
-        }
-        FeatureSwitch {
-            box: ch.box; fid: "campop-always-visible"
-            text: "Camera always visible"
-            hint: "Keeps your camera on screen at full size and stops every pop. Use it when the pops get in the way."
-        }
-        Flow {
-            width: parent.width
-            spacing: Theme.sp.l
-            Field {
-                label: "Camera layer:"
-                width: 330
-                PickBox {
-                    objectName: "campopLayer"
-                    width: parent.width
-                    label: "Camera layer"
-                    enabled: ch.cpLoaded
-                    model: [{ value: "", text: ch.cpFrom === "preset" || ch.cpChosen !== "" ? "The scene's own camera layer" : "None found: pick your camera" }]
-                        .concat(ch.cpChoices.map(c => ({ value: c.id, text: c.name + " (" + c.scene + ")" })))
-                    want: Math.max(0, ch.cpChoices.findIndex(c => c.id === ch.cpChosen) + 1)
-                    onChose: (v) => ch.setCamLayer(v)
-                }
-            }
-            Field {
-                label: "Voice level: " + (ch.cpLevel !== null ? "set from your voice (" + ch.cpLevel + ")" : "standard (" + (ch.cpDefault !== null ? ch.cpDefault : "?") + ")")
-                width: 330
-                UButton {
-                    objectName: "campopVoice"
-                    text: ch.cpListening ? "Listening..." : "Set from my voice"
-                    enabled: ch.cpLoaded && !ch.cpListening
-                    tip: "Listens to your Mic for " + Math.round(ch.cpSampleMs / 1000) + " seconds while you talk normally, then sets the level that pops the camera. Only the level is measured; no sound is kept."
-                    onClicked: ch.setFromVoice()
-                }
-            }
-        }
-        Quiet {
-            objectName: "campopState"
-            text: ch.cpLayers > 0 ? "The pop moves " + ch.cpLayers + (ch.cpLayers === 1 ? " camera layer." : " camera layers (one per canvas).")
-                : "No camera layer found in this project: pick your camera layer above."
-        }
-        Quiet { objectName: "campopInfo"; visible: text !== ""; text: ch.cpInfo }
-    }
-
-    UCard {
         title: "VOICE CALLOUTS"
         objectName: "voiceCalloutCard"
         FeatureSwitch {
@@ -555,8 +426,7 @@ Column {
     function probe() {
         return { loaded: loaded, streamerbotPort: sbPort, speakerbotPort: spPort, streamerbotStatus: sbStatus, speakerbotStatus: spStatus,
             remote: remote, remoteInfo: info, address: address, dirty: dirty,
-            spokenLoaded: spLoaded, spokenOn: spOn, spokenMuted: spMuted, spokenNameSays: spNameSays, spokenStrip: spStrip, spokenInfo: spInfo, spokenStatus: spStatusLine,
-            campopLoaded: cpLoaded, campopLayers: cpLayers, campopFrom: cpFrom, campopLevel: cpLevel, campopListening: cpListening, campopInfo: cpInfo };
+            spokenLoaded: spLoaded, spokenOn: spOn, spokenMuted: spMuted, spokenNameSays: spNameSays, spokenStrip: spStrip, spokenInfo: spInfo, spokenStatus: spStatusLine };
     }
 
     // int-test:<streamerbot|speakerbot> | int-remote:<on|off>   (the widget's names; int-port is new, for the range)
@@ -568,8 +438,6 @@ Column {
         if (a === "int-spoken-skip") return skipSpeech();
         if (a === "int-spoken-strip") return addStrip();
         if (a === "int-spoken-test") return testSpeech();
-        if (a === "campop-voice") return setFromVoice();      // D487
-        if (a === "campop-layer") return setCamLayer(arg || "");
         if (!loaded) return false;
         if (a === "int-test" && (arg === "streamerbot" || arg === "speakerbot")) return test(arg);
         if (a === "int-remote" && (arg === "on" || arg === "off")) return setRemote(arg === "on");

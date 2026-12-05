@@ -6,13 +6,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runQmlProbe, skipReason } from './helpers/qml-probe.mjs';
 
-const PAGES = ['Appearance', 'Help & tips', 'Stream', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced'];
+const PAGES = ['Appearance', 'Help & tips', 'Stream', 'Camera', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced'];
 const ACTIONS = ['layout-check:Main window', 'settings-open', ...PAGES.flatMap((p) => [`settings-page:${p}`, `layout-check:${p}`])];
 
 for (const theme of ['ujwalam-light', 'ujwalam-night']) {
   for (const size of ['1100x680', '1920x1080']) {
     test(`layout has no overlaps or cut-off text: ${theme} at ${size}`, { skip: skipReason, timeout: 120_000 }, async () => {
-      const r = await runQmlProbe({ actions: ACTIONS, ms: 12000, env: { UJWALAM_THEME: theme, UJWALAM_STUDIO_PROBE_SIZE: size } });
+      const r = await runQmlProbe({ actions: ACTIONS, env: { UJWALAM_THEME: theme, UJWALAM_STUDIO_PROBE_SIZE: size } }); // read after every action ran (the default: 700 ms an action; the Camera page, D491, made 12 s too short)
       assert.ok(r.p, `no probe line: ${r.err.slice(-400)}`);
       assert.deepEqual(r.p.actions.filter((a) => !a.done).map((a) => a.action), []);
       const runs = r.p.layout ?? [];

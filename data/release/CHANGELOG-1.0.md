@@ -13,9 +13,12 @@ The changes in release 1.0.
 ### Camera pops
 
 - With "Camera pops in when you talk or chat is busy" on, your camera stays hidden and pops in when you talk, when chat writes, when chat gets busy, or now and then at random. It grows in, stays 5 seconds, and shrinks away, like your old setup.
-- One switch for each trigger, and "Camera always visible" if you want it to stay. Find them in Settings > Chat > Camera pops and on the control page; they work while live.
+- One switch for each trigger, and "Camera always visible" if you want it to stay. Find them in Settings > Camera and on the control page; they work while live.
 - "Set from my voice": talk normally for 10 seconds and Ujwalam sets how loud you must be to pop the camera. Only the level is kept, never any sound.
 - The Cam-Pop frame comes back around the camera while it shows.
+- Four pop looks, each with its own switch in Settings > Camera: grow (the old one), zoom punch with a short shake, flip and swing, and a neon glow around the camera. Each pop picks one of the ones you have on, never the same one twice in a row.
+- Fixed: on the 5 December stream the camera stayed hidden and never popped. The pop switches were not read by the part that decides the pops. Now they are, and if nothing can pop the camera it stays on screen.
+- The log now says when Streamer.bot itself has lost its connection to Twitch, YouTube or Kick (that is why Kick chat read nothing on 5 December), and again when it is back.
 
 ### Smoother streams
 
