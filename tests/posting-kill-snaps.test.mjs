@@ -20,7 +20,8 @@ const LIVE = { sinks: [{ id: 'yt', active: true, state: 'live' }] };
 const OFF = { sinks: [{ id: 'yt', active: false, state: 'stopped' }] };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ allowed = true, run, lag = null, c = cfg } = {}) {
+// D490 style seams: no ffmpeg decoder probe and no local element library in tests
+function rig({ allowed = true, run, lag = null, c = cfg, library = { dir: null, elements: [] } } = {}) {
   const d = dir(); let now = T0;
   const sess = path.join(d, 'live-clips', 'sess1'); mkdirSync(sess, { recursive: true });
   const vfile = path.join(sess, 'v.mp4'); writeFileSync(vfile, 'x');
@@ -31,7 +32,7 @@ function rig({ allowed = true, run, lag = null, c = cfg } = {}) {
   const story = { ...poster, pass: async (s, o) => { passes.push(o); return { skipped: 'test' }; } };
   const renders = [];
   const runFn = run ?? (async (exe, args) => { renders.push(args); writeFileSync(args[args.length - 1], 'mp4'); return true; });
-  const ks = createKillSnaps({ dataDir: d, story, nowMs: () => now, run: runFn, encoder: 'libx264', cfg: c, lag: lag ?? { feed() {}, paused: () => false }, profile: () => ({}) });
+  const ks = createKillSnaps({ dataDir: d, story, nowMs: () => now, run: runFn, encoder: 'libx264', cfg: c, lag: lag ?? { feed() {}, paused: () => false }, profile: () => ({}), vp9: false, library });
   const kill = () => { now += 1000; appendFileSync(path.join(sess, 'saves.jsonl'), `${JSON.stringify({ v: 1, at: new Date(now).toISOString(), anchorBack: 2, endBack: 1, files: [{ canvas: 'v', path: vfile }, { canvas: 'h', path: path.join(sess, 'none.mp4') }] })}\n`); };
   return { d, poster, ks, kill, renders, passes, advance: (ms) => { now += ms; } };
 }
@@ -88,8 +89,20 @@ describe('snaps while live', () => {
     await tick(); await tick(); await tick();
     assert.equal(r.renders.length, 1);
     const item = r.poster.queue.items().find((i) => i.kind === 'kill-snap');
-    assert.equal(item.state, 'waiting'); assert.ok(cfg.pool.looks.some((l) => l.id === item.payload.look));
+    // D490: the new style is on by default: a style filter, a text style, no element without a library
+    assert.equal(item.state, 'waiting'); assert.ok(cfg.style.filters.some((f) => f.id === item.payload.look));
+    assert.equal(item.payload.element, 'none'); assert.match(item.payload.text, /^[a-z0-9-]+$/);
+    assert.ok(r.renders[0].includes('-filter_complex'));
     assert.deepEqual(r.passes, [{ kinds: ['kill-snap'] }]);
+  });
+  test('D490: the style switch off gives the plain snap with a pool look', async () => {
+    const r = rig();
+    r.poster.gate.setSwitch('kill-snap-style', false);
+    r.ks.observe(LIVE); r.kill(); assert.deepEqual(r.ks.observe(LIVE), ['started']);
+    await tick(); await tick(); await tick();
+    const item = r.poster.queue.items().find((i) => i.kind === 'kill-snap');
+    assert.ok(cfg.pool.looks.some((l) => l.id === item.payload.look)); assert.equal(item.payload.element, undefined);
+    assert.ok(r.renders[0].includes('-vf'));
   });
   test('drop, not queue: busy, min gap, per-stream cap', async () => {
     let release; const r = rig({ run: (exe, args) => new Promise((res) => { release = () => { writeFileSync(args[args.length - 1], 'x'); res(true); }; }) });

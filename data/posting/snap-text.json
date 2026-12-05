@@ -1,0 +1,47 @@
+{
+  "$comment": "D490 (user 2026-12-05: 'the text getting added is still basic ... improved and modernised taking inspiration from modern contents in relevant game'). The text of a kill snap: one hook line (big, animated, one of styles) and one small call-to-action line. Formats come from the research in docs/evidence/2026-12-05-snap-text-research.md (formats, never copied lines): a 1-3 word hook in the first second, kill counts and medal names as the hook, short slang, bold sans-serif caps with a stroke or a colour block, word-by-word kinetic text, a 3D bevel look; no emoji in drawn text (the shipped fonts have no emoji glyphs). Placeholders, filled only from app values: {kills} (2..8 or 5+, from the save's labels), {killWord} (the medal or nX MULTI-KILL text, upper case), {medal}, {streak} (from 'On a N killstreak'), {weapon} (only when a detector gives one; none does yet), {brand} (data/profile.local.json brand.wordmark, local only). A hook whose placeholder has no value is never picked. Never chat text, never other players' names: only labels that match medals or the patterns below are read. The labels list matches the text the game shows (data/games/codm/events.json and detectors.json; read by the live clipper). Agent proposals, tunable; UNVERIFIED on a real stream.",
+  "version": 1,
+  "status": "unverified",
+  "checked": "2026-12-05",
+  "seed": 490,
+  "noRepeatLast": 3,
+  "labels": {
+    "multi": ["Double Kill", "Triple Kill", "Fury Kill", "Frenzy Kill", "Super Kill", "Mega Kill", "Ultra Kill"],
+    "streak": ["Merciless", "Ruthless", "Relentless", "Brutal", "Nuclear", "Ultimate Terminator"],
+    "kills": { "Double Kill": 2, "Triple Kill": 3 },
+    "multiPattern": "^(\\d)X MULTI-KILL$|^(\\d)\\+ MULTI-KILL$",
+    "streakPattern": "^On an? (\\d{1,2}) killstreak!?$"
+  },
+  "hooks": [
+    { "text": "{killWord}", "needs": ["killWord"], "weight": 3 },
+    { "text": "{kills} DOWN", "needs": ["kills"], "weight": 2 },
+    { "text": "{kills} IN SECONDS", "needs": ["kills"], "weight": 1 },
+    { "text": "THAT'S {kills}", "needs": ["kills"], "weight": 1 },
+    { "text": "{streak} STREAK", "needs": ["streak"], "weight": 2 },
+    { "text": "ON A {streak} STREAK", "needs": ["streak"], "weight": 1 },
+    { "text": "{streak} AND COUNTING", "needs": ["streak"], "weight": 1 },
+    { "text": "{medal}", "needs": ["medal"], "weight": 1 },
+    { "text": "{weapon} DIFF", "needs": ["weapon"], "weight": 1 },
+    { "text": "TOO CLEAN", "needs": [], "weight": 1 },
+    { "text": "LOCKED IN", "needs": [], "weight": 1 },
+    { "text": "CAUGHT LACKING", "needs": [], "weight": 1 },
+    { "text": "SIT DOWN", "needs": [], "weight": 1 },
+    { "text": "NO SECOND CHANCES", "needs": [], "weight": 1 },
+    { "text": "{brand} DIFF", "needs": ["brand"], "weight": 1 }
+  ],
+  "cta": ["LIVE NOW · TAP MY PROFILE", "WATCH LIVE · TAP MY PROFILE", "STREAMING NOW · TAP MY PROFILE"],
+  "ctaStyle": { "font": "data/fonts/Barlow-Bold.ttf", "size": 46, "colour": "#FFFFFF", "box": { "colour": "#000000", "alpha": 0.55, "pad": 16 }, "y": 1390 },
+  "bands": {
+    "$comment": "Where the hook line goes (px from the top of the 1080x1920 snap): top when the 3D element is in the centre or the full frame, lower when the element takes the top band. Both stay inside the story safe zone of kill-snaps.json style.safe. The top band starts at 440 px, under the facecam of the user's V layout (it ends near 430 px in the 2026-12-05 sample frames), so the hook covers neither the face nor the story name bar; other layouts UNVERIFIED.",
+    "top": { "y": 440, "maxHeight": 340 },
+    "lower": { "y": 1150, "maxHeight": 290 }
+  },
+  "styles": [
+    { "id": "pop-stroke", "weight": 2, "font": "data/fonts/Anton-Regular.ttf", "charWidth": 0.46, "size": 150, "colour": "#FFFFFF", "stroke": { "width": 10, "colour": "#000000" }, "anim": "pop" },
+    { "id": "highlight", "weight": 2, "font": "data/fonts/Anton-Regular.ttf", "charWidth": 0.46, "size": 150, "colour": "#FFFFFF", "accent": "#FFD400", "stroke": { "width": 8, "colour": "#000000" }, "anim": "pop", "split": "last-word" },
+    { "id": "kinetic", "weight": 2, "font": "data/fonts/Anton-Regular.ttf", "charWidth": 0.46, "size": 130, "colour": "#FFFFFF", "accent": "#2EE6FF", "stroke": { "width": 8, "colour": "#000000" }, "anim": "words", "wordGapSec": 0.16 },
+    { "id": "bevel-3d", "weight": 1, "font": "data/fonts/Anton-Regular.ttf", "charWidth": 0.46, "size": 140, "colour": "#FFE36E", "stroke": { "width": 4, "colour": "#1A0A00" }, "extrude": { "layers": 7, "dx": 2, "dy": 3, "colour": "#7A3A00" }, "anim": "slide-up" },
+    { "id": "neon", "weight": 1, "font": "data/fonts/Rajdhani-Bold.ttf", "charWidth": 0.5, "size": 140, "colour": "#FFFFFF", "halo": [{ "width": 18, "colour": "#2EE6FF", "alpha": 0.22 }, { "width": 9, "colour": "#2EE6FF", "alpha": 0.55 }], "anim": "pop" },
+    { "id": "block", "weight": 1, "font": "data/fonts/ChakraPetch-Bold.ttf", "charWidth": 0.62, "size": 110, "colour": "#FFFFFF", "box": { "colour": "#FF2D55", "alpha": 0.92, "pad": 24 }, "anim": "slide-up" }
+  ]
+}

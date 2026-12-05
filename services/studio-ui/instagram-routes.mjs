@@ -12,7 +12,7 @@
 import { systemBrowserOpen } from '../platform-connect/index.mjs';
 import { IG_FLAG, createInstagramAuth, loadIgConfig, redirectUriFor } from '../posting/instagram.mjs';
 import { createInstagramPoster } from '../posting/instagram-queue.mjs';
-import { GATE_OF, GATE_TEXT, createStoryPoster } from '../posting/stories.mjs';
+import { GATE_TEXT, createStoryPoster, isSwitch } from '../posting/stories.mjs';
 import { SafePageError, createSafePages, loadSafeConfig } from '../posting/safe-pages.mjs';
 import { createYoutubePosts } from '../posting/youtube-posts.mjs';
 import { readFileSync } from 'node:fs';
@@ -93,7 +93,7 @@ export function createInstagramRoutes(opts) {
           if (!GATE_TEXT[body?.gate]) { json(res, 400, { error: 'bad-gate', text: 'Unknown story kind.' }); return true; }
           sp.allow(body.gate);
         } else {
-          if (!GATE_OF[body?.kind] || typeof body?.on !== 'boolean') { json(res, 400, { error: 'bad-switch', text: 'Unknown story kind or switch value.' }); return true; }
+          if (!isSwitch(body?.kind) || typeof body?.on !== 'boolean') { json(res, 400, { error: 'bad-switch', text: 'Unknown story kind or switch value.' }); return true; }
           sp.gate.setSwitch(body.kind, body.on);
         }
         json(res, 200, await view()); return true;

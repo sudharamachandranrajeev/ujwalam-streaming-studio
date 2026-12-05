@@ -22,5 +22,37 @@
       { "id": "night-neon", "weight": 1 }
     ]
   },
-  "ffmpegTimeoutMs": 90000
+  "ffmpegTimeoutMs": 90000,
+  "style": {
+    "$comment": "D490 (user 2026-12-05): the new snap style, ON (Settings > Posting & growth, 'New kill snap style'; off = the plain snap above). Each snap picks, with its own seeded no-repeat-last-N pick: one filter (a realism look, alone or with a cheap CPU recipe: glow, chroma-split, grain, punch-zoom), one 3D element from the local library (tools/snap-elements.mjs; weighted by theme; elements whose needs the save does not meet, or whose measured flashes go over maxFlashesPerSecond, are never picked; no library = no element) and one text style plus hook (data/posting/snap-text.json). safe: the Instagram story UI bands kept clear on 1080x1920 (third-party guides 2026-12-05: about 250 px top for the name bar, 250-340 px bottom for the reply bar; the stricter 340 is used; Meta publishes no organic number, UNVERIFIED). Speed ramp is left out: snaps are stills (mode still) and a ramp needs clip mode with re-timed audio. Light: when the measured render of the full style goes over renderBudgetMs, lightOnly elements (the smaller top-band ones) are used.",
+    "enabled": true,
+    "seed": 4900,
+    "noRepeatLast": { "filters": 2, "elements": 3, "text": 2 },
+    "safe": { "top": 250, "bottom": 340, "left": 40, "right": 40, "source": "third-party Instagram story size guides (web search 2026-12-05)", "checked": "2026-12-05" },
+    "maxFlashesPerSecond": 3,
+    "elementDelaySec": 0.1,
+    "renderBudgetMs": 30000,
+    "themes": { "game": 3, "trend": 2, "streamer": 1 },
+    "recipes": {
+      "glow": { "opacity": 0.35, "sigma": 7 },
+      "chroma-split": { "shift": 5 },
+      "grain": { "strength": 10 },
+      "punch-zoom": { "from": 1.14, "sec": 0.3 }
+    },
+    "filters": [
+      { "id": "filmic", "look": "filmic", "weight": 1 },
+      { "id": "cinematic", "look": "cinematic", "weight": 1 },
+      { "id": "cold-high-key", "look": "cold-high-key", "weight": 1 },
+      { "id": "dark-cinematic", "look": "dark-cinematic", "weight": 1 },
+      { "id": "gritty-war", "look": "gritty-war", "weight": 1 },
+      { "id": "hdr-vivid", "look": "hdr-vivid", "weight": 1 },
+      { "id": "night-neon", "look": "night-neon", "weight": 1 },
+      { "id": "glow-night-neon", "look": "night-neon", "recipe": "glow", "weight": 1 },
+      { "id": "glow-hdr", "look": "hdr-vivid", "recipe": "glow", "weight": 1 },
+      { "id": "chroma-gritty", "look": "gritty-war", "recipe": "chroma-split", "weight": 1 },
+      { "id": "grain-filmic", "look": "filmic", "recipe": "grain", "weight": 1 },
+      { "id": "punch-cinematic", "look": "cinematic", "recipe": "punch-zoom", "weight": 1 },
+      { "id": "punch-cold", "look": "cold-high-key", "recipe": "punch-zoom", "weight": 1 }
+    ]
+  }
 }

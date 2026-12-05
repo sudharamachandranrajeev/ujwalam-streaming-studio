@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from '../overlay-server/guards.mjs';
 import { createLagPause } from '../studio-ui/lag-pause.mjs';
 import { socialsLine } from './reach-text.mjs';
+import { createSnapPicker, ctaLayer, hookLayers, LOCAL_ELEMENTS_DIR, loadElementLibrary, loadSnapText, recipeFilters, styledSnapArgs, varsFromRow } from './snap-style.mjs';
 import { GPU_ENCODER, h264Args, loadStoriesConfig, probeCpuEncoder, resolveFont, runFfmpeg } from './stories.mjs';
 
 export { GPU_ENCODER, probeCpuEncoder };
@@ -38,7 +39,23 @@ export function loadKillSnapsConfig(file = KILL_SNAPS_FILE) {
     || !Array.isArray(looks) || !looks.length || !looks.every((l) => typeof l?.id === 'string' && /^[a-z0-9-]+$/.test(l.id) && okN(l.weight, 0.001, 1000))
     || !Number.isInteger(j.pool.noRepeatLast) || j.pool.noRepeatLast < 0
     || !Array.isArray(j.cpuEncoders) || !j.cpuEncoders.length || !j.cpuEncoders.every((e) => typeof e === 'string' && !GPU_ENCODER.test(e))) throw new Error('kill-snaps.json is not valid');
+  const st = j.style;
+  if (st !== undefined && !(isPlain(st) && Array.isArray(st.filters) && st.filters.length && st.filters.every((f) => typeof f?.id === 'string' && /^[a-z0-9-]+$/.test(f.id) && okN(f.weight, 0.001, 1000)
+    && (f.look === undefined || /^[a-z0-9-]+$/.test(f.look)) && (f.recipe === undefined || ['glow', 'chroma-split', 'grain', 'punch-zoom'].includes(f.recipe)))
+    && isPlain(st.safe) && ['top', 'bottom', 'left', 'right'].every((k) => okN(st.safe[k], 0, 600)) && okN(st.maxFlashesPerSecond, 0, 3))) throw new Error('kill-snaps.json style is not valid');
   return j;
+}
+
+/** The first decoder of `name` this ffmpeg has (libvpx-vp9 keeps the alpha of the element WebM). -> boolean */
+export function probeDecoder(ffmpeg, name, spawnFn = spawn) {
+  return new Promise((resolve) => {
+    let p; let txt = '';
+    try { p = spawnFn(ffmpeg, ['-hide_banner', '-decoders'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { return resolve(false); }
+    const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } resolve(false); }, 15000);
+    p.stdout?.on('data', (b) => { if (txt.length < 200000) txt += b; });
+    p.on('error', () => { clearTimeout(t); resolve(false); });
+    p.on('close', () => { clearTimeout(t); resolve(txt.split(/\r?\n/).some((l) => l.trim().split(/\s+/)[1] === name)); });
+  });
 }
 
 // ---------------------------------------------------------------- filters
@@ -146,25 +163,67 @@ export function createKillSnaps(opts) {
     if (!video) { drop('no-file'); return; }
     // before the user's click "Allow kill snaps": no render (no CPU spent), only a draft marker so the button shows
     if (!opts.story.gate.allowed('kill-snap')) { opts.story.enqueueSnap(`${key}:${row.at}`, null); log('posting: kill snap waits for "Allow kill snaps"'); return; }
-    const lookId = pool.pick();
-    const look = readLook(lookId);
     encoder ??= await probeCpuEncoder(opts.ffmpeg ?? 'ffmpeg', c.cpuEncoders);
     if (!encoder) { drop('no-cpu-encoder'); return; }
     mkdirSync(tmpDir, { recursive: true });
-    const out = path.join(tmpDir, `k-${nowMs()}.mp4`);
-    const textFile = path.join(tmpDir, `k-${nowMs()}.txt`);
-    let text = c.text; try { const s = socialsLine(opts.profile?.() ?? {}); if (s) text = `${text}\n${s}`; } catch { /* text only */ }
-    writeFileSync(textFile, plainText(text));
-    let ok = false;
+    const stamp = nowMs();
+    const out = path.join(tmpDir, `k-${stamp}.mp4`);
+    const back = Number.isFinite(row.anchorBack) ? row.anchorBack : Number.isFinite(row.endBack) ? row.endBack : 1;
+    let profile = {}; try { profile = opts.profile?.() ?? {}; } catch { /* no profile values */ }
+    const styled = styleOn(c);
+    const files = [];
+    let ok = false; let meta;
     try {
-      const back = Number.isFinite(row.anchorBack) ? row.anchorBack : Number.isFinite(row.endBack) ? row.endBack : 1;
-      ok = await run(opts.ffmpeg ?? 'ffmpeg', snapArgs({ video, out, mode: c.mode, seconds: c.seconds, back, look: look ? lookFilter(look, opts.lutsDir) : '', textFile, fontFile: resolveFont(sc().fontCandidates), threads: c.threads, encoder }), c.ffmpegTimeoutMs ?? 90000);
-    } finally { try { rmSync(textFile, { force: true }); } catch { /* ignore */ } }
+      if (styled) {
+        const r = await styledRender({ c, row, video, out, back, profile, stamp, files });
+        ok = r.ok; meta = r.meta;
+      } else {
+        const lookId = pool.pick();
+        const look = readLook(lookId);
+        const textFile = path.join(tmpDir, `k-${stamp}.txt`); files.push(textFile);
+        let text = c.text; try { const s = socialsLine(profile); if (s) text = `${text}\n${s}`; } catch { /* text only */ }
+        writeFileSync(textFile, plainText(text));
+        ok = await run(opts.ffmpeg ?? 'ffmpeg', snapArgs({ video, out, mode: c.mode, seconds: c.seconds, back, look: look ? lookFilter(look, opts.lutsDir) : '', textFile, fontFile: resolveFont(sc().fontCandidates), threads: c.threads, encoder }), c.ffmpegTimeoutMs ?? 90000);
+        meta = { look: lookId };
+      }
+    } finally { for (const f of files) { try { rmSync(f, { force: true }); } catch { /* ignore */ } } }
     if (!ok) { drop('render-failed'); return; }
     stats.made++;
-    const added = opts.story.enqueueSnap(`${key}:${row.at}`, out, { look: lookId });
-    log(`posting: kill snap made (look ${lookId})`);
+    const added = opts.story.enqueueSnap(`${key}:${row.at}`, out, meta);
+    log(`posting: kill snap made (${Object.entries(meta).map(([k, v]) => `${k} ${v}`).join(', ')})`);
     if (added) await opts.story.pass(null, { kinds: ['kill-snap'] });
+  }
+
+  // ---- D490: the new snap style (switch 'kill-snap-style', on unless the user switched it off) ----
+  let picker = null; let vp9 = opts.vp9 ?? null;
+  const styleOn = (c) => isPlain(c.style) && c.style.enabled !== false && opts.story.gate.switchOn('kill-snap-style');
+  async function styledRender({ c, row, video, out, back, profile, stamp, files }) {
+    const st = c.style;
+    const text = opts.snapText ?? loadSnapText();
+    picker ??= createSnapPicker({ style: st, text, rng: mulberry32(opts.seed ?? st.seed ?? 1) });
+    vp9 ??= await probeDecoder(opts.ffmpeg ?? 'ffmpeg', 'libvpx-vp9');
+    const lib = opts.library ?? loadElementLibrary([path.join(opts.dataDir, 'posting', 'snap-elements'), LOCAL_ELEMENTS_DIR], { maxFlashesPerSecond: st.maxFlashesPerSecond });
+    const vars = varsFromRow(row, profile, text);
+    // without the VP9 decoder the element's alpha is lost (a black box): no element then
+    const p = picker.pick({ vars, elements: vp9 ? lib.elements : [] });
+    const look = p.filter.look ? readLook(p.filter.look) : null;
+    const recipe = p.filter.recipe ? recipeFilters(p.filter.recipe, st.recipes?.[p.filter.recipe]) : undefined;
+    const element = p.element ? { file: path.join(lib.dir, p.element.file), place: p.element.place, hold: p.element.hold === true } : null;
+    const band = p.element?.slot === 'top' ? 'lower' : 'top';
+    const layers = p.hook ? hookLayers(p.textStyle, p.hook, band, text.bands, st.safe) : [];
+    layers.push(ctaLayer(p.cta, text.ctaStyle));
+    let social = ''; try { social = socialsLine(profile) ?? ''; } catch { /* none */ }
+    if (social) {
+      const cta = layers[layers.length - 1];
+      const sl = ctaLayer(plainText(social).slice(0, 60), { ...text.ctaStyle, size: Math.round(text.ctaStyle.size * 0.78), y: cta.y + cta.h + 8 }, 0.55);
+      if (sl.y + sl.h <= 1920 - st.safe.bottom && sl.w <= 1080 - st.safe.left - st.safe.right) layers.push(sl);
+    }
+    const tf = (i) => path.join(tmpDir, `k-${stamp}-${i}.txt`);
+    layers.forEach((L, i) => { writeFileSync(tf(i), plainText(L.text)); files.push(tf(i)); });
+    const args = styledSnapArgs({ video, out, mode: c.mode, seconds: c.seconds, back, look: look ? lookFilter(look, opts.lutsDir) : '', recipe, element, elementDelay: st.elementDelaySec ?? 0.1,
+      layers, textFile: tf, threads: c.threads, encoderArgs: h264Args(encoder) });
+    const ok = await run(opts.ffmpeg ?? 'ffmpeg', args, c.ffmpegTimeoutMs ?? 90000);
+    return { ok, meta: { look: p.filter.id, element: p.element?.id ?? 'none', text: p.textStyle.id } };
   }
 
   /** One kill (save row) -> 'started' or the reason it was dropped. Exposed for tests through observe(). */

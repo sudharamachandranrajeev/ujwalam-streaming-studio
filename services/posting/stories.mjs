@@ -32,6 +32,10 @@ export const GATE_TEXT = Object.freeze({
   'news-story': 'Allow news stories',
   'kill-snap': 'Allow kill snaps',
 });
+/** D490: user switches that are not a story kind (no gate, no queue items): 'kill-snap-style' = the new snap look. */
+export const SWITCH_ONLY = Object.freeze(['kill-snap-style']);
+/** A known switch: a story kind or a switch-only key. */
+export const isSwitch = (kind) => !!GATE_OF[kind] || SWITCH_ONLY.includes(kind);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const iso = (t) => new Date(t).toISOString();
 const ms = (s) => { const t = typeof s === 'string' ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : null; };
@@ -75,7 +79,7 @@ export function createStoryGate(dataDir, nowMs = () => Date.now()) {
     allow(gate) { if (!GATE_TEXT[gate]) return false; const s = read(); if (!s.allowed[gate]) s.allowed[gate] = iso(nowMs()); writeJsonAtomic(file, { version: 1, ...s }); return true; },
     /** The user's own switch per item kind (inline in the manager); a kind is on unless switched off here or in the data. */
     switchOn: (kind) => read().off[kind] !== true,
-    setSwitch(kind, on) { if (!GATE_OF[kind]) return false; const s = read(); if (on) delete s.off[kind]; else s.off[kind] = true; writeJsonAtomic(file, { version: 1, ...s }); return true; },
+    setSwitch(kind, on) { if (!isSwitch(kind)) return false; const s = read(); if (on) delete s.off[kind]; else s.off[kind] = true; writeJsonAtomic(file, { version: 1, ...s }); return true; },
     /** A plain one-line note for the manager (e.g. "Reconnect Facebook to allow posts"); '' clears it. */
     setNote(text) { const s = read(); s.note = typeof text === 'string' ? text.slice(0, 200) : ''; writeJsonAtomic(file, { version: 1, ...s }); },
     state: () => { const s = read(); return { off: s.off, allowed: Object.fromEntries(Object.keys(GATE_TEXT).map((k) => [k, typeof s.allowed[k] === 'string'])), note: s.note }; },
@@ -230,11 +234,12 @@ ${sp.creditFor(src.handle)}` } });
   }
   /** SM15 (D474): a kill snap rendered while live (file inside the story tmp folder). Before the user's click only a draft
    *  marker is kept (no file: a snap is about now, so it is never posted later); the click allows the next ones. */
-  function enqueueSnap(key, file, { look = null } = {}) {
+  function enqueueSnap(key, file, { look = null, element = null, text = null } = {}) {
     if (!kindOn('kill-snap')) { if (file) try { rmSync(file, { force: true }); } catch { /* ignore */ } return false; }
     const allowed = gate.allowed('kill-snap');
     if (!allowed && file) { try { rmSync(file, { force: true }); } catch { /* ignore */ } }
-    const added = queue.add({ id: `kill-snap:${key}`, kind: 'kill-snap', state: allowed ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { ...(allowed && file ? { file: path.resolve(String(file)) } : {}), ...(look ? { look: String(look).slice(0, 40) } : {}) } });
+    const added = queue.add({ id: `kill-snap:${key}`, kind: 'kill-snap', state: allowed ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { ...(allowed && file ? { file: path.resolve(String(file)) } : {}), ...(look ? { look: String(look).slice(0, 40) } : {}),
+      ...(element ? { element: String(element).slice(0, 40) } : {}), ...(text ? { text: String(text).slice(0, 40) } : {}) } });
     if (added) queue.trimDrafts(sc().draftsMax ?? 20);
     return added;
   }
@@ -323,7 +328,7 @@ ${sp.creditFor(src.handle)}` } });
   function summary() {
     const items = queue.items(); const n = (s) => items.filter((i) => i.state === s).length;
     const g = gate.state();
-    return { draft: n('draft'), waiting: n('waiting'), done: n('done'), failed: n('failed'), doneToday: doneToday(), perDayMax: sc().perDayMax, kinds: Object.fromEntries(Object.keys(GATE_OF).map((k) => [k, kindOn(k)])),
+    return { draft: n('draft'), waiting: n('waiting'), done: n('done'), failed: n('failed'), doneToday: doneToday(), perDayMax: sc().perDayMax, kinds: Object.fromEntries([...Object.keys(GATE_OF), ...SWITCH_ONLY].map((k) => [k, kindOn(k)])),
       allowed: g.allowed, note: g.note, needsClick: Object.entries(g.allowed).filter(([k, v]) => !v && items.some((i) => i.state === 'draft' && GATE_OF[i.kind] === k)).map(([k]) => ({ gate: k, text: GATE_TEXT[k] })) };
   }
   return { queue, gate, enqueueReel, enqueueClip, enqueueNow, enqueueReshare, enqueueNews, enqueueSnap, allow, pass, summary };
