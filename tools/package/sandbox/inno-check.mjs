@@ -13,18 +13,25 @@
 //      previous.txt are added; the new setup over it: one folder, version folders, current.txt and previous.txt gone,
 //      data\ and a folder of the user's own kept; it starts; uninstall keeps data\
 //   b  the old setup 1.0.1 installs into %LOCALAPPDATA%\Ujwalam; then the new installer's wizard is clicked through
-//      (keyboard, screenshots of every page) into another folder with "Copy my settings" ticked; every file of the
-//      old install is hashed before and after. Before the wizard, f: the setup is started the way the 1.0.1 studio's
+//      (keyboard, screenshots of every page, D483): the earlier install is found, a fresh copy into another folder,
+//      its data moved (Move and the default groups); the old install's files outside data\ are the same after, and
+//      the moved settings point at the new folder. Before the wizard, f: the setup is started the way the 1.0.1 studio's
 //      "Update available" starts it (hidden, --update --quiet --next-start --install-root): exit 15 at once, nothing changed
-//   g  the "1.0.4+1" test update started by the installed build's own setup-update.mjs, from a node.exe inside the
+//   g  the "+1" test update started by the installed build's own setup-update.mjs, from a node.exe inside the
 //      program folder (studio-update-sim.mjs, the studio's POST): the setup is that node's child and must not close or
 //      kill itself, and replaces the program folder once that node has ended
-//   c  with Ujwalam running, the "1.0.4+1" test installer updates the same folder the way the studio's "Update
+//   c  with Ujwalam running, the "+1" test installer updates the same folder the way the studio's "Update
 //      available" button does (/SILENT /CLOSEAPPLICATIONS /STARTAFTER ...): a file planted in program\ is gone (no
 //      stale file), settings kept, Ujwalam open again
-//   d2 uninstall with /DELETEDATA: the folder is gone; the old install is still unchanged
-//   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE --prev FILE --old FILE [--version 1.0.4]
-//     [--plus1-version 1.0.4+1] [--out DIR] [--timeout-min 90] [--keep-open]
+//   d2 uninstall with /DELETEDATA: the folder is gone; the old install is as b left it
+//   i  D483: a fresh copy into "C:\Ujwalam I" with the data moved from another Ujwalam folder (/IMPORTFROM /IMPORT=move):
+//      the default groups moved, clip work folders and logs left, the post ledger repointed, no journal left
+//   j  the same with /IMPORT=copy /GROUPS=settings,posting: the source unchanged, only those groups copied
+//   k  repair (/REPAIR) of i: a deleted program file back, a planted one gone, data\ untouched
+//   l  "Start Ujwalam when Windows starts" (/MERGETASKS=startup): the HKCU Run entry; then an uninstall with
+//      /DELETEGROUPS=logs,clipwork: only those removed, the other data kept, the Run entry gone
+//   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE --prev FILE --old FILE [--version 1.0.5]
+//     [--plus1-version 1.0.5+1] [--out DIR] [--timeout-min 90] [--keep-open]
 //   (--new: this version's setup; --plus1: a test build of it with --version X.Y.Z+1; --prev: the 1.0.3 setup with
 //   version folders; --old: the 1.0.1 single-file setup)
 // The four setups are hard-linked (same drive) or copied into one folder the Sandbox reads; the out folder (under
@@ -44,7 +51,7 @@ const IN = 'C:\\ujw';
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The .wsb configuration (pure; tested). Networking off: the installer needs none. */
-export function innoWsb({ distDir, harnessDir, outDir, names, version = '1.0.4', plus1Version = `${version}+1`, keepOpen }) {
+export function innoWsb({ distDir, harnessDir, outDir, names, version = '1.0.5', plus1Version = `${version}+1`, keepOpen }) {
   const script = `${IN}\\harness\\in-sandbox-inno.ps1`;
   const q = (n) => `'${IN}\\dist\\${n}'`;
   const cmd = `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "`
@@ -73,7 +80,7 @@ async function main() {
     if (k === 'keep-open') a[k] = true; else a[k] = process.argv[++i];
   }
   for (const k of ['new', 'plus1', 'prev', 'old']) if (!a[k] || !existsSync(a[k])) throw new Error(`--${k} FILE is needed (an existing setup exe)`);
-  const version = a.version ?? '1.0.4';
+  const version = a.version ?? '1.0.5';
   const plus1Version = a['plus1-version'] ?? `${version}+1`;
   if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[0-9A-Za-z.+-]{1,40}$/.test(plus1Version)) throw new Error('--version X.Y.Z, --plus1-version X.Y.Z+N');
   if (!existsSync(SANDBOX_EXE)) throw new Error('Windows Sandbox is not installed');

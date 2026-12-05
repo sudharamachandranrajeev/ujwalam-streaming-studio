@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
   Runs INSIDE Windows Sandbox (started by tools/package/sandbox/inno-check.mjs): the Inno Setup installer's scenarios
-  a, e, d1, r, m, b, f, g, c, d2 on a fresh Windows (see inno-check.mjs; one folder, updated in place: D481). Results: <Out>\results.json (one entry per scenario: ok,
+  a, e, d1, r, m, b, f, g, c, d2, i, j, k, l on a fresh Windows (see inno-check.mjs; one folder, updated in place: D481;
+  data brought over by group, repair, start with Windows, uninstall by group: D483). Results: <Out>\results.json (one entry per scenario: ok,
   seconds, detail), setup logs, screenshots and file lists next to it, then <Out>\done.json. Shuts the Sandbox down
   unless -KeepOpen.
 #>
@@ -12,8 +13,8 @@ param(
   [Parameter(Mandatory = $true)][string]$Prev,
   [Parameter(Mandatory = $true)][string]$Old,
   [Parameter(Mandatory = $true)][string]$Out,
-  [string]$Version = '1.0.4',
-  [string]$Plus1Version = '1.0.4+1',
+  [string]$Version = '1.0.5',
+  [string]$Plus1Version = '1.0.5+1',
   [int]$StartTimeoutS = 300,
   [switch]$KeepOpen
 )
@@ -27,6 +28,12 @@ $AppKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-E
 $RootA = 'C:\Test Folder\Ujwalam'
 $RootB = 'C:\Ujwalam B'
 $RootM = 'C:\Ujwalam M'
+# D483: a folder with Ujwalam data the data is brought from (move: i, copy: j) and the fresh copies made from them.
+$RootS = 'C:\Ujwalam Src'
+$RootS2 = 'C:\Ujwalam Src2'
+$RootI = 'C:\Ujwalam I'
+$RootJ = 'C:\Ujwalam J'
+$RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 # The name the studio sees for the +1 test setup in scenario g: a version above $Version.
 $vp = $Version.Split('.')
 $Higher = '{0}.{1}.{2}' -f $vp[0], $vp[1], ([int]$vp[2] + 1)
@@ -172,6 +179,28 @@ function Hash-Tree([string]$dir) {
   $all = ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))) | ForEach-Object { $_.ToString('x2') }) -join ''
   @{ files = $lines.Count; sha256 = $all; lines = $lines }
 }
+# The same, without the data folder (an install whose data was moved out: the rest must be as it was).
+function Hash-NoData([string]$dir) {
+  $h = Hash-Tree $dir
+  $lines = @($h.lines | Where-Object { -not $_.StartsWith('data\', [StringComparison]::OrdinalIgnoreCase) })
+  $sha = [Security.Cryptography.SHA256]::Create()
+  @{ files = $lines.Count; sha256 = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))) | ForEach-Object { $_.ToString('x2') }) -join '') }
+}
+# A JSON text that holds this Windows path (JSON writes each \ as \\).
+function Run-Value { $v = Get-ItemProperty -Path $RunKey -ErrorAction SilentlyContinue; if ($v -and ($v.PSObject.Properties.Name -contains 'Ujwalam')) { $v.Ujwalam } else { $null } }
+function Json-Has([string]$text, [string]$p) { [bool]($text -and $text.Contains($p.Replace('\', '\\'))) }
+# A folder with Ujwalam data in it, one or more items of each kind of group (data/install/import-groups.json), and a
+# post ledger with absolute paths into it: one into the posting group, one into the clip work folders.
+function Make-Source([string]$root) {
+  foreach ($d in @('core\posting\packages\p1', 'host', 'core\clips\run1', 'core\logs', 'odd')) { New-Item -ItemType Directory -Force -Path "$root\data\$d" | Out-Null }
+  Set-Content -LiteralPath "$root\data\core\flags.json" -Value '{"a": 1}'
+  Set-Content -LiteralPath "$root\data\host\scene.json" -Value '{"scene": 1}'
+  Set-Content -LiteralPath "$root\data\core\posting\packages\p1\clip.txt" -Value 'clip'
+  Set-Content -LiteralPath "$root\data\core\clips\run1\x.txt" -Value 'work'
+  Set-Content -LiteralPath "$root\data\core\logs\l.log" -Value 'log'
+  Set-Content -LiteralPath "$root\data\odd\o.txt" -Value 'odd'
+  @{ items = @(@{ file = "$root\data\core\posting\packages\p1\clip.txt"; work = "$root\data\core\clips\run1\x.txt" }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$root\data\core\posting\posts.json"
+}
 
 # Every file on C:\ outside Windows and the mapped folders: path -> "length|last write".
 function Snap-Files {
@@ -212,7 +241,7 @@ function Diff-Reg($before, $after) {
 # ---- a + e: fresh install into a folder with a space; what changed outside it ----
 $f0 = Snap-Files; $r0 = Snap-Reg 'r0'
 $aOk = Step 'a-install' {
-  $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=desktopicon /DIR=`"$RootA`" /LOG=`"$Out\a-setup.log`""
+  $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=`"desktopicon,startmenu`" /DIR=`"$RootA`" /LOG=`"$Out\a-setup.log`""
   $k = Key
   $c = [ordered]@{
     exit0 = ($code -eq 0)
@@ -225,6 +254,7 @@ $aOk = Step 'a-install' {
     noOldRoot = -not (Test-Path $OldRoot)
     noDefaultRoot = -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Ujwalam'))
     shortcutToRoot = ((Lnk-Target (Join-Path $Desktop 'Ujwalam.lnk')) -eq "$RootA\ujwalam-start.exe")
+    noStartWithWindows = ($null -eq (Run-Value))
   }
   $c = Add-Checks $c (One-Folder $RootA)
   @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); key = if ($k) { @{ InstallLocation = $k.InstallLocation; DisplayName = $k.DisplayName; DisplayVersion = $k.DisplayVersion; Publisher = $k.Publisher; DisplayIcon = $k.DisplayIcon } } else { $null } }
@@ -327,8 +357,10 @@ if ($aOk) {
   @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; prevVersion = $prevVer; checks = $c; failed = (Fails $c); launcherLog = $w.log; leftAfterClose = $leftRunning; leftAfterUninstall = $left }
 })
 
-# ---- b: the old setup's install, then the new installer's wizard into another folder, settings copied ----
+# ---- b: the old setup's install, then the new installer's wizard into another folder: the earlier install is found,
+# a fresh copy, its data moved (Move is the default, D483) ----
 $oldHash = $null
+$script:oldHashAfterB = $null
 $bOk = Step 'b-old-install' {
   $dl = Join-Path $env:USERPROFILE 'Downloads'
   New-Item -ItemType Directory -Force -Path $dl | Out-Null
@@ -363,7 +395,8 @@ if ($bOk) {
       noDefaultRoot = -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Ujwalam')); oldUnchanged = ($after.sha256 -eq $script:oldHash.sha256) }
     @{ ok = (@(Fails $c).Count -eq 0); exitCode = $(if ($exited) { $proc.ExitCode } else { $null }); checks = $c; failed = (Fails $c) }
   })
-  $bInstalled = Step 'b-wizard-copy-settings' {
+  $bInstalled = Step 'b-wizard-move-settings' {
+    $oldNoData = Hash-NoData $OldRoot
     New-Item -ItemType Directory -Force -Path $RootB | Out-Null # an empty folder: the wizard accepts it without a question
     $shell = New-Object -ComObject WScript.Shell
     Add-Type -AssemblyName System.Windows.Forms
@@ -380,15 +413,19 @@ if ($bOk) {
       Start-Sleep -Seconds 3
     }
     Start-Sleep -Seconds 8
+    # Welcome, earlier installs (the old setup's folder: only "Install a fresh copy in another folder"), folder, what to
+    # bring over (Move, the default groups; Setup measures the old data first), options, ready, finish.
     Page 'b-1-welcome.png' '{ENTER}'
-    Page 'b-2-folder.png' ('^a' + $RootB + '{ENTER}')
-    Page 'b-3-copy-settings.png' '{ENTER}'
-    Page 'b-4-shortcuts.png' '{ENTER}'
-    Page 'b-5-ready.png' '{ENTER}'
+    Page 'b-2-earlier-installs.png' '{ENTER}'
+    Page 'b-3-folder.png' ('^a' + $RootB + '{ENTER}')
+    Start-Sleep -Seconds 10
+    Page 'b-4-bring-over.png' '{ENTER}'
+    Page 'b-5-options.png' '{ENTER}'
+    Page 'b-6-ready.png' '{ENTER}'
     $deadline = (Get-Date).AddSeconds(900)
     while ((Get-Date) -lt $deadline -and -not (((Read-Text "$RootB\install.log") -match 'updateFolder') -and (Test-Path "$RootB\unins000.exe"))) { Start-Sleep -Seconds 3 }
     Start-Sleep -Seconds 10
-    Page 'b-6-finish.png' '{ENTER}'
+    Page 'b-7-finish.png' '{ENTER}'
     $wizard = $true
     if (-not $p.WaitForExit(120000)) { $wizard = $false; Note 'wizard did not finish: stopped, silent install instead'; Get-Process | Where-Object { $_.ProcessName -like 'Ujwalam-Setup*' } | Stop-Process -Force -ErrorAction SilentlyContinue }
     if (-not (Test-Path -LiteralPath "$RootB\program\release.json")) {
@@ -398,22 +435,28 @@ if ($bOk) {
     }
     $w = Wait-Ui "$RootB\data" $t0
     Start-Sleep -Seconds 10
-    Save-Screenshot 'b-7-first-start.png'
+    Save-Screenshot 'b-8-first-start.png'
     $left = Close-Ujwalam $RootB
     $after = Hash-Tree $OldRoot
     $after.lines | Set-Content (Join-Path $Out 'b-old-hash-after.txt')
+    $script:oldHashAfterB = $after
     $k = Key
     $cfg = Read-Text "$RootB\data\ujwalam.json"
+    $setupLog = Read-Text "$Out\b-setup.log"
+    $installLog = Read-Text "$RootB\install.log"
     $c = [ordered]@{
       wizardClickedThrough = $wizard
       installed = (Test-Path -LiteralPath "$RootB\program\release.json")
-      markerCopied = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install')
-      profileCopied = Test-Path "$RootB\data\profile.local.json"
-      profileRepointed = ($cfg -match [regex]::Escape(("$RootB\data\profile.local.json").Replace('\', '\\')))
-      noOldPathInConfig = -not ($cfg -match [regex]::Escape($OldRoot.Replace('\', '\\')))
+      earlierInstallFound = [bool]($setupLog -and $setupLog.Contains("earlier install found: $OldRoot (old"))
+      markerMoved = ((Read-Text "$RootB\data\core\marker-b.txt") -eq 'from the old install' -and -not (Test-Path -LiteralPath "$OldRoot\data\core\marker-b.txt"))
+      profileMoved = Test-Path "$RootB\data\profile.local.json"
+      profileRepointed = (Json-Has $cfg "$RootB\data\profile.local.json")
+      noOldPathInConfig = -not (Json-Has $cfg $OldRoot)
+      everyItemDone = [bool]($installLog -and $installLog -match 'data brought over: \d+ done, 0 partly' -and $installLog -match ' 0 failed')
+      journalGone = -not (Test-Path -LiteralPath "$RootB\ujwalam-import.json")
       ui = $w.ui; host = $w.host
       keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootB\")
-      oldUnchanged = ($after.sha256 -eq $script:oldHash.sha256 -and $after.files -eq $script:oldHash.files)
+      oldProgramUnchanged = ((Hash-NoData $OldRoot).sha256 -eq $oldNoData.sha256)
       oldStill101 = ((Read-Text "$OldRoot\current.txt") -eq '1.0.1')
     }
     $c = Add-Checks $c (One-Folder $RootB)
@@ -508,6 +551,7 @@ if ($bOk) {
         staleFileGone = -not (Test-Path -LiteralPath "$RootB\program\stale-marker.txt")
         oldProcessesClosed = ($oldStillThere.Count -eq 0)
         startedAgain = ($w1.ui -and $w1.host)
+        earlierInstallFound = ((Read-Text "$Out\c-setup.log") -match [regex]::Escape("earlier install found: $RootB (ours"))
       }
       $c = Add-Checks $c (One-Folder $RootB)
       @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftAfterClose = $left; launcherLogAfter = $w1.log }
@@ -518,14 +562,104 @@ if ($bOk) {
       $after = Hash-Tree $OldRoot
       $c = [ordered]@{ exit0 = ($code -eq 0); folderGone = -not (Test-Path -LiteralPath $RootB); keyGone = -not (Test-Path $AppKey)
         shortcutsGone = (@($Lnks | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0)
-        oldUnchanged = ($after.sha256 -eq $script:oldHash.sha256); oldShortcutKept = Test-Path (Join-Path $StartMenu 'Ujwalam setup (update, repair, uninstall).lnk') }
+        oldUnchanged = ($script:oldHashAfterB -and $after.sha256 -eq $script:oldHashAfterB.sha256); oldShortcutKept = Test-Path (Join-Path $StartMenu 'Ujwalam setup (update, repair, uninstall).lnk') }
       $leftover = @(Get-ChildItem -LiteralPath $RootB -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
       @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); leftover = $leftover }
     })
   }
 }
 
-$all = [ordered]@{ finished = (Get-Date).ToString('o'); steps = $steps; ok = (@($steps | Where-Object { -not $_.ok }).Count -eq 0 -and $steps.Count -eq 12) }
+# ---- i: a fresh copy in a new folder, the data moved from another Ujwalam folder by the command-line choices (D483):
+# the default groups move, clip work folders and logs stay, the post ledger points at the new folder ----
+$iOk = Step 'i-fresh-copy-move' {
+  Make-Source $RootS
+  $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootI`" /IMPORTFROM=`"$RootS`" /IMPORT=move /LOG=`"$Out\i-setup.log`""
+  $ledger = Read-Text "$RootI\data\core\posting\posts.json"
+  $k = Key
+  $c = [ordered]@{
+    exit0 = ($code -eq 0)
+    settingsMoved = ((Test-Path "$RootI\data\core\flags.json") -and -not (Test-Path "$RootS\data\core\flags.json"))
+    scenesMoved = ((Test-Path "$RootI\data\host\scene.json") -and -not (Test-Path "$RootS\data\host\scene.json"))
+    postingMoved = ((Test-Path "$RootI\data\core\posting\packages\p1\clip.txt") -and -not (Test-Path "$RootS\data\core\posting\packages\p1\clip.txt"))
+    otherMoved = ((Test-Path "$RootI\data\odd\o.txt") -and -not (Test-Path "$RootS\data\odd\o.txt"))
+    clipWorkLeft = ((Test-Path "$RootS\data\core\clips\run1\x.txt") -and -not (Test-Path "$RootI\data\core\clips\run1"))
+    logsLeft = ((Test-Path "$RootS\data\core\logs\l.log") -and -not (Test-Path "$RootI\data\core\logs\l.log"))
+    ledgerRepointed = (Json-Has $ledger "$RootI\data\core\posting\packages\p1\clip.txt")
+    ledgerLeftPathKept = (Json-Has $ledger "$RootS\data\core\clips\run1\x.txt")
+    journalGone = -not (Test-Path -LiteralPath "$RootI\ujwalam-import.json")
+    keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootI\")
+  }
+  $c = Add-Checks $c (One-Folder $RootI)
+  @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); ledger = $ledger }
+}
+
+# ---- j: the same with Copy and two chosen groups: the source is not changed at all ----
+[void](Step 'j-fresh-copy-copy' {
+  Make-Source $RootS2
+  $before = Hash-Tree $RootS2
+  $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootJ`" /IMPORTFROM=`"$RootS2`" /IMPORT=copy /GROUPS=settings,posting /LOG=`"$Out\j-setup.log`""
+  $ledger = Read-Text "$RootJ\data\core\posting\posts.json"
+  $c = [ordered]@{
+    exit0 = ($code -eq 0)
+    sourceUnchanged = ((Hash-Tree $RootS2).sha256 -eq $before.sha256)
+    settingsCopied = Test-Path "$RootJ\data\core\flags.json"
+    postingCopied = Test-Path "$RootJ\data\core\posting\packages\p1\clip.txt"
+    scenesNotChosen = -not (Test-Path "$RootJ\data\host")
+    otherNotChosen = -not (Test-Path "$RootJ\data\odd")
+    ledgerRepointed = (Json-Has $ledger "$RootJ\data\core\posting\packages\p1\clip.txt")
+  }
+  $c = Add-Checks $c (One-Folder $RootJ)
+  $code2 = Run-Uninstall $RootJ '/DELETEDATA'
+  $c['uninstalled'] = ($code2 -eq 0 -and -not (Test-Path -LiteralPath $RootJ))
+  @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c) }
+})
+
+if ($iOk -or (Test-Path -LiteralPath "$RootI\program\release.json")) {
+  # ---- k: repair: the program files are put back, the data is not touched ----
+  [void](Step 'k-repair' {
+    Remove-Item -LiteralPath "$RootI\program\tools\package\import-groups.mjs" -Force
+    Set-Content -LiteralPath "$RootI\program\stale-marker.txt" -Value 'not part of the program'
+    Set-Content -LiteralPath "$RootI\data\core\marker-k.txt" -Value 'kept over the repair'
+    $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /REPAIR /NOCOPY /DIR=`"$RootI`" /LOG=`"$Out\k-setup.log`""
+    $k = Key
+    $c = [ordered]@{
+      exit0 = ($code -eq 0)
+      fileBack = Test-Path "$RootI\program\tools\package\import-groups.mjs"
+      staleGone = -not (Test-Path "$RootI\program\stale-marker.txt")
+      dataKept = (((Read-Text "$RootI\data\core\marker-k.txt") -eq 'kept over the repair') -and (Test-Path "$RootI\data\core\flags.json"))
+      loggedAsRepair = ((Read-Text "$RootI\install.log") -match 'repair')
+      keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootI\")
+    }
+    $c = Add-Checks $c (One-Folder $RootI)
+    @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c) }
+  })
+  # ---- l: "Start Ujwalam when Windows starts" on, then an uninstall that removes only the logs and clip work folders
+  # (and the start entry) ----
+  [void](Step 'l-startup-uninstall-groups' {
+    $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCOPY /MERGETASKS=`"startup`" /DIR=`"$RootI`" /LOG=`"$Out\l-setup.log`""
+    $run = Run-Value
+    New-Item -ItemType Directory -Force -Path "$RootI\data\core\logs", "$RootI\data\core\clips\run9" | Out-Null
+    Set-Content -LiteralPath "$RootI\data\core\logs\l2.log" -Value 'log'
+    Set-Content -LiteralPath "$RootI\data\core\clips\run9\y.txt" -Value 'work'
+    $code2 = Run-Uninstall $RootI '/DELETEGROUPS=logs,clipwork'
+    $left = @(Get-ChildItem -LiteralPath $RootI -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $c = [ordered]@{
+      exit0 = ($code -eq 0)
+      startEntry = [bool]($run -and $run.Contains("$RootI\ujwalam-start.exe"))
+      uninstalled = ($code2 -eq 0 -and -not (Test-Path $AppKey))
+      startEntryGone = ($null -eq (Run-Value))
+      logsRemoved = -not (Test-Path "$RootI\data\core\logs")
+      clipWorkRemoved = -not (Test-Path "$RootI\data\core\clips\run9")
+      settingsKept = Test-Path "$RootI\data\core\flags.json"
+      scenesKept = Test-Path "$RootI\data\host\scene.json"
+      postingKept = Test-Path "$RootI\data\core\posting\packages\p1\clip.txt"
+      onlyDataLeft = (($left -join ',') -eq 'data')
+    }
+    @{ ok = (@(Fails $c).Count -eq 0); exitCode = $code; checks = $c; failed = (Fails $c); startEntry = $run; leftInRoot = $left }
+  })
+}
+
+$all = [ordered]@{ finished = (Get-Date).ToString('o'); steps = $steps; ok = (@($steps | Where-Object { -not $_.ok }).Count -eq 0 -and $steps.Count -eq 16) }
 $all | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'results.json') -Encoding UTF8
 @{ ok = $all.ok } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'done.json') -Encoding UTF8
 if (-not $KeepOpen) { shutdown.exe /s /t 5 }

@@ -596,6 +596,7 @@ begin
   Sub := 'version ' + ReadVersion(Root) + ', data ' + SizeText(DirBytes(Root + '\data'));
   if Kind = 'old' then
     Sub := 'old setup, ' + Sub;
+  Log('earlier install found: ' + Root + ' (' + Kind + ', ' + Sub + ')');
   InstallList.AddRadioButton(Root, Sub, 0, False, True, nil);
   InstallList.CheckItem(FoundCount, coCheck);
   FoundCount := FoundCount + 1;
@@ -1362,10 +1363,10 @@ begin
     if DirExists(App + '\' + AsideDir) then
       Log('the old program files could not all be deleted: ' + App + '\' + AsideDir + ' (Settings > Storage, Setup leftovers)');
   end;
-  // Options not chosen this time: what an earlier install made is removed (Setup only adds by itself).
-  if not WantStartup then
+  // Options not chosen this time: what an earlier install made is removed (Setup only adds by itself). Only when the
+  // user saw the Options page: a silent update keeps what is there.
+  if (not WizardSilent) and (not WantStartup) then
     RegDeleteValue(HKCU, RunKey, 'Ujwalam');
-  // Only when the user saw the Options page: a silent update keeps what is there.
   if (not WizardSilent) and (not WizardIsTaskSelected('startmenu')) then
   begin
     DeleteFile(ExpandConstant('{autoprograms}\Ujwalam.lnk'));
