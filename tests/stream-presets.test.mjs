@@ -115,8 +115,8 @@ const row = (r, id) => r.rows.find((x) => x.id === id) ?? r.computer.find((x) =>
 
 test('checks: one row per platform, OK / Warning / Problem in plain words, no key in the answer', async () => {
   const s = applyPreset(allPlatforms(), perf);
-  const keys = { 'Ujwalam/stream/youtube-h': true, 'Ujwalam/stream/youtube-v': true, 'Ujwalam/stream/twitch': true, 'Ujwalam/stream/kick': true };
-  const servers = { 'Ujwalam/stream/twitch-server': 'rtmps://far.example.test/app', 'Ujwalam/stream/kick-server': 'rtmps://kick.example.test/app' };
+  const keys = { 'Ujwalam/stream/youtube-h': true, 'Ujwalam/stream/youtube-v': true, 'Ujwalam/stream/twitch': true, 'Ujwalam/stream/kick': true, 'Ujwalam/stream/facebook': true };
+  const servers = { 'Ujwalam/stream/twitch-server': 'rtmps://far.example.test/app', 'Ujwalam/stream/kick-server': 'rtmps://kick.example.test/app', 'Ujwalam/stream/facebook-server': 'rtmps://fb.example.test/app' };
   const yt = new Map([['Ujwalam/stream/youtube-h', { found: true, streamStatus: 'ready', broadcast: { lifeCycle: 'ready' } }], ['Ujwalam/stream/youtube-v', { found: false, error: 'youtube-key-not-found' }]]);
   const { deps, calls } = fakeDeps({ keys, servers, yt, encoders: async (need) => ({ available: true, started: need + 1 }) });
   const r = await runPresetChecks(s, { options, platforms, deps });
@@ -140,9 +140,9 @@ test('checks: one row per platform, OK / Warning / Problem in plain words, no ke
   assert.equal(row(r, 'kick').status, 'ok');
   assert.match(row(r, 'kick').text, /Kick goes through Streamer\.bot/);
   assert.ok(!calls.reach.some((u) => /kick/.test(u)), 'Kick\'s server is not contacted');
-  // Facebook: made at Go live; Instagram: paste at Go live (no stored key)
+  // Facebook: key and server stored; Instagram: paste at Go live (no stored key)
   assert.equal(row(r, 'facebook').status, 'ok');
-  assert.match(row(r, 'facebook').text, /made at each Go live/);
+  assert.match(row(r, 'facebook').text, /Key and server address stored/);
   assert.equal(row(r, 'instagram').status, 'warning');
   assert.match(row(r, 'instagram').text, /720x1280 at 30 fps, 4 Mbps/);
   // this computer
@@ -180,4 +180,26 @@ test('checks: a platform not in the outputs, a switched-off one and a portrait o
   assert.match(row(r, 'youtube-v').text, /Left out: portrait outputs need "Main \+ portrait canvas"/);
   assert.ok([row(r, 'facebook'), row(r, 'youtube-v')].every((x) => x.status === 'warning'));
   assert.notEqual(row(r, 'kick').status, 'ok');
+});
+
+// 2026-12-05 stream test: the Facebook row answered OK without looking, so a missing key was found only when the host refused it.
+test('Facebook: a switched-on destination with no key or server saved is a Problem before Go live (presence only)', async () => {
+  const s = applyPreset(allPlatforms(), perf);
+  const FB = 'Ujwalam/stream/facebook', FBS = 'Ujwalam/stream/facebook-server', PAGE = 'Ujwalam/posting/facebook-page';
+  const text = async (setup, keys, servers) => row(await runPresetChecks(setup, { options, platforms, deps: fakeDeps({ keys, servers }).deps }), 'facebook');
+  const none = await text(s, {}, {});
+  assert.equal(none.status, 'problem');
+  assert.match(none.text, /No stream key and no server address saved/);
+  assert.match(none.text, /Settings > Connections/);
+  assert.match((await text(s, {}, { [FBS]: 'rtmps://fb.example.test/app' })).text, /No stream key saved/);
+  assert.match((await text(s, { [FB]: true }, {})).text, /No server address saved/);
+  assert.equal((await text(s, { [FB]: true }, { [FBS]: 'rtmps://fb.example.test/app' })).status, 'ok');
+  // a connected Page makes the address and key at Go live: nothing to save first
+  const paged = await text(s, { [PAGE]: true }, {});
+  assert.equal(paged.status, 'ok');
+  assert.match(paged.text, /connected Facebook Page/);
+  // switched off: the existing "Switched off" warning, not a Problem
+  const off = { ...s, outputs: s.outputs.map((o) => (o.id === 'facebook' ? { ...o, enabled: false } : o)) };
+  assert.equal((await text(off, {}, {})).status, 'warning');
+  assert.ok(!JSON.stringify(none).includes(KEY));
 });

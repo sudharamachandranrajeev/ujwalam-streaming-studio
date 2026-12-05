@@ -60,11 +60,23 @@ export function createSettingsRoutes(opts) {
     starting: () => { try { return opts.startGuard?.starting?.() === true; } catch { return true; } },
     ...(opts.schemesOf ? { schemesOf: opts.schemesOf } : {}) }) : null;
 
-  async function sinkStates() {
+  async function sinkInfo() {
     try {
       const r = await host.call('outputs.status', {});
-      return new Map((Array.isArray(r?.sinks) ? r.sinks : []).filter((s) => typeof s?.id === 'string').map((s) => [s.id, typeof s.state === 'string' ? s.state : 'unknown']));
+      return new Map((Array.isArray(r?.sinks) ? r.sinks : []).filter((s) => typeof s?.id === 'string').map((s) => [s.id, s]));
     } catch { return null; }
+  }
+  async function sinkStates() {
+    const info = await sinkInfo();
+    return info ? new Map([...info].map(([id, s]) => [id, typeof s.state === 'string' ? s.state : 'unknown'])) : null;
+  }
+  /** What is missing for a sink to start: 'key' (no stream key saved), 'server' (no server address saved) or null. Presence
+   *  flags only, never a value. A key counts first: the card says "No stream key saved" before the server address. */
+  function missingOf(s) {
+    if (!s) return null;
+    if (s.keyPresent === false) return 'key';
+    if (s.urlPresent === false) return 'server';
+    return null;
   }
   async function hostLive() {
     try { const hs = await host.call('host.status', {}); return typeof hs?.live === 'boolean' ? hs.live : null; } catch { return null; }
@@ -124,12 +136,13 @@ export function createSettingsRoutes(opts) {
       let r;
       try { r = readSetup(dataDir, { options: opt() }); } catch { return json(res, 409, { error: 'setup-unreadable' }), true; }
       if (method === 'GET' && route === '/ui/api/outputs/panel') {
-        const states = await sinkStates();
+        const info = await sinkInfo();
+        const states = info ? new Map([...info].map(([id, x]) => [id, typeof x.state === 'string' ? x.state : 'unknown'])) : null;
         const live = await hostLive();
         const included = new Set(toPlan(r.setup, { ...planOpts(), recordName: null }).included);
         return json(res, 200, { live: live === true, virtualCamera: VIRTUAL_CAMERA, canvasMode: r.setup.canvasMode,
           outputs: r.setup.outputs.map((o) => ({ id: o.id, name: o.name, platform: o.platform, canvas: o.canvas, enabled: o.enabled,
-            summary: outputSummary(r.setup, o, opt()), inPlan: included.has(o.id), state: states?.get(o.id) ?? null })) }), true;
+            summary: outputSummary(r.setup, o, opt()), inPlan: included.has(o.id), state: states?.get(o.id) ?? null, missing: missingOf(info?.get(o.id)) })) }), true;
       }
       if (method !== 'POST' || !isPlain(body) || Object.keys(body).some((k) => k !== 'id' && k !== 'on') || typeof body.id !== 'string' || typeof body.on !== 'boolean') return json(res, 400, { error: 'bad-params' }), true;
       const o = r.setup.outputs.find((x) => x.id === body.id);

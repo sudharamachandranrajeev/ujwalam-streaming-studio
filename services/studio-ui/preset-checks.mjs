@@ -23,6 +23,7 @@ import { loadAddon as instagramAddon } from '../outputs/instagram.mjs';
 import { credentialFacts } from './readiness.mjs';
 import { LIMIT_CODES, keySizeLabel, toPlan } from './stream-setup.mjs';
 import { hagsLine } from './hags.mjs';
+import { PAGE_TARGET as FACEBOOK_PAGE_TARGET } from '../posting/facebook-live.mjs';
 
 export const PLATFORM_ROWS = Object.freeze([
   { id: 'youtube-h', label: 'YouTube H', platform: 'youtube', canvas: 'H' },
@@ -136,7 +137,14 @@ export async function runPresetChecks(setup, { options, platforms, canvases, dep
 
   async function keyAndServer(row, o, t, items) {
     if (row.platform === 'facebook') {
-      items.push({ status: 'ok', text: 'Its address and key are made at each Go live, so there is nothing to check before.' });
+      // 2026-12-05 stream test: this branch used to answer OK always, so a missing key went unflagged until the host refused it.
+      // The address and key are made at Go live only when a Facebook Page is connected (its token is stored); otherwise they must
+      // be saved. Presence only: no value is read into this function.
+      const [k, s, page] = await Promise.all([facts(t.keyRef), facts(t.serverRef), facts(FACEBOOK_PAGE_TARGET)]);
+      if (k && s) items.push({ status: 'ok', text: 'Key and server address stored.' });
+      else if (page) items.push({ status: 'ok', text: 'Its address and key are made at each Go live from your connected Facebook Page.' });
+      else if (o.enabled === false) items.push({ status: 'warning', text: 'No stream key or server address stored yet: set them in Settings > Connections before you switch it on.' });
+      else items.push({ status: 'problem', text: `${!k && !s ? 'No stream key and no server address' : !k ? 'No stream key' : 'No server address'} saved: set ${!k && !s ? 'them' : 'it'} in Settings > Connections before Go live.` });
       return;
     }
     if (row.platform === 'kick') {

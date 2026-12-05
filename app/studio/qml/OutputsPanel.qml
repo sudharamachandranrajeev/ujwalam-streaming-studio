@@ -90,9 +90,11 @@ UPanel {
     }
     function parseSummary(s) {
         const m = /^(\S+) @ \d+fps ([\d,]+) kbps/.exec(String(s || ""));
-        if (!m) return { size: "", kbps: 0 };
-        const x = /^(\d+)x\d+$/.exec(m[1]); // a portrait size is written 1080x1920: its quality is the short side
-        return { size: x ? x[1] + "p" : m[1], kbps: parseInt(m[2].replace(/,/g, ""), 10) };
+        if (!m) return { size: "", keySize: "", kbps: 0 };
+        // A size written WxH (1920x1080, 1080x1920, 720x1280): the card shows the height (1080p, 1920p, 1280p). The stored key
+        // of a portrait size is named by its short side (1080x1920 -> the 1080p key, D385), so that is kept apart as keySize.
+        const x = /^(\d+)x(\d+)$/.exec(m[1]);
+        return { size: x ? x[2] + "p" : m[1], keySize: x ? Math.min(parseInt(x[1], 10), parseInt(x[2], 10)) + "p" : m[1], kbps: parseInt(m[2].replace(/,/g, ""), 10) };
     }
     function sizeWord(s) { return s === "2160p" ? "4K" : s }
     function mbps(k) { return (Math.round(k / 100) / 10) + " Mbps" }
@@ -122,18 +124,22 @@ UPanel {
         const dup = {};
         for (const a of list) for (const b of list) {
             if (a.id >= b.id || !on(a) || !on(b) || a.platform !== b.platform) continue;
-            const ka = keyOf(a, q[a.id].size), kb = keyOf(b, q[b.id].size);
+            const ka = keyOf(a, q[a.id].keySize), kb = keyOf(b, q[b.id].keySize);
             if (ka.present === true && kb.present === true && ka.last4 !== "" && ka.last4 === kb.last4) { dup[a.id] = true; dup[b.id] = true }
         }
         for (const o of list) {
-            const sz = q[o.id], key = keyOf(o, sz.size), st = typeof o.state === "string" ? o.state : "";
+            const sz = q[o.id], key = keyOf(o, sz.keySize), st = typeof o.state === "string" ? o.state : "";
             let chip = "Off", token = "", reason = "", bad = false;
             if (o.inPlan !== true) { chip = "Problem"; token = "danger"; bad = true; reason = "This one needs the portrait canvas. Turn it on in Settings > Stream." }
             else if (isLive && st === "live") { chip = "Live"; token = "ok"; reason = "On air now." }
             else if (isLive && st === "starting") { chip = "Live"; token = "ok"; reason = "Starting up." }
             else if (isLive && st === "retrying") { chip = "Problem"; token = "danger"; bad = true; reason = "The connection dropped. Trying again." }
+            else if (o.missing === "key" || o.missing === "server") { // the host did not start it: nothing saved to start with (not a fault)
+                chip = "Add the key"; token = "accent";
+                reason = o.missing === "key" ? "No stream key saved. Paste it in Settings > Connections." : "No server address saved. Paste it in Settings > Connections."
+            }
             else if (/fail|error/.test(st)) { chip = "Problem"; token = "danger"; bad = true; reason = "This one stopped with an error. Switch it off and on again." }
-            else if (key.present === false) { chip = "Add the key"; token = "accent"; reason = "No stream key for " + sizeWord(sz.size) + " yet. Click Add the key." }
+            else if (key.present === false) { chip = "Add the key"; token = "accent"; reason = "No stream key for " + sizeWord(sz.keySize) + " yet. Click Add the key." }
             else if (isLive) { reason = "Not part of this stream. It can be added at the next Go live." }
             else if (o.enabled === true) { chip = "Ready"; reason = "Go live will start this one." }
             else reason = "Left out when you press Go live.";
@@ -142,7 +148,7 @@ UPanel {
                 id: o.id, title: titleOf(o), shortName: shortOf(o), platform: String(o.platform || ""), badge: badgeOf(o.platform),
                 quality: sz.size !== "" ? sizeWord(sz.size) + (sz.kbps > 0 ? ", " + mbps(sz.kbps) : "") : "",
                 size: sz.size, chip: chip, token: token, reason: reason, bad: bad, dup: dup[o.id] === true,
-                on: on(o), canSwitch: o.inPlan === true && (!isLive || st !== ""), keyMissing: key.present === false,
+                on: on(o), canSwitch: o.inPlan === true && (!isLive || st !== ""), keyMissing: key.present === false || o.missing === "key" || o.missing === "server",
                 tip: o.inPlan !== true ? "Portrait outputs need Main + portrait canvas (Settings > Stream)."
                     : isLive ? "Live: switching starts or stops this output only, at once." : "Whether Go live starts this output."
             };

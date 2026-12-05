@@ -128,6 +128,21 @@ describe('Outputs panel (OS3)', () => {
     assert.deepEqual(after.outputs.map((o) => [o.id, o.state]), [['youtube-h', 'live'], ['youtube-v', 'live'], ['twitch', 'live'], ['kick', 'idle']]);
   });
 
+  // 2026-12-05 stream test: a sink the host did not start for lack of a key showed "stopped with an error".
+  test('a sink the host could not start for want of a key or server address says what is missing (presence flags only)', async () => {
+    const c = await boot();
+    const real = c.fake.call.bind(c.fake);
+    c.fake.call = async (m, p) => {
+      const r = await real(m, p);
+      if (m !== 'outputs.status') return r;
+      return { ...r, sinks: r.sinks.map((x) => (x.id === 'twitch' ? { ...x, state: 'failed', keyPresent: false, lastError: 'no usable stream key in Windows Credential Manager target SECRET-REF' }
+        : x.id === 'kick' ? { ...x, state: 'failed', keyPresent: true, urlPresent: false } : { ...x, keyPresent: true })) };
+    };
+    const p = (await get(c, '/ui/api/outputs/panel')).json();
+    assert.deepEqual(p.outputs.map((o) => [o.id, o.missing]), [['youtube-h', null], ['youtube-v', null], ['twitch', 'key'], ['kick', 'server']]);
+    assert.ok(!JSON.stringify(p).includes('SECRET-REF'), 'the host error text is not passed on');
+  });
+
   test('live: one output acts on the click (D332, no "yes, on air") and only that sink starts or stops', async () => {
     const c = await boot();
     await c.fake.call('stream.start', {});

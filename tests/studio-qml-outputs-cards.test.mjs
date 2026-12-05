@@ -120,14 +120,14 @@ describe('QML studio Outputs cards (headless probe)', { skip }, () => {
     const r = await probe({});
     assert.equal(r.op.shown, true);
     assert.deepEqual(r.op.rows.map((x) => [x.id, x.title, x.quality]), [
-      ['youtube-h', 'YouTube · landscape', '1440p, 24 Mbps'], ['youtube-v', 'YouTube · portrait', '1080p, 10 Mbps'],
+      ['youtube-h', 'YouTube · landscape', '1440p, 24 Mbps'], ['youtube-v', 'YouTube · portrait', '1920p, 10 Mbps'],
       ['twitch', 'Twitch', '1080p, 6 Mbps'], ['kick', 'Kick', '1080p, 6 Mbps'],
     ]);
     assert.deepEqual(r.op.rows.map((x) => x.chip), ['Ready', 'Ready', 'Ready', 'Off']);
     assert.deepEqual(r.op.rows.map((x) => x.on), [true, true, true, false]);
     assert.equal(card(r.op, 'youtube-h').reason, 'Go live will start this one.');
     assert.equal(card(r.op, 'kick').reason, 'Left out when you press Go live.');
-    assert.equal(r.op.summary, 'Go live starts: YouTube landscape (1440p), YouTube portrait (1080p), Twitch.');
+    assert.equal(r.op.summary, 'Go live starts: YouTube landscape (1440p), YouTube portrait (1920p), Twitch.');
     assert.equal(node(r.p, 'outputsSummary').text, r.op.summary);
     assert.equal(node(r.p, 'outputChip:youtube-h').text, 'Ready');
     assert.equal(r.op.title, 'Where you go live');
@@ -151,6 +151,26 @@ describe('QML studio Outputs cards (headless probe)', { skip }, () => {
     assert.equal(card(none.op, 'youtube-v').chip, 'Ready');
   });
 
+  // 2026-12-05 stream test: "1920p, 6 Mbps" on Facebook (the width) and "stopped with an error" for a missing key.
+  test('quality is the height of the rung (1920x1080 says 1080p, 1080x1920 says 1920p, 720x1280 says 1280p); a sink that was not started for want of a key or address is "Add the key", not a Problem', async () => {
+    const list = outs().concat([
+      { id: 'facebook', name: 'Facebook', platform: 'facebook', canvas: 'H', enabled: true, summary: '1920x1080 @ 60fps 6,000 kbps · Main canvas', inPlan: true, state: 'failed', missing: 'key' },
+      { id: 'instagram', name: 'Instagram', platform: 'instagram', canvas: 'V', enabled: true, summary: '720x1280 @ 30fps 4,000 kbps · Portrait canvas', inPlan: true, state: 'failed', missing: 'server' },
+      { id: 'other', name: 'Other', platform: 'other', canvas: 'H', enabled: true, summary: '1080p @ 60fps 6,000 kbps · Main canvas', inPlan: true, state: 'failed', missing: null },
+    ]);
+    const r = await probe({ list, connect: null });
+    assert.equal(card(r.op, 'facebook').quality, '1080p, 6 Mbps');
+    assert.equal(card(r.op, 'youtube-v').quality, '1920p, 10 Mbps');
+    assert.equal(card(r.op, 'instagram').quality, '1280p, 4 Mbps');
+    assert.equal(card(r.op, 'facebook').chip, 'Add the key');
+    assert.equal(card(r.op, 'facebook').reason, 'No stream key saved. Paste it in Settings > Connections.');
+    assert.equal(card(r.op, 'instagram').chip, 'Add the key');
+    assert.equal(card(r.op, 'instagram').reason, 'No server address saved. Paste it in Settings > Connections.');
+    assert.equal(card(r.op, 'facebook').keyMissing, true);
+    assert.equal(card(r.op, 'other').chip, 'Problem', 'a real error still says so');
+    assert.equal(card(r.op, 'other').reason, 'This one stopped with an error. Switch it off and on again.');
+  });
+
   test('live states: Live, a dropped connection is a Problem with its reason, Off for the one that is not in this stream', async () => {
     const list = outs();
     list[0].state = 'live'; list[1].state = 'retrying'; list[2].state = 'starting'; list[3].state = null;
@@ -159,7 +179,7 @@ describe('QML studio Outputs cards (headless probe)', { skip }, () => {
     assert.deepEqual(r.op.rows.map((x) => x.chip), ['Live', 'Problem', 'Live', 'Off']);
     assert.equal(card(r.op, 'youtube-v').reason, 'The connection dropped. Trying again.');
     assert.deepEqual(r.op.rows.map((x) => x.on), [true, true, true, false]);
-    assert.equal(r.op.summary, 'On air now: YouTube landscape (1440p), YouTube portrait (1080p), Twitch.');
+    assert.equal(r.op.summary, 'On air now: YouTube landscape (1440p), YouTube portrait (1920p), Twitch.');
     assert.equal(card(r.op, 'kick').enabled, false, 'live: an output the host does not have cannot be switched');
   });
 
@@ -200,7 +220,7 @@ describe('QML studio Outputs cards (headless probe)', { skip }, () => {
     assert.equal(t.chip, 'Off');
     assert.equal(t.busy, false, 'the spinner is gone when the read after the save came');
     assert.deepEqual(t.flips, [false], 'the switch went to Off once and stayed there');
-    assert.equal(r.op.summary, 'Go live starts: YouTube landscape (1440p), YouTube portrait (1080p).');
+    assert.equal(r.op.summary, 'Go live starts: YouTube landscape (1440p), YouTube portrait (1920p).');
     // (the probe waits for requests in flight, so the mid-save spinner state cannot be read here: UNVERIFIED by probe)
     // switching an output on that is already on does nothing
     const same = await probe({ actions: ['outputs-toggle:twitch:on'] });
