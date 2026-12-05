@@ -1710,10 +1710,15 @@ void Outputs::start_sink(Sink &s)
 			set_want(s, false);
 			s.state = SinkState::Stopped;
 			sync_hold(s);
-			s.last_error = "clean gameplay recording not started: " + clean_no;
 			s.last_change_ms = now_ms();
-			clean_run_ = "skipped";
 			clean_run_reason_ = clean_no;
+			if (clean_no == kCleanPausedLive) { // D488 b review L-b: a pause by choice, not a failure
+				clean_run_ = "paused";
+				hlog::info("sink %s %s", s.id.c_str(), clean_no.c_str());
+				return;
+			}
+			s.last_error = "clean gameplay recording not started: " + clean_no;
+			clean_run_ = "skipped";
 			hlog::warn("sink %s not started: %s", s.id.c_str(), clean_no.c_str());
 			return;
 		}
@@ -1825,11 +1830,14 @@ void Outputs::start_pair(Sink &h, Sink &g)
 		if (!go) {
 			clean_run_ = no == kCleanPausedLive ? "paused" : "skipped";
 			clean_run_reason_ = no;
-			if (!g.want && g.state != SinkState::Live && g.state != SinkState::Starting && g.state != SinkState::Stopping)
+			if (no != kCleanPausedLive && !g.want && g.state != SinkState::Live && g.state != SinkState::Starting &&
+			    g.state != SinkState::Stopping)
 				g.last_error = "clean gameplay recording not started: " + no;
 		}
 	}
-	if (!go)
+	if (!go && no == kCleanPausedLive) // D488 b review L-b: a pause by choice is no warning
+		hlog::info("clean gameplay recording %s; the H recording starts as usual", no.c_str());
+	else if (!go)
 		hlog::warn("clean gameplay recording not started: %s (the H recording starts as usual)", no.c_str());
 	start_sink(h);
 	if (!go) {
@@ -1884,6 +1892,16 @@ json::Value Outputs::start(const std::vector<std::string> &ids, const std::strin
 				throw Error(rpc::CONFLICT, "a Twitch speed test runs on a Twitch output with a stream key only (" + s->id + ")");
 		if (live())
 			throw Error(rpc::CONFLICT, "a Twitch speed test runs only while nothing streams");
+	} else {
+		// D486 review H: a normal start never joins a running speed test (it would skip that sink as already
+		// running and leave it in test mode on air). The studio ends the test first (stream-preset-routes.mjs
+		// yieldToGoLive); this refusal is the guard if that did not happen. Nothing is started.
+		std::lock_guard<std::mutex> l(m_);
+		for (Sink *s : sel)
+			if (s->bw_run && (s->want || s->state == SinkState::Starting || s->state == SinkState::Live ||
+					  s->state == SinkState::Retrying || s->state == SinkState::Stopping))
+				throw Error(rpc::CONFLICT, "the Twitch speed test is still running on " + s->id +
+							   ": it must end before a normal start");
 	}
 	add_clean(sel, sinks_);
 	// D488 b: a stream started in this call counts as streaming for the clean track, whatever the start order
@@ -2116,6 +2134,22 @@ json::Value Outputs::status() const
 		o.set("gpuScaled", x.enc ? obs_encoder_gpu_scaling_enabled(x.enc) : false);
 		o.set("encodeW", x.enc ? obs_encoder_get_width(x.enc) : 0u);
 		o.set("encodeH", x.enc ? obs_encoder_get_height(x.enc) : 0u);
+		if (x.enc) {
+			// D486 review: the encoder's own settings read back from libobs (tests prove the plan reached it)
+			obs_data_t *es = obs_encoder_get_settings(x.enc);
+			json::Value st = json::Value::object();
+			for (const char *k : {"preset", "tune", "profile", "multipass", "rate_control"})
+				if (obs_data_has_user_value(es, k))
+					st.set(k, std::string(obs_data_get_string(es, k)));
+			for (const char *k : {"bf", "bitrate", "keyint_sec"})
+				if (obs_data_has_user_value(es, k))
+					st.set(k, (int64_t)obs_data_get_int(es, k));
+			for (const char *k : {"lookahead", "adaptive_quantization"})
+				if (obs_data_has_user_value(es, k))
+					st.set(k, obs_data_get_bool(es, k));
+			obs_data_release(es);
+			o.set("settings", std::move(st));
+		}
 		json::Value sk = json::Value::array();
 		for (auto &id : x.sinks)
 			sk.push(id);
@@ -2759,7 +2793,10 @@ void Outputs::clean_stop_locked(Sink &g, const char *run, const std::string &why
 		g.last_change_ms = now_ms();
 		update_clocks_locked(g.last_change_ms);
 	}
-	hlog::warn("clean gameplay recording %s: %s (the stream and the H/V recordings continue)", run, why.c_str());
+	if (why == kCleanPausedLive) // D488 b review L-b: a pause by choice is no warning
+		hlog::info("clean gameplay recording %s (the stream and the H/V recordings continue)", why.c_str());
+	else
+		hlog::warn("clean gameplay recording %s: %s (the stream and the H/V recordings continue)", run, why.c_str());
 	if (call)
 		obs_output_stop(g.out);
 }
@@ -2810,13 +2847,18 @@ void Outputs::clean_watch()
 			if (busy)
 				no = "the studio stayed busy for " + std::to_string(kCleanRetryMs / 1000.0).substr(0, 3) +
 				     " s after the start (the H recording was not held up for it)";
+			const bool paused = no == kCleanPausedLive; // D488 b review L-b: a pause by choice, logged as one
 			{
 				std::lock_guard<std::mutex> l(m_);
-				clean_run_ = "skipped";
+				clean_run_ = paused ? "paused" : "skipped";
 				clean_run_reason_ = no;
-				g->last_error = "clean gameplay recording not started: " + no;
+				if (!paused)
+					g->last_error = "clean gameplay recording not started: " + no;
 			}
-			hlog::warn("clean gameplay recording not started: %s", no.c_str());
+			if (paused)
+				hlog::info("clean gameplay recording %s", no.c_str());
+			else
+				hlog::warn("clean gameplay recording not started: %s", no.c_str());
 		}
 	}
 	if (g && (gs == SinkState::Live || gs == SinkState::Starting) && clean_cfg_.pause_live && stream_wanted()) {

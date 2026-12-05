@@ -654,6 +654,11 @@ test('D488 b: paused while streaming: no clean track on air, a stream start stop
     await l.stop();
     await c.call('outputs.clean', { pauseWhileLive: true });
   }
+  // review L-b: a pause by choice is logged as one, never as a clean recording that was "not started" (a warning)
+  const log = hostLog();
+  assert.match(log, /clean gameplay recording paused while streaming/);
+  assert.doesNotMatch(log, /not started: paused while streaming/);
+  assert.doesNotMatch(log, /clean gameplay recording paused: paused while streaming/);
   await configure();
 });
 
