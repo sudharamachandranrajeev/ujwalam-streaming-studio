@@ -6,6 +6,9 @@
 // D385 (bug report 2026-11-15): picking 1080p, 2K or 4K also sets the main bitrate the platform recommends for that size
 // and frame rate (recommendedKbps from the server, data/platforms); 2K and 4K above the canvas are scaled up without a
 // separate switch; and each YouTube output shows which of its stream keys (1080p, 2K, 4K) that size uses, with Set key.
+// D486: PRESET: a list of stream presets (ui/api/stream/presets) with what each means and costs; Load preset saves its
+// values (one click, never while live) and shows the checks per platform (OK, Warning, Problem), then a short local
+// test encode; Run Twitch speed test is a separate click.
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -31,6 +34,19 @@ Column {
     property int selected: -1
     property int gen: 0                  // a newer load or reset drops older answers
     property bool started: false         // the load is on its way or done (Settings starts it as soon as the flags are known)
+    // D486 stream presets
+    property var presets: []
+    property string presetId: ""
+    property string presetInUse: ""
+    property var checkRows: []
+    property var computerRows: []
+    property var loopRow: null
+    property var speedRow: null
+    property string presetBusy: ""       // what runs now, in words ("" = nothing)
+    property string presetLine: ""       // the last answer in words
+    readonly property var presetModel: presets.map(x => ({ value: x.id, text: x.label + (x.id === presetInUse ? " (in use)" : "") }))
+    readonly property var presetNow: presets.find(x => x.id === presetId) || null
+    readonly property bool hasTwitch: (setup.outputs || []).some(o => o.platform === "twitch" && o.enabled !== false)
     readonly property bool active: box.ready && box.flagOn("stream-settings")
     readonly property bool dirty: loaded && JSON.stringify(setup) !== orig
     readonly property bool blocksSave: dirty && problemsLine !== ""
@@ -77,6 +93,15 @@ Column {
         connectOn = false;
         connectRows = ({});
         selected = -1;
+        presets = [];
+        presetId = "";
+        presetInUse = "";
+        checkRows = [];
+        computerRows = [];
+        loopRow = null;
+        speedRow = null;
+        presetBusy = "";
+        presetLine = "";
     }
 
     // A value the page's boxes could not show is what the boxes would show (the widget loads through its boxes).
@@ -112,8 +137,87 @@ Column {
             loaded = true;
             problemsLine = problemsText(b.problems);
             refreshConnect();
+            loadPresets();
         });
     }
+
+    // ---- D486 stream presets ----
+    function loadPresets() {
+        const g = gen;
+        Api.get("ui/api/stream/presets", (ok, b) => {
+            if (g !== gen || !ok) return;
+            presets = b.presets || [];
+            presetInUse = b.inUse || "";
+            if (presetId === "" || !presets.some(x => x.id === presetId)) presetId = presetInUse !== "" ? presetInUse : (presets.length ? presets[0].id : "");
+        });
+    }
+    function takeChecks(c) {
+        checkRows = c ? (c.rows || []) : [];
+        computerRows = c ? (c.computer || []) : [];
+    }
+    function errText(b, err) { return b && b.message ? b.message : err }
+    // One click: the preset is saved (the server refuses while live) and checked, then the test encode runs.
+    function loadPreset() {
+        if (presetId === "" || presetBusy !== "" || dirty) return;
+        const g = gen;
+        presetBusy = "Loading the preset and checking every platform...";
+        loopRow = null;
+        speedRow = null;
+        Api.post("ui/api/stream/presets/load", { id: presetId }, (ok, b, err) => {
+            if (g !== gen) return;
+            presetBusy = "";
+            if (!ok) { presetLine = "Preset not loaded: " + (b && b.problems ? problemsText(b.problems) : errText(b, err)); return }
+            presetInUse = b.inUse || "";
+            takeChecks(b.checks);
+            presetLine = b.appliesAt === "now" ? "Preset loaded and in use now." : "Preset loaded. It is used from the next Go live.";
+            box.store.say(presetLine);
+            reloadSetup();
+            runLoopback();
+        });
+    }
+    // the page shows the saved setup again (the preset changed it); the checks stay
+    function reloadSetup() {
+        const g = gen;
+        Api.get("ui/api/stream/setup", (ok, b) => {
+            if (g !== gen || !ok) return;
+            setup = normalize(b.setup || {});
+            orig = JSON.stringify(setup);
+            problemsLine = problemsText(b.problems);
+            refreshConnect();
+        });
+    }
+    function recheck() {
+        if (presetBusy !== "") return;
+        const g = gen;
+        presetBusy = "Checking every platform...";
+        Api.post("ui/api/stream/presets/check", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            presetBusy = "";
+            if (!ok) { presetLine = "Not checked: " + errText(b, err); return }
+            takeChecks(b.checks);
+            presetLine = "Checked.";
+        });
+    }
+    function runLoopback() {
+        const g = gen;
+        presetBusy = "Running a short test encode on this computer (about 30 seconds)...";
+        Api.post("ui/api/stream/presets/loopback", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            presetBusy = "";
+            loopRow = ok ? b.row : { label: "Test encode on this computer", status: "warning", word: "Warning", text: "Not run: " + errText(b, err) };
+        });
+    }
+    function runSpeedTest() {
+        if (presetBusy !== "" || !hasTwitch) return;
+        const g = gen;
+        presetBusy = "Twitch speed test running (about 30 seconds)...";
+        Api.post("ui/api/stream/presets/twitch-speed-test", {}, (ok, b, err) => {
+            if (g !== gen) return;
+            presetBusy = "";
+            speedRow = ok ? b.row : { label: "Twitch speed test", status: "warning", word: "Warning", text: "Not run: " + errText(b, err) };
+        });
+    }
+    function statusColor(st) { return st === "problem" ? Theme.c.danger : st === "warning" ? Theme.c.warn : Theme.c.ok }
 
     // The connection state per output (flag platform-connect: the route answers 404 while it is off; then nothing about
     // connections is shown). Rows hold presence and at most the last 4 characters of a key, never a key.
@@ -316,6 +420,104 @@ Column {
             color: mc.current ? Theme.c.field : "transparent"
             border.width: mc.current || mc.visualFocus ? 2 : 1
             border.color: mc.current ? Theme.c.accent : mc.visualFocus ? Theme.c.accentHi : Theme.c.border
+        }
+    }
+
+    // one check result: the word (OK, Warning, Problem), what was checked, and the plain sentence
+    component CheckRow: Row {
+        id: cr
+        property var r: ({})
+        width: parent ? parent.width : 0
+        spacing: Theme.sp.m
+        Text {
+            width: 70
+            text: cr.r.word || ""
+            color: sp.statusColor(cr.r.status)
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.body
+            font.weight: Font.DemiBold
+        }
+        Text {
+            width: 150
+            text: cr.r.label || ""
+            wrapMode: Text.Wrap
+            color: Theme.c.text
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.body
+        }
+        Text {
+            width: cr.width - 220 - 2 * cr.spacing
+            text: cr.r.text || ""
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: Theme.c.muted
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.small
+        }
+    }
+
+    UCard {
+        title: "PRESET"
+        visible: sp.presets.length > 0
+        Flow {
+            width: parent.width
+            spacing: Theme.sp.l
+            Field {
+                label: "Preset"
+                UCombo {
+                    objectName: "streamPreset"
+                    width: parent.width
+                    label: "Preset"
+                    model: sp.presetModel
+                    currentIndex: sp.idx(sp.presetModel, sp.presetId)
+                    onChose: (v) => sp.presetId = v
+                }
+            }
+            UButton {
+                objectName: "streamPresetLoad"
+                text: "Load preset"
+                kind: "primary"
+                enabled: sp.presetId !== "" && sp.presetBusy === "" && !sp.dirty
+                onClicked: sp.loadPreset()
+            }
+            UButton {
+                objectName: "streamPresetCheck"
+                text: "Check again"
+                enabled: sp.presetBusy === ""
+                onClicked: sp.recheck()
+            }
+        }
+        Quiet { objectName: "streamPresetExplain"; text: sp.presetNow ? sp.presetNow.explain : "" }
+        Quiet { objectName: "streamPresetCost"; text: sp.presetNow ? "Cost: " + sp.presetNow.cost : "" }
+        Quiet { visible: sp.presetNow !== null && (sp.presetNow.notes || []).length > 0; text: sp.presetNow ? (sp.presetNow.notes || []).join(" ") : "" }
+        Quiet { text: sp.dirty ? "Save or undo your changes on this page first; then load a preset." : "Loading changes the stream settings below with one click (never while live) and then checks every platform. Nothing goes live." }
+        Quiet { objectName: "streamPresetStatus"; text: sp.presetBusy !== "" ? sp.presetBusy : sp.presetLine }
+        Column {
+            objectName: "streamPresetResults"
+            width: parent.width
+            spacing: Theme.sp.s
+            visible: sp.checkRows.length > 0
+            Repeater { model: sp.checkRows; delegate: CheckRow { required property var modelData; r: modelData } }
+            Repeater { model: sp.computerRows; delegate: CheckRow { required property var modelData; r: modelData } }
+            CheckRow { visible: sp.loopRow !== null; r: sp.loopRow || ({}) }
+            CheckRow { visible: sp.speedRow !== null; r: sp.speedRow || ({}) }
+        }
+        Row {
+            width: parent.width
+            spacing: Theme.sp.m
+            visible: sp.hasTwitch
+            UButton {
+                id: speedBtn
+                objectName: "streamTwitchSpeed"
+                text: "Run Twitch speed test"
+                enabled: sp.presetBusy === ""
+                onClicked: sp.runSpeedTest()
+            }
+            Quiet {
+                width: parent.width - speedBtn.width - parent.spacing
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Sends a 20-second real test stream to Twitch that viewers do not see, to measure your connection. It runs only when you click it, never while live."
+            }
         }
     }
 
@@ -600,7 +802,10 @@ Column {
         const o = { loaded: loaded, setup: setup, outputs: outs.map(x => x.id), problems: problemsLine, connectOn: connectOn,
             rowStatus: outs.filter(x => connectOn && connectRows[x.id]).map(x => x.name + "  " + (x.canvas === "V" ? "Portrait" : "Main") + " " + rowSub(x)),
             portraitOutput: { choices: portraitModel.map(m => m.value), value: video.portraitOutput, enabled: portraitModel.length > 0 },
-            keyLines: keyLines.map(k => ({ output: k.output, row: k.rowId, text: k.text })) };
+            keyLines: keyLines.map(k => ({ output: k.output, row: k.rowId, text: k.text })),
+            presets: { ids: presets.map(x => x.id), chosen: presetId, inUse: presetInUse, explain: presetNow ? presetNow.explain : "", cost: presetNow ? presetNow.cost : "",
+                busy: presetBusy, line: presetLine, rows: checkRows.map(r => ({ id: r.id, word: r.word, text: r.text })),
+                computer: computerRows.map(r => ({ id: r.id, word: r.word, text: r.text })), loopback: loopRow, speed: speedRow, speedButton: hasTwitch } };
         if (editor) Object.assign(o, editor.probe());
         return o;
     }
@@ -641,6 +846,10 @@ Column {
         case "stream-ig-url": return !!editor && editor.igType("url", p.slice(1).join(":"));
         case "stream-ig-key": return !!editor && editor.igType("key", p.slice(1).join(":"));
         case "stream-ig-save": return !!editor && editor.igSave();
+        case "stream-preset": if (!presets.some(x => x.id === p[1])) return false; presetId = p[1]; return true; // D486
+        case "stream-preset-load": if (presetId === "" || presetBusy !== "" || dirty) return false; loadPreset(); return true;
+        case "stream-preset-check": if (presetBusy !== "") return false; recheck(); return true;
+        case "stream-preset-speed": if (presetBusy !== "" || !hasTwitch) return false; runSpeedTest(); return true;
         case "stream-key-set": { const k = keyLines.find(x => x.output === p[1]); if (!k || !connectOn) return false; box.connectOutput(k.rowId); return true }
         }
         return false;

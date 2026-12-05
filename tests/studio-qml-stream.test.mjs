@@ -58,7 +58,10 @@ describe('QML studio Settings > Stream (headless probe)', { skip }, () => {
     const key = 's'.repeat(40);
     const logs = [];
     const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: key, dataDir, flags, bots: createFakeBots(), projectSync: createProjectSync({ file }),
-      limits: { statusPollMs: 50 }, tcpAnswers: async () => false, botConfig: () => ({}), connect: { storeFor: mem.storeFor, sleep: async () => {} }, log: (m) => logs.push(String(m)) });
+      limits: { statusPollMs: 50 }, tcpAnswers: async () => false, botConfig: () => ({}), connect: { storeFor: mem.storeFor, sleep: async () => {} }, log: (m) => logs.push(String(m)),
+      // D486 preset checks: the stored test key (presence only), no network, no YouTube, no second host
+      presetChecks: { deps: { store: mem.storeFor, reach: async () => true, twitchSuggested: null, ytInfo: null, encoders: async (n) => ({ available: true, started: n }) },
+        loopback: async () => ({ ran: true, ok: true, rungs: [{ id: 'h-main', size: '1920x1080 at 60 fps, 6000 kbps', ok: true, problems: [] }] }) } });
     const { port } = await srv.listen();
     try {
       const r = await runShell({ UJWALAM_UI_URL: `http://127.0.0.1:${port}/`, UJWALAM_UI_LAUNCH_KEY: key, UJWALAM_STUDIO_PROBE_MS: String(ms),
@@ -78,7 +81,7 @@ describe('QML studio Settings > Stream (headless probe)', { skip }, () => {
   }
   const node = (p, name) => p.tree.find((n) => n.name === name);
   const done = (p) => Object.fromEntries(p.actions.map((a) => [a.action, a.done]));
-  const PAGE_NAMES = /^(stream(Mode|Resolution|PortraitOutput|Fps|Quality|Kbps|PortraitKbps|Hardware|Audio|Add|Edit|Delete|Problems|CanvasInfo|Output|NoOutputs|Key)|outputRowText)/;
+  const PAGE_NAMES = /^(stream(Preset|TwitchSpeed|Mode|Resolution|PortraitOutput|Fps|Quality|Kbps|PortraitKbps|Hardware|Audio|Add|Edit|Delete|Problems|CanvasInfo|Output|NoOutputs|Key)|outputRowText)/;
   const DIALOG_NAMES = /^output(Platform|Name|Canvas|OwnBitrate|Resolution|Bitrate|BitrateNote|Connect|ConnectStatus)$/;
   // The check after a change waits 250 ms on a QML timer, which runs slowly in the never-shown test window: a few quiet
   // actions give it time (the widget twin has a real QTimer). Real use is unaffected.
@@ -273,6 +276,30 @@ describe('QML studio Settings > Stream (headless probe)', { skip }, () => {
   });
 
   // ---- the window's rules ----
+  test('D486 Preset: the list with what it means and costs; Load preset saves it in one click and shows a row per platform, then the test encode', async () => {
+    const r0 = await probe({ actions: open });
+    const pr = r0.st.presets;
+    assert.ok(pr.ids.includes('performance-1080p'));
+    assert.equal(pr.chosen, 'performance-1080p');
+    assert.match(pr.explain, /6 Mbps goes to YouTube, Twitch, Kick and Facebook/);
+    assert.match(pr.cost, /three video encoders/);
+    assert.equal(pr.speedButton, true, 'the seed has Twitch: the speed test button shows');
+    assert.equal(node(r0.p, 'streamPresetLoad').visible, true);
+    assert.equal(r0.setup, null, 'nothing saved by looking');
+    const r = await probe({ actions: [...open, 'stream-preset:performance-1080p', 'stream-preset-load', ...WAIT, ...WAIT, ...WAIT], ms: 16000 });
+    assert.equal(done(r.p)['stream-preset-load'], true);
+    assert.equal(r.setup.video.bitrateKbps, 6000);
+    assert.equal(r.setup.video.quality, 'steady');
+    assert.equal(r.st.presets.inUse, 'performance-1080p');
+    const rows = r.st.presets.rows;
+    assert.deepEqual(rows.map((x) => x.id), ['youtube-h', 'youtube-v', 'twitch', 'kick', 'facebook', 'instagram']);
+    for (const x of rows) assert.ok(['OK', 'Warning', 'Problem'].includes(x.word) && x.text.length > 0, JSON.stringify(x));
+    assert.match(rows.find((x) => x.id === 'kick').text, /Streamer\.bot/);
+    assert.deepEqual(r.st.presets.computer.map((x) => x.id), ['encoders', 'bots']);
+    assert.equal(r.st.presets.loopback?.word, 'OK', 'the test encode ran after the load');
+    assert.equal(r.st.presets.speed, null, 'the speed test never runs on its own');
+  });
+
   test('flag stream-settings off: the page says which switch to turn on and shows no stream settings', async () => {
     const r = await probe({ flagsOn: [], actions: ['settings-open', 'settings-page:Stream'] });
     assert.match(node(r.p, 'settingsLead:Stream').text, /^Switch on Stream settings below and click Save to use these settings\.$/);
