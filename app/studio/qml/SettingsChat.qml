@@ -450,6 +450,20 @@ Column {
     }
 
     UCard {
+        title: "VOICE CALLOUTS"
+        objectName: "voiceCalloutCard"
+        FeatureSwitch {
+            box: ch.box; fid: "voice-callout"
+            text: "Voice callouts"
+            hint: "Voice callouts: uses what you say (from Streamer.bot) to show callouts. Your words are never saved."
+        }
+        Quiet {
+            objectName: "voiceCalloutHelp"
+            text: "Voice callouts: uses what you say (from Streamer.bot) to show callouts. Your words are never saved. To use them, turn on Speech To Text in Streamer.bot and add your trigger words there."
+        }
+    }
+
+    UCard {
         title: "STREAMER.BOT"
         visible: ch.active
         enabled: ch.loaded

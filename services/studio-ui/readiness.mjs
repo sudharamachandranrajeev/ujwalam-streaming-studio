@@ -296,11 +296,22 @@ const spokenSettings = (dataDir) => {
 };
 const spokenChatOn = (dataDir) => { const s = spokenSettings(dataDir); return s?.enabled === true && s.muted !== true; };
 
+// D489: the voice-callout readiness line. Numbers from core.status only (voice.heard); never what was said. UNVERIFIED: where
+// the speech-to-text switch sits in Streamer.bot's own menus (not seen on this PC).
+function voiceCalloutLine(ctx) {
+  let on = false;
+  try { on = ctx.flagOn?.('voice-callout') === true; } catch { on = false; }
+  const v = ctx.coreStatus?.voice;
+  if (!on || !v || typeof v.heard !== 'number') return '';
+  return v.heard > 0 ? ' Voice callouts: Streamer.bot speech-to-text is sending what you say.'
+    : ' Voice callouts: no speech heard from Streamer.bot yet. To use them, turn on Speech To Text in Streamer.bot and add your trigger words there.';
+}
+
 async function checkStreamerbot(ctx) {
   const port = ctx.botPorts.streamerbot;
   const answering = port ? await ctx.tcp(port, ctx.config.bots.tcpTimeoutMs) : false;
   const sb = ctx.coreStatus?.streamerbot?.state ?? null;
-  if (sb === 'connected') return item('streamerbot', 'pass', 'Connected (chat and alerts come in).');
+  if (sb === 'connected') return item('streamerbot', 'pass', `Connected (chat and alerts come in).${voiceCalloutLine(ctx)}`);
   if (answering) return item('streamerbot', 'warn', `Streamer.bot answers but the event core is not connected to it (${sb ?? 'no connection'}): chat and alerts will not reach Ujwalam.`);
   // R1 phase 5 (user 2026-11-29: not sure Streamer.bot was open on 28 Nov): with spoken chat on, say what it costs.
   // A warning only: it never blocks going live. The port is the one in effect (Settings > Chat & bots / profile).

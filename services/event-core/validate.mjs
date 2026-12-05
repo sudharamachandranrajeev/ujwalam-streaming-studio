@@ -5,7 +5,7 @@
 
 import {
   CAPS, CONTROL_RE, EVENT_VERSION, ID_RE, ISO_RE, KINDS, KIND_FIELDS, PLATFORMS, PSEUDO_RE, ROLES,
-  SOURCES, cpLen, isSystemKind,
+  SOURCES, cpLen, isUserlessKind,
 } from './model.mjs';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -89,8 +89,8 @@ export function validateEvent(ev) {
   for (const k of ENVELOPE) if (!(k in ev)) errs.push({ path: k, message: 'is required' });
 
   const allowed = new Set(ENVELOPE);
-  if (isSystemKind(ev.kind)) {
-    // system events have no user
+  if (isUserlessKind(ev.kind)) {
+    // system and voice events have no user
   } else {
     allowed.add('user');
     if (!('user' in ev)) errs.push({ path: 'user', message: 'is required' });

@@ -44,9 +44,10 @@ const INPUTS = {
   'system.panic': { reason: 'test' },
   'system.refused': { action: 'scene.switch', reason: 'audit-unavailable' },
   'system.counter': { counter: 'followers', value: 339 },
+  'voice.callout': { word: 'KILL' },
 };
 function input(kind, extra = {}) {
-  const sys = kind.startsWith('system.');
+  const sys = kind.startsWith('system.') || kind.startsWith('voice.');
   return {
     kind, platform: sys ? 'local' : 'twitch', source: 'mock', platformMessageId: 'm-1',
     ...(sys ? {} : { user: { platformUserId: 'u-1', displayName: 'Alice', roles: ['viewer'] } }),
@@ -58,7 +59,7 @@ const both = (ev) => ({ hand: validateEvent(ev).ok, schema: schemaOk(ev) });
 
 test('INPUTS covers every kind', () => {
   assert.deepEqual(Object.keys(INPUTS).sort(), [...KINDS].sort());
-  assert.equal(KINDS.length, 16);
+  assert.equal(KINDS.length, 17);
 });
 
 test('schema and validator both accept a built event of every kind', () => {
@@ -88,7 +89,7 @@ function invalidCases() {
     m('string mono', (e) => { e.mono = '1'; });
     m('raw payload field', (e) => { e.raw = { a: 1 }; });
     m('missing kind-less id', (e) => { delete e.id; });
-    if (!kind.startsWith('system.')) {
+    if (!kind.startsWith('system.') && !kind.startsWith('voice.')) {
       m('missing user', (e) => { delete e.user; });
       m('user not object', (e) => { e.user = 'a'; });
       m('bad pseudoId', (e) => { e.user.pseudoId = 'abc'; });
@@ -102,7 +103,7 @@ function invalidCases() {
       m('duplicate role', (e) => { e.user.roles = ['viewer', 'viewer']; });
       m('extra user field', (e) => { e.user.email = 'x'; });
     } else {
-      m('system event with user', (e) => { e.user = { pseudoId: 'a'.repeat(32), platformUserId: null, displayName: 'x', roles: ['viewer'] }; });
+      m('system or voice event with user', (e) => { e.user = { pseudoId: 'a'.repeat(32), platformUserId: null, displayName: 'x', roles: ['viewer'] }; });
     }
     for (const [name, spec] of Object.entries(KIND_FIELDS[kind])) {
       if (spec.req) m(`missing ${name}`, (e) => { delete e[name]; });

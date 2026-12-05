@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "source": "D489: the game-mode words of the legacy voice-callout overlay (words.js), written here as data. Edit to add a word; no code change.",
+  "modes": ["command", "dictation"],
+  "cooldownMs": 1500,
+  "minConfidence": 0,
+  "words": [
+    { "word": "DOMINATION", "phrases": ["domination", "let's play some domination"] },
+    { "word": "HARDPOINT", "phrases": ["hardpoint", "let's play some hardpoint"] },
+    { "word": "KILL", "phrases": ["kill"] },
+    { "word": "SUPER", "phrases": ["super"] },
+    { "word": "WEAPON", "phrases": ["weapon"] }
+  ]
+}

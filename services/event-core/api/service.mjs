@@ -27,6 +27,7 @@ import { chooseLanBind } from '../../common/lan-remote.mjs';
 import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createFlags } from '../../flags/index.mjs';
 import { createAudienceCounters } from '../counters.mjs';
+import { buildVoiceCallout } from '../voice-callout.mjs';
 import { createHostLink, createLiveMarkers, loadLiveMarkerConfig } from '../live-markers.mjs';
 import { createSpokenChat } from '../spoken-chat.mjs';
 import { readerNoteLogger } from '../chat-readers.mjs';
@@ -129,9 +130,10 @@ export async function startService(opts = {}) {
   const tokens = envTokens ?? { api: newToken(), system: newToken() };
 
   let sb = null;
+  let voice = null; // D489: speech-to-text matcher; counts only, never the words said
   const api = createApiServer({
     core, tokens, port: opts.port ?? 0, limits: opts.limits,
-    status: () => (sb ? { streamerbot: { state: sb.state(), received: sb.stats().received, published: sb.stats().published, reconnects: sb.stats().reconnects } } : {}),
+    status: () => (sb ? { streamerbot: { state: sb.state(), received: sb.stats().received, published: sb.stats().published, reconnects: sb.stats().reconnects }, ...(voice ? { voice: voice.stats() } : {}) } : {}),
   });
   let addr;
   try { addr = await api.listen(); } catch (e) { return closeCoreOnFail(e); }
@@ -201,7 +203,8 @@ export async function startService(opts = {}) {
     }
     let recorder = null;
     if (!opts.noFixtures && !opts.mock) { try { recorder = createFixtureRecorder({ dir: dataDir }); } catch { recorder = null; } }
-    sb = createStreamerbotConnector({ core, url, allowRemote: opts.allowRemote === true, getPassword, recorder, onNote: readerNoteLogger(out, url) });
+    try { voice = opts.voice === false ? null : buildVoiceCallout({ core, flags: opts.voice?.flags ?? createFlags({ dataDir }), log: out }); } catch (e) { out(`[serve] warn: voice callouts off (${String(e?.message ?? 'error').slice(0, 80)})`); voice = null; }
+    sb = createStreamerbotConnector({ core, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, onNote: readerNoteLogger(out, url) });
     sb.start();
   }
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });

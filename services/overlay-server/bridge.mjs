@@ -98,6 +98,13 @@ export function alertBusEvent(ev) {
   }
 }
 
+/** Event-core voice.callout -> overlay-bus { type: 'voice', data: { word, mode } } (the legacy voice-callout page takes
+ *  `word` before it looks at `text`), or null. Only the word: it comes from data/voice-callouts.json, not from speech. */
+export function voiceBusEvent(ev) {
+  if (ev?.kind !== 'voice.callout' || typeof ev.word !== 'string' || !/^[A-Z0-9][A-Z0-9 '-]{0,31}$/.test(ev.word)) return null;
+  return { type: 'voice', data: { word: ev.word, mode: 'command' } };
+}
+
 /** opts: { effectGate?, maxClients?, maxBuffered?, log?, wall? }. */
 export function createOverlayBridge(opts = {}) {
   const maxClients = opts.maxClients ?? 32;
@@ -176,6 +183,10 @@ export function createOverlayBridge(opts = {}) {
             sendTo(c, env); stats.chatFrames++;
           }
         }
+      } else if (ev?.kind === 'voice.callout') {
+        // D489: the matched trigger word only (the voice-callout page reads data.word); the sentence never reaches here.
+        const w = voiceBusEvent(ev);
+        if (w) broadcastBus(w.type, w.data, ['effects', 'display']);
       } else if (ev?.kind?.startsWith('alert.')) {
         const a = alertBusEvent(ev);
         if (a) broadcastBus(a.type, a.data, ['display']);
@@ -205,7 +216,7 @@ export function createOverlayBridge(opts = {}) {
 
   /** Subscribe to chat and alert events on an event-core bus. Returns the unsubscribe function. */
   function attach(bus, name = 'overlay-bridge') {
-    return bus.subscribe({ name, kinds: ['chat.', 'alert.'], handler: onEvent });
+    return bus.subscribe({ name, kinds: ['chat.', 'alert.', 'voice.'], handler: onEvent });
   }
 
   return { addClient, onEvent, publishEffect, deliverEffect, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };

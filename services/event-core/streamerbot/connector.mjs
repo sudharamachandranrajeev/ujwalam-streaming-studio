@@ -35,7 +35,7 @@
 // recorder (anonymised) and nowhere else. Chat text is untrusted data and is never logged here.
 
 import { computeAuth } from './auth.mjs';
-import { mapEvent, subscribeEvents } from './map.mjs';
+import { isSpeechEvent, mapEvent, subscribeEvents } from './map.mjs';
 
 // Documented default port 8080 on 127.0.0.1, endpoint "/"
 // (https://docs.streamer.bot/api/websocket/guide/configuration, read 2026-10-28).
@@ -84,6 +84,7 @@ const sizeOf = (data) => {
  *   allowRemote?,                                               // E8-15: allow ws:// to a non-loopback host
  *   stableMs?, maxMessageBytes?,                                // E8-12 / E8-05 (tests shrink them)
  *   backoff?, random?, setTimer?, clearTimer?, WebSocketImpl?, helloTimeoutMs?, authTimeoutMs?, actionTimeoutMs?,
+ *   voice?: { handle(type, data) }                              // D489: voice-callout.mjs; adds the SpeechToText subscription
  *   onNote?: (level, code) => void                              // codes only, never payload text
  * }
  */
@@ -106,7 +107,8 @@ export function createStreamerbotConnector(opts) {
   const actions = opts.actions ?? {};
   const sendEnabled = opts.sendEnabled === true;
   const allowMockSend = opts.allowMockSend === true;
-  const events = subscribeEvents();
+  const voice = opts.voice && typeof opts.voice.handle === 'function' ? opts.voice : null;
+  const events = subscribeEvents(undefined, { speech: voice !== null });
 
   let ws = null;
   let state = 'idle'; // idle | connecting | authenticating | subscribing | connected | waiting | auth-failed | stopped
@@ -162,6 +164,12 @@ export function createStreamerbotConnector(opts) {
 
   function handleEvent(msg) {
     counts.received++;
+    // D489: speech goes to the voice callout matcher and nowhere else. Not mapped, not ingested, not recorded, not counted
+    // by content; the text lives in this call only.
+    if (isSpeechEvent(msg)) {
+      if (voice) { try { voice.handle(msg.event.type, msg.data); } catch { /* a callout failure never touches chat */ } }
+      return;
+    }
     const r = mapEvent(msg);
     if (r.skip) { bump(counts.skipped, r.skip); return; }
     const res = core.ingest(r.input);

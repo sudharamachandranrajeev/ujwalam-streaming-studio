@@ -219,6 +219,20 @@ describe('runReadiness', () => {
     assert.equal((await runReadiness(deps({ tcp: false }))).ok, true, 'bots never block');
   });
 
+  test('D489: voice callouts readiness line says how to turn speech-to-text on, and never carries what was said', async () => {
+    const withVoice = (voice, on = true) => {
+      const d = deps({});
+      d.flagOn = (id) => on && id === 'voice-callout';
+      d.core = { describe: () => ({ available: true }), call: async () => ({ streamerbot: { state: 'connected' }, voice }) };
+      return d;
+    };
+    const quiet = byId(await runReadiness(withVoice({ heard: 0, matched: 0 })), 'streamerbot');
+    assert.equal(quiet.status, 'pass', 'a hint only; never blocks');
+    assert.match(quiet.message, /turn on Speech To Text in Streamer\.bot/);
+    assert.match(byId(await runReadiness(withVoice({ heard: 4 })), 'streamerbot').message, /sending what you say/);
+    assert.doesNotMatch(byId(await runReadiness(withVoice({ heard: 0 }, false)), 'streamerbot').message, /Voice callouts/, 'switch off: no line');
+  });
+
   test('R1 phase 5: spoken chat on and Streamer.bot unreachable -> plain warning with the port in effect; never blocks', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'ujw-ready-spoken-'));
     try {

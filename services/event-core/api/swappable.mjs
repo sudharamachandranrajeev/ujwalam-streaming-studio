@@ -26,6 +26,7 @@ import path from 'node:path';
 import { createBus } from '../bus.mjs';
 import { ensureSecureDir, resolveDataDir } from '../config.mjs';
 import { createAudienceCounters } from '../counters.mjs';
+import { buildVoiceCallout } from '../voice-callout.mjs';
 import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createEventCore } from '../index.mjs';
 import { createFixtureRecorder } from '../streamerbot/anonymise.mjs';
@@ -92,11 +93,13 @@ export async function startSwappableService(opts = {}) {
   const tokens = envTokens ?? { api: newToken(), system: newToken() };
   let state = 'standby';
   let sb = null;
+  let voice = null; // D489: speech-to-text matcher; counts only, never the words said
   const api = createApiServer({
     core: facade, tokens, port: opts.port ?? 0, limits: opts.limits,
     status: () => ({
       swap: { state, ...counts, bufferedNow: buffer.length },
       ...(sb ? { streamerbot: { state: sb.state(), received: sb.stats().received, published: sb.stats().published, reconnects: sb.stats().reconnects } } : {}),
+      ...(sb && voice ? { voice: voice.stats() } : {}),
     }),
   });
   let addr;
@@ -123,7 +126,8 @@ export async function startSwappableService(opts = {}) {
     if (opts.noStreamerbot === true) return;
     let recorder = null;
     if (!opts.noFixtures && !opts.mock) { try { recorder = createFixtureRecorder({ dir: dataDir }); } catch { recorder = null; } }
-    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, onNote: readerNoteLogger(out, url) });
+    try { voice = opts.voice === false ? null : buildVoiceCallout({ core: facade, flags: opts.voice?.flags ?? createFlags({ dataDir }), log: out }); } catch (e) { out(`[serve] warn: voice callouts off (${String(e?.message ?? 'error').slice(0, 80)})`); voice = null; }
+    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, onNote: readerNoteLogger(out, url) });
     sb.start();
   };
 

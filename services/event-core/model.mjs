@@ -41,6 +41,7 @@ export const CAPS = {
   tier: 64,         // membership level name (free text, unlike sub tiers)
   target: 64,       // system.connected / disconnected target name
   reason: 200,
+  word: 32,         // voice.callout trigger word (D489): a word from data/voice-callouts.json, never speech
 };
 export const PSEUDO_ID_HEX = 32; // 128 bits of HMAC-SHA256
 
@@ -96,10 +97,15 @@ export const KIND_FIELDS = {
     counter: { t: 'enum', values: ['followers', 'subscribers'], req: true },
     value: { t: 'int', min: 0, max: 1000000000, req: true },
   },
+  // D489 voice callout: the trigger WORD that matched what the streamer said (a word from data/voice-callouts.json). The
+  // transcript itself never becomes an event: the matcher (voice-callout.mjs) keeps it in memory and drops it.
+  'voice.callout': { word: { t: 'str', min: 1, max: CAPS.word, req: true } },
   'system.refused': { action: { t: 'str', min: 1, max: 64, req: true }, reason: { t: 'str', min: 1, max: CAPS.reason, req: true } },
 };
 export const KINDS = Object.keys(KIND_FIELDS);
 export const isSystemKind = (k) => typeof k === 'string' && k.startsWith('system.');
+/** Kinds with no viewer: system.* and voice.* (the streamer's own callout word). */
+export const isUserlessKind = (k) => isSystemKind(k) || (typeof k === 'string' && k.startsWith('voice.'));
 
 /** Length in Unicode code points (what JSON Schema maxLength counts). */
 export function cpLen(s) {
@@ -178,7 +184,7 @@ export function buildEvent(ctx, input) {
     receivedAt: new Date(wall()).toISOString(),
     mono: (ctx.mono ?? monoNow)(),
   };
-  if (!isSystemKind(kind) && input?.user && typeof input.user === 'object') {
+  if (!isUserlessKind(kind) && input?.user && typeof input.user === 'object') {
     const u = input.user;
     const platformUserId = u.platformUserId == null ? null : cleanString(String(u.platformUserId), CAPS.platformUserId);
     const displayName = cleanString(u.displayName, CAPS.displayName);

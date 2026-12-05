@@ -17,7 +17,7 @@ import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../e
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
 
-export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, maskChatText, MODES } from './bridge.mjs';
+export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
 export { createRemoteBus, readLiveState } from './event-source.mjs';
 export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig } from './guards.mjs';

@@ -4327,3 +4327,32 @@ missing"). Port of the legacy cam-pop tool and Cam-Pop Frame page.
   - The frame page polls every 33 ms.
 
 Evidence: `docs/evidence/2026-12-05-camera-pop.md`.
+
+## D489 — Voice callouts from Streamer.bot speech-to-text, in memory only (2026-12-05)
+
+Approved by the user on 2026-12-05 (memory only, no chat record). Evidence: `docs/evidence/2026-12-05-voice-callout-stt.md`.
+
+- Ujwalam's read-only Streamer.bot connection now also subscribes to `SpeechToText.Command` and `SpeechToText.Dictation`
+  (`services/event-core/streamerbot/map.mjs`). Nothing is sent to Streamer.bot.
+- The transcript is used in memory only, to fire the callout, then dropped. `services/event-core/voice-callout.mjs`
+  matches it against the trigger words in `data/voice-callouts.json` (the five words of the legacy voice-callout
+  overlay) and keeps nothing: not in an event, the audit, the chat bus, the stall tracer, SSE, logs, status, crash
+  reports, fixtures or an AI. `mapEvent()` skips speech (`skip: 'speech'`), so the generic path never sees it.
+- The only thing that leaves the matcher is the trigger WORD, as a new event kind `voice.callout` (word only, no user;
+  model, validator and JSON schema). The overlay bridge sends the legacy voice-callout page `{ type: 'voice', data:
+  { word, mode } }` (that page already prefers `word` over `text`). The page receives the word, never the sentence.
+  `stats()` / `core.status.voice` hold counts and a timestamp only.
+- Switch: flag `voice-callout`, a Settings toggle in Settings > Chat > Voice callouts, ON by default (user's choice),
+  also on the control page. Line: "Voice callouts: uses what you say (from Streamer.bot) to show callouts. Your words
+  are never saved." Off: speech is dropped unmatched.
+- Readiness (go-live check, Streamer.bot row, a hint that never blocks): when no speech has been heard, it says to turn on
+  Speech To Text in Streamer.bot and add the trigger words there.
+- The legacy overlay page itself (`legacy/overlays/voice-callout`) is unchanged: it is private reference, served as is.
+  The repo has no `services/overlay-server/pages/**/voice-callout` page; the earlier review note named a path that does
+  not exist.
+- Test: `tests/voice-callout.test.mjs` sends a transcript with a unique marker through mock Streamer.bot, the connector,
+  the event core with audit, the API status and SSE and the overlay bridge, then searches every file the services wrote
+  (and every output) for the marker: none found. A control run shows chat text is found by the same search.
+- UNVERIFIED: that `Dictation` is the exact Streamer.bot event name (`Command` is from the docs page the legacy source
+  cites); the payload fields `text` and `confidence` and the confidence scale; where Speech To Text sits in Streamer.bot's
+  menus; the callout on a real stream. No real SpeechToText payload has been seen by this project.

@@ -53,7 +53,7 @@ const token = process.env.UJWALAM_EVENT_CORE_API_TOKEN ?? '';
 delete process.env.UJWALAM_EVENT_CORE_API_TOKEN;
 if (eventsUrl && !/^[0-9a-f]{64}$/.test(token)) { warn('--events-url needs UJWALAM_EVENT_CORE_API_TOKEN'); process.exit(64); }
 
-const bus = eventsUrl ? createRemoteBus({ url: eventsUrl, token, kinds: ['chat.', 'alert.', 'system.counter', 'system.livestate'], log: warn }) : undefined;
+const bus = eventsUrl ? createRemoteBus({ url: eventsUrl, token, kinds: ['chat.', 'alert.', 'voice.', 'system.counter', 'system.livestate'], log: warn }) : undefined;
 // Element uptime (D463): live now at start (overlay restart mid-stream) counts from this start; the core keeps no start time.
 const liveAtStart = eventsUrl ? await readLiveState({ url: eventsUrl, token }) : null;
 // Effects pass Agent A's guards (data/effects/guards.json: budget, cooldowns, regions, flash limit; D76-D83).

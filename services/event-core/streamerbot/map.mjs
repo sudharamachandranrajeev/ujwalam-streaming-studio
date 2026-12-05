@@ -46,10 +46,20 @@ export const EVENT_TABLE = [
   { source: 'Kick', type: 'RewardRedemption', platform: 'kick', kind: 'alert.redemption', verified: false },
 ];
 
-/** The Subscribe `events` object: { Twitch: [...], YouTube: [...], Kick: [...] }. */
-export function subscribeEvents(table = EVENT_TABLE) {
+/** Speech-to-text (D489). Streamer.bot's SpeechToText source: `Command` (docs.streamer.bot/api/websocket/events/
+ *  speech-to-text/command, read 2026-09-27 per the legacy source) and `Dictation`. The payload ({ text, confidence }) is
+ *  read by voice-callout.mjs ONLY. These types are not in EVENT_TABLE on purpose: a transcript is never mapped to an
+ *  event, so mapEvent() skips them and the generic path never sees the text.
+ *  UNVERIFIED: `Dictation` and the payload fields (legacy read them the same way; no real payload seen here). */
+export const SPEECH_SOURCE = 'SpeechToText';
+export const SPEECH_TYPES = Object.freeze(['Command', 'Dictation']);
+export const isSpeechEvent = (envelope) => envelope?.event?.source === SPEECH_SOURCE && SPEECH_TYPES.includes(envelope?.event?.type);
+
+/** The Subscribe `events` object: { Twitch: [...], YouTube: [...], Kick: [...] }, plus SpeechToText with { speech: true }. */
+export function subscribeEvents(table = EVENT_TABLE, { speech = false } = {}) {
   const out = {};
   for (const r of table) (out[r.source] ??= []).push(r.type);
+  if (speech) out[SPEECH_SOURCE] = [...SPEECH_TYPES];
   return out;
 }
 
@@ -208,6 +218,7 @@ export function mapEvent(envelope) {
   const source = envelope?.event?.source;
   const type = envelope?.event?.type;
   if (typeof source !== 'string' || typeof type !== 'string') return { skip: 'no-event' };
+  if (source === SPEECH_SOURCE) return { skip: 'speech' }; // D489: a transcript is never mapped, stored or published
   const row = findRow(source, type);
   if (!row) return { skip: 'unsubscribed' };
   const d = isObj(envelope.data) ? envelope.data : {};
