@@ -808,6 +808,7 @@ void Studio::drop_relay()
 
 void Studio::teardown()
 {
+	campop_unhook(); // D487: before m_, so no tick of ours runs while the scenes go
 	std::lock_guard<std::recursive_mutex> l(m_);
 	drop_relay();
 	easer_.reset(); // the tick callback goes before the transitions it drives
@@ -1030,7 +1031,8 @@ void Studio::apply_placement(Layer &l)
 	if (l.fx)
 		fx::set_box(l.fx, std::max(w, 1.0), std::max(h, 1.0), l.effects);
 	struct vec2 b;
-	vec2_set(&b, (float)(std::max(w, 1.0) + 2 * out), (float)(std::max(h, 1.0) + 2 * out));
+	const double k = campop_scale(l.id); // D487: a camera pop in progress keeps its size through a placement edit
+	vec2_set(&b, (float)((std::max(w, 1.0) + 2 * out) * k), (float)((std::max(h, 1.0) + 2 * out) * k));
 	obs_sceneitem_set_bounds(l.item, &b);
 	obs_sceneitem_set_bounds_alignment(l.item, 0);
 	struct vec2 pos;
@@ -1097,7 +1099,7 @@ Studio::Layer Studio::make_layer(Scene &s, const json::Value &def)
 		destroy_layer(l);
 		throw;
 	}
-	obs_sceneitem_set_visible(l.item, l.visible);
+	obs_sceneitem_set_visible(l.item, item_shown(l)); // D487: a camera pop may hide it
 	return l;
 }
 
@@ -1821,7 +1823,7 @@ json::Value Studio::load_model(const json::Value &doc, const LoadOptions &o)
 						destroy_layer(l);
 						throw;
 					}
-					obs_sceneitem_set_visible(l.item, l.visible);
+					obs_sceneitem_set_visible(l.item, item_shown(l)); // D487: a camera pop may hide it
 					s.layers.push_back(std::move(l));
 					items++;
 				}
@@ -2065,7 +2067,7 @@ json::Value Studio::layer_add_model(const json::Value &doc, const std::string &s
 			destroy_layer(l);
 			throw;
 		}
-		obs_sceneitem_set_visible(l.item, l.visible);
+		obs_sceneitem_set_visible(l.item, item_shown(l)); // D487: a camera pop may hide it
 		size_t at = std::min(t.at, t.s->layers.size());
 		t.s->layers.insert(t.s->layers.begin() + (ptrdiff_t)at, std::move(l));
 		apply_order(*t.s);
@@ -2514,7 +2516,7 @@ json::Value Studio::layer_json(const Scene &s, const Layer &l) const
 	o.set("name", l.name);
 	o.set("type", l.type);
 	o.set("canvas", s.canvas);
-	o.set("visible", l.item ? obs_sceneitem_visible(l.item) : l.visible);
+	o.set("visible", l.visible); // the eye; a camera pop (D487) may hide the item meanwhile
 	if (format_ == TEST_FORMAT || l.placement.is_null()) {
 		o.set("settings", l.settings);
 		if (!l.transform.is_null())
@@ -2610,7 +2612,7 @@ json::Value Studio::get() const
 			lo.set("id", l.id);
 			lo.set("name", l.name);
 			lo.set("type", l.type);
-			lo.set("visible", l.item ? obs_sceneitem_visible(l.item) : l.visible);
+			lo.set("visible", l.visible); // the eye; a camera pop (D487) may hide the item meanwhile
 			lo.set("settings", l.settings);
 			if (!l.transform.is_null())
 				lo.set("transform", l.transform);
@@ -2789,8 +2791,8 @@ json::Value Studio::layer_set_visible(const std::string &sid, const std::string 
 	for (Scene *s : scenes_named(sid, cv))
 		for (auto &l : s->layers)
 			if (l.id == lid) {
-				obs_sceneitem_set_visible(l.item, visible);
 				l.visible = visible;
+				obs_sceneitem_set_visible(l.item, item_shown(l)); // D487: a camera pop may keep it hidden
 				done.push(s->canvas);
 			}
 	if (done.size() == 0)
@@ -2949,7 +2951,8 @@ json::Value Studio::layer_set_effects(const std::string &sid, const std::string 
 	json::Value done = json::Value::array();
 	for (auto &t : todo) {
 		Layer &l = *t.l;
-		Swap sw{l.item, t.staged.item, t.staged.visible && l.visible, {}};
+		const bool model_visible = t.staged.visible && l.visible;
+		Swap sw{l.item, t.staged.item, model_visible && !campop_hides(l.id), {}}; // D487: a camera pop may hide it
 		for (auto &x : t.s->layers) {
 			if (&x == &l)
 				sw.order.push_back(l.item);
@@ -2969,7 +2972,7 @@ json::Value Studio::layer_set_effects(const std::string &sid, const std::string 
 		l.item = t.staged.item;
 		l.fx = t.staged.fx;
 		l.effects = fxs;
-		l.visible = sw.visible;
+		l.visible = model_visible;
 		done.push(t.s->canvas);
 	}
 	for (obs_sceneitem_t *it : old_items)

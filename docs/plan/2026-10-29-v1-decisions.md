@@ -4229,3 +4229,37 @@ encoder less on air. Record-only sessions still record it.
 - Found by the first real test encode: the judge read the FLV header frame rate, which is the canvas rate (60), so the
   30 fps Instagram rung showed a false Problem. The judge now counts the frames written; the header rate is only the
   fallback.
+
+## D487 — Camera pops in the host, driven by voice and chat, with switches (2026-12-05)
+
+Approved by the user on 2026-12-05 ("the chat and mic detection based camera effects and turn on and turn off still
+missing"). Port of the legacy cam-pop tool and Cam-Pop Frame page.
+
+- Host, not a browser (`app/host/src/campop.h`, `studio_campop.cpp`): while Camera pops is on, the camera layer is
+  hidden at rest. On a trigger it shows and grows from 72 % to full size in 6 steps over 360 ms about its centre. It
+  holds, shrinks in 6 steps over 300 ms and hides at 5000 ms. An obs tick callback applies each step before the frame.
+  The values come from `data/effects/guards.json` rules.campop.motion; legacy is `legacy/tools/cam-pop.mjs:129-146`.
+  The layer's eye (model visibility) is never changed and always wins.
+- Change from legacy: a trigger while the camera is up keeps it up 5 s from that trigger (`extendWhileUp`,
+  `guards.extend`); legacy dropped it. During the shrink, it grows back from the matching step, with no jump.
+- Decided in the overlay child: the cam-pop rule and the effect guards (budget, region, flash rule). Admitted pops go to
+  the host as stdout `campop` lines. It is no longer gated by `chat-effects`.
+- Switches (data/flags.json, `setting: true`; ON by default at the user's request, except the fallback), in
+  Settings > Chat > Camera pops and
+  on the control page, live, one click: `campop` "Camera pops in when you talk or chat is busy", `campop-voice`,
+  `campop-chat-message`, `campop-chat-burst`, `campop-random`, and `campop-always-visible` (off by default).
+- Which layer: data only. Use a layer whose scene preset rule names it (the built-in H and V facecams), or else the
+  layer picked under "Camera layer" in Settings (saved in `<data dir>/campop.json` per project). The project file is
+  never written.
+- "Set from my voice": the host reads 10 s of mic meter levels (numbers only, no audio). The threshold is
+  0.5 x the 75th percentile, clamped to 0.01..0.6, saved per project. This default is UNVERIFIED: it is not yet tuned
+  on a real stream.
+- Cam-Pop Frame: `services/overlay-server/pages/ujwalam-campop-frame` follows the pop through
+  `/_ujwalam/campop.json`. Entrance 560 ms. The exit is a 300 ms fade and shut, replacing the legacy 360 ms opacity
+  glitch (flash rule).
+- Registry: function `camera-pop` (new), presets `cam-pop-rule` (now on camera-pop) and `cam-pop-frame` (similar to
+  each other). Parity stays pending until used on a real stream.
+- Voice callout (Streamer.bot SpeechToText) skipped: the read-only connection subscribes to no SpeechToText events and
+  there is no event kind for it (D75).
+
+Evidence: `docs/evidence/2026-12-05-camera-pop.md`.

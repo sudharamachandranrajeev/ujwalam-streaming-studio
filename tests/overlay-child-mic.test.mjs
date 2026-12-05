@@ -14,6 +14,14 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHILD = path.join(REPO, 'app', 'host', 'overlay', 'child.mjs');
 const GUARDS = JSON.parse(readFileSync(path.join(REPO, 'data', 'effects', 'guards.json'), 'utf8'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The child reads the camera pop switches from the data dir the profile names (as it does in the app); this test
+// reads the same ones to know what to expect (D487).
+const { resolveDataDir } = await import('../services/event-core/config.mjs');
+const { createFlags } = await import('../services/flags/index.mjs');
+let childFlags = null;
+try { childFlags = createFlags({ dataDir: resolveDataDir() }); } catch { childFlags = null; }
+const flagOn = (id) => { try { return childFlags?.isOn(id) === true; } catch { return false; } };
+const voiceOn = () => flagOn('campop') && !flagOn('campop-always-visible') && flagOn('campop-voice');
 
 let child, root, ready;
 const lines = [];
@@ -55,14 +63,21 @@ const send = (o) => child.stdin.write(JSON.stringify(o) + '\n');
 const sendRaw = (s) => child.stdin.write(s + '\n');
 
 // Sends a stats call and returns its reply; asserts it is the only stdout line since `mark`, so no mic op answered.
+// D487: a {"type":"campop"} line (a pop the guards admitted, for the host) is not an answer; it is set aside.
+const popLines = [];
+function dropPops() { for (let i = lines.length - 1; i >= 0; i--) if (lines[i]?.type === 'campop') popLines.push(...lines.splice(i, 1)); }
 async function statsOnly(mark) {
+  dropPops();
+  mark = Math.min(mark, lines.length);
   const id = ++nextId;
   send({ id, op: 'stats' });
   for (let t = 0; lines.length === mark; t += 10) {
     if (t > 5000) assert.fail('no stats reply');
     await sleep(10);
+    dropPops();
   }
   await sleep(50);
+  dropPops();
   assert.equal(lines.length, mark + 1, `only the stats reply on stdout, got ${JSON.stringify(lines.slice(mark))}`);
   const r = lines[mark];
   assert.equal(r.type, 'reply');
@@ -104,10 +119,33 @@ test('a valid level reaches the rule: held at or above spikeLevel for holdMs it 
   await sleep(holdMs + 60);
   send({ op: 'mic', level: 1 });               // still loud after holdMs: voice-spike trigger
   await sleep(50);
+  const pops = popLines.length;
   const after = (await statsOnly(mark + 1)).campop;
+  if (!voiceOn()) { // D487: "Pop when I talk" (or Camera pops) is off in this data dir: the level is not a trigger
+    assert.equal(after.triggers - before.triggers, 0, 'voice switch off: no trigger');
+    return;
+  }
   assert.equal(after.triggers - before.triggers, 1, 'one voice-spike trigger');
-  // The flag `chat-effects` decides whether the pop is admitted; either way the trigger was counted.
-  assert.equal((after.admitted + after.refused + after.gap) - (before.admitted + before.refused + before.gap), 1);
+  const done = (s) => s.admitted + s.extended + s.refused + s.gap;
+  assert.equal(done(after) - done(before), 1);
+  // An admitted (or lengthened) pop is told to the host on stdout as {"type":"campop"}.
+  if (after.admitted + after.extended > before.admitted + before.extended) {
+    const p = popLines.at(-1);
+    assert.equal(popLines.length, pops + 1, 'one campop line for the host');
+    assert.ok(['start', 'extend'].includes(p.phase));
+    assert.equal(p.source, 'campop-voice-spike');
+    assert.equal(p.durationMs, GUARDS.effects.campop.durationMs);
+  }
+});
+
+test("op campop: the host's info is taken; a malformed one is dropped without a reply", async () => {
+  const mark = lines.length;
+  send({ op: 'campop', spikeLevel: 0.2, rects: { h: [20, 609, 394, 374] }, canvases: { h: [1920, 1080] } });
+  send({ op: 'campop', spikeLevel: 'x', rects: { h: [1, 2] } });
+  send({ op: 'campop', spikeLevel: 0.31 });
+  await sleep(50);
+  const s = await statsOnly(mark);
+  assert.equal(s.campop.spikeLevel, 0.31, 'the last valid level is used by the voice trigger');
 });
 
 test('the child keeps answering after mic lines (stdin channel intact)', async () => {

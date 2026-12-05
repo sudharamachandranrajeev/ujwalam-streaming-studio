@@ -174,6 +174,8 @@ json::Value host_status_json(App &a)
 	if (a.previews)
 		r.set("previewSelection", a.previews->editor().selection_status());
 	r.set("transitions", a.studio ? a.studio->transitions() : json::Value::object());
+	// D487 camera pop: the UI server compares campop.key with what the flags and the project want and sends campop.set.
+	r.set("campop", a.studio ? a.studio->campop_status(false) : json::Value());
 	// Audio readiness (D297 proposed): each project device audio source receiving or not, the "<Name> audio missing"
 	// warnings and the watchdog's events. rtwqHeld: the host holds the RTWQ platform (obs_runtime.h).
 	json::Value ah = a.studio ? a.studio->audio_health() : json::Value::object();
@@ -768,6 +770,43 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		if (!m || !(m->is_null() || m->is_string()))
 			throw Error(rpc::INVALID_PARAMS, "mood is required (a mood id or null)");
 		return a.studio->music_preview(m->is_null() ? std::string() : q.str("mood", 32));
+	});
+	// ---- camera pop (D487; studio.h campop_*, overlay.h) ----
+	// campop.set {on, alwaysVisible, layers, motion?, key?, info?}: the UI server's wanted state (flags campop*, the
+	// project's camera layers, data/effects/guards.json rules.campop.motion). info {spikeLevel, rects, canvases} goes
+	// to the overlay child as op "campop" (voice threshold, Cam-Pop Frame rectangles). Allowed while live: it only
+	// shows, hides and sizes the camera layer, which is what the switches are for.
+	add("campop.set", [&a](const json::Value &p) {
+		json::Value r = a.studio->campop_set(p);
+		if (const json::Value *info = p.find("info"); info && a.overlay) {
+			if (!info->is_object())
+				throw Error(rpc::INVALID_PARAMS, "info must be an object");
+			json::Value x = json::Value::object();
+			for (const char *k : {"spikeLevel", "rects", "canvases"})
+				if (const json::Value *v = info->find(k))
+					x.set(k, *v); // the child checks every value again (parseCamPopInfo)
+			a.overlay->set_campop_info(x);
+		}
+		return r;
+	});
+	// campop.status {}: campop_status with the trace of the last pop (parity evidence).
+	add("campop.status", [&a](const json::Value &p) {
+		(void)Params(p, {});
+		return a.studio->campop_status(true);
+	});
+	// campop.voiceLevels {ms}: the mic levels of the last ms (<= 30000) for "Set from my voice"; numbers only.
+	add("campop.voiceLevels", [&a](const json::Value &p) {
+		Params q(p, {"ms"});
+		if (!a.overlay)
+			throw Error(rpc::UNAVAILABLE, "the overlay server (mic feed) is not running");
+		return a.overlay->voice_levels((uint32_t)q.int_or("ms", 10000, 1000, 30000));
+	});
+	// campop.testTrigger {phase?, durationMs?}: a pop as if the overlay child admitted one. --test-hooks only.
+	add("campop.testTrigger", [&a](const json::Value &p) {
+		Params q(p, {"phase", "durationMs"});
+		if (!a.test_hooks)
+			throw Error(rpc::FORBIDDEN, "campop.testTrigger needs a host started with --test-hooks");
+		return a.studio->campop_trigger(q.str_or("phase", "start", 16), (uint32_t)q.int_or("durationMs", 5000, 1, 600000), "test");
 	});
 	// music.testPreviewDelay {ms}: the next Listen opens its file this much later. --test-hooks only.
 	add("music.testPreviewDelay", [&a](const json::Value &p) {

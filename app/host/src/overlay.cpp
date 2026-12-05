@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <winternl.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -240,6 +241,50 @@ void Overlay::set_mic_level(MicLevelFn fn)
 	mic_fn_ = std::move(fn);
 }
 
+void Overlay::set_campop_handler(CamPopFn fn)
+{
+	std::lock_guard<std::mutex> lk(cp_m_);
+	campop_fn_ = std::move(fn);
+}
+
+void Overlay::set_campop_info(const json::Value &info)
+{
+	json::Value x = info.is_object() ? info : json::Value::object();
+	x.set("op", "campop");
+	std::lock_guard<std::mutex> lk(m_);
+	campop_line_ = x.dump() + "\n";
+	post_line_locked(campop_line_); // not running or no room: sent again at the next ready
+}
+
+namespace {
+constexpr size_t kLevelRing = 30000 / kMicPeriodMs; // 30 s of mic levels
+int64_t steady_ms()
+{
+	return (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
+
+json::Value Overlay::voice_levels(uint32_t ms) const
+{
+	const int64_t since = steady_ms() - (int64_t)std::min<uint32_t>(ms, 30000);
+	json::Value r = json::Value::object();
+	{
+		std::lock_guard<std::mutex> lk(m_);
+		r.set("source", mic_source_.empty() ? json::Value() : json::Value(mic_source_));
+	}
+	r.set("periodMs", (int64_t)kMicPeriodMs);
+	json::Value a = json::Value::array();
+	std::lock_guard<std::mutex> lk(lv_m_);
+	const size_t n = levels_.size();
+	for (size_t i = 0; i < n; i++) {
+		const auto &e = levels_[(levels_at_ + i) % n]; // oldest first
+		if (e.first >= since)
+			a.push(std::round((double)e.second * 1e6) / 1e6);
+	}
+	r.set("levels", std::move(a));
+	return r;
+}
+
 bool Overlay::post_line_locked(const std::string &line)
 {
 	if (state_ != "running" || !in_w_)
@@ -293,6 +338,15 @@ void Overlay::mic_pump()
 			level = 0;
 		if (level > 1)
 			level = 1;
+		{ // D487 "Set from my voice": the level only, never audio
+			std::lock_guard<std::mutex> lk(lv_m_);
+			if (levels_.size() < kLevelRing)
+				levels_.emplace_back(steady_ms(), (float)level);
+			else {
+				levels_[levels_at_] = {steady_ms(), (float)level};
+				levels_at_ = (levels_at_ + 1) % kLevelRing;
+			}
+		}
 		// Fixed-point by hand: %f follows the C locale's decimal point, which a library may change.
 		long micro = std::lround(level * 1e6);
 		char line[64];
@@ -561,6 +615,26 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 			const json::Value *t = pr.value.find("type");
 			if (!t || !t->is_string())
 				continue;
+			if (t->as_string() == "campop") { // D487: handled with no Overlay lock held
+				{
+					std::lock_guard<std::mutex> lk(m_);
+					if (generation_ != gen)
+						continue;
+				}
+				const json::Value *ph = pr.value.find("phase"), *du = pr.value.find("durationMs"), *so = pr.value.find("source");
+				if (!ph || !ph->is_string() || !du || !du->is_int() || du->as_int() < 1 || du->as_int() > 600000)
+					continue;
+				const std::string src = so && so->is_string() ? clean_line(so->as_string().substr(0, 48)) : "";
+				std::lock_guard<std::mutex> cl(cp_m_);
+				if (campop_fn_) {
+					try {
+						campop_fn_(ph->as_string(), (uint32_t)du->as_int(), src);
+					} catch (const std::exception &e) {
+						hlog::warn("overlay: campop line refused (%s)", e.what());
+					}
+				}
+				continue;
+			}
 			std::lock_guard<std::mutex> lk(m_);
 			if (generation_ != gen)
 				continue;
@@ -588,6 +662,8 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 				last_error_.clear();
 				hlog::info("overlay: ready (static 127.0.0.1:%u, feed 127.0.0.1:%u, mic feed %s)", s, f,
 					   mic_source_.empty() ? "off" : ("audio:" + mic_source_).c_str());
+				if (!campop_line_.empty())
+					post_line_locked(campop_line_); // D487: the camera pop info again after a child start
 				cv_.notify_all();
 			} else if (t->as_string() == "reply") {
 				const json::Value *id = pr.value.find("id");

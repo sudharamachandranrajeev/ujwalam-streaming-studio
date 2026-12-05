@@ -20,7 +20,9 @@ const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-featset-')
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const settingsOf = (d) => JSON.parse(readFileSync(path.join(d, 'settings.json'), 'utf8'));
 
-const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy'];
+const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy',
+  // D487 camera pops (Settings > Chat > Camera pops)
+  'campop', 'campop-voice', 'campop-chat-message', 'campop-chat-burst', 'campop-random', 'campop-always-visible'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

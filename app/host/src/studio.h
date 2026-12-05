@@ -23,6 +23,7 @@
 // and layers.add need it when the scene is on both).
 #pragma once
 
+#include "campop.h"
 #include "json.h"
 #include "model.h"
 #include "preview_edit.h"
@@ -165,6 +166,22 @@ public:
 	};
 	std::vector<LayerRef> hide_browser_layers();
 	size_t restore_layers(const std::vector<LayerRef> &refs);
+
+	// ---- camera pop (D487, campop.h) ----
+	// campop.set: {on, alwaysVisible, layers: [project layer ids], motion?: {fromScale, steps, inMs, outMs}, key?}.
+	// While on and not alwaysVisible, every item of those layers (every scene, every canvas) is hidden at rest and
+	// shown, grown, held, shrunk and hidden again by the pop timeline; the model's own visibility (the eye) is kept and
+	// a layer the user hid stays hidden. Off or alwaysVisible: the layers show as the model says, at full size. The
+	// item is changed once per video frame on the graphics thread (an obs tick callback that never waits for the model
+	// lock: a busy frame is skipped and counted). The project file is never touched. Returns campop_status().
+	json::Value campop_set(const json::Value &p);
+	// A pop the overlay child's guards admitted ("start") or a trigger that lengthens the one that is up ("extend");
+	// durationMs = effects.campop.durationMs. Any thread; never takes the model lock. Returns {phase, up, endInMs}.
+	json::Value campop_trigger(const std::string &phase, uint32_t duration_ms, const std::string &source);
+	// {on, alwaysVisible, layers, key, motion, up, phase, step, scale, starts, extends, busyTicks, ticks, trace?}
+	// trace (with_trace): the last frames where the picture changed, ms after the first trigger of the pop (parity
+	// evidence against the legacy step times).
+	json::Value campop_status(bool with_trace) const;
 
 	// Latest meter peak (dBFS; -inf when silent or muted) of the source bound to project audio source `audio_id`
 	// (a device global or a layer's audio). Never blocks: 1 found, 0 no such source, -1 the model is busy (another
@@ -345,6 +362,37 @@ private:
 		uint64_t ok_since_ns = 0; // D452: os_gettime_ns since the source has been ok without a break (0 = not ok)
 		bool missing = false, gave_up = false;
 	};
+
+	// ---- camera pop (D487) ----
+	struct CamPop {
+		bool on = false, always = false;
+		std::vector<std::string> layers;
+		std::string key, source;
+		campop::Timeline tl;
+		bool hooked = false;
+		uint64_t starts = 0, extends = 0, ticks = 0, busy = 0;
+		int64_t first_ms = 0;    // first trigger of the pop that is up (trace times are after it)
+		campop::Sample last;     // last sample applied by the tick
+		bool last_set = false;
+		std::vector<json::Value> trace; // newest last, at most kTrace
+	};
+	static constexpr size_t kCamPopTrace = 64;
+	mutable std::mutex cp_m_; // CamPop only; taken alone or inside m_, never the other way (the tick only tries m_)
+	CamPop cp_;
+	static void campop_tick_cb(void *param, float seconds);
+	void campop_tick();
+	void campop_unhook();
+	// m_ held: true when the camera pop hides this layer's items right now; the scale its bounds get (1 otherwise).
+	bool campop_hides(const std::string &layer_id) const;
+	double campop_scale(const std::string &layer_id) const;
+	// m_ held: the item visibility a layer should have (its model visibility unless the camera pop hides it).
+	// Only project v1 layers (with a placement) take part: the tick moves those alone.
+	bool item_shown(const Layer &l) const { return l.visible && (l.placement.is_null() || !campop_hides(l.id)); }
+	// m_ held: puts the pop's visibility and scale on every item of the target layers (the tick's work).
+	void campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers);
+	// m_ held: what the first target item holds {canvas, layer, visible, w, h, baseW, baseH, x, y} (bounds and centre
+	// in canvas px, read back from the item), or null when no item is a target. For the trace and campop.status.
+	json::Value campop_probe_locked(const std::vector<std::string> &layers) const;
 
 	Flags flags_;
 	mutable std::mutex dev_m_;      // the device list state below (never held while calling into libobs)

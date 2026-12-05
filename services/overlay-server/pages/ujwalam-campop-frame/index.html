@@ -1,0 +1,139 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Cam-Pop Frame (D487): port of legacy/overlays/cam-pop-frame. Claw slashes open it, a frame with fang
+     corners and a cold glow holds it while the camera is up, drips run off the bottom edge, fog rolls under it, and it
+     shuts as the camera shrinks. Nothing is drawn over the camera picture, only on and outside its edge.
+     Browser layer, full canvas, above the camera layer, stretched to the canvas.
+     Query:  canvas=h|v  (v for the vertical canvas)   poll=50..1000 ms (default 100)   debug=1   still=1 (frozen look)
+     It follows the host's camera pop through /_ujwalam/campop.json (frame.js). Changes from legacy, for the flash rule
+     (3 flashes/s) and the overlay timing rule (entrance < 600 ms, exit < 400 ms): no opacity glitch on exit (a 300 ms
+     shut and fade with the camera's shrink, legacy 360 ms glitch), the cold glow breathes instead of blinking, fog in by
+     550 ms (legacy 700 ms), cold glow in by 560 ms (legacy 600 ms). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cam-Pop Frame</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  /* Everything is sized off the camera box (--w, --h in canvas px), so it reads the same on any camera size. */
+  .cp-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+  .cp {
+    position: absolute; display: none;
+    left: var(--x); top: var(--y); width: var(--w); height: var(--h);
+    --u: calc(var(--w) / 100);
+    --fw: max(var(--stroke-frame), calc(var(--u) * 1.1));
+    pointer-events: none;
+  }
+  .cp.on { display: block; }
+  .cp-debug { position: absolute; left: 30px; top: 30px; font: 22px monospace; color: var(--ink); background: var(--glass); padding: 4px 8px; white-space: pre; }
+
+  .cp-frame {
+    position: absolute; inset: calc(var(--fw) * -1);
+    border: var(--fw) solid var(--ember);
+    box-shadow: 0 0 calc(var(--u) * 5) var(--ember-deep), 0 0 calc(var(--u) * 2) var(--ember), inset 0 0 0 1px var(--flare);
+    clip-path: inset(50% 50% 50% 50%);
+  }
+  .cp-cold {
+    position: absolute; inset: calc(var(--fw) * -1 - var(--u) * 1.6);
+    border: 2px solid var(--hud-cyan); opacity: 0;
+    box-shadow: 0 0 calc(var(--u) * 1.5) var(--hud-cyan);
+  }
+  /* An absolutely placed svg ignores right/bottom, so its size is set outright. */
+  .cp-arc {
+    position: absolute; left: calc(var(--fw) * -1 - var(--u) * 1.6); top: calc(var(--fw) * -1 - var(--u) * 1.6);
+    width: calc(100% + 2 * (var(--fw) + var(--u) * 1.6)); height: calc(100% + 2 * (var(--fw) + var(--u) * 1.6));
+    overflow: visible; opacity: 0;
+  }
+  .cp-arc rect {
+    fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round;
+    stroke-dasharray: 7 43; filter: drop-shadow(0 0 3px var(--hud-cyan)) drop-shadow(0 0 8px var(--hud-cyan));
+  }
+  .cp-fang {
+    position: absolute; width: calc(var(--u) * 18); height: calc(var(--u) * 18);
+    background: var(--ember); opacity: 0;
+    clip-path: polygon(0 0, 100% 0, 100% 20%, 88% 20%, 80% 44%, 70% 20%, 56% 20%, 47% 52%, 38% 20%, 20% 20%, 20% 38%, 44% 47%, 20% 56%, 20% 70%, 44% 80%, 20% 88%, 20% 100%, 0 100%);
+    filter: drop-shadow(0 0 calc(var(--u) * 1) var(--ember-deep));
+  }
+  .cp-fang.tl { left: calc(var(--u) * -5); top: calc(var(--u) * -5); }
+  .cp-fang.tr { right: calc(var(--u) * -5); top: calc(var(--u) * -5); transform: scaleX(-1); }
+  .cp-fang.bl { left: calc(var(--u) * -5); bottom: calc(var(--u) * -5); transform: scaleY(-1); }
+  .cp-fang.br { right: calc(var(--u) * -5); bottom: calc(var(--u) * -5); transform: scale(-1, -1); }
+  .cp-claw {
+    position: absolute; left: -12%; width: 124%; height: calc(var(--u) * 2.2);
+    background: linear-gradient(90deg, transparent, var(--ember) 18%, var(--flare) 50%, var(--ember) 82%, transparent);
+    border-radius: var(--radius-pill);
+    box-shadow: 0 0 calc(var(--u) * 3) var(--ember);
+    transform-origin: 0 50%; transform: rotate(-24deg) scaleX(0); opacity: 0;
+  }
+  .cp-claw:nth-of-type(1) { top: 26%; }
+  .cp-claw:nth-of-type(2) { top: 48%; }
+  .cp-claw:nth-of-type(3) { top: 70%; }
+  .cp-drip {
+    position: absolute; top: calc(100% + var(--fw)); width: calc(var(--u) * 2.2);
+    height: 0; background: var(--threat);
+    border-radius: 0 0 var(--radius-pill) var(--radius-pill);
+    box-shadow: 0 0 calc(var(--u) * 1) var(--ember-deep);
+  }
+  .cp-fog {
+    position: absolute; left: -18%; right: -18%; bottom: calc(var(--u) * -10); height: calc(var(--u) * 16);
+    background:
+      radial-gradient(40% 60% at 25% 50%, color-mix(in srgb, var(--dust) 55%, transparent), transparent 70%),
+      radial-gradient(45% 55% at 70% 55%, color-mix(in srgb, var(--dust) 45%, transparent), transparent 70%);
+    filter: blur(calc(var(--u) * 2)); opacity: 0;
+  }
+
+  /* ---------- in: 560 ms (frame.js ENTER_MS) ---------- */
+  .cp.in .cp-claw { animation: claw 300ms cubic-bezier(.2,.8,.3,1) forwards; }
+  .cp.in .cp-claw:nth-of-type(2) { animation-delay: 60ms; }
+  .cp.in .cp-claw:nth-of-type(3) { animation-delay: 120ms; }
+  @keyframes claw {
+    0%   { opacity: 1; transform: rotate(-24deg) scaleX(0); }
+    60%  { opacity: 1; transform: rotate(-24deg) scaleX(1); }
+    100% { opacity: 0; transform: rotate(-24deg) scaleX(1) translateX(6%); }
+  }
+  .cp.in .cp-frame { animation: rip 320ms 180ms cubic-bezier(.2,.9,.3,1.2) forwards; }
+  @keyframes rip { to { clip-path: inset(0 0 0 0); } }
+  .cp.in .cp-fang { animation: fang 240ms 320ms cubic-bezier(.3,1.6,.5,1) forwards; }
+  @keyframes fang { from { opacity: 0; scale: 1.7; } to { opacity: 1; scale: 1; } }
+  .cp.in .cp-cold { animation: show 180ms 380ms forwards; }
+  .cp.in .cp-fog { animation: fogin 400ms 150ms forwards; }
+  @keyframes show { to { opacity: .8; } }
+  @keyframes fogin { to { opacity: 1; } }
+
+  /* ---------- while the camera is up ---------- */
+  .cp.live .cp-frame { clip-path: inset(0 0 0 0); animation: breathe 1.6s ease-in-out infinite alternate; }
+  @keyframes breathe { to { box-shadow: 0 0 calc(var(--u) * 7) var(--ember-deep), 0 0 calc(var(--u) * 2.2) var(--ember); } }
+  .cp.live .cp-fang { opacity: 1; }
+  .cp.live .cp-cold { opacity: .8; animation: glow 2.3s ease-in-out infinite alternate; }
+  @keyframes glow { to { opacity: .45; } }
+  .cp.live .cp-arc { opacity: 1; }
+  .cp.live .cp-arc rect { animation: arc 1.4s linear infinite; }
+  @keyframes arc { to { stroke-dashoffset: -100; } }
+  .cp.live .cp-drip { animation: drip var(--d, 3.2s) var(--dl, 0s) cubic-bezier(.5,0,.8,.4) forwards; }
+  @keyframes drip { to { height: calc(var(--u) * var(--len, 8)); } }
+  .cp.live .cp-fog { opacity: 1; animation: roll 6s ease-in-out infinite alternate; }
+  @keyframes roll { to { transform: translateX(6%); } }
+
+  /* ---------- out: 300 ms (frame.js EXIT_MS), with the camera's shrink; a fade, no flicker ---------- */
+  .cp.out { animation: fadeout 300ms ease-in forwards; }
+  @keyframes fadeout { to { opacity: 0; } }
+  .cp.out .cp-frame { clip-path: inset(0 0 0 0); animation: shut 300ms cubic-bezier(.6,0,.9,.4) forwards; }
+  @keyframes shut { to { clip-path: inset(50% 0 50% 0); } }
+  .cp.out .cp-fang { opacity: 1; animation: fangout 260ms forwards; }
+  @keyframes fangout { to { opacity: 0; scale: .4; } }
+  .cp.out .cp-cold, .cp.out .cp-arc, .cp.out .cp-fog { opacity: .8; }
+
+  .cp.still, .cp.still * { animation-play-state: paused !important; animation-delay: -2.6s !important; }
+</style>
+</head>
+<body>
+<script src="frame.js"></script>
+<script>
+  (function () {
+    'use strict';
+    CamPopFrame.run(CamPopFrame.parseParams(location.search), document, window);
+  })();
+</script>
+</body>
+</html>

@@ -145,6 +145,7 @@ Dialog {
             if (store.flags["posting"] === true) postPg.load();
             if (store.flags["integrations"] === true) chatPg.load();
             chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
+            chatPg.loadCamPop(); // D487: Camera pops
             if (store.flags["stream-settings"] === true) streamPg.load(); // in step with the settings, not after them
             if (store.flags["stream-settings"] === true && store.flags["transitions"] === true) transPg.load();
             Api.get("ui/api/settings", (ok, b, err) => {

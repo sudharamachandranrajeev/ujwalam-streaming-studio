@@ -4,7 +4,11 @@
   "function": "camera-frame-decorator",
   "functionVersion": "^0.1.0",
   "name": "Cam-Pop Frame",
-  "params": {},
+  "params": {
+    "page": "ujwalam-campop-frame",
+    "enterMs": 560,
+    "exitMs": 300
+  },
   "themeOverrides": {},
   "family": "frame-effects",
   "tags": {
@@ -18,8 +22,11 @@
     "H",
     "V"
   ],
-  "status": "planned",
+  "status": "in-progress",
   "parity": "pending",
   "legacySource": "legacy/overlays/cam-pop-frame",
-  "legacyNote": "Claw rip-in, fang corners, blood drips, fog."
+  "legacyNote": "Claw rip-in, fang corners, blood drips, fog. Port: services/overlay-server/pages/ujwalam-campop-frame (D487); exit is a 300 ms fade and shut instead of the legacy 360 ms opacity glitch (flash rule), the cold glow breathes instead of blinking.",
+  "similar": [
+    "cam-pop-rule"
+  ]
 }

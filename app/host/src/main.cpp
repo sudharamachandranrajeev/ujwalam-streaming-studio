@@ -596,6 +596,10 @@ int wmain(int argc, wchar_t **wargv)
 			Studio *st = app.studio.get();
 			app.overlay->set_mic_level(
 				[st](const std::string &id, float &db) { return st->audio_peak_db(id, db); });
+			// D487: a pop the child's guards admitted moves the camera layer (studio_campop.cpp)
+			app.overlay->set_campop_handler([st](const std::string &phase, uint32_t ms, const std::string &src) {
+				st->campop_trigger(phase, ms, src);
+			});
 		}
 
 		startupclock::mark("overlay");
@@ -777,8 +781,10 @@ int wmain(int argc, wchar_t **wargv)
 		app.hotkeys.reset();
 		app.moments.reset();
 		app.panic.reset();
-		if (app.overlay)
+		if (app.overlay) {
 			app.overlay->set_mic_level(nullptr); // the mic pump stops reading the studio before it goes
+			app.overlay->set_campop_handler(nullptr); // and the camera pop lines stop reaching it (D487)
+		}
 		app.audio_watch.reset(); // the watchdog stops touching the studio before it goes
 		app.studio->teardown();
 		app.studio.reset();

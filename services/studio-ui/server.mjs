@@ -101,6 +101,7 @@ import { createSceneBuilderRoutes } from './scene-builder-routes.mjs';
 import { addLayerParams, createSceneInHost } from './scene-layers.mjs';
 import { DEFAULT_PRESETS_DIR, createAudioRoutes, sameDeviceRows } from './audio-routes.mjs';
 import { createSpokenChatRoutes } from './spoken-chat-routes.mjs';
+import { createCamPop } from './campop.mjs';
 import { createVoiceRoutes } from './voice-routes.mjs';
 import { createMusicRoutes } from './music-routes.mjs';
 import { libraryDirOf } from '../project/scene-music.mjs';
@@ -1170,6 +1171,7 @@ export function createStudioServer(opts) {
     if (hs) feedbackCollect.observe(hs.live && !streamPresets.speedTestRunning());
     if (hs) await previewSync(hs);
     if (hs) await transitionSync(hs);
+    if (hs) await camPop.sync(hs); // D487
     const dev = hs ? devicesInfo(hs) : null;
     if (dev) devicesSync(dev);
     // The on-air bar's timers and bitrate (D355 Q2), read only while something runs.
@@ -1675,6 +1677,8 @@ export function createStudioServer(opts) {
     speakerbotExe: () => (opts.botConfig ?? (() => loadBotConfig(opts.profileFile ? { profilePath: opts.profileFile } : {})))()?.speakerbot?.exe ?? null });
   // D450 Spoken chat (spoken-chat-routes.mjs): Settings > Chat toggle, Skip, Mute speech, the Spoken chat strip. No flag.
   const spokenChatRoutes = createSpokenChatRoutes({ dataDir: opts.dataDir, json, audio: audioRoutes, log });
+  // D487 camera pops: host sync on the status tick, Settings > Chat > Camera pops routes (campop.mjs)
+  const camPop = createCamPop({ host, flags, dataDir: opts.dataDir, projectFile: () => projectSync?.status?.().file ?? null, json, guardsFile: opts.campopGuardsFile });
   // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
   let voiceTimer = null;
   const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
@@ -2040,6 +2044,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await sceneBuilderRoutes.handle('GET', route, null, res)) return undefined; // Q4 G
     if (req.method === 'GET' && await audioRoutes.handle('GET', route, null, res)) return undefined; // D393 mixer Add audio
     if (req.method === 'GET' && await spokenChatRoutes.handle('GET', route, null, res)) return undefined; // D450 spoken chat
+    if (req.method === 'GET' && await camPop.handle('GET', route, null, res)) return undefined; // D487 camera pops
     if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
     if (req.method === 'GET' && await musicRoutes.handle('GET', route, null, res)) return undefined; // MU2 scene music
     if (req.method !== 'POST') return text(res, 405, 'method-not-allowed');
@@ -2054,6 +2059,7 @@ export function createStudioServer(opts) {
     if (await sceneBuilderRoutes.handle('POST', route, body, res)) return undefined;
     if (await audioRoutes.handle('POST', route, body, res)) return undefined;
     if (await spokenChatRoutes.handle('POST', route, body, res)) return undefined;
+    if (await camPop.handle('POST', route, body, res)) return undefined; // D487
     if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
     if (await musicRoutes.handle('POST', route, body, res)) return undefined;
     if (await deviceRoutes.handle('POST', route, body, res)) return undefined;

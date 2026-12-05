@@ -114,7 +114,7 @@ export function validateGuardConfig(c) {
     if (!Number.isInteger(p?.noRepeatLast) || p.noRepeatLast < 0) bad(`pool ${id}: noRepeatLast`);
   }
   if (c.rules !== undefined && !isObj(c.rules)) bad('rules must be an object');
-  else if (c.rules?.campop !== undefined) validateCamPopVoice(c.rules.campop, bad);
+  else if (c.rules?.campop !== undefined) { validateCamPopVoice(c.rules.campop, bad); validateCamPopMotion(c.rules.campop, bad); }
   if (errs.length) throw new RangeError(`invalid guards config: ${errs.join('; ')}`);
   return c;
 }
@@ -139,6 +139,32 @@ function validateCamPopVoice(r, bad) {
   if (a.status !== 'unverified' && a.status !== 'verified') bad('rules.campop.voice.audioSource.status must be unverified or verified');
   if (typeof a.source !== 'string' || !a.source.trim()) bad('rules.campop.voice.audioSource.source is required');
   if (typeof a.checked !== 'string' || !DATE.test(a.checked) || Number.isNaN(Date.parse(a.checked))) bad('rules.campop.voice.audioSource.checked must be a YYYY-MM-DD date');
+}
+
+// D487: rules.campop.motion (how the host grows and shrinks the camera layer) and rules.campop.calibrate ("Set from my
+// voice"). Both optional; the ranges here are the ones the host accepts in campop.set (app/host/src/campop.h).
+function validateCamPopMotion(r, bad) {
+  if (!isObj(r)) return;
+  const m = r.motion;
+  if (m !== undefined) {
+    if (!isObj(m)) bad('rules.campop.motion must be an object');
+    else {
+      if (!num(m.fromScale, 0.05, 1)) bad('rules.campop.motion.fromScale must be 0.05..1');
+      if (!Number.isInteger(m.steps) || m.steps < 1 || m.steps > 60) bad('rules.campop.motion.steps must be an integer 1..60');
+      if (!num(m.inMs, 0, 2000) || !num(m.outMs, 0, 2000)) bad('rules.campop.motion.inMs and outMs must be 0..2000');
+      if (m.anchor !== 'centre') bad('rules.campop.motion.anchor must be centre');
+    }
+  }
+  const k = r.calibrate;
+  if (k !== undefined) {
+    if (!isObj(k)) bad('rules.campop.calibrate must be an object');
+    else {
+      if (!Number.isInteger(k.sampleMs) || k.sampleMs < 2000 || k.sampleMs > 30_000) bad('rules.campop.calibrate.sampleMs must be 2000..30000');
+      if (!num(k.percentile, 1, 99)) bad('rules.campop.calibrate.percentile must be 1..99');
+      if (!num(k.fraction, 0.05, 1)) bad('rules.campop.calibrate.fraction must be 0.05..1');
+      if (!num(k.minLevel, 0.001, 1) || !num(k.maxLevel, 0.001, 1) || k.minLevel > k.maxLevel) bad('rules.campop.calibrate.minLevel and maxLevel must be 0.001..1, min <= max');
+    }
+  }
 }
 
 export function loadGuardConfig(file) {
@@ -235,6 +261,7 @@ export function createEffectGuards(opts) {
   let seq = 0;
   let playId = 0;
   let timer = null;
+  let extendCount = 0;                  // D487: plays lengthened by extend()
 
   function reportMeasuredFlashes({ effect, canvas, flashesPerSecond }) {
     if (!cfg.effects[effect] || !CANVASES.includes(canvas) || !num(flashesPerSecond, 0, 1000)) throw new RangeError('bad measurement');
@@ -448,6 +475,22 @@ export function createEffectGuards(opts) {
       record('allow', el, null);
       return { ok: true, id };
     },
+    /** D487 camera pop: a trigger while the pop is still up lengthens it instead of being dropped. The running play of
+     *  `name` then ends no earlier than now + ms. No budget stamp and no flashes are added (it is the same play); its
+     *  region stays claimed until the new end, so other effects still never stack on it. false when it is not running. */
+    extend(name, ms) {
+      const t = now();
+      prune(t);
+      const n = String(name ?? '').toLowerCase();
+      const p = active.find((x) => x.name === n && t <= x.end);
+      if (!p || !num(ms, 1, 600_000)) return false;
+      if (t + ms > p.end) { p.end = t + ms; lastEnd.set(n, p.end); }
+      extendCount++;
+      if (queue.length) schedule(t);
+      return true;
+    },
+    /** How many plays extend() lengthened (D487). */
+    extended: () => extendCount,
     /** Frees an element hold from reserve() at once (element hidden, removed, or the flag off). Unknown id: no-op. */
     release(id) {
       const i = elementPlays.findIndex((p) => p.id === id);

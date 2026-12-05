@@ -1,0 +1,109 @@
+# Camera pop (D487): evidence, 2026-12-05
+
+Camera pops driven by voice and chat, run in the host. The Cam-Pop Frame page is ported. Studio switches and "Set from
+my voice" are added. Decision: D487 in `docs/plan/2026-10-29-v1-decisions.md`.
+
+Status: **in progress**. Tests pass and the host trace matches legacy. It is not yet used on a real stream, so it is
+not done (AGENTS.md: a live feature is done only after one real stream with no high-severity feedback).
+
+## What was run
+
+All runs were at BelowNormal priority, with TEMP/TMP in the scratch folder. `tools/live-check.mjs` reported "off air"
+before each host build and host test. No studio ran from the install folder.
+
+| Command | Result |
+|---|---|
+| `node --test app/host/tests/host-campop.test.mjs` (built host, `--headless --test-hooks`) | 5/5 pass |
+| `node --test tests/campop.test.mjs` | 10/10 pass |
+| `node --test tests/effect-guards.test.mjs tests/feature-settings.test.mjs tests/overlay-child-mic.test.mjs` | 46/46 pass |
+| `node --test tests/registry.test.mjs tests/test-broadcast.test.mjs tests/project-scene-preset.test.mjs tests/project-scene-preset-v.test.mjs` (with campop.test.mjs) | 65/65 pass |
+| `validateRegistry('registry')` | no errors |
+
+## Legacy parity (★): timing and geometry
+
+Legacy source: `legacy/tools/cam-pop.mjs:129-146`, with settings from `legacy/tools/cam-pop.json` (feedMotion
+fromScale 0.72, steps 6, inMs 360, outMs 300, holdSec 5). Legacy sets step i at (i-1)·inMs/steps, easing out (cubic)
+on the way in and in (quadratic) on the way out. It scales about the layer centre.
+
+The Ujwalam trace is what the host's tick callback put on the scene item before each frame, read back from libobs. It
+uses an H canvas at 60 fps, camera rect 20,609 394×374 (the legacy default) and centre (217, 796). File:
+`out/host/tests/campop-trace.json` (not committed).
+
+| Phase / step | Legacy time (ms) | Ujwalam time (ms) | Scale (both) | Item w×h (Ujwalam) | Centre |
+|---|---|---|---|---|---|
+| in 1 | 0 | 11 | 0.8380 | 330 × 313.5 | 217, 796 |
+| in 2 | 60 | 61 | 0.9170 | 361.5 × 343 | 217, 796 |
+| in 3 | 120 | 128 | 0.9650 | 380 × 361 | 217, 796 |
+| in 4 | 180 | 195 | 0.9896 | 390 × 370 | 217, 796 |
+| in 5 | 240 | 245 | 0.9987 | 393.5 × 373.5 | 217, 796 |
+| in 6 | 300 | 311 | 1.0000 | 394 × 374 | 217, 796 |
+| hold | 360 | 361 | 1.0000 | 394 × 374 | 217, 796 |
+| out 1 | 4700 | 4711 | 0.9922 | 391 × 371 | 217, 796 |
+| out 2 | 4750 | 4761 | 0.9689 | 381.5 × 362.5 | 217, 796 |
+| out 3 | 4800 | 4811 | 0.9300 | 366.5 × 348 | 217, 796 |
+| out 4 | 4850 | 4861 | 0.8756 | 345 × 327.5 | 217, 796 |
+| out 5 | 4900 | 4911 | 0.8056 | 317.5 × 301.5 | 217, 796 |
+| out 6 | 4950 | 4961 | 0.7200 | 283.5 × 269.5 | 217, 796 |
+| hidden | ~5000 | 5011 | (reset to 1.0, hidden) | 394 × 374, not visible | 217, 796 |
+
+- Each step lands on the first 60 fps frame at or after its time. The test allows 2 frames + 10 ms. Scales match to
+  1e-3, item size to 0.3 px (libobs keeps bounds to 0.5 px), and the centre to 0.01 px.
+- Legacy wrote whole pixels through Meld's API and had no frame sync ("it may judder. Unverified in the real Meld",
+  `cam-pop.json`). Ujwalam applies each step on the video thread before the frame is drawn.
+- Changes from legacy (D487):
+  - A trigger while the camera is up moves the end to that trigger + 5 s. Legacy dropped such triggers.
+  - During the shrink, the camera grows back from the first in-step at least as large as the picture. The test checks
+    "regrow starts at or above the last out scale".
+- The eye wins: a layer the user hid stays hidden through a pop (host test 4). The model visibility in `layers.list`
+  is never changed (host test 1).
+
+## Cam-Pop Frame (browser layer)
+
+Port of `legacy/overlays/cam-pop-frame` to `services/overlay-server/pages/ujwalam-campop-frame/`
+(`index.html` + `frame.js`).
+
+- It is a plain script with no CDN and a safe DOM (createElement only). Colours come only from brand tokens. All of this
+  is checked by `tests/campop.test.mjs`.
+- Entrance takes 560 ms: claws 420 ms, rip 500 ms, fangs 560 ms, cold glow 560 ms (legacy 600) and fog 550 ms
+  (legacy 700).
+- Exit takes 300 ms with the camera's shrink. It fades and shuts. The legacy 360 ms exit was an opacity glitch
+  (1 → .3 → 1 → .5 → 1 → 0), which is a flicker, so it was replaced for the flash rule. The legacy blinking cold glow
+  (`steps(1)`) now breathes smoothly.
+- The frame follows the camera. It polls `/_ujwalam/campop.json?canvas=h|v` every 100 ms for the rect, motion and the
+  pop's elapsed and remaining time. It scales the frame with the host's steps (same formula; test: the scale matches
+  the legacy values at every step time).
+
+## Switches and calibration
+
+- Flags (`data/flags.json`, page chat, `setting: true`) and their state:
+  - `campop`: on by default. Settings label: "Camera pops in when you talk or chat is busy".
+  - `campop-voice`: on.
+  - `campop-chat-message`: on.
+  - `campop-chat-burst`: on.
+  - `campop-random`: on.
+  - `campop-always-visible`: off.
+  - Each flag has one plain line of hint. They apply on Save, also while live, and from the control page. The overlay
+    child reads them on every decision.
+- "Set from my voice" (Settings > Chat > Camera pops):
+  - The host reads 10 s of mic meter levels from its 30 s ring (`campop.voiceLevels`; numbers only, no audio).
+  - Threshold = 0.5 × the 75th percentile level, clamped to 0.01..0.6, saved in `<data dir>/campop.json` per project.
+  - At least 100 samples are needed, otherwise the result is "too-few-samples". Below 0.01 the result is "too-quiet".
+- Camera layer: no marker is needed in the user's project. Its facecam layers come from `scene-default-h/facecam` and
+  `scene-default-v/facecam`, and those presets carry the campop rule. For another project, pick the layer in
+  Settings > Chat > Camera pops > "Camera layer". The project file is never written.
+
+## UNVERIFIED
+
+- The default threshold 0.5 × p75, and how the host meter scale compares with the legacy `spikeLevel` 0.12 (measured
+  with legacy `tools/mic-check.mjs`, a different meter). Not tested on the user's voice.
+- The Cam-Pop Frame page in the host's browser source (CEF). It is tested only as logic in a vm and as a served page.
+  The fx test entry still points at the legacy page.
+- The camera pop on a real stream (budget and region interplay with other effects while live; CPU of the tick callback
+  in a full scene).
+- The preview cannot pick a camera layer while it is hidden at rest. Turn on "Camera always visible" to move it.
+- Voice callout (item 5) was skipped. The read-only Streamer.bot connection subscribes to no `SpeechToText` events, and
+  there is no event kind for it (D75). It needs:
+  - `SpeechToText` subscribed in `services/event-core/streamerbot/map.mjs` EVENT_TABLE;
+  - a new event kind (model, schema, validator);
+  - the kind added to the overlay child's remote bus;
+  - a privacy decision on transcript text.

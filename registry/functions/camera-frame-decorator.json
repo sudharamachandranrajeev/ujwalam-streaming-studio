@@ -4,7 +4,7 @@
   "category": "effects",
   "family": "frame-effects",
   "name": "Camera frame decorator",
-  "description": "Shape mask for a camera (or any) layer: circle/ellipse (\"circleMask\") or rounded rectangle (\"roundMask\", radius 0..50 % of the shorter side), with feather and a border ring drawn inside the edge (width 0..25 % of the shorter side, colour) (ujw_shape_mask.effect, D291 proposed). Follows the layer's live size because it is an effect on the layer. Glow or shadow around the ring: add the D257 glow/shadow effect after it. The animated Cam-Pop frame preset (HTML layer following the camera geometry) stays planned on this function.",
+  "description": "Shape mask for a camera (or any) layer: circle/ellipse (\"circleMask\") or rounded rectangle (\"roundMask\", radius 0..50 % of the shorter side), with feather and a border ring drawn inside the edge (width 0..25 % of the shorter side, colour) (ujw_shape_mask.effect, D291 proposed). Follows the layer's live size because it is an effect on the layer. Glow or shadow around the ring: add the D257 glow/shadow effect after it. The animated Cam-Pop frame preset is an HTML layer instead (services/overlay-server/pages/ujwalam-campop-frame, D487): it follows the host's camera pop through /_ujwalam/campop.json.",
   "params": {
     "schema": {
       "type": "object",

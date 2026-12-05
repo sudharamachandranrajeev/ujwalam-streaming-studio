@@ -478,21 +478,76 @@ describe('guards wired into the bridge', () => {
     } finally { await s.stop(); }
   });
 
-  test('the cam-pop rule fires only while chat-effects is on; no flags object means off (D204)', () => {
+  test('the cam-pop rule follows the Camera pops switches, not chat-effects; no flags object means off (D487)', () => {
     let t = 1_000_000;
-    const on = { v: false };
+    const on = new Set();
+    const pops = [];
     const root = path.join(HERE, '..', 'services', 'overlay-server', 'relay');
-    const s = createOverlayServer({ root, guards: true, now: () => t, flags: { isOn: (id) => id === 'chat-effects' && on.v } });
+    const s = createOverlayServer({ root, guards: true, now: () => t, flags: { isOn: (id) => on.has(id) }, onCamPop: (m) => pops.push(m) });
     const spike = () => { s.rule.onMicLevel(1); t += 200; s.rule.onMicLevel(1); };
+    const allowed = () => s.guards.stats().byEffect.campop?.allowed ?? 0;
+    on.add('chat-effects');
     spike();
-    assert.equal(s.guards.stats().byEffect.campop?.allowed ?? 0, 0, 'flag off: no pop reaches the guards');
-    on.v = true;
+    assert.equal(allowed(), 0, 'chat-effects alone pops nothing');
+    on.add('campop');
+    spike();
+    assert.equal(allowed(), 0, 'master on, "Pop when I talk" off: the voice is not a trigger');
+    on.add('campop-voice');
+    spike();
+    assert.equal(allowed(), 1, 'master + voice on: the guards admit the pop');
+    assert.deepEqual(pops.at(-1), { phase: 'start', source: 'campop-voice-spike', durationMs: 5000 });
+    // A trigger while the camera is up keeps it up 5 s from that trigger (guards.extend), no second play.
+    t += 2000;
+    on.add('campop-chat-message');
+    s.rule.onChat();
+    assert.equal(allowed(), 1, 'still one play');
+    assert.equal(s.guards.extended(), 1);
+    assert.deepEqual(pops.at(-1), { phase: 'extend', source: 'campop-chat-message', durationMs: 5000 });
+    assert.equal(s.camPopJson('h').pop.remainingMs, 5000, 'the frame page sees the new end');
+    t += 4999;
+    assert.ok(s.camPopJson('h').pop, 'still up 4999 ms after the extend');
+    t += 2;
+    assert.equal(s.camPopJson('h').pop, null, 'down after it');
+    // Camera always visible stops every pop.
+    on.add('campop-always-visible');
     t += 60_000;
     spike();
-    assert.equal(s.guards.stats().byEffect.campop.allowed, 1, 'flag on: the guards admit the pop');
+    s.rule.onChat();
+    assert.equal(allowed(), 1, 'always visible: nothing pops');
+    assert.equal(s.camPopJson('h').on, false);
+    // The host's info: voice level and camera rectangle per canvas; junk is dropped.
+    s.setCamPopInfo({ spikeLevel: 0.2, rects: { h: [20, 609, 394, 374], v: [1, 2] }, canvases: { h: [1920, 1080] } });
+    assert.equal(s.rule.stats().spikeLevel, 0.2);
+    assert.deepEqual(s.camPopJson('h').rect, [20, 609, 394, 374]);
+    assert.equal(s.camPopJson('v').rect, null);
+    assert.deepEqual(s.camPopJson('x').canvas, [1920, 1080], 'unknown canvas reads as h');
+    s.setCamPopInfo({ spikeLevel: 7 });
+    assert.equal(s.rule.stats().spikeLevel, 0.12, 'out of range: the guards.json level');
     s.guards.stop();
     const bare = createOverlayServer({ root, guards: true, now: () => t });
     assert.deepEqual(bare.bridge.publishEffect('charge', { source: 'chat' }), { ok: false, reason: 'flag-off' });
+    bare.rule.onMicLevel(1); t += 200; bare.rule.onMicLevel(1); bare.rule.onChat();
+    assert.equal(bare.guards.stats().byEffect.campop?.allowed ?? 0, 0, 'no flags object: no pop');
     bare.guards.stop();
+  });
+
+  test('guards.extend lengthens only a running play, never adds a budget stamp, and keeps its region claimed', () => {
+    const r = rig();
+    const g = r.guards;
+    assert.equal(g.extend('campop', 5000), false, 'nothing running');
+    const first = g.gate({ name: 'campop' });
+    assert.equal(first.allow ?? first.ok, true);
+    const before = g.stats().allowed;
+    r.adv(3000);
+    assert.equal(g.extend('campop', 5000), true);
+    r.adv(4999);
+    assert.equal(g.gate({ name: 'campop' }).reason, 'busy', 'still running 5 s after the extend');
+    assert.equal(g.gate({ name: 'storm' }).reason, 'region-busy', 'the full-canvas effect still waits for the camera region');
+    r.adv(2);
+    const again = g.gate({ name: 'campop' });
+    assert.equal(again.allow ?? again.ok, true, 'ended');
+    assert.equal(g.stats().allowed, before + 1, 'only the second pop was admitted: extend is not a play');
+    assert.equal(g.extend('campop', 0), false, 'bad length');
+    g.stop();
   });
 });

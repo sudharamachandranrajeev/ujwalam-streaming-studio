@@ -18,6 +18,11 @@
 //     fire-and-forget line {"op":"mic","level":<0..1>} (10^(dB/20), clamped; non-finite = 0). It never waits: the
 //     locks are only tried, and a line is written only when the stdin pipe has room for it plus a reserve for
 //     effect/stats calls, so a hung child cannot make it block. A dead, restarting or busy child drops the sample.
+//     The pump also keeps the last 30 s of levels it read (numbers only, never audio) for "Set from my voice" (D487).
+//   - Camera pop (D487): the child writes {"type":"campop","phase":"start"|"extend","source","durationMs"} when its
+//     guards admitted a pop; the handler set with set_campop_handler gets it (called with no Overlay lock held). The
+//     host's camera-pop info (voice threshold, camera rectangles; set_campop_info) is sent as {"op":"campop",...}
+//     and sent again after each child start.
 #pragma once
 
 #include "json.h"
@@ -30,6 +35,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 class Overlay {
 public:
@@ -55,6 +62,13 @@ public:
 	// may then destroy what fn reads (Studio).
 	using MicLevelFn = std::function<int(const std::string &audio_id, float &peak_db)>;
 	void set_mic_level(MicLevelFn fn);
+	// D487 camera pop. Handler: fn(phase, duration_ms, source); nullptr clears it and returns after any running call.
+	using CamPopFn = std::function<void(const std::string &phase, uint32_t duration_ms, const std::string &source)>;
+	void set_campop_handler(CamPopFn fn);
+	// The object sent to the child as op "campop" (spikeLevel, rects, canvases); kept and sent again after a restart.
+	void set_campop_info(const json::Value &info);
+	// The mic levels the pump read in the last `ms` (<= 30000), oldest first: {source, periodMs, levels: [0..1]}.
+	json::Value voice_levels(uint32_t ms) const;
 
 private:
 	Config cfg_;
@@ -84,6 +98,13 @@ private:
 	std::thread mic_;
 	std::atomic<uint64_t> mic_sent_{0}, mic_skipped_{0};
 	std::atomic<bool> mic_found_{false};
+	// D487: levels ring (steady ms, level) under lv_m_; camera pop handler under cp_m_; info line under m_.
+	mutable std::mutex lv_m_;
+	std::vector<std::pair<int64_t, float>> levels_;
+	size_t levels_at_ = 0;
+	std::mutex cp_m_;
+	CamPopFn campop_fn_;
+	std::string campop_line_;
 
 	void run();
 	void mic_pump();

@@ -111,7 +111,18 @@
       },
       "random": { "enabled": true, "meanMin": 12, "checkEveryMs": 60000, "source": "legacy/tools/cam-pop.json:20-24, cam-pop.mjs:252-255", "status": "legacy" },
       "minGapSec": 0, "minGapSource": "legacy/tools/cam-pop.json:4, cam-pop.mjs:186-189",
-      "dropWhileUp": true, "dropWhileUpSource": "legacy/tools/cam-pop.json:2 (note), cam-pop.mjs:153"
+      "dropWhileUp": true, "dropWhileUpSource": "legacy/tools/cam-pop.json:2 (note), cam-pop.mjs:153",
+      "extendWhileUp": true, "extendWhileUpSource": "D487 (user 2026-12-05): a trigger while the camera is up keeps it up for another effects.campop.durationMs from that trigger; the guards lengthen the running play (guards.extend), no new budget stamp. Replaces dropWhileUp in Ujwalam; legacy dropped it",
+      "motion": {
+        "fromScale": 0.72, "steps": 6, "inMs": 360, "outMs": 300, "anchor": "centre",
+        "source": "legacy/tools/cam-pop.json:25-32 (feedMotion), cam-pop.mjs:129-146 (scaled about the layer centre; step i of steps at (i-1)*ms/steps, ease-out cubic on the way in, ease-in quadratic on the way out; hold = holdSec*1000 - inMs - outMs)",
+        "status": "legacy"
+      },
+      "calibrate": {
+        "sampleMs": 10000, "percentile": 75, "fraction": 0.5, "minLevel": 0.01, "maxLevel": 0.6,
+        "source": "D487 proposal: Set from my voice reads the mic meter (the same post-filter level the trigger reads) for sampleMs while the user talks normally; the threshold is fraction x the percentile-th level of that talk, clamped to minLevel..maxLevel, so normal talking held for holdMs pops the camera. Levels only, no audio is kept",
+        "status": "unverified"
+      }
     }
   }
 }

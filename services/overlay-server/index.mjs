@@ -21,7 +21,7 @@ export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, mas
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
 export { createRemoteBus, readLiveState } from './event-source.mjs';
 export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig } from './guards.mjs';
-export { createCamPopRule } from './campop-rule.mjs';
+export { createCamPopRule, TRIGGER_KINDS } from './campop-rule.mjs';
 
 export const DEFAULT_GUARDS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'effects', 'guards.json');
 export const DEFAULT_FLASH_MEASUREMENTS_FILE = path.join(path.dirname(DEFAULT_GUARDS_FILE), 'flash-measurements.json');
@@ -69,8 +69,28 @@ export function elementsJsonFn(elements, flags, counters, scheduler = createElem
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }
-/** Gates chat-fired effects (pages at /effects/<name>) and the cam-pop rule; read by the server, never sent to a page. */
+/** Gates chat-fired effects (pages at /effects/<name>); read by the server, never sent to a page. */
 export const CHAT_EFFECTS_FLAG = 'chat-effects';
+/** Camera pop switches (D487; data/flags.json, Settings > Chat > Camera pops, mirrored on the control page). The
+ *  master switch and "Camera always visible" decide whether the rule fires at all; one switch per trigger kind of
+ *  services/overlay-server/campop-rule.mjs. Read on every decision, so a flip acts at once, also while live. Since
+ *  D487 the cam-pop rule no longer follows chat-effects (D204). */
+export const CAMPOP_FLAGS = Object.freeze({ master: 'campop', alwaysVisible: 'campop-always-visible', voice: 'campop-voice', chatMessage: 'campop-chat-message', chatBurst: 'campop-chat-burst', random: 'campop-random' });
+export const CAMPOP_PATH_CANVASES = Object.freeze(['h', 'v']);
+
+/** What the host told the overlay child about the camera pop (op "campop"): the voice threshold the user set and the
+ *  camera rectangle per canvas, in canvas pixels, for the Cam-Pop Frame page. Anything malformed is dropped. */
+export function parseCamPopInfo(m) {
+  const out = { spikeLevel: null, rects: {}, canvases: {} };
+  if (!m || typeof m !== 'object') return out;
+  if (typeof m.spikeLevel === 'number' && Number.isFinite(m.spikeLevel) && m.spikeLevel > 0 && m.spikeLevel <= 1) out.spikeLevel = m.spikeLevel;
+  const fin = (a, n, lo, hi) => Array.isArray(a) && a.length === n && a.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi);
+  for (const cv of CAMPOP_PATH_CANVASES) {
+    if (fin(m.rects?.[cv], 4, -16384, 16384) && m.rects[cv][2] > 0 && m.rects[cv][3] > 0) out.rects[cv] = m.rects[cv].map((x) => Math.round(x * 10) / 10);
+    if (fin(m.canvases?.[cv], 2, 1, 16384)) out.canvases[cv] = m.canvases[cv].map(Math.round);
+  }
+  return out;
+}
 
 /** { <id>: bool } for OVERLAY_FLAGS. flags: { isOn(id) } (services/flags) or nothing (then every flag is off). */
 export function overlayFlagState(flags) {
@@ -86,7 +106,7 @@ export function feedQuery(feedPort, scope = 'effects', effect = '') {
   return `streamerbot=1&sbHost=127.0.0.1&sbPort=${feedPort}&sbPath=${p}`;
 }
 
-/** opts: { root, bus?, staticPort?, feedPort?, guards?, flashMeasurements?, audit?, now?, effectGate?, extraOrigins?, csp?, log?, flags?, elements? }.
+/** opts: { root, bus?, staticPort?, feedPort?, guards?, flashMeasurements?, audit?, now?, effectGate?, extraOrigins?, csp?, log?, flags?, elements?, onCamPop? }.
  *  flags: { isOn(id) } read on every /_ujwalam/flags.json request, so a flip on the control page reaches the pages live.
  *  guards: true (data/effects/guards.json), a file path, or a parsed config object; it builds the effect guards and
  *  the cam-pop rule and plugs them in. Without guards the gate allows everything (tests only). */
@@ -101,15 +121,56 @@ export function createOverlayServer(opts) {
     const measurements = fm === false ? null : typeof fm === 'object' ? fm : loadFlashMeasurements(fm);
     guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements });
   }
-  // Flag `chat-effects` (D149, D204): chat-fired effects and the cam-pop rule run only while it is on; it is read on
-  // every decision, so a flip on the control page acts at once, also while live. No flags object: off.
-  const chatFx = () => { try { return opts.flags?.isOn(CHAT_EFFECTS_FLAG) === true; } catch { return false; } };
+  // Flag `chat-effects` (D149, D204): chat-fired effects run only while it is on; it is read on every decision, so a
+  // flip on the control page acts at once, also while live. No flags object: off.
+  const flagOn = (id) => { try { return opts.flags?.isOn(id) === true; } catch { return false; } };
+  const chatFx = () => flagOn(CHAT_EFFECTS_FLAG);
+  // D487 camera pop: the master switch on and "Camera always visible" off; each trigger kind has its own switch.
+  const camPopOn = () => flagOn(CAMPOP_FLAGS.master) && !flagOn(CAMPOP_FLAGS.alwaysVisible);
+  let camPopInfo = parseCamPopInfo(null);
+  let camPopMotion = null; // guards rules.campop.motion fields, so the frame page grows and shrinks with the camera
+  const now = opts.now ?? Date.now;
+  const pop = { seq: 0, start: 0, until: 0 }; // the pop the guards admitted, its start and end (ms), for /_ujwalam/campop.json
   const baseGate = guards ? guards.gate : opts.effectGate;
   const effectGate = (e) => (e?.source === 'chat' && !chatFx() ? { allow: false, reason: 'flag-off' } : (baseGate ? baseGate(e) : { allow: true }));
   const bridge = createOverlayBridge({ effectGate, log: opts.log });
   if (guards) {
     guards.setDeliver((e) => bridge.deliverEffect(e.name));
-    if (guards.config.rules?.campop) rule = createCamPopRule({ config: guards.config.rules.campop, fire: (e) => (chatFx() ? bridge.publishEffect(e.name, { source: e.source }) : { ok: false, reason: 'flag-off' }), now: opts.now });
+    if (guards.config.rules?.campop) {
+      // An admitted pop (or a trigger that lengthens the running one, guards.extend) is told to the host through
+      // opts.onCamPop({ phase: 'start' | 'extend', source, durationMs }); the host moves the camera layer itself.
+      const fire = (e) => {
+        if (!camPopOn()) return { ok: false, reason: 'flag-off' };
+        const durationMs = guards.config.effects[e.name]?.durationMs ?? 0;
+        const r = bridge.publishEffect(e.name, { source: e.source });
+        if (r.ok) {
+          pop.seq++; pop.start = now(); pop.until = pop.start + durationMs;
+          try { opts.onCamPop?.({ phase: 'start', source: e.source, durationMs }); } catch { /* the pop stands */ }
+          return r;
+        }
+        if (r.reason === 'busy' && guards.config.rules?.campop?.extendWhileUp === true && guards.extend(e.name, durationMs)) {
+          pop.until = Math.max(pop.until, now() + durationMs);
+          try { opts.onCamPop?.({ phase: 'extend', source: e.source, durationMs }); } catch { /* the pop stands */ }
+          return { ok: true, extended: true };
+        }
+        return r;
+      };
+      const m = guards.config.rules.campop.motion;
+      if (m) camPopMotion = { fromScale: m.fromScale, steps: m.steps, inMs: m.inMs, outMs: m.outMs };
+      rule = createCamPopRule({ config: guards.config.rules.campop, fire, now: opts.now, enabled: (k) => camPopOn() && flagOn(CAMPOP_FLAGS[k]), spikeLevel: () => camPopInfo.spikeLevel });
+    }
+  }
+  // Cam-Pop Frame page (D487): /_ujwalam/campop.json?canvas=h|v -> { on, rect: [x, y, w, h] | null, canvas: [w, h] | null,
+  // motion: { fromScale, steps, inMs, outMs } | null, pop: { seq, elapsedMs, remainingMs } | null }. Numbers only; the
+  // rect comes from the host (the camera layer's placement at full size).
+  function camPopJson(canvas) {
+    const cv = CAMPOP_PATH_CANVASES.includes(canvas) ? canvas : 'h';
+    const on = camPopOn();
+    const t = now();
+    const left = pop.until - t;
+    const up = on && pop.seq > 0 && left > 0;
+    return { on, rect: camPopInfo.rects[cv] ?? null, canvas: camPopInfo.canvases[cv] ?? null, motion: camPopMotion,
+      pop: up ? { seq: pop.seq, elapsedMs: Math.round(t - pop.start), remainingMs: Math.round(left) } : null };
   }
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
@@ -118,7 +179,7 @@ export function createOverlayServer(opts) {
   // opts.liveSince: when the stream went live, if it already was at start (ms or null); keeps uptime over a restart
   const elementEvents = createElementEvents({ now: opts.now, liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() : opts.liveSince ?? null });
   const onAlert = (e) => { const t = elementEvents.onEvent(e); if (t) elementScheduler.trigger(t); };
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir });
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv) });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
@@ -131,6 +192,9 @@ export function createOverlayServer(opts) {
     elementScheduler,
     elementEvents,
     rule,
+    /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */
+    setCamPopInfo(m) { camPopInfo = parseCamPopInfo(m); return camPopInfo; },
+    camPopJson,
     get staticPort() { return stat.port; },
     get feedPort() { return feed.port; },
     async start() {

@@ -92,6 +92,7 @@ add_executable(ujwalam-host
   src/discovery.cpp
   src/obs_runtime.cpp
   src/studio.cpp
+  src/studio_campop.cpp
   src/transition_ease.cpp
   src/shader_transition.cpp
   src/screen_capture.cpp

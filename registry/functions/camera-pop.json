@@ -1,0 +1,46 @@
+{
+  "id": "camera-pop",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "frame-effects",
+  "name": "Camera pop",
+  "description": "D487. The camera layer (a project layer whose scene preset rule names it, else the layer picked in Settings > Chat > Camera pops) is hidden while nothing happens and pops in on a trigger: your voice above a level, each chat message, a burst of chat, or a random timer, each with its own switch. The host draws it frame by frame (app/host/src/campop.h, obs tick callback): shown and grown from fromScale to full size in steps over inMs about the layer's centre, held for the effect's durationMs (data/effects/guards.json effects.campop), shrunk in steps over outMs, then hidden. A trigger while it is up keeps it up for another durationMs; during the shrink it grows back without a jump. Admitted by the effect guards (budget, region, flash rule) and the overlay server's cam-pop rule. Camera always visible stops it. The animated frame around it is the cam-pop-frame preset (camera-frame-decorator, html page ujwalam-campop-frame). Motion values come from the legacy cam-pop tool (legacy/tools/cam-pop.mjs:129-146).",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fromScale": { "type": "number", "minimum": 0.05, "maximum": 1 },
+        "steps": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "inMs": { "type": "integer", "minimum": 0, "maximum": 2000 },
+        "outMs": { "type": "integer", "minimum": 0, "maximum": 2000 },
+        "anchor": { "enum": ["centre"] }
+      }
+    },
+    "defaults": {
+      "fromScale": 0.72,
+      "steps": 6,
+      "inMs": 360,
+      "outMs": 300,
+      "anchor": "centre"
+    },
+    "safeRanges": {
+      "fromScale": [0.05, 1],
+      "steps": [1, 60],
+      "inMs": [0, 2000],
+      "outMs": [0, 2000]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 5000,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "plugin",
+  "planSection": "4.2"
+}

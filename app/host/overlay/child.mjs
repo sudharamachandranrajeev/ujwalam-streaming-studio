@@ -6,6 +6,9 @@
 //       micSource: rules.campop.voice.audioSource.id from data/effects/guards.json while the voice trigger is
 //       enabled, else null; the host feeds that project audio source's meter with op "mic"
 //     {"type":"reply","id":n,"ok":true,"result":{...}} | {"type":"reply","id":n,"ok":false,"error":"..."}
+//     {"type":"campop","phase":"start"|"extend","source":"campop-<trigger>","durationMs":n}
+//       D487: the guards admitted a camera pop (start) or a trigger lengthened the one that is up (extend); the host
+//       grows / holds / shrinks the camera layer itself (app/host/src/campop.h). Sent unasked, at most once per trigger.
 //   stdin: one JSON object per line from the host
 //     {"id":n,"op":"effect","name":"gg","meta":{...}}   -> bridge.publishEffect(name, meta)
 //     {"id":n,"op":"stats"}                              -> bridge.stats() plus campop: the cam-pop rule counters
@@ -13,6 +16,10 @@
 //                                                           nothing on stdout. A level that is not a finite number in
 //                                                           0..1 is ignored (one stderr warning per 10 s at most).
 //                                                           The host sends it about every 50 ms (the legacy poll rate).
+//     {"op":"campop","spikeLevel":x|null,"rects":{"h":[x,y,w,h],"v":[...]},"canvases":{"h":[w,h],"v":[w,h]}}
+//                                                        -> D487: the voice threshold the user set ("Set from my voice")
+//                                                           and the camera rectangle per canvas (Cam-Pop Frame page).
+//                                                           Fire-and-forget like "mic"; malformed parts are dropped.
 //   stdin closed (host gone or stopping) -> the servers stop and the process exits 0.
 // No new port: only the parent can fire effects. Logs go to stderr (the host copies them, truncated, to its log).
 //   node app/host/overlay/child.mjs --root <legacy dir> [--port 0] [--feed-port 0] [--events-url http://127.0.0.1:<p>/events]
@@ -65,7 +72,8 @@ const cached = (ms, read) => { let at = -Infinity; let v; return () => { const t
 const elementStore = createInstanceStore({ dataDir });
 const elements = { instances: cached(1000, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()),
   images: cached(1000, () => (dataDir ? listImages(dataDir) : new Set())), imagesDir: dataDir ? path.join(dataDir, IMAGES_DIR) : undefined };
-const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveSince: liveAtStart === 'live' ? Date.now() : null });
+const onCamPop = (m) => out({ type: 'campop', phase: m.phase, source: String(m.source ?? '').slice(0, 48), durationMs: m.durationMs });
+const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop });
 const ports = await server.start();
 if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT) { warn('bound to 8093; stopping'); await server.stop(); process.exit(70); }
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.
@@ -112,6 +120,7 @@ rl.on('line', (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (!isPlain(m)) return;
   if (m.op === 'mic') { onMic(m); return; } // fire-and-forget: never a reply
+  if (m.op === 'campop') { try { server.setCamPopInfo(m); } catch (e) { warn(`campop: ${e?.message ?? e}`); } return; } // D487, no reply
   if (!Number.isInteger(m.id)) return;
   try {
     if (m.op === 'effect') {

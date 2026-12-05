@@ -1,12 +1,18 @@
 {
   "id": "cam-pop-rule",
   "version": "0.1.0",
-  "function": "rule-engine",
+  "function": "camera-pop",
   "functionVersion": "^0.1.0",
   "name": "Cam Pop rule",
-  "params": {},
+  "params": {
+    "fromScale": 0.72,
+    "steps": 6,
+    "inMs": 360,
+    "outMs": 300,
+    "anchor": "centre"
+  },
   "themeOverrides": {},
-  "family": "rules",
+  "family": "frame-effects",
   "tags": {
     "motion": "stepped",
     "intensity": "low",
@@ -18,8 +24,11 @@
     "H",
     "V"
   ],
-  "status": "planned",
+  "status": "in-progress",
   "parity": "pending",
   "legacySource": "legacy/tools/cam-pop.mjs",
-  "legacyNote": "Config in legacy/tools/cam-pop.json."
+  "legacyNote": "Config in legacy/tools/cam-pop.json. Steps, scales and timing match on the host trace (docs/evidence/2026-12-05-camera-pop.md); parity stays pending until used on a real stream.",
+  "similar": [
+    "cam-pop-frame"
+  ]
 }
