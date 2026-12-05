@@ -2,10 +2,12 @@
 // tools/package/sandbox/sandbox-check.mjs: the Sandbox sees the setup and the harness read-only and writes only the
 // out folder; paths are XML-escaped.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { wsbConfig } from '../tools/package/sandbox/sandbox-check.mjs';
-import { innoWsb } from '../tools/package/sandbox/inno-check.mjs';
+import { innoWsb, oldSetups } from '../tools/package/sandbox/inno-check.mjs';
 
 test('wsb maps setup and harness read-only, only the out folder writable', () => {
   const x = wsbConfig({ distDir: 'C:\\b&d\\dist', harnessDir: 'C:\\h', outDir: 'C:\\o', setupName: 'Ujwalam-Setup-0.1.0-alpha.9.exe', download: 'face-ai-models', keepOpen: false });
@@ -45,4 +47,18 @@ test('Inno installer check (D481): the in-Sandbox script covers the one-folder s
   // Review HIGH: the stand-in server's working folder is program\, as the start exe gives the real one.
   assert.ok(ps.includes('-WorkingDirectory "$RootB\\program"'), 'g: the server works in program\\');
   assert.ok(ps.includes('\r\n') && !/[^\r]\n/.test(ps), 'CRLF (.gitattributes)');
+});
+
+test('Inno installer check (review 2026-12-05): the 1.0.3 and 1.0.1 setups are kept where no build prunes them', () => {
+  const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-kept-'));
+  try {
+    const kept = path.join(d, 'kept');
+    mkdirSync(path.join(d, 'dist'));
+    const prev = path.join(d, 'dist', 'Ujwalam-Setup-1.0.3.exe');
+    writeFileSync(prev, 'v103');
+    assert.deepEqual(oldSetups({ prev }, kept), { prev }, 'old not given and none kept: left to the "is needed" error');
+    assert.equal(readFileSync(path.join(kept, 'Ujwalam-Setup-1.0.3.exe'), 'utf8'), 'v103');
+    rmSync(prev);
+    assert.equal(oldSetups({}, kept).prev, path.join(kept, 'Ujwalam-Setup-1.0.3.exe'), 'the build pruned it: the kept copy is used');
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });

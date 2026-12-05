@@ -192,14 +192,19 @@ function Json-Has([string]$text, [string]$p) { [bool]($text -and $text.Contains(
 # A folder with Ujwalam data in it, one or more items of each kind of group (data/install/import-groups.json), and a
 # post ledger with absolute paths into it: one into the posting group, one into the clip work folders.
 function Make-Source([string]$root) {
-  foreach ($d in @('core\posting\packages\p1', 'host', 'core\clips\run1', 'core\logs', 'odd')) { New-Item -ItemType Directory -Force -Path "$root\data\$d" | Out-Null }
+  foreach ($d in @('core\posting\packages\p1', 'host', 'core\clips\runs\run1', 'core\clips\runs\run2\posts\c1\youtube', 'core\clips\2026-12-01', 'core\logs', 'odd')) { New-Item -ItemType Directory -Force -Path "$root\data\$d" | Out-Null }
   Set-Content -LiteralPath "$root\data\core\flags.json" -Value '{"a": 1}'
   Set-Content -LiteralPath "$root\data\host\scene.json" -Value '{"scene": 1}'
   Set-Content -LiteralPath "$root\data\core\posting\packages\p1\clip.txt" -Value 'clip'
-  Set-Content -LiteralPath "$root\data\core\clips\run1\x.txt" -Value 'work'
+  Set-Content -LiteralPath "$root\data\core\clips\runs\run1\x.txt" -Value 'work'
+  # A clip run whose package the post ledger names (services/posting/index.mjs packageRun): it comes with the posting
+  # queue although clip work folders are not ticked (review HIGH 2); a finished clip of the day folder (ticked).
+  Set-Content -LiteralPath "$root\data\core\clips\runs\run2\posts\c1\youtube\v.mp4" -Value 'post'
+  Set-Content -LiteralPath "$root\data\core\clips\2026-12-01\a.mp4" -Value 'clip'
+  @{ version = 1; entries = @{ 'a:youtube' = @{ dir = "$root\data\core\posting\packages\p1" }; 'b:youtube' = @{ dir = "$root\data\core\clips\runs\run2\posts\c1\youtube" } } } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$root\data\core\posting\ledger.json"
   Set-Content -LiteralPath "$root\data\core\logs\l.log" -Value 'log'
   Set-Content -LiteralPath "$root\data\odd\o.txt" -Value 'odd'
-  @{ items = @(@{ file = "$root\data\core\posting\packages\p1\clip.txt"; work = "$root\data\core\clips\run1\x.txt" }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$root\data\core\posting\posts.json"
+  @{ items = @(@{ file = "$root\data\core\posting\packages\p1\clip.txt"; work = "$root\data\core\clips\runs\run1\x.txt" }) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$root\data\core\posting\posts.json"
 }
 
 # Every file on C:\ outside Windows and the mapped folders: path -> "length|last write".
@@ -570,7 +575,8 @@ if ($bOk) {
 }
 
 # ---- i: a fresh copy in a new folder, the data moved from another Ujwalam folder by the command-line choices (D483):
-# the default groups move, clip work folders and logs stay, the post ledger points at the new folder ----
+# the default groups move (the finished clips too), clip work folders and logs stay except the run a queued post uses
+# (review HIGH 2), the post ledger points at the new folder. /DIR= wins over the registered install (review HIGH 1) ----
 $iOk = Step 'i-fresh-copy-move' {
   Make-Source $RootS
   $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$RootI`" /IMPORTFROM=`"$RootS`" /IMPORT=move /LOG=`"$Out\i-setup.log`""
@@ -582,10 +588,13 @@ $iOk = Step 'i-fresh-copy-move' {
     scenesMoved = ((Test-Path "$RootI\data\host\scene.json") -and -not (Test-Path "$RootS\data\host\scene.json"))
     postingMoved = ((Test-Path "$RootI\data\core\posting\packages\p1\clip.txt") -and -not (Test-Path "$RootS\data\core\posting\packages\p1\clip.txt"))
     otherMoved = ((Test-Path "$RootI\data\odd\o.txt") -and -not (Test-Path "$RootS\data\odd\o.txt"))
-    clipWorkLeft = ((Test-Path "$RootS\data\core\clips\run1\x.txt") -and -not (Test-Path "$RootI\data\core\clips\run1"))
+    clipWorkLeft = ((Test-Path "$RootS\data\core\clips\runs\run1\x.txt") -and -not (Test-Path "$RootI\data\core\clips\runs\run1"))
+    queuedRunMoved = ((Test-Path "$RootI\data\core\clips\runs\run2\posts\c1\youtube\v.mp4") -and -not (Test-Path "$RootS\data\core\clips\runs\run2"))
+    finishedClipsMoved = ((Test-Path "$RootI\data\core\clips\2026-12-01\a.mp4") -and -not (Test-Path "$RootS\data\core\clips\2026-12-01"))
+    ledgerRunRepointed = (Json-Has (Read-Text "$RootI\data\core\posting\ledger.json") "$RootI\data\core\clips\runs\run2\posts\c1\youtube")
     logsLeft = ((Test-Path "$RootS\data\core\logs\l.log") -and -not (Test-Path "$RootI\data\core\logs\l.log"))
     ledgerRepointed = (Json-Has $ledger "$RootI\data\core\posting\packages\p1\clip.txt")
-    ledgerLeftPathKept = (Json-Has $ledger "$RootS\data\core\clips\run1\x.txt")
+    ledgerLeftPathKept = (Json-Has $ledger "$RootS\data\core\clips\runs\run1\x.txt")
     journalGone = -not (Test-Path -LiteralPath "$RootI\ujwalam-import.json")
     keyLocation = [bool]($k -and $k.InstallLocation -eq "$RootI\")
   }
@@ -604,6 +613,8 @@ $iOk = Step 'i-fresh-copy-move' {
     sourceUnchanged = ((Hash-Tree $RootS2).sha256 -eq $before.sha256)
     settingsCopied = Test-Path "$RootJ\data\core\flags.json"
     postingCopied = Test-Path "$RootJ\data\core\posting\packages\p1\clip.txt"
+    queuedRunCopied = Test-Path "$RootJ\data\core\clips\runs\run2\posts\c1\youtube\v.mp4"
+    clipsNotChosen = -not (Test-Path "$RootJ\data\core\clips\2026-12-01")
     scenesNotChosen = -not (Test-Path "$RootJ\data\host")
     otherNotChosen = -not (Test-Path "$RootJ\data\odd")
     ledgerRepointed = (Json-Has $ledger "$RootJ\data\core\posting\packages\p1\clip.txt")
@@ -638,9 +649,9 @@ if ($iOk -or (Test-Path -LiteralPath "$RootI\program\release.json")) {
   [void](Step 'l-startup-uninstall-groups' {
     $code = Run-Setup $New "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCOPY /MERGETASKS=`"startup`" /DIR=`"$RootI`" /LOG=`"$Out\l-setup.log`""
     $run = Run-Value
-    New-Item -ItemType Directory -Force -Path "$RootI\data\core\logs", "$RootI\data\core\clips\run9" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$RootI\data\core\logs", "$RootI\data\core\clips\runs\run9" | Out-Null
     Set-Content -LiteralPath "$RootI\data\core\logs\l2.log" -Value 'log'
-    Set-Content -LiteralPath "$RootI\data\core\clips\run9\y.txt" -Value 'work'
+    Set-Content -LiteralPath "$RootI\data\core\clips\runs\run9\y.txt" -Value 'work'
     $code2 = Run-Uninstall $RootI '/DELETEGROUPS=logs,clipwork'
     $left = @(Get-ChildItem -LiteralPath $RootI -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
     $c = [ordered]@{
@@ -649,7 +660,8 @@ if ($iOk -or (Test-Path -LiteralPath "$RootI\program\release.json")) {
       uninstalled = ($code2 -eq 0 -and -not (Test-Path $AppKey))
       startEntryGone = ($null -eq (Run-Value))
       logsRemoved = -not (Test-Path "$RootI\data\core\logs")
-      clipWorkRemoved = -not (Test-Path "$RootI\data\core\clips\run9")
+      clipWorkRemoved = -not (Test-Path "$RootI\data\core\clips\runs\run9")
+      queuedRunKept = Test-Path "$RootI\data\core\clips\runs\run2\posts\c1\youtube\v.mp4"
       settingsKept = Test-Path "$RootI\data\core\flags.json"
       scenesKept = Test-Path "$RootI\data\host\scene.json"
       postingKept = Test-Path "$RootI\data\core\posting\packages\p1\clip.txt"

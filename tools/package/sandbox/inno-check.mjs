@@ -30,10 +30,12 @@
 //   k  repair (/REPAIR) of i: a deleted program file back, a planted one gone, data\ untouched
 //   l  "Start Ujwalam when Windows starts" (/MERGETASKS=startup): the HKCU Run entry; then an uninstall with
 //      /DELETEGROUPS=logs,clipwork: only those removed, the other data kept, the Run entry gone
-//   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE --prev FILE --old FILE [--version 1.0.5]
+//   node tools/package/sandbox/inno-check.mjs --new FILE --plus1 FILE [--prev FILE] [--old FILE] [--version 1.0.5]
 //     [--plus1-version 1.0.5+1] [--out DIR] [--timeout-min 90] [--keep-open]
 //   (--new: this version's setup; --plus1: a test build of it with --version X.Y.Z+1; --prev: the 1.0.3 setup with
-//   version folders; --old: the 1.0.1 single-file setup)
+//   version folders; --old: the 1.0.1 single-file setup). The build keeps only the newest setups in outdist (single-setup.mjs
+//   KEEP), so a copy of each --prev and --old setup given is kept in C:AIClaude_dataUjwalamscratchsandbox-setups,
+//   which no build prunes; without --prev or --old the kept copy is used (review 2026-12-05).
 // The four setups are hard-linked (same drive) or copied into one folder the Sandbox reads; the out folder (under
 // C:\AI\Claude\_data\Ujwalam\scratch) is the only one it can write. Exit 0 only when every scenario passed.
 import { spawn, spawnSync } from 'node:child_process';
@@ -73,12 +75,27 @@ const place = (src, dir) => {
   return dst;
 };
 
+export const KEPT_SETUPS = path.join(SCRATCH, 'sandbox-setups');
+const KEPT_NAME = { prev: 'Ujwalam-Setup-1.0.3.exe', old: 'Ujwalam-Setup-1.0.1.exe' };
+
+/** --prev and --old: a setup given is also kept in keptDir (once); one not given is the kept copy, when there is one. */
+export function oldSetups(a, keptDir = KEPT_SETUPS) {
+  for (const k of ['prev', 'old']) {
+    const kept = path.join(keptDir, KEPT_NAME[k]);
+    if (a[k] && existsSync(a[k])) {
+      if (!existsSync(kept)) { mkdirSync(keptDir, { recursive: true }); copyFileSync(a[k], kept); }
+    } else if (!a[k] && existsSync(kept)) a[k] = kept;
+  }
+  return a;
+}
+
 async function main() {
   const a = {};
   for (let i = 2; i < process.argv.length; i++) {
     const k = process.argv[i].replace(/^--/, '');
     if (k === 'keep-open') a[k] = true; else a[k] = process.argv[++i];
   }
+  oldSetups(a);
   for (const k of ['new', 'plus1', 'prev', 'old']) if (!a[k] || !existsSync(a[k])) throw new Error(`--${k} FILE is needed (an existing setup exe)`);
   const version = a.version ?? '1.0.5';
   const plus1Version = a['plus1-version'] ?? `${version}+1`;
