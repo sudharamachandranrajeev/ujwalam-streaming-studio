@@ -30,6 +30,10 @@
   "similar": [
     "cam-pop-rule",
     "cam-pop-punch",
-    "cam-pop-flip"
+    "cam-pop-flip",
+    "cam-pop-bounce",
+    "cam-pop-squash",
+    "cam-pop-slide",
+    "cam-pop-spotlight"
   ]
 }

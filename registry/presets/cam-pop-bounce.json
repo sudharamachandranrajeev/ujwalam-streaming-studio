@@ -1,0 +1,39 @@
+{
+  "id": "cam-pop-bounce",
+  "version": "0.1.0",
+  "function": "camera-pop",
+  "functionVersion": "^0.2.0",
+  "name": "Cam Pop voice bounce",
+  "params": {
+    "fromScale": 0.72,
+    "steps": 6,
+    "inMs": 360,
+    "outMs": 300,
+    "anchor": "centre",
+    "effect": "bounce"
+  },
+  "themeOverrides": {},
+  "family": "frame-effects",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "cam-pop-rule",
+    "cam-pop-punch",
+    "cam-pop-flip",
+    "cam-pop-neon",
+    "cam-pop-squash",
+    "cam-pop-slide",
+    "cam-pop-spotlight"
+  ]
+}

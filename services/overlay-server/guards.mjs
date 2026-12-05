@@ -160,7 +160,7 @@ function validateCamPopMotion(r, bad) {
     else if (!Number.isInteger(r.cap.restMs) || r.cap.restMs < 0 || r.cap.restMs > 120_000) bad('rules.campop.cap.restMs must be an integer 0..120000');
   }
   if (r.regionPad !== undefined && !num(r.regionPad, 0, 0.5)) bad('rules.campop.regionPad must be 0..0.5');
-  validateCamPopEffects(r.effects, bad);
+  validateCamPopEffects(r.effects, bad, r.regionPad);
   const k = r.calibrate;
   if (k !== undefined) {
     if (!isObj(k)) bad('rules.campop.calibrate must be an object');
@@ -176,8 +176,11 @@ function validateCamPopMotion(r, bad) {
 // D491: rules.campop.effects (the pop effects the host draws; ranges = the ones campop.set accepts, studio_campop.cpp).
 // Entrances stay under 600 ms and exits under 400 ms (the overlay motion rule), each block has a source and a status.
 const HEX = /^#[0-9a-f]{6}$/i;
-export const CAMPOP_FX = Object.freeze(['grow', 'punch', 'flip', 'neon']);
-function validateCamPopEffects(e, bad) {
+export const CAMPOP_FX = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide']); // the random pick (spotlight: own trigger)
+// D491 review fix: every effect that moves or grows the camera stays inside the camera region the guards claim
+// (rules.campop.regionPad of the camera width on each side): punch (overshoot - 1) / 2 + shakePct, bounce maxPct / 2 +
+// liftPct, squash amount / 2, slide maxGapPct (the farthest an item slides from; farther ones grow instead).
+function validateCamPopEffects(e, bad, regionPad) {
   if (e === undefined) return;
   if (!isObj(e)) { bad('rules.campop.effects must be an object'); return; }
   const src = (k) => {
@@ -187,6 +190,8 @@ function validateCamPopEffects(e, bad) {
     return true;
   };
   const ms = (k, o, lo, hi) => { if (!Number.isInteger(o) || o < lo || o > hi) bad(`rules.campop.effects.${k} must be an integer ${lo}..${hi}`); };
+  const pad = typeof regionPad === 'number' ? regionPad : 0.18;
+  const reach = (k, r) => { if (!(r <= pad + 1e-9)) bad(`rules.campop.effects.${k} reaches ${Math.round(r * 1000) / 10} % past the camera, beyond rules.campop.regionPad (${pad * 100} %)`); };
   if (src('punch')) {
     const p = e.punch;
     ms('punch.inMs', p.inMs, 1, 599); ms('punch.outMs', p.outMs, 0, 399); ms('punch.shakeMs', p.shakeMs, 0, 2000);
@@ -208,6 +213,34 @@ function validateCamPopEffects(e, bad) {
     if (!num(n.rimPct, 0, 10)) bad('rules.campop.effects.neon.rimPct must be 0..10');
     if (!num(n.glowPct, 0, 20)) bad('rules.campop.effects.neon.glowPct must be 0..20');
   }
+  if (e.bounce !== undefined && src('bounce')) {
+    const b = e.bounce;
+    ms('bounce.attackMs', b.attackMs, 1, 2000); ms('bounce.releaseMs', b.releaseMs, 1, 5000);
+    if (!num(b.maxPct, 0, 10)) bad('rules.campop.effects.bounce.maxPct must be 0..10');
+    if (!num(b.liftPct, 0, 5)) bad('rules.campop.effects.bounce.liftPct must be 0..5');
+    if (!num(b.floor, 0, 1) || !num(b.ceil, 0, 1) || !(b.ceil > b.floor)) bad('rules.campop.effects.bounce floor..ceil must be 0..1 with ceil above floor');
+    reach('bounce', (b.maxPct ?? 0) / 200 + (b.liftPct ?? 0) / 100);
+  }
+  if (e.squash !== undefined && src('squash')) {
+    const q = e.squash;
+    ms('squash.inMs', q.inMs, 1, 599); ms('squash.outMs', q.outMs, 0, 399); ms('squash.wobbleMs', q.wobbleMs, 50, 2000);
+    if (!num(q.amount, 0, 0.4)) bad('rules.campop.effects.squash.amount must be 0..0.4');
+    reach('squash', (q.amount ?? 0) / 2);
+  }
+  if (e.slide !== undefined && src('slide')) {
+    const l = e.slide;
+    ms('slide.inMs', l.inMs, 1, 599); ms('slide.outMs', l.outMs, 0, 399);
+    if (!num(l.maxGapPct, 0, 50)) bad('rules.campop.effects.slide.maxGapPct must be 0..50');
+    reach('slide', (l.maxGapPct ?? 0) / 100);
+  }
+  if (e.spotlight !== undefined && src('spotlight')) {
+    const s = e.spotlight;
+    ms('spotlight.inMs', s.inMs, 0, 599); ms('spotlight.outMs', s.outMs, 0, 399); ms('spotlight.cooldownMs', s.cooldownMs, 10000, 3600000);
+    if (!num(s.dim, 0, 0.8)) bad('rules.campop.effects.spotlight.dim must be 0..0.8');
+    const cb = s.chatBurst;
+    if (!isObj(cb) || !Number.isInteger(cb.messages) || cb.messages < 2 || cb.messages > 200 || !num(cb.windowSec, 1, 120)) bad('rules.campop.effects.spotlight.chatBurst must be { messages: 2..200, windowSec: 1..120 }');
+  }
+  if (isObj(e.punch)) reach('punch', ((e.punch.overshoot ?? 1) - 1) / 2 + (e.punch.shakePct ?? 0) / 100);
   if (e.weights !== undefined) {
     if (!isObj(e.weights)) bad('rules.campop.effects.weights must be an object');
     else for (const [k, w] of Object.entries(e.weights)) if (!CAMPOP_FX.includes(k) || !num(w, 0, 100)) bad(`rules.campop.effects.weights.${k} must be a known effect with weight 0..100`);

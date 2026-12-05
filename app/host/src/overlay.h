@@ -71,8 +71,13 @@ public:
 	// The mic levels the pump read in the last `ms` (<= 30000), oldest first: {source, periodMs, levels: [0..1]}.
 	json::Value voice_levels(uint32_t ms) const;
 	// D491: true while the child runs and said it can decide camera pops (its switches are readable and the cam-pop
-	// rule is loaded). The UI server keeps the camera on screen while this is false: nothing could pop it in.
+	// rule is loaded). The UI server keeps the camera on screen while this is false: nothing could pop it in; so does
+	// the host itself (Studio::campop_alive, D491 review fix): a closed launcher or a dead child never leaves it hidden.
+	// Lock-free (an atomic set with every state change), so the camera pop tick may ask once per frame.
 	bool campop_decider() const;
+	// D491 b spotlight: a big moment the host saw (kind "kill": the live clipper saved a kill chain) goes to the child as
+	// {"op":"hype","kind":"kill"}; its cam-pop rule decides (switch, guards) and pops with source campop-spotlight-kill.
+	void campop_hype(const std::string &kind);
 
 private:
 	Config cfg_;
@@ -89,6 +94,7 @@ private:
 	json::Value child_env_ = json::Value::array(); // variable NAMES the child reported (never values)
 	bool child_token_ = false;                     // the child reported an event-core token
 	bool child_campop_ = false;                    // D491: the child's ready line said it can decide camera pops
+	std::atomic<bool> decider_{false};             // state_ == "running" && child_campop_ (set_state_locked)
 	void *job_ = nullptr, *proc_ = nullptr, *in_w_ = nullptr; // HANDLEs
 	int64_t next_id_ = 0;
 	std::map<int64_t, json::Value> replies_;
@@ -111,6 +117,7 @@ private:
 	CamPopFn campop_fn_;
 	std::string campop_line_;
 
+	void set_state_locked(const char *s); // m_ held (or before the threads start)
 	void run();
 	void mic_pump();
 	bool post_line_locked(const std::string &line); // m_ held; fire-and-forget write; false = dropped, never blocks

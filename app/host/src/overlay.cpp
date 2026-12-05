@@ -170,7 +170,7 @@ void Overlay::start()
 			JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
 		SetInformationJobObject((HANDLE)job_, JobObjectExtendedLimitInformation, &li, sizeof(li));
 	}
-	state_ = "starting";
+	set_state_locked("starting");
 	sup_ = std::thread([this] { run(); });
 	mic_ = std::thread([this] { mic_pump(); });
 }
@@ -192,7 +192,7 @@ void Overlay::stop(int timeout_ms)
 	std::lock_guard<std::mutex> lk(m_);
 	close_h(job_);
 	if (state_ != "failed")
-		state_ = "stopped";
+		set_state_locked("stopped");
 }
 
 bool Overlay::wait_ready(int timeout_ms)
@@ -238,8 +238,13 @@ json::Value Overlay::status() const
 
 bool Overlay::campop_decider() const
 {
-	std::lock_guard<std::mutex> lk(m_);
-	return state_ == "running" && child_campop_;
+	return decider_.load(); // lock-free: the studio's camera pop tick asks once per frame (D491 review fix)
+}
+
+void Overlay::set_state_locked(const char *s)
+{
+	state_ = s;
+	decider_ = state_ == "running" && child_campop_; // child_campop_ is set from the ready line before "running"
 }
 
 void Overlay::set_mic_level(MicLevelFn fn)
@@ -261,6 +266,14 @@ void Overlay::set_campop_info(const json::Value &info)
 	std::lock_guard<std::mutex> lk(m_);
 	campop_line_ = x.dump() + "\n";
 	post_line_locked(campop_line_); // not running or no room: sent again at the next ready
+}
+
+void Overlay::campop_hype(const std::string &kind)
+{
+	if (kind != "kill")
+		return;
+	std::lock_guard<std::mutex> lk(m_);
+	post_line_locked("{\"op\":\"hype\",\"kind\":\"" + kind + "\"}\n"); // not running: dropped (a moment, not a state)
 }
 
 namespace {
@@ -530,7 +543,7 @@ void Overlay::run()
 			std::lock_guard<std::mutex> lk(m_);
 			if (stopping_)
 				break;
-			state_ = "starting";
+			set_state_locked("starting");
 			if (!first)
 				restarts_++;
 		}
@@ -584,7 +597,7 @@ void Overlay::run()
 		if (stopping_)
 			break;
 		if (code == kExitBadArgs) {
-			state_ = "failed";
+			set_state_locked("failed");
 			last_error_ = "the overlay child refused its arguments (exit 64)";
 			hlog::error("overlay: %s; not restarting", last_error_.c_str());
 			cv_.notify_all();
@@ -596,14 +609,14 @@ void Overlay::run()
 		streak++;
 		double base = kBackoffBaseMs * (double)(1u << (streak > 6 ? 5 : streak - 1));
 		int delay = (int)((base > kBackoffCapMs ? kBackoffCapMs : base) * jitter(rng));
-		state_ = "backoff";
+		set_state_locked("backoff");
 		hlog::warn("overlay: child %s (exit %ld); restart in %d ms", err.empty() ? "exited" : err.c_str(),
 			   last_exit_, delay);
 		cv_.wait_for(lk, std::chrono::milliseconds(delay), [&] { return stopping_; });
 	}
 	std::lock_guard<std::mutex> lk(m_);
 	if (state_ != "failed")
-		state_ = "stopped";
+		set_state_locked("stopped");
 	cv_.notify_all();
 }
 
@@ -671,7 +684,7 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 				mic_source_ = ms && ms->is_string() && valid_audio_id(ms->as_string()) ? ms->as_string() : "";
 				cfg_.port = s; // pinned: browser layer URLs stay valid across restarts
 				cfg_.feed_port = f;
-				state_ = "running";
+				set_state_locked("running");
 				last_error_.clear();
 				hlog::info("overlay: ready (static 127.0.0.1:%u, feed 127.0.0.1:%u, mic feed %s, camera pops %s)", s, f,
 					   mic_source_.empty() ? "off" : ("audio:" + mic_source_).c_str(),

@@ -622,6 +622,9 @@ int wmain(int argc, wchar_t **wargv)
 			app.overlay->set_campop_handler([st](const std::string &phase, uint32_t ms, const std::string &src) {
 				st->campop_trigger(phase, ms, src);
 			});
+			// D491 review fix: the host's own fail-safe asks the child, lock-free, once per frame
+			Overlay *ov = app.overlay.get();
+			st->campop_set_decider([ov] { return ov->campop_decider(); });
 		}
 
 		startupclock::mark("overlay");
@@ -806,6 +809,7 @@ int wmain(int argc, wchar_t **wargv)
 		if (app.overlay) {
 			app.overlay->set_mic_level(nullptr); // the mic pump stops reading the studio before it goes
 			app.overlay->set_campop_handler(nullptr); // and the camera pop lines stop reaching it (D487)
+			app.studio->campop_set_decider(nullptr); // the tick stops asking the overlay before it goes
 		}
 		app.audio_watch.reset(); // the watchdog stops touching the studio before it goes
 		app.studio->teardown();

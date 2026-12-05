@@ -23,7 +23,7 @@ const settingsOf = (d) => JSON.parse(readFileSync(path.join(d, 'settings.json'),
 const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy',
   // D487 camera pops (Settings > Camera since D491), and D491 pop effects
   'campop', 'campop-voice', 'campop-chat-message', 'campop-chat-burst', 'campop-random', 'campop-always-visible',
-  'campop-fx-grow', 'campop-fx-punch', 'campop-fx-flip', 'campop-fx-neon',
+  'campop-fx-grow', 'campop-fx-punch', 'campop-fx-flip', 'campop-fx-neon', 'campop-fx-bounce', 'campop-fx-squash', 'campop-fx-slide', 'campop-fx-spotlight',
   // D489 voice callouts (Settings > Chat > Voice callouts)
   'voice-callout', 'voice-callout-dictation',
   // D488 d: host priority while live or recording (Settings > Stream)

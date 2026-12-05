@@ -9,6 +9,10 @@
 //   node tools/fx-test.mjs --effect gg --video rec.mkv [--start s] [--duration s] [--fps n] [--canvas h|v] [--write]
 //   node tools/fx-test.mjs --effect gg --frames <dir> --fps 30 [--canvas h|v] [--write]   (png/jpg/bmp, sorted by name)
 //   npm run fx:test -- --effect gg --host
+//   node tools/fx-test.mjs --campop neon|spotlight [--canvas h|v] [--write]   (D491 review) a camera pop effect the host
+//                                                 draws itself (no page): a camera colour layer over a bright game layer,
+//                                                 one pop (the spotlight: a big-moment pop that dims the game layer),
+//                                                 recorded and analysed. Written as effect campop-<fx>.
 //
 // --write stores the result in data/effects/flash-measurements.json (or --measurements <file>) with date, frames and
 // fps as evidence; the effect guards load that file at start and refuse an effect measured above the limit.
@@ -192,11 +196,89 @@ export async function renderOnHost({ effect, canvas, settings, guards, log = () 
   }
 }
 
+// D491 review: the camera pop effects that change brightness, measured as drawn by the host (app/host/src/campop.h).
+export const CAMPOP_FX = Object.freeze(['neon', 'spotlight']);
+const CAM_RECT = { h: { x: 20, y: 609, width: 394, height: 374 }, v: { x: 431, y: 21, width: 521, height: 445 } };
+
+/** The camera pop scene: a bright game layer (the worst case for the dim: the largest luminance step), the camera (a
+ *  green colour layer, the neon draws around it) and an alert layer that must never change. */
+export function camPopProject(canvas, settings) {
+  const W = { h: [1920, 1080], v: [1080, 1920] };
+  const [w, hgt] = W[canvas];
+  const place = (p) => ({ [canvas]: { visible: true, ...p } });
+  return {
+    version: 1, id: `fxtest-campop-${canvas}`, name: 'fx test camera pop', activeScene: 'fx',
+    // the host needs canvas h (the libobs main canvas) even when V is measured
+    canvases: [{ id: 'h', width: 1920, height: 1080, fps: settings.render.fps }, ...(canvas === 'v' ? [{ id: 'v', width: w, height: hgt, fps: settings.render.fps }] : [])],
+    devices: [], overlays: [], outputs: [],
+    scenes: [{ id: 'fx', name: 'FX', layers: [
+      { id: 'game', type: 'color', name: 'Game', source: { color: '#d8d8d8' }, placements: place({ x: 0, y: 0, width: w, height: hgt }) },
+      { id: 'cam', type: 'color', name: 'Camera', source: { color: '#00ff00' }, placements: place(CAM_RECT[canvas]) },
+    ] }],
+    audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
+  };
+}
+
+/** Render one camera pop on the host and record it. Returns { file, fired, durationMs }. */
+export async function renderCamPopOnHost({ fx, canvas, settings, guards, log = () => {} }) {
+  const { launchHost, stopHost } = await import('../app/host/lib/launch.mjs');
+  const { loadIntoHost } = await import('../app/host/lib/project.mjs');
+  const out = path.join(REPO, 'out', 'fx-test');
+  mkdirSync(out, { recursive: true });
+  const r = settings.render;
+  const E = guards.rules.campop.effects;
+  const m = guards.rules.campop.motion;
+  const durationMs = guards.effects.campop.durationMs;
+  const nums = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => typeof v === 'number'));
+  const h = await launchHost({ dataDir: mkdtempSync(path.join(out, `campop-${fx}-${canvas}-`)), extraArgs: ['--headless', '--test-hooks'], env: { UJWALAM_HEADLESS: '1' } });
+  const c = h.client;
+  const waitFor = async (fn, ms, what) => {
+    const t0 = Date.now();
+    for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(100); }
+  };
+  try {
+    await loadIntoHost(c, camPopProject(canvas, settings));
+    await c.call('campop.testDecider', { alive: true }); // no overlay child here
+    const fxp = { enabled: fx === 'spotlight' ? ['grow', 'spotlight'] : [fx], seed: 7,
+      neon: { rimPct: E.neon.rimPct, glowPct: E.neon.glowPct, color: parseInt(E.neon.color.slice(1), 16) },
+      spotlight: { ...nums(E.spotlight), dimLayers: ['game'] } };
+    await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'], motion: { fromScale: m.fromScale, steps: m.steps, inMs: m.inMs, outMs: m.outMs, anchor: 'centre' }, fx: fxp });
+    await sleep(r.settleMs);
+    const rung = { id: 'r', canvas: canvas.toUpperCase(), codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: r.rung[canvas].w, h: r.rung[canvas].h, fps: r.fps, bitrate: 2500, gopSec: 1 };
+    await c.call('outputs.configure', { rungs: [rung], audio: { bitrate: 128, sampleRate: 48000 }, sinks: [{ id: 'rec', rung: 'r', platform: 'local', proto: 'file', priority: 1, target: { transport: 'file', name: `fx-campop-${fx}-${canvas}.mkv` } }] });
+    await c.call('record.start', {});
+    await waitFor(async () => (await c.call('outputs.status')).sinks[0].state === 'live', 5000, 'recording live');
+    const t0 = Date.now();
+    await sleep(r.leadMs + 1000);
+    const fired = (Date.now() - t0) / 1000;
+    const res = await c.call('campop.testTrigger', { durationMs, source: fx === 'spotlight' ? 'campop-spotlight-kill' : 'test' });
+    if (res?.up !== true || (fx === 'spotlight' && res.spotlight !== true) || res.effect !== (fx === 'spotlight' ? 'grow' : fx)) throw new Error(`campop.testTrigger: no ${fx} pop`);
+    await sleep(durationMs + r.tailMs);
+    const st0 = await c.call('campop.status', {});
+    log(`# host: pop drawn over ${st0.ticks} ticks (${st0.busyTicks} busy)`);
+    await c.call('record.stop', {});
+    const st = await waitFor(async () => { const s = await c.call('outputs.status'); return s.sinks[0].state === 'stopped' && s; }, 8000, 'recording stopped');
+    return { file: st.sinks[0].path, fired, durationMs };
+  } finally {
+    const s = await stopHost(h);
+    log(`# host: stopped (exit ${s.code ?? 'killed'})`);
+  }
+}
+
 /** Run one fx test. opts: { effect, canvas, host?, video?, frames?, fps?, start?, duration?, settings?, guardsFile? }. */
 export async function runFxTest(opts) {
   const guards = loadGuardConfig(opts.guardsFile ?? GUARDS_FILE);
   const settings = opts.settings ?? loadSettings();
   const canvas = opts.canvas ?? 'h';
+  if (opts.campop !== undefined) {
+    if (!CAMPOP_FX.includes(opts.campop)) throw new RangeError(`--campop: ${CAMPOP_FX.join(' or ')}`);
+    if (!['h', 'v'].includes(canvas)) throw new RangeError('canvas must be h or v');
+    const rec = await renderCamPopOnHost({ fx: opts.campop, canvas, settings, guards, log: opts.log ?? (() => {}) });
+    const lead = settings.render.leadMs / 1000;
+    const res = await analyseVideo(rec.file, { sample: settings.sample[canvas], start: Math.max(0.2, rec.fired - lead), duration: lead + (rec.durationMs + settings.render.tailMs) / 1000 });
+    const r = { effect: `campop-${opts.campop}`, canvas, method: 'host', input: path.basename(rec.file), ...res };
+    return { ...r, noRender: res.drawnPeak < settings.sample.drawnThreshold };
+  }
   if (!guards.effects[opts.effect]) throw new RangeError(`unknown effect ${String(opts.effect).slice(0, 32)} (data/effects/guards.json)`);
   if (!['h', 'v'].includes(canvas)) throw new RangeError('canvas must be h or v');
   const sample = settings.sample[canvas];
@@ -256,14 +338,14 @@ async function main(argv) {
     ({ values: a } = parseArgs({ args: argv, options: {
       effect: { type: 'string' }, canvas: { type: 'string', default: 'h' }, host: { type: 'boolean' }, video: { type: 'string' }, frames: { type: 'string' },
       query: { type: 'string' }, fps: { type: 'string' }, start: { type: 'string' }, duration: { type: 'string' }, write: { type: 'boolean' }, measurements: { type: 'string' },
-      json: { type: 'boolean' }, help: { type: 'boolean' },
+      json: { type: 'boolean' }, help: { type: 'boolean' }, campop: { type: 'string' },
     } }));
   } catch (e) { console.error(`fx test: ${e.message}`); return 2; }
-  if (a.help || !a.effect) { console.error('usage: node tools/fx-test.mjs --effect <name> (--host [--query k=v] | --video <file> | --frames <dir> --fps <n>) [--canvas h|v] [--start s] [--duration s] [--write] [--measurements <file>] [--json]'); return a.help ? 0 : 2; }
+  if (a.help || (!a.effect && !a.campop)) { console.error('usage: node tools/fx-test.mjs --effect <name> (--host [--query k=v] | --video <file> | --frames <dir> --fps <n>) | --campop neon|spotlight [--canvas h|v] [--start s] [--duration s] [--write] [--measurements <file>] [--json]'); return a.help ? 0 : 2; }
   const n = (v) => (v === undefined ? undefined : Number(v));
   let r;
   try {
-    r = await runFxTest({ effect: a.effect, canvas: a.canvas, host: a.host, query: a.query, video: a.video, frames: a.frames, fps: n(a.fps), start: n(a.start), duration: n(a.duration), log: (s) => console.error(s) });
+    r = await runFxTest({ effect: a.effect, campop: a.campop, canvas: a.canvas, host: a.host, query: a.query, video: a.video, frames: a.frames, fps: n(a.fps), start: n(a.start), duration: n(a.duration), log: (s) => console.error(s) });
   } catch (e) { console.error(`fx test: ${e.message}`); return 2; }
   if (a.json) console.log(JSON.stringify(r, null, 2));
   if (r.noRender) {

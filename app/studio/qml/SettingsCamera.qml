@@ -195,7 +195,32 @@ Column {
         FeatureSwitch {
             box: cam.box; fid: "campop-fx-neon"
             text: "Neon frame and glow"
-            hint: "The camera grows in with a glowing neon edge in your accent colour. The glow fades in and out once; it never flashes."
+            hint: "The camera grows in with a glowing neon edge in your accent colour. The glow fades in and out once; it never flashes. Square and rectangle cameras only: a round or masked camera just grows in."
+        }
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-bounce"
+            text: "Voice bounce"
+            hint: "The camera grows in, then gets a little bigger and lifts a little as you talk. Smooth, never jittery."
+        }
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-squash"
+            text: "Squash and stretch"
+            hint: "The camera lands like a cartoon: squashed wide, stretched tall, then still. It leaves with a plain shrink."
+        }
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-slide"
+            text: "Slide in from the edge"
+            hint: "The camera slides in from the nearest screen edge and back out. A camera far from every edge grows in instead."
+        }
+    }
+
+    UCard {
+        title: "BIG MOMENTS"
+        objectName: "campopSpotCard"
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-spotlight"
+            text: "Spotlight on big moments"
+            hint: "After a kill chain or a burst of chat, your camera pops and the game picture dims gently for a few seconds. Alerts and overlays never dim. At most once every 2 minutes."
         }
     }
 

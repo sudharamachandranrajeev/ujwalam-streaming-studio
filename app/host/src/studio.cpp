@@ -2095,6 +2095,7 @@ json::Value Studio::layer_add_model(const json::Value &doc, const std::string &s
 			note = "This overlay shows fully after the next start.";
 		}
 	}
+	campop_neon_sync(); // D491 review fix: a new camera or game item gets its camera pop filter
 	model_doc_ = doc;
 	dirty_ = false;
 	json::Value r = json::Value::object();
@@ -2702,6 +2703,7 @@ json::Value Studio::scene_remove(const std::string &id, const std::string &cv)
 	}
 	scenes_.erase(std::remove_if(scenes_.begin(), scenes_.end(), [](const Scene &x) { return x.scene == nullptr; }),
 		      scenes_.end());
+	campop_neon_sync(); // D491 review fix: the camera pop filters of the removed items go with them
 	dirty_ = true;
 	json::Value r = json::Value::object();
 	r.set("removed", id);
@@ -2761,6 +2763,7 @@ json::Value Studio::layer_add(const std::string &sid, const std::string &cv, con
 	size_t at = index < 0 || (size_t)index > s->layers.size() ? s->layers.size() : (size_t)index;
 	s->layers.insert(s->layers.begin() + (ptrdiff_t)at, std::move(l));
 	apply_order(*s);
+	campop_neon_sync(); // D491 review fix: a new camera or game item gets its camera pop filter
 	dirty_ = true;
 	return layers_list(sid, s->canvas);
 }
@@ -2779,6 +2782,7 @@ json::Value Studio::layer_remove(const std::string &sid, const std::string &cv, 
 	}
 	if (done.size() == 0)
 		throw Error(rpc::INVALID_PARAMS, "no such layer");
+	campop_neon_sync(); // D491 review fix: the camera pop filters of a removed item go with it
 	dirty_ = true;
 	if (done.size() == 1)
 		return layers_list(sid, done.as_array().front().as_string());
@@ -2881,6 +2885,95 @@ json::Value Studio::layer_set_placement(const std::string &sid, const std::strin
 	return r;
 }
 
+// The stage-and-commit item swap (D260, studio.h Restage). Two steps, so the picture never shows a half-done change
+// (Codex review D260):
+//   stage:  per entry a new wrapper chain (or none) and a new scene item over it, added hidden and placed. A failure
+//           on any entry removes every staged item: nothing visible has changed.
+//   commit: per entry, inside obs_scene_atomic_update (the renderer waits on the scene's lock): the new item takes the
+//           old one's place in the order and its visibility, the old one is hidden. Then the hidden old items are
+//           removed and their wrappers released. Nothing in the commit can fail.
+void Studio::restage_items_locked(std::vector<Restage> &todo)
+{
+	std::vector<Layer> staged(todo.size());
+	try {
+		for (size_t i = 0; i < todo.size(); i++) {
+			Restage &t = todo[i];
+			Layer &st = staged[i];
+			st = *t.l;
+			st.item = nullptr;
+			st.fx = nullptr;
+			st.effects = t.effects;
+			if (t.wrap || !t.effects.empty())
+				st.fx = fx::create_chain(t.l->src->src, "ujw:fx:" + t.s->canvas + ":" + t.l->id, t.effects, {});
+			// Added and hidden in one scene update: obs_scene_add makes a visible item, and a frame drawn between the add
+			// and the hide would show the replacement at its default size over the old layer (Codex audit 2026-11-11).
+			struct Add {
+				obs_source_t *src;
+				obs_sceneitem_t *item;
+			} add{st.fx ? st.fx : st.src->src, nullptr};
+			obs_scene_atomic_update(
+				t.s->scene,
+				[](void *p, obs_scene_t *scene) {
+					auto *a = static_cast<Add *>(p);
+					a->item = obs_scene_add(scene, a->src);
+					if (a->item)
+						obs_sceneitem_set_visible(a->item, false);
+				},
+				&add);
+			st.item = add.item;
+			if (!st.item)
+				throw Error(rpc::INTERNAL, "scene add failed");
+			apply_placement(st);
+		}
+	} catch (...) {
+		for (auto &st : staged) {
+			if (st.item)
+				obs_sceneitem_remove(st.item);
+			if (st.fx)
+				obs_source_release(st.fx);
+		}
+		throw;
+	}
+	struct Swap {
+		obs_sceneitem_t *old_item, *new_item;
+		bool visible;
+		std::vector<obs_sceneitem_t *> order; // bottom to top, the old item just under the new one
+	};
+	std::vector<obs_sceneitem_t *> old_items;
+	std::vector<obs_source_t *> old_fx;
+	for (size_t i = 0; i < todo.size(); i++) {
+		Restage &t = todo[i];
+		Layer &l = *t.l;
+		const bool model_visible = staged[i].visible && l.visible;
+		Swap sw{l.item, staged[i].item, model_visible && !campop_hides(l.id), {}}; // D487: a camera pop may hide it
+		for (auto &x : t.s->layers) {
+			if (&x == &l)
+				sw.order.push_back(l.item);
+			sw.order.push_back(&x == &l ? staged[i].item : x.item);
+		}
+		obs_scene_atomic_update(
+			t.s->scene,
+			[](void *p, obs_scene_t *scene) {
+				auto *w = static_cast<Swap *>(p);
+				obs_scene_reorder_items(scene, w->order.data(), w->order.size());
+				obs_sceneitem_set_visible(w->old_item, false);
+				obs_sceneitem_set_visible(w->new_item, w->visible);
+			},
+			&sw);
+		old_items.push_back(l.item);
+		old_fx.push_back(l.fx);
+		l.item = staged[i].item;
+		l.fx = staged[i].fx;
+		l.effects = t.effects;
+		l.visible = model_visible;
+	}
+	for (obs_sceneitem_t *it : old_items)
+		obs_sceneitem_remove(it);
+	for (obs_source_t *f : old_fx)
+		if (f)
+			obs_source_release(f);
+}
+
 // Effect editor (D260): replaces the effects of layer `lid` in scene `sid` on every canvas (effects belong to the
 // layer, not to a placement). Two steps, so the picture never shows a half-done change (Codex review D260):
 //   stage:  per canvas a new wrapper chain (or none) and a new scene item over it, added hidden and placed. A failure
@@ -2895,97 +2988,22 @@ json::Value Studio::layer_set_effects(const std::string &sid, const std::string 
 	std::lock_guard<std::recursive_mutex> lk(m_);
 	// lut / imageMask files (D291) resolve against the bases of the last load; a missing file refuses the list
 	const std::vector<model::Effect> fxs = model::parse_effects(&effects, "layer " + lid, &last_opts_.bases);
-	struct Todo {
-		Scene *s;
-		Layer *l;
-		Layer staged;
-	};
-	std::vector<Todo> todo;
+	const CamPopWant cw = campop_want();
+	std::vector<Restage> todo;
 	for (Scene *s : scenes_named(sid, ""))
 		for (auto &l : s->layers)
 			if (l.id == lid) {
 				if (l.placement.is_null())
 					throw Error(rpc::INVALID_PARAMS, "layer has no project placement");
-				todo.push_back({s, &l, {}});
+				// D491: a camera pop neon or spotlight dim target keeps a wrapper of its own with no effects too
+				todo.push_back({s, &l, fxs, !fxs.empty() || campop_neon_target(l, fxs, cw) || campop_dim_target(*s, l, cw)});
 			}
 	if (todo.empty())
 		throw Error(rpc::INVALID_PARAMS, "no such layer");
-	try {
-		for (auto &t : todo) {
-			t.staged = *t.l;
-			t.staged.item = nullptr;
-			t.staged.fx = nullptr;
-			t.staged.effects = fxs;
-			if (!fxs.empty())
-				t.staged.fx = fx::create_chain(t.l->src->src, "ujw:fx:" + t.s->canvas + ":" + lid, fxs, {});
-			// Added and hidden in one scene update: obs_scene_add makes a visible item, and a frame drawn between the add
-			// and the hide would show the replacement at its default size over the old layer (Codex audit 2026-11-11).
-			struct Add {
-				obs_source_t *src;
-				obs_sceneitem_t *item;
-			} add{t.staged.fx ? t.staged.fx : t.staged.src->src, nullptr};
-			obs_scene_atomic_update(
-				t.s->scene,
-				[](void *p, obs_scene_t *scene) {
-					auto *a = static_cast<Add *>(p);
-					a->item = obs_scene_add(scene, a->src);
-					if (a->item)
-						obs_sceneitem_set_visible(a->item, false);
-				},
-				&add);
-			t.staged.item = add.item;
-			if (!t.staged.item)
-				throw Error(rpc::INTERNAL, "scene add failed");
-			apply_placement(t.staged);
-		}
-	} catch (...) {
-		for (auto &t : todo) {
-			if (t.staged.item)
-				obs_sceneitem_remove(t.staged.item);
-			if (t.staged.fx)
-				obs_source_release(t.staged.fx);
-		}
-		throw;
-	}
-	struct Swap {
-		obs_sceneitem_t *old_item, *new_item;
-		bool visible;
-		std::vector<obs_sceneitem_t *> order; // bottom to top, the old item just under the new one
-	};
-	std::vector<obs_sceneitem_t *> old_items;
-	std::vector<obs_source_t *> old_fx;
+	restage_items_locked(todo);
 	json::Value done = json::Value::array();
-	for (auto &t : todo) {
-		Layer &l = *t.l;
-		const bool model_visible = t.staged.visible && l.visible;
-		Swap sw{l.item, t.staged.item, model_visible && !campop_hides(l.id), {}}; // D487: a camera pop may hide it
-		for (auto &x : t.s->layers) {
-			if (&x == &l)
-				sw.order.push_back(l.item);
-			sw.order.push_back(&x == &l ? t.staged.item : x.item);
-		}
-		obs_scene_atomic_update(
-			t.s->scene,
-			[](void *p, obs_scene_t *scene) {
-				auto *w = static_cast<Swap *>(p);
-				obs_scene_reorder_items(scene, w->order.data(), w->order.size());
-				obs_sceneitem_set_visible(w->old_item, false);
-				obs_sceneitem_set_visible(w->new_item, w->visible);
-			},
-			&sw);
-		old_items.push_back(l.item);
-		old_fx.push_back(l.fx);
-		l.item = t.staged.item;
-		l.fx = t.staged.fx;
-		l.effects = fxs;
-		l.visible = model_visible;
+	for (auto &t : todo)
 		done.push(t.s->canvas);
-	}
-	for (obs_sceneitem_t *it : old_items)
-		obs_sceneitem_remove(it);
-	for (obs_source_t *f : old_fx)
-		if (f)
-			obs_source_release(f);
 	campop_neon_sync(); // D491: the new wrapper is the item's source now; the camera pop glow moves to it
 	dirty_ = true;
 	json::Value r = json::Value::object();

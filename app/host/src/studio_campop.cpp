@@ -2,9 +2,12 @@
 // ujwalam-host: camera pop in the studio (D487; timeline in campop.h, contract in studio.h). The overlay child decides
 // when (chat, voice, random; effect guards), this file moves the camera layer: once per video frame, on the graphics
 // thread, before the frame is drawn, so every step lands on a frame and the layout never jumps.
-// D491 effects: grow, zoom punch + shake, flip + swing, neon frame + glow (campop.h). Size, centre offset and tilt are
-// put on the scene item; the neon glow is a ujw_pass "neon" filter added here outside the tick (campop_neon_sync) and
-// only turned up and down by the tick. At rest every value is the placement's own.
+// D491 effects: grow, zoom punch + shake, flip + swing, neon frame + glow, voice bounce, squash and stretch, slide-in,
+// and the spotlight dim (campop.h). Size, centre offset and tilt are put on the scene item; the neon glow and the dim are
+// ujw_pass filters on the item's own wrapper, added here outside the tick (campop_neon_sync) and only turned up and
+// down by the tick. At rest every value is the placement's own.
+// Fail-safe (D491 review fix): with no decider alive (the overlay child that pops the camera is gone, or there is no
+// overlay at all) the tick shows every target at its base look and ends the pop, whatever campop.set said.
 #include "studio.h"
 #include "effects.h"
 #include "log.h"
@@ -56,6 +59,35 @@ void sample_json(json::Value &e, const campop::Sample &s)
 	e.set("dy", r4(s.dy));
 	e.set("rot", r4(s.rot));
 	e.set("glow", r4(s.glow));
+	e.set("slide", r4(s.slide));
+	e.set("dim", r4(s.dim));
+}
+
+// D491: masks the neon rim cannot follow (it is drawn on the rectangle's edge): such a camera gets no neon.
+bool masked(const std::vector<model::Effect> &fx)
+{
+	for (auto &e : fx)
+		if (e.type == "circleMask" || e.type == "roundMask" || e.type == "rounded" || e.type == "imageMask" ||
+		    e.type == "gradientMask" || e.type == "cornerPin" || e.type == "blinds")
+			return true;
+	return false;
+}
+
+struct FirstShadow {
+	obs_source_t *parent;
+	int at = -1; // the largest array index of a ujw_shadow filter (the first one drawn)
+};
+void find_shadow(obs_source_t *parent, obs_source_t *f, void *p)
+{
+	auto *fs = static_cast<FirstShadow *>(p);
+	const char *id = obs_source_get_unversioned_id(f);
+	if (id && std::strcmp(id, "ujw_shadow") == 0)
+		fs->at = std::max(fs->at, obs_source_filter_get_index(parent, f));
+}
+
+std::string filt_key(const char *kind, const std::string &canvas, const std::string &scene, const std::string &layer)
+{
+	return std::string(kind) + ":" + canvas + "/" + scene + "/" + layer;
 }
 
 // The base look of a layer's items: placement box, centre and rotation (as apply_placement sets them).
@@ -118,7 +150,50 @@ bool Studio::campop_audio_layer(const Layer &l)
 	return on;
 }
 
+void Studio::campop_set_decider(std::function<bool()> fn)
+{
+	std::lock_guard<std::mutex> lk(cp_dm_);
+	cp_decider_ = std::move(fn);
+}
+
+bool Studio::campop_alive() const
+{
+	const int o = cp_test_alive_.load();
+	if (o >= 0)
+		return o == 1;
+	std::lock_guard<std::mutex> lk(cp_dm_);
+	return cp_decider_ && cp_decider_();
+}
+
 json::Value Studio::campop_set(const json::Value &p)
+{
+	try {
+		return campop_set_checked(p);
+	} catch (...) {
+		// D491 review fix: an "off" is never lost because another field was refused. The camera shows as the scene
+		// says on the next frame; the refusal still goes back to the caller.
+		const json::Value *ov = p.is_object() ? p.find("on") : nullptr;
+		if (ov && ov->is_bool() && !ov->as_bool()) {
+			{
+				std::lock_guard<std::recursive_mutex> ml(m_);
+				std::vector<std::string> ls;
+				{
+					std::lock_guard<std::mutex> lk(cp_m_);
+					cp_.on = false;
+					cp_.tl.reset();
+					cp_.gen++;
+					ls = cp_.layers;
+				}
+				campop_apply_locked(campop::Sample{}, false, ls);
+				campop_neon_sync();
+			}
+			hlog::warn("campop: off (the rest of the call was refused)");
+		}
+		throw;
+	}
+}
+
+json::Value Studio::campop_set_checked(const json::Value &p)
 {
 	rpc::Params q(p, {"on", "alwaysVisible", "layers", "motion", "key", "info", "fx"}); // info: for the overlay child (methods.cpp)
 	const bool on = q.boolean("on");
@@ -149,18 +224,38 @@ json::Value Studio::campop_set(const json::Value &p)
 	campop::FxParams fp;
 	std::vector<int> pool;
 	std::vector<std::string> fx_on;
-	bool seeded = false;
+	bool seeded = false, spot_on = false;
 	uint32_t seed = 0, color = 0x83a1dc;
 	double rim = 1.2, glow = 4.0;
+	std::string voice_src;
+	std::vector<std::string> dim_layers;
+	auto ids = [](const json::Value *a, const char *what) {
+		std::vector<std::string> out;
+		if (!a)
+			return out;
+		if (a->size() > 16)
+			throw Error(rpc::INVALID_PARAMS, std::string(what) + ": at most 16");
+		for (auto &x : a->as_array()) {
+			if (!x.is_string() || !std::regex_match(x.as_string(), id_re))
+				throw Error(rpc::INVALID_PARAMS, std::string(what) + ": project layer ids only");
+			if (!has_layer(out, x.as_string()))
+				out.push_back(x.as_string());
+		}
+		return out;
+	};
 	if (const json::Value *f = q.obj_opt("fx")) {
-		rpc::Params fq(*f, {"enabled", "seed", "weights", "punch", "flip", "neon"});
+		rpc::Params fq(*f, {"enabled", "seed", "weights", "punch", "flip", "neon", "bounce", "squash", "slide", "spotlight"});
 		if (const json::Value *en = fq.arr_opt("enabled")) {
-			if (en->size() > campop::FX_COUNT)
-				throw Error(rpc::INVALID_PARAMS, "fx.enabled: at most 4");
+			if (en->size() > campop::FX_COUNT + 1)
+				throw Error(rpc::INVALID_PARAMS, "fx.enabled: at most 8");
 			for (auto &x : en->as_array()) {
+				if (x.is_string() && x.as_string() == "spotlight") { // never picked: its own trigger adds it to a pop
+					spot_on = true;
+					continue;
+				}
 				const int id = x.is_string() ? campop::fx_id(x.as_string()) : -1;
 				if (id < 0)
-					throw Error(rpc::INVALID_PARAMS, "fx.enabled: grow, punch, flip or neon");
+					throw Error(rpc::INVALID_PARAMS, "fx.enabled: grow, punch, flip, neon, bounce, squash, slide or spotlight");
 				if (std::find(pool.begin(), pool.end(), id) == pool.end()) {
 					pool.push_back(id);
 					fx_on.push_back(campop::fx_name(id));
@@ -176,7 +271,7 @@ json::Value Studio::campop_set(const json::Value &p)
 				const int id = campop::fx_id(m.first);
 				if (id < 0 || !m.second.is_number() || !std::isfinite(m.second.as_double()) || m.second.as_double() < 0 ||
 				    m.second.as_double() > 100)
-					throw Error(rpc::INVALID_PARAMS, "fx.weights: {grow|punch|flip|neon: 0..100}");
+					throw Error(rpc::INVALID_PARAMS, "fx.weights: {effect name: 0..100}");
 				fp.weight[id] = m.second.as_double();
 			}
 		}
@@ -205,6 +300,42 @@ json::Value Studio::campop_set(const json::Value &p)
 			rim = nq.num_or("rimPct", rim, 0, 10);
 			glow = nq.num_or("glowPct", glow, 0, 20);
 		}
+		if (const json::Value *bo = fq.obj_opt("bounce")) {
+			rpc::Params bq(*bo, {"maxPct", "liftPct", "floor", "ceil", "attackMs", "releaseMs", "audioSource"});
+			campop::Bounce &b = fp.bounce;
+			b.max_pct = bq.num_or("maxPct", b.max_pct, 0, 10);
+			b.lift_pct = bq.num_or("liftPct", b.lift_pct, 0, 5);
+			b.floor = bq.num_or("floor", b.floor, 0, 1);
+			b.ceil = bq.num_or("ceil", b.ceil, 0, 1);
+			if (b.ceil <= b.floor)
+				throw Error(rpc::INVALID_PARAMS, "fx.bounce: ceil must be above floor");
+			b.attack_ms = (uint32_t)bq.int_or("attackMs", b.attack_ms, 1, 2000);
+			b.release_ms = (uint32_t)bq.int_or("releaseMs", b.release_ms, 1, 5000);
+			voice_src = bq.str_or("audioSource", "", 80);
+			if (!voice_src.empty() && !std::regex_match(voice_src, id_re))
+				throw Error(rpc::INVALID_PARAMS, "fx.bounce.audioSource: a project audio source id");
+		}
+		if (const json::Value *sq = fq.obj_opt("squash")) {
+			rpc::Params uq(*sq, {"inMs", "outMs", "wobbleMs", "amount"});
+			fp.squash.in_ms = (uint32_t)uq.int_or("inMs", fp.squash.in_ms, 1, 2000);
+			fp.squash.out_ms = (uint32_t)uq.int_or("outMs", fp.squash.out_ms, 0, 2000);
+			fp.squash.wobble_ms = (uint32_t)uq.int_or("wobbleMs", fp.squash.wobble_ms, 50, 2000);
+			fp.squash.amount = uq.num_or("amount", fp.squash.amount, 0, 0.4);
+		}
+		if (const json::Value *sl = fq.obj_opt("slide")) {
+			rpc::Params sq(*sl, {"inMs", "outMs", "maxGapPct"});
+			fp.slide.in_ms = (uint32_t)sq.int_or("inMs", fp.slide.in_ms, 1, 2000);
+			fp.slide.out_ms = (uint32_t)sq.int_or("outMs", fp.slide.out_ms, 0, 2000);
+			fp.slide.max_gap_pct = sq.num_or("maxGapPct", fp.slide.max_gap_pct, 0, 50);
+		}
+		if (const json::Value *sp = fq.obj_opt("spotlight")) {
+			rpc::Params pq(*sp, {"dim", "inMs", "outMs", "cooldownMs", "dimLayers"});
+			fp.spot.dim = pq.num_or("dim", fp.spot.dim, 0, 0.8);
+			fp.spot.in_ms = (uint32_t)pq.int_or("inMs", fp.spot.in_ms, 0, 2000);
+			fp.spot.out_ms = (uint32_t)pq.int_or("outMs", fp.spot.out_ms, 0, 2000);
+			fp.spot.cooldown_ms = (uint32_t)pq.int_or("cooldownMs", fp.spot.cooldown_ms, 0, 3600000);
+			dim_layers = ids(pq.arr_opt("dimLayers"), "fx.spotlight.dimLayers");
+		}
 	}
 	const std::string key = q.str_or("key", "", 128);
 	const size_t count = layers.size();
@@ -232,6 +363,11 @@ json::Value Studio::campop_set(const json::Value &p)
 			cp_.neon_color = color;
 			cp_.neon_rim = rim;
 			cp_.neon_glow = glow;
+			cp_.spot_on = spot_on;
+			cp_.dim_layers = std::move(dim_layers);
+			if (cp_.voice_src != voice_src)
+				cp_.voice = campop::Smooth{};
+			cp_.voice_src = voice_src;
 			if (!on || always)
 				cp_.tl.reset(); // a pop that was up ends; the layers show at full size on the next frame
 			cp_.gen++;
@@ -249,8 +385,8 @@ json::Value Studio::campop_set(const json::Value &p)
 	std::string fxs;
 	for (auto &n : fx_on)
 		fxs += (fxs.empty() ? "" : ",") + n;
-	hlog::info("campop: %s%s, %zu layer(s), effects %s", on ? "on" : "off", always ? " (camera always visible)" : "", count,
-		   fxs.empty() ? "grow" : fxs.c_str());
+	hlog::info("campop: %s%s, %zu layer(s), effects %s%s", on ? "on" : "off", always ? " (camera always visible)" : "", count,
+		   fxs.empty() ? "grow" : fxs.c_str(), spot_on ? ", spotlight" : "");
 	return campop_status(false);
 }
 
@@ -269,8 +405,13 @@ json::Value Studio::campop_trigger(const std::string &phase, uint32_t duration_m
 		return r;
 	}
 	// The tick may not have drawn the newest step yet: grow back from what is on screen (the last applied sample).
-	const double shown = cp_.last_set && cp_.last.up ? cp_.last.scale : -1.0;
+	const double shown = cp_.last_set && cp_.last.up ? cp_.last.level : -1.0;
 	const bool fresh = cp_.tl.trigger(t, duration_ms, shown);
+	// D491 b: a big moment (the overlay child's spotlight trigger: a kill chain or a hype chat burst) dims the game while
+	// this pop is up, at most once per cooldown
+	const bool spot = cp_.spot_on && source.rfind("campop-spotlight-", 0) == 0 && cp_.tl.spot(t);
+	if (spot)
+		cp_.spots++;
 	if (fresh) {
 		cp_.starts++;
 		cp_.first_ms = t;
@@ -284,8 +425,13 @@ json::Value Studio::campop_trigger(const std::string &phase, uint32_t duration_m
 		e.set("t", t - cp_.first_ms);
 		e.set("event", fresh ? "start" : "extend");
 		e.set("effect", campop::fx_name(cp_.tl.fx()));
+		if (spot)
+			e.set("spotlight", true);
+		e.set("ticks", (int64_t)cp_.ticks);
+		e.set("busyTicks", (int64_t)cp_.busy);
 		cp_.trace.push_back(std::move(e));
 	}
+	r.set("spotlight", spot);
 	r.set("phase", fresh ? "start" : "extend");
 	r.set("effect", campop::fx_name(cp_.tl.fx()));
 	r.set("up", true);
@@ -338,6 +484,11 @@ json::Value Studio::campop_status(bool with_trace, const std::string &probe_laye
 	r.set("ticks", (int64_t)cp_.ticks);
 	r.set("busyTicks", (int64_t)cp_.busy);
 	r.set("source", cp_.source);
+	r.set("decider", cp_.alive);   // the last tick's answer (campop_alive)
+	r.set("deadTicks", (int64_t)cp_.dead);
+	r.set("spotlightOn", cp_.spot_on);
+	r.set("spotlights", (int64_t)cp_.spots);
+	r.set("voice", r4(cp_.voice.v));
 	if (with_trace) {
 		json::Value tr = json::Value::array();
 		for (auto &e : cp_.trace)
@@ -351,7 +502,7 @@ json::Value Studio::campop_status(bool with_trace, const std::string &probe_laye
 bool Studio::campop_hides(const std::string &layer_id) const
 {
 	std::lock_guard<std::mutex> lk(cp_m_);
-	if (!cp_.on || cp_.always || !has_layer(cp_.layers, layer_id))
+	if (!cp_.on || cp_.always || !cp_.alive || !has_layer(cp_.layers, layer_id))
 		return false;
 	return !cp_.tl.up(now_ms());
 }
@@ -359,7 +510,7 @@ bool Studio::campop_hides(const std::string &layer_id) const
 campop::Sample Studio::campop_look(const std::string &layer_id) const
 {
 	std::lock_guard<std::mutex> lk(cp_m_);
-	if (!cp_.on || cp_.always || !has_layer(cp_.layers, layer_id))
+	if (!cp_.on || cp_.always || !cp_.alive || !has_layer(cp_.layers, layer_id))
 		return campop::Sample{};
 	const campop::Sample s = cp_.tl.at(now_ms());
 	return s.up ? s : campop::Sample{};
@@ -391,9 +542,14 @@ json::Value Studio::campop_probe_locked(const std::vector<std::string> &layers) 
 			probe.set("baseX", std::round(bs.cx * 100.0) / 100.0);
 			probe.set("baseY", std::round(bs.cy * 100.0) / 100.0);
 			probe.set("baseRot", bs.rot);
-			const auto nf = cp_neon_.find(sc.id + "/" + l.id);
-			probe.set("neonFilter", nf != cp_neon_.end() && nf->second.filter != nullptr);
-			probe.set("glow", nf != cp_neon_.end() && nf->second.filter ? r4(fx::pass_get(nf->second.filter, 0)) : 0.0);
+			const auto nf = cp_filt_.find(filt_key("neon", sc.canvas, sc.id, l.id));
+			probe.set("neonFilter", nf != cp_filt_.end() && nf->second.filter != nullptr);
+			probe.set("glow", nf != cp_filt_.end() && nf->second.filter ? r4(fx::pass_get(nf->second.filter, 0)) : 0.0);
+			const auto df = cp_filt_.find(filt_key("dim", sc.canvas, sc.id, l.id));
+			probe.set("dimFilter", df != cp_filt_.end() && df->second.filter != nullptr);
+			probe.set("dim", df != cp_filt_.end() && df->second.filter ? r4(fx::pass_get(df->second.filter, 0)) : 0.0);
+			probe.set("wrapped", l.fx != nullptr);
+			probe.set("sharedFilters", (int64_t)(l.src && l.src->src ? obs_source_filter_count(l.src->src) : 0));
 			probe.set("deviceAudio", campop_audio_layer(l)); // true: left alone, its sound is in the mix
 			return probe;
 		}
@@ -413,8 +569,30 @@ void Studio::campop_apply_locked(const campop::Sample &s, bool active, const std
 			// box centre. Scaling the bounds about that centre is the legacy scaled() about the layer centre.
 			const Base b = base_of(l.placement);
 			const double out = l.fx ? fx::outset(l.effects) : 0;
+			// D491 slide: towards the item's nearest canvas edge, to just off screen at slide 1. Farther than edge_gap
+			// of its width from every edge, it would cross other layers on the way: it grows from `from` instead.
+			double sx = k.sx, sy = k.sy, ox = 0, oy = 0;
+			if (k.slide > 0) {
+				const Canvas *cv = canvas(sc.canvas);
+				const double cw = cv ? cv->w : 1920, ch = cv ? cv->h : 1080;
+				const double hw = b.w / 2 + out, hh = b.h / 2 + out;
+				const double gl = b.cx - hw, gr = cw - (b.cx + hw), gt = b.cy - hh, gb = ch - (b.cy + hh);
+				const double g = std::min(std::min(gl, gr), std::min(gt, gb));
+				if (g <= k.edge_gap * b.w) {
+					if (g == gl)
+						ox = -(gl + 2 * hw) * k.slide;
+					else if (g == gr)
+						ox = (gr + 2 * hw) * k.slide;
+					else if (g == gt)
+						oy = -(gt + 2 * hh) * k.slide;
+					else
+						oy = (gb + 2 * hh) * k.slide;
+				} else {
+					sx = sy = k.grow_sx;
+				}
+			}
 			struct vec2 want;
-			vec2_set(&want, (float)((b.w + 2 * out) * k.sx), (float)((b.h + 2 * out) * k.sy));
+			vec2_set(&want, (float)((b.w + 2 * out) * sx), (float)((b.h + 2 * out) * sy));
 			struct vec2 cur;
 			obs_sceneitem_get_bounds(l.item, &cur);
 			// Size before visibility: an item that appears this frame appears at the step's size.
@@ -424,51 +602,88 @@ void Studio::campop_apply_locked(const campop::Sample &s, bool active, const std
 			// D491: the shake moves the centre, the flip tilts it; at rest both are the placement's own.
 			struct vec2 pos, wpos;
 			obs_sceneitem_get_pos(l.item, &pos);
-			vec2_set(&wpos, (float)(b.cx + k.dx * b.w), (float)(b.cy + k.dy * b.h));
+			vec2_set(&wpos, (float)(b.cx + k.dx * b.w + ox), (float)(b.cy + k.dy * b.h + oy));
 			if (std::fabs(pos.x - wpos.x) > 0.05f || std::fabs(pos.y - wpos.y) > 0.05f)
 				obs_sceneitem_set_pos(l.item, &wpos);
 			const float wrot = (float)(b.rot + k.rot);
 			if (std::fabs(obs_sceneitem_get_rot(l.item) - wrot) > 0.005f)
 				obs_sceneitem_set_rot(l.item, wrot);
-			const auto nf = cp_neon_.find(sc.id + "/" + l.id);
-			if (nf != cp_neon_.end() && nf->second.filter)
+			const auto nf = cp_filt_.find(filt_key("neon", sc.canvas, sc.id, l.id));
+			if (nf != cp_filt_.end() && nf->second.filter)
 				fx::pass_set(nf->second.filter, 0, (float)k.glow);
 			if (obs_sceneitem_visible(l.item) != show)
 				obs_sceneitem_set_visible(l.item, show);
 		}
+	// D491 b: the spotlight dims the game items (never the camera, never an overlay: those items have no dim filter)
+	const float dim = active && s.up ? (float)s.dim : 0.0f;
+	for (auto &kv : cp_filt_)
+		if (kv.second.dim && kv.second.filter)
+			fx::pass_set(kv.second.filter, 0, dim);
 }
 
 void Studio::campop_tick()
 {
 	const int64_t t = now_ms();
+	const bool alive = campop_alive(); // cp_dm_ is a leaf; asked before cp_m_ all the same
 	campop::Sample s;
-	bool active, record;
+	bool active, record, lost = false, back = false;
 	uint64_t gen;
 	std::vector<std::string> layers;
+	std::string vsrc;
 	{
 		std::lock_guard<std::mutex> lk(cp_m_);
 		if (!cp_.hooked)
 			return;
 		cp_.ticks++;
-		active = cp_.on && !cp_.always;
+		if (!alive) {
+			cp_.dead++;
+			if (cp_.tl.up(t))
+				cp_.tl.reset(); // nothing could end it: the camera shows at its base look and stays there
+		}
+		lost = cp_.alive && !alive && cp_.on && !cp_.always;
+		back = !cp_.alive && alive && cp_.on && !cp_.always;
+		cp_.alive = alive;
+		active = cp_.on && !cp_.always && alive;
 		s = cp_.tl.at(t);
 		gen = cp_.gen;
 		layers = cp_.layers;
+		if (active && s.up && s.fx == campop::BOUNCE)
+			vsrc = cp_.voice_src.empty() && cp_test_voice_.load() >= 0 ? std::string("test") : cp_.voice_src;
 		// D491: the punch's shake moves the picture in the hold too (a few hundred ms): those frames are traced as well
 		const bool changed = !cp_.last_set || cp_.last.up != s.up || cp_.last.phase != s.phase || cp_.last.step != s.step ||
 				     cp_.last.fx != s.fx || (s.fx == campop::PUNCH && std::fabs(cp_.last.dx - s.dx) > 1e-4);
 		record = changed && (s.up || cp_.last.up) && cp_.trace.size() < kCamPopTrace;
 	}
+	if (lost)
+		hlog::warn("campop: nothing can pop the camera now (no overlay child deciding): it shows as the scene says");
+	if (back)
+		hlog::info("campop: the overlay child decides camera pops again");
 	std::unique_lock<std::recursive_mutex> lk(m_, std::try_to_lock);
 	if (!lk.owns_lock()) { // a load or edit holds the model: this frame keeps the last picture, the next one catches up
 		std::lock_guard<std::mutex> cl(cp_m_);
 		cp_.busy++;
 		return;
 	}
+	float db = -INFINITY;
+	const double tv = cp_test_voice_.load();
+	const bool heard = !vsrc.empty() && (tv >= 0 || audio_peak_db(vsrc, db) == 1); // m_ is held (recursive): never busy
+	if (tv >= 0)
+		db = tv > 0 ? (float)(20.0 * std::log10(tv)) : -INFINITY;
 	{
 		std::lock_guard<std::mutex> cl(cp_m_);
 		if (cp_.gen != gen) // campop.set ran in between (it holds m_ while it changes the list): next frame
 			return;
+		// D491 b voice bounce: the mic meter's level, smoothed per tick (no level = falls back to rest)
+		if (!vsrc.empty()) {
+			const double lv = heard && std::isfinite(db) ? std::pow(10.0, (double)db / 20.0) : 0.0;
+			const campop::Bounce &b = cp_.tl.params().bounce;
+			const double dt = cp_.voice_t ? (double)(t - cp_.voice_t) : 0.0;
+			cp_.tl.apply_voice(s, cp_.voice.step(campop::voice_share(lv, b), dt, b.attack_ms, b.release_ms));
+			cp_.voice_t = t;
+		} else if (cp_.voice_t) {
+			cp_.voice = campop::Smooth{};
+			cp_.voice_t = 0;
+		}
 	}
 	campop_apply_locked(s, active, layers);
 	json::Value probe = record ? campop_probe_locked(layers) : json::Value(); // what the item holds for this frame
@@ -482,6 +697,10 @@ void Studio::campop_tick()
 		e.set("scale", std::round(s.scale * 10000.0) / 10000.0);
 		sample_json(e, s);
 		e.set("visible", s.up || !active);
+		// D491 review fix: the tick count and the busy count at this frame, so a gap in the trace says whether frames
+		// were not drawn (ticks barely moved) or the model lock was busy (busyTicks moved)
+		e.set("ticks", (int64_t)cp_.ticks);
+		e.set("busyTicks", (int64_t)cp_.busy);
 		if (!probe.is_null())
 			e.set("item", std::move(probe));
 		cp_.trace.push_back(std::move(e));
@@ -493,7 +712,7 @@ void Studio::campop_tick()
 void Studio::campop_neon_clear()
 {
 	std::lock_guard<std::recursive_mutex> ml(m_);
-	for (auto &kv : cp_neon_) {
+	for (auto &kv : cp_filt_) {
 		if (obs_source_t *par = kv.second.parent ? obs_weak_source_get_source(kv.second.parent) : nullptr) {
 			obs_source_filter_remove(par, kv.second.filter);
 			obs_source_release(par);
@@ -501,35 +720,82 @@ void Studio::campop_neon_clear()
 		obs_weak_source_release(kv.second.parent);
 		obs_source_release(kv.second.filter);
 	}
-	cp_neon_.clear();
+	cp_filt_.clear();
+}
+
+Studio::CamPopWant Studio::campop_want() const
+{
+	std::lock_guard<std::mutex> lk(cp_m_);
+	CamPopWant w;
+	const bool on = cp_.on && !cp_.always;
+	w.neon = on && std::find(cp_.fx_on.begin(), cp_.fx_on.end(), "neon") != cp_.fx_on.end();
+	w.spot = on && cp_.spot_on && !cp_.dim_layers.empty();
+	w.layers = cp_.layers;
+	w.dim_layers = cp_.dim_layers;
+	return w;
+}
+
+bool Studio::campop_neon_target(const Layer &l, const std::vector<model::Effect> &fx, const CamPopWant &w) const
+{
+	return w.neon && !l.placement.is_null() && has_layer(w.layers, l.id) && !campop_audio_layer(l) && !masked(fx);
+}
+
+bool Studio::campop_dim_target(const Scene &sc, const Layer &l, const CamPopWant &w) const
+{
+	if (!w.spot || l.placement.is_null() || !has_layer(w.dim_layers, l.id) || has_layer(w.layers, l.id))
+		return false;
+	// only in a scene that shows the camera: the spotlight is on the camera
+	return std::any_of(sc.layers.begin(), sc.layers.end(), [&](const Layer &x) { return has_layer(w.layers, x.id); });
 }
 
 void Studio::campop_neon_sync()
 {
 	std::lock_guard<std::recursive_mutex> ml(m_);
-	bool want;
-	std::vector<std::string> layers;
+	const CamPopWant w = campop_want();
 	uint32_t color;
 	double rim, glow;
 	{
 		std::lock_guard<std::mutex> lk(cp_m_);
-		want = cp_.on && !cp_.always && std::find(cp_.fx_on.begin(), cp_.fx_on.end(), "neon") != cp_.fx_on.end();
-		layers = cp_.layers;
 		color = cp_.neon_color;
 		rim = cp_.neon_rim;
 		glow = cp_.neon_glow;
 	}
-	std::map<std::string, obs_source_t *> targets; // key -> the item's source now (no reference)
-	if (want)
-		for (auto &sc : scenes_)
-			for (auto &l : sc.layers)
-				if (l.item && !l.placement.is_null() && has_layer(layers, l.id) && !campop_audio_layer(l))
-					targets[sc.id + "/" + l.id] = obs_sceneitem_get_source(l.item);
-	for (auto it = cp_neon_.begin(); it != cp_neon_.end();) { // gone, or on a source the item no longer shows
+	// 1. A target with no wrapper of its own gets one (the D260 stage-and-commit swap: no frame shows a half-done change).
+	// The filter then never reaches the shared source, so the other items of that source (the other canvas, another
+	// scene, a duplicate) never glow or dim. D491 review fix: before, the filter went on the shared source.
+	std::vector<Restage> todo;
+	for (auto &sc : scenes_)
+		for (auto &l : sc.layers)
+			if (l.item && !l.fx && l.src && l.src->src && (campop_neon_target(l, l.effects, w) || campop_dim_target(sc, l, w)))
+				todo.push_back({&sc, &l, l.effects, true});
+	if (!todo.empty()) {
+		try {
+			restage_items_locked(todo);
+			hlog::info("campop: %zu item(s) given a wrapper of their own (neon / spotlight)", todo.size());
+		} catch (const std::exception &e) {
+			hlog::warn("campop: no wrapper for the neon / spotlight filter (%s); those items get none", e.what());
+		}
+	}
+	// 2. The filters follow the targets.
+	struct Want {
+		obs_source_t *wrap; // no reference
+		bool dim;
+	};
+	std::map<std::string, Want> targets;
+	for (auto &sc : scenes_)
+		for (auto &l : sc.layers) {
+			if (!l.item || !l.fx)
+				continue;
+			if (campop_neon_target(l, l.effects, w))
+				targets[filt_key("neon", sc.canvas, sc.id, l.id)] = {l.fx, false};
+			if (campop_dim_target(sc, l, w))
+				targets[filt_key("dim", sc.canvas, sc.id, l.id)] = {l.fx, true};
+		}
+	for (auto it = cp_filt_.begin(); it != cp_filt_.end();) { // gone, or on a wrapper the item no longer shows
 		obs_source_t *par = it->second.parent ? obs_weak_source_get_source(it->second.parent) : nullptr;
 		const auto t = targets.find(it->first);
-		const bool keep = par && t != targets.end() && t->second == par && obs_filter_get_parent(it->second.filter) == par;
-		if (keep) {
+		const bool keep = par && t != targets.end() && t->second.wrap == par && obs_filter_get_parent(it->second.filter) == par;
+		if (keep && !it->second.dim) {
 			obs_data_t *st = obs_source_get_settings(it->second.filter);
 			obs_data_set_int(st, "color", color);
 			obs_data_set_double(st, "p1", rim);
@@ -537,7 +803,7 @@ void Studio::campop_neon_sync()
 			obs_data_set_double(st, "p0", fx::pass_get(it->second.filter, 0)); // the tick's strength, kept: no dip
 			obs_source_update(it->second.filter, st);
 			obs_data_release(st);
-		} else if (par && obs_filter_get_parent(it->second.filter) == par) {
+		} else if (!keep && par && obs_filter_get_parent(it->second.filter) == par) {
 			obs_source_filter_remove(par, it->second.filter);
 		}
 		if (par)
@@ -548,24 +814,32 @@ void Studio::campop_neon_sync()
 		}
 		obs_weak_source_release(it->second.parent);
 		obs_source_release(it->second.filter);
-		it = cp_neon_.erase(it);
+		it = cp_filt_.erase(it);
 	}
 	for (auto &t : targets) {
-		if (cp_neon_.count(t.first) || !t.second)
+		if (cp_filt_.count(t.first) || !t.second.wrap)
 			continue;
 		obs_data_t *st = obs_data_create();
-		obs_data_set_string(st, "kind", "neon");
+		obs_data_set_string(st, "kind", t.second.dim ? "dim" : "neon");
 		obs_data_set_double(st, "p0", 0.0);
-		obs_data_set_double(st, "p1", rim);
-		obs_data_set_double(st, "p2", glow);
-		obs_data_set_int(st, "color", color);
-		obs_source_t *f = obs_source_create_private("ujw_pass", ("ujw:campop:neon:" + t.first).c_str(), st);
+		if (!t.second.dim) {
+			obs_data_set_double(st, "p1", rim);
+			obs_data_set_double(st, "p2", glow);
+			obs_data_set_int(st, "color", color);
+		}
+		obs_source_t *f = obs_source_create_private("ujw_pass", ("ujw:campop:" + t.first).c_str(), st);
 		obs_data_release(st);
 		if (!f) {
-			hlog::warn("campop: neon glow not available on %s", t.first.c_str());
+			hlog::warn("campop: %s filter not available", t.first.c_str());
 			continue;
 		}
-		obs_source_filter_add(t.second, f);
-		cp_neon_[t.first] = {f, obs_source_get_weak_source(t.second)};
+		obs_source_filter_add(t.second.wrap, f);
+		if (!t.second.dim) { // drawn before a shadow or glow effect: the rim sits on the box edge, not on the shadow's
+			FirstShadow fs{t.second.wrap};
+			obs_source_enum_filters(t.second.wrap, find_shadow, &fs);
+			if (fs.at >= 0)
+				obs_source_filter_set_index(t.second.wrap, f, (size_t)fs.at);
+		}
+		cp_filt_[t.first] = {f, obs_source_get_weak_source(t.second.wrap), t.second.dim};
 	}
 }

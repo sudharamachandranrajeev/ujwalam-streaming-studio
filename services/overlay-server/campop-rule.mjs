@@ -15,6 +15,10 @@
 // voice | chatMessage | chatBurst | random (the studio switches, data/flags.json campop-*). spikeLevel() may give the
 // voice threshold the user set with "Set from my voice" (null = rules.campop.voice.spikeLevel).
 // The rule never reads chat text: it counts messages only.
+// D491 b spotlight (kind 'spotlight', flag campop-fx-spotlight): a big moment pops with source campop-spotlight-<why>,
+// and the host then dims the game while the camera is up (app/host/src/campop.h; at most one per cooldown, kept by the
+// host). Big moments: a hype chat burst (rules.campop.effects.spotlight.chatBurst: messages inside windowSec, its own window,
+// emptied when it fires) and onHype('kill') (the host's live clipper saved a kill chain).
 //
 // Mic level: the host feeds onMicLevel() every 50 ms with the libobs meter peak (10^(dB/20), 0..1) of the project audio
 // source named in rules.campop.voice.audioSource (app/host/src/overlay.h, op "mic" in app/host/overlay/child.mjs).
@@ -22,12 +26,13 @@
 // device peak; "Set from my voice" measures on the same meter the trigger reads. Without a host feed the voice trigger
 // never fires.
 
-export const TRIGGER_KINDS = Object.freeze(['voice', 'chatMessage', 'chatBurst', 'random']);
+export const TRIGGER_KINDS = Object.freeze(['voice', 'chatMessage', 'chatBurst', 'random', 'spotlight']);
 
 export function createCamPopRule({ config, fire, now = Date.now, rng = Math.random, setInterval: si = setInterval, clearInterval: ci = clearInterval, enabled = () => true, spikeLevel = () => null }) {
   if (typeof fire !== 'function') throw new TypeError('fire must be a function');
   let c = config;
   const chatTimes = [];
+  const hypeTimes = [];
   let lastPopAt = -Infinity;
   let loudSince = 0;
   let timer = null;
@@ -61,6 +66,19 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
         chatTimes.length = 0; // one burst, one pop
         if (on('chatBurst')) maybePop('chat-burst');
       }
+      const hb = c.effects?.spotlight?.chatBurst;
+      if (hb) {
+        hypeTimes.push(t);
+        while (hypeTimes.length && t - hypeTimes[0] > hb.windowSec * 1000) hypeTimes.shift();
+        if (hypeTimes.length >= hb.messages) {
+          hypeTimes.length = 0;
+          if (on('spotlight')) maybePop('spotlight-chat');
+        }
+      }
+    },
+    /** D491 b: a big moment the host saw ('kill': a saved kill chain). Pops with the spotlight when its switch is on. */
+    onHype(kind) {
+      if (kind === 'kill' && c.effects?.spotlight && on('spotlight')) maybePop('spotlight-kill');
     },
     /** One mic level reading (0..1). Call at the meter rate (legacy polled every 50 ms). */
     onMicLevel(lv) {

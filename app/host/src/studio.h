@@ -169,10 +169,17 @@ public:
 
 	// ---- camera pop (D487, campop.h) ----
 	// campop.set: {on, alwaysVisible, layers: [project layer ids], motion?: {fromScale, steps, inMs, outMs}, key?,
-	//   fx?: {enabled: ["grow"|"punch"|"flip"|"neon"], seed?, weights?: {name: w}, punch?: {...}, flip?: {...},
-	//   neon?: {color: 0xRRGGBB, rimPct, glowPct}}} (D491; campop.h). Each new pop picks one of the enabled effects.
-	//   neon puts a ujw_pass "neon" filter on each target item's source here (never on the tick); the tick only sets
-	//   its strength, 0 at rest (the filter then draws nothing).
+	//   fx?: {enabled: ["grow"|"punch"|"flip"|"neon"|"bounce"|"squash"|"slide"|"spotlight"], seed?, weights?: {name: w},
+	//   punch?, flip?, neon?: {color: 0xRRGGBB, rimPct, glowPct}, bounce?: {..., audioSource}, squash?, slide?,
+	//   spotlight?: {dim, inMs, outMs, cooldownMs, dimLayers: [game layer ids]}}} (D491; campop.h). Each new pop picks one
+	//   of the enabled effects (spotlight is never picked: its own trigger adds it to a pop). on:false is applied even
+	//   when the rest of the call is refused (D491 review fix: an "off" is never lost).
+	//   neon and the spotlight dim are ujw_pass filters ("neon" on each camera item, "dim" on each game item of a scene
+	//   with a camera item) on the item's OWN wrapper (ujw_effects_wrap; one is made with the stage-and-commit swap when
+	//   the layer has none), never on the shared source: other items of that source (the other canvas, another scene, a
+	//   duplicate) are never touched. Added here, never on the tick; the tick only sets their strength, 0 at rest (the
+	//   filter then draws nothing). A camera with a mask effect (circle, rounded, image, gradient, corner pin, blinds)
+	//   gets no neon (the glow follows the rectangle); with a shadow or glow the neon goes before it, on the box edge.
 	// While on and not alwaysVisible, every item of those layers (every scene, every canvas) is hidden at rest and
 	// shown, grown, held, shrunk and hidden again by the pop timeline; the model's own visibility (the eye) is kept and
 	// a layer the user hid stays hidden. Off or alwaysVisible: the layers show as the model says, at full size. The
@@ -188,6 +195,14 @@ public:
 	// evidence against the legacy step times).
 	// probe_layer: with_trace, the item of this layer is read back instead of the first target (tests).
 	json::Value campop_status(bool with_trace, const std::string &probe_layer = std::string()) const;
+	// D491 review fix: the host's own fail-safe. fn returns true while something can decide pops (Overlay::campop_decider,
+	// lock-free: it is asked once per frame). No fn (no overlay child) = nothing can. While nothing can, the camera
+	// shows at its base look and a pop that was up ends, whatever campop.set said: a closed launcher or a dead overlay
+	// child never leaves the camera hidden. campop_test_decider: tests only (-1 = no override, 0 dead, 1 alive).
+	void campop_set_decider(std::function<bool()> fn);
+	void campop_test_decider(int alive) { cp_test_alive_ = alive < 0 ? -1 : alive ? 1 : 0; }
+	// Tests only: the voice bounce reads this mic level (0..1 linear peak) instead of the meter; < 0 = the meter again.
+	void campop_test_voice(double level) { cp_test_voice_ = level; }
 
 	// Latest meter peak (dBFS; -inf when silent or muted) of the source bound to project audio source `audio_id`
 	// (a device global or a layer's audio). Never blocks: 1 found, 0 no such source, -1 the model is busy (another
@@ -386,17 +401,51 @@ private:
 		std::vector<std::string> fx_on; // D491: the effects switched on (names), for the status
 		uint32_t neon_color = 0x83a1dc; // D491 neon: 0xRRGGBB, rim and glow in % of the shorter side
 		double neon_rim = 1.2, neon_glow = 4.0;
+		bool spot_on = false;            // D491 b: the spotlight switch
+		std::vector<std::string> dim_layers; // the game layers the spotlight dims
+		uint64_t spots = 0, dead = 0;    // spotlights started; ticks with no decider alive
+		std::string voice_src;           // bounce: the project audio source id of the mic
+		campop::Smooth voice;            // bounce: the smoothed voice share
+		int64_t voice_t = 0;             // bounce: last tick that stepped it
+		bool alive = true;               // the decider was alive on the last tick
 	};
-	// D491 neon filters, under m_ (the tick sets their strength with m_ held). key = scene id + "/" + layer id.
-	struct CamPopNeon {
+	// D491 filters (neon on camera items, dim on game items), under m_ (the tick sets their strength with m_ held).
+	// key = kind ":" canvas "/" scene id "/" layer id (a scene id repeats on H and V).
+	struct CamPopFilter {
 		obs_source_t *filter = nullptr;      // our reference
-		obs_weak_source_t *parent = nullptr; // the item's source it was added to
+		obs_weak_source_t *parent = nullptr; // the item's own wrapper it was added to
+		bool dim = false;
 	};
-	std::map<std::string, CamPopNeon> cp_neon_;
-	// Never on the graphics thread (takes m_): a neon filter on each target item's source while neon is on, none
-	// otherwise (after campop.set, a project load and an effects swap, which replace the item's source). clear: all.
+	std::map<std::string, CamPopFilter> cp_filt_;
+	struct CamPopWant {
+		bool neon = false, spot = false;
+		std::vector<std::string> layers, dim_layers;
+	};
+	CamPopWant campop_want() const; // cp_m_
+	bool campop_neon_target(const Layer &l, const std::vector<model::Effect> &fx, const CamPopWant &w) const;
+	bool campop_dim_target(const Scene &sc, const Layer &l, const CamPopWant &w) const;
+	// Never on the graphics thread (takes m_): the wrappers and filters above follow the switches and the layer lists
+	// (after campop.set, a project load, a layer add or remove and an effects swap). A layer that needs a wrapper and
+	// has none gets one (restage_items_locked); a wrapper made for the camera pop stays until the next load (it only
+	// draws its source). clear: every filter.
 	void campop_neon_sync();
 	void campop_neon_clear();
+	// The stage-and-commit item swap of layer_set_effects (D260), for any list of layers: each gets a new item over a
+	// new wrapper with `effects` (or none: wrap false and no effects), placed and hidden, then swapped in, in one scene
+	// update per scene. Throws before the commit (nothing visible changed); the commit cannot fail.
+	struct Restage {
+		Scene *s;
+		Layer *l;
+		std::vector<model::Effect> effects;
+		bool wrap;
+	};
+	void restage_items_locked(std::vector<Restage> &todo);
+	mutable std::mutex cp_dm_; // the decider fn only; a leaf (the fn reads an atomic)
+	std::function<bool()> cp_decider_;
+	std::atomic<int> cp_test_alive_{-1};
+	std::atomic<double> cp_test_voice_{-1.0};
+	bool campop_alive() const;
+	json::Value campop_set_checked(const json::Value &p); // campop_set without its "off is never lost" catch
 	static constexpr size_t kCamPopTrace = 64;
 	mutable std::mutex cp_m_; // CamPop only; taken alone or inside m_, never the other way (the tick only tries m_)
 	CamPop cp_;

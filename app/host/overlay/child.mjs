@@ -21,6 +21,8 @@
 //                                                        -> D487: the voice threshold the user set ("Set from my voice")
 //                                                           and the camera rectangle per canvas (Cam-Pop Frame page).
 //                                                           Fire-and-forget like "mic"; malformed parts are dropped.
+//     {"op":"hype","kind":"kill"}                       -> D491 b: rule.onHype(kind) (the spotlight: the live clipper saved
+//                                                           a kill chain). Fire-and-forget like "mic".
 //   stdin closed (host gone or stopping) -> the servers stop and the process exits 0.
 // No new port: only the parent can fire effects. Logs go to stderr (the host copies them, truncated, to its log).
 //   node app/host/overlay/child.mjs --root <legacy dir> [--port 0] [--feed-port 0] [--events-url http://127.0.0.1:<p>/events]
@@ -129,6 +131,7 @@ rl.on('line', (line) => {
   if (!isPlain(m)) return;
   if (m.op === 'mic') { onMic(m); return; } // fire-and-forget: never a reply
   if (m.op === 'campop') { try { server.setCamPopInfo(m); } catch (e) { warn(`campop: ${e?.message ?? e}`); } return; } // D487, no reply
+  if (m.op === 'hype') { if (m.kind === 'kill') { try { server.rule?.onHype('kill'); } catch (e) { warn(`campop: ${e?.message ?? e}`); } } return; } // D491 b, no reply
   if (!Number.isInteger(m.id)) return;
   try {
     if (m.op === 'effect') {

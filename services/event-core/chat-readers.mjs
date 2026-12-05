@@ -4,6 +4,8 @@
 // together. On the 2026-11-28 stream that connection never came up and nothing said so: the connector retried a refused
 // address in silence. These lines make each reader's state visible in the launcher log. Codes and addresses only,
 // never chat text.
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 
 export const SB_PLATFORMS = Object.freeze(['youtube', 'twitch', 'kick']);
 export const PLATFORM_LABELS = Object.freeze({ youtube: 'YouTube', twitch: 'Twitch', kick: 'Kick', facebook: 'Facebook' });
@@ -37,6 +39,28 @@ export function readerNoteLines(code, url) {
     return [`[chat] Streamer.bot not reachable at ${where}: YouTube, Twitch and Kick chat is not read. Start Streamer.bot and turn on its WebSocket server; Ujwalam keeps trying.`];
   }
   return null;
+}
+
+/**
+ * D491 review fix: the chat platforms set up in Ujwalam, so the connector warns only about those. Read from the
+ * studio's <dataDir>/stream-setup.json (services/studio-ui/stream-setup.mjs): the enabled outputs' platforms. Cached by
+ * the file's modified time. null (warn about every platform) when there is no file or it cannot be read.
+ */
+export function setupPlatforms(dataDir) {
+  const file = path.join(dataDir, 'stream-setup.json');
+  let seen = null;
+  let value = null;
+  return () => {
+    let m;
+    try { m = statSync(file).mtimeMs; } catch { seen = null; value = null; return null; }
+    if (m === seen) return value;
+    seen = m;
+    try {
+      const outs = JSON.parse(readFileSync(file, 'utf8'))?.outputs;
+      value = Array.isArray(outs) ? [...new Set(outs.filter((o) => o?.enabled !== false && SB_PLATFORMS.includes(o?.platform)).map((o) => o.platform))] : null;
+    } catch { value = null; }
+    return value;
+  };
 }
 
 /** The connector's onNote for the services: plain lines where there are some, the code otherwise. */

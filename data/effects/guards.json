@@ -143,11 +143,31 @@
         },
         "neon": {
           "color": "#83a1dc", "colorToken": "--hud-cyan", "rimPct": 1.2, "glowPct": 4,
-          "source": "D491 (user 2026-12-05: neon frame + glow). Colour = brand token --hud-cyan (legacy/brand/tokens.css). Rim 1.2 % and glow reach 4 % of the camera's shorter side, drawn inside its frame (no outset, no layout change). Strength rises once over the grow's inMs and falls once over its outMs: 2 brightness changes per 5 s pop, under the 3 flashes a second rule; not yet measured with tools/fx-test.mjs",
+          "source": "D491 (user 2026-12-05: neon frame + glow). Colour = brand token --hud-cyan (legacy/brand/tokens.css). Rim 1.2 % and glow reach 4 % of the camera's shorter side, drawn inside its frame (no outset, no layout change). Strength rises once over the grow's inMs and falls once over its outMs: 2 brightness changes per 5 s pop, under the 3 flashes a second rule. Measured 2026-12-05 with tools/fx-test.mjs --campop neon (host render, H and V, 270 frames at 30 fps each, a green camera on a light game layer): 0 flashes/s, 0 transitions (data/effects/flash-measurements.json campop-neon)",
           "status": "unverified"
         },
-        "weights": { "grow": 1, "punch": 1, "flip": 1, "neon": 1 },
-        "weightsSource": "D491: equal weights; the host picks one of the switched-on effects for each new pop (seeded RNG, never the same one twice in a row while another is on; data/flags.json campop-fx-*)"
+        "bounce": {
+          "maxPct": 4, "liftPct": 1.5, "floor": 0.02, "ceil": 0.3, "attackMs": 70, "releaseMs": 240,
+          "source": "D491 b (user 2026-12-05: voice bounce). Own values: the grow motion in and out; while up the size follows the mic meter (rules.campop.voice.audioSource, the level the voice trigger reads) mapped from 0.02..0.3 to 0..1, smoothed with a 70 ms rise and a 240 ms fall so it never jitters, up to 4 % bigger (2 % past each side) and lifted up to 1.5 % of its height: 3.5 % past the camera at most, inside the 18 % regionPad. Sizes and positions only, no brightness change. The 0.02..0.3 range is UNVERIFIED on the real mic (the same post-fader meter note as voice.spikeLevel)",
+          "status": "unverified"
+        },
+        "squash": {
+          "inMs": 480, "outMs": 280, "wobbleMs": 240, "amount": 0.16,
+          "source": "D491 b (user 2026-12-05: squash and stretch). Own values: in 480 ms (entrance < 600 ms) the size comes up from fromScale while the box is squashed 16 % wide, then stretched tall, the swing dying out as (1 - q)^2 with a 240 ms period, so it lands still; out 280 ms (exit < 400 ms) a plain shrink. At most 8 % past each side, inside the 18 % regionPad. Sizes only, no brightness change",
+          "status": "unverified"
+        },
+        "slide": {
+          "inMs": 420, "outMs": 320, "maxGapPct": 18,
+          "source": "D491 b (user 2026-12-05: slide-in). Own values: in 420 ms (entrance < 600 ms, ease-out cubic) from just off screen at the camera's nearest canvas edge, out 320 ms (exit < 400 ms, ease-in quadratic) the same way. Only a camera at most 18 % of its width from that edge slides (the on-screen path then stays inside the 18 % regionPad and crosses no other layer); a camera farther in grows from fromScale instead. Positions only, no brightness change",
+          "status": "unverified"
+        },
+        "spotlight": {
+          "dim": 0.4, "inMs": 450, "outMs": 350, "cooldownMs": 120000, "chatBurst": {"messages": 10, "windowSec": 10},
+          "source": "D491 b (user 2026-12-05: spotlight reaction). PROPOSED, not approved: the trigger window (10 chat messages in 10 s, twice the legacy chatBurst) and the 2 minute cooldown are own values and need the user's yes (AGENTS.md: event windows are approved by the user). The kill trigger is the live clipper's saved kill chain (live_chain.py rules, already in use). The game layer only (dimLayers from the project: capture-card layers) is darkened by 40 % with a 450 ms smoothstep fade in (entrance < 600 ms) and a 350 ms fade out (exit < 400 ms) before the pop ends: one fade down and one up per pop, at most one flash. Measured 2026-12-05 with tools/fx-test.mjs --campop spotlight (host render, H and V, 270 frames at 30 fps each, a light game layer, the worst case for a dim): 0.5 flashes/s, 1 transition in the worst 1 s window (the fade down; the fade up is 4 s later), limit 3 (data/effects/flash-measurements.json campop-spotlight); overlays and alerts are separate items above it and are never dimmed; dimLayers also takes capture layers on another video device than the camera's when the project has no capture card (Meld imports file every video device as a camera)",
+          "status": "unverified"
+        },
+        "weights": { "grow": 1, "punch": 1, "flip": 1, "neon": 1, "bounce": 1, "squash": 1, "slide": 1 },
+        "weightsSource": "D491: equal weights; the host picks one of the switched-on effects for each new pop (seeded RNG, never the same one twice in a row while another is on; data/flags.json campop-fx-*). The spotlight is never picked: its own trigger adds it to a pop"
       }
     }
   }

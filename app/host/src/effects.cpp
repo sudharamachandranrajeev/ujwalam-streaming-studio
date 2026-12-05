@@ -985,9 +985,9 @@ const char *blinds_name(void *)
 // seed (p.w, from the filter's name). Each kind's shader compiles once per process (shared_effect), so changing effects
 // while live does not stall the graphics thread on a shader compile after the first use of a kind.
 
-enum PassKind { K_VIGNETTE, K_GRAIN, K_PIXELATE, K_POSTERIZE, K_FLIP, K_OPACITY, K_GRADIENT, K_SHAPE, K_CHROMATIC, K_NEON, K_COUNT };
+enum PassKind { K_VIGNETTE, K_GRAIN, K_PIXELATE, K_POSTERIZE, K_FLIP, K_OPACITY, K_GRADIENT, K_SHAPE, K_CHROMATIC, K_NEON, K_DIM, K_COUNT };
 const char *const PASS_KINDS[K_COUNT] = {"vignette", "grain", "pixelate", "posterize", "flip", "opacity", "gradient", "shape",
-					 "chromatic", "neon"}; // neon: D491 camera pop glow (studio_campop.cpp), never a layer effect
+					 "chromatic", "neon", "dim"}; // neon, dim: D491 camera pop glow and spotlight (studio_campop.cpp), never layer effects
 
 gs_effect_t *shared_effect(int kind)
 {
@@ -996,11 +996,11 @@ gs_effect_t *shared_effect(int kind)
 	static bool tried[K_COUNT] = {};
 	static const char *const src[K_COUNT] = {ujw_vignette_effect, ujw_grain_effect, ujw_pixelate_effect, ujw_posterize_effect,
 						 ujw_flip_effect, ujw_opacity_effect, ujw_gradient_mask_effect, ujw_shape_mask_effect,
-						 ujw_chromatic_effect, ujw_neon_effect};
+						 ujw_chromatic_effect, ujw_neon_effect, ujw_dim_effect};
 	static const char *const file[K_COUNT] = {"ujw_vignette.effect", "ujw_grain.effect", "ujw_pixelate.effect",
 						  "ujw_posterize.effect", "ujw_flip.effect", "ujw_opacity.effect",
 						  "ujw_gradient_mask.effect", "ujw_shape_mask.effect", "ujw_chromatic.effect",
-						  "ujw_neon.effect"};
+						  "ujw_neon.effect", "ujw_dim.effect"};
 	if (kind < 0 || kind >= K_COUNT)
 		return nullptr;
 	std::lock_guard<std::mutex> g(lock);
@@ -1070,7 +1070,7 @@ void pass_render(void *data, gs_effect_t *)
 	auto *t = static_cast<Pass *>(data);
 	obs_source_t *target = obs_filter_get_target(t->ctx);
 	const uint32_t w = target ? obs_source_get_base_width(target) : 0, h = target ? obs_source_get_base_height(target) : 0;
-	if (!t->effect || !w || !h || (t->kind == K_NEON && t->p[0] <= 0.001f)) { // neon at rest draws nothing
+	if (!t->effect || !w || !h || ((t->kind == K_NEON || t->kind == K_DIM) && t->p[0] <= 0.001f)) { // at rest: nothing
 		obs_source_skip_video_filter(t->ctx);
 		return;
 	}

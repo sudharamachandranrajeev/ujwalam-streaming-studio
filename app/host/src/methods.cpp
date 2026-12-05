@@ -831,12 +831,39 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 			throw Error(rpc::UNAVAILABLE, "the overlay server (mic feed) is not running");
 		return a.overlay->voice_levels((uint32_t)q.int_or("ms", 10000, 1000, 30000));
 	});
-	// campop.testTrigger {phase?, durationMs?}: a pop as if the overlay child admitted one. --test-hooks only.
+	// campop.testTrigger {phase?, durationMs?, source?}: a pop as if the overlay child admitted one (source e.g.
+	// campop-spotlight-kill for the spotlight). --test-hooks only.
 	add("campop.testTrigger", [&a](const json::Value &p) {
-		Params q(p, {"phase", "durationMs"});
+		Params q(p, {"phase", "durationMs", "source"});
 		if (!a.test_hooks)
 			throw Error(rpc::FORBIDDEN, "campop.testTrigger needs a host started with --test-hooks");
-		return a.studio->campop_trigger(q.str_or("phase", "start", 16), (uint32_t)q.int_or("durationMs", 5000, 1, 600000), "test");
+		return a.studio->campop_trigger(q.str_or("phase", "start", 16), (uint32_t)q.int_or("durationMs", 5000, 1, 600000),
+						q.str_or("source", "test", 48));
+	});
+	// campop.testDecider {alive: true|false|null}: overrides whether a decider is alive (null: the overlay child's real
+	// answer again). Tests without an overlay child need alive true, or the fail-safe keeps the camera shown.
+	// --test-hooks only.
+	add("campop.testDecider", [&a](const json::Value &p) {
+		Params q(p, {"alive"});
+		if (!a.test_hooks)
+			throw Error(rpc::FORBIDDEN, "campop.testDecider needs a host started with --test-hooks");
+		const json::Value *v = p.find("alive");
+		if (!v || !(v->is_null() || v->is_bool()))
+			throw Error(rpc::INVALID_PARAMS, "alive: true, false or null");
+		a.studio->campop_test_decider(v->is_null() ? -1 : v->as_bool() ? 1 : 0);
+		return a.studio->campop_status(false);
+	});
+	// campop.testVoice {level: 0..1 | null}: the voice bounce hears this mic level (linear peak) instead of the meter
+	// (null: the meter again). --test-hooks only.
+	add("campop.testVoice", [&a](const json::Value &p) {
+		Params q(p, {"level"});
+		if (!a.test_hooks)
+			throw Error(rpc::FORBIDDEN, "campop.testVoice needs a host started with --test-hooks");
+		const json::Value *v = p.find("level");
+		if (!v || !(v->is_null() || v->is_number()) || (v->is_number() && !(v->as_double() >= 0 && v->as_double() <= 1)))
+			throw Error(rpc::INVALID_PARAMS, "level: 0..1 or null");
+		a.studio->campop_test_voice(v->is_null() ? -1.0 : v->as_double());
+		return json::Value(true);
 	});
 	// music.testPreviewDelay {ms}: the next Listen opens its file this much later. --test-hooks only.
 	add("music.testPreviewDelay", [&a](const json::Value &p) {
@@ -1409,7 +1436,10 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 				throw Error(rpc::FORBIDDEN, "the markers role writes chat or audio markers only");
 			if (role == rpc::Role::Clips && source != "clip")
 				throw Error(rpc::FORBIDDEN, "the clips role writes clip markers only");
-			return a.moments->marker_add(source, q.str_or("note", "", 500));
+			json::Value r = a.moments->marker_add(source, q.str_or("note", "", 500));
+			if (source == "clip" && a.overlay) // D491 b: the live clipper saved a kill chain: a spotlight moment
+				a.overlay->campop_hype("kill");
+			return r;
 		};
 		m["marker.add"] = std::move(x);
 	}

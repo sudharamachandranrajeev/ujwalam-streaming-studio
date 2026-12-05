@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -547,4 +547,27 @@ test('D491: an answer without platform lists (an older Streamer.bot) notes nothi
     assert.deepEqual(r.sb.stats().platforms, {});
     assert.equal(r.sb.state(), 'connected');
   } finally { r.sb.stop(); await mock.close(); }
+});
+
+// D491 review fix: only the platforms set up in Ujwalam (enabled outputs in <dataDir>/stream-setup.json) are warned about.
+test('D491: a platform that is not set up in Ujwalam is tracked but never warned about', async () => {
+  const mock = await startMockStreamerbot();
+  mock.setPlatforms({ connected: ['youtube'], disconnected: ['twitch', 'kick'] });
+  const r = rig(mock, { platformCheckMs: 100, wantedPlatforms: () => ['youtube', 'twitch'] });
+  try {
+    r.sb.start(); await waitFor(() => connected(r));
+    await waitFor(() => r.notes.includes('platform-off:twitch'), 3000, 'twitch off noted');
+    await waitFor(() => mock.broadcasterReads() >= 3, 3000, 'asked again');
+    assert.ok(!r.notes.includes('platform-off:kick'), 'kick is not set up: no warning');
+    assert.deepEqual(r.sb.stats().platforms, { youtube: true, twitch: false, kick: false });
+  } finally { r.sb.stop(); await mock.close(); }
+  const { setupPlatforms } = await import('../services/event-core/chat-readers.mjs');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ujw-sb-setup-'));
+  try {
+    const read = setupPlatforms(dir);
+    assert.equal(read(), null, 'no stream setup: every platform');
+    writeFileSync(path.join(dir, 'stream-setup.json'), JSON.stringify({ version: 1, outputs: [
+      { id: 'yt', platform: 'youtube', enabled: true }, { id: 'tw', platform: 'twitch', enabled: false }, { id: 'kick', platform: 'kick', enabled: true }, { id: 'fb', platform: 'facebook', enabled: true }] }));
+    assert.deepEqual(read(), ['youtube', 'kick']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

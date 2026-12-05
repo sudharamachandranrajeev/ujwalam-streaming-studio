@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ujwalam-host: ujw_dim (src/effects.cpp "ujw_pass" kind dim; D491 b camera pop spotlight). Embedded into the host exe
+// at build time (CMakeLists.txt generates ujw_effects.h). Direct3D 11 (libobs-d3d11) only.
+// Darkens the game layer while the camera is spotlit: rgb * (1 - p.x). p.x = the dim 0..0.8 (0 at rest: the filter is
+// skipped then). Alpha is kept. Only on the game item's own wrapper (studio_campop.cpp), never on an overlay.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 size;
+uniform float4 p;
+uniform float4 color;
+
+sampler_state clampSampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSDim(VertData v_in) : TARGET
+{
+	float4 rgba = image.Sample(clampSampler, v_in.uv);
+	rgba.rgb *= 1.0 - saturate(p.x);
+	return rgba;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDim(v_in);
+	}
+}

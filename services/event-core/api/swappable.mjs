@@ -30,7 +30,7 @@ import { buildVoiceCallout } from '../voice-callout.mjs';
 import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createEventCore } from '../index.mjs';
 import { createFixtureRecorder } from '../streamerbot/anonymise.mjs';
-import { readerNoteLogger } from '../chat-readers.mjs';
+import { readerNoteLogger, setupPlatforms } from '../chat-readers.mjs';
 import { checkUrl, createStreamerbotConnector, DEFAULT_URL } from '../streamerbot/connector.mjs';
 import { credentialProvider, DEFAULT_TARGET } from '../streamerbot/credential.mjs';
 import { chooseLanBind } from '../../common/lan-remote.mjs';
@@ -129,7 +129,7 @@ export async function startSwappableService(opts = {}) {
     let recorder = null;
     if (!opts.noFixtures && !opts.mock) { try { recorder = createFixtureRecorder({ dir: dataDir }); } catch { recorder = null; } }
     try { voice = opts.voice === false ? null : buildVoiceCallout({ core: facade, flags: activeOnly(opts.voice?.flags ?? createFlags({ dataDir })), log: out }); } catch (e) { out(`[serve] warn: voice callouts off (${String(e?.message ?? 'error').slice(0, 80)})`); voice = null; }
-    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, voiceSyncMs: opts.voice?.syncMs, onNote: readerNoteLogger(out, url) });
+    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, voiceSyncMs: opts.voice?.syncMs, wantedPlatforms: setupPlatforms(dataDir), onNote: readerNoteLogger(out, url) });
     sb.start();
   };
 

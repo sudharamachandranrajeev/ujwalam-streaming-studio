@@ -33,6 +33,10 @@
     "cam-pop-frame",
     "cam-pop-punch",
     "cam-pop-flip",
-    "cam-pop-neon"
+    "cam-pop-neon",
+    "cam-pop-bounce",
+    "cam-pop-squash",
+    "cam-pop-slide",
+    "cam-pop-spotlight"
   ]
 }

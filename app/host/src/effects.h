@@ -20,7 +20,8 @@
 //   ujw_pass             filter (D291): one shader pass picked by `kind`: vignette, grain, pixelate, posterize, flip
 //                        (mirror / flip), opacity (opacity and the blend effects), gradient (gradient fade mask), shape
 //                        (circle / rounded camera mask with a border ring), neon (D491: the camera pop's glowing
-//                        edge, studio_campop.cpp; skipped while its strength p0 is 0). Each shader compiles once per
+//                        edge, studio_campop.cpp; skipped while its strength p0 is 0), dim (D491 b: the spotlight's
+//                        darkening of the game layer, rgb * (1 - p0); skipped at 0). Each shader compiles once per
 //                        process.
 //   ujw_image_mask       filter (D291): alpha from an image file's luma or alpha, inverted on request, feathered
 //                        once with the blur's Gaussian when it loads.

@@ -87,6 +87,7 @@ const sizeOf = (data) => {
  *   backoff?, random?, setTimer?, clearTimer?, WebSocketImpl?, helloTimeoutMs?, authTimeoutMs?, actionTimeoutMs?,
  *   voice?: { handle(type, data) }                              // D489: voice-callout.mjs; adds the SpeechToText subscription
  *   platformCheckMs?                                            // D491: how often GetBroadcaster is asked (default 60 s)
+ *   wantedPlatforms?: () => string[] | null                     // D491 review: warn only about these (null = all)
  *   onNote?: (level, code) => void                              // codes only, never payload text
  * }
  */
@@ -118,6 +119,7 @@ export function createStreamerbotConnector(opts) {
   // GetBroadcaster after connect and every platformCheckMs; only the platform names of its connected/disconnected lists
   // are read (never account names), and a change is noted as platform-off:<p> / platform-on:<p>.
   const platformCheckMs = opts.platformCheckMs ?? 60000;
+  const wantedPlatforms = () => { try { const w = opts.wantedPlatforms?.(); return Array.isArray(w) ? w : null; } catch { return null; } };
   let platformTimer = null;
   let platformOn = {}; // platform -> true | false, as last reported on this socket
   let speechBusy = false;
@@ -315,12 +317,13 @@ export function createStreamerbotConnector(opts) {
   function notePlatforms(r) {
     const names = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()) : []);
     const on = names(r.connected), off = names(r.disconnected);
+    const wanted = wantedPlatforms(); // a platform not set up in Ujwalam is tracked (stats) but never warned about
     for (const p of CHAT_PLATFORMS) {
       const now = on.includes(p) ? true : off.includes(p) ? false : null;
       if (now === null) continue;
       const was = platformOn[p];
       platformOn[p] = now;
-      if (was === now) continue;
+      if (was === now || (wanted && !wanted.includes(p))) continue;
       if (!now) onNote('warn', `platform-off:${p}`);
       else if (was === false) onNote('info', `platform-on:${p}`);
     }

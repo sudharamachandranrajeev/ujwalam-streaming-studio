@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOverlayServer, OWN_OVERLAYS_DIR } from '../services/overlay-server/index.mjs';
 import { createStaticServer } from '../services/overlay-server/static.mjs';
-import { CAMPOP_FILE, camPopFx, camPopTargets, cameraChoices, createCamPop, FX_NAMES, levelsToThreshold, presetCamPopKeys, readCamPopFile } from '../services/studio-ui/campop.mjs';
+import { CAMPOP_FILE, camPopFx, camPopTargets, cameraChoices, createCamPop, FX_NAMES, gameLayers, levelsToThreshold, presetCamPopKeys, readCamPopFile } from '../services/studio-ui/campop.mjs';
 import { loadGuardConfig } from '../services/overlay-server/guards.mjs';
 import { validateRegistry } from '../tools/registry-validate.mjs';
 
@@ -337,7 +337,7 @@ test('registry: camera-pop function, cam-pop-rule and cam-pop-frame presets vali
   assert.deepEqual(rule.params, { fromScale, steps, inMs, outMs, anchor, effect: 'grow' }, 'preset = guards.json motion');
   assert.deepEqual(fn.params.defaults, rule.params);
   // D491: one preset per pop effect, each naming its effect, all similar to each other
-  for (const fx of ['punch', 'flip', 'neon']) {
+  for (const fx of FX_NAMES.filter((n) => n !== 'grow')) {
     const p = readJson(`registry/presets/cam-pop-${fx}.json`);
     assert.equal(p.function, 'camera-pop');
     assert.deepEqual(p.params, { ...rule.params, effect: fx });
@@ -346,10 +346,55 @@ test('registry: camera-pop function, cam-pop-rule and cam-pop-frame presets vali
   assert.deepEqual(fn.params.schema.properties.effect.enum, FX_NAMES);
   assert.equal(fn.durationMs, GUARDS.effects.campop.durationMs);
   assert.ok(fn.flashesPerSec <= 3);
-  assert.deepEqual(rule.similar, ['cam-pop-frame', 'cam-pop-punch', 'cam-pop-flip', 'cam-pop-neon']);
+  assert.deepEqual(rule.similar, ['cam-pop-frame', ...FX_NAMES.filter((n) => n !== 'grow').map((n) => `cam-pop-${n}`)]);
   assert.deepEqual(frame.similar, ['cam-pop-rule']);
   assert.equal(frame.params.page, 'ujwalam-campop-frame');
   assert.equal(frame.params.enterMs, F.ENTER_MS);
   assert.equal(frame.params.exitMs, F.EXIT_MS);
   assert.equal(frame.tags.flashes, 'none');
+});
+
+test('pop effects (D491 b): bounce, squash, slide and spotlight reach campop.set with the mic and the game layers', () => {
+  const E = GUARDS.rules.campop.effects;
+  const fx = camPopFx(E, (id) => id.startsWith('campop-fx-'), { audioSource: 'mic-1', dimLayers: ['game', 'bad id!', 'g2'] });
+  assert.deepEqual(fx.enabled, FX_NAMES);
+  const nums = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === 'number'));
+  assert.deepEqual(fx.bounce, { ...nums(E.bounce), audioSource: 'mic-1' });
+  assert.deepEqual(fx.squash, nums(E.squash));
+  assert.deepEqual(fx.slide, nums(E.slide));
+  assert.deepEqual(fx.spotlight, { dim: E.spotlight.dim, inMs: E.spotlight.inMs, outMs: E.spotlight.outMs, cooldownMs: E.spotlight.cooldownMs, dimLayers: ['game', 'g2'] });
+  assert.equal(camPopFx(E, () => true, { audioSource: '../x' }).bounce.audioSource, undefined, 'ids only');
+  for (const k of ['squash', 'slide', 'spotlight']) assert.ok(E[k].inMs < 600 && E[k].outMs < 400, `${k}: entrance < 600 ms, exit < 400 ms`);
+  for (const k of ['bounce', 'squash', 'slide', 'spotlight']) assert.ok(E[k].source && ['unverified', 'verified'].includes(E[k].status), k);
+  assert.ok(E.spotlight.dim > 0 && E.spotlight.dim <= 0.5, 'a gentle dim');
+});
+
+test('spotlight (D491 b): the game layers are capture-card layers and their duplicates; never the camera or an overlay', () => {
+  const doc = {
+    devices: [{ id: 'card', kind: 'capture-card' }, { id: 'web', kind: 'camera' }],
+    scenes: [{ id: 's', layers: [
+      { id: 'cam', type: 'capture', source: { device: 'web' } },
+      { id: 'game', type: 'capture', source: { device: 'card' } },
+      { id: 'game-v', type: 'duplicate', source: { layer: 'game' } },
+      { id: 'cam-v', type: 'duplicate', source: { layer: 'cam' } },
+      { id: 'alert', type: 'browser', source: {} },
+    ] }],
+  };
+  assert.deepEqual(gameLayers(doc, ['cam', 'cam-v']), ['game', 'game-v']);
+  // the Meld importer files every video device as 'camera': then any capture on another device than the camera's
+  const meld = { ...doc, devices: [{ id: 'card', kind: 'camera' }, { id: 'web', kind: 'camera' }] };
+  assert.deepEqual(gameLayers(meld, ['cam', 'cam-v']), ['game', 'game-v']);
+  assert.deepEqual(gameLayers(doc, ['game']), [], 'a game layer picked as the camera is never dimmed');
+  assert.deepEqual(gameLayers(null), []);
+});
+
+test('sync (D491 review): the master switch off is sent bare ({on:false}), so nothing else in the call can be refused', async () => {
+  const r = rig({ flags: ['campop-fx-punch'] });
+  try {
+    await r.cp.sync({ campop: { key: '' } });
+    const set = r.calls.filter((c) => c.method === 'campop.set');
+    assert.equal(set.length, 1);
+    assert.deepEqual(Object.keys(set[0].params).sort(), ['key', 'on']);
+    assert.equal(set[0].params.on, false);
+  } finally { r.done(); }
 });

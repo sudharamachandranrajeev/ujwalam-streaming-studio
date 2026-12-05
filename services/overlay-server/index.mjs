@@ -75,7 +75,7 @@ export const CHAT_EFFECTS_FLAG = 'chat-effects';
  *  master switch and "Camera always visible" decide whether the rule fires at all; one switch per trigger kind of
  *  services/overlay-server/campop-rule.mjs. Read on every decision, so a flip acts at once, also while live. Since
  *  D487 the cam-pop rule no longer follows chat-effects (D204). */
-export const CAMPOP_FLAGS = Object.freeze({ master: 'campop', alwaysVisible: 'campop-always-visible', voice: 'campop-voice', chatMessage: 'campop-chat-message', chatBurst: 'campop-chat-burst', random: 'campop-random' });
+export const CAMPOP_FLAGS = Object.freeze({ master: 'campop', alwaysVisible: 'campop-always-visible', voice: 'campop-voice', chatMessage: 'campop-chat-message', chatBurst: 'campop-chat-burst', random: 'campop-random', spotlight: 'campop-fx-spotlight' });
 export const CAMPOP_PATH_CANVASES = Object.freeze(['h', 'v']);
 
 /** What the host told the overlay child about the camera pop (op "campop"): the voice threshold the user set and the

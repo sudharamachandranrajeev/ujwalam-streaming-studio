@@ -86,6 +86,40 @@ describe('config as data', () => {
   });
 });
 
+describe('camera pop effects (D491 b and review)', () => {
+  test('every effect stays inside the region pad; a block that reaches past it is refused', () => {
+    const c = real();
+    const e = c.rules.campop.effects;
+    const pad = c.rules.campop.regionPad;
+    assert.ok((e.punch.overshoot - 1) / 2 + e.punch.shakePct / 100 <= pad, 'punch overshoot + shake');
+    assert.ok(e.bounce.maxPct / 200 + e.bounce.liftPct / 100 <= pad, 'bounce');
+    assert.ok(e.squash.amount / 2 <= pad, 'squash');
+    assert.ok(e.slide.maxGapPct / 100 <= pad, 'slide');
+    for (const mutate of [(x) => { x.rules.campop.effects.punch.overshoot = 1.25; x.rules.campop.effects.punch.shakePct = 6; },
+      (x) => { x.rules.campop.effects.bounce.maxPct = 10; x.rules.campop.effects.bounce.liftPct = 5; x.rules.campop.regionPad = 0.09; x.rules.campop.effects.slide.maxGapPct = 5; },
+      (x) => { x.rules.campop.effects.squash.amount = 0.4; x.rules.campop.regionPad = 0.1; },
+      (x) => { x.rules.campop.effects.slide.maxGapPct = 30; }]) {
+      const x = clone(real());
+      mutate(x);
+      assert.throws(() => validateGuardConfig(x), /reaches/, mutate.toString());
+    }
+  });
+
+  test('spotlight: entrance < 600 ms, exit < 400 ms, a cooldown, a chat burst window; bad values are refused', () => {
+    const s = real().rules.campop.effects.spotlight;
+    assert.ok(s.inMs < 600 && s.outMs < 400 && s.cooldownMs >= 10000);
+    assert.ok(s.chatBurst.messages >= 2 && s.chatBurst.windowSec >= 1);
+    assert.match(s.source, /PROPOSED/, 'the trigger window and cooldown wait for the user');
+    for (const mutate of [(x) => { x.spotlight.inMs = 600; }, (x) => { x.spotlight.outMs = 400; }, (x) => { x.spotlight.cooldownMs = 1000; },
+      (x) => { x.spotlight.chatBurst.messages = 1; }, (x) => { x.spotlight.chatBurst.windowSec = 0; }, (x) => { x.spotlight.dim = 0.9; },
+      (x) => { x.bounce.ceil = x.bounce.floor; }, (x) => { x.squash.inMs = 700; }, (x) => { x.slide.outMs = 450; }]) {
+      const c = clone(real());
+      mutate(c.rules.campop.effects);
+      assert.throws(() => validateGuardConfig(c), RangeError, mutate.toString());
+    }
+  });
+});
+
 describe('cooldown, busy, unknown', () => {
   test('a second play of the same effect is refused while it runs (busy), then during its cooldown counted from the END, then allowed', () => {
     const r = rig();
@@ -381,6 +415,30 @@ describe('cam-pop rule against the legacy capture', () => {
     const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok: true }; }, now: () => r.t, rng: () => seq[i++] });
     for (let k = 0; k < seq.length; k++) { r.adv(60_000); rule.tickRandom(); }
     assert.deepEqual(fired, ['campop-random', 'campop-random']);
+  });
+
+  test('spotlight (D491 b): a hype chat burst and a saved kill chain pop with campop-spotlight-*, only with its switch on', () => {
+    const r = rig();
+    const hb = r.config.rules.campop.effects.spotlight.chatBurst;
+    const run = (kinds) => {
+      const fired = [];
+      const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok: true }; }, now: () => r.t, enabled: (k) => kinds.includes(k) });
+      for (let i = 0; i < hb.messages - 1; i++) { r.adv(100); rule.onChat(); }
+      const before = fired.length;
+      r.adv(100); rule.onChat();
+      rule.onHype('kill');
+      rule.onHype('other');
+      return { fired, before };
+    };
+    const on = run(['spotlight']);
+    assert.equal(on.before, 0, 'not before the burst is full');
+    assert.deepEqual(on.fired, ['campop-spotlight-chat', 'campop-spotlight-kill']);
+    assert.deepEqual(run([]).fired, [], 'switch off: nothing');
+    // a burst spread wider than windowSec is not a burst
+    const fired = [];
+    const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok: true }; }, now: () => r.t, enabled: (k) => k === 'spotlight' });
+    for (let i = 0; i < hb.messages; i++) { r.adv(hb.windowSec * 1000 / (hb.messages - 1) + 50); rule.onChat(); }
+    assert.deepEqual(fired, []);
   });
 
   test('minGapSec is honoured after an admitted pop (legacy default 0 = none)', () => {
