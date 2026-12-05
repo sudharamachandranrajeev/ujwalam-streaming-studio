@@ -5,6 +5,8 @@
 // card (app/host/projects/test-card.project.json: test patterns and a tone; no device, no file, no network) at below-normal
 // priority, and records each rung to a file in <dataDir>/preset-check (deleted after the check). Nothing is sent to any
 // platform and the studio's own host is not touched. Run only while nothing streams or records (the routes check that).
+// D486 review: it re-checks at every stage (opts.busy: a stream or recording on the studio's host) and stops when Go live
+// is clicked (opts.signal): the second host is killed at once, so its encoders are free before the stream starts.
 import os from 'node:os';
 import path from 'node:path';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -24,7 +26,9 @@ export function judgeFile(p, rung, audio) {
   const v = p?.streams?.find((s) => s.type === 'video');
   const a = (p?.streams ?? []).filter((s) => s.type === 'audio');
   if (!v) return { ok: false, problems: ['no video in the test file'], measured: null };
-  const fps = v.avgFps || v.measuredFps;
+  // Frames actually written over the file's span. The FLV header rate (avgFps) is the canvas rate, so a 30 fps rung
+  // on a 60 fps canvas reads 60 there (real test encode, 2026-12-05); it is only the fallback for a one-frame file.
+  const fps = v.measuredFps || v.avgFps;
   const measured = { w: v.width, h: v.height, fps: Math.round(fps * 100) / 100, kbps: Math.round(v.measuredKbps), gopSec: v.gopSecMedian ?? null,
     audio: a.map((x) => ({ codec: x.codec, sampleRate: x.sampleRate, channels: x.channels })) };
   if (v.width !== rung.w || v.height !== rung.h) problems.push(`size ${v.width}x${v.height}, planned ${rung.w}x${rung.h}`);
@@ -40,9 +44,11 @@ export function judgeFile(p, rung, audio) {
 /**
  * Encodes every streaming rung of the setup's plan for `seconds` and judges the files.
  * -> { ran: false, why } | { ran: true, ok, rungs: [{ id, size, ok, problems, measured }] }
- * opts: { options, platforms, dataDir, seconds, launch, stop, probeFile, cfg } (launch/stop/probeFile/cfg: tests)
+ * opts: { options, platforms, dataDir, seconds, signal (AbortSignal: Go live), busy () -> Promise<bool> (something
+ *         streams or records on the studio's host), onEncoders (held: bool) (the second host may hold encoders),
+ *         launch, stop, probeFile, cfg (tests) }
  */
-export async function runPresetLoopback(setup, { options, platforms, dataDir, seconds = 10, launch = launchHost, stop = stopHost, probeFile = probe, cfg } = {}) {
+export async function runPresetLoopback(setup, { options, platforms, dataDir, seconds = 10, signal, busy, onEncoders = () => {}, launch = launchHost, stop = stopHost, probeFile = probe, cfg } = {}) {
   if (!existsSync(TEST_CARD)) return { ran: false, why: 'the test card is not in this build' };
   const card = JSON.parse(readFileSync(TEST_CARD, 'utf8'));
   const cv = (id) => card.canvases.find((c) => c.id === id);
@@ -60,11 +66,25 @@ export async function runPresetLoopback(setup, { options, platforms, dataDir, se
   mkdirSync(rec, { recursive: true });
   let c; let h = null; let cfgUsed;
   try { cfgUsed = cfg ?? resolveConfig({ dataDir: path.join(work, 'host-data') }); } catch { return { ran: false, why: 'no libobs host found' }; }
+  const STOPPED = 'stopped: a stream or recording started';
+  const kill = () => { try { h?.child?.kill(); } catch { /* gone */ } };
+  const onAbort = () => kill(); // Go live: the encoders go with the process, at once
+  signal?.addEventListener('abort', onAbort);
+  const check = async () => {
+    if (signal?.aborted) throw new Error(STOPPED);
+    let b = false;
+    try { b = busy ? await busy() : false; } catch { b = true; }
+    if (b || signal?.aborted) throw new Error(STOPPED);
+  };
   try {
+    await check();
     h = await launch({ cfg: cfgUsed, dataDir: path.join(work, 'host-data'), project: TEST_CARD, extraArgs: ['--headless', '--recordings', rec], env: { UJWALAM_HEADLESS: '1' }, timeoutMs: 60000 });
     try { os.setPriority(h.child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* keeps its priority */ }
     c = h.client;
+    await check();
     await c.call('outputs.configure', params);
+    await check();
+    onEncoders(true);
     await c.call('outputs.start', {});
     const ids = sinks.map((s) => s.id);
     const state = async () => new Map((await c.call('outputs.status')).sinks.map((s) => [s.id, s]));
@@ -72,8 +92,9 @@ export async function runPresetLoopback(setup, { options, platforms, dataDir, se
       const st = await state();
       if (ids.every((id) => st.get(id)?.state === 'live')) break;
       if (ids.some((id) => st.get(id)?.state === 'failed') || Date.now() - t > 20000) throw new Error('the test encode did not start');
+      await check();
     }
-    await sleep(seconds * 1000);
+    for (let t = Date.now(); Date.now() - t < seconds * 1000; await sleep(500)) await check();
     await c.call('outputs.stop', {});
     let st;
     for (let t = Date.now(); Date.now() - t < 15000; await sleep(250)) {
@@ -91,10 +112,13 @@ export async function runPresetLoopback(setup, { options, platforms, dataDir, se
     }
     return { ran: true, ok: rungs.every((x) => x.ok), rungs };
   } catch (e) {
-    return { ran: false, why: String(e?.message ?? e).split('\n')[0].slice(0, 160) };
+    return { ran: false, why: signal?.aborted ? STOPPED : String(e?.message ?? e).split('\n')[0].slice(0, 160) };
   } finally {
-    if (h) { try { await stop(h); } catch { /* gone */ } }
-    rmSync(rec, { recursive: true, force: true }); // the media is not kept
+    signal?.removeEventListener('abort', onAbort);
+    if (h && signal?.aborted) { kill(); try { await Promise.race([h.exit, sleep(10000)]); } catch { /* gone */ } }
+    else if (h) { try { await stop(h); } catch { /* gone */ } }
+    onEncoders(false);
+    try { rmSync(rec, { recursive: true, force: true }); } catch { /* a killed host may hold a file a moment longer */ } // the media is not kept
   }
 }
 

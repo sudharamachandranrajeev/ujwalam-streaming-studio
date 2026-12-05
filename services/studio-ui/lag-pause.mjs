@@ -31,7 +31,8 @@ const LIVE = new Set(['live', 'starting', 'retrying']);
 /** Counters of one status: { live, lag, rtot, skip: {canvasKey: [skipped, total]} } (pure). */
 export function counters(st) {
   const sinks = Array.isArray(st?.sinks) ? st.sinks : [];
-  const live = sinks.some((s) => s.kind === 'stream' && LIVE.has(s.state));
+  // D486 review L-a: a Twitch speed test (bandwidthTest) reaches no viewer: it is not a live stream here
+  const live = sinks.some((s) => s.kind === 'stream' && LIVE.has(s.state) && s.bandwidthTest !== true);
   let lag = 0; let rtot = 0;
   const skip = {};
   for (const s of sinks) {

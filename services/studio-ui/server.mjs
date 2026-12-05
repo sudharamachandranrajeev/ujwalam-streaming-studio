@@ -1166,7 +1166,8 @@ export function createStudioServer(opts) {
     try { hs = await host.call('host.status', {}); } catch { hs = null; }
     try { cs = core.describe().available ? await core.call('core.status', {}) : null; } catch { cs = null; }
     if (hs && typeof hs.live === 'boolean') live = hs.live;
-    if (hs) feedbackCollect.observe(hs.live);
+    // D486 review L-a: a Twitch speed test reaches no viewer, so it starts no viewer-feedback collection
+    if (hs) feedbackCollect.observe(hs.live && !streamPresets.speedTestRunning());
     if (hs) await previewSync(hs);
     if (hs) await transitionSync(hs);
     const dev = hs ? devicesInfo(hs) : null;
@@ -2519,6 +2520,9 @@ export function createStudioServer(opts) {
         if (fl && !(flags && flags.isOn(fl))) return json(res, 404, { error: `${fl}-off` });
         // D327 OS3 (flag outputs-panel): Start stream starts the outputs switched on in the panel only.
         let callParams = p.params;
+        // D486 review: Go live (and a recording start) ends a Twitch speed test or a preset test encode first: the user's
+        // click wins over a check, and the host never starts a real stream on a sink still in test mode.
+        if (starting) await streamPresets.yieldToGoLive();
         if (p.method === 'stream.start') {
           // D387: a Settings > Stream save that could not be applied then (something was live) is applied now, before
           // the sinks and the YouTube events (D386) are read, so both follow the setup the host streams with. A pending

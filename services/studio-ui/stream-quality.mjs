@@ -48,7 +48,7 @@ export function sampleOf(outputs, host = null, overlay = null) {
   const c = counters(outputs); // the lag pause's counter handling (render lag max over sinks, skips per encoded video)
   const drop = {};
   for (const s of Array.isArray(outputs?.sinks) ? outputs.sinks : []) {
-    if (s.kind === 'stream' && LIVE.has(s.state) && Number.isFinite(s.droppedFrames) && Number.isFinite(s.totalFrames)) drop[String(s.id)] = [s.droppedFrames, s.totalFrames];
+    if (s.kind === 'stream' && LIVE.has(s.state) && s.bandwidthTest !== true && Number.isFinite(s.droppedFrames) && Number.isFinite(s.totalFrames)) drop[String(s.id)] = [s.droppedFrames, s.totalFrames];
   }
   const g = host?.gpu ?? {}; const gw = host?.graphics ?? {};
   return {
@@ -259,7 +259,7 @@ export function createStreamQuality({ dataDir, cfg = loadStreamQuality(), now = 
           try { write.mkdir(dir, { recursive: true }); } catch { /* reported by the append */ }
           const stamp = stampOf(at);
           s = { stamp, file: path.join(dir, `${stamp}.jsonl`), startAt: at, prev: cur, prevAt: at, rows: [], events: [], lastLiveAt: at, lastState: null, lastGfx: cur.gfx, lastFx: cur.effects };
-          line({ type: 'start', at, sinks: (outputs?.sinks ?? []).filter((x) => x.kind === 'stream' && LIVE.has(x.state)).map((x) => String(x.id)) });
+          line({ type: 'start', at, sinks: (outputs?.sinks ?? []).filter((x) => x.kind === 'stream' && LIVE.has(x.state) && x.bandwidthTest !== true).map((x) => String(x.id)) });
           log(`stream quality: recording the timeline (${path.basename(s.file)})`);
         }
         s.lastLiveAt = at;
