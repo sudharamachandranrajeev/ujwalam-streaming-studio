@@ -81,6 +81,11 @@ data/games/*/local/
 
 # Escape file for the local Stop hook .claude/hooks/keep-going.mjs (2026-11-13): present = the agent may stop
 .claude/allow-stop
+# Its loop-guard state (2026-12-04): session id and transcript length at the last block
+.claude/keep-going.state.json
+
+# Streamer.bot and Speaker.bot installs (user, 2026-12-05): third-party apps with platform tokens; never commit
+/Supporting softwares/
 
 # Stream quality timelines and reports (D468): local only
 data/core/live/quality/
