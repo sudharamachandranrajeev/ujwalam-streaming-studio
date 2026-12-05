@@ -4261,5 +4261,14 @@ missing"). Port of the legacy cam-pop tool and Cam-Pop Frame page.
   each other). Parity stays pending until used on a real stream.
 - Voice callout (Streamer.bot SpeechToText) skipped: the read-only connection subscribes to no SpeechToText events and
   there is no event kind for it (D75).
+- Review fixes (2026-12-05, after an independent review of 75b7cfb4):
+  - A layer that stops being a target, or an empty target list, goes back to its eye and full size at once, also
+    mid-pop. A project load keeps a pop that is up.
+  - Extends are capped: at most 15 s up in one go (3 legacy holds), then 5 s with no pop (1 legacy hold), so a busy
+    chat cannot hold the camera region (`rules.campop.cap`, UNVERIFIED until used live).
+  - The camera region comes from the camera's real placement per canvas, padded 18 % of its width for the frame.
+  - The new Cam-Pop Frame measured 0 flashes/s on H and V with the fx test tool.
+  - A camera layer that carries its own sound is never hidden by the pop. The built-in facecam carries none.
+  - The frame page polls every 33 ms.
 
 Evidence: `docs/evidence/2026-12-05-camera-pop.md`.

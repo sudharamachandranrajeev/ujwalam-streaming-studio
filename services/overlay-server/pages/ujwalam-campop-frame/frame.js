@@ -12,7 +12,7 @@
 (function (root) {
   'use strict';
 
-  var POLL_MS = { min: 50, max: 1000, def: 100 };
+  var POLL_MS = { min: 16, max: 1000, def: 33 }; // D487 review: about one 30 fps frame, so the start lands on the host's
   var ENTER_MS = 560; // legacy entrance (claws, rip, fangs); limit 600
   var EXIT_MS = 300;  // the camera's own shrink (guards rules.campop.motion.outMs, legacy 360); limit 400
   var CANVASES = { h: [1920, 1080], v: [1080, 1920] };
@@ -154,10 +154,14 @@
       kick();
     }
 
+    var busy = false; // one request at a time: a slow answer skips polls instead of stacking them
     function poll() {
+      if (busy) return;
+      busy = true;
       win.fetch('/_ujwalam/campop.json?canvas=' + p.canvas, { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(apply, function () { apply(null); });
+        .then(apply, function () { apply(null); })
+        .then(function () { busy = false; }, function () { busy = false; });
     }
 
     fit();

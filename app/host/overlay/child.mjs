@@ -10,7 +10,7 @@
 //       D487: the guards admitted a camera pop (start) or a trigger lengthened the one that is up (extend); the host
 //       grows / holds / shrinks the camera layer itself (app/host/src/campop.h). Sent unasked, at most once per trigger.
 //   stdin: one JSON object per line from the host
-//     {"id":n,"op":"effect","name":"gg","meta":{...}}   -> bridge.publishEffect(name, meta)
+//     {"id":n,"op":"effect","name":"gg","meta":{...}}   -> server.fireEffect(name, meta) (the camera pop: its own fire)
 //     {"id":n,"op":"stats"}                              -> bridge.stats() plus campop: the cam-pop rule counters
 //     {"op":"mic","level":0..1}                          -> rule.onMicLevel(level); fire-and-forget: no id, no reply,
 //                                                           nothing on stdout. A level that is not a finite number in
@@ -125,7 +125,7 @@ rl.on('line', (line) => {
   try {
     if (m.op === 'effect') {
       const meta = isPlain(m.meta) ? m.meta : {};
-      out({ type: 'reply', id: m.id, ok: true, result: server.bridge.publishEffect(m.name, meta) });
+      out({ type: 'reply', id: m.id, ok: true, result: server.fireEffect(m.name, meta) });
     } else if (m.op === 'stats') {
       out({ type: 'reply', id: m.id, ok: true, result: { ...server.bridge.stats(), campop: server.rule ? server.rule.stats() : null, data: dataStatus(), guards: guardsSummary() } });
     } else {

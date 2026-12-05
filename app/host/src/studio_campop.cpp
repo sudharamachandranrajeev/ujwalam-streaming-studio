@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <regex>
 
 using rpc::Error;
@@ -59,6 +60,34 @@ void Studio::campop_unhook()
 		obs_remove_tick_callback(campop_tick_cb, this);
 }
 
+void Studio::campop_rehook()
+{
+	bool hook = false;
+	{
+		std::lock_guard<std::mutex> lk(cp_m_);
+		hook = cp_.wanted && !cp_.hooked;
+		if (hook)
+			cp_.hooked = true;
+	}
+	if (hook)
+		obs_add_tick_callback(campop_tick_cb, this);
+}
+
+bool Studio::campop_audio_layer(const Layer &l)
+{
+	obs_source_t *src = l.src ? l.src->src : nullptr;
+	if (!src || !(obs_source_get_output_flags(src) & OBS_SOURCE_AUDIO))
+		return false;
+	const char *id = obs_source_get_unversioned_id(src);
+	if (!id || (strcmp(id, "dshow_input") != 0 && strcmp(id, "ujw_test_capture") != 0))
+		return true; // any other source with audio (media, browser): its sound is part of the layer
+	// A capture: its device audio is off with a custom audio device and no device id (studio.cpp capture_audio_on).
+	obs_data_t *st = obs_source_get_settings(src);
+	const bool on = !obs_data_get_bool(st, "use_custom_audio_device") || *obs_data_get_string(st, "audio_device_id");
+	obs_data_release(st);
+	return on;
+}
+
 json::Value Studio::campop_set(const json::Value &p)
 {
 	rpc::Params q(p, {"on", "alwaysVisible", "layers", "motion", "key", "info"}); // info: for the overlay child (methods.cpp)
@@ -90,16 +119,30 @@ json::Value Studio::campop_set(const json::Value &p)
 	const size_t count = layers.size();
 	bool hook = false;
 	{
-		std::lock_guard<std::mutex> lk(cp_m_);
-		cp_.on = on;
-		cp_.always = always;
-		cp_.layers = std::move(layers);
-		cp_.key = key;
-		cp_.tl.set_motion(m);
-		if (!on || always)
-			cp_.tl.reset(); // a pop that was up ends; the layers show at full size on the next frame
-		hook = !cp_.hooked;
-		cp_.hooked = true;
+		// m_ before cp_m_ (the lock order). Holding m_ while the list changes and the dropped layers are put back means
+		// no tick applies the old list after this: a tick that read it before checks cp_.gen under m_ and skips.
+		std::lock_guard<std::recursive_mutex> ml(m_);
+		std::vector<std::string> removed;
+		{
+			std::lock_guard<std::mutex> lk(cp_m_);
+			for (auto &id : cp_.layers)
+				if (!has_layer(layers, id))
+					removed.push_back(id);
+			cp_.on = on;
+			cp_.always = always;
+			cp_.layers = std::move(layers);
+			cp_.key = key;
+			cp_.tl.set_motion(m);
+			if (!on || always)
+				cp_.tl.reset(); // a pop that was up ends; the layers show at full size on the next frame
+			cp_.gen++;
+			cp_.wanted = true;
+			hook = !cp_.hooked;
+			cp_.hooked = true;
+		}
+		// A layer that is no longer a target goes back to what the scene says: its eye, full size.
+		if (!removed.empty())
+			campop_apply_locked(campop::Sample{}, false, removed);
 	}
 	if (hook)
 		obs_add_tick_callback(campop_tick_cb, this);
@@ -144,14 +187,14 @@ json::Value Studio::campop_trigger(const std::string &phase, uint32_t duration_m
 	return r;
 }
 
-json::Value Studio::campop_status(bool with_trace) const
+json::Value Studio::campop_status(bool with_trace, const std::string &probe_layer) const
 {
 	json::Value item;
 	if (with_trace) { // m_ before cp_m_ (the lock order): what the first target item holds now
 		std::vector<std::string> layers;
 		{
 			std::lock_guard<std::mutex> cl(cp_m_);
-			layers = cp_.layers;
+			layers = probe_layer.empty() ? cp_.layers : std::vector<std::string>{probe_layer};
 		}
 		std::lock_guard<std::recursive_mutex> ml(m_);
 		item = campop_probe_locked(layers);
@@ -232,6 +275,7 @@ json::Value Studio::campop_probe_locked(const std::vector<std::string> &layers) 
 			probe.set("baseH", std::round((h + 2 * out) * 100.0) / 100.0);
 			probe.set("x", std::round(pos.x * 100.0) / 100.0);
 			probe.set("y", std::round(pos.y * 100.0) / 100.0);
+			probe.set("deviceAudio", campop_audio_layer(l)); // true: left alone, its sound is in the mix
 			return probe;
 		}
 	return json::Value();
@@ -243,8 +287,9 @@ void Studio::campop_apply_locked(const campop::Sample &s, bool active, const std
 		for (auto &l : sc.layers) {
 			if (!l.item || l.placement.is_null() || !has_layer(layers, l.id))
 				continue;
-			const bool show = l.visible && (!active || s.up);
-			const double k = active && s.up ? s.scale : 1.0;
+			const bool act = active && !campop_audio_layer(l); // never hide a layer whose sound is in the mix
+			const bool show = l.visible && (!act || s.up);
+			const double k = act && s.up ? s.scale : 1.0;
 			// The placement's box (apply_placement): bounds = box + the effects' outset on each side, centred on the
 			// box centre. Scaling the bounds about that centre is the legacy scaled() about the layer centre.
 			const double w = std::max(pnum(l.placement, "width", 0), 1.0), h = std::max(pnum(l.placement, "height", 0), 1.0);
@@ -267,6 +312,7 @@ void Studio::campop_tick()
 	const int64_t t = now_ms();
 	campop::Sample s;
 	bool active, record;
+	uint64_t gen;
 	std::vector<std::string> layers;
 	{
 		std::lock_guard<std::mutex> lk(cp_m_);
@@ -275,8 +321,7 @@ void Studio::campop_tick()
 		cp_.ticks++;
 		active = cp_.on && !cp_.always;
 		s = cp_.tl.at(t);
-		if (cp_.layers.empty())
-			return;
+		gen = cp_.gen;
 		layers = cp_.layers;
 		const bool changed = !cp_.last_set || cp_.last.up != s.up || cp_.last.phase != s.phase || cp_.last.step != s.step;
 		record = changed && (s.up || cp_.last.up) && cp_.trace.size() < kCamPopTrace;
@@ -286,6 +331,11 @@ void Studio::campop_tick()
 		std::lock_guard<std::mutex> cl(cp_m_);
 		cp_.busy++;
 		return;
+	}
+	{
+		std::lock_guard<std::mutex> cl(cp_m_);
+		if (cp_.gen != gen) // campop.set ran in between (it holds m_ while it changes the list): next frame
+			return;
 	}
 	campop_apply_locked(s, active, layers);
 	json::Value probe = record ? campop_probe_locked(layers) : json::Value(); // what the item holds for this frame

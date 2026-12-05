@@ -1031,7 +1031,7 @@ void Studio::apply_placement(Layer &l)
 	if (l.fx)
 		fx::set_box(l.fx, std::max(w, 1.0), std::max(h, 1.0), l.effects);
 	struct vec2 b;
-	const double k = campop_scale(l.id); // D487: a camera pop in progress keeps its size through a placement edit
+	const double k = campop_audio_layer(l) ? 1.0 : campop_scale(l.id); // D487: a pop in progress keeps its size through a placement edit
 	vec2_set(&b, (float)((std::max(w, 1.0) + 2 * out) * k), (float)((std::max(h, 1.0) + 2 * out) * k));
 	obs_sceneitem_set_bounds(l.item, &b);
 	obs_sceneitem_set_bounds_alignment(l.item, 0);
@@ -1254,6 +1254,7 @@ json::Value Studio::load_test_format(const json::Value &project, const LoadOptio
 	}
 	format_ = TEST_FORMAT;
 	hlog::info("project loaded (host test format): %zu canvases, %zu scenes", canvases_.size(), scenes_.size());
+	campop_rehook(); // D487: teardown unhooked the camera pop tick; a pop that is up goes on with the new items
 	return get();
 }
 
@@ -1902,6 +1903,7 @@ json::Value Studio::load_model(const json::Value &doc, const LoadOptions &o)
 		r.set("unavailable", p.unavailable);
 		r.set("waiting", p.waiting);
 		r.set("warnings", p.warnings);
+		campop_rehook(); // D487: teardown unhooked the camera pop tick; a pop that is up goes on with the new items
 		return r;
 	} catch (...) {
 		teardown();

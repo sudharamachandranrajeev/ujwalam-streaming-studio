@@ -789,10 +789,12 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		}
 		return r;
 	});
-	// campop.status {}: campop_status with the trace of the last pop (parity evidence).
+	// campop.status {layer?}: campop_status with the trace of the last pop (parity evidence); item = what the first
+	// target's scene item holds, or that of `layer` (a layer that stopped being a target: tests check it was put back).
 	add("campop.status", [&a](const json::Value &p) {
-		(void)Params(p, {});
-		return a.studio->campop_status(true);
+		Params q(p, {"layer"});
+		const std::string layer = q.str_or("layer", "", 80);
+		return a.studio->campop_status(true, layer);
 	});
 	// campop.voiceLevels {ms}: the mic levels of the last ms (<= 30000) for "Set from my voice"; numbers only.
 	add("campop.voiceLevels", [&a](const json::Value &p) {

@@ -83,7 +83,8 @@
       "onOverlap": "drop",
       "interruptible": false,
       "flashes": [],
-      "status": { "timing": "legacy", "region": "legacy", "priority": "unverified", "onOverlap": "legacy", "flashes": "unverified" }
+      "flashesSource": "D487 review: the Cam-Pop Frame (ujwalam-campop-frame) measured with tools/fx-test.mjs --host on 2026-12-05, H and V, 270 frames at 30 fps each: 0 flashes/s (wcag2-2.3.1-general+red, data/effects/flash-measurements.json). The 3 claw flares in 420 ms are small (corner claws on a camera-sized frame) and stay under the definition's area share in every analysed region, so none counts as a flash; the page itself keeps them inside the camera's edge",
+      "status": { "timing": "legacy", "region": "unverified", "priority": "unverified", "onOverlap": "legacy", "flashes": "verified" }
     }
   },
   "pools": {
@@ -113,6 +114,12 @@
       "minGapSec": 0, "minGapSource": "legacy/tools/cam-pop.json:4, cam-pop.mjs:186-189",
       "dropWhileUp": true, "dropWhileUpSource": "legacy/tools/cam-pop.json:2 (note), cam-pop.mjs:153",
       "extendWhileUp": true, "extendWhileUpSource": "D487 (user 2026-12-05): a trigger while the camera is up keeps it up for another effects.campop.durationMs from that trigger; the guards lengthen the running play (guards.extend), no new budget stamp. Replaces dropWhileUp in Ujwalam; legacy dropped it",
+      "cap": {
+        "maxUpMs": 15000, "restMs": 5000,
+        "source": "D487 review (2026-12-05): with extendWhileUp a busy chat could keep the camera up, and its region claimed, all stream. Legacy dropped triggers while up, so each legacy pop lasted holdSec (5 s) and the camera region was free in the gaps. Cap: at most 3 legacy holds up in one go (15 s), then one legacy hold (5 s) with no pop, so charge (620 ms), storm (750 ms), gg (2400 ms) and element shows get the region back",
+        "status": "unverified"
+      },
+      "regionPad": 0.18, "regionPadSource": "D487 review: the camera region is built from the camera layer's placement per canvas (host info), padded on each side by 18 % of the camera width, the farthest the Cam-Pop Frame draws outside it (fog 18 % left and right, drips up to 15 % and fog 10 % below, fangs 5 % at the corners: ujwalam-campop-frame/index.html .cp-fog, .cp-drip, .cp-fang); guards.json regions.camera stays the fallback until the host sends the rects",
       "motion": {
         "fromScale": 0.72, "steps": 6, "inMs": 360, "outMs": 300, "anchor": "centre",
         "source": "legacy/tools/cam-pop.json:25-32 (feedMotion), cam-pop.mjs:129-146 (scaled about the layer centre; step i of steps at (i-1)*ms/steps, ease-out cubic on the way in, ease-in quadratic on the way out; hold = holdSec*1000 - inMs - outMs)",

@@ -30,6 +30,7 @@ export const MEASUREMENTS_FILE = path.join(REPO, 'data', 'effects', 'flash-measu
 const FFMPEG = () => process.env.FFMPEG || 'ffmpeg';
 const FFPROBE = () => process.env.FFPROBE || 'ffprobe';
 const IMAGE = /\.(png|jpe?g|bmp)$/i;
+const HOST_SETUP_METHODS = ['campop.set'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const loadSettings = (file = SETTINGS_FILE) => JSON.parse(readFileSync(file, 'utf8'));
@@ -164,6 +165,12 @@ export async function renderOnHost({ effect, canvas, settings, guards, log = () 
   try {
     const built = await loadIntoHost(c, fxProject({ effect, canvas, page, settings, guards }));
     if (!built?.built?.overlayLayers) throw new Error('the host did not build the overlay layer');
+    // page.hostSetup: host calls the page needs before it can draw (the Cam-Pop Frame needs the camera rect the host
+    // sends with campop.set). Only methods in HOST_SETUP_METHODS.
+    for (const st of page.hostSetup ?? []) {
+      if (!HOST_SETUP_METHODS.includes(st?.method)) throw new Error(`hostSetup: method not allowed: ${String(st?.method).slice(0, 32)}`);
+      await c.call(st.method, st.params ?? {});
+    }
     log(`# host: project loaded, waiting ${r.settleMs} ms for the page`);
     await sleep(r.settleMs);
     const rung = { id: 'r', canvas: canvas.toUpperCase(), codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: r.rung[canvas].w, h: r.rung[canvas].h, fps: r.fps, bitrate: 2500, gopSec: 1 };

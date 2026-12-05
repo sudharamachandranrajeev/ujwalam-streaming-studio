@@ -155,6 +155,11 @@ function validateCamPopMotion(r, bad) {
       if (m.anchor !== 'centre') bad('rules.campop.motion.anchor must be centre');
     }
   }
+  if (r.cap !== undefined) { // D487 review: the longest a pop stays up with extends, then a forced rest
+    if (!isObj(r.cap) || !Number.isInteger(r.cap.maxUpMs) || r.cap.maxUpMs < 1000 || r.cap.maxUpMs > 120_000) bad('rules.campop.cap.maxUpMs must be an integer 1000..120000');
+    else if (!Number.isInteger(r.cap.restMs) || r.cap.restMs < 0 || r.cap.restMs > 120_000) bad('rules.campop.cap.restMs must be an integer 0..120000');
+  }
+  if (r.regionPad !== undefined && !num(r.regionPad, 0, 0.5)) bad('rules.campop.regionPad must be 0..0.5');
   const k = r.calibrate;
   if (k !== undefined) {
     if (!isObj(k)) bad('rules.campop.calibrate must be an object');
@@ -247,7 +252,7 @@ export function createEffectGuards(opts) {
   const makePools = (c) => new Map(Object.entries(c.pools ?? {}).map(([id, p]) => [id, createPool({ items: p.items, noRepeatLast: p.noRepeatLast, rng })]));
   let pools = makePools(cfg);
 
-  const active = [];                    // admitted plays: { id, name, start, end, priority, interruptible, rects }
+  const active = [];                    // admitted plays: { id, name, start, end, priority, interruptible, rects: { h, v } }
   const lastEnd = new Map();            // effect -> end of its last admitted play
   const budgetStamps = [];              // start times of admitted plays inside the budget window
   const flashTimes = { h: [], v: [] };  // scheduled flash instants per canvas
@@ -262,6 +267,15 @@ export function createEffectGuards(opts) {
   let playId = 0;
   let timer = null;
   let extendCount = 0;                  // D487: plays lengthened by extend()
+  const regionOverride = new Map();     // D487 review: region id -> { h?, v? } rects measured from the project
+  // A region's rects per canvas: the override for that canvas when set, else guards.json (normalised, both canvases).
+  const regionRects = (id) => {
+    const o = regionOverride.get(id);
+    const base = cfg.regions[id]?.rects ?? [];
+    return { h: o?.h ?? base, v: o?.v ?? base };
+  };
+  // Two holds meet when they share a canvas and their rects on that canvas overlap.
+  const meets = (ra, ca, rb, cb) => ca.some((c) => cb.includes(c) && regionsOverlap(ra[c], rb[c]));
 
   function reportMeasuredFlashes({ effect, canvas, flashesPerSecond }) {
     if (!cfg.effects[effect] || !CANVASES.includes(canvas) || !num(flashesPerSecond, 0, 1000)) throw new RangeError('bad measurement');
@@ -311,7 +325,7 @@ export function createEffectGuards(opts) {
   }
 
   // An element show on one of these canvases meets these rects (an H effect only checks H rects).
-  const elementMeets = (rects, canvases, t) => elementPlays.some((p) => t <= p.end && p.rects.some((x) => canvases.includes(x.canvas) && regionsOverlap(rects, [x.r])));
+  const elementMeets = (rects, canvases, t) => elementPlays.some((p) => t <= p.end && p.rects.some((x) => canvases.includes(x.canvas) && regionsOverlap(rects[x.canvas], [x.r])));
 
   function normalise(e) {
     const name = String(e?.name ?? '').toLowerCase();
@@ -331,8 +345,8 @@ export function createEffectGuards(opts) {
       if (t - from < def.cooldownMs) return { ok: false, reason: 'cooldown', mode: 'refuse' };
     }
     if (budgetStamps.length >= cfg.budget.maxPerMinute) return { ok: false, reason: 'budget', mode: 'refuse' };
-    const rects = cfg.regions[def.region].rects;
-    const running = active.filter((p) => t <= p.end && regionsOverlap(rects, p.rects));
+    const rects = regionRects(def.region);
+    const running = active.filter((p) => t <= p.end && meets(rects, effect.canvases, p.rects, p.canvases));
     if (elementMeets(rects, effect.canvases, t)) return def.onOverlap === 'queue' && allowQueue ? { ok: false, reason: 'queued', mode: 'queue' } : { ok: false, reason: 'region-busy', mode: 'refuse' };
     const preempt = [];
     for (const p of running) {
@@ -360,7 +374,7 @@ export function createEffectGuards(opts) {
       record('preempt', { name: p.name, source: effect.source }, 'preempted', { by: effect.name });
       try { opts.onPreempt?.({ name: p.name, by: effect.name }); } catch { /* hook bug */ }
     }
-    const play = { id: ++playId, name: effect.name, start: t, end: t + def.durationMs, priority: def.priority, interruptible: def.interruptible, rects: cfg.regions[def.region].rects, canvases: effect.canvases };
+    const play = { id: ++playId, name: effect.name, start: t, end: t + def.durationMs, priority: def.priority, interruptible: def.interruptible, rects: regionRects(def.region), canvases: effect.canvases };
     active.push(play);
     lastEnd.set(effect.name, play.end);
     budgetStamps.push(t);
@@ -467,7 +481,7 @@ export function createEffectGuards(opts) {
       const el = { name: `element:${String(name).slice(0, 24)}`, source: 'element' };
       const rs = (rects ?? []).map((x) => ({ canvas: String(x.canvas).toLowerCase(), r: x.r })).filter((x) => CANVASES.includes(x.canvas));
       if (elementStamps.length >= elementBudget.maxPerMinute) { record('refuse', el, 'element-budget'); return { ok: false, reason: 'element-budget' }; }
-      const busy = active.some((p) => t <= p.end && rs.some((x) => (p.canvases ?? CANVASES).includes(x.canvas) && regionsOverlap([x.r], p.rects)));
+      const busy = active.some((p) => t <= p.end && rs.some((x) => (p.canvases ?? CANVASES).includes(x.canvas) && regionsOverlap([x.r], p.rects[x.canvas])));
       if (busy) { record('refuse', el, 'region-busy'); return { ok: false, reason: 'region-busy' }; }
       const id = ++playId;
       elementPlays.push({ id, end: t + durationMs, rects: rs });
@@ -491,6 +505,22 @@ export function createEffectGuards(opts) {
     },
     /** How many plays extend() lengthened (D487). */
     extended: () => extendCount,
+    /** D487 review: the rects a region claims, per canvas, measured from the project (normalised 0..1 [x, y, w, h]),
+     *  in place of guards.json for that canvas; null or a missing canvas falls back to guards.json. Plays already
+     *  running keep the rects they were admitted with. Throws on a bad rect. */
+    setRegionRects(id, byCanvas) {
+      if (!cfg.regions[id]) throw new RangeError('unknown region');
+      if (byCanvas === null || byCanvas === undefined) { regionOverride.delete(id); return; }
+      const o = {};
+      for (const c of CANVASES) {
+        const rs = byCanvas[c];
+        if (rs === undefined || rs === null) continue;
+        if (!Array.isArray(rs) || !rs.length || !rs.every((q) => Array.isArray(q) && q.length === 4 && q.every((n) => num(n, 0, 1)) && q[2] > 0 && q[3] > 0 && q[0] + q[2] <= 1.0001 && q[1] + q[3] <= 1.0001)) throw new RangeError(`bad rects for ${c}`);
+        o[c] = rs.map((q) => [...q]);
+      }
+      if (Object.keys(o).length) regionOverride.set(id, o); else regionOverride.delete(id);
+    },
+    regionRects,
     /** Frees an element hold from reserve() at once (element hidden, removed, or the flag off). Unknown id: no-op. */
     release(id) {
       const i = elementPlays.findIndex((p) => p.id === id);

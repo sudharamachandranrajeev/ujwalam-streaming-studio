@@ -31,6 +31,7 @@ const PROJECT = {
     { id: 'main', name: 'Main', layers: [
       { id: 'bg', type: 'color', name: 'Bg', source: { color: '#202020' }, placements: { h: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } } },
       { id: 'cam', type: 'color', name: 'Facecam', source: { color: '#00ff00' }, placements: { h: CAM_H, v: { visible: true, x: 431, y: 21, width: 521, height: 445 } } },
+      { id: 'cam2', type: 'color', name: 'Second camera', source: { color: '#0000ff' }, placements: { h: { visible: true, x: 1500, y: 600, width: 400, height: 300 } } },
     ] },
   ],
   audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
@@ -38,7 +39,8 @@ const PROJECT = {
 const inScale = (k) => MOTION.fromScale + (1 - MOTION.fromScale) * (1 - (1 - k / MOTION.steps) ** 3);
 const outScale = (j) => 1 - (1 - MOTION.fromScale) * (j / MOTION.steps) ** 2;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const status = () => c.call('campop.status', {});
+const status = (layer) => c.call('campop.status', layer ? { layer } : {});
+const full = (it) => it.visible === true && Math.abs(it.w - it.baseW) <= 0.3 && Math.abs(it.h - it.baseH) <= 0.3;
 const setOn = (extra = {}) => c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'], motion: MOTION, ...extra });
 
 before(async () => {
@@ -117,9 +119,11 @@ test('a pop follows the legacy steps on the frame, about the centre, and hides a
 test('a trigger while up extends the hold; during the shrink it grows back without a jump', async () => {
   await setOn();
   await c.call('campop.testTrigger', { durationMs: DURATION });
+  const starts = (await status()).starts;
   await sleep(2000);
   const x = await c.call('campop.testTrigger', { phase: 'extend', durationMs: DURATION });
   assert.equal(x.phase, 'extend');
+  assert.equal((await status()).starts, starts, 'an extend is not a new pop');
   assert.ok(x.endInMs > DURATION - 50, `end moved to ${x.endInMs} ms from the extend`);
   await sleep(DURATION - MOTION.outMs + 100); // inside the shrink of the extended pop
   let s = await status();
@@ -133,7 +137,8 @@ test('a trigger while up extends the hold; during the shrink it grows back witho
   const regrow = tr[tr.indexOf(lastOut) + 1];
   assert.equal(regrow.phase, 'in');
   assert.ok(regrow.scale >= lastOut.scale - 1e-9, `regrow starts at ${regrow.scale}, not below ${lastOut.scale}`);
-  assert.equal(s.starts >= 2, true);
+  assert.equal(s.starts, starts, 'growing back from the shrink is the same pop, not a new start');
+  assert.equal(s.extends >= 2, true);
   await c.call('campop.set', { on: false, layers: ['cam'] });
 });
 
@@ -156,4 +161,57 @@ test('bad campop.set params are refused and change nothing', async () => {
     await assert.rejects(c.call('campop.set', p), (e) => e.code === -32602, JSON.stringify(p));
   }
   assert.equal((await status()).on, false);
+});
+
+// D487 review: a layer that stops being a target, or every layer (empty list), goes back to its eye and full size at
+// once, also in the middle of a pop; a reload in the middle of a pop keeps the pop; switching off mid-pop shows it full.
+test('a layer dropped from the list mid-pop is put back: visible, full size, and left alone after', async () => {
+  await setOn();
+  await c.call('campop.testTrigger', { durationMs: DURATION });
+  await sleep(MOTION.inMs / 3); // in-step 2 or 3: a part size
+  let it = (await status('cam')).item;
+  assert.ok(it.visible && it.w < it.baseW - 1, `mid-grow: ${it.w} of ${it.baseW}`);
+  await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam2'], motion: MOTION });
+  await sleep(100);
+  it = (await status('cam')).item;
+  assert.ok(full(it), `dropped layer put back: ${JSON.stringify(it)}`);
+  await sleep(DURATION);
+  assert.ok(full((await status('cam')).item), 'the end of the pop does not touch it');
+  assert.equal((await status()).item.visible, false, 'the new target rests hidden');
+  await c.call('campop.set', { on: true, alwaysVisible: false, layers: [], motion: MOTION });
+  await sleep(100);
+  assert.ok(full((await status('cam2')).item), 'empty list: the last target is put back');
+  assert.equal((await status()).item, null, 'no target');
+});
+
+test('a reload of the project mid-pop keeps the pop; it still ends hidden', async () => {
+  await setOn();
+  await c.call('campop.testTrigger', { durationMs: 3000 });
+  await sleep(800);
+  await loadIntoHost(c, PROJECT);
+  await sleep(100);
+  const s = await status();
+  assert.equal(s.up, true);
+  assert.ok(full(s.item), `rebuilt item in the hold: ${JSON.stringify(s.item)}`);
+  await sleep(2500);
+  const e = await status();
+  assert.equal(e.up, false);
+  assert.equal(e.item.visible, false, 'hidden at rest after the reload');
+  assert.ok(Math.abs(e.item.w - e.item.baseW) <= 0.3);
+});
+
+test('switches off mid-pop: the camera shows at full size at once', async () => {
+  for (const off of [{ on: false }, { on: true, alwaysVisible: true }]) {
+    await setOn();
+    await c.call('campop.testTrigger', { durationMs: DURATION });
+    await sleep(MOTION.inMs / 3);
+    assert.ok((await status()).item.w < (await status()).item.baseW - 1, 'mid-grow');
+    await c.call('campop.set', { layers: ['cam'], motion: MOTION, ...off });
+    await sleep(100);
+    const s = await status();
+    assert.equal(s.up, false, JSON.stringify(off));
+    assert.ok(full(s.item), `${JSON.stringify(off)}: ${JSON.stringify(s.item)}`);
+    assert.equal(s.item.deviceAudio, false);
+  }
+  await c.call('campop.set', { on: false, layers: ['cam'] });
 });

@@ -181,7 +181,8 @@ public:
 	// {on, alwaysVisible, layers, key, motion, up, phase, step, scale, starts, extends, busyTicks, ticks, trace?}
 	// trace (with_trace): the last frames where the picture changed, ms after the first trigger of the pop (parity
 	// evidence against the legacy step times).
-	json::Value campop_status(bool with_trace) const;
+	// probe_layer: with_trace, the item of this layer is read back instead of the first target (tests).
+	json::Value campop_status(bool with_trace, const std::string &probe_layer = std::string()) const;
 
 	// Latest meter peak (dBFS; -inf when silent or muted) of the source bound to project audio source `audio_id`
 	// (a device global or a layer's audio). Never blocks: 1 found, 0 no such source, -1 the model is busy (another
@@ -375,6 +376,8 @@ private:
 		campop::Sample last;     // last sample applied by the tick
 		bool last_set = false;
 		std::vector<json::Value> trace; // newest last, at most kTrace
+		uint64_t gen = 0;        // campop.set count: a tick that read an older layer list applies nothing
+		bool wanted = false;     // campop.set was called: a project load (teardown unhooks) hooks the tick again
 	};
 	static constexpr size_t kCamPopTrace = 64;
 	mutable std::mutex cp_m_; // CamPop only; taken alone or inside m_, never the other way (the tick only tries m_)
@@ -382,12 +385,16 @@ private:
 	static void campop_tick_cb(void *param, float seconds);
 	void campop_tick();
 	void campop_unhook();
+	void campop_rehook(); // after a load: the tick again, when campop.set was called before
 	// m_ held: true when the camera pop hides this layer's items right now; the scale its bounds get (1 otherwise).
 	bool campop_hides(const std::string &layer_id) const;
 	double campop_scale(const std::string &layer_id) const;
 	// m_ held: the item visibility a layer should have (its model visibility unless the camera pop hides it).
 	// Only project v1 layers (with a placement) take part: the tick moves those alone.
-	bool item_shown(const Layer &l) const { return l.visible && (l.placement.is_null() || !campop_hides(l.id)); }
+	bool item_shown(const Layer &l) const { return l.visible && (l.placement.is_null() || campop_audio_layer(l) || !campop_hides(l.id)); }
+	// A layer whose source carries its own device audio into the mix (a capture with device audio on). A hidden scene
+	// item drops out of the audio mix, so the camera pop leaves such a layer alone (shown, full size) and reports it.
+	static bool campop_audio_layer(const Layer &l);
 	// m_ held: puts the pop's visibility and scale on every item of the target layers (the tick's work).
 	void campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers);
 	// m_ held: what the first target item holds {canvas, layer, visible, w, h, baseW, baseH, x, y} (bounds and centre

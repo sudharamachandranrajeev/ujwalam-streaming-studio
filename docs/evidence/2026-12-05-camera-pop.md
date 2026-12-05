@@ -69,8 +69,8 @@ Port of `legacy/overlays/cam-pop-frame` to `services/overlay-server/pages/ujwala
 - Exit takes 300 ms with the camera's shrink. It fades and shuts. The legacy 360 ms exit was an opacity glitch
   (1 → .3 → 1 → .5 → 1 → 0), which is a flicker, so it was replaced for the flash rule. The legacy blinking cold glow
   (`steps(1)`) now breathes smoothly.
-- The frame follows the camera. It polls `/_ujwalam/campop.json?canvas=h|v` every 100 ms for the rect, motion and the
-  pop's elapsed and remaining time. It scales the frame with the host's steps (same formula; test: the scale matches
+- The frame follows the camera. It polls `/_ujwalam/campop.json?canvas=h|v` every 33 ms (about one 30 fps frame; one
+  request at a time) for the rect, motion and the pop's elapsed and remaining time. It scales the frame with the host's steps (same formula; test: the scale matches
   the legacy values at every step time).
 
 ## Switches and calibration
@@ -92,14 +92,55 @@ Port of `legacy/overlays/cam-pop-frame` to `services/overlay-server/pages/ujwala
   `scene-default-v/facecam`, and those presets carry the campop rule. For another project, pick the layer in
   Settings > Chat > Camera pops > "Camera layer". The project file is never written.
 
+## Review fixes (2026-12-05)
+
+An independent review of 75b7cfb4 found the threading sound and listed these. Each is fixed or measured:
+
+- A layer dropped from the target list (or every layer, with an empty list) goes back at once to its eye and full
+  size, also mid-pop. `campop.set` holds the studio lock while it changes the list and puts the dropped layers back. A
+  tick that read the old list sees the changed generation and skips that frame. The tick no longer returns early on an
+  empty list. A project load re-hooks the tick (teardown unhooks it), so a pop that is up goes on with the new items.
+  Host tests 6 to 8: a layer change mid-pop, an empty list, a reload mid-pop (still up, ends hidden), and both switches
+  off mid-pop (full size at once).
+- Cap on extends: `rules.campop.cap` is 15000 ms up (3 legacy holds), then a 5000 ms rest (1 legacy hold) with no pop.
+  Extends past the cap are refused as `max-up`, triggers in the rest as `rest`. Extends keep the pop's one guards play;
+  they add no budget stamp. Test: 10 extends reach the cap, 4 more are refused, the region is free in the rest, and a
+  new pop starts after it.
+- Camera region per canvas: the overlay server builds it from the camera rects the host sends (`campop.set` info),
+  padded by `regionPad` 0.18 of the camera width (how far the frame draws outside the camera), clipped and normalised.
+  Holds meet only on a shared canvas. `regions.camera` in guards.json stays the fallback.
+- A manual `effect.fire campop` now takes the camera pop's own path (`fireEffect`), so the host and the frame page see
+  it, with the flags, cap and rest applied.
+- Flash measurement of the new page with the real fx test tool (`tools/fx-test.mjs --host`, `data/effects/fx-test.json`
+  now points at `ujwalam-campop-frame` and sends the camera rect first):
+
+  | Canvas | Frames | fps | Flashes/s | Drawn peak | Input |
+  |---|---|---|---|---|---|
+  | H | 270 | 30 | 0 | 0.026 | `fx-campop-h-20261205-162606.mkv?canvas=h` |
+  | V | 270 | 30 | 0 | 0.0367 | `fx-campop-v-20261205-162624.mkv?canvas=v` |
+
+  A frame from 1.5 s after the fire shows the claws, the rip and the border on the camera rect. The 3 claw flares
+  cover too little of any analysed region to count as flashes under the definition. `effects.campop.flashes` stays
+  `[]`, now with that source and status verified.
+- Audio: a hidden scene item drops out of the audio mix. In the built-in H and V scenes, the facecam is a capture
+  layer whose own device audio is off (no bound audio entry). The mic and game are separate audio sources. Hiding the
+  facecam mutes nothing in the user's project (read-only check). A camera layer that does carry its own sound (a
+  capture with device audio on, or a media or browser source) is now left alone by the pop (shown, full size), and
+  `campop.status` reports `deviceAudio: true`.
+- The frame page polls at 33 ms (was 100 ms).
+- Tests: host-campop 8/8; campop, effect-guards, elements, fx-test, overlay-server, flash-detect, overlay-child-mic,
+  studio-ui-server, record-clips, user-settings-match-gate and feature-settings: 278/278. The last three had stale
+  expected settings from the D488 b commit (`cleanGameplayPauseLive: true` added).
+
 ## UNVERIFIED
 
 - The default threshold 0.5 × p75, and how the host meter scale compares with the legacy `spikeLevel` 0.12 (measured
   with legacy `tools/mic-check.mjs`, a different meter). Not tested on the user's voice.
-- The Cam-Pop Frame page in the host's browser source (CEF). It is tested only as logic in a vm and as a served page.
-  The fx test entry still points at the legacy page.
 - The camera pop on a real stream (budget and region interplay with other effects while live; CPU of the tick callback
   in a full scene).
+- The cap (15 s up, 5 s rest) and the region pad 0.18 are proposals, not yet used on a stream.
+- The audio rule for a camera with its own sound has no host test with a real capture device (the test layers are
+  colour sources, which carry no audio).
 - The preview cannot pick a camera layer while it is hidden at rest. Turn on "Camera always visible" to move it.
 - Voice callout (item 5) was skipped. The read-only Streamer.bot connection subscribes to no `SpeechToText` events, and
   there is no event kind for it (D75). It needs:

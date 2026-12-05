@@ -59,8 +59,8 @@ test('frame page: state, params and input checks', () => {
   assert.equal(F.stateAt({ elapsed: 1000, remaining: 4000, fresh: true }, 300), 'live');
   assert.equal(F.stateAt({ elapsed: 4800, remaining: 200, fresh: true }, 300), 'out');
   assert.equal(F.stateAt({ elapsed: 5000, remaining: 0, fresh: true }, 300), 'off');
-  assert.deepEqual(plain(F.parseParams('?canvas=v&poll=5')), { canvas: 'v', poll: 50, debug: false, still: false });
-  assert.deepEqual(plain(F.parseParams('?canvas=<x>&poll=abc&debug=1')), { canvas: 'h', poll: 100, debug: true, still: false });
+  assert.deepEqual(plain(F.parseParams('?canvas=v&poll=5')), { canvas: 'v', poll: 16, debug: false, still: false });
+  assert.deepEqual(plain(F.parseParams('?canvas=<x>&poll=abc&debug=1')), { canvas: 'h', poll: 33, debug: true, still: false });
   assert.equal(F.validRect([1, 2, 3]), false);
   assert.equal(F.validRect([1, 2, 0, 4]), false);
   assert.equal(F.validRect([1, 2, 3, 4]), true);

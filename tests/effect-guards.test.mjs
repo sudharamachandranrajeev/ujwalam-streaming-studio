@@ -9,7 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createCamPopRule, createEffectGuards, createOverlayServer, createPool, DEFAULT_GUARDS_FILE, loadGuardConfig, mulberry32, validateGuardConfig } from '../services/overlay-server/index.mjs';
+import { camPopRegion, createCamPopRule, createEffectGuards, createOverlayServer, createPool, DEFAULT_GUARDS_FILE, loadGuardConfig, mulberry32, validateGuardConfig } from '../services/overlay-server/index.mjs';
 import { maxInWindow } from '../services/overlay-server/guards.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -549,5 +549,73 @@ describe('guards wired into the bridge', () => {
     assert.equal(g.stats().allowed, before + 1, 'only the second pop was admitted: extend is not a play');
     assert.equal(g.extend('campop', 0), false, 'bad length');
     g.stop();
+  });
+
+  // D487 review: extends stop at rules.campop.cap.maxUpMs from the pop's start, then cap.restMs with no pop, so a busy
+  // chat cannot keep the camera region claimed all stream. A manual fire (host effect.fire) takes the same path.
+  test('camera pop cap: extends stop at maxUpMs, then a rest; effect.fire campop is the same pop path', () => {
+    let t = 9_000_000;
+    const on = new Set(['campop']);
+    const pops = [];
+    const root = path.join(HERE, '..', 'services', 'overlay-server', 'relay');
+    const s = createOverlayServer({ root, guards: true, now: () => t, flags: { isOn: (id) => on.has(id) }, onCamPop: (m) => pops.push(m) });
+    try {
+      const { maxUpMs, restMs } = s.guards.config.rules.campop.cap;
+      const dur = s.guards.config.effects.campop.durationMs;
+      assert.deepEqual([maxUpMs, restMs], [15000, 5000]);
+      const t0 = t;
+      assert.equal(s.fireEffect('campop', { source: 'test' }).ok, true);
+      assert.equal(s.camPopJson('h').pop.seq, 1, 'the frame page sees a manual pop');
+      assert.deepEqual(pops.at(-1), { phase: 'start', source: 'test', durationMs: dur });
+      const reasons = [];
+      for (let k = 1; k <= 14; k++) { t = t0 + k * 1000; const r = s.fireEffect('campop', { source: 'test' }); reasons.push(r.ok ? 'ok' : r.reason); }
+      assert.deepEqual(reasons.slice(0, 10), Array(10).fill('ok'), 'extends up to the cap');
+      assert.deepEqual(pops.at(-1), { phase: 'extend', source: 'test', durationMs: 5000 }, 'the 10th extend reaches the cap exactly');
+      assert.deepEqual(reasons.slice(10), Array(4).fill('max-up'), 'no extend past the cap');
+      t = t0 + maxUpMs - 1;
+      assert.equal(s.camPopJson('h').pop.remainingMs, 1);
+      t = t0 + maxUpMs + 1;
+      assert.equal(s.camPopJson('h').pop, null, 'down at the cap');
+      assert.equal(s.fireEffect('campop', { source: 'test' }).reason, 'rest');
+      assert.equal(s.guards.gate({ name: 'storm' }).allow ?? s.guards.gate({ name: 'storm' }).ok, true, 'the region is free in the rest');
+      t = t0 + maxUpMs + restMs + 1;
+      assert.equal(s.fireEffect('campop', { source: 'test' }).ok, true, 'a new pop after the rest');
+      assert.equal(s.camPopJson('h').pop.seq, 2);
+      assert.equal(s.guards.stats().byEffect.campop.allowed, 2, 'extends are not plays');
+      on.delete('campop');
+      t += 60_000;
+      assert.equal(s.fireEffect('campop', {}).reason, 'flag-off');
+      assert.equal(s.fireEffect('gg', {}).ok, true, 'other effects: bridge.publishEffect');
+    } finally { s.guards.stop(); }
+  });
+
+  test('camera region per canvas from the host rects: only holds on a shared canvas with overlapping rects meet', () => {
+    const r = rig();
+    const g = r.guards;
+    assert.throws(() => g.setRegionRects('nope', {}), /unknown region/);
+    assert.throws(() => g.setRegionRects('camera', { h: [[0.9, 0, 0.2, 0.1]] }), /bad rects for h/);
+    assert.throws(() => g.setRegionRects('camera', { v: [] }), /bad rects for v/);
+    // Top right on H, bottom on V: the centre (gg) is clear of both.
+    g.setRegionRects('camera', { h: [[0.85, 0.02, 0.12, 0.15]], v: [[0.3, 0.85, 0.4, 0.1]] });
+    assert.deepEqual(g.regionRects('camera').h, [[0.85, 0.02, 0.12, 0.15]]);
+    const pop = g.gate({ name: 'campop' });
+    assert.equal(pop.allow ?? pop.ok, true);
+    const gg = g.gate({ name: 'gg' });
+    assert.equal(gg.allow ?? gg.ok, true, 'gg in the centre does not meet the camera');
+    // An element on V in the camera's H spot is clear; on V over the camera's V spot it waits.
+    assert.equal(g.reserve({ name: 'a', rects: [{ canvas: 'v', r: [0.85, 0.02, 0.12, 0.15] }], durationMs: 1000 }).ok, true);
+    assert.equal(g.reserve({ name: 'b', rects: [{ canvas: 'v', r: [0.35, 0.86, 0.1, 0.05] }], durationMs: 1000 }).reason, 'region-busy');
+    assert.equal(g.reserve({ name: 'c', rects: [{ canvas: 'h', r: [0.35, 0.86, 0.1, 0.05] }], durationMs: 1000 }).ok, true);
+    g.setRegionRects('camera', null);
+    assert.deepEqual(g.regionRects('camera').h, r.config.regions.camera.rects, 'null: back to guards.json');
+    g.stop();
+  });
+
+  test('camPopRegion: the camera rect padded by regionPad of its width, clipped, normalised per canvas', () => {
+    const info = { rects: { h: [20, 609, 394, 374], v: [431, 21, 521, 445] }, canvases: { h: [1920, 1080], v: [1080, 1920] } };
+    assert.deepEqual(camPopRegion(info, 0.18), { h: [[0, 0.4982, 0.2526, 0.4776]], v: [[0.3122, 0, 0.6561, 0.2916]] });
+    assert.deepEqual(camPopRegion(info, 0).h, [[0.0104, 0.5639, 0.2052, 0.3463]], 'no pad: the guards.json legacy rect');
+    assert.equal(camPopRegion({ rects: {}, canvases: {} }, 0.18), null);
+    assert.equal(real().rules.campop.regionPad, 0.18);
   });
 });

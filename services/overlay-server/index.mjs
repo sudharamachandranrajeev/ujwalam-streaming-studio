@@ -92,6 +92,24 @@ export function parseCamPopInfo(m) {
   return out;
 }
 
+/** Host camera info -> { h?, v? } normalised [[x, y, w, h]] per canvas, padded by pad x the rect width on every side
+ *  (the Cam-Pop Frame draws fangs, drips and fog outside the camera) and clipped to the canvas; null when none. */
+export function camPopRegion(info, pad = 0) {
+  const out = {};
+  for (const cv of CAMPOP_PATH_CANVASES) {
+    const r = info?.rects?.[cv];
+    const c = info?.canvases?.[cv];
+    if (!r || !c) continue;
+    const p = r[2] * pad;
+    const x0 = Math.max(0, r[0] - p), y0 = Math.max(0, r[1] - p);
+    const x1 = Math.min(c[0], r[0] + r[2] + p), y1 = Math.min(c[1], r[1] + r[3] + p);
+    if (x1 <= x0 || y1 <= y0) continue;
+    const q = (n) => Math.round(n * 1e4) / 1e4;
+    out[cv] = [[q(x0 / c[0]), q(y0 / c[1]), Math.min(q((x1 - x0) / c[0]), 1 - q(x0 / c[0])), Math.min(q((y1 - y0) / c[1]), 1 - q(y0 / c[1]))]];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /** { <id>: bool } for OVERLAY_FLAGS. flags: { isOn(id) } (services/flags) or nothing (then every flag is off). */
 export function overlayFlagState(flags) {
   return Object.fromEntries(OVERLAY_FLAGS.map((id) => { try { return [id, flags?.isOn(id) === true]; } catch { return [id, false]; } }));
@@ -130,7 +148,8 @@ export function createOverlayServer(opts) {
   let camPopInfo = parseCamPopInfo(null);
   let camPopMotion = null; // guards rules.campop.motion fields, so the frame page grows and shrinks with the camera
   const now = opts.now ?? Date.now;
-  const pop = { seq: 0, start: 0, until: 0 }; // the pop the guards admitted, its start and end (ms), for /_ujwalam/campop.json
+  const pop = { seq: 0, start: 0, until: 0, restUntil: 0, capped: 0 }; // the pop the guards admitted, its start and end (ms)
+  let camPopFire = null; // the camera pop's own fire (below): a manual fire of that effect takes the same path
   const baseGate = guards ? guards.gate : opts.effectGate;
   const effectGate = (e) => (e?.source === 'chat' && !chatFx() ? { allow: false, reason: 'flag-off' } : (baseGate ? baseGate(e) : { allow: true }));
   const bridge = createOverlayBridge({ effectGate, log: opts.log });
@@ -139,22 +158,32 @@ export function createOverlayServer(opts) {
     if (guards.config.rules?.campop) {
       // An admitted pop (or a trigger that lengthens the running one, guards.extend) is told to the host through
       // opts.onCamPop({ phase: 'start' | 'extend', source, durationMs }); the host moves the camera layer itself.
+      // D487 review: extends stop at cap.maxUpMs from the pop's start; a pop that reached the cap is followed by
+      // cap.restMs with no pop, so the camera region frees up for other effects and element shows on a busy chat.
       const fire = (e) => {
         if (!camPopOn()) return { ok: false, reason: 'flag-off' };
         const durationMs = guards.config.effects[e.name]?.durationMs ?? 0;
+        const cap = guards.config.rules?.campop?.cap;
+        const t = now();
+        if (t < pop.until) { // up: lengthen it, never past the cap
+          if (guards.config.rules?.campop?.extendWhileUp !== true) return { ok: false, reason: 'busy' };
+          const end = Math.min(t + durationMs, cap ? pop.start + cap.maxUpMs : Infinity);
+          if (cap && end >= pop.start + cap.maxUpMs) pop.restUntil = pop.start + cap.maxUpMs + cap.restMs;
+          if (end <= pop.until) { pop.capped++; return { ok: false, reason: 'max-up' }; }
+          if (!guards.extend(e.name, end - t)) return { ok: false, reason: 'busy' };
+          pop.until = end;
+          try { opts.onCamPop?.({ phase: 'extend', source: e.source, durationMs: end - t }); } catch { /* the pop stands */ }
+          return { ok: true, extended: true };
+        }
+        if (t < pop.restUntil) return { ok: false, reason: 'rest' };
         const r = bridge.publishEffect(e.name, { source: e.source });
         if (r.ok) {
-          pop.seq++; pop.start = now(); pop.until = pop.start + durationMs;
+          pop.seq++; pop.start = t; pop.until = t + durationMs;
           try { opts.onCamPop?.({ phase: 'start', source: e.source, durationMs }); } catch { /* the pop stands */ }
-          return r;
-        }
-        if (r.reason === 'busy' && guards.config.rules?.campop?.extendWhileUp === true && guards.extend(e.name, durationMs)) {
-          pop.until = Math.max(pop.until, now() + durationMs);
-          try { opts.onCamPop?.({ phase: 'extend', source: e.source, durationMs }); } catch { /* the pop stands */ }
-          return { ok: true, extended: true };
         }
         return r;
       };
+      camPopFire = fire;
       const m = guards.config.rules.campop.motion;
       if (m) camPopMotion = { fromScale: m.fromScale, steps: m.steps, inMs: m.inMs, outMs: m.outMs };
       rule = createCamPopRule({ config: guards.config.rules.campop, fire, now: opts.now, enabled: (k) => camPopOn() && flagOn(CAMPOP_FLAGS[k]), spikeLevel: () => camPopInfo.spikeLevel });
@@ -193,8 +222,21 @@ export function createOverlayServer(opts) {
     elementEvents,
     rule,
     /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */
-    setCamPopInfo(m) { camPopInfo = parseCamPopInfo(m); return camPopInfo; },
+    setCamPopInfo(m) {
+      camPopInfo = parseCamPopInfo(m);
+      // D487 review: the camera region is the real camera rect per canvas (padded for the frame), not guards.json's.
+      const region = guards?.config.effects.campop?.region;
+      if (region) guards.setRegionRects(region, camPopRegion(camPopInfo, guards.config.rules?.campop?.regionPad ?? 0));
+      return camPopInfo;
+    },
     camPopJson,
+    /** Fire an effect by name (host effect.fire). The camera pop effect goes through the camera pop's own fire, so a
+     *  manual pop also moves the host's camera layer and the Cam-Pop Frame (flags, cap and rest apply); others go to
+     *  bridge.publishEffect. */
+    fireEffect(name, meta = {}) {
+      if (camPopFire && name === guards.config.rules.campop.effect) return camPopFire({ name, source: typeof meta.source === 'string' ? meta.source.slice(0, 40) : 'manual' });
+      return bridge.publishEffect(name, meta);
+    },
     get staticPort() { return stat.port; },
     get feedPort() { return feed.port; },
     async start() {
