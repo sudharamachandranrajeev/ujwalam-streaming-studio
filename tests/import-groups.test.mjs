@@ -5,11 +5,12 @@
 // Only folders made here are touched; a drive change and a power loss are simulated by injected steps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JOURNAL, loadGroups, ownGroup, parseGroups, pendingImport, removeGroups, runImport, scanData, scanLines, splitsFolder } from '../tools/package/import-groups.mjs';
-import { GROUPS_FILE, broughtCovers, parseArgs, postInstall, repointConfig } from '../tools/package/inno-post.mjs';
+import { pathToFileURL } from 'node:url';
+import { JOURNAL, loadGroups, ownGroup, parseGroups, pendingImport, removeGroups, repointFilter, runImport, scanData, scanLines, splitsFolder } from '../tools/package/import-groups.mjs';
+import { GROUPS_FILE, parseArgs, postInstall, repointConfig } from '../tools/package/inno-post.mjs';
 import { INSTALL_MARKER, PROGRAM_DIR } from '../services/common/install-root.mjs';
 
 const defs = loadGroups(GROUPS_FILE);
@@ -31,6 +32,7 @@ function fakeData(data) {
   put(data, 'core/clips/uploads.json', '{}');
   put(data, 'core/clips/run-1.log', 'log');
   put(data, 'core/clips/runs/r1/reel.mp4', 'r'.repeat(500));
+  put(data, 'core/clips/2026-12-01/game_short_20261201-200000_x_01_v.mp4', 'f'.repeat(30));
   put(data, 'core/projects/p.json', '{}');
   put(data, 'core/logs/a.log', 'l');
   put(data, 'core/live-clips/c1.mp4', 'c');
@@ -46,7 +48,7 @@ function fakeData(data) {
 }
 
 test('import groups: the file loads, ends with "other", and every group explains itself', () => {
-  assert.deepEqual(defs.map((g) => g.id), ['settings', 'scenes', 'recordings', 'projects', 'posting', 'clipwork', 'models', 'logs', 'other']);
+  assert.deepEqual(defs.map((g) => g.id), ['settings', 'scenes', 'recordings', 'projects', 'clips', 'posting', 'clipwork', 'models', 'logs', 'other']);
   assert.deepEqual(defs.filter((g) => !g.default).map((g) => g.id), ['clipwork', 'logs'], 'clip work folders and logs are not ticked');
   for (const g of defs) assert.ok(g.explain.length > 20 && g.unticked.length > 20, g.id);
   assert.throws(() => parseGroups({ groups: [{ id: 'a', title: 't', explain: 'e', unticked: 'u', default: true, paths: ['../x'] }] }), /bad path/);
@@ -60,14 +62,19 @@ test('import groups: the most exact path wins; a folder with a more exact path i
   assert.equal(g('core/pseudo.key'), 'settings');
   assert.equal(g('core/stalls.jsonl'), 'logs', 'core/stalls* beats core/*');
   assert.equal(g('core/posting', true), 'posting');
-  assert.equal(g('core/clips', true), 'clipwork');
-  assert.equal(g('core/clips/uploads.json'), 'projects');
+  // Review HIGH 2: the finished clips (a folder per day, the list the app reads) are ticked; only runs/ is clip work.
+  assert.equal(g('core/clips', true), null);
+  assert.equal(g('core/clips/uploads.json'), 'clips');
+  assert.equal(g('core/clips/2026-12-01', true), 'clips');
+  assert.equal(g('core/clips/control', true), 'clips');
   assert.equal(g('core/clips/run-7.log'), 'logs');
-  assert.equal(g('core/clips/runs', true), null, 'inherits clip work from its folder');
+  assert.equal(g('core/clips/runs', true), 'clipwork');
+  assert.equal(g('core/clips/runs/r1', true), 'clipwork');
+  assert.ok(defs.find((x) => x.id === 'clips').default && !defs.find((x) => x.id === 'clipwork').default);
   assert.equal(g('host', true), 'scenes');
   assert.equal(g('host/recordings', true), 'recordings');
   assert.equal(g('core/odd', true), null, 'core/* names files only');
-  assert.ok(splitsFolder(['core'], defs) && splitsFolder(['host'], defs) && splitsFolder(['core', 'clips'], defs));
+  assert.ok(splitsFolder(['core'], defs) && splitsFolder(['host'], defs) && splitsFolder(['core', 'clips'], defs) && splitsFolder(['core', 'clips', 'runs'], defs));
   assert.ok(!splitsFolder(['core', 'posting'], defs) && !splitsFolder(['models'], defs));
 });
 
@@ -78,7 +85,8 @@ test('import groups: scan splits a data folder into items with sizes; unknown it
     fakeData(data);
     const s = scanData(data, defs);
     const by = Object.fromEntries(s.items.map((i) => [i.rel, i.group]));
-    assert.equal(by['core/clips/runs'], 'clipwork');
+    assert.equal(by['core/clips/runs/r1'], 'clipwork');
+    assert.equal(by['core/clips/2026-12-01'], 'clips');
     assert.equal(by['host/obs-config'], 'scenes');
     assert.equal(by['host/recordings'], 'recordings');
     assert.equal(by['core/live-clips'], 'recordings');
@@ -104,7 +112,7 @@ test('import: move on one drive renames each item; unticked items stay; journal 
     const lines = [];
     const r = runImport({ from, to, mode: 'move', groups: TICKED, defs }, (s) => lines.push(s));
     const od = path.join(from, 'data'); const nd = path.join(to, 'data');
-    for (const rel of ['core/settings.json', 'core/posting/ledger.json', 'host/recordings/r1.mkv', 'models/whisper/m.bin', 'mystery.bin', 'core/clips/uploads.json']) {
+    for (const rel of ['core/settings.json', 'core/posting/ledger.json', 'host/recordings/r1.mkv', 'models/whisper/m.bin', 'mystery.bin', 'core/clips/uploads.json', 'core/clips/2026-12-01/game_short_20261201-200000_x_01_v.mp4']) {
       assert.ok(has(nd, rel) && !has(od, rel), rel);
     }
     for (const rel of ['core/clips/runs/r1/reel.mp4', 'core/logs/a.log', 'core/clips/run-1.log', 'core/stalls.jsonl', 'feedback/f.md']) assert.ok(has(od, rel) && !has(nd, rel), `${rel} stays`);
@@ -204,13 +212,13 @@ test('uninstall: removes only the ticked groups, never outside the data folder, 
     const outside = path.join(t, 'outside');
     put(outside, 'precious.txt', 'keep');
     let linked = true;
-    try { symlinkSync(outside, path.join(data, 'core', 'clips', 'runs', 'link'), 'junction'); } catch { linked = false; }
+    try { symlinkSync(outside, path.join(data, 'core', 'clips', 'runs', 'r1', 'link'), 'junction'); } catch { linked = false; }
     const r = removeGroups(data, ['clipwork', 'logs'], defs);
-    assert.ok(!has(data, 'core/clips/runs') && !has(data, 'core/logs') && !has(data, 'host/logs') && !has(data, 'core/stalls.jsonl'));
+    assert.ok(!has(data, 'core/clips/runs/r1') && !has(data, 'core/logs') && !has(data, 'host/logs') && !has(data, 'core/stalls.jsonl'));
     assert.ok(has(data, 'core/settings.json') && has(data, 'host/recordings/r1.mkv') && has(data, 'core/clips/uploads.json'));
     assert.equal(read(outside, 'precious.txt'), 'keep');
     assert.ok(r.removed >= 5);
-    if (linked) assert.ok(!existsSync(path.join(data, 'core', 'clips', 'runs', 'link')));
+    if (linked) assert.ok(!existsSync(path.join(data, 'core', 'clips', 'runs', 'r1', 'link')));
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -245,10 +253,149 @@ test('inno-post: --import-from moves the ticked groups and points only the broug
   } finally { rmSync(t, { recursive: true, force: true }); }
 });
 
-test('inno-post: broughtCovers and repointConfig with only', () => {
-  const c = broughtCovers(['core/posting', 'ujwalam.json']);
-  assert.ok(c('') && c('core') && c(path.join('core', 'posting', 'x')) && c('ujwalam.json'));
-  assert.ok(!c(path.join('host', 'recordings', 'r.mkv')) && !c('core/postingX'));
+test('inno-post (review M5): repointFilter repoints a brought item, and a folder only when all in it was brought', () => {
+  const items = [{ rel: 'core/posting', state: 'done' }, { rel: 'ujwalam.json', state: 'done' }, { rel: 'core/clips/2026-12-01', state: 'partly' }, { rel: 'models', state: 'conflict' }];
+  const c = repointFilter(items, ['core/clips/runs/r1', 'core/logs']);
+  assert.ok(c('ujwalam.json') && c(path.join('core', 'posting', 'x')) && c('core/posting') && c('core/clips/2026-12-01/a.mp4'));
+  assert.ok(!c(''), 'the data folder itself: not all of it was brought');
+  assert.ok(!c('core') && !c('core/clips'), 'a folder that also holds what stayed behind keeps pointing at the old folder');
+  assert.ok(!c('core/clips/runs/r1/x') && !c('models/m.bin') && !c('core/postingX') && !c('host/recordings/r.mkv'));
+  const all = repointFilter([{ rel: 'core/clips/2026-12-01', state: 'done' }, { rel: 'core/clips/uploads.json', state: 'done' }]);
+  assert.ok(all('core/clips') && all(''), 'every item under it was brought');
   const o = 'C:\\O\\data', n = 'C:\\N\\data';
-  assert.deepEqual(repointConfig({ a: `${o}\\core\\posting\\p`, b: `${o}\\host\\r.mkv` }, o, n, c), { a: `${n}\\core\\posting\\p`, b: `${o}\\host\\r.mkv` });
+  assert.deepEqual(repointConfig({ a: `${o}\\core\\posting\\p`, b: `${o}\\host\\r.mkv`, c: `${o}\\core` }, o, n, c), { a: `${n}\\core\\posting\\p`, b: `${o}\\host\\r.mkv`, c: `${o}\\core` });
+});
+
+test('inno-post (review LOW c): forward-slash paths and file:// URLs are repointed in the same form', () => {
+  const o = 'C:\\O d\\data', n = 'C:\\N\\data';
+  const v = { s: 'C:/O d/data/core/posting/p', u: pathToFileURL('C:\\O d\\data\\core\\posting\\p.mp4').href, b: 'C:/O d/data/host/r.mkv', x: 'core/posting/rel' };
+  const r = repointConfig(v, o, n, repointFilter([{ rel: 'core/posting', state: 'done' }]));
+  assert.equal(r.s, 'C:/N/data/core/posting/p');
+  assert.equal(r.u, pathToFileURL('C:\\N\\data\\core\\posting\\p.mp4').href);
+  assert.equal(r.b, 'C:/O d/data/host/r.mkv', 'not brought: kept');
+  assert.equal(r.x, 'core/posting/rel', 'a relative path is not a path into the old folder');
+});
+
+/** fakeData plus two clip runs; the post ledger names a package folder in run r2 (services/posting/index.mjs packageRun). */
+function fakeWithRunPosts(data) {
+  fakeData(data);
+  put(data, 'core/clips/runs/r2/posts/c1/youtube/v.mp4', 'p'.repeat(40));
+  put(data, 'core/clips/runs/r2/render.json', '{}');
+  put(data, 'core/posting/ledger.json', JSON.stringify({ version: 1, entries: {
+    'a:youtube': { dir: path.join(data, 'core', 'posting', 'packages', 'p1') },
+    'b:youtube': { dir: path.join(data, 'core', 'clips', 'runs', 'r2', 'posts', 'c1', 'youtube') },
+  } }));
+}
+
+test('import (review HIGH 2): the run folders the post ledger names come with the posting queue; the others stay', () => {
+  const t = tmp('pull');
+  try {
+    const from = path.join(t, 'Old'); const to = path.join(t, 'New');
+    const od = path.join(from, 'data'); const nd = path.join(to, 'data');
+    fakeWithRunPosts(od);
+    const s = scanData(od, defs);
+    assert.deepEqual(s.pulls.map((p) => [p.by, p.rel, p.group]), [['posting', 'core/clips/runs/r2', 'clipwork']]);
+    assert.ok(scanLines(s, defs).includes(`pull\tposting\tclipwork\t${s.items.find((i) => i.rel === 'core/clips/runs/r2').bytes}\t1`));
+    mkdirSync(to);
+    const lines = [];
+    const r = runImport({ from, to, mode: 'move', groups: TICKED, defs }, (l) => lines.push(l));
+    assert.ok(has(nd, 'core/clips/runs/r2/posts/c1/youtube/v.mp4') && !has(od, 'core/clips/runs/r2'), 'the run a queued post uses came along');
+    assert.ok(has(od, 'core/clips/runs/r1/reel.mp4') && !has(nd, 'core/clips/runs/r1'), 'clip work not ticked: stays');
+    assert.ok(lines.some((l) => /^brought with Posting queue and scheduled posts \(its list uses files in it\): core\/clips\/runs\/r2 \(Clip work folders\)$/.test(l)), lines.join('\n'));
+    assert.equal(r.items.find((i) => i.rel === 'core/clips/runs/r2').by, 'posting');
+    assert.ok(r.notBrought.includes('core/clips/runs/r1'));
+    // Posting not ticked: nothing is pulled.
+    const t2 = path.join(t, 'Old2'); const to2 = path.join(t, 'New2');
+    fakeWithRunPosts(path.join(t2, 'data'));
+    mkdirSync(to2);
+    runImport({ from: t2, to: to2, mode: 'copy', groups: ['settings'], defs }, () => {});
+    assert.ok(!has(path.join(to2, 'data'), 'core/clips/runs/r2'));
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('uninstall (review HIGH 2): removing clip work keeps a run folder the kept posting queue uses', () => {
+  const t = tmp('keep-used');
+  try {
+    const data = path.join(t, 'data');
+    fakeWithRunPosts(data);
+    const lines = [];
+    const r = removeGroups(data, ['clipwork'], defs, (l) => lines.push(l));
+    assert.ok(!has(data, 'core/clips/runs/r1') && has(data, 'core/clips/runs/r2/posts/c1/youtube/v.mp4'));
+    assert.deepEqual(r.left, ['core/clips/runs/r2']);
+    assert.ok(lines.some((l) => /^kept: core\/clips\/runs\/r2 \(Posting queue/.test(l)), lines.join('\n'));
+    removeGroups(data, ['clipwork', 'posting'], defs);
+    assert.ok(!has(data, 'core/clips/runs/r2') && !has(data, 'core/posting'), 'both removed together');
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('import (review M3): a file the studio made at the target while the move was half done is a conflict, never ours', () => {
+  const t = tmp('m3');
+  try {
+    const from = path.join(t, 'Old'); const to = path.join(t, 'New');
+    const od = path.join(from, 'data'); const nd = path.join(to, 'data');
+    fakeData(od);
+    mkdirSync(to);
+    // Stopped right after the journal noted "moving" for the first item (core/bots, then core/event-core.db ...).
+    let seen = 0;
+    assert.throws(() => runImport({ from, to, mode: 'move', groups: ['settings'], defs }, () => {}, { hook: (s) => { if (s === 'moving' && ++seen === 2) throw new Error('power loss'); } }));
+    const j = pendingImport(to);
+    const stopped = j.items.find((i) => i.state === 'moving');
+    assert.ok(stopped && !stopped.dir, stopped?.rel);
+    // The studio starts and writes its own file there, the same size as the old one.
+    const old = read(od, stopped.rel);
+    put(nd, stopped.rel, 'n'.repeat(old.length));
+    const lines = [];
+    const r = runImport({ to, defs, resume: true }, (l) => lines.push(l), { rename: exdev });
+    assert.equal(read(od, stopped.rel), old, 'the old file is kept');
+    assert.equal(read(nd, stopped.rel), 'n'.repeat(old.length), 'the studio\'s file is not touched');
+    assert.equal(r.items.find((i) => i.rel === stopped.rel).state, 'conflict');
+    assert.ok(lines.some((l) => l === `conflict: ${stopped.rel} (the new data folder has it already; the old one is kept in the old folder)`), lines.join('\n'));
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('import (review M4): a file changed after its copy, on either side, is kept in both and logged', () => {
+  const t = tmp('m4');
+  try {
+    const from = path.join(t, 'Old'); const to = path.join(t, 'New');
+    const od = path.join(from, 'data'); const nd = path.join(to, 'data');
+    fakeData(od);
+    mkdirSync(to);
+    // Another drive: copy, check, then the delete step. Stop right before it and change files on both sides.
+    assert.throws(() => runImport({ from, to, mode: 'move', groups: ['recordings'], defs }, () => {}, { rename: exdev, hook: (s, it) => { if (s === 'deleting' && it.rel === 'host/recordings') throw new Error('stop'); } }));
+    assert.equal(read(nd, 'host/recordings/r1.mkv'), 'm'.repeat(1000));
+    put(od, 'host/recordings/r2.mkv', 'q');
+    // The same size, a later change time: only the change time tells the copy is no longer the same.
+    const later = new Date(Date.now() + 60000);
+    put(od, 'host/recordings/r1.mkv', 'M'.repeat(1000));
+    utimesSync(path.join(od, 'host', 'recordings', 'r1.mkv'), later, later);
+    const lines = [];
+    const r = runImport({ to, defs, resume: true }, (l) => lines.push(l), { rename: exdev });
+    assert.equal(read(od, 'host/recordings/r1.mkv'), 'M'.repeat(1000), 'changed after the copy: kept in the old folder');
+    assert.equal(read(nd, 'host/recordings/r1.mkv'), 'm'.repeat(1000));
+    assert.ok(has(od, 'host/recordings/r2.mkv'), 'not in the copy: kept');
+    assert.equal(r.items.find((i) => i.rel === 'host/recordings').state, 'partly');
+    assert.ok(lines.includes('kept in both (changed after the copy): host/recordings/r1.mkv'), lines.join('\n'));
+    // An unchanged item finishes as before.
+    assert.ok(has(nd, 'core/live-clips/c1.mp4') && !has(od, 'core/live-clips'));
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test('import (review LOW d): an old data folder that is a junction is refused, never followed', (tt) => {
+  const t = tmp('lowd');
+  try {
+    const real = path.join(t, 'Elsewhere', 'data');
+    fakeData(real);
+    const from = path.join(t, 'Old');
+    mkdirSync(from);
+    try { symlinkSync(real, path.join(from, 'data'), 'junction'); } catch { tt.skip('junctions cannot be made here'); return; }
+    const s = scanData(path.join(from, 'data'), defs);
+    assert.equal(s.items.length, 0);
+    assert.ok(scanLines(s, defs).includes('link\t.'));
+    const to = path.join(t, 'New');
+    mkdirSync(to);
+    const lines = [];
+    assert.equal(runImport({ from, to, mode: 'move', groups: TICKED, defs }, (l) => lines.push(l)), null);
+    assert.ok(lines.some((l) => /is a link or junction \(never followed\)/.test(l)), lines.join('\n'));
+    assert.ok(has(real, 'core/settings.json') && !existsSync(path.join(to, 'data')) && !existsSync(path.join(to, JOURNAL)));
+  } finally { rmSync(t, { recursive: true, force: true }); }
 });

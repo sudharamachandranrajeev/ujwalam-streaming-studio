@@ -10,8 +10,10 @@
 //      <root>\ujwalam-import.json) is finished first. With --import-from, the items of the groups ticked in the wizard
 //      (data/install/import-groups.json) are moved or copied from <old root>\data into <root>\data, only when
 //      <root>\data does not exist yet (tools/package/import-groups.mjs runImport: crash-safe per item, journal, every
-//      item logged). Then the paths in the brought .json files that pointed at a brought item in the old data folder
-//      point at the new one; paths to what stayed behind are left as they are. --repair only notes in the log that the
+//      item logged). Then the paths in the brought .json files that pointed at a brought item (or into one) in the old
+//      data folder point at the new one; a folder that holds items is repointed only when every item in it was brought
+//      (import-groups.mjs repointFilter, review M5); paths to what stayed behind are left as they are; \ and / forms
+//      and file:// URLs alike (review LOW c). --repair only notes in the log that the
 //      program files were installed again (data\ is never touched by a repair or an update).
 //   1. copy settings (only with --copy-from, and only when <root>\data does not exist yet): <old root>\data is copied
 //      into <root>\data, files only, links never followed; the old folder is only read. Paths in any .json file of the new
@@ -40,9 +42,9 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INSTALL_MARKER, PROGRAM_DIR } from '../../services/common/install-root.mjs';
-import { copyTree, loadGroups, runImport } from './import-groups.mjs';
+import { copyTree, loadGroups, pathOfString, repointFilter, runImport } from './import-groups.mjs';
 import { parseVersion } from '../../services/common/version.mjs';
 
 const inside = (child, parent) => {
@@ -70,15 +72,6 @@ export function parseArgs(argv) {
 /** The copy of the whole old data folder (--copy-from): import-groups.mjs copyTree (checked, all or nothing). */
 export { copyTree };
 
-/** A predicate for repointConfig: rel (below the old data folder) is a brought path, inside one, or holds one. */
-export function broughtCovers(brought) {
-  const b = brought.map((x) => x.toLowerCase());
-  return (rel) => {
-    const r = rel.split(path.sep).join('/').toLowerCase();
-    return r === '' || b.some((x) => r === x || r.startsWith(`${x}/`) || x.startsWith(`${r}/`));
-  };
-}
-
 /**
  * Every string in cfg (nested objects and arrays included) that names a path in oldData now names the same path in
  * newData (pure; tested). Other values are returned as they are. only(rel), when given, limits this to the paths whose
@@ -86,7 +79,15 @@ export function broughtCovers(brought) {
  */
 export function repointConfig(cfg, oldData, newData, only = null) {
   const walk = (v) => {
-    if (typeof v === 'string') return path.isAbsolute(v) && inside(v, oldData) && (!only || only(path.relative(oldData, v))) ? path.join(newData, path.relative(oldData, v)) : v;
+    if (typeof v === 'string') {
+      // \ or / between folders, or a file:// URL (review LOW c): the new path is written in the same form.
+      const p = pathOfString(v);
+      if (!p || !inside(p.abs, oldData)) return v;
+      const rel = path.relative(oldData, p.abs);
+      if (only && !only(rel)) return v;
+      const n = path.join(newData, rel);
+      return p.form === 'url' ? pathToFileURL(n).href : p.form === 'slash' ? n.split(path.sep).join('/') : n;
+    }
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
     return v;
@@ -106,7 +107,7 @@ export const REPOINT_MAX_BYTES = 64 * 1048576;
  */
 export function repointDataFiles(newData, oldData, { only = null } = {}) {
   const out = { changed: [], failed: [] };
-  const needle = [oldData, oldData.replaceAll('\\', '\\\\')].map((s) => s.toLowerCase());
+  const needle = [oldData, oldData.replaceAll('\\', '\\\\'), oldData.replaceAll('\\', '/'), pathToFileURL(oldData).href].map((s) => s.toLowerCase());
   const walk = (dir) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const f = path.join(dir, e.name);
@@ -279,7 +280,7 @@ export function postInstall(o, log = () => {}, { retry = {}, empty: emptyOpts = 
       r = runImport({ to: root, from: o['import-from'], mode: o.mode, groups, defs, resume: !!o.resume }, log, o.importOps);
     } catch (e) { log(`STOP: bringing data over stopped (${e.code ?? e.message}); every item is in the old folder, the new one, or both; run Setup again to finish`); return 4; }
     if (r && r.brought.length) {
-      const rp = repointDataFiles(r.toData, r.fromData, { only: broughtCovers(r.brought) });
+      const rp = repointDataFiles(r.toData, r.fromData, { only: repointFilter(r.items, r.notBrought) });
       if (rp.changed.length) log(`paths into the old data folder now point at the new one in ${rp.changed.length} files: ${rp.changed.join(', ')}`);
       for (const x of rp.failed) log(`WARNING: ${x.file} not checked for old paths (${x.why})`);
     }

@@ -5,22 +5,30 @@
 // program is installed, to measure each group.
 //   node import-groups.mjs scan   --data <data folder> --groups-file <json> --out <file>
 //       writes one line per group "group<TAB>id<TAB>bytes<TAB>files", one per item of the group 'other'
-//       "other<TAB>path<TAB>bytes" (at most 20), and "total<TAB>bytes" (UTF-8). Nothing is changed.
+//       "other<TAB>path<TAB>bytes" (at most 20), "pull<TAB>by<TAB>group<TAB>bytes<TAB>items" (see scanLines),
+//       "link<TAB>." when the data folder is a link, and "total<TAB>bytes" (UTF-8). Nothing is changed.
 //   node import-groups.mjs remove --data <data folder> --groups id,id --groups-file <json> [--log <file>]
 //       deletes the items of those groups (the uninstaller's "Remove the data I tick below"); never outside the data
-//       folder, links removed as links, never followed.
+//       folder, links removed as links, never followed; an item a kept group's refs name is kept.
 // runImport (called by tools/package/inno-post.mjs) moves or copies the items of the chosen groups from
 // <from>\data into <to>\data, one item at a time, with a journal <to>\ujwalam-import.json written before each step:
 //   move, same drive: one rename per item (Windows moves a folder whole or not at all).
-//   move, other drive (or the rename refused): copy into <item>.copying, check that every file is there with the
-//     same size, rename it to <item>, note "copied", then delete from the old folder only the files that are in the
-//     new one with the same size. A file is in the old folder, the new one, or both; never in neither.
+//   move, other drive (or the rename refused): copy into <item>.copying (each copy gets its file's change time),
+//     check that every file is there with the same size and change time, note who made the copy (its file id) in the
+//     journal, rename it to <item>, note "copied", then delete from the old folder only the files whose size and change
+//     time still match the copy (review M4: a file changed on either side after the copy is kept in both, and logged).
+//     A file is in the old folder, the new one, or both; never in neither.
 //   copy: like the other-drive move, without the delete. The old folder is not changed.
 // A stopped run (power loss, Setup cancelled or killed) is finished by the next run from the journal: a half copy
 // (.copying) is deleted and made again, a checked copy goes on to the delete step, a finished rename is noted done.
-// Something already in the new data folder that this import did not put there is never overwritten (conflict: the
-// old one stays). Links and junctions are never followed: one inside a copied folder is left in the old folder.
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+// Something already in the new data folder that this import did not put there is never overwritten and never counted
+// as the import's own (review M3: only a copy with the file id noted in the journal is; anything else is a conflict
+// and the old one stays). Links and junctions are never followed: one inside a copied folder is left in the old
+// folder, and an old data folder (or install folder) that is itself a link is refused (review LOW d).
+// A group may name refs, { file, key } (review HIGH 2): the values of key in that JSON file of the group that name a
+// path in the data folder. Ticking the group also brings the items those paths are in (the posting queue's packages
+// made from a clip run live in that run's work folder, services/posting/index.mjs packageRun; the ledger names them).
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -57,7 +65,14 @@ export function parseGroups(v) {
       const segs = rel.split('/');
       return { group: g.id, text: p, segs: segs.map(segRe), type: type ?? null, score: segs.length * 1000 + rel.replace(/[*/]/g, '').length };
     });
-    return { id: g.id, title: g.title, default: g.default, explain: g.explain, unticked: g.unticked, patterns };
+    if (g.refs !== undefined && !Array.isArray(g.refs)) throw new Error(`import groups: ${g.id} "refs" is not a list`);
+    const refs = (g.refs ?? []).map((r) => {
+      const ok = r && typeof r.file === 'string' && typeof r.key === 'string' && r.key && !/[*:]/.test(r.file)
+        && !r.file.startsWith('/') && !r.file.split('/').some((s) => !s || s === '.' || s === '..');
+      if (!ok) throw new Error(`import groups: ${g.id} has a bad ref ${JSON.stringify(r)}`);
+      return { file: r.file, key: r.key };
+    });
+    return { id: g.id, title: g.title, default: g.default, explain: g.explain, unticked: g.unticked, patterns, refs };
   });
   const last = groups.at(-1);
   if (last.id !== 'other' || last.patterns.length) throw new Error('import groups: the last group must be "other" with no paths (everything not in a group)');
@@ -106,13 +121,71 @@ function sizeOf(abs, links, rel) {
   return n;
 }
 
+/** True when p is a link or junction (lstat; never followed). */
+export const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+
+/**
+ * The path a JSON string value names, or null: an absolute Windows path with \ or / between folders, or a file:// URL
+ * (review LOW c). -> { abs, form: 'back' | 'slash' | 'url' }
+ */
+export function pathOfString(s) {
+  if (typeof s !== 'string' || s.length < 3) return null;
+  if (/^file:\/\//i.test(s)) {
+    try { return { abs: path.resolve(fileURLToPath(s)), form: 'url' }; } catch { return null; }
+  }
+  if (!path.isAbsolute(s) || !/^([a-zA-Z]:[\\/]|[\\/]{2}[^\\/])/.test(s)) return null;
+  return { abs: path.resolve(s), form: s.includes('\\') ? 'back' : 'slash' };
+}
+
+/** The values of key anywhere in v (nested objects and arrays). */
+function valuesOf(v, key, out = []) {
+  if (Array.isArray(v)) for (const x of v) valuesOf(x, key, out);
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (k === key) out.push(x); valuesOf(x, key, out); }
+  return out;
+}
+
+/** Largest refs file read; a bigger one is not read (nothing extra is brought). */
+const REF_MAX_BYTES = 64 * 1048576;
+
+/**
+ * The items of other groups that each group's refs name (review HIGH 2): [{ by, rel, group, bytes, files }], one per
+ * (by, item). dataDir: the data folder the refs files are in and their paths point into.
+ */
+function refPulls(dataDir, items, groups) {
+  const byRel = new Map(items.map((it) => [it.rel.toLowerCase(), it]));
+  const out = []; const seen = new Set();
+  for (const g of groups) {
+    for (const ref of g.refs ?? []) {
+      const f = absOf(dataDir, ref.file);
+      let v = null;
+      try { if (!isLink(f) && lstatSync(f).size <= REF_MAX_BYTES) v = JSON.parse(readFileSync(f, 'utf8').replace(/^﻿/, '')); } catch { v = null; }
+      for (const s of valuesOf(v, ref.key)) {
+        const p = pathOfString(s);
+        if (!p || !inside(p.abs, dataDir)) continue;
+        const segs = path.relative(dataDir, p.abs).split(path.sep).filter(Boolean);
+        for (let n = segs.length; n > 0; n--) {
+          const it = byRel.get(segs.slice(0, n).join('/').toLowerCase());
+          if (!it) continue;
+          const k = `${g.id}\t${it.rel}`;
+          if (it.group !== g.id && !seen.has(k)) { seen.add(k); out.push({ by: g.id, rel: it.rel, group: it.group, bytes: it.bytes, files: it.files }); }
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * The items of the data folder: each { rel ('/' separators), group, dir, bytes, files }, sorted by path. A folder is
  * one item unless a more exact path of some group lies inside it. links: links and junctions (never followed, never
- * brought over). -> { items, links, totals: { <group id>: { bytes, files, items } }, total }
+ * brought over); a data folder that is itself a link has no items (links ['.']). pulls: the items of other groups that
+ * a group's refs name (brought with that group when it is ticked).
+ * -> { items, links, pulls, totals: { <group id>: { bytes, files, items } }, total }
  */
 export function scanData(dataDir, groups) {
   const items = []; const links = [];
+  if (isLink(dataDir)) links.push('.');
   const walk = (dir, segs, inherited) => {
     let es = [];
     try { es = readdirSync(dir).sort(); } catch { return; }
@@ -131,16 +204,26 @@ export function scanData(dataDir, groups) {
       items.push({ rel, group: g ?? 'other', dir: isDir, bytes: n.bytes, files: n.files });
     }
   };
-  walk(dataDir, [], null);
+  if (!links.length) walk(dataDir, [], null);
   const totals = Object.fromEntries(groups.map((g) => [g.id, { bytes: 0, files: 0, items: 0 }]));
   for (const it of items) { const t = totals[it.group]; t.bytes += it.bytes; t.files += it.files; t.items++; }
-  return { items, links, totals, total: items.reduce((a, it) => a + it.bytes, 0) };
+  return { items, links, pulls: refPulls(dataDir, items, groups), totals, total: items.reduce((a, it) => a + it.bytes, 0) };
 }
 
-/** The scan as the lines the wizard reads (pure; tested). */
+/** The scan as the lines the wizard reads (pure; tested). "pull<TAB>by<TAB>group<TAB>bytes<TAB>items": ticking group
+ *  by also brings that much of group (when group itself is not ticked). "link<TAB>." : the data folder is a link. */
 export function scanLines(scan, groups) {
   const out = groups.map((g) => `group\t${g.id}\t${scan.totals[g.id].bytes}\t${scan.totals[g.id].files}`);
   for (const it of scan.items.filter((x) => x.group === 'other').slice(0, 20)) out.push(`other\t${it.rel}\t${it.bytes}`);
+  const sum = new Map();
+  for (const p of scan.pulls ?? []) {
+    const k = `${p.by}\t${p.group}`;
+    const s = sum.get(k) ?? { bytes: 0, items: 0 };
+    s.bytes += p.bytes; s.items++;
+    sum.set(k, s);
+  }
+  for (const [k, s] of sum) out.push(`pull\t${k}\t${s.bytes}\t${s.items}`);
+  if (scan.links.includes('.')) out.push('link\t.');
   out.push(`total\t${scan.total}`);
   return out;
 }
@@ -161,22 +244,47 @@ function filesOf(dir) {
   return out;
 }
 
-/** The files of src that are not in dest with the same size (dest a folder or a file like src). */
+/** Change times this close count as the same (a copy's time is set through a seconds value, so it may differ by a
+ *  fraction of a millisecond). */
+const SAME_TIME_NS = 2000000n;
+
+/** True when the files a and b have the same size and change time (review M4: a copy is only "the same" as long as
+ *  neither side was written after the copy). */
+export function sameCopy(a, b) {
+  try {
+    const x = lstatSync(a, { bigint: true });
+    const y = lstatSync(b, { bigint: true });
+    const d = x.mtimeNs > y.mtimeNs ? x.mtimeNs - y.mtimeNs : y.mtimeNs - x.mtimeNs;
+    return x.isFile() && y.isFile() && x.size === y.size && d < SAME_TIME_NS;
+  } catch { return false; }
+}
+
+/** Gives the copy b the change time of a, as it was before the copy (st). Windows' copy usually keeps it already. */
+function stampCopy(st, b) {
+  const y = lstatSync(b, { bigint: true });
+  const d = st.mtimeNs > y.mtimeNs ? st.mtimeNs - y.mtimeNs : y.mtimeNs - st.mtimeNs;
+  if (d >= SAME_TIME_NS) utimesSync(b, st.atime, st.mtime);
+}
+
+/** The files of src that are not in dest as the same copy (dest a folder or a file like src). */
 function missingIn(src, dest, isDir) {
-  if (!isDir) {
-    try { return lstatSync(src).size === lstatSync(dest).size ? [] : [path.basename(src)]; } catch { return [path.basename(src)]; }
-  }
-  return filesOf(src).filter(([rel, size]) => {
-    try { return lstatSync(absOf(dest, rel)).size !== size; } catch { return true; }
-  }).map(([rel]) => rel);
+  if (!isDir) return sameCopy(src, dest) ? [] : [path.basename(src)];
+  return filesOf(src).filter(([rel]) => !sameCopy(absOf(src, rel), absOf(dest, rel))).map(([rel]) => rel);
+}
+
+/** Who a file or folder is: its file id and creation time ('' when it is not there). A rename keeps both. */
+export function idOf(p) {
+  try { const s = lstatSync(p, { bigint: true }); return `${s.ino}:${s.birthtimeNs}`; } catch { return ''; }
 }
 
 /**
  * Copies the tree src into dest (dest must not exist): regular files and folders only; links and junctions are
- * skipped (never followed), so nothing outside src is read. The copy is made in <dest>.copying, checked (every file
- * there with the same size), then renamed to dest: a half copy never takes dest's name. Returns { files, bytes, skipped }.
+ * skipped (never followed), so nothing outside src is read. The copy is made in <dest>.copying (each file with its
+ * source's change time), checked (every file there with the same size and change time), then renamed to dest: a half
+ * copy never takes dest's name. onReady(tmp) runs after the check, right before the rename (the import notes the
+ * copy's id there). Returns { files, bytes, skipped }.
  */
-export function copyTree(src, dest, { copyFile = copyFileSync } = {}) {
+export function copyTree(src, dest, { copyFile = copyFileSync, onReady = null } = {}) {
   if (existsSync(dest)) throw new Error(`${dest} exists already`);
   const tmp = `${dest}.copying`;
   rmSync(tmp, { recursive: true, force: true });
@@ -186,58 +294,61 @@ export function copyTree(src, dest, { copyFile = copyFileSync } = {}) {
     for (const e of readdirSync(from, { withFileTypes: true })) {
       const a = path.join(from, e.name);
       const b = path.join(to, e.name);
-      const st = lstatSync(a);
+      const st = lstatSync(a, { bigint: true });
       if (st.isSymbolicLink()) { n.skipped.push(a); continue; } // junctions read as links too
       if (st.isDirectory()) walk(a, b);
-      else if (st.isFile()) { copyFile(a, b); n.files++; n.bytes += st.size; } else n.skipped.push(a);
+      else if (st.isFile()) { copyFile(a, b); stampCopy(st, b); n.files++; n.bytes += Number(st.size); } else n.skipped.push(a);
     }
   };
   try {
     walk(src, tmp);
     const miss = missingIn(src, tmp, true);
     if (miss.length) throw new Error(`copy check failed: ${miss.length} files differ (${miss.slice(0, 3).join(', ')})`);
+    if (onReady) onReady(tmp);
     renameSync(tmp, dest); // all or nothing: a half copy never becomes dest
   } catch (e) { rmSync(tmp, { recursive: true, force: true }); throw e; }
   return n;
 }
 
-function copyFileChecked(src, dest, { copyFile = copyFileSync } = {}) {
+function copyFileChecked(src, dest, { copyFile = copyFileSync, onReady = null } = {}) {
   if (existsSync(dest)) throw new Error(`${dest} exists already`);
   const tmp = `${dest}.copying`;
   try {
+    const st = lstatSync(src, { bigint: true });
     copyFile(src, tmp);
-    if (lstatSync(tmp).size !== lstatSync(src).size) throw new Error('copy check failed: the size differs');
+    stampCopy(st, tmp);
+    if (!sameCopy(src, tmp)) throw new Error('copy check failed: the size or change time differs');
+    if (onReady) onReady(tmp);
     renameSync(tmp, dest);
   } catch (e) { rmSync(tmp, { force: true }); throw e; }
   return { files: 1, bytes: lstatSync(dest).size, skipped: [] };
 }
 
 /**
- * The delete step of a move: removes from src only the files that are in dest with the same size, then the folders
- * that are empty. Links are left. -> number of files left in src.
+ * The delete step of a move: removes from src only the files whose copy in dest has the same size and change time,
+ * then the folders that are empty. Links are left. A file changed on either side after the copy is kept in both
+ * (changed). -> { left: files left in src, changed: [rel] }
  */
 function deleteMoved(src, dest, isDir, { unlink = unlinkSync } = {}) {
-  if (!isDir) {
-    if (missingIn(src, dest, false).length) return 1;
-    try { unlink(src); return 0; } catch { return 1; }
-  }
-  let left = 0;
+  const out = { left: 0, changed: [] };
+  const one = (p, q, rel) => {
+    if (!sameCopy(p, q)) { out.left++; if (existsSync(q)) out.changed.push(rel); return; }
+    try { unlink(p); } catch { out.left++; }
+  };
+  if (!isDir) { one(src, dest, path.basename(src)); return out; }
   const walk = (d, r) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       const rel = r ? `${r}/${e.name}` : e.name;
       const st = lstatSync(p);
-      if (st.isSymbolicLink()) { left++; continue; }
+      if (st.isSymbolicLink()) { out.left++; continue; }
       if (st.isDirectory()) { walk(p, rel); try { rmdirSync(p); } catch { /* something is left in it (counted) */ } continue; }
-      let same = false;
-      try { same = lstatSync(absOf(dest, rel)).size === st.size; } catch { same = false; }
-      if (!same) { left++; continue; }
-      try { unlink(p); } catch { left++; }
+      one(p, absOf(dest, rel), rel);
     }
   };
   walk(src, '');
-  if (!left) { try { rmdirSync(src); } catch { /* removed once nothing holds it open */ } }
-  return left;
+  if (!out.left) { try { rmdirSync(src); } catch { /* removed once nothing holds it open */ } }
+  return out;
 }
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -266,7 +377,8 @@ export function pendingImport(root) {
  * With a journal in to: finishes that import first (only with resume; else it is kept and nothing is done). A new
  * import needs from, and to\data must not exist yet. ops: { rename, copyFile, unlink, sleep, hook } (tests; hook(step,
  * item) runs between steps, outside any error handling, so a throw there stops the run like a power loss).
- * -> null (nothing to do) or { from, to, fromData, toData, mode, items, brought: [rel], left, journalKept }.
+ * The journal also lists what is not brought (notBrought: unticked items and links) for repointFilter.
+ * -> null (nothing to do) or { from, to, fromData, toData, mode, items, notBrought, brought: [rel], left, journalKept }.
  */
 export function runImport(o, log = () => {}, ops = {}) {
   const toRoot = path.resolve(o.to);
@@ -283,13 +395,25 @@ export function runImport(o, log = () => {}, ops = {}) {
     const fromData = path.join(fromRoot, 'data');
     if (existsSync(path.join(toRoot, 'data'))) { log(`nothing brought over: ${path.join(toRoot, 'data')} exists already (kept as it is)`); return null; }
     if (!existsSync(fromData)) { log(`nothing brought over: ${fromData} does not exist`); return null; }
+    // Review LOW d: a link is never followed, also at the top (its target may be anywhere).
+    for (const p of [fromRoot, fromData]) if (isLink(p)) { log(`nothing brought over: ${p} is a link or junction (never followed); run Setup again and pick the folder it points at`); return null; }
     const known = new Set(o.defs.map((g) => g.id));
     const groups = [...new Set(o.groups ?? [])].filter((g) => known.has(g));
     const scan = scanData(fromData, o.defs);
+    // Review HIGH 2: what a ticked group's refs name in an unticked group comes along (once), noted with by.
+    const pulled = new Map();
+    for (const p of scan.pulls) if (groups.includes(p.by) && !groups.includes(p.group) && !pulled.has(p.rel)) pulled.set(p.rel, p.by);
+    const chosen = scan.items.filter((it) => groups.includes(it.group) || pulled.has(it.rel));
     j = { version: 1, from: fromRoot, to: toRoot, mode, groups, started: new Date().toISOString(),
-      items: scan.items.filter((it) => groups.includes(it.group)).map((it) => ({ rel: it.rel, group: it.group, dir: it.dir, bytes: it.bytes, state: 'pending' })) };
+      items: chosen.map((it) => ({ rel: it.rel, group: it.group, ...(pulled.has(it.rel) ? { by: pulled.get(it.rel) } : {}), dir: it.dir, bytes: it.bytes, state: 'pending' })),
+      notBrought: [...scan.items.filter((it) => !chosen.includes(it)).map((it) => it.rel), ...scan.links.filter((l) => l !== '.')] };
     log(`bringing data over from ${fromData} (${mode === 'move' ? 'move' : 'copy'}): ${groups.join(', ') || 'no groups'}; ${j.items.length} items, ${mib(j.items.reduce((a, x) => a + x.bytes, 0))}`);
-    for (const g of o.defs.filter((x) => !groups.includes(x.id) && scan.totals[x.id].items)) log(`left in the old folder (not ticked): ${g.title}, ${scan.totals[g.id].items} items, ${mib(scan.totals[g.id].bytes)}`);
+    const title = (id) => o.defs.find((g) => g.id === id)?.title ?? id;
+    for (const [rel, by] of pulled) log(`brought with ${title(by)} (its list uses files in it): ${rel} (${title(scan.items.find((x) => x.rel === rel).group)})`);
+    for (const g of o.defs.filter((x) => !groups.includes(x.id) && scan.totals[x.id].items)) {
+      const stay = scan.items.filter((it) => it.group === g.id && !pulled.has(it.rel));
+      if (stay.length) log(`left in the old folder (not ticked): ${g.title}, ${stay.length} items, ${mib(stay.reduce((a, x) => a + x.bytes, 0))}`);
+    }
     for (const l of scan.links) log(`link left in the old folder (never followed): ${l}`);
     writeJson(jf, j); // before anything moves
   }
@@ -298,22 +422,27 @@ export function runImport(o, log = () => {}, ops = {}) {
   mkdirSync(toData, { recursive: true });
   const save = () => writeJson(jf, j);
   const hook = ops.hook ?? (() => {});
-  const copyOne = (S, T, it) => (it.dir ? copyTree(S, T, ops) : copyFileChecked(S, T, ops));
   for (const it of j.items) {
     if (DONE_STATES.includes(it.state)) continue;
     const S = absOf(fromData, it.rel);
     const T = absOf(toData, it.rel);
-    const ours = ['moving', 'copying', 'copied'].includes(it.state);
+    // Review M3: T is this import's own only when it is the copy whose id the journal noted right before its rename.
+    // Anything else at T (the studio started while the import was half done, another program) is a conflict.
+    const ours = typeof it.made === 'string' && it.made !== '' && idOf(T) === it.made;
     const set = (state) => { it.state = state; save(); };
     const end = (state, why) => { it.state = state; if (why) it.why = why; save(); log(`${state}: ${it.rel}${why ? ` (${why})` : ''}`); };
+    const copyOne = () => {
+      const opts = { ...ops, onReady: (tmp) => { it.made = idOf(tmp); save(); } };
+      return it.dir ? copyTree(S, T, opts) : copyFileChecked(S, T, opts);
+    };
     if (it.state === 'copying') rmSync(`${T}.copying`, { recursive: true, force: true }); // a half copy of a stopped run
     if (!existsSync(S)) { end(existsSync(T) ? 'done' : 'missing', existsSync(T) ? null : 'not in the old folder any more'); continue; }
     if (existsSync(T) && !ours) { end('conflict', 'the new data folder has it already; the old one is kept in the old folder'); continue; }
     mkdirSync(path.dirname(T), { recursive: true });
     if (j.mode === 'copy') {
-      if (existsSync(T)) { end('done'); continue; } // a checked copy only ever takes T's name
+      if (existsSync(T)) { end('done'); continue; } // this import's own checked copy (ours above)
       set('copying');
-      try { copyOne(S, T, it); } catch (e) { end('failed', `${e.code ?? e.message}; the old folder is unchanged`); continue; }
+      try { copyOne(); } catch (e) { end('failed', `${e.code ?? e.message}; the old folder is unchanged`); continue; }
       hook('copied', it);
       end('done');
       continue;
@@ -324,13 +453,15 @@ export function runImport(o, log = () => {}, ops = {}) {
       if (tryRename(S, T, ops)) { end('done'); continue; }
       // Another drive, or Windows refused the rename (a file in use): copy, check, then delete what was copied.
       set('copying');
-      try { copyOne(S, T, it); } catch (e) { end('failed', `${e.code ?? e.message}; kept in the old folder`); continue; }
+      try { copyOne(); } catch (e) { end('failed', `${e.code ?? e.message}; kept in the old folder`); continue; }
       hook('copied', it);
       set('copied');
       hook('deleting', it);
     }
-    const left = deleteMoved(S, T, it.dir, ops);
-    if (left) end('partly', `${left} files could not be removed from the old folder; the new folder has a copy of each`);
+    const n = deleteMoved(S, T, it.dir, ops);
+    for (const rel of n.changed.slice(0, 20)) log(`kept in both (changed after the copy): ${it.dir ? `${it.rel}/${rel}` : it.rel}`);
+    if (n.changed.length > 20) log(`kept in both (changed after the copy): ${n.changed.length - 20} more in ${it.rel}`);
+    if (n.left) end('partly', `${n.left} files are still in the old folder (${n.changed.length} changed after the copy, the rest in use or links); the new folder has its own copy of each`);
     else end('done');
   }
   // The folders the moved items were in, when they are empty now (never the old data folder itself).
@@ -346,7 +477,27 @@ export function runImport(o, log = () => {}, ops = {}) {
   const open = j.items.filter((x) => OPEN_STATES.includes(x.state)).length;
   log(`data brought over: ${count('done')} done, ${count('partly')} partly (copies in both), ${count('conflict')} kept because the new folder had them, ${count('failed')} failed (still in the old folder), ${count('missing')} missing`);
   if (!open) rmSync(jf, { force: true });
-  return { from: j.from, to: j.to, fromData, toData, mode: j.mode, items: j.items, brought, left: count('failed') + count('conflict') + count('partly'), journalKept: open > 0 };
+  return { from: j.from, to: j.to, fromData, toData, mode: j.mode, items: j.items, notBrought: Array.isArray(j.notBrought) ? j.notBrought : [], brought, left: count('failed') + count('conflict') + count('partly'), journalKept: open > 0 };
+}
+
+/**
+ * Review M5: which paths into the old data folder may point at the new one after an import (pure; tested). rel (below
+ * the old data folder, \ or /): a brought item (done, partly) or a path inside one; or a folder that holds items when
+ * every item under it was brought (none failed, in conflict, missing, still open, not ticked or a link). Anything
+ * else keeps pointing at the old folder, where it still is.
+ */
+export function repointFilter(items, notBrought = []) {
+  const low = (s) => s.split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
+  const yes = items.filter((x) => x.state === 'done' || x.state === 'partly').map((x) => low(x.rel));
+  const no = [...items.filter((x) => x.state !== 'done' && x.state !== 'partly').map((x) => x.rel), ...notBrought].map(low);
+  return (rel) => {
+    const r = low(rel);
+    const within = (x) => r === x || r.startsWith(`${x}/`);
+    if (yes.some(within)) return true;
+    if (no.some(within)) return false;
+    const under = (x) => r === '' || x.startsWith(`${r}/`);
+    return yes.some(under) && !no.some(under);
+  };
 }
 
 /**
@@ -358,7 +509,10 @@ export function removeGroups(dataDir, ids, defs, log = () => {}) {
   const want = new Set(ids);
   const scan = scanData(base, defs);
   const out = { removed: 0, bytes: 0, left: [] };
+  // What a kept group's list uses (refs: the posting queue's packages in a clip work folder) is kept with it.
+  const used = new Map(scan.pulls.filter((p) => !want.has(p.by)).map((p) => [p.rel, p.by]));
   for (const it of scan.items.filter((x) => want.has(x.group))) {
+    if (used.has(it.rel)) { out.left.push(it.rel); log(`kept: ${it.rel} (${defs.find((g) => g.id === used.get(it.rel))?.title ?? used.get(it.rel)}, which is kept, uses files in it)`); continue; }
     const p = absOf(base, it.rel);
     if (!inside(p, base) || path.resolve(p) === base || it.rel.split('/').includes('..')) { out.left.push(it.rel); continue; }
     try { rmSync(p, { recursive: true, force: true, maxRetries: 2 }); out.removed++; out.bytes += it.bytes; } catch (e) { out.left.push(it.rel); log(`not removed: ${it.rel} (${e.code ?? e.message})`); }

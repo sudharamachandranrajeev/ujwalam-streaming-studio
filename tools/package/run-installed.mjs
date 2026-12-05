@@ -44,6 +44,16 @@ export function installBusy(root) {
   try { closeSync(openSync(f, 'r')); return false; } catch (e) { return e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES'; }
 }
 
+/**
+ * The journal of a data move or copy Setup has not finished (tools/package/import-groups.mjs JOURNAL, in the install
+ * root next to data\), or null. While it is there the studio must not start: it would make files where the import
+ * still has to put the old ones (review M3, D483).
+ */
+export function importOpen(dataRoot) {
+  const f = path.join(path.dirname(path.resolve(dataRoot)), 'ujwalam-import.json');
+  return existsSync(f) ? f : null;
+}
+
 /** The data root (services/common/install-root.mjs dataRootFor): UJWALAM_DATA_ROOT, else <install root>\data (the
  *  root the user picked in the installer, found from where this build sits: <root>\program or <root>\<version>), else
  *  %LOCALAPPDATA%\Ujwalam\data. */
@@ -133,6 +143,11 @@ export async function main(args = process.argv.slice(2)) {
   }
   let dataRoot;
   try { dataRoot = dataRootFrom(); } catch (e) { console.log(`[ujwalam] ${e.message}`); return 2; }
+  const journal = importOpen(dataRoot);
+  if (journal) {
+    console.log(`[ujwalam] Setup has not finished bringing your data over (${journal} is still there). Nothing was started: run Ujwalam Setup again and leave "Finish bringing the data over" ticked, then open Ujwalam.`);
+    return 16;
+  }
   if (process.env.UJWALAM_LAUNCH_LOG) pruneLaunchLogs(path.dirname(process.env.UJWALAM_LAUNCH_LOG));
   if (args[0] === 'diag') {
     const spec = installedSpec({ dataRoot, userArgs: [] });

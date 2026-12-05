@@ -442,7 +442,7 @@ test('installer script: per-user, keeps data, never touches the old install, clo
   // The folder page always shows, prefilled with the previous folder on an update (D482: never auto-skipped).
   assert.ok(!/^DisableDirPage=(auto|yes)$/m.test(iss), 'the folder page is never skipped');
   for (const want of [/^PrivilegesRequired=lowest$/m, /^DefaultDirName=\{localappdata\}\\Programs\\Ujwalam$/m, /^UsePreviousAppDir=yes$/m, /^DisableDirPage=no$/m,
-    /^CloseApplications=yes$/m, /^Name: "desktopicon"/m, /Description: "Start Ujwalam now"; Flags: postinstall nowait skipifsilent$/m,
+    /^CloseApplications=yes$/m, /^Name: "desktopicon"/m, /Description: "Start Ujwalam now"; Flags: postinstall nowait skipifsilent; Check: PostOk$/m,
     /HasParam\('\/DELETEDATA'\)/]) assert.match(iss, want, String(want));
   // 1.0.1's "Update available" runs a newer setup hidden with --update ...: this installer stops at once with 15.
   assert.match(iss, /function InitializeSetup: Boolean;[\s\S]*?HasParam\('--update'\)[\s\S]*?ExitProcess\(15\)/);
@@ -477,9 +477,30 @@ test('installer script (D483): customised wizard, data brought over by group, op
   assert.match(iss, /CurPageID = wpReady then[\s\S]{0,120}NeededBytes > Free/);
   // Silent runs: command-line switches only, the studio's update (/NOCOPY) brings nothing over.
   for (const p of ["ParamValue('IMPORTFROM')", "ParamValue('IMPORT')", "ParamValue('GROUPS')", "HasParam('/NOCOPY')", "HasParam('/STARTUP')", "ParamValue('DELETEGROUPS')"]) has(p);
-  // Options: Start menu and start-with-Windows (per-user Run key, removed at uninstall), off by default.
+  // Options: Start menu and start-with-Windows (per-user Run key), off by default. Review M6: no uninsdeletevalue (it
+  // would also remove the entry when it starts another copy); the uninstall removes it in code only when it starts
+  // this copy, and puts back the Settings > Apps entry and shortcuts of another copy Windows lists.
   assert.match(iss, /^Name: "startup"; .*Flags: unchecked$/m);
-  assert.match(iss, /^Root: HKCU; Subkey: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"; .*Flags: uninsdeletevalue; Check: WantStartup$/m);
+  assert.match(iss, /^Root: HKCU; Subkey: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"; .*ValueData: [^;]+; Check: WantStartup$/m);
+  assert.ok(!iss.split(/\r?\n/).some((l) => l.startsWith('Root:') && /uninsdeletevalue/.test(l)), 'no uninsdeletevalue');
+  has("(Pos(Lowercase('\"' + App + '\\'), Lowercase(Run)) = 1)");
+  assert.match(iss, /CurUninstallStep = usUninstall then[\s\S]*KeepOtherCopy\(App\);[\s\S]*CurUninstallStep = usPostUninstall then\s+begin\s+RestoreOtherCopy;/);
+  has('(not SamePath(Loc, App))');
+  // Review HIGH 1: a silent run never uses the earlier installs page: /DIR= wins.
+  has('Result := WizardSilent or ((FoundCount = 0) and (PendingRoot = \'\'))');
+  has('if (CurPageID = InstallsPage.ID) and (not WizardSilent) then');
+  // Review M3: Setup starts Ujwalam only after a good after-install step with no half-done move.
+  const run = iss.slice(iss.indexOf('[Run]'), iss.indexOf('[UninstallDelete]')).split(/\r?\n/).filter((l) => l.startsWith('Filename: "{app}\\ujwalam-start.exe"'));
+  assert.equal(run.length, 2);
+  assert.ok(/Check: PostOk$/.test(run[0]) && /Check: StartAfterSilent$/.test(run[1]), run.join('\n'));
+  has("Result := (PostRc = 0) and (not FileExists(ExpandConstant('{app}\\') + Journal));");
+  has("Result := WizardSilent and HasParam('/STARTAFTER') and PostOk;");
+  // Review LOW b: a silent run finishes a half-done move only with /RESUME. LOW a: a silent import is space-checked.
+  has("ResumeWanted := FileExists(App + '\\' + Journal) and HasParam('/RESUME')");
+  assert.match(iss, /if WizardSilent and ImportWanted then\s+Result := SilentSpaceProblem\(App\);/);
+  // Review HIGH 2: the What to bring over page says what a ticked group brings from an unticked one.
+  has("Field(Lines[I], 1) = 'pull'");
+  has('because your queued posts use files in them');
   // Finish page.
   for (const d of ['"Open the install log"', '"Show what changed"']) has(`Description: ${d}`);
   // Uninstall: keep everything by default; chosen groups removed by the program's script, only inside data\.

@@ -46,9 +46,13 @@
 ;   /NOCOPY                 bring nothing over (the same as /IMPORT=none; the studio's update passes it)
 ;   /STARTUP                start Ujwalam when Windows starts (the same as /MERGETASKS="startup")
 ;   /REPAIR                 noted in the install log as a repair (an update in place is one)
-;   /STARTAFTER             start Ujwalam when a silent install ends (the studio's "Update available" button)
+;   /STARTAFTER             start Ujwalam when a silent install ends (the studio's "Update available" button); only
+;                           when the after-install step ended well and no data move is half done
+;   /RESUME                 finish a data move or copy an earlier Setup stopped half way (a silent run leaves it as it
+;                           is without this; the wizard offers it with a tick box)
+;   /DIR= always wins in a silent run: the earlier installs page is never used then (review HIGH 1).
 ;   Without /IMPORTFROM and /NOCOPY, a silent first install next to the old setup's folder copies its default groups
-;   (the 1.0.4 behaviour; that folder is only read).
+;   (the 1.0.4 behaviour; that folder is only read). A silent import is refused when the drive has too little space.
 ;   uninstaller: /DELETEDATA      also delete the whole data folder in a silent uninstall (asked otherwise; default keep)
 ;                /DELETEGROUPS=id,id   delete only those groups of the data folder in a silent uninstall
 
@@ -145,13 +149,17 @@ Name: "{autoprograms}\Ujwalam (practice)"; Filename: "{app}\ujwalam-start.exe"; 
 Name: "{autodesktop}\Ujwalam"; Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; IconFilename: "{app}\ujwalam.ico"; Comment: "Ujwalam (going live still needs a Start stream click)"; AppUserModelID: "Ujwalam.Studio"; Tasks: desktopicon
 
 [Registry]
-; "Start Ujwalam when Windows starts" (D483): this user's Run key, removed by the uninstall (and by Setup when the box
-; is not ticked; CurStepChanged). The studio opens; going live still needs the Start stream click.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Ujwalam"; ValueData: """{app}\ujwalam-start.exe"" --live --allow-devices"; Flags: uninsdeletevalue; Check: WantStartup
+; "Start Ujwalam when Windows starts" (D483): this user's Run key, removed by Setup when the box is not ticked
+; (CurStepChanged) and by the uninstall only when it starts this copy (CurUninstallStepChanged; no uninsdeletevalue,
+; which would also remove it when it starts another copy, review M6). The studio opens; going live still needs the
+; Start stream click.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Ujwalam"; ValueData: """{app}\ujwalam-start.exe"" --live --allow-devices"; Check: WantStartup
 
 [Run]
 ; Started by Setup as this user (Setup never runs elevated: PrivilegesRequired=lowest), after Setup ends (nowait).
-Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Description: "Start Ujwalam now"; Flags: postinstall nowait skipifsilent
+; Ujwalam is started only when the after-install step ended well and no data move is half done (review M3: the
+; studio would make files where the import still has to put the old ones).
+Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Description: "Start Ujwalam now"; Flags: postinstall nowait skipifsilent; Check: PostOk
 Filename: "{win}\notepad.exe"; Parameters: """{app}\install.log"""; Description: "Open the install log"; Flags: postinstall nowait skipifsilent unchecked; Check: InstallLogExists
 Filename: "{win}\notepad.exe"; Parameters: """{app}\program\{#ChangelogName}"""; Description: "Show what changed"; Flags: postinstall nowait skipifsilent unchecked; Check: ChangelogExists
 Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Flags: nowait; Check: StartAfterSilent
@@ -208,13 +216,24 @@ var
   GroupBytes, GroupFiles: array of Int64;
   OtherNames: String;
   ClosingPage: TOutputMarqueeProgressWizardPage;
+  // Scan "pull" lines: ticking PullBy[i] also brings PullBytes[i] of group PullGroup[i] (refs, review HIGH 2)
+  PullBy, PullGroup: array of String;
+  PullBytes, PullItems: array of Int64;
+  PullNote: TNewStaticText;
   // Decided in PrepareToInstall
   ImportWanted, ResumeWanted: Boolean;
   ImpFrom, ImpMode, ImpGroups: String;
+  // The after-install step's exit code (-1 until it ran)
+  PostRc: Integer;
   // Uninstall
   UKeep, URemove: TNewRadioButton;
   UList: TNewCheckListBox;
   RemoveIds: String;
+  // Uninstall of a copy that is not the one Windows lists (review M6): its key values and shortcuts are put back
+  OtherCurrent: Boolean;
+  KeyNames, KeyStrs: TArrayOfString;
+  KeyDwords: array of Cardinal;
+  KeyIsDword: array of Boolean;
 
 function HasParam(const Name: String): Boolean;
 var
@@ -243,6 +262,7 @@ function GetCurrentProcessId: Integer; external 'GetCurrentProcessId@kernel32.dl
 function InitializeSetup: Boolean;
 begin
   Result := True;
+  PostRc := -1;
   if HasParam('--update') or HasParam('--install-root') then
   begin
     Log('started by an old Ujwalam updater (--update): stopped, nothing changed (exit 15)');
@@ -506,6 +526,10 @@ begin
     GroupFiles[I] := 0;
   end;
   OtherNames := '';
+  SetArrayLength(PullBy, 0);
+  SetArrayLength(PullGroup, 0);
+  SetArrayLength(PullBytes, 0);
+  SetArrayLength(PullItems, 0);
   OutFile := ExpandConstant('{tmp}\scan.txt');
   DeleteFile(OutFile);
   if not Exec(Node, AddQuotes(Script) + ' scan --data ' + AddQuotes(DataDir) + ' --groups-file ' + AddQuotes(GroupsFile) + ' --out ' + AddQuotes(OutFile), ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Rc) or (Rc <> 0) then
@@ -531,9 +555,57 @@ begin
       if OtherNames <> '' then
         OtherNames := OtherNames + ', ';
       OtherNames := OtherNames + Field(Lines[I], 2);
-    end;
+    end
+    else if Field(Lines[I], 1) = 'pull' then
+    begin
+      G := GetArrayLength(PullBy);
+      SetArrayLength(PullBy, G + 1);
+      SetArrayLength(PullGroup, G + 1);
+      SetArrayLength(PullBytes, G + 1);
+      SetArrayLength(PullItems, G + 1);
+      PullBy[G] := Field(Lines[I], 2);
+      PullGroup[G] := Field(Lines[I], 3);
+      PullBytes[G] := StrToInt64Def(Field(Lines[I], 4), 0);
+      PullItems[G] := StrToInt64Def(Field(Lines[I], 5), 0);
+    end
+    else if Field(Lines[I], 1) = 'link' then
+      Log(DataDir + ' is a link or junction: nothing in it is measured or brought over');
   end;
   Result := True;
+end;
+
+// True when group Id is ticked in the list of the What to bring over page.
+function GroupTicked(const Id: String): Boolean;
+var
+  G: Integer;
+begin
+  G := GroupIndex(Id);
+  Result := (G >= 0) and (G < GroupList.Items.Count) and GroupList.Checked[G];
+end;
+
+// Bytes that ticked groups bring from unticked ones (refs; the scan's pull lines). Ticked: comma list of ids, or ''
+// for the ticks on the What to bring over page.
+function PulledBytes(const Ticked: String): Int64;
+var
+  I: Integer;
+  ByOn, GroupOn: Boolean;
+begin
+  Result := 0;
+  for I := 0 to GetArrayLength(PullBy) - 1 do
+  begin
+    if Ticked = '' then
+    begin
+      ByOn := GroupTicked(PullBy[I]);
+      GroupOn := GroupTicked(PullGroup[I]);
+    end
+    else
+    begin
+      ByOn := Pos(',' + PullBy[I] + ',', ',' + Ticked + ',') > 0;
+      GroupOn := Pos(',' + PullGroup[I] + ',', ',' + Ticked + ',') > 0;
+    end;
+    if ByOn and (not GroupOn) then
+      Result := Result + PullBytes[I];
+  end;
 end;
 
 // ---- earlier installs page ----
@@ -734,6 +806,30 @@ begin
   for I := 0 to GroupList.Items.Count - 1 do
     if GroupList.Checked[I] and (I < GetArrayLength(GroupBytes)) then
       Result := Result + GroupBytes[I];
+  Result := Result + PulledBytes('');
+end;
+
+// Review HIGH 2: a ticked group whose list (refs) uses files in an unticked group brings those too; said in plain
+// words under the list.
+procedure UpdatePullNote;
+var
+  I, G, B: Integer;
+  T: String;
+begin
+  T := '';
+  for I := 0 to GetArrayLength(PullBy) - 1 do
+    if GroupTicked(PullBy[I]) and (not GroupTicked(PullGroup[I])) then
+    begin
+      G := GroupIndex(PullGroup[I]);
+      B := GroupIndex(PullBy[I]);
+      if (G >= 0) and (B >= 0) then
+      begin
+        if T <> '' then
+          T := T + ' ';
+        T := T + 'Note: "' + GroupTitles[B] + '" also brings ' + IntToStr(PullItems[I]) + ' of the "' + GroupTitles[G] + '" (' + SizeText(PullBytes[I]) + '), because your queued posts use files in them.';
+      end;
+    end;
+  PullNote.Caption := T;
 end;
 
 function OtherDrive: Boolean;
@@ -750,6 +846,7 @@ begin
   if OtherDrive then
     T := T + ' The new folder is on another drive, so a move copies first and also needs ' + SizeText(TickedBytes) + ' free.';
   ModeNote.Caption := T;
+  UpdatePullNote;
 end;
 
 procedure GroupClick(Sender: TObject);
@@ -785,9 +882,17 @@ begin
   GroupList.Parent := ImportPage.Surface;
   GroupList.Top := ScaleY(72);
   GroupList.Width := ImportPage.SurfaceWidth;
-  GroupList.Height := S - ScaleY(72 + 32);
+  GroupList.Height := S - ScaleY(72 + 32 + 30);
   GroupList.Flat := True;
   GroupList.OnClickCheck := @GroupClick;
+  PullNote := TNewStaticText.Create(ImportPage);
+  PullNote.Parent := ImportPage.Surface;
+  PullNote.AutoSize := False;
+  PullNote.WordWrap := True;
+  PullNote.Top := S - ScaleY(28 + 30);
+  PullNote.Width := ImportPage.SurfaceWidth;
+  PullNote.Height := ScaleY(28);
+  PullNote.Font.Style := [fsBold];
   KeysNote := TNewStaticText.Create(ImportPage);
   KeysNote.Parent := ImportPage.Surface;
   KeysNote.AutoSize := False;
@@ -872,8 +977,10 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
+  // Review HIGH 1: a silent run never uses the earlier installs page (Inno still calls these functions then): /DIR=
+  // wins, and the install it names is the one updated (the studio's update passes its own folder).
   if PageID = InstallsPage.ID then
-    Result := (FoundCount = 0) and (PendingRoot = '')
+    Result := WizardSilent or ((FoundCount = 0) and (PendingRoot = ''))
   else if PageID = ImportPage.ID then
     Result := not ImportShown;
 end;
@@ -917,7 +1024,7 @@ var
   Free: Int64;
 begin
   Result := True;
-  if CurPageID = InstallsPage.ID then
+  if (CurPageID = InstallsPage.ID) and (not WizardSilent) then
   begin
     I := SelectedInstall;
     if I < 0 then
@@ -1269,9 +1376,50 @@ begin
       ImpMode := 'copy';
     ImportWanted := True;
   end;
-  ResumeWanted := FileExists(App + '\' + Journal) and (WizardSilent or (PendingRoot = '') or ResumeBox.Checked);
+  // A half-done move is finished only when asked: the tick box, or /RESUME in a silent run (review LOW b: the
+  // studio's silent update with /NOCOPY must not move data).
+  if WizardSilent then
+    ResumeWanted := FileExists(App + '\' + Journal) and HasParam('/RESUME')
+  else
+    ResumeWanted := FileExists(App + '\' + Journal) and ((PendingRoot = '') or ResumeBox.Checked);
+  if FileExists(App + '\' + Journal) and (not ResumeWanted) then
+    Log('a data move an earlier Setup started is not finished and is left as it is (run Setup again to finish it)');
   if ImportWanted then
     Log('bring data over from ' + ImpFrom + ' (' + ImpMode + '): ' + ImpGroups);
+end;
+
+// Review LOW a: a silent import gets the space check the wizard's Ready page makes. '' when there is room (or it
+// cannot be measured: the import itself never loses an item when a copy fails for lack of space).
+function SilentSpaceProblem(const App: String): String;
+var
+  I: Integer;
+  Need, Free: Int64;
+begin
+  Result := '';
+  if ImpGroups = '' then
+    Exit;
+  if (ImpMode <> 'copy') and (CompareText(ExtractFileDrive(ImpFrom), ExtractFileDrive(App)) = 0) then
+    Exit; // a move on one drive renames: no extra space
+  try
+    ExtractTemporaryFile('node.exe');
+    ExtractTemporaryFile('import-groups.mjs');
+    ExtractTemporaryFile('import-groups.json');
+    if not RunScan(ExpandConstant('{tmp}\node.exe'), ExpandConstant('{tmp}\import-groups.mjs'), ExpandConstant('{tmp}\import-groups.json'), ImpFrom + '\data') then
+    begin
+      Log('the space check was skipped: ' + ImpFrom + '\data could not be measured');
+      Exit;
+    end;
+  except
+    Log('the space check was skipped: ' + GetExceptionMessage);
+    Exit;
+  end;
+  Need := StageBytes + PulledBytes(ImpGroups);
+  for I := 0 to GetArrayLength(GroupIds) - 1 do
+    if Pos(',' + GroupIds[I] + ',', ',' + ImpGroups + ',') > 0 then
+      Need := Need + GroupBytes[I];
+  Log('space needed: ' + SizeText(Need));
+  if FreeBytes(App, Free) and (Need > Free) then
+    Result := 'There is not enough free space on ' + ExtractFileDrive(App) + ': Setup needs ' + SizeText(Need) + ' and ' + SizeText(Free) + ' is free. Nothing was changed.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -1287,6 +1435,10 @@ begin
   if Result <> '' then
     Exit;
   DecideImport(App);
+  if WizardSilent and ImportWanted then
+    Result := SilentSpaceProblem(App);
+  if Result <> '' then
+    Exit;
   Result := EnsureClosed(App, 'Ujwalam');
   // The Ujwalam whose data is moved or copied must be closed too (a file in use would stay behind).
   if (Result = '') and ImportWanted then
@@ -1358,6 +1510,7 @@ begin
     Rc := -1;
   end;
   Log('after-install step exit ' + IntToStr(Rc));
+  PostRc := Rc;
   WizardForm.StatusLabel.Caption := 'Finishing...';
   WizardForm.FilenameLabel.Caption := '';
   if DirExists(App + '\' + AsideDir) then
@@ -1405,9 +1558,18 @@ begin
     Log('install did not finish, and the program folder from before could not be put back: it is in ' + Aside);
 end;
 
+// Review M3: Ujwalam is started by Setup only when the after-install step ended well and no data move is half done
+// (its journal is gone); else the studio would make files where the import still has to put the old ones.
+function PostOk: Boolean;
+begin
+  Result := (PostRc = 0) and (not FileExists(ExpandConstant('{app}\') + Journal));
+  if not Result then
+    Log('Ujwalam is not started: the last step did not finish (exit ' + IntToStr(PostRc) + ') or a data move is half done');
+end;
+
 function StartAfterSilent: Boolean;
 begin
-  Result := WizardSilent and HasParam('/STARTAFTER');
+  Result := WizardSilent and HasParam('/STARTAFTER') and PostOk;
 end;
 
 function InstallLogExists: Boolean;
@@ -1522,6 +1684,79 @@ begin
   end;
 end;
 
+// The shortcuts every copy makes at the same places (the Icons section).
+function ShortcutFile(I: Integer): String;
+begin
+  case I of
+    0: Result := ExpandConstant('{autoprograms}\Ujwalam.lnk');
+    1: Result := ExpandConstant('{autoprograms}\Ujwalam (practice).lnk');
+  else
+    Result := ExpandConstant('{autodesktop}\Ujwalam.lnk');
+  end;
+end;
+
+// Review M6: all copies share this AppId, so Windows lists only the copy installed last (its uninstall key) and the
+// shortcuts point at it. When this uninstall is of another copy, the key and the shortcuts belong to that one: they
+// are noted here (usUninstall) and put back by RestoreOtherCopy once the uninstaller has removed its own entries.
+procedure KeepOtherCopy(const App: String);
+var
+  Loc, S: String;
+  D: Cardinal;
+  I, N: Integer;
+begin
+  // Only a copy that is still there (a folder deleted by hand keeps no entry).
+  OtherCurrent := RegQueryStringValue(HKCU, UninstKey, 'InstallLocation', Loc) and (Loc <> '') and (not SamePath(Loc, App))
+    and DirExists(Loc) and HoldsUjwalam(Loc);
+  if not OtherCurrent then
+    Exit;
+  Log('Windows lists the Ujwalam in ' + Loc + ', not this one: its entry in Settings > Apps and the shortcuts are kept');
+  SetArrayLength(KeyNames, 0);
+  if RegGetValueNames(HKCU, UninstKey, KeyNames) then
+  begin
+    N := GetArrayLength(KeyNames);
+    SetArrayLength(KeyStrs, N);
+    SetArrayLength(KeyDwords, N);
+    SetArrayLength(KeyIsDword, N);
+    for I := 0 to N - 1 do
+    begin
+      KeyIsDword[I] := False;
+      KeyStrs[I] := '';
+      KeyDwords[I] := 0;
+      if RegQueryStringValue(HKCU, UninstKey, KeyNames[I], S) then
+        KeyStrs[I] := S
+      else if RegQueryDWordValue(HKCU, UninstKey, KeyNames[I], D) then
+      begin
+        KeyIsDword[I] := True;
+        KeyDwords[I] := D;
+      end;
+    end;
+  end;
+  for I := 0 to 2 do
+    if FileExists(ShortcutFile(I)) then
+      CopyFile(ShortcutFile(I), ExpandConstant('{tmp}\keep-') + IntToStr(I) + '.lnk', False);
+end;
+
+procedure RestoreOtherCopy;
+var
+  I: Integer;
+  K: String;
+begin
+  if not OtherCurrent then
+    Exit;
+  for I := 0 to GetArrayLength(KeyNames) - 1 do
+    if KeyIsDword[I] then
+      RegWriteDWordValue(HKCU, UninstKey, KeyNames[I], KeyDwords[I])
+    else
+      RegWriteStringValue(HKCU, UninstKey, KeyNames[I], KeyStrs[I]);
+  for I := 0 to 2 do
+  begin
+    K := ExpandConstant('{tmp}\keep-') + IntToStr(I) + '.lnk';
+    if FileExists(K) and (not FileExists(ShortcutFile(I))) then
+      CopyFile(K, ShortcutFile(I), True);
+  end;
+  Log('the other copy''s entry in Settings > Apps and its shortcuts were put back');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   App, Run: String;
@@ -1554,12 +1789,14 @@ begin
         Log('could not remove the chosen groups: ' + GetExceptionMessage);
       end;
     end;
-    // "Start Ujwalam when Windows starts": removed when it starts this install (uninsdeletevalue covers the rest).
-    if RegQueryStringValue(HKCU, RunKey, 'Ujwalam', Run) and (Pos(Lowercase(App + '\'), Lowercase(Run)) > 0) then
+    // "Start Ujwalam when Windows starts": removed only when it starts this install (review M6).
+    if RegQueryStringValue(HKCU, RunKey, 'Ujwalam', Run) and (Pos(Lowercase('"' + App + '\'), Lowercase(Run)) = 1) then
       RegDeleteValue(HKCU, RunKey, 'Ujwalam');
+    KeepOtherCopy(App);
   end;
   if CurUninstallStep = usPostUninstall then
   begin
+    RestoreOtherCopy;
     // The program folder and what runs left in it, a copy aside left by a stopped Setup, version folders of the
     // 1.0.2/1.0.3 layout (a folder holding release.json directly in the install folder) and what a stopped delete of
     // one left (.setup-old-<version>; only this installer's own prefix).

@@ -15,7 +15,7 @@ import { EXE as STUDIO_EXE, START_EXE } from '../app/studio/tools/build.mjs';
 import { changelogExcerpt, keepZipFor, releaseInfo, studioQmlFiles } from '../tools/package/build-alpha.mjs';
 import { OFL_FONTS, OFL_FONT_LICENCES, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles } from '../tools/package/manifest.mjs';
 import { peInfo } from '../tools/package/pe.mjs';
-import { clipMakerNote, installedSpec, nodeOk, pruneLaunchLogs } from '../tools/package/run-installed.mjs';
+import { clipMakerNote, importOpen, installedSpec, nodeOk, pruneLaunchLogs } from '../tools/package/run-installed.mjs';
 import { CLIP_MAKER_FIX, clipTools } from '../services/studio-ui/record-clips.mjs';
 import { extractEntry, readZip, writeZip } from '../tools/package/zip.mjs';
 
@@ -299,6 +299,17 @@ test('installed run without a profile: the first start makes one from the exampl
     assert.equal(r2.status, 0, r2.stdout + r2.stderr);
     assert.doesNotMatch(r2.stdout, /first start/);
     assert.equal(readFileSync(prof, 'utf8'), '{"mine":true}');
+    // Review M3 (D483): while Setup has not finished bringing data over (its journal next to data\), nothing starts.
+    const journal = path.join(d, 'ujwalam-import.json');
+    writeFileSync(journal, '{"items":[]}');
+    assert.equal(importOpen(dataRoot), journal);
+    const r3 = run();
+    assert.equal(r3.status, 16, r3.stdout + r3.stderr);
+    assert.match(r3.stdout, /Setup has not finished bringing your data over .*Nothing was started/);
+    assert.doesNotMatch(r3.stdout, /LAUNCHED/);
+    rmSync(journal);
+    assert.equal(importOpen(dataRoot), null);
+    assert.equal(run().status, 0);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
