@@ -15,7 +15,8 @@ import { hostsFromLines } from '../tools/live-check.mjs';
 import { processesUnder } from '../tools/ci.mjs';
 import { busyPs } from '../tools/soak/live-soak.mjs';
 import { ASIDE_PREFIX, BUILD_MARKER, OLD_LAYOUT_FILES, asideLeftovers, copyTree, emptyInPlace, emptyVersionFolders, notBuildFolder, parseArgs, postInstall, repointConfig, renameRetry, repointDataFiles, versionFolders } from '../tools/package/inno-post.mjs';
-import { ISS, isccArgs, numVersion, writeBuildMarker } from '../tools/package/inno-setup.mjs';
+import { ISS, isccArgs, numVersion, pascalString, stageChangelog, whatsNew, wizardInclude, writeBuildMarker } from '../tools/package/inno-setup.mjs';
+import { loadGroups } from '../tools/package/import-groups.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const tmp = (p) => mkdtempSync(path.join(os.tmpdir(), `ujw-iroot-${p}-`));
@@ -409,20 +410,82 @@ test('installer build: compiler arguments and the four-number version', () => {
   assert.ok(b.includes('/DOutName=Ujwalam-Setup-1.0.4+1-test') && b.includes('/DNumVersion=1.0.4.1') && b.includes('/DAppVersion=1.0.4+1'));
 });
 
+test('wizard include (D483): groups from the one group file, plain ASCII Pascal strings, what is new from the changelog', () => {
+  const groups = loadGroups(path.resolve('data/install/import-groups.json'));
+  const bullet = '- **Choose** what to bring over \u2014 it\u2019s `move` by default.';
+  const inc = wizardInclude({ groups, stageBytes: 1234567890, excerpt: `# Ujwalam 1.0.5\n\n### Setup\n${bullet}\n- Two\n- Three\n- Four\n- Five\n` });
+  assert.match(inc, /procedure InitGroups;/);
+  assert.ok(inc.includes(`SetArrayLength(GroupIds, ${groups.length});`));
+  groups.forEach((g, i) => {
+    assert.ok(inc.includes(`GroupIds[${i}] := '${g.id}';`), g.id);
+    assert.ok(inc.includes(`GroupDefault[${i}] := ${g.default ? 'True' : 'False'};`), g.id);
+  });
+  assert.ok(inc.includes("StrToInt64('1234567890')"));
+  assert.ok(/^[\t\n\r\x20-\x7e]*$/.test(inc), 'ASCII only');
+  assert.ok(!inc.includes('- Five'), 'four lines at most');
+  assert.deepEqual(whatsNew(`${bullet}\n- b\n- c\n- d\n- e`), ["- Choose what to bring over - it's move by default.", '- b', '- c', '- d']);
+  assert.deepEqual(whatsNew('nothing'), ['- See "Show what changed" at the end of Setup.']);
+  assert.equal(pascalString("it's"), "'it''s'");
+  assert.equal(pascalString('x'.repeat(250)), `'${'x'.repeat(200)}' + '${'x'.repeat(50)}'`);
+  const c = isccArgs({ stage: 'C:\\s', version: '1.0.5', outDir: 'C:\\o', generated: 'C:\\g\\w.iss', changelog: 'CHANGELOG-1.0.md' });
+  assert.deepEqual(c.slice(-3), ['/DGenerated=C:\\g\\w.iss', '/DChangelogName=CHANGELOG-1.0.md', ISS]);
+  const t = tmp('chg');
+  try {
+    writeFileSync(path.join(t, 'CHANGELOG-1.0.md'), 'x');
+    writeFileSync(path.join(t, 'release.json'), '{}');
+    assert.equal(stageChangelog(t), 'CHANGELOG-1.0.md');
+  } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
 test('installer script: per-user, keeps data, never touches the old install, closes a running Ujwalam', () => {
   const iss = readFileSync(ISS, 'utf8');
   // The folder page always shows, prefilled with the previous folder on an update (D482: never auto-skipped).
   assert.ok(!/^DisableDirPage=(auto|yes)$/m.test(iss), 'the folder page is never skipped');
   for (const want of [/^PrivilegesRequired=lowest$/m, /^DefaultDirName=\{localappdata\}\\Programs\\Ujwalam$/m, /^UsePreviousAppDir=yes$/m, /^DisableDirPage=no$/m,
-    /^CloseApplications=yes$/m, /'Copy my settings from the old install'/, /^Name: "desktopicon"/m, /Description: "Start Ujwalam"; Flags: postinstall nowait skipifsilent/,
-    /HasParam\('\/DELETEDATA'\)/, /MB_DEFBUTTON1\) = IDNO/]) assert.match(iss, want, String(want));
+    /^CloseApplications=yes$/m, /^Name: "desktopicon"/m, /Description: "Start Ujwalam now"; Flags: postinstall nowait skipifsilent$/m,
+    /HasParam\('\/DELETEDATA'\)/]) assert.match(iss, want, String(want));
   // 1.0.1's "Update available" runs a newer setup hidden with --update ...: this installer stops at once with 15.
   assert.match(iss, /function InitializeSetup: Boolean;[\s\S]*?HasParam\('--update'\)[\s\S]*?ExitProcess\(15\)/);
-  // data\ is made by the app, so Inno never lists it for removal; only the uninstall code deletes it, when asked.
-  assert.ok(!/\[Files\][^[]*\\data/.test(iss), 'no file goes into data\\');
+  // data\ is made by the app, so Inno never lists it for removal; only the uninstall code deletes it, when asked. (The
+  // wizard's own copies of the program's data/install file are dontcopy entries with no DestDir: D483.)
+  const fileLines = iss.slice(iss.indexOf('[Files]'), iss.indexOf('[Icons]')).split(/\r?\n/).filter((l) => l.startsWith('Source:'));
+  for (const l of fileLines) assert.ok(/DestDir: "\{app\}(\\program)?"/.test(l) || (/Flags: dontcopy/.test(l) && !/DestDir/.test(l)), `no file goes into data\\: ${l}`);
   assert.ok(!/^Type: filesandordirs; Name: "\{app\}\\data"/m.test(iss));
   // The old root is read only: the script never deletes or writes there.
   for (const l of iss.split(/\r?\n/).filter((x) => /OldRoot/.test(x))) assert.ok(!/DelTree|DeleteFile|SaveString|RenameFile/.test(l), l);
+});
+
+test('installer script (D483): customised wizard, data brought over by group, options, uninstall by group', () => {
+  const iss = readFileSync(ISS, 'utf8');
+  const has = (text) => assert.ok(iss.includes(text), text);
+  assert.match(iss, /^WizardStyle=modern dynamic$/m);
+  assert.match(iss, /^#include Generated$/m);
+  // Earlier installs page: the three choices, and an import an earlier Setup stopped is offered to be finished.
+  for (const t of ["'Update this install'", "'Install a fresh copy in another folder'", "'Repair this install'", "'Add a folder...'", 'Finish bringing the data over']) has(t);
+  // What to bring over: Move by default, Copy with the space it needs; groups from the one group file; keys untouched.
+  has("MoveBtn.Caption := 'Move (fast, needs no extra space)';");
+  assert.match(iss, /MoveBtn\.Checked := True;/);
+  has("'Copy (needs ' + SizeText(TickedBytes) + ' free)'");
+  has('Setup does not touch them');
+  // The wizard measures with the program's own script and group file, unpacked first (dontcopy, before the program).
+  const files = iss.slice(iss.indexOf('[Files]'), iss.indexOf('[Icons]')).split(/\r?\n/).filter((l) => l.startsWith('Source:'));
+  assert.deepEqual(files.slice(0, 3).map((l) => /Flags: dontcopy/.test(l)), [true, true, true]);
+  for (const f of ['node.exe', 'import-groups.mjs', 'import-groups.json']) has(`ExtractTemporaryFile('${f}')`);
+  // The after-install step gets the choices; the space check blocks Next on the Ready page.
+  has("' --import-from ' + AddQuotes(ImpFrom) + ' --mode ' + ImpMode + ' --groups ' + AddQuotes(ImpGroups)");
+  has("Params := Params + ' --resume'");
+  assert.match(iss, /CurPageID = wpReady then[\s\S]{0,120}NeededBytes > Free/);
+  // Silent runs: command-line switches only, the studio's update (/NOCOPY) brings nothing over.
+  for (const p of ["ParamValue('IMPORTFROM')", "ParamValue('IMPORT')", "ParamValue('GROUPS')", "HasParam('/NOCOPY')", "HasParam('/STARTUP')", "ParamValue('DELETEGROUPS')"]) has(p);
+  // Options: Start menu and start-with-Windows (per-user Run key, removed at uninstall), off by default.
+  assert.match(iss, /^Name: "startup"; .*Flags: unchecked$/m);
+  assert.match(iss, /^Root: HKCU; Subkey: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"; .*Flags: uninsdeletevalue; Check: WantStartup$/m);
+  // Finish page.
+  for (const d of ['"Open the install log"', '"Show what changed"']) has(`Description: ${d}`);
+  // Uninstall: keep everything by default; chosen groups removed by the program's script, only inside data\.
+  has("UKeep.Caption := 'Keep all my data (recommended)';");
+  assert.match(iss, /UKeep\.Checked := True;/);
+  has("' remove --data ' + AddQuotes(App + '\\data')");
 });
 
 test('inno-post (review M2): the update folder is set only to a build folder that names the running setup and its checksum', () => {

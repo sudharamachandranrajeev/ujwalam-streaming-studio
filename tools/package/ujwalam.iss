@@ -1,34 +1,65 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; Ujwalam installer (Inno Setup 6, 2026-12-04; built by tools/package/inno-setup.mjs, never by hand). A normal Windows
-; installer for one user, no admin rights: Welcome, choose a folder, copy settings from the old install (only when one
-; is found), shortcuts, Install, Finish with "Start Ujwalam". Listed in Settings > Apps, where it is uninstalled.
+; installer for one user, no admin rights. Listed in Settings > Apps, where it is uninstalled.
+; Wizard (D483, 2026-12-05; Back and Next on every page):
+;   1. Welcome: version, what is new in it, space needed.
+;   2. Earlier installs (only when one is found): the install this AppId points at, the old setup's folder
+;      %LOCALAPPDATA%\Ujwalam (1.0.1), and any folder the user adds with "Add a folder...". Each with its folder, version
+;      and data size. Choices: "Update this install" / "Install a fresh copy in another folder" / "Repair this install".
+;      An import an earlier Setup stopped half way is offered to be finished here.
+;   3. Install folder: always shown (D482), free space shown by Windows' own page; the folder checks of FolderProblem.
+;   4. What to bring over (only for a fresh copy, when the new folder has no data folder yet): Move (default) or Copy,
+;      and one tick box per group of data/install/import-groups.json, with its size and what leaving it out means.
+;   5. Options (Tasks): desktop shortcut, Start menu entries, start with Windows.
+;   6. Ready: a summary; Next is refused when the drive has too little free space.
+;   7. Installing: closing Ujwalam, program files, bringing the data over item by item, finishing.
+;   8. Finish: "Start Ujwalam now", "Open the install log", "Show what changed".
+; Uninstall asks: keep all data (default) or remove the groups the user ticks (never anything outside {app}).
 ;
 ; Layout of the folder the user picks (<root>): one folder, updated in place (1.0.4 on, D481; 1.0.2 and 1.0.3 kept
 ; each version in its own folder <root>\<version>\ with current.txt/previous.txt):
 ;   <root>\program\         this build. Each install first moves the old program folder aside (<root>\.setup-old-program,
 ;                           which fails while a file in it is open), copies the new one, then deletes the old copy: no
 ;                           file of an older version is left behind. A failed or cancelled install puts the old one back.
+;                           A repair is the same as an update: program\ again, data\ not touched.
 ;   <root>\ujwalam-install.json   the one-folder marker (services/common/install-root.mjs INSTALL_MARKER)
 ;   <root>\ujwalam-start.exe, Ujwalam.cmd, ujwalam.ico   the start program the shortcuts run
 ;   <root>\data\            the user's settings, projects and history (made by the app; Setup never overwrites it).
 ;                           The program's own data files are in <root>\program\data\, never here.
+;   <root>\ujwalam-import.json   the journal of a data move or copy until it is finished (tools/package/import-groups.mjs)
 ; Setup owns only these names in <root> (and unins000.*, install.log); it never deletes by wildcard in <root>.
 ; A 1.0.2/1.0.3 root is changed to this layout by the after-install step (tools/package/inno-post.mjs): its version
 ; folders, current.txt and previous.txt are removed, data\ is kept. Going back a version = run the older setup (1.0.4
 ; or newer; 1.0.3 and older refuse this folder, nothing changes). The app finds <root> from where its files are
-; (services/common/install-root.mjs). The old install in %LOCALAPPDATA%\Ujwalam is never changed: its data folder is
-; only read when the user ticks "Copy my settings".
+; (services/common/install-root.mjs). Setup itself never writes into the old install in %LOCALAPPDATA%\Ujwalam; only
+; the after-install step moves the items the user ticked out of its data folder (or copies them, when asked).
 ;
 ; Defines (ISCC /D...): AppVersion (X.Y.Z, or X.Y.Z+N for a test build), NumVersion (X.Y.Z.B for the exe's version
-; info), Stage (the staged build), IconFile, OutDir, OutName.
+; info), Stage (the staged build), IconFile, OutDir, OutName, Generated (the Pascal include inno-setup.mjs writes:
+; groups, what's new, program size), ChangelogName (this build's changelog file in program\).
 ;
-; Command line extras (besides Inno's own /SILENT, /VERYSILENT, /DIR=, /CLOSEAPPLICATIONS, /SUPPRESSMSGBOXES):
-;   /NOCOPY       do not copy settings from an old install
-;   /STARTAFTER   start Ujwalam when a silent install ends (the studio's "Update available" button)
-;   uninstaller: /DELETEDATA   also delete the data folder in a silent uninstall (asked otherwise; default keep)
+; Command line extras (besides Inno's own /SILENT, /VERYSILENT, /DIR=, /CLOSEAPPLICATIONS, /SUPPRESSMSGBOXES, /TASKS=,
+; /MERGETASKS=): a silent run updates in place and brings no data over unless asked:
+;   /IMPORTFROM="<folder>"  bring data over from the Ujwalam in that folder (its data folder)
+;   /IMPORT=move|copy|none  how (default copy; none = nothing)
+;   /GROUPS=id,id           which groups (data/install/import-groups.json ids; default: the ones ticked by default)
+;   /NOCOPY                 bring nothing over (the same as /IMPORT=none; the studio's update passes it)
+;   /STARTUP                start Ujwalam when Windows starts (the same as /MERGETASKS="startup")
+;   /REPAIR                 noted in the install log as a repair (an update in place is one)
+;   /STARTAFTER             start Ujwalam when a silent install ends (the studio's "Update available" button)
+;   Without /IMPORTFROM and /NOCOPY, a silent first install next to the old setup's folder copies its default groups
+;   (the 1.0.4 behaviour; that folder is only read).
+;   uninstaller: /DELETEDATA      also delete the whole data folder in a silent uninstall (asked otherwise; default keep)
+;                /DELETEGROUPS=id,id   delete only those groups of the data folder in a silent uninstall
 
 #ifndef AppVersion
   #error AppVersion is not defined (build with tools/package/inno-setup.mjs)
+#endif
+#ifndef Generated
+  #error Generated is not defined (build with tools/package/inno-setup.mjs)
+#endif
+#ifndef ChangelogName
+  #define ChangelogName "CHANGELOG-1.0.md"
 #endif
 
 [Setup]
@@ -57,7 +88,8 @@ PrivilegesRequiredOverridesAllowed=
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-WizardStyle=modern
+; Light or dark like Windows (D483).
+WizardStyle=modern dynamic
 SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\ujwalam.ico
 UninstallDisplayName=Ujwalam
@@ -82,13 +114,21 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel2=This installs Ujwalam {#AppVersion} on your computer.%n%nYou do not need administrator rights. Your stream keys stay in Windows Credential Manager.%n%nClose Ujwalam before you continue.
-SelectDirLabel3=Ujwalam and its settings will be kept in this folder.%n%nTo update Ujwalam, keep the folder shown here. For a new install, pick an empty folder or a new one.
+SelectDirLabel3=Ujwalam and its data will be kept in this folder.%n%nTo update Ujwalam, keep the folder shown here. For a new install, pick an empty folder or a new one.
 FinishedLabel=Ujwalam is installed. You can start it from the Start menu or the desktop shortcut.
 
 [Tasks]
 Name: "desktopicon"; Description: "Put a Ujwalam shortcut on the desktop"; GroupDescription: "Shortcuts:"
+Name: "startmenu"; Description: "Add Ujwalam and Ujwalam (practice) to the Start menu"; GroupDescription: "Shortcuts:"
+Name: "startup"; Description: "Start Ujwalam when Windows starts (going live still needs your Start stream click)"; GroupDescription: "Starting:"; Flags: unchecked
 
 [Files]
+; The wizard measures the data of an earlier install with these, from its temporary folder, before anything is
+; installed (D483). First in the list: Setup unpacks them without unpacking the program first. The compiler stores
+; each file once, so the program's own copies below take no extra space.
+Source: "{#Stage}\runtime\node\node.exe"; Flags: dontcopy noencryption
+Source: "{#Stage}\tools\package\import-groups.mjs"; Flags: dontcopy noencryption
+Source: "{#Stage}\data\install\import-groups.json"; Flags: dontcopy noencryption
 Source: "{#Stage}\*"; DestDir: "{app}\program"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\ujwalam-start.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\Ujwalam.cmd"; DestDir: "{app}"; Flags: ignoreversion
@@ -100,12 +140,20 @@ Source: "{#SourcePath}one-folder-marker.json"; DestDir: "{app}"; DestName: "ujwa
 
 [Icons]
 ; The taskbar id must match taskbarid::kId (app/studio/src/taskbar_id.h; tests/taskbar-id.test.mjs).
-Name: "{autoprograms}\Ujwalam"; Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; IconFilename: "{app}\ujwalam.ico"; Comment: "Ujwalam (going live still needs a Start stream click)"; AppUserModelID: "Ujwalam.Studio"
-Name: "{autoprograms}\Ujwalam (practice)"; Filename: "{app}\ujwalam-start.exe"; Parameters: "--allow-devices"; WorkingDir: "{app}"; IconFilename: "{app}\ujwalam.ico"; Comment: "Ujwalam practice: devices on, no streaming"; AppUserModelID: "Ujwalam.Studio"
+Name: "{autoprograms}\Ujwalam"; Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; IconFilename: "{app}\ujwalam.ico"; Comment: "Ujwalam (going live still needs a Start stream click)"; AppUserModelID: "Ujwalam.Studio"; Tasks: startmenu
+Name: "{autoprograms}\Ujwalam (practice)"; Filename: "{app}\ujwalam-start.exe"; Parameters: "--allow-devices"; WorkingDir: "{app}"; IconFilename: "{app}\ujwalam.ico"; Comment: "Ujwalam practice: devices on, no streaming"; AppUserModelID: "Ujwalam.Studio"; Tasks: startmenu
 Name: "{autodesktop}\Ujwalam"; Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; IconFilename: "{app}\ujwalam.ico"; Comment: "Ujwalam (going live still needs a Start stream click)"; AppUserModelID: "Ujwalam.Studio"; Tasks: desktopicon
 
+[Registry]
+; "Start Ujwalam when Windows starts" (D483): this user's Run key, removed by the uninstall (and by Setup when the box
+; is not ticked; CurStepChanged). The studio opens; going live still needs the Start stream click.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Ujwalam"; ValueData: """{app}\ujwalam-start.exe"" --live --allow-devices"; Flags: uninsdeletevalue; Check: WantStartup
+
 [Run]
-Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Description: "Start Ujwalam"; Flags: postinstall nowait skipifsilent
+; Started by Setup as this user (Setup never runs elevated: PrivilegesRequired=lowest), after Setup ends (nowait).
+Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Description: "Start Ujwalam now"; Flags: postinstall nowait skipifsilent
+Filename: "{win}\notepad.exe"; Parameters: """{app}\install.log"""; Description: "Open the install log"; Flags: postinstall nowait skipifsilent unchecked; Check: InstallLogExists
+Filename: "{win}\notepad.exe"; Parameters: """{app}\program\{#ChangelogName}"""; Description: "Show what changed"; Flags: postinstall nowait skipifsilent unchecked; Check: ChangelogExists
 Filename: "{app}\ujwalam-start.exe"; Parameters: "--live --allow-devices"; WorkingDir: "{app}"; Flags: nowait; Check: StartAfterSilent
 
 [UninstallDelete]
@@ -115,8 +163,14 @@ Type: files; Name: "{app}\current.txt"
 Type: files; Name: "{app}\previous.txt"
 Type: files; Name: "{app}\install.log"
 Type: files; Name: "{app}\current.txt.new"
+Type: files; Name: "{app}\ujwalam-import.json"
+Type: files; Name: "{app}\ujwalam-import.json.new"
 
 [Code]
+// InitGroups, GroupIds/Titles/Explain/Unticked/Default, StageBytes, WhatsNew: generated by inno-setup.mjs from
+// data/install/import-groups.json, this build's changelog and the staged program.
+#include Generated
+
 const
   ProgramDir = 'program';
   AsideDir = '.setup-old-program';
@@ -125,13 +179,42 @@ const
   AsidePrefix = '.setup-old-';
   AsideStamp = '.setup-moved-aside.txt';
   Marker = 'ujwalam-install.json';
+  Journal = 'ujwalam-import.json';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-EBCD-485F-80F5-D54947A72EB1}_is1';
 
 var
-  CopyPage: TInputOptionWizardPage;
-  CopyWanted: Boolean;
   DeleteData: Boolean;
   AsideMade: Boolean;
   FilesDone: Boolean;
+  // Earlier installs page
+  InstallsPage: TWizardPage;
+  InstallList: TNewCheckListBox;
+  ActUpdate, ActFresh, ActRepair: TNewRadioButton;
+  ActionNote: TNewStaticText;
+  ResumeBox: TNewCheckBox;
+  FoundRoots, FoundKinds: array of String;
+  FoundCount: Integer;
+  PendingRoot: String;
+  // 'new' (nothing found), 'update', 'fresh', 'repair'; SourceRoot = the install chosen on the page
+  Mode, SourceRoot: String;
+  // What to bring over page
+  ImportPage: TWizardPage;
+  MoveBtn, CopyBtn: TNewRadioButton;
+  ModeNote, KeysNote: TNewStaticText;
+  GroupList: TNewCheckListBox;
+  ScannedFor: String;
+  ScanOk: Boolean;
+  GroupBytes, GroupFiles: array of Int64;
+  OtherNames: String;
+  ClosingPage: TOutputMarqueeProgressWizardPage;
+  // Decided in PrepareToInstall
+  ImportWanted, ResumeWanted: Boolean;
+  ImpFrom, ImpMode, ImpGroups: String;
+  // Uninstall
+  UKeep, URemove: TNewRadioButton;
+  UList: TNewCheckListBox;
+  RemoveIds: String;
 
 function HasParam(const Name: String): Boolean;
 var
@@ -141,6 +224,12 @@ begin
   for I := 1 to ParamCount do
     if CompareText(ParamStr(I), Name) = 0 then
       Result := True;
+end;
+
+// The value of /Name=value on the command line, '' when not given.
+function ParamValue(const Name: String): String;
+begin
+  Result := ExpandConstant('{param:' + Name + '|}');
 end;
 
 procedure ExitProcess(uExitCode: Cardinal); external 'ExitProcess@kernel32.dll stdcall';
@@ -182,6 +271,85 @@ begin
   Result := Pos(Lowercase(AddBackslash(Parent)), Lowercase(AddBackslash(Child))) = 1;
 end;
 
+// "1.2 GB", "340 MB", "12 KB".
+function SizeText(const B: Int64): String;
+begin
+  if B >= 1073741824 then
+    Result := IntToStr(B div 1073741824) + '.' + IntToStr((B mod 1073741824) * 10 div 1073741824) + ' GB'
+  else if B >= 1048576 then
+    Result := IntToStr(B div 1048576) + ' MB'
+  else
+    Result := IntToStr((B + 1023) div 1024) + ' KB';
+end;
+
+// Bytes in Dir and below; links and junctions are not followed.
+function DirBytes(const Dir: String): Int64;
+var
+  F: TFindRec;
+begin
+  Result := 0;
+  if FindFirst(AddBackslash(Dir) + '*', F) then
+  begin
+    try
+      repeat
+        if (F.Name <> '.') and (F.Name <> '..') and ((F.Attributes and $400) = 0) then
+        begin
+          if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+            Result := Result + DirBytes(AddBackslash(Dir) + F.Name)
+          else
+            Result := Result + Int64(F.SizeHigh) * 65536 * 65536 + F.SizeLow;
+        end;
+      until not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+  end;
+end;
+
+// The string value of "Key" in a small JSON text ('' when not found); \\ and \" are unescaped.
+function JsonStr(const Text, Key: String): String;
+var
+  P: Integer;
+  S: String;
+begin
+  Result := '';
+  P := Pos('"' + Key + '"', Text);
+  if P = 0 then
+    Exit;
+  S := Copy(Text, P + Length(Key) + 2, Length(Text));
+  P := Pos('"', S);
+  if (P = 0) or (Pos(':', Copy(S, 1, P)) = 0) then
+    Exit;
+  S := Copy(S, P + 1, Length(S));
+  P := 1;
+  while (P <= Length(S)) and (S[P] <> '"') do
+  begin
+    if (S[P] = '\') and (P < Length(S)) then
+      Delete(S, P, 1);
+    P := P + 1;
+  end;
+  Result := Copy(S, 1, P - 1);
+end;
+
+function FileText(const F: String): String;
+var
+  A: AnsiString;
+begin
+  Result := '';
+  if LoadStringFromFile(F, A) then
+    Result := String(A);
+end;
+
+// The version of the Ujwalam in Root: program\release.json (1.0.4 on), else current.txt (1.0.1 to 1.0.3).
+function ReadVersion(const Root: String): String;
+begin
+  Result := JsonStr(FileText(Root + '\' + ProgramDir + '\release.json'), 'version');
+  if Result = '' then
+    Result := Trim(FileText(Root + '\current.txt'));
+  if Result = '' then
+    Result := 'unknown';
+end;
+
 // True when Dir is empty, or holds only what an uninstall that kept the settings left: a Ujwalam data folder (with
 // core\ or ujwalam.json in it) and install.log. The uninstall promises that a new install into that folder uses them.
 function FolderIsEmptyOrKeptData(const Dir: String): Boolean;
@@ -220,7 +388,7 @@ var
   Loc: String;
 begin
   Result := FileExists(AddBackslash(Dir) + 'unins000.exe');
-  if (not Result) and RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5846DED5-EBCD-485F-80F5-D54947A72EB1}_is1', 'InstallLocation', Loc) then
+  if (not Result) and RegQueryStringValue(HKCU, UninstKey, 'InstallLocation', Loc) then
     Result := (Loc <> '') and SamePath(Loc, Dir);
 end;
 
@@ -272,52 +440,581 @@ begin
 end;
 
 // Why this folder cannot be used, or '' when it can: never the old setup's folder %LOCALAPPDATA%\Ujwalam or anything
-// inside it, whatever it holds (it stays untouched); never another Ujwalam install (a marker or current.txt) that this
-// installer did not make; never a folder that already holds other files (its data folder would be mixed with
-// Ujwalam's, and an uninstall that deletes settings would take it), except the settings an uninstall kept there.
+// inside it, whatever it holds (Setup does not install there); never another Ujwalam install (a marker or current.txt)
+// that this installer did not make; never a folder that already holds other files (its data folder would be mixed
+// with Ujwalam's, and an uninstall that deletes settings would take it), except the settings an uninstall kept there.
 function FolderProblem(const Dir: String): String;
 begin
   Result := '';
   if SamePath(Dir, OldRoot) or IsInside(Dir, OldRoot) then
-    Result := 'This is the folder of the old Ujwalam setup, which this Setup leaves as it is. Please pick another folder, for example ' + ExpandConstant('{localappdata}\Programs\Ujwalam') + '.'
+    Result := 'This is the folder of the old Ujwalam setup, which this Setup does not install into. Please pick another folder, for example ' + ExpandConstant('{localappdata}\Programs\Ujwalam') + '.'
   else if DirExists(Dir) and HoldsUjwalam(Dir) and (not OurInstallAt(Dir)) then
     Result := 'This folder holds a Ujwalam that was not installed by this Setup. Please pick an empty folder or a new one (Setup makes it for you).'
   else if DirExists(Dir) and (not HoldsUjwalam(Dir)) and (not FolderIsEmptyOrKeptData(Dir)) then
     Result := 'This folder already has other files in it. Please pick an empty folder or a new one (Setup makes it for you).';
 end;
 
+// ---- measuring the data of an install (tools/package/import-groups.mjs scan) ----
+
+// Splits a tab-separated line; field N counted from 1.
+function Field(const S: String; N: Integer): String;
+var
+  T: String;
+  P: Integer;
+begin
+  T := S;
+  while N > 1 do
+  begin
+    P := Pos(#9, T);
+    if P = 0 then
+    begin
+      T := '';
+      Break;
+    end;
+    T := Copy(T, P + 1, Length(T));
+    N := N - 1;
+  end;
+  P := Pos(#9, T);
+  if P > 0 then
+    T := Copy(T, 1, P - 1);
+  Result := T;
+end;
+
+function GroupIndex(const Id: String): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to GetArrayLength(GroupIds) - 1 do
+    if GroupIds[I] = Id then
+      Result := I;
+end;
+
+// Measures each group of DataDir with Node.js (Node, Script, GroupsFile). Fills GroupBytes, GroupFiles, OtherNames.
+function RunScan(const Node, Script, GroupsFile, DataDir: String): Boolean;
+var
+  OutFile: String;
+  Lines: TArrayOfString;
+  I, G, Rc: Integer;
+begin
+  Result := False;
+  SetArrayLength(GroupBytes, GetArrayLength(GroupIds));
+  SetArrayLength(GroupFiles, GetArrayLength(GroupIds));
+  for I := 0 to GetArrayLength(GroupIds) - 1 do
+  begin
+    GroupBytes[I] := 0;
+    GroupFiles[I] := 0;
+  end;
+  OtherNames := '';
+  OutFile := ExpandConstant('{tmp}\scan.txt');
+  DeleteFile(OutFile);
+  if not Exec(Node, AddQuotes(Script) + ' scan --data ' + AddQuotes(DataDir) + ' --groups-file ' + AddQuotes(GroupsFile) + ' --out ' + AddQuotes(OutFile), ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Rc) or (Rc <> 0) then
+  begin
+    Log('could not measure ' + DataDir + ' (exit ' + IntToStr(Rc) + ')');
+    Exit;
+  end;
+  if not LoadStringsFromFile(OutFile, Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    if Field(Lines[I], 1) = 'group' then
+    begin
+      G := GroupIndex(Field(Lines[I], 2));
+      if G >= 0 then
+      begin
+        GroupBytes[G] := StrToInt64Def(Field(Lines[I], 3), 0);
+        GroupFiles[G] := StrToInt64Def(Field(Lines[I], 4), 0);
+      end;
+    end
+    else if Field(Lines[I], 1) = 'other' then
+    begin
+      if OtherNames <> '' then
+        OtherNames := OtherNames + ', ';
+      OtherNames := OtherNames + Field(Lines[I], 2);
+    end;
+  end;
+  Result := True;
+end;
+
+// ---- earlier installs page ----
+
+function SelectedInstall: Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to InstallList.Items.Count - 1 do
+    if InstallList.Checked[I] then
+      Result := I;
+end;
+
+procedure UpdateActionNote;
+begin
+  if ActUpdate.Checked then
+    ActionNote.Caption := 'Puts Ujwalam {#AppVersion} into the same folder. Your data stays where it is.'
+  else if ActRepair.Checked then
+    ActionNote.Caption := 'Puts the program files back as they should be. Your data is not touched.'
+  else
+    ActionNote.Caption := 'You pick a new folder next, then choose what to bring over from this install.';
+end;
+
+procedure InstallClick(Sender: TObject);
+var
+  I: Integer;
+  Ours: Boolean;
+begin
+  I := SelectedInstall;
+  Ours := (I >= 0) and (FoundKinds[I] = 'ours');
+  ActUpdate.Enabled := Ours;
+  ActRepair.Enabled := Ours;
+  if not Ours then
+    ActFresh.Checked := True
+  else if not (ActUpdate.Checked or ActRepair.Checked or ActFresh.Checked) then
+    ActUpdate.Checked := True;
+  UpdateActionNote;
+end;
+
+procedure ActionClick(Sender: TObject);
+begin
+  UpdateActionNote;
+end;
+
+// Adds an install to the list (once per folder). Kind: 'ours' (this installer's install: update, repair or fresh
+// copy), 'old' (the old setup's folder) or 'other' (a folder with Ujwalam data the user added): fresh copy only.
+procedure AddFound(const Root, Kind: String);
+var
+  I: Integer;
+  Sub: String;
+begin
+  for I := 0 to FoundCount - 1 do
+    if SamePath(FoundRoots[I], Root) then
+      Exit;
+  SetArrayLength(FoundRoots, FoundCount + 1);
+  SetArrayLength(FoundKinds, FoundCount + 1);
+  FoundRoots[FoundCount] := Root;
+  FoundKinds[FoundCount] := Kind;
+  Sub := 'version ' + ReadVersion(Root) + ', data ' + SizeText(DirBytes(Root + '\data'));
+  if Kind = 'old' then
+    Sub := 'old setup, ' + Sub;
+  InstallList.AddRadioButton(Root, Sub, 0, False, True, nil);
+  InstallList.CheckItem(FoundCount, coCheck);
+  FoundCount := FoundCount + 1;
+  InstallClick(nil);
+end;
+
+procedure BrowseClick(Sender: TObject);
+var
+  D: String;
+begin
+  D := '';
+  if not BrowseForFolder('Pick the folder of an earlier Ujwalam (the folder that has its "data" folder in it).', D, False) then
+    Exit;
+  D := RemoveBackslashUnlessRoot(D);
+  // The data folder itself was picked: use the folder it is in.
+  if (CompareText(ExtractFileName(D), 'data') = 0) and (DirExists(D + '\core') or DirExists(D + '\host')) then
+    D := ExtractFileDir(D);
+  if not (HoldsUjwalam(D) or DirExists(D + '\data\core') or FileExists(D + '\data\ujwalam.json')) then
+  begin
+    MsgBox('No Ujwalam data was found in this folder.' + #13#10#13#10 + 'Pick the folder that has the "data" folder of your earlier Ujwalam in it.', mbInformation, MB_OK);
+    Exit;
+  end;
+  if SamePath(D, OldRoot) then
+    AddFound(D, 'old')
+  else if HoldsUjwalam(D) and OurInstallAt(D) then
+    AddFound(D, 'ours')
+  else
+    AddFound(D, 'other');
+end;
+
+procedure CreateInstallsPage;
+var
+  Intro: TNewStaticText;
+  Browse: TNewButton;
+  S: Integer;
+begin
+  InstallsPage := CreateCustomPage(wpWelcome, 'Ujwalam is already on this computer', 'Choose the install and what Setup should do with it.');
+  S := InstallsPage.SurfaceHeight;
+  Intro := TNewStaticText.Create(InstallsPage);
+  Intro.Parent := InstallsPage.Surface;
+  Intro.AutoSize := False;
+  Intro.WordWrap := True;
+  Intro.Width := InstallsPage.SurfaceWidth;
+  Intro.Height := ScaleY(28);
+  Intro.Caption := 'Setup found these installs. Pick one. Not listed? Click "Add a folder..." to find it.';
+  InstallList := TNewCheckListBox.Create(InstallsPage);
+  InstallList.Parent := InstallsPage.Surface;
+  InstallList.Top := ScaleY(30);
+  InstallList.Width := InstallsPage.SurfaceWidth;
+  InstallList.Height := S - ScaleY(170);
+  InstallList.Flat := True;
+  InstallList.OnClickCheck := @InstallClick;
+  Browse := TNewButton.Create(InstallsPage);
+  Browse.Parent := InstallsPage.Surface;
+  Browse.Caption := 'Add a folder...';
+  Browse.Top := S - ScaleY(136);
+  Browse.Height := ScaleY(23);
+  Browse.Width := ScaleX(120);
+  Browse.OnClick := @BrowseClick;
+  ActUpdate := TNewRadioButton.Create(InstallsPage);
+  ActUpdate.Parent := InstallsPage.Surface;
+  ActUpdate.Caption := 'Update this install';
+  ActUpdate.Top := S - ScaleY(108);
+  ActUpdate.Width := InstallsPage.SurfaceWidth;
+  ActUpdate.OnClick := @ActionClick;
+  ActFresh := TNewRadioButton.Create(InstallsPage);
+  ActFresh.Parent := InstallsPage.Surface;
+  ActFresh.Caption := 'Install a fresh copy in another folder';
+  ActFresh.Top := S - ScaleY(88);
+  ActFresh.Width := InstallsPage.SurfaceWidth;
+  ActFresh.OnClick := @ActionClick;
+  ActRepair := TNewRadioButton.Create(InstallsPage);
+  ActRepair.Parent := InstallsPage.Surface;
+  ActRepair.Caption := 'Repair this install';
+  ActRepair.Top := S - ScaleY(68);
+  ActRepair.Width := InstallsPage.SurfaceWidth;
+  ActRepair.OnClick := @ActionClick;
+  ActionNote := TNewStaticText.Create(InstallsPage);
+  ActionNote.Parent := InstallsPage.Surface;
+  ActionNote.AutoSize := False;
+  ActionNote.WordWrap := True;
+  ActionNote.Top := S - ScaleY(46);
+  ActionNote.Width := InstallsPage.SurfaceWidth;
+  ActionNote.Height := ScaleY(28);
+  ResumeBox := TNewCheckBox.Create(InstallsPage);
+  ResumeBox.Parent := InstallsPage.Surface;
+  ResumeBox.Top := S - ScaleY(17);
+  ResumeBox.Width := InstallsPage.SurfaceWidth;
+  ResumeBox.Height := ScaleY(17);
+  ResumeBox.Checked := True;
+  ResumeBox.Visible := False;
+  FoundCount := 0;
+  Mode := 'new';
+  SourceRoot := '';
+  PendingRoot := '';
+end;
+
+// The installs Setup can find by itself: the one this AppId points at, and the old setup's folder.
+procedure FindInstalls;
+var
+  Loc: String;
+begin
+  Loc := WizardForm.PrevAppDir;
+  if (Loc = '') and RegQueryStringValue(HKCU, UninstKey, 'InstallLocation', Loc) then
+    Loc := RemoveBackslashUnlessRoot(Loc);
+  if (Loc <> '') and DirExists(Loc) and HoldsUjwalam(Loc) then
+  begin
+    AddFound(RemoveBackslashUnlessRoot(Loc), 'ours');
+    if FileExists(AddBackslash(Loc) + Journal) then
+      PendingRoot := RemoveBackslashUnlessRoot(Loc);
+  end;
+  if OldInstallFound then
+    AddFound(OldRoot, 'old');
+  if FoundCount > 0 then
+    InstallList.CheckItem(0, coCheck);
+  InstallClick(nil);
+  if PendingRoot <> '' then
+  begin
+    ResumeBox.Caption := 'Finish bringing the data over (an earlier Setup stopped half way)';
+    ResumeBox.Visible := True;
+  end;
+end;
+
+// ---- what to bring over page ----
+
+function TickedBytes: Int64;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to GroupList.Items.Count - 1 do
+    if GroupList.Checked[I] and (I < GetArrayLength(GroupBytes)) then
+      Result := Result + GroupBytes[I];
+end;
+
+function OtherDrive: Boolean;
+begin
+  Result := CompareText(ExtractFileDrive(SourceRoot), ExtractFileDrive(WizardDirValue)) <> 0;
+end;
+
+procedure UpdateModeTexts;
+var
+  T: String;
+begin
+  CopyBtn.Caption := 'Copy (needs ' + SizeText(TickedBytes) + ' free)';
+  T := 'Move: the old folder no longer has these files. Copy: the old folder stays as it is.';
+  if OtherDrive then
+    T := T + ' The new folder is on another drive, so a move copies first and also needs ' + SizeText(TickedBytes) + ' free.';
+  ModeNote.Caption := T;
+end;
+
+procedure GroupClick(Sender: TObject);
+begin
+  UpdateModeTexts;
+end;
+
+procedure CreateImportPage;
+var
+  S: Integer;
+begin
+  ImportPage := CreateCustomPage(wpSelectDir, 'What to bring over', 'Choose what Setup brings from the earlier install into the new folder.');
+  S := ImportPage.SurfaceHeight;
+  MoveBtn := TNewRadioButton.Create(ImportPage);
+  MoveBtn.Parent := ImportPage.Surface;
+  MoveBtn.Caption := 'Move (fast, needs no extra space)';
+  MoveBtn.Width := ImportPage.SurfaceWidth;
+  MoveBtn.Checked := True;
+  MoveBtn.OnClick := @GroupClick;
+  CopyBtn := TNewRadioButton.Create(ImportPage);
+  CopyBtn.Parent := ImportPage.Surface;
+  CopyBtn.Top := ScaleY(20);
+  CopyBtn.Width := ImportPage.SurfaceWidth;
+  CopyBtn.OnClick := @GroupClick;
+  ModeNote := TNewStaticText.Create(ImportPage);
+  ModeNote.Parent := ImportPage.Surface;
+  ModeNote.AutoSize := False;
+  ModeNote.WordWrap := True;
+  ModeNote.Top := ScaleY(40);
+  ModeNote.Width := ImportPage.SurfaceWidth;
+  ModeNote.Height := ScaleY(30);
+  GroupList := TNewCheckListBox.Create(ImportPage);
+  GroupList.Parent := ImportPage.Surface;
+  GroupList.Top := ScaleY(72);
+  GroupList.Width := ImportPage.SurfaceWidth;
+  GroupList.Height := S - ScaleY(72 + 32);
+  GroupList.Flat := True;
+  GroupList.OnClickCheck := @GroupClick;
+  KeysNote := TNewStaticText.Create(ImportPage);
+  KeysNote.Parent := ImportPage.Surface;
+  KeysNote.AutoSize := False;
+  KeysNote.WordWrap := True;
+  KeysNote.Top := S - ScaleY(28);
+  KeysNote.Width := ImportPage.SurfaceWidth;
+  KeysNote.Height := ScaleY(28);
+  KeysNote.Caption := 'Your stream keys are kept in Windows Credential Manager. Setup does not touch them, so they keep working.';
+end;
+
+// Fills a group list: one tick box per group, its size, what it is and what leaving it out means.
+procedure FillGroups(List: TNewCheckListBox; Measured, ForImport: Boolean);
+var
+  I: Integer;
+  Cap, Sub: String;
+  Has: Boolean;
+begin
+  List.Items.Clear;
+  for I := 0 to GetArrayLength(GroupIds) - 1 do
+  begin
+    Cap := GroupTitles[I] + #13#10 + GroupExplain[I];
+    if ForImport then
+      Cap := Cap + ' ' + GroupUnticked[I];
+    if (GroupIds[I] = 'other') and (OtherNames <> '') then
+      Cap := Cap + ' Found: ' + OtherNames + '.';
+    Has := (not Measured) or (GroupFiles[I] > 0);
+    if not Measured then
+      Sub := 'size not measured'
+    else if Has then
+      Sub := SizeText(GroupBytes[I])
+    else
+      Sub := 'empty';
+    List.AddCheckBox(Cap, Sub, 0, ForImport and GroupDefault[I] and Has, Has, False, True, nil);
+  end;
+end;
+
+// Measures the install the data comes from (once per install; Next on the folder page, under a progress bar).
+procedure MeasureSource;
+begin
+  if ScannedFor <> SourceRoot then
+  begin
+    ClosingPage.SetText('Measuring the data of the earlier install...', SourceRoot);
+    ClosingPage.Show;
+    try
+      ClosingPage.Animate;
+      ScanOk := False;
+      try
+        ExtractTemporaryFile('node.exe');
+        ExtractTemporaryFile('import-groups.mjs');
+        ExtractTemporaryFile('import-groups.json');
+        ScanOk := RunScan(ExpandConstant('{tmp}\node.exe'), ExpandConstant('{tmp}\import-groups.mjs'), ExpandConstant('{tmp}\import-groups.json'), SourceRoot + '\data');
+      except
+        Log('measuring failed: ' + GetExceptionMessage);
+      end;
+    finally
+      ClosingPage.Hide;
+    end;
+    ScannedFor := SourceRoot;
+    FillGroups(GroupList, ScanOk, True);
+  end;
+end;
+
+// ---- wizard ----
+
 procedure InitializeWizard;
 begin
-  CopyPage := CreateInputOptionPage(wpSelectDir,
-    'Your settings from the old install',
-    'An earlier Ujwalam is installed in ' + OldRoot + '.',
-    'Setup can copy your settings, projects, profile and history (the data folder) into the new folder. The old folder is not changed: it is only read. Your stream keys stay in Windows Credential Manager, so they keep working.' + #13#10#13#10 + 'Copying can take a few minutes if you keep many recordings.',
-    False, False);
-  CopyPage.Add('Copy my settings from the old install');
-  CopyPage.Values[0] := not HasParam('/NOCOPY');
+  InitGroups;
+  WizardForm.WelcomeLabel2.Caption := 'This installs Ujwalam {#AppVersion} on your computer.' + #13#10#13#10
+    + 'What is new:' + #13#10 + WhatsNew + #13#10#13#10
+    + 'Space needed: about ' + SizeText(StageBytes) + '. You do not need administrator rights. Your stream keys stay in Windows Credential Manager.';
+  CreateInstallsPage;
+  CreateImportPage;
+  ClosingPage := CreateOutputMarqueeProgressPage('Please wait', '');
+  FindInstalls;
+end;
+
+function ImportShown: Boolean;
+begin
+  Result := (Mode = 'fresh') and (SourceRoot <> '') and DirExists(SourceRoot + '\data') and (not DirExists(AddBackslash(WizardDirValue) + 'data'));
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  if PageID = CopyPage.ID then
-    Result := (not OldInstallFound) or DirExists(AddBackslash(WizardDirValue) + 'data');
+  if PageID = InstallsPage.ID then
+    Result := (FoundCount = 0) and (PendingRoot = '')
+  else if PageID = ImportPage.ID then
+    Result := not ImportShown;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = ImportPage.ID then
+    UpdateModeTexts;
+end;
+
+// The folder offered for a fresh copy: the usual one, unless that is the install the data comes from.
+function FreshFolder: String;
+begin
+  Result := ExpandConstant('{localappdata}\Programs\Ujwalam');
+  if SamePath(Result, SourceRoot) or IsInside(Result, SourceRoot) or IsInside(SourceRoot, Result) then
+    Result := ExpandConstant('{localappdata}\Programs\Ujwalam (new)');
+end;
+
+// Space Setup needs on the install drive: the program (an update keeps the old copy aside until the new one is in),
+// plus what is copied (a copy, or a move to another drive).
+function NeededBytes: Int64;
+begin
+  Result := StageBytes;
+  if ImportShown and (CopyBtn.Checked or OtherDrive) then
+    Result := Result + TickedBytes;
+end;
+
+function FreeBytes(const Dir: String; var Free: Int64): Boolean;
+var
+  Total: Int64;
+  D: String;
+begin
+  D := ExtractFileDrive(Dir);
+  Result := (D <> '') and GetSpaceOnDisk64(AddBackslash(D), Free, Total);
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   P: String;
+  I: Integer;
+  Free: Int64;
 begin
   Result := True;
-  if CurPageID = wpSelectDir then
+  if CurPageID = InstallsPage.ID then
+  begin
+    I := SelectedInstall;
+    if I < 0 then
+      Mode := 'new'
+    else
+    begin
+      SourceRoot := FoundRoots[I];
+      if ActUpdate.Checked and ActUpdate.Enabled then
+        Mode := 'update'
+      else if ActRepair.Checked and ActRepair.Enabled then
+        Mode := 'repair'
+      else
+        Mode := 'fresh';
+      if Mode = 'fresh' then
+      begin
+        if SamePath(WizardDirValue, SourceRoot) or IsInside(WizardDirValue, SourceRoot) or IsInside(SourceRoot, WizardDirValue) then
+          WizardForm.DirEdit.Text := FreshFolder;
+      end
+      else
+        WizardForm.DirEdit.Text := SourceRoot;
+    end;
+  end
+  else if CurPageID = wpSelectDir then
   begin
     P := FolderProblem(WizardDirValue);
+    if (P = '') and (Mode = 'fresh') and (SamePath(WizardDirValue, SourceRoot) or IsInside(WizardDirValue, SourceRoot) or IsInside(SourceRoot, WizardDirValue)) then
+      P := 'For a fresh copy, pick a folder outside the install you bring data from (' + SourceRoot + ').';
     if P <> '' then
     begin
       MsgBox(P, mbError, MB_OK);
       Result := False;
+    end
+    else if ((Mode = 'update') or (Mode = 'repair')) and (not SamePath(WizardDirValue, SourceRoot)) then
+      Mode := 'fresh'; // another folder was picked: a fresh copy there, with the choice of what to bring over
+    if Result and ImportShown then
+      MeasureSource;
+  end
+  else if CurPageID = wpReady then
+  begin
+    if FreeBytes(WizardDirValue, Free) and (NeededBytes > Free) then
+    begin
+      MsgBox('There is not enough free space on ' + ExtractFileDrive(WizardDirValue) + '.' + #13#10#13#10 + 'Setup needs ' + SizeText(NeededBytes) + ' and ' + SizeText(Free) + ' is free.' + #13#10 + 'Free some space, pick Move instead of Copy, or untick some items, then try again.', mbError, MB_OK);
+      Result := False;
     end;
   end;
+end;
+
+function TickedIds: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to GroupList.Items.Count - 1 do
+    if GroupList.Checked[I] then
+    begin
+      if Result <> '' then
+        Result := Result + ',';
+      Result := Result + GroupIds[I];
+    end;
+end;
+
+function UpdateReadyMemo(const Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  I: Integer;
+  Free: Int64;
+  S: String;
+begin
+  if Mode = 'update' then
+    S := 'Update Ujwalam in its folder to version {#AppVersion}. Your data stays where it is.'
+  else if Mode = 'repair' then
+    S := 'Repair Ujwalam: put its program files back. Your data is not touched.'
+  else if Mode = 'fresh' then
+    S := 'Install a fresh copy of Ujwalam {#AppVersion}.'
+  else
+    S := 'Install Ujwalam {#AppVersion}.';
+  S := S + NewLine + NewLine + MemoDirInfo + NewLine + NewLine;
+  if ImportShown then
+  begin
+    if TickedIds = '' then
+      S := S + 'Bring over from ' + SourceRoot + ': nothing (you ticked no group).' + NewLine
+    else
+    begin
+      if MoveBtn.Checked then
+        S := S + 'Move from ' + SourceRoot + ':' + NewLine
+      else
+        S := S + 'Copy from ' + SourceRoot + ' (the old folder stays as it is):' + NewLine;
+      for I := 0 to GroupList.Items.Count - 1 do
+        if GroupList.Checked[I] then
+          S := S + Space + GroupTitles[I] + ' (' + GroupList.ItemSubItem[I] + ')' + NewLine;
+    end;
+    S := S + NewLine;
+  end
+  else if (Mode = 'fresh') and DirExists(AddBackslash(WizardDirValue) + 'data') then
+    S := S + 'The new folder has Ujwalam data already: it is used as it is, and nothing is brought over.' + NewLine + NewLine;
+  if (PendingRoot <> '') and ResumeBox.Checked then
+    S := S + 'Finish bringing the data over that an earlier Setup started.' + NewLine + NewLine;
+  if MemoTasksInfo <> '' then
+    S := S + MemoTasksInfo + NewLine + NewLine;
+  S := S + 'Space needed on ' + ExtractFileDrive(WizardDirValue) + ': ' + SizeText(NeededBytes);
+  if FreeBytes(WizardDirValue, Free) then
+    S := S + ' (' + SizeText(Free) + ' free)';
+  Result := S + '.';
 end;
 
 // Process ids (space separated) of programs running from inside Root, by path; '?' when the list cannot be read.
@@ -429,6 +1126,7 @@ end;
 function EnsureClosed(const Root, What: String): String;
 var
   Pids: String;
+  Closed: Boolean;
 begin
   Result := '';
   if not DirExists(Root) then
@@ -448,13 +1146,25 @@ begin
       Result := What + ' is open. Close it and run Setup again.';
       Exit;
     end;
+    Closed := CloseUnder(Root);
   end
   else if MsgBox(What + ' is still open.' + #13#10#13#10 + 'Click OK and Setup closes it for you (as if you closed its window). Click Cancel to stop, close it yourself, and run Setup again.', mbConfirmation, MB_OKCANCEL) <> IDOK then
   begin
     Result := 'Setup stopped: close ' + What + ' first, then run Setup again. Nothing was changed.';
     Exit;
+  end
+  else
+  begin
+    ClosingPage.SetText('Closing ' + What + '...', 'This can take up to a minute.');
+    ClosingPage.Show;
+    try
+      ClosingPage.Animate;
+      Closed := CloseUnder(Root);
+    finally
+      ClosingPage.Hide;
+    end;
   end;
-  if not CloseUnder(Root) then
+  if not Closed then
     Result := What + ' could not be closed. Close it yourself (or restart the PC), then run Setup again. Nothing was changed.';
 end;
 
@@ -505,9 +1215,63 @@ begin
   Result := 'Setup cannot replace the program files in ' + Prog + ': a file in it is still in use. Close Ujwalam (or restart the PC), then run Setup again. Nothing was changed.';
 end;
 
+// The groups ticked by default (data/install/import-groups.json "default").
+function DefaultIds: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to GetArrayLength(GroupIds) - 1 do
+    if GroupDefault[I] then
+    begin
+      if Result <> '' then
+        Result := Result + ',';
+      Result := Result + GroupIds[I];
+    end;
+end;
+
+// What the after-install step brings over (D483). Wizard: the choices on its pages. Silent: only what the command
+// line asks for; a first install next to the old setup's folder copies its default groups as 1.0.4 did.
+procedure DecideImport(const App: String);
+begin
+  ImportWanted := False;
+  ImpFrom := '';
+  ImpMode := '';
+  ImpGroups := '';
+  if WizardSilent then
+  begin
+    ImpFrom := ParamValue('IMPORTFROM');
+    ImpMode := Lowercase(ParamValue('IMPORT'));
+    ImpGroups := ParamValue('GROUPS');
+    if HasParam('/NOCOPY') then
+      ImpMode := 'none';
+    if (ImpFrom = '') and (ImpMode = '') and OldInstallFound then
+      ImpFrom := OldRoot;
+    if (ImpMode <> 'move') and (ImpMode <> 'none') then
+      ImpMode := 'copy';
+    if ImpGroups = '' then
+      ImpGroups := DefaultIds;
+    ImpFrom := RemoveBackslashUnlessRoot(ImpFrom);
+    ImportWanted := (ImpMode <> 'none') and (ImpFrom <> '') and DirExists(ImpFrom + '\data') and (not DirExists(App + '\data'));
+  end
+  else if ImportShown and (TickedIds <> '') then
+  begin
+    ImpFrom := SourceRoot;
+    ImpGroups := TickedIds;
+    if MoveBtn.Checked then
+      ImpMode := 'move'
+    else
+      ImpMode := 'copy';
+    ImportWanted := True;
+  end;
+  ResumeWanted := FileExists(App + '\' + Journal) and (WizardSilent or (PendingRoot = '') or ResumeBox.Checked);
+  if ImportWanted then
+    Log('bring data over from ' + ImpFrom + ' (' + ImpMode + '): ' + ImpGroups);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  App: String;
+  App, From: String;
 begin
   App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   // Not in the folder Setup renames: a working folder inherited from whatever started Setup (the studio's server runs
@@ -517,12 +1281,39 @@ begin
   Result := FolderProblem(App);
   if Result <> '' then
     Exit;
-  CopyWanted := OldInstallFound and (not DirExists(App + '\data')) and CopyPage.Values[0] and (not HasParam('/NOCOPY'));
+  DecideImport(App);
   Result := EnsureClosed(App, 'Ujwalam');
-  if (Result = '') and CopyWanted then
-    Result := EnsureClosed(OldRoot, 'The old Ujwalam (in ' + OldRoot + ')');
+  // The Ujwalam whose data is moved or copied must be closed too (a file in use would stay behind).
+  if (Result = '') and ImportWanted then
+    Result := EnsureClosed(ImpFrom, 'The Ujwalam in ' + ImpFrom);
+  if (Result = '') and ResumeWanted then
+  begin
+    From := JsonStr(FileText(App + '\' + Journal), 'from');
+    if From <> '' then
+      Result := EnsureClosed(From, 'The Ujwalam in ' + From);
+  end;
   if Result = '' then
     Result := SetProgramAside(App);
+end;
+
+function WantStartup: Boolean;
+begin
+  Result := WizardIsTaskSelected('startup') or HasParam('/STARTUP');
+end;
+
+// A line of the after-install step: logged, and the item it is on shown under the progress bar.
+procedure PostLine(const S: String; const Error, FirstLine: Boolean);
+var
+  P: Integer;
+  T: String;
+begin
+  Log(S);
+  P := Pos('[inno-post] ', S);
+  if Error or (P = 0) then
+    Exit;
+  T := Copy(S, P + 12, Length(S));
+  if (Pos('done: ', T) = 1) or (Pos('partly: ', T) = 1) or (Pos('conflict: ', T) = 1) or (Pos('failed: ', T) = 1) then
+    WizardForm.FilenameLabel.Caption := T;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -530,6 +1321,8 @@ var
   App, Prog, Node, Params: String;
   Rc: Integer;
 begin
+  if CurStep = ssInstall then
+    WizardForm.StatusLabel.Caption := 'Installing the program files...';
   if CurStep <> ssPostInstall then
     Exit;
   FilesDone := True;
@@ -541,17 +1334,27 @@ begin
   Params := AddQuotes(Prog + '\tools\package\inno-post.mjs') + ' --root ' + AddQuotes(App)
     + ' --source ' + AddQuotes(RemoveBackslashUnlessRoot(ExpandConstant('{src}')))
     + ' --setup ' + AddQuotes(ExpandConstant('{srcexe}'));
-  if CopyWanted then
-  begin
-    Params := Params + ' --copy-from ' + AddQuotes(OldRoot);
-    WizardForm.StatusLabel.Caption := 'Copying your settings from the old install...';
-  end
+  if ImportWanted then
+    Params := Params + ' --import-from ' + AddQuotes(ImpFrom) + ' --mode ' + ImpMode + ' --groups ' + AddQuotes(ImpGroups);
+  if ResumeWanted then
+    Params := Params + ' --resume';
+  if (Mode = 'repair') or HasParam('/REPAIR') then
+    Params := Params + ' --repair';
+  if ImportWanted or ResumeWanted then
+    WizardForm.StatusLabel.Caption := 'Bringing your data over (this can take a while)...'
   else
     WizardForm.StatusLabel.Caption := 'Finishing...';
   Log('after-install step: ' + Node + ' ' + Params);
-  if not Exec(Node, Params, Prog, SW_HIDE, ewWaitUntilTerminated, Rc) then
+  try
+    if not ExecAndLogOutput(Node, Params, Prog, SW_HIDE, ewWaitUntilTerminated, Rc, @PostLine) then
+      Rc := -1;
+  except
+    Log('after-install step: ' + GetExceptionMessage);
     Rc := -1;
+  end;
   Log('after-install step exit ' + IntToStr(Rc));
+  WizardForm.StatusLabel.Caption := 'Finishing...';
+  WizardForm.FilenameLabel.Caption := '';
   if DirExists(App + '\' + AsideDir) then
   begin
     WizardForm.StatusLabel.Caption := 'Removing the old program files...';
@@ -559,8 +1362,19 @@ begin
     if DirExists(App + '\' + AsideDir) then
       Log('the old program files could not all be deleted: ' + App + '\' + AsideDir + ' (Settings > Storage, Setup leftovers)');
   end;
+  // Options not chosen this time: what an earlier install made is removed (Setup only adds by itself).
+  if not WantStartup then
+    RegDeleteValue(HKCU, RunKey, 'Ujwalam');
+  // Only when the user saw the Options page: a silent update keeps what is there.
+  if (not WizardSilent) and (not WizardIsTaskSelected('startmenu')) then
+  begin
+    DeleteFile(ExpandConstant('{autoprograms}\Ujwalam.lnk'));
+    DeleteFile(ExpandConstant('{autoprograms}\Ujwalam (practice).lnk'));
+  end;
+  if (not WizardSilent) and (not WizardIsTaskSelected('desktopicon')) then
+    DeleteFile(ExpandConstant('{autodesktop}\Ujwalam.lnk'));
   if Rc <> 0 then
-    SuppressibleMsgBox('Ujwalam was copied, but the last step did not finish (code ' + IntToStr(Rc) + '). Details are in ' + App + '\install.log. Run this Setup again to repair it.' + #13#10#13#10 + 'Your old install was not changed.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('Ujwalam was installed, but the last step did not finish (code ' + IntToStr(Rc) + '). Details are in ' + App + '\install.log. Run this Setup again to finish it.' + #13#10#13#10 + 'Each item of your data is in the old folder, the new one, or both: nothing was lost.', mbError, MB_OK, IDOK);
 end;
 
 // A failed or cancelled install: the program folder moved aside goes back (what this Setup copied is deleted first).
@@ -591,20 +1405,153 @@ begin
   Result := WizardSilent and HasParam('/STARTAFTER');
 end;
 
+function InstallLogExists: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\install.log'));
+end;
+
+function ChangelogExists: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\program\{#ChangelogName}'));
+end;
+
 // ---- uninstall ----
+
+procedure URemoveClick(Sender: TObject);
+begin
+  UList.Enabled := URemove.Checked;
+end;
+
+// Keep all data (default) or remove the groups the user ticks. Sets DeleteData (every group: the whole folder) or
+// RemoveIds.
+procedure AskUninstallData(const App: String);
+var
+  Form: TSetupForm;
+  Head, Note: TNewStaticText;
+  Ok: TNewButton;
+  Measured: Boolean;
+  I, Ticked, Avail: Integer;
+begin
+  Measured := RunScan(App + '\' + ProgramDir + '\runtime\node\node.exe', App + '\' + ProgramDir + '\tools\package\import-groups.mjs',
+    App + '\' + ProgramDir + '\data\install\import-groups.json', App + '\data');
+  Form := CreateCustomForm(ScaleX(480), ScaleY(400), False, False);
+  try
+    Form.Caption := 'Uninstall Ujwalam';
+    Head := TNewStaticText.Create(Form);
+    Head.Parent := Form;
+    Head.AutoSize := False;
+    Head.WordWrap := True;
+    Head.Left := ScaleX(12);
+    Head.Top := ScaleY(12);
+    Head.Width := Form.ClientWidth - ScaleX(24);
+    Head.Height := ScaleY(30);
+    Head.Caption := 'What should happen to your data in ' + App + '\data?';
+    UKeep := TNewRadioButton.Create(Form);
+    UKeep.Parent := Form;
+    UKeep.Left := ScaleX(12);
+    UKeep.Top := ScaleY(46);
+    UKeep.Width := Form.ClientWidth - ScaleX(24);
+    UKeep.Caption := 'Keep all my data (recommended)';
+    UKeep.Checked := True;
+    UKeep.OnClick := @URemoveClick;
+    URemove := TNewRadioButton.Create(Form);
+    URemove.Parent := Form;
+    URemove.Left := ScaleX(12);
+    URemove.Top := ScaleY(68);
+    URemove.Width := Form.ClientWidth - ScaleX(24);
+    URemove.Caption := 'Remove the data I tick below';
+    URemove.OnClick := @URemoveClick;
+    UList := TNewCheckListBox.Create(Form);
+    UList.Parent := Form;
+    UList.Left := ScaleX(12);
+    UList.Top := ScaleY(92);
+    UList.Width := Form.ClientWidth - ScaleX(24);
+    UList.Height := Form.ClientHeight - ScaleY(92 + 90);
+    UList.Flat := True;
+    FillGroups(UList, Measured, False);
+    UList.Enabled := False;
+    Note := TNewStaticText.Create(Form);
+    Note.Parent := Form;
+    Note.AutoSize := False;
+    Note.WordWrap := True;
+    Note.Left := ScaleX(12);
+    Note.Top := Form.ClientHeight - ScaleY(82);
+    Note.Width := Form.ClientWidth - ScaleX(24);
+    Note.Height := ScaleY(44);
+    Note.Caption := 'Kept data is used again by a new install into this folder. Your stream keys in Windows Credential Manager are not touched either way.';
+    Ok := TNewButton.Create(Form);
+    Ok.Parent := Form;
+    Ok.Caption := 'Continue';
+    Ok.Width := Form.CalculateButtonWidth(['Continue']);
+    Ok.Height := ScaleY(23);
+    Ok.Left := Form.ClientWidth - Ok.Width - ScaleX(12);
+    Ok.Top := Form.ClientHeight - ScaleY(23 + 10);
+    Ok.ModalResult := mrOk;
+    Ok.Default := True;
+    Form.ActiveControl := Ok;
+    Form.ShowModal;
+    if URemove.Checked then
+    begin
+      Ticked := 0;
+      Avail := 0;
+      for I := 0 to UList.Items.Count - 1 do
+      begin
+        if UList.ItemEnabled[I] then
+          Avail := Avail + 1;
+        if UList.Checked[I] then
+        begin
+          Ticked := Ticked + 1;
+          if RemoveIds <> '' then
+            RemoveIds := RemoveIds + ',';
+          RemoveIds := RemoveIds + GroupIds[I];
+        end;
+      end;
+      if (Ticked > 0) and (Ticked >= Avail) then
+      begin
+        DeleteData := True;
+        RemoveIds := '';
+      end;
+    end;
+  finally
+    Form.Free;
+  end;
+end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  App: String;
+  App, Run: String;
   F: TFindRec;
+  Rc: Integer;
 begin
   App := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   if CurUninstallStep = usUninstall then
   begin
+    InitGroups;
+    RemoveIds := '';
     if UninstallSilent then
-      DeleteData := HasParam('/DELETEDATA')
-    else
-      DeleteData := MsgBox('Keep your Ujwalam settings?' + #13#10#13#10 + 'Click Yes to keep them (recommended): your settings, projects, profile and history stay in ' + App + '\data, and a new install into this folder uses them again.' + #13#10#13#10 + 'Click No to delete them too. Your stream keys in Windows Credential Manager are not touched either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDNO;
+    begin
+      DeleteData := HasParam('/DELETEDATA');
+      RemoveIds := ParamValue('DELETEGROUPS');
+    end
+    else if DirExists(App + '\data') then
+      AskUninstallData(App);
+    // The chosen groups go now, while the program (its Node.js) is still there; only inside App\data
+    // (import-groups.mjs removeGroups checks every path).
+    if (not DeleteData) and (RemoveIds <> '') and DirExists(App + '\data') then
+    begin
+      Log('removing these groups of ' + App + '\data: ' + RemoveIds);
+      try
+        if not ExecAndLogOutput(App + '\' + ProgramDir + '\runtime\node\node.exe', AddQuotes(App + '\' + ProgramDir + '\tools\package\import-groups.mjs')
+          + ' remove --data ' + AddQuotes(App + '\data') + ' --groups ' + AddQuotes(RemoveIds) + ' --groups-file '
+          + AddQuotes(App + '\' + ProgramDir + '\data\install\import-groups.json'), ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Rc, nil) then
+          Log('could not remove the chosen groups');
+      except
+        Log('could not remove the chosen groups: ' + GetExceptionMessage);
+      end;
+    end;
+    // "Start Ujwalam when Windows starts": removed when it starts this install (uninsdeletevalue covers the rest).
+    if RegQueryStringValue(HKCU, RunKey, 'Ujwalam', Run) and (Pos(Lowercase(App + '\'), Lowercase(Run)) > 0) then
+      RegDeleteValue(HKCU, RunKey, 'Ujwalam');
   end;
   if CurUninstallStep = usPostUninstall then
   begin
