@@ -106,7 +106,9 @@ export function newSaveRows(dataDir, after) {
 /** The V (9:16) file of a save row, else the H one, else null. Only existing files. */
 export function saveFile(row) {
   const files = Array.isArray(row?.files) ? row.files.filter((f) => typeof f?.path === 'string' && f.path && existsSync(f.path)) : [];
-  return (files.find((f) => f.canvas === 'v') ?? files.find((f) => f.canvas === 'h') ?? files[0])?.path ?? null;
+  // The host names canvases "H"/"V" (replay.cpp); compare case-blind (2026-12-05 stream test: snaps came from H).
+  const on = (cv) => files.find((f) => String(f.canvas ?? '').toLowerCase() === cv);
+  return (on('v') ?? on('h') ?? files[0])?.path ?? null;
 }
 
 // ---------------------------------------------------------------- snaps

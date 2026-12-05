@@ -72,6 +72,9 @@ describe('config and looks', () => {
     const d = dir(); const v = path.join(d, 'v.mp4'); writeFileSync(v, 'x');
     assert.equal(saveFile({ files: [{ canvas: 'h', path: path.join(d, 'gone.mp4') }, { canvas: 'v', path: v }] }), v);
     assert.equal(saveFile({ files: [] }), null);
+    // The host writes "H"/"V" (replay.cpp); the 2026-12-05 stream test posted the H file because only 'v' matched.
+    const h = path.join(d, 'h.mp4'); writeFileSync(h, 'x');
+    assert.equal(saveFile({ files: [{ canvas: 'H', path: h }, { canvas: 'V', path: v }] }), v);
   });
 });
 
