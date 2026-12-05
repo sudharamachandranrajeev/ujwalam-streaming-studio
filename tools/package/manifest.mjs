@@ -103,6 +103,8 @@ export const REPO_FILES = Object.freeze([
   'data/posting/ai-text.json', 'data/posting/ai-text-vocab.json', // AI post text prompt and checker vocabulary (D443 T2)
   'tools/package/run-installed.mjs', 'tools/package/zip.mjs',
   'tools/package/inno-post.mjs', // the Inno Setup installer's after-install step (tools/package/ujwalam.iss, 2026-12-04)
+  // D483: what Setup can bring over from an earlier install, by group; the wizard, inno-post and the uninstaller use them
+  'tools/package/import-groups.mjs', 'data/install/import-groups.json',
   'tools/package/settings-backup.mjs', // settings backup before an update, restore on rollback (Install-Ujwalam.ps1)
   // Qt shell exe path (services/studio-ui/launch.mjs imports EXE and qtDir)
   'app/studio/tools/build.mjs',

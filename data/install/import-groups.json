@@ -1,0 +1,78 @@
+{
+  "$comment": "What Setup can bring over from an earlier Ujwalam install, by group (D483, 2026-12-05). One file for the installer wizard (tools/package/ujwalam.iss, through the include tools/package/inno-setup.mjs generates), the after-install step (tools/package/inno-post.mjs) and the uninstaller; read by tools/package/import-groups.mjs. paths are relative to the data folder (<install root>\\data), with / between folders; * matches any part of one name; ':file' or ':dir' limits a path to files or folders. The most exact path wins (more folders first, then more letters that are not *). A folder that holds a more exact path is split into its parts; a part with no path of its own takes its folder's group. Anything that is in no group falls into 'other'. Where each folder comes from: core = the event core and studio settings folder (services/studio-ui/launch.mjs dataDir: settings *.json, flags, integrations, remote, stream setup, pseudo.key, event-core.db, api.json, bots, learning, outputs, storage, tasks, posting, clips, projects, looks, music, logs, live, live-clips, recordings, diag, stalls.jsonl); host = the libobs host (app/host/lib/config.mjs: scenes, layers, devices, obs-config, caches; host/recordings is the default recordings folder); overlays = the overlay kit; models and downloads = the AI models and their partial downloads (Settings > Downloads); backups = settings backups (tools/package/settings-backup.mjs); feedback and diag = stream feedback notes and diagnostics.",
+  "version": 1,
+  "groups": [
+    {
+      "id": "settings",
+      "title": "Settings, connections and API settings",
+      "default": true,
+      "explain": "Your studio settings and switches, connected accounts, API settings, remote control and stream setup.",
+      "unticked": "Left out: Ujwalam starts like a new install, and you set it up and connect your accounts again.",
+      "paths": ["core/*:file", "core/bots", "core/learning", "core/learning-store", "core/outputs", "core/storage", "core/tasks", "ujwalam.json", "profile.local.json", "backups"]
+    },
+    {
+      "id": "scenes",
+      "title": "Scenes, layers and devices",
+      "default": true,
+      "explain": "Your scenes, layers, cameras, microphones, capture devices and overlays.",
+      "unticked": "Left out: you build your scenes and add your devices again.",
+      "paths": ["host", "overlays"]
+    },
+    {
+      "id": "recordings",
+      "title": "Recordings and live clips",
+      "default": true,
+      "explain": "Your stream recordings and the clips cut while you were live. Often the biggest part.",
+      "unticked": "Left out: they stay in the old folder, and the clip maker no longer finds them.",
+      "paths": ["host/recordings", "core/recordings", "core/live-clips"]
+    },
+    {
+      "id": "projects",
+      "title": "Projects, looks and music choices",
+      "default": true,
+      "explain": "Your projects, your own looks, the music you picked, and the clip maker's settings and history.",
+      "unticked": "Left out: your own looks and music picks are gone, and the clip maker forgets which clips it already made.",
+      "paths": ["core/projects", "core/looks", "core/music", "music", "core/clips/*:file"]
+    },
+    {
+      "id": "posting",
+      "title": "Posting queue and scheduled posts",
+      "default": true,
+      "explain": "Clips waiting to be posted, scheduled posts, and what was posted where.",
+      "unticked": "Left out: queued and scheduled posts are not posted, and Ujwalam forgets what it already posted.",
+      "paths": ["core/posting"]
+    },
+    {
+      "id": "clipwork",
+      "title": "Clip work folders",
+      "default": false,
+      "explain": "The clip maker's working folders. They take much space, and new ones are made as you stream.",
+      "unticked": "Left out: they stay in the old folder, and the clip maker cannot redo or relabel those older clips.",
+      "paths": ["core/clips"]
+    },
+    {
+      "id": "models",
+      "title": "AI models",
+      "default": true,
+      "explain": "The speech, face and clip models Ujwalam downloaded.",
+      "unticked": "Left out: Ujwalam downloads them again, or the features that need them stay off until you do.",
+      "paths": ["models", "downloads"]
+    },
+    {
+      "id": "logs",
+      "title": "Logs and diagnostics",
+      "default": false,
+      "explain": "Diary files Ujwalam writes while it runs, problem reports and stream feedback notes. Only used to find problems.",
+      "unticked": "Left out: they stay in the old folder.",
+      "paths": ["core/logs", "host/logs", "core/live", "host/live", "core/diag", "diag", "feedback", "core/stalls*", "core/clips/run-*.log"]
+    },
+    {
+      "id": "other",
+      "title": "Other files",
+      "default": true,
+      "explain": "Files in the data folder that are in no group above.",
+      "unticked": "Left out: they stay in the old folder.",
+      "paths": []
+    }
+  ]
+}

@@ -3,8 +3,16 @@
 // into <root>\program and writes <root>\ujwalam-install.json (the one-folder marker, 1.0.4 on, D481), then runs this
 // with the build's own Node.js (hidden window):
 //   node <root>\program\tools\package\inno-post.mjs --root <root> [--source <dir>] [--setup <setup exe>]
-//                                                   [--copy-from <old root>]
+//                                                   [--copy-from <old root>] [--import-from <old root> --mode move|copy
+//                                                   --groups id,id] [--resume] [--repair]
 // In order, each step logged to <root>\install.log:
+//   0. bring data over (D483, 2026-12-05): with --resume, an import an earlier Setup stopped half way (its journal
+//      <root>\ujwalam-import.json) is finished first. With --import-from, the items of the groups ticked in the wizard
+//      (data/install/import-groups.json) are moved or copied from <old root>\data into <root>\data, only when
+//      <root>\data does not exist yet (tools/package/import-groups.mjs runImport: crash-safe per item, journal, every
+//      item logged). Then the paths in the brought .json files that pointed at a brought item in the old data folder
+//      point at the new one; paths to what stayed behind are left as they are. --repair only notes in the log that the
+//      program files were installed again (data\ is never touched by a repair or an update).
 //   1. copy settings (only with --copy-from, and only when <root>\data does not exist yet): <old root>\data is copied
 //      into <root>\data, files only, links never followed; the old folder is only read. Paths in any .json file of the new
 //      data folder (backups excepted) that pointed into the old data folder are pointed at the new one. Stream keys are not files: they stay in Windows
@@ -25,14 +33,16 @@
 //      that runs) with its SHA-256. A setup run from anywhere else (Downloads, a USB stick) leaves updateFolder as it
 //      was: otherwise any Ujwalam-Setup-<higher>.exe with a .sha256 dropped there would be offered for one-click
 //      install (review M2, 2026-12-04). Never a folder inside the install root.
-// Exit 0 = done; 2 = bad arguments; 3 = the program folder is incomplete; 4 = the copy failed (nothing else changed);
+// Exit 0 = done; 2 = bad arguments; 3 = the program folder is incomplete; 4 = the copy or the import could not start
+// or stopped (every item is still in the old folder, the new one, or both; nothing else changed);
 // 5 = the one-folder marker is missing (nothing of the old layout removed). A folder or file of the old layout that
 // cannot be removed, or a failed updateFolder, is logged and is not an error.
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INSTALL_MARKER, PROGRAM_DIR } from '../../services/common/install-root.mjs';
+import { copyTree, loadGroups, runImport } from './import-groups.mjs';
 import { parseVersion } from '../../services/common/version.mjs';
 
 const inside = (child, parent) => {
@@ -40,51 +50,43 @@ const inside = (child, parent) => {
   return r === '' || (!r.startsWith('..') && !path.isAbsolute(r));
 };
 
+/** The groups file of this build (<program>\data\install\import-groups.json; the repo's own file in tests). */
+export const GROUPS_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'install', 'import-groups.json');
+
 export function parseArgs(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (!['--root', '--source', '--setup', '--copy-from'].includes(k) || argv[i + 1] === undefined) throw new Error(`bad argument ${k}`);
+    if (['--resume', '--repair'].includes(k)) { o[k.slice(2)] = true; continue; }
+    if (!['--root', '--source', '--setup', '--copy-from', '--import-from', '--mode', '--groups'].includes(k) || argv[i + 1] === undefined) throw new Error(`bad argument ${k}`);
     o[k.slice(2)] = argv[++i];
   }
   if (!o.root) throw new Error('--root is needed');
+  if (o.mode !== undefined && !['move', 'copy'].includes(o.mode)) throw new Error('--mode is move or copy');
+  if (o['import-from'] && (!o.mode || o.groups === undefined)) throw new Error('--import-from needs --mode and --groups');
   return o;
 }
 
-/**
- * Copies the tree src into dest (dest must not exist): regular files and folders only; links and junctions are
- * skipped (never followed), so nothing outside src is read. Returns { files, bytes, skipped }.
- */
-export function copyTree(src, dest) {
-  if (existsSync(dest)) throw new Error(`${dest} exists already`);
-  const tmp = `${dest}.copying`;
-  rmSync(tmp, { recursive: true, force: true });
-  const n = { files: 0, bytes: 0, skipped: [] };
-  const walk = (from, to) => {
-    mkdirSync(to, { recursive: true });
-    for (const e of readdirSync(from, { withFileTypes: true })) {
-      const a = path.join(from, e.name);
-      const b = path.join(to, e.name);
-      const st = lstatSync(a);
-      if (st.isSymbolicLink()) { n.skipped.push(a); continue; } // junctions read as links too
-      if (st.isDirectory()) walk(a, b);
-      else if (st.isFile()) { copyFileSync(a, b); n.files++; n.bytes += st.size; } else n.skipped.push(a);
-    }
+/** The copy of the whole old data folder (--copy-from): import-groups.mjs copyTree (checked, all or nothing). */
+export { copyTree };
+
+/** A predicate for repointConfig: rel (below the old data folder) is a brought path, inside one, or holds one. */
+export function broughtCovers(brought) {
+  const b = brought.map((x) => x.toLowerCase());
+  return (rel) => {
+    const r = rel.split(path.sep).join('/').toLowerCase();
+    return r === '' || b.some((x) => r === x || r.startsWith(`${x}/`) || x.startsWith(`${r}/`));
   };
-  try {
-    walk(src, tmp);
-    renameSync(tmp, dest); // all or nothing: a half copy never becomes the data folder
-  } catch (e) { rmSync(tmp, { recursive: true, force: true }); throw e; }
-  return n;
 }
 
 /**
  * Every string in cfg (nested objects and arrays included) that names a path in oldData now names the same path in
- * newData (pure; tested). Other values are returned as they are.
+ * newData (pure; tested). Other values are returned as they are. only(rel), when given, limits this to the paths whose
+ * part below oldData it accepts (D483: what was brought over; a path to what stayed in the old folder stays).
  */
-export function repointConfig(cfg, oldData, newData) {
+export function repointConfig(cfg, oldData, newData, only = null) {
   const walk = (v) => {
-    if (typeof v === 'string') return path.isAbsolute(v) && inside(v, oldData) ? path.join(newData, path.relative(oldData, v)) : v;
+    if (typeof v === 'string') return path.isAbsolute(v) && inside(v, oldData) && (!only || only(path.relative(oldData, v))) ? path.join(newData, path.relative(oldData, v)) : v;
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
     return v;
@@ -102,7 +104,7 @@ export const REPOINT_MAX_BYTES = 64 * 1048576;
  * snapshots of how things were. A file that cannot be read or written is reported and left as it is.
  * Returns { changed: [relative paths], failed: [{ file, why }] }.
  */
-export function repointDataFiles(newData, oldData) {
+export function repointDataFiles(newData, oldData, { only = null } = {}) {
   const out = { changed: [], failed: [] };
   const needle = [oldData, oldData.replaceAll('\\', '\\\\')].map((s) => s.toLowerCase());
   const walk = (dir) => {
@@ -117,7 +119,7 @@ export function repointDataFiles(newData, oldData) {
         const low = text.toLowerCase();
         if (!needle.some((n) => low.includes(n))) continue;
         const v = JSON.parse(text.replace(/^﻿/, ''));
-        const next = repointConfig(v, oldData, newData);
+        const next = repointConfig(v, oldData, newData, only);
         if (JSON.stringify(next) === JSON.stringify(v)) continue;
         writeJson(f, next);
         out.changed.push(rel);
@@ -266,6 +268,23 @@ export function postInstall(o, log = () => {}, { retry = {}, empty: emptyOpts = 
   const prog = path.join(root, PROGRAM_DIR);
   if (!existsSync(path.join(prog, 'release.json'))) { log(`STOP: ${prog} has no release.json`); return 3; }
   const data = path.join(root, 'data');
+  if (o.repair) log('repair: the program files were installed again; data\\ is not changed');
+
+  // 0. bring data over (D483)
+  if (o.resume || o['import-from']) {
+    let r;
+    try {
+      const defs = loadGroups(o.groupsFile ?? GROUPS_FILE);
+      const groups = String(o.groups ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      r = runImport({ to: root, from: o['import-from'], mode: o.mode, groups, defs, resume: !!o.resume }, log, o.importOps);
+    } catch (e) { log(`STOP: bringing data over stopped (${e.code ?? e.message}); every item is in the old folder, the new one, or both; run Setup again to finish`); return 4; }
+    if (r && r.brought.length) {
+      const rp = repointDataFiles(r.toData, r.fromData, { only: broughtCovers(r.brought) });
+      if (rp.changed.length) log(`paths into the old data folder now point at the new one in ${rp.changed.length} files: ${rp.changed.join(', ')}`);
+      for (const x of rp.failed) log(`WARNING: ${x.file} not checked for old paths (${x.why})`);
+    }
+    if (r?.journalKept) log('some items are not finished; run Setup again to finish bringing them over');
+  }
 
   // 1. copy settings
   if (o['copy-from']) {
