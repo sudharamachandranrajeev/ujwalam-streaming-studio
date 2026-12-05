@@ -509,3 +509,42 @@ test('alert fixtures recorded anonymised through the connector; chat is never re
     assert.ok(all.includes('<id>'));
   } finally { r.sb.stop(); await mock.close(); }
 });
+
+// D491 (2026-12-05 stream): Streamer.bot's own Kick connection dropped while this socket stayed up, and the log still
+// said "Kick chat reader: connected". The connector now asks GetBroadcaster (read-only) and notes a platform that is off.
+test('D491: a platform Streamer.bot is not connected to is noted (off, then on again); only platform names are read', async () => {
+  const mock = await startMockStreamerbot();
+  mock.setPlatforms({ connected: ['twitch', 'youtube'], disconnected: ['kick'] });
+  const r = rig(mock, { platformCheckMs: 100 });
+  try {
+    r.sb.start(); await waitFor(() => connected(r));
+    await waitFor(() => r.notes.includes('platform-off:kick'), 3000, 'kick off noted');
+    assert.ok(!r.notes.some((n) => /platform-(off|on):(twitch|youtube)/.test(n)), 'connected platforms are not noted');
+    assert.deepEqual(r.sb.stats().platforms, { youtube: true, twitch: true, kick: false });
+    const reads = mock.broadcasterReads();
+    await waitFor(() => mock.broadcasterReads() >= reads + 2, 3000, 'asked again every platformCheckMs');
+    assert.equal(r.notes.filter((n) => n === 'platform-off:kick').length, 1, 'noted once per change, not per check');
+    mock.setPlatforms({ connected: ['twitch', 'youtube', 'kick'], disconnected: [] });
+    await waitFor(() => r.notes.includes('platform-on:kick'), 3000, 'kick back noted');
+    assert.equal(mock.doActions.length, 0, 'read-only');
+  } finally { r.sb.stop(); await mock.close(); }
+  // the plain launcher lines: no names, one line per change
+  const { readerNoteLines } = await import('../services/event-core/chat-readers.mjs');
+  const [off] = readerNoteLines('platform-off:kick', 'ws://127.0.0.1:8080/');
+  assert.match(off, /^\[chat\] Kick chat reader: Streamer\.bot is not connected to Kick/);
+  assert.match(readerNoteLines('platform-on:kick', 'ws://127.0.0.1:8080/')[0], /Kick chat reader: connected again/);
+  assert.equal(readerNoteLines('platform-off:facebook', 'ws://127.0.0.1:8080/'), null);
+});
+
+test('D491: an answer without platform lists (an older Streamer.bot) notes nothing and keeps the connection', async () => {
+  const mock = await startMockStreamerbot();
+  mock.setPlatforms({ connected: [], disconnected: [] });
+  const r = rig(mock, { platformCheckMs: 100 });
+  try {
+    r.sb.start(); await waitFor(() => connected(r));
+    await waitFor(() => mock.broadcasterReads() >= 2, 3000, 'asked');
+    assert.ok(!r.notes.some((n) => n.startsWith('platform-')));
+    assert.deepEqual(r.sb.stats().platforms, {});
+    assert.equal(r.sb.state(), 'connected');
+  } finally { r.sb.stop(); await mock.close(); }
+});

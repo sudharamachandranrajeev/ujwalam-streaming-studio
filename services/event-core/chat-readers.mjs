@@ -24,6 +24,15 @@ export function readerNoteLines(code, url) {
   const where = hostPort(url);
   if (code === 'connected') return SB_PLATFORMS.map((p) => `[chat] ${PLATFORM_LABELS[p]} chat reader: connected (through Streamer.bot at ${where})`);
   if (code === 'disconnected') return SB_PLATFORMS.map((p) => `[chat] ${PLATFORM_LABELS[p]} chat reader: disconnected (Streamer.bot closed the connection; trying again)`);
+  // D491: Streamer.bot is up but its own connection to one platform is not (2026-12-05: Kick dropped for two hours and
+  // the log still said connected).
+  const pf = /^platform-(off|on):(youtube|twitch|kick)$/.exec(code);
+  if (pf) {
+    const name = PLATFORM_LABELS[pf[2]];
+    return [pf[1] === 'off'
+      ? `[chat] ${name} chat reader: Streamer.bot is not connected to ${name}, so ${name} chat is not read. Open Streamer.bot and connect ${name}; Ujwalam checks again every minute.`
+      : `[chat] ${name} chat reader: connected again (Streamer.bot is back on ${name})`];
+  }
   if (code === 'unreachable') {
     return [`[chat] Streamer.bot not reachable at ${where}: YouTube, Twitch and Kick chat is not read. Start Streamer.bot and turn on its WebSocket server; Ujwalam keeps trying.`];
   }

@@ -46,6 +46,7 @@ export const BACKOFF = Object.freeze({ baseMs: 1000, factor: 2, capMs: 30000 });
 // this leaves a wide margin and stops a fake or broken server from making the core parse huge frames.
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 export const STABLE_MS = 30000;
+const CHAT_PLATFORMS = Object.freeze(['youtube', 'twitch', 'kick']); // D491: the platforms whose chat comes through here
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
 export class SendRefused extends Error {
@@ -85,6 +86,7 @@ const sizeOf = (data) => {
  *   stableMs?, maxMessageBytes?,                                // E8-12 / E8-05 (tests shrink them)
  *   backoff?, random?, setTimer?, clearTimer?, WebSocketImpl?, helloTimeoutMs?, authTimeoutMs?, actionTimeoutMs?,
  *   voice?: { handle(type, data) }                              // D489: voice-callout.mjs; adds the SpeechToText subscription
+ *   platformCheckMs?                                            // D491: how often GetBroadcaster is asked (default 60 s)
  *   onNote?: (level, code) => void                              // codes only, never payload text
  * }
  */
@@ -111,6 +113,13 @@ export function createStreamerbotConnector(opts) {
   const voiceWanted = () => { try { return voice && typeof voice.wanted === 'function' ? voice.wanted() : []; } catch { return []; } };
   const voiceSyncMs = opts.voiceSyncMs ?? 1000;
   let speechTypes = []; // SpeechToText types subscribed on the current socket (D489: only while the switch wants them)
+  // D491: which chat platforms Streamer.bot itself is connected to. On 2026-12-05 its own Kick connection dropped mid-stream
+  // while this socket stayed up, so the log said "Kick chat reader: connected" and Kick chat read 0. Read-only
+  // GetBroadcaster after connect and every platformCheckMs; only the platform names of its connected/disconnected lists
+  // are read (never account names), and a change is noted as platform-off:<p> / platform-on:<p>.
+  const platformCheckMs = opts.platformCheckMs ?? 60000;
+  let platformTimer = null;
+  let platformOn = {}; // platform -> true | false, as last reported on this socket
   let speechBusy = false;
   let voiceTimer = null;
 
@@ -276,6 +285,7 @@ export function createStreamerbotConnector(opts) {
       unreachableNoted = false;
       sys('system.connected', { target: 'streamerbot' });
       onNote('info', 'connected');
+      void checkPlatforms();
     } catch (e) {
       // No answer, or the server closed the socket, while authenticating: treat as an auth failure and stop.
       // A network drop at exactly this moment also lands here; the cost is one manual restart, never a loop.
@@ -287,6 +297,34 @@ export function createStreamerbotConnector(opts) {
   }
 
   let helloTimer = null;
+
+  async function checkPlatforms() {
+    platformTimer = null;
+    const sock = ws;
+    if (stopped || !sock || state !== 'connected') return;
+    try {
+      const r = await request(sock, { request: 'GetBroadcaster', id: nid('bc') }, actionTimeoutMs);
+      if (r && r.status === 'ok' && ws === sock) notePlatforms(r);
+    } catch { /* closed or no answer: the next check asks again */ } finally {
+      if (!stopped && ws === sock && sock) platformTimer = setTimer(checkPlatforms, platformCheckMs);
+    }
+  }
+
+  // The answer's shape ({ connected: [...], disconnected: [...] }) is from the Streamer.bot WebSocket docs; whether Kick is
+  // listed there is UNVERIFIED. A platform in neither list is left as it was.
+  function notePlatforms(r) {
+    const names = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string').map((x) => x.toLowerCase()) : []);
+    const on = names(r.connected), off = names(r.disconnected);
+    for (const p of CHAT_PLATFORMS) {
+      const now = on.includes(p) ? true : off.includes(p) ? false : null;
+      if (now === null) continue;
+      const was = platformOn[p];
+      platformOn[p] = now;
+      if (was === now) continue;
+      if (!now) onNote('warn', `platform-off:${p}`);
+      else if (was === false) onNote('info', `platform-on:${p}`);
+    }
+  }
 
   function open() {
     retryTimer = null;
@@ -306,6 +344,7 @@ export function createStreamerbotConnector(opts) {
       clearTimer(helloTimer);
       clearTimer(stableTimer); stableTimer = null;
       clearTimer(voiceTimer); voiceTimer = null; speechTypes = [];
+      clearTimer(platformTimer); platformTimer = null; platformOn = {};
       failPending('closed');
       if (connectedEmitted) {
         connectedEmitted = false;
@@ -335,6 +374,7 @@ export function createStreamerbotConnector(opts) {
     clearTimer(helloTimer);
     clearTimer(stableTimer); stableTimer = null;
     clearTimer(voiceTimer); voiceTimer = null; speechTypes = [];
+    clearTimer(platformTimer); platformTimer = null; platformOn = {};
     const sock = ws;
     ws = null; // detach first: the close handler of this socket is then ignored
     failPending('closed');
@@ -378,6 +418,6 @@ export function createStreamerbotConnector(opts) {
     start, stop, sendChat, readGlobal,
     state: () => state,
     url: () => url,
-    stats: () => ({ ...counts, skipped: { ...counts.skipped }, byKey: { ...counts.byKey }, state }),
+    stats: () => ({ ...counts, skipped: { ...counts.skipped }, byKey: { ...counts.byKey }, platforms: { ...platformOn }, state }),
   };
 }
