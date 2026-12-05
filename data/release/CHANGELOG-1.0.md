@@ -2,6 +2,13 @@
 
 The changes in release 1.0.
 
+## 1.0.6 — 2026-12-05
+
+### Starting again right after a stop is safe
+
+- Stop a recording and start one again within a second: before, Ujwalam's video engine could crash, or the new recording had no sound and never stopped. Now a start waits until the old recording has let go of the shared sound and video encoders (usually a few hundredths of a second).
+- A stream that is still connecting when another output stops now checks it got sound and picture once it is live. If not, it restarts itself cleanly instead of staying live with no sound or no picture.
+- Stopping a stream on a bad network gives up after about 3 seconds instead of 30, so your Stop and Start clicks never wait on it.
 ## 1.0.5 — 2026-12-05
 
 ### A customised installer
