@@ -22,7 +22,9 @@ const settingsOf = (d) => JSON.parse(readFileSync(path.join(d, 'settings.json'),
 
 const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy',
   // D487 camera pops (Settings > Chat > Camera pops)
-  'campop', 'campop-voice', 'campop-chat-message', 'campop-chat-burst', 'campop-random', 'campop-always-visible'];
+  'campop', 'campop-voice', 'campop-chat-message', 'campop-chat-burst', 'campop-random', 'campop-always-visible',
+  // D488 d: host priority while live or recording (Settings > Stream)
+  'host-priority-live'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

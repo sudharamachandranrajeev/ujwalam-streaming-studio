@@ -93,6 +93,7 @@ export const REPO_FILES = Object.freeze([
   'data/posting/channels.json', // YM several YouTube channels: per-channel posts a day (services/posting/accounts.mjs)
   // read at run time by shipped services; missing before alpha.23 (dataRefProblems below now catches this)
   'data/posting/auto-post-rules.json', 'data/posting/schedule.json', 'data/posting/quota.json', 'data/clip/targets.json', 'data/stream/stream-options.json',
+  'data/stream/stream-presets.json', // D486 stream presets (services/studio-ui/stream-presets.mjs)
   'data/clip/learning-mix.json', // RP5 self-learning limits (services/learning/mix.mjs, D373)
   'data/schemas/project.schema.json',
   'data/profile.example.json', 'data/profile.schema.json',
