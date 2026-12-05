@@ -2,6 +2,29 @@
 
 The changes in release 1.0.
 
+## 1.0.7 — 2026-12-05
+
+### Stream presets
+
+- New in Settings > Stream: the "Performance 1080p" preset. One 1080p60 stream at 6000 kbps that YouTube, Twitch, Kick and Facebook all accept, encoded once and shared, plus YouTube vertical and Instagram at their own sizes.
+- Loading a preset checks every platform and tells you in plain words what is fine and what is not: stream key saved (the key itself is never shown or read out), server reachable, the best Twitch server, YouTube status, graphics card encoder, Streamer.bot and Speaker.bot, and a 10-second test encode that goes nowhere.
+- "Run Twitch speed test" sends 20 seconds of test video to Twitch that viewers never see. Clicking Go live during the test ends the test first.
+
+### Camera pops
+
+- With "Camera pops in when you talk or chat is busy" on, your camera stays hidden and pops in when you talk, when chat writes, when chat gets busy, or now and then at random. It grows in, stays 5 seconds, and shrinks away, like your old setup.
+- One switch for each trigger, and "Camera always visible" if you want it to stay. Find them in Settings > Chat > Camera pops and on the control page; they work while live.
+- "Set from my voice": talk normally for 10 seconds and Ujwalam sets how loud you must be to pop the camera. Only the level is kept, never any sound.
+- The Cam-Pop frame comes back around the camera while it shows.
+
+### Smoother streams
+
+- Ujwalam's video engine gets a higher priority while you stream or record ("Give the studio priority while live or recording" in Settings > Stream, on).
+- Psycho visual tuning is off on every graphics card encode: less work for the encoder, the same picture.
+- The clean gameplay recording pauses while you stream (Settings > Clips), so streaming gets the encoder.
+- Every stream now writes a load log: which program used the most processor, graphics card and memory, and why frames dropped. A one-line summary shows in the stream report.
+- The checks show whether Windows GPU scheduling is on, and where to change it.
+
 ## 1.0.6 — 2026-12-05
 
 ### Starting again right after a stop is safe
