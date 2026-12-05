@@ -68,8 +68,33 @@ and that the speed test did not run. The stored test key reached no shell output
 ## UNVERIFIED
 
 - YouTube Studio calling 6 Mbps low for 1080p60: not seen on a real stream.
-- Twitch speed test: built and tested with a fake host only. It was not run against Twitch (no real platform traffic
-  in this task). What Twitch shows during a bandwidth test was not checked here.
-- Test encode on the real host: not run (the studio was open; a second libobs host next to it was not started).
-- Host test "D488 b" in `app/host/tests/host-clean-gameplay.test.mjs`: not run (the studio was open).
+- Twitch speed test: tested with a fake host (routes) and the real host against a local ffmpeg listener (key plus
+  `?bandwidthtest=true`, refusals). It was not run against Twitch (no real platform traffic in this task). What Twitch
+  shows during a bandwidth test was not checked here.
 - YouTube keyStreamInfo against the real API: covered by fakes only.
+- Go live yielding to a running check in `server.mjs`: covered by route tests only, no server-level test.
+- Test encode and the host tests ran on the test card with the studio closed, not next to a running studio.
+  (Earlier lines on this page that say "not run" were true before the review-fix run below.)
+
+## Review fixes (2026-12-05)
+
+See D486 review fixes in `docs/plan/2026-10-29-v1-decisions.md`.
+
+| Command | Result |
+|---|---|
+| `node --test tests/stream-presets.test.mjs tests/stream-preset-routes.test.mjs tests/d468-stream-quality.test.mjs tests/r1-phase1-lag-pause.test.mjs tests/live-test-kit.test.mjs tests/golive-routes.test.mjs tests/stream-apply-d387.test.mjs tests/studio-ui-stream-settings.test.mjs tests/studio-ui-readiness.test.mjs tests/clean-gameplay.test.mjs` | 166/166 pass |
+| `node tools/lint.mjs` | 0 findings |
+| `node app/host/tools/build.mjs` | exit 0 |
+| `node --test app/host/tests/host-stream-preset.test.mjs` (new; BelowNormal, studio closed, off air) | 3/3 pass |
+| `node --test app/host/tests/host-clean-gameplay.test.mjs` (D488 b now also checks the host log) | 15/15 pass |
+| real test encode, first run: `runPresetLoopback` with the Performance 1080p preset, six outputs, scratch data folder | ran; Problem on the Instagram rung: "frame rate 60, planned 30" |
+| cause | the judge read `avgFps` first. The FLV header carries the canvas rate (60), not the rung rate. Fixed: it reads `measuredFps` (frames over span) first; regression case added to `tests/stream-preset-routes.test.mjs` (10/10 pass) |
+| real test encode, after the fix (13.3 s) | OK: h-main 1920x1080 59.8 fps 5990 kbps GOP 2 s; v-main 1080x1920 60 fps 7575 kbps GOP 2 s; ig-v 720x1280 30 fps 4116 kbps GOP 2 s; AAC 48 kHz stereo on all |
+| `tests/studio-qml-stream.test.mjs`, `tests/studio-qml-settings.test.mjs` (Clips filter) | headless, BelowNormal: stream 17/17 pass; settings with `--test-name-pattern=Clips` 19/19 pass |
+
+New route tests:
+- Go live during a speed test: Twitch is stopped before the real start, and the test does not stop it again.
+- The speed test never stops a sink that is not in test mode.
+- Go live aborts a test encode and waits for its host.
+- The test encode re-checks at each stage and kills its host on Go live.
+- A speed-test stream is not live for the lag pause or the quality timeline.

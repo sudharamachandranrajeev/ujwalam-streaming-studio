@@ -4207,3 +4207,25 @@ encoder less on air. Record-only sessions still record it.
   it; H and V recordings are not touched. It does not come back when that stream ends; the next recording start
   records it again.
 - Host test: `app/host/tests/host-clean-gameplay.test.mjs` "D488 b" (not run yet: the studio was open).
+
+### D486 review fixes (independent Opus review, 2026-12-05)
+
+- HIGH, Go live during the Twitch speed test: Go live (and any recording start) now ends a running speed test first
+  (`stream-preset-routes.mjs yieldToGoLive`, called by `server.mjs` before the host call). It stops the Twitch sink and
+  waits until the host reports it stopped. Ending was chosen over refusing because the user's Go live click must never
+  wait on, or be blocked by, a check. Guard in the host: a normal start that selects a sink still running a speed test is
+  refused (CONFLICT), so a sink can never stay in test mode on air. The speed test stops Twitch at its end only if the
+  host still reports it in test mode and no Go live came in the meantime.
+- MEDIUM, test encode overlapping Go live: Go live aborts it. The second host is killed at once, and Go live waits until
+  that host has exited (capped at 15 s). The test encode also re-checks for a stream or recording at every stage and
+  stops if it finds one.
+- MEDIUM, host tests: `app/host/tests/host-stream-preset.test.mjs` covers the bandwidthTest refusals, the per-start
+  reset (key with the suffix, then the key alone), the refused normal start during a test, and psychoVisual read back
+  from the encoder (`outputs.status` rungs[].settings).
+- LOW a: a speed-test stream (`bandwidthTest` true) is not live for the lag pause and the stream quality timeline, and it
+  starts no viewer-feedback collection. The live-lock still holds during it, because the host is really sending.
+- LOW b: a clean recording paused while streaming is logged as information ("paused while streaming"). It no longer
+  logs as a warning, and it sets no sink error.
+- Found by the first real test encode: the judge read the FLV header frame rate, which is the canvas rate (60), so the
+  30 fps Instagram rung showed a false Problem. The judge now counts the frames written; the header rate is only the
+  fallback.
