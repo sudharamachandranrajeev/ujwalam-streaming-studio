@@ -4120,3 +4120,24 @@ The N2 assertion changes. No host code changes.
    run gives 525 / 492 / 395 ms against 1042 ms.
 
 Evidence: `docs/evidence/2026-12-05-n2-start-timing.md`.
+
+## D485 — A start waits until no output still ending holds a shared encoder (2026-12-05)
+
+The full CI on 2026-12-05 crashed the host (0xC0000005) during the clean-gameplay N2 sweep. The host's own crash
+report gives the place: `record.start` → `obs_output_start` → obs-ffmpeg `build_command_line` →
+`enc_initial_padding`, reading the shared AAC encoder's data after it was freed.
+
+The cause is in how libobs ends an output. It sends "stop" first. Only after that does its end-capture thread let go
+of the encoders: the video encoders first (an NVENC teardown, 0.1-0.4 s), then the audio encoder. All our sinks share
+one AAC encoder. A start of another sink in that window finds the encoder still running, so it does not set it up. Then
+the ending sink lets go as its last user, libobs shuts the encoder down, and the start reads it. That was the crash.
+If the shutdown comes a few ms later, the new recording connects to nothing: it gets no audio, writes nothing, never
+stops, and the host hung at exit. A new test reproduced this under load on the first try.
+
+The host change: right before each output start (sinks and the replay buffer), the host waits until each of that
+output's encoders is either free or held by an output that keeps running, never by one that is still ending. The wait
+is capped at 3 s; after that the start goes ahead as before, with a warning. In the test runs it waited 6-46 ms.
+
+The test harness now puts the host's crash report into the exit-code failure message, so the CI log shows the stack.
+
+New test: `app/host/tests/host-shared-encoder-restart.test.mjs`. Evidence: `docs/evidence/2026-12-05-host-crash-ci.md`.

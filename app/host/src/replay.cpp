@@ -264,6 +264,7 @@ void Outputs::replay_attach_locked()
 					r->attached = true;
 				}
 				scene_music::Hold gate; // MU2: no Listen while the replay buffer starts (active afterwards)
+				settle_shared_encoders(r->out, "replay " + canvas); // D485: it binds the sinks' rung and AAC encoders
 				if (obs_output_start(r->out)) {
 					r->started_ms = mono_ms();
 				} else {
@@ -282,6 +283,16 @@ void Outputs::replay_attach_locked()
 		std::lock_guard<std::mutex> l(rp_m_);
 		replays_.push_back(r);
 	}
+}
+
+std::vector<obs_output_t *> Outputs::replay_outputs() const
+{
+	std::vector<obs_output_t *> v;
+	std::lock_guard<std::mutex> l(rp_m_);
+	for (auto &r : replays_)
+		if (r->out)
+			v.push_back(r->out);
+	return v;
 }
 
 void Outputs::replay_detach_locked()

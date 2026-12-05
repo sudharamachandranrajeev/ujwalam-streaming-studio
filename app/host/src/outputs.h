@@ -307,6 +307,10 @@ private:
 	json::Value build(const json::Value &params); // op_m_ held
 	Sink *find(const std::string &id);
 	void start_sink(Sink &s);
+	// D485: op_m_ held, right before obs_output_start(out): waits (bounded) until each encoder of out is free or held by
+	// an output that keeps running, never by one still ending its capture (see outputs.cpp)
+	void settle_shared_encoders(obs_output_t *out, const std::string &what);
+	std::vector<obs_output_t *> replay_outputs() const; // rp_m_: the attached replay outputs (replay.cpp)
 	void start_pair(Sink &h, Sink &g); // D413: an H record sink, then its clean track
 	void schedule_retry_locked(Sink &s, int64_t now);
 	// cancel (optional): asked before each probe encoder starts; true = stop early ("cancelled": true in the answer)

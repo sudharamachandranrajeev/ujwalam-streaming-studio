@@ -875,6 +875,88 @@ bool Outputs::idle_soon(int wait_ms) const
 	}
 }
 
+// D485 (full CI 2026-12-05, docs/evidence/2026-12-05-host-crash-ci.md): libobs sends an output's "stop" from
+// obs_output_end_data_capture_internal before its end_data_capture_thread lets go of the encoders: the video encoders
+// first (an NVENC teardown, 0.1-0.4 s), then the audio encoder. All sinks share one AAC encoder (aac_) and the sinks of
+// a rung its video encoder. A start of another output in that window finds the shared encoder still active, so
+// obs_encoder_initialize does nothing; the ending output then removes the last connection and shuts the encoder down
+// (context.data = NULL). The start then either read it (ffmpeg_mux_start -> build_command_line ->
+// obs_encoder_get_priming_samples -> enc_initial_padding: access violation at 0x18, the CI crash) or connected to
+// nothing (obs_encoder_start_internal returns on a NULL context: the new recording never gets audio, writes nothing and
+// never stops, and the host hung at exit). So a start waits here until each of its encoders is free (inactive: the start
+// creates it anew) or held by an output that keeps running. op_m_ held: no other start or stop of ours runs meanwhile;
+// the ending output's thread takes no lock of ours but m_ (signal handlers). Bounded: after kSettleMs the start goes
+// ahead as before, with a warning.
+namespace {
+constexpr int64_t kSettleMs = 3000;
+bool output_uses(obs_output_t *o, obs_encoder_t *e)
+{
+	if (!o || !e)
+		return false;
+	if (obs_output_get_video_encoder(o) == e)
+		return true;
+	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++)
+		if (obs_output_get_audio_encoder(o, i) == e)
+			return true;
+	return false;
+}
+} // namespace
+
+void Outputs::settle_shared_encoders(obs_output_t *out, const std::string &what)
+{
+	if (!out)
+		return;
+	std::vector<obs_encoder_t *> encs;
+	if (obs_encoder_t *v = obs_output_get_video_encoder(out))
+		encs.push_back(v);
+	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++)
+		if (obs_encoder_t *a = obs_output_get_audio_encoder(out, i))
+			encs.push_back(a);
+	const std::vector<obs_output_t *> reps = replay_outputs(); // op_m_ held: attached and stable meanwhile
+	const int64_t t0 = now_ms();
+	std::string by, waited_for;
+	for (;;) {
+		by.clear();
+		for (obs_encoder_t *e : encs) {
+			if (!obs_encoder_active(e))
+				continue; // free: initialized anew by this start
+			bool kept = false;
+			std::string ending;
+			{
+				std::lock_guard<std::mutex> l(m_);
+				for (auto &o : sinks_) {
+					if (!o->out || o->out == out || !output_uses(o->out, e) || !obs_output_active(o->out))
+						continue;
+					if (o->want && (o->state == SinkState::Starting || o->state == SinkState::Live) && !o->stop_pending)
+						kept = true;
+					else
+						ending = o->id;
+				}
+			}
+			for (obs_output_t *r : reps) // the host stops a replay buffer and waits for it inline (replay.cpp)
+				if (r != out && output_uses(r, e) && obs_output_active(r))
+					kept = true;
+			if (!kept) {
+				const char *en = obs_encoder_get_name(e);
+				by = ending.empty() ? std::string("encoder ") + (en ? en : "?") : "sink " + ending;
+				break;
+			}
+		}
+		if (by.empty())
+			break;
+		if (now_ms() - t0 >= kSettleMs) {
+			hlog::warn("%s start: %s still holds a shared encoder after %lld ms; starting anyway", what.c_str(),
+				   by.c_str(), (long long)kSettleMs);
+			return;
+		}
+		waited_for = by;
+		Sleep(5);
+	}
+	if (!waited_for.empty())
+		hlog::info("%s start waited %lld ms for %s to let go of a shared encoder", what.c_str(),
+			   (long long)(now_ms() - t0), waited_for.c_str());
+}
+
 bool Outputs::any_sink_wanted() const // the on-air-only replay gate (replay.cpp)
 {
 	std::lock_guard<std::mutex> l(m_);
@@ -1591,6 +1673,7 @@ void Outputs::start_sink(Sink &s)
 			return;
 		}
 	}
+	settle_shared_encoders(s.out, "sink " + s.id); // D485: never while a sibling still lets go of a shared encoder
 	bool ok = obs_output_start(s.out); // MU2: the sink holds the Listen gate since it was wanted (set_want)
 	if (ok)
 		return;

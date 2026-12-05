@@ -167,7 +167,7 @@ after(async () => {
   if (!h) return;
   try { await c.call('outputs.stop', {}); } catch { /* not running */ }
   const r = await stopHost(h);
-  assert.equal(r.code, 0, 'host exits 0');
+  assert.equal(r.code, 0, `host exits 0${r.crashReport ? `\n${r.crashReport}` : ''}`); // D485: the crash report, if any
 });
 
 test('H + V + clean: the clean file is the capture card alone, 16:9 at the canvas size, same stamp, starts with H', { timeout: 120_000 }, async () => {
@@ -590,7 +590,7 @@ test('the card unplugged at the start: the clean track does not start, H and V d
 // replay buffer on; the stream goes to an ffmpeg RTMP listener on 127.0.0.1 (no platform, no key).
 test('on air: H joins the running stream encoder; the sync file still predicts the clean times within a frame', { timeout: 180_000 }, async () => {
   const r0 = await stopHost(h);
-  assert.equal(r0.code, 0, 'the first host exits 0');
+  assert.equal(r0.code, 0, `the first host exits 0${r0.crashReport ? `\n${r0.crashReport}` : ''}`);
   h = null;
   const PORT = 19900 + Math.floor(Math.random() * 90);
   const cfg = path.join(work, 'host-config-onair.json');
@@ -647,7 +647,7 @@ test('final review L-a: a free-space read stuck on a hung drive does not hold up
   const logs = path.join(work, 'host-data-onair', 'logs');
   const log = readdirSync(logs).map((f) => readFileSync(path.join(logs, f), 'utf8')).join('');
   console.log(`host exit with a stuck free-space read: ${ms} ms, code ${r.code}`);
-  assert.equal(r.code, 0, 'the host exits 0');
+  assert.equal(r.code, 0, `the host exits 0${r.crashReport ? `\n${r.crashReport}` : ''}`);
   assert.ok(ms < 15_000, `the exit did not wait for the 30 s read (${ms} ms)`);
   assert.match(log, /free-space read still running after 2 s at exit/);
 });

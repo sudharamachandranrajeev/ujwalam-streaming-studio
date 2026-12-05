@@ -8,7 +8,7 @@
 // --node); an object adds { port, feedPort } (never 8093). No event feed: --overlay-events-url is not passed.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { HostClient } from './client.mjs';
 import { overlayRootProblem, resolveConfig } from './config.mjs';
@@ -80,5 +80,17 @@ export async function stopHost(h, timeoutMs = 60000) {
     h.child.kill();
     return { code: null, timedOut: true };
   }
-  return { code, timedOut: false };
+  return { code, timedOut: false, ...(code !== 0 ? crashInfo(h) : {}) };
+}
+
+// D485: a host that did not exit 0 may have left its crash report (logs/crash-*.txt: module+offset stack, no memory)
+// next to its log. Tests put it in their failure message, so a crash in the full CI shows where it happened.
+export function crashInfo(h) {
+  const logs = h?.dataDir ? path.join(h.dataDir, 'logs') : null;
+  if (!logs || !existsSync(logs)) return {};
+  const pid = h.child?.pid;
+  const files = readdirSync(logs).filter((f) => /^crash-.*\.txt$/.test(f) && (!pid || f.endsWith(`-p${pid}.txt`)));
+  if (!files.length) return { crashReport: `no crash report in ${logs}` };
+  const f = path.join(logs, files.sort().at(-1));
+  return { crashFile: f, crashReport: `crash report ${f}:\n${readFileSync(f, 'utf8').slice(0, 4000)}` };
 }
