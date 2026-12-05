@@ -73,15 +73,26 @@ test('second review N4: the loader takes exactly the host ranges, so a data edit
   assert.throws(() => load({ minFreeGb: 100000.5 }), /minFreeGb/);
 });
 
-test('host config: cleanGameplay { on, kbps } from the setting and the data file; absent when the file is not usable', () => {
+test('host config: cleanGameplay { on, pauseWhileLive, kbps } from the settings and the data file; absent when the file is not usable', () => {
   const d = tmp();
-  assert.deepEqual(hostCleanGameplay(true), { on: true, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb });
-  assert.deepEqual(hostCleanGameplay(undefined), { on: true, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb }, 'unset = on');
-  assert.deepEqual(hostCleanGameplay(false), { on: false, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb });
+  const base = { kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb };
+  assert.deepEqual(hostCleanGameplay(true), { on: true, pauseWhileLive: true, ...base });
+  assert.deepEqual(hostCleanGameplay(undefined), { on: true, pauseWhileLive: true, ...base }, 'unset = on, paused while live');
+  assert.deepEqual(hostCleanGameplay(false), { on: false, pauseWhileLive: true, ...base });
+  assert.deepEqual(hostCleanGameplay(true, undefined, false), { on: true, pauseWhileLive: false, ...base }, 'D488 b switched off');
   assert.equal(hostCleanGameplay(true, () => { throw new Error('broken'); }), null);
   const c = alphaHostConfig({ dataDir: d, cleanGameplay: hostCleanGameplay(true) });
-  assert.deepEqual(c.cleanGameplay, { on: true, kbps: loadCleanGameplay().kbps, shed: loadCleanGameplay().shed, minFreeGb: loadCleanGameplay().minFreeGb });
+  assert.deepEqual(c.cleanGameplay, { on: true, pauseWhileLive: true, ...base });
   assert.equal(Object.hasOwn(alphaHostConfig({ dataDir: d }), 'cleanGameplay'), false, 'absent: the host keeps it off');
+});
+
+test('D488 b setting: pause while streaming is on by default, a plain on/off, kept on write', () => {
+  const d = tmp();
+  assert.equal(readSettings(d).clips.cleanGameplayPauseLive, true, 'on by default');
+  assert.deepEqual(settingsProblems({ clips: { cleanGameplayPauseLive: 'yes' } }), ['clips.cleanGameplayPauseLive must be true or false']);
+  writeSettings(d, { clips: { cleanGameplayPauseLive: false } });
+  assert.equal(readSettings(d).clips.cleanGameplayPauseLive, false);
+  assert.equal(readSettings(d).clips.cleanGameplay, true, 'the clean recording itself stays on');
 });
 
 test('Settings words: what it does, its disk use (the measured figure when there is one), and that it never touches the stream', () => {

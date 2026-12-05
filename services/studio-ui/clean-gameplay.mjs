@@ -29,10 +29,11 @@ export function loadCleanGameplay(file = CLEAN_GAMEPLAY_FILE) {
   return { kbps: d.kbps, gbPerHour: d.gbPerHour, measured, shed, minFreeGb: d.minFreeGb ?? null };
 }
 
-/** The host config's cleanGameplay ({ on, kbps, shed?, minFreeGb? }), or null when the data file is not usable (the host then keeps it
- *  off and the launcher says so). on: the user's setting (settings.json clips.cleanGameplay, default true). */
-export function hostCleanGameplay(on, load = loadCleanGameplay) {
-  try { const d = load(); return { on: on !== false, kbps: d.kbps, ...(d.shed ? { shed: d.shed } : {}), ...(d.minFreeGb != null ? { minFreeGb: d.minFreeGb } : {}) }; } catch (e) { console.log(`[studio] WARNING: data/live/clean-gameplay.json not usable (${e.message}); no clean gameplay recording`); return null; }
+/** The host config's cleanGameplay ({ on, pauseWhileLive, kbps, shed?, minFreeGb? }), or null when the data file is not usable (the
+ *  host then keeps it off and the launcher says so). on: the user's setting (settings.json clips.cleanGameplay, default true).
+ *  pauseLive (D488 b): settings.json clips.cleanGameplayPauseLive, default true: no clean recording while a stream runs. */
+export function hostCleanGameplay(on, load = loadCleanGameplay, pauseLive = true) {
+  try { const d = load(); return { on: on !== false, pauseWhileLive: pauseLive !== false, kbps: d.kbps, ...(d.shed ? { shed: d.shed } : {}), ...(d.minFreeGb != null ? { minFreeGb: d.minFreeGb } : {}) }; } catch (e) { console.log(`[studio] WARNING: data/live/clean-gameplay.json not usable (${e.message}); no clean gameplay recording`); return null; }
 }
 
 /** What Settings shows under the switch: what it does and its disk use an hour (the measured figure when there is one). */

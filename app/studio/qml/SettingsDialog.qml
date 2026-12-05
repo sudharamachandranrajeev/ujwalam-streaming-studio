@@ -182,6 +182,8 @@ Dialog {
             recordLive: c.recordLive !== false,
             hadCleanGameplay: c.cleanGameplay !== undefined, // D413 clean gameplay recording: on unless set off
             cleanGameplay: c.cleanGameplay !== false,
+            hadCleanPause: c.cleanGameplayPauseLive !== undefined, // D488 b: paused while streaming unless set off
+            cleanPause: c.cleanGameplayPauseLive !== false,
             hadGoEasy: c.goEasy !== undefined, // job pacing (2026-11-27): on unless set off
             goEasy: c.goEasy !== false,
             // speed stages (D462): the stage ids; absent = the data file's defaults (Balanced, Very quiet)
@@ -314,7 +316,7 @@ Dialog {
     function transMsNow(d) { return kindRange(d.transKind) ? d.transMs : 0 }
     function isDirty() {
         const d = draft, s = start;
-        for (const k of ["recording", "live", "recordLive", "cleanGameplay", "goEasy", "speed", "gamingSpeed", "top3", "theme", "effects", "motion", "snap", "transKind"])
+        for (const k of ["recording", "live", "recordLive", "cleanGameplay", "cleanPause", "goEasy", "speed", "gamingSpeed", "top3", "theme", "effects", "motion", "snap", "transKind"])
             if (d[k] !== s[k]) return true;
         if ((d.killsOn ? d.kills : -1) !== s.killsN) return true;
         if (!same(d.reel, s.reel) || !same(d.hooks, s.hooks) || !same(d.look, s.look) || !same(d.reelStyles, s.reelStyles) || !same(d.montageMusic, s.montageMusic) || !same(d.realismLooks, s.realismLooks) || !same(d.slowMotion, s.slowMotion)) return true;
@@ -331,6 +333,7 @@ Dialog {
         if (s.hadGate || d.top3 !== s.top3 || kills !== s.killsN) clips.matchGate = { top3: d.top3, minKills: kills > 0 ? kills : null };
         if (s.hadRecordLive || d.recordLive !== s.recordLive) clips.recordLive = d.recordLive;
         if (s.hadCleanGameplay || d.cleanGameplay !== s.cleanGameplay) clips.cleanGameplay = d.cleanGameplay; // D413
+        if (s.hadCleanPause || d.cleanPause !== s.cleanPause) clips.cleanGameplayPauseLive = d.cleanPause; // D488 b
         if (s.hadGoEasy || d.goEasy !== s.goEasy) clips.goEasy = d.goEasy;
         if (d.speed !== s.speed) clips.speed = d.speed; // speed stages (D462; an old goEasy:false reads as Very fast)
         if (d.gamingSpeed !== s.gamingSpeed) clips.gamingSpeed = d.gamingSpeed;
@@ -1006,6 +1009,7 @@ Dialog {
                 hint: "Records the stream (H and V) to your recordings folder so reels can be made after it ends. Uses about 10 GB per hour." },
             cleanGameplay: { on: draft.cleanGameplay, text: "Also record the game alone", visible: page === "Clips",
                 hint: (info.cleanGameplay || {}).hint || "" }, // D413
+            cleanPause: { on: draft.cleanPause, text: "Pause the clean gameplay recording while streaming", visible: page === "Clips" }, // D488 b
             speed: { value: draft.speed, gaming: draft.gamingSpeed, visible: page === "Clips" && ((info.speed || {}).stages || []).length > 0,
                 stages: ((info.speed || {}).stages || []).filter(s => s.pickable).map(s => s.name + (s.estimate ? ": " + s.estimate : "")) }, // D462
             snap: draft.snap, unsavedOpen: unsaved.opened, guide: guide, streamPage: streamPg.active ? streamPg.probe() : null,
@@ -1066,6 +1070,7 @@ Dialog {
         case "settings-motion": if (!motionChoices.some(m => m.value === p[1])) return false; set("motion", p[1]); return true;
         case "settings-record-live": set("recordLive", on(p[1])); return true;
         case "settings-clean-gameplay": set("cleanGameplay", on(p[1])); return true; // D413
+        case "settings-clean-pause": set("cleanPause", on(p[1])); return true; // D488 b
         case "settings-go-easy": set("goEasy", on(p[1])); return true;
         case "settings-speed": case "settings-gaming-speed": // speed stages (D462): settings-speed:<stage id>
             if (!((info.speed || {}).stages || []).some(s => s.pickable && s.id === p[1])) return false;

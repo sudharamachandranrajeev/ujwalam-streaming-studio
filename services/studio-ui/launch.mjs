@@ -1506,7 +1506,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (alpha) {
       try {
         const monitoringOutput = readProfile(typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json'))?.devices?.monitoringOutput?.name ?? null;
-        hostConfigFile = writeHostConfig(dataDir, alphaHostConfig({ dataDir, feedbackDir, hotkeys: hk.overrides, monitoringOutput, cleanGameplay: hostCleanGameplay(readSettings(dataDir).clips.cleanGameplay) }));
+        hostConfigFile = writeHostConfig(dataDir, alphaHostConfig({ dataDir, feedbackDir, hotkeys: hk.overrides, monitoringOutput, cleanGameplay: (({ clips }) => hostCleanGameplay(clips.cleanGameplay, undefined, clips.cleanGameplayPauseLive))(readSettings(dataDir)) }));
         console.log(`[studio] host config: ${hostConfigFile} (hotkeys on, replay ${ALPHA_REPLAY_SECONDS} s autostart, feedback folder ${feedbackDir}, monitoring output ${monitoringOutput ? 'from the profile' : 'Windows default'})`);
       } catch (e) { console.log(`[studio] host config could not be written owner-only (${e.message}); stopping`); await stopAll(); return 1; }
     }

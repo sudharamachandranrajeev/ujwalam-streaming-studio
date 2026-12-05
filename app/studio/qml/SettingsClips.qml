@@ -89,6 +89,16 @@ Column {
             checked: cp.d.cleanGameplay === true
             onToggled: cp.box.set("cleanGameplay", checked)
         }
+        // D488 b: one video encoder less while live; record-only sessions still record the game alone
+        USwitch {
+            objectName: "settingsCleanPause"
+            width: parent.width
+            text: "Pause the clean gameplay recording while streaming"
+            hint: "Saves one video encoder while you are live, so the stream has more room. When you only record, the game is still recorded alone."
+            checked: cp.d.cleanPause === true
+            enabled: cp.d.cleanGameplay === true
+            onToggled: cp.box.set("cleanPause", checked)
+        }
         // Finished features with their own toggle (2026-11-26; stored in settings.json, switchable while live)
         FeatureSwitch {
             box: cp.box; fid: "live-clips"

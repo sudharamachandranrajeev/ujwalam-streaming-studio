@@ -11,6 +11,8 @@
 //                     when it ends, so the reels can be made after it (LC2, D334 proposed; services/studio-ui/server.mjs)
 //   clips.cleanGameplay: true (default) | false: while recording, also record the capture card alone (no overlays) for
 //                        montages (D413; services/studio-ui/clean-gameplay.mjs, app/host/src/outputs.h)
+//   clips.cleanGameplayPauseLive: true (default) | false: the clean gameplay recording pauses while a stream runs (one
+//                        video encoder less on air; D488 b); record-only sessions still record it
 //   clips.reelLengths: the longest and shortest reel of each type (CL1, D350; defaults and the upper bound in
 //                      data/clip/reel-length.json, read by services/clip/reel_length.py): { <type>: { minSec, maxSec } },
 //                      only the types the user changed; absent = the defaults. A reel longer than its maximum is split.
@@ -51,7 +53,7 @@ export const SETTINGS_FILE = 'settings.json';
 export const CLIP_MODES = Object.freeze(['ask', 'after', 'while', 'off']);
 export const MIN_KILLS = Object.freeze({ min: 1, max: 200 }); // match gate
 export const DEFAULTS = Object.freeze({
-  clips: Object.freeze({ recording: 'ask', live: 'ask', recordLive: true, cleanGameplay: true, matchGate: Object.freeze({ top3: true, minKills: null }) }),
+  clips: Object.freeze({ recording: 'ask', live: 'ask', recordLive: true, cleanGameplay: true, cleanGameplayPauseLive: true, matchGate: Object.freeze({ top3: true, minKills: null }) }),
   folders: Object.freeze({ recordings: null, clips: null }),
 });
 
@@ -661,6 +663,7 @@ export function readSettings(dataDir) {
     clips: { recording: mode(c.recording, DEFAULTS.clips.recording), live: mode(c.live, DEFAULTS.clips.live),
       recordLive: typeof c.recordLive === 'boolean' ? c.recordLive : DEFAULTS.clips.recordLive,
       cleanGameplay: typeof c.cleanGameplay === 'boolean' ? c.cleanGameplay : DEFAULTS.clips.cleanGameplay, matchGate: readMatchGate(c.matchGate),
+      cleanGameplayPauseLive: typeof c.cleanGameplayPauseLive === 'boolean' ? c.cleanGameplayPauseLive : DEFAULTS.clips.cleanGameplayPauseLive, // D488 b
       ...(Object.keys(readReelLengths(c.reelLengths)).length ? { reelLengths: readReelLengths(c.reelLengths) } : {}), // reel length
       ...(Object.keys(readReelHooks(c.reelHooks)).length ? { reelHooks: readReelHooks(c.reelHooks) } : {}), // reel hook
       ...(readReelTransition(c.reelTransition) ? { reelTransition: readReelTransition(c.reelTransition) } : {}), // reel transition
@@ -709,6 +712,7 @@ export function settingsProblems(patch, { forbidden = [] } = {}) {
     else if (k === 'montageMusic') out.push(...montageMusicProblems(v)); // montage music
     else if (k === 'recordLive') { if (typeof v !== 'boolean') out.push('clips.recordLive must be true or false'); } // LC2
     else if (k === 'cleanGameplay') { if (typeof v !== 'boolean') out.push('clips.cleanGameplay must be true or false'); } // D413
+    else if (k === 'cleanGameplayPauseLive') { if (typeof v !== 'boolean') out.push('clips.cleanGameplayPauseLive must be true or false'); } // D488 b
     else if (k === 'goEasy') { if (typeof v !== 'boolean') out.push('clips.goEasy must be true or false'); } // job pacing
     else if (k === 'speed' || k === 'gamingSpeed') { if (!pickableIds().includes(v)) out.push(`clips.${k} must be one of ${pickableIds().join(', ')}`); } // speed stages (D462)
     else if (!['recording', 'live'].includes(k)) out.push(`unknown clip setting ${k}`);

@@ -372,6 +372,18 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(saved.saved.clips.cleanGameplay, false);
   });
 
+  test('Settings > Clips: Pause the clean gameplay recording while streaming (D488 b) is a switch row, on by default; off is saved at Save', async () => {
+    const p = await probe(['settings-open', 'settings-page:Clips']);
+    assert.deepEqual(p.s.settings.cleanPause, { on: true, text: 'Pause the clean gameplay recording while streaming', visible: true });
+    const sw = node(p.p, 'settingsCleanPause');
+    assert.equal(sw.checked, true);
+    assert.equal(p.s.settings.dirty, false);
+    const draft = await probe(['settings-open', 'click:settingsCleanPause']);
+    assert.deepEqual([draft.s.settings.cleanPause.on, draft.s.settings.dirty], [false, true], 'a draft until Save (D332)');
+    const saved = await probe(['settings-open', 'settings-clean-pause:off', 'settings-save'], 8000);
+    assert.equal(saved.saved.clips.cleanGameplayPauseLive, false);
+  });
+
   test('Settings > Appearance: a theme card click previews it, Save stores ui.theme and ui.effects', async () => {
     const p = await probe(['settings-open', 'settings-page:Appearance', 'click:themeCard:retro-wave', 'settings-reduce-effects:on', 'settings-save'], 22000);
     assert.deepEqual(done(p.p).map((x) => x[1]), [true, true, true, true, true]);
