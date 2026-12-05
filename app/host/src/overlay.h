@@ -42,6 +42,7 @@ class Overlay {
 public:
 	struct Config {
 		std::string node, script, root, events_url, events_token;
+		std::string data_dir; // D491: the event core's data dir, given to the child as --data-dir (feature switches)
 		uint16_t port = 0, feed_port = 0;
 	};
 	explicit Overlay(Config c);
@@ -69,6 +70,9 @@ public:
 	void set_campop_info(const json::Value &info);
 	// The mic levels the pump read in the last `ms` (<= 30000), oldest first: {source, periodMs, levels: [0..1]}.
 	json::Value voice_levels(uint32_t ms) const;
+	// D491: true while the child runs and said it can decide camera pops (its switches are readable and the cam-pop
+	// rule is loaded). The UI server keeps the camera on screen while this is false: nothing could pop it in.
+	bool campop_decider() const;
 
 private:
 	Config cfg_;
@@ -84,6 +88,7 @@ private:
 	std::string last_error_;
 	json::Value child_env_ = json::Value::array(); // variable NAMES the child reported (never values)
 	bool child_token_ = false;                     // the child reported an event-core token
+	bool child_campop_ = false;                    // D491: the child's ready line said it can decide camera pops
 	void *job_ = nullptr, *proc_ = nullptr, *in_w_ = nullptr; // HANDLEs
 	int64_t next_id_ = 0;
 	std::map<int64_t, json::Value> replies_;

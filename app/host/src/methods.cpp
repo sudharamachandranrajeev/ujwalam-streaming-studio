@@ -176,7 +176,10 @@ json::Value host_status_json(App &a)
 		r.set("previewSelection", a.previews->editor().selection_status());
 	r.set("transitions", a.studio ? a.studio->transitions() : json::Value::object());
 	// D487 camera pop: the UI server compares campop.key with what the flags and the project want and sends campop.set.
-	r.set("campop", a.studio ? a.studio->campop_status(false) : json::Value());
+	json::Value cps = a.studio ? a.studio->campop_status(false) : json::Value();
+	if (cps.is_object()) // D491: whether the overlay child can pop the camera in (no child: it cannot)
+		cps.set("decider", a.overlay ? a.overlay->campop_decider() : false);
+	r.set("campop", std::move(cps));
 	// Audio readiness (D297 proposed): each project device audio source receiving or not, the "<Name> audio missing"
 	// warnings and the watchdog's events. rtwqHeld: the host holds the RTWQ platform (obs_runtime.h).
 	json::Value ah = a.studio ? a.studio->audio_health() : json::Value::object();

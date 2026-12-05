@@ -345,8 +345,11 @@ test('headless: only UJWALAM_BROWSER = this Node (a login script) gets the login
 });
 
 test('launch spec: alpha mode wires previews, browser layers, overlay child and the event feed; token by env only', () => {
-  const s = hostLaunchSpec({ hostCfg: CFG, hostDiscovery: 'C:/d/host.json', args: { 'allow-devices': true }, alpha: true, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: HCF, coreSystemToken: SYS, headless: false });
+  const CORE = path.join(REPO, 'x', 'core');
+  const s = hostLaunchSpec({ hostCfg: CFG, hostDiscovery: 'C:/d/host.json', args: { 'allow-devices': true }, alpha: true, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: HCF, coreSystemToken: SYS, coreDataDir: CORE, headless: false });
   const after = (f) => s.argv[s.argv.indexOf(f) + 1];
+  // D491: the overlay child reads the switches from the event core's data dir (an installed app has no profile file)
+  assert.equal(after('--overlay-data-dir'), CORE);
   assert.match(after('--project'), /test-card\.project\.json$/, 'the test card gives the V canvas the start-up preview needs');
   assert.equal(after('--preview'), 'h,v');
   const emb = hostLaunchSpec({ hostCfg: CFG, hostDiscovery: 'C:/d/host.json', args: {}, alpha: true, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: HCF, coreSystemToken: SYS, headless: false, embedded: true });
@@ -370,7 +373,10 @@ test('launch spec: alpha mode wires previews, browser layers, overlay child and 
   assert.match(noRoot.notes[0], /overlay root not found/);
   assert.ok(noRoot.notes.some((n) => /no host config: hotkeys and the replay buffer stay off/.test(n)));
   assert.ok(noRoot.notes.some((n) => /no event-core system token/.test(n)));
-  const bad = hostLaunchSpec({ hostCfg: CFG, hostDiscovery: 'x', args: {}, alpha: true, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: 'relative.json', coreSystemToken: 'not-hex' });
+  assert.ok(!noRoot.argv.includes('--overlay-data-dir'), 'no overlays: no overlay data dir');
+  const bad = hostLaunchSpec({ hostCfg: CFG, hostDiscovery: 'x', args: {}, alpha: true, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: 'relative.json', coreSystemToken: 'not-hex', coreDataDir: 'relative/core' });
+  assert.ok(!bad.argv.includes('--overlay-data-dir'), 'a relative data dir is not passed');
+  assert.ok(bad.notes.some((n) => /overlay switches \(camera pops, counters\) read as off/.test(n)));
   assert.ok(!bad.argv.includes('--host-config'), 'a relative host config path is not passed (the host wants absolute paths)');
   assert.ok(!Object.hasOwn(bad.env, 'UJWALAM_EVENT_CORE_SYSTEM_TOKEN'));
   const live = hostLaunchSpec({ hostCfg: CFG, hostDiscovery: 'x', args: { live: true }, alpha: true, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: HCF, coreSystemToken: SYS });

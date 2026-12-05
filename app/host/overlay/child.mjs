@@ -2,7 +2,8 @@
 // Overlay server as a child of ujwalam-host (the host supervises it: start, restart with backoff, stop).
 // It runs Agent A's services/overlay-server unchanged and adds a parent-only control channel on stdin/stdout:
 //   stdout: one JSON object per line, nothing else
-//     {"type":"ready","staticPort":n,"feedPort":n,"envKeys":[names],"eventToken":bool,"micSource":"<audio id>"|null}
+//     {"type":"ready","staticPort":n,"feedPort":n,"envKeys":[names],"eventToken":bool,"micSource":"<audio id>"|null,
+//      "campop":bool}   campop (D491): the switches are readable and the cam-pop rule is loaded (this child can pop)
 //       micSource: rules.campop.voice.audioSource.id from data/effects/guards.json while the voice trigger is
 //       enabled, else null; the host feeds that project audio source's meter with op "mic"
 //     {"type":"reply","id":n,"ok":true,"result":{...}} | {"type":"reply","id":n,"ok":false,"error":"..."}
@@ -23,6 +24,7 @@
 //   stdin closed (host gone or stopping) -> the servers stop and the process exits 0.
 // No new port: only the parent can fire effects. Logs go to stderr (the host copies them, truncated, to its log).
 //   node app/host/overlay/child.mjs --root <legacy dir> [--port 0] [--feed-port 0] [--events-url http://127.0.0.1:<p>/events]
+//     [--data-dir <event-core data dir>]   (D491: where the feature switches are; else the profile's)
 // The event-core token, if any, comes only from UJWALAM_EVENT_CORE_API_TOKEN (the host passes it only with
 // --events-url) and goes only into the one SSE request header (services/overlay-server/event-source.mjs).
 import path from 'node:path';
@@ -59,8 +61,12 @@ const liveAtStart = eventsUrl ? await readLiveState({ url: eventsUrl, token }) :
 // Effects pass Agent A's guards (data/effects/guards.json: budget, cooldowns, regions, flash limit; D76-D83).
 // Overlay feature flags (D196): read from the data dir the profile names, the same one the studio writes. No data dir
 // (no profile, or a studio run with an explicit --data-dir): every overlay flag reads as off.
+// D491: the host passes the event core's data dir (--data-dir); without it, the profile's. On 2026-12-05 the installed
+// app had neither, so every overlay switch read as off and the camera never popped on a 90-minute stream.
+const dataDirArg = arg('--data-dir', '');
+if (dataDirArg && !path.isAbsolute(dataDirArg)) { warn('--data-dir must be absolute'); process.exit(64); }
 let dataDir = null;
-try { dataDir = resolveDataDir(); } catch { dataDir = null; }
+try { dataDir = resolveDataDir({ dataDir: dataDirArg || undefined }); } catch { dataDir = null; }
 // LU2 (D324): a changed data file applies here without a restart; a broken one keeps the last good version, with a
 // warning line and a notice in the studio's task area (task file in the data dir, when there is one).
 const report = createDataNotifier({ dataDir, writeTask: writeTaskFile, log: warn });
@@ -79,7 +85,9 @@ if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.
 const voice = server.guards?.config?.rules?.campop?.voice;
 const micSource = server.rule && voice?.enabled === true && typeof voice.audioSource?.id === 'string' ? voice.audioSource.id : null;
-out({ type: 'ready', staticPort: ports.staticPort, feedPort: ports.feedPort, envKeys: Object.keys(process.env).sort().slice(0, 64), eventToken: Boolean(token), micSource });
+// campop (D491): true when this child can decide camera pops (switches readable and the cam-pop rule loaded). The host
+// reports it, and the UI server keeps the camera on screen while it is false: nothing could pop a hidden camera.
+out({ type: 'ready', staticPort: ports.staticPort, feedPort: ports.feedPort, envKeys: Object.keys(process.env).sort().slice(0, 64), eventToken: Boolean(token), micSource, campop: Boolean(flags && server.rule) });
 
 // Effect presets: data/effects/guards.json (budget, cooldowns, regions, pools, cam-pop) and the measured flash rates.
 const guardsSrc = createDataSource({ kind: 'effect-guards', file: DEFAULT_GUARDS_FILE, parse: (t) => validateGuardConfig(parseJsonText(t)), report });

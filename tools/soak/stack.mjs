@@ -258,7 +258,7 @@ export async function startStack(opts) {
   hcfg.hotkeys = { ...(hcfg.hotkeys ?? {}), enabled: false };
   const hostConfigFile = writeHostConfig(coreDir, hcfg);
   const hostDiscovery = path.join(coreDir, 'host.json');
-  const spec = hostLaunchSpec({ hostCfg, hostDiscovery, args: {}, alpha: true, corePort: st.corePort, coreApiToken: st.coreTokens.api, hostConfigFile, coreSystemToken: st.coreTokens.system, headless: true });
+  const spec = hostLaunchSpec({ hostCfg, hostDiscovery, args: {}, alpha: true, corePort: st.corePort, coreApiToken: st.coreTokens.api, hostConfigFile, coreSystemToken: st.coreTokens.system, coreDataDir: coreDir, headless: true });
   st.hostNotes = spec.notes;
   const paramsFile = path.join(hostData, 'outputs-params.json');
   writeFileSync(paramsFile, JSON.stringify(params, null, 2));

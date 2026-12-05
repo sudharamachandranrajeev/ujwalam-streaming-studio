@@ -10,7 +10,10 @@
 //                [--twitch-bandwidth-test]
 //                [--defer-outputs] [--host-config <file.json>] [--test-hooks] [--headless]
 //                [--overlay-root <dir> --overlay-script <child.mjs> [--node <node.exe>] [--overlay-port <n>]
-//                 [--overlay-feed-port <n>] [--overlay-events-url http://127.0.0.1:<p>/<path>]]
+//                 [--overlay-feed-port <n>] [--overlay-events-url http://127.0.0.1:<p>/<path>]
+//                 [--overlay-data-dir <event-core data dir>]]
+// --overlay-data-dir (D491): given to the overlay child as --data-dir, where it reads the feature switches (camera
+// pops, counters, elements). Without it the child looks for data/profile.local.json, which an installed app lacks.
 // With --allow-browser and --overlay-root the host supervises the overlay server child (overlay.h): static pages
 // from the overlay root and the read-only bridge feed, both on 127.0.0.1, never on 8093 (the real Streamer.bot).
 // --host-config (host_config.h): replay buffer, global hotkeys, feedback and markers folders, event-core system file.
@@ -153,7 +156,7 @@ void usage()
 			"         [--allow-screen-capture]\n"
 			"         [--twitch-bandwidth-test] [--host-config <file.json>] [--test-hooks [--test-crash <kind>] [--test-no-nvenc]] [--headless]\n"
 			"         [--overlay-root <dir> --overlay-script <child.mjs> [--node <node.exe>] [--overlay-port <n>]\n"
-			"          [--overlay-feed-port <n>] [--overlay-events-url <url>]]\n");
+			"          [--overlay-feed-port <n>] [--overlay-events-url <url>] [--overlay-data-dir <dir>]]\n");
 }
 
 } // namespace
@@ -244,6 +247,8 @@ int wmain(int argc, wchar_t **wargv)
 			next(ov_feed_s);
 		else if (a == "--overlay-events-url")
 			next(ov.events_url);
+		else if (a == "--overlay-data-dir")
+			next(ov.data_dir);
 		else if (a == "--help" || a == "-h") {
 			usage();
 			return 0;
@@ -335,8 +340,13 @@ int wmain(int argc, wchar_t **wargv)
 		}
 		ov.root = fs::absolute(fs::u8path(ov.root), ec).generic_u8string();
 		ov.script = fs::absolute(fs::u8path(ov.script), ec).generic_u8string();
-	} else if (!ov.script.empty() || !ov.events_url.empty()) {
-		fprintf(stderr, "--overlay-script / --overlay-events-url need --overlay-root\n");
+		if (!ov.data_dir.empty() &&
+		    (!fs::u8path(ov.data_dir).is_absolute() || !fs::is_directory(fs::u8path(ov.data_dir), ec))) {
+			fprintf(stderr, "--overlay-data-dir must be an existing absolute directory\n");
+			return 64;
+		}
+	} else if (!ov.script.empty() || !ov.events_url.empty() || !ov.data_dir.empty()) {
+		fprintf(stderr, "--overlay-script / --overlay-events-url / --overlay-data-dir need --overlay-root\n");
 		return 64;
 	}
 	if (ov.events_url.empty())

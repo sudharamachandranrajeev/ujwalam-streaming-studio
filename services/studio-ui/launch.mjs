@@ -585,7 +585,7 @@ export function openHostLog(logsDir, { keep = HOST_LOGS_KEPT, now = new Date() }
 }
 
 /** Host argv and extra environment (pure; tested). Tokens only ever go into env, never argv. */
-export function hostLaunchSpec({ hostCfg, hostDiscovery, args, alpha = false, corePort, coreApiToken, hostConfigFile, coreSystemToken, headless = isHeadless(), embedded = false }) {
+export function hostLaunchSpec({ hostCfg, hostDiscovery, args, alpha = false, corePort, coreApiToken, hostConfigFile, coreSystemToken, coreDataDir = null, headless = isHeadless(), embedded = false }) {
   const argv = ['--runtime', hostCfg.runtime, '--data-dir', hostCfg.dataDir, '--discovery', hostDiscovery, '--recordings', hostCfg.recordings];
   const env = {};
   const notes = [];
@@ -604,6 +604,11 @@ export function hostLaunchSpec({ hostCfg, hostDiscovery, args, alpha = false, co
     const overlayProblem = overlayRootProblem(hostCfg.overlayRoot);
     if (!overlayProblem) {
       argv.push('--allow-browser', '--overlay-root', hostCfg.overlayRoot, '--overlay-script', hostCfg.overlayScript, '--node', process.execPath);
+      // D491: the overlay child reads the feature switches (camera pops, counters, elements) from the event core's data
+      // dir. It used to find it only through data/profile.local.json, which an installed app does not have, so on the
+      // 2026-12-05 stream every overlay switch read as off and the camera never popped.
+      if (typeof coreDataDir === 'string' && path.isAbsolute(coreDataDir)) argv.push('--overlay-data-dir', coreDataDir);
+      else notes.push('no event-core data dir: overlay switches (camera pops, counters) read as off');
       if (Number.isInteger(corePort) && corePort > 0 && /^[0-9a-f]{64}$/.test(coreApiToken ?? '')) {
         argv.push('--overlay-events-url', `http://127.0.0.1:${corePort}/events`);
         env.UJWALAM_EVENT_CORE_API_TOKEN = coreApiToken;
@@ -1561,7 +1566,7 @@ export async function main(argv = process.argv.slice(2)) {
       outputsParamsFile = f;
       hostParamsFile = f;
     }
-    const spec = hostLaunchSpec({ hostCfg, hostDiscovery, args, alpha, corePort, coreApiToken: coreTokens.api, hostConfigFile, coreSystemToken: coreTokens.system, embedded: !!shellPaths });
+    const spec = hostLaunchSpec({ hostCfg, hostDiscovery, args, alpha, corePort, coreApiToken: coreTokens.api, hostConfigFile, coreSystemToken: coreTokens.system, coreDataDir: dataDir, embedded: !!shellPaths });
     for (const n of spec.notes) console.log(`[studio] WARNING: ${n}`);
     const hostArgs = spec.argv;
     if (outputsParamsFile) hostArgs.push('--outputs', outputsParamsFile);

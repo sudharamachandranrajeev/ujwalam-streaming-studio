@@ -17,6 +17,9 @@
 //   info          for the overlay child: spikeLevel (the user's voice level, else null = guards.json) and the camera
 //                 rectangle per canvas (its project placement) for the Cam-Pop Frame page
 // and a key over all of it; host.status campop.key different -> campop.set. A host restart (key "") is set again.
+// D491: on also needs a decider. host.status campop.decider false (the overlay child is not running, or it cannot read
+// the switches) sends on: false, so the camera stays on screen: on 2026-12-05 the installed app hid the camera for a
+// whole stream while nothing could pop it in. A host without the field (older) counts as able.
 //
 // "Set from my voice" (POST /ui/api/campop/voice): reads the host's mic levels (the same meter the voice trigger reads,
 // numbers only, no audio) for rules.campop.calibrate.sampleMs while the user talks, and saves
@@ -135,6 +138,7 @@ export function createCamPop(opts) {
   let side = { mtimeMs: -1, value: { version: 1, projects: {} } };
   let calibrating = false;
   let lastSet = { key: null, error: null };
+  let decider = null; // host.status campop.decider: true | false | null (not known yet, or an older host)
 
   function rule() {
     const file = opts.guardsFile ?? DEFAULT_GUARDS_FILE;
@@ -172,13 +176,14 @@ export function createCamPop(opts) {
     const m = r?.motion ?? {};
     const motion = { fromScale: m.fromScale ?? 0.72, steps: m.steps ?? 6, inMs: m.inMs ?? 360, outMs: m.outMs ?? 300, anchor: 'centre' };
     const spikeLevel = typeof per.spikeLevel === 'number' && per.spikeLevel > 0 && per.spikeLevel <= 1 ? per.spikeLevel : null;
-    const p = { on: flagOn(FLAG), alwaysVisible: flagOn(ALWAYS_FLAG), layers: t.layers, motion, info: { spikeLevel, rects: t.rects, canvases: t.canvases } };
+    const p = { on: flagOn(FLAG) && decider !== false, alwaysVisible: flagOn(ALWAYS_FLAG), layers: t.layers, motion, info: { spikeLevel, rects: t.rects, canvases: t.canvases } };
     return { params: p, from: t.from, key: JSON.stringify(p).slice(0, 4096) };
   }
 
   /** Status tick: hs = host.status. Sets the host when its key differs (older host without campop: nothing). */
   async function sync(hs) {
     if (!isPlain(hs?.campop)) return;
+    decider = typeof hs.campop.decider === 'boolean' ? hs.campop.decider : null;
     const w = want();
     const key = String(hashKey(w.key));
     if (hs.campop.key === key) return;
@@ -195,7 +200,7 @@ export function createCamPop(opts) {
       try { host = await opts.host.call('campop.status', {}); } catch { host = null; }
       const r = rule();
       json(res, 200, {
-        on: w.params.on, alwaysVisible: w.params.alwaysVisible, layers: w.params.layers, from: w.from,
+        on: w.params.on, alwaysVisible: w.params.alwaysVisible, layers: w.params.layers, from: w.from, decider,
         choices: cameraChoices(doc), chosen: Array.isArray(per.layers) ? per.layers : [],
         spikeLevel: w.params.info.spikeLevel, defaultSpikeLevel: r?.voice?.spikeLevel ?? null, setAt: per.setAt ?? null,
         sampleMs: r?.calibrate?.sampleMs ?? 10000, calibrating,

@@ -225,6 +225,19 @@ test('sync: sets the host once per change of the wanted state; the project file 
   } finally { r.done(); }
 });
 
+test('sync (D491): no decider in the host (overlay child down or without switches) keeps the camera on screen', async () => {
+  const r = rig();
+  try {
+    await r.cp.sync({ campop: { key: '', decider: false } });
+    const sets = () => r.calls.filter((c) => c.method === 'campop.set');
+    assert.equal(sets().at(-1).params.on, false, 'nothing could pop it in, so the camera is not hidden');
+    await r.cp.sync({ campop: { key: r.host.key, decider: true } });
+    assert.equal(sets().at(-1).params.on, true, 'the child came up with its switches: pops on');
+    await r.cp.sync({ campop: { key: r.host.key } });
+    assert.equal(sets().length, 2, 'an older host (no decider field) counts as able: no change');
+  } finally { r.done(); }
+});
+
 test('routes: GET status, POST layer (saved in campop.json per project), POST voice (saved level, refusals)', async () => {
   const levels = Array.from({ length: CAL.sampleMs / 50 }, () => 0.2);
   const r = rig({ levels });

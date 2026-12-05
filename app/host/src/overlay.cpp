@@ -226,6 +226,7 @@ json::Value Overlay::status() const
 	s.set("eventFeed", !cfg_.events_url.empty());
 	s.set("childEnvKeys", child_env_);
 	s.set("childHasEventToken", child_token_);
+	s.set("campopDecider", state_ == "running" && child_campop_);
 	json::Value mic = json::Value::object();
 	mic.set("source", mic_source_.empty() ? json::Value() : json::Value(mic_source_));
 	mic.set("found", mic_found_.load());
@@ -233,6 +234,12 @@ json::Value Overlay::status() const
 	mic.set("skipped", (int64_t)mic_skipped_.load());
 	s.set("mic", std::move(mic));
 	return s;
+}
+
+bool Overlay::campop_decider() const
+{
+	std::lock_guard<std::mutex> lk(m_);
+	return state_ == "running" && child_campop_;
 }
 
 void Overlay::set_mic_level(MicLevelFn fn)
@@ -468,6 +475,10 @@ bool Overlay::spawn(void *&out_r, void *&err_r, std::string &err)
 		append_arg(cmd, L"--events-url");
 		append_arg(cmd, widen(cfg_.events_url));
 	}
+	if (!cfg_.data_dir.empty()) { // D491: where the child reads the feature switches
+		append_arg(cmd, L"--data-dir");
+		append_arg(cmd, widen(cfg_.data_dir));
+	}
 	std::wstring envb = env_block(cfg_.events_url.empty() ? std::string() : cfg_.events_token);
 	std::wstring cwd = fs::u8path(cfg_.script).parent_path().wstring();
 	PROCESS_INFORMATION pi = {};
@@ -654,14 +665,17 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 							child_env_.push(clean_line(k.as_string().substr(0, 64)));
 				const json::Value *et = pr.value.find("eventToken");
 				child_token_ = et && et->is_bool() && et->as_bool();
+				const json::Value *cd = pr.value.find("campop");
+				child_campop_ = cd && cd->is_bool() && cd->as_bool();
 				const json::Value *ms = pr.value.find("micSource");
 				mic_source_ = ms && ms->is_string() && valid_audio_id(ms->as_string()) ? ms->as_string() : "";
 				cfg_.port = s; // pinned: browser layer URLs stay valid across restarts
 				cfg_.feed_port = f;
 				state_ = "running";
 				last_error_.clear();
-				hlog::info("overlay: ready (static 127.0.0.1:%u, feed 127.0.0.1:%u, mic feed %s)", s, f,
-					   mic_source_.empty() ? "off" : ("audio:" + mic_source_).c_str());
+				hlog::info("overlay: ready (static 127.0.0.1:%u, feed 127.0.0.1:%u, mic feed %s, camera pops %s)", s, f,
+					   mic_source_.empty() ? "off" : ("audio:" + mic_source_).c_str(),
+					   child_campop_ ? "decided here" : "cannot be decided (no switches)");
 				if (!campop_line_.empty())
 					post_line_locked(campop_line_); // D487: the camera pop info again after a child start
 				cv_.notify_all();
