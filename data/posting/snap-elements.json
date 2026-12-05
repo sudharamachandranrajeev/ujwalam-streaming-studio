@@ -1,0 +1,43 @@
+{
+  "$comment": "D490 (user 2026-12-05: kill snaps need random effects, filters and modern 3D elements, from the game or the streamer; 3D from Blender; themes game, streamer, trend). The recipes of the 3D element library. tools/snap-elements.mjs renders each recipe offline (never while live: tools/live-check.mjs before every job; one Blender job at a time, below-normal priority, -t threads) with the portable Blender (blender.exe), then encodes the frames as WebM VP9 with alpha and measures its flashes (services/overlay-server/flash-detect.mjs, over black). The output and its manifest.json go to a gitignored local folder (default data/posting/local/snap-elements). script: snapfx (services/clip/blender/snapfx.py), killfx (killfx.py particles) or title3d (title3d.py). place: the element's top edge (px) on the 1080x1920 snap; slot: centre, top or full (the text goes to the other band). text may hold {brand} (filled from data/profile.local.json brand.wordmark at render time, written only to the local folder) and {initials} (its first letters). needs: the snap must have these values (multi = 2+ kills in one save, streak = a killstreak label). hold: the last frame stays to the end of the snap. glow: a soft blurred halo is added at encode time. Colours are sRGB hex. Agent proposals, tunable; UNVERIFIED on a real stream.",
+  "version": 1,
+  "status": "unverified",
+  "checked": "2026-12-05",
+  "blender": { "exe": ".vendor/blender-5.3.0-windows-x64/blender.exe", "threads": 4, "timeLimitSec": 900 },
+  "encode": { "crf": 34, "threads": 2 },
+  "fps": 30,
+  "elements": [
+    { "id": "ring-energy-cyan", "theme": "game", "tags": ["energy", "ring", "burst"], "script": "snapfx", "kind": "ring", "width": 1080, "height": 1080, "slot": "centre", "place": { "y": 420 }, "frames": 42, "glow": true, "samples": 16, "shutter": 0.5,
+      "params": { "fadeIn": 0.06, "fadeOut": 0.5, "rings": [
+        { "colour": "#2EE6FF", "strength": 6, "thickness": 0.012, "radius": [0.04, 0.42], "tiltDeg": 18, "spinDeg": 40, "delay": 0 },
+        { "colour": "#9BF7FF", "strength": 8, "thickness": 0.006, "radius": [0.02, 0.34], "tiltDeg": -24, "spinDeg": -60, "delay": 0.1 },
+        { "colour": "#2E7BFF", "strength": 5, "thickness": 0.018, "radius": [0.02, 0.26], "tiltDeg": 6, "spinDeg": 20, "delay": 0.18 } ] } },
+    { "id": "ring-double-gold", "theme": "game", "tags": ["energy", "ring", "gold"], "script": "snapfx", "kind": "ring", "width": 1080, "height": 1080, "slot": "centre", "place": { "y": 420 }, "frames": 48, "glow": true, "samples": 16, "shutter": 0.5,
+      "params": { "fadeIn": 0.05, "fadeOut": 0.55, "rings": [
+        { "colour": "#FFC23A", "strength": 6, "thickness": 0.01, "radius": [0.05, 0.44], "tiltDeg": 32, "spinDeg": 70, "delay": 0 },
+        { "colour": "#FF7A1A", "strength": 5, "thickness": 0.01, "radius": [0.05, 0.44], "tiltDeg": -32, "spinDeg": -70, "delay": 0.04 } ] } },
+    { "id": "shards-glass", "theme": "game", "tags": ["shards", "glass", "burst"], "script": "snapfx", "kind": "shards", "width": 1080, "height": 1080, "slot": "centre", "place": { "y": 420 }, "frames": 48, "glow": false, "samples": 16, "shutter": 0.8, "seed": 4901,
+      "world": { "sky": "#F2FFFF", "ground": "#0B1A22", "strength": 1.2 },
+      "params": { "count": 26, "size": 0.035, "startRadius": 0.1, "speed": 1.1, "drag": 2.2, "colour": "#BFEFFF", "metallic": 0.85, "roughness": 0.12, "edgeColour": "#2EE6FF", "edgeGlow": 1.5, "keyLight": 300, "rimLight": 220, "fadeOut": 0.4 } },
+    { "id": "burst-sparks", "theme": "game", "tags": ["sparks", "particles", "burst"], "script": "killfx", "kind": "particles", "width": 1080, "height": 1080, "slot": "centre", "place": { "y": 420 }, "frames": 30, "glow": true, "samples": 16, "shutter": 1.0, "seed": 4902,
+      "params": { "count": 70, "debris": 10, "startRadius": 0.08, "speed": 1.4, "gravity": 0.9, "drag": 2.2, "lifeMin": 0.45, "sparkSize": 0.007, "glow": 6.0, "colour": "#FF7A1A", "hotColour": "#FFE3A0", "debrisColour": "#2A241E", "hotShare": 0.35, "upBias": 0.3 } },
+    { "id": "hud-reticle", "theme": "game", "tags": ["hud", "tactical", "reticle"], "script": "snapfx", "kind": "hud", "width": 1080, "height": 1080, "slot": "centre", "place": { "y": 420 }, "frames": 60, "glow": true, "samples": 16, "shutter": 0,
+      "params": { "colour": "#2EE6FF", "accent": "#FF3B5C", "strength": 4, "boxW": 0.78, "boxH": 0.78, "arm": 0.12, "line": 0.007, "slide": 0.18, "arcs": [[0.2, 4, 90, 0.6], [0.26, 3, -50, 0.42], [0.14, 6, 140, 0.5]], "ticks": 36, "tickRadius": 0.32, "tiltDeg": 16, "yawDeg": 10, "fadeOut": 0.3 } },
+    { "id": "holo-frame", "theme": "trend", "tags": ["hologram", "frame", "scanline"], "script": "snapfx", "kind": "holoframe", "width": 1080, "height": 1320, "slot": "full", "place": { "y": 256 }, "frames": 60, "glow": true, "samples": 16, "shutter": 0,
+      "params": { "w": 0.9, "h": 1.1, "radius": 0.04, "line": 0.004, "colour": "#2EE6FF", "accent": "#C86BFF", "strength": 4, "scanLines": 60, "scanSpeed": 1.5, "panelAlpha": 0, "drawShare": 0.35, "yawDeg": [14, 4], "fadeOut": 0.3 } },
+    { "id": "streaks-dof", "theme": "trend", "tags": ["light", "streaks", "depth-of-field"], "script": "snapfx", "kind": "streaks", "width": 1080, "height": 1080, "slot": "centre", "place": { "y": 420 }, "frames": 42, "glow": true, "samples": 24, "shutter": 0.6, "seed": 4903,
+      "params": { "count": 14, "length": 0.5, "width": 0.004, "colours": ["#FFFFFF", "#2EE6FF", "#FFC23A"], "strength": 7, "angleDeg": 28, "crossShare": 0.55, "fstop": 0.35, "fadeOut": 0.35 } },
+    { "id": "chevrons-rank", "theme": "game", "tags": ["rank", "chevron", "streak"], "script": "snapfx", "kind": "chevrons", "width": 1080, "height": 420, "slot": "top", "place": { "y": 440 }, "frames": 54, "hold": true, "glow": false, "samples": 16, "shutter": 0.6, "needs": ["streak"],
+      "world": { "sky": "#FFF4D6", "ground": "#1A1206", "strength": 1.2 },
+      "params": { "count": 3, "w": 0.34, "h": 0.12, "thick": 0.042, "gap": 0.065, "extrude": 0.012, "bevel": 0.003, "colour": "#FFC23A", "roughness": 0.18, "emission": "#FF9A1A", "emitStrength": 0.3, "keyLight": 220, "rimLight": 180, "inShare": 0.55, "swayDeg": 10 } },
+    { "id": "callout-multikill", "theme": "game", "tags": ["callout", "multi-kill", "3d-text"], "script": "title3d", "width": 1080, "height": 420, "slot": "top", "place": { "y": 440 }, "frames": 54, "hold": true, "glow": false, "needs": ["multi"], "text": "MULTI KILL", "font": "data/fonts/Anton-Regular.ttf",
+      "params": { "baseColour": "#FFE36E", "sideColour": "#7A3A00", "emissionColour": "#FFB020", "emissionStrength": 0.25, "metallic": 0.7, "roughness": 0.18, "coat": 0.6, "skyColour": "#FFF4D6", "groundColour": "#2A1606", "widthOfFrame": 0.84, "heightOfFrame": 0.6, "distanceStart": 1.2, "distanceEnd": 0.86 } },
+    { "id": "callout-streak", "theme": "game", "tags": ["callout", "streak", "3d-text"], "script": "title3d", "width": 1080, "height": 420, "slot": "top", "place": { "y": 440 }, "frames": 54, "hold": true, "glow": false, "needs": ["streak"], "text": "KILLSTREAK", "font": "data/fonts/ChakraPetch-Bold.ttf",
+      "params": { "baseColour": "#FF4D6D", "sideColour": "#3A0612", "emissionColour": "#FF2D55", "emissionStrength": 0.35, "metallic": 0.6, "roughness": 0.2, "coat": 0.6, "skyColour": "#FFE6EC", "groundColour": "#240810", "widthOfFrame": 0.84, "heightOfFrame": 0.6, "distanceStart": 1.2, "distanceEnd": 0.86 } },
+    { "id": "brand-title", "theme": "streamer", "tags": ["brand", "title", "3d-text"], "script": "title3d", "width": 1080, "height": 420, "slot": "top", "place": { "y": 440 }, "frames": 60, "hold": true, "glow": false, "brand": true, "text": "{brand}", "font": "data/fonts/Exo2-Bold.ttf",
+      "params": { "baseColour": "#E6EAF2", "sideColour": "#2A3138", "emissionColour": "#9BE6FF", "emissionStrength": 0.05, "metallic": 1.0, "roughness": 0.08, "coat": 0.8, "skyColour": "#FFFFFF", "groundColour": "#1B2A33", "widthOfFrame": 0.84, "heightOfFrame": 0.55, "distanceStart": 1.2, "distanceEnd": 0.86 } },
+    { "id": "brand-emblem", "theme": "streamer", "tags": ["brand", "logo", "emblem"], "script": "snapfx", "kind": "emblem", "width": 1080, "height": 420, "slot": "top", "place": { "y": 440 }, "frames": 54, "hold": true, "glow": false, "samples": 16, "shutter": 0.5, "brand": true, "text": "{initials}", "font": "data/fonts/Anton-Regular.ttf",
+      "world": { "sky": "#F2FFFF", "ground": "#0B1A22", "strength": 1.0 },
+      "params": { "radius": 0.16, "depth": 0.05, "bodyColour": "#1B2430", "accent": "#2EE6FF", "rimStrength": 4, "rimLine": 0.004, "textColour": "#FFC23A", "textGlow": 0.25, "textSize": 0.9, "textExtrude": 0.012, "keyLight": 260, "sweepLight": 400, "inShare": 0.5, "spinDeg": 200 } }
+  ]
+}
