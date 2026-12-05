@@ -91,7 +91,9 @@ public:
 	// --defer-outputs (opening delay, 2026-11-13): the boot plan is kept as the last configure params without building a
 	// graph (no NVENC probe, no encoders) for the throwaway test card; the project.load that follows builds it once.
 	void defer_configure(const json::Value &params);
-	json::Value start(const std::vector<std::string> &sinks, const std::string &kind); // kind: "", "stream", "record"
+	// kind: "", "stream", "record". bandwidth_test (D486): a Twitch speed test (keyed Twitch stream sinks only, nothing
+	// streaming); every start sets each stream sink's test mode again (--twitch-bandwidth-test or this call).
+	json::Value start(const std::vector<std::string> &sinks, const std::string &kind, bool bandwidth_test = false);
 	json::Value stop(const std::vector<std::string> &sinks, const std::string &kind);
 	json::Value status() const;
 	json::Value probe_sessions(const std::string &codec, int max);
@@ -142,11 +144,15 @@ public:
 		// counted from grace_s after it started (0 = that check off). It is not started again until all stop.
 		uint32_t shed_window_s = 10, shed_skipped = 6, shed_lagged = 12, shed_grace_s = 3;
 		double min_free_gb = 44; // below this free space on the recordings drive it stops (or does not start)
+		// D488 b: paused while a stream runs (one video encoder less on air); record-only sessions still record it
+		bool pause_live = true;
 	};
 	void set_clean_config(const CleanConfig &c); // before the first configure (host config cleanGameplay)
 	// outputs.clean {on}: applied now when nothing runs (the clean part only is rebuilt, with its own session probe);
 	// otherwise kept and applied at the next idle configure or start. Returns clean_status().
 	json::Value clean_set(bool on);
+	// outputs.clean {pauseWhileLive} (D488 b): applied now; on while a stream runs stops a running clean recording.
+	json::Value clean_pause_set(bool pause);
 	json::Value clean_status() const;
 	// The clean file's base from the H record sink's: "alpha" -> "alpha-g", "practice-h" -> "practice-g".
 	static std::string clean_file_base(const std::string &h_base);
@@ -283,6 +289,9 @@ private:
 	// D413 third review 2: the studio was busy at the H start: the supervisor tries the clean start again until this
 	// time (ms, 0: not retrying)
 	std::atomic<int64_t> clean_retry_until_{0}; // written under op_m_, read by the supervisor's wait
+	// D488 b: start() is starting a stream sink in this call (op_m_ held): the clean track pauses whatever the order
+	bool clean_start_streaming_ = false;
+	bool stream_wanted() const; // a stream sink wanted, starting, live or retrying (takes m_)
 	void clean_start_follow_locked(Sink &h, Sink &g); // starts g next to its running H (start_pair and the retry)
 	int nvenc_need_locked() const;          // NVENC sessions the created rungs use (the clean rung not counted)
 	void clean_build_locked(int free_sessions, bool nvenc); // graph built, nothing active; never throws

@@ -5,7 +5,9 @@
 // services/outputs/validate.mjs against data/platforms/*.json):
 //   { "rungs": [ { "id", "canvas": "H"|"V", "codec": "h264"|"hevc"|"av1", "encoder": "nvenc"|"x264",
 //                  "rc": "cbr"|"vbr"|"cqp", "w", "h", "fps", "bitrate" (kbps), "gopSec",
-//                  "options": { "preset", "tune", "profile", "bf", "multipass", "lookahead" } } ],
+//                  "options": { "preset", "tune", "profile", "bf", "multipass", "lookahead", "psychoVisual" } } ],
+//                  psychoVisual (D486, NVENC only): obs-nvenc "adaptive_quantization" (OBS: Psycho Visual Tuning); absent =
+//                  the encoder default (on)
 //     "audio": { "bitrate" (kbps), "sampleRate": 48000 },
 //     "sinks": [ { "id", "rung", "platform", "proto", "priority",
 //                  "target": { "transport": "rtmp", "port", "app", "stream" | "keyRef" }          (loopback)
@@ -81,6 +83,7 @@ struct Outputs::Sink {
 	std::string key_ref;      // Credential Manager target holding the stream key (never the key)
 	std::string url_ref;      // Credential Manager target holding a per-account ingest URL (live only)
 	bool bandwidth_test = false; // twitch + keyRef + --twitch-bandwidth-test: key gets ?bandwidthtest=true at connect
+	bool bw_run = false; // D486: this run is a Twitch speed test (stream.start bandwidthTest, or bandwidth_test); set at each start
 	bool key_present = false, url_present = false; // last presence check (configure, each start attempt)
 	std::string file_base, file_ext, path;
 	std::string stamp;        // record: the stamp of the current file
@@ -142,6 +145,8 @@ const char *kCleanRung = "clean";
 // D413 third review 2: how long the supervisor tries a clean start again after a busy studio at the H start (the clip
 // maker's usable offset range, services/clip/clipper.py CLEAN_OFFSET_RANGE, covers this plus the encoder start)
 constexpr int64_t kCleanRetryMs = 1500;
+// D488 b: the reason the clean recording does not run while a stream runs (Settings > Clips switch, on by default)
+const char *kCleanPausedLive = "paused while streaming, to save one video encoder (Settings > Clips)";
 // D413 second review N6: bytes to the "GB" the readiness check and data/live/*.json use (readiness.mjs: 1024^3)
 double clean_gib(uintmax_t bytes)
 {
@@ -1042,6 +1047,17 @@ bool Outputs::live() const
 	return false;
 }
 
+// D488 b: a stream sink wanted or running (the clean recording pauses while streaming).
+bool Outputs::stream_wanted() const
+{
+	std::lock_guard<std::mutex> l(m_);
+	for (auto &s : sinks_)
+		if (s->kind == "stream" && (s->want || s->state == SinkState::Starting || s->state == SinkState::Live ||
+					    s->state == SinkState::Retrying))
+			return true;
+	return false;
+}
+
 bool Outputs::recording() const
 {
 	std::lock_guard<std::mutex> l(m_);
@@ -1230,7 +1246,7 @@ json::Value Outputs::build(const json::Value &params)
 			throw Error(rpc::CONFLICT, what + ": encoder " + r->encoder_id + " is not available");
 		json::Value opts = json::Value::object();
 		if (const json::Value *o = rv.find("options")) {
-			only_keys(*o, {"preset", "tune", "profile", "bf", "multipass", "lookahead"}, what + " options");
+			only_keys(*o, {"preset", "tune", "profile", "bf", "multipass", "lookahead", "psychoVisual"}, what + " options");
 			bool nv = is_nvenc(r->encoder_id);
 			if (o->find("preset")) {
 				std::string p = req_str(*o, "preset", what);
@@ -1263,6 +1279,12 @@ json::Value Outputs::build(const json::Value &params)
 				if (!la->is_bool() || !nv)
 					throw Error(rpc::INVALID_PARAMS, what + ": bad lookahead");
 				opts.set("lookahead", la->as_bool());
+			}
+			if (o->find("psychoVisual")) { // D486: Psycho Visual Tuning (obs-nvenc adaptive_quantization)
+				const json::Value *pv = o->find("psychoVisual");
+				if (!pv->is_bool() || !nv)
+					throw Error(rpc::INVALID_PARAMS, what + ": bad psychoVisual");
+				opts.set("psychoVisual", pv->as_bool());
 			}
 		}
 		new_rungs.push_back(std::move(r));
@@ -1498,6 +1520,10 @@ json::Value Outputs::build(const json::Value &params)
 				obs_data_set_int(es, "bf", o.find("bf") ? o.find("bf")->as_int() : 2);
 				if (const json::Value *la = o.find("lookahead"))
 					obs_data_set_bool(es, "lookahead", la->as_bool());
+				// D486: Psycho Visual Tuning, set only when the plan names it. obs-nvenc 32.1.2 reads
+				// "adaptive_quantization" (nvenc-properties.c; "psycho_aq" is the old jim_nvenc name, nvenc-compat.c)
+				if (const json::Value *pv = o.find("psychoVisual"))
+					obs_data_set_bool(es, "adaptive_quantization", pv->as_bool());
 			} else {
 				s_opt("preset", "veryfast");
 				s_opt("profile", "high");
@@ -1797,7 +1823,7 @@ void Outputs::start_pair(Sink &h, Sink &g)
 		}
 		h.preset_stamp = stamp();
 		if (!go) {
-			clean_run_ = "skipped";
+			clean_run_ = no == kCleanPausedLive ? "paused" : "skipped";
 			clean_run_reason_ = no;
 			if (!g.want && g.state != SinkState::Live && g.state != SinkState::Starting && g.state != SinkState::Stopping)
 				g.last_error = "clean gameplay recording not started: " + no;
@@ -1840,7 +1866,7 @@ void Outputs::clean_start_follow_locked(Sink &h, Sink &g)
 	start_sink(g);
 }
 
-json::Value Outputs::start(const std::vector<std::string> &ids, const std::string &kind)
+json::Value Outputs::start(const std::vector<std::string> &ids, const std::string &kind, bool bandwidth_test)
 {
 	OpLock op(*this); // second review N2 / third review 3: a clean set-up probe holding op_m_ stops early for this start
 	if (sinks_.empty())
@@ -1848,7 +1874,27 @@ json::Value Outputs::start(const std::vector<std::string> &ids, const std::strin
 	std::vector<Sink *> sel = select(ids, kind);
 	if (sel.empty())
 		throw Error(rpc::CONFLICT, "no " + (kind.empty() ? std::string("") : kind + " ") + "sinks are configured");
+	if (bandwidth_test) {
+		// D486 Twitch speed test (the user's click only): keyed Twitch stream sinks alone, while nothing streams.
+		// Twitch takes the stream and shows it to no viewer (?bandwidthtest=true on the key at connect).
+		if (kind != "stream" || ids.empty())
+			throw Error(rpc::INVALID_PARAMS, "bandwidthTest needs stream.start with the Twitch sink ids");
+		for (Sink *s : sel)
+			if (s->kind != "stream" || s->platform != "twitch" || s->key_ref.empty())
+				throw Error(rpc::CONFLICT, "a Twitch speed test runs on a Twitch output with a stream key only (" + s->id + ")");
+		if (live())
+			throw Error(rpc::CONFLICT, "a Twitch speed test runs only while nothing streams");
+	}
 	add_clean(sel, sinks_);
+	// D488 b: a stream started in this call counts as streaming for the clean track, whatever the start order
+	clean_start_streaming_ = false;
+	for (Sink *s : sel)
+		if (s->kind == "stream")
+			clean_start_streaming_ = true;
+	struct StreamingReset {
+		bool &f;
+		~StreamingReset() { f = false; }
+	} streaming_reset{clean_start_streaming_};
 	Sink *co = nullptr; // D413: the clean sink started together with its H record sink (start_pair)
 	for (Sink *c : sel)
 		for (Sink *f : sel)
@@ -1865,6 +1911,14 @@ json::Value Outputs::start(const std::vector<std::string> &ids, const std::strin
 			set_want(*s, true);
 			s->fails = 0;
 			s->stop_pending = false;
+			s->bw_run = s->kind == "stream" && (s->bandwidth_test || bandwidth_test);
+		}
+		if (s->kind == "stream" && s->svc) {
+			// D486: decided at each start, so a normal start after a speed test is never a test (and never the reverse)
+			obs_data_t *ss = obs_service_get_settings(s->svc);
+			obs_data_set_bool(ss, "bandwidth_test", s->bw_run); // a flag only, never the suffixed key
+			obs_service_update(s->svc, ss);
+			obs_data_release(ss);
 		}
 		if (co && s->id == co->follow)
 			start_pair(*s, *co);
@@ -1976,7 +2030,7 @@ json::Value Outputs::sink_json(const Sink &s) const
 		o.set("target", s.live_target ? "live" : "loopback");
 		o.set("keyRef", s.key_ref.empty() ? json::Value() : json::Value(s.key_ref));
 		o.set("keyPresent", s.key_ref.empty() ? json::Value() : json::Value(s.key_present));
-		o.set("bandwidthTest", s.bandwidth_test);
+		o.set("bandwidthTest", s.bw_run || s.bandwidth_test);
 		if (!s.url_ref.empty()) {
 			o.set("urlRef", s.url_ref);
 			o.set("urlPresent", s.url_present);
@@ -2264,6 +2318,7 @@ json::Value Outputs::clean_json_locked() const
 {
 	json::Value o = json::Value::object();
 	o.set("on", clean_cfg_.on);
+	o.set("pauseWhileLive", clean_cfg_.pause_live);
 	o.set("kbps", clean_cfg_.kbps);
 	o.set("state", clean_state_);
 	o.set("reason", clean_reason_.empty() ? json::Value() : json::Value(clean_reason_));
@@ -2628,6 +2683,11 @@ bool Outputs::clean_may_start_locked(std::string &why, bool *busy)
 		why = "switched off in Settings";
 		return false;
 	}
+	// D488 b: paused while a stream runs or starts in this same call (record-only sessions still record it)
+	if (clean_cfg_.pause_live && (clean_start_streaming_ || stream_wanted())) {
+		why = kCleanPausedLive;
+		return false;
+	}
 	if (clean_shed_) {
 		why = "it was stopped earlier to protect the stream; it starts again once everything has stopped";
 		return false;
@@ -2759,7 +2819,11 @@ void Outputs::clean_watch()
 			hlog::warn("clean gameplay recording not started: %s", no.c_str());
 		}
 	}
-	if (g && gs == SinkState::Live) {
+	if (g && (gs == SinkState::Live || gs == SinkState::Starting) && clean_cfg_.pause_live && stream_wanted()) {
+		// D488 b: a stream started while the clean recording runs: it stops (one video encoder less while live); it
+		// starts again with the next recording that starts while no stream runs
+		clean_stop_locked(*g, "paused", kCleanPausedLive);
+	} else if (g && gs == SinkState::Live) {
 		// review H3: the two files' time bases, once both have their first video packet
 		bool done = false;
 		{
@@ -2902,6 +2966,22 @@ void Outputs::clean_watch()
 		replay_detach_locked(); // the probe counts free sessions with nothing of ours running
 		clean_apply_locked();
 	}
+}
+
+// outputs.clean {pauseWhileLive} (D488 b): set now. Paused while a stream runs: a running clean recording stops at once.
+json::Value Outputs::clean_pause_set(bool pause)
+{
+	OpLock op(*this);
+	{
+		std::lock_guard<std::mutex> l(m_);
+		clean_cfg_.pause_live = pause;
+	}
+	if (pause && stream_wanted())
+		if (Sink *g = clean_sink())
+			clean_stop_locked(*g, "paused", kCleanPausedLive);
+	hlog::info("clean gameplay recording: pause while streaming %s", pause ? "on" : "off");
+	std::lock_guard<std::mutex> l(m_);
+	return clean_json_locked();
 }
 
 // outputs.clean {on}. Review M3: the same value with nothing pending changes nothing (no new probe). Idle: applied

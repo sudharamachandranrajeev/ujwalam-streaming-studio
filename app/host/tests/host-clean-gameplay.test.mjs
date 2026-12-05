@@ -15,6 +15,9 @@
 //   - shedding (review H4/M5): skipped encoder frames or low disk stop the clean recording alone (clean.run "shed"),
 //     low disk at the start skips it; a removed card layer stops it (review M1) and a re-added one records again;
 //   - the card unplugged at the start: not started, sink "stopped" (never "failed", review H2), clean.run "skipped";
+//   - D488 b: paused while streaming (default on): a recording started on air has no clean track (clean.run "paused"),
+//     a stream started while recording stops it (H and V go on), a record-only session records it; switched off
+//     (outputs.clean {pauseWhileLive: false}) it records on air again;
 //   - its bytes per hour are measured (test pattern content: a flat colour, so a lower bound; the CBR budget is in
 //     data/live/clean-gameplay.json).
 // The capture card is the host's test source (--test-hooks: devices.testSet + ujw_test_capture, 64 x 36 green frames);
@@ -585,6 +588,75 @@ test('the card unplugged at the start: the clean track does not start, H and V d
   assert.deepEqual(st.sinks.map((s) => s.id).sort(), ['rec-h', 'rec-v']);
 });
 
+// D488 b: the clean recording pauses while streaming (one video encoder less on air). The stream goes to an ffmpeg RTMP
+// listener on 127.0.0.1 (no platform, no key); each listener takes one connection.
+function rtmpListener(port, file) {
+  const ff = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-listen', '1', '-i', `rtmp://127.0.0.1:${port}/live/x`, '-c', 'copy', '-f', 'matroska', '-y', file],
+    { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  ff.stderr.resume();
+  const exit = new Promise((r) => ff.on('exit', r));
+  return { stop: async () => { try { ff.stdin.write('q'); } catch { /* gone */ } await Promise.race([exit, sleep(8000).then(() => ff.kill())]); } };
+}
+test('D488 b: paused while streaming: no clean track on air, a stream start stops it, record-only records it, the switch off records it', { timeout: 240_000 }, async () => {
+  const PORT = 19800 + Math.floor(Math.random() * 90);
+  const plan = { ...PLAN, sinks: [...PLAN.sinks, { id: 'st', rung: 'rh', platform: 'twitch', proto: 'rtmp', priority: 1, target: { transport: 'rtmp', port: PORT, app: 'live', stream: 'x' } }] };
+  await loadIntoHost(c, doc()); // the test before leaves a project with no capture-card layer
+  await until(async () => (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === 'cap')?.width === 64, 'frames from the test capture card');
+  await c.call('outputs.cleanTestProbe', { started: -1, available: true });
+  await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1 });
+  await c.call('outputs.configure', plan);
+  assert.equal((await status()).clean.pauseWhileLive, true, 'on by default');
+  const recsLive = () => until(async () => { const st = await status(); return ['rec-h', 'rec-v'].every((id) => st.sinks.find((s) => s.id === id).state === 'live'); }, 'H and V recording');
+  const stopAll = async () => { await c.call('record.stop', {}); try { await c.call('stream.stop', {}); } catch { /* not streaming */ } await idle(); };
+  // 1. on air first, then record: the clean track does not start
+  let l = rtmpListener(PORT, path.join(work, 'pause-1.mkv'));
+  try {
+    await sleep(800);
+    await c.call('stream.start', { sinks: ['st'] });
+    await until(async () => (await sink('st'))?.state === 'live', 'the stream live', 30_000);
+    await c.call('record.start', {});
+    await recsLive();
+    await sleep(1500);
+    const st = await status();
+    assert.equal(st.clean.run, 'paused', JSON.stringify(st.clean));
+    assert.match(st.clean.runReason, /paused while streaming/);
+    assert.notEqual(st.sinks.find((s) => s.id === 'record-clean').state, 'live', 'no clean recording on air');
+    assert.notEqual(st.sinks.find((s) => s.id === 'record-clean').state, 'failed', 'paused is not a failure');
+    await stopAll();
+  } finally { await l.stop(); }
+  // 2. record-only: the clean track records; a stream started then stops it, H and V go on
+  await c.call('record.start', {});
+  await until(async () => (await sink('record-clean'))?.state === 'live', 'the clean recording live (record only)');
+  assert.equal((await status()).clean.run, 'recording');
+  l = rtmpListener(PORT, path.join(work, 'pause-2.mkv'));
+  try {
+    await sleep(800);
+    await c.call('stream.start', { sinks: ['st'] });
+    await until(async () => (await status()).clean.run === 'paused', 'the clean recording paused by the stream start', 10_000);
+    await until(async () => ['stopped', 'idle'].includes((await sink('record-clean'))?.state), 'the clean recording stopped');
+    const st = await status();
+    assert.match(st.clean.runReason, /paused while streaming/);
+    assert.deepEqual(['rec-h', 'rec-v'].map((id) => st.sinks.find((s) => s.id === id).state), ['live', 'live'], 'H and V go on');
+    await until(async () => (await sink('st'))?.state === 'live', 'the stream live', 30_000);
+    await stopAll();
+  } finally { await l.stop(); }
+  // 3. the switch off: the clean track records on air again
+  assert.equal((await c.call('outputs.clean', { pauseWhileLive: false })).pauseWhileLive, false);
+  l = rtmpListener(PORT, path.join(work, 'pause-3.mkv'));
+  try {
+    await sleep(800);
+    await c.call('stream.start', { sinks: ['st'] });
+    await until(async () => (await sink('st'))?.state === 'live', 'the stream live', 30_000);
+    await c.call('record.start', {});
+    await until(async () => (await sink('record-clean'))?.state === 'live', 'the clean recording live on air (pause off)');
+    await stopAll();
+  } finally {
+    await l.stop();
+    await c.call('outputs.clean', { pauseWhileLive: true });
+  }
+  await configure();
+});
+
 // Review H3: on air, the replay buffer (on air only) and a stream already run the H rung's encoder when the recording
 // starts, so H joins it at its next keyframe while the clean track starts a fresh encoder. A second host with the
 // replay buffer on; the stream goes to an ffmpeg RTMP listener on 127.0.0.1 (no platform, no key).
@@ -594,7 +666,8 @@ test('on air: H joins the running stream encoder; the sync file still predicts t
   h = null;
   const PORT = 19900 + Math.floor(Math.random() * 90);
   const cfg = path.join(work, 'host-config-onair.json');
-  writeFileSync(cfg, JSON.stringify({ cleanGameplay: { on: true, kbps: KBPS }, replay: { seconds: 10, autoStart: true, onAirOnly: true, fallbackKbps: { H: 4000, V: 2500 } } }));
+  // pauseWhileLive off (D488 b): this test is about the clean track on air
+  writeFileSync(cfg, JSON.stringify({ cleanGameplay: { on: true, kbps: KBPS, pauseWhileLive: false }, replay: { seconds: 10, autoStart: true, onAirOnly: true, fallbackKbps: { H: 4000, V: 2500 } } }));
   h = await launchHost({ dataDir: path.join(work, 'host-data-onair'), extraArgs: ['--test-hooks', '--headless', '--host-config', cfg], env: HEADLESS, timeoutMs: 60000 });
   c = h.client;
   await c.call('devices.testSet', { devices: [{ kind: 'video', name: NAME, path: P1 }], colour: GREEN });

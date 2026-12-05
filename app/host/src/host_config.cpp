@@ -56,7 +56,7 @@ bool parse_host_config(const json::Value &doc, HostConfig &cfg, std::string &err
 	if (!only(doc, {"$comment", "replay", "hotkeys", "feedbackDir", "markersDir", "eventCore", "monitoringDevice", "audio", "audioHealth", "graphicsWatch", "cleanGameplay"}, "host config", err))
 		return false;
 	if (const json::Value *c = doc.find("cleanGameplay")) { // D413
-		if (!only(*c, {"on", "kbps", "shed", "minFreeGb"}, "cleanGameplay", err))
+		if (!only(*c, {"on", "kbps", "shed", "minFreeGb", "pauseWhileLive"}, "cleanGameplay", err))
 			return false;
 		const json::Value *on = c->find("on");
 		if (!on || !on->is_bool()) {
@@ -68,6 +68,13 @@ bool parse_host_config(const json::Value &doc, HostConfig &cfg, std::string &err
 			return false;
 		cfg.clean.on = on->as_bool();
 		cfg.clean.kbps = (uint32_t)k;
+		if (const json::Value *pl = c->find("pauseWhileLive")) { // D488 b (absent: paused, the default)
+			if (!pl->is_bool()) {
+				err = "cleanGameplay.pauseWhileLive must be true or false";
+				return false;
+			}
+			cfg.clean.pause_live = pl->as_bool();
+		}
 		if (const json::Value *sh = c->find("shed")) { // review H4: load shedding (data/live/clean-gameplay.json)
 			if (!only(*sh, {"windowSec", "skippedFrames", "laggedFrames", "graceSec"}, "cleanGameplay.shed", err))
 				return false;

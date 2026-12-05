@@ -1217,7 +1217,9 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 	// runs, off stops the clean recording at once and on waits until everything stops); outputs.clean {} only reads its
 	// state. outputs.status carries the same object as "clean".
 	add("outputs.clean", [&a](const json::Value &p) {
-		Params q(p, {"on"});
+		Params q(p, {"on", "pauseWhileLive"});
+		if (q.has("pauseWhileLive")) // D488 b: pause the clean recording while streaming
+			a.outputs->clean_pause_set(q.boolean("pauseWhileLive"));
 		if (!q.has("on"))
 			return a.outputs->clean_status();
 		return a.outputs->clean_set(q.boolean("on"));
@@ -1248,8 +1250,8 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		return json::Value::object();
 	});
 	add("stream.start", [&a](const json::Value &p) {
-		Params q(p, {"sinks"});
-		return a.outputs->start(sink_ids(q), "stream");
+		Params q(p, {"sinks", "bandwidthTest"}); // bandwidthTest (D486): the Twitch speed test the user clicked
+		return a.outputs->start(sink_ids(q), "stream", q.bool_or("bandwidthTest", false));
 	});
 	add("stream.stop", [&a](const json::Value &p) {
 		Params q(p, {"sinks"});
