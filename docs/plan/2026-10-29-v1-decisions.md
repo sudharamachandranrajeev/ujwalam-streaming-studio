@@ -4371,3 +4371,23 @@ Approved by the user on 2026-12-05 (memory only, no chat record). Evidence: `doc
 - The no-persistence test now covers `startService` and `startSwappableService`, the switch off from the start, a switch
   flipped on and off while running, Dictation off and on, and searches the data dir (including -wal and -shm) while the
   services run and after stop.
+
+## D490 — Kill snap redesign: random filter, Blender 3D element, modern text (2026-12-05)
+
+User request 2026-12-05: snaps from the V canvas, random effects and filters, modern 3D elements from the game or the
+streamer, and better, modern text. The user chose Blender for 3D and the themes game, streamer (local only) and trend.
+Evidence: `docs/evidence/2026-12-05-snap-redesign.md`; research: `docs/evidence/2026-12-05-snap-text-research.md`.
+
+- **Library offline, never live:** `tools/snap-elements.mjs` renders the recipes of `data/posting/snap-elements.json`
+  with the portable Blender (`services/clip/blender/snapfx.py`, `killfx.py`, `title3d.py`) to WebM VP9 with alpha in the
+  gitignored `data/posting/local/snap-elements/`, with a manifest (id, theme, tags, duration, place, flashes). Live-check
+  before every job, one job at a time, BelowNormal, 4 Blender threads. Streamer elements are filled from
+  `data/profile.local.json` at render time only.
+- **Per snap:** one filter (7 looks + glow, chroma split, grain, punch zoom), one element, one of 6 text styles; seeded,
+  weighted, no repeat of the last N (`kill-snaps.json` `style`). Elements over 3 flashes/s are never used. The render
+  stays CPU-only (libopenh264/libx264, 2 threads); without the VP9 decoder no element is used.
+- **Text:** `data/posting/snap-text.json` hooks with `{kills}` `{killWord}` `{medal}` `{streak}` `{weapon}` `{brand}`,
+  filled only from whitelisted save labels and the profile; never chat text or other players' names.
+- **Switch:** `kill-snap-style` in the Socials block, ON by default; off gives the plain snap.
+- **Not done:** speed ramp (a still has no motion; a clip needs re-timed audio).
+- Measured: snap render 0.9-2.4 s before, 1.2-6.7 s after (budget 30 s). UNVERIFIED on a real stream.
