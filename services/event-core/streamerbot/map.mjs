@@ -55,11 +55,13 @@ export const SPEECH_SOURCE = 'SpeechToText';
 export const SPEECH_TYPES = Object.freeze(['Command', 'Dictation']);
 export const isSpeechEvent = (envelope) => envelope?.event?.source === SPEECH_SOURCE && SPEECH_TYPES.includes(envelope?.event?.type);
 
-/** The Subscribe `events` object: { Twitch: [...], YouTube: [...], Kick: [...] }, plus SpeechToText with { speech: true }. */
+/** The Subscribe `events` object: { Twitch: [...], YouTube: [...], Kick: [...] }. SpeechToText is added only for the types in
+ *  `speech` (an array of SPEECH_TYPES; true = all of them; false or empty = none). */
 export function subscribeEvents(table = EVENT_TABLE, { speech = false } = {}) {
   const out = {};
   for (const r of table) (out[r.source] ??= []).push(r.type);
-  if (speech) out[SPEECH_SOURCE] = [...SPEECH_TYPES];
+  const types = speech === true ? SPEECH_TYPES : Array.isArray(speech) ? SPEECH_TYPES.filter((t) => speech.includes(t)) : [];
+  if (types.length) out[SPEECH_SOURCE] = [...types];
   return out;
 }
 

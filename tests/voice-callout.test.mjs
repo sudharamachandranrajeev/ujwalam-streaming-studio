@@ -10,10 +10,12 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import { createEventCore } from '../services/event-core/index.mjs';
-import { buildVoiceCallout, createVoiceCallout, loadVoiceWords, parseVoiceWords, VOICE_FLAG } from '../services/event-core/voice-callout.mjs';
+import { createVoiceCallout, loadVoiceWords, parseVoiceWords, VOICE_DICTATION_FLAG, VOICE_FLAG } from '../services/event-core/voice-callout.mjs';
 import { createStreamerbotConnector } from '../services/event-core/streamerbot/connector.mjs';
 import { isSpeechEvent, mapEvent, subscribeEvents } from '../services/event-core/streamerbot/map.mjs';
 import { startService } from '../services/event-core/api/index.mjs';
+import { startSwappableService } from '../services/event-core/api/swappable.mjs';
+import { stripBotParams } from '../app/host/lib/project.mjs';
 import { createOverlayBridge, voiceBusEvent } from '../services/overlay-server/bridge.mjs';
 import { closeAllMocks, openMocks, startMockStreamerbot } from '../tools/mock/mock-streamerbot.mjs';
 import { openSse, rpc } from './event-core-api-helpers.mjs';
@@ -36,13 +38,14 @@ test('words file: valid, and a bad one is refused', () => {
   assert.throws(() => parseVoiceWords({ version: 2, words: [] }), RangeError);
 });
 
-test('matcher: longest phrase wins, punctuation and case ignored, cooldown, switch off, modes, confidence', () => {
+test('matcher: longest phrase wins, punctuation and case ignored, cooldown, switch off, Command only until Dictation is switched on, confidence', () => {
   let t = 1000;
   let on = true;
+  let dict = false;
   const fired = [];
-  const v = createVoiceCallout({ config: parseVoiceWords({ version: 1, cooldownMs: 1500, minConfidence: 0.5, modes: ['command'], words: [
+  const v = createVoiceCallout({ config: parseVoiceWords({ version: 1, cooldownMs: 1500, minConfidence: 0.5, modes: ['command', 'dictation'], words: [
     { word: 'DOMINATION', phrases: ['domination', "let's play some domination"] }, { word: 'KILL', phrases: ['kill'] }] }),
-  enabled: () => on, onCallout: (w) => fired.push(w), now: () => t });
+  enabled: () => on, dictation: () => dict, onCallout: (w) => fired.push(w), now: () => t });
   v.handle('Command', { text: "Let's PLAY some, domination!!", confidence: 0.9 });
   assert.deepEqual(fired, ['DOMINATION']);
   v.handle('Command', { text: 'domination', confidence: 0.9 }); // inside the cooldown
@@ -55,17 +58,28 @@ test('matcher: longest phrase wins, punctuation and case ignored, cooldown, swit
   v.handle('Command', { text: 'kill', confidence: 0.2 }); // below the confidence floor
   v.handle('Dictation', { text: 'kill', confidence: 0.9 }); // mode not allowed here
   assert.equal(fired.length, 2);
+  assert.deepEqual(v.wanted(), ['Command'], 'Dictation is off by default');
+  const before = JSON.stringify(v.stats());
   on = false;
+  assert.deepEqual(v.wanted(), []);
   v.handle('Command', { text: 'kill', confidence: 0.9 });
   assert.equal(fired.length, 2, 'switch off: nothing fires');
+  assert.equal(JSON.stringify(v.stats()).replace('"on":false', '"on":true'), before, 'switch off: nothing is counted or timed, not even that something was said');
+  dict = true; on = true;
+  assert.deepEqual(v.wanted(), ['Command', 'Dictation']);
+  t += 2000;
+  v.handle('Dictation', { text: 'kill', confidence: 0.9 });
+  assert.equal(fired.length, 3, 'Dictation fires once its own switch is on');
   const s = v.stats();
-  assert.deepEqual(Object.keys(s).sort(), ['cooldown', 'failed', 'fired', 'heard', 'lastHeardAt', 'lowConfidence', 'matched', 'off', 'on', 'wrongMode']);
+  assert.deepEqual(Object.keys(s).sort(), ['cooldown', 'failed', 'fired', 'heard', 'lastHeardAt', 'lowConfidence', 'matched', 'on']);
   assert.ok(Object.values(s).every((x) => x === null || typeof x === 'number' || typeof x === 'boolean'), 'stats hold numbers only');
 });
 
 test('subscribe: SpeechToText is subscribed only when a voice handler is given; mapEvent never maps speech', () => {
   assert.equal(subscribeEvents().SpeechToText, undefined);
   assert.deepEqual(subscribeEvents(undefined, { speech: true }).SpeechToText, ['Command', 'Dictation']);
+  assert.deepEqual(subscribeEvents(undefined, { speech: ['Command'] }).SpeechToText, ['Command']);
+  assert.equal(subscribeEvents(undefined, { speech: [] }).SpeechToText, undefined);
   assert.equal(isSpeechEvent(stt('x')), true);
   assert.equal(isSpeechEvent({ event: { source: 'SpeechToText', type: 'Other' } }), false);
   assert.deepEqual(mapEvent(stt('hello there')), { skip: 'speech' });
@@ -119,55 +133,114 @@ function walk(dir, out = []) {
   }
   return out;
 }
+// every file, the SQLite -wal and -shm files included, read as UTF-8 and UTF-16
+function findMarker(dir, marker) {
+  const a = Buffer.from(marker, 'utf8');
+  const b = Buffer.from(marker, 'utf16le');
+  return walk(dir).filter((f) => { const x = readFileSync(f); return x.includes(a) || x.includes(b); }).map((f) => path.relative(dir, f));
+}
 
-test('no persistence: a transcript with a unique marker goes through the whole path and appears in no file or output', async () => {
-  const marker = `zq${randomBytes(9).toString('hex')}`; // invented, unique per run
-  const dataDir = tmp();
-  const lines = [];
-  const flags = { isOn: (id) => id === VOICE_FLAG };
-  // stallTracer with a 1 ms threshold: it writes its own file in the data dir, so it is part of what gets searched
-  const svc = await startService({ dataDir, mock: true, chatIntervalMs: 3_600_000, systemPipe: false, out: (l) => lines.push(l), voice: { flags }, counters: false, liveMarkers: false, stallTracer: { thresholdMs: 1, tickMs: 5 } });
-  const bridge = createOverlayBridge();
-  const frames = [];
-  bridge.addClient({ closed: false, socket: { writableLength: 0 }, send: (t) => frames.push(t), close() {}, onClose() {}, onText() {} }, 'display');
-  bridge.attach(svc.core.bus);
-  const sse = await openSse({ port: svc.port, token: svc.tokens.api });
-  const events = [];
-  svc.core.bus.subscribe({ name: 'collect', handler: (e) => { events.push(JSON.stringify(e)); } });
-  try {
-    await waitFor(() => svc.mockStreamerbot.subscriptions().flat().includes('SpeechToText.Command'), 5000, 'subscribed');
-    // 1: matching command containing the marker; 2: dictation with the marker that matches nothing; 3: matching dictation
-    svc.mockStreamerbot.emit(stt(`um let's play some domination ${marker} right now`, 'Command'));
-    svc.mockStreamerbot.emit(stt(`${marker} nothing to see here`, 'Dictation'));
-    svc.mockStreamerbot.emit(stt(`${marker} kill`, 'Dictation'));
-    await waitFor(() => events.filter((e) => e.includes('voice.callout')).length >= 2, 5000, 'two callouts');
-    await waitFor(() => sse.frames.some((f) => f.event === 'voice.callout'), 5000, 'sse callout');
-    await waitFor(() => frames.some((f) => f.includes('"type":"voice"')), 5000, 'overlay frame');
-    const words = events.filter((e) => e.includes('voice.callout')).map((e) => JSON.parse(e).word);
-    assert.deepEqual(words.sort(), ['DOMINATION', 'KILL']);
-    assert.ok(frames.some((f) => f.includes('"word":"DOMINATION"')), 'the overlay got the matched word');
-    // the status call an overlay or the readiness check makes
-    const status = await rpc({ port: svc.port }, svc.tokens.api, 'core.status', {});
-    assert.ok(status.result?.voice?.heard >= 3, `status carries counts: ${JSON.stringify(status.result?.voice)}`);
-    await svc.core.audit.flush();
-    const everything = [lines.join('\n'), events.join('\n'), frames.join('\n'), JSON.stringify(sse.frames), JSON.stringify(sse.comments), JSON.stringify(status.json), JSON.stringify(svc.core.stats())].join('\n');
-    assert.equal(everything.includes(marker), false, 'the marker is in an output');
-  } finally { sse.close(); await svc.stop(); }
-  const files = walk(dataDir);
-  assert.ok(files.length > 0, 'the services wrote files (audit database at least)');
-  const needle = Buffer.from(marker, 'utf8');
-  const needle16 = Buffer.from(marker, 'utf16le');
-  for (const f of files) {
-    const b = readFileSync(f);
-    assert.equal(b.includes(needle) || b.includes(needle16), false, `the marker is in ${path.relative(dataDir, f)}`);
-  }
-  // control: the same search does find text that the services DO keep (chat), so the search is able to see
+const RIGS = {
+  startService: (o) => startService(o),
+  startSwappableService: (o) => startSwappableService(o), // not standby: it activates itself
+};
+
+for (const [rigName, start] of Object.entries(RIGS)) {
+  test(`no persistence (${rigName}): a transcript with a unique marker goes through the whole path and appears in no file or output`, async () => {
+    const marker = `zq${randomBytes(9).toString('hex')}`; // invented, unique per run
+    const dataDir = tmp();
+    const lines = [];
+    const on = { voice: true, dictation: false };
+    const flags = { isOn: (id) => (id === VOICE_FLAG ? on.voice : id === VOICE_DICTATION_FLAG ? on.dictation : false) };
+    // stallTracer with a 1 ms threshold: it writes its own file in the data dir, so it is part of what gets searched
+    const svc = await start({ dataDir, mock: true, chatIntervalMs: 3_600_000, systemPipe: false, out: (l) => lines.push(l), voice: { flags, syncMs: 20 }, counters: false, liveMarkers: false, stallTracer: { thresholdMs: 1, tickMs: 5 } });
+    const mock = svc.mockStreamerbot;
+    const bridge = createOverlayBridge();
+    const frames = [];
+    bridge.addClient({ closed: false, socket: { writableLength: 0 }, send: (t) => frames.push(t), close() {}, onClose() {}, onText() {} }, 'display');
+    bridge.attach(svc.core.bus);
+    const sse = await openSse({ port: svc.port, token: svc.tokens.api });
+    const events = [];
+    svc.core.bus.subscribe({ name: 'collect', handler: (e) => { events.push(JSON.stringify(e)); } });
+    const subscribed = (t) => mock.subscriptions().flat().includes(`SpeechToText.${t}`);
+    const status = async () => (await rpc({ port: svc.port }, svc.tokens.api, 'core.status', {}));
+    let outputsAll = '';
+    try {
+      await waitFor(() => subscribed('Command'), 5000, 'subscribed');
+      assert.equal(subscribed('Dictation'), false, 'Dictation is not subscribed by default');
+      // matching command; the same marker as dictation reaches nobody (no subscription), so no callout and no trace
+      assert.equal(mock.emit(stt(`um let's play some domination ${marker} right now`, 'Command')), 1);
+      assert.equal(mock.emit(stt(`${marker} kill`, 'Dictation')), 0, 'nobody listens to Dictation');
+      assert.equal(mock.emit(stt(`${marker} nothing to see here`, 'Command')), 1);
+      await waitFor(() => events.some((e) => e.includes('voice.callout')), 5000, 'callout');
+      await waitFor(() => sse.frames.some((f) => f.event === 'voice.callout'), 5000, 'sse callout');
+      await waitFor(() => frames.some((f) => f.includes('"type":"voice"')), 5000, 'overlay frame');
+      assert.ok(frames.some((f) => f.includes('"word":"DOMINATION"')), 'the overlay got the matched word');
+      // Dictation switched on: subscribed within a tick; then it can fire
+      on.dictation = true;
+      await waitFor(() => subscribed('Dictation'), 5000, 'dictation subscribed');
+      assert.equal(mock.emit(stt(`${marker} kill`, 'Dictation')), 1);
+      await waitFor(() => events.filter((e) => e.includes('voice.callout')).length >= 2, 5000, 'dictation callout');
+      // switch off: unsubscribed, nothing arrives, nothing is counted
+      on.voice = false;
+      await waitFor(() => !subscribed('Command') && !subscribed('Dictation'), 5000, 'unsubscribed');
+      const heardOff = (await status()).result.voice;
+      assert.equal(mock.emit(stt(`${marker} domination`, 'Command')), 0);
+      assert.equal(mock.emit(stt(`${marker} domination`, 'Dictation')), 0);
+      await new Promise((r) => setTimeout(r, 80));
+      const after = (await status()).result.voice;
+      assert.deepEqual(after, heardOff, 'switch off: counts and timing unchanged');
+      assert.equal(after.on, false);
+      const words = events.filter((e) => e.includes('voice.callout')).map((e) => JSON.parse(e).word);
+      assert.deepEqual(words.sort(), ['DOMINATION', 'KILL']);
+      const st = await status();
+      assert.ok(st.result?.voice?.heard >= 3, `status carries counts: ${JSON.stringify(st.result?.voice)}`);
+      await svc.core.audit.flush();
+      outputsAll = [lines.join('\n'), events.join('\n'), frames.join('\n'), JSON.stringify(sse.frames), JSON.stringify(sse.comments), JSON.stringify(st.json), JSON.stringify(svc.core.stats())].join('\n');
+      assert.equal(outputsAll.includes(marker), false, 'the marker is in an output');
+      // the data dir, searched while the services still run (the -wal and -shm files are there), and again after stop
+      assert.ok(walk(dataDir).length > 0, 'the services wrote files (audit database at least)');
+      assert.deepEqual(findMarker(dataDir, marker), [], 'the marker is in a file while running');
+    } finally { sse.close(); await svc.stop(); }
+    assert.deepEqual(findMarker(dataDir, marker), [], 'the marker is in a file after stop');
+    bridge.closeAll();
+  });
+
+  test(`switch off from the start (${rigName}): no subscription, no counters, no timing, no files`, async () => {
+    const marker = `zq${randomBytes(9).toString('hex')}`;
+    const dataDir = tmp();
+    const flags = { isOn: () => false };
+    const svc = await start({ dataDir, mock: true, chatIntervalMs: 3_600_000, systemPipe: false, out: () => {}, voice: { flags, syncMs: 20 }, counters: false, liveMarkers: false });
+    try {
+      await waitFor(() => svc.mockStreamerbot.clientCount() === 1 && svc.mockStreamerbot.subscriptions().flat().length > 0, 5000, 'connected');
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(svc.mockStreamerbot.subscriptions().flat().some((n) => n.startsWith('SpeechToText')), false, 'no speech subscription while off');
+      assert.equal(svc.mockStreamerbot.emit(stt(`${marker} domination`, 'Command')), 0);
+      assert.equal(svc.mockStreamerbot.emit(stt(`${marker} domination`, 'Dictation')), 0);
+      const v = (await rpc({ port: svc.port }, svc.tokens.api, 'core.status', {})).result.voice;
+      assert.deepEqual(v, { heard: 0, matched: 0, fired: 0, cooldown: 0, lowConfidence: 0, failed: 0, lastHeardAt: null, on: false });
+      await svc.core.audit.flush();
+      assert.deepEqual(findMarker(dataDir, marker), []);
+    } finally { await svc.stop(); }
+    assert.deepEqual(findMarker(dataDir, marker), []);
+  });
+}
+
+test('control: the same file search finds chat text, which the services DO keep, so it can see', async () => {
+  const marker = `zq${randomBytes(9).toString('hex')}`;
   const dir2 = tmp();
   const s2 = await startService({ dataDir: dir2, noStreamerbot: true, systemPipe: false, counters: false, liveMarkers: false });
   try {
     s2.core.ingest({ kind: 'chat.message', platform: 'twitch', source: 'mock', platformMessageId: 'c1', user: { platformUserId: 'u1', displayName: 'Viewer1', roles: ['viewer'] }, text: `control ${marker}` });
     await s2.core.audit.flush();
   } finally { await s2.stop(); }
-  assert.ok(walk(dir2).some((f) => readFileSync(f).includes(needle)), 'control: chat text is found in the audit files, so the search works');
-  bridge.closeAll();
+  assert.deepEqual(findMarker(dir2, marker).length > 0, true);
+});
+
+test('overlay layer queries never carry Streamer.bot connection parameters (D489)', () => {
+  assert.equal(stripBotParams('streamerbot=1&sbHost=127.0.0.1&sbPort=8093&sbPath=/&hold=2500'), 'hold=2500');
+  assert.equal(stripBotParams('?SBPORT=8093&color=red&sources=streamerbot&top=0'), 'color=red&top=0');
+  assert.equal(stripBotParams('sb%48ost=evil&x=1'), 'x=1');
+  assert.equal(stripBotParams(''), '');
+  assert.equal(stripBotParams(undefined), '');
 });

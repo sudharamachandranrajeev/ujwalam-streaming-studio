@@ -9,12 +9,16 @@
 //     event. The overlay then shows that word; it never receives the sentence.
 //   - stats() holds numbers and a timestamp only (heard, matched, ...), so a status call cannot leak speech.
 // A switch (flag `voice-callout`, Settings > Chat > Voice callouts, on by default) is read on every event; off = the
-// speech is dropped unmatched.
+// connector is not even subscribed to speech (wanted() is empty) and a stray event is dropped before anything is
+// counted or timed. Dictation needs its own switch (voice-callout-dictation, off by default).
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const VOICE_FLAG = 'voice-callout';
+/** D489 review: Dictation is a separate opt-in (off by default). Speaker.bot reading viewer chat aloud can reach the mic, and
+ *  Dictation hears everything said, so viewers could trigger callouts with one-word phrases. Command events only otherwise. */
+export const VOICE_DICTATION_FLAG = 'voice-callout-dictation';
 export const DEFAULT_WORDS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'voice-callouts.json');
 const MODES = ['command', 'dictation'];
 const WORD_RE = /^[A-Z0-9][A-Z0-9 '-]{0,31}$/;
@@ -40,15 +44,19 @@ export function parseVoiceWords(j) {
 export const loadVoiceWords = (file = DEFAULT_WORDS_FILE) => parseVoiceWords(JSON.parse(readFileSync(file, 'utf8')));
 
 /**
- * opts: { config: parseVoiceWords(...), enabled(): boolean, onCallout(word): void, now?: () => ms }
+ * opts: { config: parseVoiceWords(...), enabled(): boolean, dictation?(): boolean, onCallout(word): void, now?: () => ms }
+ * wanted(): the SpeechToText event types the connector should be subscribed to right now ([] while the switch is off).
  * handle(type, data): type 'Command' | 'Dictation', data = the Streamer.bot payload ({ text, confidence }). Returns nothing.
  */
 export function createVoiceCallout(opts) {
   const { words, modes, cooldownMs, minConfidence } = opts.config;
   const enabled = typeof opts.enabled === 'function' ? opts.enabled : () => false;
+  const dictation = typeof opts.dictation === 'function' ? opts.dictation : () => false;
+  const safe = (f) => { try { return f() === true; } catch { return false; } };
+  const wanted = () => (!safe(enabled) ? [] : modes.includes('dictation') && safe(dictation) ? ['Command', 'Dictation'] : ['Command']);
   const now = opts.now ?? Date.now;
   const lastAt = new Map();
-  const counts = { heard: 0, matched: 0, fired: 0, off: 0, cooldown: 0, lowConfidence: 0, wrongMode: 0, failed: 0 };
+  const counts = { heard: 0, matched: 0, fired: 0, cooldown: 0, lowConfidence: 0, failed: 0 };
   let lastHeardAt = null;
 
   function match(text) {
@@ -64,11 +72,10 @@ export function createVoiceCallout(opts) {
   }
 
   function handle(type, data) {
+    // Not wanted (switch off, or Dictation without its switch): nothing is recorded, not even that something was said.
+    if (!wanted().includes(type === 'Dictation' ? 'Dictation' : 'Command')) return;
     counts.heard++;
     lastHeardAt = now();
-    if (!enabled()) { counts.off++; return; }
-    const mode = type === 'Dictation' ? 'dictation' : 'command';
-    if (!modes.includes(mode)) { counts.wrongMode++; return; }
     const d = data && typeof data === 'object' ? data : {};
     if (minConfidence > 0 && typeof d.confidence === 'number' && d.confidence < minConfidence) { counts.lowConfidence++; return; }
     const word = typeof d.text === 'string' ? match(d.text) : null; // d.text goes no further than this line
@@ -80,7 +87,7 @@ export function createVoiceCallout(opts) {
     try { opts.onCallout(word); counts.fired++; } catch { counts.failed++; }
   }
 
-  return { handle, stats: () => ({ ...counts, lastHeardAt, on: (() => { try { return enabled() === true; } catch { return false; } })() }) };
+  return { handle, wanted, stats: () => ({ ...counts, lastHeardAt, on: safe(enabled) }) };
 }
 
 /**
@@ -93,6 +100,7 @@ export function buildVoiceCallout({ core, flags, file = DEFAULT_WORDS_FILE, log 
   return createVoiceCallout({
     config,
     enabled: () => { try { return flags?.isOn(VOICE_FLAG) === true; } catch { return false; } },
+    dictation: () => { try { return flags?.isOn(VOICE_DICTATION_FLAG) === true; } catch { return false; } },
     onCallout: (word) => { core.ingest({ kind: 'voice.callout', platform: 'local', source: 'streamerbot', word }); },
   });
 }

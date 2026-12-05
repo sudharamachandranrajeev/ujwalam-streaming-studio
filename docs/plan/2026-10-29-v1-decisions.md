@@ -4356,3 +4356,18 @@ Approved by the user on 2026-12-05 (memory only, no chat record). Evidence: `doc
 - UNVERIFIED: that `Dictation` is the exact Streamer.bot event name (`Command` is from the docs page the legacy source
   cites); the payload fields `text` and `confidence` and the confidence scale; where Speech To Text sits in Streamer.bot's
   menus; the callout on a real stream. No real SpeechToText payload has been seen by this project.
+
+### D489 review fixes (independent privacy review of c2cf2eb9, 2026-12-05)
+
+- The SpeechToText subscription now follows the switch. The connector subscribes only to the types the matcher wants
+  (`voice.wanted()`), checks every second, and sends `Subscribe` / `UnSubscribe` when the switch flips. With the switch off
+  Streamer.bot sends no speech, and a stray event is dropped before anything is counted or timed (`heard`, `lastHeardAt`
+  stay unchanged; the `off` and `wrongMode` counters are gone). The swappable service follows the active core only.
+- Speaker.bot can read viewer chat aloud and the speech-to-text mic can hear it, so a viewer could trigger a one-word
+  callout. Default is Command events only. Dictation is a separate Settings switch, off by default: flag
+  `voice-callout-dictation`, "Also listen to everything you say (chat read aloud by Speaker.bot may trigger callouts)".
+- A layer's query never carries `sbHost`, `sbPort`, `sbPath`, `streamerbot`, `sources` (`stripBotParams` in
+  `app/host/lib/project.mjs`), so no overlay page opens its own Streamer.bot socket and receives raw speech.
+- The no-persistence test now covers `startService` and `startSwappableService`, the switch off from the start, a switch
+  flipped on and off while running, Dictation off and on, and searches the data dir (including -wal and -shm) while the
+  services run and after stop.

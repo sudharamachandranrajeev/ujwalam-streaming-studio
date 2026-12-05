@@ -47,3 +47,10 @@ the control run (a chat line with the same marker) is found in the audit files, 
   the new QML card (not built).
 - Callouts are not charged to the effects budget (no `voice-callout` effect in `data/effects/guards.json`); they are rare
   and driven by the streamer's own voice.
+
+## Review fixes (2026-12-05)
+
+See D489 review fixes in `docs/plan/2026-10-29-v1-decisions.md`. Tests: `tests/voice-callout.test.mjs` 12 pass (both services,
+switch off, flipped live, Dictation off and on, data dir searched while running and after stop, query stripping). Related
+suites (event-core model, streamerbot, overlay-server, feature-settings, readiness, service-swap, API, SSE, project): 485 of 485 pass.
+UNVERIFIED: Streamer.bot's real answer to `UnSubscribe` for `SpeechToText` (the mock answers ok); the QML card (built by the commit hook only).

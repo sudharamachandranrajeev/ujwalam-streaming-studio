@@ -122,12 +122,14 @@ export async function startSwappableService(opts = {}) {
       getPassword = credentialProvider(opts.credential ?? DEFAULT_TARGET);
     }
   }
+  // A standby core buffers what it ingests and replays it later: a callout must not wait for that, so voice follows the active core only.
+  const activeOnly = (flags) => ({ isOn: (id) => state === 'active' && flags.isOn(id) });
   const startIngest = () => {
     if (opts.noStreamerbot === true) return;
     let recorder = null;
     if (!opts.noFixtures && !opts.mock) { try { recorder = createFixtureRecorder({ dir: dataDir }); } catch { recorder = null; } }
-    try { voice = opts.voice === false ? null : buildVoiceCallout({ core: facade, flags: opts.voice?.flags ?? createFlags({ dataDir }), log: out }); } catch (e) { out(`[serve] warn: voice callouts off (${String(e?.message ?? 'error').slice(0, 80)})`); voice = null; }
-    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, onNote: readerNoteLogger(out, url) });
+    try { voice = opts.voice === false ? null : buildVoiceCallout({ core: facade, flags: activeOnly(opts.voice?.flags ?? createFlags({ dataDir })), log: out }); } catch (e) { out(`[serve] warn: voice callouts off (${String(e?.message ?? 'error').slice(0, 80)})`); voice = null; }
+    sb = createStreamerbotConnector({ core: facade, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, voiceSyncMs: opts.voice?.syncMs, onNote: readerNoteLogger(out, url) });
     sb.start();
   };
 

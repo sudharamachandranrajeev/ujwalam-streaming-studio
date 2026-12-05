@@ -2,6 +2,7 @@
   "version": 1,
   "source": "D489: the game-mode words of the legacy voice-callout overlay (words.js), written here as data. Edit to add a word; no code change.",
   "modes": ["command", "dictation"],
+  "_modes": "Dictation is only listened to while the separate switch voice-callout-dictation is on (off by default)",
   "cooldownMs": 1500,
   "minConfidence": 0,
   "words": [

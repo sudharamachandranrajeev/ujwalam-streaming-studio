@@ -108,7 +108,11 @@ export function createStreamerbotConnector(opts) {
   const sendEnabled = opts.sendEnabled === true;
   const allowMockSend = opts.allowMockSend === true;
   const voice = opts.voice && typeof opts.voice.handle === 'function' ? opts.voice : null;
-  const events = subscribeEvents(undefined, { speech: voice !== null });
+  const voiceWanted = () => { try { return voice && typeof voice.wanted === 'function' ? voice.wanted() : []; } catch { return []; } };
+  const voiceSyncMs = opts.voiceSyncMs ?? 1000;
+  let speechTypes = []; // SpeechToText types subscribed on the current socket (D489: only while the switch wants them)
+  let speechBusy = false;
+  let voiceTimer = null;
 
   let ws = null;
   let state = 'idle'; // idle | connecting | authenticating | subscribing | connected | waiting | auth-failed | stopped
@@ -207,6 +211,28 @@ export function createStreamerbotConnector(opts) {
     if (m.event && typeof m.event === 'object') handleEvent(m);
   }
 
+  // D489: follow the Settings switches. Subscribe to the speech types that are wanted now and UnSubscribe from the rest, so
+  // with the switch off Streamer.bot sends no speech at all. Read-only requests (Subscribe / UnSubscribe).
+  async function syncSpeech() {
+    voiceTimer = null;
+    if (stopped || !voice) return;
+    const sock = ws;
+    try {
+      if (sock && state === 'connected' && !speechBusy) {
+        const want = voiceWanted();
+        const add = want.filter((t) => !speechTypes.includes(t));
+        const drop = speechTypes.filter((t) => !want.includes(t));
+        speechBusy = true;
+        try {
+          if (drop.length) { const r = await request(sock, { request: 'UnSubscribe', id: nid('unsub'), events: { SpeechToText: drop } }, authTimeoutMs); if (r.status === 'ok' && ws === sock) speechTypes = speechTypes.filter((t) => !drop.includes(t)); }
+          if (add.length) { const r = await request(sock, { request: 'Subscribe', id: nid('sub'), events: { SpeechToText: add } }, authTimeoutMs); if (r.status === 'ok' && ws === sock) speechTypes = [...speechTypes, ...add]; }
+        } catch { /* a closed socket or a timeout: the next tick tries again */ } finally { speechBusy = false; }
+      }
+    } finally {
+      if (!stopped && voice && ws === sock && sock) voiceTimer = setTimer(syncSpeech, voiceSyncMs);
+    }
+  }
+
   async function onHello(sock, hello) {
     clearTimer(helloTimer);
     serverIsMock = hello.info?.name === MOCK_MARKER;
@@ -236,11 +262,15 @@ export function createStreamerbotConnector(opts) {
       }
       state = 'subscribing';
       const id = nid('sub');
-      const res = await request(sock, { request: 'Subscribe', id, events }, authTimeoutMs);
+      const wantNow = voiceWanted();
+      const res = await request(sock, { request: 'Subscribe', id, events: subscribeEvents(undefined, { speech: wantNow }) }, authTimeoutMs);
       if (res.status !== 'ok') { onNote('warn', 'subscribe-refused'); sock.close(); return; }
       // The backoff resets only after the connection has stayed up for stableMs (E8-12).
       clearTimer(stableTimer);
       stableTimer = setTimer(() => { stableTimer = null; if (ws === sock && state === 'connected') attempt = 0; }, stableMs);
+      speechTypes = res.status === 'ok' ? wantNow : [];
+      clearTimer(voiceTimer);
+      if (voice) voiceTimer = setTimer(syncSpeech, voiceSyncMs);
       state = 'connected';
       connectedEmitted = true;
       unreachableNoted = false;
@@ -275,6 +305,7 @@ export function createStreamerbotConnector(opts) {
       ws = null;
       clearTimer(helloTimer);
       clearTimer(stableTimer); stableTimer = null;
+      clearTimer(voiceTimer); voiceTimer = null; speechTypes = [];
       failPending('closed');
       if (connectedEmitted) {
         connectedEmitted = false;
@@ -303,6 +334,7 @@ export function createStreamerbotConnector(opts) {
     if (retryTimer) { clearTimer(retryTimer); retryTimer = null; }
     clearTimer(helloTimer);
     clearTimer(stableTimer); stableTimer = null;
+    clearTimer(voiceTimer); voiceTimer = null; speechTypes = [];
     const sock = ws;
     ws = null; // detach first: the close handler of this socket is then ignored
     failPending('closed');

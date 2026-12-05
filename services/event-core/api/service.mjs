@@ -204,7 +204,7 @@ export async function startService(opts = {}) {
     let recorder = null;
     if (!opts.noFixtures && !opts.mock) { try { recorder = createFixtureRecorder({ dir: dataDir }); } catch { recorder = null; } }
     try { voice = opts.voice === false ? null : buildVoiceCallout({ core, flags: opts.voice?.flags ?? createFlags({ dataDir }), log: out }); } catch (e) { out(`[serve] warn: voice callouts off (${String(e?.message ?? 'error').slice(0, 80)})`); voice = null; }
-    sb = createStreamerbotConnector({ core, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, onNote: readerNoteLogger(out, url) });
+    sb = createStreamerbotConnector({ core, url, allowRemote: opts.allowRemote === true, getPassword, recorder, voice, voiceSyncMs: opts.voice?.syncMs, onNote: readerNoteLogger(out, url) });
     sb.start();
   }
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });

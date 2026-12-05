@@ -24,7 +24,7 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // D487 camera pops (Settings > Chat > Camera pops)
   'campop', 'campop-voice', 'campop-chat-message', 'campop-chat-burst', 'campop-random', 'campop-always-visible',
   // D489 voice callouts (Settings > Chat > Voice callouts)
-  'voice-callout',
+  'voice-callout', 'voice-callout-dictation',
   // D488 d: host priority while live or recording (Settings > Stream)
   'host-priority-live'];
 

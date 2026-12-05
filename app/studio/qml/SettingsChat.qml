@@ -457,6 +457,11 @@ Column {
             text: "Voice callouts"
             hint: "Voice callouts: uses what you say (from Streamer.bot) to show callouts. Your words are never saved."
         }
+        FeatureSwitch {
+            box: ch.box; fid: "voice-callout-dictation"
+            text: "Also listen to everything you say (chat read aloud by Speaker.bot may trigger callouts)"
+            hint: "Off: only your Streamer.bot speech commands trigger callouts. On: anything you say can, and so can chat that Speaker.bot reads aloud if your mic hears it."
+        }
         Quiet {
             objectName: "voiceCalloutHelp"
             text: "Voice callouts: uses what you say (from Streamer.bot) to show callouts. Your words are never saved. To use them, turn on Speech To Text in Streamer.bot and add your trigger words there."

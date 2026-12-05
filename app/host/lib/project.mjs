@@ -55,6 +55,20 @@ function overlayLayers(project) {
   return out;
 }
 
+/** D489: a layer's own query never carries a way to reach Streamer.bot directly (sbHost, sbPort, sbPath, sources,
+ *  streamerbot): a page that opened its own Streamer.bot socket could receive raw speech-to-text. feedQuery() appends the
+ *  bridge feed, which is the only socket a page gets. Everything else in the query is kept as it is. */
+export const BOT_QUERY_KEYS = Object.freeze(['sbhost', 'sbport', 'sbpath', 'streamerbot', 'sources', 'sbtoken', 'sbpassword']);
+export function stripBotParams(query) {
+  if (typeof query !== 'string' || !query) return '';
+  return query.replace(/^\?/, '').split('&').filter((pair) => {
+    if (!pair) return false;
+    let k = pair.split('=', 1)[0];
+    try { k = decodeURIComponent(k.replace(/\+/g, ' ')); } catch { /* keep the raw key */ }
+    return !BOT_QUERY_KEYS.includes(k.trim().toLowerCase());
+  }).join('&');
+}
+
 /** Page URLs for the project's overlay layers on the host's overlay server.
  *  ports: { staticPort, feedPort } (overlay.status). Returns { browserUrls: { layerId: url }, relayScope }. */
 export function overlayUrls(project, ports, { scopesFile = FEED_SCOPES_FILE } = {}) {
@@ -72,7 +86,8 @@ export function overlayUrls(project, ports, { scopesFile = FEED_SCOPES_FILE } = 
     const segs = ov.file.rel.split(/[\/]/);
     const scope = display.has(segs[0]) ? 'display' : 'effects';
     if (scope === 'display' || !relayScope) relayScope = scope;
-    const q = typeof l.source.query === 'string' && l.source.query ? l.source.query + '&' : '';
+    const cleaned = stripBotParams(l.source.query);
+    const q = cleaned ? cleaned + '&' : '';
     browserUrls[l.id] = `http://127.0.0.1:${staticPort}/overlays/${segs.map(encodeURIComponent).join('/')}?${q}${feedQuery(feedPort, scope, scope === 'effects' && Object.hasOwn(effectPages, segs[0]) ? effectPages[segs[0]] : '')}`;
   }
   return { browserUrls, relayScope };
