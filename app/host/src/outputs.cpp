@@ -104,6 +104,7 @@ struct Outputs::Sink {
 	bool want = false;        // the user asked for it to run (set only through set_want)
 	bool held = false;        // MU2: holds the Listen gate (scene_music::hold) while wanted
 	bool stop_pending = false; // went live after a stop request: the supervisor stops it
+	bool encoder_lost = false; // D485: went live with an encoder libobs never connected: force-stopped and retried
 	int attempts = 0;         // starts since configure
 	int fails = 0;            // consecutive failures (backoff exponent)
 	int retries = 0;          // retries since configure
@@ -513,10 +514,36 @@ static void wipe_sink_secrets(Outputs::Sink &s)
 		svc_wipe(static_cast<Svc *>(obs_obj_get_data(s.svc)));
 }
 
+// D485 review: "start" comes after libobs connected the output to its encoders (obs_output_begin_data_capture:
+// hook_data_capture, then signal_start). An encoder that is not active then was shut down between this output's
+// set-up (obs_output_initialize_encoders found it still running for another output) and its capture: the other output,
+// ending, was its last user. rtmp_output sets up its encoders at the start and begins capture only once connected
+// (0.5-3 s later), so a recording the user stops or a stream that drops meanwhile does this; settle_shared_encoders at
+// the start cannot see it coming. Such a sink would be live with no audio (the shared AAC) or no video (a shared rung),
+// and a recording would write nothing and never stop. So it is force-stopped (a graceful stop waits for packets that
+// never come) and started again through the retry path, where the encoder is set up anew.
+static std::string lost_encoder(obs_output_t *out)
+{
+	if (obs_encoder_t *v = obs_output_get_video_encoder(out); v && !obs_encoder_active(v))
+		return obs_encoder_get_name(v) ? obs_encoder_get_name(v) : "video";
+	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++)
+		if (obs_encoder_t *a = obs_output_get_audio_encoder(out, i); a && !obs_encoder_active(a))
+			return obs_encoder_get_name(a) ? obs_encoder_get_name(a) : "audio";
+	return "";
+}
+
 void Outputs::on_start(Sink &s)
 {
 	wipe_sink_secrets(s);
+	const std::string lost = lost_encoder(s.out);
 	std::lock_guard<std::mutex> l(m_);
+	if (!lost.empty()) {
+		s.encoder_lost = true;
+		s.stop_pending = true; // the supervisor force-stops it; on_stop sends it to the retry path
+		s.last_error = "encoder " + lost + " was shut down by another output as it started";
+		hlog::warn("sink %s started without encoder %s (another output let go of it meanwhile): restarting", s.id.c_str(),
+			   lost.c_str());
+	}
 	int64_t now = now_ms();
 	s.state = SinkState::Live;
 	sync_hold(s);
@@ -568,7 +595,24 @@ void Outputs::on_stop(Sink &s, int code, const char *err)
 	s.live_since_ms = 0;
 	s.last_change_ms = now;
 	s.stop_pending = false;
-	if (!s.want) {
+	const bool lost = s.encoder_lost; // D485 review: stopped by the supervisor because it started without an encoder
+	s.encoder_lost = false;
+	if (lost && s.want) {
+		// started again through the retry path (a recording too: its file is empty, nothing is hidden). Its clean
+		// track (which shares the lost AAC encoder) stops with it: it never records against another H file.
+		for (auto &c : sinks_) {
+			if (!c->clean || c->follow != s.id || !c->want)
+				continue;
+			set_want(*c, false);
+			if (c->state == SinkState::Live)
+				c->stop_pending = true;
+			c->last_change_ms = now;
+			clean_run_ = "stopped";
+			clean_run_reason_ = "the H recording it goes with lost an encoder at its start";
+		}
+		hlog::warn("sink %s stopped (started without an encoder): retrying", s.id.c_str());
+		schedule_retry_locked(s, now);
+	} else if (!s.want) {
 		s.state = SinkState::Stopped;
 		sync_hold(s);
 		if (s.clean && clean_run_ == "recording")
@@ -768,15 +812,29 @@ void Outputs::supervise()
 			Sink *s = find(id);
 			if (!s)
 				continue;
+			bool force = false;
 			{
 				std::lock_guard<std::mutex> l(m_);
 				if (!s->stop_pending)
 					continue;
 				s->stop_pending = false;
+				force = s->encoder_lost; // D485 review: a graceful stop would wait for packets that never come
 				s->state = SinkState::Stopping;
 				sync_hold(*s);
 			}
-			obs_output_stop(s->out);
+			if (!force) {
+				obs_output_stop(s->out);
+			} else {
+				obs_output_force_stop(s->out);
+				// rtmp_output ends on the force stop (its send thread wakes on stop_event). ffmpeg_muxer only marks
+				// itself stopping and ends at its next packet, and libobs's interleaver holds every packet until
+				// the lost encoder sends one: it would never end (and its release would wait forever at exit). So
+				// libobs's side of it is ended here; on_stop then sends the sink to the retry path. UNVERIFIED: the
+				// muxer's helper process of that start keeps its pipe until the next start or the host's exit.
+				const char *id = obs_output_get_id(s->out);
+				if (!id || strcmp(id, "rtmp_output") != 0)
+					obs_output_signal_stop(s->out, OBS_OUTPUT_ERROR);
+			}
 		}
 		for (auto &id : due_start) {
 			Sink *s = find(id);
@@ -902,10 +960,10 @@ bool output_uses(obs_output_t *o, obs_encoder_t *e)
 }
 } // namespace
 
-void Outputs::settle_shared_encoders(obs_output_t *out, const std::string &what)
+bool Outputs::settle_shared_encoders(obs_output_t *out, const std::string &what)
 {
 	if (!out)
-		return;
+		return true;
 	std::vector<obs_encoder_t *> encs;
 	if (obs_encoder_t *v = obs_output_get_video_encoder(out))
 		encs.push_back(v);
@@ -927,7 +985,8 @@ void Outputs::settle_shared_encoders(obs_output_t *out, const std::string &what)
 				for (auto &o : sinks_) {
 					if (!o->out || o->out == out || !output_uses(o->out, e) || !obs_output_active(o->out))
 						continue;
-					if (o->want && (o->state == SinkState::Starting || o->state == SinkState::Live) && !o->stop_pending)
+					if (o->want && (o->state == SinkState::Starting || o->state == SinkState::Live) && !o->stop_pending &&
+					    !o->encoder_lost)
 						kept = true;
 					else
 						ending = o->id;
@@ -945,9 +1004,9 @@ void Outputs::settle_shared_encoders(obs_output_t *out, const std::string &what)
 		if (by.empty())
 			break;
 		if (now_ms() - t0 >= kSettleMs) {
-			hlog::warn("%s start: %s still holds a shared encoder after %lld ms; starting anyway", what.c_str(),
-				   by.c_str(), (long long)kSettleMs);
-			return;
+			hlog::warn("%s start: %s still holds a shared encoder after %lld ms", what.c_str(), by.c_str(),
+				   (long long)kSettleMs);
+			return false; // the caller decides: a recording starts anyway, a stream is retried (start_sink)
 		}
 		waited_for = by;
 		Sleep(5);
@@ -955,6 +1014,7 @@ void Outputs::settle_shared_encoders(obs_output_t *out, const std::string &what)
 	if (!waited_for.empty())
 		hlog::info("%s start waited %lld ms for %s to let go of a shared encoder", what.c_str(),
 			   (long long)(now_ms() - t0), waited_for.c_str());
+	return true;
 }
 
 bool Outputs::any_sink_wanted() const // the on-air-only replay gate (replay.cpp)
@@ -1469,6 +1529,13 @@ json::Value Outputs::build(const json::Value &params)
 				type = "rtmp_output";
 				obs_data_set_int(os, "drop_threshold_ms", pol.drop_threshold_ms);
 				obs_data_set_int(os, "pframe_drop_threshold_ms", pol.pframe_drop_threshold_ms);
+				// D485 review: a graceful stop flushes what is buffered. The drop thresholds bound that buffer (libobs
+				// drops frames past them), so a flush on a working link needs at most about that long: 0.58 s on the
+				// loopback on 2026-12-05 with the 900 ms default. libobs's default is 30 s: a stalled stop ran that
+				// long, and every start sharing its encoders waited for it in settle_shared_encoders up to the 3 s cap,
+				// holding op_m_ (user clicks, supervisor retries). Now: the P-frame threshold rounded up, plus 2 s (3 s by
+				// default, up to 12 s with the 10 s maximum threshold).
+				obs_data_set_int(os, "max_shutdown_time_sec", (pol.pframe_drop_threshold_ms + 999) / 1000 + 2);
 			} else if (s.transport == "srt") {
 				type = "ffmpeg_mpegts_muxer";
 			} else {
@@ -1673,7 +1740,21 @@ void Outputs::start_sink(Sink &s)
 			return;
 		}
 	}
-	settle_shared_encoders(s.out, "sink " + s.id); // D485: never while a sibling still lets go of a shared encoder
+	// D485: never while a sibling still lets go of a shared encoder. Past the cap a stream goes to the retry path (the
+	// supervisor starts it again after the backoff; op_m_ is let go in between, so user clicks are not held up again);
+	// a recording starts anyway (its file begins with the user's click; on_start catches a lost encoder).
+	if (!settle_shared_encoders(s.out, "sink " + s.id) && s.kind == "stream") {
+		std::lock_guard<std::mutex> l(m_);
+		if (s.state == SinkState::Starting && s.want) {
+			s.last_error = "a shared encoder was still being released by another output";
+			schedule_retry_locked(s, now_ms());
+		} else if (s.state == SinkState::Starting) { // let go of meanwhile: never left in Starting
+			s.state = SinkState::Stopped;
+			sync_hold(s);
+			s.last_change_ms = now_ms();
+		}
+		return;
+	}
 	bool ok = obs_output_start(s.out); // MU2: the sink holds the Listen gate since it was wanted (set_want)
 	if (ok)
 		return;
@@ -1815,7 +1896,9 @@ json::Value Outputs::stop(const std::vector<std::string> &ids, const std::string
 			if (s->state == SinkState::Live) {
 				s->state = SinkState::Stopping;
 				sync_hold(*s);
-				call_stop = true;
+				// D485 review: one that started without an encoder is force-stopped by the supervisor (stop_pending
+				// is set); a graceful stop here would wait for packets that never come
+				call_stop = !s->encoder_lost;
 			} else if (s->state == SinkState::Retrying || s->state == SinkState::Idle) {
 				s->state = SinkState::Stopped;
 				sync_hold(*s);

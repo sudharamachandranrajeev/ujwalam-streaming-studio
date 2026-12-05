@@ -134,3 +134,68 @@ handler (text report, no minidump by design: no memory contents). Work folders w
   that trigger. The hang itself was not traced.
 - Behaviour on a real stream: the wait only adds time to a start that meets a sibling that is still ending, which is
   6-46 ms in these runs. Not tried on air.
+
+## Review fixes (independent Opus review of 07cbf017, same day)
+
+The review confirmed the root cause and found no deadlock. It raised these points, now fixed:
+
+- **HIGH: streams were not covered.** `rtmp_output` sets up its encoders at the start (rtmp-stream.c:1403) but connects
+  to them only after the server connect (`obs_output_begin_data_capture`, :1087), 0.5-3 s later. A recording the
+  user stops in that time, or a stream that drops, can be the encoders' last user and shut them down. The stream then
+  went live with no audio (shared AAC) or no video (a shared rung). The same gap exists, a few ms wide, inside an
+  `ffmpeg_muxer` start.
+  Fix: `on_start` (libobs sends "start" after `hook_data_capture`) checks each of the sink's encoders with
+  `obs_encoder_active`. If one is inactive, the sink is marked `encoder_lost` and `stop_pending`, and a warning is
+  logged (`sink st started without encoder ujw:enc:rh ...: restarting`). The supervisor force-stops it; a graceful
+  stop would wait for packets that never come. For a non-rtmp output it also calls `obs_output_signal_stop`, since
+  `ffmpeg_muxer` ends only at its next packet. `on_stop` sends the sink to the normal retry path (a recording too, and
+  its clean track stops with it). A user stop of such a sink leaves the force stop to the supervisor.
+- **MEDIUM: the 3 s cap was held under `op_m_`.** A stream whose shared encoder is still held by an ending output after
+  3 s now goes to the retry path instead of starting; `op_m_` is let go in between. A recording still starts anyway.
+  Streams now get `max_shutdown_time_sec` = P-frame drop threshold rounded up + 2 s: 3 s by default, 12 s at the
+  10 s maximum, instead of libobs's 30 s. Reason: the drop thresholds bound the send buffer, and a normal graceful
+  flush on the loopback took 0.58 s (3 runs, 2026-12-05, from the stop request to "sink st stopped").
+- **LOW:** a replay buffer whose `stopped` flag is set no longer counts as an output that keeps running.
+- **LOW: test robustness.** The test no longer requires a start that waited (a fast machine may never meet the
+  window). It asserts the invariant instead: at least 2 AAC encoder set-ups per cycle (a new one before each restart),
+  every restarted H file has audio and video, every stop completes within 15 s, and the host exits 0.
+- New second test in the same file: a node loopback proxy holds the stream's RTMP handshake for 2.5 s, each connection
+  going to its own ffmpeg listener. The recording that shares `rh` and the AAC encoder stops and ends during the
+  connect. The stream must be restarted and its second connection must carry audio and video.
+
+### Results (rebuilt host, targeted tests, BelowNormal)
+
+- The new stream test **fails without the fix**. By mistake, 4 runs used a host built from the 07cbf017 sources
+  (restored files kept an older time stamp, so the build did not recompile them). In all 4, the stream went live
+  with both encoders already shut down (the test's status timeline: `rh=false aac=false` from 0.8-1.1 s after the
+  recording's stop, the stream live at 2.5 s). It then sat live with "Total frames output: 0" for over 20 s, and its
+  stop needed the 5 s force at exit. That is the review's HIGH case, reproduced.
+- With the fixed host (sources touched, rebuilt, the warning text checked in the exe), no extra load:
+  stream test alone 2 of 2 pass. Timeline: encoders off at 0.8-1.1 s, the stream `retrying` at 2.5 s, `starting`
+  again at 3.3 s. Host log: `sink st started without encoder ujw:enc:rh (another output let go of it meanwhile):
+  restarting`, `sink st stopped (started without an encoder): retrying`, `sink st retry 1 in 880 ms`,
+  `sink st live (attempt 2)`. The second connection probes as audio,video.
+- Both tests, 3 busy threads (the load of runs 1-3): 2 of 2 pass. Restart test: 13 of 20 H starts waited 84-188 ms
+  for rec-v; 40 AAC set-ups (2 per cycle); 0 starts found an encoder gone.
+- `host-clean-gameplay`: 14 of 14. `host-stream-recovery`, `host-replay-onair`, `host-output-toggle`: 7 of 7.
+- In every host log of these runs: 3 lost-encoder restarts (the stream tests), no settle cap reached, no "did not
+  stop in 5000 ms".
+
+### Open finding (not fixed, cause UNVERIFIED)
+
+With 6 busy threads (twice the load above), the restart test fails on both the 07cbf017 build and the review build.
+After rec-h stops while rec-v records, rec-h's output stays active for more than 15 s ("timed out waiting for H
+ended", cycles 1-3). Before that, rec-h's own rung encoder took 0.9-2.4 s to tear down; without load it takes 45-270
+ms. rec-v kept encoding meanwhile: it stopped within 0.8 s when asked. Where rec-h's end-capture thread waits (the
+NVENC teardown, or `stop_gpu_encode` waiting for the GPU encode thread) was not traced; no debugger is installed. It is
+not caused by D485. Live it would mean: under a very heavy CPU load, an H recording could take a long time to end, and
+a new H start would wait the 3 s cap and then start anyway.
+
+### UNVERIFIED (review fixes)
+
+- The recording path of the lost-encoder restart (force stop plus `obs_output_signal_stop` on an `ffmpeg_muxer`). The
+  tests met it only for a stream; a recording start now waits in `settle_shared_encoders` first, so its gap is a few ms.
+  The muxer's helper process from that start keeps its pipe until the next start or the host's exit.
+- The 3 s `max_shutdown_time_sec` on a real platform link: measured only on the loopback (0.58 s flush).
+- The stream-retry path when the settle cap runs out: no test reaches the cap.
+- A case the check cannot see: an encoder kept active by another output while this output's callback was never added.

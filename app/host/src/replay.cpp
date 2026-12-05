@@ -289,9 +289,13 @@ std::vector<obs_output_t *> Outputs::replay_outputs() const
 {
 	std::vector<obs_output_t *> v;
 	std::lock_guard<std::mutex> l(rp_m_);
-	for (auto &r : replays_)
-		if (r->out)
+	for (auto &r : replays_) {
+		if (!r->out)
+			continue;
+		std::lock_guard<std::mutex> rl(r->m);
+		if (!r->stopped) // D485 review: one libobs stopped on its own is ending, not a holder that keeps running
 			v.push_back(r->out);
+	}
 	return v;
 }
 

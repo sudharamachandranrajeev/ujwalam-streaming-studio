@@ -4140,4 +4140,25 @@ is capped at 3 s; after that the start goes ahead as before, with a warning. In 
 
 The test harness now puts the host's crash report into the exit-code failure message, so the CI log shows the stack.
 
+Review (independent Opus, same day) found the wait at the start does not cover streams. A stream sets up its encoders
+when it starts but connects to them only after the server connect, 0.5-3 s later. A recording that the user stops in
+that time, or a stream that drops, can be the encoders' last user and shut them down. The stream would then go live
+with no audio, or no video on a shared rung (Twitch/Kick). Changes:
+
+- When a sink goes live, the host checks that each of its encoders is running. If one is not, the sink is force-stopped
+  and started again through the normal retry path, where the encoder is set up anew. This also catches the ms gap inside
+  a recording's start. A recording whose AAC encoder is gone is ended on libobs's side too (a force stop alone never
+  ends it).
+- The 3 s cap: a stream that is still blocked after it goes to the retry path instead of starting (the lock is let go
+  in between). A recording still starts anyway.
+- Streams now get a stop time limit (`max_shutdown_time_sec`) of the P-frame drop threshold rounded up plus 2 s: 3 s by
+  default, instead of libobs's 30 s. A normal flush took 0.58 s on the loopback.
+- A replay buffer that libobs already stopped no longer counts as an output that keeps running.
+- The test asserts the invariant (the AAC encoder set up anew before each restart) rather than a wait. A second test
+  holds a stream's connect for 2.5 s with a loopback proxy while the recording it shares encoders with stops. On the
+  old code that stream went live with 0 frames; now it restarts and carries audio and video.
+
+Open (not D485, cause not traced): at twice the CPU load used here, an H recording's encoder teardown can take more
+than 15 s, on the old code too. See the evidence file.
+
 New test: `app/host/tests/host-shared-encoder-restart.test.mjs`. Evidence: `docs/evidence/2026-12-05-host-crash-ci.md`.
