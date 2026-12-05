@@ -119,3 +119,7 @@ Rebuild after the fixes (off air, below-normal priority, the Inno compile ended 
 - A half-done import is finished only by a Setup run on the same install folder.
 - No "Check for updates" option (the app has no setting to turn it off) and no Settings > Apps "Modify" (it would need
   the 400 MB setup kept in the install folder).
+
+## 2026-12-05: Sandbox on the rebuilt 1.0.5 (after the review fixes)
+
+`node tools/package/sandbox/inno-check.mjs --new out\dist\Ujwalam-Setup-1.0.5.exe --plus1 <scratch>\innotest105\Ujwalam-Setup-1.0.5+1-test.exe --plus1-version 1.0.5+1` (prev/old from `<scratch>\sandbox-setups`): all 16 scenarios PASS in 22.6 min (a-install, e-outside-writes, a-first-start, d1-uninstall-keep, r-reinstall-kept-data, m-migrate-103, b-old-install, f-old-updater-args, b-wizard-move-settings, g-studio-update, c-upgrade-running, d2-uninstall-delete, i-fresh-copy-move, j-fresh-copy-copy, k-repair, l-startup-uninstall-groups). Results: `<scratch>\sandbox-inno-2026-12-05T01-15-13\results.json`. Still UNVERIFIED: the wizard pages by eye (layout, notes, dark mode), and a real upgrade of the user's install.
