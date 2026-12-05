@@ -246,11 +246,11 @@ export function createYoutubeEvents(opts = {}) {
   }
 
   // The channel's streams (liveStreams.list mine, up to 4 pages; 1 unit a page). Held in memory by the caller only.
-  async function listStreams() {
+  async function listStreams(parts = 'id,cdn') {
     let pageToken = null;
     const streams = [];
     for (let page = 0; page < 4; page++) {
-      const data = await call(`${ep.youtubeApi}/liveStreams?part=id,cdn&mine=true&maxResults=50${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
+      const data = await call(`${ep.youtubeApi}/liveStreams?part=${parts}&mine=true&maxResults=50${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
       for (const s of Array.isArray(data?.items) ? data.items : []) streams.push(s);
       pageToken = typeof data?.nextPageToken === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(data.nextPageToken) ? data.nextPageToken : null;
       if (!pageToken) break;
@@ -286,6 +286,31 @@ export function createYoutubeEvents(opts = {}) {
     if (!refs.length) return out;
     const streams = await listStreams();
     for (const r of refs) { const m = await matchKey(streams, r); out.set(r, m.id ?? null); }
+    streams.length = 0;
+    return out;
+  }
+
+  /**
+   * D486 preset checks, read-only (1 unit for the streams, 2 for the upcoming and active events): per key name, the
+   * YouTube stream whose key it is and the event bound to it. keyRef -> { found: false, error } | { found: true,
+   * streamStatus, health, resolution, frameRate, broadcast: { lifeCycle } | null }. The key never leaves (matchKey).
+   */
+  async function keyStreamInfo(keyRefs) {
+    const refs = [...new Set((Array.isArray(keyRefs) ? keyRefs : []).filter((r) => typeof r === 'string' && STREAM_REF_RE.test(r)))];
+    const out = new Map();
+    if (!refs.length) return out;
+    const streams = await listStreams('id,cdn,status');
+    const word = (v) => (typeof v === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(v) ? v : null);
+    let bound = null;
+    for (const r of refs) {
+      const m = await matchKey(streams, r);
+      if (!m.id) { out.set(r, { found: false, error: m.error }); continue; }
+      const st = streams.find((x) => x.id === m.id);
+      bound ??= await Promise.all([listByStatus('upcoming'), listByStatus('active')]).then(([u, a]) => [...a, ...u]).catch(() => []);
+      const b = bound.find((x) => x.boundStreamId === m.id);
+      out.set(r, { found: true, streamStatus: word(st?.status?.streamStatus), health: word(st?.status?.healthStatus?.status),
+        resolution: word(st?.cdn?.resolution), frameRate: word(st?.cdn?.frameRate), broadcast: b ? { lifeCycle: b.lifeCycle } : null });
+    }
     streams.length = 0;
     return out;
   }
@@ -540,5 +565,5 @@ export function createYoutubeEvents(opts = {}) {
     try { await call(`${ep.youtubeApi}/liveBroadcasts?id=${encodeURIComponent(broadcastId)}`, { method: 'DELETE', okStatus: [200, 204] }); return true; } catch { return false; }
   }
 
-  return { listTemplates, knownTemplate, findStreamId, streamIdsFor, chooserLists, broadcastText, resolveLast, bindExisting, createFromFields, createEvent, deleteEvent };
+  return { listTemplates, knownTemplate, findStreamId, streamIdsFor, keyStreamInfo, chooserLists, broadcastText, resolveLast, bindExisting, createFromFields, createEvent, deleteEvent };
 }

@@ -16,7 +16,10 @@
   "qualityPresets": [
     { "id": "quality", "label": "Best quality (slowest)", "nvenc": "p7", "x264": "medium" },
     { "id": "balanced", "label": "Balanced", "nvenc": "p5", "x264": "veryfast" },
-    { "id": "performance", "label": "Fastest (least GPU and CPU)", "nvenc": "p3", "x264": "superfast" }
+    { "id": "performance", "label": "Fastest (least GPU and CPU)", "nvenc": "p3", "x264": "superfast" },
+    { "id": "steady", "label": "Steady stream (preset Performance 1080p)", "nvenc": "p4", "x264": "veryfast",
+      "nvencOptions": { "tune": "hq", "bf": 2, "lookahead": false, "psychoVisual": false },
+      "$comment": "D486: the encoder settings of the Performance 1080p stream preset (data/stream/stream-presets.json). nvencOptions go on every NVENC rung of the plan next to the preset and one pass (D454). psychoVisual false = OBS Psycho Visual Tuning off (obs-nvenc adaptive_quantization): less GPU work per frame." }
   ],
   "reencodeRung": {
     "$comment": "D470 (render lag 2026-11-30): encoder settings of the re-encoder rung of an output with its own video size and bitrate whose platform is in platforms (Twitch and Kick). They replace the quality preset's settings for that rung only; the YouTube H and V rungs keep the chosen quality preset. Expected effect UNVERIFIED until the one-hour loopback run (docs/evidence/2026-12-01-render-lag-fixes.md).",

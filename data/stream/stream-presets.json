@@ -1,0 +1,32 @@
+{
+  "$comment": "D486 (user, 2026-12-05): stream presets for Settings > Stream > Preset. Data, not code: a preset sets the stream setup's video values (services/studio-ui/stream-presets.mjs applyPreset); every value still goes through the setup checks and services/outputs/validate.mjs against data/platforms/*.json (tests/stream-presets.test.mjs proves no error-severity finding). Loading one changes nothing while live (live-lock) and only on the user's click (D332). sharedH: every landscape output (YouTube H, Twitch, Kick, Facebook) uses the one main H rung (no own size or bitrate). Instagram keeps its own add-on rung (data/outputs/addons/instagram-live.json, 720x1280 at 30 fps, 4000 kbps) because its limits (data/platforms/instagram.json) are below the portrait rung's.",
+  "presets": [
+    {
+      "id": "performance-1080p",
+      "label": "Performance 1080p",
+      "explain": "One 1080p 60 fps stream at 6 Mbps goes to YouTube, Twitch, Kick and Facebook together. The vertical stream gets its own 1080x1920 at 7.5 Mbps, Instagram its own 720x1280 at 30 fps.",
+      "cost": "Lightest on the graphics card: three video encoders in all, faster encoder settings. YouTube gets less detail than its own 1080p bitrate (17 Mbps) would give.",
+      "canvasMode": "multi",
+      "sharedH": true,
+      "video": { "fps": 60, "output": "1080p", "hardware": true, "bitrateKbps": 6000, "portraitBitrateKbps": 7500, "quality": "steady", "audioKbps": 160, "portraitOutput": "1080x1920" },
+      "sources": {
+        "1920x1080": "the smallest maximum of the four landscape platforms: data/platforms/twitch.json, kick.json and facebook.json maxWidth/maxHeight 1920x1080; youtube.json allows 3840x2160",
+        "60 fps": "data/platforms/*.json maxFps 60 (youtube, twitch, kick, facebook)",
+        "h264": "the one codec all accept: data/platforms/*.json videoCodecs",
+        "CBR": "data/platforms/kick.json and twitch.json rateControl cbr",
+        "6000 kbps": "the overlap of every landscape range: data/platforms/twitch.json max 6000, kick.json 1000-8000, facebook.json 4500-9000, youtube.json max 50000",
+        "keyframe 2 s": "data/stream/stream-options.json keyframeSec 2; twitch.json and kick.json keyframe max 2, youtube.json and facebook.json max 4 (recommended 2)",
+        "audio AAC 48 kHz stereo 160 kbps": "data/platforms/*.json audio (facebook.json max 256, the plan's one shared track); youtube.json and facebook.json recommend 128 (a warning, not a limit)",
+        "vertical 1080x1920 60 fps 7500 kbps": "data/platforms/youtube.json (long side within 3840x2160, max 50000 kbps); the same as data/outputs/presets/youtube-1080p60.json encoder vert",
+        "Instagram 720x1280 30 fps 4000 kbps": "data/outputs/addons/instagram-live.json rung, inside data/platforms/instagram.json (max 1280x720 portrait, 30 fps, 2250-6000 kbps)",
+        "encoder NVENC p4, tune hq, one pass, no lookahead, 2 B-frames, Psycho Visual Tuning off": "data/stream/stream-options.json qualityPresets steady (D486, user-approved) and reencodeRung (D470: p4, one pass, no lookahead at 6 Mbps)"
+      },
+      "notes": [
+        "YouTube may say 6 Mbps is low for 1080p at 60 fps (it suggests about 17 Mbps). That is advice, not a limit: the stream is still accepted."
+      ],
+      "unverified": [
+        "UNVERIFIED: whether YouTube Studio flags 6 Mbps at 1080p60 as low has not been seen on a real stream yet (data/platforms/youtube.json recommends 17000 for 1080p60; a recommendation, not a limit)."
+      ]
+    }
+  ]
+}

@@ -93,6 +93,7 @@ import { createDownloads, FLAG as DOWNLOADS_FLAG } from './downloads.mjs';
 import { STORAGE_FLAG, createStorage } from './storage.mjs';
 import { connectRow as instagramRow, createUseWatcher as createInstagramWatcher, freshnessText as instagramText, keyFreshness as instagramFreshness, loadAddon as instagramAddon, noteKeyStarted as instagramStarted } from '../outputs/instagram.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG, createSettingsRoutes } from './settings-routes.mjs';
+import { createStreamPresetRoutes } from './stream-preset-routes.mjs';
 import { createYoutubePresets } from './youtube-presets.mjs';
 import { createYoutubeQuality } from './youtube-quality.mjs';
 import { createGoLiveRoutes } from './golive-routes.mjs';
@@ -540,6 +541,12 @@ export function createStudioServer(opts) {
   // then). opts.readiness = { run({ maxAgeMs }), config } is a test seam; opts.readinessDeps overrides single probes.
   const readinessOn = () => !!flags && flags.isOn(READINESS_FLAG);
   let readinessRunner = opts.readiness ?? null;
+  // The Streamer.bot and Speaker.bot ports in effect (D327 IN1: Settings > Integrations with the `integrations` flag on).
+  function botPortsNow(bc = loadBotConfig(opts.profileFile ? { profilePath: opts.profileFile } : {})) {
+    return flags?.isOn(INTEGRATIONS_FLAG) && typeof opts.dataDir === 'string'
+      ? (({ bots }) => ({ streamerbot: bots.streamerbot.port, speakerbot: bots.speakerbot.port }))(integrationsInEffect(opts.dataDir, bc, true))
+      : { streamerbot: bc.streamerbot?.port ?? null, speakerbot: bc.speakerbot?.port ?? null };
+  }
   function readiness() {
     if (readinessRunner) return readinessRunner;
     const config = loadReadinessConfig(opts.readinessConfigFile);
@@ -550,9 +557,7 @@ export function createStudioServer(opts) {
       flagOn: (id) => !!flags && flags.isOn(id),
       store: (ref) => createCredentialStore(ref), listProcesses: listProcessNames, diskFree: diskFreeBytes, tcp: tcpAnswers,
       // D327 IN1: with the `integrations` flag on, the ports from Settings > Integrations.
-      botPorts: flags?.isOn(INTEGRATIONS_FLAG) && typeof opts.dataDir === 'string'
-        ? (({ bots }) => ({ streamerbot: bots.streamerbot.port, speakerbot: bots.speakerbot.port }))(integrationsInEffect(opts.dataDir, bc, true))
-        : { streamerbot: bc.streamerbot?.port ?? null, speakerbot: bc.speakerbot?.port ?? null },
+      botPorts: botPortsNow(bc),
       ciPass: () => lastCiPass(REPO_ROOT), clipTools: () => clipTools({ clipRoot }), planTargets: () => planTargets(planInEffect()),
       // LC1: is live clipping wanted (flag or Settings > Clips "while live"), and the launcher's live clipper state.
       clipRoot,
@@ -1018,6 +1023,10 @@ export function createStudioServer(opts) {
     // host start (host config).
     if (typeof body.clips?.cleanGameplay === 'boolean') {
       try { await host.call('outputs.clean', { on: body.clips.cleanGameplay }); } catch (e) { log(`[studio-ui] clean gameplay switch not sent to the host: ${String(e?.message ?? e).slice(0, 160)}`); }
+    }
+    // D488 b: pause the clean gameplay recording while streaming (sent on its own: a host without it refuses only this)
+    if (typeof body.clips?.cleanGameplayPauseLive === 'boolean') {
+      try { await host.call('outputs.clean', { pauseWhileLive: body.clips.cleanGameplayPauseLive }); } catch (e) { log(`[studio-ui] clean gameplay pause switch not sent to the host: ${String(e?.message ?? e).slice(0, 160)}`); }
     }
     return json(res, 200, { settings });
   }
@@ -1696,6 +1705,21 @@ export function createStudioServer(opts) {
     },
   });
 
+  // D486: stream presets (Settings > Stream > Preset) and their checks. opts.presetChecks = { deps, loopback } are test
+  // seams; the real checks read key presence only, contact the ingest servers (no key, no video) and ask YouTube read-only.
+  const streamPresets = createStreamPresetRoutes({
+    dataDir: opts.dataDir, flags, host, json, log, settings: settingsRoutes,
+    canvases: () => { try { return settingsRoutes.planOptions?.().canvases; } catch { return undefined; } },
+    ...(opts.presetChecks?.loopback ? { loopback: opts.presetChecks.loopback } : {}),
+    checkDeps: () => ({
+      store: (ref) => createCredentialStore(ref), tcp: opts.tcpAnswers ?? tcpAnswers, botPorts: botPortsNow(),
+      twitchSuggested: connectOn() ? () => connect().twitchSuggestedServer(['rtmps', 'rtmp']) : null,
+      ytInfo: async (refs) => ((await ytSignedIn()) ? ytEvents().keyStreamInfo(refs) : null),
+      encoders: async (need) => host.call('encoders.probe', { codec: 'h264', max: Math.min(32, need + 1) }),
+      ...(opts.presetChecks?.deps ?? {}),
+    }),
+  });
+
   // D388 A: named YouTube quality presets. No flag. Key presence from the Connections status rows (presence only).
   // D389: the presets and the Go live chooser share one quality path (youtube-quality.mjs: sizes, limits, key presence,
   // shared-rung refusal, saveSetup). Built here once; it makes no file path (a server without a data folder starts).
@@ -2011,6 +2035,7 @@ export function createStudioServer(opts) {
       try { const st = await youtubeAuth().status(); return json(res, 200, { signedIn: st.signedIn === true, hasClient: st.hasClient === true }); } catch { return json(res, 502, { error: 'youtube-status-failed' }); }
     }
     if (req.method === 'GET' && await settingsRoutes.handle('GET', route, null, res)) return undefined; // D327 pages
+    if (req.method === 'GET' && await streamPresets.handle('GET', route, null, res)) return undefined; // D486 stream presets
     if (req.method === 'GET' && await sceneBuilderRoutes.handle('GET', route, null, res)) return undefined; // Q4 G
     if (req.method === 'GET' && await audioRoutes.handle('GET', route, null, res)) return undefined; // D393 mixer Add audio
     if (req.method === 'GET' && await spokenChatRoutes.handle('GET', route, null, res)) return undefined; // D450 spoken chat
@@ -2024,6 +2049,7 @@ export function createStudioServer(opts) {
     const body = await readBody(req, res);
     if (body === null) return undefined;
     if (await settingsRoutes.handle('POST', route, body, res)) return undefined;
+    if (await streamPresets.handle('POST', route, body, res)) return undefined; // D486
     if (await sceneBuilderRoutes.handle('POST', route, body, res)) return undefined;
     if (await audioRoutes.handle('POST', route, body, res)) return undefined;
     if (await spokenChatRoutes.handle('POST', route, body, res)) return undefined;

@@ -752,7 +752,10 @@ export function createConnect(opts = {}) {
     fetchImpl, endpoints: ep, now,
   });
 
-  return { outputs: () => outputsNow().map((o) => ({ ...o })), status, youtube, checkPaste, paste, disconnect, setTwitchClientId, startSignIn, cancelJob, choose, currentJob, checkTokens, readinessWarnings, _job: () => job };
+  // D486: the server Twitch suggests (its public ingest list: the default entry, the nearest), read-only; null when
+  // the list cannot be read. The stream preset checks compare it with the stored server address.
+  const twitchSuggestedServer = (schemes = ['rtmps', 'rtmp'], signal) => twitchDefaultServer(schemes, signal).catch(() => null);
+  return { outputs: () => outputsNow().map((o) => ({ ...o })), status, youtube, checkPaste, paste, disconnect, setTwitchClientId, startSignIn, cancelJob, choose, currentJob, checkTokens, readinessWarnings, twitchSuggestedServer, _job: () => job };
 }
 
 export const ERROR_TEXT = Object.freeze({

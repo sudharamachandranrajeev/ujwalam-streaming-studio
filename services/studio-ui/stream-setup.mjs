@@ -261,7 +261,9 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
   const encoder = v.hardware ? 'nvenc' : 'x264';
   // D454 (release 1.0 phase 1): live rungs encode in one pass. Two-pass (qres) cost encode time on every frame of three
   // NVENC rungs on the laptop GPU (stream of 2026-11-28: 25-33 % of frames skipped for encoding lag).
-  const encOpts = encoder === 'nvenc' ? { preset: q[encoder], multipass: 'disabled' } : { preset: q[encoder] };
+  // D486: a quality preset may carry more NVENC settings (stream-options qualityPresets nvencOptions: tune, B-frames,
+  // lookahead, Psycho Visual Tuning); they go on every NVENC rung of this plan.
+  const encOpts = encoder === 'nvenc' ? { preset: q[encoder], multipass: 'disabled', ...(q.nvencOptions ?? {}) } : { preset: q[encoder] };
   // upscale (D378, always on from D385): every rung may be larger than its canvas; the validator and the host still
   // refuse one that changes the canvas aspect ratio. The launcher plans without the project's canvas sizes, so the
   // mark goes on every rung, not only on those larger than the sizes known here.
