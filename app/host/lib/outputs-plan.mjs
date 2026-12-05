@@ -33,6 +33,10 @@ import { validate, loadPlatforms, formatReport } from '../../../services/outputs
 import { REPO_ROOT } from './config.mjs';
 
 export const PLATFORMS_DIR = path.join(REPO_ROOT, 'data', 'platforms');
+// D488 f (user-approved 2026-12-05): Psycho Visual Tuning (obs-nvenc adaptive_quantization) off on every NVENC rung,
+// not only the Performance 1080p preset: less GPU work per frame. A rung whose encoderOptions name psychoVisual (a
+// quality preset that sets it, stream-options qualityPresets nvencOptions) keeps its own value.
+export const NVENC_DEFAULT_OPTIONS = Object.freeze({ psychoVisual: false });
 export const REF_RE = /^Ujwalam\/stream\/[a-z0-9-]{1,32}$/;
 // Same rule as the host (Outputs::valid_live_url): DNS name with a dot (no IP literal, no localhost), optional port and
 // path, no userinfo, query or fragment, so a key can never ride in a URL.
@@ -183,7 +187,8 @@ export function plan(config, targets, { platformsDir = PLATFORMS_DIR, policy, al
         id: r.id, canvas: r.canvas, codec: r.codec, encoder: r.encoder ?? 'nvenc', rc: r.rc,
         w: r.w, h: r.h, fps: r.fps, bitrate: r.bitrate, gopSec: r.gop_sec
       };
-      if (r.encoderOptions) o.options = r.encoderOptions;
+      if (o.encoder === 'nvenc') o.options = { ...NVENC_DEFAULT_OPTIONS, ...(r.encoderOptions ?? {}) };
+      else if (r.encoderOptions) o.options = r.encoderOptions;
       if (r.upscale === true) o.upscale = true;
       return o;
     }),

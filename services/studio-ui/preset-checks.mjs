@@ -11,16 +11,18 @@
 //   - Kick: key and server address present only (Kick goes through Streamer.bot, D2);
 //   - YouTube: the stream that key belongs to and the event bound to it (read-only API calls, signed in only);
 //   - video encoders: the host's NVENC probe (encoders.probe) while nothing runs, else "checked at Go live";
-//   - bots: Streamer.bot and Speaker.bot answer on their ports (a plain TCP connect).
+//   - bots: Streamer.bot and Speaker.bot answer on their ports (a plain TCP connect);
+//   - GPU scheduling (D488 f): the Windows HAGS state the host reads (host.info hags), with where to change it; OK always.
 // deps (each replaceable in tests): { store(ref) -> { get() }, reach(url, ms) -> bool, twitchSuggested() -> url|null,
 //   ytInfo(keyRefs) -> Map|null (null: not signed in), encoders(need) -> { available, started }, tcp(port, ms) -> bool,
-//   botPorts: { streamerbot, speakerbot } }
+//   botPorts: { streamerbot, speakerbot }, hags() -> host.info hags | null }
 import net from 'node:net';
 import tls from 'node:tls';
 import { validate } from '../outputs/validate.mjs';
 import { loadAddon as instagramAddon } from '../outputs/instagram.mjs';
 import { credentialFacts } from './readiness.mjs';
 import { LIMIT_CODES, keySizeLabel, toPlan } from './stream-setup.mjs';
+import { hagsLine } from './hags.mjs';
 
 export const PLATFORM_ROWS = Object.freeze([
   { id: 'youtube-h', label: 'YouTube H', platform: 'youtube', canvas: 'H' },
@@ -208,6 +210,10 @@ export async function runPresetChecks(setup, { options, platforms, canvases, dep
     bitems.push(up ? { status: 'ok', text: `${name} answers.` } : { status: 'warning', text: `${name} does not answer: start it before you go live.` });
   }
   computer.push(rowOf(bots, bitems));
+  // D488 f: Hardware-accelerated GPU scheduling, read by the host (never changed here): information only, so OK
+  let hagsInfo = null;
+  try { hagsInfo = deps.hags ? await deps.hags() : null; } catch { hagsInfo = null; }
+  computer.push(rowOf({ id: 'hags', label: 'GPU scheduling' }, [{ status: 'ok', text: hagsLine(hagsInfo).text }]));
   return { rows, computer, at: now().toISOString() };
 }
 

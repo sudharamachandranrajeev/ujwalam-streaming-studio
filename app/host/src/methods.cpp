@@ -20,6 +20,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cctype>
 #include <filesystem>
@@ -332,6 +333,7 @@ json::Value host_info(App &a)
 	r.set("sampleRate", obsrt::sample_rate());
 	r.set("recordingsDir", a.recordings_dir);
 	r.set("gpuPreference", stats::gpu_preference(a.exe_path));
+	r.set("hags", stats::hags()); // D488 f: Hardware-accelerated GPU scheduling, read only (readiness, preset checks)
 	// Device module proof: these DLLs are mapped only with --allow-devices (obs_runtime.cpp disabled_for).
 	json::Value dm = json::Value::object();
 	dm.set("win-dshow.dll", devices::module_mapped(L"win-dshow.dll"));
@@ -371,6 +373,29 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		return host_status_json(a);
 	});
 	m["host.status"].clips = true; // the live clipper's health check
+	// host.processes {names: [exe name]} (D488 e, the launcher's per-stream load log): CPU time and memory of the named
+	// processes from one Toolhelp snapshot (stats::processes) plus the NVML numbers (stats::gpu). Read only; runs on
+	// this RPC thread, never the render or encode threads. Names: 1..32, lower case exe names of 1..64 printable
+	// characters.
+	add("host.processes", [](const json::Value &p) {
+		Params q(p, {"names"});
+		const json::Value &arr = q.arr("names");
+		if (arr.size() < 1 || arr.size() > 32)
+			throw Error(rpc::INVALID_PARAMS, "names: 1 to 32 exe names");
+		std::vector<std::string> names;
+		for (auto &v : arr.as_array()) {
+			const bool ok = v.is_string() && !v.as_string().empty() && v.as_string().size() <= 64 &&
+					std::all_of(v.as_string().begin(), v.as_string().end(), [](unsigned char c) {
+						return c >= 0x20 && c < 0x7f && !std::isupper(c);
+					});
+			if (!ok)
+				throw Error(rpc::INVALID_PARAMS, "names: lower case exe names (1-64 printable characters)");
+			names.push_back(v.as_string());
+		}
+		json::Value r = stats::processes(names);
+		r.set("gpu", stats::gpu()); // NVML: GPU %, NVENC %, sessions, VRAM (the same numbers as host.status)
+		return r;
+	});
 	// host.alive {}: the launcher's liveness probe (D374, services/studio-ui/host-watch.mjs). Takes no studio or output
 	// lock (a long project load never makes it wait), so "no answer" means the host itself is stuck.
 	add("host.alive", [&a](const json::Value &p) {

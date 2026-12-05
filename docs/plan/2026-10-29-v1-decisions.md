@@ -4195,6 +4195,40 @@ option (a): one shared landscape rung feeds YouTube H, Twitch, Kick and Facebook
   (`stream.start {bandwidthTest:true}`, per start, so a normal start always clears it) for 20 s, then stops it. The
   row gives the speed sent and the dropped frames.
 
+## D488 d, e, f — Engine priority while on air, per-stream load log, Psycho Visual Tuning off, HAGS line (2026-12-05)
+
+The rest of the D488 performance options the user approved on 2026-12-05 (b is above). Option c (changing the user's
+scenes) is not part of it: Ujwalam never changes the user's scenes for performance.
+
+- **d. Engine priority.** While a stream (not a Twitch speed test) or a recording runs, the launcher sets the video
+  engine (ujwalam-host) to Above Normal; otherwise it is Normal. Never High or Realtime. A restarted engine is raised
+  again. The clip and AI workers keep lowering themselves to Below Normal. Visible switch in Settings > Stream > Video,
+  ON by default: "Give the studio priority while live or recording" (flag `host-priority-live`, `setting: true`).
+  Code: `services/studio-ui/host-priority.mjs`, fed from the launcher's status tick.
+- **e. Load log.** While on air, every 5 s, one host RPC `host.processes {names}`. It takes one Toolhelp snapshot and
+  reads CPU time and private memory of the matching programs, plus the NVML numbers. No process is started per sample.
+  It runs on the RPC thread, is never awaited by the launcher, has a 2 s timeout, and runs one sample at a time.
+  Groups: video engine, studio window, studio services (Node, only the launcher's own descendants), browser layers
+  (summed and counted), clip and AI workers (Python, own descendants only), Streamer.bot and Speaker.bot. GPU,
+  NVENC, VRAM and sessions are recorded too. Lagged, skipped and dropped frames reuse the D468 math. The group list is
+  data: `data/outputs/guard/load-log.json` (status proposed).
+  Files go next to the D468 timeline in `<data>/live/quality/`, with the same retention (kept until the user deletes
+  them): `<stamp>.load.jsonl`, `.load.json` and `.load.txt`. The plain line "Top load: ...; frames dropped by: ..."
+  also goes into the D468 report (third line) and the launcher's "stream quality:" log line. It uses the
+  `stream-quality` flag. Each row records its own cost.
+  One-time tool `tools/shader-cost.mjs`: run by hand, off air only (it refuses otherwise). It runs a headless host
+  at Below Normal on the STRUCTURE of a scene: picture layers become grey colour layers, and effects that need the
+  user's files or a worker are left out. It times all effects on, all off, and each effect type off.
+- **f. Psycho Visual Tuning off.** `outputs-plan.mjs` gives every NVENC rung `psychoVisual: false` unless the plan
+  sets it (the D486 mapping to obs-nvenc `adaptive_quantization`). x264 rungs get nothing. The clean gameplay rung
+  sets it off in the host.
+  **HAGS:** the host reads `HwSchMode` (read only). The readiness GPU item and a "GPU scheduling" row in the stream
+  preset checks (always OK) give the state. They say in plain words that turning it off may reduce stutter with
+  NVENC on laptops (UNVERIFIED on this PC) and where to change it. Ujwalam never changes it.
+  The test needs one user stream with HAGS on and one with it off, compared with the load log.
+
+Evidence: `docs/evidence/2026-12-05-performance-options.md`.
+
 ## D488 b — Clean gameplay recording paused while streaming (2026-12-05)
 
 Part of the D488 performance options. The clean gameplay recording (D413) no longer runs while a stream runs: one video

@@ -7,7 +7,8 @@
 //                  "rc": "cbr"|"vbr"|"cqp", "w", "h", "fps", "bitrate" (kbps), "gopSec",
 //                  "options": { "preset", "tune", "profile", "bf", "multipass", "lookahead", "psychoVisual" } } ],
 //                  psychoVisual (D486, NVENC only): obs-nvenc "adaptive_quantization" (OBS: Psycho Visual Tuning); absent =
-//                  the encoder default (on)
+//                  the encoder default (on). D488 f: app/host/lib/outputs-plan.mjs sends false on every NVENC rung unless
+//                  the plan's rung names it; the clean gameplay rung sets it off itself.
 //     "audio": { "bitrate" (kbps), "sampleRate": 48000 },
 //     "sinks": [ { "id", "rung", "platform", "proto", "priority",
 //                  "target": { "transport": "rtmp", "port", "app", "stream" | "keyRef" }          (loopback)
@@ -2589,6 +2590,7 @@ void Outputs::clean_build_locked(int free_sessions, bool nvenc)
 		obs_data_set_string(es, "profile", "high");
 		obs_data_set_string(es, "multipass", "disabled");
 		obs_data_set_int(es, "bf", 2);
+		obs_data_set_bool(es, "adaptive_quantization", false); // D488 f: Psycho Visual Tuning off, as on every rung
 		enc = obs_video_encoder_create(enc_id.c_str(), "ujw:enc:clean", es, nullptr);
 		obs_data_release(es);
 		if (!enc)

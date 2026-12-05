@@ -295,7 +295,7 @@ describe('QML studio Settings > Stream (headless probe)', { skip }, () => {
     assert.deepEqual(rows.map((x) => x.id), ['youtube-h', 'youtube-v', 'twitch', 'kick', 'facebook', 'instagram']);
     for (const x of rows) assert.ok(['OK', 'Warning', 'Problem'].includes(x.word) && x.text.length > 0, JSON.stringify(x));
     assert.match(rows.find((x) => x.id === 'kick').text, /Streamer\.bot/);
-    assert.deepEqual(r.st.presets.computer.map((x) => x.id), ['encoders', 'bots']);
+    assert.deepEqual(r.st.presets.computer.map((x) => x.id), ['encoders', 'bots', 'hags']); // D488 f: GPU scheduling row
     assert.equal(r.st.presets.loopback?.word, 'OK', 'the test encode ran after the load');
     assert.equal(r.st.presets.speed, null, 'the speed test never runs on its own');
   });

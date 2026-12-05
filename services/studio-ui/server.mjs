@@ -1721,6 +1721,7 @@ export function createStudioServer(opts) {
       twitchSuggested: connectOn() ? () => connect().twitchSuggestedServer(['rtmps', 'rtmp']) : null,
       ytInfo: async (refs) => ((await ytSignedIn()) ? ytEvents().keyStreamInfo(refs) : null),
       encoders: async (need) => host.call('encoders.probe', { codec: 'h264', max: Math.min(32, need + 1) }),
+      hags: async () => (await host.call('host.info', {}))?.hags ?? null, // D488 f: read only
       ...(opts.presetChecks?.deps ?? {}),
     }),
   });

@@ -38,6 +38,7 @@ import { loadPlatforms } from '../outputs/validate.mjs';
 import { liveSchemesOf } from '../../app/host/lib/outputs-plan.mjs';
 import { isHostError } from './backends.mjs';
 import { keySizeLabel, missingSizeKeyText } from './stream-setup.mjs';
+import { hagsLine } from './hags.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const READINESS_FLAG = 'readiness';
@@ -396,9 +397,11 @@ async function checkGpu(ctx) {
   if (!info) return item('gpu', 'warn', 'The host does not report its GPU.');
   const adapter = typeof info.adapter === 'string' ? info.adapter : '';
   const pref = info.gpuPreference && typeof info.gpuPreference === 'object' ? info.gpuPreference.gpuPreference : null;
-  if (!ctx.config.gpu.adapter.test(adapter)) return item('gpu', 'fail', `The studio renders on ${adapter || 'an unknown GPU'}, not the NVIDIA GPU. Set Windows graphics settings for the host to High performance and restart the studio.`);
-  if (pref !== ctx.config.gpu.preference) return item('gpu', 'warn', 'Running on the NVIDIA GPU, but Windows has no High performance setting stored for the host; it may move to the other GPU after an update.');
-  return item('gpu', 'pass', `Running on ${adapter} (Windows setting: High performance).`);
+  // D488 f: the HAGS state as one more sentence (never changes the status: its effect is UNVERIFIED on this PC)
+  const hags = info.hags ? ` ${hagsLine(info.hags).text}` : '';
+  if (!ctx.config.gpu.adapter.test(adapter)) return item('gpu', 'fail', `The studio renders on ${adapter || 'an unknown GPU'}, not the NVIDIA GPU. Set Windows graphics settings for the host to High performance and restart the studio.${hags}`);
+  if (pref !== ctx.config.gpu.preference) return item('gpu', 'warn', `Running on the NVIDIA GPU, but Windows has no High performance setting stored for the host; it may move to the other GPU after an update.${hags}`);
+  return item('gpu', 'pass', `Running on ${adapter} (Windows setting: High performance).${hags}`);
 }
 
 const CHECKS = { host: checkHost, credentials: checkCredentials, disk: checkDisk, encoders: checkEncoders, streamerbot: checkStreamerbot, speakerbot: checkSpeakerbot, loopback: checkLoopback, clips: checkClips, gpu: checkGpu };

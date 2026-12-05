@@ -85,7 +85,7 @@ export const REPO_FILES = Object.freeze([
   'data/effects/guards.json', 'data/effects/flash-measurements.json',
   'data/moderation/blocklist.json', 'data/moderation/blocklist.schema.json',
   'data/overlays/feed-scopes.json',
-  'data/outputs/alpha-live.json', 'data/outputs/alpha-practice.json', 'data/outputs/guard/live-test-budget.json', 'data/outputs/guard/lag-pause.json', 'data/outputs/guard/stream-quality.json', 'data/outputs/addons/instagram-live.json', 'data/outputs/addons/facebook-live.json',
+  'data/outputs/alpha-live.json', 'data/outputs/alpha-practice.json', 'data/outputs/guard/live-test-budget.json', 'data/outputs/guard/lag-pause.json', 'data/outputs/guard/stream-quality.json', 'data/outputs/guard/load-log.json', 'data/outputs/addons/instagram-live.json', 'data/outputs/addons/facebook-live.json',
   'data/posting/templates.json', 'data/posting/limits.json',
   'data/posting/instagram-audience.json', 'data/posting/stories.json', 'data/posting/safe-pages.json', 'data/posting/youtube-posts.json', 'data/posting/kill-snaps.json', // D472 audience hours, stories
   'data/posting/instagram.json', // D444 Instagram Reels autopost (services/posting/instagram.mjs)

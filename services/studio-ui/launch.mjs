@@ -129,6 +129,8 @@ import { migrateLiveExtras } from './live-extras-migrate.mjs';
 import { migrateStreamSize } from './stream-size-migrate.mjs';
 import { createFaceRateSync, createLagPause, LAG_PAUSE_REASON } from './lag-pause.mjs';
 import { createLogTail, createStreamQuality, STREAM_QUALITY_FLAG } from './stream-quality.mjs';
+import { createHostPriority, HOST_PRIORITY_FLAG } from './host-priority.mjs';
+import { createLoadLog } from './load-log.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
 import { GUARD_ABORT_EXIT, LIVE_TEST_BUDGET, loadBudget, MAX_TEST_MINUTES, parseMinutes, parseSinkMinutes, runGuard } from './live-guard.mjs';
@@ -1674,6 +1676,7 @@ export async function main(argv = process.argv.slice(2)) {
     let syncWorkers = () => {};
     let lagFeed = () => {}; // D454 lag pause (set up with the workers below)
     let qualityFeed = () => {}; // D468 stream quality timeline (set up with the workers below)
+    let loadFeed = () => {}; // D488 e per-stream load log (set up with the quality timeline)
     let lagPaused = () => false;
     // Start-up time (2026-11-19): the live clipper and the face worker (Python, GPU models) start WORKER_START_DELAY_MS
     // after this point, so they do not compete with the studio window opening. Neither is needed before Go live is
@@ -1720,11 +1723,24 @@ export async function main(argv = process.argv.slice(2)) {
       // D468 stream quality timeline (flag stream-quality, ON): while live, every sampleSec one row of counter deltas and
       // load from host.status (+ overlay.stats for effects) and the new host log lines as events; a report at the end.
       // Read-only RPCs with a short timeout, never awaited by this tick, one at a time; every error is dropped.
+      // D488 e: the per-stream load log (load-log.mjs; same flag and folder): while live or recording, every 5 s one
+      // host.processes call (one snapshot in the host, no process started), never awaited by this tick; its plain
+      // summary goes into the quality report.
+      let loadLog = null;
+      try {
+        loadLog = createLoadLog({ dataDir, log: (l) => console.log(`[studio] ${l}`), rootPid: process.pid,
+          extraExe: { node: [path.basename(process.execPath).toLowerCase()] },
+          call: (m, p) => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken, timeoutMs: 2000 }).call(m, p); } });
+      } catch (e) { console.log(`[studio] stream load log off: ${String(e?.message ?? e).slice(0, 120)}`); }
+      loadFeed = (st, at) => { if (loadLog && flagIsOn(STREAM_QUALITY_FLAG)) void loadLog.tick(st, at).catch(() => {}); };
       let quality = null;
-      try { quality = createStreamQuality({ dataDir, log: (l) => console.log(`[studio] ${l}`) }); } catch (e) { console.log(`[studio] stream quality off: ${String(e?.message ?? e).slice(0, 120)}`); }
+      try { quality = createStreamQuality({ dataDir, log: (l) => console.log(`[studio] ${l}`), loadSummary: () => loadLog?.summary()?.text ?? null }); } catch (e) { console.log(`[studio] stream quality off: ${String(e?.message ?? e).slice(0, 120)}`); }
       const qualityTail = createLogTail();
       let qualityBusy = false;
-      qualityEnd = () => { try { quality?.end(); } catch { /* closing anyway */ } };
+      qualityEnd = () => {
+        try { loadLog?.end(); } catch { /* closing anyway */ }
+        try { quality?.end(); } catch { /* closing anyway */ }
+      };
       qualityFeed = (st, at) => {
         if (!quality || qualityBusy || !flagIsOn(STREAM_QUALITY_FLAG)) return;
         if (!isLive(st) && !quality.active()) { qualityTail.reset(); return; }
@@ -1746,6 +1762,11 @@ export async function main(argv = process.argv.slice(2)) {
           const r = quality.tick({ outputs: st, host, overlay, state, logLines }, at);
           if (r?.ended) qualityTail.reset();
         })().catch(() => {}).finally(() => { qualityBusy = false; });
+      };
+      // D488 d: the host at Above Normal while a stream or recording runs, Normal otherwise (setting host-priority-live, ON).
+      const hostPriority = createHostPriority({ log: (l) => console.log(`[studio] ${l}`) });
+      const priorityFeed = (st) => {
+        try { hostPriority.tick({ pid: hostChild?.pid, flagOn: flagIsOn(HOST_PRIORITY_FLAG), onAir: isLive(st) || isRecording(st) }); } catch { /* never in the way of the tick */ }
       };
       // D469 storage manager for the automatic tidy (the UI server has its own for Settings > Storage).
       const storageTidy = createStorage({ dataDir, log: (l) => console.log(`[studio] ${l}`),
@@ -1789,11 +1810,13 @@ export async function main(argv = process.argv.slice(2)) {
           // The host watch loop reads outputs.status every 2 s; a fresh answer from it is used (one call fewer).
           // Codex review: the clip queue gets the time of the answer, so a job never starts on an old status.
           const recent = hostSup?.recentSample?.(2500);
-          if (recent) { lagFeed(recent.outputs, recent.at); qualityFeed(recent.outputs, recent.at); recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
+          if (recent) { priorityFeed(recent.outputs); lagFeed(recent.outputs, recent.at); qualityFeed(recent.outputs, recent.at); loadFeed(recent.outputs, recent.at); recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
           const d = JSON.parse(readFileSync(hostDiscovery, 'utf8'));
           const st = await new HostClient({ port: d.port, token: hostToken }).call('outputs.status');
+          priorityFeed(st);
           lagFeed(st, Date.now());
           qualityFeed(st, Date.now());
+          loadFeed(st, Date.now());
           recordClips.feed(st, Date.now());
           syncWorkersWhenDue(st);
         } catch { // host restarting: next tick; a pause ends once no status came for 1.5 windows (D454 review)

@@ -178,6 +178,7 @@ function verdictOf(r) {
 /** Plain text version of the report (pure). */
 export function reportText(r) {
   const L = [`Stream quality ${r.startAt} to ${r.endAt} (${r.minutesLive} min, ${r.samples} samples)`, r.verdict, ''];
+  if (r.load) L.splice(2, 0, r.load); // D488 e: the load log's plain summary ("Top load: ...; frames dropped by: ...")
   L.push('Events: ' + (Object.entries(r.eventCounts).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'));
   if (r.counterResets) L.push(`Counter resets (host restart or retried output): ${r.counterResets}`);
   L.push('', 'Worst minutes:');
@@ -221,10 +222,11 @@ export function createLogTail({ maxBytes = 1 << 20 } = {}) {
 }
 
 /**
- * createStreamQuality({ dataDir, cfg?, now?, log? }) -> { tick({ outputs, host?, overlay?, state?, logLines? }, at?), event(kind, detail, at?), active(), due(at?), file() }
+ * createStreamQuality({ dataDir, cfg?, now?, log?, loadSummary? }) -> { tick({ outputs, host?, overlay?, state?, logLines? }, at?), event(kind, detail, at?), active(), due(at?), file() }
  * tick: one sample (host/overlay optional). state: { liveClipper, lagPaused, clipJob } from the launcher; a change is an event.
+ * loadSummary() (D488 e, load-log.mjs): the load log's plain summary line, put into the report and its log line.
  */
-export function createStreamQuality({ dataDir, cfg = loadStreamQuality(), now = Date.now, log = () => {}, write = { append: appendFileSync, write: writeFileSync, mkdir: mkdirSync } } = {}) {
+export function createStreamQuality({ dataDir, cfg = loadStreamQuality(), now = Date.now, log = () => {}, loadSummary = null, write = { append: appendFileSync, write: writeFileSync, mkdir: mkdirSync } } = {}) {
   const dir = path.join(dataDir, 'live', 'quality');
   let s = null; // { stamp, file, startAt, prev, prevAt, rows, events, lastLiveAt, lastState, lastGfx, lastFx }
   const line = (o) => { try { write.append(s.file, JSON.stringify(o) + '\n'); } catch { /* the stream wins */ } };
@@ -235,10 +237,13 @@ export function createStreamQuality({ dataDir, cfg = loadStreamQuality(), now = 
     let report = null;
     try {
       report = buildReport({ startAt: s.startAt, endAt: s.lastLiveAt, rows: s.rows, events: s.events, cfg });
+      let load = null;
+      try { load = typeof loadSummary === 'function' ? loadSummary() : null; } catch { load = null; }
+      if (typeof load === 'string' && load) report.load = load.slice(0, 1000);
       const base = path.join(dir, s.stamp);
       write.write(`${base}.report.json`, JSON.stringify(report, null, 2));
       write.write(`${base}.report.txt`, reportText(report));
-      log(`stream quality: ${report.verdict} (report ${s.stamp}.report.txt)`);
+      log(`stream quality: ${report.verdict}${report.load ? ` ${report.load}` : ''} (report ${s.stamp}.report.txt)`);
     } catch (e) { log(`stream quality: report not written (${String(e?.message ?? e).slice(0, 120)})`); }
     s = null;
     return report;

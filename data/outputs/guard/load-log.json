@@ -1,0 +1,19 @@
+{
+  "$comment": "Per-stream load log (D488 e, services/studio-ui/load-log.mjs): while a stream or a recording runs, one row every sampleSec with the CPU % (of the whole machine, like Task Manager) and private memory of each process group below, the GPU and NVENC load, VRAM and NVENC sessions (host.processes: one Toolhelp snapshot plus NVML in the host, no process started per sample) and the render-lagged / encoder-skipped / network-dropped frames from outputs.status. Groups: exe names in lower case; ours = only processes started by this studio (the launcher and its descendants), so other Node or Python programs on the PC are not counted. Files next to the D468 quality timeline: <dataDir>/live/quality/<stamp>.load.jsonl, .load.json and .load.txt (local only).",
+  "source": "user request 2026-12-05 (D488 e): sample every 5 s; process names from the running studio (ujwalam-host.exe, ujwalam-studio.exe, node.exe, obs-browser-page.exe, python.exe) and the bots' own exe names (Streamer.bot.exe, Speaker.bot.exe).",
+  "status": "proposed",
+  "checked": "2026-12-05",
+  "sampleSec": 5,
+  "endGraceSec": 30,
+  "rpcTimeoutMs": 2000,
+  "top": 3,
+  "groups": [
+    { "id": "host", "label": "video engine", "exe": ["ujwalam-host.exe"] },
+    { "id": "studio", "label": "studio window", "exe": ["ujwalam-studio.exe"] },
+    { "id": "node", "label": "studio services", "exe": ["node.exe"], "ours": true },
+    { "id": "browser", "label": "browser layers", "exe": ["obs-browser-page.exe"] },
+    { "id": "python", "label": "clip and AI workers", "exe": ["python.exe", "pythonw.exe"], "ours": true },
+    { "id": "streamerbot", "label": "Streamer.bot", "exe": ["streamer.bot.exe"] },
+    { "id": "speakerbot", "label": "Speaker.bot", "exe": ["speaker.bot.exe"] }
+  ]
+}

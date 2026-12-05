@@ -7,6 +7,7 @@
 #include "json.h"
 
 #include <string>
+#include <vector>
 
 namespace stats {
 
@@ -28,5 +29,16 @@ int encoder_sessions();
 // HKCU\Software\Microsoft\DirectX\UserGpuPreferences value for exe_path (read only).
 // {exe, set, value, gpuPreference: 0 default | 1 power saving | 2 high performance | null}
 json::Value gpu_preference(const std::wstring &exe_path);
+
+// D488 e (per-stream load log): CPU time and memory of the running processes whose exe name (lower case, e.g.
+// "node.exe") is in `names`. One Toolhelp snapshot, then GetProcessTimes / GetProcessMemoryInfo on the matches only;
+// nothing is started or changed. {cpus, tookUs, processes: [{name, pid, ppid, startMs, cpuMs, wsMB, privateMB}]};
+// a process that cannot be opened has only name, pid and ppid. At most 512 matches.
+json::Value processes(const std::vector<std::string> &names);
+
+// D488 f: Hardware-accelerated GPU scheduling, read (never written) from
+// HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers HwSchMode: 2 = on, 1 = off.
+// {state: "on" | "off" | "unset" | "unknown", value: number | null}
+json::Value hags();
 
 } // namespace stats

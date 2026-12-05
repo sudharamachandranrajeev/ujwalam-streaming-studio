@@ -640,6 +640,12 @@ Column {
             checked: sp.video.hardware !== false
             onToggled: sp.setVideo("hardware", checked)
         }
+        // D488 d: the video engine at Above Normal while live or recording (settings.json features, switchable while live)
+        FeatureSwitch {
+            box: sp.box; fid: "host-priority-live"
+            text: "Give the studio priority while live or recording"
+            hint: "While you stream or record, Windows gives the studio's video engine more processor time than your other programs, so a download or a virus scan cannot make the stream stutter. The clip maker and the AI helpers stay at low priority. Off: the engine runs at normal priority."
+        }
     }
 
     UCard {

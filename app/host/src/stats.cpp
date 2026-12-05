@@ -8,7 +8,11 @@
 
 #include <windows.h>
 #include <psapi.h>
+#include <tlhelp32.h>
 
+#include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <mutex>
 
 namespace stats {
@@ -236,6 +240,73 @@ json::Value gpu_preference(const std::wstring &exe_path)
 		o.set("gpuPreference", (int)(val[p + 14] - L'0'));
 	else
 		o.set("gpuPreference", nullptr);
+	return o;
+}
+
+json::Value processes(const std::vector<std::string> &names)
+{
+	auto t0 = std::chrono::steady_clock::now();
+	json::Value o = json::Value::object();
+	o.set("cpus", (int64_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+	json::Value list = json::Value::array();
+	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (snap != INVALID_HANDLE_VALUE) {
+		auto ft = [](const FILETIME &f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; };
+		PROCESSENTRY32W pe = {};
+		pe.dwSize = sizeof(pe);
+		size_t n = 0;
+		for (BOOL ok = Process32FirstW(snap, &pe); ok && n < 512; ok = Process32NextW(snap, &pe)) {
+			std::string name = narrow(pe.szExeFile);
+			std::transform(name.begin(), name.end(), name.begin(),
+				       [](unsigned char c) { return (char)std::tolower(c); });
+			if (std::find(names.begin(), names.end(), name) == names.end())
+				continue;
+			json::Value p = json::Value::object();
+			p.set("name", name);
+			p.set("pid", (int64_t)pe.th32ProcessID);
+			p.set("ppid", (int64_t)pe.th32ParentProcessID);
+			HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pe.th32ProcessID);
+			if (!h)
+				h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+			if (h) {
+				FILETIME c = {}, e = {}, k = {}, u = {};
+				if (GetProcessTimes(h, &c, &e, &k, &u)) {
+					p.set("startMs", (double)(ft(c) / 10000ULL)); // ms since 1601: with the pid, one process
+					p.set("cpuMs", (double)(ft(k) + ft(u)) / 10000.0);
+				}
+				PROCESS_MEMORY_COUNTERS_EX pmc = {};
+				pmc.cb = sizeof(pmc);
+				if (GetProcessMemoryInfo(h, (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof(pmc))) {
+					p.set("wsMB", (double)pmc.WorkingSetSize / (1024.0 * 1024.0));
+					p.set("privateMB", (double)pmc.PrivateUsage / (1024.0 * 1024.0));
+				}
+				CloseHandle(h);
+			}
+			list.push(std::move(p));
+			n++;
+		}
+		CloseHandle(snap);
+	}
+	o.set("processes", std::move(list));
+	o.set("tookUs", (int64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+					  std::chrono::steady_clock::now() - t0)
+				  .count());
+	return o;
+}
+
+json::Value hags()
+{
+	json::Value o = json::Value::object();
+	DWORD v = 0, size = sizeof(v);
+	LSTATUS rc = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+				  L"HwSchMode", RRF_RT_REG_DWORD, nullptr, &v, &size);
+	if (rc != ERROR_SUCCESS) {
+		o.set("state", "unset");
+		o.set("value", nullptr);
+		return o;
+	}
+	o.set("value", (int64_t)v);
+	o.set("state", v == 2 ? "on" : v == 1 ? "off" : "unknown");
 	return o;
 }
 
