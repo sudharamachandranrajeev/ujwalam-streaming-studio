@@ -593,7 +593,11 @@ begin
   SetArrayLength(FoundKinds, FoundCount + 1);
   FoundRoots[FoundCount] := Root;
   FoundKinds[FoundCount] := Kind;
-  Sub := 'version ' + ReadVersion(Root) + ', data ' + SizeText(DirBytes(Root + '\data'));
+  // A silent run shows no page: the data is not measured (a studio update must not wait for it).
+  if WizardSilent then
+    Sub := 'version ' + ReadVersion(Root)
+  else
+    Sub := 'version ' + ReadVersion(Root) + ', data ' + SizeText(DirBytes(Root + '\data'));
   if Kind = 'old' then
     Sub := 'old setup, ' + Sub;
   Log('earlier install found: ' + Root + ' (' + Kind + ', ' + Sub + ')');
