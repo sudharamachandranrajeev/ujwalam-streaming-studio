@@ -18,7 +18,10 @@ The changes in release 1.0.
 - The Cam-Pop frame comes back around the camera while it shows.
 - Four pop looks, each with its own switch in Settings > Camera: grow (the old one), zoom punch with a short shake, flip and swing, and a neon glow around the camera. Each pop picks one of the ones you have on, never the same one twice in a row.
 - Fixed: on the 5 December stream the camera stayed hidden and never popped. The pop switches were not read by the part that decides the pops. Now they are, and if nothing can pop the camera it stays on screen.
-- The log now says when Streamer.bot itself has lost its connection to Twitch, YouTube or Kick (that is why Kick chat read nothing on 5 December), and again when it is back.
+- The log now says when Streamer.bot itself has lost its connection to Twitch, YouTube or Kick (that is why Kick chat read nothing on 5 December), and again when it is back. It only warns about the platforms you stream to.
+- Three more pop looks, each with its own switch: voice bounce (the camera gets a little bigger as you talk), squash and stretch (a cartoon landing), and slide in from the nearest screen edge.
+- New "Spotlight on big moments": after a kill chain or a burst of chat, your camera pops and the game picture dims gently for a few seconds. Alerts and overlays never dim. At most once every 2 minutes.
+- Safer: if the part that decides the pops stops, Ujwalam itself shows your camera again within a few frames. Turning camera pops off always works. The neon glow now stays on that one camera and never on the same camera in another scene or the vertical canvas.
 
 ### Smoother streams
 

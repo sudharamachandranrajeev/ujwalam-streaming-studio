@@ -4423,7 +4423,37 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
   `GetBroadcaster` (read-only) after connect and every 60 s and logs a plain line when Streamer.bot is not connected to
   a platform ("Kick chat reader: Streamer.bot is not connected to Kick ..."), and again when it is back. Only the
   platform names are read. Whether Streamer.bot lists Kick in that answer is UNVERIFIED.
-- **Not built (research shortlist):** voice bounce, squash and stretch, slide-in, glitch / RGB split, spotlight
-  reaction cam, circle iris.
-- UNVERIFIED: every effect on a real stream; the neon on a camera layer without layer effects is added to the shared
-  source, so another item of the same source would glow too; the Cam-Pop Frame page follows only the grow motion.
+- **More pop effects (D491 b, user's pick from the shortlist 2026-12-05: `campop-fx-bounce`, `campop-fx-squash`,
+  `campop-fx-slide`, `campop-fx-spotlight`; Settings switches, ON by default, onBy D491):**
+  - Voice bounce: the grow in, then the size follows the mic meter (the voice trigger's source; 0.02..0.3 mapped to
+    0..1, one-pole smoothing 70 ms up and 240 ms down), up to 4 % bigger and lifted 1.5 %.
+  - Squash and stretch: 480 ms in, squashed 16 % wide, then tall, dying out as (1 - q)^2, still by the hold; 280 ms
+    plain shrink out.
+  - Slide: from just off screen at the camera's nearest canvas edge in 420 ms, out the same way in 320 ms; a camera
+    farther than 18 % of its width from every edge grows in instead, so it crosses no other layer.
+  - Spotlight: never picked at random. A big moment (the live clipper saved a kill chain, sent by the host to the
+    overlay child as `hype`; or a hype chat burst, 10 messages in 10 s) pops the camera with source
+    `campop-spotlight-*`, and the game layers (capture-card layers and their duplicates; with none, the capture layers
+    on other video devices than the camera's) dim by 40 % (new `ujw_pass` kind `dim`) with a 450 ms fade in and a 350 ms
+    fade out, once per 2 minutes (host cooldown). Overlays, alerts and the camera never dim. The chat window and the
+    cooldown are PROPOSED and wait for the user's yes.
+  - Bounce, squash and slide change no brightness. Flash measurement of neon and spotlight: see the evidence.
+- **Review fixes (independent Opus review, 2026-12-05):**
+  - The host keeps its own fail-safe. It asks the overlay child's state (an atomic, set with the state) on every tick:
+    no decider alive drops the pop and shows the camera at its base look (29 ms after a kill of the child in the test).
+  - `campop.set` applies `on: false` even when other fields are refused; the studio sends a bare `{on: false}`.
+  - Neon (and the dim) go on the layer's own effects wrapper (`ujw_effects_wrap`; a camera without effects gets one
+    through the D260 stage-and-commit swap), never on the shared source. A filter on the source would reach every item
+    of it: the V canvas, other scenes, duplicates. Filters are keyed per canvas, scene and layer, re-synced after a
+    layer add or remove, an effects change, a scene remove and a project load; a device swap keeps the same source and
+    wrapper. A round or masked camera gets no neon (the Settings line says so); with a shadow or glow the neon sits
+    before it.
+  - The guard loader refuses any effect that reaches past the region pad (punch, bounce, squash, slide).
+  - A flip or squash that grows back during its exit has no in-tilt or in-squash, so nothing jumps.
+  - Streamer.bot warns only about platforms that are enabled outputs in the studio's stream setup (none saved: all).
+  - The trace records ticks and busy ticks. The late frames seen once were libobs's video thread not ticking (busy
+    ticks unchanged, so not the model lock); the step tests accept a missing step only when the trace shows such a stall.
+- **Not built (research round 2):** voice-reactive rim, background blur spotlight, facecam takeover (V), card tilt,
+  freeze and zoom, zoom to face. The circle iris and the glitch / RGB split were turned down.
+- UNVERIFIED: every effect on a real stream; whether the voice range fits the real mic; the cause of the video thread
+  stalls (seen next to the open studio on the same GPU); the Cam-Pop Frame page follows only the grow motion.

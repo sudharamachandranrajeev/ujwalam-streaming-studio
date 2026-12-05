@@ -189,3 +189,59 @@ exits < 400 ms (checked by the guard loader).
 - `tests/campop.test.mjs` (fx params, guards, registry), `tests/flags.test.mjs`, `tests/effect-guards.test.mjs`,
   `tests/event-core-streamerbot.test.mjs` (GetBroadcaster: off, on again, noted once; old answer notes nothing),
   `tests/spoken-chat-e2e.test.mjs`: 96/96 after the fixes.
+
+## D491 b and the review fixes (2026-12-05)
+
+An independent Opus review of 7b2169b2, 655fd0bf and 05a5bf5a found the effect math sound and listed six findings.
+The user then picked four more effects from the research shortlist. Research round 2:
+`docs/evidence/2026-12-05-campop-effects-research.md`.
+
+### Review fixes
+
+| Finding | Fix | Test |
+|---|---|---|
+| HIGH: the fail-safe lived only in the studio | The host's tick asks `Overlay::campop_decider()` (an atomic set with the child's state) every frame; no decider alive drops the pop and shows the camera at its base look; `campop_hides` and `campop_look` also need it. `campop.testDecider` (test hooks) stands in for the child | `host-campop-decider.test.mjs`: the real overlay child killed mid-pop, camera shown at base 29 ms later (1 dead tick), hidden again when the supervisor restarts the child. `host-campop-fx.test.mjs`: testDecider false mid-flip |
+| MEDIUM: `on:false` could be refused with the rest | `campop.set` applies off (reset, camera at base, filters removed) before it rethrows; the studio sends a bare `{on:false}` | host: `{on:false, fx:{enabled:['spin']}}` rejected, status off, camera at base; unit: the bare off call |
+| MEDIUM: neon on the shared source | Neon and dim filters go on the layer's own wrapper (a wrapper is made for a camera without effects through the D260 swap), keyed per canvas, scene and layer; re-synced after layer add / remove, effects change, scene remove, project load | host: `wrapped` true, `sharedFilters` 0; circle mask: no neon; mask removed: neon back; layer removed and re-added: neon back; hide/restore asserts `neonFilter === false` for all 7 effects |
+| MEDIUM: neon flashes not measured | `tools/fx-test.mjs --campop neon|spotlight` renders the host's own pop, records and analyses it | see Flashes below |
+| MEDIUM: flaky flip test | Trace entries carry `ticks` and `busyTicks`. The flip test checks the opening strictly only when the first frame came in time, and in any case that it never closes while opening. The D487 step test accepts a missing or late step only when the trace shows a video-thread stall | 3 flip runs: first frame at 3, 9 and 15 ms, 57-60 fps, at most 1 busy tick |
+| LOW | the guard loader checks every effect's reach against `regionPad`; masked cameras get no neon (Settings line); a grown-back flip or squash has no in-tilt / in-squash; Streamer.bot warns only for platforms that are enabled outputs in `stream-setup.json` | effect-guards, host flip-extend test, event-core-streamerbot |
+
+The roughly 390 ms stall: in 2 of about 10 host runs today the trace's tick count stopped for 300 ms to 1.3 s while
+`busyTicks` did not move (a D487 run: 215 ticks in 4.9 s, the out steps drawn in no frame). So the model lock was not
+held; libobs's video thread did not tick. Every run was next to the open studio on the same GPU. Cause UNVERIFIED.
+
+### New effects
+
+| Effect | Host test (`host-campop-fx.test.mjs`) |
+|---|---|
+| Voice bounce | silent: full size; a choppy level (0.4 / 0.02 every 60 ms): each 60 ms step under the full range; loud: bigger than 2 % and at most 4 %, lifted at most 1.5 % of the height; grows in in steps |
+| Squash and stretch | wide then tall in the entrance, never past `amount`, still in the hold, plain shrink out, ends at base |
+| Slide | starts off to the left (the nearest edge), moves along x only, never back, full size while sliding, leaves to the left, ends at base; the alert layer does not move |
+| Spotlight | a dim filter on the game layer only (0 at rest, on its own wrapper); the alert and the camera have none; a plain pop does not dim; a spotlight pop fades to 0.4 with no flicker and back to 0; inside the cooldown refused, after it taken; off removes the filter |
+
+### Flashes
+
+`node tools/fx-test.mjs --campop <fx> --canvas <h|v> --write` (host render of one pop, recorded at 30 fps and analysed
+with the D487 definition `wcag2-2.3.1-general+red`; a green camera over a light grey game layer, the worst case for the
+dim). Results in `data/effects/flash-measurements.json` and the effects' `source` in `guards.json`.
+
+| Effect | Canvas | Flashes/s (limit 3) | Transitions in the worst 1 s | Frames |
+|---|---|---|---|---|
+| campop-neon | H | 0 | 0 | 270 |
+| campop-neon | V | 0 | 0 | 270 |
+| campop-spotlight | H | 0.5 | 1 (the fade down; the fade up is about 4 s later) | 270 |
+| campop-spotlight | V | 0.5 | 1 | 270 |
+
+Grow, punch, flip, bounce, squash and slide change size and position only, no brightness: nothing to flash.
+
+### Test counts
+
+- Host: `host-campop-fx.test.mjs` 14/14, `host-campop.test.mjs` (D487) 8/8, `host-campop-decider.test.mjs` 1/1:
+  23/23 in one run after the last change. Earlier today one D487 run failed on the stall above (before the
+  stall-aware check).
+- Unit: `tests/campop.test.mjs`, `tests/effect-guards.test.mjs`, `tests/flags.test.mjs`,
+  `tests/event-core-streamerbot.test.mjs`, `tests/feature-settings.test.mjs`: 102/102.
+- QML (studio rebuilt): Settings > Camera with the 8 effect switches 1/1. In the same file, Settings > Clips tests not
+  touched here failed (Record while live: "a draft until Save"; RL5 own looks; D413 and D488 b once, then passed on a
+  rerun) and the lag monitor test once; none uses a camera file. Not fixed here.
