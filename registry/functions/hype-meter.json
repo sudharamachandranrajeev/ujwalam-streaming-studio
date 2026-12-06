@@ -1,0 +1,92 @@
+{
+  "id": "hype-meter",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Hype meter",
+  "description": "G2. One shared meter at the bottom centre: each chat message adds chatAdd (counted only, the text is never read), each saved kill chain adds killAdd, and it cools by decayPerSec. Full (levelAt) is a level-up: the level goes up, HYPE LEVEL n pops above the bar, a spark burst and one soft flash; the meter drops to resetTo. Shown only while it holds something. The state lives in the overlay server, so H and V show the same meter. Tuning values are proposals (UNVERIFIED), to be set from the next stream. Drawn by the page ujwalam-live-fx (one full-canvas browser layer per canvas, \"Live FX H\" / \"Live FX V\"); the overlay server's live game effects (services/overlay-server/livefx.mjs) sends the cue over the bridge feed after the shared effect guards admit it (budget, region, queue, flash rule, data/effects/guards.json). Colours are the look's token roles (live-fx-look). D493, gameplay live-fx plan 2026-12-06, port of the approved lab.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chatAdd": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "killAdd": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "decayPerSec": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "levelAt": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 1000
+        },
+        "resetTo": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "sub": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "sparks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 80
+        },
+        "flashPeak": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.3
+        }
+      }
+    },
+    "defaults": {
+      "chatAdd": 2,
+      "killAdd": 25,
+      "decayPerSec": 0.5,
+      "levelAt": 100,
+      "resetTo": 12,
+      "title": "HYPE LEVEL",
+      "sub": "CHAT + KILLS",
+      "sparks": 50,
+      "flashPeak": 0.2
+    },
+    "safeRanges": {
+      "flashPeak": [
+        0,
+        0.3
+      ],
+      "sparks": [
+        0,
+        80
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 1900,
+  "maxConcurrent": 1,
+  "flashesPerSec": 1,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

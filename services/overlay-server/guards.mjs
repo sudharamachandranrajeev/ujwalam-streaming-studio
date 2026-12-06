@@ -104,7 +104,9 @@ export function validateGuardConfig(c) {
     for (const [id, r] of Object.entries(c.regions)) {
       if (!TOKEN.test(id)) bad(`region id ${id}`);
       if (!Array.isArray(r?.rects) || !r.rects.length) { bad(`region ${id}: rects required`); continue; }
-      for (const q of r.rects) if (!Array.isArray(q) || q.length !== 4 || !q.every((n) => num(n, 0, 1)) || q[2] <= 0 || q[3] <= 0 || q[0] + q[2] > 1.0001 || q[1] + q[3] > 1.0001) bad(`region ${id}: bad rect ${JSON.stringify(q)}`);
+      // rectsV (D493, optional): the region's rects on the vertical canvas when they differ from the horizontal ones
+      if (r.rectsV !== undefined && (!Array.isArray(r.rectsV) || !r.rectsV.length)) bad(`region ${id}: rectsV must be a non-empty list`);
+      for (const q of [...r.rects, ...(Array.isArray(r.rectsV) ? r.rectsV : [])]) if (!Array.isArray(q) || q.length !== 4 || !q.every((n) => num(n, 0, 1)) || q[2] <= 0 || q[3] <= 0 || q[0] + q[2] > 1.0001 || q[1] + q[3] > 1.0001) bad(`region ${id}: bad rect ${JSON.stringify(q)}`);
     }
   }
   if (!isObj(c.effects) || !Object.keys(c.effects).length) bad('effects must be a non-empty object');
@@ -393,11 +395,12 @@ export function createEffectGuards(opts) {
   let extendCount = 0;                  // D487: plays lengthened by extend()
   let brake = { ...BRAKE_DEFAULT };     // D494: the stream brake (setBrake)
   const regionOverride = new Map();     // D487 review: region id -> { h?, v? } rects measured from the project
-  // A region's rects per canvas: the override for that canvas when set, else guards.json (normalised, both canvases).
+  // A region's rects per canvas: the override for that canvas when set, else guards.json (normalised; rectsV on the
+  // vertical canvas when the region has them, D493).
   const regionRects = (id) => {
     const o = regionOverride.get(id);
     const base = cfg.regions[id]?.rects ?? [];
-    return { h: o?.h ?? base, v: o?.v ?? base };
+    return { h: o?.h ?? base, v: o?.v ?? cfg.regions[id]?.rectsV ?? base };
   };
   // Two holds meet when they share a canvas and their rects on that canvas overlap.
   const meets = (ra, ca, rb, cb) => ca.some((c) => cb.includes(c) && regionsOverlap(ra[c], rb[c]));

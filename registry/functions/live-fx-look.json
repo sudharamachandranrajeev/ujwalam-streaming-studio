@@ -1,0 +1,94 @@
+{
+  "id": "live-fx-look",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-fx-looks",
+  "name": "Live effects look",
+  "description": "D493 effect sets. A matched look for all live game effects: seven colour roles, each a brand token name (a, b, c: main colours; deep: the dark end of a gradient; hot: the warm accent; arc: the edge arc glow; text: the plain text colour). The overlay server picks one look per stream or per moment from the switched-on looks (registry pool live-fx-looks, seeded, no repeat of the last one) and sends the token names with each cue; the page reads the token values from the theme (brand/tokens.css).",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "palette": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "a",
+            "b",
+            "c",
+            "deep",
+            "hot",
+            "arc",
+            "text"
+          ],
+          "properties": {
+            "a": {
+              "type": "string",
+              "pattern": "^--[a-z0-9-]{1,40}$"
+            },
+            "b": {
+              "type": "string",
+              "pattern": "^--[a-z0-9-]{1,40}$"
+            },
+            "c": {
+              "type": "string",
+              "pattern": "^--[a-z0-9-]{1,40}$"
+            },
+            "deep": {
+              "type": "string",
+              "pattern": "^--[a-z0-9-]{1,40}$"
+            },
+            "hot": {
+              "type": "string",
+              "pattern": "^--[a-z0-9-]{1,40}$"
+            },
+            "arc": {
+              "type": "string",
+              "pattern": "^--[a-z0-9-]{1,40}$"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^--[a-z0-9-]{1,40}$"
+            }
+          }
+        }
+      }
+    },
+    "defaults": {
+      "palette": {
+        "a": "--flare",
+        "b": "--ink",
+        "c": "--hud-cyan",
+        "deep": "--bus-yellow",
+        "hot": "--ember",
+        "arc": "--hud-cyan",
+        "text": "--ink"
+      }
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--ink",
+    "--flare",
+    "--ember",
+    "--ember-deep",
+    "--hud-cyan",
+    "--threat",
+    "--bus-yellow",
+    "--steel",
+    "--chat-name",
+    "--ink-shadow"
+  ],
+  "durationMs": 0,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

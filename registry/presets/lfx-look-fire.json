@@ -1,0 +1,37 @@
+{
+  "id": "lfx-look-fire",
+  "version": "0.1.0",
+  "function": "live-fx-look",
+  "functionVersion": "^0.1.0",
+  "name": "Fire",
+  "params": {
+    "palette": {
+      "a": "--ember",
+      "b": "--flare",
+      "c": "--bus-yellow",
+      "deep": "--ember-deep",
+      "hot": "--threat",
+      "arc": "--flare",
+      "text": "--ink"
+    }
+  },
+  "themeOverrides": {},
+  "family": "live-fx-looks",
+  "tags": {
+    "motion": "none",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-look-esports",
+    "lfx-look-neon"
+  ]
+}

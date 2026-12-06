@@ -39,7 +39,10 @@ describe('config as data', () => {
     assert.equal(c.flash.status, 'settled');
     for (const [id, e] of Object.entries(c.effects)) {
       assert.ok(e.durationSource && e.cooldownSource, `${id} has legacy sources`);
-      assert.equal(e.status.timing, 'legacy', id);
+      // D493: the live game effects are new (ported from the approved lab, no legacy twin): their timing is unverified
+      // until a real stream; every other effect copies legacy
+      assert.equal(e.status.timing, id.startsWith('lfx-') ? 'unverified' : 'legacy', id);
+      if (id.startsWith('lfx-')) assert.match(e.durationSource, /^D493: /, id);
     }
     assert.equal(c.budget.status, 'unverified');
   });

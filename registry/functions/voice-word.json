@@ -1,0 +1,57 @@
+{
+  "id": "voice-word",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Voice callout word",
+  "description": "F4. The D489 voice callout word (the matched word only, never the sentence) lands as big kinetic letters: each letter rises, tilts and settles with a stagger, alternating the look's two text gradients, a small caption under it, out after showMs moving up. Drawn by the page ujwalam-live-fx (one full-canvas browser layer per canvas, \"Live FX H\" / \"Live FX V\"); the overlay server's live game effects (services/overlay-server/livefx.mjs) sends the cue over the bridge feed after the shared effect guards admit it (budget, region, queue, flash rule, data/effects/guards.json). Colours are the look's token roles (live-fx-look). D493, gameplay live-fx plan 2026-12-06, port of the approved lab.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "showMs": {
+          "type": "integer",
+          "minimum": 800,
+          "maximum": 3000
+        },
+        "staggerMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 80
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 32
+        }
+      }
+    },
+    "defaults": {
+      "showMs": 1800,
+      "staggerMs": 35,
+      "caption": "CALLOUT"
+    },
+    "safeRanges": {
+      "showMs": [
+        800,
+        3000
+      ],
+      "staggerMs": [
+        0,
+        80
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 2100,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

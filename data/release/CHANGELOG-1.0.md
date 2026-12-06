@@ -43,6 +43,17 @@ The changes in release 1.0.
 - Clip work now waits for the end of the stream: while you stream and record, kill streaks are only marked, and the clips are cut from the recording afterwards. "Process clips while live" in Settings > Clips brings back the old way (off by default). Kill snaps keep their own switch. If Ujwalam closes during such a stream, the clips are made from its recording the next time it opens.
 - Kills, deaths, medals, multi-kills, wins, losses and MVP seen in the game are now sent to the overlays about a second after they happen, so overlay effects can react to them (only the moments the game pack turns on).
 
+### Game effects
+
+- New page Settings > Game effects: effects that react to your game while you are live. Click "Add game effects to this scene" once to put the effect layers on your scene (H and V).
+- When Ujwalam saves a kill chain, the screen reacts. A big moment (a Fury Kill or bigger medal) gets the takeover: cinema bars, the medal name as a giant word and speed lines for about 2 seconds. Your camera stays clear.
+- Any other kill chain gets a short burst: an emote fountain or electric arcs along the screen edges.
+- Instant replay: the saved clip plays without sound at half speed in a framed box for 4 seconds, from just before the kill.
+- Your voice callout words land as big moving letters. Only the word is shown.
+- A hype meter at the bottom fills with chat messages and kill chains and cools down slowly. When it is full the stream levels up. Chat is counted, never read.
+- Three matched looks, Esports, Neon and Fire, in your theme's colours. One is picked at random for each stream, or for each moment if you switch that on.
+- Each effect and each look has its own switch, all on. Effects take turns and never pile up, and none flashes more than 3 times a second.
+
 ## 1.0.6 — 2026-12-05
 
 ### Starting again right after a stop is safe

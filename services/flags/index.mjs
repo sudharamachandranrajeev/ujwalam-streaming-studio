@@ -17,7 +17,7 @@ import { createDataSource, parseJsonText } from '../common/data-reload.mjs';
 export const FLAG_ID = /^[a-z][a-z0-9-]{0,47}$/;
 export const DEFAULT_FLAGS_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'flags.json');
 /** The Settings pages a flag's switch can live on (the studio shows each flag in a FEATURES card on its page). */
-export const FLAG_PAGES = ['clips', 'posting', 'stream', 'camera', 'transitions', 'connections', 'chat', 'editing', 'preview', 'appearance', 'advanced'];
+export const FLAG_PAGES = ['clips', 'posting', 'stream', 'camera', 'livefx', 'transitions', 'connections', 'chat', 'editing', 'preview', 'appearance', 'advanced'];
 export const LOCAL_NAME = 'flags.local.json';
 
 /** The definitions as data: throws a plain-words error on a malformed document. */

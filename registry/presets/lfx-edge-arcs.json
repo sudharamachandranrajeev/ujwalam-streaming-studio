@@ -1,0 +1,34 @@
+{
+  "id": "lfx-edge-arcs",
+  "version": "0.1.0",
+  "function": "edge-discharge",
+  "functionVersion": "^0.1.1",
+  "name": "Edge arcs",
+  "params": {
+    "arcs": 6,
+    "points": 14,
+    "jitterMs": 50,
+    "upMs": 120,
+    "downMs": 600
+  },
+  "themeOverrides": {},
+  "family": "edge-effects",
+  "tags": {
+    "motion": "flicker",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-emote-fountain",
+    "lfx-takeover",
+    "chat-charge"
+  ]
+}

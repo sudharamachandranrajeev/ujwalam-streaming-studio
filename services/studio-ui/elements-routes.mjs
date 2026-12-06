@@ -26,7 +26,7 @@
 // opts.ensureLayers(canvases) adds it ("Elements H" / "Elements V"); refused while live (the instance is still saved and
 // the note says the layer comes after the stream).
 import path from 'node:path';
-import { ELEMENTS_FLAG, catalogueView, createInstanceStore, emptyCanvases, ensureElementsLayers, importImage, listImages, loadCatalogue, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
+import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, emptyCanvases, ensurePageLayers, importImage, listImages, loadCatalogue, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
 import { planLegacyMove, moveLegacyLayers } from '../elements/migrate.mjs';
 import { listAssets } from './assets.mjs';
 
@@ -208,7 +208,8 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
     return { ok: true, sentence: r.sentence, removed: r.removed.length, added: r.added.length, elements: made.length, browser: r.browser,
       skipped: r.skipped, ...(copy ? { backup: path.basename(copy) } : {}), ...(later ? { note: 'Saved. Some layers change in the studio after the next start.' } : {}) };
   }),
-  ensureLayers: (async (canvases) => {
+  // page (optional, D493): another of our own full-canvas pages (ensurePageLayers), else the element page
+  ensureLayers: (async (canvases, page = ELEMENTS_PAGE) => {
     const file = projectSync?.status?.().file;
     if (typeof file !== 'string') return { added: 0, note: 'Saved. No project is open, so its layer is added when one is.' };
     let hs = null;
@@ -217,7 +218,7 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
     if (hs.live !== false) return { added: 0, note: 'Saved. Its layer is added after the stream: scenes do not change while live.' };
     projectSync.reload();
     const doc = loadProject(file).project;
-    const r = ensureElementsLayers(doc, doc.activeScene, canvases, newId);
+    const r = ensurePageLayers(doc, doc.activeScene, canvases, newId, page);
     if (r.error) return { added: 0, note: `Saved. Its layer could not be added (${r.error}).` };
     if (!r.added.length) return { added: 0 };
     if (!validateProject(r.project).ok) return { added: 0, note: 'Saved. Its layer could not be added (project check).' };

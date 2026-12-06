@@ -363,6 +363,10 @@ int wmain(int argc, wchar_t **wargv)
 		app.discovery_path = (fs::u8path(app.data_dir) / "host.json").generic_u8string();
 	if (app.recordings_dir.empty())
 		app.recordings_dir = (fs::u8path(app.data_dir) / "recordings").generic_u8string();
+	if (!ov.root.empty()) { // D493: where replay.save writes (Outputs::replay_dir); absolute, as the child requires
+		std::error_code rec;
+		ov.replay_dir = (fs::absolute(fs::u8path(app.recordings_dir), rec) / "replay").generic_u8string();
+	}
 
 	// Tokens: from the launcher by environment, or generated. Removed from the environment either way.
 	std::string api_token = env(L"UJWALAM_HOST_TOKEN"), sys_token = env(L"UJWALAM_HOST_SYSTEM_TOKEN");

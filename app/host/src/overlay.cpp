@@ -514,6 +514,10 @@ bool Overlay::spawn(void *&out_r, void *&err_r, std::string &err)
 		append_arg(cmd, L"--data-dir");
 		append_arg(cmd, widen(cfg_.data_dir));
 	}
+	if (!cfg_.replay_dir.empty()) { // D493: the live game effects' instant replay reads only files in this folder
+		append_arg(cmd, L"--replay-dir");
+		append_arg(cmd, widen(cfg_.replay_dir));
+	}
 	std::wstring envb = env_block(cfg_.events_url.empty() ? std::string() : cfg_.events_token);
 	std::wstring cwd = fs::u8path(cfg_.script).parent_path().wstring();
 	PROCESS_INFORMATION pi = {};

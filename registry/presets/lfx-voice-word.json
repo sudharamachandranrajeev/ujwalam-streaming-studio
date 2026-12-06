@@ -1,0 +1,31 @@
+{
+  "id": "lfx-voice-word",
+  "version": "0.1.0",
+  "function": "voice-word",
+  "functionVersion": "^0.1.0",
+  "name": "Voice word",
+  "params": {
+    "showMs": 1800,
+    "staggerMs": 35,
+    "caption": "CALLOUT"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-takeover",
+    "lfx-hype-meter"
+  ]
+}

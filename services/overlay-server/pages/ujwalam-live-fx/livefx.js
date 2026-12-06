@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ujwalam Live FX page (D493). Plain script, no network but the local bridge feed, safe DOM (textContent only).
+// Port of the approved live FX lab engine (particles: spark, ring, glyph, streak, dot; WAAPI for the DOM parts) with one
+// clock, so tests can step it (clock=manual) and every removal runs on that clock, not on animation events.
+// Each cue carries maxMs, its guard's duration (data/effects/guards.json): every effect fits its whole timeline (entrance,
+// hold, exit, its particles) into it, so the guards never admit a second effect over one still on screen. Stream brake
+// (D494, frame type 'brake'): at level 2 no new heavy effect starts, fewer particles are made and the meter's shimmer
+// loop pauses.
+'use strict';
+(function () {
+  const root = document.getElementById('lfx');
+  const q = new URLSearchParams(location.search);
+  const V = q.get('canvas') === 'v';
+  if (V) root.classList.add('v');
+  const MANUAL = q.get('clock') === 'manual';
+  const FLASH_MAX_PER_SEC = 3;
+  const ENTER_MAX = 600; // ms: every entrance ends by then
+  const EXIT_MAX = 380;  // ms: every exit takes less than 400
+  const TOKEN = /^--[a-z0-9-]{1,40}$/;
+  const ROLES = ['a', 'b', 'c', 'deep', 'hot', 'arc', 'text'];
+  const EFFECTS = ['takeover', 'replay', 'voice', 'hype-level', 'hype-state', 'fountain', 'arcs'];
+  const HEAVY = ['takeover', 'replay', 'hype-level', 'fountain', 'arcs']; // heavy: true in guards.json
+  // the guards' durations (data/effects/guards.json), used when a cue has no maxMs (tests/live-fx.test.mjs checks them)
+  const MAX_MS = { takeover: 2300, replay: 6300, voice: 2100, 'hype-level': 1900, fountain: 3050, arcs: 800 };
+  const SEEK_WAIT = 1500; // ms: a replay that has no picture by then is skipped
+  let brake = 0;
+
+  // ---------- helpers ----------
+  function el(tag, cls, text, parent) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    (parent || root).appendChild(e);
+    return e;
+  }
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+  const num = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+  const str = (v, max, d) => (typeof v === 'string' ? v.slice(0, max) : d);
+
+  // ---------- one clock ----------
+  let clockMs = 0;
+  const realNow = () => performance.now();
+  const now = () => (MANUAL ? clockMs : realNow());
+  const timers = [];
+  function after(ms, fn) { const t = { at: now() + ms, fn }; timers.push(t); return t; }
+  function runTimers() {
+    for (let guard = 0; guard < 1000; guard++) {
+      let i = -1;
+      for (let k = 0; k < timers.length; k++) if (timers[k].at <= now() && (i < 0 || timers[k].at < timers[i].at)) i = k;
+      if (i < 0) return;
+      const t = timers.splice(i, 1)[0];
+      try { t.fn(); } catch (e) { console.error('[live-fx]', e); }
+    }
+  }
+  const anims = new Set(); // manual clock only: { a, start } paused animations it seeks each step
+  function track(a) {
+    if (!MANUAL) return a;
+    a.pause(); a.currentTime = 0;
+    anims.add({ a, start: now() });
+    return a;
+  }
+  function seekAll() {
+    for (const r of anims) {
+      const target = r.a.effect && r.a.effect.target;
+      if (!target || !target.isConnected) { anims.delete(r); continue; }
+      try { r.a.currentTime = now() - r.start; } catch (e) { anims.delete(r); }
+    }
+  }
+  function anim(e, kf, ms, opt) { return track(e.animate(kf, Object.assign({ duration: ms, easing: 'cubic-bezier(.16,.9,.24,1)', fill: 'both' }, opt || {}))); }
+  function remove(e) { if (e && e.parentNode) e.parentNode.removeChild(e); }
+  // exit: always under 400 ms, then remove (on the clock)
+  function out(e, ms, kf) {
+    ms = Math.min(ms || 300, EXIT_MAX);
+    track(e.animate(kf || [{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: 'cubic-bezier(.6,0,.9,.4)', fill: 'forwards' }));
+    after(ms + 10, () => remove(e));
+  }
+
+  // ---------- look: token roles ----------
+  const probe = el('div', 'probe');
+  const rgb = {};
+  function setLook(look) {
+    const pal = look && look.palette;
+    if (!pal || typeof pal !== 'object') return;
+    for (const r of ROLES) if (TOKEN.test(pal[r] || '')) document.documentElement.style.setProperty('--lfx-' + r, 'var(' + pal[r] + ')');
+    resolveColours();
+  }
+  function resolveColours() {
+    for (const r of ROLES.concat(['shadow'])) {
+      probe.style.color = r === 'shadow' ? 'var(--ink-shadow)' : 'var(--lfx-' + r + ')';
+      const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(probe).color || '');
+      rgb[r] = m ? m[1] + ',' + m[2] + ',' + m[3] : '255,255,255';
+    }
+  }
+  resolveColours();
+
+  // ---------- particles (lab engine) ----------
+  const cv = el('canvas');
+  const g = cv.getContext('2d');
+  const parts = [];
+  let draw = null;
+  function resize() {
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    cv.width = Math.max(2, Math.round(root.clientWidth * dpr));
+    cv.height = Math.max(2, Math.round(root.clientHeight * dpr));
+  }
+  resize();
+  window.addEventListener('resize', resize);
+  let made = 0;
+  function p(o) {
+    if (brake >= 2 && (made++ % 3) !== 0) return; // D494 brake: one particle in three
+    parts.push(Object.assign({ life: 0, max: 0.6, vx: 0, vy: 0, g: 0, drag: 1, a: 1, w: 2, c: rgb.text, t: 'dot', size: 4, rot: 0, vrot: 0 }, o)); }
+  let hole = null; // [x, y, w, h] 0..1: the camera box the takeover keeps clear, also of particles
+  function tick(dt) {
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.save();
+    if (hole) { g.beginPath(); g.rect(0, 0, cv.width, cv.height); g.rect(hole[0] * cv.width, hole[1] * cv.height, hole[2] * cv.width, hole[3] * cv.height); g.clip('evenodd'); }
+    if (draw) draw(g, dt);
+    g.globalCompositeOperation = 'lighter';
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const q2 = parts[i];
+      q2.life += dt;
+      if (q2.life >= q2.max) { parts.splice(i, 1); continue; }
+      const k = 1 - q2.life / q2.max;
+      const dragF = Math.pow(q2.drag, dt * 60);
+      q2.vx *= dragF; q2.vy *= dragF; q2.vy += q2.g * dt;
+      q2.x += q2.vx * dt; q2.y += q2.vy * dt; q2.rot += q2.vrot * dt;
+      const al = q2.a * k;
+      if (q2.t === 'spark') {
+        g.strokeStyle = 'rgba(' + q2.c + ',' + al + ')'; g.lineWidth = q2.w; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(q2.x, q2.y); g.lineTo(q2.x - q2.vx * (q2.len || 0.03), q2.y - q2.vy * (q2.len || 0.03)); g.stroke();
+      } else if (q2.t === 'ring') {
+        const r = q2.r0 + (q2.r1 - q2.r0) * (1 - Math.pow(k, 2));
+        g.strokeStyle = 'rgba(' + q2.c + ',' + al + ')'; g.lineWidth = q2.w * k + 0.5;
+        g.beginPath(); g.arc(q2.x, q2.y, r, 0, Math.PI * 2); g.stroke();
+      } else if (q2.t === 'glyph') {
+        g.save(); g.globalCompositeOperation = 'source-over'; g.globalAlpha = Math.min(1, al * 1.4);
+        g.translate(q2.x, q2.y); g.rotate(q2.rot);
+        if (q2.img) { g.drawImage(q2.img, -q2.size / 2, -q2.size / 2, q2.size, q2.size); } else {
+          g.font = q2.font; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.lineWidth = q2.size * 0.12; g.strokeStyle = 'rgba(' + rgb.shadow + ',.7)'; g.strokeText(q2.text, 0, 0);
+          g.fillStyle = 'rgb(' + q2.fill + ')'; g.fillText(q2.text, 0, 0);
+        }
+        g.restore();
+      } else if (q2.t === 'streak') {
+        const grd = g.createLinearGradient(q2.x, q2.y, q2.x - q2.vx * q2.len, q2.y - q2.vy * q2.len);
+        grd.addColorStop(0, 'rgba(' + q2.c + ',' + al + ')'); grd.addColorStop(1, 'rgba(' + q2.c + ',0)');
+        g.strokeStyle = grd; g.lineWidth = q2.w;
+        g.beginPath(); g.moveTo(q2.x, q2.y); g.lineTo(q2.x - q2.vx * q2.len, q2.y - q2.vy * q2.len); g.stroke();
+      } else {
+        const grd = g.createRadialGradient(q2.x, q2.y, 0, q2.x, q2.y, q2.size);
+        grd.addColorStop(0, 'rgba(' + q2.c + ',' + al + ')'); grd.addColorStop(1, 'rgba(' + q2.c + ',0)');
+        g.fillStyle = grd; g.beginPath(); g.arc(q2.x, q2.y, q2.size, 0, Math.PI * 2); g.fill();
+      }
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.restore();
+  }
+  function sparkBurst(x, y, n, scale) {
+    const h = cv.height;
+    const palette = [rgb.a, rgb.text, rgb.hot];
+    for (let i = 0; i < n; i++) {
+      const a = rnd(0, Math.PI * 2), sp = rnd(0.35, 1.5) * h * scale;
+      p({ t: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, max: rnd(0.35, 0.75), w: rnd(1.2, 2.6) * (h / 540), c: pick(palette), drag: 0.9, g: h * 0.5, len: 0.035 });
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = rnd(0, Math.PI * 2), sp = rnd(0.05, 0.3) * h * scale;
+      p({ t: 'dot', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, max: rnd(0.4, 0.9), size: rnd(4, 10) * (h / 540), c: rgb.hot, drag: 0.94, g: -h * 0.05 });
+    }
+    p({ t: 'ring', x, y, r0: h * 0.01, r1: h * 0.2 * scale, max: 0.45, w: 5 * (h / 540), c: rgb.a, a: 0.9 });
+  }
+
+  // ---------- flash: at most 3 in any 1 s (the guards measure and cap it too) ----------
+  const flashTimes = [];
+  function flash(c, peak, ms) {
+    const t = now();
+    while (flashTimes.length && t - flashTimes[0] > 1000) flashTimes.shift();
+    if (flashTimes.length >= FLASH_MAX_PER_SEC) return false;
+    flashTimes.push(t);
+    const f = el('div', 'flash');
+    f.style.background = 'rgb(' + c + ')';
+    track(f.animate([{ opacity: 0 }, { opacity: Math.min(0.3, peak), offset: 0.25 }, { opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'both' }));
+    after(ms + 10, () => remove(f));
+    return true;
+  }
+
+  // ---------- effects ----------
+  const state = { takeover: null, replay: null, voice: null, hype: null, arcs: false };
+
+  function takeover(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.takeover) out(state.takeover, 300);
+    const w = el('div', 'a6'); state.takeover = w;
+    // the camera box stays clear: no dim, bar or word over it (a hole in the takeover, even-odd)
+    const cam = d.camera && Array.isArray(d.camera[V ? 'v' : 'h']) ? d.camera[V ? 'v' : 'h'][0] : null;
+    if (Array.isArray(cam) && cam.length === 4 && cam.every((x) => typeof x === 'number' && x >= 0 && x <= 1)) {
+      const pc = (x) => (x * 100).toFixed(2) + '%';
+      const x0 = pc(cam[0]), y0 = pc(cam[1]), x1 = pc(Math.min(1, cam[0] + cam[2])), y1 = pc(Math.min(1, cam[1] + cam[3]));
+      w.style.clipPath = 'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ' + x0 + ' ' + y0 + ', ' + x0 + ' ' + y1 + ', ' + x1 + ' ' + y1 + ', ' + x1 + ' ' + y0 + ', ' + x0 + ' ' + y0 + ')';
+      hole = cam.slice();
+    } else hole = null;
+    const dim = el('div', 'dim', null, w);
+    const lt = el('div', 'lb t', null, w), lb = el('div', 'lb b', null, w);
+    const word = str(d.word, 24, 'KILL CHAIN');
+    const o = el('div', 'w out', word, w);
+    const f = el('div', 'w fill gold-text', word, w);
+    const cap = el('div', 'cap', str(d.caption, 32, str(pr.caption, 32, '')), w);
+    // a long medal name shrinks to fit 92 % of the canvas width
+    const max = root.clientWidth * 0.92;
+    if (o.offsetWidth > max) { const fs = parseFloat(getComputedStyle(o).fontSize) * max / o.offsetWidth; o.style.fontSize = f.style.fontSize = fs + 'px'; }
+    const bar = num(pr.barPct, 0, 20, 11) + '%';
+    lt.style.height = lb.style.height = bar;
+    anim(dim, [{ opacity: 0 }, { opacity: 0.55 }], 250);
+    anim(lt, [{ transform: 'translateY(-100%)' }, { transform: 'none' }], 300);
+    anim(lb, [{ transform: 'translateY(100%)' }, { transform: 'none' }], 300);
+    anim(o, [{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.25)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)' }], 420);
+    // lab: fill 460 ms after 260 ms, caption 350 ms after 520 ms; both end by 600 ms here (entrance rule)
+    anim(f, [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0)' }], 440, { delay: 140 });
+    anim(cap, [{ opacity: 0 }, { opacity: 1 }], 340, { delay: 240 });
+    const peak = num(pr.flashPeak, 0, 0.3, 0.22);
+    if (peak > 0) after(300, () => flash(rgb.a, peak, 260));
+    const h = cv.height, wd = cv.width, n = num(pr.streaks, 0, 80, 40) | 0;
+    const showMs = Math.min(num(pr.showMs, 1200, 3000, 1950), maxMs - 360);
+    // the streaks (0.7 s each) start inside the hold and are gone before the exit ends
+    const gap = n > 1 ? Math.min(35, Math.max(0, maxMs - 360 - 700) / (n - 1)) : 0;
+    for (let i = 0; i < n; i++) after(i * gap, () => p({ t: 'streak', x: wd + rnd(0, wd * 0.2), y: rnd(h * 0.12, h * 0.88), vx: -rnd(1.8, 3.2) * wd, vy: 0, len: 0.06, w: rnd(1, 2.4) * (h / 540), c: pick([rgb.text, rgb.a]), max: 0.7, a: 0.5 }));
+    after(showMs, () => { if (state.takeover !== w) return; state.takeover = null; out(w, 350); after(360, () => { if (!state.takeover) hole = null; }); });
+  }
+
+  const REPLAY_SRC = /^\/_ujwalam\/livefx-replay\/[a-f0-9]{16}$/;
+  function replay(d) {
+    const pr = d.params || {};
+    if (!REPLAY_SRC.test(d.src || '')) return;
+    const maxMs = budget(d), t0 = now();
+    if (state.replay) { const old = state.replay; const ov = old.querySelector('video'); if (ov) ov.pause(); out(old, 300); }
+    const box = el('div', 'pip'); state.replay = box;
+    const v = el('video', null, null, box);
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    const rate = num(pr.rate, 0.25, 1, 0.5), showMs = num(pr.showMs, 1000, 8000, 4000), lead = num(pr.leadSec, 0, 10, 1.5);
+    const rec = el('div', 'rec', str(pr.tag, 16, 'REPLAY'), box);
+    el('div', 'spd', rate + 'x', box);
+    const prog = el('div', 'prog', null, box);
+    let shown = false;
+    const show = () => {
+      if (shown || state.replay !== box) return;
+      // the hold fits what is left of the guard's time: entrance and hold, then 400 ms, then a 320 ms exit
+      const hold = Math.min(showMs, maxMs - (now() - t0) - 400 - 330);
+      if (hold < 1000) { state.replay = null; remove(box); return; }
+      shown = true;
+      v.playbackRate = rate; v.play().catch(() => {});
+      anim(box, [{ opacity: 0, transform: 'translateX(20%) scale(.92)' }, { opacity: 1, transform: 'none' }], 380);
+      anim(rec, [{ transform: 'translateX(-100%)' }, { transform: 'none' }], 300, { delay: 200 });
+      track(prog.animate([{ width: '0%' }, { width: '100%' }], { duration: hold, fill: 'forwards', easing: 'linear' }));
+      after(hold + 400, () => { if (state.replay !== box) return; state.replay = null; v.pause(); out(box, 320, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(12%)' }]); });
+    };
+    box.style.opacity = '0';
+    // a file the page cannot play (or no picture within SEEK_WAIT) is skipped: nothing shows
+    const give = after(SEEK_WAIT, () => { if (!shown && state.replay === box) { state.replay = null; remove(box); } });
+    v.addEventListener('error', () => { if (!shown && state.replay === box) { state.replay = null; remove(box); } }, { once: true });
+    v.addEventListener('loadedmetadata', () => {
+      const back = num(d.backSec, 0, 600, 0);
+      const dur = Number.isFinite(v.duration) ? v.duration : 0;
+      v.currentTime = Math.max(0, dur - back - lead);
+    }, { once: true });
+    v.addEventListener('seeked', () => { give.at = Infinity; show(); }, { once: true });
+    if (MANUAL && d.test === true) show(); // flash test: the box without a file
+    else v.src = d.src;
+  }
+
+  function voice(d) {
+    const pr = d.params || {};
+    const word = str(d.word, 32, '');
+    if (!word) return;
+    const maxMs = budget(d);
+    if (state.voice) { const old = state.voice; state.voice = null; out(old.w, 250); out(old.cap, 250); }
+    const w = el('div', 'f4');
+    const chars = [...word];
+    // lab stagger 35 ms per letter; a long word staggers less so the last letter lands by 600 ms
+    const stagger = Math.min(num(pr.staggerMs, 0, 80, 35), chars.length > 1 ? (ENTER_MAX - 380) / (chars.length - 1) : 0);
+    chars.forEach((ch, i) => {
+      const sp = el('span', i % 2 ? 'gold-text' : 'hot-text', ch === ' ' ? ' ' : ch, w);
+      anim(sp, [{ opacity: 0, transform: 'translateY(60%) rotate(' + rnd(-25, 25) + 'deg) scale(1.4)' }, { opacity: 1, transform: 'none' }], 360, { delay: i * stagger, easing: 'cubic-bezier(.3,1.4,.5,1)' });
+    });
+    const cap = el('div', 'f4cap', str(pr.caption, 32, ''));
+    anim(cap, [{ opacity: 0 }, { opacity: 0.85 }], 300, { delay: 250 });
+    const me = { w, cap }; state.voice = me;
+    after(Math.min(num(pr.showMs, 800, 3000, 1800), maxMs - 310), () => {
+      if (state.voice !== me) return; state.voice = null;
+      out(w, 300, [{ opacity: 1, transform: 'translate(-50%,-50%)' }, { opacity: 0, transform: 'translate(-50%,-70%)' }]);
+      out(cap, 250);
+    });
+  }
+
+  function hypeBox(pr) {
+    if (state.hype) return state.hype;
+    const box = el('div', 'g2');
+    const hd = el('div', 'hd', null, box);
+    const hl = el('span', null, '', hd); el('span', null, str(pr.sub, 24, ''), hd);
+    const tr = el('div', 'tr', null, box);
+    const fill = el('i', null, null, tr);
+    const sh = el('div', 'sh', null, tr);
+    const shimmer = track(sh.animate([{ left: '-15%' }, { left: '110%' }], { duration: 2200, iterations: Infinity, easing: 'ease-in-out' }));
+    if (brake >= 2 && !MANUAL) shimmer.pause();
+    anim(box, [{ opacity: 0 }, { opacity: 1 }], 300);
+    state.hype = { box, hl, fill, shimmer, v: 0, title: str(pr.title, 24, 'HYPE LEVEL') };
+    return state.hype;
+  }
+  function hypeState(d) {
+    if (d.off === true || !(num(d.value, 0, 100, 0) > 0)) {
+      if (state.hype) { const b = state.hype.box; state.hype = null; out(b, 300); }
+      return;
+    }
+    const pr = d.params || {};
+    const s = hypeBox(pr);
+    const v = num(d.value, 0, 100, 0);
+    s.hl.textContent = s.title + ' ' + (num(d.level, 1, 999, 1) | 0);
+    if (v !== s.v) { anim(s.fill, [{ width: s.v + '%' }, { width: v + '%' }], 400, { fill: 'forwards' }); s.v = v; }
+    if (d.kill === true) anim(s.fill, [{ filter: 'brightness(2)' }, { filter: 'brightness(1)' }], 500, { fill: 'none' });
+  }
+  function hypeLevel(d) {
+    const pr = d.params || {};
+    const s = hypeBox(pr);
+    const lvl = num(d.level, 1, 999, 2) | 0;
+    s.hl.textContent = s.title + ' ' + lvl;
+    const L = el('div', 'lvl hot-text', s.title + ' ' + lvl, s.box);
+    anim(L, [{ opacity: 0, transform: 'translateX(-50%) scale(1.6)' }, { opacity: 1, transform: 'translateX(-50%) scale(1)' }], 380);
+    after(Math.min(1600, budget(d) - 310), () => out(L, 300));
+    const peak = num(pr.flashPeak, 0, 0.3, 0.2);
+    if (peak > 0) flash(rgb.hot, peak, 300);
+    sparkBurst(cv.width / 2, cv.height * 0.9, num(pr.sparks, 0, 80, 50) | 0, 1);
+  }
+
+  const IMAGE = /^[a-z0-9][a-z0-9._-]{0,79}\.(png|jpe?g|gif|webp)$/;
+  const imgCache = new Map();
+  function image(name) {
+    if (!IMAGE.test(name)) return null;
+    if (!imgCache.has(name)) { const im = new Image(); im.src = '/_ujwalam/element-images/' + name; imgCache.set(name, im); }
+    const im = imgCache.get(name);
+    return im.complete && im.naturalWidth ? im : null;
+  }
+  function fountain(d) {
+    const pr = d.params || {};
+    const glyphs = (Array.isArray(pr.glyphs) ? pr.glyphs : []).filter((x) => typeof x === 'string' && x && x.length <= 8).slice(0, 16);
+    const images = (Array.isArray(pr.images) ? pr.images : []).filter((x) => typeof x === 'string').slice(0, 8);
+    for (const n of images) image(n); // start loading
+    if (!glyphs.length && !images.length) return;
+    // the last glyph (up to 1.9 s in the air) lands inside the guard's time
+    const n = num(pr.count, 8, 80, 52) | 0, every = Math.min(num(pr.everyMs, 10, 60, 22), Math.max(0, budget(d) - 1910) / n);
+    // lab x .18 / .82; H uses .26 / .74 so the H camera (bottom left) stays clear
+    const xl = V ? 0.18 : 0.26;
+    for (let i = 0; i < n; i++) after(i * every, () => {
+      const H = cv.height, W = cv.width;
+      const left = i % 2 === 0, x = W * (left ? xl : 1 - xl), sz = rnd(26, 46) * (H / 540);
+      const im = images.length && (!glyphs.length || Math.random() < 0.5) ? image(pick(images)) : null;
+      const txt = pick(glyphs.length ? glyphs : ['GG']);
+      const ascii = txt.length > 1 && txt.charCodeAt(0) < 128;
+      p({ t: 'glyph', x: x + rnd(-W * 0.03, W * 0.03), y: H * 1.02, vx: (left ? 1 : -1) * rnd(0.05, 0.28) * H, vy: -rnd(1.0, 1.55) * H, g: H * 1.5, max: rnd(1.4, 1.9),
+        img: im, text: txt, size: im ? sz * 1.3 : sz, font: '900 ' + Math.round(sz) + 'px Bahnschrift, "Segoe UI Emoji", sans-serif',
+        fill: ascii ? pick([rgb.a, rgb.text, rgb.c]) : rgb.text, rot: rnd(-0.3, 0.3), vrot: rnd(-1.5, 1.5), drag: 0.995, a: 1 });
+    });
+  }
+
+  function arcs(d) {
+    const pr = d.params || {};
+    if (state.arcs) return;
+    state.arcs = true;
+    const nArcs = num(pr.arcs, 2, 12, 6) | 0, nPts = num(pr.points, 6, 24, 14) | 0;
+    const jitter = num(pr.jitterMs, 30, 120, 50) / 1000;
+    let up = num(pr.upMs, 50, 400, 120) / 1000, down = num(pr.downMs, 200, 1000, 600) / 1000;
+    const fit = Math.min(1, (budget(d) - 40) / 1000 / (up + down)); // up and down shrink to fit the guard's time
+    up *= fit; down *= fit;
+    let t = 0, jt = 0, list = [];
+    const mk = () => {
+      const W = cv.width, H = cv.height, res = [];
+      for (let i = 0; i < nArcs; i++) {
+        const side = i % 4, len = rnd(0.15, 0.35), st = rnd(0, 1 - len), pts = [], m = H * 0.012;
+        for (let j = 0; j <= nPts; j++) {
+          const u = st + len * j / nPts, o = rnd(0, m * 2.4);
+          if (side === 0) pts.push([u * W, o]); else if (side === 1) pts.push([W - o, u * H]); else if (side === 2) pts.push([u * W, H - o]); else pts.push([o, u * H]);
+        }
+        res.push(pts);
+      }
+      return res;
+    };
+    draw = (gg, dt) => {
+      t += dt; jt += dt; if (jt > jitter || !list.length) { jt = 0; list = mk(); }
+      const env = t < up ? t / up : Math.max(0, 1 - (t - up) / down);
+      gg.lineJoin = 'round';
+      for (const pass of [[8, 'rgba(' + rgb.arc + ',' + 0.35 * env + ')'], [2.2, 'rgba(' + rgb.text + ',' + 0.95 * env + ')']]) {
+        gg.lineWidth = pass[0] * (cv.height / 540); gg.strokeStyle = pass[1];
+        for (const a of list) { gg.beginPath(); a.forEach((pt, i) => (i ? gg.lineTo(pt[0], pt[1]) : gg.moveTo(pt[0], pt[1]))); gg.stroke(); }
+      }
+      if (t > up + down + 0.03) { draw = null; state.arcs = false; }
+    };
+  }
+
+  // ---------- one cue ----------
+  function budget(d) { return num(d.maxMs, 500, 20000, MAX_MS[d.effect] || 2000); }
+  function setBrake(level) {
+    brake = num(level, 0, 2, 0) | 0;
+    const sh = state.hype && state.hype.shimmer;
+    if (sh && !MANUAL) { if (brake >= 2) sh.pause(); else sh.play(); }
+    return true;
+  }
+  function cue(d) {
+    if (!d || typeof d !== 'object' || EFFECTS.indexOf(d.effect) < 0) return false;
+    if (brake >= 2 && HEAVY.indexOf(d.effect) >= 0) return false; // D494 brake: no new heavy effect
+    if (d.look) setLook(d.look);
+    try {
+      if (d.effect === 'takeover') takeover(d);
+      else if (d.effect === 'replay') replay(d);
+      else if (d.effect === 'voice') voice(d);
+      else if (d.effect === 'hype-state') hypeState(d);
+      else if (d.effect === 'hype-level') hypeLevel(d);
+      else if (d.effect === 'fountain') fountain(d);
+      else if (d.effect === 'arcs') arcs(d);
+    } catch (e) { console.error('[live-fx]', e); }
+    return true;
+  }
+
+  // ---------- frame loop ----------
+  function step(dt) { runTimers(); seekAll(); tick(dt); }
+  if (MANUAL) {
+    window.__lfxTest = {
+      step(ms) { let left = Math.max(0, Number(ms) || 0); while (left > 0) { const d = Math.min(50, left); clockMs += d; left -= d; step(d / 1000); } },
+      cue(d) { return cue(d); },
+      brake(level) { return setBrake(level); },
+      busy() { return parts.length > 0 || timers.length > 0 || !!draw || root.querySelectorAll('.a6,.pip,.f4,.lvl,.flash').length > 0; },
+    };
+  } else {
+    let last = 0;
+    const frame = (t) => { const dt = Math.min(0.05, last ? (t - last) / 1000 : 0); last = t; step(dt); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- the bridge feed (loopback only, read only) ----------
+  if (!MANUAL) {
+    const host = q.get('sbHost') || '127.0.0.1';
+    const port = Number(q.get('sbPort'));
+    const okHost = host === '127.0.0.1' || host === 'localhost';
+    if (okHost && Number.isInteger(port) && port > 0 && port < 65536) {
+      const url = 'ws://' + host + ':' + port + '/';
+      let wait = 1000;
+      const open = () => {
+        let ws;
+        try { ws = new WebSocket(url); } catch (e) { setTimeout(open, wait); return; }
+        ws.onopen = () => { wait = 1000; };
+        ws.onmessage = (m) => {
+          let f; try { f = JSON.parse(m.data); } catch (e) { return; }
+          if (f && f.rp === 'event' && f.type === 'livefx') cue(f.data);
+          else if (f && f.rp === 'event' && f.type === 'brake' && f.data) setBrake(f.data.level);
+        };
+        ws.onclose = () => { setTimeout(open, wait); wait = Math.min(10000, wait * 2); };
+      };
+      open();
+    }
+  }
+})();

@@ -1,0 +1,53 @@
+{
+  "$comment": "Live game effects (D493, gameplay live-fx plan 2026-12-06, wave 1). Read by services/overlay-server/livefx.mjs. Which switch turns what on, which registry preset holds each effect's numbers, which guard effect (data/effects/guards.json) admits it, and the rule for a big moment. Effects and looks are registry presets (registry/presets/lfx-*.json, pools live-fx-looks and live-fx-moment); nothing here is a new gameplay event: the moments are the D494 live gameplay events (kill, medal; game below), the live clipper's kill-chain saves (marker.add source clip, saves.jsonl; the replay, and the whole moment when no game event came), D489 voice callout words and chat messages (counted only).",
+  "version": 1,
+  "seed": 20261206,
+  "flags": {
+    "master": "live-fx",
+    "perMoment": "live-fx-look-per-moment"
+  },
+  "effects": {
+    "takeover": { "flag": "live-fx-takeover", "preset": "lfx-takeover", "guard": "lfx-takeover" },
+    "replay": { "flag": "live-fx-replay", "preset": "lfx-replay", "guard": "lfx-replay" },
+    "voice": { "flag": "live-fx-voice-word", "preset": "lfx-voice-word", "guard": "lfx-voice" },
+    "hype": { "flag": "live-fx-hype", "preset": "lfx-hype-meter", "guard": "lfx-hype-level" },
+    "fountain": { "flag": "live-fx-fountain", "preset": "lfx-emote-fountain", "guard": "lfx-fountain" },
+    "arcs": { "flag": "live-fx-arcs", "preset": "lfx-edge-arcs", "guard": "lfx-arcs" }
+  },
+  "looks": {
+    "pool": "live-fx-looks",
+    "flags": { "lfx-look-esports": "live-fx-look-esports", "lfx-look-neon": "live-fx-look-neon", "lfx-look-fire": "live-fx-look-fire" },
+    "note": "All looks on: one is picked at random (per stream, or per moment with the per-moment switch). One on: that look. All off: the pool's first look."
+  },
+  "moment": {
+    "pool": "live-fx-moment",
+    "note": "A kill-chain save that is not a big moment plays one burst picked from this pool (fountain or arcs, no repeat of the last one); when the guards refuse it, the other one is tried. Then the replay. A big moment plays the takeover, then the replay. The shared guards queue or drop overlaps, nothing stacks."
+  },
+  "bigMoment": {
+    "detector": "M3",
+    "atLeast": "Fury Kill",
+    "weights": "data/clip/ranking.json detectorWeights",
+    "source": "Plan A6 (2026-12-06): a takeover for 4+ chains. A save is a big moment when one of its medal labels weighs at least M3:Fury Kill (4) in the approved clip ranking weights (user 2026-11-07: Triple 3, Fury 4, Frenzy and above 5 to 6). The weights stay unverified there; this rule adds no number of its own.",
+    "status": "unverified"
+  },
+  "saves": {
+    "pollMs": 150,
+    "waitMs": 4000,
+    "source": "The live clipper (services/clip/live_worker.py _save) calls replay.save, then marker.add (which reaches here as the kill hype), then appends the row to <data>/live-clips/<session>/saves.jsonl. The row is looked for every pollMs for up to waitMs; without it the moment plays the burst only (no replay, no takeover).",
+    "status": "unverified"
+  },
+  "replayFile": {
+    "pattern": "^replay-[A-Za-z0-9_.-]{1,80}\\.(mkv|mp4)$",
+    "keep": 6,
+    "tokenMs": 60000,
+    "source": "the host's replay.save names the saved files replay-<canvas>-<stamp>[-<n>].mkv in <recordings>/replay (app/host/src/methods.cpp replay.save; the host gives the overlay child that folder as --replay-dir). Only such a name from a saves.jsonl row whose real path sits directly in that folder is ever served, by token; the newest keep tokens, each for tokenMs after its cue (the page needs it only while the replay plays)",
+    "status": "unverified"
+  },
+  "game": {
+    "chainMs": 15000,
+    "coverMs": 30000,
+    "source": "D494 live gameplay events (frame type game, about 1-2 s after the moment) come first: a medal event plays the moment at once (the takeover for a big medal, else one burst; one moment per chain, a chain = medals less than chainMs apart, a big medal later in the chain still gets its takeover once), a kill event fills the hype meter. The kill-chain save (12-15 s after the last kill) then plays only the replay when a game moment played within coverMs; without game events the save plays the whole moment as before (fallback). chainMs = the live clipper chain gap order of magnitude, coverMs = chainMs plus the save delay; agent defaults.",
+    "status": "unverified"
+  },
+  "hypeStateMs": 250
+}

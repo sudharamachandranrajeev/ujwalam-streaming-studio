@@ -232,6 +232,13 @@ export function createOverlayBridge(opts = {}) {
     return true;
   }
 
+  /** D493 live game effects: one 'livefx' bus frame to the effects scope (the page ujwalam-live-fx). The caller
+   *  (services/overlay-server/livefx.mjs) has already passed it through the guards; numbers, ids and token names only. */
+  function publishLiveFx(data) {
+    broadcastBus('livefx', data, ['effects']);
+    return true;
+  }
+
   /** D494: a live gameplay event to both scopes (frame type 'game'). Returns the frame data, or null when refused. */
   function publishGame(ev) {
     const g = gameBusEvent(ev);
@@ -255,7 +262,7 @@ export function createOverlayBridge(opts = {}) {
     return bus.subscribe({ name, kinds: ['chat.', 'alert.', 'voice.'], handler: onEvent });
   }
 
-  return { addClient, onEvent, publishEffect, deliverEffect, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
+  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
 }
 
 /** The feed's own HTTP server: WebSocket upgrades only, on its own port. opts: { bridge, port, allowedOrigins: string[] }.
