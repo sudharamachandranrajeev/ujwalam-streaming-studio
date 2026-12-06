@@ -174,7 +174,13 @@ UPanel {
         anchors.fill: parent
         clip: true
         spacing: 2
-        model: panel.store.layers.slice().reverse()
+        model: place.items
+        ListPlace { // stays put on add, delete, hide/show and reorder; another scene's layers start at the top
+            id: place
+            view: list
+            source: panel.store.layers.slice().reverse()
+            group: panel.store.activeScene + "/" + panel.store.canvas
+        }
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         Accessible.role: Accessible.List

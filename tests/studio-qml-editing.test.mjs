@@ -109,6 +109,18 @@ describe('QML studio editing (headless probe)', { skip }, () => {
   const ids = (doc, i = 0) => doc.scenes[i].layers.map((l) => l.id);
 
   // ---------------------------------------------------------------- undo and redo
+  test('scene list keeps its place: switching to a scene near the bottom does not jump back to the first scene (user 2026-12-06)', async () => {
+    const seed = async (fake) => {
+      for (let i = 3; i <= 16; i++) await fake.call('scenes.create', { scene: { id: `scene-${i}`, name: `Scene ${i}`, canvas: 'H' } });
+    };
+    const r = await probe(['scene-scroll:end', 'click:scene:scene-16'], { seed, ms: 7000 });
+    assert.deepEqual(r.done, [true, true]);
+    assert.ok(r.calls.some(([m, p]) => m === 'scenes.activate' && p.scene === 'scene-16'), 'the click switched scenes');
+    assert.equal(r.s.scenePanel.scroll.count, 16);
+    assert.equal(r.s.scenePanel.scroll.top, false, 'not back at the first scene after the list refreshed');
+    assert.equal(r.s.scenePanel.scroll.end, true, 'still at the bottom');
+  });
+
   test('undo and redo buttons: off with no history; an edit makes Undo ready and its tip names the edit', async () => {
     const e = await probe();
     assert.equal(node(e.p, 'undoBtn').enabled, false);

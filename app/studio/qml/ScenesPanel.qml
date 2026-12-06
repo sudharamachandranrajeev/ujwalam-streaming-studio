@@ -53,10 +53,11 @@ UPanel {
             return menu.trigger(a.slice(11));
         }
         if (a.startsWith("scene-key:")) return handleKey(a.slice(10));
+        if (a === "scene-scroll:end") { list.positionViewAtEnd(); return true }
         return false;
     }
     function probe() {
-        return { menu: { open: menu.opened, blank: menu.blank, scene: menu.sceneId, items: menu.items(), looks: menu.lookItems(), newLook: menu.newLookRow() }, keys: keyNames, current: current };
+        return { scroll: { y: list.contentY, top: list.atYBeginning, end: list.atYEnd, count: list.count }, menu: { open: menu.opened, blank: menu.blank, scene: menu.sceneId, items: menu.items(), looks: menu.lookItems(), newLook: menu.newLookRow() }, keys: keyNames, current: current };
     }
     SceneMenu { id: menu; store: panel.store }
 
@@ -75,7 +76,13 @@ UPanel {
         anchors.fill: parent
         clip: true
         spacing: Theme.sp.s
-        model: panel.store.scenes
+        model: place.items
+        ListPlace { // stays put when the store refreshes; a new scene is scrolled into view and selected
+            id: place
+            view: list
+            source: panel.store.scenes
+            onAdded: (id) => panel.current = id
+        }
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         // D454: old look copies (one scene per look, each with its own overlay browsers) can be merged with one click.

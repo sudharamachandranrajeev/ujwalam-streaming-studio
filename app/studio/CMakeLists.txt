@@ -170,6 +170,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/UMenuItem.qml
 		qml/LayerMenu.qml
 		qml/SceneMenu.qml
+		qml/ListPlace.qml
 		qml/NameDialog.qml
 		qml/InspectorPanel.qml
 		qml/OutputsPanel.qml
