@@ -236,12 +236,17 @@ export function createLiveFx(opts) {
   let lastRowAt = '';
   let stopped = false;
   let brake = 0;                  // D494 stream brake level
-  const game = { lastKillAt: -Infinity, lastMomentAt: -Infinity, chainAt: -Infinity, chain: null };
+  const game = {
+    lastKillAt: -Infinity, lastKillSlamAt: -Infinity, lastFrameAt: -Infinity,
+    lastRevengeAt: -Infinity, lastMomentAt: -Infinity, chainAt: -Infinity, chain: null,
+  };
   const session = {
     kills: 0, deaths: 0, wins: 0, losses: 0,
     streak: 0, bestStreak: 0,
     matchKills: 0, matchDeaths: 0, matchBestStreak: 0,
     results: [], lastDeathAt: -Infinity, fCount: 0,
+    lastFSentAt: -Infinity, fTimer: null,
+    lastStatsSentAt: -Infinity, lastFlameSentAt: -Infinity,
   };
   const milestones = new Set(config.game.streakMilestones ?? [3, 5, 7, 10, 15, 20, 25, 30]);
   const cleanWord = (raw, fallback) => {
@@ -253,6 +258,40 @@ export function createLiveFx(opts) {
     streak: session.streak, bestStreak: session.bestStreak,
   });
   const cameraBox = () => { try { return opts.camera?.() ?? null; } catch { return null; } };
+  const killPools = new Map();
+  const framePools = new Map();
+  function pickFrom(map, keys, noRepeat = 1) {
+    if (!keys.length) return [];
+    const k = keys.join(',');
+    if (!map.has(k)) map.set(k, createPool({ items: keys.map((id) => ({ id, weight: 1 })), noRepeatLast: Math.min(noRepeat, Math.max(0, keys.length - 1)), rng }));
+    const first = map.get(k).pick();
+    return [first, ...keys.filter((x) => x !== first)];
+  }
+  function sendStatsChip(lk, force = false) {
+    if (!fxOn('stats-chip')) return false;
+    const t = now();
+    if (!force && t - session.lastStatsSentAt < config.hypeStateMs) return false;
+    session.lastStatsSentAt = t;
+    const maxMs = opts.guardMs?.(config.effects['stats-chip'].guard) ?? null;
+    send({ effect: 'stats-chip', look: lk, params: structuredClone(params('stats-chip')), ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}), ...sessionPayload() });
+    return true;
+  }
+  function sendFlameMeter(extra, lk, force = false) {
+    if (!fxOn('flame-meter')) return false;
+    const t = now();
+    if (!force && t - session.lastFlameSentAt < config.hypeStateMs) return false;
+    session.lastFlameSentAt = t;
+    const maxMs = opts.guardMs?.(config.effects['flame-meter'].guard) ?? null;
+    send({ effect: 'flame-meter', look: lk, params: structuredClone(params('flame-meter')), ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}), ...extra });
+    return true;
+  }
+  function playRevenge(label, lk) {
+    const t = now();
+    if (t - game.lastRevengeAt < 3000) return 'dedup';
+    game.lastRevengeAt = t;
+    if (!fxOn('revenge-plate')) return 'none';
+    return cue('revenge-plate', { label: cleanWord(label, 'REVENGE') }, lk);
+  }
   // the newest row already there at start is old: only rows after it are moments
   for (const r of readRows(opts.dataDir)) if (r.at > lastRowAt) lastRowAt = r.at;
 
@@ -412,6 +451,7 @@ export function createLiveFx(opts) {
       if (stopped || !master() || !isObj(d) || typeof d.event !== 'string') return false;
       const t = now();
       if (d.event === 'kill') {
+        if (t - game.lastKillAt < 400) return 'dedup';
         game.lastKillAt = t;
         session.kills++;
         session.matchKills++;
@@ -420,30 +460,64 @@ export function createLiveFx(opts) {
         if (session.streak > session.matchBestStreak) session.matchBestStreak = session.streak;
         hypeAdd(params('hype').killAdd, true);
         const lk = currentLook();
-        if (fxOn('kill-slam')) cue('kill-slam', { word: cleanWord(d.label, 'ELIMINATION'), streak: session.streak, points: 100 }, lk);
-        if (fxOn('spark-hit')) cue('spark-hit', { points: 100 }, lk);
-        if (fxOn('flame-meter')) cue('flame-meter', { streak: session.streak, shatter: false }, lk);
+        // Routine HUD state updates (lightweight, never burn the shared 30/min budget)
+        sendFlameMeter({ streak: session.streak, shatter: false }, lk);
+        sendStatsChip(lk);
+        // Pick 1 primary kill accent per kill via seeded pool (fallback to the other if refused)
+        const killKeys = ['kill-slam', 'spark-hit'].filter((k) => fxOn(k));
+        for (const k of pickFrom(killPools, killKeys)) {
+          const extra = k === 'kill-slam'
+            ? { word: cleanWord(d.label, 'ELIMINATION'), streak: session.streak, points: 100 }
+            : { points: 100 };
+          const res = cue(k, extra, lk);
+          if (ok(res)) { if (k === 'kill-slam') game.lastKillSlamAt = t; break; }
+        }
+        // Streak milestone badge (rare)
         if (fxOn('streak-ring') && milestones.has(session.streak)) cue('streak-ring', { streak: session.streak }, lk);
-        if (fxOn('heat-glow') && session.streak >= (params('heat-glow').minStreak ?? 3)) cue('heat-glow', { streak: session.streak, level: Math.min(1, session.streak / 10) }, lk);
-        if (fxOn('stats-chip')) cue('stats-chip', sessionPayload(), lk);
-        if (fxOn('reactive-border')) cue('reactive-border', { state: 'kill' }, lk);
-        if (fxOn('ember-atmo') && session.streak >= (params('ember-atmo').minStreak ?? 2)) cue('ember-atmo', { streak: session.streak, intensity: Math.min(1, session.streak / 10) }, lk);
-        if (fxOn('lock-victory')) cue('lock-victory', { mode: 'lock' }, lk);
+        // At most 1 frame/edge accent, paced every 2.5 s so 10 kills stay well inside the 30/min budget
+        if (t - game.lastFrameAt >= 2500) {
+          const frameKeys = [];
+          if (fxOn('reactive-border')) frameKeys.push('reactive-border');
+          if (fxOn('lock-victory')) frameKeys.push('lock-victory');
+          if (fxOn('ember-atmo') && session.streak >= (params('ember-atmo').minStreak ?? 2)) frameKeys.push('ember-atmo');
+          if (fxOn('heat-glow') && session.streak >= (params('heat-glow').minStreak ?? 3)) frameKeys.push('heat-glow');
+          for (const fk of pickFrom(framePools, frameKeys, Math.max(1, frameKeys.length - 1))) {
+            const extra = fk === 'reactive-border' ? { state: 'kill' }
+              : fk === 'lock-victory' ? { mode: 'lock' }
+              : fk === 'ember-atmo' ? { streak: session.streak, intensity: Math.min(1, session.streak / 10) }
+              : { streak: session.streak, level: Math.min(1, session.streak / 10) };
+            const res = cue(fk, extra, lk);
+            if (ok(res)) { game.lastFrameAt = t; break; }
+            if (res === 'region-busy' || res === 'brake' || res === 'budget') break;
+          }
+        }
         stats.game++;
         return true;
       }
       if (d.event === 'multikill') {
-        game.lastKillAt = t;
         const tier = Number.isInteger(d.tier) && d.tier >= 2 ? d.tier : 2;
-        hypeAdd(params('hype').killAdd, true);
-        const lk = look();
-        if (fxOn('kill-slam')) cue('kill-slam', { word: cleanWord(d.label, `${tier}X MULTI KILL`), tier, streak: session.streak, points: tier * 100 }, lk);
-        if (fxOn('spark-hit')) cue('spark-hit', { points: tier * 100 }, lk);
-        if (fxOn('reactive-border')) cue('reactive-border', { state: 'kill' }, lk);
+        // Avoid double-adding hype when multikill follows kill within 2 s
+        if (t - game.lastKillAt > 2000) hypeAdd(params('hype').killAdd, true);
+        game.lastKillAt = t;
+        const lk = currentLook();
+        const word = cleanWord(d.label, `${tier}X MULTI KILL`);
+        if (fxOn('kill-slam')) {
+          if (t - game.lastKillSlamAt < (opts.guardMs?.(config.effects['kill-slam'].guard) ?? 1700)) {
+            // Upgrade the active kill-slam plate in place instead of colliding as busy
+            const maxMs = opts.guardMs?.(config.effects['kill-slam'].guard) ?? null;
+            send({ effect: 'kill-slam', upgrade: true, word, tier, streak: session.streak, points: tier * 100, look: lk,
+              params: structuredClone(params('kill-slam')), ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}) });
+          } else if (ok(cue('kill-slam', { word, tier, streak: session.streak, points: tier * 100 }, lk))) {
+            game.lastKillSlamAt = t;
+          }
+        } else if (fxOn('spark-hit')) {
+          cue('spark-hit', { points: tier * 100 }, lk);
+        }
         stats.game++;
         return true;
       }
       if (d.event === 'death') {
+        if (t - session.lastDeathAt < 1500) return 'dedup';
         const hadStreak = session.streak;
         session.deaths++;
         session.matchDeaths++;
@@ -451,21 +525,20 @@ export function createLiveFx(opts) {
         session.lastDeathAt = t;
         session.fCount = 0;
         const lk = currentLook();
+        // Immediate state updates (never dropped as busy even right after a kill)
+        if (hadStreak > 0) sendFlameMeter({ streak: 0, prevStreak: hadStreak, shatter: true }, lk, true);
+        if (hadStreak > 0) send({ effect: 'heat-glow', off: true });
+        sendStatsChip(lk, true);
         if (fxOn('death-scrim')) cue('death-scrim', { word: params('death-scrim').word || 'ELIMINATED' }, lk);
-        if (fxOn('flame-meter') && hadStreak > 0) cue('flame-meter', { streak: 0, prevStreak: hadStreak, shatter: true }, lk);
-        if (fxOn('heat-glow') && hadStreak > 0 && brake < 2) send({ effect: 'heat-glow', off: true });
         if (fxOn('death-counter')) cue('death-counter', { deaths: session.deaths, fCount: 0 }, lk);
-        if (fxOn('stats-chip')) cue('stats-chip', sessionPayload(), lk);
         if (fxOn('reactive-border')) cue('reactive-border', { state: 'death' }, lk);
         stats.game++;
         return true;
       }
       if (d.event === 'revenge') {
-        const lk = look();
-        let r = 'none';
-        if (fxOn('revenge-plate')) r = cue('revenge-plate', { label: cleanWord(d.label, 'REVENGE') }, lk);
+        const r = playRevenge(d.label, currentLook());
         stats.game++;
-        return ok(r) ? r : true;
+        return ok(r) || r === 'dedup' ? r : true;
       }
       if (d.event === 'win' || d.event === 'loss') {
         const won = d.event === 'win';
@@ -481,12 +554,12 @@ export function createLiveFx(opts) {
           wins: session.wins,
           losses: session.losses,
         };
+        sendStatsChip(lk, true);
         if (fxOn('match-wipe')) cue('match-wipe', { outcome: won ? 'win' : 'loss', word: won ? 'VICTORY' : 'DEFEAT' }, lk);
         if (fxOn('match-summary')) cue('match-summary', matchSnap, lk);
         if (fxOn('win-ribbon')) cue('win-ribbon', { wins: session.wins, losses: session.losses, results: session.results.slice() }, lk);
-        if (fxOn('stats-chip')) cue('stats-chip', sessionPayload(), lk);
         if (won && fxOn('lock-victory')) cue('lock-victory', { mode: 'victory' }, lk);
-        if (fxOn('reactive-border')) cue('reactive-border', { state: won ? 'win' : 'death' }, lk);
+        else if (fxOn('reactive-border')) cue('reactive-border', { state: won ? 'win' : 'death' }, lk);
         session.matchKills = 0;
         session.matchDeaths = 0;
         session.matchBestStreak = 0;
@@ -495,7 +568,7 @@ export function createLiveFx(opts) {
         return true;
       }
       if (d.event === 'mvp') {
-        const lk = look();
+        const lk = currentLook();
         const camera = cameraBox();
         let r = 'none';
         if (fxOn('mvp-crown')) r = cue('mvp-crown', { ...(camera ? { camera } : {}) }, lk);
@@ -503,6 +576,12 @@ export function createLiveFx(opts) {
         return ok(r) ? r : true;
       }
       if (d.event !== 'medal' || typeof d.label !== 'string') return false;
+      // M3 "Revenge" medal: route directly to revenge-plate without queuing behind a 3050 ms fountain
+      if (/revenge/i.test(d.label)) {
+        const r = playRevenge(d.label, currentLook());
+        stats.game++;
+        return r;
+      }
       if (!game.chain || t - game.chainAt > config.game.chainMs) game.chain = { look: look(), takeover: false, burst: false };
       game.chainAt = t;
       const c = game.chain;
@@ -510,18 +589,22 @@ export function createLiveFx(opts) {
       let r = 'none';
       if (big && !c.takeover) { stats.moments++; r = playTakeover(big, c.look); if (ok(r)) c.takeover = true; }
       if (!ok(r) && !c.burst && !c.takeover) { stats.moments++; r = playBurst(c.look); if (ok(r)) c.burst = true; }
-      if (/revenge/i.test(d.label) && fxOn('revenge-plate')) cue('revenge-plate', { label: cleanWord(d.label, 'REVENGE') }, c.look);
-      else if (!big && fxOn('medal-mirror')) cue('medal-mirror', { medal: cleanWord(d.label, 'MEDAL') }, c.look);
+      if (!big && fxOn('medal-mirror')) cue('medal-mirror', { medal: cleanWord(d.label, 'MEDAL') }, c.look);
       if (ok(r)) game.lastMomentAt = t;
       stats.game++;
       return r;
     },
-    /** D494 stream brake level 0..2 (the guards refuse heavy effects at 2; the meter sends no frames). */
+    /** D494 stream brake level 0..2 (the guards refuse heavy effects at 2; hide shown meter and heat glow). */
     onBrake(level) {
       if (!Number.isInteger(level) || level < 0 || level > 2) return false;
       const was = brake;
       brake = level;
-      if (was >= 2 && level < 2) hypeState(true);
+      if (was < 2 && level >= 2) {
+        if (hp.shown) { hp.shown = false; send({ effect: 'hype-state', off: true }); }
+        send({ effect: 'heat-glow', off: true });
+      } else if (was >= 2 && level < 2) {
+        hypeState(true);
+      }
       return true;
     },
     onVoice(raw) {
@@ -532,27 +615,57 @@ export function createLiveFx(opts) {
     onChat(ev) {
       if (stopped) return;
       hypeAdd(params('hype').chatAdd);
-      // C5: count chat "F" messages briefly after death (boolean match only; chat text is never stored or sent)
+      // C5: count chat "F" messages briefly after death (boolean match only; throttled to 1 frame per hypeStateMs)
       if (master() && brake < 2 && fxOn('death-counter') && ev && typeof ev.text === 'string' &&
           now() - session.lastDeathAt <= (config.game.deathFWindowMs ?? 12000) && /^\s*f+\s*$/i.test(ev.text)) {
         session.fCount++;
-        send({ effect: 'death-f', deaths: session.deaths, fCount: session.fCount, look: currentLook() });
+        const t = now();
+        const wait = config.hypeStateMs - (t - session.lastFSentAt);
+        if (wait <= 0) {
+          session.lastFSentAt = t;
+          send({ effect: 'death-f', deaths: session.deaths, fCount: session.fCount, look: currentLook() });
+        } else if (!session.fTimer) {
+          session.fTimer = later(() => {
+            session.fTimer = null;
+            if (brake < 2 && fxOn('death-counter')) {
+              session.lastFSentAt = now();
+              send({ effect: 'death-f', deaths: session.deaths, fCount: session.fCount, look: currentLook() });
+            }
+          }, wait);
+        }
       }
     },
     onLiveState(live) {
       if (typeof live !== 'boolean') return;
       streamLook = null; lastLook = null; // a new stream gets its own look
-      hp.v = 0; hp.level = 1;
+      pending.clear();
+      if (hp.timer) { clearTimer(hp.timer); timers.delete(hp.timer); hp.timer = null; }
+      if (session.fTimer) { clearTimer(session.fTimer); timers.delete(session.fTimer); session.fTimer = null; }
+      hp.v = 0; hp.level = 1; hp.shown = false; hp.lastSent = -1;
       session.kills = 0; session.deaths = 0; session.wins = 0; session.losses = 0;
       session.streak = 0; session.bestStreak = 0;
       session.matchKills = 0; session.matchDeaths = 0; session.matchBestStreak = 0;
       session.results = []; session.lastDeathAt = -Infinity; session.fCount = 0;
-      hypeState(true);
-      if (brake < 2) {
-        send({ effect: 'stats-chip', off: true });
-        send({ effect: 'heat-glow', off: true });
-      }
+      session.lastFSentAt = -Infinity; session.lastStatsSentAt = -Infinity; session.lastFlameSentAt = -Infinity;
+      game.lastKillAt = -Infinity; game.lastKillSlamAt = -Infinity; game.lastFrameAt = -Infinity; game.lastRevengeAt = -Infinity;
+      // Always send off: true cleanup frames even under brake level 2
+      send({ effect: 'hype-state', off: true });
+      send({ effect: 'stats-chip', off: true });
+      send({ effect: 'flame-meter', off: true });
+      send({ effect: 'heat-glow', off: true });
     },
+    /** D504: a preempted live effect must stop drawing on the page immediately. */
+    onPreempt(p) {
+      const name = typeof p === 'string' ? p : p?.name ?? p?.effect;
+      if (typeof name !== 'string') return false;
+      pending.delete(name);
+      const key = guardNames.get(name);
+      if (!key) return false;
+      send({ effect: key === 'hype' ? 'hype-level' : key, off: true });
+      return true;
+    },
+    /** A queued live effect dropped by the guards is forgotten. */
+    dropped(name) { return typeof name === 'string' && pending.delete(name); },
     /** Event-core bus handler (chat., voice., system.livestate). Never throws. */
     onEvent(ev) {
       try {

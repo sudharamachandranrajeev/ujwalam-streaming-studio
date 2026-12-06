@@ -81,7 +81,7 @@ test('D504 wave 3a: kill, death, revenge, win and mvp events reach the Live FX p
     s.gameEvent({ ...base, event: 'revenge', detector: 'M3', label: 'Revenge', seq: 3 });
     s.gameEvent({ ...base, event: 'win', detector: 'W1', seq: 4 });
     s.gameEvent({ ...base, event: 'mvp', detector: 'M1', seq: 5 });
-    const want = ['kill-slam', 'death-counter', 'win-ribbon', 'mvp-crown'];
+    const want = ['flame-meter', 'stats-chip', 'death-counter', 'win-ribbon', 'mvp-crown'];
     for (const end = Date.now() + 2000; Date.now() < end; await sleep(10)) {
       const got = new Set(inbox.filter((f) => f.type === 'livefx').map((f) => f.data?.effect));
       if (want.every((e) => got.has(e))) break;

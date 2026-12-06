@@ -16,7 +16,7 @@ and detectors remain UNVERIFIED until a test stream with no high-severity feedba
 | A Kills | A5 | `medal-mirror` | `lfx-medal-mirror` | `live-fx-medal-mirror` | no | `lfx-center` | `medal` (non-big) |
 | B Streaks | B1 | `flame-meter` | `lfx-flame-meter` | `live-fx-flame-meter` | no | `lfx-streak-bar` | `kill`, shatters on `death` |
 | B Streaks | B3 | `streak-ring` | `lfx-streak-ring` | `live-fx-streak-ring` | no | `lfx-streak-badge` | `kill` milestones (3/5/7/10/15/20/25/30) |
-| B Streaks | B4 | `heat-glow` | `lfx-heat-glow` | `live-fx-heat-glow` | yes | `edge` | `kill` (streak ≥ 3), cools on `death` |
+| B Streaks | B4 | `heat-glow` | `lfx-heat-glow` | `live-fx-heat-glow` | yes | `lfx-frame` | `kill` (streak ≥ 3), cools on `death` |
 | B Streaks | B5 | `stats-chip` | `lfx-stats-chip` | `live-fx-stats-chip` | no | `lfx-chip` | `kill`, `death`, `win`, `loss` (reset on `onLiveState`) |
 | C Deaths | C1 | `death-scrim` | `lfx-death-scrim` | `live-fx-death-scrim` | yes | `lfx-center` | `death` |
 | C Deaths | C3 | `revenge-plate` | `lfx-revenge-plate` | `live-fx-revenge-plate` | no | `lfx-center` | `revenge`, or `medal` matching Revenge |
@@ -25,9 +25,9 @@ and detectors remain UNVERIFIED until a test stream with no high-severity feedba
 | D Match | D3 | `match-summary` | `lfx-match-summary` | `live-fx-match-summary` | no | `lfx-center` | `win`, `loss` (queues behind `match-wipe`) |
 | D Match | D4 | `mvp-crown` | `lfx-mvp-crown` | `live-fx-mvp-crown` | no | `lfx-mvp` | `mvp` (uses `opts.camera()` rect when available, safe fallback otherwise) |
 | D Match | D5 | `win-ribbon` | `lfx-win-ribbon` | `live-fx-win-ribbon` | no | `lfx-ribbon` | `win`, `loss` |
-| H Frames | H1 | `reactive-border` | `lfx-reactive-border` | `live-fx-reactive-border` | yes | `edge` | `kill`, `death`, `win`, `loss` |
-| H Frames | H3 | `ember-atmo` | `lfx-ember-atmo` | `live-fx-ember-atmo` | yes | `edge` | `kill` (streak ≥ 2) |
-| H Frames | H4/H5 | `lock-victory` | `lfx-lock-victory` | `live-fx-lock-victory` | yes | `edge` | `kill` (H4 lock-on), `win` (H5 victory gold sweep) |
+| H Frames | H1 | `reactive-border` | `lfx-reactive-border` | `live-fx-reactive-border` | yes | `lfx-frame` | `kill`, `death`, `win`, `loss` |
+| H Frames | H3 | `ember-atmo` | `lfx-ember-atmo` | `live-fx-ember-atmo` | yes | `lfx-frame` | `kill` (streak ≥ 2) |
+| H Frames | H4/H5 | `lock-victory` | `lfx-lock-victory` | `live-fx-lock-victory` | yes | `lfx-frame` | `kill` (H4 lock-on), `win` (H5 victory gold sweep) |
 
 Deferred by plan: host-native camera/game shader/transform & audio effects (`E1`, `E2+E3`, `F1`, `F2`) for Wave 3b;
 chat games (`G1`/`G4`/`G5`) for Wave 4; clutch mode (`C4`) for Wave 5.
@@ -58,7 +58,9 @@ guard budgets. Saved to `data/effects/flash-measurements.json` (`method: "frames
 - `npm run lint`: **0 findings** (43 allow markers).
 - `node C:\AI\Claude\Ujwalam\tools\registry-validate.mjs registry`: **OK: registry valid**.
 - `node --test tests/live-fx.test.mjs tests/live-fx-feed.test.mjs tests/feature-settings.test.mjs tests/package-alpha.test.mjs`:
-  **53 pass, 0 fail** (3 skipped for unbuilt studio/host exes in `package-alpha.test.mjs`).
+  **55 pass, 0 fail** (including the multi-event `onGame` simulation covering all 4 `lfx-frame` effects, preemption
+  `off: true`, 10-kill shared budget safety, `kill`+`multikill`, `kill`+`death`, `medal(Revenge)`+`revenge`, throttled
+  `death-f` burst, and brake L2 + `onLiveState` cleanup).
 - `node --test tests/effect-guards.test.mjs`: all `lfx-*` checks pass (1 pre-existing failure on `mil-sitrep` from D500).
 - `tests/studio-qml-settings.test.mjs`: updated flag count assertion (`11` -> `28`); live QML probe requires built studio exe (UNVERIFIED on screen).
 

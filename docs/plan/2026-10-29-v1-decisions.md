@@ -5025,4 +5025,22 @@ live gameplay events). Evidence: `docs/evidence/2026-12-06-live-fx-wave3a.md`.
   both `guards.mjs` and `livefx.js`.
 - **Deferred:** host-native camera/game shader/transform effects (`E1`, `E2+E3`, `F1`, `F2`) stay for Wave 3b; chat
   games (`G1`/`G4`/`G5`) for Wave 4; clutch mode (`C4`) for Wave 5.
+- **Review fixes (independent `pro` review of `73c60b8b`, 2026-12-06):**
+  - Preemption wired in `services/overlay-server/index.mjs` (`liveFx?.onPreempt(p)` + `liveFx?.dropped(row.effect)`)
+    so preempted effects receive `{ effect, off: true }` and stop drawing immediately (`livefx.js` handles `off: true`
+    before the `brake >= 2` heavy gate).
+  - Dedicated `lfx-frame` thin perimeter region in `data/effects/guards.json` for `heat-glow`, `reactive-border`,
+    `ember-atmo` and `lock-victory` (mutually exclusive with each other, clear of `cam.h`, `cam.v`, `lfx-hype` and
+    every interior Wave 3a HUD region on both H and V); V regions and `D4` (`mvp-crown`) placement adjusted so none
+    overlap.
+  - Shared 30/min budget protection: `stats-chip` and `flame-meter` send throttled lightweight state frames (never
+    dropped as `busy` on `kill`+`death`, never burning shared budget slots); each kill picks 1 kill accent (`kill-slam`
+    or `spark-hit`) and at most 1 paced frame accent (rotating all 4 via seeded no-repeat pool); short dedup windows on
+    duplicate `kill` (400 ms) and `death` (1500 ms).
+  - `death-f` throttled to 1 frame per `hypeStateMs` (250 ms) with batched count; `livefx.js` `parts` capped at 120.
+  - `multikill` within 2 s of `kill` avoids double-adding hype and upgrades an active `kill-slam` in place.
+  - `M3` "Revenge" medals route directly to `revenge-plate` (deduping trailing `revenge` within 3 s) without queuing
+    behind a 3050 ms `fountain`.
+  - Brake level 2 hides an already-shown hype meter and `heat-glow`; `onLiveState` clears `pending`, `hp.timer` and
+    `fTimer` and always sends `off: true` cleanup frames.
 - **UNVERIFIED:** all 17 effects on a real stream (detectors remain `unverified` in data).

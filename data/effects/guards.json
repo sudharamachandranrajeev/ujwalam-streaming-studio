@@ -67,9 +67,9 @@
       "status": "unverified"
     },
     "lfx-hype": {
-      "rects": [[0.22, 0.62, 0.56, 0.38]],
-      "rectsV": [[0.06, 0.7, 0.88, 0.3]],
-      "source": "D493: the hype meter at the bottom centre (60 % wide on H, 88 % on V, 6 % from the bottom) with its level-up word and spark burst above it, as in the approved lab",
+      "rects": [[0.22, 0.62, 0.56, 0.34]],
+      "rectsV": [[0.06, 0.7, 0.88, 0.26]],
+      "source": "D493: the hype meter at the bottom centre (60 % wide on H, 88 % on V, 6 % from the bottom, ending at 94 %) with its level-up word and spark burst above it, clear of lfx-frame",
       "status": "unverified"
     },
     "lfx-center": {
@@ -78,46 +78,52 @@
       "source": "D493: the takeover word and caption and the voice word, clear of the camera (H bottom left, V top): the plain center region reaches the H camera box, so a big moment would wait behind the camera pop of the same kill chain and expire",
       "status": "unverified"
     },
+    "lfx-frame": {
+      "rects": [[0, 0, 1, 0.018], [0, 0.982, 1, 0.018], [0, 0, 0.01, 1], [0.99, 0, 0.01, 1]],
+      "rectsV": [[0, 0, 1, 0.009], [0, 0.985, 1, 0.015], [0, 0, 0.015, 1], [0.985, 0, 0.015, 1]],
+      "source": "D504 review fix: thin perimeter frame strips for heat-glow, reactive-border, ember-atmo and lock-victory; mutually exclusive with each other while staying clear of cam.h, cam.v and every Wave 3a interior HUD region",
+      "status": "unverified"
+    },
     "lfx-kill": {
       "rects": [[0.3, 0.09, 0.4, 0.1]],
-      "rectsV": [[0.08, 0.245, 0.84, 0.05]],
-      "source": "D504 wave 3a: A1 kill slam angled plate at top centre on H (between lfx-ribbon and lfx-center) and below the camera on V, clear of both built-in camera boxes",
+      "rectsV": [[0.04, 0.245, 0.44, 0.05]],
+      "source": "D504 wave 3a: A1 kill slam angled plate at top centre on H (between lfx-ribbon and lfx-center) and below the camera on V (left half, clear of lfx-mvp and lfx-center)",
       "status": "unverified"
     },
     "lfx-streak-bar": {
-      "rects": [[0.7, 0.84, 0.26, 0.1]],
-      "rectsV": [[0.08, 0.78, 0.84, 0.08]],
-      "source": "D504 wave 3a: B1 streak flame meter at bottom right on H and lower canvas on V, clear of both built-in camera boxes",
+      "rects": [[0.79, 0.84, 0.19, 0.1]],
+      "rectsV": [[0.5, 0.73, 0.46, 0.05]],
+      "source": "D504 wave 3a: B1 streak flame meter at bottom right on H (clear of lfx-hype and lfx-frame) and lower right on V (clear of lfx-death-chip and lfx-ribbon)",
       "status": "unverified"
     },
     "lfx-streak-badge": {
       "rects": [[0.03, 0.06, 0.16, 0.22]],
-      "rectsV": [[0.06, 0.26, 0.28, 0.14]],
-      "source": "D504 wave 3a: B3 streak ring milestone badge at top left on H (above the camera) and below the camera on V",
+      "rectsV": [[0.03, 0.1, 0.28, 0.13]],
+      "source": "D504 wave 3a: B3 streak ring milestone badge at top left on H (above the camera) and left of the camera on V (clear of lfx-chip and lfx-kill)",
       "status": "unverified"
     },
     "lfx-chip": {
-      "rects": [[0.74, 0.03, 0.24, 0.07]],
-      "rectsV": [[0.04, 0.03, 0.34, 0.06]],
-      "source": "D504 wave 3a: B5 session stats chip at top right on H and top left on V (clear of the V camera box)",
+      "rects": [[0.74, 0.025, 0.24, 0.065]],
+      "rectsV": [[0.03, 0.025, 0.35, 0.055]],
+      "source": "D504 wave 3a: B5 session stats chip at top right on H and top left on V (clear of cam.v, lfx-streak-badge and lfx-frame)",
       "status": "unverified"
     },
     "lfx-death-chip": {
-      "rects": [[0.74, 0.72, 0.23, 0.11]],
-      "rectsV": [[0.06, 0.73, 0.44, 0.045]],
-      "source": "D504 wave 3a: C5 death counter and rising chat F glyphs at lower right on H and lower left on V, clear of both camera boxes and lfx-center",
+      "rects": [[0.79, 0.72, 0.19, 0.1]],
+      "rectsV": [[0.04, 0.73, 0.42, 0.05]],
+      "source": "D504 wave 3a: C5 death counter and rising chat F glyphs at lower right on H and lower left on V, clear of both camera boxes, lfx-center, lfx-streak-bar and lfx-frame",
       "status": "unverified"
     },
     "lfx-mvp": {
-      "rects": [[0.01, 0.44, 0.21, 0.11]],
-      "rectsV": [[0.4, 0.245, 0.48, 0.05]],
-      "source": "D504 wave 3a: D4 MVP crown badge sitting directly above the H camera box and directly below the V camera box without overlapping either or lfx-center",
+      "rects": [[0.015, 0.44, 0.2, 0.11]],
+      "rectsV": [[0.52, 0.245, 0.44, 0.05]],
+      "source": "D504 wave 3a: D4 MVP crown badge sitting directly above the H camera box and directly below the V camera box (right half, clear of lfx-kill and lfx-center)",
       "status": "unverified"
     },
     "lfx-ribbon": {
-      "rects": [[0.34, 0.02, 0.32, 0.06]],
-      "rectsV": [[0.12, 0.88, 0.76, 0.05]],
-      "source": "D504 wave 3a: D5 session win/loss ribbon at top centre on H and bottom on V, clear of both camera boxes",
+      "rects": [[0.34, 0.022, 0.32, 0.055]],
+      "rectsV": [[0.12, 0.8, 0.76, 0.05]],
+      "source": "D504 wave 3a: D5 session win/loss ribbon at top centre on H and lower V (clear of lfx-frame, lfx-death-chip and lfx-streak-bar)",
       "status": "unverified"
     }
   },
@@ -470,10 +476,10 @@
       "kind": "effect",
       "durationMs": 1800, "durationSource": "D493: D504 wave 3a B4 heat glow edge, 1400 ms hold plus 340 ms exit",
       "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: streak edge glow",
-      "region": "edge",
+      "region": "lfx-frame",
       "priority": 32,
       "onOverlap": "drop",
-      "interruptible": true,
+      "interruptible": false,
       "heavy": true, "heavySource": "D494 brake: full-edge radial glow layer; refused at brake level 2",
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
@@ -572,7 +578,7 @@
       "kind": "effect",
       "durationMs": 1500, "durationSource": "D493: D504 wave 3a H1 reactive border pulse, 1100 ms hold plus 340 ms exit",
       "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: reacts to kill/death/win",
-      "region": "edge",
+      "region": "lfx-frame",
       "priority": 34,
       "onOverlap": "drop",
       "interruptible": false,
@@ -584,7 +590,7 @@
       "kind": "effect",
       "durationMs": 2400, "durationSource": "D493: D504 wave 3a H3 ember atmosphere particles, up to 2.2 s flight",
       "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: fires on streaks",
-      "region": "edge",
+      "region": "lfx-frame",
       "priority": 30,
       "onOverlap": "drop",
       "interruptible": false,
@@ -596,7 +602,7 @@
       "kind": "effect",
       "durationMs": 2200, "durationSource": "D493: D504 wave 3a H4/H5 lock-on brackets and victory gold sweep, up to 1800 ms hold plus 340 ms exit",
       "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: lock-on on kill, victory gold on win",
-      "region": "edge",
+      "region": "lfx-frame",
       "priority": 44,
       "onOverlap": "drop",
       "interruptible": false,

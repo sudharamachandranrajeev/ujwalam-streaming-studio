@@ -124,9 +124,11 @@
   }
   resize();
   window.addEventListener('resize', resize);
+  const MAX_PARTS = 120;
   let made = 0;
   function p(o) {
     if (brake >= 2 && (made++ % 3) !== 0) return; // D494 brake: one particle in three
+    if (parts.length >= MAX_PARTS) parts.shift();
     parts.push(Object.assign({ life: 0, max: 0.6, vx: 0, vy: 0, g: 0, drag: 1, a: 1, w: 2, c: rgb.text, t: 'dot', size: 4, rot: 0, vrot: 0 }, o)); }
   let hole = null; // [x, y, w, h] 0..1: the camera box the takeover keeps clear, also of particles
   function tick(dt) {
@@ -467,6 +469,10 @@
   }
 
   function flameMeter(d) {
+    if (d.off === true) {
+      if (state.flameMeter) { const old = state.flameMeter; state.flameMeter = null; out(old, 240); }
+      return;
+    }
     const pr = d.params || {};
     const maxMs = budget(d);
     if (state.flameMeter) out(state.flameMeter, 240);
@@ -532,6 +538,8 @@
     const k = num(d.kills, 0, 9999, 0) | 0, de = num(d.deaths, 0, 9999, 0) | 0;
     const kd = (de > 0 ? k / de : k).toFixed(2);
     const best = num(d.bestStreak, 0, 999, 0) | 0;
+    const lbl = str(pr.label, 24, '');
+    if (lbl) el('span', 'st-lbl', lbl, box);
     el('span', null, 'K ', box); el('span', 'st-val', String(k), box);
     el('span', null, 'D ', box); el('span', 'st-val', String(de), box);
     el('span', null, 'K/D ', box); el('span', 'st-val', kd, box);
@@ -631,8 +639,9 @@
     const box = el('div', 'd4'); state.mvpCrown = box;
     const cam = d.camera && Array.isArray(d.camera[V ? 'v' : 'h']) ? d.camera[V ? 'v' : 'h'][0] : null;
     if (Array.isArray(cam) && cam.length === 4 && cam.every((x) => typeof x === 'number' && x >= 0 && x <= 1)) {
-      const cx = Math.max(0.08, Math.min(0.92, cam[0] + cam[2] / 2));
-      const cy = cam[1] >= 0.14 ? Math.max(0.06, cam[1] - 0.06) : Math.min(0.9, cam[1] + cam[3] + 0.06);
+      const cxRaw = cam[0] + cam[2] / 2;
+      const cx = V ? Math.max(0.56, Math.min(0.88, cxRaw)) : Math.max(0.08, Math.min(0.92, cxRaw));
+      const cy = cam[1] >= 0.14 ? Math.max(0.06, cam[1] - 0.06) : Math.min(0.9, cam[1] + cam[3] + 0.03);
       box.style.left = (cx * 100).toFixed(2) + '%';
       box.style.top = (cy * 100).toFixed(2) + '%';
     }
@@ -711,8 +720,28 @@
     if (sh && !MANUAL) { if (brake >= 2) sh.pause(); else sh.play(); }
     return true;
   }
+  function stopEffect(effect) {
+    if (effect === 'takeover' && state.takeover) { const o = state.takeover; state.takeover = null; out(o, 220); hole = null; }
+    else if (effect === 'replay' && state.replay) { const o = state.replay; state.replay = null; const v = o.querySelector('video'); if (v) v.pause(); out(o, 220); }
+    else if (effect === 'voice' && state.voice) { const o = state.voice; state.voice = null; out(o.w, 220); out(o.cap, 220); }
+    else if ((effect === 'hype-state' || effect === 'hype-level') && state.hype) { const o = state.hype.box; state.hype = null; out(o, 220); }
+    else if (effect === 'arcs') { draw = null; state.arcs = false; }
+    else {
+      const map = {
+        'kill-slam': 'killSlam', 'spark-hit': 'sparkHit', 'medal-mirror': 'medalMirror',
+        'flame-meter': 'flameMeter', 'streak-ring': 'streakRing', 'heat-glow': 'heatGlow', 'stats-chip': 'statsChip',
+        'death-scrim': 'deathScrim', 'revenge-plate': 'revengePlate', 'death-counter': 'deathCounter',
+        'match-wipe': 'matchWipe', 'match-summary': 'matchSummary', 'mvp-crown': 'mvpCrown', 'win-ribbon': 'winRibbon',
+        'reactive-border': 'reactiveBorder', 'lock-victory': 'lockVictory',
+      };
+      const k = map[effect];
+      if (k && state[k]) { const o = state[k]; state[k] = null; out(o, 220); }
+    }
+  }
   function cue(d) {
     if (!d || typeof d !== 'object' || EFFECTS.indexOf(d.effect) < 0) return false;
+    // Always honour off: true cleanup/preemption frames even under brake level 2
+    if (d.off === true) { stopEffect(d.effect); return true; }
     if (brake >= 2 && HEAVY.indexOf(d.effect) >= 0) return false; // D494 brake: no new heavy effect
     if (d.look) setLook(d.look);
     try {

@@ -84,7 +84,7 @@ Column {
     UCard {
         title: "EFFECTS"
         objectName: "livefxFxCard"
-        Quiet { text: "Each effect has its own switch. They all wait for the studio's kill-chain save, about 12 to 15 seconds after the last kill." }
+        Quiet { text: "Each effect has its own switch. Kill, streak, death, match and frame effects react to live gameplay events in 1 to 2 seconds; big-moment takeover and instant replay use the kill-chain save." }
         FeatureSwitch {
             box: gfx.box; fid: "live-fx-takeover"
             text: "Big-moment takeover"
