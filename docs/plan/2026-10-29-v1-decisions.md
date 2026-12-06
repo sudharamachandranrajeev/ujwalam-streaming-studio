@@ -4531,6 +4531,12 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
     shorten that wait (for example a pop after 3 quiet minutes). Waits for the user's word.
   - UNVERIFIED: freeze-zoom on a real stream (the look, the 30 s cooldown, the centre); its VRAM on a 4K capture (about
     33 MB per copy).
+- **D491 e (2026-12-06, fixes from the independent review of 5a5ff235).**
+  - The camera pop timing tests ease a check only for a frame whose own host time falls in a render stall watched next
+    to it (at most 300 ms, by that stall's length). `campop.status` returns the host time and the last applied Sample;
+    the freeze test reads the host's own per-frame freeze trace. No retries. Counts, sizes and bytes are never eased.
+  - The takeover way is checked with the pop's largest overshoot added to its pad (`Sample::over`).
+  - The freeze sets only the on-air scene's filters (latched when it starts): no second copy, no other moment.
 
 ## D492 — Kill snaps in four 3D styles, rendered after the stream (2026-12-06)
 

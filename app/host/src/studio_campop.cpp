@@ -476,7 +476,7 @@ json::Value Studio::campop_set_checked(const json::Value &p)
 		}
 		// A layer that is no longer a target goes back to what the scene says: its eye, full size.
 		if (!removed.empty())
-			campop_apply_locked(campop::Sample{}, false, removed);
+			campop_apply_locked(campop::Sample{}, false, removed, {}, false);
 		campop_neon_sync(); // D491: the neon filters follow the layer list and the neon switch
 	}
 	if (hook)
@@ -536,6 +536,7 @@ json::Value Studio::campop_trigger(const std::string &phase, uint32_t duration_m
 		cp_.starts++;
 		cp_.first_ms = t;
 		cp_.trace.clear();
+		cp_.ztrace.clear();
 	} else {
 		cp_.extends++;
 	}
@@ -568,6 +569,11 @@ json::Value Studio::campop_trigger(const std::string &phase, uint32_t duration_m
 json::Value Studio::campop_status(bool with_trace, const std::string &probe_layer) const
 {
 	json::Value item;
+	// D491 e: the last Sample the tick applied and its host time. With the item it is read under m_, so the two agree
+	// (the tick applies and records under m_; it skips a frame while this holds m_).
+	campop::Sample applied;
+	int64_t applied_t = 0;
+	bool applied_set = false;
 	if (with_trace) { // m_ before cp_m_ (the lock order): what the first target item holds now
 		std::vector<std::string> layers;
 		{
@@ -576,9 +582,18 @@ json::Value Studio::campop_status(bool with_trace, const std::string &probe_laye
 		}
 		std::lock_guard<std::recursive_mutex> ml(m_);
 		item = campop_probe_locked(layers);
+		std::lock_guard<std::mutex> cl(cp_m_);
+		applied = cp_.last;
+		applied_t = cp_.last_t;
+		applied_set = cp_.last_set;
 	}
 	const int64_t t = now_ms();
 	std::lock_guard<std::mutex> lk(cp_m_);
+	if (!with_trace) {
+		applied = cp_.last;
+		applied_t = cp_.last_t;
+		applied_set = cp_.last_set;
+	}
 	json::Value r = json::Value::object();
 	r.set("on", cp_.on);
 	r.set("alwaysVisible", cp_.always);
@@ -620,11 +635,26 @@ json::Value Studio::campop_status(bool with_trace, const std::string &probe_laye
 	r.set("freezes", (int64_t)cp_.freezes);
 	r.set("lingering", cp_.linger.any());
 	r.set("voice", r4(cp_.voice.v));
+	// D491 e: host times (now_ms, the same clock as the trace's t + firstMs) and the last applied Sample
+	r.set("hostMs", t);
+	r.set("firstMs", cp_.first_ms);
+	if (applied_set) {
+		json::Value a = json::Value::object();
+		a.set("up", applied.up);
+		a.set("phase", phase_name(applied.phase));
+		sample_json(a, applied);
+		r.set("applied", std::move(a));
+		r.set("appliedMs", applied_t);
+	}
 	if (with_trace) {
 		json::Value tr = json::Value::array();
 		for (auto &e : cp_.trace)
 			tr.push(e);
 		r.set("trace", std::move(tr));
+		json::Value zt = json::Value::array();
+		for (auto &e : cp_.ztrace)
+			zt.push(e);
+		r.set("freezeTrace", std::move(zt));
 		r.set("item", std::move(item));
 	}
 	return r;
@@ -731,7 +761,8 @@ campop::Box Studio::campop_take_box_locked(const Scene &sc, const Layer &l, cons
 	return tb;
 }
 
-void Studio::campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers, const std::vector<std::string> &under)
+void Studio::campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers, const std::vector<std::string> &under,
+				 bool filters)
 {
 	for (auto &sc : scenes_)
 		for (auto &l : sc.layers) {
@@ -747,7 +778,12 @@ void Studio::campop_apply_locked(const campop::Sample &s, bool active, const std
 			// D491 c takeover (V only): the box moves from the camera's own towards the takeover box, by k.take
 			const double u = k.take > 0 && sc.canvas == "V" ? std::clamp(k.take, 0.0, 1.0) : 0.0;
 			if (u > 0) {
-				const campop::Box tb = campop_take_box_locked(sc, l, k, layers, under, out);
+				// D491 e (review LOW 2): the way is checked with what the pop adds past the box on it too (its
+				// overshoot and shake fade as (1 - take) below, on a box of at most the camera's size or half the
+				// takeover's: (1 - u) x the blended size never exceeds the larger of the two)
+				const Canvas *cv = canvas(sc.canvas);
+				const double big = std::max({b.w + 2 * out, b.h + 2 * out, 0.5 * k.take_max * (cv ? std::max(cv->w, cv->h) : 1920) + out});
+				const campop::Box tb = campop_take_box_locked(sc, l, k, layers, under, out + k.over * big);
 				const double tcx = tb.x + tb.w / 2, tcy = tb.y + tb.h / 2;
 				b.cx += (tcx - b.cx) * u;
 				b.cy += (tcy - b.cy) * u;
@@ -821,20 +857,34 @@ void Studio::campop_apply_locked(const campop::Sample &s, bool active, const std
 			if (obs_sceneitem_visible(l.item) != show)
 				obs_sceneitem_set_visible(l.item, show);
 		}
+	if (!filters)
+		return;
 	// D491 b: the spotlight dims the game items (never the camera, never an overlay: those items have no dim filter)
 	const float dim = active && s.up ? (float)s.dim : 0.0f;
-	// D491 d freeze-zoom: the game items' freeze filters (0 = live; the filter frees its frame copy at 0)
-	const bool frz = active && s.up && s.freeze > 0;
-	for (auto &kv : cp_filt_) {
-		if (!kv.second.filter)
-			continue;
-		if (kv.second.kind == 'd') {
+	for (auto &kv : cp_filt_)
+		if (kv.second.filter && kv.second.kind == 'd')
 			fx::pass_set(kv.second.filter, 0, dim);
-		} else if (kv.second.kind == 'z') { // the zoom and its centre first, then the opacity that switches it on
-			fx::pass_set(kv.second.filter, 1, frz ? (float)s.zoom : 1.0f);
-			fx::pass_set(kv.second.filter, 2, (float)s.zoom_cx);
-			fx::pass_set(kv.second.filter, 3, (float)s.zoom_cy);
-			fx::pass_set(kv.second.filter, 0, frz ? (float)s.freeze : 0.0f);
+	// D491 d freeze-zoom: the game items' freeze filters (0 = live; the filter frees its frame copy at 0). D491 e (review
+	// LOW 3): only those of the scene on air per canvas when the freeze began. A scene switch, a transition or a preview
+	// of another scene during it leaves the others at 0: no second copy, never another moment frozen.
+	const bool frz = active && s.up && s.freeze > 0;
+	if (!frz)
+		cp_frz_scenes_.clear();
+	else if (cp_frz_scenes_.empty())
+		for (auto &c : canvases_)
+			cp_frz_scenes_[c.id] = c.active;
+	for (auto &sc : scenes_) {
+		const auto on = cp_frz_scenes_.find(sc.canvas);
+		const bool air = frz && on != cp_frz_scenes_.end() && on->second == sc.id;
+		for (auto &l : sc.layers) {
+			const auto zf = cp_filt_.find(filt_key("freeze", sc.canvas, sc.id, l.id));
+			if (zf == cp_filt_.end() || !zf->second.filter)
+				continue;
+			// the zoom and its centre first, then the opacity that switches it on
+			fx::pass_set(zf->second.filter, 1, air ? (float)s.zoom : 1.0f);
+			fx::pass_set(zf->second.filter, 2, (float)s.zoom_cx);
+			fx::pass_set(zf->second.filter, 3, (float)s.zoom_cy);
+			fx::pass_set(zf->second.filter, 0, air ? (float)s.freeze : 0.0f);
 		}
 	}
 }
@@ -914,7 +964,7 @@ void Studio::campop_tick()
 	}
 	campop_apply_locked(s, active, layers, under);
 	json::Value probe = record ? campop_probe_locked(layers) : json::Value(); // what the item holds for this frame
-	lk.unlock();
+	// D491 e: m_ is still held (m_ before cp_m_), so the items and cp_.last always agree for campop.status
 	std::lock_guard<std::mutex> cl(cp_m_);
 	if (record) {
 		json::Value e = json::Value::object();
@@ -932,8 +982,17 @@ void Studio::campop_tick()
 			e.set("item", std::move(probe));
 		cp_.trace.push_back(std::move(e));
 	}
+	// D491 e: every frame of a freeze-zoom, as applied to its filters, at the host's own time (tests)
+	if ((s.freeze > 0 || (cp_.last_set && cp_.last.freeze > 0)) && cp_.ztrace.size() < kCamPopZTrace) {
+		json::Value e = json::Value::object();
+		e.set("t", t - cp_.first_ms);
+		e.set("freeze", r4(active && s.up ? s.freeze : 0.0));
+		e.set("zoom", r4(active && s.up && s.freeze > 0 ? s.zoom : 1.0));
+		cp_.ztrace.push_back(std::move(e));
+	}
 	cp_.last = s;
 	cp_.last_set = true;
+	cp_.last_t = t;
 }
 
 void Studio::campop_neon_clear()

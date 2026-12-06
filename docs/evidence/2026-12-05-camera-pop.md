@@ -370,3 +370,22 @@ measurements. A mascot render in Blender may have shared the GPU during them.
   registry, fx-test: all pass.
 - QML: the Settings > Camera test failed against the older studio build, which did not have the new switch. Against
   the current studio build it passes 1/1, with the "Freeze and zoom on a kill chain" switch on the Camera page.
+
+## D491 e: fixes from the independent review of 5a5ff235 (2026-12-06)
+
+| Finding | Fix | Test |
+|---|---|---|
+| MEDIUM: the stall excuse was not tied to the time of the failure | The host stamps what it applied: `campop.status` returns `hostMs` (host now), `firstMs` (the pop's start), `applied` (the last Sample the tick applied, read with the item under the model lock) and `appliedMs`; with the trace it also returns `freezeTrace` (every freeze frame: host time, freeze, zoom; up to 400). `app/host/lib/campop-stall.mjs` now gives stall windows in host time (between two watch samples, the frame time the tick count is short by, over 2 frames). A step or frame may be late only when its own host time falls in such a window (or 2 frames after it), and only by that window's length (at most 300 ms); a step may be missing only when a window spans the time it was due. The retry wrappers are gone. Counts, sizes, the copy's bytes and "frozen for a while" are never eased. | legacy steps (`host-campop`), flip, freeze-zoom (asserts on `freezeTrace`: frozen from the first frames, zoom full by in + 2 frames and < 600 ms, back in < 400 ms, left at in + hold, frame-to-frame zoom no faster than its smoothstep in host time), L5 (asserts on the probe's item and its `applied.take`), M1, L4 and L6 read host time too |
+| LOW: the takeover way was checked at scale 1 | `Sample::over` (the most the pop's look reaches past its box per side: punch overshoot/2 + shake, bounce max/2 + lift, squash amount/2); the take box pad adds `over x max(camera box + outsets, half the largest takeover box + outset)` | L5 (punch + takeover never over the info box) |
+| LOW: the freeze could copy a second scene's frame | The freeze latches the program scene of each canvas when it starts and sets p0 only on that scene's filters; a scene switch, transition or preview mid-freeze makes no second copy and freezes no other moment. The removed-layer apply no longer touches the filters. | none on its own (UNVERIFIED by a scene switch in a test) |
+
+### Results
+
+`node tools/live-check.mjs`: off air. Host build: 0 warnings. Host `host-campop`, `host-campop-fx`,
+`host-campop-decider`: 35/35 in one run, no stall window logged. Freeze copies H 8,294,400 B + V 4,320,000 B (12.0 MiB)
+as before. Quick CI 9/9.
+
+Two failures before the final run, both fixed in the tests: the first stall-window rule (no tick between two samples)
+missed slow ticks, so it now counts frames short against host time; the freeze count was absolute and the L4 test
+freezes once too in the same session, so the test checks the count went up by one.
+

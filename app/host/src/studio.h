@@ -397,6 +397,8 @@ private:
 		int64_t first_ms = 0;    // first trigger of the pop that is up (trace times are after it)
 		campop::Sample last;     // last sample applied by the tick
 		bool last_set = false;
+		int64_t last_t = 0;
+		std::vector<json::Value> ztrace; // D491 e: every freeze-zoom frame of the last pop {t, freeze, zoom}      // D491 e: the host time (now_ms) of that tick (tests line the trace up with it)
 		std::vector<json::Value> trace; // newest last, at most kTrace
 		uint64_t gen = 0;        // campop.set count: a tick that read an older layer list applies nothing
 		bool wanted = false;     // campop.set was called: a project load (teardown unhooks) hooks the tick again
@@ -449,6 +451,9 @@ private:
 					   const std::vector<std::string> &under, double pad);
 	std::map<std::string, campop::Box> cp_take_; // under m_
 	uint64_t cp_take_id_ = 0;
+	// D491 e (review LOW 3), under m_: the scene on air per canvas when the freeze-zoom began; only its freeze filters
+	// draw the frozen frame (a scene switch, a transition or a preview of another scene never copies a second frame)
+	std::map<std::string, std::string> cp_frz_scenes_;
 	// Never on the graphics thread (takes m_): the wrappers and filters above follow the switches and the layer lists
 	// (after campop.set, a project load, a layer add or remove and an effects swap). A layer that needs a wrapper and
 	// has none gets one (restage_items_locked); a wrapper made for the camera pop stays until the next load (it only
@@ -472,6 +477,7 @@ private:
 	bool campop_alive() const;
 	json::Value campop_set_checked(const json::Value &p); // campop_set without its "off is never lost" catch
 	static constexpr size_t kCamPopTrace = 64;
+	static constexpr size_t kCamPopZTrace = 400; // D491 e: freeze-zoom frames (a 2.2 s freeze at 60 fps is about 130)
 	mutable std::mutex cp_m_; // CamPop only; taken alone or inside m_, never the other way (the tick only tries m_)
 	CamPop cp_;
 	static void campop_tick_cb(void *param, float seconds);
@@ -490,8 +496,9 @@ private:
 	// m_ held: puts the pop's visibility, size, offset, tilt and glow on every item of the target layers (the tick's
 	// work). At rest every value is the placement's own, so nothing is left behind.
 	// under: the layers a takeover may cover (only read while s.take > 0).
+	// filters: false = the items only (a layer dropped from the list mid-pop): the dim and freeze filters keep their values.
 	void campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers,
-				 const std::vector<std::string> &under = {});
+				 const std::vector<std::string> &under = {}, bool filters = true);
 	// m_ held: what the first target item holds {canvas, layer, visible, w, h, baseW, baseH, x, y} (bounds and centre
 	// in canvas px, read back from the item), or null when no item is a target. For the trace and campop.status.
 	json::Value campop_probe_locked(const std::vector<std::string> &layers) const;

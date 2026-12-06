@@ -289,6 +289,8 @@ struct Sample {
 	double take = 0;     // takeover: 0 at the camera's own box .. 1 at the takeover box (V canvas)
 	uint64_t take_id = 0; // takeover: which one (the Studio works its box out once per takeover)
 	double take_max = 0.9; // takeover: the largest share of the canvas width and height its box may have
+	double over = 0;     // D491 e: the most this pop's look reaches past its box on a side (share of the box size:
+	                     // half the overshoot above size 1 plus the shake or lift); the takeover's way keeps it clear
 	bool tilt = false;   // tilt: the tilt filter draws (yaw, pitch, sheen below)
 	double yaw = 0, pitch = 0; // tilt: degrees about the card's vertical and horizontal axes
 	double sheen = -1;   // tilt: where the sheen band is across the card (0..1), < 0 none
@@ -434,6 +436,10 @@ private:
 		s.take = take_at(t);
 		s.take_id = take_id_;
 		s.take_max = p_.take.max_pct;
+		s.over = fx_ == PUNCH    ? std::max(0.0, p_.punch.over - 1.0) / 2.0 + std::max(0.0, p_.punch.shake_pct) / 100.0
+			 : fx_ == BOUNCE ? std::max(0.0, p_.bounce.max_pct) / 200.0 + std::max(0.0, p_.bounce.lift_pct) / 100.0
+			 : fx_ == SQUASH ? std::max(0.0, p_.squash.amount) / 2.0
+					 : 0.0;
 		s.edge_gap = p_.slide.max_gap_pct / 100.0;
 		const uint32_t in = in_ms(), out = out_ms();
 		const int64_t out_start = end_ - (int64_t)out;

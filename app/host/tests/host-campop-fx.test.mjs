@@ -20,7 +20,7 @@ import path from 'node:path';
 import { launchHost, stopHost } from '../lib/launch.mjs';
 import { loadIntoHost } from '../lib/project.mjs';
 import { REPO_ROOT } from '../lib/config.mjs';
-import { withStallRetry } from '../lib/campop-stall.mjs';
+import { allowance, watchTicks } from '../lib/campop-stall.mjs';
 
 const OUT = path.join(REPO_ROOT, 'out', 'host', 'tests');
 const GUARDS = JSON.parse(readFileSync(path.join(REPO_ROOT, 'data', 'effects', 'guards.json'), 'utf8'));
@@ -58,6 +58,7 @@ const PROJECT = {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const status = () => c.call('campop.status', {});
+const brief = () => c.call('campop.status', { brief: true }); // D491 e: no trace, no item, no model lock
 const setFx = (enabled, extra = {}) => c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'], motion: MOTION, fx: { enabled, seed: 7, ...FX }, ...extra });
 // at rest or switched off: the placement's own size, centre and tilt, no glow
 const base = (it) => Math.abs(it.w - it.baseW) <= 0.3 && Math.abs(it.h - it.baseH) <= 0.3 && Math.abs(it.x - CX) < 0.01 &&
@@ -111,17 +112,19 @@ test('zoom punch: overshoots past full size, shakes around the centre within sha
 });
 
 test('flip: the width opens from a thin edge, tilted; it swings while up and the swing dies out; ends hidden at base', async () => {
-  // D491 d review fix (M3): the first frame must open from the edge within 25 % of inMs, with no allowance. A render
-  // stall is measured on its own by a tick watch next to the pop (lib/campop-stall.mjs), never from the trace checked
-  // here; it may spoil one run only (at most 300 ms) and the pop then runs again and must pass.
-  const { tr, mid, first } = await withStallRetry('flip', () => c.call('campop.status', { brief: true }), async () => {
-    const p = await onePop(['flip'], 'flip');
-    const f = p.tr.filter((e) => e.phase === 'in')[0];
-    assert.ok(f && f.t <= E.flip.inMs * 0.25, `first frame at ${f?.t} ms`);
-    assert.ok(f.sx < 0.45 && f.sy > 0.85, `opens from the edge: ${f.sx} x ${f.sy}`);
-    assert.ok(f.item.w < f.item.baseW * 0.5, `item width ${f.item.w}`);
-    return { ...p, first: f };
-  });
+  // D491 e review fix: the first frame must open from the edge within 25 % of inMs; it may be later only by a render
+  // stall watched next to the pop whose host-time window it falls in (lib/campop-stall.mjs), at most 300 ms
+  const w = watchTicks(brief);
+  const { s, tr, mid } = await onePop(['flip'], 'flip');
+  const { windows } = await w.stop();
+  const first = tr.filter((e) => e.phase === 'in')[0];
+  const late = allowance(windows, s.firstMs + first.t);
+  if (late) console.log(`flip: first frame at ${first.t} ms after a watched ${late} ms stall`);
+  assert.ok(first.t <= E.flip.inMs * 0.25 + late, `first frame at ${first.t} ms (stall ${late} ms)`);
+  if (first.t <= E.flip.inMs * 0.25) {
+    assert.ok(first.sx < 0.45 && first.sy > 0.85, `opens from the edge: ${first.sx} x ${first.sy}`);
+    assert.ok(first.item.w < first.item.baseW * 0.5, `item width ${first.item.w}`);
+  } else assert.ok(first.sx < 1 && first.item.w < first.item.baseW, `still opening: ${first.sx}`);
   const ins = tr.filter((e) => e.phase === 'in');
   assert.ok(first.rot < 0 || first.t >= E.flip.inMs, 'comes in tilted');
   assert.ok(ins.every((e, i) => i === 0 || e.sx >= ins[i - 1].sx - 1e-6), 'opens without going back');
@@ -537,7 +540,6 @@ test('V takeover (D491 c): on a big moment the V camera grows over the game only
 });
 
 // ---- D491 d: the review fixes on 814f75e1 and the freeze-zoom ----
-const brief = () => c.call('campop.status', { brief: true });
 const FRZ = nums(E.freeze);
 const bigSet = (fx, extra = {}) => c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam', 'camv'], motion: MOTION,
   fx: { seed: 7, spotlight: { ...SPOT, cooldownMs: 0, dimLayers: ['bg'] }, takeover: { ...TAKE, cooldownMs: 0, underLayers: ['gamev'] },
@@ -558,13 +560,14 @@ test('D491 d review (M1): extends every 150 ms never slow the way in: the dim an
   await sleep(150);
   const r = await c.call('campop.testTrigger', { durationMs: 1500, source: 'campop-spotlight-kill' });
   assert.ok(r.spotlight && r.takeover, JSON.stringify(r));
+  // D491 e: in host time from the trigger (hostMs - firstMs), so a slow call never reads as a slow fade
   const t0 = Date.now();
   let next = t0 + 150;
   const seen = [];
   while (Date.now() - t0 < 750) {
     if (Date.now() >= next) { assert.equal((await c.call('campop.testTrigger', { durationMs: 1500, source: 'test' })).phase, 'extend'); next += 150; }
     const s = await brief();
-    seen.push({ ms: Date.now() - t0, dim: s.dim, take: s.take });
+    seen.push({ ms: s.hostMs - s.firstMs, dim: s.dim, take: s.take });
     await sleep(10);
   }
   const fullDim = seen.find((e) => e.dim >= SPOT.dim - 0.005);
@@ -606,16 +609,19 @@ test('D491 d review (L4): a switch turned off mid-pop fades its look out (no one
   // every pop switch off at once (the master stays on)
   await bigSet({ enabled: ['grow'] });
   const OUTN = MOTION.outMs;
+  // D491 e: what the tick applied (the camera's glow on its item, the Sample's dim, take and freeze: the values the
+  // filters and the V item got) at the host time it applied them
   const seen = await poll(Math.max(SPOT.outMs, TAKE.outMs, FRZ.outMs, OUTN) + 250, async () => {
     const a = await status();
     const b = await bg();
-    return { glow: a.item.glow, take: a.take, dim: b.dim, freeze: b.freeze, dimFilter: b.dimFilter, freezeFilter: b.freezeFilter, neonFilter: a.item.neonFilter, lingering: a.lingering };
+    return { at: a.appliedMs, glow: a.item.glow, take: a.applied.take, dim: a.applied.dim, freeze: a.applied.freeze,
+      dimFilter: b.dimFilter, freezeFilter: b.freezeFilter, neonFilter: a.item.neonFilter, lingering: a.lingering };
   });
-  const slope = (k, peak, out) => (e0, e1) => Math.abs(e1[k] - e0[k]) <= 1.5 * peak / out * (e1.ms - e0.ms + 17) + 0.02;
+  const slope = (k, peak, out) => (e0, e1) => Math.abs(e1[k] - e0[k]) <= 1.5 * peak / out * (e1.at - e0.at) + 0.01;
   const checks = [['glow', 1, OUTN], ['dim', SPOT.dim, SPOT.outMs], ['take', 1, TAKE.outMs], ['freeze', 1, FRZ.outMs]];
   for (const [k, peak, out] of checks) {
     const ok = slope(k, peak, out);
-    for (let i = 1; i < seen.length; i++) assert.ok(ok(seen[i - 1], seen[i]), `${k}: ${seen[i - 1][k]} -> ${seen[i][k]} in ${seen[i].ms - seen[i - 1].ms} ms`);
+    for (let i = 1; i < seen.length; i++) assert.ok(ok(seen[i - 1], seen[i]), `${k}: ${seen[i - 1][k]} -> ${seen[i][k]} in ${seen[i].at - seen[i - 1].at} host ms`);
     assert.ok(seen[0][k] > 0.3 * peak, `${k} still showing just after the switch: ${seen[0][k]}`);
     assert.equal(seen.at(-1)[k], 0, `${k} faded out`);
   }
@@ -639,23 +645,26 @@ test('D491 d review (L4): a switch turned off mid-pop fades its look out (no one
 test('D491 d review (L5): with a punch on, the V takeover box (pop scale and the way from the camera) never covers the info box', async () => {
   await bigSet({ enabled: ['punch', 'takeover'] });
   await sleep(150);
-  const v = () => c.call('campop.status', { layer: 'camv' }).then((x) => ({ ...x.item, take: x.take }));
+  // D491 e review fix: the item and the Sample the tick applied to it, read together (under the model lock): never the
+  // take worked out at the time of the call
+  const v = () => c.call('campop.status', { layer: 'camv' }).then((x) => ({ ...x.item, take: x.applied?.take ?? 0 }));
   const r = await c.call('campop.testTrigger', { durationMs: 4500, source: 'campop-spotlight-chat' });
   assert.equal(r.takeover, true);
   const seen = await poll(4800, v, 10);
+  writeFileSync(path.join(OUT, 'campop-fx-l5-takeover.json'), `${JSON.stringify(seen, null, 1)}\n`);
   for (const it of seen) {
     const b = boxOf(it);
     assert.ok(overlap(b, INFO) < 1, `over the info box at ${it.ms} ms (take ${it.take}): ${JSON.stringify(b)}`);
-    if (it.take >= 0.999) assert.ok(b.x >= -0.5 && b.y >= -0.5 && b.x + b.w <= 1080.5 && b.y + b.h <= 1920.5, `inside the canvas at ${it.ms} ms: ${JSON.stringify(b)}`);
   }
-  writeFileSync(path.join(OUT, 'campop-fx-l5-takeover.json'), `${JSON.stringify(seen, null, 1)}\n`);
-  // the item is what the last frame put there (up to a frame older than the take read next to it): the samples well
-  // inside the full take
-  const full = seen.filter((it, i) => it.take >= 0.999 && seen[i - 1]?.take >= 0.999 && seen[i - 2]?.take >= 0.999 && seen[i + 1]?.take >= 0.999 && seen[i + 2]?.take >= 0.999);
+  const full = seen.filter((it) => it.take >= 0.999);
   assert.ok(full.length > 5, 'the takeover was held');
   const maxW = 1080 * TAKE.maxPct / 100 + 1, maxH = 1920 * TAKE.maxPct / 100 + 1;
-  assert.ok(full.every((it) => it.w <= maxW && it.h <= maxH), `no punch overshoot past the box at full take: ${full.map((it) => it.w)}`);
-  assert.ok(full.every((it, i) => i === 0 || (Math.abs(it.x - full[0].x) < 0.5 && Math.abs(it.y - full[0].y) < 0.5)), 'no shake at full take');
+  for (const it of full) {
+    const b = boxOf(it);
+    assert.ok(b.x >= -0.5 && b.y >= -0.5 && b.x + b.w <= 1080.5 && b.y + b.h <= 1920.5, `inside the canvas at ${it.ms} ms: ${JSON.stringify(b)}`);
+    assert.ok(it.w <= maxW && it.h <= maxH, `no punch overshoot past the box at full take: ${it.w} x ${it.h}`);
+    assert.ok(Math.abs(it.x - full[0].x) < 0.5 && Math.abs(it.y - full[0].y) < 0.5, `no shake at full take: ${it.x}, ${it.y} at ${it.ms} ms`);
+  }
   await sleep(300);
   await c.call('campop.set', { on: false });
 });
@@ -664,22 +673,25 @@ test('D491 d review (L6): a regrow never moves the tilt sway or the sheen (no ju
   await setFx(['tilt']);
   await sleep(100);
   await c.call('campop.testTrigger', { durationMs: 2600 });
-  await sleep(2600 - E.tilt.outMs / 2);
+  await sleep(2600 - E.tilt.outMs - 200);
+  // D491 e: host time (hostMs); the extend goes in once the host says the pop is in its out
   const seen = [];
   const t0 = Date.now();
   let extended = false;
-  while (Date.now() - t0 < 900) {
-    if (!extended && Date.now() - t0 > 60) { assert.equal((await c.call('campop.testTrigger', { durationMs: 2600 })).phase, 'extend'); extended = true; }
+  while (Date.now() - t0 < 1500 && (!extended || seen.at(-1).ms - seen.find((e) => e.ext)?.ms < 700)) {
     const s = await brief();
-    seen.push({ ms: Date.now() - t0, yaw: s.yaw, sheen: s.sheen, phase: s.phase });
-    await sleep(10);
+    const ext = !extended && s.phase === 'out' && seen.filter((e) => e.phase === 'out').length >= 2;
+    seen.push({ ms: s.hostMs, yaw: s.yaw, sheen: s.sheen, phase: s.phase, ext });
+    if (ext) { assert.equal((await c.call('campop.testTrigger', { durationMs: 2600 })).phase, 'extend'); extended = true; }
+    await sleep(5);
   }
+  assert.ok(extended, `extended during the out: ${seen.map((e) => e.phase)}`);
   assert.ok(seen.some((e) => e.phase === 'out') && seen.some((e, i) => i > 0 && e.phase !== 'out' && seen[i - 1].phase === 'out'), `grew back from its out: ${seen.map((e) => e.phase)}`);
   const T = E.tilt;
   const yawSlope = 2 * Math.PI * T.swayDeg / T.swayMs + 1.5 * 2 * T.yawDeg / T.inMs;
   for (let i = 1; i < seen.length; i++) {
     const a = seen[i - 1], b = seen[i];
-    assert.ok(Math.abs(b.yaw - a.yaw) <= yawSlope * (b.ms - a.ms + 17) + 0.05, `yaw ${a.yaw} -> ${b.yaw} in ${b.ms - a.ms} ms`);
+    assert.ok(Math.abs(b.yaw - a.yaw) <= yawSlope * (b.ms - a.ms) + 0.05, `yaw ${a.yaw} -> ${b.yaw} in ${b.ms - a.ms} host ms`);
     if (a.sheen > -0.5 && b.sheen > -0.5) assert.ok(b.sheen >= a.sheen - 1e-6, `the sheen never runs back: ${a.sheen} -> ${b.sheen}`);
   }
   writeFileSync(path.join(OUT, 'campop-fx-l6-regrow.json'), `${JSON.stringify(seen, null, 1)}\n`);
@@ -687,9 +699,9 @@ test('D491 d review (L6): a regrow never moves the tilt sway or the sheen (no ju
 });
 
 test('freeze-zoom (D491 d): a kill chain freezes the game layers (H and V), zooms in < 600 ms, back < 400 ms; the copy is freed', async () => {
-  await bigSet({ enabled: ['grow', 'freeze'], freeze: { ...FRZ, cooldownMs: 3500, layers: ['bg', 'gamev'] } });
+  await bigSet({ enabled: ['grow', 'freeze'], freeze: { ...FRZ, cooldownMs: 6000, layers: ['bg', 'gamev'] } });
   await sleep(150);
-  const item = (layer) => c.call('campop.status', { layer }).then((x) => ({ ...x.item, sFreeze: x.freeze, sZoom: x.zoom }));
+  const item = (layer) => c.call('campop.status', { layer }).then((x) => x.item);
   for (const l of ['bg', 'gamev']) {
     const it = await item(l);
     assert.equal(it.freezeFilter, true, `${l}: a freeze filter on the game layer`);
@@ -702,37 +714,45 @@ test('freeze-zoom (D491 d): a kill chain freezes the game layers (H and V), zoom
   assert.equal((await c.call('campop.testTrigger', { durationMs: 1000, source: 'test' })).freeze, false, 'a plain pop: no freeze');
   assert.equal((await c.call('campop.testTrigger', { durationMs: 1000, source: 'campop-spotlight-chat' })).freeze, false, 'a chat big moment: no freeze');
   await sleep(1800);
-  // M3: a render stall (no video tick) holds the filter's zoom and then moves it at once; one such run is allowed only
-  // with a watched stall (lib/campop-stall.mjs), and the freeze then runs again (after its pop and its cooldown)
-  const { seen, hBytes, vBytes } = await withStallRetry('freeze-zoom', brief, async () => {
-    for (let i = 0; i < 100 && (await brief()).up; i++) await sleep(50);
-    const r = await c.call('campop.testTrigger', { durationMs: 4000, source: 'campop-freeze-kill' });
-    assert.equal(r.freeze, true);
-    const seen = await poll(FRZ.inMs + FRZ.holdMs + FRZ.outMs + 400, async () => {
-      const [h, v] = await Promise.all([item('bg'), item('gamev')]);
-      return { freeze: h.freeze, zoom: h.zoom, bytes: h.freezeBytes, vFreeze: v.freeze, vBytes: v.freezeBytes };
-    }, 10);
-    const on = seen.filter((e) => e.freeze > 0);
-    assert.ok(on.length > 10, 'frozen for a while');
-    assert.ok(on[0].ms <= 60, `frozen from the first frames: ${on[0].ms} ms`);
-    const zFull = seen.find((e) => e.zoom >= FRZ.zoom - 0.002);
-    assert.ok(zFull && zFull.ms < 600 && zFull.ms <= FRZ.inMs + 60, `zoomed in by ${zFull?.ms} ms`);
-    const leave = seen.find((e) => e.ms > zFull.ms && e.freeze < 0.999);
-    const gone = seen.find((e) => leave && e.ms >= leave.ms && e.freeze === 0);
-    assert.ok(leave && gone && gone.ms - leave.ms < 400 && gone.ms - leave.ms <= FRZ.outMs + 60, `back in ${gone?.ms - leave?.ms} ms`);
-    assert.ok(Math.abs(leave.ms - zFull.ms - FRZ.holdMs) <= FRZ.inMs + 100, `held ${leave.ms - zFull.ms} ms`);
-    for (let i = 1; i < seen.length; i++) assert.ok(Math.abs(seen[i].zoom - seen[i - 1].zoom) <= 1.5 * (FRZ.zoom - 1) / Math.min(FRZ.inMs, FRZ.outMs) * (seen[i].ms - seen[i - 1].ms + 17) + 0.01, `the zoom never jumps at ${seen[i].ms} ms`);
-    const hBytes = Math.max(...seen.map((e) => e.bytes)), vBytes = Math.max(...seen.map((e) => e.vBytes));
-    assert.ok(hBytes > 0 && vBytes > 0, `one copy per canvas: H ${hBytes} B, V ${vBytes} B`);
-    return { seen, hBytes, vBytes };
-  });
+  // D491 e review fix: the timing is read from the host's own record of every freeze frame as applied to its filters
+  // (freezeTrace, host time); a frame may be late only inside a render stall watched next to it (lib/campop-stall.mjs).
+  // The copies (bytes) are read from the filters, never eased.
+  const freezes0 = (await brief()).freezes; // the host's count for this session (the L4 test froze once too)
+  const w = watchTicks(brief);
+  const r = await c.call('campop.testTrigger', { durationMs: 4000, source: 'campop-freeze-kill' });
+  assert.equal(r.freeze, true);
+  const bytes = await poll(FRZ.inMs + FRZ.holdMs + FRZ.outMs + 400, async () => {
+    const [h, v] = await Promise.all([item('bg'), item('gamev')]);
+    return { h: h.freezeBytes, v: v.freezeBytes };
+  }, 20);
+  const s = await status();
+  const { windows } = await w.stop();
+  const z = s.freezeTrace;
+  writeFileSync(path.join(OUT, 'campop-fx-freeze.json'), `${JSON.stringify({ freezeTrace: z, firstMs: s.firstMs, windows, bytes }, null, 1)}\n`);
+  const late = (e) => allowance(windows, s.firstMs + e.t);
+  const SL = 2 * 1000 / 60 + 10; // the first frame at or after its time, plus one on a busy machine
+  const on = z.filter((e) => e.freeze > 0);
+  assert.ok(on.length > 10, `frozen for a while: ${on.length} frames`);
+  assert.ok(on[0].t <= SL + late(on[0]), `frozen from the first frames: ${on[0].t} ms`);
+  const zFull = z.find((e) => e.zoom >= FRZ.zoom - 1e-4);
+  assert.ok(zFull && zFull.t <= FRZ.inMs + SL + late(zFull) && zFull.t < 600, `zoomed in by ${zFull?.t} ms`);
+  const leave = z.find((e) => e.t > zFull.t && e.freeze < 0.9999);
+  const gone = z.find((e) => leave && e.t >= leave.t && e.freeze === 0);
+  assert.ok(leave && gone, 'it goes back to the live picture');
+  assert.ok(gone.t - leave.t < 400 && gone.t - leave.t <= FRZ.outMs + SL + late(gone), `back in ${gone.t - leave.t} ms`);
+  assert.ok(Math.abs(leave.t - FRZ.inMs - FRZ.holdMs) <= SL + late(leave), `left at ${leave.t} ms`);
+  // frame to frame in host time: the zoom moves no faster than its smoothstep (1.5 x range / the shorter fade), so a
+  // late frame may move further, never jump
+  const slope = 1.5 * (FRZ.zoom - 1) / Math.min(FRZ.inMs, FRZ.outMs);
+  for (let i = 1; i < z.length; i++) assert.ok(Math.abs(z[i].zoom - z[i - 1].zoom) <= slope * (z[i].t - z[i - 1].t) + 1e-3, `the zoom never jumps: ${z[i - 1].zoom} -> ${z[i].zoom} in ${z[i].t - z[i - 1].t} ms`);
+  const hBytes = Math.max(...bytes.map((e) => e.h)), vBytes = Math.max(...bytes.map((e) => e.v));
+  assert.ok(hBytes > 0 && vBytes > 0, `one copy per canvas: H ${hBytes} B, V ${vBytes} B`);
   await sleep(150);
   for (const l of ['bg', 'gamev']) assert.equal((await item(l)).freezeBytes, 0, `${l}: the copy is freed when the freeze ends`);
   assert.equal((await c.call('campop.testTrigger', { durationMs: 1000, source: 'campop-freeze-kill' })).freeze, false, 'inside its cooldown');
   const st = await status();
-  assert.ok(st.freezes === 1 || st.freezes === 2, `one freeze (two after a stall retry): ${st.freezes}`);
+  assert.equal(st.freezes - freezes0, 1, 'one freeze');
   assert.equal(st.freezeOn, true);
-  writeFileSync(path.join(OUT, 'campop-fx-freeze.json'), `${JSON.stringify({ bytes: { h: hBytes, v: vBytes }, seen }, null, 1)}\n`);
   console.log(`freeze-zoom: copies H ${hBytes} B + V ${vBytes} B = ${((hBytes + vBytes) / 1048576).toFixed(1)} MiB while frozen`);
   // switched off: the filters go (no pop up), nothing is left in GPU memory
   await sleep(1500);
