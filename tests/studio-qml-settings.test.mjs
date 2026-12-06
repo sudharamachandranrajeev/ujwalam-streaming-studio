@@ -177,7 +177,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);
     assert.equal(s.settings.query, '');
-    assert.equal(s.settings.shownPages.length, 16, 'an empty search shows every page');
+    assert.equal(s.settings.shownPages.length, 17, 'an empty search shows every page (17 with Camera, Game effects and Mission, D491, D493, D495)');
     const q = await probe(['click:settingsBtn', 'settings-search:snap'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Preview']);
     assert.equal(q.s.settings.page, 'Preview', 'the page follows the search');

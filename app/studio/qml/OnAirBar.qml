@@ -311,6 +311,7 @@ Rectangle {
             objectName: "briefingBtn"
             visible: bar.store.flags["mission"] === true
             text: bar.compact ? "Brief" : "Briefing"
+            iconOnly: bar.compact // icon alone on a narrow bar: the full word pushed the workspace button under the Tasks chip at 1100 px
             iconName: "flag"
             tip: "Play the mission briefing card on the Mission overlay (Ctrl+Alt+B)."
             onClicked: bar.store.fireBriefing()

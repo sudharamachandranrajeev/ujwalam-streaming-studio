@@ -94,11 +94,11 @@ describe('QML studio: Add scene > From a scenario (headless probe)', { skip }, (
   const open = ['scn-open'];
   const WAIT = ['scn-wait']; // a quiet action: the window gets its answer before the next one
 
-  test('Add scene has "From a scenario…"; it opens the picker with six cards, no flag needed', async () => {
+  test('Add scene has "From a scenario…"; it opens the picker with one card per template in data/scene-templates (six standard, six mission), no flag needed', async () => {
     const r = await probe({ actions: ['scn-from-add-scene', ...WAIT, ...WAIT], sceneBuilderFlag: false });
     assert.equal(done(r.p)['scn-from-add-scene'], true, JSON.stringify(r.p.actions));
     assert.equal(r.sc.open, true);
-    assert.deepEqual(r.sc.cards, ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending']);
+    assert.deepEqual(r.sc.cards, ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending', 'mission-command', 'mission-uplink', 'mission-drone', 'mission-board', 'mission-nvg', 'mission-radar']);
     assert.ok(r.sc.labels.includes('Lobby / just chatting'));
     assert.equal(r.sc.selected, '');
     assert.equal(r.sc.canAdd, false);

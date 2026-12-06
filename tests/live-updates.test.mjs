@@ -322,7 +322,7 @@ test('page: each part\'s version and the waiting items; Apply now is one click w
   for (const id of ['upd-parts', 'upd-list', 'upd-note', 'st-updates']) assert.ok(HTML.includes(`id="${id}"`), id);
   const els = new Map();
   const mk = (id) => ({ id, hidden: false, value: '', textContent: '', className: '', disabled: false, title: '', style: {}, children: [], handlers: {},
-    addEventListener(t, h) { (this.handlers[t] ??= []).push(h); }, appendChild(c) { this.children.push(c); }, removeChild() {}, setAttribute() {}, focus() {},
+    addEventListener(t, h) { (this.handlers[t] ??= []).push(h); }, appendChild(c) { this.children.push(c); }, removeChild() {}, setAttribute() {}, querySelectorAll: () => [], focus() {},
     checkValidity: () => true, classList: { add() {}, remove() {}, toggle() {} }, get firstChild() { return this.children[0] ?? null; } });
   const document = { hidden: false, getElementById: (id) => { if (!els.has(id)) els.set(id, mk(id)); return els.get(id); }, addEventListener() {} };
   const Dom = { el: (tag, attrs = {}, kids = []) => ({ ...mk(tag), ...attrs, children: kids }), clear: (e) => { e.children = []; }, setText: (e, t) => { e.textContent = String(t); } };
