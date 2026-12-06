@@ -104,7 +104,7 @@ const STORAGE_TIDY_EVERY_MS = 60 * 60_000; // the automatic storage tidy's timer
 import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
-import { folderProblem, readSettings, SETTINGS_FILE } from './user-settings.mjs';
+import { clipsFolder, folderProblem, readSettings, SETTINGS_FILE } from './user-settings.mjs';
 import { hostCleanGameplay } from './clean-gameplay.mjs';
 import { createStatCache } from '../common/stat-cache.mjs';
 import { createWorkerSlot } from './worker-slot.mjs';
@@ -1857,6 +1857,7 @@ export async function main(argv = process.argv.slice(2)) {
       const storageTidy = createStorage({ dataDir, log: (l) => console.log(`[studio] ${l}`),
         status: async () => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken }).call('outputs.status'); },
         clipBusy: () => { const s = recordClips?.state?.(); return !!s && (!!s.running || (s.queued?.length ?? 0) > 0); },
+        recordingsFolder: () => hostCfg?.recordings ?? null, clipsFolder: () => clipsFolder(dataDir), longOn: () => flagIsOn('long-highlights-video'),
         flagOn: () => flagIsOn(STORAGE_FLAG), writeTask: writeTaskFile });
       // User 2026-12-04: copies go as soon as their posts are out, and uploads happen between clip jobs, so the tidy
       // also runs hourly (off air only: autoTidy checks live and recording itself; a clip job keeps run folders).

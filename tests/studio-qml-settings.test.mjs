@@ -541,8 +541,9 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const wait = Array(5).fill('settings-page:Storage');
     const { p, dataDir } = await probe(['settings-open', ...wait, 'click:storageClear:logs', ...wait.slice(0, 3)], 9000, {}, prepare);
     assert.equal(node(p, 'settingsPage:Storage').visible, true);
-    for (const id of ['runs', 'intermediates', 'packages', 'versions', 'setup', 'logs', 'caches', 'models']) assert.equal(node(p, `storageRow:${id}`).visible, true, id);
+    for (const id of ['recordings', 'replays', 'clips', 'runs', 'intermediates', 'packages', 'snapwork', 'temp', 'versions', 'setup', 'logs', 'caches', 'backups', 'models']) assert.equal(node(p, `storageRow:${id}`).visible, true, id);
     assert.equal(node(p, 'storageClear:models').visible, false, 'models are never offered');
+    assert.equal(node(p, 'storageClear:backups').visible, false, 'backups are never offered');
     assert.match(node(p, 'storageSummary').text, /Ujwalam's data uses /);
     assert.match(node(p, 'storageMessage').text, /^Freed /, 'the click freed the old logs');
     assert.equal(existsSync(path.join(dataDir, 'logs', 'studio-old-1.log')), false);

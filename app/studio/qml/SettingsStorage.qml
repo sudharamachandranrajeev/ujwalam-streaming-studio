@@ -20,7 +20,7 @@ Column {
     readonly property bool scanning: view.scanning === true
     // the rows follow the ids; each reads its category by id, so a new answer changes only texts
     readonly property var byId: { const m = {}; for (const c of (view.categories || [])) m[c.id] = c; return m }
-    readonly property var ids: ["runs", "intermediates", "packages", "versions", "setup", "logs", "caches", "models"]
+    readonly property var ids: ["recordings", "replays", "clips", "runs", "intermediates", "packages", "snapwork", "temp", "versions", "setup", "logs", "caches", "backups", "models"]
 
     function gb(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(b >= 10737418240 ? 0 : 1) + " GB" : Math.max(0, b / 1048576).toFixed(b < 10485760 ? 1 : 0) + " MB" }
     function summary() {
@@ -43,6 +43,12 @@ Column {
             sp.load(false);
         });
         return true;
+    }
+    function saveLimits(body) {
+        Api.post("ui/api/storage/limits", body, (ok, b, e) => {
+            sp.msg = ok ? "Limits saved." : "Could not save the limits: " + e;
+            sp.load(false);
+        });
     }
     Component.onCompleted: load(false)
     onVisibleChanged: if (visible) load(false)
@@ -100,7 +106,7 @@ Column {
                         UButton {
                             id: freeBtn
                             objectName: "storageClear:" + row.modelData
-                            visible: row.modelData !== "models"
+                            visible: row.modelData !== "models" && row.modelData !== "backups"
                             enabled: row.c.clearable === true && (row.c.removable || {}).count > 0 && !sp.view.live && sp.busy[row.modelData] !== true
                             text: sp.busy[row.modelData] === true ? "Removing..." : "Free " + sp.gb((row.c.removable || {}).bytes || 0)
                             tip: "Removes the " + ((row.c.removable || {}).count || 0) + " item(s) that are safe to remove, for good. Not while live or recording."
@@ -142,7 +148,7 @@ Column {
             spacing: Theme.sp.s
             UButton {
                 objectName: "storageMeasure"
-                text: "Measure again"
+                text: "Refresh"
                 enabled: !sp.scanning && !sp.view.live
                 tip: "Measures every kind of data again, in the background."
                 onClicked: sp.load(true)
@@ -162,10 +168,36 @@ Column {
 
     UCard {
         title: "AUTOMATIC TIDY"
+        Row {
+            spacing: Theme.sp.s
+            height: 40
+            Text { height: parent.height; verticalAlignment: Text.AlignVCenter; text: "Keep posted clips and replays for"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body }
+            USpin {
+                objectName: "storageKeepDays"
+                label: "Days to keep posted clips and replays"
+                suffix: " days"
+                from: 0; to: 3650
+                value: sp.view.settings && sp.view.settings.keepDays !== null && sp.view.settings.keepDays !== undefined ? sp.view.settings.keepDays : 7
+                onValueModified: sp.saveLimits({ keepDays: value })
+            }
+        }
+        Row {
+            spacing: Theme.sp.s
+            height: 40
+            Text { height: parent.height; verticalAlignment: Text.AlignVCenter; text: "Keep Ujwalam data under (0 = no limit)"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body }
+            USpin {
+                objectName: "storageMaxGB"
+                label: "Most gigabytes Ujwalam data may use"
+                suffix: " GB"
+                from: 0; to: 100000
+                value: sp.view.settings && sp.view.settings.maxGB ? sp.view.settings.maxGB : 0
+                onValueModified: sp.saveLimits({ maxGB: value })
+            }
+        }
         FeatureSwitch {
             box: sp.box; fid: "storage-auto-tidy"
             text: "Tidy storage automatically"
-            hint: "Every hour, after each clip job and when Ujwalam starts, when you are not live: removes unfinished render files, clip work folders and post copies once their posts are out, and old app versions after an update. Changes when you click Save."
+            hint: "Every hour, after each clip job and when Ujwalam starts, when you are not live: removes unfinished render files, clip work folders and post copies once their posts are out, posted clips, replay files and leftover temp files older than your keep days, and old app versions after an update. If you set a size limit, it also removes posted clips and replays inside the keep days until you are under it. Raw recordings are cleared by Delete clipped recordings in Settings > Clips. Never touched: clips not posted yet, held posts, recordings a clip job needs, models, settings and what Ujwalam has learned. Changes when you click Save."
         }
     }
 }

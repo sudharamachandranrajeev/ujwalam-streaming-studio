@@ -1789,8 +1789,10 @@ export function createStudioServer(opts) {
     json, log, now, dataDir: opts.dataDir, ...(opts.storage ?? {}),
     liveNow: () => live === true,
     status: opts.storage?.status ?? (() => host.call('outputs.status', {})),
-    clipBusy: () => { const s = clipStatus(); return !!s && s.state !== 'idle'; },
+    clipBusy: () => { const s = clipStatus(); return !!s && (s.state !== 'idle' || s.waitingForYou > 0 || (s.asks?.length ?? 0) > 0); },
     flagOn: () => !flags || !flags.ids().includes(STORAGE_FLAG) || flags.isOn(STORAGE_FLAG),
+    recordingsFolder: () => recordingsDir(), clipsFolder: () => clipsFolder(opts.dataDir),
+    longOn: () => !!flags && flags.isOn('long-highlights-video'),
     writeTask: writeTaskFile,
   }) : null;
 

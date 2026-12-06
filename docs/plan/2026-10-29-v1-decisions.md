@@ -4722,3 +4722,37 @@ changeable from the task itself. Plan: `docs/plan/2026-12-06-creation-menu-and-t
 - Evidence: `docs/evidence/2026-12-06-creation-menu-task-speed.md`.
 - UNVERIFIED: the QML on screen; a real clip render at Fast and Best quality (sizes, times); the process class of a real
   ffmpeg child after a live change; whether Best quality fits the encode budget on the 6 GB laptop.
+
+## D497 — Storage optimiser: the Storage page covers every kind of data, with the user's limits (2026-12-06)
+
+User 2026-12-06: "there is a large pile of data keeps on building ... Ujwalam needs to have a storage optimiser"; approved
+("Yes, build it"). Plan: `docs/plan/2026-12-06-storage-optimiser.md`. Extends Settings > Storage and
+`services/studio-ui/storage.mjs` (D469, D480, D482); no second system.
+
+- **Kinds added:** raw recordings, replay files, posted clips, kill-snap render leftovers, leftover temp files, old cache
+  folders, backups (shown only). Existing kinds stay. Each has a plain line and a one-click "Free X" button that shows the
+  space before the click (D332). "Refresh" measures again; measuring is off air only, in the background, cached.
+- **Raw recordings** reuse Delete clipped recordings (D403): the page offers what `cleanupPlan` proves processed and the
+  clear runs `runRecordingCleanup`. New protection in `cleanupPlan`: any recording named by `clips/pending-recording.json`
+  (D494) is kept, and a marker that cannot be read keeps every recording. Never while a clip job runs, waits or asks.
+- **Posted clips:** old enough (keep days), the uploads row says posted or the posting ledger has the same bytes uploaded
+  with a video id, no waiting ledger entry, no queue entry; the file id is checked unchanged right before the delete.
+- **Limits (user):** keep days (posted clips and replays; defaults 7 and 2 days) and a size cap in GB (0 = none), saved in
+  `<data>\core\storage\limits.json` by `POST /ui/api/storage/limits`. Over the cap, the automatic tidy also clears
+  clips and replays inside the keep days, down to a 6 hour floor, until under. Nothing newer than 6 hours is ever removed.
+- **Automatic cleanup:** same switch as before (`storage-auto-tidy`, ON, visible text). New kinds auto: clips, replays,
+  kill-snap leftovers, temp (on); old cache folders and raw recordings (off: recordings have their own D403 switch).
+  Runs off air only (live and recording are read first and again before each item).
+- **Never deleted:** unposted, held or queued reels; recordings of a pending, labelled or unclipped session; models;
+  backups; settings; the learning store; `profile.local.json`; the footage ledger; anything outside the kind's folder.
+  A test per kind.
+- **Paths** come from the data root (`UJWALAM_DATA_ROOT` or the install's data folder) and the user's recordings and clips
+  folders from Settings; the repo's `out/` and scratch folders are not touched. Deletion goes through
+  `safe-delete.mjs` (`.ujwalam-deleting`) and the D469 folder hold.
+- **Log:** `core\storage\cleared.jsonl` (category, count, bytes; no file names), one studio log line and one task line.
+- Files: `services/studio-ui/{storage,recording-cleanup,server,launch}.mjs`, `data/studio/storage.json`,
+  `app/studio/qml/SettingsStorage.qml`, `tests/{storage-optimiser,studio-qml-settings}.test.mjs`.
+- Evidence: `docs/evidence/2026-12-06-storage-optimiser.md`.
+- UNVERIFIED: a run on a real install data folder (never touched); the real folder names a build writes under
+  `<data root>\tmp`, `<data>\cache` and `posting\snap3d-work` (taken from the code, not from a live install); the
+  "favourite" idea has no code in the app, so unposted reels stand in for it.

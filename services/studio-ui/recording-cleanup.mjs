@@ -122,6 +122,14 @@ const pendingKeys = (state = {}) => {
   for (const j of [state.running, ...(state.queued ?? []), ...(state.asks ?? [])]) { if (isPlain(j)) { const a = key(j.h); const b = key(j.v); if (a) out.add(a); if (b) out.add(b); } }
   return out;
 };
+/** D494 marker <data>/clips/pending-recording.json: the recording (H, V) a stream is still waiting to clip. -> { all, keys }.
+ *  A marker that is there but unreadable protects every recording (fail closed). */
+export const PENDING_MARKER = 'pending-recording.json';
+export function pendingMarker(dataDir) {
+  const f = path.join(clipsDir(dataDir), PENDING_MARKER);
+  if (!existsSync(f)) return { all: false, keys: new Set() };
+  try { const j = JSON.parse(readFileSync(f, 'utf8')); return { all: !isPlain(j), keys: new Set([key(j?.h), key(j?.v)].filter(Boolean)) }; } catch { return { all: true, keys: new Set() }; }
+}
 const stateMark = (state = {}) => JSON.stringify([state.running ? [key(state.running.h), key(state.running.v), state.running.name ?? null] : null,
   ...(state.queued ?? []).map((j) => [key(j?.h), key(j?.v), j?.name ?? null]), ...(state.asks ?? []).map((j) => [key(j?.h), key(j?.v), j?.id ?? null])]);
 
@@ -141,6 +149,8 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
     sessions.get(h).recs.push(r);
   }
   const pending = pendingKeys(state);
+  const marker = pendingMarker(dataDir);
+  for (const k of marker.keys) pending.add(k);
   const gone = new Set(deleted.map((d) => key(d.file)).filter(Boolean));
   const out = [];
   for (const [h, s] of sessions) {
@@ -164,7 +174,7 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
     // longNotMade string still keeps the recording.
     else if (longOn ? !used.some((r) => longVideoDone(dataDir, r.name, s.h).done) : used.some((r) => typeof r.longNotMade === 'string' && r.longNotMade)) reason = 'long-video-not-made';
     else if (!vReason && used.some((r) => typeof r.reelsNotMade === 'string' && r.reelsNotMade)) reason = 'reels-not-made';
-    else if (pending.has(h) || (vPath && pending.has(key(vPath)))) reason = 'job-pending';
+    else if (marker.all || pending.has(h) || (vPath && pending.has(key(vPath)))) reason = 'job-pending';
     else if (keepList.all || keepList.names.has(name.toLowerCase())) reason = 'kept-for-labelling';
     else if (!hNow) reason = 'file-gone';
     else if (!used.every((r) => sameId(r.hId, hNow))) reason = 'file-changed-since-clipped';
