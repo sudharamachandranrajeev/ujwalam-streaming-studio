@@ -1,0 +1,73 @@
+{
+  "$schema": "../live-events.schema.json",
+  "$comment": "Live gameplay events (D494): which detector hits the live clipper sends to the overlays as their own event, about 1-2 s after the moment (services/clip/live_events.py; host game.event; overlay feed frame type 'game'). Event names are the user's list from docs/plan/2026-12-06-gameplay-live-fx-plan.md decision 1.2 (kill, death, medal, multi-kill tier, win, MVP, revenge); the detector for each comes from the detect-status table in docs/evidence/2026-12-06-live-gameplay-fx-research.md section 1. Every event carries its detector's status from detectors.json; all CODM detectors are unverified. An event that is not enabled here is never sent. Rules per source: ownKill = one event per new own kill-feed line (the scanner's kill counter, one per victim); otherwise the hit must signal, or its only reasons not to signal must be in allowWhy (negative_role: a death detector; reference_medal: a medal that is not a clip reason). labels limits the hit labels (pack texts, never raw OCR). tierFromLabel: the number in the label is sent as tier.",
+  "game": "codm",
+  "version": "0.1.0",
+  "status": "proposed",
+  "source": "user plan 2026-12-06 (decision 1.2, event list); detector mapping from the 2026-12-06 research table; holdSec = data/clip/live-clips.json repeatSec, mergeSec agent default",
+  "checked": "2026-12-06",
+  "holdSec": 4.0,
+  "mergeSec": 2.0,
+  "events": [
+    {
+      "id": "kill",
+      "enabled": true,
+      "sources": [
+        { "detector": "M5", "ownKill": true },
+        { "detector": "B1", "ownKill": true },
+        { "detector": "B2", "labels": ["ELIMINATED", "KNOCKED DOWN"] }
+      ]
+    },
+    {
+      "id": "death",
+      "enabled": true,
+      "sources": [
+        { "detector": "N1", "allowWhy": ["negative_role"] },
+        { "detector": "N2", "allowWhy": ["negative_role"] }
+      ]
+    },
+    {
+      "id": "medal",
+      "enabled": true,
+      "sources": [
+        { "detector": "M3", "allowWhy": ["reference_medal"] }
+      ]
+    },
+    {
+      "id": "multikill",
+      "enabled": true,
+      "sources": [
+        { "detector": "X1", "tierFromLabel": true }
+      ]
+    },
+    {
+      "id": "win",
+      "enabled": true,
+      "sources": [
+        { "detector": "W1", "labels": ["VICTORY"] }
+      ]
+    },
+    {
+      "id": "mvp",
+      "enabled": true,
+      "sources": [
+        { "detector": "M1" }
+      ]
+    },
+    {
+      "id": "revenge",
+      "enabled": true,
+      "sources": [
+        { "detector": "M3", "labels": ["Revenge"], "allowWhy": ["reference_medal"] }
+      ]
+    },
+    {
+      "id": "loss",
+      "enabled": true,
+      "note": "W1 DEFEAT. On by the user's decision of 2026-12-06 (D494, name 'loss'; for the D2 victory/defeat wipe and the D5 win/loss ribbon). Unverified like every CODM detector.",
+      "sources": [
+        { "detector": "W1", "labels": ["DEFEAT"] }
+      ]
+    }
+  ]
+}

@@ -200,8 +200,10 @@ export async function renderOnHost({ effect, canvas, settings, guards, log = () 
 // D491 c: rim (the glow follows a choppy test voice, loud and quiet every 150 ms: the worst case), tilt (the sheen),
 // takeover (V; on H it is a plain grow) and <fx>-extend: a second trigger lands in the effect's fade-out, so it fades
 // back in (the extend review fix).
-export const CAMPOP_FX = Object.freeze(['neon', 'spotlight', 'rim', 'tilt', 'takeover', 'neon-extend', 'spotlight-extend']);
-const BIG_FX = ['spotlight', 'takeover'];
+// D491 d: freeze (the game layer's frame freezes and zooms on a kill chain; on this still colour game layer the frozen
+// frame equals the live one, so the measurement covers the zoom and the crossfade only, not a moving game).
+export const CAMPOP_FX = Object.freeze(['neon', 'spotlight', 'rim', 'tilt', 'takeover', 'freeze', 'neon-extend', 'spotlight-extend']);
+const BIG_FX = ['spotlight', 'takeover', 'freeze'];
 const CAM_RECT = { h: { x: 20, y: 609, width: 394, height: 374 }, v: { x: 431, y: 21, width: 521, height: 445 } };
 
 /** The camera pop scene: a bright game layer (the worst case for the dim: the largest luminance step), the camera (a
@@ -248,7 +250,7 @@ export async function renderCamPopOnHost({ fx, canvas, settings, guards, log = (
     const fxp = { enabled: big ? ['grow', base] : [base], seed: 7,
       neon: { rimPct: E.neon.rimPct, glowPct: E.neon.glowPct, color: parseInt(E.neon.color.slice(1), 16) },
       spotlight: { ...nums(E.spotlight), dimLayers: ['game'] }, rim: nums(E.rim), tilt: nums(E.tilt), bounce: nums(E.bounce),
-      takeover: { ...nums(E.takeover), underLayers: ['game'] } };
+      takeover: { ...nums(E.takeover), underLayers: ['game'] }, freeze: { ...nums(E.freeze), layers: ['game'] } };
     await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'], motion: { fromScale: m.fromScale, steps: m.steps, inMs: m.inMs, outMs: m.outMs, anchor: 'centre' }, fx: fxp });
     await sleep(r.settleMs);
     const rung = { id: 'r', canvas: canvas.toUpperCase(), codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: r.rung[canvas].w, h: r.rung[canvas].h, fps: r.fps, bitrate: 2500, gopSec: 1 };
@@ -258,8 +260,8 @@ export async function renderCamPopOnHost({ fx, canvas, settings, guards, log = (
     const t0 = Date.now();
     await sleep(r.leadMs + 1000);
     const fired = (Date.now() - t0) / 1000;
-    const res = await c.call('campop.testTrigger', { durationMs, source: big ? 'campop-spotlight-kill' : 'test' });
-    if (res?.up !== true || (base === 'spotlight' && res.spotlight !== true) || (base === 'takeover' && res.takeover !== true) || res.effect !== (big ? 'grow' : base)) throw new Error(`campop.testTrigger: no ${fx} pop`);
+    const res = await c.call('campop.testTrigger', { durationMs, source: base === 'freeze' ? 'campop-freeze-kill' : big ? 'campop-spotlight-kill' : 'test' });
+    if (res?.up !== true || (base === 'spotlight' && res.spotlight !== true) || (base === 'takeover' && res.takeover !== true) || (base === 'freeze' && res.freeze !== true) || res.effect !== (big ? 'grow' : base)) throw new Error(`campop.testTrigger: no ${fx} pop`);
     const tp = Date.now();
     if (base === 'rim') { // a choppy voice for the whole pop
       for (let i = 0; Date.now() - tp < durationMs; i++) { await c.call('campop.testVoice', { level: i % 2 ? E.bounce.floor : E.bounce.ceil }); await sleep(150); }

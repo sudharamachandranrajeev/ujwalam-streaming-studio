@@ -84,6 +84,19 @@ describe('config and registry', () => {
     assert.equal(cfg.effects['lfx-fountain'].onOverlap, 'drop');
   });
 
+  test('stream brake (D494): at level 2 the heavy live effects are refused; the voice word (plain letters) still plays', () => {
+    const cfg = loadGuardConfig(path.join(REPO, 'data', 'effects', 'guards.json'));
+    const heavy = Object.keys(cfg.effects).filter((id) => id.startsWith('lfx-') && cfg.effects[id].heavy === true).sort();
+    assert.deepEqual(heavy, ['lfx-arcs', 'lfx-fountain', 'lfx-hype-level', 'lfx-replay', 'lfx-takeover']);
+    for (const id of heavy) assert.match(cfg.effects[id].heavySource, /^D494 brake: /, id);
+    const g = createEffectGuards({ config: cfg, now: () => 0 });
+    g.setBrake({ level: 2 });
+    for (const id of heavy) assert.equal(g.gate({ name: id, source: 'test' }).reason, 'brake', id);
+    assert.equal(g.gate({ name: 'lfx-voice', source: 'test' }).allow, true);
+    g.setBrake({ level: 0 });
+    g.stop();
+  });
+
   test('regions: rectsV gives the vertical canvas its own rects', () => {
     const cfg = loadGuardConfig(path.join(REPO, 'data', 'effects', 'guards.json'));
     const g = createEffectGuards({ config: cfg, now: () => 0 });

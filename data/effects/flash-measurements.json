@@ -508,6 +508,52 @@
         "status": "measured"
       }
     },
+    "campop-freeze": {
+      "h": {
+        "flashesPerSecond": 0,
+        "pass": true,
+        "limit": 3,
+        "maxTransitionsInWindow": 0,
+        "worstWindowStartSec": null,
+        "worstRegion": "full",
+        "worstKind": null,
+        "generalPeak": 0,
+        "redPeak": 0,
+        "frames": 270,
+        "fps": 30,
+        "durationSec": 9,
+        "regions": 26,
+        "drawnPeak": 0.0752,
+        "method": "host",
+        "input": "fx-campop-freeze-h-20261206-020628.mkv",
+        "date": "2026-12-06",
+        "definition": "wcag2-2.3.1-general+red",
+        "tool": "tools/fx-test.mjs",
+        "status": "measured"
+      },
+      "v": {
+        "flashesPerSecond": 0,
+        "pass": true,
+        "limit": 3,
+        "maxTransitionsInWindow": 0,
+        "worstWindowStartSec": null,
+        "worstRegion": "full",
+        "worstKind": null,
+        "generalPeak": 0,
+        "redPeak": 0,
+        "frames": 270,
+        "fps": 30,
+        "durationSec": 9,
+        "regions": 26,
+        "drawnPeak": 0.1172,
+        "method": "host",
+        "input": "fx-campop-freeze-v-20261206-020645.mkv",
+        "date": "2026-12-06",
+        "definition": "wcag2-2.3.1-general+red",
+        "tool": "tools/fx-test.mjs",
+        "status": "measured"
+      }
+    },
     "lfx-takeover": {
       "h": {
         "flashesPerSecond": 0.5,

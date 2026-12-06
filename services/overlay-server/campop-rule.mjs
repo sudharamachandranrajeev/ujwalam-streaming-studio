@@ -22,6 +22,10 @@
 // clipper saved a kill chain). The rule keeps the same cooldown (the smallest cooldownMs of the switched-on ones, plus
 // BIG_MARGIN_MS so the host's own check has passed too): inside it a chat message is an ordinary chat-message trigger
 // (when that switch is on) and a kill chain pops nothing.
+// D491 d freeze-zoom (kind 'freeze', flag campop-fx-freeze): every saved kill chain freezes the game frame and zooms
+// into it while the camera pops, at most once per effects.freeze.cooldownMs (plus BIG_MARGIN_MS). A kill chain that
+// pops as a big moment carries it (the host freezes on source campop-spotlight-kill too); one inside the big-moment
+// cooldown pops with source campop-freeze-kill.
 //
 // Mic level: the host feeds onMicLevel() every 50 ms with the libobs meter peak (10^(dB/20), 0..1) of the project audio
 // source named in rules.campop.voice.audioSource (app/host/src/overlay.h, op "mic" in app/host/overlay/child.mjs).
@@ -29,7 +33,7 @@
 // device peak; "Set from my voice" measures on the same meter the trigger reads. Without a host feed the voice trigger
 // never fires.
 
-export const TRIGGER_KINDS = Object.freeze(['voice', 'chatMessage', 'chatBurst', 'random', 'spotlight', 'takeover']);
+export const TRIGGER_KINDS = Object.freeze(['voice', 'chatMessage', 'chatBurst', 'random', 'spotlight', 'takeover', 'freeze']);
 export const BIG_KINDS = Object.freeze(['spotlight', 'takeover']);
 export const BIG_MARGIN_MS = 250;
 
@@ -39,9 +43,10 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
   const chatTimes = [];
   let lastPopAt = -Infinity;
   let lastBigAt = -Infinity;
+  let lastFreezeAt = -Infinity;
   let loudSince = 0;
   let timer = null;
-  const counts = { triggers: 0, admitted: 0, extended: 0, refused: 0, gap: 0, big: 0 };
+  const counts = { triggers: 0, admitted: 0, extended: 0, refused: 0, gap: 0, big: 0, freeze: 0 };
   const on = (kind) => { try { return enabled(kind) === true; } catch { return false; } };
   const level = () => {
     let v = null;
@@ -90,9 +95,14 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
       }
     },
     /** D491 b: a big moment the host saw ('kill': a saved kill chain). Pops with the spotlight / takeover when one of
-     *  their switches is on and their cooldown is over. */
+     *  their switches is on and their cooldown is over; D491 d: and freezes the game frame when the freeze-zoom is on
+     *  and its own cooldown is over (popping by itself when the big moment did not). */
     onHype(kind) {
-      if (kind === 'kill') bigPop('kill');
+      if (kind !== 'kill') return;
+      const t = now();
+      const ready = c.effects?.freeze && on('freeze') && t - lastFreezeAt >= c.effects.freeze.cooldownMs + BIG_MARGIN_MS;
+      const big = bigPop('kill');
+      if (ready && (big || maybePop('freeze-kill'))) { lastFreezeAt = t; counts.freeze++; }
     },
     /** One mic level reading (0..1). Call at the meter rate (legacy polled every 50 ms). */
     onMicLevel(lv) {

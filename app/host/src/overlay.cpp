@@ -279,6 +279,25 @@ void Overlay::campop_hype(const std::string &kind)
 	post_line_locked("{\"op\":\"hype\",\"kind\":\"" + kind + "\"}\n"); // not running: dropped (a moment, not a state)
 }
 
+bool Overlay::game_event(const json::Value &ev)
+{
+	json::Value x = ev.is_object() ? ev : json::Value::object();
+	x.set("op", "game");
+	std::lock_guard<std::mutex> lk(m_);
+	return post_line_locked(x.dump() + "\n");
+}
+
+void Overlay::set_brake(const json::Value &brake)
+{
+	json::Value x = brake.is_object() ? brake : json::Value::object();
+	x.set("op", "brake");
+	const json::Value *lv = x.find("level");
+	brake_level_ = lv && lv->is_int() ? (int)lv->as_int() : 0;
+	std::lock_guard<std::mutex> lk(m_);
+	brake_line_ = x.dump() + "\n";
+	post_line_locked(brake_line_); // not running or no room: sent again at the next ready
+}
+
 namespace {
 constexpr size_t kLevelRing = 30000 / kMicPeriodMs; // 30 s of mic levels
 int64_t steady_ms()
@@ -698,6 +717,8 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 					   child_campop_ ? "decided here" : "cannot be decided (no switches)");
 				if (!campop_line_.empty())
 					post_line_locked(campop_line_); // D487: the camera pop info again after a child start
+				if (!brake_line_.empty())
+					post_line_locked(brake_line_); // D494: the brake level again after a child start
 				cv_.notify_all();
 			} else if (t->as_string() == "reply") {
 				const json::Value *id = pr.value.find("id");

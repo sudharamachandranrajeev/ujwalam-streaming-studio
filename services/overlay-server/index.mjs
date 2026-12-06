@@ -12,16 +12,16 @@ import { fileURLToPath } from 'node:url';
 import { createFeedServer, createOverlayBridge } from './bridge.mjs';
 import { createCamPopRule } from './campop-rule.mjs';
 import { createLiveFx, loadLiveFx } from './livefx.mjs';
-import { createEffectGuards, loadFlashMeasurements, loadGuardConfig } from './guards.mjs';
+import { createEffectGuards, loadFlashMeasurements, loadGuardConfig, validateBrake } from './guards.mjs';
 import { createStaticServer } from './static.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
 
-export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, maskChatText, MODES } from './bridge.mjs';
+export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
 export { createRemoteBus, readLiveState } from './event-source.mjs';
-export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig } from './guards.mjs';
+export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig, validateBrake, BRAKE_DEFAULT } from './guards.mjs';
 export { createCamPopRule, TRIGGER_KINDS } from './campop-rule.mjs';
 export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_PATH, LIVEFX_KEYS } from './livefx.mjs';
 
@@ -77,7 +77,7 @@ export const CHAT_EFFECTS_FLAG = 'chat-effects';
  *  master switch and "Camera always visible" decide whether the rule fires at all; one switch per trigger kind of
  *  services/overlay-server/campop-rule.mjs. Read on every decision, so a flip acts at once, also while live. Since
  *  D487 the cam-pop rule no longer follows chat-effects (D204). */
-export const CAMPOP_FLAGS = Object.freeze({ master: 'campop', alwaysVisible: 'campop-always-visible', voice: 'campop-voice', chatMessage: 'campop-chat-message', chatBurst: 'campop-chat-burst', random: 'campop-random', spotlight: 'campop-fx-spotlight', takeover: 'campop-fx-takeover' });
+export const CAMPOP_FLAGS = Object.freeze({ master: 'campop', alwaysVisible: 'campop-always-visible', voice: 'campop-voice', chatMessage: 'campop-chat-message', chatBurst: 'campop-chat-burst', random: 'campop-random', spotlight: 'campop-fx-spotlight', takeover: 'campop-fx-takeover', freeze: 'campop-fx-freeze' });
 export const CAMPOP_PATH_CANVASES = Object.freeze(['h', 'v']);
 
 /** What the host told the overlay child about the camera pop (op "campop"): the voice threshold the user set and the
@@ -251,6 +251,16 @@ export function createOverlayServer(opts) {
     fireEffect(name, meta = {}) {
       if (camPopFire && name === guards.config.rules.campop.effect) return camPopFire({ name, source: typeof meta.source === 'string' ? meta.source.slice(0, 40) : 'manual' });
       return bridge.publishEffect(name, meta);
+    },
+    /** D494: a live gameplay event (host game.event, op "game" on the child) to the feeds as frame type 'game'.
+     *  Returns the frame data, or null when a field is wrong (bridge.gameBusEvent). */
+    gameEvent(ev) { return bridge.publishGame(ev); },
+    /** D494: the stream brake (host overlay.brake, op "brake" on the child): the effect guards calm down at level 2
+     *  and the feeds get frame type 'brake' { level }. Throws RangeError on a bad brake. */
+    setBrake(b) {
+      const v = guards ? guards.setBrake(b) : validateBrake(b);
+      bridge.publishBrake(v.level);
+      return v;
     },
     get staticPort() { return stat.port; },
     get feedPort() { return feed.port; },

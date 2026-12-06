@@ -23,6 +23,14 @@ The changes in release 1.0.
 - New "Spotlight on big moments": on a chat message or a kill chain, your camera pops and the game picture dims gently for a few seconds. Alerts, overlays and other cameras never dim. At most once every 2 minutes. If the studio cannot tell which layer is your game, Settings > Camera lets you pick it.
 - Three more camera looks, each with its own switch: a voice rim (the glowing edge follows your voice), a card tilt (the camera turns in like a trading card with a light sweep), and a camera takeover on the vertical canvas (on a big moment your camera grows over the game for about 3 seconds, never over counters or banners).
 - Safer: if the part that decides the pops stops or hangs, Ujwalam itself shows your camera again (within a few frames, or 5 seconds for a hang). Turning camera pops off always works. The neon glow now stays on that one camera and never on the same camera in another scene or the vertical canvas.
+- New "Freeze-zoom on kill chains" (Settings > Camera, on): when the clipper saves a kill chain, the game picture freezes for about 2 seconds and zooms in a little while your camera pops, then the live game fades back. At most once every 30 seconds. It uses about 16 MB of graphics memory only while it shows, and nothing in the encoders. It freezes only the scene that is on air: switching scenes during it never freezes a second picture.
+- Smoother camera looks: turning a look off in the middle of a pop now fades it out instead of cutting it. The dim and the takeover no longer slow down when chat keeps the pop going. The takeover on the vertical canvas keeps clear of counters and banners all the way in, and the tilt no longer jumps when the camera grows back. If the layer you picked as your game has since become your camera, Settings > Camera says so and uses the game layer it finds.
+
+### Kill snaps
+
+- Kill snaps in four new 3D styles: speed ramp, 3D text, reaction cut and glitch HUD. Each snap picks one of the styles you have ticked in Settings > Posting & growth ("Snap style: random of A, B, C and D", all on), never the same as the last two.
+- These snaps are made after the stream ends, with Blender on the graphics card, so they never slow your stream. Kills wait in a list until then. Without Blender, each kill gets the quick snap while you are live, as before; Settings says which one you get.
+- Every snap is checked for flashing: more than 3 flashes a second gets a calmer version, or no snap.
 
 ### Smoother streams
 
@@ -31,6 +39,9 @@ The changes in release 1.0.
 - The clean gameplay recording pauses while you stream (Settings > Clips), so streaming gets the encoder.
 - Every stream now writes a load log: which program used the most processor, graphics card and memory, and why frames dropped. A one-line summary shows in the stream report.
 - The checks show whether Windows GPU scheduling is on, and where to change it.
+- New stream brake: if the stream starts to stutter (late or skipped frames) or the graphics card stays too busy, Ujwalam pauses live clips and face effects first, then plays fewer overlay effects at once. It lets go step by step once the stream is smooth, writes each step in the load log, and Settings > Clips says "Paused to protect the stream" while it holds.
+- Clip work now waits for the end of the stream: while you stream and record, kill streaks are only marked, and the clips are cut from the recording afterwards. "Process clips while live" in Settings > Clips brings back the old way (off by default). Kill snaps keep their own switch. If Ujwalam closes during such a stream, the clips are made from its recording the next time it opens.
+- Kills, deaths, medals, multi-kills, wins, losses and MVP seen in the game are now sent to the overlays about a second after they happen, so overlay effects can react to them (only the moments the game pack turns on).
 
 ### Game effects
 

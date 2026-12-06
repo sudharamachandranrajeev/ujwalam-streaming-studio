@@ -85,8 +85,18 @@ public:
 	// D491 b spotlight: a big moment the host saw (kind "kill": the live clipper saved a kill chain) goes to the child as
 	// {"op":"hype","kind":"kill"}; its cam-pop rule decides (switch, guards) and pops with source campop-spotlight-kill.
 	void campop_hype(const std::string &kind);
+	// D494 live gameplay event (game.event, checked there): {"op":"game",...} to the child, which sends it to the
+	// overlay feeds as a bus frame of type "game". A moment, not a state: dropped when the child is not running.
+	// false = not delivered (not running or no pipe room).
+	bool game_event(const json::Value &ev);
+	// D494 stream brake level (overlay.brake: 0 off, 1 background paused, 2 effects calmed too): {"op":"brake",...}
+	// to the child (its effect guards and a bus frame of type "brake"). A state: kept and sent again after a restart.
+	void set_brake(const json::Value &brake);
+	// The brake level last set (0..2), for host-side effects (camera pop styles) that want to calm down too.
+	int brake_level() const { return brake_level_.load(); }
 
 private:
+	std::atomic<int> brake_level_{0};
 	Config cfg_;
 	mutable std::mutex m_;
 	std::condition_variable cv_;
@@ -125,6 +135,7 @@ private:
 	std::mutex cp_m_;
 	CamPopFn campop_fn_;
 	std::string campop_line_;
+	std::string brake_line_; // D494, under m_
 
 	void set_state_locked(const char *s); // m_ held (or before the threads start)
 	void run();

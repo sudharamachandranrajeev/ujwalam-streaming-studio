@@ -29,7 +29,20 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 
-export const REASONS = Object.freeze(['unknown-effect', 'busy', 'cooldown', 'budget', 'region-busy', 'flash-limit', 'queued', 'queue-expired', 'queue-full', 'preempted', 'bad-name', 'element-budget']);
+export const REASONS = Object.freeze(['unknown-effect', 'busy', 'cooldown', 'budget', 'region-busy', 'flash-limit', 'queued', 'queue-expired', 'queue-full', 'preempted', 'bad-name', 'element-budget', 'brake']);
+// D494 stream brake (setBrake, from the host's overlay.brake): at level 2 the gate refuses 'brake' for an effect marked
+// heavy: true in guards.json and for any effect while maxActive plays are already running, and the budget shrinks to
+// budgetFactor of maxPerMinute (refused 'budget'). Levels 0 and 1 change nothing here.
+export const BRAKE_DEFAULT = Object.freeze({ level: 0, maxActive: 1, budgetFactor: 0.5 });
+/** Throws RangeError on a bad brake; returns a clean copy. */
+export function validateBrake(b) {
+  if (!isObj(b)) throw new RangeError('brake must be an object');
+  const out = { ...BRAKE_DEFAULT, level: b.level };
+  if (!Number.isInteger(b.level) || b.level < 0 || b.level > 2) throw new RangeError('brake.level must be 0, 1 or 2');
+  if (b.maxActive !== undefined) { if (!Number.isInteger(b.maxActive) || b.maxActive < 0 || b.maxActive > 8) throw new RangeError('brake.maxActive must be 0..8'); out.maxActive = b.maxActive; }
+  if (b.budgetFactor !== undefined) { if (!num(b.budgetFactor, 0.1, 1)) throw new RangeError('brake.budgetFactor must be 0.1..1'); out.budgetFactor = b.budgetFactor; }
+  return out;
+}
 const TOKEN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const SOURCE_TOKEN = /^[A-Za-z0-9_.:-]{1,32}$/;
 const CANVASES = ['h', 'v'];
@@ -108,6 +121,7 @@ export function validateGuardConfig(c) {
       if (e?.onOverlap !== 'drop' && e?.onOverlap !== 'queue') bad(`effect ${id}: onOverlap must be drop or queue`);
       if (typeof e?.interruptible !== 'boolean') bad(`effect ${id}: interruptible must be boolean`);
       if (!Array.isArray(e?.flashes) || !e.flashes.every((n) => num(n, 0, 600_000))) bad(`effect ${id}: flashes must be offsets in ms`);
+      if (e?.heavy !== undefined && typeof e.heavy !== 'boolean') bad(`effect ${id}: heavy must be boolean (D494 brake)`);
     }
   }
   for (const [id, p] of Object.entries(c.pools ?? {})) {
@@ -162,7 +176,7 @@ function validateCamPopMotion(r, bad) {
     else if (!Number.isInteger(r.cap.restMs) || r.cap.restMs < 0 || r.cap.restMs > 120_000) bad('rules.campop.cap.restMs must be an integer 0..120000');
   }
   if (r.regionPad !== undefined && !num(r.regionPad, 0, 0.5)) bad('rules.campop.regionPad must be 0..0.5');
-  validateCamPopEffects(r.effects, bad, r.regionPad);
+  validateCamPopEffects(r.effects, bad, r.regionPad, isObj(r.cap) ? r.cap.maxUpMs : undefined);
   const k = r.calibrate;
   if (k !== undefined) {
     if (!isObj(k)) bad('rules.campop.calibrate must be an object');
@@ -183,7 +197,10 @@ export const CAMPOP_FX = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce
 // (rules.campop.regionPad of the camera width on each side): punch (overshoot - 1) / 2 + shakePct, bounce maxPct / 2 +
 // liftPct, squash amount / 2, slide maxGapPct (the farthest an item slides from; farther ones grow instead). rim and tilt
 // draw inside the camera's own box (no reach); the takeover (V only) covers nothing but the game by design (host).
-function validateCamPopEffects(e, bad, regionPad) {
+// D491 d review fix (M2): a spotlight, takeover or freeze can only start again on the pop it runs on when its cooldown
+// is shorter than that pop: the spotlight's cooldown is at least the longest pop (cap.maxUpMs), the takeover's and the
+// freeze's are longer than their own in + hold + out. (The host keeps the level of one that still shows anyway.)
+function validateCamPopEffects(e, bad, regionPad, maxUpMs) {
   if (e === undefined) return;
   if (!isObj(e)) { bad('rules.campop.effects must be an object'); return; }
   const src = (k) => {
@@ -239,6 +256,7 @@ function validateCamPopEffects(e, bad, regionPad) {
   if (e.spotlight !== undefined && src('spotlight')) {
     const s = e.spotlight;
     ms('spotlight.inMs', s.inMs, 0, 599); ms('spotlight.outMs', s.outMs, 0, 399); ms('spotlight.cooldownMs', s.cooldownMs, 10000, 3600000);
+    if (Number.isInteger(maxUpMs) && Number.isInteger(s.cooldownMs) && s.cooldownMs < maxUpMs) bad('rules.campop.effects.spotlight.cooldownMs must be at least rules.campop.cap.maxUpMs (one spotlight per pop)');
     if (!num(s.dim, 0, 0.8)) bad('rules.campop.effects.spotlight.dim must be 0..0.8');
     // D491 c: the trigger is every chat message and every saved kill chain (user rule 2026-12-05); no burst window
     if (s.chatBurst !== undefined) bad('rules.campop.effects.spotlight.chatBurst is gone (D491 c: every chat message is a big moment)');
@@ -263,6 +281,15 @@ function validateCamPopEffects(e, bad, regionPad) {
     ms('takeover.inMs', k.inMs, 0, 599); ms('takeover.outMs', k.outMs, 0, 399); ms('takeover.holdMs', k.holdMs, 0, 30000);
     ms('takeover.cooldownMs', k.cooldownMs, 10000, 3600000);
     if (!num(k.maxPct, 10, 100)) bad('rules.campop.effects.takeover.maxPct must be 10..100');
+    if ([k.inMs, k.holdMs, k.outMs, k.cooldownMs].every(Number.isInteger) && k.cooldownMs <= k.inMs + k.holdMs + k.outMs) bad('rules.campop.effects.takeover.cooldownMs must be longer than inMs + holdMs + outMs');
+  }
+  if (e.freeze !== undefined && src('freeze')) { // D491 d freeze-zoom
+    const z = e.freeze;
+    ms('freeze.inMs', z.inMs, 0, 599); ms('freeze.outMs', z.outMs, 0, 399); ms('freeze.holdMs', z.holdMs, 0, 5000);
+    ms('freeze.cooldownMs', z.cooldownMs, 10000, 3600000);
+    if (!num(z.zoom, 1, 1.6)) bad('rules.campop.effects.freeze.zoom must be 1..1.6');
+    if (!num(z.centerX, 0, 1) || !num(z.centerY, 0, 1)) bad('rules.campop.effects.freeze.centerX and centerY must be 0..1');
+    if ([z.inMs, z.holdMs, z.outMs, z.cooldownMs].every(Number.isInteger) && z.cooldownMs <= z.inMs + z.holdMs + z.outMs) bad('rules.campop.effects.freeze.cooldownMs must be longer than inMs + holdMs + outMs');
   }
   if (isObj(e.punch)) reach('punch', ((e.punch.overshoot ?? 1) - 1) / 2 + (e.punch.shakePct ?? 0) / 100);
   if (e.weights !== undefined) {
@@ -366,6 +393,7 @@ export function createEffectGuards(opts) {
   let playId = 0;
   let timer = null;
   let extendCount = 0;                  // D487: plays lengthened by extend()
+  let brake = { ...BRAKE_DEFAULT };     // D494: the stream brake (setBrake)
   const regionOverride = new Map();     // D487 review: region id -> { h?, v? } rects measured from the project
   // A region's rects per canvas: the override for that canvas when set, else guards.json (normalised; rectsV on the
   // vertical canvas when the region has them, D493).
@@ -444,7 +472,12 @@ export function createEffectGuards(opts) {
       const from = def.cooldownFrom === 'end' ? le : le - def.durationMs;
       if (t - from < def.cooldownMs) return { ok: false, reason: 'cooldown', mode: 'refuse' };
     }
-    if (budgetStamps.length >= cfg.budget.maxPerMinute) return { ok: false, reason: 'budget', mode: 'refuse' };
+    if (brake.level >= 2) { // D494: calm effects while the stream is in trouble (never queued: the moment passes)
+      if (def.heavy === true) return { ok: false, reason: 'brake', mode: 'refuse' };
+      if (active.filter((p) => t <= p.end).length >= brake.maxActive) return { ok: false, reason: 'brake', mode: 'refuse' };
+    }
+    const maxBudget = brake.level >= 2 ? Math.max(1, Math.floor(cfg.budget.maxPerMinute * brake.budgetFactor)) : cfg.budget.maxPerMinute;
+    if (budgetStamps.length >= maxBudget) return { ok: false, reason: 'budget', mode: 'refuse' };
     const rects = regionRects(def.region);
     const running = active.filter((p) => t <= p.end && meets(rects, effect.canvases, p.rects, p.canvases));
     if (elementMeets(rects, effect.canvases, t)) return def.onOverlap === 'queue' && allowQueue ? { ok: false, reason: 'queued', mode: 'queue' } : { ok: false, reason: 'region-busy', mode: 'refuse' };
@@ -516,7 +549,7 @@ export function createEffectGuards(opts) {
         try { deliver?.(q.effect); } catch { /* a delivery bug must not stop the queue */ }
         continue;
       }
-      if (ev.reason === 'budget' || ev.reason === 'unknown-effect' || ev.reason === 'bad-name') { queue.splice(i, 1); record('drop', q.effect, ev.reason); continue; }
+      if (ev.reason === 'budget' || ev.reason === 'unknown-effect' || ev.reason === 'bad-name' || ev.reason === 'brake') { queue.splice(i, 1); record('drop', q.effect, ev.reason); continue; }
       i++;
     }
     if (queue.length) schedule(t);
@@ -545,7 +578,11 @@ export function createEffectGuards(opts) {
     reportMeasuredFlashes,
     /** { '<effect>:<canvas>': flashesPerSecond } currently applied. */
     measuredFlashes: () => Object.fromEntries(measured),
-    stats: () => JSON.parse(JSON.stringify({ ...stats, active: active.length, queued_now: queue.length, budgetUsed: budgetStamps.length })),
+    stats: () => JSON.parse(JSON.stringify({ ...stats, active: active.length, queued_now: queue.length, budgetUsed: budgetStamps.length, brake: brake.level })),
+    /** D494: the stream brake ({ level 0..2, maxActive?, budgetFactor? }; validateBrake). Applies from the next gate()
+     *  call; plays already running end as scheduled. Returns the brake now in force. */
+    setBrake(b) { brake = validateBrake(b); return { ...brake }; },
+    get brake() { return { ...brake }; },
     recent: () => ring.map((r) => ({ ...r })),
     get config() { return cfg; },
     /**

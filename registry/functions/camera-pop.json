@@ -47,7 +47,8 @@
             "spotlight",
             "rim",
             "tilt",
-            "takeover"
+            "takeover",
+            "freeze"
           ]
         }
       }

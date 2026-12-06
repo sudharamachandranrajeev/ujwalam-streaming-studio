@@ -11,6 +11,7 @@ import path from 'node:path';
 import { launchHost, stopHost } from '../lib/launch.mjs';
 import { loadIntoHost } from '../lib/project.mjs';
 import { REPO_ROOT } from '../lib/config.mjs';
+import { allowance, covers, watchTicks } from '../lib/campop-stall.mjs';
 
 const OUT = path.join(REPO_ROOT, 'out', 'host', 'tests');
 const GUARDS = JSON.parse((await import('node:fs')).readFileSync(path.join(REPO_ROOT, 'data', 'effects', 'guards.json'), 'utf8'));
@@ -81,55 +82,53 @@ test('on: the camera layer is hidden at rest; the eye (layers.list) is unchanged
 test('a pop follows the legacy steps on the frame, about the centre, and hides at 5000 ms', async () => {
   await setOn();
   await sleep(100);
+  // D491 e review fix: a render stall (libobs's video thread ticking no frames for a while, seen on this laptop) is
+  // watched on its own next to the pop, in host time (lib/campop-stall.mjs). A step may be late only when the host
+  // time it was drawn at falls in such a window, and only by that window's length (at most 300 ms); a step may be
+  // missing only when a window spans the whole time it was due. Everything else is strict.
+  const cx = CAM_H.x + CAM_H.width / 2, cy = CAM_H.y + CAM_H.height / 2;
+  const stepIn = MOTION.inMs / MOTION.steps, stepOut = MOTION.outMs / MOTION.steps;
+  const w = watchTicks(() => c.call('campop.status', { brief: true }));
   const r = await c.call('campop.testTrigger', { durationMs: DURATION });
   assert.equal(r.phase, 'start');
   await sleep(DURATION + 400);
   const s = await status();
+  const { windows } = await w.stop();
+  if (windows.length) console.log(`legacy steps: watched stalls (host ms from the trigger): ${windows.map((x) => `${x.from - s.firstMs}..${x.to - s.firstMs}`).join(', ')}`);
+  const at = (t) => s.firstMs + t; // trace time to host time
   const tr = s.trace.filter((e) => e.phase);
-  writeFileSync(path.join(OUT, 'campop-trace.json'), `${JSON.stringify(s.trace, null, 1)}\n`);
+  writeFileSync(path.join(OUT, 'campop-trace.json'), `${JSON.stringify({ trace: s.trace, firstMs: s.firstMs, windows }, null, 1)}\n`);
   const ins = tr.filter((e) => e.phase === 'in');
   const outs = tr.filter((e) => e.phase === 'out');
   const hold = tr.find((e) => e.phase === 'hold');
   const rest = tr.find((e) => e.phase === 'rest');
-  // D491 review: libobs's video thread sometimes ticks no frames for a few hundred ms on this laptop (the trace's tick
-  // count stops while busyTicks stays: not the model lock; seen with the studio rendering on the same GPU). A step drawn
-  // in no frame is then missing. Only such a stall excuses a missing step or a late one; it is logged.
-  // D491 c review fix: a stall excuses lateness only inside its own window (in: start..hold, out: hold..rest) and only
-  // by its own length (the frames that window did not tick); every upper bound stays.
-  const FRAME = 1000 / 60;
-  const stalled = (a, b) => a && b && (b.ticks - a.ticks) < 0.8 * (b.t - a.t) / FRAME && b.busyTicks === a.busyTicks;
-  const stallMs = (a, b) => (stalled(a, b) ? Math.max(0, (b.t - a.t) - (b.ticks - a.ticks) * FRAME) : 0);
-  const steps = (list, what, a, b) => {
+  const drawn = (list, what, due) => {
     const got = list.map((e) => e.step);
-    const st = stallMs(a, b);
-    if (got.join() === '1,2,3,4,5,6') return st;
-    assert.ok(stalled(a, b), `${what}: steps ${got} with no stall (ticks ${a?.ticks} -> ${b?.ticks} in ${a?.t} -> ${b?.t} ms)`);
-    assert.ok(got.every((x, i) => i === 0 || x > got[i - 1]), `${what}: in order`);
-    console.log(`${what}: steps ${got}: the video thread ticked ${b.ticks - a.ticks} frames in ${b.t - a.t} ms (a ${Math.round(st)} ms stall)`);
-    return st;
+    assert.ok(got.every((x, i) => i === 0 || x > got[i - 1]), `${what}: in order: ${got}`);
+    for (let k = 1; k <= MOTION.steps; k++)
+      if (!got.includes(k)) assert.ok(covers(windows, at(due(k)), at(due(k + 1))), `${what}-step ${k} missing with no watched stall over its time: ${got}`);
   };
-  const lateIn = steps(ins, 'in', tr[0], hold);
-  const lateOut = steps(outs, 'out', hold, rest);
-  const stepIn = MOTION.inMs / MOTION.steps, stepOut = MOTION.outMs / MOTION.steps;
-  const cx = CAM_H.x + CAM_H.width / 2, cy = CAM_H.y + CAM_H.height / 2;
+  drawn(ins, 'in', (k) => (k - 1) * stepIn);
+  drawn(outs, 'out', (k) => DURATION - MOTION.outMs + (k - 1) * stepOut);
+  const late = (e) => allowance(windows, at(e.t));
   for (const e of ins) {
     const want = (e.step - 1) * stepIn;
-    assert.ok(e.t >= want - 1 && e.t <= want + SLACK + lateIn, `in-step ${e.step} at ${e.t} ms, want ${want} (stall ${lateIn})`);
+    assert.ok(e.t >= want - 1 && e.t <= want + SLACK + late(e), `in-step ${e.step} at ${e.t} ms, want ${want} (stall ${late(e)})`);
     assert.ok(Math.abs(e.scale - inScale(e.step)) < 1e-3, `in-step ${e.step} scale ${e.scale}`);
     assert.equal(e.item.visible, true);
     assert.ok(Math.abs(e.item.w - e.item.baseW * inScale(e.step)) <= 0.3, `item width ${e.item.w} at step ${e.step}`); // libobs keeps bounds to 0.5 px
     assert.ok(Math.abs(e.item.x - cx) < 0.01 && Math.abs(e.item.y - cy) < 0.01, 'centre does not move');
   }
-  assert.ok(hold && hold.t >= MOTION.inMs - 1 && hold.t <= MOTION.inMs + SLACK + lateIn, `hold from ${hold?.t} (stall ${lateIn})`);
+  assert.ok(hold && hold.t >= MOTION.inMs - 1 && hold.t <= MOTION.inMs + SLACK + late(hold), `hold from ${hold?.t}`);
   assert.equal(hold.item.w, hold.item.baseW, 'full size in the hold');
   for (const e of outs) {
     const want = DURATION - MOTION.outMs + (e.step - 1) * stepOut;
-    assert.ok(e.t >= want - 1 && e.t <= want + SLACK + lateOut, `out-step ${e.step} at ${e.t} ms, want ${want} (stall ${lateOut})`);
+    assert.ok(e.t >= want - 1 && e.t <= want + SLACK + late(e), `out-step ${e.step} at ${e.t} ms, want ${want} (stall ${late(e)})`);
     assert.ok(Math.abs(e.scale - outScale(e.step)) < 1e-3, `out-step ${e.step} scale ${e.scale}`);
     assert.ok(Math.abs(e.item.w - e.item.baseW * outScale(e.step)) <= 0.3, `item width ${e.item.w} at out-step ${e.step}`);
     assert.ok(Math.abs(e.item.x - cx) < 0.01 && Math.abs(e.item.y - cy) < 0.01, 'centre does not move');
   }
-  assert.ok(rest && rest.t >= DURATION - 1 && rest.t <= DURATION + SLACK + lateOut, `hidden at ${rest?.t} (stall ${lateOut})`);
+  assert.ok(rest && rest.t >= DURATION - 1 && rest.t <= DURATION + SLACK + late(rest), `hidden at ${rest?.t}`);
   assert.equal(rest.item.visible, false);
   assert.equal(rest.item.w, rest.item.baseW, 'back to full size for the next pop (hidden)');
   assert.equal(s.up, false);

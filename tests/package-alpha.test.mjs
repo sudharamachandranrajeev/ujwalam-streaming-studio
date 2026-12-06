@@ -52,13 +52,15 @@ test('PE reader: node.exe is x64 PE32+ with KERNEL32 imports', () => {
   assert.ok(pe.imports.some((n) => n.toLowerCase() === 'kernel32.dll'), pe.imports.join(','));
 });
 
-test('repo file set: no tests, docs or local files, Python only the clip and face workers; every relative import resolves inside the package', () => {
+test('repo file set: no tests, docs or local files, Python only the clip and face workers and the 3D snap scripts; every relative import resolves inside the package', () => {
   const files = repoFiles(REPO);
   assert.ok(files.length > 100);
   for (const f of files) assert.ok(!/(^|\/)(tests?|fixtures)\/|\.md$|\.local\.|(^|\/)\./.test(f), f);
   // single-file setup (2026-11-19): the workers' sources ship for the bundled Python; no other Python, no test module
-  for (const f of files.filter((x) => x.endsWith('.py'))) assert.ok(/^services\/(clip|face)\/[a-z0-9_]+\.py$/.test(f) && !/\/test_/.test(f), f);
+  // D492: the Blender scripts of the 3D kill snaps run in Blender's own Python, flat in services/posting/snap3d
+  for (const f of files.filter((x) => x.endsWith('.py'))) assert.ok(/^services\/(clip|face|posting\/snap3d)\/[a-z0-9_]+\.py$/.test(f) && !/\/test_/.test(f), f);
   assert.ok(files.includes('services/clip/clipper.py') && files.includes('services/face/face_worker.py'));
+  for (const s of ['snaplib', 'style_a', 'style_b', 'style_c', 'style_d']) assert.ok(files.includes(`services/posting/snap3d/${s}.py`), s);
   assert.ok(files.includes('data/games/codm/detectors.json') && files.includes('data/models/face-ai.json'));
   assert.ok(files.includes('services/studio-ui/launch.mjs'));
   assert.ok(files.includes('tools/diag/bundle.mjs'));

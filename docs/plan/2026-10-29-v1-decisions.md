@@ -4499,6 +4499,67 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
   - UNVERIFIED: every new effect on a real stream; the rim's level range on the real mic; the tilt's look; which layers
     count as info (the 90 % background rule, full-canvas alert pages); 5 s as the heartbeat limit.
 
+- **D491 d (2026-12-06, camera pop review fixes and freeze-zoom).**
+  - **Freeze-zoom: built (user approved 2026-12-06: about 16 MB of GPU memory while live, its own switch, ON).
+    Settings switch `campop-fx-freeze`, ON by default, onBy D491.** On every kill chain the live clipper saves (at most
+    once per 30 s) the game layer's frame freezes for 1.8 s and zooms from 1 to 1.25 (300 ms in) while the camera
+    pops; on the way out (350 ms) the zoom goes back and the frozen frame crossfades into the live game. A new
+    `ujw_pass` kind `freeze` (`app/host/data/effects/ujw_freeze.effect`), the innermost filter on each game item's own
+    wrapper, copies the frame once (one texture per game item: H and V) and frees it when the freeze ends or the switch
+    goes off. Nothing changes in the encoders (no NVENC cost). Values in `guards.json rules.campop.effects.freeze`
+    (unverified). The zoom centre is the middle of the picture: UNVERIFIED (no detector says where the action is).
+    Never part of the random pick; a kill chain inside the big-moment cooldown pops with source `campop-freeze-kill`.
+  - **Review fixes (independent Opus review of 814f75e1):**
+    - M1: an extend re-anchors the spotlight or takeover fade only while its fade-out is the smaller term; during the
+      fade-in nothing changes, so repeated extends never slow the entrance.
+    - M2: a spotlight or takeover that starts again on the pop it still shows on starts from its level now, never from
+      0. The guards also refuse the configs that allow it: spotlight cooldown under `cap.maxUpMs`, takeover (and
+      freeze) cooldown not longer than in + hold + out.
+    - M3: the step tests measure a render stall on their own (a tick watch polls the host's video tick count next to
+      the pop; never the step times they check). The checks are strict; one run may be spoiled by a watched stall of at
+      most 300 ms, then the pop runs again and must pass. A repeated stall fails.
+    - L4: a switch turned off mid-pop fades its look out (dim, takeover and freeze over their out time; the neon, rim
+      glow and tilt turn over the effect's out time) and keeps its filter until that pop has ended.
+    - L5: the takeover box keeps the item's effects outset clear of info layers too, and a box whose way from the
+      camera crosses an info layer is not used (an exact check: every edge moves in a straight line). During a
+      takeover, what the pop adds past the box (overshoot, bounce, shake, slide) fades out as it comes in.
+    - L6: the tilt's sway and sheen run on the pop's own clock, which a regrow never moves.
+    - L7: a game layer pick that has become the camera falls back to the found game layers, and Settings says so.
+  - **L8 (recorded, not changed): with no mic and a quiet chat the camera stays hidden at rest. That is the design (the
+    pop shows you when something happens).** Proposal, not built: the random pop ("Pop now and then", about once every
+    12 minutes) already covers a quiet stream when it is on; a stream with neither mic nor chat for longer could
+    shorten that wait (for example a pop after 3 quiet minutes). Waits for the user's word.
+  - UNVERIFIED: freeze-zoom on a real stream (the look, the 30 s cooldown, the centre); its VRAM on a 4K capture (about
+    33 MB per copy).
+- **D491 e (2026-12-06, fixes from the independent review of 5a5ff235).**
+  - The camera pop timing tests ease a check only for a frame whose own host time falls in a render stall watched next
+    to it (at most 300 ms, by that stall's length). `campop.status` returns the host time and the last applied Sample;
+    the freeze test reads the host's own per-frame freeze trace. No retries. Counts, sizes and bytes are never eased.
+  - The takeover way is checked with the pop's largest overshoot added to its pad (`Sample::over`).
+  - The freeze sets only the on-air scene's filters (latched when it starts): no second copy, no other moment.
+
+## D492 — Kill snaps in four 3D styles, rendered after the stream (2026-12-06)
+
+User 2026-12-06: the four lab styles are "Good, polish it", all four picked; Ujwalam picks one at random per snap.
+Blender GPU renders only off air. Evidence: `docs/evidence/2026-12-06-snap-styles.md`.
+
+- **Styles:** A speed ramp, B 3D text, C reaction cut, D glitch HUD (`services/posting/snap3d/`). One tick per style in
+  the Socials block ("Snap style: random of A, B, C and D"), all ON (`snap-style-a`..`d`, switch-only kinds). Seeded
+  pick over the ticked styles, no repeat of the last 2; the history persists in the queue file.
+- **After the stream:** with Blender 5+ found (`UJWALAM_BLENDER`, `.vendor/blender-5.x`, Program Files), a kill save
+  while live is queued (`<data>/posting/snap3d-queue.json`, max 12, 24 h). Off air (no stream, no recording, unknown =
+  on air) for 120 s and `tools/live-check.mjs` off air: one job at a time, BelowNormal, hidden. An output starting
+  aborts the job and keeps the kill. Without Blender, or with all ticks off, the D490 quick CPU snap runs while live.
+- **Source:** the H save at `anchorBack`; gameplay = the capture-card layer's rect on H; face = the biggest camera layer
+  (H or V) inset 5 %. No other layer is used, so no keyed media or wordmark (the green box) can show.
+- **Polish:** face denoise (`atadenoise`, LGPL ffmpeg) + 2x lanczos under 720 px + light unsharp (no AI upscaler);
+  B's depth of field OFF and its letters fly out sideways, never through the lens; D's glitch at 0.75; the hook text varies (no repeat of the last 3); after-stream calls to action (`ctaAfter`, never
+  "live").
+- **Flash safety:** WCAG analyser on every render; over 3 flashes/s gives one calm re-render (gentler timing, half
+  flashes); still over gives no snap.
+- **Not shipped:** Blender itself (955 MB portable); the install has none and uses the quick snap. The user decides.
+- UNVERIFIED: every style on a real stream; the 120 s quiet time; the face crop on the real camera.
+
 ## D493 — Live game effects wave 1: takeover, replay, voice word, hype meter, emote fountain, edge arcs, matched looks (2026-12-06)
 
 Plan: `docs/plan/2026-12-06-gameplay-live-fx-plan.md` (approved by the user 2026-12-06), decisions 1.1 ("effects
@@ -4519,6 +4580,8 @@ that work today") and 2 ("effect sets"). Evidence: `docs/evidence/2026-12-06-liv
 - **Budget:** each effect has a guard entry (`lfx-*`, timing `unverified`, source `D493: ...`); takeover, replay, voice
   and hype level-up queue; fountain and arcs drop. New regions `lfx-center`, `lfx-pip`, `lfx-fountain`, `lfx-hype`
   clear of the built-in camera boxes; regions may carry `rectsV`. The takeover cuts a hole at the live camera box.
+  For the D494 stream brake, takeover, replay, hype level-up, fountain and arcs are marked `heavy` (refused at level 2);
+  the voice word is not.
 - **Replay files:** served by the overlay static server only by a random 16-hex token for a checked `replay-*` file of
   the save row (no path in the URL), byte ranges, loopback only.
 - **Switches (Settings > Game effects, new page in the Live group after Camera):** `live-fx` (master); per effect
@@ -4529,3 +4592,37 @@ that work today") and 2 ("effect sets"). Evidence: `docs/evidence/2026-12-06-liv
 - **Flashes:** measured with `tools/live-fx-flash-test.mjs` on H and V, worst 1 flash/s (limit 3).
 - UNVERIFIED: every effect on a real stream, CEF `.mkv` replay playback, regions on the user's own scenes, hype values,
   the word showing twice next to the D489 voice-callout page.
+
+## D494 — Live gameplay events to the overlays, clip work after the stream, and the stream brake (2026-12-06)
+
+From the user's gameplay live-effects plan (`docs/plan/2026-12-06-gameplay-live-fx-plan.md`, decisions 1 step 2 and 4).
+Evidence: `docs/evidence/2026-12-06-live-wiring-and-brake.md`.
+
+- **Events.** The live clipper (1 fps, no new model) sends each detector hit as its own event through the host
+  (`game.event`, clips token only) to the overlay feeds (frame type `game`, both scopes), about 1 s after it is on
+  screen. Event names and detectors are data (`data/games/<id>/live-events.json`, schema and validator; CODM: kill,
+  death, medal, multikill, win, mvp, revenge and loss, all on). Every event carries its
+  detector's status (all CODM detectors unverified). Only enabled events are sent. Repeats are held 4 s; a second
+  detector within 2 s is merged. Moments are never queued; a failing host is logged once a minute.
+- **Clip work after the stream.** New Settings > Clips switch "Process clips while live" (`process-clips-live`, OFF by
+  default). Off: while a stream runs and is recorded, kill chains are only marked (no replay saves); after it a full
+  clip job runs from the recording. Saves still happen with the switch on, for kill snaps that are on and allowed
+  (posting untouched, read-only check), with clips for streams off, or without a recording.
+- **User decision 2026-12-06:** the `loss` event (W1 DEFEAT) is on, under the name `loss`; its status stays unverified
+  like every CODM detector.
+- **Stream brake.** `services/studio-ui/stream-brake.mjs`, values in `data/outputs/guard/stream-brake.json`
+  (unverified start values above the 2026-12-05 baseline). Level 1 on late or skipped frames or a lasting
+  GPU/NVENC load: the live clipper and face worker pause. Level 2 after 20 s more: the host's `overlay.brake` makes the
+  overlay guards admit at most 1 play at once, no effect marked `heavy`, half the budget; pages get a `brake` frame.
+  Down one level per 60 s healthy; off air releases at once. Every change goes to the studio log, the load log
+  (`type: 'brake'` row) and Settings > Clips ("Paused to protect the stream").
+- **Review fixes (2026-12-06, independent review):** the host is told the brake level on the first tick (a level 2
+  kept from an earlier launcher clears), at stream end and at the studio's stop; network drops are logged only (pausing
+  local work cannot help them); a clipper paused while live and recorded gives a full job from the recording; a close
+  or crash mid deferred stream leaves `clips/pending-recording.json`, and the next start queues a full job from that
+  recording (cleanup never deletes a recording without a finished job); a gap in samples restarts the brake window; a
+  restarted kill counter counts its kills; write errors in the live worker are logged, never fatal.
+- The overlay effects agent consumes the `game` and `brake` frames, `Overlay::brake_level()` in the host, and marks
+  heavy effects in `data/effects/guards.json`.
+- UNVERIFIED: the detectors and event names, every brake threshold, the whole path in one piece and on a
+  real stream.

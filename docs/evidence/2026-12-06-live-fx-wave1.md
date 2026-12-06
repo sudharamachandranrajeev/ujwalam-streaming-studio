@@ -53,6 +53,10 @@ All six effects go through `services/overlay-server/guards.mjs` `gate()` with th
 | `lfx-fountain` | 3050 ms | `lfx-fountain` | 45 | drop |
 | `lfx-arcs` | 800 ms | `edge` | 40 | drop |
 
+- Stream brake (D494, merged 2026-12-06): `lfx-takeover`, `lfx-replay`, `lfx-hype-level`, `lfx-fountain` and
+  `lfx-arcs` carry `"heavy": true` (with `heavySource`), so at brake level 2 the gate refuses them with reason `brake`.
+  The voice word (plain DOM letters) and the hype meter bar (not gated) keep running. Test: `stream brake (D494)` in
+  `tests/live-fx.test.mjs`. The page itself does not yet read the `brake` frame.
 - A queued effect is sent when `setDeliver` releases it (queue time-to-live 3 s, as for every effect).
 - New: a region may carry `rectsV`, its own rects on the vertical canvas (`lfx-pip` sits top right on H and in the
   lower middle on V).
@@ -97,7 +101,7 @@ All six effects go through `services/overlay-server/guards.mjs` `gate()` with th
 
 ```
 node --test tests/live-fx.test.mjs
-ℹ tests 18  ℹ pass 18  ℹ fail 0
+ℹ tests 19  ℹ pass 19  ℹ fail 0
 ```
 
 Covers: presets and params, flags (11, page, defaults), guards (regions clear of the camera, measurements present),

@@ -69,5 +69,7 @@ enum obs_blending_type blending(const std::vector<model::Effect> &effects);
 // back for the probes. Any other source: nothing (set) or 0 (get).
 void pass_set(obs_source_t *filter, int i, float v);
 float pass_get(obs_source_t *filter, int i);
+// D491 d freeze-zoom: the bytes of the frame copy a ujw_pass freeze filter holds now (0: none, or not a freeze filter).
+uint64_t freeze_bytes(obs_source_t *filter);
 
 } // namespace fx

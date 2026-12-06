@@ -30,6 +30,7 @@
     { "text": "{brand} DIFF", "needs": ["brand"], "weight": 1 }
   ],
   "cta": ["LIVE NOW · TAP MY PROFILE", "WATCH LIVE · TAP MY PROFILE", "STREAMING NOW · TAP MY PROFILE"],
+  "ctaAfter": ["CAUGHT ON STREAM · TAP MY PROFILE", "FULL STREAMS ON MY PROFILE", "MORE ON MY PROFILE"],
   "ctaStyle": { "font": "data/fonts/Barlow-Bold.ttf", "size": 46, "colour": "#FFFFFF", "box": { "colour": "#000000", "alpha": 0.55, "pad": 16 }, "y": 1390 },
   "bands": {
     "$comment": "Where the hook line goes (px from the top of the 1080x1920 snap): top when the 3D element is in the centre or the full frame, lower when the element takes the top band. Both stay inside the story safe zone of kill-snaps.json style.safe. The top band starts at 440 px, under the facecam of the user's V layout (it ends near 430 px in the 2026-12-05 sample frames), so the hook covers neither the face nor the story name bar; other layouts UNVERIFIED.",

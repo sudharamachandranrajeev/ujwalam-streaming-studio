@@ -33,6 +33,8 @@ export function loadSnapText(file = SNAP_TEXT_FILE) {
     && [...h.text.matchAll(PH)].every((m) => h.needs.includes(m[1])) && !/\{(?!kills|killWord|medal|streak|weapon|brand)/.test(h.text))) throw new Error('snap-text.json hooks are not valid');
   if (!Array.isArray(j.styles) || !j.styles.length || !j.styles.every(okStyle)) throw new Error('snap-text.json styles are not valid');
   if (!Array.isArray(j.cta) || !j.cta.length || !j.cta.every((c) => typeof c === 'string' && c.length <= 40) || !isPlain(j.bands?.top) || !isPlain(j.bands?.lower)) throw new Error('snap-text.json cta or bands are not valid');
+  // D492: the call-to-action of a snap rendered after the stream (the 3D snaps): never "live now"
+  if (j.ctaAfter !== undefined && !(Array.isArray(j.ctaAfter) && j.ctaAfter.length && j.ctaAfter.every((c) => typeof c === 'string' && c.length <= 40 && !/\blive\b/i.test(c)))) throw new Error('snap-text.json ctaAfter is not valid');
   return j;
 }
 

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ujwalam-host: ujw_freeze (src/effects.cpp "ujw_pass" kind freeze; D491 d camera pop freeze-zoom). Embedded into the
+// host exe at build time (CMakeLists.txt generates ujw_effects.h). Direct3D 11 (libobs-d3d11) only.
+// Draws the frozen copy of the game layer's frame (`image`, made once by effects.cpp freeze_render) zoomed into a point:
+// p.x = the copy's opacity 0..1 (the output is premultiplied by it: drawn with blend ONE / INVSRCALPHA over the live
+// picture on the way out), p.y = the zoom (>= 1), p.zw = the zoom's centre (share of the width and height). The zoomed
+// window is kept inside the picture (its centre is clamped), so no edge is ever repeated or stretched. Only on the game
+// item's own wrapper (studio_campop.cpp), never on an overlay.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 size;
+uniform float4 p;
+uniform float4 color;
+
+sampler_state clampSampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSFreeze(VertData v_in) : TARGET
+{
+	float z = max(p.y, 1.0);
+	float h = 0.5 / z;
+	float2 c = clamp(p.zw, float2(h, h), float2(1.0 - h, 1.0 - h));
+	float4 rgba = image.Sample(clampSampler, c + (v_in.uv - 0.5) / z);
+	float o = saturate(p.x);
+	return float4(rgba.rgb * rgba.a * o, rgba.a * o);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSFreeze(v_in);
+	}
+}

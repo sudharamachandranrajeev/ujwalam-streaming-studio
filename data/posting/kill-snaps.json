@@ -54,5 +54,17 @@
       { "id": "punch-cinematic", "look": "cinematic", "recipe": "punch-zoom", "weight": 1 },
       { "id": "punch-cold", "look": "cold-high-key", "recipe": "punch-zoom", "weight": 1 }
     ]
+  },
+  "snap3d": {
+    "$comment": "D492 (user 2026-12-06: 'Good, polish it', all four lab styles, one picked at random per snap; Blender GPU renders only off air). When a Blender 5+ is found (services/posting/snap3d/snap3d.mjs findBlender; none ships) and at least one style tick is on, a live kill that passes maxPerStream and minGapMinutes is QUEUED (data dir posting/snap3d-queue.json, at most maxQueue, oldest out), not rendered. After every output (streams and recordings) has been off for quietSeconds and tools/live-check.mjs says off air, one queued kill at a time renders: style by a seeded pick with no repeat of the last noRepeatLast (switches snap-style-a..d), words from data/posting/snap-text.json (hooks, ctaAfter), the H save for the gameplay and audio, the bigger camera region (H or V) for the face; EEVEE samples, encoders tried in order. A stream or recording that starts stops the render and keeps the kill queued. The flash check (WCAG 2.3.1 analyser) runs on the file: over maxFlashesPerSecond, one calm re-render; still over = dropped. A kill older than maxAgeHours is dropped. No Blender, or every style unticked: the CPU snap above, made while live. Agent defaults; UNVERIFIED on a real stream.",
+    "enabled": true,
+    "seed": 492,
+    "noRepeatLast": 2,
+    "quietSeconds": 120,
+    "maxQueue": 12,
+    "maxAgeHours": 24,
+    "maxFlashesPerSecond": 3,
+    "samples": 16,
+    "encoders": ["h264_nvenc", "h264_mf", "libopenh264"]
   }
 }

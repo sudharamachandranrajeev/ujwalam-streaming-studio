@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOverlayServer, OWN_OVERLAYS_DIR } from '../services/overlay-server/index.mjs';
 import { createStaticServer } from '../services/overlay-server/static.mjs';
-import { CAMPOP_FILE, camPopFx, camPopTargets, cameraChoices, createCamPop, FX_NAMES, gameLayers, levelsToThreshold, presetCamPopKeys, readCamPopFile } from '../services/studio-ui/campop.mjs';
+import { CAMPOP_FILE, camPopFx, camPopTargets, cameraChoices, createCamPop, FX_NAMES, gameLayers, gamePick, levelsToThreshold, presetCamPopKeys, readCamPopFile } from '../services/studio-ui/campop.mjs';
 import { loadGuardConfig } from '../services/overlay-server/guards.mjs';
 import { validateRegistry } from '../tools/registry-validate.mjs';
 
@@ -370,6 +370,10 @@ test('pop effects (D491 b): bounce, squash, slide and spotlight reach campop.set
   assert.deepEqual(fx.rim, nums(E.rim));
   assert.deepEqual(fx.tilt, nums(E.tilt));
   assert.deepEqual(fx.takeover, { ...nums(E.takeover), underLayers: ['game', 'g2'] });
+  // D491 d: the freeze-zoom freezes the same game layers
+  assert.deepEqual(fx.freeze, { ...nums(E.freeze), layers: ['game', 'g2'] });
+  assert.ok(E.freeze.inMs < 600 && E.freeze.outMs < 400, 'freeze: entrance < 600 ms, exit < 400 ms');
+  assert.ok(E.freeze.source && E.freeze.status === 'unverified');
   for (const k of ['tilt', 'takeover']) assert.ok(E[k].inMs < 600 && E[k].outMs < 400, `${k}: entrance < 600 ms, exit < 400 ms`);
   for (const k of ['rim', 'tilt', 'takeover']) assert.ok(E[k].source && ['unverified', 'verified'].includes(E[k].status), k);
   assert.equal(camPopFx(E, () => true, { audioSource: '../x' }).bounce.audioSource, undefined, 'ids only');
@@ -439,5 +443,40 @@ test('routes (D491 c): POST game saves the game layer per project; GET says how 
     assert.deepEqual(r.cp.want().params.fx.spotlight.dimLayers, ['game']);
     await r.cp.handle('POST', '/ui/api/campop/game', { layer: null }, {});
     assert.equal(readCamPopFile(r.dir).projects.p1.game, undefined);
+  } finally { r.done(); }
+});
+
+test('game layer (D491 d review, L7): a pick that has become the camera falls back to the known game; the status says so', () => {
+  const doc = {
+    devices: [{ id: 'card', kind: 'capture-card' }, { id: 'web', kind: 'camera' }, { id: 'cam2', kind: 'camera' }],
+    scenes: [{ id: 's', layers: [
+      { id: 'cam', type: 'capture', source: { device: 'web' } },
+      { id: 'game', type: 'capture', source: { device: 'card' } },
+      { id: 'game-v', type: 'duplicate', source: { layer: 'game' } },
+      { id: 'second-cam', type: 'capture', source: { device: 'cam2' } },
+    ] }],
+  };
+  assert.deepEqual(gameLayers(doc, ['cam'], 'second-cam'), ['second-cam'], 'the pick in use');
+  assert.equal(gamePick(doc, ['cam'], 'second-cam'), 'picked');
+  // the user then picked that layer as the camera: the known game is used again (before: nothing at all)
+  assert.deepEqual(gameLayers(doc, ['second-cam'], 'second-cam'), ['game', 'game-v']);
+  assert.equal(gamePick(doc, ['second-cam'], 'second-cam'), 'camera');
+  assert.deepEqual(gameLayers(doc, ['cam'], 'gone'), ['game', 'game-v']);
+  assert.equal(gamePick(doc, ['cam'], 'gone'), 'missing');
+  assert.equal(gamePick(doc, ['cam'], null), 'none');
+});
+
+test('routes (D491 d review, L7): GET says when the picked game layer is the camera now', async () => {
+  const r = rig({ flags: ['campop', 'campop-fx-spotlight'] });
+  try {
+    await r.cp.handle('POST', '/ui/api/campop/game', { layer: 'game' }, {});
+    await r.cp.handle('GET', '/ui/api/campop', null, {});
+    assert.equal(r.replies.at(-1).body.gamePick, 'picked');
+    await r.cp.handle('POST', '/ui/api/campop/layer', { layer: 'game' }, {}); // the game layer becomes the camera
+    await r.cp.handle('GET', '/ui/api/campop', null, {});
+    const g = r.replies.at(-1).body;
+    assert.equal(g.gamePick, 'camera');
+    assert.ok(!r.cp.want().params.fx.spotlight.dimLayers.includes('game'), 'the camera is never dimmed or frozen');
+    assert.ok(!r.cp.want().params.fx.freeze.layers.includes('game'));
   } finally { r.done(); }
 });

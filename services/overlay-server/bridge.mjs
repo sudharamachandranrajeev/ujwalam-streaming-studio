@@ -105,6 +105,23 @@ export function voiceBusEvent(ev) {
   return { type: 'voice', data: { word: ev.word, mode: 'command' } };
 }
 
+/** D494 live gameplay event (the live clipper via the host's game.event, which checked it already) -> overlay-bus
+ *  { type: 'game', data: { event, detector, label, status, mode, tier, atMs, seq } }, or null. Checked again here:
+ *  this frame reaches browser pages. Names come from the game pack's live-events.json; labels are pack texts only.
+ *  status: the detector's status (unverified|verified); a page may choose to show only verified ones. */
+export function gameBusEvent(ev) {
+  if (!ev || typeof ev !== 'object') return null;
+  const { event, detector, status, label, mode, tier, atMs, seq } = ev;
+  if (typeof event !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(event)) return null;
+  if (typeof detector !== 'string' || !/^[A-Z][A-Z0-9]{0,7}$/.test(detector)) return null;
+  if (status !== 'unverified' && status !== 'verified') return null;
+  if (label !== undefined && label !== null && (typeof label !== 'string' || !/^[A-Za-z0-9 +'.-]{1,40}$/.test(label))) return null;
+  if (mode !== undefined && mode !== null && mode !== 'mp' && mode !== 'br') return null;
+  if (tier !== undefined && tier !== null && !(Number.isInteger(tier) && tier >= 0 && tier <= 1000)) return null;
+  if (!Number.isSafeInteger(atMs) || atMs < 0 || !Number.isSafeInteger(seq) || seq < 0) return null;
+  return { type: 'game', data: { event, detector, label: label ?? null, status, mode: mode ?? null, tier: tier ?? null, atMs, seq } };
+}
+
 /** opts: { effectGate?, maxClients?, maxBuffered?, log?, wall? }. */
 export function createOverlayBridge(opts = {}) {
   const maxClients = opts.maxClients ?? 32;
@@ -112,7 +129,7 @@ export function createOverlayBridge(opts = {}) {
   const effectGate = typeof opts.effectGate === 'function' ? opts.effectGate : () => ({ allow: true });
   const wall = opts.wall ?? nowIso;
   const clients = new Set();
-  const stats = { clients: 0, chatFrames: 0, busFrames: 0, effects: 0, effectsBlocked: 0, chatEffects: 0, chatGated: 0, slowDropped: 0, refused: 0 };
+  const stats = { clients: 0, chatFrames: 0, busFrames: 0, effects: 0, effectsBlocked: 0, chatEffects: 0, chatGated: 0, slowDropped: 0, refused: 0, gameEvents: 0, gameRefused: 0, brake: 0 };
 
   function sendTo(c, obj) {
     if (c.conn.closed) return;
@@ -128,6 +145,7 @@ export function createOverlayBridge(opts = {}) {
     conn.onClose(() => { clients.delete(c); stats.clients = clients.size; });
     // The real server greets first. No `authentication` member: this feed has no credential and takes none.
     sendTo(c, { timeStamp: wall(), request: 'Hello', session: 'overlay-bridge', info: { name: FEED_NAME, version: '1', mode } });
+    if (stats.brake > 0) sendTo(c, { rp: 'event', type: 'brake', data: { level: stats.brake }, timeStamp: wall() }); // D494: a page loaded mid-brake
     conn.onText((text) => onClientText(c, text));
     return c;
   }
@@ -221,12 +239,30 @@ export function createOverlayBridge(opts = {}) {
     return true;
   }
 
+  /** D494: a live gameplay event to both scopes (frame type 'game'). Returns the frame data, or null when refused. */
+  function publishGame(ev) {
+    const g = gameBusEvent(ev);
+    if (!g) { stats.gameRefused++; return null; }
+    stats.gameEvents++;
+    broadcastBus(g.type, g.data, ['effects', 'display']);
+    return g.data;
+  }
+
+  /** D494: the stream brake level (0 off, 1 background paused, 2 effects calmed) to both scopes (frame type 'brake').
+   *  A page with heavy work of its own (shaders, particles) may lighten it at level 2. */
+  function publishBrake(level) {
+    if (!Number.isInteger(level) || level < 0 || level > 2) return false;
+    stats.brake = level;
+    broadcastBus('brake', { level }, ['effects', 'display']);
+    return true;
+  }
+
   /** Subscribe to chat and alert events on an event-core bus. Returns the unsubscribe function. */
   function attach(bus, name = 'overlay-bridge') {
     return bus.subscribe({ name, kinds: ['chat.', 'alert.', 'voice.'], handler: onEvent });
   }
 
-  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
+  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
 }
 
 /** The feed's own HTTP server: WebSocket upgrades only, on its own port. opts: { bridge, port, allowedOrigins: string[] }.

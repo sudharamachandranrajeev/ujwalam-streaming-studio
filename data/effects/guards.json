@@ -118,6 +118,7 @@
       "priority": 90,
       "onOverlap": "queue",
       "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: full-canvas bars, a gradient fill and a particle canvas; refused at brake level 2",
       "flashes": [300],
       "flashesSource": "D493: one soft warm flash (peak 22 %, 260 ms) 300 ms in, as in the lab; measured with tools/live-fx-flash-test.mjs (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
@@ -130,6 +131,7 @@
       "priority": 60,
       "onOverlap": "queue",
       "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: decodes a video file in the browser source; refused at brake level 2",
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
@@ -152,6 +154,7 @@
       "priority": 55,
       "onOverlap": "queue",
       "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: a spark particle burst; refused at brake level 2",
       "flashes": [0],
       "flashesSource": "D493: one soft flash (peak 20 %, 300 ms) at the level-up, as in the lab; measured with tools/live-fx-flash-test.mjs",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
@@ -164,6 +167,7 @@
       "priority": 45,
       "onOverlap": "drop", "onOverlapSource": "D493: a burst is for the moment itself: when its region is busy it is refused, and the live effects try the other burst instead of playing it seconds late",
       "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: a particle fountain over most of the canvas; refused at brake level 2",
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
@@ -175,6 +179,7 @@
       "priority": 40,
       "onOverlap": "drop", "onOverlapSource": "D493: a burst is for the moment itself: when its region is busy (the camera pop holds the camera box on the same kill chain) it is refused, and the live effects try the other burst instead of playing it seconds late",
       "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: arcs redrawn on a full-canvas particle layer every frame; refused at brake level 2",
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     }
@@ -271,6 +276,11 @@
         "takeover": {
           "maxPct": 90, "inMs": 450, "outMs": 350, "holdMs": 3000, "cooldownMs": 120000,
           "source": "D491 c (user 2026-12-05: V facecam takeover on big moments, the same triggers as the spotlight). Own values: on the V canvas only, the camera grows to the largest free box of its own shape (at most 90 % of the canvas width and height) in 450 ms (entrance < 600 ms, smoothstep), holds 3 s and goes back in 350 ms (exit < 400 ms), before the pop ends; at most once per 2 minutes. Free = it covers no other layer's box except the game layers (underLayers, the spotlight's game list) and full-canvas layers (backgrounds, effect pages: 90 % of the canvas or more), so info overlays (counters, call-to-action images, the test banner, the ticker) stay clear. With the built-in V scene the box is the game area (about 972 x 830 px of 1080 x 1920). One big change of the picture in and one out per takeover. Measured 2026-12-06 with tools/fx-test.mjs --campop takeover (V; on H it is a plain grow; 270 frames at 30 fps each): 0 flashes/s, limit 3 (campop-takeover)",
+          "status": "unverified"
+        },
+        "freeze": {
+          "zoom": 1.25, "centerX": 0.5, "centerY": 0.5, "inMs": 300, "holdMs": 1500, "outMs": 350, "cooldownMs": 30000,
+          "source": "D491 d (user approved freeze-zoom 2026-12-06: about 16 MB of GPU memory while live, its own switch, ON). Agent values, UNVERIFIED until used on a real stream: on every kill chain the live clipper saves (at most once per 30 s, plus the rule's 250 ms margin) the game layer's frame freezes (one GPU copy per game item: H and V, about 8 MB each at 1920 x 1080) for 300 + 1500 ms while the camera pops; the zoom comes up from 1 to 1.25 in 300 ms (smoothstep; entrance < 600 ms) and on the way out (350 ms, exit < 400 ms) the zoom goes back while the frozen frame crossfades into the live game. The zoom centre is the middle of the picture (0.5, 0.5): UNVERIFIED, no detector says where the action is. The frame copy is freed when the freeze ends and when the switch goes off. No encoder change: the copy is drawn by the compositor like any other layer (no NVENC session, no extra encode).",
           "status": "unverified"
         },
         "weights": { "grow": 1, "punch": 1, "flip": 1, "neon": 1, "bounce": 1, "squash": 1, "slide": 1, "rim": 1, "tilt": 1 },

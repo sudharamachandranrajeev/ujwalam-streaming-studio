@@ -634,6 +634,76 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 			throw Error(rpc::UNAVAILABLE, "the overlay server is off (start the host with --overlay-root)");
 		return a.overlay->stats();
 	});
+	// D494 game.event {event, detector, status, atMs, seq, label?, mode?, tier?}: one live gameplay event from the live
+	// clipper (clips role) to the overlay feeds (bus frame type "game"). Names come from the game pack's
+	// live-events.json; every field is checked again here (the feeds reach browser layers). {delivered:false} when the
+	// overlay server is off or busy: a moment, never queued.
+	{
+		rpc::Method x;
+		x.clips = true;
+		x.run = [&a](const json::Value &p, rpc::Role) {
+			Params q(p, {"event", "detector", "status", "atMs", "seq", "label", "mode", "tier"});
+			static const std::regex event_re("^[a-z][a-z0-9-]{0,31}$"), det_re("^[A-Z][A-Z0-9]{0,7}$"),
+				label_re("^[A-Za-z0-9 +'.-]{1,40}$");
+			json::Value ev = json::Value::object();
+			std::string event = q.str("event", 32), det = q.str("detector", 8), status = q.str("status", 16);
+			if (!std::regex_match(event, event_re))
+				throw Error(rpc::INVALID_PARAMS, "event must match [a-z][a-z0-9-]{0,31}");
+			if (!std::regex_match(det, det_re))
+				throw Error(rpc::INVALID_PARAMS, "detector must match [A-Z][A-Z0-9]{0,7}");
+			if (status != "unverified" && status != "verified")
+				throw Error(rpc::INVALID_PARAMS, "status must be unverified or verified");
+			ev.set("event", event);
+			ev.set("detector", det);
+			ev.set("status", status);
+			ev.set("atMs", q.integer("atMs", 0, (int64_t)1 << 53)); // wall ms of the frame grab (latency)
+			ev.set("seq", q.integer("seq", 0, (int64_t)1 << 53));
+			if (q.has("label")) {
+				std::string label = q.str("label", 40);
+				if (!std::regex_match(label, label_re))
+					throw Error(rpc::INVALID_PARAMS, "label must match [A-Za-z0-9 +'.-]{1,40}");
+				ev.set("label", label);
+			}
+			if (q.has("mode")) {
+				std::string mode = q.str("mode", 2);
+				if (mode != "mp" && mode != "br")
+					throw Error(rpc::INVALID_PARAMS, "mode must be mp or br");
+				ev.set("mode", mode);
+			}
+			if (q.has("tier"))
+				ev.set("tier", q.integer("tier", 0, 1000));
+			json::Value r = json::Value::object();
+			r.set("delivered", a.overlay ? a.overlay->game_event(ev) : false);
+			return r;
+		};
+		m["game.event"] = std::move(x);
+	}
+	// D494 overlay.brake {level, maxActive?, budgetFactor?, reason?}: the launcher's stream brake
+	// (services/studio-ui/stream-brake.mjs, values from data/outputs/guard/stream-brake.json). Level 0 off, 1 background
+	// work paused (the launcher does that), 2 effects calmed too: the overlay guards admit at most maxActive plays at
+	// once, no effect marked heavy in guards.json, and budgetFactor of the budget. Kept by the host and sent again after
+	// an overlay restart.
+	add("overlay.brake", [&a](const json::Value &p) {
+		Params q(p, {"level", "maxActive", "budgetFactor", "reason"});
+		json::Value b = json::Value::object();
+		b.set("level", q.integer("level", 0, 2));
+		if (q.has("maxActive"))
+			b.set("maxActive", q.integer("maxActive", 0, 8));
+		if (q.has("budgetFactor"))
+			b.set("budgetFactor", q.num("budgetFactor", 0.1, 1.0));
+		std::string reason = q.str_or("reason", "", 64);
+		static const std::regex reason_re("^[a-z0-9 ,._%-]{0,64}$");
+		if (!std::regex_match(reason, reason_re))
+			throw Error(rpc::INVALID_PARAMS, "reason: lower-case words only");
+		if (!reason.empty())
+			b.set("reason", reason);
+		if (!a.overlay)
+			throw Error(rpc::UNAVAILABLE, "the overlay server is off (start the host with --overlay-root)");
+		a.overlay->set_brake(b);
+		json::Value r = json::Value::object();
+		r.set("ok", true);
+		return r;
+	});
 	// effect.fire {name, meta?}: bridge.publishEffect(name, meta) in the overlay server (its guards decide; the
 	// result says {ok:false, reason} when they refuse). One feed serves both canvases, so there is no canvas param.
 	add("effect.fire", [&a](const json::Value &p) {
@@ -819,10 +889,12 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 	});
 	// campop.status {layer?}: campop_status with the trace of the last pop (parity evidence); item = what the first
 	// target's scene item holds, or that of `layer` (a layer that stopped being a target: tests check it was put back).
+	// D491 d (review M3): {brief: true} = no trace and no item, so the model lock is not taken (the tests' tick watch
+	// polls it next to a pop without making a frame busy).
 	add("campop.status", [&a](const json::Value &p) {
-		Params q(p, {"layer"});
+		Params q(p, {"layer", "brief"});
 		const std::string layer = q.str_or("layer", "", 80);
-		return a.studio->campop_status(true, layer);
+		return a.studio->campop_status(!q.bool_or("brief", false), layer);
 	});
 	// campop.voiceLevels {ms}: the mic levels of the last ms (<= 30000) for "Set from my voice"; numbers only.
 	add("campop.voiceLevels", [&a](const json::Value &p) {

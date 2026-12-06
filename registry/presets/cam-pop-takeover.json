@@ -36,6 +36,7 @@
     "cam-pop-slide",
     "cam-pop-spotlight",
     "cam-pop-rim",
-    "cam-pop-tilt"
+    "cam-pop-tilt",
+    "cam-pop-freeze"
   ]
 }

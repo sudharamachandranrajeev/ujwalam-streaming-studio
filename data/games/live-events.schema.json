@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ujwalam.local/schema/live-events.schema.json",
+  "title": "Ujwalam live gameplay events",
+  "description": "data/games/<game-id>/live-events.json (optional pack file, D494): which live detector hits become their own overlay event (services/clip/live_events.py). Event ids are approved by the user; detectors must exist in the pack's detectors.json (tools/game-validate.mjs checks it).",
+  "type": "object",
+  "required": ["game", "version", "status", "source", "checked", "holdSec", "mergeSec", "events"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "$comment": { "type": "string" },
+    "game": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "status": { "enum": ["proposed", "approved"] },
+    "source": { "type": "string", "minLength": 1 },
+    "checked": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "holdSec": { "type": "number", "minimum": 0.5, "maximum": 60 },
+    "mergeSec": { "type": "number", "minimum": 0, "maximum": 30 },
+    "events": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/event" } }
+  },
+  "$defs": {
+    "event": {
+      "type": "object",
+      "required": ["id", "enabled", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "enabled": { "type": "boolean" },
+        "note": { "type": "string" },
+        "sources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/source" } }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["detector"],
+      "additionalProperties": false,
+      "properties": {
+        "detector": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{0,7}$" },
+        "ownKill": { "type": "boolean" },
+        "labels": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9 +'.-]{1,40}$" } },
+        "allowWhy": { "type": "array", "items": { "enum": ["negative_role", "reference_medal"] } },
+        "tierFromLabel": { "type": "boolean" }
+      }
+    }
+  }
+}

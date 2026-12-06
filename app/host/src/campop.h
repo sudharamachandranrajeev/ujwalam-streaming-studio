@@ -53,6 +53,18 @@
 // The spotlight dim and the takeover belong to the pop they started on (a pop id): an extend keeps them, and an extend
 // during their fade-out fades them back in from where they are, so nothing jumps (D491 c review fix: before, the regrow
 // moved the pop's start past the spotlight's and the dim dropped to 0 in one frame).
+// D491 d review fixes: the re-anchor happens only while the fade-out is the smaller term (an extend during the fade-in
+// leaves the fade-in alone, so repeated extends never slow it); a new spotlight or takeover on the same pop while one
+// still shows starts from where it is (never from 0); a switch turned off mid-pop fades its accent out (spot_off,
+// take_off, freeze_off) or, for the neon / rim / tilt look of the pop that is up, fades the glow and the turn to none
+// over the effect's out time (quiet); the tilt sway and sheen keep one phase per pop (phase0_), a regrow included.
+// Freeze-zoom (D491 d, not in the pick; user approved 2026-12-06): a saved kill chain (source "campop-spotlight-kill"
+// or "campop-freeze-kill") freezes the game layer's frame (one GPU copy per game item, the ujw_pass kind freeze) for
+// freeze.inMs + holdMs and zooms into it (1 -> zoom, smoothstep over inMs) while the camera pops; out over
+// freeze.outMs the zoom goes back and the frozen frame fades into the live picture. The freeze shows from the first
+// frame (the frame stops: no brightness change), the way out is a crossfade: at most one flash. Its way out always ends
+// by the pop's end as it was when it started (an extend never brings a frozen frame back). One at a time; at most one
+// per freeze.cooldownMs.
 // Extending a pop while it shrinks grows it back from the matching in-moment (level); flip, squash and tilt then come
 // back without their in-tilt and in-squash, so nothing jumps (D491 review fix).
 // A Sample is relative to the layer's own box: sx, sy scale the box about its centre, dx, dy move the centre by that
@@ -125,6 +137,10 @@ struct Take {
 	double max_pct = 0.9;
 	uint32_t in_ms = 450, out_ms = 350, hold_ms = 3000, cooldown_ms = 120000;
 };
+struct Freeze {
+	double zoom = 1.25, cx = 0.5, cy = 0.5; // the zoom at full, and its centre (share of the picture's width, height)
+	uint32_t in_ms = 300, out_ms = 350, hold_ms = 1500, cooldown_ms = 30000;
+};
 struct FxParams {
 	Punch punch;
 	Flip flip;
@@ -135,6 +151,7 @@ struct FxParams {
 	Rim rim;
 	Tilt tilt;
 	Take take;
+	Freeze freeze;
 	double weight[FX_COUNT] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
 };
 
@@ -152,10 +169,48 @@ inline double overlap(const Box &a, const Box &b)
 // pushed against the canvas edges and the keep-out boxes from each of the four corners (a closed form per corner: the
 // box grows from its anchor until it meets the canvas edge or a keep-out box). Ties: the one nearest the camera.
 // Returns the camera's own box when no free box is larger.
-inline Box takeover_box(const Box &cam, double cw, double ch, const std::vector<Box> &keep, double max_pct)
+// D491 d (L5): pad = what the item draws past its box on each side (the effects' outset): every keep-out box grows by
+// it. And the way there must be clear too: the box moves by a straight blend of its edges from `cam` to the result
+// (Studio::campop_apply_locked), so a candidate whose way crosses a keep-out box is skipped (path_clear; keep-out boxes
+// the camera already overlaps at rest do not count for the way).
+// The way from box a to box b, every edge a straight blend a + u (b - a) for u in 0..1: true when no box on it overlaps
+// any of keep. Each edge test is linear in u, so the u where a keep-out box is overlapped is one interval: exact.
+inline bool path_clear(const Box &a, const Box &b, const std::vector<Box> &keep)
+{
+	for (auto &k : keep) {
+		double lo = 0, hi = 1;
+		auto cut = [&](double p, double q) { // keeps the u in lo..hi where p + q u > 0
+			if (std::fabs(q) < 1e-12) {
+				if (!(p > 1e-9))
+					hi = -1;
+				return;
+			}
+			const double r = -p / q;
+			if (q > 0)
+				lo = std::max(lo, r);
+			else
+				hi = std::min(hi, r);
+		};
+		cut(k.x + k.w - a.x, -(b.x - a.x));                // its left edge left of k's right edge
+		cut(a.x + a.w - k.x, (b.x + b.w) - (a.x + a.w));    // its right edge right of k's left edge
+		cut(k.y + k.h - a.y, -(b.y - a.y));
+		cut(a.y + a.h - k.y, (b.y + b.h) - (a.y + a.h));
+		if (hi - lo > 1e-9)
+			return false;
+	}
+	return true;
+}
+inline Box takeover_box(const Box &cam, double cw, double ch, const std::vector<Box> &keep_in, double max_pct, double pad = 0)
 {
 	if (!(cam.w > 0 && cam.h > 0 && cw > 0 && ch > 0))
 		return cam;
+	std::vector<Box> keep, way; // keep-out boxes grown by pad; those of them the camera's own box does not overlap
+	for (auto &k : keep_in) {
+		const double q = std::max(0.0, pad);
+		keep.push_back(Box{k.x - q, k.y - q, k.w + 2 * q, k.h + 2 * q});
+		if (overlap(keep.back(), cam) <= 0)
+			way.push_back(keep.back());
+	}
 	const double kcap = std::min(max_pct * cw / cam.w, max_pct * ch / cam.h);
 	Box best = cam;
 	double best_k = 1.0 + 1e-6, best_d = 0;
@@ -190,6 +245,8 @@ inline Box takeover_box(const Box &cam, double cw, double ch, const std::vector<
 				if (!(k > 1.0))
 					continue;
 				const Box b = mir(Box{x0, y0, cam.w * k, cam.h * k});
+				if (!path_clear(cam, b, way))
+					continue;
 				const double d = std::hypot(b.x + b.w / 2 - ccx, b.y + b.h / 2 - ccy);
 				if (k > best_k + 1e-6 || (k > best_k - 1e-6 && d < best_d)) {
 					best = b;
@@ -232,9 +289,14 @@ struct Sample {
 	double take = 0;     // takeover: 0 at the camera's own box .. 1 at the takeover box (V canvas)
 	uint64_t take_id = 0; // takeover: which one (the Studio works its box out once per takeover)
 	double take_max = 0.9; // takeover: the largest share of the canvas width and height its box may have
+	double over = 0;     // D491 e: the most this pop's look reaches past its box on a side (share of the box size:
+	                     // half the overshoot above size 1 plus the shake or lift); the takeover's way keeps it clear
 	bool tilt = false;   // tilt: the tilt filter draws (yaw, pitch, sheen below)
 	double yaw = 0, pitch = 0; // tilt: degrees about the card's vertical and horizontal axes
 	double sheen = -1;   // tilt: where the sheen band is across the card (0..1), < 0 none
+	double freeze = 0;   // freeze-zoom: the frozen game frame's opacity 0..1 (0 = the live picture: the copy is freed)
+	double zoom = 1;     // freeze-zoom: the frozen frame's zoom (1 = none)
+	double zoom_cx = 0.5, zoom_cy = 0.5; // freeze-zoom: its centre (share of the picture's width and height)
 	double level = 1.0;  // how far in (size share, or 1 - slide): an extend during the out grows back from it
 };
 
@@ -305,18 +367,65 @@ public:
 	// Takeover: 0..1 at t (0 when none is running in the pop that is up).
 	double take_at(int64_t t) const { return alpha(take_, t, p_.take.in_ms, p_.take.out_ms); }
 	// A spotlight trigger at t: starts the dim on the pop that is up, unless one started less than cooldownMs ago.
-	bool spot(int64_t t) { return begin(spot_, t, p_.spot.cooldown_ms, kForever); }
+	bool spot(int64_t t) { return begin(spot_, t, p_.spot.cooldown_ms, kForever, p_.spot.in_ms, p_.spot.out_ms); }
 	// A takeover trigger at t (the same big moments): on the pop that is up, unless one started less than cooldownMs ago.
+	// One that starts while the last one still shows (same pop) keeps its box: no new take_id.
 	bool take(int64_t t)
 	{
-		if (!begin(take_, t, p_.take.cooldown_ms, (int64_t)p_.take.in_ms + p_.take.hold_ms))
+		const bool showing = take_at(t) > 0;
+		if (!begin(take_, t, p_.take.cooldown_ms, (int64_t)p_.take.in_ms + p_.take.hold_ms, p_.take.in_ms, p_.take.out_ms))
 			return false;
-		take_id_++;
+		if (!showing)
+			take_id_++;
 		return true;
+	}
+	// D491 d freeze-zoom trigger at t (a saved kill chain): on the pop that is up, never while one still shows (a second
+	// capture over a frozen frame would jump), at most one per cooldownMs. Its way out ends by the pop's end as it is now.
+	bool freeze(int64_t t)
+	{
+		Sample s;
+		freeze_look(s, t);
+		if (s.freeze > 0)
+			return false;
+		const Freeze &u = p_.freeze;
+		if (!begin(freeze_, t, u.cooldown_ms, (int64_t)u.in_ms + u.hold_ms, 0, 0))
+			return false;
+		freeze_.stop = std::max(t, std::min(freeze_.stop, end_ - (int64_t)u.out_ms));
+		return true;
+	}
+	// D491 d (L4): a switch turned off while its accent shows: it fades out from now over its own out time.
+	void spot_off(int64_t t) { quit(spot_, t); }
+	void take_off(int64_t t) { quit(take_, t); }
+	void freeze_off(int64_t t) { quit(freeze_, t); }
+	// D491 d (L4): the effect of the pop that is up was switched off: its glow and its turn fade to none over the
+	// effect's out time from t (no new sheen starts; one on its way runs out). Sizes and moves stay as they are.
+	void quiet(int64_t t)
+	{
+		if (!up(t) || (quiet_pop_ == pop_ && quiet_t_ <= t))
+			return;
+		quiet_pop_ = pop_;
+		quiet_t_ = t;
 	}
 	int64_t spot_start() const { return spot_.have ? spot_.start : -1; }
 
 	Sample at(int64_t t) const
+	{
+		Sample s = look(t);
+		if (!s.up)
+			return s;
+		freeze_look(s, t);
+		if (quiet_pop_ == pop_ && t >= quiet_t_) {
+			const double f = 1.0 - ss((double)(t - quiet_t_) / std::max<double>(1.0, out_ms()));
+			s.glow *= f;
+			s.yaw *= f;
+			s.pitch *= f;
+			s.tilt = s.tilt && (f > 0 || s.sheen >= 0);
+		}
+		return s;
+	}
+
+private:
+	Sample look(int64_t t) const
 	{
 		Sample s;
 		if (!up(t))
@@ -327,6 +436,10 @@ public:
 		s.take = take_at(t);
 		s.take_id = take_id_;
 		s.take_max = p_.take.max_pct;
+		s.over = fx_ == PUNCH    ? std::max(0.0, p_.punch.over - 1.0) / 2.0 + std::max(0.0, p_.punch.shake_pct) / 100.0
+			 : fx_ == BOUNCE ? std::max(0.0, p_.bounce.max_pct) / 200.0 + std::max(0.0, p_.bounce.lift_pct) / 100.0
+			 : fx_ == SQUASH ? std::max(0.0, p_.squash.amount) / 2.0
+					 : 0.0;
 		s.edge_gap = p_.slide.max_gap_pct / 100.0;
 		const uint32_t in = in_ms(), out = out_ms();
 		const int64_t out_start = end_ - (int64_t)out;
@@ -334,7 +447,7 @@ public:
 		const bool glows = fx_ == NEON || fx_ == RIM;
 		if (fx_ == TILT) {
 			s.tilt = true;
-			s.sheen = sheen_at(t, out_start);
+			s.sheen = sheen_at(t, quiet_pop_ == pop_ ? std::min(out_start, quiet_t_) : out_start);
 		}
 		if (out > 0 && t >= out_start) {
 			const int64_t eo = t - out_start;
@@ -422,9 +535,9 @@ public:
 			const Tilt &u = p_.tilt;
 			if (s.phase == 'i') {
 				s.sx = s.sy = s.level = in_size(e);
-				if (regrow_) { // grown back: no turn-in; what was left of the turn when it grew back settles
-					s.yaw = regrow_left(t) * regrow_yaw_;
-					s.pitch = regrow_left(t) * regrow_pitch_;
+				if (regrow_) { // grown back: no turn-in; the turn it had when it grew back blends into the sway
+					s.yaw = tilt_hold_yaw(t);
+					s.pitch = tilt_hold_pitch(t);
 				} else {
 					s.yaw = -u.yaw_deg * (1.0 - q) * (1.0 - q);
 					s.pitch = u.pitch_deg * (1.0 - q) * (1.0 - q);
@@ -442,6 +555,7 @@ public:
 		return s;
 	}
 
+public:
 	// Voice bounce: the smoothed voice share v (0..1) on a sample of a bounce pop that is up.
 	// Voice rim: the glow at v x the full glow, never under rim.min of it (v = 0 included: a quiet mic keeps a faint rim).
 	void apply_voice(Sample &s, double v) const
@@ -472,12 +586,14 @@ public:
 			pop_++;
 			fx_ = pick();
 			start_ = t;
+			phase0_ = t;
 			end_ = t + dur_ms;
 			return true;
 		}
 		const Sample s = at(t);
 		// D491 c review fix: the spotlight and the takeover stay with this pop; one fading out because the pop was about
-		// to end fades back in from where it is (a re-anchor of its fade-in), never a jump
+		// to end fades back in from where it is (a re-anchor of its fade-in), never a jump. D491 d: only one that is
+		// fading out (reanchor); the freeze never comes back (its way out was fixed when it started)
 		reanchor(spot_, t, p_.spot.in_ms, p_.spot.out_ms);
 		reanchor(take_, t, p_.take.in_ms, p_.take.out_ms);
 		end_ = std::max(end_, t + (int64_t)dur_ms);
@@ -530,49 +646,85 @@ private:
 		const double a_out = out ? ss((double)(fe - t) / out) : (t < fe ? 1.0 : 0.0);
 		return std::min(a_in, a_out);
 	}
-	bool begin(Accent &a, int64_t t, uint32_t cooldown_ms, int64_t stop_after)
+	// D491 d (M2): one that still shows on this pop (its cooldown is shorter than the pop) starts again from its level
+	// now, never from 0 (the dim or the takeover would snap away).
+	bool begin(Accent &a, int64_t t, uint32_t cooldown_ms, int64_t stop_after, uint32_t in, uint32_t out)
 	{
 		if (!up(t) || (a.have && t - a.start < (int64_t)cooldown_ms))
 			return false;
-		a = Accent{true, pop_, t, t, 0.0, stop_after >= kForever ? kForever : t + stop_after};
+		const double now = alpha(a, t, in, out);
+		a = Accent{true, pop_, t, t, now, stop_after >= kForever ? kForever : t + stop_after};
 		return true;
 	}
+	// D491 d (M1): only while the fade-out is the smaller term (the pop was about to end, or the accent's own stop
+	// passed): its fade-in restarts from that level. During the fade-in nothing changes, so repeated extends never
+	// slow the way in (before, each extend restarted the smoothstep and the entrance took 1-1.7 s).
 	void reanchor(Accent &a, int64_t t, uint32_t in, uint32_t out)
 	{
-		if (!a.have || a.pop != pop_ || t < a.t0)
+		if (!a.have || a.pop != pop_ || t < a.t0 || !up(t))
 			return;
-		a.a0 = alpha(a, t, in, out);
+		const double a_in = a.a0 + (1.0 - a.a0) * (in ? ss((double)(t - a.t0) / in) : 1.0);
+		const int64_t fe = std::min(end_, a.stop + (int64_t)out);
+		const double a_out = out ? ss((double)(fe - t) / out) : (t < fe ? 1.0 : 0.0);
+		if (!(a_out < a_in))
+			return;
+		a.a0 = a_out;
 		a.t0 = t;
+	}
+	void quit(Accent &a, int64_t t)
+	{
+		if (a.have && a.pop == pop_ && a.stop > t)
+			a.stop = t;
+	}
+	// freeze-zoom at t: the frozen frame shows from the first frame (opacity 1, the zoom comes up over inMs) and fades
+	// into the live picture on its way out while the zoom goes back
+	void freeze_look(Sample &s, int64_t t) const
+	{
+		const Accent &a = freeze_;
+		if (!a.have || a.pop != pop_ || !up(t) || t < a.t0)
+			return;
+		const Freeze &u = p_.freeze;
+		const double in = u.in_ms ? ss((double)(t - a.t0) / u.in_ms) : 1.0;
+		const int64_t fe = std::min(end_, a.stop + (int64_t)u.out_ms);
+		const double out = u.out_ms ? ss((double)(fe - t) / u.out_ms) : (t < fe ? 1.0 : 0.0);
+		s.freeze = out;
+		s.zoom_cx = std::clamp(u.cx, 0.0, 1.0);
+		s.zoom_cy = std::clamp(u.cy, 0.0, 1.0);
+		s.zoom = 1.0 + (std::clamp(u.zoom, 1.0, 2.0) - 1.0) * std::min(in, out);
 	}
 	// tilt: the sway while up (and what is left of the turn it had when it grew back from its out)
 	double regrow_left(int64_t t) const
 	{
 		return regrow_ ? 1.0 - ss((double)(t - regrow_t_) / std::max<double>(1.0, p_.tilt.in_ms)) : 0.0;
 	}
+	// D491 d (L6): the sway and the sheen run on the pop's own clock (phase0_, its first start), which a regrow never
+	// moves: the regrow blends from the turn it had into the sway where it is now, and a sheen on its way runs on.
 	double tilt_hold_yaw(int64_t t) const
 	{
 		const Tilt &u = p_.tilt;
-		const double eh = std::max<double>(0.0, (double)(t - start_ - (int64_t)u.in_ms));
+		const double eh = std::max<double>(0.0, (double)(t - phase0_ - (int64_t)u.in_ms));
 		const double sway = u.sway_ms ? u.sway_deg * std::sin(2.0 * 3.14159265358979323846 * eh / u.sway_ms) : 0.0;
-		return sway + regrow_left(t) * regrow_yaw_;
+		const double r = regrow_left(t);
+		return r * regrow_yaw_ + (1.0 - r) * sway;
 	}
 	double tilt_hold_pitch(int64_t t) const
 	{
 		const Tilt &u = p_.tilt;
-		const double eh = std::max<double>(0.0, (double)(t - start_ - (int64_t)u.in_ms));
+		const double eh = std::max<double>(0.0, (double)(t - phase0_ - (int64_t)u.in_ms));
 		const double sway = u.sway_ms ? 0.5 * u.pitch_deg * std::sin(2.0 * 3.14159265358979323846 * eh / (1.37 * u.sway_ms)) : 0.0;
-		return sway + regrow_left(t) * regrow_pitch_;
+		const double r = regrow_left(t);
+		return r * regrow_pitch_ + (1.0 - r) * sway;
 	}
 	// tilt: the sheen band's place across the card (-0.3 .. 1.3 while one sweeps), -1 none. Sweeps start in the hold, one
 	// every sheenEveryMs; one that started before the out runs to its end.
 	double sheen_at(int64_t t, int64_t out_start) const
 	{
 		const Tilt &u = p_.tilt;
-		const double eh = (double)(t - start_ - (int64_t)u.in_ms);
+		const double eh = (double)(t - phase0_ - (int64_t)u.in_ms);
 		if (eh < 0 || !u.sheen_ms || !u.sheen_every_ms || !(u.sheen > 0))
 			return -1;
 		const double k = std::floor(eh / u.sheen_every_ms);
-		if (start_ + (int64_t)u.in_ms + (int64_t)(k * u.sheen_every_ms) >= out_start)
+		if (phase0_ + (int64_t)u.in_ms + (int64_t)(k * u.sheen_every_ms) >= out_start)
 			return -1;
 		const double v = (eh - k * u.sheen_every_ms) / u.sheen_ms;
 		return v < 1.0 ? -0.3 + 1.6 * v : -1;
@@ -585,8 +737,11 @@ private:
 	int fx_ = GROW, last_ = -1;
 	bool have_ = false, regrow_ = false; // regrow_: this pop grew back from its out (no in-tilt, no in-squash)
 	int64_t start_ = 0, end_ = 0;
+	int64_t phase0_ = 0; // the pop's first start (a regrow moves start_, never this): the tilt's sway and sheen clock
 	uint64_t pop_ = 0, take_id_ = 0; // pop_: counts new pops (the spotlight and takeover belong to one)
-	Accent spot_, take_;
+	Accent spot_, take_, freeze_;
+	uint64_t quiet_pop_ = 0; // quiet(): the pop whose effect was switched off, from quiet_t_
+	int64_t quiet_t_ = 0;
 	int64_t regrow_t_ = 0;
 	double regrow_yaw_ = 0, regrow_pitch_ = 0;
 
