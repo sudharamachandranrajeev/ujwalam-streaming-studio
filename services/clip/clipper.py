@@ -358,6 +358,24 @@ def _dml_available():
         return False
 
 
+def total_frames_of(info, st):
+    return int(info["duration"] * float(st["fps"])) + 1
+
+
+def _detect_done(out, pass_key, dp):
+    """D502 review: True when out holds a finished detector pass with this pass key (summary + hits, no checkpoint of
+    a pass cut short)."""
+    summ = os.path.join(out, dp.SUMMARY)
+    if not (os.path.isfile(summ) and os.path.isfile(os.path.join(out, dp.HITS))):
+        return False
+    if os.path.exists(os.path.join(out, dp.CHECKPOINT)):
+        return False
+    try:
+        return load_json(summ).get("passKey") == pass_key
+    except (ClipError, OSError, ValueError, AttributeError):
+        return False
+
+
 def cmd_detect(a):
     """Post-stream detector pass over the H recording -> DIR/detector-hits.jsonl + DIR/detector-pass.json."""
     import detector_pass as dp  # needs the OCR venv (numpy, cv2, rapidocr) only from here on
@@ -375,11 +393,18 @@ def cmd_detect(a):
     except ValueError as e:
         raise ClipError(f"--project: {e}")
     print(f"detect: layout {lsrc}, game {layout['game']}, visible {layout['visible']}")
+    # D502 review: a finished pass of the same recording, settings, pack, names and layout is kept (a job run again
+    # after a stall, or resumed after a pause past its detect step, never reads the whole recording again)
+    pass_key = dp._sha(dp.checkpoint_key(a.recording, dp.g1_scan.visible_box(layout), st, pack, names, layout, None, None))
+    if _detect_done(a.out, pass_key, dp):
+        print("detect: kept from the earlier run (same recording, settings and game pack)")
+        progress_line("detect", total_frames_of(info, st), total_frames_of(info, st), "kept from the earlier run")
+        return 0
     gpu = _dml_available()
     if gpu:  # OCR on the GPU (D227): only when this Python has onnxruntime-directml (.venv-gpu)
         import g1_scan
         g1_scan.set_ocr_params({"EngineConfig.onnxruntime.use_dml": True})
-    total = int(info["duration"] * float(st["fps"])) + 1
+    total = total_frames_of(info, st)
     if not os.path.exists(os.path.join(a.out, dp.CHECKPOINT)):  # a resumed pass starts its lines at its own count
         progress_line("detect", 0, total, "reading the game screen")
     with dp.HeavyJobLock():
@@ -397,6 +422,7 @@ def cmd_detect(a):
         "profileNames": len(names) if have_profile else 0,
         "detectorStatus": {d["id"]: d.get("status") for d in pack["detectors"]},
         "threads": a.threads, "ocr": "gpu-directml" if gpu else "cpu", **summ,
+        "passKey": pass_key,  # D502 review: _detect_done
     }
     write_json_atomic(os.path.join(a.out, dp.SUMMARY), doc)
     print(f"detect: {summ['hits']} hit(s), {summ['signalHits']} with signal, from {summ['ocrFrames']} OCR frames "

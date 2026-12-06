@@ -133,6 +133,40 @@ class RenderJobTests(unittest.TestCase):
         self.assertEqual(([c[0] for c in self.calls], enc), ([clipper.CPU_ENCODER], clipper.CPU_ENCODER))
 
 
+class DetectKeptTests(unittest.TestCase):
+    """D502 review 1: a job run again after a stall (or resumed past its detect step) keeps a finished detector pass of
+    the same key; a pass cut short (checkpoint left, no summary) or of another key is run again."""
+
+    def test_a_finished_pass_of_the_same_key_is_kept(self):
+        import types  # noqa: PLC0415
+        dp = types.SimpleNamespace(SUMMARY="detector-pass.json", HITS="detector-hits.jsonl", CHECKPOINT="detect.ckpt")
+        d = tempfile.mkdtemp(prefix="ujw-det-")
+        try:
+            self.assertFalse(clipper._detect_done(d, "k1", dp), "nothing there")
+            with open(os.path.join(d, dp.HITS), "w") as f:
+                f.write("")
+            with open(os.path.join(d, dp.SUMMARY), "w") as f:
+                json.dump({"passKey": "k1"}, f)
+            self.assertTrue(clipper._detect_done(d, "k1", dp))
+            self.assertFalse(clipper._detect_done(d, "k2", dp), "another recording, pack or settings: run again")
+            open(os.path.join(d, dp.CHECKPOINT), "w").close()
+            self.assertFalse(clipper._detect_done(d, "k1", dp), "a pass cut short: run again (it resumes)")
+            os.remove(os.path.join(d, dp.CHECKPOINT))
+            with open(os.path.join(d, dp.SUMMARY), "w") as f:
+                json.dump({}, f)
+            self.assertFalse(clipper._detect_done(d, "k1", dp), "a summary from before the key: run again")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_safe_path_keeps_the_resume_key(self):
+        """The montage reel key names the requested encoder; the safe path never changes it (the argv is the same)."""
+        os.environ[cc.SAFE_PATH_ENV] = "1"
+        try:
+            k1 = clipper._row_key({"id": "M01", "plan": {}}, None, "h264_nvenc", {"w": 1}, None, None)
+        finally:
+            del os.environ[cc.SAFE_PATH_ENV]
+        self.assertEqual(k1, clipper._row_key({"id": "M01", "plan": {}}, None, "h264_nvenc", {"w": 1}, None, None))
+
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class FfmpegProgressTests(unittest.TestCase):
     """D502: run_tool(progress=...) turns ffmpeg's -progress file into seconds-of-output progress lines."""

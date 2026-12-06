@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, SAFE_ENCODER, SAFE_THREADS, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { cleanupPlan } from '../services/studio-ui/recording-cleanup.mjs';
 
@@ -559,39 +559,93 @@ test('D502 watchdog: a silent measured step is ended and run again on the safe p
     writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
     const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn, killTreeFn, now: s.now, watchdog });
     rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    // the studio feeds a status about every second; the test steps 10 s at a time (a longer jump is sleep, review 2)
+    const run = async (ms) => { for (let left = ms; left > 0; left -= 10_000) { s.advance(Math.min(10_000, left)); rc.feed(s.S('stopped')); } await tick(); await tick(); };
     const first = s.spawned[0];
     assert.ok(first.argv.includes('h264_nvenc') && !first.o.env.UJWALAM_SAFE_PATH, 'a normal run first');
     // a hold is never a stall: 30 min held for a full-screen game
     first.c.stderr.write('ujwalam-pace {"pace":"hold-fullscreen"}\n'); await tick();
-    s.advance(30 * 60_000); rc.feed(s.S('stopped')); await tick();
+    await run(30 * 60_000);
     assert.equal(killed.length, 0, 'held: not a stall');
     first.c.stderr.write('ujwalam-pace {"pace":"balanced"}\n'); await tick(); // the hold ends (clip_common: a pace line per change)
     // progress, then two lines 2 min apart: the limit is max(10 min, 3 x 2 min) = 10 min
     first.c.stderr.write('ujwalam-progress {"stage":"detect","done":100,"total":1000}\n'); await tick();
-    s.advance(2 * 60_000);
+    await run(2 * 60_000);
     first.c.stderr.write('ujwalam-progress {"stage":"detect","done":200,"total":1000}\n'); await tick();
-    s.advance(9 * 60_000); rc.feed(s.S('stopped')); await tick();
+    await run(9 * 60_000);
     assert.equal(killed.length, 0, '9 min of silence: under the 10 min limit');
-    s.advance(2 * 60_000); rc.feed(s.S('stopped')); await tick(); await tick();
+    await run(2 * 60_000);
     assert.equal(killed.length, 1, '11 min of silence: ended');
-    assert.ok(s.lines.some((l) => /no progress for 11 min in "Reading the game screen".*starting it again on the safe path/.test(l)), s.lines.join('\n'));
+    assert.ok(s.lines.some((l) => /no progress for 10 min in "Reading the game screen".*starting it again on the safe path/.test(l)), s.lines.join('\n'));
     rc.feed(s.S('stopped')); await tick();
     assert.equal(s.spawned.length, 2, 'started again');
     const second = s.spawned[1];
-    assert.equal(second.argv[second.argv.indexOf('--encoder') + 1], SAFE_ENCODER);
-    assert.ok(Number(second.argv[second.argv.indexOf('--threads') + 1]) <= SAFE_THREADS);
+    assert.deepEqual(second.argv, first.argv, 'the same argv: the resume keys still match the finished rows (D502 review 1)');
     assert.equal(second.o.env.UJWALAM_SAFE_PATH, '1', 'the decode side: no GPU decoder');
-    assert.match(task().note, /^Recovered: No progress for 11 min while reading the game screen; started again the safe way/);
+    assert.match(task().note, /^Recovered: No progress for 10 min while reading the game screen; started again the safe way/);
     const gaps = JSON.parse(readFileSync(path.join(s.dataDir, 'clips', 'progress-gaps.json'), 'utf8'));
-    assert.equal(gaps['full:detect'], 2 * 60_000, 'the slowest gap is kept for the next session');
+    assert.deepEqual(gaps['full:detect'], [2 * 60_000], 'the slowest gap of the run is kept for the next session (one entry per run)');
     // the second stall on the safe path ends the job with a plain reason
-    s.advance(11 * 60_000); rc.feed(s.S('stopped')); await tick(); await tick();
+    await run(11 * 60_000);
     assert.equal(killed.length, 2);
     assert.equal(task().state, 'failed');
-    assert.match(task().note, /^Stopped: no progress for 11 min while reading the game screen, also on the safe path\. Finished clips are kept\./);
+    assert.match(task().note, /^Stopped: no progress for 10 min while reading the game screen, also on the safe path\. Finished clips are kept\./);
     assert.equal(s.spawned.length, 2, 'not started a third time');
-    rc.feed(s.S('stopped')); await tick();
+    await run(10_000);
     assert.equal(s.spawned.length, 2, 'not started a third time on the next tick either');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+// D502 review: a running job for the watchdog tests (status fed every 10 s by run(ms))
+async function watchdogRig(extra = {}) {
+  const s = setup();
+  const { PassThrough } = await import('node:stream');
+  const spawnFn = (exe, argv, o) => { const c = new EventEmitter(); c.stderr = new PassThrough(); c.kill = () => {}; s.spawned.push({ exe, argv, o, c }); return c; };
+  const killed = [];
+  const exitCode = { v: 1 };
+  const killTreeFn = (c) => { killed.push(c); setImmediate(() => c.emit('exit', exitCode.v)); };
+  writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+  const watchdog = { floorMs: 10 * 60_000, gapFactor: 3, maxGapMs: 2 * 3600_000 };
+  const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn, killTreeFn, now: s.now, watchdog, ...extra });
+  const run = async (ms) => { for (let left = ms; left > 0; left -= 10_000) { s.advance(Math.min(10_000, left)); rc.feed(s.S('stopped')); } await tick(); await tick(); };
+  const line = async (i, l) => { s.spawned[i].c.stderr.write(`${l}\n`); await tick(); };
+  return { s, rc, run, line, killed, exitCode };
+}
+
+test('D502 review 2: the laptop asleep is not silence; a gap across the sleep is not kept; gaps of old runs fall out', async () => {
+  const { s, rc, run, line, killed } = await watchdogRig();
+  try {
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    await line(0, 'ujwalam-progress {"stage":"detect","done":1,"total":9}');
+    await run(5 * 60_000);
+    s.advance(60 * 60_000); // asleep for an hour: no status ticks
+    await run(10_000);
+    assert.equal(killed.length, 0, 'the hour asleep is not counted');
+    await line(0, 'ujwalam-progress {"stage":"detect","done":2,"total":9}');
+    await run(9 * 60_000);
+    assert.equal(killed.length, 0, 'counted from the wake-up');
+    s.spawned[0].c.emit('exit', 0); await tick();
+    const gf = path.join(s.dataDir, 'clips', 'progress-gaps.json');
+    assert.equal(existsSync(gf) ? JSON.parse(readFileSync(gf, 'utf8'))['full:detect'] : undefined, undefined, 'the gap across the sleep is not kept');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+  // old runs fall out: the last 10 runs are kept, an older huge gap is gone
+  let g = { 'full:detect': [3_600_000] };
+  for (let i = 0; i < GAP_RUNS; i++) g = mergeGaps(g, { 'full:detect': 60_000 + i });
+  assert.equal(g['full:detect'].length, GAP_RUNS);
+  assert.equal(Math.max(...g['full:detect']), 60_000 + GAP_RUNS - 1, 'the one slow night is gone after 10 runs');
+});
+test('D502 review 7: a job that ends by itself (exit 0) right after its stall kill counts as done, not as a stall', async () => {
+  const { s, rc, run, line, killed, exitCode } = await watchdogRig();
+  const task = () => readTask(s.dataDir, 'clip-practice-h-1');
+  try {
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    await line(0, 'ujwalam-progress {"stage":"detect","done":1,"total":9}');
+    exitCode.v = 0;
+    await run(11 * 60_000);
+    assert.equal(killed.length, 1);
+    assert.equal(task().state, 'done');
+    assert.doesNotMatch(String(task().note), /Recovered|Stopped/);
+    assert.equal(s.spawned.length, 1);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 

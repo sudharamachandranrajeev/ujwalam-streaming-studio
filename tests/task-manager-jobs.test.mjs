@@ -752,3 +752,50 @@ test('D502 stale: list() ends a running clip task of a dead launcher; a new laun
     rc.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
+
+// ---- D502 review (2026-12-06) ----
+const WD = { floorMs: 10 * 60_000, gapFactor: 3, maxGapMs: 2 * 3600_000 };
+const runFor = async (s, rc, ms) => { for (let left = ms; left > 0; left -= 10_000) { s.advance(Math.min(10_000, left)); rc.feed(s.S('stopped')); } await tick(); await tick(); };
+
+test('D502 review 6: a pause asked of a stuck job (no safe point) parks it as paused once the stall limit passes', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    const rc = s.make({ watchdog: WD });
+    s.record(rc, s.files(1));
+    assert.equal(s.spawned.length, 1);
+    s.spawned[0].c.stderr.write('ujwalam-progress {"stage":"detect","done":1,"total":9}\n'); await tick();
+    s.ctl('clip-game-h-1', 'pause'); rc.feed(s.S('stopped'));
+    await runFor(s, rc, 5 * 60_000);
+    s.spawned[0].c.stderr.write('ujwalam-progress {"stage":"detect","done":2,"total":9}\n'); await tick(); // still working, no safe point
+    s.advance(1000); // (a 5 min gap sets a 15 min limit: the pause waits that long, then no longer)
+    await runFor(s, rc, 4 * 60_000);
+    await runFor(s, rc, 6 * 60_000);
+    assert.equal(s.killed.length, 1, 'ended for the pause after the 10 min limit: ' + s.lines.join(' | '));
+    assert.ok(s.lines.some((l) => /no safe point for 15 min after the pause was asked for; pausing it now/.test(l)), s.lines.join('\n'));
+    await runFor(s, rc, 30_000);
+    assert.equal(s.task('clip-game-h-1').paused, true, 'parked as paused');
+    assert.equal(s.spawned.length, 1, 'not started again');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 review 8: the BeatDrop render step after a recovered moment finder starts without the safe path', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    writeFileSync(path.join(s.root, 'services', 'clip', 'moments.py'), '');
+    const h = s.files(1);
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ queued: [{ type: 'beatdrop', kind: 'practice', name: 'game-h-1', jobId: '0000000b', h, safePath: true, recovered: 'No progress for 11 min', continuation: true }] }));
+    const rc = s.make({ watchdog: WD, beatdropFlag: () => true });
+    await runFor(s, rc, 20_000);
+    assert.equal(s.spawned.length, 1, 'the moment finder runs');
+    assert.equal(s.spawned[0].o.env.UJWALAM_SAFE_PATH, '1', 'still on the safe path');
+    s.spawned[0].c.emit('exit', 0);
+    await runFor(s, rc, 20_000);
+    assert.equal(s.spawned.length, 2, 'the render step runs next');
+    assert.equal(s.spawned[1].o.env.UJWALAM_SAFE_PATH, undefined, 'the render starts fresh');
+    const st = s.status();
+    assert.equal(JSON.stringify(st).includes('"recovered"'), false, 'no recovery note carried over');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});

@@ -255,14 +255,14 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
         argv.push('--piece', String(job.piece));
       }
     }
-    return { spec: { exe: t.py, argv: safeArgv(argv, job), out, folder: outRoot }, reason: null };
+    return { spec: { exe: t.py, argv, out, folder: outRoot }, reason: null };
   }
   if (job.type === 'long') {
     // D406: the long highlights video of the H recording, its own job after the clip job, in the same run folder (the
     // clip job's detector hits are reused). H only; the clipper checks the flag itself and writes <out>/long/long.json.
     if (typeof job.h !== 'string' || !job.h || !exists(job.h)) return { spec: null, reason: 'the stream recording is missing' };
     argv.push('long', '--threads', speedThreads(dataDir), '--encoder', 'h264_nvenc', '--recording', job.h, ...projOf(), '--publish', outRoot, '--out', out);
-    return { spec: { exe: t.py, argv: safeArgv(argv, job), out, folder: outRoot }, reason: null };
+    return { spec: { exe: t.py, argv, out, folder: outRoot }, reason: null };
   }
   // The recording is the H canvas, not clean game footage: the project's game layer tells the detectors where the game
   // is (D235). Without it they scan the full frame and the end-screen boxes (top 3, mode) fall in the wrong place.
@@ -290,15 +290,7 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
     if (exists(db)) argv.push('--chat-db', db);
     argv.push('--publish', outRoot, '--out', out);
   }
-  return { spec: { exe: t.py, argv: safeArgv(argv, job), out, folder: outRoot }, reason: null };
-}
-/** D502 watchdog: the retry after a stall runs on the safe path: the processor encoder and at most 2 threads (the
- *  decode side is UJWALAM_SAFE_PATH=1 in the child's environment: frame_reader skips the GPU decoder). */
-export const SAFE_ENCODER = 'libopenh264';
-export const SAFE_THREADS = 2;
-function safeArgv(argv, job) {
-  if (!job?.safePath) return argv;
-  return argv.map((a, i) => (argv[i - 1] === '--encoder' ? SAFE_ENCODER : argv[i - 1] === '--threads' ? String(Math.min(SAFE_THREADS, Number(a) || SAFE_THREADS)) : a));
+  return { spec: { exe: t.py, argv, out, folder: outRoot }, reason: null };
 }
 
 /** BD7b: the run folder has detector hits (the full clip job's detect step wrote any). */
@@ -464,6 +456,13 @@ export function parseProgress(line) {
   return { stage: j.stage, done, total, note: note || null, ...(PROGRESS_UNITS.includes(j.unit) ? { unit: j.unit } : {}) };
 }
 
+/** D502 watchdog: the slowest progress gaps of the last \keep\ runs per `<job type>:<stage>` (old runs fall out). */
+export const GAP_RUNS = 10;
+export function mergeGaps(gaps, run, keep = GAP_RUNS) {
+  const out = { ...gaps };
+  for (const [k, ms] of Object.entries(run ?? {})) if (Number.isFinite(ms) && ms > 0) out[k] = [...(out[k] ?? []), ms].slice(-keep);
+  return out;
+}
 /** D502: a clip maker `ujwalam-warn {"code","reason"}` line (a backup method was used) -> { code, reason } or null. */
 const WARN_RE = /^ujwalam-warn\s+(\{.*\})\s*$/;
 export function parseWarn(line) {
@@ -667,38 +666,72 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   const OWNER = { pid: process.pid, startMs: createdAt };
   let makerVerCache = null;
   const makerVer = () => (makerVerCache ??= clipMakerVersion(clipRoot));
-  // D502 stall watchdog: the slowest gap between two progress lines per "<job type>:<stage>", kept across sessions
-  // (<dataDir>/clips/progress-gaps.json), sets each step's stall limit (tasks.mjs stallLimitMs).
+  // D502 stall watchdog: the slowest gap between two progress lines per "<job type>:<stage>" of each of the last
+  // GAP_RUNS runs (<dataDir>/clips/progress-gaps.json; old runs fall out, so one slow night does not raise the limit
+  // for ever) sets each step's stall limit (tasks.mjs stallLimitMs). A run's gaps are kept when it ends.
   const gapsFile = path.join(dataDir, 'clips', 'progress-gaps.json');
-  let gaps = (() => { try { const j = JSON.parse(readFileSync(gapsFile, 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } })();
-  const noteGap = (key, ms) => {
-    if (!watchdog || !(ms > (gaps[key] ?? 0))) return;
-    gaps = { ...gaps, [key]: Math.min(watchdog.maxGapMs, Math.round(ms)) };
+  let gaps = (() => {
+    try {
+      const j = JSON.parse(readFileSync(gapsFile, 'utf8'));
+      if (!j || typeof j !== 'object' || Array.isArray(j)) return {};
+      // older files kept one number per key
+      return Object.fromEntries(Object.entries(j).map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).filter((x) => Number.isFinite(x) && x > 0).slice(-GAP_RUNS)]));
+    } catch { return {}; }
+  })();
+  const noteGap = (job, key, ms) => { if (watchdog && ms > ((job.runGaps ??= {})[key] ?? 0)) job.runGaps[key] = Math.min(watchdog.maxGapMs, Math.round(ms)); };
+  const keepGaps = (job) => {
+    const run = job?.runGaps; if (job) delete job.runGaps;
+    if (!watchdog || !run || !Object.keys(run).length) return;
+    gaps = mergeGaps(gaps, run, GAP_RUNS);
     try { mkdirSync(path.dirname(gapsFile), { recursive: true }); writeFileSync(`${gapsFile}.tmp`, JSON.stringify(gaps)); renameSync(`${gapsFile}.tmp`, gapsFile); } catch { /* kept in memory */ }
   };
+  const slowestGap = (j, key) => Math.max(0, ...(gaps[key] ?? []), j.runGaps?.[key] ?? 0);
+  // D502 review 2: the laptop asleep (or the studio frozen) is not silence: a jump between two status ticks restarts
+  // the silence count and the gap across it is never kept
+  const TICK_JUMP_MS = 30_000;
+  let lastTickAt = null;
+  const tickClock = () => {
+    const t = now(); const jumped = lastTickAt !== null && t - lastTickAt > TICK_JUMP_MS; lastTickAt = t;
+    if (!jumped || !current) return;
+    if (current.progressAt) current.progressAt = t; else if (current.activeAt) current.activeAt = t;
+    current.lastStage = null; // the next progress line starts a new gap
+    if (current.pauseAt && current.pauseAskedAt) current.pauseAskedAt = t;
+  };
   const HELD_PACE = /^(hold|paused)/;
-  /** The running job's stall: { silentMs, limitMs, stage, words } when it is past its limit, else null. Holds (live,
-   *  Paused, full-screen game, presentation, battery), a pause or stop in flight and unmeasured steps are never stalls. */
+  /** The running job's stall: { silentMs, limitMs, stage, words, pause } when it is past its limit, else null. Holds
+   *  (live, Paused, full-screen game, presentation, battery), a stop in flight and unmeasured steps are never stalls. A
+   *  pause asked for that did not reach a safe point within the limit is one (pause: true; D502 review 6). */
   const stallNow = () => {
     const j = current;
-    if (!watchdog || !child || !j || j.pausedForLive || j.pausing || j.pauseAt || j.stopReq || j.stallKill || HELD_PACE.test(String(j.pace ?? ''))) return null;
+    if (!watchdog || !child || !j || j.pausedForLive || j.pausing || j.stopReq || j.stallKill || HELD_PACE.test(String(j.pace ?? ''))) return null;
     const stage = progress?.stage ?? jobStages(j)[0];
     const words = stageWords(stage, j);
+    const limitMs = stallLimitMs(watchdog, slowestGap(j, `${j.type ?? 'full'}:${stage}`));
+    if (j.pauseAt) {
+      const since = now() - (j.pauseAskedAt ?? now());
+      return since >= limitMs ? { silentMs: since, limitMs, stage, words, pause: true } : null;
+    }
     if (words.measured === false) return null;
     const ref = j.progressAt ?? j.activeAt;
     if (!Number.isFinite(ref)) return null;
-    const silentMs = now() - ref; const limitMs = stallLimitMs(watchdog, gaps[`${j.type ?? 'full'}:${stage}`]);
+    const silentMs = now() - ref;
     return silentMs >= limitMs ? { silentMs, limitMs, stage, words } : null;
   };
   const watchdogTick = () => {
+    tickClock();
     const s = stallNow();
     if (!s) return;
     const mins = Math.round(s.silentMs / 60_000);
+    if (s.pause) {
+      // the pause asked for never met a safe point: the job is ended now and parked as paused (its finished work stays)
+      current.pausing = true;
+      log(`clips: ${current.name}: no safe point for ${mins} min after the pause was asked for; pausing it now`);
+      killTreeFn(child); return;
+    }
     current.stallKill = { ...s, mins };
     log(`clips: ${current.name}: no progress for ${mins} min in "${s.words.stageText ?? s.stage}" (limit ${Math.round(s.limitMs / 60_000)} min); ending it${current.safePath ? ' (second stall)' : ' and starting it again on the safe path'}`);
     killTreeFn(child);
-  };
-  const logTail = (f) => { try { const b = readFileSync(f); return b.subarray(Math.max(0, b.length - 16384)).toString('utf8'); } catch { return ''; } };
+  };  const logTail = (f) => { try { const b = readFileSync(f); return b.subarray(Math.max(0, b.length - 16384)).toString('utf8'); } catch { return ''; } };
   // A run cut short by closing Ujwalam (or queued, or still to be answered) comes back at the next start.
   const stoppedAtClose = []; // stopped by the user just before the close: their tasks say so below
   const pendingAtStart = listTaskControls(dataDir).reqs; // in the order asked
@@ -1012,7 +1045,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         if (pc) { job.pace = pc; job.paceNote = parsePaceNote(line); job.progressAt = now(); if (writeOk) writeTasks(); continue; } // held: never called stuck
         if (p) {
           // D502: the slowest gap between two progress lines of one step, per job type (the watchdog's limit)
-          if (job.progressAt && job.lastStage === p.stage) noteGap(`${job.type ?? 'full'}:${p.stage}`, now() - job.progressAt);
+          if (job.progressAt && job.lastStage === p.stage) noteGap(job, `${job.type ?? 'full'}:${p.stage}`, now() - job.progressAt);
           job.lastStage = p.stage;
           progress = p; job.progressAt = now();
           pushLogEvent(job.logEvents ??= [], { type: 'progress', stage: p.stage, done: p.done, total: p.total });
@@ -1036,15 +1069,20 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       const done = current; child = null; current = null;
       const drop = () => { const i = queue.indexOf(done); if (i >= 0) queue.splice(i, 1); };
       delete done.partsSeen;
+      keepGaps(done); // D502: this run's slowest gaps join the last runs'
+      // D502 review 7: a stall kill counts only when the job did not end by itself (exit 0 = done) and nothing else
+      // (stream, pause, stop) ended it; the mark never outlives this exit
+      const stall = done.stallKill && code !== 0 && !done.pausedForLive && !done.pausing && !done.stopReq ? done.stallKill : null;
+      delete done.stallKill;
       if (done.stopReq) { delete done.pausedForLive; delete done.pausing; drop(); progress = null; pushLogEvent(done.logEvents ??= [], { type: 'end', code: 'stopped' }); finishTask(done, false, 'Stopped by you'); log(`clips: ${done.name} stopped by you`); write(); dispatch(); return; }
-      if (done.stallKill && !done.pausedForLive && !done.pausing) {
+      if (stall) {
         // D502 watchdog: the first stall runs the job again on the safe path (finished work stays in its run folder:
         // kept reels, cached analysis); a second stall ends it with a plain reason, keeping every finished file.
-        const st = done.stallKill; delete done.stallKill; progress = null;
+        const st = stall; progress = null;
         const what = st.words.stageText ?? 'this step';
         if (!done.safePath) {
           done.safePath = true; done.continuation = true;
-          done.recovered = `No progress for ${st.mins} min while ${what.toLowerCase()}; started again the safe way (processor instead of graphics card, fewer threads). Finished work is kept.`;
+          done.recovered = `No progress for ${st.mins} min while ${what.toLowerCase()}; started again the safe way (the processor instead of the graphics card). Finished work is kept.`;
           pushLogEvent(done.logEvents ??= [], { type: 'end', code: 'failed' });
           log(`clips: ${done.name}: running again on the safe path after the stall`);
           write(); dispatch(); return;
@@ -1093,7 +1131,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         if (done.step === undefined || done.step === 'moments') {
           if (code === 0) {
             try { mkdirSync(spec.out, { recursive: true }); writeFileSync(path.join(spec.out, 'beatdrop-source.json'), JSON.stringify({ h: done.h, v: done.v ?? null })); } catch { /* retakes then say the source is unknown */ }
-            queue.unshift({ ...done, step: 'render' });
+            // D502 review 8: the render step starts fresh: no safe path, recovery note or stall mark of the moment finder
+            const { safePath: _sp, recovered: _rc, stallKill: _sk, ...next } = done;
+            queue.unshift({ ...next, step: 'render' });
             log(`clips: moments found in ${done.name}; making its BeatDrop montage next`);
           } else { log(`clips: BeatDrop moments of ${done.name} failed (exit ${code}); see ${logFile}`); finishTask(done, false, `The BeatDrop moments could not be found. ${failNote}`); }
           write(); dispatch(); return;
@@ -1239,7 +1279,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         }
       } else if (r.op === 'pause') {
         if (!pauseInfo(j).pausable) { log(`clips: ${j.name} cannot be paused: ${pauseInfo(j).reason}`); continue; }
-        if (j === current && child) j.pauseAt = true; else j.paused = true;
+        if (j === current && child) { j.pauseAt = true; j.pauseAskedAt = now(); } else j.paused = true; // D502 review 6: when it was asked
       } else if (r.op === 'resume') {
         delete j.paused; delete j.awaitStart; delete j.pauseAt; j.userStarted = true;
       }

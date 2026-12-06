@@ -112,3 +112,14 @@ test('the contract check fails on a command line the clipper cannot read (it is 
   assert.deepEqual(res.map((r) => r.ok), [false, false, false]);
   assert.match(String(res[0].error), /threads/);
 });
+
+test('D502 review 12: the safe-path retry builds the same argv as the normal run, for every job type (the resume keys name the requested encoder)', () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'argv-contract-'));
+  try {
+    for (const [what, job] of jobs()) {
+      const a = clipRunSpec({ clipRoot: CLIP_ROOT, dataDir, job, exists: () => true, saves: path.join(os.tmpdir(), 'saves'), project: PROJECT });
+      const b = clipRunSpec({ clipRoot: CLIP_ROOT, dataDir, job: { ...job, safePath: true, recovered: 'x' }, exists: () => true, saves: path.join(os.tmpdir(), 'saves'), project: PROJECT });
+      assert.deepEqual(b.spec.argv, a.spec.argv, `${what}: the safe path changes only the environment (UJWALAM_SAFE_PATH)`);
+    }
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});

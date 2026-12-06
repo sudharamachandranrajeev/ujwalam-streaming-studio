@@ -330,7 +330,8 @@ def safepoint_line(stage, done):
           flush=True)
 
 
-# D502: the job watchdog's retry after a stall (the studio sets it): CPU decode, CPU encoder, fewer threads
+# D502: the job watchdog's retry after a stall (the studio sets it): CPU decode, CPU encoder. The argv stays the same,
+# so the resume keys (which name the requested encoder) still match the finished rows.
 SAFE_PATH_ENV = "UJWALAM_SAFE_PATH"
 # D502: what a progress count counts when it is not the stage's usual unit (the studio's allowlist, record-clips.mjs)
 PROGRESS_UNITS = ("frame", "clip", "reel", "second", "file", "match", "step", "part")
