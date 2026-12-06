@@ -905,15 +905,18 @@ def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, pa
     """D476: one BeatDrop cut rendered with its smooth slow-motion spans; a render that fails with them (not stopped
     for air) is made once more with repeated frames, as before, and res[rec_key] says why. -> CompletedProcess."""
     import clip_slowmo as slowmo  # noqa: PLC0415
-    from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    from clip_common import STOPPED_RC, run_tool, warn_line  # noqa: PLC0415
     for sm in ([spans, None] if spans else [None]):
         argv = graph_from_file(render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, part_name,
                                            smooth=sm, **kw), wd)
         res[argv_key] = argv
-        r = run_tool(argv, cwd=wd, watch=part_name, stall_sec=300, stop=on, poll_sec=poll_sec)
+        # D502: seconds of the cut made, as a progress line every 2 s (the task showed nothing for a whole render)
+        r = run_tool(argv, cwd=wd, watch=part_name, stall_sec=300, stop=on, poll_sec=poll_sec,
+                     progress={"stage": "montage", "total": float(pl["total"]), "note": "making the BeatDrop montage"})
         if r.returncode in (0, STOPPED_RC) or not sm:
             return r
         print("beatdrop: the render with smooth slow motion failed; made again with frames repeated", file=sys.stderr)
+        warn_line("smooth-slowmo", "smooth slow motion did not render, so the slowed parts repeat frames")  # D502
         res[rec_key] = slowmo.smooth_failed(res.get(rec_key), r.stderr or "")
         _drop(os.path.join(wd, part_name))
     return r

@@ -311,7 +311,8 @@ PROGRESS_PREFIX = "ujwalam-progress "
 # its silence; services/studio-ui/record-clips.mjs STAGE_TEXT, 2026-11-10). The kill montage step writes one line per
 # reel (done = reels finished, total = reels planned) since 2026-12-06 and is measured (a BeatDrop montage is one
 # reel: unmeasured).
-PROGRESS_STAGES = ("detect", "candidates", "render", "validate", "review", "gate", "publish", "montage", "long")  # long: D406
+PROGRESS_STAGES = ("detect", "candidates", "render", "validate", "review", "gate", "publish", "montage", "long",
+                   "moments")  # long: D406; moments: the BeatDrop moment finder (moments.py, D502)
 
 
 SAFEPOINT_PREFIX = "ujwalam-safepoint "
@@ -329,14 +330,43 @@ def safepoint_line(stage, done):
           flush=True)
 
 
-def progress_line(stage, done, total, note=""):
+# D502: the job watchdog's retry after a stall (the studio sets it): CPU decode, CPU encoder, fewer threads
+SAFE_PATH_ENV = "UJWALAM_SAFE_PATH"
+# D502: what a progress count counts when it is not the stage's usual unit (the studio's allowlist, record-clips.mjs)
+PROGRESS_UNITS = ("frame", "clip", "reel", "second", "file", "match", "step", "part")
+
+
+def safe_path():
+    """True in the watchdog's retry run (UJWALAM_SAFE_PATH=1): GPU decode and encode are not used."""
+    return os.environ.get(SAFE_PATH_ENV) == "1"
+
+
+def progress_line(stage, done, total, note="", unit=None):
     """One progress line for the UI (contract shared with the studio): on stderr,
-    ujwalam-progress {"stage":"<stage>","done":<int>,"total":<int>,"note":"<short plain text, no names>"}"""
+    ujwalam-progress {"stage":"<stage>","done":<int>,"total":<int>,"note":"<short plain text, no names>"[,"unit":"<unit>"]}
+    unit (D502): what done/total count when it is not the stage's usual unit (e.g. seconds of one reel)."""
     if stage not in PROGRESS_STAGES:
         raise ValueError(f"unknown progress stage {stage}")
+    if unit is not None and unit not in PROGRESS_UNITS:
+        raise ValueError(f"unknown progress unit {unit}")
     note = " ".join(str(note or "").split())[:120]
-    line = PROGRESS_PREFIX + json.dumps({"stage": stage, "done": int(done), "total": int(total), "note": note},
-                                        separators=(",", ":"), ensure_ascii=True)
+    row = {"stage": stage, "done": int(done), "total": int(total), "note": note}
+    if unit:
+        row["unit"] = unit
+    line = PROGRESS_PREFIX + json.dumps(row, separators=(",", ":"), ensure_ascii=True)
+    print(line, file=sys.stderr, flush=True)
+    return line
+
+
+WARN_PREFIX = "ujwalam-warn "
+
+
+def warn_line(code, reason):
+    """D502: a backup method was used (CPU encoder after the GPU one failed, repeated frames after smooth slow motion
+    failed, ...). Never silent: one line on stderr the studio shows on the task ("Made with the slower backup method:
+    <reason>"). ujwalam-warn {"code":"<id>","reason":"<short plain text, no names or paths>"}"""
+    reason = " ".join(str(reason or "").split())[:140]
+    line = WARN_PREFIX + json.dumps({"code": str(code)[:32], "reason": reason}, separators=(",", ":"), ensure_ascii=True)
     print(line, file=sys.stderr, flush=True)
     return line
 
@@ -779,11 +809,42 @@ def stall_limit(stall_sec, percent):
     return stall_sec * min(20.0, 100.0 / max(1.0, percent))
 
 
+def _emit_ffmpeg_progress(prog):
+    """One progress line when the ffmpeg -progress file shows a new whole second of output (D502)."""
+    try:
+        with open(prog["path"], "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 4096))
+            sec = ffmpeg_out_sec(f.read().decode("utf-8", "replace"))
+    except OSError:
+        return
+    total = max(1, int(round(float(prog["total"]))))
+    if sec is None or int(sec) == prog["last"]:
+        return
+    prog["last"] = int(sec)
+    progress_line(prog["stage"], min(int(sec), total), total, prog.get("note", ""), unit="second")
+
+
 MEMORY_RC = -5  # run_tool: the child passed its job's memory limit and was ended (retried once at a slower stage)
 
 
+def ffmpeg_out_sec(text):
+    """D502: the newest out_time of an ffmpeg -progress file (seconds), or None. out_time_us and out_time_ms are both
+    microseconds (ffmpeg names the second one wrongly); N/A before the first frame."""
+    for line in reversed(str(text or "").splitlines()):
+        k, _, v = line.partition("=")
+        if k in ("out_time_us", "out_time_ms") and v.strip().isdigit():
+            return int(v.strip()) / 1e6
+    return None
+
+
+def with_progress(argv, path):
+    """argv of an ffmpeg run with -progress <path> -stats_period 2 (global options, right after the program)."""
+    return [argv[0], "-progress", path, "-stats_period", "2", *argv[1:]]
+
+
 def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=2.0, setup_sec=300.0, stop=None,
-             pacing=None):
+             pacing=None, progress=None):
     """Runs a child at below-normal priority; returns CompletedProcess (text, utf-8, errors replaced).
 
     watch + stall_sec (2026-11-12, a render hung for 30 min after a GPU driver reset): the child is stopped when the
@@ -806,8 +867,18 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
     sample, "memLimit"?: bytes} (tests). While paced (Windows only) the child's job has a CPU hard cap at the stage's
     share (changed live), a memory limit (over it: MEMORY_RC, retried once a stage slower) and the child runs in
     Efficiency mode; Paused and holds suspend it. The stall watchdog and timeout count only its running time; stop()
-    still wins; the child is always resumed before any kill."""
+    still wins; the child is always resumed before any kill.
+
+    progress (D502, 2026-12-06: a reel render showed no progress for its whole run): {"stage", "total" (seconds of
+    output), "note"?} for an ffmpeg child: ffmpeg writes its -progress file every 2 s and each new out_time becomes a
+    progress line (seconds of the output made of total), so the task shows "41 s of 56 s" while one reel renders."""
     import tempfile  # noqa: PLC0415
+    prog = None
+    if progress and os.path.basename(str(argv[0])).lower().startswith("ffmpeg"):
+        fd, prog_path = tempfile.mkstemp(prefix="ujw-progress-", suffix=".txt")
+        os.close(fd)
+        prog = {"path": prog_path, "last": -1, **progress}
+        argv = with_progress(argv, prog_path)
     if pacing is None:
         pacing = dict(_PACING, read=read_user_signals) if _PACING is not None else False
     if pacing and os.name != "nt":
@@ -956,6 +1027,8 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     watch_room(time.monotonic())
                     set_pace(gate.suspended, time.monotonic())
                     pace_line(gate.pace, gate.percent, mem["note"], cfg)
+                if prog is not None:
+                    _emit_ffmpeg_progress(prog)
                 now = clock()
                 if path is not None:
                     try:
@@ -988,6 +1061,12 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
             except OSError:
                 pass
             kill_group()
+            if prog is not None:
+                _emit_ffmpeg_progress(prog)
+                try:
+                    os.remove(prog["path"])
+                except OSError:
+                    pass
         fo.seek(0)
         fe.seek(0)
         out = fo.read().decode("utf-8", errors="replace")

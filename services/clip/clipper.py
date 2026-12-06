@@ -79,6 +79,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import clip_captions as caps  # noqa: E402
+import clip_common as cc  # noqa: E402
 import clip_look as look  # noqa: E402
 import clip_publish as pub  # noqa: E402
 import clip_rank as rank  # noqa: E402
@@ -1294,18 +1295,24 @@ def _done_row(wd, key):
     return dict(row, resumed=True)
 
 
-def _render_job(mk_argv, encoder, wd, part, what):
+def _render_job(mk_argv, encoder, wd, part, what, progress=None):
     """Runs one reel render (mk_argv(encoder) -> argv writing `part` in wd) with the stall watch. A GPU render that
     fails, stalls or times out is tried once more on the CPU encoder (the part file is removed first). A timeout never
-    raises: it comes back as a failed result, so one reel never stops the others. -> (CompletedProcess, encoder)."""
+    raises: it comes back as a failed result, so one reel never stops the others. -> (CompletedProcess, encoder).
+    progress (D502): run_tool's ffmpeg progress ({stage, total seconds, note}): seconds of this reel made.
+    The CPU retry is never silent (D502): a ujwalam-warn line says why, and the task shows it."""
+    if cc.safe_path() and encoder != CPU_ENCODER:  # D502: the watchdog's retry after a stall uses the CPU encoder
+        encoder = CPU_ENCODER
+
     def once(enc):
         try:
-            return rnd.run_tool(mk_argv(enc), cwd=wd, timeout=1800, watch=part, stall_sec=RENDER_STALL_SEC)
+            return rnd.run_tool(mk_argv(enc), cwd=wd, timeout=1800, watch=part, stall_sec=RENDER_STALL_SEC, progress=progress)
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess([], 1, "", "timed out after 1800 s")
     r = once(encoder)
     if r.returncode != 0 and encoder != CPU_ENCODER:
         eprint(f"{what}: the {encoder} render did not finish ({r.stderr.strip()[-120:]}); trying again on the CPU")
+        cc.warn_line("cpu-encoder", "the graphics card encoder did not finish a video, so it was made on the processor")
         try:
             os.remove(os.path.join(wd, part))
         except OSError:
@@ -1315,22 +1322,23 @@ def _render_job(mk_argv, encoder, wd, part, what):
     return r, encoder
 
 
-def _render_smooth(ffmpeg, src, pieces, frame, wd, mk_argv, encoder, part, what, layout=None):
+def _render_smooth(ffmpeg, src, pieces, frame, wd, mk_argv, encoder, part, what, layout=None, progress=None):
     """D476: _render_job with the slowed spans made smooth first (clip_slowmo.smooth_prepare: motion interpolation with
     a shutter blur instead of repeated frames). mk_argv(encoder, smooth) -> argv. A render that fails with the smooth
     spans is made once more without them (today's path), and the record says so. -> (CompletedProcess, encoder,
     record for render.json or None). The span files go on every path."""
     try:
         spans, srec = slowmo.smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=layout)
-        r, enc = _render_job(lambda e: mk_argv(e, spans or None), encoder, wd, part, what)
+        r, enc = _render_job(lambda e: mk_argv(e, spans or None), encoder, wd, part, what, progress=progress)
         if r.returncode != 0 and spans:
             eprint(f"{what}: the render with smooth slow motion did not finish; trying again with frames repeated")
+            cc.warn_line("smooth-slowmo", "smooth slow motion did not render, so the slowed parts repeat frames")
             srec = slowmo.smooth_failed(srec, r.stderr or "")
             try:
                 os.remove(os.path.join(wd, part))
             except OSError:
                 pass
-            r, enc = _render_job(lambda e: mk_argv(e, None), encoder, wd, part, what)
+            r, enc = _render_job(lambda e: mk_argv(e, None), encoder, wd, part, what, progress=progress)
         return r, enc, srec
     finally:
         slowmo.smooth_cleanup(wd)
@@ -1568,13 +1576,17 @@ def _long_video_steps(a, lv, out):
     # D476: no theme music loop (a made-here synth bed): the long video keeps the game sound only
     gain, lrec = _loud_plan(wd, None, _loud_target(data_dir), parts=audio_parts(None))
     smooth_recs = []  # D476: one smooth slow-motion record per batch with a slow moment
+    n_parts = sum(1 for _ in lv.batches(segs, cfg["batchPieces"]))
     ok, expected, err = lv.render(ffmpeg, rec, segs, frame, enc0, wd, tracks,
                                   int(mcfg["audioFadeMs"]), tr, cfg["batchPieces"], _render_job, rnd.run_tool,
                                   rnd.ENCODERS, rnd.AUDIO, overlay=overlay if ctx else None,
                                   overlay_failed=overlay_failed, gain_db=gain, music=None,
                                   grade=grade, realism=realism, smooth_out=smooth_recs,
-                                  # D442: one line per finished batch (total 0 = unknown): the studio's pause point
-                                  on_part=lambda n: (progress_line("long", n, 0, f"part {n} done"), safepoint_line("long", n)),
+                                  # D442: one line per finished batch: the studio's pause point. D502: done of all
+                                  # parts (was total 0 = unknown), and seconds of each part while it renders
+                                  on_part=lambda n: (progress_line("long", n, n_parts, f"part {n} of {n_parts} done", unit="part"),
+                                                     safepoint_line("long", n)),
+                                  progress_stage="long",
                                   part_ok=lambda pth: _has_duration(ffprobe, pth))
     if ok:
         lrec = _loud_check(ffmpeg, os.path.join(wd, lv.FILE), lrec, "long video")
@@ -2394,7 +2406,9 @@ def cmd_montage(a):
         gain, lrec = _loud_plan(wd, lambda g, mk=mk: mk(encoder, gain=g), ex.get("loud"))  # D440 audio-only pre-pass
         r, _, smrec = _render_smooth(ffmpeg, vrec, m["pieces"], frame, wd,
                                      lambda enc, sm, mk=mk, gain=gain: mk(enc, gain=gain, smooth=sm), encoder,
-                                     "montage-v.mp4.part", f"montage {cid}")  # D476: smooth slow motion
+                                     "montage-v.mp4.part", f"montage {cid}",  # D476: smooth slow motion
+                                     progress={"stage": "montage", "note": f"reel {n_job} of {len(jobs)}",  # D502
+                                               "total": min(float(lim[typ]["maxSec"]), mont._length(m["pieces"]))})
         _drop_fonts(wd)
         rti.cleanup(wd)
         rmu.cleanup(wd)
@@ -2468,7 +2482,14 @@ def cmd_montage(a):
                          "part": r.get("part"), "parts": r.get("parts"), "hook": r.get("hook")}
                        for i, r in enumerate((r for r in rows if r["files"]), 1)],
     })
-    print(f"montage: {len(montage_jobs)} montage video(s), {len(reel_jobs)} won-match reel video(s), {failed} failed")
+    # 2026-12-06: counts of the videos made (a file), not of the planned reels: a reel the footage rule (D466) refused or
+    # whose render failed is not counted as made
+    made = {k: sum(1 for r in rows if r["files"] and r["id"][:1] == k) for k in ("M", "W", "I")}
+    planned = len(montage_jobs) + len(reel_jobs) + len(impact_jobs)
+    ip_text = f", {made['I']} impact-play reel video(s)" if impact_jobs else ""
+    rule_text = f", {planned - len(jobs)} not made by the footage rule" if planned > len(jobs) else ""
+    print(f"montage: {made['M']} montage video(s), {made['W']} won-match reel video(s){ip_text} made, "
+          f"{failed} failed{rule_text}")
     sub = argparse.Namespace(**{**vars(a), "out": out})
     rc = cmd_validate(sub)
     if getattr(a, "publish", None):

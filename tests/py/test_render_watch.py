@@ -4,7 +4,9 @@ montage step was lost): clip_common.run_tool stops a child whose output stops gr
 failed, stalled or timed-out GPU render once more on the CPU encoder and never raises on a timeout. No ffmpeg needed:
 the children are small Python scripts."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -106,6 +108,57 @@ class RenderJobTests(unittest.TestCase):
         self.fake([1, cc.STALLED_RC])
         r, _ = clipper._render_job(lambda e: [e], "h264_nvenc", self.dir, "a.mp4.part", "render L01")
         self.assertEqual(r.returncode, cc.STALLED_RC)
+
+
+    def test_the_cpu_retry_is_never_silent(self):
+        """D502: the backup method says so on a ujwalam-warn line (the studio shows it on the task)."""
+        import io  # noqa: PLC0415
+        from contextlib import redirect_stderr  # noqa: PLC0415
+        self.fake([1, 0])
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            clipper._render_job(lambda e: [e], "h264_nvenc", self.dir, "a.mp4.part", "montage X")
+        warn = [l for l in buf.getvalue().splitlines() if l.startswith("ujwalam-warn ")]
+        self.assertEqual(len(warn), 1, buf.getvalue())
+        self.assertEqual(json.loads(warn[0].split(" ", 1)[1])["code"], "cpu-encoder")
+
+    def test_safe_path_renders_on_the_cpu_at_once(self):
+        """D502: the watchdog's retry after a stall (UJWALAM_SAFE_PATH=1) never tries the GPU encoder."""
+        self.fake([0])
+        os.environ[cc.SAFE_PATH_ENV] = "1"
+        try:
+            r, enc = clipper._render_job(lambda e: [e], "h264_nvenc", self.dir, "a.mp4.part", "montage X")
+        finally:
+            del os.environ[cc.SAFE_PATH_ENV]
+        self.assertEqual(([c[0] for c in self.calls], enc), ([clipper.CPU_ENCODER], clipper.CPU_ENCODER))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class FfmpegProgressTests(unittest.TestCase):
+    """D502: run_tool(progress=...) turns ffmpeg's -progress file into seconds-of-output progress lines."""
+
+    def test_out_time_parsing(self):
+        self.assertEqual(cc.ffmpeg_out_sec("frame=1\nout_time_us=2500000\nout_time_ms=3000000\nprogress=continue\n"), 3.0)
+        self.assertIsNone(cc.ffmpeg_out_sec("out_time_us=N/A\n"))
+        self.assertEqual(cc.with_progress(["ffmpeg", "-i", "x"], "p.txt")[:5], ["ffmpeg", "-progress", "p.txt", "-stats_period", "2"])
+
+    def test_a_real_encode_reports_seconds_made(self):
+        import io  # noqa: PLC0415
+        from contextlib import redirect_stderr  # noqa: PLC0415
+        d = tempfile.mkdtemp(prefix="ujw-prog-")
+        try:
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                r = cc.run_tool(["ffmpeg", "-v", "error", "-nostdin", "-y", "-re", "-f", "lavfi", "-i",
+                                 "testsrc2=size=160x90:rate=10:duration=5", "-c:v", "libopenh264", "out.mp4"],
+                                cwd=d, timeout=120, poll_sec=0.5, progress={"stage": "montage", "total": 5, "note": "reel 1 of 1"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rows = [json.loads(l.split(" ", 1)[1]) for l in buf.getvalue().splitlines() if l.startswith("ujwalam-progress ")]
+            self.assertGreaterEqual(len(rows), 2, buf.getvalue())
+            self.assertTrue(all(x["unit"] == "second" and x["total"] == 5 and x["note"] == "reel 1 of 1" for x in rows))
+            self.assertEqual(rows[-1]["done"], 5, "the last line: the whole reel")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":

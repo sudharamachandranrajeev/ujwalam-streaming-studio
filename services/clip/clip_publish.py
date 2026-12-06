@@ -27,7 +27,7 @@ import learning_mix as lmix
 import reel_thumbnail as rt
 import hashlib
 
-from clip_common import ClipError, ensure_provenance_since, load_json, write_json_atomic
+from clip_common import ClipError, ensure_provenance_since, load_json, progress_line, write_json_atomic
 
 PUBLISHED = "published.json"
 UPLOADS = os.path.join("clips", "uploads.json")
@@ -221,7 +221,9 @@ def publish(work, to, data_dir, game, layouts_by_id, det_weights=None, run_name=
     # video to the old row and its posted record
     listed = {os.path.normcase(os.path.abspath(r["file"])) for r in prev_all if isinstance(r.get("file"), str)}
     listed |= _listed_uploads(data_dir)
-    for c, f, kind, when, label, canvas in name_rows(rdoc, game, layouts_by_id, det_weights, rec_start_local):
+    todo = list(name_rows(rdoc, game, layouts_by_id, det_weights, rec_start_local))
+    for n_row, (c, f, kind, when, label, canvas) in enumerate(todo, 1):
+        progress_line("publish", n_row - 1, len(todo), f"{n_row - 1} of {len(todo)}", unit="file")  # D502: measured
         if not passed.get((c["id"], f["file"])):
             continue
         src = os.path.join(work, "clips", c["id"], f["file"])
@@ -261,6 +263,8 @@ def publish(work, to, data_dir, game, layouts_by_id, det_weights=None, run_name=
                      # RP5 (D373): the edit choices a reel was made with, so its results can be linked to them
                      **({"choices": lmix.choices_record(c, (c.get("learning") or {}).get("mixAt"))}
                         if tool.startswith("clipper.montage") else {})})
+    if todo:
+        progress_line("publish", len(todo), len(todo), f"{len(todo)} of {len(todo)}", unit="file")
     run = run_name or os.path.basename(os.path.normpath(work))
     # Codex BD7c: rows of gone files are kept (a later retake still supersedes them); `prev` (existing files) decides what is published again
     write_json_atomic(prev_path, {"tool": "clipper.publish", "to": to, "files": prev_all + rows})
