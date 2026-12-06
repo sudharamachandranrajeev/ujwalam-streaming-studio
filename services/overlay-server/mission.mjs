@@ -75,28 +75,36 @@ export function missionCentre(game) {
   return [r(game[0] + 0.1 * game[2]), r(game[1] + 0.38 * game[3]), r(0.8 * game[2]), r(0.34 * game[3])];
 }
 
-/** Chat text as checked: compatibility forms folded (NFKC: fullwidth and styled letters become plain ones) and
- *  invisible format characters (zero-width space, joiners, direction marks) removed, so they cannot split a word. */
-const fold = (s) => String(s ?? '').normalize('NFKC').replace(/\p{Cf}/gu, '');
-/** A viewer display name as shown on stream: letters, digits, space, _ - only (no dot, so a name never reads as a web
- *  address), 24 characters at most. */
-export function cleanName(s) {
-  return fold(s).replace(/[^A-Za-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
-}
-// Anything that could read as a web address, whatever the ending and in any script: a scheme or www, a word, a dot
-// (also the ideographic and halfwidth ones NFKC keeps) and 2+ letters even with spaces around the dot ("bit . ly"),
-// and spelled-out dots ("dot com", "(dot)", "[.]").
+/** Chat text as checked: compatibility forms folded and accents split off (NFKD: fullwidth and styled letters become
+ *  plain ones, é becomes e + accent), then invisible format characters (zero-width space, joiners, direction marks)
+ *  and combining marks (accents, the combining grapheme joiner U+034F) removed, so none of them can split or disguise
+ *  a word; NFKC puts the rest back together. */
+const fold = (s) => String(s ?? '').normalize('NFKD').replace(/[\p{Cf}\p{M}]/gu, '').normalize('NFKC');
+// Anything that could read as a web address, whatever the ending and in any script: a scheme or www; a word, a dot
+// (also the ideographic, halfwidth, middle and bullet dots NFKC keeps) and 2+ letters, even with spaces around the dot
+// or inside the ending ("bit . ly", "evil. c om"); spelled-out dots ("dot com", "dotcom", "dawt", "(dot)", "[.]").
+// A tip with a normal sentence break ("push left. I go") is refused too: a missed tip costs less than a link on air.
 const LINKISH = [
   /https?|www|:\/\//i,
-  /[\p{L}\p{N}-]\s*[.。｡․·]\s*\p{L}{2,}/u,
-  /\bd[o0]t\b|[([{]\s*(?:d[o0]t|\.)\s*[)\]}]/i,
+  /[\p{L}\p{N}-]\s*[.。｡․·•‧・]\s*\p{L}(?:\s*\p{L})+/u,
+  /\b(?:d[o0]t|d[a@]wt|d[o0]wt)\b|(?:d[o0]t|d[a@]wt|d[o0]wt)\s*(?:c[o0]m|net|org)|[([{]\s*(?:d[o0]t|d[a@]wt|\.)\s*[)\]}]/i,
 ];
+const linkish = (s) => LINKISH.some((re) => re.test(s));
+/** A viewer display name as shown on stream: letters, digits, space, _ - only (no dot), 24 characters at most; ''
+ *  when the name reads as a web address (the caller shows a generic word instead). */
+export function cleanName(s) {
+  const raw = fold(s);
+  if (linkish(raw)) return '';
+  const t = raw.replace(/[^A-Za-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  return linkish(t) ? '' : t;
+}
 /** An intel tip: plain words and , ! ? ' - only, 80 characters at most, needs 3 letters; null when it is not usable
- *  (nothing left, or anything in it looks like a link). Dots are never shown. */
+ *  (nothing left, or anything in it looks like a link, before or after cleaning). Dots are never shown. */
 export function cleanTip(s) {
   const raw = fold(s);
-  if (LINKISH.some((re) => re.test(raw))) return null;
+  if (linkish(raw)) return null;
   const t = raw.replace(/[^A-Za-z0-9 ,!?'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).trim();
+  if (linkish(t)) return null;
   return (t.match(/[A-Za-z]/g) ?? []).length >= 3 ? t : null;
 }
 /** The one chat command a message carries, or null. Only the whitelist is read; anything else is ignored. */
@@ -114,7 +122,10 @@ export function parseCommand(text) {
   return null;
 }
 
-/** opts: { flags: { isOn(id) }, publish(name, meta) -> { ok }, theme?, now?, liveSince?, dataDir? (for the kept roster), log? } */
+/** opts: { flags: { isOn(id) }, publish(name, meta) -> { ok }, theme?, now?, liveSince?, dataDir? (for the kept roster),
+ *  pageLive?() -> boolean, log? }. pageLive (D495 review): true while a Mission page is drawing (the overlay server: it
+ *  read mission.json in the last few seconds); without one, no mil-* effect is fired, so the theme never takes screen
+ *  regions or effect budget from other effects. The counts, AAR and chat state still run. Absent: always true (tests). */
 export function createMission(opts = {}) {
   const theme = opts.theme ?? loadMissionTheme();
   const now = opts.now ?? Date.now;
@@ -166,6 +177,9 @@ export function createMission(opts = {}) {
     };
   }
   newSession(typeof opts.liveSince === 'number' ? opts.liveSince : now());
+  // a restart while live (liveSince known) keeps this session: the first livestate "live" must not wipe it
+  s.live = typeof opts.liveSince === 'number';
+  const pageLive = () => { if (typeof opts.pageLive !== 'function') return true; try { return opts.pageLive() === true; } catch { return false; } };
 
   const bump = () => { s.seq++; };
   function radio(from, text) {
@@ -174,6 +188,7 @@ export function createMission(opts = {}) {
   }
   const queued = new Map(); // effect name -> how to draw it, while the guards hold it in their queue
   function fire(name, meta = {}) {
+    if (!pageLive()) return { ok: false, reason: 'no-page' };
     let r;
     try { r = publish(name, { source: 'mission', ...meta }) ?? { ok: false }; } catch { r = { ok: false, reason: 'error' }; }
     // the bus frame carries only the name: the page reads how to draw it (kind, count, callsign) from json().fx
@@ -292,6 +307,8 @@ export function createMission(opts = {}) {
       s.fx[name] = { ...how, atMs: now() };
       bump();
     },
+    /** The guards dropped a queued mission effect (queue expired or full, budget, brake): forget how to draw it. */
+    dropped(name) { queued.delete(name); },
     /** system.livestate: going live starts a new session (counts, roster unless kept, operation, look). */
     onLive(live) {
       if (live === true && !s.live) newSession(now());

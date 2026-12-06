@@ -35,10 +35,11 @@
     const r = rectOf(data.place, data);
     st = { game: LAB.stage('game', r.game), compass: LAB.stage('compass', r.compass), camera: LAB.stage('camera', r.camera), corner: LAB.stage('corner', r.corner) };
     const on = (id, zone) => { C[id] = LAB.ctx(LAB.defs[id], st[zone]); };
-    on('E4', 'game'); for (const id of ['B1', 'B2', 'B4', 'C2', 'E5', 'E6', 'F4']) on(id, 'game');
+    on('E4', 'game'); for (const id of ['C2', 'E5', 'E6', 'F4']) on(id, 'game');
     on('E2', 'compass'); on('E1', 'camera');
     for (const id of ['C1', 'B5', 'E3', 'F1R']) on(id, 'corner');
-    for (const id of ['BRIEF', 'F2', 'F5', 'C3', 'C4', 'F1', 'F3', 'B3']) on(id, 'corner');
+    // D495 review: the debrief (stamp B1, then report B2 or exit status B4) is a corner card like the briefing
+    for (const id of ['BRIEF', 'F2', 'F5', 'C3', 'C4', 'F1', 'F3', 'B3', 'B1', 'B2', 'B4']) on(id, 'corner');
     placed = JSON.stringify(r);
   }
   function replace(data) {
@@ -98,8 +99,7 @@
   }
 
   // ---------- effects ----------
-  let bigTimer = 0;
-  function big(ms) { body.classList.add('big'); clearTimeout(bigTimer); bigTimer = setTimeout(() => body.classList.remove('big'), ms); }
+  let debriefTimer = 0;
   const CORNER = { 'mil-briefing': 'BRIEF', 'mil-opvote': 'F2', 'mil-predict': 'F5', 'mil-exfil': 'C3', 'mil-round': 'C4', 'mil-enlist': 'F1', 'mil-intel': 'F3', 'mil-medal': 'B3' };
   const GAME = { 'mil-tango': 'E6', 'mil-down': 'E5', 'mil-uav': 'F4', 'mil-tminus': 'C2' };
   function play(name, fx) {
@@ -109,19 +109,22 @@
     if (name === 'mil-debrief') {
       const k = kind === 'win' || kind === 'loss' ? kind : 'manual';
       const br = ((LAB.data || {}).aar || {}).mode === 'br';
-      big(DEBRIEF_GAP_MS + (br ? C.B4.def.dur : C.B2.def.dur));
+      // the corner card goes first: the cards the guards cut fade out (stop) as the stamp comes in
+      cornerBusy(DEBRIEF_GAP_MS + (br ? C.B4.def.dur : C.B2.def.dur));
       C.B1.fire(k);
-      setTimeout(() => (br ? C.B4.fire(k) : C.B2.fire(k)), DEBRIEF_GAP_MS);
+      clearTimeout(debriefTimer);
+      debriefTimer = setTimeout(() => (br ? C.B4.fire(k) : C.B2.fire(k)), DEBRIEF_GAP_MS);
     }
   }
-  // the guards cut a running effect for a higher one (fx[name].stopAtMs): clear it so the two never stack
+  // the guards cut a running effect for a higher one (fx[name].stopAtMs): fade it out (380 ms at most) so the two
+  // never stack
   const stopped = {};
   function stop(name) {
-    const id = CORNER[name] || GAME[name];
-    if (!id) return;
-    C[id].reset();
-    C[id].busyUntil = 0;
-    if (CORNER[name]) { busyUntil = 0; clearTimeout(busyTimer); st.corner.stage.classList.remove('busy'); }
+    const ids = name === 'mil-debrief' ? ['B1', 'B2', 'B4'] : [CORNER[name] || GAME[name]];
+    if (!ids[0]) return;
+    if (name === 'mil-debrief') clearTimeout(debriefTimer);
+    for (const id of ids) C[id].cut(340);
+    if (CORNER[name] || name === 'mil-debrief') { busyUntil = 0; clearTimeout(busyTimer); st.corner.stage.classList.remove('busy'); }
   }
   function playNew(d, first) {
     const fx = d.fx || {};
@@ -146,7 +149,7 @@
   function read() {
     if (reading) { again = true; return Promise.resolve(); }
     reading = true;
-    return LAB.load(P.canvas).then((d) => {
+    return LAB.load(P.canvas, true).then((d) => {
       reading = false;
       if (!d) return;
       replace(d);
@@ -157,7 +160,7 @@
     });
   }
 
-  LAB.load(P.canvas).then((d) => {
+  LAB.load(P.canvas, true).then((d) => {
     d = d || { on: false, place: null };
     if (!d.place) { setTimeout(() => location.reload(), 5000); return; }
     build(d);

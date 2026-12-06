@@ -134,7 +134,7 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (600 frames), V 0 flashes/s (600 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 600 frames), V 0 flashes/s (cinematic/olive, 600 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-opvote": {
@@ -146,7 +146,7 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (1830 frames), V 0 flashes/s (1830 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 1830 frames), V 0 flashes/s (cinematic/olive, 1830 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-predict": {
@@ -158,7 +158,7 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (1380 frames), V 0 flashes/s (1380 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 1380 frames), V 0 flashes/s (cinematic/olive, 1380 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-exfil": {
@@ -170,7 +170,7 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (1830 frames), V 0 flashes/s (1830 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 1830 frames), V 0 flashes/s (cinematic/olive, 1830 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-round": {
@@ -182,19 +182,19 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (285 frames), V 0 flashes/s (285 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 285 frames), V 0 flashes/s (cinematic/olive, 285 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-debrief": {
       "kind": "effect",
       "durationMs": 15000, "durationSource": "D495 mission stamp (5 s) then the after-action report (about 9.6 s); battle royale gets the exit status instead, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
       "cooldownMs": 3000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
-      "region": "mission-game",
-      "priority": 70,
+      "region": "mission-corner", "regionSource": "D495 review: the debrief is a corner card like the briefing (stamp, then the report), so it holds only the corner box",
+      "priority": 65, "prioritySource": "D495 review: above the other mission corner cards (60), so a match end cuts a running vote or card; below gg (70) and the big-moment takeover (90), which cut it",
       "onOverlap": "queue",
-      "interruptible": false,
+      "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (480 frames), V 0 flashes/s (480 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 480 frames), V 0 flashes/s (cinematic/olive, 480 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-medal": {
@@ -206,7 +206,7 @@
       "onOverlap": "queue",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (240 frames), V 0 flashes/s (240 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 240 frames), V 0 flashes/s (cinematic/olive, 240 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-tango": {
@@ -218,7 +218,7 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (102 frames), V 0 flashes/s (102 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 102 frames), V 0 flashes/s (cinematic/olive, 102 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-down": {
@@ -226,12 +226,12 @@
       "durationMs": 4200, "durationSource": "D495 operator down: a thermal wash over the whole game picture and a flatline, on an own death, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
       "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
       "region": "mission-game",
-      "priority": 50,
+      "priority": 38, "prioritySource": "D495 review: below every live game effect that can meet the game picture (edge arcs 40, fountain 45, voice word 50), which cut it",
       "onOverlap": "drop",
       "interruptible": true,
       "heavy": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (156 frames), V 0 flashes/s (156 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 156 frames), V 0 flashes/s (cinematic/olive, 156 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-enlist": {
@@ -243,7 +243,7 @@
       "onOverlap": "queue",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (138 frames), V 0.5 flashes/s (138 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0.5 flashes/s (realistic/nvg, 138 frames), V 0.5 flashes/s (cinematic/olive, 138 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-intel": {
@@ -255,7 +255,7 @@
       "onOverlap": "queue",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (210 frames), V 0 flashes/s (210 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 210 frames), V 0 flashes/s (cinematic/olive, 210 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-uav": {
@@ -268,7 +268,7 @@
       "interruptible": true,
       "heavy": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (156 frames), V 0 flashes/s (156 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 156 frames), V 0 flashes/s (cinematic/olive, 156 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-tminus": {
@@ -280,7 +280,7 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (405 frames), V 0 flashes/s (405 frames), limit 3 (data/effects/flash-measurements.json)",
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 405 frames), V 0 flashes/s (cinematic/olive, 405 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "lfx-takeover": {

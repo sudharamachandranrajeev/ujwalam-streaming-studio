@@ -69,10 +69,22 @@ describe('chat is untrusted', () => {
       assert.equal(cleanTip(bad), null, JSON.stringify(bad));
       assert.equal(parseCommand(`!intel ${bad}`), null, JSON.stringify(bad));
     }
+    // review 2: combining marks, split endings, run-together and other spellings of "dot"
+    for (const bad of ['evil\u034F.ru combining joiner', 'evil.\u034Fru joiner after', 'evil\u0301.ru accent', 'evil . c om split',
+      'evil.r u split', 'bit\u00B7ly middle dot', 'bit\u2022ly bullet', 'bit\u30FBly katakana dot', 'exampledotcom today',
+      'example dotcom today', 'example dawt com', 'example (dawt) com', 'example d0tcom']) {
+      assert.equal(cleanTip(bad), null, JSON.stringify(bad));
+    }
     assert.equal(cleanTip('two on the roof, push left!'), 'two on the roof, push left!', 'plain tips still pass');
+    assert.equal(cleanTip('push left.'), 'push left', 'a dot at the end is fine (not shown)');
+    assert.equal(cleanTip('push left. I go right'), null, 'a sentence break reads like an address: refused (accepted cost)');
     assert.equal(cleanTip('\u0441\u043D\u0430\u0439\u043F\u0435\u0440 up top'), 'up top', 'other scripts are not shown');
-    assert.equal(cleanName('evil.ru'), 'evilru', 'a name never shows a dot');
+    assert.equal(cleanTip('cafe\u0301 on the left'), 'cafe on the left', 'combining marks are removed');
+    // names get the same link check, on the name as typed and as cleaned ('' -> the caller shows a generic word)
+    for (const bad of ['evil.ru', 'evil . c om', 'example dot com', 'www evil', 'ht<tps evil', 'p\u0430ypal\u3002com']) assert.equal(cleanName(bad), '', JSON.stringify(bad));
     assert.equal(cleanName('Re\u200Bcruit'), 'Recruit');
+    assert.equal(cleanName('Re\u034Fcruit_99'), 'Recruit_99');
+    assert.equal(cleanName('Dotty Two'), 'Dotty Two', 'a name that only starts like "dot" is fine');
     assert.equal(cleanTip('!!! 12 ??'), null, 'needs three letters');
   });
 
@@ -216,6 +228,36 @@ describe('game events', () => {
     game(m, 'kill');
     assert.equal(m.json('h').fx['mil-tango'], undefined);
   });
+
+  test('a queued effect the guards drop is forgotten', () => {
+    const m = createMission({ theme: THEME, flags: { isOn: (id) => id !== 'mission-keep-callsigns' }, now: () => 1_700_000_000_000,
+      publish: () => ({ ok: false, reason: 'queued' }) });
+    chat(m, 'Recruit One', '!enlist');
+    assert.equal(m.owns('mil-enlist'), true);
+    m.dropped('mil-enlist');
+    assert.equal(m.owns('mil-enlist'), false);
+    m.delivered('mil-enlist');
+    assert.equal(m.json('h').fx['mil-enlist'], undefined, 'a late release of a dropped entry draws nothing');
+  });
+
+  test('no Mission page drawing: no effect is fired, the counts and chat state still run', () => {
+    let page = false;
+    const sent = [];
+    const m = createMission({ theme: THEME, flags: { isOn: (id) => id !== 'mission-keep-callsigns' }, now: () => 1_700_000_000_000,
+      pageLive: () => page, publish: (name) => { sent.push(name); return { ok: true }; } });
+    game(m, 'kill'); game(m, 'death'); game(m, 'win');
+    chat(m, 'Recruit One', '!enlist');
+    assert.deepEqual(m.fire('mil-opvote'), { ok: false, reason: 'no-page' });
+    assert.deepEqual(sent, [], 'nothing published');
+    const j = m.json('h');
+    assert.equal(j.aar.kills, 1);
+    assert.equal(j.rosterCount, 1);
+    assert.equal(j.vote, null, 'the vote did not open');
+    assert.deepEqual(j.fx, {});
+    page = true;
+    game(m, 'kill');
+    assert.deepEqual(sent, ['mil-briefing', 'mil-tango'], 'with a page: the first-kill briefing and tango down');
+  });
 });
 
 describe('sessions, looks and the snapshot', () => {
@@ -233,6 +275,20 @@ describe('sessions, looks and the snapshot', () => {
     const saved = JSON.parse(readFileSync(path.join(d, ROSTER_FILE), 'utf8'));
     assert.deepEqual(saved.roster.map((r) => r.name), ['Recruit One', 'Recruit Two']);
     assert.equal(make({ dataDir: d }).m.json('h').rosterCount, 0, 'keep off: the file is not read');
+  });
+
+  test('a restart while live keeps the session: the first "live" after it does not reset the roster or the report', () => {
+    const clock = { t: 1_700_000_000_000 };
+    const m = createMission({ theme: THEME, flags: { isOn: (id) => id !== 'mission-keep-callsigns' }, now: () => clock.t,
+      liveSince: clock.t - 3_600_000, publish: () => ({ ok: true }) });
+    chat(m, 'Recruit One', '!enlist');
+    game(m, 'kill'); game(m, 'win');
+    m.onLive(true);
+    assert.equal(m.json('h').rosterCount, 1);
+    assert.equal(m.json('h').aar.kills, 1);
+    assert.equal(m.json('h').startedAtMs, clock.t - 3_600_000);
+    m.onLive(false); clock.t += 60_000; m.onLive(true);
+    assert.equal(m.json('h').rosterCount, 0, 'a new stream still starts fresh');
   });
 
   test('the look is one tone and one palette per stream, seeded by the start time, from the switched-on looks', () => {
@@ -302,6 +358,8 @@ describe('overlay server and studio wiring', () => {
       const get = (p) => fetch(`http://127.0.0.1:${s.staticPort}${p}`);
       let j = await (await get('/_ujwalam/mission.json?canvas=v')).json();
       assert.equal(j.on, true);
+      assert.deepEqual(s.fireEffect('mil-opvote', {}), { ok: false, reason: 'no-page' }, 'a scene page read is not the effects page');
+      j = await (await get('/_ujwalam/mission.json?canvas=v&fx=1')).json(); // the effects page reads: it draws now
       assert.deepEqual(j.place, THEME.canvases.v);
       const font = await get('/_fonts/Rajdhani-Bold.ttf');
       assert.equal(font.status, 200);
@@ -322,10 +380,69 @@ describe('overlay server and studio wiring', () => {
       j = await (await get('/_ujwalam/mission.json?canvas=h')).json();
       assert.equal(j.fx['mil-debrief'].kind, 'win', 'the debrief is never lost behind a running card');
       assert.ok(j.fx['mil-opvote'].stopAtMs >= j.fx['mil-opvote'].atMs, 'the vote card is cut, so the page clears it');
-      assert.ok(j.fx['mil-tango'].stopAtMs, 'and the tango lock');
+      assert.equal(j.fx['mil-tango'].stopAtMs, undefined, 'the corner debrief leaves the tango lock in the middle alone');
       on.delete('mission');
       j = await (await get('/_ujwalam/mission.json?canvas=h')).json();
       assert.equal(j.on, false);
+    } finally { await s.stop(); }
+  });
+
+  test('review: no Mission page means no mil-* guard claims; a debrief does not block the live game effects', async () => {
+    const root = tmp(); mkdirSync(path.join(root, 'overlays'));
+    const clock = { t: 1_700_000_000_000 };
+    const s = createOverlayServer({ root, guards: GUARDS, flashMeasurements: false, flags: { isOn: (id) => id !== 'mission-keep-callsigns' }, now: () => clock.t, log: () => {} });
+    await s.start();
+    try {
+      const get = (p) => fetch(`http://127.0.0.1:${s.staticPort}${p}`);
+      const milRows = () => s.guards.recent().filter((r) => r.effect.startsWith('mil-'));
+      // no page: game events, chat and hand fires never reach the guards
+      s.gameEvent({ event: 'kill', detector: 'M5', status: 'unverified', atMs: clock.t, seq: 1, mode: 'mp' });
+      s.gameEvent({ event: 'death', detector: 'M5', status: 'unverified', atMs: clock.t, seq: 2, mode: 'mp' });
+      s.mission.onChat({ kind: 'chat.message', platform: 'yt', user: { displayName: 'Recruit One', pseudoId: 'a' }, text: '!enlist' });
+      s.fireEffect('mil-uav', {});
+      s.gameEvent({ event: 'win', detector: 'M5', status: 'unverified', atMs: clock.t, seq: 3, mode: 'mp' });
+      assert.deepEqual(milRows(), [], 'no mil-* decision at all');
+      assert.equal(s.mission.json('h').aar.kills, 1, 'the counts still run');
+      // a scene page (no fx=1) does not count; a page read older than 5 s does not count either
+      await get('/_ujwalam/mission.json?canvas=h');
+      s.fireEffect('mil-round', {});
+      assert.deepEqual(milRows(), []);
+      await get('/_ujwalam/mission.json?canvas=h&fx=1');
+      clock.t += 6000;
+      s.fireEffect('mil-round', {});
+      assert.deepEqual(milRows(), [], 'the effects page went quiet');
+      // the effects page draws: the next match end shows the debrief as a corner card
+      clock.t += 30_000; // past the one-result-per-match-end window
+      await get('/_ujwalam/mission.json?canvas=h&fx=1');
+      s.gameEvent({ event: 'loss', detector: 'M5', status: 'unverified', atMs: clock.t, seq: 4, mode: 'mp' });
+      assert.equal(s.mission.json('h').fx['mil-debrief'].kind, 'loss');
+      assert.equal(GUARDS.effects['mil-debrief'].region, 'mission-corner');
+      // the kill-chain replay picture-in-picture plays next to it at once
+      assert.equal(s.bridge.publishEffect('lfx-replay', { source: 'live-fx' }).ok, true, 'the replay is not blocked');
+      // after the replay, gg (like the big-moment takeover) cuts the still-running debrief; the page fades it out
+      clock.t += GUARDS.effects['lfx-replay'].durationMs + 100;
+      assert.ok(GUARDS.effects['mil-debrief'].durationMs > GUARDS.effects['lfx-replay'].durationMs + 100);
+      assert.equal(s.bridge.publishEffect('gg', { source: 'manual' }).ok, true, 'gg cuts the debrief');
+      assert.ok(s.mission.json('h').fx['mil-debrief'].stopAtMs, 'the page is told to clear it');
+    } finally { await s.stop(); }
+  });
+
+  test('review: a queued mission effect the guards drop (queue expired) is forgotten by the mission', async () => {
+    const root = tmp(); mkdirSync(path.join(root, 'overlays'));
+    const clock = { t: 1_700_000_000_000 };
+    const s = createOverlayServer({ root, guards: GUARDS, flashMeasurements: false, flags: { isOn: (id) => id !== 'mission-keep-callsigns' }, now: () => clock.t, log: () => {} });
+    await s.start();
+    try {
+      await fetch(`http://127.0.0.1:${s.staticPort}/_ujwalam/mission.json?canvas=h&fx=1`);
+      // an element show holds the corner, so the enlistment slip queues
+      const held = s.guards.reserve({ name: 'test', rects: [{ canvas: 'H', r: THEME.canvases.h.corner }, { canvas: 'V', r: THEME.canvases.v.corner }], durationMs: 20_000 });
+      assert.equal(held.ok, true);
+      const r = s.mission.onChat({ kind: 'chat.message', platform: 'yt', user: { displayName: 'Recruit One', pseudoId: 'a' }, text: '!enlist' });
+      assert.equal(r.effect.reason, 'queued');
+      assert.equal(s.mission.owns('mil-enlist'), true);
+      clock.t += GUARDS.queue.ttlMs + 500;
+      s.guards.tick();
+      assert.equal(s.mission.owns('mil-enlist'), false, 'dropped from the queue, forgotten');
     } finally { await s.stop(); }
   });
 

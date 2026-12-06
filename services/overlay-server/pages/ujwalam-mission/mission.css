@@ -21,7 +21,7 @@ body:not(.on) .stage { display: none; }
 /* the corner is small (H about 257 x 343 px on 1080p): --u is set so the smallest line is about 13 px there */
 .zone-corner .fx { --u: min(3.2cqw, 2.4cqh); }
 .zone-corner .keep { transition: opacity .3s; }
-.zone-corner.busy .keep, body.big .zone-corner .keep { opacity: 0; }
+.zone-corner.busy .keep { opacity: 0; }
 .zone-corner .keep > * { opacity: 0; transition: opacity .35s; }
 .zone-corner .keep > .on { opacity: 1; }
 /* always-on rotation: clock, service record, radio log, reserve roster */
@@ -59,6 +59,29 @@ body:not(.on) .stage { display: none; }
 .zone-corner .b3-card { left: 0; width: 100%; top: auto; bottom: 0; padding: calc(var(--u)*1.2) calc(var(--u)*1.6); }
 .zone-corner .b3-t { font-size: calc(var(--u)*3); }
 .zone-corner .b3-cit { font-size: calc(var(--u)*1.8); min-height: 0; }
+/* the debrief as a corner card (D495 review): the mission stamp, then the after-action report or the exit status */
+.stage.zone-corner .b1 { place-items: start stretch; }
+.stage.zone-corner .b1-dim { display: none; }
+.stage.zone-corner .b1-frame { padding: calc(var(--u)*1.8) calc(var(--u)*1.4); }
+.stage.zone-corner .b1-op { font-size: calc(var(--u)*1.3); letter-spacing: .22em; }
+.stage.zone-corner .b1-stamp { font-size: calc(var(--u)*3.4); line-height: 1.05; white-space: normal; margin: calc(var(--u)*1.4) 0; }
+.stage.zone-corner .b1-sub { flex-direction: column; gap: calc(var(--u)*.5); font-size: calc(var(--u)*1.2); letter-spacing: .12em; }
+.stage.zone-corner .b2 { left: 0; top: 0; width: 100%; padding: calc(var(--u)*1.2) calc(var(--u)*1.5) calc(var(--u)*1.4); }
+.stage.zone-corner .b2-h { grid-template-columns: calc(var(--u)*3) 1fr auto; gap: calc(var(--u)*.8); margin-bottom: calc(var(--u)*.8); }
+.stage.zone-corner .b2-t { font-size: calc(var(--u)*2); letter-spacing: .1em; }
+.stage.zone-corner .b2-n { font-size: calc(var(--u)*1.1); }
+.stage.zone-corner .b2-rows { gap: calc(var(--u)*.3); }
+.stage.zone-corner .b2-r { gap: calc(var(--u)*.6); }
+.stage.zone-corner .b2-r .k { font-size: calc(var(--u)*1.2); letter-spacing: .06em; white-space: nowrap; }
+.stage.zone-corner .b2-r .v { font-size: calc(var(--u)*1.8); max-width: calc(var(--u)*15); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage.zone-corner .b2-sig { margin-top: calc(var(--u)*.9); padding-top: calc(var(--u)*.6); flex-direction: column; gap: calc(var(--u)*.3); }
+.stage.zone-corner .b2-sig .k { font-size: calc(var(--u)*1.1); }
+.stage.zone-corner .b2-sig .v { font-size: calc(var(--u)*1.4); }
+.stage.zone-corner .b4 { top: 0; }
+.stage.zone-corner .b4-bar { gap: calc(var(--u)*1.2); padding: calc(var(--u)*1.2) 5%; }
+.stage.zone-corner .b4-l { font-size: calc(var(--u)*1.1); }
+.stage.zone-corner .b4-w { font-size: calc(var(--u)*3.6); white-space: normal; }
+.stage.zone-corner .b4-grid { flex-wrap: wrap; gap: calc(var(--u)*1.4) calc(var(--u)*2.4); padding: calc(var(--u)*1.2) 5% 0; }
 
 /* ---------- the briefing card (brief.js) ---------- */
 .mb { inset: 0; display: flex; flex-direction: column; padding: calc(var(--u)*1.2) calc(var(--u)*1.6) calc(var(--u)*1.2); overflow: hidden; }

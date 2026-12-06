@@ -142,6 +142,7 @@
     const loops = new Set();
     const keepLoops = new Set();
     const flashTimes = [];
+    let fade = null; // the running cut() fade
     const { stage, game } = st;
     const keep = $('div', 'fx keep fx-' + def.id.toLowerCase(), null, stage);
     const root = $('div', 'fx fx-' + def.id.toLowerCase(), null, stage);
@@ -207,7 +208,20 @@
       loop(fn) { loops.add(fn); return fn; },
       loopKeep(fn) { keepLoops.add(fn); return fn; },
       unloop(fn) { loops.delete(fn); },
+      // cut short (the guards gave the region to a higher effect): stop its timers and loops, fade what shows out in
+      // at most 380 ms (the exit rule), then clear it. A fire() during the fade cancels the fade.
+      cut(ms) {
+        for (const t of timers) { clearTimeout(t); clearInterval(t); }
+        timers.clear(); loops.clear();
+        ctx.busyUntil = 0;
+        if (fade) { fade.cancel(); fade = null; }
+        if (!root.firstChild) { ctx.reset(); return; }
+        const a = root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: Math.min(ms || 300, 380), easing: 'cubic-bezier(.6,0,.9,.4)', fill: 'forwards' });
+        fade = a;
+        a.onfinish = () => { if (fade !== a) return; fade = null; ctx.reset(); a.cancel(); }; // cancel: the root shows again
+      },
       reset() {
+        if (fade) { fade.cancel(); fade = null; }
         for (const t of timers) { clearTimeout(t); clearInterval(t); }
         timers.clear(); loops.clear();
         while (root.firstChild) root.firstChild.remove();
@@ -272,8 +286,9 @@
     };
   };
   // GET /_ujwalam/mission.json; the page keeps the last good copy when a read fails.
-  LAB.load = function (canvas) {
-    return fetch('/_ujwalam/mission.json?canvas=' + canvas, { cache: 'no-store' })
+  // fx: the effects page (index.html) says so, and the server fires mission effects only while one reads (D495 review)
+  LAB.load = function (canvas, fx) {
+    return fetch('/_ujwalam/mission.json?canvas=' + canvas + (fx ? '&fx=1' : ''), { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (j && typeof j === 'object') LAB.data = j; return LAB.data; })
       .catch(() => LAB.data);
