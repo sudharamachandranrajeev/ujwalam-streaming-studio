@@ -370,6 +370,19 @@ export function clipMakerVersion(clipRoot, { list = readdirSync, stat = statSync
       .reduce((h, x) => { for (const c of x) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }, 7).toString(16);
   } catch { return 'unknown'; }
 }
+// D502 review 5: only a failure that is the same each time blocks an automatic retry: an argparse error or a Python
+// exception, seen twice in a row with the same exit code, error line and clip maker version. Transient ones (another
+// heavy job running, a full disk, out of memory, a graphics driver reset) never block.
+const TRANSIENT = /HeavyJobLock|another heavy job|No space left|ENOSPC|disk is full|MemoryError|out of memory|Cannot allocate memory|bad_alloc|device (?:removed|lost|hung)|DXGI_ERROR|CUDA error|NVENC|nvlddmkm|OpenEncodeSession/i;
+export function deterministicFailure(code, text) {
+  const t = String(text ?? '');
+  if (TRANSIENT.test(t)) return false;
+  if (code === 2 && /(^|\n)usage: /.test(t)) return true;
+  const line = lastErrorLine(t);
+  return !!line && /^[A-Za-z_][\w.]*(?:Error|Exception)\b/.test(line) && !/^ClipError\b/.test(line);
+}
+/** Same failure as the stored one: exit code, error line and clip maker version all equal. */
+export const sameFailure = (a, b) => !!a && !!b && a.code === b.code && a.line === b.line && a.ver === b.ver;
 export const failureKey = (j) => `${j?.type ?? 'full'}|${j?.step ?? ''}|${j?.retake ?? ''}|${j?.name ?? ''}`;
 export function readFailures(dataDir) { try { const j = JSON.parse(readFileSync(path.join(dataDir, 'clips', FAILURES_FILE), 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } }
 function writeFailures(dataDir, all) {
@@ -377,7 +390,12 @@ function writeFailures(dataDir, all) {
   const keep = Object.fromEntries(Object.entries(all).sort((a, b) => (b[1]?.atMs ?? 0) - (a[1]?.atMs ?? 0)).slice(0, 100));
   try { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(`${f}.tmp`, JSON.stringify(keep)); renameSync(`${f}.tmp`, f); } catch { /* next failure */ }
 }
-export function recordFailure(dataDir, j, fp, note, atMs) { const all = readFailures(dataDir); all[failureKey(j)] = { fp, note, atMs }; writeFailures(dataDir, all); }
+/** Keeps the job's failure; repeat = it failed the same way as the one stored (then automatic retries stop). */
+export function recordFailure(dataDir, j, fp, note, atMs) {
+  const all = readFailures(dataDir); const prev = all[failureKey(j)];
+  const repeat = sameFailure(prev?.fp, fp);
+  all[failureKey(j)] = { fp, note, atMs, repeat }; writeFailures(dataDir, all); return repeat;
+}
 export function clearFailure(dataDir, j) { const all = readFailures(dataDir); if (all[failureKey(j)]) { delete all[failureKey(j)]; writeFailures(dataDir, all); } }
 
 /** D502: what a job does, in the launcher log (clips: <this> <name>). */
@@ -456,6 +474,9 @@ export function parseProgress(line) {
   return { stage: j.stage, done, total, note: note || null, ...(PROGRESS_UNITS.includes(j.unit) ? { unit: j.unit } : {}) };
 }
 
+/** D502 review 5: starts without a finish before a job waits for the user, and its task note. */
+export const MAX_STARTS = 3;
+export const HELD_STARTS_NOTE = 'Held: it started 3 times and Ujwalam closed or crashed each time before it finished. Press Resume to try again.';
 /** D502 watchdog: the slowest progress gaps of the last \keep\ runs per `<job type>:<stage>` (old runs fall out). */
 export const GAP_RUNS = 10;
 export function mergeGaps(gaps, run, keep = GAP_RUNS) {
@@ -553,7 +574,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // look: FX (D411) clip look for this job only. D442: paused, nextStart; jobId (unique task id); stopReq and pauseAt (the
 // user's stop or pause, kept in status.json before the child is signalled, so a close in between keeps them); continuation.
 // applied: the keys of the control requests already applied to this job (Codex round 2: one that is read again is skipped).
-const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'nextStartChosen', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'packSig', 'safePath', 'recovered', 'priority', 'quality'];
+const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'nextStartChosen', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'packSig', 'safePath', 'recovered', 'userStarted', 'starts', 'heldNote', 'priority', 'quality'];
 const newJobId = () => randomBytes(4).toString('hex');
 const pickJob = (j) => Object.fromEntries(JOB_KEYS.filter((k) => j[k] !== undefined).map((k) => [k, j[k]]));
 
@@ -752,7 +773,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       }
       if (j && (j.type === 'review' || j.type === 'train' || (typeof j.h === 'string' && existsSync(j.h)))) {
         // D502: only a choice the user made (Next start in the task) holds a job; a saved default (the old "notify") runs
-        const nextStart = j.nextStartChosen === true && NEXT_START.includes(j.nextStart) ? j.nextStart : DEFAULT_NEXT_START;
+        // D502 review 10: 'ask' was never a default, so a saved 'ask' is the user's choice too; only the old default
+        // 'notify' (and anything unknown) becomes the new default
+        const nextStart = (j.nextStartChosen === true && NEXT_START.includes(j.nextStart)) || j.nextStart === 'ask' ? j.nextStart : DEFAULT_NEXT_START;
         const job = { ...pickJob(j), nextStart, resumed: true };
         if (!(typeof j.jobId === 'string' && /^[0-9a-f]{8}$/.test(j.jobId))) {
           // an older status: the job gets an id; its old task row (named after the job alone) is retired (Codex round 2)
@@ -768,6 +791,12 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
           job.nextStart = r.nextStart; job.nextStartChosen = true; if (r.key) job.applied = [...(job.applied ?? []), r.key];
         }
         if (j.paused === true || j.pauseAt === true) { job.paused = true; delete job.pauseAt; } else { delete job.paused; if (job.nextStart !== 'run') job.awaitStart = true; }
+        // D502 review 5: a job that started MAX_STARTS times and never finished (Ujwalam closed or crashed each time, so
+        // it may be what crashes it) waits for the user instead of starting for ever
+        if ((job.starts ?? 0) >= MAX_STARTS && !job.paused) {
+          job.paused = true; job.heldNote = HELD_STARTS_NOTE;
+          log(`clips: ${job.name} started ${job.starts} times without finishing; it waits until you press Resume`);
+        }
         queue.push(job);
       }
     }
@@ -819,7 +848,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     }
     return { ...base, title: j.type === 'train' ? 'Game pack check' : j.type === 'beatdrop' ? beatdropTitle(j) : j.type === 'long' ? `Long highlights video from ${nm}` : `Clips from ${nm}`, state: 'waiting', stage: null, done: null, total: null,
       note: j === current ? (liveNow ? 'Paused while the stream runs' : 'Paused while recording')
-        : j.paused ? 'Paused by you; press Resume to continue'
+        : j.paused ? (j.heldNote ?? 'Paused by you; press Resume to continue')
         : j.awaitStart ? (j.nextStart === 'ask' ? ASK_TEXT : 'Did not finish last time; it waits until you start it')
         : liveNow ? 'Waiting until the stream ends'
         : ((j.type === 'long' || j.type === 'beatdrop') || j.resumed || j.userStarted || j.continuation) && recNow ? 'Waiting until the recording ends' : 'Waiting for its turn' };
@@ -950,9 +979,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     // this clip maker version is not made; the task says why and keeps Make clips again for the user
     if (job.userStarted !== true && (job.resumed === true || job.continuation === true)) {
       const f = readFailures(dataDir)[failureKey(job)];
-      if (f && f.fp?.ver === makerVer()) {
+      if (f?.repeat === true && f.fp?.ver === makerVer()) {
         queue.shift();
-        finishTask(job, false, `Not run again by itself: it failed the same way last time. ${String(f.note ?? '').slice(0, 110)}`);
+        finishTask(job, false, `Not run again by itself: it failed the same way twice. ${String(f.note ?? '').slice(0, 110)}`);
         log(`clips: ${job.name} not run again by itself: it failed last time with the same clip maker (exit ${f.fp.code}: ${String(f.fp.line ?? 'no error line').slice(0, 120)})`);
         write(); dispatch(); return;
       }
@@ -1012,6 +1041,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       job.activeAt = now(); job.progressAt = null; // the stall warning measures silence from here (tasks.mjs stallOf)
       // stdin: the parent pipe (D234): when the launcher is gone (even hard-killed) the clipper ends itself and its ffmpeg
       // children (clip_common.end_tree_when_parent_gone), so nothing runs on unseen after Ujwalam closed (D311 proposed).
+      // D502 review 5: the user's own start clears the stored failure; every start is counted until the job's exit is seen
+      if (job.userStarted === true) clearFailure(dataDir, job);
+      job.starts = (job.starts ?? 0) + 1;
       const optsFile = writeOptions(job); // D496: this job's priority and quality, read by the clipper (clip_common.job_options)
       child = spawnFn(spec.exe, spec.argv, { stdio: ['pipe', fd, 'pipe'], windowsHide: true, cwd: clipRoot, env: { ...process.env, [PARENT_PIPE_ENV]: '1', ...blenderEnv(dataDir), ...(optsFile ? { UJWALAM_JOB_OPTIONS: optsFile } : {}), ...(job.captionsOk === false ? { UJWALAM_REEL_CAPTIONS: 'off' } : {}), ...(job.look ? { UJWALAM_CLIP_LOOK: JSON.stringify(job.look) } : {}), ...(job.safePath ? { UJWALAM_SAFE_PATH: '1' } : {}) } });
       child.stdin?.on?.('error', () => {});
@@ -1070,6 +1102,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       const drop = () => { const i = queue.indexOf(done); if (i >= 0) queue.splice(i, 1); };
       delete done.partsSeen;
       keepGaps(done); // D502: this run's slowest gaps join the last runs'
+      done.starts = 0; // D502 review 5: it finished this start (whatever the outcome)
       // D502 review 7: a stall kill counts only when the job did not end by itself (exit 0 = done) and nothing else
       // (stream, pause, stop) ended it; the mark never outlives this exit
       const stall = done.stallKill && code !== 0 && !done.pausedForLive && !done.pausing && !done.stopReq ? done.stallKill : null;
@@ -1089,7 +1122,6 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         }
         drop();
         const note = `Stopped: no progress for ${st.mins} min while ${what.toLowerCase()}, also on the safe path. Finished clips are kept.`;
-        recordFailure(dataDir, done, { code: 'stall', line: `stall in ${st.stage}`, ver: makerVer() }, note, now());
         pushLogEvent(done.logEvents ??= [], { type: 'end', code: 'failed' });
         finishTask(done, false, note);
         log(`clips: ${done.name} ended after a second stall (${st.stage}); finished files kept in ${spec.out}`);
@@ -1117,7 +1149,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       const tail = code === 0 ? '' : logTail(logFile);
       const failNote = code === 0 ? null : failureNote(code, tail);
       if (code === 0) clearFailure(dataDir, done);
-      else if (!(done.type === 'train' && code === 3)) recordFailure(dataDir, done, { code, line: lastErrorLine(tail), ver: makerVer() }, failNote, now());
+      else if (!(done.type === 'train' && code === 3) && deterministicFailure(code, tail)) recordFailure(dataDir, done, { code, line: lastErrorLine(tail), ver: makerVer() }, failNote, now());
       if (done.type === 'train') {
         const note = code !== 0 && code !== 3 ? failNote : trainNote(code, spec.out);
         // D502: the labels this check read; the same labels do not queue another check
@@ -1281,7 +1313,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         if (!pauseInfo(j).pausable) { log(`clips: ${j.name} cannot be paused: ${pauseInfo(j).reason}`); continue; }
         if (j === current && child) { j.pauseAt = true; j.pauseAskedAt = now(); } else j.paused = true; // D502 review 6: when it was asked
       } else if (r.op === 'resume') {
-        delete j.paused; delete j.awaitStart; delete j.pauseAt; j.userStarted = true;
+        delete j.paused; delete j.awaitStart; delete j.pauseAt; delete j.heldNote; j.starts = 0; j.userStarted = true;
       }
       log(`clips: ${j.name}: ${r.op}${r.op === 'next' ? ` ${r.nextStart}` : r.op === 'priority' ? ` ${r.priority}` : r.op === 'quality' ? ` ${r.quality}` : ''} (asked by you)`);
     }
@@ -1457,7 +1489,10 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       if (postChain) void Promise.resolve(postChain.tick(status)).catch(() => {}); // retries of queued uploads; the chain itself refuses while a stream is live
       write();
     },
-    stop() { stopped = true; if (child) killTreeFn(child); try { writeFileSync(workerFile, JSON.stringify({ on: false, atMs: now() })); } catch { /* gone */ } },
+    stop() {
+      // D502 review 5: closing Ujwalam is not a crash: the running job's start is not counted
+      if (current) { current.starts = Math.max(0, (current.starts ?? 1) - 1); try { write(); } catch { /* the next start counts it */ } }
+      stopped = true; if (child) killTreeFn(child); try { writeFileSync(workerFile, JSON.stringify({ on: false, atMs: now() })); } catch { /* gone */ } },
     state: () => ({ running: current, queued: [...queue], asks: [...asks], last }),
     /** The running clip job's process (tests, and the launcher's stray check), or null. */
     child: () => child,

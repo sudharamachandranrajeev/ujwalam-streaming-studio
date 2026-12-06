@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { cleanupPlan } from '../services/studio-ui/recording-cleanup.mjs';
 
@@ -1169,7 +1169,7 @@ test('D502 jobAction: the launcher log names what each job does', () => {
   assert.equal(jobAction({ type: 'full' }), 'making clips from');
 });
 
-test('D502 failure fingerprint: a job that crashed is not started again by itself with the same clip maker; the user can; a new version can', async () => {
+test('D502 failure fingerprint: a job that failed the same way twice is not started again by itself; the user can; a new version can (review 5)', async () => {
   const s = setup();
   try {
     writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
@@ -1178,29 +1178,93 @@ test('D502 failure fingerprint: a job that crashed is not started again by itsel
     assert.equal(s.spawned.length, 1);
     assert.ok(s.lines.some((l) => /^clips: making clips from /.test(l)));
     const logFile = readdirSync(path.join(s.dataDir, 'clips')).find((n) => /^run-.*\.log$/.test(n));
-    writeFileSync(path.join(s.dataDir, 'clips', logFile), "Traceback (most recent call last):\nAttributeError: 'NoneType' object has no attribute 'get'\n");
+    const crash = "Traceback (most recent call last):\nAttributeError: 'NoneType' object has no attribute 'get'\n";
+    writeFileSync(path.join(s.dataDir, 'clips', logFile), crash);
     s.spawned[0].c.emit('exit', 1);
     const failed = readdirSync(path.join(s.dataDir, 'tasks')).map((n) => JSON.parse(readFileSync(path.join(s.dataDir, 'tasks', n), 'utf8'))).find((x) => x.state === 'failed');
     assert.match(failed.note, /stopped with an error \(AttributeError\)\. This is a bug in Ujwalam/);
     assert.equal(failed.again, true, 'Make clips again stays for the user');
-    const fp = Object.values(readFailures(s.dataDir))[0].fp;
-    assert.deepEqual([fp.code, fp.line], [1, "AttributeError: 'NoneType' object has no attribute 'get'"]);
+    const rec0 = Object.values(readFailures(s.dataDir))[0];
+    assert.deepEqual([rec0.fp.code, rec0.fp.line, rec0.repeat], [1, "AttributeError: 'NoneType' object has no attribute 'get'", false]);
     rc.stop(); await tick();
-    // the same job comes back from the last session (as after a crash of the studio): not started again by itself
-    const f = path.join(s.dataDir, 'clips', 'status.json'); const st = JSON.parse(readFileSync(f, 'utf8'));
-    const job = { type: 'full', kind: 'recording', h: s.h, name: Object.keys(readFailures(s.dataDir))[0].split('|')[3], jobId: 'abcdef02' };
-    st.running = job; st.queued = []; writeFileSync(f, JSON.stringify(st));
+    const name = Object.keys(readFailures(s.dataDir))[0].split('|')[3];
+    const f = path.join(s.dataDir, 'clips', 'status.json');
+    const carry = (job) => { const st = JSON.parse(readFileSync(f, 'utf8')); st.running = job; st.queued = []; writeFileSync(f, JSON.stringify(st)); };
+    const job = { type: 'full', kind: 'recording', h: s.h, name, jobId: 'abcdef02' };
+    // once: an automatic retry still runs (one failure may be chance); it fails the same way: now a repeat
+    carry(job);
     const rc2 = make(s); rc2.feed(s.S('stopped'));
-    assert.equal(s.spawned.length, 1, 'same fingerprint: no automatic start');
-    assert.ok(s.lines.some((l) => /not run again by itself: it failed last time with the same clip maker \(exit 1: AttributeError/.test(l)));
+    assert.equal(s.spawned.length, 2, 'one failure: the automatic retry runs');
+    writeFileSync(path.join(s.dataDir, 'clips', logFile), crash);
+    s.spawned[1].c.emit('exit', 1);
+    assert.equal(Object.values(readFailures(s.dataDir))[0].repeat, true, 'the same failure twice');
     rc2.stop(); await tick();
-    // a new clip maker version (an update): it may run again by itself
-    st.running = { ...job, jobId: 'abcdef03' }; writeFileSync(f, JSON.stringify(st));
-    writeFileSync(path.join(s.root, 'services', 'clip', 'clipper.py'), '# fixed\n');
+    carry({ ...job, jobId: 'abcdef03' });
     const rc3 = make(s); rc3.feed(s.S('stopped'));
-    assert.equal(s.spawned.length, 2, 'a new version clears the match');
-    s.spawned[1].c.emit('exit', 0);
+    assert.equal(s.spawned.length, 2, 'the same failure twice: no automatic start');
+    assert.ok(s.lines.some((l) => /not run again by itself: it failed last time with the same clip maker \(exit 1: AttributeError/.test(l)));
+    rc3.stop(); await tick();
+    // A: a job the user started (Make clips again / Resume) that was cut short by a restart runs again by itself
+    carry({ ...job, jobId: 'abcdef04', userStarted: true });
+    const rc4 = make(s); rc4.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 3, 'the user started it: a restart mid-run is not blocked');
+    assert.deepEqual(readFailures(s.dataDir), {}, 'the user start cleared the stored failure');
+    rc4.stop(); await tick();
+    // a new clip maker version (an update): it may run again by itself
+    for (let k = 0; k < 2; k++) recordFailure(s.dataDir, job, { code: 1, line: "AttributeError: 'NoneType' object has no attribute 'get'", ver: 'x' }, 'n', 1);
+    carry({ ...job, jobId: 'abcdef05' });
+    writeFileSync(path.join(s.root, 'services', 'clip', 'clipper.py'), '# fixed\n');
+    const rc5 = make(s); rc5.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 4, 'a new version clears the match');
+    s.spawned[3].c.emit('exit', 0);
     assert.deepEqual(readFailures(s.dataDir), {}, 'a finished run clears the fingerprint');
-    rc3.stop();
+    rc5.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 review 5 B: transient failures (busy, disk full, out of memory, driver reset) never block; ClipError is not a bug', () => {
+  for (const text of ['HeavyJobLock: another heavy job is running', 'OSError: [Errno 28] No space left on device', 'MemoryError', 'RuntimeError: CUDA error: device removed', 'ValueError: x\nnvlddmkm reset'])
+    assert.equal(deterministicFailure(1, text), false, text);
+  assert.equal(deterministicFailure(2, 'usage: clipper.py run\nclipper.py: error: argument --threads: invalid choice'), true);
+  assert.equal(deterministicFailure(1, "AttributeError: 'NoneType' object has no attribute 'get'"), true);
+  assert.equal(deterministicFailure(1, 'ClipError: the recording is missing'), false, 'a plain stop reason, not a code bug');
+  assert.equal(deterministicFailure(1, 'no error line at all'), false);
+});
+
+test('D502 review 5: a job that started 3 times without a finish waits for the user, with a plain note; a clean close is not counted', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef06', starts: 3 }, queued: [] }));
+    const rc = make(s); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 0, 'held');
+    const row = readTask(s.dataDir, 'clip-practice-h-1');
+    assert.equal(row.note, HELD_STARTS_NOTE);
+    assert.ok(row.controls.includes('resume'));
+    assert.ok(s.lines.some((l) => /started 3 times without finishing; it waits until you press Resume/.test(l)));
+    rc.stop();
+    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef07', starts: 1 }, queued: [] }));
+    const rc2 = make(s); rc2.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1);
+    rc2.stop();
+    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', 'status.json'), 'utf8')).running.starts, 1, 'the closed run is not counted');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 review 10: a saved "ask" stays the user choice after an update; only the old default "notify" becomes "run"', () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    const st = path.join(s.dataDir, 'clips', 'status.json');
+    writeFileSync(st, JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef08', nextStart: 'ask' }, queued: [] }));
+    const rc = make(s); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 0, 'ask: waits for the user');
+    rc.stop();
+    writeFileSync(st, JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef09', nextStart: 'notify' }, queued: [] }));
+    const rc2 = make(s); rc2.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1, 'the old default notify: runs');
+    rc2.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
