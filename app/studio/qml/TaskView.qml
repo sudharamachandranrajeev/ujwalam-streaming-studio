@@ -349,7 +349,7 @@ Item {
                                         objectName: "mgrAgain"
                                         visible: row.btns.indexOf("again") >= 0
                                         enabled: !row.busy
-                                        text: "Make clips again"
+                                        text: row.r.againText || "Make clips again"
                                         kind: "primary"
                                         implicitHeight: 28
                                         focusPolicy: Qt.NoFocus

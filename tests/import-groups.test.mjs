@@ -68,6 +68,7 @@ test('import groups: the most exact path wins; a folder with a more exact path i
   assert.equal(g('core/clips/2026-12-01', true), 'clips');
   assert.equal(g('core/clips/control', true), 'clips');
   assert.equal(g('core/clips/run-7.log'), 'logs');
+  assert.equal(g('core/clips/run-7-long.log.1'), 'logs', 'D503: the rotated step log too');
   assert.equal(g('core/clips/runs', true), 'clipwork');
   assert.equal(g('core/clips/runs/r1', true), 'clipwork');
   assert.ok(defs.find((x) => x.id === 'clips').default && !defs.find((x) => x.id === 'clipwork').default);

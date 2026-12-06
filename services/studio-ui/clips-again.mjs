@@ -17,8 +17,11 @@ import { DEFAULT_NEXT_START, NEXT_START } from './tasks.mjs';
 
 export const AGAIN_DIR = 'again';
 export const MAKE_DIR = 'make';
-/** Job types that can be made again (the game pack check and BeatDrop have their own places). */
-export const AGAIN_TYPES = Object.freeze(['full', 'review']);
+/** Job types that can be made again (the game pack check and BeatDrop have their own places). D503: the long highlights
+ *  video too ("Make long video again" once its automatic tries are used up). */
+export const AGAIN_TYPES = Object.freeze(['full', 'review', 'long']);
+/** The words on the button of a job that can be made again. */
+export const againText = (j) => (j?.type === 'long' ? 'Make long video again' : 'Make clips again');
 export const REQUEST_MAX_AGE_MS = 10 * 60_000;
 export const LIST_MAX = 20;
 const ID = /^[A-Za-z0-9._-]{1,80}$/;
@@ -59,7 +62,7 @@ export function jobFromAgain(rec, { exists = existsSync } = {}) {
   if (!rec || typeof rec !== 'object' || !AGAIN_TYPES.includes(rec.type)) return { problem: 'that job cannot be made again' };
   const h = str(rec.h, 1024); const v = str(rec.v, 1024); const name = str(rec.name, 120);
   if (!name) return { problem: 'the job has no name' };
-  if (rec.type === 'full' && !h) return { problem: 'there is no recording to make clips from' };
+  if ((rec.type === 'full' || rec.type === 'long') && !h) return { problem: 'there is no recording to make clips from' };
   if (h && !exists(h)) return { problem: 'the recording is gone' };
   return { job: { type: rec.type, kind: rec.kind === 'live' ? 'live' : 'recording', ...(h ? { h } : {}), ...(v && exists(v) ? { v } : {}),
     ...(str(rec.since, 40) ? { since: rec.since } : {}), ...(str(rec.until, 40) ? { until: rec.until } : {}), name, ...(Number.isFinite(rec.minutes) ? { minutes: rec.minutes } : {}),

@@ -94,6 +94,7 @@ function world() {
   put(path.join(core, 'logs', 'studio-now.log'), 80, false);
   put(path.join(root, 'host', 'logs', 'host-old.log'), 90);
   put(path.join(core, 'clips', 'run-run-posted.log'), 40);
+  put(path.join(core, 'clips', 'run-run-posted-long.log.1'), 7); // D503: a rotated step log
   // caches, models, the footage ledger
   put(path.join(root, 'host', 'obs-config', 'obs-browser', 'Cache', 'data_0'), 500);
   put(path.join(root, 'host', 'obs-config', 'obs-browser', 'GPUCache', 'index'), 100);
@@ -129,7 +130,7 @@ describe('storage manager (D469)', () => {
     assert.equal(cat(v, 'versions').removable.bytes, diskBytes(path.join(w.inst, '0.1.0-alpha.52')) + diskBytes(path.join(w.inst, '0.1.0-alpha.53')));
     assert.equal(cat(v, 'setup').removable.bytes, 3000);
     assert.equal(cat(v, 'intermediates').removable.bytes, 700 + 300 + 200);
-    assert.equal(cat(v, 'logs').removable.bytes, 600 + 60 + 90 + 40, 'the live .jsonl and the new log are not in it');
+    assert.equal(cat(v, 'logs').removable.bytes, 600 + 60 + 90 + 40 + 7, 'the live .jsonl and the new log are not in it');
     assert.equal(cat(v, 'caches').removable.bytes, 600);
     assert.equal(cat(v, 'models').bytes, 9000);
     assert.equal(cat(v, 'models').clearable, false);
@@ -161,7 +162,7 @@ describe('storage manager (D469)', () => {
     assert.equal((await s.clear('setup'))[1].removed, 1);
     assert.equal((await s.clear('intermediates'))[1].removed, 2, 'the attempt went with its run; .part and tmp folder');
     assert.equal(existsSync(path.join(w.runs, 'run-open', 'clips', 'L01', 'stream-v.mp4')), true);
-    assert.equal((await s.clear('logs'))[1].removed, 4);
+    assert.equal((await s.clear('logs'))[1].removed, 5);
     assert.ok(existsSync(path.join(w.core, 'logs', 'stalls.jsonl')) && existsSync(path.join(w.core, 'logs', 'studio-now.log')));
     assert.equal((await s.clear('caches'))[1].removed, 2);
     assert.equal((await s.clear('models'))[0], 400, 'models are never cleared');
@@ -326,7 +327,7 @@ describe('storage manager (D469)', () => {
     await s2.handle('POST', '/ui/api/storage/clear', {}, { category: 'logs', extra: 1 });
     assert.equal(out[2][0], 400);
     await s2.handle('POST', '/ui/api/storage/clear', {}, { category: 'logs' });
-    assert.equal(out[3][0], 200); assert.equal(out[3][1].removed, 4);
+    assert.equal(out[3][0], 200); assert.equal(out[3][1].removed, 5);
     assert.equal(await s.handle('GET', '/ui/api/other', {}, null), false);
   });
 

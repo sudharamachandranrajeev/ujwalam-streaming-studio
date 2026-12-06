@@ -311,7 +311,7 @@ test('D442 running task: category, parts, current step and a log tail of typed e
     const t = s.task('clip-game-h-1');
     assert.deepEqual([t.category, t.state, t.stageText, t.parts], ['clips', 'running', 'Making clip videos', ['Clip maker (Python)', 'Video tools (ffmpeg)']]);
     assert.deepEqual(t.logTail, ['Making clip videos: 2 of 5', 'Running: Clip maker (Python)', 'Running: Video tools (ffmpeg)'], 'Codex review 6: no raw stderr');
-    assert.match(readFileSync(path.join(s.dataDir, 'clips', 'run-game-h-1.log'), 'utf8'), /chat line from a viewer/, 'raw lines stay in the local log only');
+    assert.match(readFileSync(path.join(s.dataDir, 'clips', 'run-game-h-1-clips.log'), 'utf8'), /chat line from a viewer/, 'raw lines stay in the local log only (D503: the step\'s own log)');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 

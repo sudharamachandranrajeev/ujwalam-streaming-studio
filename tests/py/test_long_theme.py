@@ -153,3 +153,20 @@ class AstraReview(unittest.TestCase):
             self.assertIn("another long video", status["reason"])
             self.assertTrue(busy.is_dir(), "the running render's soundtrack folder is kept")
             self.assertFalse((out / lv.STATUS).exists(), "the running render owns long.json")
+
+
+class LongRetryCauses(unittest.TestCase):
+    """D503: the three long videos that were never made (2026-11-24 to 2026-12-05) each failed for a cause fixed since;
+    the automatic long-video retry (record-clips.mjs) only helps if each stays fixed."""
+
+    def test_the_long_job_takes_every_speed_stage_thread_count(self):
+        # 2026-12-05: "clipper long: error: argument --threads: invalid choice: '8' (choose from '1', '2', '3', '4')"
+        p = clipper.build_parser()
+        for n in ("1", "4", "8", "16"):
+            a = p.parse_args(["long", "--threads", n, "--recording", "r.mkv", "--out", "o"])
+            self.assertEqual(a.threads, int(n))
+
+    def test_no_soundtrack_file_is_written_or_cleaned_by_the_long_job(self):
+        # 2026-11-29: PermissionError removing attempt-*/soundtrack.wav (a player held it); D476 removed the soundtrack
+        src = Path(clipper.__file__).read_text(encoding="utf-8") + Path(lv.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("soundtrack.wav", src)

@@ -67,7 +67,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROGRAM_DIR, layoutOf } from '../common/install-root.mjs';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
-import { cleanupPlan, readKeepList, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
+import { KEPT_WORDS, cleanupPlan, keptWords, pendingMarker, readKeepList, recordingSpans, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
 
 export const STORAGE_FLAG = 'storage-auto-tidy';
 export const ROUTE = '/ui/api/storage';
@@ -97,7 +97,7 @@ const DAY = 86_400_000; const HOUR = 3_600_000;
 
 export const CATEGORIES = Object.freeze([
   { id: 'recordings', name: 'Raw recordings', what: 'The full stream recordings (one file for the wide video and one for the tall video).', safe: 'Only recordings whose clips are all made and reviewed. Anything not clipped yet, waiting for a clip job or kept for labelling stays.' },
-  { id: 'replays', name: 'Replay files', what: 'Short instant-replay saves the replay buffer wrote while you streamed.', safe: 'Saves older than your keep days. Newer ones stay.' },
+  { id: 'replays', name: 'Replay files', what: 'Short instant-replay saves the replay buffer wrote while you streamed.', safe: 'Saves older than your keep days, and saves a finished clip job already used. Saves a clip may still need stay.' },
   { id: 'clips', name: 'Posted clips', what: 'Finished reels in your clips folder.', safe: 'Reels already posted and older than your keep days. Reels not posted yet, waiting or held stay.' },
   { id: 'runs', name: 'Clip work folders', what: 'The clip maker\'s working folders: its own copy of every reel it made, with notes about the stream.', safe: 'Folders whose reels are all posted or deleted. Folders with a reel still waiting, kept for labelling or not posted yet stay. Cleared by themselves too.' },
   { id: 'intermediates', name: 'Unfinished render files', what: 'Half-made videos and failed attempts the clip maker left behind.', safe: 'All of them, once no clip job is running. Nothing finished is in here.' },
@@ -122,8 +122,19 @@ export const KEEP_WORDS = Object.freeze({
   'not-clipped-yet': 'not clipped yet', 'not-posted': 'not posted yet', 'job-pending': 'a clip job needs it', 'live-clipper': 'the live clipper is on', 'live-save': 'a live clip still needs it', 'not-in-plan': 'not in the list shown', 'kept-for-labelling-rec': 'kept for labelling',
   'job-failed': 'its clip job did not finish well', 'reels-not-made': 'its reels are not made', 'long-video-not-made': 'its long video is not made', 'file-changed-since-clipped': 'changed since it was clipped',
   'live': 'live or recording', 'clip-job': 'a clip job is running', 'last-good-program': 'the last working copy of the program',
+  // D503: every recording reason (recording-cleanup.mjs), the safe-delete refusals, and replay saves not proven processed
+  ...KEPT_WORDS,
+  'file-changed': 'changed while it was checked', 'file-unreadable': 'could not be read', 'held-in-holding-folder': 'held back to be safe', 'no-source-file': 'the file is gone',
+  'not-a-file': 'not a plain file', 'not-in-folder': 'outside its folder', 'unc-path': 'on a network path',
+  'replay-not-proven': 'not proven used by a finished clip job yet',
 });
 
+export const KEPT_DETAILS_MAX = 12;
+/** "<file name>: <why>" for the kept items that carry a detail; the rest as "and N more". */
+function keptDetails(items) {
+  const all = items.filter((i) => i.reason && typeof i.detail === 'string').map((i) => `${path.basename(i.path)}: ${i.detail}`);
+  return all.length > KEPT_DETAILS_MAX ? [...all.slice(0, KEPT_DETAILS_MAX), `and ${all.length - KEPT_DETAILS_MAX} more`] : all;
+}
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const lower = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const inside = (child, parent) => { const rel = path.relative(parent, child); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
@@ -144,7 +155,10 @@ export function loadLimits(file = LIMITS_FILE) {
     setupMinAgeHours: g('setupLeftovers', 'minAgeHours', 24), keepPrevious: Math.max(1, Math.floor(g('versions', 'keepPrevious', 1))),
     caches: Array.isArray(j.caches) ? j.caches.filter((c) => typeof c === 'string' && c && !c.includes('..') && !path.isAbsolute(c)) : [],
     staleMs: g('scan', 'staleMinutes', 30) * 60_000, yieldEvery: Math.max(10, Math.floor(g('scan', 'yieldEvery', 200))),
-    clipsMinAgeDays: g('clips', 'minAgeDays', 7), replaysMinAgeDays: g('replays', 'minAgeDays', 2), snapWorkMinAgeHours: g('snapWork', 'minAgeHours', 24),
+    clipsMinAgeDays: g('clips', 'minAgeDays', 7), replaysMinAgeDays: g('replays', 'minAgeDays', 2),
+    // D503: a replay save its finished clip job used goes after this many hours (never under the 6 hour floor); a save's
+    // time may lie this many seconds outside its recording's span (the save is written as the recording ends)
+    replaysProcessedMinAgeHours: g('replays', 'processedMinAgeHours', 6), replaysWindowSlackMs: g('replays', 'windowSlackSeconds', 120) * 1000, snapWorkMinAgeHours: g('snapWork', 'minAgeHours', 24),
     cachesMinAgeDays: g('cacheFolders', 'minAgeDays', 30), maxBytes: 0,
     auto: { intermediates: j?.auto?.intermediates !== false, runs: j?.auto?.runs === true, packages: j?.auto?.packages !== false, versions: j?.auto?.versions !== false,
       clips: j?.auto?.clips !== false, replays: j?.auto?.replays !== false, snapwork: j?.auto?.snapwork !== false, caches: j?.auto?.caches === true, recordings: j?.auto?.recordings === true },
@@ -209,7 +223,8 @@ const queueItems = (f) => {
 const REPLAY_RE = /^replay-[HV]-\d{8}-\d{6}(-\d+)?\.mkv$/i;
 /** Replay files the live clipper's saves.jsonl rows (<dataDir>\live-clips\<session>\) still name. all = a file could not be read. */
 function savesNamed(core) {
-  const out = { all: false, paths: new Set() };
+  // D503: each named path with the times of the rows naming it ("at", ms; null when a row has none)
+  const out = { all: false, paths: new Map() };
   const root = path.join(core, 'live-clips');
   for (const d of dirsIn(root)) {
     const f = path.join(root, d, 'saves.jsonl');
@@ -217,7 +232,13 @@ function savesNamed(core) {
     let text; try { text = readFileSync(f, 'utf8'); } catch { out.all = true; continue; }
     for (const line of text.split('\n')) {
       let r; try { r = JSON.parse(line); } catch { continue; }
-      for (const x of Array.isArray(r?.files) ? r.files : []) if (typeof x?.path === 'string' && x.path) out.paths.add(lower(path.resolve(x.path)));
+      const at = typeof r?.at === 'string' && Number.isFinite(Date.parse(r.at)) ? Date.parse(r.at) : null;
+      for (const x of Array.isArray(r?.files) ? r.files : []) {
+        if (typeof x?.path !== 'string' || !x.path) continue;
+        const k = lower(path.resolve(x.path));
+        if (!out.paths.has(k)) out.paths.set(k, []);
+        out.paths.get(k).push(at);
+      }
     }
   }
   return out;
@@ -363,7 +384,7 @@ export async function planCategory(id, ctx) {
       }
     }
   } else if (id === 'logs') {
-    const spots = [[path.join(roots.core, 'logs'), 2, () => true], [path.join(roots.root, 'host', 'logs'), 2, () => true], [path.join(roots.core, 'clips'), 0, (n) => /^run-.+\.log$/i.test(n)]];
+    const spots = [[path.join(roots.core, 'logs'), 2, () => true], [path.join(roots.root, 'host', 'logs'), 2, () => true], [path.join(roots.core, 'clips'), 0, (n) => /^run-.+\.log(\.1)?$/i.test(n)]]; // D503: and the rotated step log
     for (const [dir, maxDepth, ok] of spots) {
       const walk = async (d, depth) => {
         let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
@@ -386,14 +407,16 @@ export async function planCategory(id, ctx) {
     if (!folder || !existsSync(folder)) return { items, bytes: 0, files: 0, unavailable: true };
     const verdict = new Map();
     for (const sess of cleanupPlan({ dataDir: roots.core, state: ctx.clipState ?? {}, longOn: ctx.longOn === true })) {
-      verdict.set(lower(path.resolve(sess.h)), sess.reason);
-      if (sess.v) verdict.set(lower(path.resolve(sess.v)), sess.reason);
+      verdict.set(lower(path.resolve(sess.h)), { reason: sess.reason, detail: sess.detail ?? null });
+      // D503: the V file has a verdict of its own (the session's reason, else its V reason); it was "not clipped yet" before
+      if (sess.vFile) verdict.set(lower(path.resolve(sess.vFile)), sess.reason ? { reason: sess.reason, detail: sess.detail ?? null } : { reason: sess.vReason ?? null, detail: null });
     }
     for (const e of namesIn(folder)) {
       if (e.dir || !VIDEO_RE.test(e.name)) continue;
       const p = path.join(folder, e.name);
       const v = verdict.get(lower(path.resolve(p)));
-      await add(p, folder, 'file', ctx.clipBusy === true ? 'clip-job' : v === undefined ? 'not-clipped-yet' : v === 'kept-for-labelling' ? 'kept-for-labelling-rec' : v);
+      const it = await add(p, folder, 'file', ctx.clipBusy === true ? 'clip-job' : v === undefined ? 'not-clipped-yet' : v.reason === 'kept-for-labelling' ? 'kept-for-labelling-rec' : v.reason);
+      if (v?.reason && it.reason === v.reason) it.detail = keptWords(v.reason, v.detail); // D503: per recording, on the page
     }
   } else if (id === 'replays') {
     const dir = roots.recordings ? path.join(roots.recordings, 'replay') : null;
@@ -401,11 +424,39 @@ export async function planCategory(id, ctx) {
     // Only the host's own names (clip_publish.py REPLAY_RE). Live-clipper saves are clip sources until edited: kept while
     // a clip job or the live clipper runs, and while a live-clips saves.jsonl still names the file (unreadable = all kept).
     const named = savesNamed(roots.core);
+    // D503 (2026-12-06: 20.7 GB of saves kept for ever): a named save is a clip source of the recording it was made in.
+    // Once every deciding clip job of that recording finished well (recordingSpans), the save goes like any other
+    // (after replays.processedMinAgeHours, never under the 6 hour floor). Fail closed: a save whose rows have no time, or
+    // fall in no such recording, stays ("not proven"); so do the saves of a recording kept for labelling or still
+    // waiting to be clipped (pending-recording.json; unreadable = all).
+    // D503 review 1: a save is tied to a recording only when exactly one known recording covers its time (slack after
+    // the end only: the save is written as the recording stops); two, none, or one not clipped yet = not proven
+    const marker = pendingMarker(roots.core);
+    const spans = recordingSpans({ dataDir: roots.core, folder: roots.recordings, marker });
+    const keep = readKeepList(roots.core);
+    const slack = L.replaysWindowSlackMs;
+    const savedVerdict = (ats) => {
+      if (marker.all) return 'job-pending';
+      if (!ats.length || ats.some((a) => a === null)) return 'replay-not-proven';
+      let why = null;
+      for (const a of ats) {
+        const hits = spans.filter((x) => a >= x.startMs && a <= x.endMs + slack);
+        if (hits.length !== 1) return 'replay-not-proven';
+        if (hits[0].pending) return 'job-pending';
+        if (!hits[0].processed) return 'replay-not-proven';
+        if (keep.all || keep.names.has(hits[0].name.toLowerCase())) why = 'kept-for-labelling';
+      }
+      return why;
+    };
     for (const e of namesIn(dir)) {
       if (e.dir || !REPLAY_RE.test(e.name)) continue;
       const p = path.join(dir, e.name);
-      const it = await add(p, dir, 'file', ctx.clipBusy === true ? 'clip-job' : ctx.watching === true ? 'live-clipper' : named.all || named.paths.has(lower(path.resolve(p))) ? 'live-save' : null);
-      age(it, floorMs(L.replaysMinAgeDays));
+      const ats = named.paths.get(lower(path.resolve(p)));
+      const why = ctx.clipBusy === true ? 'clip-job' : ctx.watching === true ? 'live-clipper' : named.all ? 'replay-not-proven' : ats ? savedVerdict(ats) : null;
+      const it = await add(p, dir, 'file', why);
+      if (why === 'replay-not-proven' || why === 'kept-for-labelling' || why === 'job-pending') it.detail = KEEP_WORDS[why];
+      // a save its finished clip job used: the short wait only; a save no live clip names: the keep days, as before
+      age(it, ats && !why ? Math.max(FLOOR_MS, L.replaysProcessedMinAgeHours * 3600_000) : floorMs(L.replaysMinAgeDays));
     }
   } else if (id === 'clips') {
     const dir = roots.clips;
@@ -533,7 +584,9 @@ export function createStorage(opts) {
         const kept = {};
         for (const i of p.items) if (i.reason) kept[i.reason] = (kept[i.reason] ?? 0) + 1;
         cats.push({ ...c, bytes: p.bytes, files: p.files, count: p.items.length, removable: { bytes: ok.reduce((s, i) => s + i.bytes, 0), count: ok.length },
-          clearable: CLEARABLE.has(c.id) && !p.unavailable, unavailable: !!p.unavailable, kept, keptText: Object.entries(kept).map(([r, n]) => `${n} ${KEEP_WORDS[r] ?? r}`) });
+          clearable: CLEARABLE.has(c.id) && !p.unavailable, unavailable: !!p.unavailable, kept, keptText: Object.entries(kept).map(([r, n]) => `${n} ${KEEP_WORDS[r] ?? r}`),
+          // D503: why each kept file is kept, one line per file (recordings and replay saves), at most KEPT_DETAILS_MAX
+          keptDetails: keptDetails(p.items) });
       }
       last = { at: now(), categories: cats };
       try { mkdirSync(path.join(roots.core, 'storage'), { recursive: true }); writeFileSync(path.join(roots.core, 'storage', 'last-scan.json'), `${JSON.stringify({ at: last.at, total: cats.reduce((n, c) => n + c.bytes, 0) })}\n`); } catch { /* the page has it */ }

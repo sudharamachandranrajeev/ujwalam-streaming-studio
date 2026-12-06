@@ -112,6 +112,16 @@ export function setKeep(dataDir, name, keep) {
   return [...names].sort();
 }
 
+/** D503: plain words for every reason a recording (H or V) is kept, shown on Settings > Storage and in the launcher log. */
+export const KEPT_WORDS = Object.freeze({
+  'job-failed': 'its clip job did not finish well', 'long-video-not-made': 'its long video is not made', 'reels-not-made': 'its reels are not made',
+  'job-pending': 'a clip job needs it', 'kept-for-labelling': 'kept for labelling', 'file-gone': 'the file is gone', 'file-changed-since-clipped': 'changed since it was clipped',
+  'no-v': 'it has no V file', 'v-not-in-every-latest-job': 'its V file was not used by every clip job', 'v-changed-since-clipped': 'its V file changed since it was clipped', 'v-gone': 'its V file is gone',
+});
+/** The plain words of a kept reason, with the detail in brackets; an unknown reason is shown as it is (still kept). */
+export const keptWords = (reason, detail = null) => `${KEPT_WORDS[reason] ?? String(reason)}${detail ? ` (${detail})` : ''}`;
+export const KEPT_STATE = 'kept-recordings.json';
+
 export const statusActive = (status) => {
   const sinks = Array.isArray(status?.sinks) ? status.sinks : [];
   return sinks.some((s) => (s?.kind === 'stream' || s?.kind === 'record') && ACTIVE.has(s.state));
@@ -132,6 +142,55 @@ export function pendingMarker(dataDir) {
 }
 const stateMark = (state = {}) => JSON.stringify([state.running ? [key(state.running.h), key(state.running.v), state.running.name ?? null] : null,
   ...(state.queued ?? []).map((j) => [key(j?.h), key(j?.v), j?.name ?? null]), ...(state.asks ?? []).map((j) => [key(j?.h), key(j?.v), j?.id ?? null])]);
+
+/** The job records that decide a recording: the latest of each type (full, review). */
+export function latestJobs(recs) {
+  const latest = new Map();
+  for (const r of recs) { const p = latest.get(r.type); if (!p || r.at >= p.at) latest.set(r.type, r); }
+  // D503 (b): a whole-recording clip job that finished after a failed review made clips from all of the recording, so
+  // that review no longer decides (it stayed "job-failed" for ever). Only this way round: a later failed review, or a
+  // failed full job, still keeps the recording.
+  const fullR = latest.get('full'); const revR = latest.get('review');
+  if (fullR && revR && fullR.result === 'done' && fullR.code === 0 && (revR.result !== 'done' || revR.code !== 0) && fullR.at > revR.at) latest.delete('review');
+  return [...latest.values()];
+}
+const jobOk = (r) => r.result === 'done' && r.code === 0;
+
+/**
+ * D503 replay saves (review 1): the time span of every H recording known, so a replay save is tied to a recording only
+ * when exactly one span covers its time. Sources: the recordings folder (start: the earlier of the name stamp and the
+ * file's creation; end: its last write), every jobs.jsonl session (name stamp to the recorded last write) and the
+ * pending marker (open-ended). processed = its deciding clip jobs all finished well, its start is known, it is not
+ * waiting to be clipped and the span is plain (under a day). -> [{ key, h, name, startMs, endMs, processed, pending }].
+ */
+export function recordingSpans({ dataDir, folder = null, records = readJobRecords(dataDir), marker = pendingMarker(dataDir) }) {
+  const spans = new Map();
+  const span = (h) => {
+    const k = key(h);
+    if (!spans.has(k)) spans.set(k, { key: k, h, name: sessionName(h), startMs: stampStartMs(sessionName(h)) ?? -Infinity, endMs: -Infinity, recs: [] });
+    return spans.get(k);
+  };
+  for (const r of records.filter(validJobRecord)) {
+    const s = span(r.h); s.recs.push(r);
+    try { s.endMs = Math.max(s.endMs, Number(BigInt(r.hId.mtimeNs) / 1_000_000n)); } catch { /* no end from this record */ }
+  }
+  if (typeof folder === 'string' && folder) {
+    let names = []; try { names = readdirSync(folder, { withFileTypes: true }).filter((e) => e.isFile() && REC_VIDEO.test(e.name) && !isPartnerName(e.name)).map((e) => e.name); } catch { names = []; }
+    for (const n of names) {
+      let st; try { st = statSync(path.join(folder, n)); } catch { continue; }
+      const s = span(path.join(folder, n));
+      s.startMs = Math.min(Number.isFinite(s.startMs) ? s.startMs : Infinity, st.birthtimeMs, st.mtimeMs);
+      s.endMs = Math.max(s.endMs, st.mtimeMs);
+    }
+  }
+  for (const k of marker.keys) { const s = [...spans.values()].find((x) => x.key === k) ?? span(k); s.pending = true; s.endMs = Infinity; }
+  return [...spans.values()].map((s) => {
+    const used = latestJobs(s.recs);
+    const plain = Number.isFinite(s.startMs) && Number.isFinite(s.endMs) && s.endMs >= s.startMs && s.endMs - s.startMs <= 24 * 3600_000;
+    return { key: s.key, h: s.h, name: s.name, startMs: s.startMs, endMs: s.endMs, pending: s.pending === true, processed: plain && s.pending !== true && used.length > 0 && used.every(jobOk) };
+  });
+}
+const REC_VIDEO = /.(mkv|mp4|mov|flv|ts|m4v)$/i;
 
 /**
  * Every processed recording session with its verdict. Reads the logs, the keep list and the files' identities.
@@ -155,9 +214,7 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
   const out = [];
   for (const [h, s] of sessions) {
     const name = sessionName(s.h);
-    const latest = new Map();
-    for (const r of s.recs) { const p = latest.get(r.type); if (!p || r.at >= p.at) latest.set(r.type, r); }
-    const used = [...latest.values()];
+    const used = latestJobs(s.recs);
     const hNow = idOf(s.h);
     // V: the one file every deciding entry lists, unchanged since.
     const vPath = used[0].v;
@@ -178,10 +235,38 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
     else if (keepList.all || keepList.names.has(name.toLowerCase())) reason = 'kept-for-labelling';
     else if (!hNow) reason = 'file-gone';
     else if (!used.every((r) => sameId(r.hId, hNow))) reason = 'file-changed-since-clipped';
-    out.push({ name, h: s.h, hId: hNow, v: vReason ? null : vPath, vId: vReason ? null : vNow, reason, vReason: reason ? reason : vReason });
+    // D503: the newest deciding job (its run folder name and kind: the long video retry uses them) and, for a long video
+    // not made, why (long.json of that run; no long.json = the step never finished)
+    const newest = used.reduce((a, r) => (r.at >= a.at ? r : a));
+    let detail = null;
+    if (reason === 'long-video-not-made') {
+      const lv = longOn ? longVideoDone(dataDir, newest.name, s.h) : { why: String(used.find((r) => typeof r.longNotMade === 'string' && r.longNotMade)?.longNotMade ?? '') };
+      detail = lv.why === 'no long video yet' ? 'the long video step did not finish' : lv.detail ? `${lv.why}: ${lv.detail}` : lv.why;
+    } else if (reason === 'reels-not-made') detail = String(used.find((r) => typeof r.reelsNotMade === 'string' && r.reelsNotMade)?.reelsNotMade ?? '').slice(0, 200) || null;
+    out.push({ name, h: s.h, hId: hNow, v: vReason ? null : vPath, vId: vReason ? null : vNow, vFile: vPath ?? null, reason, vReason: reason ? reason : vReason, detail, job: { name: newest.name, kind: newest.kind ?? null } });
   }
   return out;
 }
+/** D503: one launcher log line per kept recording (H, and a V kept for its own reason) each time its reason changes.
+ *  <data>/clips/kept-recordings.json holds the last words per session (only the sessions of this plan). Never throws. */
+function logKeptChanges(dataDir, plan, log) {
+  const f = path.join(clipsDir(dataDir), KEPT_STATE);
+  const was = readJson(f); const prev = isPlain(was) ? was : {};
+  const now = {};
+  for (const s of plan) {
+    if (s.reason) now[s.name] = keptWords(s.reason, s.detail);
+    else if (s.vReason && s.vReason !== 'no-v') now[`${s.name} (V)`] = keptWords(s.vReason);
+  }
+  let changed = Object.keys(prev).some((k) => !(k in now));
+  for (const [k, words] of Object.entries(now)) {
+    if (prev[k] === words) continue;
+    changed = true;
+    try { log(`clips: kept recording ${k}: ${words}`); } catch { /* the state still moves on */ }
+  }
+  if (!changed) return;
+  try { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(`${f}.tmp`, JSON.stringify(now)); renameSync(`${f}.tmp`, f); } catch { /* logged again next pass */ }
+}
+
 /**
  * One cleanup pass. folder: the configured recordings folder. status: the latest outputs.status (null = unknown: refused).
  * -> { ran, refused?, deleted: [{ file, size }], kept: [{ file, reason }] }.
@@ -218,8 +303,10 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
     if (keep.all || names.some((n) => keep.names.has(String(n).toLowerCase()))) return 'kept-for-labelling';
     return null;
   };
-  for (const s of cleanupPlan({ dataDir, state, longOn })) {
-    if (s.reason) { res.kept.push({ file: s.h, reason: s.reason }); continue; }
+  const plan = cleanupPlan({ dataDir, state, longOn });
+  logKeptChanges(dataDir, plan, log);
+  for (const s of plan) {
+    if (s.reason) { res.kept.push({ file: s.h, reason: s.reason, detail: s.detail ?? null }); continue; }
     // only: the storage page's list (D497): a session it did not show is left alone, so a click never deletes more than it said
     if (only instanceof Set && !only.has(key(s.h))) { res.kept.push({ file: s.h, reason: 'not-in-plan' }); continue; }
     if (s.vReason && s.vReason !== 'no-v') res.kept.push({ file: `${s.name} (V)`, reason: s.vReason });
@@ -311,6 +398,17 @@ const REC_EXT = /\.(mkv|mp4|mov|flv|ts|m4v)$/i;
 const readJson = (f) => { try { const j = JSON.parse(readFileSync(f, 'utf8')); return isPlain(j) ? j : null; } catch { return null; } };
 const STAMP = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/;
 /** "YYYYMMDD-HHMMSS" (local time, as the host and the clip maker name files) -> ms, or null. */
+/** D503 review 1: the start of a recording from the local time in its name, in ms. A time the clock showed twice (the
+ *  autumn change) starts at its earlier reading, so its span covers both; a time that never existed takes the earliest
+ *  reading too. offsetAt(ms) = Date's getTimezoneOffset at that instant (a test passes a fake zone). */
+export function stampStartMs(name, offsetAt = (ms) => new Date(ms).getTimezoneOffset()) {
+  const m = STAMP.exec(String(name ?? '')); if (!m) return null;
+  const u = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  if (!Number.isFinite(u)) return null;
+  const all = [...new Set([offsetAt(u - 86_400_000), offsetAt(u), offsetAt(u + 86_400_000)])].map((o) => ({ o, t: u + o * 60_000 }));
+  const fits = all.filter(({ o, t }) => offsetAt(t) === o).map(({ t }) => t);
+  return Math.min(...(fits.length ? fits : all.map(({ t }) => t)));
+}
 export const stampMs = (s) => { const m = STAMP.exec(String(s ?? '')); if (!m) return null; const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); return Number.isFinite(t) ? t : null; };
 /** A recording file name -> { prefix, v, g, stamp } (alpha-20261118-200000.mkv / alpha-v-20261118-200000.mkv /
  *  D413 clean gameplay alpha-g-20261118-200000.mkv), else null. */
@@ -427,7 +525,8 @@ export function longVideoDone(dataDir, session, file) {
   if (!samePath || !sameFile) return { done: false, why: 'the long video is for another recording' };
   if (j.status === 'made' || j.status === 'skipped') return { done: true, why: j.status };
   if (j.status === 'off') return { done: false, why: 'made while the long video was switched off' };
-  return { done: false, why: 'the long video failed' };
+  // D503: the clipper's own reason (long.json "reason") is shown on Settings > Storage
+  return { done: false, why: 'the long video failed', ...(typeof j.reason === 'string' && j.reason.trim() ? { detail: j.reason.trim().slice(0, 200) } : {}) };
 }
 
 /** Verdicts and the job records to add for recordings with no job record (reads only).

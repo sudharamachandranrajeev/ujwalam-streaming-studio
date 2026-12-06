@@ -4964,3 +4964,40 @@ and never repeat the same failure in a loop.
   with no finish hold the job for Resume. A pause with no safe point is forced at the stall limit. Publish copies via
   a part file and lists each video at once. A saved "ask" next start is kept. Keeping the laptop awake: not added (no
   existing path).
+## D503 — Processed recordings and replay saves really go; kept ones say why; a long video not made is tried again (2026-12-06)
+
+Cause: the user's recordings folder grew to 231 GB. Recordings whose long video failed (yuv444p 2026-11-24, a locked
+`soundtrack.wav` 2026-11-29, `--threads 8` 2026-12-05; each fixed since) were kept for ever because nothing tried the
+long video again; failed reviews stayed "job-failed" after a later full job; kept reasons were never shown or logged;
+all steps of a session shared one log; and every replay save named by a live clipper `saves.jsonl` was kept for ever
+(about 20.7 GB in `<recordings>\replay`). Evidence: `docs/evidence/2026-12-06-recordings-cleanup-d503.md`.
+
+- **Long video retry**: on the idle cadence (15 min), off air, nothing running or queued, the long video switched on,
+  a recording whose verdict is "long video not made" (its clip jobs done, its H file there) is queued again as a long
+  job at the lowest priority (`background`, `autoRetry`). At most 2 automatic tries per recording per clip maker version
+  (`<dataDir>/clips/long-retries.json`); the count clears only when the cleanup itself sees the video made or skipped
+  for this very recording (`longVideoDone`; review 2), so a clipper "off" or a long.json of another file keeps it. An
+  automatic retry never posts (review 3), and a waiting "make clips?" question holds the sweep (review 5). The D502 fingerprint, safe path and watchdog
+  apply. After the tries the card says "Tried 2 times by itself. Not made: <why>" and offers **Make long video again**
+  (long jobs added to "make again"; `againText` on the task row; TaskCenter.qml and TaskView.qml read it: a studio
+  build is needed for the button words).
+- **One log per step**: `<dataDir>/clips/run-<session>-<step>.log` (step: clips, review, long, beatdrop-moments,
+  beatdrop-render, beatdrop-retake, check), a header line at each start, rotated to `.log.1` above 8 MB. The failure
+  note and fingerprint read only the text after the last header. The error-line pattern also knows argparse's
+  `clipper long: error:` form. "Old logs" (14 days) still clears them.
+- **Supersede (a change to "processed")**: a whole-recording clip job (full) that finished well after a failed review
+  replaces that review in the verdict. Not the reverse: a later failed review, or a failed full job, still keeps it.
+- **Kept reasons**: every reason (H and V) has plain words (`KEPT_WORDS` in recording-cleanup.mjs, shared with
+  storage.mjs, plus the safe-delete refusals). The cleanup logs one line per kept recording each time its reason
+  changes (`<dataDir>/clips/kept-recordings.json` holds the last words). Settings > Storage shows a line per kept
+  recording with the reason and, for a long video, why (the clipper's own reason from long.json). A V file now carries
+  its own verdict (it showed "not clipped yet" before).
+- **Replay saves**: a save named by `saves.jsonl` goes (Settings > Storage "Replay files", and the automatic tidy, off
+  air, through safe delete, counted in `storage/cleared.jsonl`) when its row time lies inside exactly one known H
+  recording and that one's deciding clip jobs all finished well (review 1: spans from the recordings folder, every
+  jobs.jsonl session and the pending marker; start = name stamp, the earlier reading in the autumn repeated hour; end =
+  last write + `replays.windowSlackSeconds` 120, no slack before the start; two or more matches = kept),
+  after `replays.processedMinAgeHours` (6, never under the 6 hour floor). Kept and shown: no time or no such recording
+  ("not proven used by a finished clip job yet"), a recording kept for labelling, a recording still waiting to be
+  clipped (pending marker; unreadable = all). Saves no row names keep the old rule (the keep days).
+- Fail closed throughout: unknown, unreadable or unmatched = kept.

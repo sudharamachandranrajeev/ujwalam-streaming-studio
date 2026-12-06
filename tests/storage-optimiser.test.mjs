@@ -3,13 +3,13 @@
 // render leftovers, temp, backups), the user's limits and the cap. Everything in a temp data root under the project's
 // scratch folder (never the real install data or %LOCALAPPDATA%). One test per protected kind.
 import assert from 'node:assert/strict';
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { appendJobRecord } from '../services/studio-ui/recording-cleanup.mjs';
-import { CATEGORIES, createStorage, loadLimits } from '../services/studio-ui/storage.mjs';
+import { CATEGORIES, createStorage, KEEP_WORDS, loadLimits } from '../services/studio-ui/storage.mjs';
 
 process.env.UJWALAM_HEADLESS = '1';
 const DAY = 86_400_000;
@@ -294,12 +294,92 @@ describe('storage optimiser review fixes (D497)', () => {
     const [, r] = await s.clear('replays');
     assert.ok(alive(rp('notes.mkv'), rp('replay-H-20250107-000000.mkv')), 'a foreign name and a save a live clip still names stay');
     assert.equal(existsSync(rp('replay-V-20250106-000000.mkv')), false);
-    assert.equal(r.kept['live-save'], 1);
+    assert.equal(r.kept['replay-not-proven'], 1, 'D503: a save with no finished clip job of its recording stays, and says so');
     assert.equal((await storage(w, { clipBusy: () => true }).clear('replays'))[0], 409);
     writeFileSync(path.join(sess, 'saves.jsonl'), '');
     rmSync(path.join(sess, 'saves.jsonl')); mkdirSync(path.join(sess, 'saves.jsonl')); // unreadable: all kept
     put(rp('replay-V-20250108-000000.mkv'), 'x');
     assert.equal((await storage(w).clear('replays'))[1].removed, 0);
+  });
+
+  test('D503 replays: a save inside a recording whose clip jobs all finished goes; a failed, unknown, labelled or still-to-clip recording keeps its saves, and says so', async () => {
+    const w = world(); const rp = (n) => path.join(w.rec, 'replay', n);
+    const local = (d, hh, mm = 0) => new Date(2025, 0, d, hh, mm, 0);
+    // three recordings 10:00-11:00 on the 10th, 11th and 13th; the clip job of the 13th failed; the 11th is kept for labelling
+    const recAt = (d, result = 'done', code = 0) => {
+      const n = `alpha-202501${String(d).padStart(2, '0')}-100000`; const f = put(path.join(w.rec, `${n}.mkv`), Buffer.alloc(4000, 1));
+      utimesSync(f, local(d, 11), local(d, 11));
+      appendJobRecord(w.core, { h: f, v: null, type: 'review', kind: 'recording', name: n, result, code, reelsNotMade: null, longNotMade: null, at: local(d, 12).toISOString() });
+      return n;
+    };
+    recAt(10); const lab = recAt(11); recAt(13, 'failed', 1); const pend = recAt(14);
+    writeFileSync(path.join(w.core, 'clips', 'keep-for-labelling.json'), JSON.stringify({ sessions: ['rec-label', lab] }));
+    writeFileSync(path.join(w.core, 'clips', 'pending-recording.json'), JSON.stringify({ h: path.join(w.rec, `${pend}.mkv`), v: null }));
+    const row = (d, hh, mm) => { const name = `replay-H-202501${String(d).padStart(2, '0')}-${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}00.mkv`; put(rp(name), 'x'); return { at: local(d, hh, mm).toISOString(), files: [{ canvas: 'H', path: rp(name) }], name }; };
+    const R = { done: row(10, 10, 30), label: row(11, 10, 30), failed: row(13, 10, 30), outside: row(12, 10, 30), pending: row(14, 10, 30) };
+    const sess = path.join(w.core, 'live-clips', 's1'); mkdirSync(sess, { recursive: true });
+    writeFileSync(path.join(sess, 'saves.jsonl'), Object.values(R).map(({ name: _n, ...r }) => JSON.stringify(r)).join('\n') + '\n');
+    const s = storage(w); const c = cat(await s.scan(), 'replays');
+    assert.deepEqual(c.kept, { recent: 1, 'kept-for-labelling': 1, 'replay-not-proven': 2, 'job-pending': 1 }, 'recent: the new unnamed save of world()');
+    assert.ok(c.keptDetails.includes(`${R.failed.name}: not proven used by a finished clip job yet`), c.keptDetails.join('; '));
+    const [, r] = await s.clear('replays');
+    assert.equal(r.removed, 2, 'the used save and the old unnamed one of world()');
+    assert.equal(existsSync(rp(R.done.name)), false, 'the save its finished clip job used is gone');
+    assert.ok(alive(rp(R.label.name), rp(R.failed.name), rp(R.outside.name), rp(R.pending.name)));
+    assert.deepEqual(loadLimits().replaysProcessedMinAgeHours, 6, 'the limit lives in data/studio/storage.json');
+  });
+
+  test('D503 review 1: a save is proven only when exactly one recording covers its time and that one is clipped; neighbours keep it', async () => {
+    const w = world(); const rp = (n) => path.join(w.rec, 'replay', n);
+    const local = (hh, mm = 0, ss = 0) => new Date(2025, 0, 20, hh, mm, ss);
+    const rec = (n, end, job = null) => {
+      const f = put(path.join(w.rec, `${n}.mkv`), Buffer.alloc(4000, 1)); utimesSync(f, end, end);
+      if (job) appendJobRecord(w.core, { h: f, v: null, type: 'review', kind: 'recording', name: n, result: 'done', code: 0, reelsNotMade: null, longNotMade: null, at: local(23).toISOString() });
+      return n;
+    };
+    rec('alpha-20250120-090000', local(9, 59, 30)); // C: unclipped, just before A (no job)
+    rec('alpha-20250120-100000', local(11), true); // A: clipped 10:00-11:00
+    rec('alpha-20250120-110100', local(12)); // B: unclipped, starts 1 min after A ends (inside A's 120 s slack)
+    const save = (hh, mm, ss) => { const name = `replay-H-20250120-${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}${String(ss).padStart(2, '0')}.mkv`; put(rp(name), 'x'); return { at: local(hh, mm, ss).toISOString(), files: [{ canvas: 'H', path: rp(name) }], name }; };
+    const S = { inA: save(10, 30, 0), inB: save(11, 1, 30), inC: save(9, 59, 50) };
+    const sess = path.join(w.core, 'live-clips', 's1'); mkdirSync(sess, { recursive: true });
+    writeFileSync(path.join(sess, 'saves.jsonl'), Object.values(S).map(({ name: _n, ...r }) => JSON.stringify(r)).join('\n') + '\n');
+    const c = cat(await storage(w).scan(), 'replays');
+    assert.ok(c.keptDetails.includes(`${S.inB.name}: not proven used by a finished clip job yet`), 'B overlaps A\'s slack: two recordings, kept');
+    assert.ok(c.keptDetails.includes(`${S.inC.name}: not proven used by a finished clip job yet`), 'no slack before A\'s start: only C (unclipped) covers it');
+    await storage(w).clear('replays');
+    assert.equal(existsSync(rp(S.inA.name)), false, 'only A covers it, and A is clipped');
+    assert.ok(alive(rp(S.inB.name), rp(S.inC.name)));
+    // B clipped too but on the Keep list: the save in the overlap still names two recordings: kept
+    const f = path.join(w.rec, 'alpha-20250120-110100.mkv');
+    appendJobRecord(w.core, { h: f, v: null, type: 'review', kind: 'recording', name: 'alpha-20250120-110100', result: 'done', code: 0, reelsNotMade: null, longNotMade: null, at: local(23).toISOString() });
+    writeFileSync(path.join(w.core, 'clips', 'keep-for-labelling.json'), JSON.stringify({ sessions: ['alpha-20250120-110100'] }));
+    await storage(w).clear('replays');
+    assert.ok(alive(rp(S.inB.name)));
+  });
+
+  test('D503 kept reasons: a V kept for its own reason says so (not "not clipped yet"); a long video not made says why, per recording; every reason has plain words', async () => {
+    const w = world();
+    const h = put(path.join(w.rec, 'rec-vchg.mkv'), Buffer.alloc(4000, 1)); const v = put(path.join(w.rec, 'rec-vchg-v.mkv'), Buffer.alloc(4000, 1));
+    appendJobRecord(w.core, { h, v, type: 'full', kind: null, name: 'rec-vchg', result: 'done', code: 0, reelsNotMade: null, longNotMade: null, at: new Date(NOW - DAY).toISOString() });
+    writeFileSync(v, Buffer.alloc(4100, 1)); utimesSync(v, OLD, OLD); // the V changed after it was clipped
+    const lj = path.join(w.core, 'clips', 'runs', 'rec-done', 'long'); mkdirSync(lj, { recursive: true });
+    writeFileSync(path.join(lj, 'long.json'), JSON.stringify({ status: 'failed', reason: 'the parts did not join', recordingPath: path.join(w.rec, 'rec-done.mkv'), recordingId: { size: '1', ino: '1', mtimeNs: '1' } }));
+    const c0 = cat(await storage(w).scan(), 'recordings'); // the long video switched off
+    assert.equal(c0.kept['not-clipped-yet'], 1, 'only rec-nojob is not clipped yet');
+    assert.ok(c0.keptText.includes('1 its V file changed since it was clipped'), c0.keptText.join('; '));
+    assert.ok(c0.keptDetails.includes('rec-vchg-v.mkv: its V file changed since it was clipped'), c0.keptDetails.join('; '));
+    const c = cat(await storage(w, { longOn: () => true }).scan(), 'recordings');
+    assert.ok(c.keptDetails.includes('rec-done.mkv: its long video is not made (the long video is for another recording)'), c.keptDetails.join('; '));
+    assert.ok(c.keptDetails.includes('rec-vchg.mkv: its long video is not made (the long video step did not finish)'), c.keptDetails.join('; '));
+    // the clipper's own reason, for this recording
+    const id = statSync(path.join(w.rec, 'rec-done.mkv'), { bigint: true });
+    writeFileSync(path.join(lj, 'long.json'), JSON.stringify({ status: 'failed', reason: 'the parts did not join', recordingPath: path.join(w.rec, 'rec-done.mkv'), recordingId: { size: String(id.size), ino: String(id.ino), mtimeNs: String(id.mtimeNs) } }));
+    const c2 = cat(await storage(w, { longOn: () => true }).scan(), 'recordings');
+    assert.ok(c2.keptDetails.includes('rec-done.mkv: its long video is not made (the long video failed: the parts did not join)'), c2.keptDetails.join('; '));
+    for (const r of ['job-failed', 'long-video-not-made', 'reels-not-made', 'job-pending', 'kept-for-labelling', 'file-gone', 'file-changed-since-clipped', 'no-v', 'v-not-in-every-latest-job', 'v-changed-since-clipped', 'v-gone',
+      'file-changed', 'file-unreadable', 'held-in-holding-folder', 'no-source-file', 'not-a-file', 'not-in-folder', 'unc-path', 'replay-not-proven'])
+      assert.ok(KEEP_WORDS[r], `plain words for ${r}`);
   });
 
   test('"Free X" for recordings deletes only what the page showed: one that became processed after the scan stays', async () => {

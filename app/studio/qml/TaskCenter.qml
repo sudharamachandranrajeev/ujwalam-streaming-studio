@@ -135,7 +135,7 @@ Item {
             // D442 (the task manager window): what the job side reports for controls and details
             category: String(t.category || "maintenance"), controls: Array.isArray(t.controls) ? t.controls.map(String) : [],
             pausable: t.pausable === true, pauseReason: t.pauseReason ? String(t.pauseReason) : "", paused: t.paused === true,
-            pausing: t.pausing === true, again: t.again === true && t.state === "failed", heldOnAir: t.heldOnAir === true, nextStart: typeof t.nextStart === "string" ? t.nextStart : "", question: t.question ? String(t.question) : "",
+            pausing: t.pausing === true, again: t.again === true && t.state === "failed", againText: t.againText ? String(t.againText) : "Make clips again", heldOnAir: t.heldOnAir === true, nextStart: typeof t.nextStart === "string" ? t.nextStart : "", question: t.question ? String(t.question) : "",
             parts: Array.isArray(t.parts) ? t.parts.map(String) : [], logTail: Array.isArray(t.logTail) ? t.logTail.map(String) : [],
             startedAt: typeof t.startedAt === "number" ? t.startedAt : 0, stageText: t.stageText ? String(t.stageText) : "",
             // D496: this task's own priority and quality (null = it offers none) and the words about them
@@ -602,7 +602,7 @@ Item {
                             UButton {
                                 objectName: "taskAgain"
                                 visible: row.modelData.again
-                                text: "Make clips again"
+                                text: row.modelData.againText || "Make clips again"
                                 kind: "primary"
                                 implicitHeight: 28
                                 focusPolicy: Qt.NoFocus

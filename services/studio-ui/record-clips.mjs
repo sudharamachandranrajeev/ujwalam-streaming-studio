@@ -39,8 +39,8 @@ import { clipsFolder, readSettings, taskDefaults, writeSettings } from './user-s
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, DEFAULT_PRIORITY, DEFAULT_QUALITY, NEXT_START, PRIORITIES, QUALITIES, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
-import { CLEANUP_FLAG, appendJobRecord, fileIdentity, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
-import { ackMakeRequest, againable, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
+import { CLEANUP_FLAG, appendJobRecord, cleanupPlan, fileIdentity, longVideoDone, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
+import { ackMakeRequest, againable, againText, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
 
 const ACTIVE = new Set(['starting', 'live', 'reconnecting', 'retrying']);
 // D494 Settings > Clips "Process clips while live" (data/flags.json, off by default): the launcher's liveSaves reads it.
@@ -344,7 +344,8 @@ export function packCheckWanted(dataDir, { readFile = readFileSync, list = readd
 // an automatic start (carried over, continued) of the same job with the same fingerprint is not made. The user's own
 // click (Make clips again: userStarted) always runs; a new clip maker version clears the match.
 export const FAILURES_FILE = 'failures.json';
-const ERROR_LINE = /^(?:[A-Za-z_][\w.]*(?:Error|Exception|Interrupt)\b.*|[\w.-]+\.py: error: .*|error: .*|clipper: error.*|ClipError.*)$/;
+// D503: argparse names the program as "clipper long" (a subcommand), as in the 2026-12-05 long video log
+const ERROR_LINE = /^(?:[A-Za-z_][\w.]*(?:Error|Exception|Interrupt)\b.*|[\w.-]+(?:\.py)?(?: [\w-]+)?: error: .*|error: .*|clipper: error.*|ClipError.*)$/;
 /** The last error line of a log text (a Python exception, an argparse error), or null. */
 export function lastErrorLine(text) {
   const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -397,6 +398,47 @@ export function recordFailure(dataDir, j, fp, note, atMs) {
   all[failureKey(j)] = { fp, note, atMs, repeat }; writeFailures(dataDir, all); return repeat;
 }
 export function clearFailure(dataDir, j) { const all = readFailures(dataDir); if (all[failureKey(j)]) { delete all[failureKey(j)]; writeFailures(dataDir, all); } }
+
+// ---- D503 long video retry (2026-12-06: a long video that failed or never finished kept its recording for ever and
+// nothing tried it again; 3 recordings waited on the fixed yuv444p, soundtrack and --threads failures) ----
+/** <dataDir>/clips/long-retries.json: { [run name]: { ver, tries, atMs } }, the automatic tries per clip maker version. */
+export const LONG_RETRY_FILE = 'long-retries.json';
+/** Automatic tries of one recording's long video per clip maker version; then the user's "Make long video again". */
+export const LONG_AUTO_TRIES = 2;
+export function readLongRetries(dataDir) {
+  try { const j = JSON.parse(readFileSync(path.join(dataDir, 'clips', LONG_RETRY_FILE), 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; }
+}
+function writeLongRetries(dataDir, all) {
+  const f = path.join(dataDir, 'clips', LONG_RETRY_FILE);
+  try { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(`${f}.tmp`, JSON.stringify(all)); renameSync(`${f}.tmp`, f); return true; } catch { return false; }
+}
+
+// ---- D503 one log per step (2026-12-06: every step of a session shared run-<session>.log, so a long video's error line
+// was mixed with the clip job's and BeatDrop's, and the failure fingerprint could read another step's error) ----
+/** The step part of a job's log name: clips (full), review, long, beatdrop-<moments|render|retake>, check (game pack). */
+export function stepOf(job) {
+  if (job?.type === 'long') return 'long';
+  if (job?.type === 'beatdrop') return `beatdrop-${job.step === 'render' || job.step === 'retake' ? job.step : 'moments'}`;
+  if (job?.type === 'train') return 'check';
+  if (job?.type === 'review') return 'review';
+  return 'clips';
+}
+/** <dataDir>/clips/run-<session>-<step>.log: each step of a session has its own file (storage.mjs "Old logs" clears them). */
+export const runLogName = (job) => `run-${job.name}-${stepOf(job)}.log`;
+/** A step log over this size is moved to <log>.1 (one old copy) when the step starts again. */
+export const LOG_ROTATE_BYTES = 8 * 1024 * 1024;
+const LOG_HEADER = '=== Ujwalam: ';
+/** The text after the last start header (the run that just ended); the whole text when it has none. */
+export function logSince(text) {
+  const t = String(text ?? '');
+  const i = t.lastIndexOf(`\n${LOG_HEADER}`);
+  return i >= 0 ? t.slice(i + 1) : t;
+}
+/** Rotates a big step log, then writes the start header. Never throws (the log is a convenience). */
+function startStepLog(file, job, atMs) {
+  try { if (statSync(file).size > LOG_ROTATE_BYTES) renameSync(file, `${file}.1`); } catch { /* no log yet, or it stays */ }
+  try { appendFileSync(file, `${LOG_HEADER}${jobAction(job)} ${job.name}, start ${job.starts ?? 1} at ${new Date(atMs).toISOString()} ===\n`); } catch { /* the child still logs */ }
+}
 
 /** D502: what a job does, in the launcher log (clips: <this> <name>). */
 export function jobAction(job) {
@@ -574,7 +616,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // look: FX (D411) clip look for this job only. D442: paused, nextStart; jobId (unique task id); stopReq and pauseAt (the
 // user's stop or pause, kept in status.json before the child is signalled, so a close in between keeps them); continuation.
 // applied: the keys of the control requests already applied to this job (Codex round 2: one that is read again is skipped).
-const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'nextStartChosen', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'packSig', 'safePath', 'recovered', 'userStarted', 'starts', 'heldNote', 'priority', 'quality'];
+const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'nextStartChosen', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'packSig', 'safePath', 'recovered', 'userStarted', 'starts', 'heldNote', 'priority', 'quality', 'autoRetry'];
 const newJobId = () => randomBytes(4).toString('hex');
 const pickJob = (j) => Object.fromEntries(JOB_KEYS.filter((k) => j[k] !== undefined).map((k) => [k, j[k]]));
 
@@ -752,7 +794,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     current.stallKill = { ...s, mins };
     log(`clips: ${current.name}: no progress for ${mins} min in "${s.words.stageText ?? s.stage}" (limit ${Math.round(s.limitMs / 60_000)} min); ending it${current.safePath ? ' (second stall)' : ' and starting it again on the safe path'}`);
     killTreeFn(child);
-  };  const logTail = (f) => { try { const b = readFileSync(f); return b.subarray(Math.max(0, b.length - 16384)).toString('utf8'); } catch { return ''; } };
+  };
+  // D503: the end of this run's own log (after its start header), so an earlier start's error line is never read
+  const logTail = (f) => { try { const b = readFileSync(f); return logSince(b.subarray(Math.max(0, b.length - 16384)).toString('utf8')); } catch { return ''; } };
   // A run cut short by closing Ujwalam (or queued, or still to be answered) comes back at the next start.
   const stoppedAtClose = []; // stopped by the user just before the close: their tasks say so below
   const pendingAtStart = listTaskControls(dataDir).reqs; // in the order asked
@@ -870,7 +914,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     // D502: a job made with a backup method says so on its finished row too (after its own note)
     const bn = [j.recovered && ok ? `Recovered: ${j.recovered}` : null, backupNote(j.warns)].filter(Boolean).join('. ') || null;
     const row = finishRow(j, ok, bn && ok ? `${note ? `${note}. ` : ''}${bn}`.slice(0, 160) : note);
-    if (!ok && againable(j) && writeAgain(dataDir, row.id, j, now())) row.again = true;
+    if (!ok && againable(j) && writeAgain(dataDir, row.id, j, now())) { row.again = true; row.againText = againText(j); }
     finished.push(row);
   };
   const finishRow = (j, ok, note) => ({ id: taskId(j), kind: 'clips', category: jobCategory(j), logEvents: j.logEvents ?? [], title: j.type === 'beatdrop' ? (ok ? `${beatdropTitle(j)} done` : `${beatdropTitle(j)} not made`) : j.type === 'train' ? (ok ? 'Game pack check done' : 'Game pack check did not finish') : j.type === 'long' ? (ok ? `Long highlights video done for ${j.name}` : `Long highlights video from ${j.name} not made`) : ok ? `Clips ready from ${j.name}` : `Clips from ${j.name} did not finish`, state: ok ? 'done' : 'failed', note, startedAt: j.taskStart ?? now(), updatedAt: now() });
@@ -977,7 +1021,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     if (at > 0) { queue.splice(at, 1); queue.unshift(job); }
     // D502: an automatic start (carried over or continued, not the user's click) of a job that failed the same way with
     // this clip maker version is not made; the task says why and keeps Make clips again for the user
-    if (job.userStarted !== true && (job.resumed === true || job.continuation === true)) {
+    if (job.userStarted !== true && (job.resumed === true || job.continuation === true || job.autoRetry === true)) {
       const f = readFailures(dataDir)[failureKey(job)];
       if (f?.repeat === true && f.fp?.ver === makerVer()) {
         queue.shift();
@@ -1028,11 +1072,12 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       }).catch((e) => { launching = false; launchFailed(job, e); });
       return;
     }
-    const logFile = path.join(stateDir, `run-${job.name}.log`);
+    const logFile = path.join(stateDir, runLogName(job)); // D503: this step's own log
     let fd = null; let me = null;
     try {
       mkdirSync(spec.out, { recursive: true });
       mkdirSync(stateDir, { recursive: true });
+      startStepLog(logFile, { ...job, starts: (job.starts ?? 0) + 1 }, now());
       fd = openSync(logFile, 'a');
       current = job;
       // Codex round 2: the files' identity when the job starts reading them; the finish record needs the same files.
@@ -1180,8 +1225,15 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         const long = longNotMade(done, spec.out);
         if (long) log(`clips: long highlights video not made from ${done.name}: ${long}`);
         else log(`clips: long highlights video of ${done.name} done`);
-        finishTask(done, !long, long ? `Not made: ${long}` : 'Saved to your clips folder');
-        if (!long && countClips(spec.out) > 0 && postChain) void Promise.resolve(postChain.afterRun(spec.out, lastStatus)).catch(() => {});
+        // D503: made (or none to make): the automatic try count goes; the last automatic try says how many were made
+        const tries = readLongRetries(dataDir);
+        // review 2: cleared only on the cleanup's own proof (made or skipped for this very recording); "off" or a long.json
+        // of another file identity keeps the count, so the tries stay bounded
+        if (tries[done.name] && longVideoDone(dataDir, done.name, done.h).done) { delete tries[done.name]; writeLongRetries(dataDir, tries); }
+        const auto = long && done.autoRetry === true && tries[done.name]?.tries >= LONG_AUTO_TRIES ? `Tried ${tries[done.name].tries} times by itself. ` : '';
+        finishTask(done, !long, long ? `${auto}Not made: ${long}` : 'Saved to your clips folder');
+        // review 3: an automatic retry never posts by itself (the user can post the video by hand)
+        if (!long && done.autoRetry !== true && countClips(spec.out) > 0 && postChain) void Promise.resolve(postChain.afterRun(spec.out, lastStatus)).catch(() => {});
         write(); dispatch(); cleanupSoon('the long highlights video finished'); return;
       }
       const n = code === 0 ? countClips(spec.out) : 0;
@@ -1249,6 +1301,31 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         .then(runTidy)
         .finally(() => { cleaning = false; });
     });
+  };
+  // D503 long video retry: on the idle cadence, off air, nothing running or queued, the long video switched on (an
+  // unreadable flag: no retry), each recording whose long video was not made (cleanupPlan: long-video-not-made, its clip
+  // jobs done, its H file still there) is queued again at the lowest priority, at most LONG_AUTO_TRIES times per clip
+  // maker version. The D502 failure fingerprint, safe path and watchdog apply as to any automatic start.
+  let lastLongAt = null;
+  const longRetrySweep = () => {
+    if (stopped || halted || child || current || launching || queue.length || asks.length || liveNow || recNow || airNow) return; // review 5: a "make clips?" question waits
+    if (now() - createdAt < resumeHoldMs) return;
+    let on = false; try { on = longFlag() === true; } catch { on = false; }
+    if (!on || (lastLongAt !== null && now() - lastLongAt < CLEANUP_EVERY_MS)) return;
+    lastLongAt = now();
+    let plan = [];
+    try { plan = cleanupPlan({ dataDir, state: { running: current, queued: [...queue], asks: [...asks] }, longOn: true }); } catch { return; }
+    const tries = readLongRetries(dataDir); const ver = makerVer();
+    for (const p of plan) {
+      if (p.reason !== 'long-video-not-made' || !p.job?.name || !existsSync(p.h)) continue;
+      const t = tries[p.job.name]?.ver === ver ? tries[p.job.name].tries : 0;
+      if (t >= LONG_AUTO_TRIES) continue;
+      tries[p.job.name] = { ver, tries: t + 1, atMs: now() };
+      if (!writeLongRetries(dataDir, tries)) return; // an uncounted try could repeat for ever: none
+      add({ type: 'long', kind: p.job.kind ?? 'recording', h: p.h, ...(p.vFile && existsSync(p.vFile) ? { v: p.vFile } : {}), name: p.job.name, autoRetry: true, priority: 'background', nextStart: 'run' },
+        `trying the long highlights video of ${p.job.name} again by itself (try ${t + 1} of ${LONG_AUTO_TRIES}): ${p.detail ?? 'not made'}`);
+      return; // one at a time: the next one at the next idle check
+    }
   };
   // Stop the tasks only (the tray's Stop all while a stream or recording runs, so the studio and host stay): the clip
   // job's whole tree ends now, the queue is kept for the next start (as when Ujwalam closes), each task says so, and
@@ -1379,7 +1456,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       }
       if (!job) { drop(problem); continue; }
       if (queue.some((q) => q.name === job.name && q.type === job.type)) { drop(`${job.name} is already queued`); if (r.op === 'again') { removeAgain(dataDir, r.id); removeTaskFile(dataDir, r.id); } continue; }
-      add(job, `making clips again from ${job.name} (you asked)`);
+      add(job, `${job.type === 'long' ? 'making the long highlights video again' : 'making clips again'} from ${job.name} (you asked)`);
       if (r.op === 'again') { removeAgain(dataDir, r.id); removeTaskFile(dataDir, r.id); }
       write();
       ackMakeRequest(r);
@@ -1486,6 +1563,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       dispatch();
       watchdogTick(); // D502: a measured step with no progress past its limit is ended and run again on the safe path
       if (!live && !rec && (lastCleanAt === null || now() - lastCleanAt >= CLEANUP_EVERY_MS)) cleanupSoon(lastCleanAt === null ? 'start-up' : 'an idle check');
+      if (!live && !rec) { const before = queue.length; longRetrySweep(); if (queue.length > before) { write(); dispatch(); } } // D503
       if (postChain) void Promise.resolve(postChain.tick(status)).catch(() => {}); // retries of queued uploads; the chain itself refuses while a stream is live
       write();
     },

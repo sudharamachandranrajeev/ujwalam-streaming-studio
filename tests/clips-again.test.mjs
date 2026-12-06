@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ackMakeRequest, againRecord, cleanRequest, jobFromAgain, jobFromRecording, listRecordings, readAgain, takeMakeRequests, writeAgain, writeMakeRequest } from '../services/studio-ui/clips-again.mjs';
+import { ackMakeRequest, againable, againRecord, againText, cleanRequest, jobFromAgain, jobFromRecording, listRecordings, readAgain, takeMakeRequests, writeAgain, writeMakeRequest } from '../services/studio-ui/clips-again.mjs';
 import { createRecordClips } from '../services/studio-ui/record-clips.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
@@ -59,6 +59,17 @@ test('record: a stopped task keeps its job; the builder gives the same job back,
   assert.ok(jobFromAgain({ ...rec, type: 'train' }).problem);
   assert.ok(jobFromAgain({ ...rec, name: null }).problem);
   assert.equal(jobFromAgain({ type: 'review', name: 'live-1', kind: 'live', since: 's', until: 'u' }).job.type, 'review', 'a review of a stream needs no recording file');
+});
+
+test('D503: a long video can be made again (it needs its recording); the button says "Make long video again"', () => {
+  const job = { type: 'long', kind: 'recording', h: 'C:\\r\\alpha-20261127-090000.mkv', name: 'alpha-20261127-090000', nextStart: 'run' };
+  assert.equal(againable(job), true);
+  assert.equal(againable({ ...job, h: undefined }), false, 'no recording: nothing to make it from');
+  const got = jobFromAgain(againRecord(job, 5), { exists: () => true }).job;
+  assert.deepEqual([got.type, got.h, got.name, got.userStarted], ['long', job.h, job.name, true]);
+  assert.match(jobFromAgain({ ...againRecord(job, 5), h: null }).problem, /no recording/);
+  assert.equal(againText(job), 'Make long video again');
+  assert.equal(againText({ type: 'full' }), 'Make clips again');
 });
 
 test('launcher: Stop on a running clip task leaves "again"; the request queues the same job, once, and the old row goes', async () => {

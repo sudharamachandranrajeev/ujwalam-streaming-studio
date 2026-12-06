@@ -7,9 +7,9 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE, readLongRetries } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
-import { cleanupPlan } from '../services/studio-ui/recording-cleanup.mjs';
+import { appendJobRecord, cleanupPlan, fileIdentity } from '../services/studio-ui/recording-cleanup.mjs';
 
 const RUNGS = [{ id: 'rec-h', canvas: 'H' }, { id: 'rec-v', canvas: 'V' }];
 const st = (state, { stream = 'stopped', h = 'C:/r/practice-h-1.mkv', v = 'C:/r/practice-v-1.mkv' } = {}) => ({
@@ -707,7 +707,7 @@ test('tasks: stderr progress lines drive the task title and bar; exit makes it d
     s.spawned[0].c.emit('exit', 1);
     assert.equal(task().state, 'failed');
     assert.match(task().title, /did not finish/);
-    assert.match(readFileSync(path.join(s.dataDir, 'clips', 'run-practice-h-1.log'), 'utf8'), /warming up/, 'stderr still reaches the log');
+    assert.match(readFileSync(path.join(s.dataDir, 'clips', 'run-practice-h-1-clips.log'), 'utf8'), /warming up/, 'stderr still reaches the log (D503: the step\'s own log)');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -1127,6 +1127,153 @@ test('D406: a long video alone reaches auto-post (countClips counts long/publish
     assert.ok(longs2.some((t2) => t2.state === 'failed' && t2.note === 'Not made: the parts did not join'));
     assert.equal(runs.length, before, 'a failed long video posts nothing');
     rc.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D503: one log per step (run-<session>-<step>.log); a step reads only its own start for the failure; a big log is rotated', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    const rc = makeLong(s);
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    const clipsDir = path.join(s.dataDir, 'clips');
+    const clipLog = path.join(clipsDir, 'run-practice-h-1-clips.log');
+    assert.ok(existsSync(clipLog), 'the clip job writes its own log');
+    assert.match(readFileSync(clipLog, 'utf8'), /^=== Ujwalam: making clips from practice-h-1, start 1 at /m, 'each start has a header line');
+    // the clip job's own crash text is in its log; it ends well anyway
+    writeFileSync(clipLog, "Traceback\nAttributeError: 'NoneType' object has no attribute 'get'\n", { flag: 'a' });
+    s.spawned[0].c.emit('exit', 0); await tick();
+    rc.feed(s.S('stopped'));
+    const long = s.spawned.find((x) => x.argv.includes('long'));
+    assert.ok(long, 'the long job runs');
+    const longLog = path.join(clipsDir, 'run-practice-h-1-long.log');
+    assert.ok(existsSync(longLog), 'the long video writes its own log, never the clip job\'s');
+    writeFileSync(longLog, 'usage: clipper long [-h] --out OUT\nclipper long: error: argument --threads: invalid choice: \'8\' (choose from \'1\', \'2\', \'3\', \'4\')\n', { flag: 'a' });
+    long.c.emit('exit', 2); await tick();
+    const fp = Object.values(readFailures(s.dataDir)).map((f) => f.fp.line);
+    assert.deepEqual(fp, ["clipper long: error: argument --threads: invalid choice: '8' (choose from '1', '2', '3', '4')"], 'the long step\'s own error line, not the clip job\'s');
+    assert.match(readFileSync(clipLog, 'utf8'), /AttributeError/, 'the clip job\'s log is untouched by the long step');
+    rc.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D503: runLogName and logSince: the step names; the tail after the last start header only', () => {
+  assert.equal(runLogName({ type: 'full', name: 'a-1' }), 'run-a-1-clips.log');
+  assert.equal(runLogName({ type: 'review', name: 'a-1' }), 'run-a-1-review.log');
+  assert.equal(runLogName({ type: 'long', name: 'a-1' }), 'run-a-1-long.log');
+  assert.equal(runLogName({ type: 'beatdrop', name: 'a-1' }), 'run-a-1-beatdrop-moments.log');
+  assert.equal(runLogName({ type: 'beatdrop', step: 'retake', name: 'a-1' }), 'run-a-1-beatdrop-retake.log');
+  assert.equal(runLogName({ type: 'train', name: 'pack-check-1' }), 'run-pack-check-1-check.log');
+  const text = '=== Ujwalam: x, start 1 at t ===\nValueError: old\n=== Ujwalam: x, start 2 at t ===\nok\n';
+  assert.equal(logSince(text), '=== Ujwalam: x, start 2 at t ===\nok\n');
+  assert.equal(logSince('no header\n'), 'no header\n');
+});
+
+test('D503: a step log over the size limit is rotated to .log.1 at the next start (one old copy kept)', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    const f = path.join(s.dataDir, 'clips', 'run-practice-h-1-clips.log');
+    writeFileSync(f, Buffer.alloc(LOG_ROTATE_BYTES + 1, 0x61));
+    const rc = make(s);
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    assert.ok(existsSync(`${f}.1`), 'the old log is kept once');
+    assert.ok(readFileSync(f, 'utf8').length < 1000, 'the new log starts small');
+    rc.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D503: a long video not made is tried again by itself (off air, idle, lowest priority), 2 tries per clip maker version, then the card offers Make long video again', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    writeFileSync(s.h, 'h'); writeFileSync(s.v, 'v');
+    appendJobRecord(s.dataDir, { h: s.h, v: s.v, type: 'full', kind: 'recording', name: 'practice-h-1', result: 'done', code: 0, reelsNotMade: null, at: '2026-11-08T09:00:00.000Z' });
+    const longs = () => s.spawned.filter((x) => x.argv.includes('long'));
+    // the long video switched off: never tried
+    const off = makeLong(s, { longFlag: () => false }); off.feed(s.S('stopped')); off.stop(); await tick();
+    assert.equal(longs().length, 0, 'flag off: no retry');
+    const rc = makeLong(s);
+    rc.feed(s.S('stopped', { stream: 'live' }));
+    assert.equal(longs().length, 0, 'live: no retry');
+    rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 1, 'off air and idle: the long video is tried again');
+    const run = s.status().running;
+    assert.deepEqual([run.type, run.autoRetry, run.priority, run.name], ['long', true, 'background', 'practice-h-1']);
+    assert.ok(s.lines.some((l) => /trying the long highlights video of practice-h-1 again by itself \(try 1 of 2\): the long video step did not finish/.test(l)));
+    longs()[0].c.emit('exit', 1); await tick();
+    rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 1, 'not again at once: the next idle check');
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 2, 'the second try');
+    longs()[1].c.emit('exit', 1); await tick();
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 2, 'two tries per clip maker version, no more');
+    const last = readTask(s.dataDir, 'long-practice-h-1');
+    assert.equal(last.state, 'failed');
+    assert.match(last.note, /^Tried 2 times by itself\. Not made: the long video step did not finish/);
+    assert.deepEqual([last.again, last.againText], [true, 'Make long video again']);
+    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', LONG_RETRY_FILE), 'utf8'))['practice-h-1'].tries, 2);
+    rc.stop(); await tick();
+    // a new clip maker version (an update with a fix) may try again; a made video clears the count
+    writeFileSync(path.join(s.root, 'services', 'clip', 'clipper.py'), '# fixed\n');
+    const rc2 = makeLong(s); rc2.feed(s.S('stopped'));
+    assert.equal(longs().length, 3, 'a new version: tried again');
+    const out = path.join(s.dataDir, 'clips', 'runs', 'practice-h-1', 'long'); mkdirSync(out, { recursive: true });
+    const id = fileIdentity(s.h);
+    writeFileSync(path.join(out, 'long.json'), JSON.stringify({ status: 'made', recordingPath: path.resolve(s.h), recordingId: { size: id.size, ino: id.ino, mtimeNs: id.mtimeNs } }));
+    const posted = [];
+    longs()[2].c.emit('exit', 0); await tick();
+    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', LONG_RETRY_FILE), 'utf8'))['practice-h-1'], undefined, 'made for this recording: the count is cleared');
+    rc2.stop(); await tick();
+    assert.deepEqual(posted, []);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D503 review 2/3/5: the count clears only when the cleanup would see the video made; an automatic retry never posts; a "make clips?" question holds it', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    writeFileSync(s.h, 'h');
+    appendJobRecord(s.dataDir, { h: s.h, v: null, type: 'full', kind: 'recording', name: 'practice-h-1', result: 'done', code: 0, reelsNotMade: null, at: '2026-11-08T09:00:00.000Z' });
+    const longs = () => s.spawned.filter((x) => x.argv.includes('long'));
+    const out = path.join(s.dataDir, 'clips', 'runs', 'practice-h-1', 'long');
+    const posted = [];
+    const rc = makeLong(s, { postChain: { afterRun: (o) => { posted.push(o); }, tick: () => {} } });
+    rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 1);
+    // the clipper says "off" (the flag read off on its side): longNotMade calls that done, the cleanup does not
+    mkdirSync(out, { recursive: true }); writeFileSync(path.join(out, 'long.json'), JSON.stringify({ status: 'off' }));
+    longs()[0].c.emit('exit', 0); await tick();
+    assert.equal(readLongRetries(s.dataDir)['practice-h-1'].tries, 1, 'off: the count stays');
+    // made, but for another file identity: still not proof
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 2);
+    writeFileSync(path.join(out, 'long.json'), JSON.stringify({ status: 'made', recordingPath: path.resolve(s.h), recordingId: { size: '1', ino: '1', mtimeNs: '1' } }));
+    mkdirSync(path.join(s.dataDir, 'clips', 'runs', 'practice-h-1', 'long'), { recursive: true });
+    writeFileSync(path.join(out, 'published.json'), JSON.stringify({ files: [{ file: 'x_long_h.mp4' }] }));
+    longs()[1].c.emit('exit', 0); await tick();
+    assert.equal(readLongRetries(s.dataDir)['practice-h-1'].tries, 2, 'identity mismatch: the count stays');
+    assert.deepEqual(posted, [], 'an automatic retry never posts; the user can post it by hand');
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 2, 'two tries, then no more');
+    rc.stop(); await tick();
+    // a pending "make clips?" question: no retry at all
+    writeFileSync(path.join(s.root, 'services', 'clip', 'clipper.py'), '# v2');
+    const rc2 = makeLong(s);
+    rc2.feed(s.S('live')); rc2.feed(s.S('stopped')); // a recording ended with mode "after": a clip job queued
+    writeSettings(s.dataDir, { clips: { recording: 'ask', live: 'off' } });
+    s.spawned.at(-1).c.emit('exit', 0); await tick();
+    rc2.stop(); await tick();
+    const rc3 = makeLong(s, { recordingsFolder: null });
+    rc3.feed(s.S('live')); rc3.feed(s.S('stopped')); // ask: a question waits
+    assert.equal(rc3.state().asks.length, 1);
+    const before = longs().length;
+    s.advance(15 * 60000); rc3.feed(s.S('stopped'));
+    assert.equal(longs().length, before, 'a question waiting: no automatic retry');
+    rc3.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 

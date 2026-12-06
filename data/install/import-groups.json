@@ -73,7 +73,7 @@
       "default": false,
       "explain": "Diary files Ujwalam writes while it runs, problem reports and stream feedback notes. Only used to find problems.",
       "unticked": "Left out: they stay in the old folder.",
-      "paths": ["core/logs", "host/logs", "core/live", "host/live", "core/diag", "diag", "feedback", "core/stalls*", "core/clips/run-*.log"]
+      "paths": ["core/logs", "host/logs", "core/live", "host/live", "core/diag", "diag", "feedback", "core/stalls*", "core/clips/run-*.log", "core/clips/run-*.log.1"]
     },
     {
       "id": "other",

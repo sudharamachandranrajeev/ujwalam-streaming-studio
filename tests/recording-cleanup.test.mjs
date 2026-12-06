@@ -10,7 +10,7 @@ import { after, describe, test } from 'node:test';
 import { safeRoot } from './helpers/data-root-guard.mjs';
 import { safeDeleteFile } from '../services/common/safe-delete.mjs';
 import {
-  BACKFILL_LOG, CLEANUP_FLAG, DELETED_RECORDINGS_LOG, appendJobRecord, backfillVerdict, dryRun, fileIdentity, gNameOf, isPartnerName, planBackfill, recName, vNameOf, cleanupPlan, readKeepList, runRecordingCleanup, setKeep,
+  BACKFILL_LOG, CLEANUP_FLAG, DELETED_RECORDINGS_LOG, appendJobRecord, backfillVerdict, dryRun, fileIdentity, gNameOf, isPartnerName, planBackfill, recName, vNameOf, cleanupPlan, keptWords, readKeepList, runRecordingCleanup, setKeep, stampStartMs,
 } from '../services/studio-ui/recording-cleanup.mjs';
 import { loadDefinitions, DEFAULT_FLAGS_FILE } from '../services/flags/index.mjs';
 
@@ -72,6 +72,37 @@ describe('recording cleanup (D403)', () => {
       assert.deepEqual(r.kept.map((k) => k.reason), ['job-pending']); assert.equal(r.deleted.length, 0);
     }
     assert.ok(existsSync(x.h));
+  });
+
+  test('D503: one log line per kept recording per change of its reason, in plain words; kept again for the same reason: no line', async () => {
+    const x = fixture(); x.job({ result: 'failed', code: 1 });
+    const lines = []; const log = (l) => lines.push(l);
+    await x.run({ log }); await x.run({ log });
+    assert.deepEqual(lines.filter((l) => /kept recording/.test(l)), ['clips: kept recording 2026-11-18 20-00-00 H: its clip job did not finish well']);
+    x.job({ at: '2026-11-19T01:00:00.000Z', reelsNotMade: 'the reel step did not finish; see the log' });
+    await x.run({ log });
+    assert.equal(lines.filter((l) => /kept recording/.test(l)).at(-1), 'clips: kept recording 2026-11-18 20-00-00 H: its reels are not made (the reel step did not finish; see the log)');
+    assert.equal(keptWords('long-video-not-made', 'the long video failed: the parts did not join'), 'its long video is not made (the long video failed: the parts did not join)');
+    assert.equal(keptWords('some-new-reason'), 'some-new-reason', 'an unknown reason is shown as it is (still kept)');
+  });
+
+  test('D503 review 1: a name stamp in the autumn repeated hour starts at its earlier reading; a plain one is exact', () => {
+    // a fake zone: UTC+2 until 2025-10-26 01:00 UTC, then UTC+1 (local 02:00-02:59 happens twice)
+    const shift = Date.UTC(2025, 9, 26, 1, 0, 0);
+    const offsetAt = (ms) => (ms < shift ? -120 : -60); // getTimezoneOffset sign: minutes behind UTC
+    assert.equal(stampStartMs('alpha-20251026-023000', offsetAt), Date.UTC(2025, 9, 26, 0, 30, 0), 'twice: the earlier one');
+    assert.equal(stampStartMs('alpha-20251026-043000', offsetAt), Date.UTC(2025, 9, 26, 3, 30, 0));
+    assert.equal(stampStartMs('alpha-20251025-120000', offsetAt), Date.UTC(2025, 9, 25, 10, 0, 0));
+    assert.equal(stampStartMs('no-stamp', offsetAt), null);
+  });
+
+  test('D503: a later finished whole-recording clip job supersedes an earlier failed review; a later failed review still keeps it', async () => {
+    const x = fixture(); x.job({ type: 'review', result: 'failed', code: 1, at: '2026-11-18T22:00:00.000Z' }); x.job({ type: 'full', at: '2026-11-19T01:00:00.000Z' });
+    assert.equal(cleanupPlan({ dataDir: x.dataDir }).find((s) => s.h === x.h).reason, null, 'the full job made clips from the whole recording after the review failed');
+    const y = fixture(); y.job({ type: 'full', at: '2026-11-18T22:00:00.000Z' }); y.job({ type: 'review', result: 'failed', code: 1, at: '2026-11-19T01:00:00.000Z' });
+    assert.equal(cleanupPlan({ dataDir: y.dataDir }).find((s) => s.h === y.h).reason, 'job-failed');
+    const z = fixture(); z.job({ type: 'review', result: 'failed', code: 1, at: '2026-11-18T22:00:00.000Z' }); z.job({ type: 'full', result: 'failed', code: 2, at: '2026-11-19T01:00:00.000Z' });
+    assert.equal(cleanupPlan({ dataDir: z.dataDir }).find((s) => s.h === z.h).reason, 'job-failed', 'a failed full job supersedes nothing');
   });
 
   test('a recording with no clip job (unprocessed) is never touched; a failed or reel-less last job keeps it', async () => {
