@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from './guards.mjs';
-import { createSitrep, loadSitrep } from './sitrep.mjs';
+import { createSitrep, loadSitrep, validateSitrep } from './sitrep.mjs';
 
 export const DEFAULT_MISSION_THEME_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'overlays', 'mission-theme.json');
 export const ROSTER_FILE = 'mission-roster.json';
@@ -194,7 +194,12 @@ export function createMission(opts = {}) {
   // operation names or looks the session draws
   let sitrep = null;
   if (opts.sitrep !== false) {
-    try { sitrep = createSitrep({ config: opts.sitrep ?? loadSitrep(), rng: mulberry32((s.seed ^ 0x51e7) >>> 0) }); } catch (e) { opts.log?.(`mission sitrep off: ${e?.message ?? e}`); }
+    try {
+      let guardMs = null;
+      try { guardMs = opts.effectMs?.(MISSION_EFFECTS.sitrep) ?? null; } catch { guardMs = null; }
+      const config = opts.sitrep ? validateSitrep(opts.sitrep, { guardMs }) : loadSitrep(undefined, { guardMs });
+      sitrep = createSitrep({ config, rng: mulberry32((s.seed ^ 0x51e7) >>> 0) });
+    } catch (e) { opts.log?.(`mission sitrep off: ${e?.message ?? e}`); }
   }
   let line = null; // the SITREP line on screen: { text, moment, priority, atMs, until, seq }
   let lineSeq = 0;

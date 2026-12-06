@@ -11,7 +11,7 @@
   const textOf = (d) => String((d.sitrep && d.sitrep.text) || FALLBACK).slice(0, 120);
 
   LAB.fx({
-    id: 'SR', dur: 5000,
+    id: 'SR', dur: 5000, // = showMs in data/overlays/mission-sitrep.json and the guards' mil-sitrep durationMs (PAGE_SHOW_MS)
     fire(ctx) {
       const d = D();
       const w = ctx.add('sr panel'); LAB.ui.corners(w);

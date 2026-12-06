@@ -106,3 +106,44 @@ folder and are not committed.
   the built studio shell, which this worktree did not have before the commit hook built it.
 - How the user's Speaker.bot queues a SITREP line next to its own alerts and the chat it gets from Streamer.bot.
 - The line templates are agent-written (status proposed in `data/overlays/mission-sitrep.json`), for the user to tune.
+
+## Review fixes (2026-12-06, independent review: 0 high, 1 medium, 4 low)
+
+- MEDIUM 1: while one of Ujwalam's chat lines plays, a radio line now waits in the event core and is not handed to
+  Speaker.bot's queue. It is sent when the chat line ends, or dropped once it is 5 s old. The chat waits for a radio
+  line too. Wording in the flag, the Settings hint, spoken-chat.json and D500: Ujwalam never sends a line late, but
+  Speaker.bot's own queue (e.g. Streamer.bot alerts) can still delay it.
+- LOW 1: a future atMs counts as now, so it still goes stale.
+- LOW 2: after a radio line is sent, the link stays wanted until the line has played plus 2 s.
+- LOW 3: chat and radio lines keep separate playing times. Switching spoken chat off sends Clear and Stop only while a
+  chat line may play. Mute cuts both, with chat on or off.
+- LOW 4: showMs must equal the page's 5000 ms (PAGE_SHOW_MS) and the guards' mil-sitrep durationMs. A mismatch switches
+  SITREP off with a log line.
+
+```
+node --test --test-concurrency=1 tests/mission-sitrep.test.mjs
+```
+
+```
+ℹ tests 31
+ℹ pass 31
+ℹ fail 0
+```
+
+New tests:
+- chat on: the radio line waits for the chat line, is then sent, and goes stale behind a long one
+- a future atMs goes stale
+- chat off while a radio line plays: no Clear or Stop, and the link stays open
+- Mute while a radio line plays: Clear and Stop, with chat on and with chat off
+- chat off while a chat line plays: Clear and Stop
+- one time for the line
+
+```
+UJWALAM_HEADLESS=1 node --test --test-concurrency=2 tests/mission-theme.test.mjs tests/feature-settings.test.mjs tests/event-core-api.test.mjs tests/spoken-chat.test.mjs tests/spoken-chat-routes.test.mjs tests/spoken-chat-e2e.test.mjs tests/service-swap-event-core.test.mjs tests/help-topics.test.mjs
+```
+
+```
+ℹ tests 116
+ℹ pass 116
+ℹ fail 0
+```

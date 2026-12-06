@@ -4875,9 +4875,14 @@ nothing happens. Evidence: `docs/evidence/2026-12-06-mission-sitrep.md`.
   only, plain-text pattern, at most 120 characters, one call in flight); the event core's spoken chat reads it with the
   radio voice (`sitrepVoice`, Settings > Mission > Radio voice; empty: Speaker.bot picks its own voice). Ujwalam keeps
   one Speaker.bot client. Limits in `data/chat/spoken-chat.json` `sitrep`: one line per 20 s (`minGapMs`), a line older
-  than 5 s from its game moment is dropped, never read late (`staleMs`), nothing while Mute speech is on (also a line
-  waiting for the link). It speaks also while spoken chat itself is off: its own switch is the flag. Plain kills are
-  shown, not spoken, so the 20 s slot goes to bigger moments.
+  than 5 s from its game moment is dropped (`staleMs`; a future time counts as now), nothing while Mute speech is on
+  (also a line waiting for the link). Ujwalam never sends a line late: while one of its chat lines plays, the radio
+  line waits and goes stale; Speaker.bot's own queue (e.g. Streamer.bot alerts) can still delay it. Chat and radio
+  lines keep separate playing times: switching spoken chat off cuts only a chat line, Mute cuts both. The link stays
+  open until a sent radio line has played. It speaks also while spoken chat itself is off: its own switch is the flag.
+  Plain kills are shown, not spoken, so the 20 s slot goes to bigger moments.
+- **One time for the line.** `showMs` in the data file must equal the page's 5000 ms (`PAGE_SHOW_MS`, `sitrep.js`) and
+  the guards' `mil-sitrep` durationMs; a mismatch switches SITREP off with a log line (review 2026-12-06).
 - **Flags.** `mission-sitrep` (screen) and `mission-sitrep-voice` (speech), on by default (requested feature), in
   Settings > Mission with plain text, switchable while live.
 - **Log.** At most once a minute, only after something happened: `mission sitrep: last 60 s: lines n, shown n, ...`

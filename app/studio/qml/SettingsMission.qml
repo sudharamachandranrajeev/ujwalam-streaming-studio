@@ -90,7 +90,7 @@ Column {
         FeatureSwitch {
             box: mp.box; fid: "mission-sitrep-voice"
             text: "Read SITREP lines aloud"
-            hint: "Your Speaker.bot reads the line (the port from Settings > Chat & bots). At most one line every 20 seconds, never a late one, and nothing while Mute speech is on. Plain kills are shown but not read."
+            hint: "Your Speaker.bot reads the line (the port from Settings > Chat & bots). At most one line every 20 seconds, and nothing while Mute speech is on. Ujwalam never sends a late line, but Speaker.bot's own queue (for example Streamer.bot alerts) can still delay it. Plain kills are shown but not read."
         }
         Column {
             width: parent ? parent.width : 0

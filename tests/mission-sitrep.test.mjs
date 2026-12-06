@@ -11,7 +11,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { ALL_MISSION_FLAGS, MISSION_EFFECTS, createMission, loadMissionTheme } from '../services/overlay-server/mission.mjs';
-import { LINE_RE, MOMENTS, cleanCallsign, cleanLabel, createSitrep, fill, loadSitrep, validateSitrep } from '../services/overlay-server/sitrep.mjs';
+import { LINE_RE, MOMENTS, PAGE_SHOW_MS, cleanCallsign, cleanLabel, createSitrep, fill, loadSitrep, validateSitrep } from '../services/overlay-server/sitrep.mjs';
 import { createSitrepSpeaker, rpcCall } from '../services/overlay-server/event-source.mjs';
 import { createSpokenChat } from '../services/event-core/spoken-chat.mjs';
 import { loadDefaults, settingsProblems } from '../services/event-core/spoken-chat-settings.mjs';
@@ -255,13 +255,111 @@ describe('voice in the event core (fake Speaker.bot)', () => {
     const sp = await startMockSpeakerbot();
     let t = 1_000_000;
     let settings = { ...SPOKEN, enabled: false, minSpeakMs: 500, msPerChar: 10, sitrepVoice: 'Radio Voice', ...over };
-    const sc = createSpokenChat({ bus: createBus(), settings: () => settings, url: () => sp.url, now: () => t, setInterval: () => ({}), clearInterval: () => {} });
+    const bus = createBus();
+    const sc = createSpokenChat({ bus, settings: () => settings, url: () => sp.url, now: () => t, setInterval: () => ({}), clearInterval: () => {} });
     return {
-      sp, sc, set: (o) => { settings = { ...settings, ...o }; }, advance: (ms) => { t += ms; }, now: () => t,
+      sp, sc, bus, set: (o) => { settings = { ...settings, ...o }; }, advance: (ms) => { t += ms; }, now: () => t,
       speaks: () => sp.requests.filter((r) => r.request === 'Speak'),
+      cuts: () => sp.requests.filter((r) => r.request === 'Clear' || r.request === 'Stop').map((r) => r.request),
+      async chat(text) { bus.publish({ kind: 'chat.message', platform: 'twitch', text, user: { displayName: 'ViewerA', pseudoId: 'p-a' } }); await wait(5); },
+      async open() { sc.tick(); await until(() => sc.stats().link.open); },
       async close() { sc.stop(); await sp.close(); },
     };
   }
+
+  // review 2026-12-06 (MEDIUM 1, LOW 1-3)
+  test('chat on: a radio line waits while our chat line plays, then is sent; a long chat line makes it stale', async () => {
+    const r = await rig({ enabled: true, msPerChar: 100, maxSpeakMs: 15_000 });
+    try {
+      await r.open();
+      await r.chat('a fairly long chat message for the voice'); r.sc.tick();
+      await until(() => r.speaks().length === 1);
+      assert.deepEqual(r.sc.sitrep({ text: 'Operator down. Regroup.', atMs: r.now() }), { ok: true, reason: 'busy' });
+      r.advance(3_500); r.sc.tick(); // the chat line (about 4 s) still plays
+      await wait(30);
+      assert.equal(r.speaks().length, 1, 'not queued behind the chat line');
+      r.advance(700); r.sc.tick(); // chat line over, the radio line is 4.2 s old: sent
+      await until(() => r.speaks().length === 2);
+      assert.equal(r.speaks()[1].message, 'Operator down. Regroup.');
+      await r.chat('another one'); r.sc.tick();
+      await wait(30);
+      assert.equal(r.speaks().length, 2, 'the chat waits for the radio line');
+      // a radio line behind a long chat line goes stale and is never sent
+      r.advance(30_000); r.sc.tick(); // the waiting chat line plays now
+      await until(() => r.speaks().length === 3);
+      await r.chat('a fairly long chat message for the voice again'); r.advance(2_000); r.sc.tick(); // about 5 s long
+      await until(() => r.speaks().length === 4);
+      assert.equal(r.sc.sitrep({ text: 'Mission failed. Regroup for the next op.', atMs: r.now() }).reason, 'busy');
+      r.advance(5_001); r.sc.tick();
+      await wait(30);
+      assert.equal(r.sc.stats().sitrep.stale, 1);
+      assert.equal(r.speaks().length, 4, 'never read late');
+    } finally { await r.close(); }
+  });
+
+  test('a future atMs counts as now, so it still goes stale', async () => {
+    const r = await rig();
+    try {
+      await r.sp.close();
+      assert.equal(r.sc.sitrep({ text: 'Contact down.', atMs: r.now() + 60_000 }).ok, true);
+      r.advance(5_001); r.sc.tick();
+      assert.equal(r.sc.stats().sitrep.stale, 1);
+      assert.equal(r.sc.stats().sitrep.pending, false);
+    } finally { r.sc.stop(); }
+  });
+
+  test('chat switched off while a radio line plays: no Clear or Stop, the link stays open', async () => {
+    const r = await rig({ enabled: true });
+    try {
+      await r.open();
+      assert.equal(r.sc.sitrep({ text: 'Match won. Mission accomplished.', atMs: r.now() }).reason, 'sent');
+      r.set({ enabled: false }); r.advance(200); r.sc.tick();
+      await wait(50);
+      assert.deepEqual(r.cuts(), [], 'off does not cut the radio line');
+      assert.equal(r.sc.stats().link.open, true, 'the link is kept until the line has played');
+    } finally { await r.close(); }
+  });
+
+  test('Mute while a radio line plays sends Clear and Stop, with chat on and with chat off', async () => {
+    for (const enabled of [true, false]) {
+      const r = await rig({ enabled });
+      try {
+        if (enabled) await r.open();
+        assert.equal(r.sc.sitrep({ text: 'Match won. Mission accomplished.', atMs: r.now() }).ok, true);
+        if (!enabled) { await until(() => r.sc.stats().link.open); r.sc.tick(); } // chat off: the line opened the link
+        await until(() => r.speaks().length === 1);
+        assert.equal(r.speaks().length, 1);
+        r.set({ muted: true }); r.advance(100); r.sc.tick();
+        await until(() => r.cuts().length === 2);
+        assert.deepEqual(r.cuts(), ['Clear', 'Stop'], `chat ${enabled ? 'on' : 'off'}`);
+      } finally { await r.close(); }
+    }
+  });
+
+  test('chat switched off while a chat line plays still sends Clear and Stop', async () => {
+    const r = await rig({ enabled: true });
+    try {
+      await r.open();
+      await r.chat('hello there friends'); r.sc.tick();
+      await until(() => r.speaks().length === 1);
+      r.set({ enabled: false }); r.advance(100); r.sc.tick();
+      await until(() => r.cuts().length === 2);
+      assert.deepEqual(r.cuts(), ['Clear', 'Stop']);
+    } finally { await r.close(); }
+  });
+
+  test('one time for the line: showMs = page time = guards duration, else SITREP is off', () => {
+    assert.equal(CFG.showMs, PAGE_SHOW_MS);
+    assert.equal(GUARDS.effects['mil-sitrep'].durationMs, PAGE_SHOW_MS);
+    assert.throws(() => validateSitrep({ ...CFG, showMs: 4000 }), /showMs must be 5000/);
+    assert.throws(() => validateSitrep(CFG, { guardMs: 6000 }), /differs from the guards/);
+    const logs = [];
+    const m = createMission({ theme: THEME, flags: { isOn: () => true }, publish: () => ({ ok: true }), log: (l) => logs.push(l), effectMs: () => 6000 });
+    assert.equal(m.sitrepStats().on, false);
+    assert.ok(logs.some((l) => /mission sitrep off: .*differs from the guards/.test(l)));
+    const ok = createMission({ theme: THEME, flags: { isOn: () => true }, publish: () => ({ ok: true }), effectMs: (n) => GUARDS.effects[n]?.durationMs ?? null });
+    assert.equal(ok.sitrepStats().on, true);
+  });
 
   test('defaults: 20 s gap, 5 s stale, an empty radio voice; sitrepVoice is a user setting', () => {
     assert.equal(SPOKEN.sitrep.minGapMs, 20_000);

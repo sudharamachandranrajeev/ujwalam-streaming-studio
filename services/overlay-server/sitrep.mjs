@@ -21,13 +21,18 @@ const PLACEHOLDER = /\{([a-zA-Z]+)\}/g;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** Throws RangeError on a bad file; returns it. */
-export function validateSitrep(c) {
+/** The page's own time for the line (sitrep.js `dur`); showMs and the guards' mil-sitrep durationMs must equal it. */
+export const PAGE_SHOW_MS = 5000;
+
+/** Throws RangeError on a bad file; returns it. opts.guardMs: the guards' mil-sitrep durationMs, when known (the
+ *  three times must agree: the data file's showMs, the guards' duration and the page's PAGE_SHOW_MS). */
+export function validateSitrep(c, opts = {}) {
   const errs = [];
   const bad = (m) => errs.push(m);
   if (!isObj(c) || c.version !== 1) throw new RangeError('mission sitrep: version must be 1');
   if (!Number.isInteger(c.noRepeatLast) || c.noRepeatLast < 0 || c.noRepeatLast > 5) bad('noRepeatLast 0..5');
-  if (!Number.isInteger(c.showMs) || c.showMs < 2000 || c.showMs > 10000) bad('showMs 2000..10000');
+  if (c.showMs !== PAGE_SHOW_MS) bad(`showMs must be ${PAGE_SHOW_MS} (the page's time for the line)`);
+  if (opts.guardMs != null && opts.guardMs !== c.showMs) bad(`showMs ${c.showMs} differs from the guards' mil-sitrep durationMs ${opts.guardMs}`);
   if (!Array.isArray(c.streakSteps) || !c.streakSteps.length || !c.streakSteps.every((n) => Number.isInteger(n) && n >= 2 && n <= 100)) bad('streakSteps: whole numbers 2..100');
   for (const k of MOMENTS) {
     const m = c.moments?.[k];
@@ -47,7 +52,7 @@ export function validateSitrep(c) {
   if (errs.length) throw new RangeError(`invalid mission sitrep: ${errs.join('; ')}`);
   return c;
 }
-export function loadSitrep(file = DEFAULT_SITREP_FILE) { return validateSitrep(JSON.parse(readFileSync(file, 'utf8'))); }
+export function loadSitrep(file = DEFAULT_SITREP_FILE, opts = {}) { return validateSitrep(JSON.parse(readFileSync(file, 'utf8')), opts); }
 
 /** A detector label as said on air: letters and digits, dashes and underscores as spaces, upper case, 24 at most. */
 export function cleanLabel(s) {
