@@ -4883,7 +4883,7 @@ nothing happens. Evidence: `docs/evidence/2026-12-06-mission-sitrep.md`.
   Plain kills are shown, not spoken, so the 20 s slot goes to bigger moments.
 - **One time for the line.** `showMs` in the data file must equal the page's 5000 ms (`PAGE_SHOW_MS`, `sitrep.js`) and
   the guards' `mil-sitrep` durationMs; a mismatch switches SITREP off with a log line (review 2026-12-06).
-- **Flags.** `mission-sitrep` (screen) and `mission-sitrep-voice` (speech), on by default (requested feature), in
+- **Flags.** `mission-sitrep` (screen) and `mission-sitrep-voice` (speech), ON by default (requested feature), in
   Settings > Mission with plain text, switchable while live.
 - **Log.** At most once a minute, only after something happened: `mission sitrep: last 60 s: lines n, shown n, ...`
   (numbers only). The overlay stats reply carries the same counts.
@@ -5001,3 +5001,11 @@ all steps of a session shared one log; and every replay save named by a live cli
   ("not proven used by a finished clip job yet"), a recording kept for labelling, a recording still waiting to be
   clipped (pending marker; unreadable = all). Saves no row names keep the old rule (the keep days).
 - Fail closed throughout: unknown, unreadable or unmatched = kept.
+
+
+## D505 — Stream mascots: VEIN, ASHFANG and JADEWARD with local loops and Speaker.bot voices (2026-12-06)
+
+User request (2026-12-06, `docs/plan/2026-12-06-gameplay-live-fx-plan.md`): three original stream mascots (VEIN, ASHFANG, JADEWARD) using the streamer's local-only 3D loops, filtered chat greetings (never echoing viewer text), game reactions, seeded random rotation (per match or every 5 min), and Speaker.bot voices. Evidence: `docs/evidence/2026-12-06-mascots.md`.
+
+- **Flag.** `mascots`, ON by default (user-requested feature), switchable while live.
+- **Privacy.** Local `.webm` loops stay outside the repo in `<dataDir>/mascots/<id>/`; raw chat text is never echoed (`neverEchoViewerText: true`).
