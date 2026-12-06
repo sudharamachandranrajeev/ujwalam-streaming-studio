@@ -45,6 +45,8 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   'live-fx-death-scrim', 'live-fx-revenge-plate', 'live-fx-death-counter',
   'live-fx-match-wipe', 'live-fx-match-summary', 'live-fx-mvp-crown', 'live-fx-win-ribbon',
   'live-fx-reactive-border', 'live-fx-ember-atmo', 'live-fx-lock-victory',
+  // D506 live game effects waves 3b, 4 and 5 (Settings > Game effects)
+  'live-fx-kill-stinger', 'live-fx-chat-predict', 'live-fx-bounty', 'live-fx-clutch',
   // Stream mascots (Settings > Game effects, D505)
   'mascots'];
 

@@ -1,0 +1,31 @@
+{
+  "id": "lfx-chat-predict",
+  "version": "0.1.0",
+  "function": "chat-predict",
+  "functionVersion": "^0.1.0",
+  "name": "Chat prediction",
+  "params": {
+    "showMs": 3200,
+    "label": "CHAT PREDICT"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-bounty",
+    "lfx-hype-meter",
+    "lfx-win-ribbon"
+  ]
+}

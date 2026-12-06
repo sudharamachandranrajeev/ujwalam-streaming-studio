@@ -200,6 +200,26 @@ Column {
             text: "Lock-on + victory gold"
             hint: "Corner lock-on brackets snap in on kills and a gold sweep lights the frame on victory."
         }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-kill-stinger"
+            text: "Kill stinger"
+            hint: "Plays short sound stingers on kills, multi-kills, streaks, deaths and match results. Uses the bundled CC0 pack or your own files in data/sounds/kill-sounds/."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-chat-predict"
+            text: "Chat prediction"
+            hint: "Counts read-only !win and !loss votes from chat (one per viewer per match, no chat text stored or shown) and shows the result when the match ends."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-bounty"
+            text: "Match bounty"
+            hint: "Tracks a match kill goal with read-only !bounty hype boosts from chat and pops a completion banner when you hit the target."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-clutch"
+            text: "Clutch mode (S&D)"
+            hint: "Shows a subtle 1vN clutch badge and edge glow in Search & Destroy only. Off by default until proven on real S&D footage."
+        }
     }
 
     UCard {

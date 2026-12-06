@@ -8,7 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
-import { bigMoment, createLiveFx, loadLiveFx, readSaveRows, replayPath, REPLAY_PATH, validateLiveFxConfig } from '../services/overlay-server/livefx.mjs';
+import { bigMoment, createLiveFx, loadLiveFx, MAX_PREDICT_VOTERS, readSaveRows, replayPath, REPLAY_PATH, validateLiveFxConfig } from '../services/overlay-server/livefx.mjs';
+import { gameBusEvent } from '../services/overlay-server/bridge.mjs';
 import { createEffectGuards, loadFlashMeasurements, loadGuardConfig } from '../services/overlay-server/guards.mjs';
 import { byteRange, createStaticServer } from '../services/overlay-server/static.mjs';
 import { ensurePageLayers } from '../services/elements/index.mjs';
@@ -54,13 +55,15 @@ describe('config and registry', () => {
     assert.throws(() => validateLiveFxConfig({ ...bundle.config, saves: { pollMs: 1, waitMs: 4000 } }), /pollMs/);
   });
 
-  test('switches: every live-fx flag is a Settings feature on the Game effects page, ON (onBy D493/D504) except the per-moment look', () => {
+  test('switches: every live-fx flag is a Settings feature on the Game effects page, ON (onBy D493/D504/D506) except per-moment look and clutch', () => {
     const ids = FLAGS.filter((f) => f.id === 'live-fx' || f.id.startsWith('live-fx-'));
-    assert.equal(ids.length, 28);
+    assert.equal(ids.length, 32);
+    const defaultOff = new Set(['live-fx-look-per-moment', 'live-fx-clutch']);
     for (const f of ids) {
       assert.equal(f.page, 'livefx'); assert.equal(f.setting, true);
-      assert.equal(f.default, f.id !== 'live-fx-look-per-moment', f.id);
-      if (f.default) assert.ok(['D493', 'D504'].includes(f.onBy), `${f.id} onBy ${f.onBy}`);
+      assert.equal(f.default, !defaultOff.has(f.id), f.id);
+      if (f.default) assert.ok(['D493', 'D504', 'D506'].includes(f.onBy), `${f.id} onBy ${f.onBy}`);
+      else assert.equal(f.onBy, undefined, `${f.id} must not have onBy`);
     }
   });
 
@@ -90,8 +93,8 @@ describe('config and registry', () => {
     const cfg = loadGuardConfig(path.join(REPO, 'data', 'effects', 'guards.json'));
     const heavy = Object.keys(cfg.effects).filter((id) => id.startsWith('lfx-') && cfg.effects[id].heavy === true).sort();
     assert.deepEqual(heavy, [
-      'lfx-arcs', 'lfx-death-scrim', 'lfx-ember-atmo', 'lfx-fountain', 'lfx-heat-glow',
-      'lfx-hype-level', 'lfx-lock-victory', 'lfx-match-wipe', 'lfx-reactive-border',
+      'lfx-arcs', 'lfx-clutch', 'lfx-death-scrim', 'lfx-ember-atmo', 'lfx-fountain', 'lfx-heat-glow',
+      'lfx-hype-level', 'lfx-kill-stinger', 'lfx-lock-victory', 'lfx-match-wipe', 'lfx-reactive-border',
       'lfx-replay', 'lfx-spark-hit', 'lfx-takeover',
     ]);
     for (const id of heavy) assert.match(cfg.effects[id].heavySource, /^D494 brake: /, id);
@@ -648,6 +651,138 @@ describe('page rules', () => {
     }
     assert.deepEqual(heavyPage, heavyCfg.sort());
     assert.match(js, /f\.type === 'brake'/, 'the page reads the brake frame');
+  });
+
+  test('Waves 3b, 4, 5 (D506): kill-stinger, chat-predict, bounty and S&D clutch', () => {
+    // Wave 3b: kill-stinger picks non-repeating CC0 sounds, enforces cooldown, silences at brake >= 2
+    const r = rig();
+    r.fx.onGame({ event: 'kill' });
+    const s1 = r.out.find((f) => f.effect === 'kill-stinger');
+    assert.ok(s1, 'kill plays kill-stinger');
+    assert.equal(s1.group, 'kill');
+    assert.match(s1.url, /^\/_ujwalam\/kill-sounds\//);
+    assert.ok(s1.volume <= 0.55);
+    // Rapid kill inside 450 ms cooldown does not stack overlapping audio
+    r.advance(420);
+    r.fx.onGame({ event: 'kill' });
+    assert.equal(r.out.filter((f) => f.effect === 'kill-stinger').length, 1, 'cooldown prevents rapid stinger overlap');
+    // After cooldown, 3rd kill hits streak milestone -> streak group
+    r.advance(600);
+    r.fx.onGame({ event: 'kill' });
+    const s2 = r.out.filter((f) => f.effect === 'kill-stinger').at(-1);
+    assert.equal(s2.group, 'streak', 'streak milestone plays streak stinger');
+    // Multikill plays multi group
+    r.advance(600);
+    r.fx.onGame({ event: 'multikill', tier: 3 });
+    assert.equal(r.out.filter((f) => f.effect === 'kill-stinger').at(-1).group, 'multi');
+    // Death, win, loss play their own groups
+    r.advance(1600);
+    r.fx.onGame({ event: 'death' });
+    assert.equal(r.out.filter((f) => f.effect === 'kill-stinger').at(-1).group, 'death');
+    r.advance(600);
+    r.fx.onGame({ event: 'win' });
+    assert.equal(r.out.filter((f) => f.effect === 'kill-stinger').at(-1).group, 'win');
+    r.advance(600);
+    r.fx.onGame({ event: 'loss' });
+    assert.equal(r.out.filter((f) => f.effect === 'kill-stinger').at(-1).group, 'loss');
+    // Brake >= 2 silences stingers and sends off: true
+    const beforeBrake = r.out.filter((f) => f.effect === 'kill-stinger' && !f.off).length;
+    r.fx.onBrake(2);
+    assert.ok(r.out.some((f) => f.effect === 'kill-stinger' && f.off === true), 'brake 2 sends stinger off');
+    r.advance(600);
+    r.fx.onGame({ event: 'kill' });
+    assert.equal(r.out.filter((f) => f.effect === 'kill-stinger' && !f.off).length, beforeBrake, 'no stinger under brake 2');
+
+    // Wave 4 G1: chat-predict (real event-core user objects, 1 vote per viewer hash per match, zero text/names leaked)
+    const p = rig();
+    p.fx.onChat({ kind: 'chat.message', platform: 'twitch', text: '!win let us go secret-chat-text', user: { pseudoId: 'p1', platformUserId: 'u1', displayName: 'ViewerAlpha', roles: [] } });
+    p.fx.onChat({ kind: 'chat.message', platform: 'twitch', text: '!loss duplicate-same-pseudo', user: { pseudoId: 'p1', platformUserId: 'u1', displayName: 'ViewerAlpha', roles: [] } });
+    p.fx.onChat({ kind: 'chat.message', platform: 'youtube', text: '!loss', user: { platformUserId: 'yt-42', displayName: 'ViewerBeta', roles: [] } });
+    p.fx.onChat({ kind: 'chat.message', platform: 'youtube', text: '!win dup-same-plat-id', user: { platformUserId: 'yt-42', displayName: 'ViewerBeta', roles: [] } });
+    p.fx.onChat({ kind: 'chat.message', platform: 'twitch', text: '!win no-identity-dropped' });
+    p.fx.onChat({ text: 'normal chat not a vote', user: { pseudoId: 'p3', displayName: 'ViewerGamma' } });
+    p.advance(300);
+    const pOpen = p.out.filter((f) => f.effect === 'chat-predict' && f.state === 'open').at(-1);
+    assert.ok(pOpen, 'chat-predict state cue emitted');
+    assert.equal(pOpen.total, 2, '1 vote per viewer per match; unidentified events dropped');
+    assert.equal(pOpen.winPct, 50);
+    assert.equal(pOpen.lossPct, 50);
+    const serialized = JSON.stringify(p.out);
+    assert.doesNotMatch(serialized, /secret-chat-text|ViewerAlpha|ViewerBeta|p1|yt-42/, 'zero chat text or viewer ids/names in frames');
+    p.fx.onGame({ event: 'win' });
+    const pRes = p.out.find((f) => f.effect === 'chat-predict' && f.state === 'resolved');
+    assert.ok(pRes && pRes.outcome === 'win' && pRes.total === 2, 'resolves on win');
+    // Next match resets voters so p1 can vote again
+    p.advance(300);
+    p.fx.onChat({ kind: 'chat.message', platform: 'twitch', text: '!loss', user: { pseudoId: 'p1', displayName: 'ViewerAlpha' } });
+    const pNext = p.out.filter((f) => f.effect === 'chat-predict' && f.state === 'open').at(-1);
+    assert.equal(pNext.total, 1);
+    assert.equal(pNext.lossPct, 100);
+
+    // HIGH 2: predict.voters Set cap at MAX_PREDICT_VOTERS (2000)
+    const pCap = rig();
+    for (let i = 0; i < MAX_PREDICT_VOTERS + 1000; i++) {
+      pCap.fx.onChat({ kind: 'chat.message', platform: 'twitch', text: i % 2 === 0 ? '!win' : '!loss', user: { pseudoId: `v-${i}` } });
+    }
+    pCap.advance(300);
+    const pCapFrame = pCap.out.filter((f) => f.effect === 'chat-predict' && f.state === 'open').at(-1);
+    assert.equal(pCapFrame.total, MAX_PREDICT_VOTERS, 'voters Set is strictly bounded at MAX_PREDICT_VOTERS');
+
+    // Wave 4 G4/G5: bounty (!bounty hype boost + guarded completion banner at 5 match kills)
+    const b = rig();
+    b.fx.onChat({ text: '!bounty hype secret-phrase', user: { pseudoId: 'pb', displayName: 'ViewerB' } });
+    const bAct = b.out.find((f) => f.effect === 'bounty' && f.state === 'active');
+    assert.ok(bAct && bAct.boosts === 1 && bAct.target === 5);
+    assert.doesNotMatch(JSON.stringify(b.out), /secret-phrase|ViewerB/);
+    for (let i = 0; i < 5; i++) { b.advance(500); b.fx.onGame({ event: 'kill' }); }
+    const bDone = b.out.find((f) => f.effect === 'bounty' && f.state === 'complete');
+    assert.ok(bDone && bDone.kills === 5 && bDone.target === 5 && bDone.boosts === 1, 'bounty completes at target kills');
+
+    // Wave 5 C4: clutch (OFF by default, S&D only, mid-clutch 1v3->1v2->1v1 in-place update through real guards, clears on death/brake)
+    const cOff = rig();
+    assert.equal(cOff.fx.onGame({ event: 'clutch', mode: 'snd', alive: 1, enemies: 3 }), false, 'clutch OFF by default');
+    let gt = 1_000_000;
+    const realGuards = createEffectGuards({ config: GUARDS, now: () => gt, setTimer: () => 0, clearTimer: () => {} });
+    const c = rig({ flags: { 'live-fx-clutch': true }, gate: (e) => realGuards.gate(e) });
+    assert.equal(c.fx.onGame({ event: 'clutch', mode: 'mp', alive: 1, enemies: 3 }), false, 'non-S&D rejected');
+    assert.equal(c.fx.onGame({ event: 'clutch', mode: 'snd', alive: 2, enemies: 3 }), false, 'alive !== 1 rejected');
+    assert.equal(c.fx.onGame({ event: 'clutch', mode: 'snd', alive: 1, enemies: 0 }), false, 'enemies < 1 rejected');
+    assert.equal(c.fx.onGame({ event: 'clutch', mode: 'snd', alive: 1, enemies: 3 }), 'shown', 'S&D 1v3 accepted');
+    assert.equal(c.fx.onGame({ event: 'clutch', mode: 'snd', alive: 1, enemies: 2 }), 'updated', '1v3 -> 1v2 updates in place instead of busy drop');
+    assert.equal(c.fx.onGame({ event: 'clutch', mode: 'snd', alive: 1, enemies: 1 }), 'updated', '1v2 -> 1v1 updates in place');
+    const cFrames = c.out.filter((f) => f.effect === 'clutch' && !f.off);
+    assert.deepEqual(cFrames.map((f) => [f.enemies, !!f.upgrade]), [[3, false], [2, true], [1, true]]);
+    c.fx.onGame({ event: 'death' });
+    assert.ok(c.out.some((f) => f.effect === 'clutch' && f.off === true), 'clutch cleared on death');
+    gt += 10_000;
+    c.advance(2000);
+    assert.equal(c.fx.onGame({ event: 'clutch', mode: 'snd', alive: 1, enemies: 2 }), 'shown');
+    c.fx.onBrake(2);
+    assert.equal(c.out.filter((f) => f.effect === 'clutch' && f.off === true).length, 2, 'clutch cleared on brake 2');
+    realGuards.stop();
+
+    // HIGH 3, MEDIUM 4, MEDIUM 5: H-only persistent audio, no .c4edge, H clear of lfx-pip, V clear of lfx-hype/lfx-pip
+    assert.match(js, /if \(V \|\| brake >= 2\) return;/, 'kill-stinger plays on H canvas only');
+    assert.match(js, /function ensureStingerAudio\(\)/, 'reuses a single persistent Audio element');
+    assert.doesNotMatch(js + html, /c4edge/, 'no unguarded full-screen clutch edge overlay');
+    const hit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+    for (const rn of ['lfx-predict', 'lfx-bounty', 'lfx-clutch']) {
+      for (const q of GUARDS.regions[rn].rects) {
+        for (const pRect of GUARDS.regions['lfx-pip'].rects) assert.ok(!hit(q, pRect), `${rn} H clear of lfx-pip`);
+      }
+      for (const q of GUARDS.regions[rn].rectsV) {
+        for (const hRect of GUARDS.regions['lfx-hype'].rectsV) assert.ok(!hit(q, hRect), `${rn} V clear of lfx-hype`);
+        for (const pRect of GUARDS.regions['lfx-pip'].rectsV) assert.ok(!hit(q, pRect), `${rn} V clear of lfx-pip`);
+      }
+    }
+
+    // LOW 7: gameBusEvent() validation for mode: 'snd', alive, enemies
+    const validClutch = gameBusEvent({ event: 'clutch', detector: 'C4', status: 'unverified', mode: 'snd', alive: 1, enemies: 3, atMs: 1000, seq: 1 });
+    assert.ok(validClutch && validClutch.data.mode === 'snd' && validClutch.data.alive === 1 && validClutch.data.enemies === 3);
+    assert.equal(gameBusEvent({ event: 'clutch', detector: 'C4', status: 'unverified', mode: 'invalid', alive: 1, enemies: 3, atMs: 1000, seq: 1 }), null);
+    assert.equal(gameBusEvent({ event: 'clutch', detector: 'C4', status: 'unverified', mode: 'snd', alive: -1, enemies: 3, atMs: 1000, seq: 1 }), null);
+    assert.equal(gameBusEvent({ event: 'clutch', detector: 'C4', status: 'unverified', mode: 'snd', alive: 1, enemies: 101, atMs: 1000, seq: 1 }), null);
+    assert.equal(gameBusEvent({ event: 'clutch', detector: 'C4', status: 'unverified', mode: 'snd', alive: '1', enemies: 2, atMs: 1000, seq: 1 }), null);
   });
 
   test('exits under 400 ms, entrances end by 600 ms, at most 3 flashes per second', () => {

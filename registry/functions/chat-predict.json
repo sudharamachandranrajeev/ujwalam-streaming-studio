@@ -1,0 +1,47 @@
+{
+  "id": "chat-predict",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Chat prediction",
+  "description": "G1. Read-only chat prediction counter matching !win and !loss (boolean only, 1 vote per ephemeral viewer hash per match, zero chat text echoed or stored) with a result badge on win/loss. D506, gameplay live-fx plan 2026-12-06 wave 4.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "showMs": {
+          "type": "integer",
+          "minimum": 1200,
+          "maximum": 6000
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 24
+        }
+      }
+    },
+    "defaults": {
+      "showMs": 3200,
+      "label": "CHAT PREDICT"
+    },
+    "safeRanges": {
+      "showMs": [
+        1200,
+        6000
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 3600,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

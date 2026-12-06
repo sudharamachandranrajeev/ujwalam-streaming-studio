@@ -29,7 +29,11 @@
     "win-ribbon": { "flag": "live-fx-win-ribbon", "preset": "lfx-win-ribbon", "guard": "lfx-win-ribbon" },
     "reactive-border": { "flag": "live-fx-reactive-border", "preset": "lfx-reactive-border", "guard": "lfx-reactive-border" },
     "ember-atmo": { "flag": "live-fx-ember-atmo", "preset": "lfx-ember-atmo", "guard": "lfx-ember-atmo" },
-    "lock-victory": { "flag": "live-fx-lock-victory", "preset": "lfx-lock-victory", "guard": "lfx-lock-victory" }
+    "lock-victory": { "flag": "live-fx-lock-victory", "preset": "lfx-lock-victory", "guard": "lfx-lock-victory" },
+    "kill-stinger": { "flag": "live-fx-kill-stinger", "preset": "lfx-kill-stinger", "guard": "lfx-kill-stinger" },
+    "chat-predict": { "flag": "live-fx-chat-predict", "preset": "lfx-chat-predict", "guard": "lfx-chat-predict" },
+    "bounty": { "flag": "live-fx-bounty", "preset": "lfx-bounty", "guard": "lfx-bounty" },
+    "clutch": { "flag": "live-fx-clutch", "preset": "lfx-clutch", "guard": "lfx-clutch" }
   },
   "looks": {
     "pool": "live-fx-looks",

@@ -82,6 +82,11 @@ export function plan(bundle) {
   add('reactive-border', 2.0, [{ effect: 'reactive-border', state: 'kill', params: params('reactive-border') }], false);
   add('ember-atmo', 2.9, [{ effect: 'ember-atmo', streak: 5, intensity: 0.5, params: params('ember-atmo') }], false);
   add('lock-victory', 2.7, [{ effect: 'lock-victory', mode: 'victory', params: params('lock-victory') }], false);
+  // Waves 3b, 4, 5 (D506)
+  add('kill-stinger', 1.6, [{ effect: 'kill-stinger', group: 'kill', name: 'kill-01.ogg', url: '/_ujwalam/kill-sounds/kill-01.ogg', volume: 0.45, params: params('kill-stinger') }], false);
+  add('chat-predict', 4.1, [{ effect: 'chat-predict', state: 'resolved', outcome: 'win', winPct: 67, lossPct: 33, total: 12, params: params('chat-predict') }], false);
+  add('bounty', 3.7, [{ effect: 'bounty', state: 'complete', kills: 5, target: 5, boosts: 4, params: params('bounty') }], false);
+  add('clutch', 6.5, [{ effect: 'clutch', mode: 'snd', alive: 1, enemies: 3, params: params('clutch') }], false);
   return runs;
 }
 

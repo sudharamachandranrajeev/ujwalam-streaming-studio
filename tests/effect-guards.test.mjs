@@ -43,7 +43,7 @@ describe('config as data', () => {
       // timing is unverified until a real stream; every other effect copies legacy
       const isNew = id.startsWith('lfx-') || id.startsWith('mil-');
       assert.equal(e.status.timing, isNew ? 'unverified' : 'legacy', id);
-      if (id.startsWith('lfx-')) assert.match(e.durationSource, /^D(493|504): /, id);
+      if (id.startsWith('lfx-')) assert.match(e.durationSource, /^D(493|504|506): /, id);
       if (id.startsWith('mil-')) assert.match(e.durationSource, /^D(495|500) /, id);
     }
     assert.equal(c.budget.status, 'unverified');

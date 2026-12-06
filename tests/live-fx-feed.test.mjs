@@ -93,3 +93,35 @@ test('D504 wave 3a: kill, death, revenge, win and mvp events reach the Live FX p
     await s.stop();
   }
 });
+
+test('D506 waves 3b, 4, 5: kill-stinger, chat-predict, bounty and S&D clutch reach the Live FX page feed on loopback', async () => {
+  const root = tmpRoot();
+  const s = createOverlayServer({ root, dataDir: root, guards: GUARDS, flashMeasurements: false, liveFx: true,
+    flags: { isOn: () => true } });
+  await s.start();
+  try {
+    const inbox = [];
+    const ws = await new Promise((ok, fail) => {
+      const w = new WebSocket(`ws://127.0.0.1:${s.feedPort}/`, { headers: { Origin: `http://127.0.0.1:${s.staticPort}` } });
+      w.onmessage = (m) => inbox.push(JSON.parse(m.data));
+      w.onerror = () => fail(new Error('feed did not open'));
+      w.onopen = () => ok(w);
+    });
+    await sleep(40);
+    s.liveFx.onChat({ text: '!win', user: 'v1' });
+    s.liveFx.onChat({ text: '!bounty', user: 'v2' });
+    const base = { detector: 'M5', status: 'unverified', atMs: Date.now() };
+    s.gameEvent({ ...base, event: 'kill', seq: 1 });
+    s.gameEvent({ ...base, event: 'clutch', detector: 'C4', mode: 'snd', alive: 1, enemies: 2, seq: 2 });
+    const want = ['kill-stinger', 'chat-predict', 'bounty', 'clutch'];
+    for (const end = Date.now() + 2000; Date.now() < end; await sleep(10)) {
+      const got = new Set(inbox.filter((f) => f.type === 'livefx').map((f) => f.data?.effect));
+      if (want.every((e) => got.has(e))) break;
+    }
+    const got = new Set(inbox.filter((f) => f.type === 'livefx').map((f) => f.data?.effect));
+    for (const e of want) assert.ok(got.has(e), `expected ${e} on feed, got ${[...got].join(',')}`);
+    ws.close();
+  } finally {
+    await s.stop();
+  }
+});

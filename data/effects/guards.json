@@ -125,6 +125,30 @@
       "rectsV": [[0.04, 0.8, 0.6, 0.05]],
       "source": "D504 wave 3a: D5 session win/loss ribbon at top centre on H and lower-left V (clear of mascot, lfx-frame, lfx-death-chip and lfx-streak-bar)",
       "status": "unverified"
+    },
+    "lfx-audio": {
+      "rects": [[0.015, 0.022, 0.02, 0.02]],
+      "rectsV": [[0.9, 0.025, 0.07, 0.045]],
+      "source": "D506 wave 3b: F1 audio-only kill stinger guard slot, clear of camera, mascot, lfx-frame and every visual HUD region on H and V",
+      "status": "unverified"
+    },
+    "lfx-predict": {
+      "rects": [[0.02, 0.29, 0.19, 0.065]],
+      "rectsV": [[0.03, 0.31, 0.45, 0.055]],
+      "source": "D506 wave 4: G1 read-only chat prediction badge on left side above H camera (below lfx-streak-badge, above lfx-bounty, clear of lfx-pip) and upper-mid-left on V (below lfx-kill, above lfx-pip and lfx-hype)",
+      "status": "unverified"
+    },
+    "lfx-bounty": {
+      "rects": [[0.02, 0.365, 0.19, 0.065]],
+      "rectsV": [[0.52, 0.31, 0.45, 0.055]],
+      "source": "D506 wave 4: G4/G5 match kill bounty badge on left side above H camera (below lfx-predict, above lfx-mvp, clear of lfx-pip) and upper-mid-right on V (below lfx-mvp, above lfx-pip and lfx-hype)",
+      "status": "unverified"
+    },
+    "lfx-clutch": {
+      "rects": [[0.02, 0.915, 0.19, 0.06]],
+      "rectsV": [[0.03, 0.38, 0.45, 0.055]],
+      "source": "D506 wave 5: C4 Search & Destroy 1vN clutch badge below H camera (clear of cam.h, lfx-hype, lfx-pip and lfx-frame) and upper-mid-left on V (below lfx-predict, above lfx-pip and lfx-hype)",
+      "status": "unverified"
     }
   },
   "effects": {
@@ -607,6 +631,52 @@
       "onOverlap": "drop",
       "interruptible": false,
       "heavy": true, "heavySource": "D494 brake: full-frame corner brackets and victory light sweep; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-kill-stinger": {
+      "kind": "effect",
+      "durationMs": 1200, "durationSource": "D506: wave 3b F1 kill stinger audio cue (bundled CC0 sounds up to 1.23 s)",
+      "cooldownMs": 450, "cooldownFrom": "start", "cooldownSource": "D506: cooldown prevents overlapping audio on rapid kills",
+      "region": "lfx-audio",
+      "priority": 40,
+      "onOverlap": "drop",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: audio stinger silenced at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-chat-predict": {
+      "kind": "effect",
+      "durationMs": 3600, "durationSource": "D506: wave 4 G1 read-only chat prediction tally and match result badge, 3200 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D506: rate-limited state cue and one resolved badge per match",
+      "region": "lfx-predict",
+      "priority": 48,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-bounty": {
+      "kind": "effect",
+      "durationMs": 3200, "durationSource": "D506: wave 4 G4/G5 match kill bounty progress and completion banner, 2800 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D506: one guarded completion banner per match",
+      "region": "lfx-bounty",
+      "priority": 64,
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-clutch": {
+      "kind": "effect",
+      "durationMs": 6000, "durationSource": "D506: wave 5 C4 Search & Destroy 1vN clutch badge and subtle edge pulse, 5600 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D506: active only during S&D 1vN clutch, cleared on death/win/loss/brake",
+      "region": "lfx-clutch",
+      "priority": 70,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true, "heavySource": "D494 brake: clutch edge pulse and badge refused at brake level 2",
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     }

@@ -1,0 +1,31 @@
+{
+  "id": "lfx-clutch",
+  "version": "0.1.0",
+  "function": "clutch",
+  "functionVersion": "^0.1.0",
+  "name": "Clutch mode",
+  "params": {
+    "showMs": 5600,
+    "label": "CLUTCH"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-heat-glow",
+    "lfx-reactive-border",
+    "lfx-streak-ring"
+  ]
+}

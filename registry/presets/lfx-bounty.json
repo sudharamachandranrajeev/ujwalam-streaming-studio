@@ -1,0 +1,32 @@
+{
+  "id": "lfx-bounty",
+  "version": "0.1.0",
+  "function": "bounty",
+  "functionVersion": "^0.1.0",
+  "name": "Match bounty",
+  "params": {
+    "targetKills": 5,
+    "showMs": 2800,
+    "label": "BOUNTY"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-chat-predict",
+    "lfx-streak-ring",
+    "lfx-stats-chip"
+  ]
+}

@@ -5063,3 +5063,34 @@ User request (2026-12-06, `docs/plan/2026-12-06-gameplay-live-fx-plan.md`): thre
 
 - **Flag.** `mascots`, ON by default (user-requested feature), switchable while live.
 - **Privacy.** Local `.webm` loops stay outside the repo in `<dataDir>/mascots/<id>/`; raw chat text is never echoed (`neverEchoViewerText: true`).
+
+## D506 — Gameplay Live FX Waves 3b, 4 and 5: kill stinger, read-only chat games and S&D clutch mode (2026-12-06)
+
+Plan: `docs/plan/2026-12-06-gameplay-live-fx-plan.md` (Wave 3b audio stinger, Wave 4 read-only chat games, Wave 5 Search
+& Destroy clutch mode). Evidence: `docs/evidence/2026-12-06-live-fx-waves3b-4-5.md`.
+
+- **Wave 3b — `F1` Kill stinger (`live-fx-kill-stinger`, ON by default, `setting: true`, `page: "livefx"`):**
+  - Plays bundled CC0 kill sounds (or user overrides from `<dataDir>/sounds/kill-sounds/`) served at
+    `/_ujwalam/kill-sounds/manifest.json` and `/_ujwalam/kill-sounds/<name>` on `kill`, `multikill`, `streak`, `death`,
+    `win`, `loss`.
+  - Seeded non-repeating pick per group (`createPool`), cooldown (`cooldownMs: 450`) so rapid kills never stack
+    overlapping audio, volume capped at `0.55`, `.play().catch(() => {})` autoplay safety, H-canvas-only playback
+    reusing a single persistent `<audio>` element, strict basename/ext URL check, and silenced at stream brake level 2.
+- **Wave 4 — Read-only chat games (`live-fx-chat-predict` and `live-fx-bounty`, both ON by default, `setting: true`,
+  `page: "livefx"`):**
+  - `G1` (`chat-predict`): counts boolean regex `/^\s*!(win|loss)\b/i` in `onChat(ev)` with at most 1 vote per ephemeral
+    per-match salted viewer hash (supporting real `event-core` `ev.user` objects, dropping unidentified events, capped
+    at `MAX_PREDICT_VOTERS = 2000`); zero chat text or viewer names stored, logged or echoed; updates in place and
+    resolves with a result badge on `win`/`loss`; resets on match end and `onLiveState`.
+  - `G4/G5` (`bounty`): tracks a match kill target (default 5 kills), counts boolean `/^\s*!bounty\b/i` viewer hype
+    boosts (throttled, in-place DOM updates, zero text/names echoed), and triggers a guarded completion banner when the
+    kill target is hit.
+- **Wave 5 — `C4` Clutch mode (`live-fx-clutch`, OFF by default, NO `onBy`, `setting: true`, `page: "livefx"`):**
+  - Per user rule (2026-12-06): Search & Destroy only, ships OFF by default until proven on real S&D footage.
+  - Activates only when `onGame(d)` receives `{ event: 'clutch', mode: 'snd', alive: 1, enemies: N }` (`N >= 1`), shows
+    a bounded non-flashing `1vN CLUTCH` badge (updating in place on `1v3 -> 1v2 -> 1v1`), and clears cleanly (`off: true`)
+    on `death`, `win`, `loss`, `brake >= 2` or `onLiveState`.
+- **Regions & safety:** 4 new camera-clear, mascot-clear, `lfx-pip`-clear, `lfx-hype`-clear, non-overlapping H & V guard
+  regions (`lfx-audio`, `lfx-predict`, `lfx-bounty`, `lfx-clutch`); safe DOM (`textContent`/`createElement` only), CSS
+  tokens only, entrances <= 600 ms, exits <= 380 ms, 0 flashes/s measured across all 4 effects on H and V.
+- **UNVERIFIED:** all 4 effects on a real stream (detectors remain `unverified` in data).

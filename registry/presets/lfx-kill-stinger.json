@@ -1,0 +1,31 @@
+{
+  "id": "lfx-kill-stinger",
+  "version": "0.1.0",
+  "function": "kill-stinger",
+  "functionVersion": "^0.1.0",
+  "name": "Kill stinger",
+  "params": {
+    "volume": 0.45,
+    "cooldownMs": 450
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "none",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "none",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-kill-slam",
+    "lfx-spark-hit",
+    "lfx-medal-mirror"
+  ]
+}

@@ -26,11 +26,12 @@
 // (the page also gets the 'brake' frame and pauses its own loops). Every cue carries maxMs, the guard's duration, and
 // the page fits its timeline into it, so the guards always cover what is on screen.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from './guards.mjs';
+import { KILL_SOUNDS_PATH, listKillSounds } from './kill-sounds.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_LIVEFX_FILE = path.join(REPO, 'data', 'effects', 'live-fx.json');
@@ -43,10 +44,13 @@ export const LIVEFX_KEYS = Object.freeze([
   'death-scrim', 'revenge-plate', 'death-counter',
   'match-wipe', 'match-summary', 'mvp-crown', 'win-ribbon',
   'reactive-border', 'ember-atmo', 'lock-victory',
+  'kill-stinger', 'chat-predict', 'bounty', 'clutch',
 ]);
 export const PALETTE_ROLES = Object.freeze(['a', 'b', 'c', 'deep', 'hot', 'arc', 'text']);
 export const REPLAY_PATH = '/_ujwalam/livefx-replay/';
 export const REPLAY_TOKEN = /^[a-f0-9]{16}$/;
+export const MAX_PREDICT_VOTERS = 2000;
+const SAFE_SOUND_URL = /^\/_ujwalam\/kill-sounds\/[A-Za-z0-9][A-Za-z0-9._-]{0,115}\.(ogg|wav|mp3)$/i;
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const GUARD = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const TOKEN_NAME = /^--[a-z0-9-]{1,40}$/;
@@ -238,7 +242,8 @@ export function createLiveFx(opts) {
   let brake = 0;                  // D494 stream brake level
   const game = {
     lastKillAt: -Infinity, lastKillSlamAt: -Infinity, lastFrameAt: -Infinity,
-    lastRevengeAt: -Infinity, lastMomentAt: -Infinity, chainAt: -Infinity, chain: null,
+    lastRevengeAt: -Infinity, lastMomentAt: -Infinity, lastStingerAt: -Infinity,
+    chainAt: -Infinity, chain: null,
   };
   const session = {
     kills: 0, deaths: 0, wins: 0, losses: 0,
@@ -247,7 +252,147 @@ export function createLiveFx(opts) {
     results: [], lastDeathAt: -Infinity, fCount: 0,
     lastFSentAt: -Infinity, fTimer: null,
     lastStatsSentAt: -Infinity, lastFlameSentAt: -Infinity,
+    clutch: null,
   };
+  const predict = {
+    win: 0, loss: 0, voters: new Set(), salt: randomBytes(8).toString('hex'),
+    shown: false, lastSentAt: -Infinity, timer: null,
+  };
+  const bounty = {
+    boosts: 0, completed: false,
+    shown: false, lastSentAt: -Infinity, timer: null,
+  };
+  const stingerPools = new Map();
+  let cachedSounds = null;
+  function getKillSounds() {
+    if (opts.killSounds) return opts.killSounds;
+    if (!cachedSounds) cachedSounds = listKillSounds({ dataDir: opts.dataDir });
+    return cachedSounds;
+  }
+  function pickStinger(group, tier = null) {
+    const groups = getKillSounds()?.groups;
+    const list = Array.isArray(groups?.[group]) ? groups[group] : [];
+    if (!list.length) return null;
+    let entry = null;
+    if (group === 'multi' && Number.isInteger(tier)) {
+      const want = `multi-${Math.max(2, Math.min(4, tier))}.`;
+      entry = list.find((f) => typeof f.name === 'string' && f.name.toLowerCase().startsWith(want)) ?? null;
+    }
+    if (!entry) {
+      const key = `${group}:${list.map((f) => f.name).join(',')}`;
+      if (!stingerPools.has(key)) {
+        stingerPools.set(key, createPool({
+          items: list.map((f) => ({ id: f.name, weight: 1 })),
+          noRepeatLast: Math.min(1, Math.max(0, list.length - 1)),
+          rng,
+        }));
+      }
+      const picked = stingerPools.get(key).pick();
+      entry = list.find((f) => f.name === picked) ?? list[0];
+    }
+    if (!entry || typeof entry.url !== 'string' || !entry.url.startsWith(KILL_SOUNDS_PATH) || !SAFE_SOUND_URL.test(entry.url)) return null;
+    return { group, name: entry.name, url: entry.url };
+  }
+  function viewerKey(ev) {
+    if (!ev || typeof ev !== 'object') return null;
+    const u = ev.user;
+    if (isObj(u)) {
+      if (typeof u.pseudoId === 'string' && u.pseudoId.trim()) return `pseudo:${u.pseudoId.trim()}`;
+      const plat = typeof ev.platform === 'string' && ev.platform.trim() ? ev.platform.trim().toLowerCase() : '';
+      if (typeof u.platformUserId === 'string' && u.platformUserId.trim()) return `p:${plat}:${u.platformUserId.trim()}`;
+      if (typeof u.displayName === 'string' && u.displayName.trim()) return `n:${plat}:${u.displayName.trim().toLowerCase()}`;
+    }
+    for (const cand of [ev.userId, ev.viewerId, ev.authorId, typeof u === 'string' ? u : null, ev.author]) {
+      if (typeof cand === 'string' && cand.trim()) return `s:${cand.trim().toLowerCase()}`;
+    }
+    return null;
+  }
+  function sendKillStinger(group, lk, tier = null) {
+    if (!fxOn('kill-stinger') || brake >= 2) return false;
+    const p = params('kill-stinger');
+    const cd = p.cooldownMs ?? 450;
+    const t = now();
+    if (t - game.lastStingerAt < cd) return false;
+    const s = pickStinger(group, tier);
+    if (!s) return false;
+    game.lastStingerAt = t;
+    const maxMs = opts.guardMs?.(config.effects['kill-stinger'].guard) ?? null;
+    send({
+      effect: 'kill-stinger', group: s.group, name: s.name, url: s.url,
+      volume: Math.min(0.55, Math.max(0, p.volume ?? 0.45)),
+      look: lk, params: structuredClone(p), ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}),
+    });
+    return true;
+  }
+  function predictPayload(extra = {}) {
+    const total = predict.win + predict.loss;
+    const winPct = total > 0 ? Math.round((predict.win / total) * 100) : 0;
+    const lossPct = total > 0 ? 100 - winPct : 0;
+    return { winPct, lossPct, total, win: predict.win, loss: predict.loss, ...extra };
+  }
+  function sendPredictState() {
+    if (!fxOn('chat-predict') || brake >= 2) return false;
+    const emit = () => {
+      predict.lastSentAt = now();
+      predict.shown = true;
+      const maxMs = opts.guardMs?.(config.effects['chat-predict'].guard) ?? null;
+      send({
+        effect: 'chat-predict', state: 'open', ...predictPayload(),
+        look: currentLook(), params: structuredClone(params('chat-predict')),
+        ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}),
+      });
+    };
+    const wait = config.hypeStateMs - (now() - predict.lastSentAt);
+    if (wait <= 0) { emit(); return true; }
+    if (!predict.timer) {
+      predict.timer = later(() => {
+        predict.timer = null;
+        if (brake < 2 && fxOn('chat-predict') && (predict.win + predict.loss) > 0) emit();
+      }, wait);
+    }
+    return true;
+  }
+  function resetPredict() {
+    if (predict.timer) { clearTimer(predict.timer); timers.delete(predict.timer); predict.timer = null; }
+    predict.win = 0; predict.loss = 0; predict.voters.clear();
+    predict.salt = randomBytes(8).toString('hex');
+    predict.lastSentAt = -Infinity; predict.shown = false;
+  }
+  function sendBountyState() {
+    if (!fxOn('bounty') || brake >= 2 || bounty.completed) return false;
+    const emit = () => {
+      bounty.lastSentAt = now();
+      bounty.shown = true;
+      const p = params('bounty');
+      const target = p.targetKills ?? 5;
+      const maxMs = opts.guardMs?.(config.effects['bounty'].guard) ?? null;
+      send({
+        effect: 'bounty', state: 'active', kills: session.matchKills, target, boosts: bounty.boosts,
+        look: currentLook(), params: structuredClone(p),
+        ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}),
+      });
+    };
+    const wait = config.hypeStateMs - (now() - bounty.lastSentAt);
+    if (wait <= 0) { emit(); return true; }
+    if (!bounty.timer) {
+      bounty.timer = later(() => {
+        bounty.timer = null;
+        if (brake < 2 && fxOn('bounty') && !bounty.completed) emit();
+      }, wait);
+    }
+    return true;
+  }
+  function resetBounty() {
+    if (bounty.timer) { clearTimer(bounty.timer); timers.delete(bounty.timer); bounty.timer = null; }
+    bounty.boosts = 0; bounty.completed = false;
+    bounty.lastSentAt = -Infinity; bounty.shown = false;
+  }
+  function clearClutch(always = false) {
+    if (session.clutch || always) {
+      session.clutch = null;
+      send({ effect: 'clutch', off: true });
+    }
+  }
   const milestones = new Set(config.game.streakMilestones ?? [3, 5, 7, 10, 15, 20, 25, 30]);
   const cleanWord = (raw, fallback) => {
     const w = typeof raw === 'string' ? raw.toUpperCase().replace(/[^A-Z0-9 '-]/g, '').trim().slice(0, 24) : '';
@@ -472,8 +617,22 @@ export function createLiveFx(opts) {
           const res = cue(k, extra, lk);
           if (ok(res)) { if (k === 'kill-slam') game.lastKillSlamAt = t; break; }
         }
-        // Streak milestone badge (rare)
-        if (fxOn('streak-ring') && milestones.has(session.streak)) cue('streak-ring', { streak: session.streak }, lk);
+        // Streak milestone badge (rare) + F1 kill/streak audio stinger
+        const isMilestone = milestones.has(session.streak);
+        if (fxOn('streak-ring') && isMilestone) cue('streak-ring', { streak: session.streak }, lk);
+        sendKillStinger(isMilestone ? 'streak' : 'kill', lk);
+        // G4/G5 match kill-target bounty
+        if (fxOn('bounty') && !bounty.completed) {
+          const target = params('bounty').targetKills ?? 5;
+          if (session.matchKills >= target) {
+            bounty.completed = true;
+            if (bounty.timer) { clearTimer(bounty.timer); timers.delete(bounty.timer); bounty.timer = null; }
+            bounty.shown = true;
+            cue('bounty', { state: 'complete', kills: session.matchKills, target, boosts: bounty.boosts }, lk);
+          } else if (bounty.boosts > 0) {
+            sendBountyState();
+          }
+        }
         // At most 1 frame/edge accent, paced every 2.5 s so 10 kills stay well inside the 30/min budget
         if (t - game.lastFrameAt >= 2500) {
           const frameKeys = [];
@@ -513,6 +672,7 @@ export function createLiveFx(opts) {
         } else if (fxOn('spark-hit')) {
           cue('spark-hit', { points: tier * 100 }, lk);
         }
+        sendKillStinger('multi', lk, tier);
         stats.game++;
         return true;
       }
@@ -532,6 +692,8 @@ export function createLiveFx(opts) {
         if (fxOn('death-scrim')) cue('death-scrim', { word: params('death-scrim').word || 'ELIMINATED' }, lk);
         if (fxOn('death-counter')) cue('death-counter', { deaths: session.deaths, fCount: 0 }, lk);
         if (fxOn('reactive-border')) cue('reactive-border', { state: 'death' }, lk);
+        sendKillStinger('death', lk);
+        if (session.clutch) clearClutch();
         stats.game++;
         return true;
       }
@@ -560,12 +722,46 @@ export function createLiveFx(opts) {
         if (fxOn('win-ribbon')) cue('win-ribbon', { wins: session.wins, losses: session.losses, results: session.results.slice() }, lk);
         if (won && fxOn('lock-victory')) cue('lock-victory', { mode: 'victory' }, lk);
         else if (fxOn('reactive-border')) cue('reactive-border', { state: won ? 'win' : 'death' }, lk);
+        sendKillStinger(won ? 'win' : 'loss', lk);
+        if (fxOn('chat-predict') && (predict.win + predict.loss) > 0) {
+          if (predict.timer) { clearTimer(predict.timer); timers.delete(predict.timer); predict.timer = null; }
+          cue('chat-predict', { state: 'resolved', outcome: won ? 'win' : 'loss', ...predictPayload() }, lk);
+        }
+        resetPredict();
+        resetBounty();
+        if (session.clutch) clearClutch();
         session.matchKills = 0;
         session.matchDeaths = 0;
         session.matchBestStreak = 0;
         session.streak = 0;
         stats.game++;
         return true;
+      }
+      if (d.event === 'clutch') {
+        if (d.off === true) { clearClutch(true); stats.game++; return true; }
+        const mode = typeof d.mode === 'string' ? d.mode.toLowerCase() : '';
+        const enemies = Number.isInteger(d.enemies) ? d.enemies : 0;
+        if (mode !== 'snd' || d.alive !== 1 || enemies < 1 || enemies > 10) {
+          if (session.clutch) clearClutch();
+          return false;
+        }
+        if (!fxOn('clutch') || brake >= 2) return false;
+        const lk = currentLook();
+        if (session.clutch) {
+          // Mid-clutch enemy count update (e.g. 1v3 -> 1v2 -> 1v1): update in place instead of colliding as busy
+          session.clutch = { enemies };
+          const maxMs = opts.guardMs?.(config.effects.clutch.guard) ?? null;
+          send({
+            effect: 'clutch', upgrade: true, mode: 'snd', alive: 1, enemies, look: lk,
+            params: structuredClone(params('clutch')), ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}),
+          });
+          stats.game++;
+          return 'updated';
+        }
+        const r = cue('clutch', { mode: 'snd', alive: 1, enemies }, lk);
+        if (ok(r)) session.clutch = { enemies };
+        stats.game++;
+        return ok(r) ? r : true;
       }
       if (d.event === 'mvp') {
         const lk = currentLook();
@@ -602,6 +798,10 @@ export function createLiveFx(opts) {
       if (was < 2 && level >= 2) {
         if (hp.shown) { hp.shown = false; send({ effect: 'hype-state', off: true }); }
         send({ effect: 'heat-glow', off: true });
+        send({ effect: 'kill-stinger', off: true });
+        if (predict.shown) { predict.shown = false; send({ effect: 'chat-predict', off: true }); }
+        if (bounty.shown) { bounty.shown = false; send({ effect: 'bounty', off: true }); }
+        clearClutch(true);
       } else if (was >= 2 && level < 2) {
         hypeState(true);
       }
@@ -634,6 +834,26 @@ export function createLiveFx(opts) {
           }, wait);
         }
       }
+      // G1: read-only chat prediction (!win / !loss; boolean regex only, 1 vote per ephemeral viewer hash per match)
+      if (master() && brake < 2 && fxOn('chat-predict') && ev && typeof ev.text === 'string') {
+        const m = /^\s*!(win|loss)\b/i.exec(ev.text);
+        if (m) {
+          const vk = viewerKey(ev);
+          if (vk) {
+            const h = createHash('sha256').update(`${predict.salt}:${vk}`).digest('hex').slice(0, 16);
+            if (!predict.voters.has(h) && predict.voters.size < MAX_PREDICT_VOTERS) {
+              predict.voters.add(h);
+              if (m[1].toLowerCase() === 'win') predict.win++; else predict.loss++;
+              sendPredictState();
+            }
+          }
+        }
+      }
+      // G4/G5: read-only !bounty hype boost (boolean match only; zero chat text or viewer names stored/echoed)
+      if (master() && brake < 2 && fxOn('bounty') && !bounty.completed && ev && typeof ev.text === 'string' && /^\s*!bounty\b/i.test(ev.text)) {
+        bounty.boosts++;
+        sendBountyState();
+      }
     },
     onLiveState(live) {
       if (typeof live !== 'boolean') return;
@@ -641,18 +861,26 @@ export function createLiveFx(opts) {
       pending.clear();
       if (hp.timer) { clearTimer(hp.timer); timers.delete(hp.timer); hp.timer = null; }
       if (session.fTimer) { clearTimer(session.fTimer); timers.delete(session.fTimer); session.fTimer = null; }
+      resetPredict();
+      resetBounty();
       hp.v = 0; hp.level = 1; hp.shown = false; hp.lastSent = -1;
       session.kills = 0; session.deaths = 0; session.wins = 0; session.losses = 0;
       session.streak = 0; session.bestStreak = 0;
       session.matchKills = 0; session.matchDeaths = 0; session.matchBestStreak = 0;
       session.results = []; session.lastDeathAt = -Infinity; session.fCount = 0;
       session.lastFSentAt = -Infinity; session.lastStatsSentAt = -Infinity; session.lastFlameSentAt = -Infinity;
-      game.lastKillAt = -Infinity; game.lastKillSlamAt = -Infinity; game.lastFrameAt = -Infinity; game.lastRevengeAt = -Infinity;
+      session.clutch = null;
+      game.lastKillAt = -Infinity; game.lastKillSlamAt = -Infinity; game.lastFrameAt = -Infinity;
+      game.lastRevengeAt = -Infinity; game.lastStingerAt = -Infinity;
       // Always send off: true cleanup frames even under brake level 2
       send({ effect: 'hype-state', off: true });
       send({ effect: 'stats-chip', off: true });
       send({ effect: 'flame-meter', off: true });
       send({ effect: 'heat-glow', off: true });
+      send({ effect: 'kill-stinger', off: true });
+      send({ effect: 'chat-predict', off: true });
+      send({ effect: 'bounty', off: true });
+      send({ effect: 'clutch', off: true });
     },
     /** D504: a preempted live effect must stop drawing on the page immediately. */
     onPreempt(p) {

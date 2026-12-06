@@ -25,11 +25,13 @@
     'death-scrim', 'revenge-plate', 'death-counter', 'death-f',
     'match-wipe', 'match-summary', 'mvp-crown', 'win-ribbon',
     'reactive-border', 'ember-atmo', 'lock-victory',
+    'kill-stinger', 'chat-predict', 'bounty', 'clutch',
   ];
   const HEAVY = [
     'takeover', 'replay', 'hype-level', 'fountain', 'arcs',
     'spark-hit', 'heat-glow', 'death-scrim', 'match-wipe',
     'reactive-border', 'ember-atmo', 'lock-victory',
+    'kill-stinger', 'clutch',
   ]; // heavy: true in guards.json
   // the guards' durations (data/effects/guards.json), used when a cue has no maxMs (tests/live-fx.test.mjs checks them)
   const MAX_MS = {
@@ -39,6 +41,7 @@
     'death-scrim': 2400, 'revenge-plate': 2100, 'death-counter': 2600,
     'match-wipe': 2600, 'match-summary': 4800, 'mvp-crown': 3200, 'win-ribbon': 3600,
     'reactive-border': 1500, 'ember-atmo': 2400, 'lock-victory': 2200,
+    'kill-stinger': 1200, 'chat-predict': 3600, bounty: 3200, clutch: 6000,
   };
   const SEEK_WAIT = 1500; // ms: a replay that has no picture by then is skipped
   let brake = 0;
@@ -212,6 +215,8 @@
     deathScrim: null, revengePlate: null, deathCounter: null,
     matchWipe: null, matchSummary: null, mvpCrown: null, winRibbon: null,
     reactiveBorder: null, lockVictory: null,
+    stinger: null, lastStingerAt: -Infinity, soundManifest: null, soundManifestLoading: false,
+    chatPredict: null, bounty: null, clutch: null,
   };
 
   function takeover(d) {
@@ -712,12 +717,160 @@
     after(hold, () => { if (state.lockVictory !== box) return; state.lockVictory = null; out(box, 340); });
   }
 
+  // ---------- Wave 3b, 4, 5 effects (D506) ----------
+  const SOUND_PREFIX = /^\/_ujwalam\/kill-sounds\/[A-Za-z0-9][A-Za-z0-9._-]{0,115}\.(ogg|wav|mp3)$/i;
+  const STINGER_VOL_MAX = 0.55;
+  function ensureStingerAudio() {
+    if (!state.stinger && typeof Audio === 'function') {
+      const a = new Audio();
+      a.preload = 'auto';
+      state.stinger = a;
+    }
+    return state.stinger;
+  }
+  function stopStinger() {
+    if (!state.stinger) return;
+    try {
+      state.stinger.pause();
+      state.stinger.currentTime = 0;
+      state.stinger.removeAttribute('src');
+      state.stinger.load();
+    } catch (e) { /* ignore */ }
+  }
+  function loadSoundManifest() {
+    if (MANUAL || V || state.soundManifest || state.soundManifestLoading || typeof fetch !== 'function') return;
+    state.soundManifestLoading = true;
+    fetch('/_ujwalam/kill-sounds/manifest.json').then((r) => (r.ok ? r.json() : null)).then((m) => {
+      if (m && m.groups && typeof m.groups === 'object') state.soundManifest = m.groups;
+    }).catch(() => {}).finally(() => { state.soundManifestLoading = false; });
+  }
+  function killStinger(d) {
+    // Play audio on H canvas only so an H+V stream never plays two overlapping copies
+    if (V || brake >= 2) return;
+    const pr = d.params || {};
+    const cd = num(pr.cooldownMs, 200, 3000, 450);
+    const t = now();
+    if (t - state.lastStingerAt < cd) return;
+    let url = typeof d.url === 'string' ? d.url : '';
+    if (!url && typeof d.group === 'string') {
+      loadSoundManifest();
+      const list = state.soundManifest && Array.isArray(state.soundManifest[d.group]) ? state.soundManifest[d.group] : [];
+      if (list.length) url = String(pick(list).url || '');
+    }
+    if (!SOUND_PREFIX.test(url)) return;
+    state.lastStingerAt = t;
+    if (MANUAL) return; // headless flash test: audio-only stinger draws nothing
+    const a = ensureStingerAudio();
+    if (!a) return;
+    try {
+      a.pause();
+      a.currentTime = 0;
+      a.volume = Math.min(STINGER_VOL_MAX, num(d.volume, 0, STINGER_VOL_MAX, num(pr.volume, 0, STINGER_VOL_MAX, 0.45)));
+      a.src = url;
+      const pPlay = a.play();
+      if (pPlay && typeof pPlay.catch === 'function') pPlay.catch(() => {});
+    } catch (e) { /* autoplay or audio unavailable */ }
+  }
+
+  function chatPredict(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    const resolved = d.state === 'resolved';
+    const total = num(d.total, 0, 99999, 0) | 0;
+    const winPct = num(d.winPct, 0, 100, 50) | 0;
+    const lossPct = num(d.lossPct, 0, 100, 100 - winPct) | 0;
+    const lblText = str(pr.label, 24, 'CHAT PREDICT');
+    const rightText = resolved ? (d.outcome === 'loss' ? 'LOSS' : 'WIN') : (total + ' VOTES');
+    let cur = state.chatPredict;
+    if (!cur) {
+      const box = el('div', 'g1');
+      const hd = el('div', 'phd', null, box);
+      const lblEl = el('span', null, lblText, hd);
+      const resEl = el('span', null, rightText, hd);
+      const bar = el('div', 'pbar', null, box);
+      const wf = el('div', 'pwin', null, bar);
+      const ft = el('div', 'pft', null, box);
+      const wEl = el('span', null, '', ft);
+      const lEl = el('span', 'ploss', '', ft);
+      anim(box, [{ opacity: 0, transform: 'translateX(-16%)' }, { opacity: 1, transform: 'none' }], 320);
+      cur = { box, lblEl, resEl, wf, wEl, lEl, timer: null };
+      state.chatPredict = cur;
+    }
+    cur.box.className = 'g1' + (resolved ? ' resolved' : '');
+    cur.lblEl.textContent = lblText;
+    cur.resEl.className = resolved ? 'pres' : '';
+    cur.resEl.textContent = rightText;
+    cur.wf.style.width = winPct + '%';
+    cur.wEl.textContent = winPct + '% WIN';
+    cur.lEl.textContent = lossPct + '% LOSS';
+    if (cur.timer) cur.timer.at = Infinity;
+    const hold = Math.min(num(pr.showMs, 1200, 6000, 3200), maxMs - 340);
+    cur.timer = after(hold, () => { if (state.chatPredict !== cur) return; state.chatPredict = null; out(cur.box, 300); });
+  }
+
+  function bountyFx(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    const done = d.state === 'complete';
+    const kills = num(d.kills, 0, 999, 0) | 0;
+    const target = num(d.target, 1, 999, num(pr.targetKills, 2, 30, 5)) | 0;
+    const boosts = num(d.boosts, 0, 9999, 0) | 0;
+    const pct = Math.min(100, Math.round((kills / target) * 100));
+    const lblText = done ? 'BOUNTY COMPLETE' : str(pr.label, 24, 'BOUNTY');
+    let cur = state.bounty;
+    if (!cur) {
+      const box = el('div', 'g4');
+      const hd = el('div', 'bnhd', null, box);
+      const lblEl = el('span', null, lblText, hd);
+      const cntEl = el('span', null, '', hd);
+      const tr = el('div', 'bntr', null, box);
+      const fill = el('div', 'bnfill', null, tr);
+      const ft = el('div', 'bnft', null, box);
+      const stEl = el('span', null, '', ft);
+      const boostEl = el('span', 'bnboost', '', ft);
+      anim(box, [{ opacity: 0, transform: 'translateX(-16%)' }, { opacity: 1, transform: 'none' }], 340);
+      cur = { box, lblEl, cntEl, fill, stEl, boostEl, timer: null };
+      state.bounty = cur;
+    }
+    cur.box.className = 'g4' + (done ? ' done' : '');
+    cur.lblEl.textContent = lblText;
+    cur.cntEl.textContent = kills + '/' + target;
+    cur.fill.style.width = pct + '%';
+    cur.stEl.textContent = done ? 'TARGET HIT' : 'KILL GOAL';
+    cur.boostEl.textContent = boosts > 0 ? '+' + boosts + ' HYPE' : '';
+    if (cur.timer) cur.timer.at = Infinity;
+    const hold = Math.min(num(pr.showMs, 1200, 5000, 2800), maxMs - 340);
+    cur.timer = after(hold, () => { if (state.bounty !== cur) return; state.bounty = null; out(cur.box, 300); });
+  }
+
+  function clutchFx(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    const enemies = num(d.enemies, 1, 10, 1) | 0;
+    const lblText = str(pr.label, 20, 'CLUTCH');
+    let cur = state.clutch;
+    if (!cur) {
+      const box = el('div', 'c4');
+      const numEl = el('span', 'cnum hot-text', '1v' + enemies, box);
+      const lblEl = el('span', 'clbl', lblText, box);
+      anim(box, [{ opacity: 0, transform: 'translateY(-20%)' }, { opacity: 1, transform: 'none' }], 360);
+      cur = { box, numEl, lblEl, timer: null };
+      state.clutch = cur;
+    }
+    cur.numEl.textContent = '1v' + enemies;
+    cur.lblEl.textContent = lblText;
+    if (cur.timer) cur.timer.at = Infinity;
+    const hold = Math.min(num(pr.showMs, 1500, 10000, 5600), maxMs - 340);
+    cur.timer = after(hold, () => { if (state.clutch !== cur) return; state.clutch = null; out(cur.box, 300); });
+  }
+
   // ---------- one cue ----------
   function budget(d) { return num(d.maxMs, 500, 20000, MAX_MS[d.effect] || 2000); }
   function setBrake(level) {
     brake = num(level, 0, 2, 0) | 0;
     const sh = state.hype && state.hype.shimmer;
     if (sh && !MANUAL) { if (brake >= 2) sh.pause(); else sh.play(); }
+    if (brake >= 2) stopStinger();
     return true;
   }
   function stopEffect(effect) {
@@ -726,6 +879,10 @@
     else if (effect === 'voice' && state.voice) { const o = state.voice; state.voice = null; out(o.w, 220); out(o.cap, 220); }
     else if ((effect === 'hype-state' || effect === 'hype-level') && state.hype) { const o = state.hype.box; state.hype = null; out(o, 220); }
     else if (effect === 'arcs') { draw = null; state.arcs = false; }
+    else if (effect === 'kill-stinger') { stopStinger(); }
+    else if (effect === 'chat-predict' && state.chatPredict) { const o = state.chatPredict; state.chatPredict = null; if (o.timer) o.timer.at = Infinity; out(o.box, 220); }
+    else if (effect === 'bounty' && state.bounty) { const o = state.bounty; state.bounty = null; if (o.timer) o.timer.at = Infinity; out(o.box, 220); }
+    else if (effect === 'clutch' && state.clutch) { const o = state.clutch; state.clutch = null; if (o.timer) o.timer.at = Infinity; out(o.box, 220); }
     else {
       const map = {
         'kill-slam': 'killSlam', 'spark-hit': 'sparkHit', 'medal-mirror': 'medalMirror',
@@ -770,6 +927,10 @@
       else if (d.effect === 'reactive-border') reactiveBorder(d);
       else if (d.effect === 'ember-atmo') emberAtmo(d);
       else if (d.effect === 'lock-victory') lockVictory(d);
+      else if (d.effect === 'kill-stinger') killStinger(d);
+      else if (d.effect === 'chat-predict') chatPredict(d);
+      else if (d.effect === 'bounty') bountyFx(d);
+      else if (d.effect === 'clutch') clutchFx(d);
     } catch (e) { console.error('[live-fx]', e); }
     return true;
   }
@@ -781,7 +942,7 @@
       step(ms) { let left = Math.max(0, Number(ms) || 0); while (left > 0) { const d = Math.min(50, left); clockMs += d; left -= d; step(d / 1000); } },
       cue(d) { return cue(d); },
       brake(level) { return setBrake(level); },
-      busy() { return parts.length > 0 || timers.length > 0 || !!draw || root.querySelectorAll('.a6,.pip,.f4,.lvl,.flash,.a1,.a4,.a5,.b1,.b3,.b4,.b5,.c1,.c3,.c5,.d2,.d3,.d4,.d5,.h1,.h4').length > 0; },
+      busy() { return parts.length > 0 || timers.length > 0 || !!draw || root.querySelectorAll('.a6,.pip,.f4,.lvl,.flash,.a1,.a4,.a5,.b1,.b3,.b4,.b5,.c1,.c3,.c5,.d2,.d3,.d4,.d5,.h1,.h4,.g1,.g4,.c4').length > 0; },
     };
   } else {
     let last = 0;

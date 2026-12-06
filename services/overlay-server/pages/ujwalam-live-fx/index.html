@@ -195,6 +195,43 @@
   .h4.vic { inset: 0; border: .6vh solid var(--lfx-a); box-shadow: inset 0 0 5vh var(--lfx-deep); overflow: hidden; }
   .h4 .sweep { position: absolute; top: 0; bottom: 0; width: 22%; left: -25%;
     background: linear-gradient(90deg, transparent, var(--lfx-a), transparent); opacity: .35; transform: skewX(-18deg); }
+
+  /* G1 read-only chat prediction */
+  .g1 { position: absolute; left: 2vw; top: 29%; width: 19vw; z-index: 2; padding: .7vh 1.2vh; background: var(--ink-shadow);
+    border-left: .45vh solid var(--lfx-c); box-sizing: border-box; }
+  .v .g1 { left: 3vw; top: 31%; width: 45vw; padding: .5vh .9vh; }
+  .g1.resolved { border-left-color: var(--lfx-a); }
+  .g1 .phd { display: flex; justify-content: space-between; align-items: baseline; font-size: 1.5vh; font-weight: 800; letter-spacing: .14em; margin-bottom: .35vh; color: var(--lfx-text); }
+  .v .g1 .phd { font-size: 1.2vh; margin-bottom: .3vh; }
+  .g1 .pres { color: var(--lfx-a); font-weight: 900; }
+  .g1 .pbar { position: relative; height: .9vh; background: var(--lfx-hot); overflow: hidden; margin-bottom: .3vh; }
+  .g1 .pwin { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: var(--lfx-c); }
+  .g1 .pft { display: flex; justify-content: space-between; font-size: 1.35vh; font-weight: 800; letter-spacing: .1em; color: var(--lfx-c); }
+  .v .g1 .pft { font-size: 1.1vh; }
+  .g1 .pft .ploss { color: var(--lfx-hot); }
+
+  /* G4/G5 match kill bounty */
+  .g4 { position: absolute; left: 2vw; top: 36.5%; width: 19vw; z-index: 2; padding: .7vh 1.2vh; background: var(--ink-shadow);
+    border-left: .45vh solid var(--lfx-a); box-sizing: border-box; }
+  .v .g4 { left: 52vw; top: 31%; width: 45vw; padding: .5vh .9vh; }
+  .g4.done { border-left-color: var(--lfx-deep); box-shadow: 0 0 2vh var(--lfx-a); }
+  .g4 .bnhd { display: flex; justify-content: space-between; align-items: baseline; font-size: 1.5vh; font-weight: 900; letter-spacing: .14em; margin-bottom: .35vh; color: var(--lfx-a); }
+  .v .g4 .bnhd { font-size: 1.2vh; margin-bottom: .3vh; }
+  .g4 .bntr { position: relative; height: .9vh; background: var(--lfx-b); overflow: hidden; margin-bottom: .3vh; }
+  .g4 .bnfill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, var(--lfx-a), var(--lfx-deep)); }
+  .g4 .bnft { display: flex; justify-content: space-between; font-size: 1.35vh; font-weight: 800; letter-spacing: .1em; color: var(--lfx-text); }
+  .v .g4 .bnft { font-size: 1.1vh; }
+  .g4 .bnboost { color: var(--lfx-c); }
+
+  /* C4 Search & Destroy 1vN clutch badge (bounded inside lfx-clutch) */
+  .c4 { position: absolute; left: 2vw; top: 91.5%; width: 19vw; z-index: 3; padding: .7vh 1.4vh; background: var(--ink-shadow);
+    border-left: .5vh solid var(--lfx-hot); border-right: .3vh solid var(--lfx-a); box-sizing: border-box;
+    display: flex; align-items: baseline; justify-content: space-between; gap: 1vh; white-space: nowrap; }
+  .v .c4 { left: 3vw; top: 38%; width: 45vw; padding: .55vh 1.1vh; }
+  .c4 .cnum { font-size: 3vh; font-weight: 900; letter-spacing: .08em; line-height: 1; }
+  .v .c4 .cnum { font-size: 2.1vh; }
+  .c4 .clbl { font-size: 1.7vh; font-weight: 800; letter-spacing: .22em; color: var(--lfx-a); }
+  .v .c4 .clbl { font-size: 1.3vh; }
 </style>
 </head>
 <body>

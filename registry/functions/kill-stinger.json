@@ -1,0 +1,52 @@
+{
+  "id": "kill-stinger",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Kill stinger",
+  "description": "F1. Bundled CC0 kill sound stingers (or user overrides from /_ujwalam/kill-sounds/) played on kill, multikill, streak, death, win and loss with seeded non-repeating pick, cooldown and brake silence. D506, gameplay live-fx plan 2026-12-06 wave 3b.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.55
+        },
+        "cooldownMs": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 3000
+        }
+      }
+    },
+    "defaults": {
+      "volume": 0.45,
+      "cooldownMs": 450
+    },
+    "safeRanges": {
+      "volume": [
+        0,
+        0.55
+      ],
+      "cooldownMs": [
+        200,
+        3000
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 1200,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}
