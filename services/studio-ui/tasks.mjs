@@ -341,22 +341,22 @@ export function stepOf(t) {
 }
 
 // ---- D502 stale tasks (2026-12-06: tasks stayed "running" after the studio restarted or the clip maker was killed) ----
-// A writer that names itself (owner: { pid, startMs }) rewrites its running and waiting task files on every status tick
-// (record-clips: each few seconds). Such a file still running or waiting whose writer process is gone, or that was not
-// rewritten for TASK_STALE_MS, is shown as ended with the reason, never as running.
-export const TASK_STALE_MS = 2 * 60_000;
+// A writer that names itself (owner: { pid, startMs: its process start }) owns its running and waiting task files. Such
+// a file is shown as ended with the reason when its owner process is gone, or when its pid now belongs to this very
+// process started at another time (a reused pid). Row age alone never ends a task (D502 review 4: the rows are
+// rewritten only on host status ticks, so a host that stops answering for a while must not end live jobs).
 export const STALE_NOTE = 'Ended without finishing: the program running it closed or crashed. Unfinished clip work runs again by itself when Ujwalam starts.';
 export const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
-/** The task as shown: a running or waiting file task whose writer is gone (or silent past TASK_STALE_MS) is failed. */
-export function reconcileTask(t, now, alive = pidAlive) {
-  // only tasks whose writer says who it is (owner) and rewrites them every tick: the clip queue (record-clips.mjs)
+/** This process as a task owner: its pid and its start time (ms, whole). */
+export const SELF_OWNER = Object.freeze({ pid: process.pid, startMs: Math.round(performance.timeOrigin) });
+/** The task as shown: a running or waiting file task whose owner process is gone is failed. */
+export function reconcileTask(t, now, alive = pidAlive, self = SELF_OWNER) {
+  // only tasks whose writer says who it is (owner): the clip queue (record-clips.mjs)
   if ((t?.state !== 'running' && t?.state !== 'waiting') || !t.owner?.pid) return t;
-  const gone = !alive(t.owner.pid);
-  const silent = Number.isFinite(t.updatedAt) && now - t.updatedAt > TASK_STALE_MS;
-  if (!gone && !silent) return t;
+  const reused = t.owner.pid === self.pid && Number.isFinite(t.owner.startMs) && t.owner.startMs !== self.startMs;
+  if (alive(t.owner.pid) && !reused) return t;
   return { ...t, state: 'failed', stale: true, note: STALE_NOTE, controls: [] };
 }
-
 const RANK = { running: 0, waiting: 1, failed: 2, done: 3 };
 const order = (a, b) => RANK[a.state] - RANK[b.state] || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
 

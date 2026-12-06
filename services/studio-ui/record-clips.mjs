@@ -37,7 +37,7 @@ import { findBlender, modelsDirFor } from '../common/blender.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
 import { clipsFolder, readSettings, taskDefaults, writeSettings } from './user-settings.mjs';
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
-import { DEFAULT_NEXT_START, DEFAULT_PRIORITY, DEFAULT_QUALITY, NEXT_START, PRIORITIES, QUALITIES, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
+import { DEFAULT_NEXT_START, DEFAULT_PRIORITY, DEFAULT_QUALITY, NEXT_START, PRIORITIES, QUALITIES, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
 import { CLEANUP_FLAG, appendJobRecord, fileIdentity, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
 import { ackMakeRequest, againable, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
@@ -663,7 +663,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
   // D502: the clip maker version (once per launcher: an update restarts it) and the end of a job's log (its error line)
-  const OWNER = { pid: process.pid, startMs: createdAt };
+  const OWNER = SELF_OWNER; // D502 review 4: the process start, so a reused pid is told apart
   let makerVerCache = null;
   const makerVer = () => (makerVerCache ??= clipMakerVersion(clipRoot));
   // D502 stall watchdog: the slowest gap between two progress lines per "<job type>:<stage>" of each of the last

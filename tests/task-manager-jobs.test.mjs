@@ -13,7 +13,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_NEXT_START, END_TEXT, LOG_TAIL_LINES, TASK_CATEGORIES, categoryOf, cleanControl, cleanTask, controlDir, createTasks, logEventText, peekTaskControls, pushLogEvent, reconcileTask, STALE_NOTE, takeTaskControls, TASK_STALE_MS, writeTaskControl, writeTaskFile } from '../services/studio-ui/tasks.mjs';
+import { DEFAULT_NEXT_START, END_TEXT, LOG_TAIL_LINES, TASK_CATEGORIES, categoryOf, cleanControl, cleanTask, controlDir, createTasks, logEventText, peekTaskControls, pushLogEvent, reconcileTask, STALE_NOTE, takeTaskControls, writeTaskControl, writeTaskFile } from '../services/studio-ui/tasks.mjs';
 import { ASK_TEXT, createRecordClips, isSafePoint, jobCategory, parseSafepoint, partsOf, pauseInfo } from '../services/studio-ui/record-clips.mjs';
 import { writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
@@ -730,8 +730,12 @@ test('D502 stale: a clip task whose launcher is gone or silent is shown ended wi
   assert.equal(reconcileTask(t, now, () => true), t, 'writer alive and fresh: unchanged');
   const gone = reconcileTask(t, now, () => false);
   assert.deepEqual([gone.state, gone.note, gone.controls, gone.stale], ['failed', STALE_NOTE, [], true]);
-  const silent = reconcileTask({ ...t, updatedAt: now - TASK_STALE_MS - 1 }, now, () => true);
-  assert.equal(silent.state, 'failed', 'not rewritten for TASK_STALE_MS: ended');
+  // D502 review 4: row age alone never ends a task (the host may not answer for a while); a reused pid does
+  const quiet = reconcileTask({ ...t, updatedAt: now - 5 * 60_000 }, now, () => true);
+  assert.deepEqual([quiet.state, quiet.controls], ['running', ['stop']], 'host silent 5 min: the row keeps its controls');
+  const self = { pid: 4242, startMs: now };
+  assert.equal(reconcileTask(t, now, () => true, self).state, 'failed', 'the pid is this process, started later: the old owner is gone');
+  assert.equal(reconcileTask({ ...t, owner: self }, now, () => true, self).state, 'running', 'this process owns it');
   assert.equal(reconcileTask({ ...t, owner: undefined, updatedAt: 0 }, now, () => false).state, 'running', 'no owner: an older writer, unchanged');
   assert.equal(reconcileTask({ ...t, state: 'done' }, now, () => false).state, 'done');
 });
@@ -797,5 +801,21 @@ test('D502 review 8: the BeatDrop render step after a recovered moment finder st
     assert.equal(s.spawned[1].o.env.UJWALAM_SAFE_PATH, undefined, 'the render starts fresh');
     const st = s.status();
     assert.equal(JSON.stringify(st).includes('"recovered"'), false, 'no recovery note carried over');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 review 4: the host silent for 5 min leaves the running job row with its controls (list())', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    const rc = s.make();
+    s.record(rc, s.files(1));
+    assert.equal(s.spawned.length, 1);
+    s.advance(5 * 60_000); // no status ticks: the rows are not rewritten
+    const tasks = createTasks({ dataDir: s.dataDir, now: s.now });
+    const row = tasks.list().find((x) => x.id === s.id('clip-game-h-1'));
+    assert.equal(row.state, 'running');
+    assert.ok(row.controls.includes('stop'), JSON.stringify(row.controls));
+    rc.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
