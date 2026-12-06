@@ -7,8 +7,8 @@
 // plain words; one that was asked to pause says "Pausing at the next safe point…". Clicking a task opens its details:
 // stage, progress, current step, time spent and left, the parts running and the log tail (plain text, never rendered as
 // rich text). "Dock", or closing the own window, returns to the panel (TaskCenter.qml). A size column is left out: the status
-// snapshot carries no size per task. D496: each running or waiting task also shows its own Priority (Run now, Normal,
-// Background) and Speed or quality (Fast, Balanced, Best quality) buttons (TaskPace.qml). Never shown in the hidden test mode (studioUnseen): the probe reads the same state.
+// snapshot carries no size per task. D502 Part 2: one universal clip speed control (SpeedControl.qml) sits at the top,
+// and waiting clip tasks offer a single "Do this next" action. Never shown in the hidden test mode (studioUnseen): the probe reads the same state.
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -46,8 +46,10 @@ Item {
         const keyed = rs.map((r, i) => ({ r: r, i: i }));
         keyed.sort((a, b) => {
             let d = 0;
-            if (sortKey === "state") d = (stateRank[a.r.state] ?? 9) - (stateRank[b.r.state] ?? 9);
-            else if (sortKey === "category") d = a.r.category < b.r.category ? -1 : a.r.category > b.r.category ? 1 : 0;
+            if (sortKey === "state") {
+                d = (stateRank[a.r.state] ?? 9) - (stateRank[b.r.state] ?? 9);
+                if (d === 0 && a.r.state === "waiting" && a.r.queuePos >= 0 && b.r.queuePos >= 0) d = a.r.queuePos - b.r.queuePos;
+            } else if (sortKey === "category") d = a.r.category < b.r.category ? -1 : a.r.category > b.r.category ? 1 : 0;
             if (d === 0) d = b.r.startedAt - a.r.startedAt; // newer first
             return d !== 0 ? d : a.i - b.i;
         });
@@ -74,6 +76,7 @@ Item {
     function buttonsOf(r) {
         const c = r.controls, b = [];
         if (r.again === true) b.push("again");
+        if (c.indexOf("front") >= 0) b.push("front");
         if (c.indexOf("stop") >= 0) b.push("stop");
         if (c.indexOf("pause") >= 0) b.push("pause");
         if (c.indexOf("resume") >= 0) b.push("resume");
@@ -87,7 +90,7 @@ Item {
         if (!r.pausable && r.pauseReason !== "" && (r.state === "running" || r.state === "waiting")) return r.pauseReason;
         return "";
     }
-    function sigOf(r) { return JSON.stringify([r.state, r.paused, r.pausing, r.nextStart, r.controls, r.stage, r.stageText]) }
+    function sigOf(r) { return JSON.stringify([r.state, r.paused, r.pausing, r.nextStart, r.controls, r.stage, r.stageText, r.queuePos]) }
     function busyOf(r) { const p = pending[r.id]; return p !== undefined && p.sig === sigOf(r) }
     function purgePending() {
         const keep = {}, now = Date.now();
@@ -154,11 +157,9 @@ Item {
             open: taskCenter.windowOpen, visible: win.winVisible, sort: sortKey, filterState: filterState, filterCat: filterCat,
             sortText: sortBox.text, stateText: stateBox.text, catText: catBox.text, sizeColumn: false,
             ids: shown.map(r => r.id), message: message, postsSent: postsSent, lastPost: lastPost, selected: selected,
+            clipSpeed: taskCenter.store.clipSpeed,
             rows: shown.map(r => ({ id: r.id, state: r.state, category: r.category, stateText: stateText(r), buttons: buttonsOf(r),
-                                    busy: busyOf(r), note: pauseNote(r), nextStart: r.nextStart, question: r.question,
-                                    priority: taskCenter.chosen(r, "priority"), quality: taskCenter.chosen(r, "quality"), qualityOffered: r.controls.indexOf("quality") >= 0,
-                                    qualityWhy: r.qualityWhy, priorityNote: r.priorityNote, qualityNote: r.qualityNote,
-                                    paceShown: (r.state === "running" || r.state === "waiting") && r.controls.indexOf("priority") >= 0 })),
+                                    busy: busyOf(r), note: pauseNote(r), nextStart: r.nextStart, question: r.question })),
             detail: cur ? { id: cur.id, title: cur.title, fields: detailFields(cur), parts: cur.parts, log: cur.logTail, logPlain: logText.textFormat === Text.PlainText,
                             stage: cur.l.stage, count: cur.l.count, eta: cur.l.eta, fraction: cur.l.fraction } : null
         };
@@ -216,6 +217,14 @@ Item {
                     onClicked: win.taskCenter.dockWindow()
                 }
             }
+            SpeedControl { // D502 Part 2: universal clip speed control
+                id: mgrSpeed
+                objectName: "mgrSpeedControl"
+                idPrefix: "mgrSpeed"
+                compact: true
+                value: win.taskCenter.store.clipSpeed
+                onPicked: (id) => win.taskCenter.store.setClipSpeed(id)
+            }
             Text {
                 objectName: "taskMessage"
                 visible: win.message !== ""
@@ -228,7 +237,7 @@ Item {
             }
             Row {
                 width: parent.width
-                height: parent.height - 36 - parent.spacing - (win.message !== "" ? 24 : 0)
+                height: Math.max(120, parent.height - 36 - mgrSpeed.height - 2 * parent.spacing - (win.message !== "" ? 24 : 0))
                 spacing: Theme.sp.l
                 // ---- the list ----
                 Item {
@@ -335,12 +344,6 @@ Item {
                                     font.family: Theme.family
                                     font.pixelSize: Theme.ty.small
                                 }
-                                TaskPace { // D496: this task's own priority and speed or quality (only for a task that offers them)
-                                    objectName: "mgrPace"
-                                    row: row.r
-                                    taskCenter: win.taskCenter
-                                    idPrefix: "mgrPace"
-                                }
                                 Flow { // the buttons this job offers, nothing else; they wait for the list to change after a click
                                     visible: row.btns.length > 0
                                     width: parent.width
@@ -355,6 +358,16 @@ Item {
                                         focusPolicy: Qt.NoFocus
                                         tip: "Queue this job again. It reuses what was already found and the clips already made."
                                         onClicked: taskCenter.makeAgain(row.r.id)
+                                    }
+                                    UButton {
+                                        objectName: "mgrFront"
+                                        visible: row.btns.indexOf("front") >= 0
+                                        enabled: !row.busy
+                                        text: "Do this next"
+                                        implicitHeight: 28
+                                        focusPolicy: Qt.NoFocus
+                                        tip: "Move this waiting task to the front of the queue. A job that is already running is not interrupted."
+                                        onClicked: win.control(row.r.id, "front")
                                     }
                                     UButton {
                                         objectName: "mgrStop"

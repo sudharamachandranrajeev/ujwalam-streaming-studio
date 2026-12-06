@@ -4,8 +4,8 @@
 // snap, then Clip settings, Open clips folder and (when there are reads to confirm) Review reads. Under the cards: the
 // finished clips.
 // The render jobs are not on this page any more (user, 2026-12-06: it had become a render progress viewer). A small
-// "Queue" button with the number of jobs opens the existing task panel (TaskCenter.qml, a FloatSurface); each job in it
-// has its own Priority and Speed or quality buttons (TaskPace.qml).
+// "Queue" button with the number of jobs opens the existing task panel (TaskCenter.qml, a FloatSurface), which has the
+// universal Clip speed control (SpeedControl.qml) and "Do this next" on waiting jobs.
 // While you are live, jobs that make videos are queued and start after the stream (the clip queue already works so); the
 // strip at the top says which of the two is true, and takes the same height in both cases, so nothing moves.
 // Anchored by Main.qml under the On Air bar and above the status line; the pages are made on first use and kept.
@@ -42,8 +42,8 @@ Item {
           tip: "Pick a recording. The long highlights video is made after its clips when \"Long highlights video after each recording\" is on in Clip settings." },
         { id: "snap", title: "New snap", icon: "flag", shown: true, sub: "Kill snaps from your kills: pick their styles and posting in Socials.",
           tip: "Snaps are made from your kills while you play. Their styles and where they are posted are set in Socials." },
-        { id: "settings", title: "Clip settings", icon: "gear", shown: true, sub: "Look, music, captions, slow motion and speed.",
-          tip: "Open Settings on the Clips page: when clips are made, the reel look, music, captions, slow motion and speed." },
+        { id: "settings", title: "Clip settings", icon: "gear", shown: true, sub: "Look, music, captions, slow motion, speed and video quality.",
+          tip: "Open Settings on the Clips page: when clips are made, the reel look, music, captions, slow motion, processing speed and video quality." },
         { id: "folder", title: "Open clips folder", icon: "folder", shown: true, sub: "The folder with your finished clips.",
           tip: "Open the folder with your finished clips." },
         { id: "review", title: "Review reads (" + store.reviewCount + ")", icon: "flag", shown: reviewShown, sub: "Optional: confirm what the clip maker was not sure of.",
@@ -168,7 +168,7 @@ Item {
             kind: page.taskCenter.open ? "primary" : "normal"
             enabled: page.taskCenter.listed > 0
             focusPolicy: Qt.NoFocus
-            tip: page.taskCenter.listed > 0 ? "Open the list of jobs that are making your videos. Each job has its own Priority and Speed or quality buttons."
+            tip: page.taskCenter.listed > 0 ? "Open the list of jobs making your videos. You can change the clip speed or click \"Do this next\" on a waiting job."
                                            : "No jobs right now. Jobs you start from the cards below show here."
             onClicked: page.taskCenter.toggle()
         }

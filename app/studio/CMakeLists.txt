@@ -138,7 +138,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/TaskCenter.qml
 		qml/TaskWindow.qml
 		qml/TaskView.qml
-		qml/TaskPace.qml
+		qml/SpeedControl.qml
 		qml/FloatSurface.qml
 		qml/TaskChip.qml
 		qml/ScheduleCenter.qml

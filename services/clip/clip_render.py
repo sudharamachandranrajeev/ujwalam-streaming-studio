@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 
+import speed_stages
 from clip_common import ClipError, FFMPEG_THREADS, host_running, job_options, run_tool
 
 _BASE_ENCODERS = {
@@ -29,19 +30,19 @@ _BASE_ENCODERS = {
                    "-maxrate", "14000k", "-bufsize", "20000k", "-g", "120", "-bf", "2"],
 }
 
-# D496: Fast / Balanced / Best quality per task. Balanced is the table above, unchanged. The other two change only the
-# encoder's own speed and size settings (NVENC preset and cq, or the bitrate); the picture format, frame rate and audio
-# stay the same.
+# D502 Part 2: Video quality in Settings > Clips (standard | high | best). High is the table above, unchanged.
+# Standard and Best change only the encoder's own speed and size settings (NVENC preset and cq, or the bitrate);
+# the picture format, frame rate and audio stay the same. Older fast/balanced values are migrated.
 QUALITY_ENCODERS = {
-    "libopenh264": {"fast": ("5000k", "7000k"), "best": ("12000k", "15000k")},
-    "h264_nvenc": {"fast": ("p3", "25", "7000k", "10000k", "14000k"), "best": ("p7", "18", "14000k", "20000k", "28000k")},
+    "libopenh264": {"standard": ("5000k", "7000k"), "best": ("12000k", "15000k")},
+    "h264_nvenc": {"standard": ("p3", "25", "7000k", "10000k", "14000k"), "best": ("p7", "18", "14000k", "20000k", "28000k")},
 }
 
 
 def quality_args(name, quality):
-    """The encoder arguments of `name` at a quality (fast | balanced | best). Unknown = balanced (the table above)."""
+    """The encoder arguments of `name` at a quality (standard | high | best). Unknown = high (the table above)."""
     base = list(_BASE_ENCODERS[name])
-    q = QUALITY_ENCODERS.get(name, {}).get(quality)
+    q = QUALITY_ENCODERS.get(name, {}).get(speed_stages.migrate_quality(quality))
     if q is None:
         return base
     if name == "libopenh264":

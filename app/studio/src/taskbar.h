@@ -14,7 +14,7 @@ class QVariantAnimation;
 
 namespace tasktime {
 // "2:13 elapsed · about 4 min left" from a task's elapsedMs / etaMs (services/studio-ui/tasks.mjs, D311 proposed);
-// "estimating time left" while the rate is being measured, "time left unknown" when the amount of work is unknown.
+// "estimating time left" while the rate is being measured, "working on this step" when no fraction is known yet.
 // Shared by the task panel, the close question and the tray.
 QString text(const QJsonObject &t);
 QString duration(double ms); // m:ss, or h:mm:ss
@@ -25,7 +25,7 @@ QString stageLine(const QJsonObject &t); // "Step 1 of 5: Reading the game scree
 QString countLine(const QJsonObject &t); // "Frame 412 of 3,148 (13%)"
 QString etaLine(const QJsonObject &t);   // "About 4 min left in this step" / "Estimating time left..."
 QString lastLine(const QJsonObject &t);  // "Last progress 12 s ago" / "No progress yet (started 3:10 ago)"
-QString stallLine(const QJsonObject &t); // "No progress for 5 min - it may be stuck", or empty
+QString stallLine(const QJsonObject &t); // "Taking longer than usual (5 min) — Ujwalam will recover it if stuck", or empty
 QString ago(double ms);                  // "12 s", "5 min", "1 h 4 min"
 } // namespace tasktime
 

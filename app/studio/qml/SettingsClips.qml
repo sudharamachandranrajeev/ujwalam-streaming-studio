@@ -146,99 +146,57 @@ Column {
         }
     }
 
-    // Speed stages (D462): settings.json clips.speed / clips.gamingSpeed, stages from data/clip/speed-stages.json via
-    // GET ui/api/settings `speed` (each with its cost line and a time estimate from this PC's history). Replaces the
-    // 2026-11-27 "Go easy while I use the PC" switch. Every row is always shown: picking one never moves the layout.
+    // Universal clip speed (D502 Part 2): settings.json clips.speed, shared SpeedControl.qml with the task panel/manager.
+    // Four pickable levels (Paused, Gentle, Balanced, Fast). Full-screen games slow to Gentle automatically; Full runs when away.
     UCard {
         title: "PROCESSING SPEED"
         objectName: "settingsSpeed"
         visible: cp.speedStages.length > 0
         Quiet {
             readonly property var res: cp.speedInfo.reserve || {}
-            text: "How hard clip work after a stream may use this PC while you are at it. It always pauses while you stream live or the laptop is on battery, keeps "
-                  + (res.cores || 2) + " processor cores and " + (res.ramGB || 3) + " GB of memory free for you, and runs at Full speed by itself while you are away."
+            text: "How hard clip work after a stream may use this PC (also shown in the task panel). It pauses while you stream live or on battery, slows to Gentle during a full-screen game, keeps "
+                  + (res.cores || 2) + " processor cores and " + (res.ramGB || 3) + " GB of memory free, and runs at Full speed while you are away."
         }
-        Column {
-            width: parent.width
-            spacing: Theme.sp.xs
-            Repeater {
-                model: cp.speedStages.filter(s => s.pickable)
-                delegate: Column {
-                    id: sr
-                    required property var modelData
-                    width: parent.width
-                    spacing: 2
-                    URadio {
-                        objectName: "settingsSpeed_" + sr.modelData.id
-                        width: parent.width
-                        text: sr.modelData.name + (sr.modelData.estimate ? "  ·  " + sr.modelData.estimate : "")
-                        checked: cp.d.speed === sr.modelData.id
-                        onClicked: cp.box.set("speed", sr.modelData.id)
-                    }
-                    Quiet {
-                        leftPadding: 26
-                        text: sr.modelData.cost
-                    }
-                }
-            }
+        SpeedControl {
+            idPrefix: "settingsSpeed"
+            value: cp.d.speed || "balanced"
+            stages: cp.speedStages
+            showEstimates: true
+            onPicked: (id) => cp.box.set("speed", id)
         }
         Quiet {
             objectName: "settingsSpeedBasis"
             text: (cp.speedInfo.basis ? "Times are for one clip job of the usual size, measured on this PC."
                                       : "Times appear here after the first clip job on this PC.")
         }
-        UCombo {
-            objectName: "settingsGamingSpeed"
-            width: Math.min(parent.width, 520)
-            label: "While a game is full screen"
-            model: cp.speedStages.filter(s => s.pickable).map(s => ({ value: s.id, text: s.id === "paused" ? "Paused (wait until the game closes)" : s.name }))
-            currentIndex: Math.max(0, cp.speedStages.filter(s => s.pickable).findIndex(s => s.id === cp.d.gamingSpeed))
-            onChose: (v) => cp.box.set("gamingSpeed", v)
-        }
     }
 
-    // D496: what a new clip task starts with. Each task can change its own (Creation > Queue); this only sets the start.
+    // D502 Part 2: Video quality in Settings > Clips only (Standard / High / Best; default High).
     UCard {
-        title: "NEW TASKS START WITH"
-        objectName: "settingsTaskDefaults"
+        title: "VIDEO QUALITY"
+        objectName: "settingsQuality"
         Quiet {
-            text: "Every clip task has its own Priority and Speed or quality buttons in the Creation queue. These two say what a new task starts with. A change on one task never changes these."
+            text: "How much detail finished clips and videos keep. High is the default. Standard finishes faster with smaller files; Best takes longer for more detail."
         }
         Row {
             spacing: Theme.sp.xs
-            Text { width: 120; height: 28; verticalAlignment: Text.AlignVCenter; text: "Priority"; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
             Repeater {
-                model: [{ v: "normal", t: "Normal" }, { v: "background", t: "Background" }]
+                model: [
+                    { v: "standard", t: "Standard", tip: "Smaller files and faster encoding, with slightly less detail." },
+                    { v: "high", t: "High", tip: "The default balance of picture quality and file size." },
+                    { v: "best", t: "Best", tip: "Higher detail and larger files; takes longer to encode." }]
                 UButton {
                     required property var modelData
-                    objectName: "settingsTaskPriority_" + modelData.v
-                    implicitHeight: 28
+                    objectName: "settingsQuality_" + modelData.v
+                    implicitHeight: 30
                     text: modelData.t
-                    kind: (cp.d.taskPriority || "normal") === modelData.v ? "primary" : "normal"
+                    kind: (cp.d.quality || "high") === modelData.v ? "primary" : "normal"
                     focusPolicy: Qt.NoFocus
-                    tip: modelData.v === "normal" ? "New tasks run at the processing speed above." : "New tasks run slower, so your PC stays free."
-                    onClicked: cp.box.set("taskPriority", modelData.v)
+                    tip: modelData.tip
+                    onClicked: cp.box.set("quality", modelData.v)
                 }
             }
         }
-        Row {
-            spacing: Theme.sp.xs
-            Text { width: 120; height: 28; verticalAlignment: Text.AlignVCenter; text: "Speed or quality"; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
-            Repeater {
-                model: [{ v: "fast", t: "Fast" }, { v: "balanced", t: "Balanced" }, { v: "best", t: "Best quality" }]
-                UButton {
-                    required property var modelData
-                    objectName: "settingsTaskQuality_" + modelData.v
-                    implicitHeight: 28
-                    text: modelData.t
-                    kind: (cp.d.taskQuality || "balanced") === modelData.v ? "primary" : "normal"
-                    focusPolicy: Qt.NoFocus
-                    tip: modelData.v === "fast" ? "New tasks make videos sooner, with a little less detail." : modelData.v === "best" ? "New tasks take longer for more detail and bigger files." : "The usual mix of speed and detail."
-                    onClicked: cp.box.set("taskQuality", modelData.v)
-                }
-            }
-        }
-        Quiet { text: "Run now is not a default: it is for one task at a time and only moves it to the front of the line." }
     }
 
     UCard {

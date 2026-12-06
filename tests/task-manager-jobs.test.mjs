@@ -161,7 +161,7 @@ test('D442 pause: a waiting job is paused at once and never starts; resume lets 
     assert.equal(s.spawned.length, 1);
     s.ctl('clip-game-h-2', 'pause'); rc.feed(s.S('stopped'));
     assert.deepEqual([s.task('clip-game-h-2').paused, s.task('clip-game-h-2').note], [true, 'Paused by you; press Resume to continue']);
-    assert.deepEqual(s.task('clip-game-h-2').controls, ['stop', 'resume', 'next', 'priority', 'quality']);
+    assert.deepEqual(s.task('clip-game-h-2').controls, ['stop', 'resume', 'next']);
     s.spawned[0].c.emit('exit', 0);
     rc.feed(s.S('stopped'));
     assert.equal(s.spawned.length, 1, 'paused: not started when its turn comes');

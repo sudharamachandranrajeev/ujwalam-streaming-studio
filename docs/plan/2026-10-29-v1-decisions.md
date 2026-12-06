@@ -4954,8 +4954,16 @@ and never repeat the same failure in a loop.
   stall ends the job with a plain reason; finished files are kept and the fingerprint is recorded. Holds, pauses and
   stops in flight are never stalls.
 - Log lines name the job's own action ("making the long highlights video from", "making the BeatDrop montage from").
-- Not done in this round: the universal speed control (`clips.speed`, four levels, quality setting, "Do this next"),
-  and the C++ task card wording (needs a studio build). Evidence: `docs/evidence/2026-12-06-speed-control-and-job-safety.md`.
+- **Part 2 (same day, completed):** universal speed control (`clips.speed` in `data/clip/speed-stages.json` with 4
+  pickable levels `paused` / `gentle` / `balanced` / `fast` + automatic away-only `full` and full-screen gaming
+  `gentle`; migration map in both `user-settings.mjs` and `speed_stages.py`; `PaceGate` re-reads `clips.speed` live on
+  running jobs; `speedOnly` allowed quietly while live), Video quality in Settings > Clips only (`clips.quality`:
+  `standard` / `high` default / `best`, migrating old `taskQuality`), per-task Priority/Quality replaced with a single
+  `"Do this next"` (`op: 'front'`) action on waiting clip tasks, one shared `SpeedControl.qml` in `SettingsClips.qml`,
+  `TaskCenter.qml` and `TaskView.qml` (replacing `TaskPace.qml`, `gamingSpeed`, `taskPriority`, `taskQuality`, and the
+  `"NEW TASKS START WITH"` card), and calm C++ task card wording in `taskbar.cpp` / `TaskCenter.qml` (`"Working on this
+  step"`, `"Checking progress..."`, `"Taking longer than usual (<t>) — Ujwalam will recover it if stuck"`). Evidence:
+  `docs/evidence/2026-12-06-speed-control-and-job-safety.md`.
 - **Review amendments (same day, independent review):** the safe path keeps the argv (the resume keys name the
   encoder) and only sets `UJWALAM_SAFE_PATH=1`; a finished detector pass of the same key is kept. Sleep is not silence
   (a tick jump over 30 s restarts the count); gaps keep the newest 10 runs. Children without progress send a heartbeat

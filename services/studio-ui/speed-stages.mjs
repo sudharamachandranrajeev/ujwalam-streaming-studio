@@ -10,6 +10,14 @@ import { fileURLToPath } from 'node:url';
 
 export const STAGES_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'clip', 'speed-stages.json');
 export const HISTORY_FILE = path.join('clips', 'speed-history.json');
+/** D502 Part 2: migrate older 8-stage ids to the 4 user-pickable levels (paused / gentle / balanced / fast). */
+export const SPEED_MIGRATION = Object.freeze({
+  'very-quiet': 'gentle',
+  quiet: 'gentle',
+  light: 'gentle',
+  steady: 'balanced',
+  'very-fast': 'fast',
+});
 const ID_RE = /^[a-z0-9-]{1,32}$/;
 
 /** The stages document, or null when it is missing or wrong (the Python side checks it in full). */
@@ -24,11 +32,18 @@ export function loadStages(file = STAGES_FILE) {
   return j;
 }
 
-/** Ids the user may pick for at the PC / while gaming (away-only stages, Full, are not offered). */
+/** Ids the user may pick (away-only stages, Full, are not offered). */
 export function pickableIds(cfg = loadStages()) {
   if (!cfg) return [];
   const away = Array.isArray(cfg.awayOnly) ? cfg.awayOnly : [];
   return cfg.stages.map((s) => s.id).filter((id) => !away.includes(id));
+}
+
+/** Map an older saved stage id to a current pickable stage id, or null when unknown/away-only. */
+export function migrateSpeed(id, cfg = loadStages()) {
+  if (typeof id !== 'string') return null;
+  const mapped = SPEED_MIGRATION[id] ?? id;
+  return pickableIds(cfg).includes(mapped) ? mapped : null;
 }
 
 /** The highest share any stage may use: the reserved cores stay free (speed_stages.reserve_cap). */

@@ -174,23 +174,23 @@ describe('QML studio: task chip, task panel and notifications (headless probe)',
     activeAt: Date.now() - 5 * 60_000 - 5000, progressAt: null, startedAt: Date.now() - 6 * 60_000 });
   const moving = (d, n) => task(d, { id: 'clip-a', title: 'Finding the best moments in practice-h-8', state: 'running', stage: 'detect', stages: STAGES, stageText: 'Reading the game screen', unit: 'frame',
     done: Math.min(3148, 412 + n * 3), total: 3148, activeAt: Date.now() - 60_000, progressAt: Date.now() });
-  test('task panel: top right under the bar; every task in full; a job with no progress for 5 min warns it may be stuck', async () => {
+  test('task panel: top right under the bar; every task in full; a job with no progress for 5 min shows calm recovery wording', async () => {
     const { t, p } = await probe({ ms: 6000, actions: ['tasks:open'], prepare: (d) => {
       hung(d);
       moving(d, 0);
       task(d, { id: 'clip-b', title: 'Clips from practice-3', state: 'waiting', note: 'Waiting for its turn' });
     }, onStatus: (n, d) => { if (n > 1) moving(d, n); } });
     assert.deepEqual([t.chipHidden, t.panelOpen, t.running, t.waiting, t.stalled], [false, true, 2, 1, 1]);
-    assert.equal(t.chipText, '2 tasks running, 1 waiting - 1 may be stuck'); // waiting ones are named, not counted as running (2026-11-27)
+    assert.equal(t.chipText, '2 tasks running, 1 waiting - 1 taking longer than usual'); // waiting ones are named, not counted as running (2026-11-27)
     assert.equal(t.panel.right, 14, 'anchored at the right edge');
     assert.ok(t.panel.y >= t.topY && t.panel.y < 140, `under the on-air bar: ${JSON.stringify(t.panel)} topY ${t.topY}`);
     assert.ok(t.panel.width >= 400, 'wide enough that lines are read in full');
     const by = Object.fromEntries(t.detail.map((r) => [r.id, r]));
     assert.equal(by['clip-hung'].stage, 'Step 1 of 5: Starting');
-    assert.match(by['clip-hung'].warn, /^No progress for 5 min - it may be stuck$/);
+    assert.match(by['clip-hung'].warn, /^Taking longer than usual \(5 min\) — Ujwalam will recover it if stuck$/);
     assert.match(by['clip-hung'].last, /^No progress yet \(started 5 min ago\)$/);
-    assert.equal(by['clip-hung'].count, 'Working; how much is left is not known for this step');
-    assert.match(by['clip-hung'].eta, /^Elapsed \d+:\d\d · Time left unknown$/);
+    assert.equal(by['clip-hung'].count, 'Working on this step');
+    assert.match(by['clip-hung'].eta, /^Elapsed \d+:\d\d · Checking progress\.\.\.$/);
     assert.deepEqual([by['clip-hung'].stalled, by['clip-hung'].stop], [true, true]);
     assert.equal(by['clip-a'].stage, 'Step 1 of 5: Reading the game screen');
     assert.match(by['clip-a'].count, /^4\d\d of 3148 frames \(1[34]%\)$/);
@@ -227,16 +227,16 @@ describe('QML studio: task chip, task panel and notifications (headless probe)',
     if (clear.x !== undefined) assert.ok(clear.x >= t.panel.x, `inside the panel: ${JSON.stringify(clear)} ${JSON.stringify(t.panel)}`);
   });
 
-  test('the "may be stuck" notification is at the top right; a click opens the panel; Stop reaches the stop route', async () => {
+  test('the "taking longer than usual" notification is at the top right; a click opens the panel; Stop reaches the stop route', async () => {
     const { t, p, dataDir } = await probe({ actions: ['tasks:toast-click', 'tasks:stop'], prepare: (d) => hung(d) });
-    assert.ok(t.toastLog.includes('May be stuck: Finding the best moments in practice-h-7'), JSON.stringify(t.toastLog));
+    assert.ok(t.toastLog.includes('Taking longer than usual: Finding the best moments in practice-h-7'), JSON.stringify(t.toastLog));
     assert.deepEqual(done(p), [['tasks:toast-click', true], ['tasks:stop', true]]);
     assert.deepEqual([t.toastClicks, t.panelOpen, t.stopsSent], [1, true, 1]);
     assert.ok(existsSync(path.join(dataDir, 'clips', 'stop-tasks.json')), 'the launcher gets the stop request');
     assert.equal(p.state.note, 'Stopping the background jobs...');
     const q = await probe({ ms: 3500, prepare: (d) => hung(d) });
     assert.equal(q.t.panelOpen, false, 'collapsed until clicked');
-    assert.ok(q.t.toastLog.includes('May be stuck: Finding the best moments in practice-h-7'), JSON.stringify(q.t.toastLog));
+    assert.ok(q.t.toastLog.includes('Taking longer than usual: Finding the best moments in practice-h-7'), JSON.stringify(q.t.toastLog));
     assert.ok(q.t.toastPos.length >= 1);
     assert.ok(q.t.toastPos.every((x) => x.right === 14), `notifications at the right edge: ${JSON.stringify(q.t.toastPos)}`);
     assert.ok(q.t.toastPos[0].y >= q.t.topY && q.t.toastPos[0].y < 140, 'the first at the top, under the bar');

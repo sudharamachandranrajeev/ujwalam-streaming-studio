@@ -52,7 +52,7 @@ Item {
     readonly property bool anyFinished: rows.some(r => r.finished)
     // The words come from Store.taskWords, the same text the status bar shows (2026-11-27: they disagreed).
     readonly property string chipText: (store.taskWords !== "" ? store.taskWords : "Tasks") +
-                                       (stalled > 0 ? " - " + stalled + " may be stuck" : "")
+                                       (stalled > 0 ? " - " + stalled + " taking longer than usual" : "")
 
     function isLongJob(t) {
         const id = String(t.id || ""), k = String(t.kind || "");
@@ -81,10 +81,10 @@ Item {
             }
             last[id] = s;
             const isStalled = s === "running" && t.stalled === true;
-            // Once per stall (again only after progress came back): a notification that it may be stuck.
+            // Once per stall (again only after progress came back): a calm amber notification that it is taking longer than usual.
             if (isStalled && !warned[id]) {
                 warned[id] = true;
-                toast("May be stuck: " + title, TaskText.lines(t).warn + ". Click to see it or stop it.", true);
+                toast("Taking longer than usual: " + title, TaskText.lines(t).warn + ". Click to check on it.", false);
             } else if (!isStalled) delete warned[id];
             if (s === "running") { r++; st += isStalled ? 1 : 0; lines.push(title + " - " + TaskText.lines(t).text) }
             else if (s === "waiting") { w++; lines.push(title + " - waiting") }
@@ -111,8 +111,7 @@ Item {
     property int rowsMade: 0 // rows built by the panel and the task window (probe: a poll must not build them again)
     readonly property var emptyRow: ({ id: "", title: "", state: "", note: "", stalled: false, stop: false, finished: false,
         l: { text: "", stage: "", count: "", eta: "", last: "", warn: "", fraction: -1 }, category: "", controls: [], pausable: false,
-        pauseReason: "", paused: false, pausing: false, again: false, nextStart: "", question: "", parts: [], logTail: [], startedAt: 0, stageText: "",
-        priority: "", quality: "", qualityWhy: "", priorityNote: "", qualityNote: "" })
+        pauseReason: "", paused: false, pausing: false, again: false, nextStart: "", question: "", parts: [], logTail: [], startedAt: 0, stageText: "", queuePos: -1 })
     function rowOf(id) { const r = rowById[id]; return r !== undefined ? r : emptyRow }
     // Keeps a ListModel of { rid } in the order of ids: removes, inserts and moves only (shared with TaskWindow.qml).
     function syncIds(model, ids, then) {
@@ -138,15 +137,12 @@ Item {
             pausing: t.pausing === true, again: t.again === true && t.state === "failed", againText: t.againText ? String(t.againText) : "Make clips again", heldOnAir: t.heldOnAir === true, nextStart: typeof t.nextStart === "string" ? t.nextStart : "", question: t.question ? String(t.question) : "",
             parts: Array.isArray(t.parts) ? t.parts.map(String) : [], logTail: Array.isArray(t.logTail) ? t.logTail.map(String) : [],
             startedAt: typeof t.startedAt === "number" ? t.startedAt : 0, stageText: t.stageText ? String(t.stageText) : "",
-            // D496: this task's own priority and quality (null = it offers none) and the words about them
-            priority: typeof t.priority === "string" ? t.priority : "", quality: typeof t.quality === "string" ? t.quality : "",
-            qualityWhy: t.qualityWhy ? String(t.qualityWhy) : "", priorityNote: t.priorityNote ? String(t.priorityNote) : "", qualityNote: t.qualityNote ? String(t.qualityNote) : ""
+            queuePos: typeof t.queuePos === "number" ? t.queuePos : -1
         }));
         const by = {};
         for (const r of next) by[r.id] = r;
         syncIds(rowIds, next.map(r => r.id), () => { rowById = by });
         rows = next;
-        settleOptions();
         if (open && rows.length === 0) open = false; // nothing left to show: the panel folds away with its button
     }
     function dismiss(id) {
@@ -211,7 +207,7 @@ Item {
         if (held(r)) return "Waiting for you";
         if (r.pausing) return "Pausing";
         if (r.state === "waiting") return "Waiting";
-        return r.stalled ? "May be stuck" : "Running";
+        return r.stalled ? "Taking longer than usual" : "Running";
     }
     function control(id, op) {
         controlsSent++;
@@ -266,41 +262,11 @@ Item {
         if (act === "window") openWindow(); else if (windowOpen) raiseWindow(); else setOpen(true);
         closeToast(uid);
     }
-    // ---- per-task priority and quality (D496) ----
-    // A click shows the new choice at once (pOpt: "<id>|<op>" -> value) and leaves it until the task's own row says the same
-    // (the next status poll), the task is gone, or 10 s have passed. Only that task is asked; nothing else changes.
-    property var pOpt: ({})
-    property var pOptAt: ({})
-    property int optionsSent: 0
-    property var lastOption: null
-    function chosen(r, op) { const k = r.id + "|" + op; return pOpt[k] !== undefined ? pOpt[k] : (op === "priority" ? r.priority : r.quality) }
-    function settleOptions() {
-        const keys = Object.keys(pOpt);
-        if (keys.length === 0) return;
-        const next = {}, at = {}, now = Date.now();
-        for (const k of keys) {
-            const i = k.lastIndexOf("|"), r = rowById[k.slice(0, i)], op = k.slice(i + 1);
-            if (r === undefined || (op === "priority" ? r.priority : r.quality) === pOpt[k] || now - pOptAt[k] > 10000) continue;
-            next[k] = pOpt[k]; at[k] = pOptAt[k];
-        }
-        if (Object.keys(next).length !== keys.length) { pOpt = next; pOptAt = at }
-    }
-    // op: priority (run-now | normal | background) or quality (fast | balanced | best). Refused here (nothing sent) when the
-    // task does not offer it or it already has that choice; the server checks again (ui/api/tasks/control).
-    function setOption(id, op, value) {
+    // ---- universal clip speed & "Do this next" (D502 Part 2) ----
+    function moveFront(id) {
         const r = rowOf(id);
-        if (r.id === "" || r.controls.indexOf(op) < 0 || chosen(r, op) === value) return false;
-        const k = id + "|" + op, o = Object.assign({}, pOpt), a = Object.assign({}, pOptAt);
-        o[k] = value; a[k] = Date.now(); pOpt = o; pOptAt = a;
-        controlsSent++; optionsSent++;
-        const body = { id: id, op: op };
-        body[op] = value;
-        lastOption = body;
-        Api.post("ui/api/tasks/control", body, (ok, b, err) => {
-            if (ok) return;
-            const q = Object.assign({}, pOpt); delete q[k]; pOpt = q; // not done: the buttons show the task's real choice again
-            store.say((b && b.reason) ? String(b.reason) : "Could not do that: " + err);
-        });
+        if (r.id === "" || r.controls.indexOf("front") < 0) return false;
+        control(id, "front");
         return true;
     }
 
@@ -322,7 +288,8 @@ Item {
         if (a === "tasks:toast-click") { if (toasts.count > 0) clickToast(toasts.get(0).uid); return true }
         if (a === "tasks:notice-click") return noticeClick();
         if (a === "tasks:stop") { stopTasks(); return true }
-        if (a.startsWith("tasks:opt:")) { const f = a.slice(10).split(":"); return setOption(f[0], f[1], f[2]) } // tasks:opt:<id>:<priority|quality>:<value>
+        if (a.startsWith("tasks:speed:")) return store.setClipSpeed(a.slice(12));
+        if (a.startsWith("tasks:front:")) return moveFront(a.slice(12));
         if (a === "tasks:window-open") return openWindow();
         if (a === "tasks:window-dock") return dockWindow();
         if (a === "tasks:window-close") return winLoader.item ? winLoader.item.closeByUser() : false; // the window's own close (X)
@@ -341,13 +308,13 @@ Item {
             running: running, waiting: waiting, stalled: stalled, total: all.length, rows: rows.length, rowsMade: rowsMade,
             clearShown: anyFinished, chipHidden: rows.length === 0, chipQuiet: running + waiting === 0, chipText: chipText,
             chipTip: chipTip, chipInTopBar: true, panelOpen: open, toasts: toasts.count, toastsShown: toastsShown,
-            optionsSent: optionsSent, lastOption: lastOption, toastClicks: toastClicks, lastToast: lastToast, toastLog: toastLog, startToasts: startToasts, stopsSent: stopsSent,
+            clipSpeed: store.clipSpeed, toastClicks: toastClicks, lastToast: lastToast, toastLog: toastLog, startToasts: startToasts, stopsSent: stopsSent,
             windowWidth: W, topY: topY, toastPos: toastPos, windowOpen: windowOpen, windowMade: windowMade, waitNotices: waitNotices, waitingForYou: store.waitingForYou,
             manager: winLoader.item ? winLoader.item.probe() : null,
             ids: all.map(t => String(t.id || "")), titles: all.map(t => String(t.title || "")), times: all.map(t => TaskText.lines(t).text),
             detail: rows.map(r => ({ id: r.id, title: r.title, state: r.state, stage: r.l.stage, count: r.l.count, fraction: r.l.fraction,
                                      eta: r.l.eta, last: r.l.last, warn: r.l.warn, stalled: r.stalled, stop: r.stop,
-                                     priority: chosen(r, "priority"), quality: chosen(r, "quality"), qualityWhy: r.qualityWhy }))
+                                     front: r.controls.indexOf("front") >= 0 }))
         };
         if (open) o.panel = { x: Math.round(panel.px), y: Math.round(panel.py), width: Math.round(panel.pw), right: W - Math.round(panel.px + panel.pw),
                               inWindow: panel.inWindow, opened: panel.opened };
@@ -449,6 +416,13 @@ Item {
                     focusPolicy: Qt.NoFocus
                     onClicked: center.clearFinished()
                 }
+            }
+            SpeedControl { // D502 Part 2: one universal clip speed control (shared with Settings > Clips and TaskView)
+                objectName: "taskPanelSpeed"
+                idPrefix: "taskSpeed"
+                compact: true
+                value: center.store.clipSpeed
+                onPicked: (id) => center.store.setClipSpeed(id)
             }
             UEmptyState { // the empty task list (Molten Stone: the moon landscape)
                 visible: center.listed === 0
@@ -589,13 +563,8 @@ Item {
                             font.pixelSize: Theme.ty.small
                             font.weight: Font.DemiBold
                         }
-                        TaskPace { // D496: this task's own priority and speed or quality (only for a task that offers them)
-                            objectName: "taskPace"
-                            row: row.modelData
-                            taskCenter: center
-                        }
                         Flow {
-                            visible: row.modelData.stop || row.held || row.modelData.again
+                            visible: row.modelData.stop || row.held || row.modelData.again || row.modelData.controls.indexOf("front") >= 0
                             width: rowCol.width
                             layoutDirection: Qt.RightToLeft
                             spacing: Theme.sp.s
@@ -608,6 +577,15 @@ Item {
                                 focusPolicy: Qt.NoFocus
                                 tip: "Queue this job again. It reuses what was already found and the clips already made."
                                 onClicked: center.makeAgain(row.modelData.id)
+                            }
+                            UButton {
+                                objectName: "taskFront"
+                                visible: row.modelData.controls.indexOf("front") >= 0
+                                text: "Do this next"
+                                implicitHeight: 28
+                                focusPolicy: Qt.NoFocus
+                                tip: "Move this waiting task to the front of the queue. A job that is already running is not interrupted."
+                                onClicked: center.moveFront(row.modelData.id)
                             }
                             UButton {
                                 objectName: "taskStart"
@@ -672,7 +650,7 @@ Item {
                     // The tone (Molten Stone, 2026-11-27; every theme): a failure red, a warning (may be stuck, unstable) amber, a
                     // finished job green, anything else the accent. It colours the edge bar and, on a stone plate, the plate's rim.
                     readonly property color tone: t.failed ? Theme.c.danger
-                        : /stuck|unstable|warning|waiting/i.test(t.title) ? Theme.c.warn
+                        : /stuck|taking longer than usual|unstable|warning|waiting/i.test(t.title) ? Theme.c.warn
                         : /^(done|saved|finished|ready|posted|uploaded)\b/i.test(t.title) ? Theme.c.ok : Theme.c.accent
                     radius: Theme.radiusMedium
                     color: toastTex.on ? "transparent" : Theme.c.panel

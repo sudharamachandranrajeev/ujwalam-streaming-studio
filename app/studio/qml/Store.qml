@@ -54,6 +54,24 @@ QtObject {
     // update check (ui/api/setup/update, UpdateButton.qml); "dev" in a checkout that is not an install; "" until read.
     property string appVersion: ""
     property var clips: ({})         // status "clips" (D283, D284): settings, the clip job's state, questions, the last run
+    property string clipSpeed: "balanced" // D502 Part 2: universal clip speed (paused | gentle | balanced | fast)
+    property string pPendingSpeed: ""
+    property real pPendingSpeedAt: 0
+    function setClipSpeed(id) {
+        if (["paused", "gentle", "balanced", "fast"].indexOf(id) < 0 || clipSpeed === id) return false;
+        const prev = clipSpeed;
+        clipSpeed = id;
+        pPendingSpeed = id;
+        pPendingSpeedAt = Date.now();
+        Api.post("ui/api/settings", { clips: { speed: id } }, (ok, b, err) => {
+            if (!ok) {
+                pPendingSpeed = "";
+                clipSpeed = prev;
+                say((b && b.detail) ? String(b.detail) : "Could not change speed: " + err);
+            }
+        });
+        return true;
+    }
     property int reviewCount: 0      // Review reads waiting (flag learning-review, D340)
     // Workspaces (D477, W1): which of the window's three pages shows. A pure window choice: it never reaches the host, the
     // outputs or any task. Saved as settings.json ui.workspace (allowed while live: it only changes what the window shows).
@@ -761,6 +779,10 @@ QtObject {
             const every = Theme.performance ? Math.max(1, Theme.perf.cosmeticEvery || 1) : 1;
             if (pCosmetic++ % every === 0) { loadFlags(); edit.loadEdits(); }
             else flagsRead(); // the Outputs panel keeps its own cadence
+            if (typeof s.clipSpeed === "string" && s.clipSpeed !== "") {
+                if (pPendingSpeed !== "" && (s.clipSpeed === pPendingSpeed || Date.now() - pPendingSpeedAt > 10000)) pPendingSpeed = "";
+                if (pPendingSpeed === "" && clipSpeed !== s.clipSpeed) clipSpeed = s.clipSpeed;
+            }
             statusRead(s);
         });
     }
