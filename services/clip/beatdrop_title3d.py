@@ -53,7 +53,8 @@ def settings(cfg, env=None):
     rel = bl.get("exe")
     exe = None
     given = env.get("UJWALAM_BLENDER")
-    if isinstance(given, str) and os.path.isabs(given) and os.path.basename(given).lower() == "blender.exe":
+    if (isinstance(given, str) and os.path.isabs(given) and os.path.basename(given).lower() == "blender.exe"
+            and os.path.isfile(given)):  # removed since the job started: the data's path instead
         exe = os.path.normpath(given)
     elif (isinstance(rel, str) and rel and not os.path.isabs(rel) and rel[0] not in "/\\"
             and ".." not in rel.replace("\\", "/").split("/")):

@@ -47,6 +47,7 @@ Column {
         if (i.state === "unpacking") return "Checked. Unpacking (" + mb(i.diskBytes) + "), this takes a minute or two…";
         if (i.state === "paused") return "Paused at " + mb(i.done) + " of " + mb(i.total) + " (" + pct(i) + ").";
         if (i.state === "failed") return "The download stopped.";
+        if (i.state === "removing") return "Removing…";
         return i.missingText || "Not downloaded (" + mb(i.total) + ").";
     }
     function load() {
@@ -136,7 +137,7 @@ Column {
                         }
                         UButton {
                             objectName: "downloadCancel:" + row.it.id
-                            visible: btns.s !== "missing" && btns.s !== "ready"
+                            visible: btns.s !== "missing" && btns.s !== "ready" && btns.s !== "removing"
                             text: "Cancel"
                             tip: "Stops and deletes the partial download."
                             onClicked: dl.act(row.it.id, "cancel")

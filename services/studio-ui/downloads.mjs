@@ -27,6 +27,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { readdir as readdirAsync, rm as rmAsync, stat as statAsync } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
@@ -69,7 +70,19 @@ export function itemProblems(it) {
   }
   for (const k of ['getLabel', 'removeLabel', 'readyText', 'missingText', 'version']) if (it[k] !== undefined && (typeof it[k] !== 'string' || !it[k].trim())) p.push(k);
   if (it.removable !== undefined && typeof it.removable !== 'boolean') p.push('removable');
+  // Remove deletes the whole dest: at least two levels (models/<x>), never a shared top folder
+  if (it.removable === true && String(it.dest ?? '').split('/').length < 2) p.push('dest of a removable item (needs two levels, e.g. models/x)');
   return p;
+}
+
+/** Pure: a removable item's dest may not equal, contain or sit inside another item's dest (Remove deletes it whole). */
+export function destOverlaps(items) {
+  const inside = (a, b) => a === b || a.startsWith(`${b}/`);
+  const out = [];
+  for (const r of items.filter((x) => x.removable === true)) {
+    for (const o of items) if (o !== r && (inside(o.dest, r.dest) || inside(r.dest, o.dest))) out.push(`${r.id} and ${o.id} share ${r.dest}`);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- D499: unpacked items
@@ -131,7 +144,7 @@ export async function unpackZip({ zip, dir, root, exe, signal, run = runTar, now
     const x = await run(['-xf', zip, '-C', tmpDir], { signal });
     if (x.code !== 0) throw unpackError(`unpacking stopped (${(x.err.split(/\r?\n/).find((s) => s.trim()) ?? `tar exit ${x.code}`).trim().slice(0, 120)})`);
     // a link (symlink or junction) could point outside the folder: none may come out of the zip
-    const link = readdirSync(tmpDir, { withFileTypes: true, recursive: true }).find((d) => d.isSymbolicLink());
+    const link = (await readdirAsync(tmpDir, { withFileTypes: true, recursive: true })).find((d) => d.isSymbolicLink());
     if (link) throw unpackError(`the zip holds a link (${link.name}); nothing was kept`, { keep: false });
     const top = readdirSync(tmpDir);
     if (top.length !== 1 || top[0] !== root) throw unpackError(`the zip did not unpack into one ${root} folder`, { keep: false });
@@ -144,10 +157,34 @@ export async function unpackZip({ zip, dir, root, exe, signal, run = runTar, now
       if (old) { try { renameSync(old, target); } catch { /* left aside */ } }
       throw unpackError(`the unpacked folder could not be moved into place (${e.code ?? e.message})`);
     }
-    if (old) { try { rmSync(old, { recursive: true, force: true }); } catch { /* removed with the item */ } }
+    // async deletes (review 2026-12-06): a 1 GB tree removed with rmSync blocked the UI server for seconds
+    if (old) await rmAsync(old, { recursive: true, force: true }).catch(() => { /* swept on the next start */ });
   } finally {
-    try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* removed with the item */ }
+    await rmAsync(tmpDir, { recursive: true, force: true }).catch(() => { /* swept on the next start */ });
   }
+}
+
+/** Files and bytes of an unpacked tree (async, 64 stats at a time): { files, bytes, links }. */
+export async function treeSize(dir) {
+  const ents = await readdirAsync(dir, { withFileTypes: true, recursive: true });
+  let files = 0; let bytes = 0; let links = 0;
+  const list = ents.filter((d) => { if (d.isSymbolicLink()) links++; return d.isFile(); });
+  for (let i = 0; i < list.length; i += 64) {
+    const sizes = await Promise.all(list.slice(i, i + 64).map((d) => statAsync(path.join(d.parentPath ?? d.path, d.name)).then((s) => s.size)));
+    files += sizes.length; bytes += sizes.reduce((a, b) => a + b, 0);
+  }
+  return { files, bytes, links };
+}
+
+/** Leftovers of a stopped unpack, replace or remove (.unpacking-*, .old-* in dest; <dest>.removing-* next to it):
+ *  deleted in the background. Returns the promise (tests). */
+export function sweepLeftovers(dest) {
+  const jobs = [];
+  const list = (d) => { try { return readdirSync(d); } catch { return []; } };
+  for (const n of list(dest)) if (/^\.(unpacking|old)-/.test(n)) jobs.push(path.join(dest, n));
+  const base = path.basename(dest);
+  for (const n of list(path.dirname(dest))) if (n.startsWith(`${base}.removing-`)) jobs.push(path.join(path.dirname(dest), n));
+  return Promise.all(jobs.map((p) => rmAsync(p, { recursive: true, force: true }).catch(() => {})));
 }
 
 /** Free bytes on the drive of dir (its nearest existing parent), or null when it cannot be read. */
@@ -179,6 +216,8 @@ export function loadItems(repo = REPO) {
       out.push(it);
     }
   }
+  const shared = destOverlaps(out);
+  if (shared.length) throw new Error(`data/downloads: a removable item's folder is shared (${shared.join('; ')})`);
   return out;
 }
 
@@ -239,6 +278,13 @@ export function isReady(dataRoot, it) {
 // Per process: files whose full SHA-256 matched, keyed by path + size + mtime + id (a change of any of those hashes
 // again). Codex review round 2.
 const verifiedFiles = new Set();
+// D499: unpacked trees whose file count and size were walked, keyed by marker file + its text -> true | false.
+const verifiedTrees = new Map();
+/** The cached tree check of an unpacked item (no walk): true, false, or undefined when not walked in this process yet. */
+export function treeVerdict(dataRoot, it) {
+  const mf = path.join(dataRoot, ...it.dest.split('/'), MARKER);
+  return verifiedTrees.get(`${mf}|${readMarker(mf)}`);
+}
 
 /**
  * Full check before a worker or feature first uses the model in this app run: isReady, then the SHA-256 of every file
@@ -250,7 +296,25 @@ export async function verifyOnUse(dataRoot, it, { log = () => {}, between } = {}
   const markerFile = path.join(dest, MARKER);
   const seen = readMarker(markerFile); // the marker this check is about (Codex review round 3)
   if (!isReady(dataRoot, it)) return false;
-  if (it.unpack) return true; // D499: an unpacked folder (thousands of files) is not hashed again; the zip was, before unpacking
+  if (it.unpack) {
+    // D499: the unpacked tree (thousands of files) is not hashed again (the zip was, right before unpacking). Its file
+    // count and total size must still equal what the marker recorded: walked once per marker per process, async.
+    const key = `${markerFile}|${seen}`;
+    if (!verifiedTrees.has(key)) {
+      let ok = false;
+      try {
+        const m = JSON.parse(seen);
+        const t = await treeSize(path.join(dest, it.unpack.root));
+        ok = t.links === 0 && t.files === m.unpacked.files && t.bytes === m.unpacked.bytes;
+      } catch { ok = false; }
+      verifiedTrees.set(key, ok);
+      if (!ok) {
+        if (readMarker(markerFile) === seen) rmSync(markerFile, { force: true });
+        log(`downloads: ${it.id} was changed after it was unpacked; it reads as missing until downloaded again`);
+      }
+    }
+    return verifiedTrees.get(key);
+  }
   try {
     for (const f of it.files) {
       const p = path.join(dest, f.name);
@@ -381,13 +445,24 @@ export function createDownloads(opts) {
   const watchMs = opts.watchMs ?? 2000;
   let items;
   let loadError = null;
-  try { items = opts.items ?? loadItems(opts.repo ?? REPO); } catch (e) { items = []; loadError = e.message; log(`downloads: ${e.message}`); }
+  try {
+    items = opts.items ?? loadItems(opts.repo ?? REPO);
+    const shared = destOverlaps(items);
+    if (shared.length) throw new Error(`a removable item's folder is shared (${shared.join('; ')})`);
+  } catch (e) { items = []; loadError = e.message; log(`downloads: ${e.message}`); }
   const st = new Map(); // id -> { state, done, total, message, ctrl, promise }
   const queue = [];
   let running = null;
+  const background = new Set(); // D499: deletes running after an answer (tests wait for them: settled())
+  const later = (p) => { background.add(p); p.finally(() => background.delete(p)); return p; };
 
   const partialDir = (it) => path.join(dataRoot, 'downloads', 'partial', it.id);
   const destDir = (it) => path.join(dataRoot, ...it.dest.split('/'));
+  // D499: an unpack that failed (the checked zip kept) says so after a restart too, not "Paused at 100 %"
+  const failNote = (it) => path.join(partialDir(it), 'unpack-failed.json');
+  const readFailNote = (it) => { try { return JSON.parse(readFileSync(failNote(it), 'utf8')).message ?? null; } catch { return null; } };
+  // leftovers of a stopped unpack, replace or remove from an earlier run
+  for (const it of items) if (it.unpack || it.removable) later(sweepLeftovers(destDir(it)));
   const sources = (it) => { // what is fetched: plain files, and each archive once
     const m = new Map();
     for (const f of it.files) {
@@ -402,10 +477,11 @@ export function createDownloads(opts) {
     const s = st.get(it.id);
     const total = itemBytes(it);
     const ready = !s?.state || s.state === 'ready' ? isReady(dataRoot, it) : false;
-    const state = s?.state && s.state !== 'ready' ? s.state : ready ? 'ready' : partialBytes(it) > 0 ? 'paused' : 'missing';
+    const failed = !s?.state && !ready && it.unpack ? readFailNote(it) : null;
+    const state = s?.state && s.state !== 'ready' ? s.state : ready ? 'ready' : failed ? 'failed' : partialBytes(it) > 0 ? 'paused' : 'missing';
     return {
       id: it.id, name: it.name, purpose: it.purpose, neededBy: it.neededBy ?? null, bytes: total, licence: it.licence, checked: it.checked,
-      state, done: state === 'ready' ? total : s?.done ?? partialBytes(it), total, message: s?.message ?? null,
+      state, done: state === 'ready' ? total : s?.done ?? partialBytes(it), total, message: s?.message ?? failed ?? null,
       // D499: the size on disk once unpacked (the button shows it), and the item's own words
       diskBytes: it.unpack ? it.unpack.bytes : total, version: it.version ?? null, removable: it.removable === true,
       getLabel: it.getLabel ?? null, removeLabel: it.removeLabel ?? null, readyText: it.readyText ?? null, missingText: it.missingText ?? null,
@@ -472,14 +548,23 @@ export function createDownloads(opts) {
   async function installUnpacked(it, zip, signal) {
     const dest = destDir(it);
     const { root, exe } = it.unpack;
+    rmSync(failNote(it), { force: true });
+    // checked once more right before tar reads it: the file checked is the file unpacked (as install() does for files)
+    if (sizeOf(zip) !== it.files[0].bytes || (await sha256File(zip, { signal, between: opts.hashBetween })) !== it.files[0].sha256) {
+      rmSync(zip, { force: true });
+      throw Object.assign(new Error(`${it.files[0].name} changed after it was checked; it was deleted. Click Try again to fetch it again.`), { code: 'sha' });
+    }
     await unpackZip({ zip, dir: dest, root, exe, signal, run: opts.tarRun ?? runTar, now: opts.now ?? Date.now });
     const s = statOf(path.join(dest, root, exe));
+    const tree = await treeSize(path.join(dest, root)); // what the first-use check compares (verifyOnUse)
     const marker = { id: it.id, checked: new Date(opts.now?.() ?? Date.now()).toISOString(), version: it.version ?? null, files: {},
-      unpacked: { root, sha256: it.files[0].sha256, exe: { path: `${root}/${exe}`, size: s.size, mtimeMs: s.mtimeMs, ino: s.ino } } };
+      unpacked: { root, sha256: it.files[0].sha256, files: tree.files, bytes: tree.bytes, exe: { path: `${root}/${exe}`, size: s.size, mtimeMs: s.mtimeMs, ino: s.ino } } };
     const mf = path.join(dest, MARKER);
     writeFileSync(`${mf}.new`, `${JSON.stringify(marker, null, 2)}\n`);
     renameSync(`${mf}.new`, mf);
     rmSync(partialDir(it), { recursive: true, force: true });
+    // anything else in dest (an older version's folder after a version bump) goes, in the background
+    for (const n of readdirSync(dest)) if (n !== root && n !== MARKER) later(rmAsync(path.join(dest, n), { recursive: true, force: true }).catch(() => {}));
   }
 
   async function install(it, got, signal) {
@@ -576,6 +661,7 @@ export function createDownloads(opts) {
         if (!e.keep) rmSync(partialDir(it), { recursive: true, force: true });
         s.state = 'failed'; s.done = e.keep ? s.done : 0;
         s.message = `${it.name} could not be unpacked: ${e.message}. ${e.keep ? 'The download is kept' : 'Nothing was kept'}; click Try again.`;
+        if (e.keep) { try { writeFileSync(failNote(it), `${JSON.stringify({ message: s.message })}\n`); } catch { /* shown as paused after a restart */ } }
         log(`downloads: ${it.id} unpack failed (${e.message})`);
       } else {
         s.state = 'failed';
@@ -630,13 +716,18 @@ export function createDownloads(opts) {
     if (action === 'start' || action === 'resume') {
       if (!isOn()) return [409, { error: 'off', message: 'The download manager is switched off (Settings > Advanced).' }];
       if (cur === 'ready') return [200, { item: view(it) }];
+      if (cur === 'removing') return [409, { error: 'busy', message: 'It is being removed; try again in a moment.' }];
       if (BUSY.includes(cur)) return [200, { item: view(it) }];
       if (await onAir()) {
         return [409, { error: 'live', message: it.getLabel ? `${it.getLabel} waits for the stream to end: downloads never run while the stream or a recording is on, so they never slow it down. Click it again after the stream.`
           : 'Downloads wait until the stream and the recording have stopped, so they never slow the stream down.' }];
       }
-      // D499: free space first: what is still to download plus the unpacked size, with 5 % to spare
-      const need = Math.round((Math.max(0, itemBytes(it) - partialBytes(it)) + (it.unpack?.bytes ?? 0)) * 1.05);
+      if (s.state === 'removing') return [409, { error: 'busy', message: 'It is being removed; try again in a moment.' }];
+      if (BUSY.includes(s.state)) return [200, { item: view(it) }]; // started by another click during the wait
+      // D499: free space first: what is still to download plus the unpacked size, with 5 % to spare; an old unpacked
+      // copy stays until the new one is in place, so its size is not counted as free
+      const need = Math.round((Math.max(0, itemBytes(it) - partialBytes(it)) + (it.unpack?.bytes ?? 0)) * 1.05)
+        + (it.unpack && existsSync(path.join(destDir(it), it.unpack.root)) ? it.unpack.bytes : 0);
       const free = (opts.freeBytes ?? freeBytesAt)(dataRoot);
       if (Number.isFinite(free) && free < need) {
         return [409, { error: 'space', message: `Not enough free space for ${it.name}: it needs ${sizeText(need)} and the drive with Ujwalam's data has ${sizeText(free)} free. Free some space (Settings > Storage) and try again.` }];
@@ -657,15 +748,22 @@ export function createDownloads(opts) {
     }
     if (action === 'remove') { // D499: one click frees the space of a removable item; the folder moves aside first, then goes
       if (!it.removable) return [400, { error: 'bad-action', message: 'This download cannot be removed here.' }];
-      if (BUSY.includes(cur)) return [409, { error: 'busy', message: 'Wait for the download to finish, or click Cancel first.' }];
-      if (await onAir()) return [409, { error: 'live', message: 'Removing waits until the stream and the recording have stopped.' }];
+      if (BUSY.includes(cur) || cur === 'removing') return [409, { error: 'busy', message: 'Wait for the download to finish, or click Cancel first.' }];
+      // 'removing' before the wait: a Start clicked meanwhile is refused (review 2026-12-06)
+      const before = { state: s.state, message: s.message };
+      s.state = 'removing'; s.message = null;
+      const undo = (r) => { s.state = before.state; s.message = before.message; return r; };
+      if (await onAir()) return undo([409, { error: 'live', message: 'Removing waits until the stream and the recording have stopped.' }]);
+      // A 3D snap being rendered holds blender.exe open, so Windows refuses the rename below (in-use). A kill whose
+      // render fails because Blender went away stays queued (services/posting/kill-snaps.mjs render3d).
       const dest = destDir(it);
       if (existsSync(dest)) {
         const aside = `${dest}.removing-${process.pid}-${opts.now?.() ?? Date.now()}`;
         try { (opts.renameFn ?? renameSync)(dest, aside); } catch (e) {
-          return [409, { error: 'in-use', message: `${it.name} is in use right now (${e.code ?? 'busy'}), probably by a snap being made. Try again when it has finished.` }];
+          return undo([409, { error: 'in-use', message: `${it.name} is in use right now (${e.code ?? 'busy'}), probably by a snap being made. Try again when it has finished.` }]);
         }
-        try { rmSync(aside, { recursive: true, force: true }); } catch (e) { log(`downloads: ${it.id} removed, but some files stay in ${path.basename(aside)} (${e.code ?? e.message})`); }
+        // the answer comes now; the 1 GB delete runs on in the background (async: the server never waits on it)
+        later(rmAsync(aside, { recursive: true, force: true }).catch((e) => log(`downloads: ${it.id} removed, but some files stay in ${path.basename(aside)} (${e.code ?? e.message}); deleted at the next start`)));
       }
       rmSync(partialDir(it), { recursive: true, force: true });
       st.set(id, { state: null, done: 0, total: itemBytes(it), message: 'Removed; the space is free again.' });
@@ -691,6 +789,6 @@ export function createDownloads(opts) {
     if (!it || BUSY.includes(st.get(id)?.state)) return false; // a download is on its way
     return verifyOnUse(dataRoot, it, { log });
   };
-  return { handle, list, act, verified, promise: (id) => st.get(id)?.promise, ready: (id) => { const it = items.find((x) => x.id === id); return !!it && isReady(dataRoot, it); } };
+  return { handle, list, act, verified, promise: (id) => st.get(id)?.promise, settled: () => Promise.all([...background]), ready: (id) => { const it = items.find((x) => x.id === id); return !!it && isReady(dataRoot, it); } };
 }
 

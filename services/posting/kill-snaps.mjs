@@ -158,6 +158,25 @@ export function saveFile(row) {
 // ---------------------------------------------------------------- snaps
 
 /**
+ * D499: blender.exe for the 3D snaps, cheap to ask often. A found path is kept while the file is there; once it is gone
+ * (Settings > Remove 3D snaps) or while none is found, the lookup (find: modelsDir -> path | null) runs at most every
+ * 30 s, so a copy downloaded meanwhile is picked up without a restart.
+ * -> { get(): path | '', forget() (look again at the next get) }
+ */
+export function blenderLookup({ find, exists = existsSync, nowMs = () => Date.now(), everyMs = 30000 }) {
+  let at = ''; let lookedAt = -Infinity;
+  const forget = () => { at = ''; lookedAt = -Infinity; };
+  return {
+    forget,
+    get() {
+      if (at && !exists(at)) forget();
+      if (!at && nowMs() - lookedAt >= everyMs) { lookedAt = nowMs(); at = find() ?? ''; }
+      return at;
+    },
+  };
+}
+
+/**
  * opts: { dataDir, story (createStoryPoster), ffmpeg?, cfg? (kill-snaps.json), storiesCfg?, nowMs?, log?, profile?: () => profile,
  *         looks?: { [id]: look } (test seam), run? (ffmpeg runner seam), lag? ({ feed, paused } seam), lutsDir?, seed?,
  *         D492: blender? (path | null; default findBlender() with the data root's models folder, D499), render3d? (renderSnap3d seam), liveCheck? (() => exit code seam),
@@ -258,16 +277,8 @@ export function createKillSnaps(opts) {
   // ---- D492: 3D snaps, queued while live and rendered after the stream ----
   // D499: looked up again while there is none (Settings can download it while the app runs) or the one found is gone
   // (Remove 3D snaps); the downloaded copy sits in <data root>\models next to this data folder
-  let blenderPath = ''; let lookedAt = -Infinity; // while there is none, looked for at most every 30 s
-  const blender = () => {
-    if (opts.blender !== undefined) return opts.blender;
-    if (blenderPath && !existsSync(blenderPath)) { blenderPath = ''; lookedAt = -Infinity; }
-    if (!blenderPath && nowMs() - lookedAt >= 30000) {
-      lookedAt = nowMs();
-      blenderPath = findBlender({ modelsDir: modelsDirFor({ dataDir: opts.dataDir }) }) ?? '';
-    }
-    return blenderPath;
-  };
+  const lookup = blenderLookup({ find: () => findBlender({ modelsDir: modelsDirFor({ dataDir: opts.dataDir }) }), nowMs });
+  const blender = () => (opts.blender !== undefined ? opts.blender : lookup.get());
   const qFile = queueFile(opts.dataDir);
   const stylesOn = () => STYLE_IDS.filter((id) => opts.story.gate.switchOn(styleSwitch(id)));
   const use3d = (c) => isPlain(c.snap3d) && c.snap3d.enabled === true && !!blender() && stylesOn().length > 0;
@@ -325,14 +336,18 @@ export function createKillSnaps(opts) {
     mkdirSync(tmpDir, { recursive: true });
     const out = path.join(tmpDir, `k3-${stamp}.mp4`);
     let r;
+    const exe = blender();
+    if (!exe) { log('posting: 3D kill snap waits (no Blender now); it stays queued'); return; }
     try {
-      r = await (opts.render3d ?? renderSnap3d)({ blender: blender(), ffmpeg: opts.ffmpeg ?? 'ffmpeg', row: item.row, style, seed, texts, work, out, log, signal,
+      r = await (opts.render3d ?? renderSnap3d)({ blender: exe, ffmpeg: opts.ffmpeg ?? 'ffmpeg', row: item.row, style, seed, texts, work, out, log, signal,
         game: { file: files.h, rect: reg.game.rect, canvasSize: reg.game.canvasSize }, face: { file: files[face.canvas], rect: face.rect, canvasSize: face.canvasSize },
         encoders: s3.encoders, maxFlashesPerSecond: s3.maxFlashesPerSecond, samples: s3.samples });
     } catch (e) {
       if (e?.code === 'aborted') { rmSync(out, { force: true }); log('posting: 3D kill snap stopped (an output started); it stays queued'); return; }
       r = { ok: false, reason: String(e?.code ?? e?.name ?? 'error').slice(0, 40) };
     } finally { try { rmSync(work, { recursive: true, force: true }); } catch { /* ignore */ } }
+    // D499: Blender removed (Settings > Remove 3D snaps) during the render: the kill stays queued for the next Blender
+    if (!r?.ok && opts.blender === undefined && !existsSync(exe)) { rmSync(out, { force: true }); lookup.forget(); log('posting: 3D kill snap stopped (Blender was removed); it stays queued'); return; }
     if (!r?.ok) { rmSync(out, { force: true }); return finish(r?.reason === 'flash' ? 'flash' : 'render-failed'); }
     finish(null);
     stats.made++;

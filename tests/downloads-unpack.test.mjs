@@ -11,7 +11,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createDownloads, isReady, itemProblems, loadItems, MARKER, runTar, safeEntryName, tarExe, unpackZip, verifyOnUse } from '../services/studio-ui/downloads.mjs';
+import { createDownloads, destOverlaps, isReady, itemProblems, loadItems, MARKER, runTar, safeEntryName, sweepLeftovers, tarExe, treeSize, treeVerdict, unpackZip, verifyOnUse } from '../services/studio-ui/downloads.mjs';
+import { blenderLookup } from '../services/posting/kill-snaps.mjs';
 import { blenderItem, downloadedBlender, findBlender, modelsDirFor } from '../services/common/blender.mjs';
 import { blenderEnv } from '../services/studio-ui/record-clips.mjs';
 import { writeZip } from '../tools/package/zip.mjs';
@@ -55,12 +56,12 @@ const item = (base, zip, over = {}) => ({
   ...over,
 });
 
-function mgr(dataRoot, items, { live = () => false, tarRun, freeBytes } = {}) {
+function mgr(dataRoot, items, { live = () => false, tarRun, freeBytes, hostStatus, ...extra } = {}) {
   const out = []; const tars = [];
   const json = (res, code, body) => { res.code = code; res.body = body; };
   const run = tarRun ?? ((args, o) => { tars.push(args[0]); return runTar(args, o); });
-  const d = createDownloads({ json, dataRoot: safeRoot(dataRoot), items, hostStatus: async () => ({ live: live(), recording: false }), retryDelays: [10, 10, 10], watchMs: 20,
-    log: (s) => out.push(s), tarRun: run, ...(freeBytes ? { freeBytes } : {}) });
+  const d = createDownloads({ json, dataRoot: safeRoot(dataRoot), items, hostStatus: hostStatus ?? (async () => ({ live: live(), recording: false })), retryDelays: [10, 10, 10], watchMs: 20,
+    log: (s) => out.push(s), tarRun: run, ...(freeBytes ? { freeBytes } : {}), ...extra });
   const call = async (method, body) => { const res = {}; await d.handle(method, '/ui/api/downloads', res, body); return res; };
   return { d, call, out, tars };
 }
@@ -113,7 +114,10 @@ test('get: one click downloads, checks the SHA-256, unpacks with tar.exe into pl
     assert.ok(!existsSync(path.join(root, 'downloads', 'partial', it.id)), 'the zip is deleted once unpacked');
     assert.deepEqual(tars, ['-tf', '-xf'], 'only tar ran: the entry list, then the unpack; blender.exe never');
     assert.ok(isReady(root, it));
+    assert.deepEqual([mk.unpacked.files, mk.unpacked.bytes], [3, EXE_BYTES.length + 'print(1)\n'.length + 'licence text\n'.length * 200], 'the tree is counted for the first-use check');
+    assert.equal(treeVerdict(root, it), undefined, 'not walked before first use');
     assert.equal(await verifyOnUse(root, it), true);
+    assert.equal(treeVerdict(root, it), true);
     // the one lookup order: UJWALAM_BLENDER, then this copy, then .vendor, then Program Files
     const models = path.join(root, 'models');
     assert.equal(downloadedBlender(models, it), exe);
@@ -264,6 +268,8 @@ test('remove: one click deletes the unpacked copy and frees the space; refused w
     r = await call('POST', { id: it.id, action: 'remove' });
     assert.equal(r.code, 200);
     assert.deepEqual([r.body.item.state, r.body.item.message], ['missing', 'Removed; the space is free again.']);
+    assert.ok(!existsSync(path.join(root, 'models', 'blender')), 'moved aside before the answer');
+    await d.settled(); // the delete runs on after the answer (async, never blocks the server)
     assert.deepEqual(readdirSync(path.join(root, 'models')), [], 'models/blender and its aside folder are gone');
     assert.equal(downloadedBlender(path.join(root, 'models'), it), null);
     r = await mgr(root, [{ ...it, removable: false }]).call('POST', { id: it.id, action: 'remove' });
@@ -280,4 +286,136 @@ test('one lookup order: modelsDirFor and the clip worker UJWALAM_BLENDER', () =>
   assert.deepEqual(blenderEnv(path.join('R', 'data'), { env: {}, find: (o) => { asked = o.modelsDir; return 'B\\blender.exe'; } }), { UJWALAM_BLENDER: 'B\\blender.exe' });
   assert.equal(asked, path.join(path.resolve('R'), 'models'));
   assert.deepEqual(blenderEnv('D', { env: {}, find: () => null }), {});
+  // UJWALAM_BLENDER: only an absolute path to a file named blender.exe (the clip worker's rule)
+  const none = { repo: 'none', modelsDir: null, exists: () => true, list: () => [] };
+  assert.equal(findBlender({ env: { UJWALAM_BLENDER: path.resolve('B', 'blender.exe') }, ...none }), path.resolve('B', 'blender.exe'));
+  assert.equal(findBlender({ env: { UJWALAM_BLENDER: path.resolve('B', 'evil.exe') }, ...none }), null);
+  assert.equal(findBlender({ env: { UJWALAM_BLENDER: 'blender.exe' }, ...none }), null, 'not relative');
+});
+
+test('data rules: a removable item needs its own folder, two levels deep (Remove deletes it whole)', () => {
+  const base = item('https://x', Buffer.alloc(10));
+  assert.ok(itemProblems({ ...base, dest: 'models' }).some((p) => /two levels/.test(p)), 'one level refused');
+  assert.deepEqual(itemProblems({ ...base, dest: 'models', removable: false }).filter((p) => /two levels/.test(p)), [], 'only for removable items');
+  const other = (dest) => ({ ...base, id: 'other', removable: false, unpack: undefined, dest });
+  assert.deepEqual(destOverlaps([base, other('models/whisper')]), []);
+  for (const d of ['models/blender', 'models/blender/x', 'models']) assert.equal(destOverlaps([base, other(d)]).length, 1, d);
+  const root = tmp('overlap');
+  try {
+    const m = mgr(root, [base, other('models/blender/sub')]);
+    assert.deepEqual(m.d.list(), [], 'fail closed: no item offered');
+    assert.match(m.out.join('\n'), /folder is shared/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('first use: the unpacked tree must still have the counted files and bytes; leftovers of a stopped run are swept at start', { skip: winOnly }, async () => {
+  const root = tmp('tree');
+  const zip = makeZip(root);
+  const { s, base } = await server({ '/b.zip': zip });
+  try {
+    const it = item(base, zip);
+    const first = mgr(root, [it]);
+    await first.call('POST', { id: it.id, action: 'start' });
+    await first.d.promise(it.id);
+    const dest = path.join(root, 'models', 'blender');
+    writeFileSync(path.join(dest, ROOT, 'license', 'added.txt'), 'x');
+    assert.equal(isReady(root, it), true, 'the cheap check sees only blender.exe');
+    assert.equal(await verifyOnUse(root, it), false, 'one more file: not the copy that was unpacked');
+    assert.ok(!existsSync(path.join(dest, MARKER)), 'the marker goes, so Get 3D snaps is offered again');
+    assert.deepEqual(await treeSize(path.join(dest, ROOT)), { files: 4, bytes: EXE_BYTES.length + 'print(1)\n'.length + 'licence text\n'.length * 200 + 1, links: 0 });
+    // a stopped unpack, replace or remove leaves folders behind: the next start deletes them
+    for (const p of [path.join(dest, '.unpacking-1-2', 'a'), path.join(dest, '.old-1-2', 'b'), path.join(root, 'models', 'blender.removing-1-2', 'c')]) { mkdirSync(p, { recursive: true }); }
+    const second = mgr(root, [it]);
+    await second.d.settled();
+    assert.deepEqual(readdirSync(dest).sort(), [ROOT]);
+    assert.deepEqual(readdirSync(path.join(root, 'models')), ['blender']);
+    await sweepLeftovers(path.join(root, 'no-such')); // nothing there: no error
+  } finally { s.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('get: the zip is hashed again right before tar; a file changed in between is deleted and never unpacked', { skip: winOnly }, async () => {
+  const root = tmp('rehash');
+  const zip = makeZip(root);
+  const { s, base } = await server({ '/b.zip': zip });
+  try {
+    const it = item(base, zip);
+    let n = 0;
+    const flip = async () => { // after the first (download) check: the same size, other bytes
+      if (++n !== 1) return;
+      const dir = path.join(root, 'downloads', 'partial', it.id);
+      for (const f of readdirSync(dir).filter((x) => x.endsWith('.zip') || x.endsWith('.part'))) writeFileSync(path.join(dir, f), Buffer.alloc(zip.length, 7));
+    };
+    const { d, call, tars } = mgr(root, [it], { hashBetween: flip });
+    await call('POST', { id: it.id, action: 'start' });
+    await d.promise(it.id);
+    const v = (await call('GET')).body.items[0];
+    assert.equal(v.state, 'failed', JSON.stringify(v));
+    assert.match(v.message, /changed after it was checked; it was deleted\. Click Try again/);
+    assert.deepEqual(tars, [], 'tar never ran');
+    assert.ok(!existsSync(path.join(root, 'models', 'blender', ROOT)));
+  } finally { s.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a failed unpack still says so after a restart (not "Paused at 100 %"); Try again unpacks the kept zip', { skip: winOnly }, async () => {
+  const root = tmp('failnote');
+  const zip = makeZip(root);
+  const { s, seen, base } = await server({ '/b.zip': zip });
+  try {
+    const it = item(base, zip);
+    const broken = (args, o) => (args[0] === '-tf' ? runTar(args, o) : Promise.resolve({ code: 1, out: '', err: 'disk error\n' }));
+    const first = mgr(root, [it], { tarRun: broken });
+    await first.call('POST', { id: it.id, action: 'start' });
+    await first.d.promise(it.id);
+    const after = mgr(root, [it]); // a new app run
+    const v = (await after.call('GET')).body.items[0];
+    assert.equal(v.state, 'failed');
+    assert.match(v.message, /could not be unpacked: unpacking stopped \(disk error\)\. The download is kept; click Try again\./);
+    await after.call('POST', { id: it.id, action: 'start' });
+    await after.d.promise(it.id);
+    assert.equal((await after.call('GET')).body.items[0].state, 'ready');
+    assert.equal(seen.length, 1, 'the kept zip was used, not downloaded again');
+  } finally { s.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('free space counts an old unpacked copy as taken (it stays until the new one is in place)', async () => {
+  const root = tmp('space2');
+  try {
+    const zip = Buffer.alloc(1000, 1);
+    const it = item('https://127.0.0.1', zip);
+    mkdirSync(path.join(root, 'models', 'blender', ROOT), { recursive: true });
+    const r = await mgr(root, [it], { freeBytes: () => 3500 }).call('POST', { id: it.id, action: 'start' });
+    assert.equal(r.body.error, 'space', '3150 for download + unpack, plus 2000 for the old copy');
+    assert.match(r.body.message, /it needs 1 MB/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('remove: a Start clicked while Remove waits for the live check is refused', async () => {
+  const root = tmp('race');
+  try {
+    const it = item('https://127.0.0.1', Buffer.alloc(10));
+    let answer;
+    const gate = new Promise((res) => { answer = res; });
+    const m = mgr(root, [it], { hostStatus: () => gate, freeBytes: () => 1e12 });
+    const removing = m.call('POST', { id: it.id, action: 'remove' });
+    await new Promise((res) => setImmediate(res));
+    const start = await m.d.act(it.id, 'start').then(([code, body]) => ({ code, body }));
+    answer({ live: false, recording: false });
+    assert.deepEqual([start.code, start.body.error], [409, 'busy']);
+    assert.equal((await removing).code, 200);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('kill snaps: Blender is looked up again at most every 30 s while missing, and found again after Remove', () => {
+  let t = 0; let finds = 0; let have = null; const files = new Set();
+  const lk = blenderLookup({ find: () => { finds++; return have; }, exists: (p) => files.has(p), nowMs: () => t });
+  assert.equal(lk.get(), '');
+  t = 29999; assert.equal(lk.get(), ''); assert.equal(finds, 1, 'not again within 30 s');
+  have = 'D\\blender.exe'; files.add(have);
+  t = 30000; assert.equal(lk.get(), 'D\\blender.exe', 'a copy downloaded meanwhile is picked up'); assert.equal(finds, 2);
+  t = 30001; lk.get(); assert.equal(finds, 2, 'kept while the file is there');
+  files.delete(have); have = null; // Remove 3D snaps
+  assert.equal(lk.get(), '', 'gone: looked up at once, none'); assert.equal(finds, 3);
+  have = 'E\\blender.exe'; files.add(have);
+  t = 30002; assert.equal(lk.get(), ''); assert.equal(finds, 3);
+  t = 60001; assert.equal(lk.get(), 'E\\blender.exe');
 });

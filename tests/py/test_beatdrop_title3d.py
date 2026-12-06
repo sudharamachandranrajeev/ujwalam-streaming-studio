@@ -99,10 +99,15 @@ class JobAndCacheTests(unittest.TestCase):
 
     def test_settings_take_the_studios_blender_first(self):
         """D499: UJWALAM_BLENDER (set by the studio from services/common/blender.mjs) wins over the data path; only an
-        absolute path to blender.exe counts."""
-        got = os.path.join(REPO, "x", "models", "blender", "blender-5.3.0-windows-x64", "blender.exe")
-        self.assertEqual(self.t3d.settings(self.cfg, env={"UJWALAM_BLENDER": got})["exe"], os.path.normpath(got))
-        for bad in ("blender.exe", "rel/blender.exe", os.path.join(REPO, "x", "evil.exe")):
+        absolute path to a blender.exe that is there counts (removed since the job started: the data path)."""
+        with tempfile.TemporaryDirectory() as d:
+            got = os.path.join(d, "blender-5.3.0-windows-x64", "blender.exe")
+            os.makedirs(os.path.dirname(got))
+            with open(got, "wb") as f:
+                f.write(b"not run")
+            self.assertEqual(self.t3d.settings(self.cfg, env={"UJWALAM_BLENDER": got})["exe"], os.path.normpath(got))
+        gone = os.path.join(REPO, "x", "models", "blender", "blender-5.3.0-windows-x64", "blender.exe")
+        for bad in ("blender.exe", "rel/blender.exe", os.path.join(REPO, "x", "evil.exe"), gone):
             st = self.t3d.settings(self.cfg, env={"UJWALAM_BLENDER": bad})
             self.assertTrue(st["exe"].startswith(os.path.normpath(REPO)) and st["exe"].endswith("blender.exe"), bad)
             self.assertNotEqual(st["exe"], os.path.normpath(bad))

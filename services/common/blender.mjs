@@ -51,7 +51,9 @@ const byVersionDesc = (re) => (a, b) => { const x = verOf(a, re); const y = verO
 /** blender.exe of version 5 or newer, in the order above. downloaded: test seam (modelsDir -> path | null). -> path | null */
 export function findBlender({ env = process.env, repo = REPO, modelsDir = env.UJWALAM_MODELS_DIR ?? null, exists = existsSync, list = readdirSync, downloaded = downloadedBlender } = {}) {
   const c = [];
-  if (env.UJWALAM_BLENDER) c.push(env.UJWALAM_BLENDER);
+  // the same rule as the clip worker (beatdrop_title3d.py): an absolute path to a file named blender.exe, else skipped
+  const set = env.UJWALAM_BLENDER;
+  if (set && path.isAbsolute(set) && path.basename(set).toLowerCase() === 'blender.exe') c.push(set);
   if (modelsDir) { const d = downloaded(modelsDir); if (d) c.push(d); }
   const scan = (dir, re) => { try { for (const n of list(dir).filter((x) => (verOf(x, re)?.[0] ?? 0) >= 5).sort(byVersionDesc(re))) c.push(path.join(dir, n, 'blender.exe')); } catch { /* not there */ } };
   scan(path.join(repo, '.vendor'), /^blender-(\d+)\.(\d+)/i);

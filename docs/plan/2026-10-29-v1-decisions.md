@@ -4829,4 +4829,26 @@ small. Evidence: `docs/evidence/2026-12-06-get-3d-snaps.md`.
 - **Never while live.** Start, Try again and Remove are refused while the stream or a recording is on (or its state
   cannot be read), with "Get 3D snaps waits for the stream to end ... Click it again after the stream."; a running
   download or unpack stops (paused) when one starts.
+- **Review fixes (independent Opus review, 2026-12-06; no high findings).**
+  - Large deletes are async (`fs.promises.rm`): Remove answers once the folder is moved aside; the 1 GB delete runs on.
+    The link check after unpacking uses async `readdir`.
+  - A removable item needs its own folder at least two levels deep (`models/<x>`), never equal to, inside or around
+    another item's folder; otherwise the list fails closed.
+  - The zip is hashed again right before `tar.exe` reads it.
+  - The marker also stores the unpacked tree's file count and total size. The list's cheap check stays blender.exe
+    only (it runs on every refresh); the first use in each app run walks the tree once, asynchronously, and a changed
+    count or size removes the marker, so the row offers the download again. Hashing all 6,909 files on every start was
+    rejected as too slow for a check whose zip was already hashed.
+  - Leftover `.unpacking-*`, `.old-*` and `blender.removing-*` folders are deleted at start; after an install,
+    everything in the folder except the new root and the marker goes (an older version after a data bump).
+  - UJWALAM_BLENDER counts only as an absolute path to `blender.exe` in Node and Python; Python also checks the file
+    is there.
+  - Remove during a 3D snap render: Windows refuses to rename a folder whose `blender.exe` is running, so Remove says
+    it is in use. A render that fails because Blender went away keeps its kill queued (the simpler choice: the post
+    chain runs in another process than the download manager).
+  - Remove sets the state to removing before it waits for the live check, so a Start clicked meanwhile is refused.
+  - Free space also counts an old unpacked copy, which stays until the new one is in place.
+  - A failed unpack whose zip is kept writes a note, so after a restart the row shows the failure and "Try again", not
+    "Paused at 100 %".
+  - `tools/snap-elements.mjs` finds the downloaded copy through `--data-dir` or UJWALAM_DATA_ROOT.
 - UNVERIFIED: the real 406 MB download and unpack of the Blender zip (not run: needs the user's yes).
