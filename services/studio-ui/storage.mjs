@@ -384,7 +384,7 @@ export async function planCategory(id, ctx) {
       }
     }
   } else if (id === 'logs') {
-    const spots = [[path.join(roots.core, 'logs'), 2, () => true], [path.join(roots.root, 'host', 'logs'), 2, () => true], [path.join(roots.core, 'clips'), 0, (n) => /^run-.+\.log$/i.test(n)]];
+    const spots = [[path.join(roots.core, 'logs'), 2, () => true], [path.join(roots.root, 'host', 'logs'), 2, () => true], [path.join(roots.core, 'clips'), 0, (n) => /^run-.+\.log(\.1)?$/i.test(n)]]; // D503: and the rotated step log
     for (const [dir, maxDepth, ok] of spots) {
       const walk = async (d, depth) => {
         let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
