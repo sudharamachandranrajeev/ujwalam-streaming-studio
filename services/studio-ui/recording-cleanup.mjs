@@ -112,6 +112,16 @@ export function setKeep(dataDir, name, keep) {
   return [...names].sort();
 }
 
+/** D503: plain words for every reason a recording (H or V) is kept, shown on Settings > Storage and in the launcher log. */
+export const KEPT_WORDS = Object.freeze({
+  'job-failed': 'its clip job did not finish well', 'long-video-not-made': 'its long video is not made', 'reels-not-made': 'its reels are not made',
+  'job-pending': 'a clip job needs it', 'kept-for-labelling': 'kept for labelling', 'file-gone': 'the file is gone', 'file-changed-since-clipped': 'changed since it was clipped',
+  'no-v': 'it has no V file', 'v-not-in-every-latest-job': 'its V file was not used by every clip job', 'v-changed-since-clipped': 'its V file changed since it was clipped', 'v-gone': 'its V file is gone',
+});
+/** The plain words of a kept reason, with the detail in brackets; an unknown reason is shown as it is (still kept). */
+export const keptWords = (reason, detail = null) => `${KEPT_WORDS[reason] ?? String(reason)}${detail ? ` (${detail})` : ''}`;
+export const KEPT_STATE = 'kept-recordings.json';
+
 export const statusActive = (status) => {
   const sinks = Array.isArray(status?.sinks) ? status.sinks : [];
   return sinks.some((s) => (s?.kind === 'stream' || s?.kind === 'record') && ACTIVE.has(s.state));
@@ -157,6 +167,11 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
     const name = sessionName(s.h);
     const latest = new Map();
     for (const r of s.recs) { const p = latest.get(r.type); if (!p || r.at >= p.at) latest.set(r.type, r); }
+    // D503 (b): a whole-recording clip job that finished after a failed review made clips from all of the recording, so
+    // that review no longer decides (it stayed "job-failed" for ever). Only this way round: a later failed review, or a
+    // failed full job, still keeps the recording.
+    const fullR = latest.get('full'); const revR = latest.get('review');
+    if (fullR && revR && fullR.result === 'done' && fullR.code === 0 && (revR.result !== 'done' || revR.code !== 0) && fullR.at > revR.at) latest.delete('review');
     const used = [...latest.values()];
     const hNow = idOf(s.h);
     // V: the one file every deciding entry lists, unchanged since.
@@ -185,11 +200,31 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
     if (reason === 'long-video-not-made') {
       const lv = longOn ? longVideoDone(dataDir, newest.name, s.h) : { why: String(used.find((r) => typeof r.longNotMade === 'string' && r.longNotMade)?.longNotMade ?? '') };
       detail = lv.why === 'no long video yet' ? 'the long video step did not finish' : lv.detail ? `${lv.why}: ${lv.detail}` : lv.why;
-    }
+    } else if (reason === 'reels-not-made') detail = String(used.find((r) => typeof r.reelsNotMade === 'string' && r.reelsNotMade)?.reelsNotMade ?? '').slice(0, 200) || null;
     out.push({ name, h: s.h, hId: hNow, v: vReason ? null : vPath, vId: vReason ? null : vNow, vFile: vPath ?? null, reason, vReason: reason ? reason : vReason, detail, job: { name: newest.name, kind: newest.kind ?? null } });
   }
   return out;
 }
+/** D503: one launcher log line per kept recording (H, and a V kept for its own reason) each time its reason changes.
+ *  <data>/clips/kept-recordings.json holds the last words per session (only the sessions of this plan). Never throws. */
+function logKeptChanges(dataDir, plan, log) {
+  const f = path.join(clipsDir(dataDir), KEPT_STATE);
+  const was = readJson(f); const prev = isPlain(was) ? was : {};
+  const now = {};
+  for (const s of plan) {
+    if (s.reason) now[s.name] = keptWords(s.reason, s.detail);
+    else if (s.vReason && s.vReason !== 'no-v') now[`${s.name} (V)`] = keptWords(s.vReason);
+  }
+  let changed = Object.keys(prev).some((k) => !(k in now));
+  for (const [k, words] of Object.entries(now)) {
+    if (prev[k] === words) continue;
+    changed = true;
+    try { log(`clips: kept recording ${k}: ${words}`); } catch { /* the state still moves on */ }
+  }
+  if (!changed) return;
+  try { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(`${f}.tmp`, JSON.stringify(now)); renameSync(`${f}.tmp`, f); } catch { /* logged again next pass */ }
+}
+
 /**
  * One cleanup pass. folder: the configured recordings folder. status: the latest outputs.status (null = unknown: refused).
  * -> { ran, refused?, deleted: [{ file, size }], kept: [{ file, reason }] }.
@@ -226,8 +261,10 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
     if (keep.all || names.some((n) => keep.names.has(String(n).toLowerCase()))) return 'kept-for-labelling';
     return null;
   };
-  for (const s of cleanupPlan({ dataDir, state, longOn })) {
-    if (s.reason) { res.kept.push({ file: s.h, reason: s.reason }); continue; }
+  const plan = cleanupPlan({ dataDir, state, longOn });
+  logKeptChanges(dataDir, plan, log);
+  for (const s of plan) {
+    if (s.reason) { res.kept.push({ file: s.h, reason: s.reason, detail: s.detail ?? null }); continue; }
     // only: the storage page's list (D497): a session it did not show is left alone, so a click never deletes more than it said
     if (only instanceof Set && !only.has(key(s.h))) { res.kept.push({ file: s.h, reason: 'not-in-plan' }); continue; }
     if (s.vReason && s.vReason !== 'no-v') res.kept.push({ file: `${s.name} (V)`, reason: s.vReason });

@@ -67,7 +67,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROGRAM_DIR, layoutOf } from '../common/install-root.mjs';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
-import { cleanupPlan, readKeepList, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
+import { KEPT_WORDS, cleanupPlan, keptWords, readKeepList, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
 
 export const STORAGE_FLAG = 'storage-auto-tidy';
 export const ROUTE = '/ui/api/storage';
@@ -122,8 +122,19 @@ export const KEEP_WORDS = Object.freeze({
   'not-clipped-yet': 'not clipped yet', 'not-posted': 'not posted yet', 'job-pending': 'a clip job needs it', 'live-clipper': 'the live clipper is on', 'live-save': 'a live clip still needs it', 'not-in-plan': 'not in the list shown', 'kept-for-labelling-rec': 'kept for labelling',
   'job-failed': 'its clip job did not finish well', 'reels-not-made': 'its reels are not made', 'long-video-not-made': 'its long video is not made', 'file-changed-since-clipped': 'changed since it was clipped',
   'live': 'live or recording', 'clip-job': 'a clip job is running', 'last-good-program': 'the last working copy of the program',
+  // D503: every recording reason (recording-cleanup.mjs), the safe-delete refusals, and replay saves not proven processed
+  ...KEPT_WORDS,
+  'file-changed': 'changed while it was checked', 'file-unreadable': 'could not be read', 'held-in-holding-folder': 'held back to be safe', 'no-source-file': 'the file is gone',
+  'not-a-file': 'not a plain file', 'not-in-folder': 'outside its folder', 'unc-path': 'on a network path',
+  'replay-not-proven': 'not proven used by a finished clip job yet',
 });
 
+export const KEPT_DETAILS_MAX = 12;
+/** "<file name>: <why>" for the kept items that carry a detail; the rest as "and N more". */
+function keptDetails(items) {
+  const all = items.filter((i) => i.reason && typeof i.detail === 'string').map((i) => `${path.basename(i.path)}: ${i.detail}`);
+  return all.length > KEPT_DETAILS_MAX ? [...all.slice(0, KEPT_DETAILS_MAX), `and ${all.length - KEPT_DETAILS_MAX} more`] : all;
+}
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const lower = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const inside = (child, parent) => { const rel = path.relative(parent, child); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
@@ -386,14 +397,16 @@ export async function planCategory(id, ctx) {
     if (!folder || !existsSync(folder)) return { items, bytes: 0, files: 0, unavailable: true };
     const verdict = new Map();
     for (const sess of cleanupPlan({ dataDir: roots.core, state: ctx.clipState ?? {}, longOn: ctx.longOn === true })) {
-      verdict.set(lower(path.resolve(sess.h)), sess.reason);
-      if (sess.v) verdict.set(lower(path.resolve(sess.v)), sess.reason);
+      verdict.set(lower(path.resolve(sess.h)), { reason: sess.reason, detail: sess.detail ?? null });
+      // D503: the V file has a verdict of its own (the session's reason, else its V reason); it was "not clipped yet" before
+      if (sess.vFile) verdict.set(lower(path.resolve(sess.vFile)), sess.reason ? { reason: sess.reason, detail: sess.detail ?? null } : { reason: sess.vReason ?? null, detail: null });
     }
     for (const e of namesIn(folder)) {
       if (e.dir || !VIDEO_RE.test(e.name)) continue;
       const p = path.join(folder, e.name);
       const v = verdict.get(lower(path.resolve(p)));
-      await add(p, folder, 'file', ctx.clipBusy === true ? 'clip-job' : v === undefined ? 'not-clipped-yet' : v === 'kept-for-labelling' ? 'kept-for-labelling-rec' : v);
+      const it = await add(p, folder, 'file', ctx.clipBusy === true ? 'clip-job' : v === undefined ? 'not-clipped-yet' : v.reason === 'kept-for-labelling' ? 'kept-for-labelling-rec' : v.reason);
+      if (v?.reason && it.reason === v.reason) it.detail = keptWords(v.reason, v.detail); // D503: per recording, on the page
     }
   } else if (id === 'replays') {
     const dir = roots.recordings ? path.join(roots.recordings, 'replay') : null;
@@ -533,7 +546,9 @@ export function createStorage(opts) {
         const kept = {};
         for (const i of p.items) if (i.reason) kept[i.reason] = (kept[i.reason] ?? 0) + 1;
         cats.push({ ...c, bytes: p.bytes, files: p.files, count: p.items.length, removable: { bytes: ok.reduce((s, i) => s + i.bytes, 0), count: ok.length },
-          clearable: CLEARABLE.has(c.id) && !p.unavailable, unavailable: !!p.unavailable, kept, keptText: Object.entries(kept).map(([r, n]) => `${n} ${KEEP_WORDS[r] ?? r}`) });
+          clearable: CLEARABLE.has(c.id) && !p.unavailable, unavailable: !!p.unavailable, kept, keptText: Object.entries(kept).map(([r, n]) => `${n} ${KEEP_WORDS[r] ?? r}`),
+          // D503: why each kept file is kept, one line per file (recordings and replay saves), at most KEPT_DETAILS_MAX
+          keptDetails: keptDetails(p.items) });
       }
       last = { at: now(), categories: cats };
       try { mkdirSync(path.join(roots.core, 'storage'), { recursive: true }); writeFileSync(path.join(roots.core, 'storage', 'last-scan.json'), `${JSON.stringify({ at: last.at, total: cats.reduce((n, c) => n + c.bytes, 0) })}\n`); } catch { /* the page has it */ }

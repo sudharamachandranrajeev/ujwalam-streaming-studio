@@ -84,11 +84,12 @@ Column {
                 readonly property var c: sp.byId[modelData] || ({ id: modelData, name: "", what: "", safe: "", bytes: 0, removable: { bytes: 0, count: 0 }, clearable: false, keptText: [] })
                 objectName: "storageRow:" + modelData
                 width: parent.width
-                height: 112
+                height: Math.max(112, rowCol.implicitHeight + 2 * Theme.sp.s)
                 radius: 8
                 color: Theme.c.field
                 border.color: Theme.c.border
                 Column {
+                    id: rowCol
                     anchors.fill: parent
                     anchors.margins: Theme.sp.s
                     spacing: Theme.sp.xs
@@ -141,6 +142,17 @@ Column {
                         height: 18
                         text: (row.c.keptText || []).length ? "Kept: " + row.c.keptText.join(", ") : ""
                         elide: Text.ElideRight
+                        color: Theme.c.muted
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.small
+                    }
+                    // D503: why each kept recording is kept, one line per file
+                    Text {
+                        objectName: "storageKeptWhy:" + row.modelData
+                        width: parent.width
+                        visible: (row.c.keptDetails || []).length > 0
+                        text: (row.c.keptDetails || []).join("\n")
+                        wrapMode: Text.Wrap
                         color: Theme.c.muted
                         font.family: Theme.family
                         font.pixelSize: Theme.ty.small

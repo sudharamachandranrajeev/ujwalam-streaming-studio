@@ -3,13 +3,13 @@
 // render leftovers, temp, backups), the user's limits and the cap. Everything in a temp data root under the project's
 // scratch folder (never the real install data or %LOCALAPPDATA%). One test per protected kind.
 import assert from 'node:assert/strict';
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { appendJobRecord } from '../services/studio-ui/recording-cleanup.mjs';
-import { CATEGORIES, createStorage, loadLimits } from '../services/studio-ui/storage.mjs';
+import { CATEGORIES, createStorage, KEEP_WORDS, loadLimits } from '../services/studio-ui/storage.mjs';
 
 process.env.UJWALAM_HEADLESS = '1';
 const DAY = 86_400_000;
@@ -300,6 +300,30 @@ describe('storage optimiser review fixes (D497)', () => {
     rmSync(path.join(sess, 'saves.jsonl')); mkdirSync(path.join(sess, 'saves.jsonl')); // unreadable: all kept
     put(rp('replay-V-20250108-000000.mkv'), 'x');
     assert.equal((await storage(w).clear('replays'))[1].removed, 0);
+  });
+
+  test('D503 kept reasons: a V kept for its own reason says so (not "not clipped yet"); a long video not made says why, per recording; every reason has plain words', async () => {
+    const w = world();
+    const h = put(path.join(w.rec, 'rec-vchg.mkv'), Buffer.alloc(4000, 1)); const v = put(path.join(w.rec, 'rec-vchg-v.mkv'), Buffer.alloc(4000, 1));
+    appendJobRecord(w.core, { h, v, type: 'full', kind: null, name: 'rec-vchg', result: 'done', code: 0, reelsNotMade: null, longNotMade: null, at: new Date(NOW - DAY).toISOString() });
+    writeFileSync(v, Buffer.alloc(4100, 1)); utimesSync(v, OLD, OLD); // the V changed after it was clipped
+    const lj = path.join(w.core, 'clips', 'runs', 'rec-done', 'long'); mkdirSync(lj, { recursive: true });
+    writeFileSync(path.join(lj, 'long.json'), JSON.stringify({ status: 'failed', reason: 'the parts did not join', recordingPath: path.join(w.rec, 'rec-done.mkv'), recordingId: { size: '1', ino: '1', mtimeNs: '1' } }));
+    const c0 = cat(await storage(w).scan(), 'recordings'); // the long video switched off
+    assert.equal(c0.kept['not-clipped-yet'], 1, 'only rec-nojob is not clipped yet');
+    assert.ok(c0.keptText.includes('1 its V file changed since it was clipped'), c0.keptText.join('; '));
+    assert.ok(c0.keptDetails.includes('rec-vchg-v.mkv: its V file changed since it was clipped'), c0.keptDetails.join('; '));
+    const c = cat(await storage(w, { longOn: () => true }).scan(), 'recordings');
+    assert.ok(c.keptDetails.includes('rec-done.mkv: its long video is not made (the long video is for another recording)'), c.keptDetails.join('; '));
+    assert.ok(c.keptDetails.includes('rec-vchg.mkv: its long video is not made (the long video step did not finish)'), c.keptDetails.join('; '));
+    // the clipper's own reason, for this recording
+    const id = statSync(path.join(w.rec, 'rec-done.mkv'), { bigint: true });
+    writeFileSync(path.join(lj, 'long.json'), JSON.stringify({ status: 'failed', reason: 'the parts did not join', recordingPath: path.join(w.rec, 'rec-done.mkv'), recordingId: { size: String(id.size), ino: String(id.ino), mtimeNs: String(id.mtimeNs) } }));
+    const c2 = cat(await storage(w, { longOn: () => true }).scan(), 'recordings');
+    assert.ok(c2.keptDetails.includes('rec-done.mkv: its long video is not made (the long video failed: the parts did not join)'), c2.keptDetails.join('; '));
+    for (const r of ['job-failed', 'long-video-not-made', 'reels-not-made', 'job-pending', 'kept-for-labelling', 'file-gone', 'file-changed-since-clipped', 'no-v', 'v-not-in-every-latest-job', 'v-changed-since-clipped', 'v-gone',
+      'file-changed', 'file-unreadable', 'held-in-holding-folder', 'no-source-file', 'not-a-file', 'not-in-folder', 'unc-path', 'replay-not-proven'])
+      assert.ok(KEEP_WORDS[r], `plain words for ${r}`);
   });
 
   test('"Free X" for recordings deletes only what the page showed: one that became processed after the scan stays', async () => {
