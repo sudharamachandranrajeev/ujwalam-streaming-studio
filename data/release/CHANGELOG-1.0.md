@@ -20,8 +20,9 @@ The changes in release 1.0.
 - Fixed: on the 5 December stream the camera stayed hidden and never popped. The pop switches were not read by the part that decides the pops. Now they are, and if nothing can pop the camera it stays on screen.
 - The log now says when Streamer.bot itself has lost its connection to Twitch, YouTube or Kick (that is why Kick chat read nothing on 5 December), and again when it is back. It only warns about the platforms you stream to.
 - Three more pop looks, each with its own switch: voice bounce (the camera gets a little bigger as you talk), squash and stretch (a cartoon landing), and slide in from the nearest screen edge.
-- New "Spotlight on big moments": after a kill chain or a burst of chat, your camera pops and the game picture dims gently for a few seconds. Alerts and overlays never dim. At most once every 2 minutes.
-- Safer: if the part that decides the pops stops, Ujwalam itself shows your camera again within a few frames. Turning camera pops off always works. The neon glow now stays on that one camera and never on the same camera in another scene or the vertical canvas.
+- New "Spotlight on big moments": on a chat message or a kill chain, your camera pops and the game picture dims gently for a few seconds. Alerts, overlays and other cameras never dim. At most once every 2 minutes. If the studio cannot tell which layer is your game, Settings > Camera lets you pick it.
+- Three more camera looks, each with its own switch: a voice rim (the glowing edge follows your voice), a card tilt (the camera turns in like a trading card with a light sweep), and a camera takeover on the vertical canvas (on a big moment your camera grows over the game for about 3 seconds, never over counters or banners).
+- Safer: if the part that decides the pops stops or hangs, Ujwalam itself shows your camera again (within a few frames, or 5 seconds for a hang). Turning camera pops off always works. The neon glow now stays on that one camera and never on the same camera in another scene or the vertical canvas.
 
 ### Smoother streams
 

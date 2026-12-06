@@ -245,3 +245,75 @@ Grow, punch, flip, bounce, squash and slide change size and position only, no br
 - QML (studio rebuilt): Settings > Camera with the 8 effect switches 1/1. In the same file, Settings > Clips tests not
   touched here failed (Record while live: "a draft until Save"; RL5 own looks; D413 and D488 b once, then passed on a
   rerun) and the lag monitor test once; none uses a camera file. Not fixed here.
+
+## D491 c: review fixes, the approved spotlight rule, rim, tilt, takeover (2026-12-06)
+
+The studio was closed (`node tools/live-check.mjs`: off air, no studio process) before the host builds, host tests and
+the GPU measurements below.
+
+### Review fixes (independent Opus review of e84f45a6)
+
+| Finding | Fix | Test |
+|---|---|---|
+| MEDIUM: the spotlight dim jumped when a pop was extended during its shrink | The dim (and the takeover) is an accent of the pop it started on (a pop id). An extend re-anchors its fade-in at the strength it has, so it fades back in from there; a new pop starts it at 0 | host: a spotlight pop polled at RPC speed through its fade-out; a plain trigger at about 75 % of the dim extends it; poll to poll the dim moves no faster than its fades plus one frame, never reaches 0, and is back at 0.4; bright after the pop |
+| MEDIUM: test bounds too loose | The flip test's late first frame needs the trace's stall and may be late only by that stall's length. The D487 step test allows lateness only inside the stalled window (in: start..hold, out: hold..rest) and only by the frames that window did not tick; every upper bound stays | `host-campop-fx`, `host-campop` |
+| LOW: `scene.create` did not re-sync the filters | `scene_create` calls `campop_neon_sync()` | build; the other re-sync paths are tested |
+| LOW: "Camera always visible" could be refused with the rest | Applied like off in the `campop.set` catch; the studio sends it bare (`{on, alwaysVisible: true}`) | host: rejected call with `fx.enabled: ['spin']` still sets alwaysVisible, camera at base; unit: the bare form |
+| LOW: a hung overlay child still counted as a decider | The child sends `{"type":"beat"}` every 1000 ms; the host counts it dead after 5000 ms without one (`Overlay::kBeatDeadMs`); `overlay.status.beatAgeMs`; `overlay.testBeats` (test hooks) drops beats | host (real child): beats dropped, camera shown 4828 ms later at base, hidden again when beats return; unit: 3 to 5 beats in 3.6 s, about 1 s apart |
+| LOW: the game list fell back to any other video device | Only a known game: the user's pick (Settings > Camera "Game layer", `/ui/api/campop/game`), else capture layers on the game-capture role device (else capture cards) or the scene preset's game layer, plus duplicates. None: no dim, and Settings says so | unit: Meld-style project with a second camera dims nothing; role, preset and pick each found; camera never the game |
+
+### Spotlight rule (user, 2026-12-05)
+
+Every chat message and every saved kill chain is a big moment, at most once per 2 minutes. The overlay child keeps
+the same cooldown (+250 ms) so inside it a chat message is an ordinary chat-message pop. Unit test: first message =
+`campop-spotlight-chat`; next one inside the cooldown = `campop-chat-message`; a kill chain inside it pops nothing,
+after it `campop-spotlight-kill`; the takeover switch alone does the same; a refused big pop does not start the cooldown.
+
+### New effects
+
+| Effect | Host test (`host-campop-fx.test.mjs`) |
+|---|---|
+| Voice rim | the neon filter; no level: glow 1; quiet: about 0.35; a choppy voice (every 50 ms) moves it by less than 0.45 per step, always within 0.35..1; loud: above 0.9; size and place never change; 0 at rest |
+| Card tilt | a `tilt` filter added by `campop.set`, off at rest; comes in turned (yaw about -16); angles never past 16 / 4 degrees; the item never larger than its box; sways within 5 degrees in the hold; a sheen sweep one way across; flat and at base at rest |
+| V takeover | a plain pop: V camera keeps its size; a big moment: the V camera grows to more than 1.5 x, at most 90 % of the canvas, its own shape, inside the canvas, never over the info box; the H camera untouched; full by 450 ms, held about 3 s, back within 350 ms; at base after |
+
+With the built-in V scene (`registry/presets/scene-default-v.json`) the takeover box works out to 972 x 830 px at
+(108, 451), the game area under the counters and call-to-action images (same code, checked in Node).
+
+### Freeze-zoom: not built
+
+Freezing the game picture needs a GPU copy of its frame per item: about 8 MB of VRAM at 1080p and 33 MB at 4K, two
+copies with H and V. No NVENC cost. Where to zoom needs a location (the centre, or a detector: UNVERIFIED). This is
+extra VRAM on the 6 GB card that the live path shares, so it waits for the user's OK. Zoom to face: not now.
+
+### Flashes
+
+`node tools/fx-test.mjs --campop <fx> --canvas <h|v> --write` (host render, 30 fps, `wcag2-2.3.1-general+red`, a green
+camera over a light grey game layer). The extend runs put a second trigger in the effect's fade-out (4.83 to 4.86 s
+into a 5 s pop). Results in `data/effects/flash-measurements.json`.
+
+| Effect | H flashes/s | V flashes/s | Worst 1 s window | Frames each |
+|---|---|---|---|---|
+| campop-rim (choppy voice, every 150 ms) | 0 | 0 | 0 transitions | 270 |
+| campop-tilt | 0 | 0 | 0 | 270 |
+| campop-takeover (H: a plain grow) | 0 | 0 | 0 | 270 |
+| campop-neon-extend | 0 | 0 | 0 | 417 |
+| campop-spotlight-extend | 1 | 1 | 2 transitions (part of the fade up, then back down) | 417 |
+
+All under the limit of 3.
+
+### Test counts
+
+- Host (built after the last change): `host-campop-fx.test.mjs` 19/19, `host-campop.test.mjs` 8/8,
+  `host-campop-decider.test.mjs` 2/2: 29/29 in one run, no stall logged.
+- Unit: campop, effect-guards, feature-settings, flags, registry, registry-layer-effects, fx-test, overlay-child-mic,
+  overlay-child-data-dir, project-scene-preset: 126/126 (registry-layer-effects failed before this change: it took the
+  camera-pop presets' string `effect` for a layer effect; its filter now takes objects only).
+- QML (studio rebuilt): Settings > Camera with the 11 effect switches and the Game layer box: 1/1.
+- `node tools/ci.mjs --quick`: 9/9.
+
+### UNVERIFIED
+
+Every new effect on a real stream; the rim's level range on the real mic; how the tilt looks; which layers count as
+info for the takeover (the 90 % background rule; full-canvas alert pages are treated as backgrounds); 5 s as the
+heartbeat limit.

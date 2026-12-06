@@ -4457,3 +4457,44 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
   freeze and zoom, zoom to face. The circle iris and the glitch / RGB split were turned down.
 - UNVERIFIED: every effect on a real stream; whether the voice range fits the real mic; the cause of the video thread
   stalls (seen next to the open studio on the same GPU); the Cam-Pop Frame page follows only the grow motion.
+- **D491 c (2026-12-06): review fixes, the approved spotlight rule, three more effects.** Evidence:
+  `docs/evidence/2026-12-05-camera-pop.md` (D491 c section).
+  - **Spotlight rule approved by the user (2026-12-05):** a big moment is EVERY chat message (any platform; the text is
+    never read) and every kill chain the live clipper saves. The 2-minute cooldown stays. The hype chat burst
+    (10 in 10 s, PROPOSED) is gone. The overlay child keeps the same cooldown (the shortest of the switched-on
+    big-moment effects, plus 250 ms so the host's own check has passed); inside it a chat message is an ordinary
+    chat-message pop, and a kill chain pops nothing. `campop-fx-spotlight` stays ON.
+  - **Three more effects (Settings switches, ON by default, onBy D491): `campop-fx-rim`, `campop-fx-tilt`,
+    `campop-fx-takeover`.** Values are data in `guards.json rules.campop.effects` (rim, tilt, takeover) with source and
+    status (unverified).
+    - Voice rim: the neon edge whose glow follows the mic meter (the bounce's mapping, the meter level only):
+      glow x (0.35 + 0.65 x level), 120 ms up and 400 ms down. No mic level = the full neon glow. In the random pick.
+    - Card tilt: in 480 ms the camera grows while it turns in from 16 degrees yaw (4 pitch) to flat, sways 5 degrees
+      over 2.6 s while up, a 35 % white sheen band sweeps across it in 700 ms every 2.6 s, out 320 ms. A new
+      `ujw_pass` kind `tilt` (`app/host/data/effects/ujw_tilt.effect`) draws the card in perspective inside its own
+      box, so it reaches no further than the grow. In the random pick.
+    - V facecam takeover: never picked at random; the same big moments as the spotlight, at most once per 2 minutes.
+      On the V canvas only, the camera grows in 450 ms to the largest free box of its own shape (at most 90 % of the
+      canvas), holds 3 s and goes back in 350 ms, before the pop ends. Free = it covers no shown layer except the game
+      layers and full-canvas layers (90 % of the canvas or more: backgrounds, effect pages). With the built-in V scene
+      the box is 972 x 830 px at (108, 451): the game area under the counters and the call-to-action images.
+  - **Freeze-zoom: not built.** Freezing the game needs a GPU copy of its frame per item (about 8 MB of VRAM at 1080p,
+    33 MB at 4K; H and V items = 2 copies), on top of the 6 GB the live path already shares. No NVENC cost. Where to
+    zoom needs a location (the centre for shooters, or a detector, UNVERIFIED). Waits for the user's OK on the VRAM.
+    Zoom to face: not now (the user's word).
+  - **Review fixes (independent Opus review of e84f45a6):**
+    - The spotlight dim (and the takeover) belong to the pop they started on. An extend keeps them; one fading out
+      because the pop was about to end fades back in from where it is, so the dim never jumps.
+    - The flip test needs the trace's stall; the step test allows a late step only in a stalled window and only by
+      that stall's length (the upper bounds stay).
+    - `scene.create` re-syncs the camera pop filters (a new scene that holds the camera gets its neon, dim and tilt).
+    - "Camera always visible" is applied like off: the host takes it even when other fields are refused, and the
+      studio sends it bare (`{on, alwaysVisible: true}`).
+    - The overlay child sends a heartbeat every second. Without one for 5 s (N = 5000 ms, `Overlay::kBeatDeadMs`) the
+      host counts it as dead: the pop drops and the camera shows. `overlay.status` carries `beatAgeMs`.
+    - The game layers are only a known game: the layer the user picks as the game in Settings > Camera (new "Game
+      layer" box), else capture layers on the device bound to the game-capture role (else on capture cards) or the
+      scene preset's game layer, and their duplicates. No fallback to other video devices (that could dim a second
+      camera). None known: nothing dims, and Settings says so.
+  - UNVERIFIED: every new effect on a real stream; the rim's level range on the real mic; the tilt's look; which layers
+    count as info (the 90 % background rule, full-canvas alert pages); 5 s as the heartbeat limit.
