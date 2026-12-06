@@ -43,6 +43,7 @@
     { "t": 12, "event": "death", "detector": "N1", "label": "KILLCAM" },
     { "t": 31, "event": "win", "detector": "W1", "label": "VICTORY" },
     { "t": 32, "event": "mvp", "detector": "M1", "label": "MVP" },
+    { "t": 40, "event": "loss", "detector": "W1", "label": "DEFEAT" },
     { "t": 50, "event": "kill", "detector": "B1", "label": null },
     { "t": 60, "event": "death", "detector": "N2", "label": "Waiting for Revival Flight" }
   ]

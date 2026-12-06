@@ -60,14 +60,28 @@ class LiveEventsTests(unittest.TestCase):
 
     def test_disabled_event_never_sent(self):
         doc, p = shipped()
-        self.assertFalse(next(e for e in doc["events"] if e["id"] == "loss")["enabled"])
+        # the user's decision 2026-12-06 (D494): loss is on, under that name, unverified like the others
+        self.assertTrue(next(e for e in doc["events"] if e["id"] == "loss")["enabled"])
         _, got = self.run_fixture(doc, p)
+        self.assertIn((40, "loss", "unverified"), {(t, e["event"], e["status"]) for t, e in got})
+        off = json.loads(json.dumps(doc))
+        next(e for e in off["events"] if e["id"] == "loss")["enabled"] = False
+        _, got = self.run_fixture(off, p)
         self.assertNotIn("loss", {e["event"] for _, e in got})
-        doc = json.loads(json.dumps(doc))
-        for e in doc["events"]:
+        for e in off["events"]:
             e["enabled"] = e["id"] == "loss"
-        _, got = self.run_fixture(doc, p)
+        _, got = self.run_fixture(off, p)
         self.assertEqual([(t, e["event"], e.get("label")) for t, e in got], [(40, "loss", "DEFEAT")])
+
+    def test_kill_counter_restart_counts_new_kills(self):
+        """D494 review: a new scanner (size change) or match starts the kill counter again; its kills are not lost."""
+        doc, p = shipped()
+        le = lev.LiveEvents(doc, p)
+        self.assertEqual(len(le.step(1, [], ["M5", "M5", "M5"], at_ms=1000)), 3)
+        got = le.step(2, [], ["M5"], at_ms=2000)  # counter restarted with one new kill
+        self.assertEqual([e["event"] for e in got], ["kill"])
+        self.assertEqual(le.step(3, [], ["M5"], at_ms=3000), [])
+        self.assertEqual(len(le.step(4, [], ["M5", "M5"], at_ms=4000)), 1)
 
     def test_names_come_from_the_pack_file(self):
         doc, p = shipped()
@@ -165,7 +179,7 @@ class WorkerEventsAndDeferTests(unittest.TestCase):
         w.events, w.sender, w.sent_events = lev.LiveEvents(doc, p), None, []
         w.host, w.clock, w.log, logs = self.Host(), lambda: 100.0, None, []
         w.log = logs.append
-        w.out, w.stats, w.defer_saves = os.path.join(tmp, "s"), {"saves": 0, "spotted": 0, "events": 0}, False
+        w.out, w.stats, w.defer_saves = os.path.join(tmp, "s"), {"saves": 0, "spotted": 0, "events": 0, "errors": 0}, False
         return w, logs
 
     def test_events_from_rows_and_kill_counter(self):
@@ -197,6 +211,24 @@ class WorkerEventsAndDeferTests(unittest.TestCase):
             with open(os.path.join(w.out, "spotted.jsonl"), encoding="utf-8") as f:
                 self.assertEqual(json.loads(f.readline())["labels"], ["Double Kill"])
             self.assertFalse(os.path.exists(os.path.join(w.out, "saves.jsonl")))
+
+    def test_write_errors_are_logged_and_the_worker_goes_on(self):
+        """D494 review: spotted.jsonl or saves.jsonl that cannot be written (full disk, a file in the way) never stop it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            w, logs = self.worker(tmp)
+            blocker = os.path.join(tmp, "blocker")
+            with open(blocker, "w", encoding="utf-8") as f:
+                f.write("x")
+            w.out = os.path.join(blocker, "s")  # a folder under a file: makedirs raises OSError
+            act = {"reason": "quiet", "score": 4, "labels": [], "start": 70.0, "end": 95.0}
+            w.defer_saves = True
+            self.assertTrue(w._save(act)["deferred"])
+            w.defer_saves = False
+            self.assertIn("files", w._save(act))
+            self.assertEqual(w.stats["errors"], 2)
+            self.assertEqual((w.stats["spotted"], w.stats["saves"]), (0, 0))
+            self.assertTrue(any("could not write spotted.jsonl" in l for l in logs))
+            self.assertTrue(any("could not write saves.jsonl" in l for l in logs))
 
     def test_saves_wanted_reads_the_launcher_file(self):
         with tempfile.TemporaryDirectory() as tmp:

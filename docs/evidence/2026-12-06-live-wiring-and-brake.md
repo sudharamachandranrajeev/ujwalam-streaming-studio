@@ -20,10 +20,12 @@ live_worker.py tick (1 fps: frames.grab -> FrameScanner.scan -> LiveChain.step)
 
 - Event names and their detectors are data: `data/games/codm/live-events.json` (schema
   `data/games/live-events.schema.json`, checked by `tools/game-validate.mjs` and again by `live_events.check_live_events`).
-  Engine code names no event. Shipped: kill, death, medal, multikill, win, mvp, revenge (enabled); loss (disabled until
-  the user approves the name). Status of the file: proposed.
+  Engine code names no event. Shipped, all enabled: kill, death, medal, multikill, win, mvp, revenge, and loss (W1
+  DEFEAT; on by the user's decision of 2026-12-06, under the name "loss", unverified like the rest). Status of the file:
+  proposed.
 - Only enabled events leave the worker. A hit counts when the detector row signals, or when its reasons are a non-empty
-  subset of the event's `allowWhy`. Kills come from the own-kill feed list (new entries since the last frame).
+  subset of the event's `allowWhy`. Kills come from the own-kill feed list (new entries since the last frame; a counter that starts again, after a new
+  scanner or match, counts its kills from the start, D494 review).
 - Repeats: the same (event, detector, label) is held for `holdSec` (4 s); a second detector for the same event within
   `mergeSec` (2 s) is merged into the first. Memory is bounded (256 keys).
 - A bug in the event step never stops the clipper (logged as "live events skipped a frame"). A host that does not answer
@@ -75,6 +77,15 @@ host test has no overlay server): UNVERIFIED, the two halves above add to under 
 - The saves still happen when: the switch is on (the old way), kill snaps are on and allowed (they cut from those saves
   while live; read-only check of `data/posting/stories.json` and the user's story switches, posting code untouched),
   clips for streams are set to off (nothing would clip the recording), or the stream is not recorded.
+- A clipper paused while live and recorded (the D454 lag pause or the stream brake) misses kills, so that recording also
+  gets a full job after the stream (D494 review).
+- Close or crash mid-stream (D494 review): while such a stream records, `<data>/clips/pending-recording.json`
+  `{h, v, since, atMs}` names the recording (not with clips off for streams). It is removed once the job is queued at the
+  end. At the next start, on the first status: the same recording still running (a launcher restart beside the host)
+  carries on; otherwise a full job is queued from it ("ask" mode: the question), unless a job, question or job record
+  for it exists. Delete clipped recordings never deletes a recording without a finished clip job (recording-cleanup.mjs
+  rule 3), and a queued job keeps it too (rule 4).
+- The worker never exits on a write error: `spotted.jsonl` and `saves.jsonl` errors are logged and counted (D494 review).
 - Cutting, rendering, scoring, reels and the long video never ran while live; that is unchanged.
 - How it travels: `record-clips.mjs` option `liveSaves()` -> `<data>/clips/live-worker.json` `{on, saves, atMs}` ->
   `live_worker.saves_wanted()` -> `Worker.set_air()` (defers only when live and recording and not saves).
@@ -82,20 +93,25 @@ host test has no overlay server): UNVERIFIED, the two halves above add to under 
 ## 3. Stream brake
 
 `services/studio-ui/stream-brake.mjs`, values in `data/outputs/guard/stream-brake.json` (status unverified, source and
-checked date in the file). The launcher feeds it every 5 s tick while live: `outputs.status` (render lag, encoder skips,
-network drops per stream sink) and `host.status` (GPU and NVENC load, NVML; 2 s timeout, one call at a time).
+checked date in the file). The launcher feeds it every 5 s tick: `outputs.status` (render lag, encoder skips,
+network drops per stream sink) and, while live, `host.status` (GPU and NVENC load, NVML; 2 s timeout, one call at a time).
 
 | Value | Start value (UNVERIFIED) |
 |---|---|
 | Window for frame shares | 10 s, at least 300 frames |
-| Trouble: late frames / skipped frames / dropped frames | > 1 % / > 1 % / > 2 % |
+| Trouble: late frames / skipped frames | > 1 % / > 1 % |
+| Network drops (logged only, never a trigger: pausing local work cannot help the network; D494 review) | > 2 % logged once, again after < 0.5 % |
 | Trouble: GPU / NVENC load | >= 80 % / >= 75 % for 15 s |
 | Level 2 after | 20 s more trouble at level 1 |
-| Healthy (resume) | late and skipped < 0.2 %, dropped < 0.5 %, GPU < 65 %, NVENC < 60 % |
+| Healthy (resume) | late and skipped < 0.2 %, GPU < 65 %, NVENC < 60 % |
 | Step down | one level per 60 s healthy in a row |
 | Level 2 effects | at most 1 play at once, heavy effects off, budget x 0.5 |
 
 Between trouble and healthy the level holds (hysteresis). Off air: level 0 at once. No stream status for 15 s: released.
+A gap of more than two windows between samples (a stream that starts) restarts the window and the GPU/NVENC timers.
+The host is told the level by `createBrakeSender`: it starts at -1, so the first tick always sends (a host that kept
+level 2 from an earlier launcher is cleared); then on each change, and every 30 s while above 0. Stream end sends
+level 0; the studio's stop sends `{level: 0}` before the host shutdown (1 s at most). (D494 review.)
 
 Response order:
 1. Level 1: the live clipper and the face worker stop (with the D454 lag pause; clip jobs already wait for the end of
@@ -127,23 +143,24 @@ off).
 
 | Command | Result |
 |---|---|
-| `node --test tests/stream-brake.test.mjs` | 6/6 pass (baseline never brakes, levels up and down, hysteresis, load timers, per-sink drops, off air, counter reset, Settings state, load log row) |
+| `node --test tests/stream-brake.test.mjs` | 8/8 pass (baseline never brakes, levels up and down, hysteresis, load timers, drops logged only, off air, counter reset, sample gap, sender first send and release, Settings state, load log row) |
 | `node --test tests/d494-live-events-brake.test.mjs` | 4/4 pass (gameBusEvent, real feed + WebSocket client, guards brake, child ops and hop latency) |
-| `node --test tests/feature-settings.test.mjs tests/record-clips.test.mjs` | pass (new: deferred saves give a full job from the recording) |
+| `node --test tests/feature-settings.test.mjs tests/record-clips.test.mjs` | pass; record-clips 39/39 (deferred saves, a paused clipper, a crash mid-stream and a launcher restart beside a recording all give one full job from the recording; cleanup keeps it) |
 | `node --test tests/flags.test.mjs tests/studio-qml-settings.test.mjs tests/studio-ui-server.test.mjs tests/game-validate.test.mjs tests/d488-performance-options.test.mjs` | 90/90 pass |
 | `node --test tests/effect-guards.test.mjs tests/overlay-server.test.mjs tests/r1-phase1-lag-pause.test.mjs tests/d468-stream-quality.test.mjs tests/studio-ui-flags-feedback.test.mjs` | pass |
-| `python -I -m unittest discover -s tests/py -t tests/py -p "test_live_*.py"` | 48 OK (2 skipped) |
+| `python -I -m unittest discover -s tests/py -t tests/py -p "test_live_*.py"` | 50 OK (2 skipped; new: kill counter restart, write errors) |
 | `node tools/game-validate.mjs` | OK: codm 0.9.1 (with live-events.json) |
 | `node --test app/host/tests/host-api.test.mjs` (built host from the commit hook; role checks, field checks, RPC timing) | 16/16 pass |
 | Commit hook quick checks (build, lint, build-host, build-studio, validators, private scan) | 9/9 pass |
 
 ## UNVERIFIED
 
-- Every CODM detector (all unverified in the pack), and so every event; the event names are proposed (loss is off).
+- Every CODM detector (all unverified in the pack), and so every event; the event names are proposed (loss approved).
 - Every brake threshold: conservative start values, not tuned on a real stream.
 - The whole path in one piece (host write to a running overlay child) and on a real stream.
 - No effect is marked heavy yet, so level 2 only limits plays and budget until the effects agent marks them.
-- A recorded stream with deferred saves: the full clip job from the recording has not run on a real stream.
+- A recorded stream with deferred saves: the full clip job from the recording has not run on a real stream; nor has the
+  recovery after a crash mid-stream.
 
 ## Files created or changed
 

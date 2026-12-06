@@ -31,9 +31,9 @@ The changes in release 1.0.
 - The clean gameplay recording pauses while you stream (Settings > Clips), so streaming gets the encoder.
 - Every stream now writes a load log: which program used the most processor, graphics card and memory, and why frames dropped. A one-line summary shows in the stream report.
 - The checks show whether Windows GPU scheduling is on, and where to change it.
-- New stream brake: if the stream starts to stutter (late, skipped or dropped frames) or the graphics card stays too busy, Ujwalam pauses live clips and face effects first, then plays fewer overlay effects at once. It lets go step by step once the stream is smooth, writes each step in the load log, and Settings > Clips says "Paused to protect the stream" while it holds.
-- Clip work now waits for the end of the stream: while you stream and record, kill streaks are only marked, and the clips are cut from the recording afterwards. "Process clips while live" in Settings > Clips brings back the old way (off by default). Kill snaps keep their own switch.
-- Kills, deaths, medals, multi-kills, wins and MVP seen in the game are now sent to the overlays about a second after they happen, so overlay effects can react to them (only the moments the game pack turns on).
+- New stream brake: if the stream starts to stutter (late or skipped frames) or the graphics card stays too busy, Ujwalam pauses live clips and face effects first, then plays fewer overlay effects at once. It lets go step by step once the stream is smooth, writes each step in the load log, and Settings > Clips says "Paused to protect the stream" while it holds.
+- Clip work now waits for the end of the stream: while you stream and record, kill streaks are only marked, and the clips are cut from the recording afterwards. "Process clips while live" in Settings > Clips brings back the old way (off by default). Kill snaps keep their own switch. If Ujwalam closes during such a stream, the clips are made from its recording the next time it opens.
+- Kills, deaths, medals, multi-kills, wins, losses and MVP seen in the game are now sent to the overlays about a second after they happen, so overlay effects can react to them (only the moments the game pack turns on).
 
 ## 1.0.6 — 2026-12-05
 

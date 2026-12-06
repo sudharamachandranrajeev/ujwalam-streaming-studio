@@ -305,9 +305,14 @@ class Worker:
         row = {"v": 1, "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                "reason": act["reason"], "score": act["score"], "labels": act["labels"], "deferred": True,
                "startBack": round(self.clock() - act["start"], 2), "endBack": round(max(0.0, self.clock() - act["end"]), 2)}
-        os.makedirs(self.out, exist_ok=True)
-        with open(os.path.join(self.out, "spotted.jsonl"), "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(row) + "\n")
+        try:  # D494 review: a full disk or a locked file is logged; the worker goes on
+            os.makedirs(self.out, exist_ok=True)
+            with open(os.path.join(self.out, "spotted.jsonl"), "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError as e:
+            self.stats["errors"] += 1
+            self.log(f"live-clips: could not write spotted.jsonl ({type(e).__name__}); the recording still has the moment")
+            return row
         self.stats["spotted"] += 1
         self.log(f"live-clips: kill chain marked ({act['reason']}, score {act['score']:g}); cut after the stream")
         return row
@@ -329,9 +334,14 @@ class Worker:
             self.host.call("marker.add", {"source": "clip", "note": f"kill chain {act['score']:g}"})
         except cc.ClipError as e:
             self.log(f"live-clips: marker failed: {e}")
-        os.makedirs(self.out, exist_ok=True)
-        with open(os.path.join(self.out, "saves.jsonl"), "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(row) + "\n")
+        try:  # D494 review: a full disk or a locked file is logged; the worker goes on
+            os.makedirs(self.out, exist_ok=True)
+            with open(os.path.join(self.out, "saves.jsonl"), "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError as e:
+            self.stats["errors"] += 1
+            self.log(f"live-clips: could not write saves.jsonl ({type(e).__name__}); the replay files are saved")
+            return row
         self.stats["saves"] += 1
         self.log(f"live-clips: saved ({act['reason']}, score {act['score']:g}, {len(row['files'])} file(s))")
         return row

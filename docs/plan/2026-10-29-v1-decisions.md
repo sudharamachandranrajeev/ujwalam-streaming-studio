@@ -4507,19 +4507,27 @@ Evidence: `docs/evidence/2026-12-06-live-wiring-and-brake.md`.
 - **Events.** The live clipper (1 fps, no new model) sends each detector hit as its own event through the host
   (`game.event`, clips token only) to the overlay feeds (frame type `game`, both scopes), about 1 s after it is on
   screen. Event names and detectors are data (`data/games/<id>/live-events.json`, schema and validator; CODM: kill,
-  death, medal, multikill, win, mvp, revenge on; loss off until the user approves the name). Every event carries its
+  death, medal, multikill, win, mvp, revenge and loss, all on). Every event carries its
   detector's status (all CODM detectors unverified). Only enabled events are sent. Repeats are held 4 s; a second
   detector within 2 s is merged. Moments are never queued; a failing host is logged once a minute.
 - **Clip work after the stream.** New Settings > Clips switch "Process clips while live" (`process-clips-live`, OFF by
   default). Off: while a stream runs and is recorded, kill chains are only marked (no replay saves); after it a full
   clip job runs from the recording. Saves still happen with the switch on, for kill snaps that are on and allowed
   (posting untouched, read-only check), with clips for streams off, or without a recording.
+- **User decision 2026-12-06:** the `loss` event (W1 DEFEAT) is on, under the name `loss`; its status stays unverified
+  like every CODM detector.
 - **Stream brake.** `services/studio-ui/stream-brake.mjs`, values in `data/outputs/guard/stream-brake.json`
-  (unverified start values above the 2026-12-05 baseline). Level 1 on late, skipped or dropped frames or a lasting
+  (unverified start values above the 2026-12-05 baseline). Level 1 on late or skipped frames or a lasting
   GPU/NVENC load: the live clipper and face worker pause. Level 2 after 20 s more: the host's `overlay.brake` makes the
   overlay guards admit at most 1 play at once, no effect marked `heavy`, half the budget; pages get a `brake` frame.
   Down one level per 60 s healthy; off air releases at once. Every change goes to the studio log, the load log
   (`type: 'brake'` row) and Settings > Clips ("Paused to protect the stream").
+- **Review fixes (2026-12-06, independent review):** the host is told the brake level on the first tick (a level 2
+  kept from an earlier launcher clears), at stream end and at the studio's stop; network drops are logged only (pausing
+  local work cannot help them); a clipper paused while live and recorded gives a full job from the recording; a close
+  or crash mid deferred stream leaves `clips/pending-recording.json`, and the next start queues a full job from that
+  recording (cleanup never deletes a recording without a finished job); a gap in samples restarts the brake window; a
+  restarted kill counter counts its kills; write errors in the live worker are logged, never fatal.
 - The overlay effects agent consumes the `game` and `brake` frames, `Overlay::brake_level()` in the host, and marks
   heavy effects in `data/effects/guards.json`.
 - UNVERIFIED: the detectors and event names, every brake threshold, the whole path in one piece and on a

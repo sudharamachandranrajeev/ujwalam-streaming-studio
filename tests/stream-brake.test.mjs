@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createStreamBrake, loadStreamBrake, readBrakeState, STREAM_BRAKE_FILE, writeBrakeState, brakeSample } from '../services/studio-ui/stream-brake.mjs';
+import { createBrakeSender, createStreamBrake, loadStreamBrake, readBrakeState, STREAM_BRAKE_FILE, writeBrakeState, brakeSample } from '../services/studio-ui/stream-brake.mjs';
 import { createLoadLog } from '../services/studio-ui/load-log.mjs';
 
 const dirs = [];
@@ -79,11 +79,17 @@ test('hysteresis: values between trouble and healthy hold the level; GPU and NVE
   assert.deepEqual(seen, [1, 2]);
 });
 
-test('skipped and dropped frames per sink; off air releases at once; a counter reset starts the window again', () => {
-  let t = 0; const b = createStreamBrake({ cfg: CFG }); const s = stream();
+test('network drops are logged only; skipped frames per sink; off air releases at once; a counter reset starts the window again', () => {
+  let t = 0; const drops = []; const b = createStreamBrake({ cfg: CFG, onDrops: (pct, at) => drops.push([pct, at]) }); const s = stream();
   b.feed(s(), null, t); b.feed(s(), null, t += 5000);
-  const ch = b.feed(s(0, 0, 9), null, t += 5000) ?? b.feed(s(0, 0, 9), null, t += 5000); // 3 % network drops
-  assert.equal(ch.to, 1); assert.match(ch.why, /dropped frames/);
+  for (let i = 0; i < 6; i++) assert.equal(b.feed(s(0, 0, 9), null, t += 5000), null, '3 % network drops: no brake step (D494 review)');
+  assert.equal(drops.length, 1, 'logged once while they stay high');
+  assert.ok(drops[0][0] > CFG.networkDropPct);
+  for (let i = 0; i < 3; i++) b.feed(s(0, 0, 0), null, t += 5000);
+  b.feed(s(0, 0, 9), null, t += 5000); b.feed(s(0, 0, 9), null, t += 5000);
+  assert.equal(drops.length, 2, 'logged again after they fell under the resume value');
+  const ch = b.feed(s(9), null, t += 5000) ?? b.feed(s(9), null, t += 5000);
+  assert.equal(ch.to, 1); assert.match(ch.why, /late frames/);
   const off = b.feed(s(0, 0, 0, false), null, t += 5000);
   assert.deepEqual([off.from, off.to, off.why], [1, 0, 'off air']);
   // skipped frames on a fresh stream after a host restart (counters from 0 again)
@@ -94,6 +100,40 @@ test('skipped and dropped frames per sink; off air releases at once; a counter r
   assert.equal(b.reset().to, 0); assert.equal(b.reset(), null);
   // a bandwidth test reaches no viewer: not live
   assert.equal(brakeSample({ sinks: [{ id: 'tw', kind: 'stream', state: 'live', bandwidthTest: true }] }, null).live, false);
+});
+
+test('a gap in the samples (a stream that started unfed) starts the window and the load timers again', () => {
+  let t = 0; const b = createStreamBrake({ cfg: CFG }); const s = stream();
+  b.feed(s(), load(90, 30), t); b.feed(s(), load(90, 30), t += 10_000); // GPU high for 10 s
+  t += 10 * 60_000; // ten minutes with no sample
+  assert.equal(b.feed(s(), load(90, 30), t), null, 'the old GPU timer does not count');
+  assert.equal(b.feed(s(), load(90, 30), t += 10_000), null);
+  assert.equal(b.feed(s(), load(90, 30), t += 5000)?.to, 1, 'after loadSec of its own');
+  // late frames from before the gap never count either
+  const b2 = createStreamBrake({ cfg: CFG }); const s2 = stream(); let u = 0;
+  b2.feed(s2(50), null, u); u += 5 * 60_000;
+  assert.equal(b2.feed(s2(0), null, u), null);
+  assert.equal(b2.feed(s2(0), null, u += 5000), null);
+  assert.equal(b2.feed(s2(0), null, u += 5000), null);
+});
+
+test('brake sender: the first tick always tells the host (a level 2 kept from an earlier launcher clears); then only changes', async () => {
+  const calls = [];
+  const call = async (m, p) => { calls.push([m, p.level]); };
+  const b = createStreamBrake({ cfg: CFG });
+  const tx = createBrakeSender({ overlayBrake: (lv) => b.overlayBrake(lv) });
+  assert.equal(tx.sent(), -1);
+  assert.equal(await tx.send(call, 0, 1000), true, 'level 0 is sent once at start');
+  assert.equal(await tx.send(call, 0, 6000), false);
+  assert.equal(await tx.send(call, 2, 11_000), true);
+  assert.equal(await tx.send(call, 2, 16_000), false);
+  assert.equal(await tx.send(call, 2, 41_000), true, 'held levels are sent again after resendMs');
+  const failing = async () => { throw new Error('host restarting'); };
+  await assert.rejects(tx.send(failing, 0, 46_000));
+  assert.equal(tx.sent(), 2, 'a failed send is tried again');
+  await tx.release(call);
+  assert.equal(tx.sent(), 0);
+  assert.deepEqual(calls.map(([, lv]) => lv), [0, 2, 2, 0]);
 });
 
 test('Settings state file: fresh while the launcher writes it, off when old or broken', () => {

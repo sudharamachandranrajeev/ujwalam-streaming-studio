@@ -112,6 +112,9 @@ class LiveEvents:
         out = []
         mode = next((r.get("mode") for r in rows if r.get("mode")), None)
         feeds = list(kill_feeds)
+        if len(feeds) < self.kills_at:
+            # D494 review: the counter started again (a new scanner after a size change, a new match): its kills are new
+            self.kills_at = 0
         for d in feeds[self.kills_at:]:
             name = self.own.get(d)
             if name:

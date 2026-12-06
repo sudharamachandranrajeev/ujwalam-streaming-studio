@@ -131,7 +131,7 @@ import { createFaceRateSync, createLagPause, LAG_PAUSE_REASON } from './lag-paus
 import { createLogTail, createStreamQuality, STREAM_QUALITY_FLAG } from './stream-quality.mjs';
 import { createHostPriority, HOST_PRIORITY_FLAG } from './host-priority.mjs';
 import { createLoadLog } from './load-log.mjs';
-import { BRAKE_REASON, createStreamBrake, writeBrakeState } from './stream-brake.mjs';
+import { BRAKE_REASON, createBrakeSender, createStreamBrake, writeBrakeState } from './stream-brake.mjs';
 import { createStoryGate, loadStoriesConfig } from '../posting/stories.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
@@ -1311,12 +1311,14 @@ export async function main(argv = process.argv.slice(2)) {
   let updates = null; // LU5/LU7 update queue (services/supervisor/updates.mjs)
   let installChannel = null; // LU6 live install channel (services/supervisor/install-channel.mjs)
   let lagReset = null; // D454 review: ends a lag pause when the studio stops (set with the workers)
+  let brakeRelease = null; // D494 review: tells the host the stream brake is off when the studio stops (set with the workers)
   let hostLogFile = null; // D468: the running host's log file (the stream quality timeline reads its new lines)
   let qualityEnd = () => {}; // D468: writes the stream quality report when the studio stops mid-stream
   // Ask the host to exit cleanly first (it closes previews and removes its discovery file), then kill what is left.
   const stopAll = async () => {
     stopping = true;
     try { lagReset?.(); } catch { /* the workers are stopped below anyway */ }
+    try { await brakeRelease?.(); } catch { /* the host is told at the next start (the sender starts at -1) */ }
     qualityEnd(); // D468: a stream cut by closing the studio still gets its quality report
     installChannel?.close();
     for (const l of updates?.close() ?? []) console.log(`[studio] ${l}`);
@@ -1736,8 +1738,14 @@ export async function main(argv = process.argv.slice(2)) {
       // healthy stretch. Every change goes to the studio log and the open load log; Settings shows it (live/stream-brake.json).
       // host.status at most once per tick, 2 s timeout, never awaited by the tick; errors drop the load part only.
       let brake = null;
-      try { brake = createStreamBrake(); } catch (e) { console.log(`[studio] stream brake off: ${String(e?.message ?? e).slice(0, 120)}`); }
-      let brakeBusy = false; let brakeSent = 0; let brakeSentAt = 0; let brakeFedAt = null;
+      const onDrops = (pct, at) => { // network drops: logged only (D494 review), never a brake step
+        console.log(`[studio] stream: ${pct} % of frames dropped on the way to a platform (network); the brake does not act on that`);
+        try { loadLog?.note({ type: 'network-drops', pct }, at); } catch { /* the log is a record, never in the way */ }
+      };
+      try { brake = createStreamBrake({ onDrops }); } catch (e) { console.log(`[studio] stream brake off: ${String(e?.message ?? e).slice(0, 120)}`); }
+      // D494 review: starts at -1, so the first tick tells the host (a level 2 kept from an earlier launcher is cleared)
+      const brakeSender = brake ? createBrakeSender({ overlayBrake: (lv) => brake.overlayBrake(lv) }) : null;
+      let brakeBusy = false; let brakeFedAt = null;
       const brakeHost = () => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken, timeoutMs: 2000 }); };
       const brakeChanged = (ch, at) => {
         console.log(`[studio] stream brake ${ch.from} -> ${ch.to} (${ch.why})${ch.to >= 2 ? ': live clips and face effects paused, overlay effects calmed' : ch.to === 1 ? ': live clips and face effects paused to protect the stream' : ': background work starts again'}`);
@@ -1746,23 +1754,31 @@ export async function main(argv = process.argv.slice(2)) {
         if ((ch.from >= 1) !== (ch.to >= 1)) syncWorkers();
       };
       const brakeSend = async (c, at) => { // the overlay guards follow the level; a failed or stale send is tried again
-        const lv = brake.level();
-        if (lv === brakeSent && (lv === 0 || at - brakeSentAt < 30_000)) return;
-        try { await c.call('overlay.brake', brake.overlayBrake()); brakeSent = lv; brakeSentAt = at; } catch { /* overlay off or host restarting: next tick */ }
+        try { await brakeSender.send((m, p) => c.call(m, p), brake.level(), at); } catch (e) {
+          // overlay server off (UNAVAILABLE, -32004): no brake held there; level 0 counts as told. Else: next tick.
+          if (e?.code === -32004 && brake.level() === 0) await brakeSender.release(async () => {}).catch(() => {});
+        }
       };
       brakeFeed = (st, at) => {
         if (!brake || brakeBusy) return;
         const live = isLive(st);
-        if (!live && brake.level() === 0 && brakeSent === 0) return; // off air and at rest: nothing to do
+        if (!live) { // off air: no host.status; the brake lets go at once (stream end) and the host hears level 0
+          brakeFedAt = at;
+          const ch = brake.feed(st, null, at);
+          if (ch) brakeChanged(ch, at);
+          if (!brakeSender.due(0, at)) return;
+        }
         brakeBusy = true;
         void (async () => {
           let c = null; let host = null;
           try { c = brakeHost(); } catch { /* no discovery file: frames only */ }
-          if (live && c) host = await c.call('host.status').catch(() => null);
-          brakeFedAt = at;
-          const ch = brake.feed(st, host, at);
-          if (ch) brakeChanged(ch, at);
-          else if (brake.level() > 0) writeBrakeState(dataDir, brake.view(), at); // Settings: still fresh
+          if (live) {
+            if (c) host = await c.call('host.status').catch(() => null);
+            brakeFedAt = at;
+            const ch = brake.feed(st, host, at);
+            if (ch) brakeChanged(ch, at);
+            else if (brake.level() > 0) writeBrakeState(dataDir, brake.view(), at); // Settings: still fresh
+          }
           if (c) await brakeSend(c, at);
         })().catch(() => {}).finally(() => { brakeBusy = false; });
       };
@@ -1774,6 +1790,11 @@ export async function main(argv = process.argv.slice(2)) {
       };
       brakeLevel = () => brake?.level() ?? 0;
       brakeReset = () => { const ch = brake?.reset(); if (ch) { writeBrakeState(dataDir, brake.view()); console.log('[studio] stream brake released (studio stopping)'); } };
+      // D494 review: the studio is stopping: level 0 to the host (it keeps the brake for its overlay child), 1 s at most
+      brakeRelease = async () => {
+        if (!brakeSender || brakeSender.sent() === 0) return;
+        try { const c = brakeHost(); await Promise.race([brakeSender.release((m, p) => c.call(m, p)), new Promise((r) => setTimeout(r, 1000).unref())]); } catch { /* host gone: nothing holds the brake */ }
+      };
       lagFeed = (st, at) => {
         const ch = lagPause?.feed(st, at);
         if (ch === 'paused') { console.log(`[studio] stream frames late or skipped (${lagPause.view().worstPct} % over the last seconds): live clipper and face worker paused`); syncWorkers(); }

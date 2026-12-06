@@ -38,7 +38,7 @@ import { clipsFolder, readSettings, writeSettings } from './user-settings.mjs';
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, NEXT_START, ackTaskControls, clipJobTaskId, listTaskControls, pushLogEvent, removeTaskFile, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
-import { CLEANUP_FLAG, appendJobRecord, fileIdentity, runRecordingCleanup } from './recording-cleanup.mjs';
+import { CLEANUP_FLAG, appendJobRecord, fileIdentity, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
 import { ackMakeRequest, againable, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
 
 const ACTIVE = new Set(['starting', 'live', 'reconnecting', 'retrying']);
@@ -77,6 +77,21 @@ export function finishedRecording(prev, cur) {
   }
   return files.h ? files : null;
 }
+
+/** D494 review: the files of the recording running now ({ h, v }), or null (no recording, or no H path yet). */
+export function activeRecording(cur) {
+  const files = { h: null, v: null };
+  for (const s of sinksOf(cur, 'record').filter((x) => ACTIVE.has(x.state))) {
+    const c = String(canvasOf(cur, s.rung) ?? '').toUpperCase();
+    if (typeof s.path === 'string' && s.path && (c === 'H' || c === 'V') && !files[c.toLowerCase()]) files[c.toLowerCase()] = s.path;
+  }
+  return files.h ? files : null;
+}
+// D494 review: <dataDir>/clips/<this> names the recording whose kill chains were only marked (or whose clipper was
+// paused) while live: { h, v, since, atMs }. Removed once its clip job is queued; at the next start a marker left by a
+// close or crash mid-stream queues a full job from that recording (unless it is still recording, or a job record
+// exists). Recording cleanup never deletes a recording without a finished clip job (recording-cleanup.mjs rule 3).
+export const PENDING_RECORDING_FILE = 'pending-recording.json';
 
 // What to do when the clip maker cannot run. Builds since 2026-11-19 carry their own Python (runtime\python, with the
 // clip and face packages and the OCR models), so this only shows for a damaged install or an older build.
@@ -496,6 +511,19 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   let watchSince = null; let watching = false; let watchEnded = false; let savesNow = 0;
   let savesOn = null; let recDeferred = false; // D494: the last "saves" written; this recording had a deferred stretch
   const savesWanted = () => { try { return liveSaves() !== false; } catch { return true; } };
+  // D494 review: the pending-recording marker (PENDING_RECORDING_FILE); bootPending: the one found at start, settled on
+  // the first status (still recording it: carried on; else a full job from it).
+  const pendingFile = path.join(stateDir, PENDING_RECORDING_FILE);
+  let pendingWritten = false;
+  let bootPending = (() => {
+    try {
+      const j = JSON.parse(readFileSync(pendingFile, 'utf8'));
+      const abs = (p) => typeof p === 'string' && p.length < 1024 && path.isAbsolute(p);
+      return abs(j?.h) && (j.v === null || j.v === undefined || abs(j.v)) ? { h: j.h, v: j.v ?? null, since: typeof j.since === 'string' ? j.since : null } : null;
+    } catch { return null; }
+  })();
+  const dropPending = () => { pendingWritten = false; try { rmSync(pendingFile, { force: true }); } catch { /* next finish or start */ } };
+  const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
   // A run cut short by closing Ujwalam (or queued, or still to be answered) comes back at the next start.
   const stoppedAtClose = []; // stopped by the user just before the close: their tasks say so below
@@ -1008,6 +1036,24 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       statusAt = Number.isFinite(atMs) ? atMs : null;
       const live = isLive(status); const rec = isRecording(status);
       liveNow = live; recNow = rec; airNow = outputsOnAir(status);
+      // D494 review: a marker from the last session is settled on the first status: the same recording still running
+      // (the launcher restarted beside a running host) carries on as deferred; otherwise its clips come now.
+      if (bootPending) {
+        const bp = bootPending; bootPending = null;
+        if (rec && samePath(activeRecording(status)?.h, bp.h)) {
+          const since = Date.parse(bp.since ?? '');
+          recStart = Number.isFinite(since) ? since : t; recSawLive = true; recDeferred = true; pendingWritten = true;
+        } else {
+          const known = queue.some((j) => samePath(j.h, bp.h)) || asks.some((a) => samePath(a.h, bp.h)) || readJobRecords(dataDir).some((r) => samePath(r.h, bp.h));
+          if (!known && existsSync(bp.h) && s.clips.live !== 'off') {
+            const name = path.basename(bp.h).replace(/\.[^.]+$/, '');
+            const job = { type: 'full', kind: 'live', h: bp.h, v: bp.v && existsSync(bp.v) ? bp.v : null, ...(bp.since ? { since: bp.since } : {}), until: iso(t), name, minutes: null };
+            if (s.clips.live === 'ask') { asks.push({ ...job, id: `${name}-${t}` }); log(`clips: the last stream ${name} ended while Ujwalam was closed; asking whether to make clips`); }
+            else add({ ...job, resumed: true }, `the last stream ${name} ended while Ujwalam was closed; making clips from its recording`);
+          }
+          dropPending();
+        }
+      }
       if (rec && recStart === null) { recStart = t; recSawLive = false; recDeferred = false; }
       if (rec && live) recSawLive = true;
       if (live && liveStart === null) { liveStart = t; liveHadRecording = false; }
@@ -1016,6 +1062,15 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       // the saves, or clips are off for streams (then nothing would make clips from the recording: the old way stays).
       const saves = savesWanted() || s.clips.live === 'off';
       if (live && rec && !saves) recDeferred = true;
+      // D494 review: a clipper paused while live and recorded (lag pause or stream brake) misses kills: the recording
+      // gives the clips after the stream too.
+      if (live && rec && lcState()?.state === 'paused') recDeferred = true;
+      if (rec && recDeferred && !pendingWritten && s.clips.live !== 'off') {
+        const a = activeRecording(status);
+        if (a) {
+          try { mkdirSync(stateDir, { recursive: true }); writeFileSync(pendingFile, JSON.stringify({ h: a.h, v: a.v, since: iso(recStart ?? t), atMs: t })); pendingWritten = true; } catch { /* next tick */ }
+        }
+      }
       setWorker((live && s.clips.live === 'while') || (rec && !live && s.clips.recording === 'while'), saves);
       // The clipper acts while asked (setWorker) or while its flag is on; it is "watching" only during a stream or
       // recording (that is when moments can be kept).
@@ -1038,6 +1093,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         else if (mode === 'while') add({ ...job, type: 'review' }, `${kind} ${name} finished; editing the moments found into clips`);
         else if (mode === 'ask') { asks.push({ ...job, type: 'full', id: `${name}-${t}` }); log(`clips: ${kind} ${name} finished; asking whether to make clips`); }
         recStart = null; recSawLive = false; recDeferred = false;
+        dropPending(); // D494 review: its job is queued (or asked, or clips are off for it)
         write();
       }
       if (!live && liveStart !== null) {

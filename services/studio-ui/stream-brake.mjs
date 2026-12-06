@@ -9,8 +9,13 @@
 // and comes down one level at a time after stepDownSec healthy in a row (hysteresis: between the trouble and the
 // healthy values nothing changes). Off air: level 0 at once.
 //
-// createStreamBrake({ cfg?, now? }) -> { feed(outputs, host, at?) -> null | { from, to, why }, level(), view(), reset() }
+// Network drops (frames the platform never got) are logged only (onDrops): pausing local work cannot help them.
+//
+// createStreamBrake({ cfg?, now?, onDrops? }) -> { feed(outputs, host, at?) -> null | { from, to, why }, level(), view(), reset() }
 //   outputs: the host's outputs.status; host: host.status or null (no load reading: frames only).
+//   onDrops(pct, at): once each time the network drop share passes networkDropPct (again after it fell under the resume value).
+// createBrakeSender({ overlayBrake, resendMs? }): what the host's overlay.brake was last told (D494 review: -1 at start,
+//   so the first tick always sends; a host that kept level 2 from an earlier launcher is set right).
 // Values: data/outputs/guard/stream-brake.json (with source and status), never in this file. Pure apart from reading it.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -89,11 +94,12 @@ export function readBrakeState(dataDir, at = Date.now()) {
   } catch { return { level: 0, since: null, why: null }; }
 }
 
-export function createStreamBrake({ cfg = loadStreamBrake(), now = Date.now } = {}) {
+export function createStreamBrake({ cfg = loadStreamBrake(), now = Date.now, onDrops = null } = {}) {
   const hist = []; // [{ at, s }]
   let level = 0; let since = null; let why = null;
   let troubleFrom = null; let healthyFrom = null; let gpuHighFrom = null; let nvencHighFrom = null;
   let last = null; // the last judged values, for view()
+  let dropsHigh = false; // network drops over networkDropPct (logged once until they fall under resumeNetworkDropPct)
   const set = (to, at, reason) => {
     const from = level;
     level = to; since = to ? (from ? since : at) : null; why = to ? reason : null;
@@ -106,11 +112,13 @@ export function createStreamBrake({ cfg = loadStreamBrake(), now = Date.now } = 
     feed(outputs, host, at = now()) {
       const s = brakeSample(outputs, host);
       if (!s.live) {
-        hist.length = 0; gpuHighFrom = nvencHighFrom = null; last = null;
+        hist.length = 0; gpuHighFrom = nvencHighFrom = null; last = null; dropsHigh = false;
         return level ? set(0, at, 'off air') : null;
       }
-      // a restarted host or a new start resets the counters: start the window again
-      if (hist.length && s.render[1] < hist[hist.length - 1].s.render[1]) hist.length = 0;
+      // a restarted host, a new start or a gap in the samples (a stream that started while nothing fed the brake, D494
+      // review): start the window and the load timers again
+      const prevAt = hist.length ? hist[hist.length - 1].at : null;
+      if (hist.length && (s.render[1] < hist[hist.length - 1].s.render[1] || at - prevAt > cfg.windowSec * 2000)) { hist.length = 0; gpuHighFrom = nvencHighFrom = null; }
       hist.push({ at, s });
       while (hist.length > 1 && at - hist[1].at >= cfg.windowSec * 1000) hist.shift();
       const first = hist[0];
@@ -122,13 +130,14 @@ export function createStreamBrake({ cfg = loadStreamBrake(), now = Date.now } = 
       const bad = [];
       if (sh.renderLagPct !== null && sh.renderLagPct > cfg.renderLagPct) bad.push(`late frames ${r2(sh.renderLagPct)}%`);
       if (sh.encoderSkipPct !== null && sh.encoderSkipPct > cfg.encoderSkipPct) bad.push(`skipped frames ${r2(sh.encoderSkipPct)}%`);
-      if (sh.networkDropPct !== null && sh.networkDropPct > cfg.networkDropPct) bad.push(`dropped frames ${r2(sh.networkDropPct)}%`);
+      // network drops: logged only (D494 review: the brake pauses local work, which cannot help the network)
+      if (sh.networkDropPct !== null && sh.networkDropPct > cfg.networkDropPct && !dropsHigh) { dropsHigh = true; try { onDrops?.(r2(sh.networkDropPct), at); } catch { /* a log, never in the way */ } }
+      else if (sh.networkDropPct !== null && sh.networkDropPct < cfg.resumeNetworkDropPct) dropsHigh = false;
       if (gpuHighFrom !== null && at - gpuHighFrom >= cfg.loadSec * 1000) bad.push(`gpu ${Math.round(s.gpu)}%`);
       if (nvencHighFrom !== null && at - nvencHighFrom >= cfg.loadSec * 1000) bad.push(`nvenc ${Math.round(s.nvenc)}%`);
       const healthy = !bad.length
         && (sh.renderLagPct === null || sh.renderLagPct < cfg.resumeRenderLagPct)
         && (sh.encoderSkipPct === null || sh.encoderSkipPct < cfg.resumeEncoderSkipPct)
-        && (sh.networkDropPct === null || sh.networkDropPct < cfg.resumeNetworkDropPct)
         && (s.gpu === null || s.gpu < cfg.resumeGpuPct) && (s.nvenc === null || s.nvenc < cfg.resumeNvencPct);
       if (bad.length) {
         healthyFrom = null;
@@ -153,4 +162,23 @@ export function createStreamBrake({ cfg = loadStreamBrake(), now = Date.now } = 
     reset: () => (level ? set(0, now(), 'reset') : null),
   };
   return self;
+}
+
+export function createBrakeSender({ overlayBrake, resendMs = 30_000 }) {
+  let sent = -1; let sentAt = 0;
+  const due = (level, at) => !(level === sent && (level === 0 || at - sentAt < resendMs));
+  return {
+    /** -1 until the host took a level from this launcher. */
+    sent: () => sent,
+    due,
+    /** Sends when due (a change, a first send, or level > 0 again after resendMs); a failed call is tried next time. */
+    async send(call, level, at) {
+      if (!due(level, at)) return false;
+      await call('overlay.brake', overlayBrake(level));
+      sent = level; sentAt = at;
+      return true;
+    },
+    /** The studio is stopping: level 0 to the host (it keeps a brake line for its overlay child). */
+    async release(call) { await call('overlay.brake', { level: 0 }); sent = 0; },
+  };
 }
