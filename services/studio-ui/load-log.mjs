@@ -208,6 +208,9 @@ export function createLoadLog({ dataDir, call, cfg = loadLoadLog(), keepDays = l
       return last;
     },
     end(at = now()) { return finish(at); },
+    /** D494: one action line (the stream brake: { type: 'brake', from, to, why, ... }) in the open log; false when no
+     *  log is open (off air, or before the first sample). Numbers and plain words only. */
+    note(o, at = now()) { if (!s) return false; line({ ...o, at }); return true; },
     async tick(outputs, at = now()) {
       if (busy) return null;
       let on;

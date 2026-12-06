@@ -7,8 +7,9 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, isLive, jobStages, liveClipperTask, longNotMade, parsePace, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, liveClipperTask, longNotMade, parsePace, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
+import { cleanupPlan } from '../services/studio-ui/recording-cleanup.mjs';
 
 const RUNGS = [{ id: 'rec-h', canvas: 'H' }, { id: 'rec-v', canvas: 'V' }];
 const st = (state, { stream = 'stopped', h = 'C:/r/practice-h-1.mkv', v = 'C:/r/practice-v-1.mkv' } = {}) => ({
@@ -268,6 +269,98 @@ test('while: the moment watcher is on only while recording or live; the moments 
     rc.feed({ ...noRec, sinks: [{ ...noRec.sinks[0], state: 'stopped' }] });
     assert.equal(s.spawned.length, 2);
     assert.match(s.spawned[1].argv.at(-1), /live-\d{8}-\d{6}$/);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D494: with no live feature needing saves, a recorded stream (clips while live) gets a full job from the recording after it', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'off', live: 'while' } });
+    let saves = false;
+    const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => saves });
+    rc.feed(s.S('live', { stream: 'live' }));
+    assert.deepEqual([s.worker().on, s.worker().saves], [true, false], 'the worker is told to mark only');
+    assert.equal(s.spawned.length, 0, 'nothing heavy while live');
+    s.advance(60000); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1);
+    assert.ok(s.spawned[0].argv.includes('--detect'), 'a full job over the recording');
+    assert.ok(!s.spawned[0].argv.includes('live-review'));
+    assert.equal(s.worker().saves, false, 'the field is written also when the worker is off');
+    s.spawned[0].c.emit('exit', 0);
+    // "Process clips while live" (or kill snaps) on: the old way, saves while live and a review job after
+    saves = true;
+    rc.feed(s.S('stopped'));
+    assert.equal(s.worker().saves, true, 'a changed value is written even while the worker is off');
+    rc.feed(s.S('live', { stream: 'live' }));
+    s.advance(60000); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1, 'no saves were made: a review job has nothing to edit (as before)');
+    assert.match(s.lines.at(-2), /editing the moments found into clips/, 'review of the live saves as before');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D494 review: a clipper paused while live and recorded (lag pause or stream brake) gives a full job from the recording', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'off', live: 'while' } });
+    let lc = { state: 'running', flagOn: true };
+    const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => true, liveClipper: () => lc });
+    rc.feed(s.S('live', { stream: 'live' }));
+    assert.equal(existsSync(path.join(s.dataDir, 'clips', PENDING_RECORDING_FILE)), false, 'saves on, clipper running: nothing pending');
+    lc = { state: 'paused', flagOn: true }; // the brake paused it: kills in this stretch are not saved
+    s.advance(5000); rc.feed(s.S('live', { stream: 'live' }));
+    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', PENDING_RECORDING_FILE), 'utf8')).h, s.h);
+    lc = { state: 'running', flagOn: true };
+    s.advance(60000); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1);
+    assert.ok(s.spawned[0].argv.includes('--detect'), 'a full job over the recording, not a review of the saves');
+    assert.equal(existsSync(path.join(s.dataDir, 'clips', PENDING_RECORDING_FILE)), false, 'settled once the job is queued');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D494 review: a close or crash mid deferred stream: the next start makes clips from that recording; cleanup keeps it', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'off', live: 'while' } });
+    const first = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => false });
+    first.feed(s.S('live', { stream: 'live' }));
+    assert.ok(existsSync(path.join(s.dataDir, 'clips', PENDING_RECORDING_FILE)));
+    // the studio closes mid-stream (no stop seen); the recording ends without it
+    s.advance(60000);
+    const next = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => false });
+    next.feed(s.S('stopped'));
+    assert.match(s.lines.find((l) => /ended while Ujwalam was closed/.test(l)) ?? '', /making clips from its recording/);
+    assert.equal(s.spawned.length, 1);
+    assert.ok(s.spawned[0].argv.includes('--detect'), 'a full job');
+    assert.equal(existsSync(path.join(s.dataDir, 'clips', PENDING_RECORDING_FILE)), false);
+    // Delete clipped recordings: no finished job for it, and its job pending: never in the delete plan
+    assert.ok(!cleanupPlan({ dataDir: s.dataDir, state: next.state() }).some((p) => p.h === s.h && p.reason === null));
+    // a third start makes no second job (the marker is gone)
+    s.spawned[0].c.emit('exit', 1); await tick();
+    const third = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => false });
+    third.feed(s.S('stopped'));
+    assert.equal(s.lines.filter((l) => /ended while Ujwalam was closed/.test(l)).length, 1);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D494 review: a launcher restart beside a running recording carries the deferred stream on; clips off leaves no marker', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'off', live: 'while' } });
+    const first = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => false });
+    first.feed(s.S('live', { stream: 'live' }));
+    const next = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => false });
+    s.advance(5000); next.feed(s.S('live', { stream: 'live' }));
+    assert.equal(s.spawned.length, 0, 'still recording: no job yet');
+    assert.ok(existsSync(path.join(s.dataDir, 'clips', PENDING_RECORDING_FILE)), 'the marker stays');
+    s.advance(60000); next.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1);
+    assert.ok(s.spawned[0].argv.includes('--detect'));
+    assert.equal(s.lines.filter((l) => /ended while Ujwalam was closed/.test(l)).length, 0);
+    s.spawned[0].c.emit('exit', 0); await tick();
+    // clips off for streams: no marker (nothing would make clips from the recording)
+    writeSettings(s.dataDir, { clips: { recording: 'off', live: 'off' } });
+    next.feed(s.S('live', { stream: 'live' }));
+    assert.equal(existsSync(path.join(s.dataDir, 'clips', PENDING_RECORDING_FILE)), false);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 

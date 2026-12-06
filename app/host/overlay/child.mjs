@@ -25,6 +25,13 @@
 //                                                           Fire-and-forget like "mic"; malformed parts are dropped.
 //     {"op":"hype","kind":"kill"}                       -> D491 b: rule.onHype(kind) (the spotlight: the live clipper saved
 //                                                           a kill chain). Fire-and-forget like "mic".
+//     {"op":"game","event":"kill","detector":"M5","status":"unverified","atMs":n,"seq":n,"label"?,"mode"?,"tier"?}
+//                                                        -> D494: server.gameEvent(m): feed frame type 'game' (a live
+//                                                           gameplay event from the live clipper; host game.event).
+//                                                           Fire-and-forget; the delay from the frame grab is counted.
+//     {"op":"brake","level":0..2,"maxActive"?,"budgetFactor"?,"reason"?}
+//                                                        -> D494: server.setBrake(m): the effect guards calm down at
+//                                                           level 2; feed frame type 'brake'. Fire-and-forget.
 //   stdin closed (host gone or stopping) -> the servers stop and the process exits 0.
 // No new port: only the parent can fire effects. Logs go to stderr (the host copies them, truncated, to its log).
 //   node app/host/overlay/child.mjs --root <legacy dir> [--port 0] [--feed-port 0] [--events-url http://127.0.0.1:<p>/events]
@@ -129,6 +136,30 @@ function onMic(m) {
   }
   try { server.rule?.onMicLevel(level); } catch (e) { warn(`mic: ${e?.message ?? e}`); }
 }
+// D494: live gameplay events (counts and the delay from the frame grab to the feed; no labels kept) and the brake.
+const game = { received: 0, sent: 0, refused: 0, delays: [] };
+function onGame(m) {
+  game.received++;
+  const d = server.gameEvent(m);
+  if (!d) { game.refused++; return; }
+  game.sent++;
+  game.delays.push(Date.now() - d.atMs);
+  if (game.delays.length > 200) game.delays.shift();
+}
+function gameStats() {
+  const s = [...game.delays].sort((a, b) => a - b);
+  const q = (p) => (s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : null);
+  return { received: game.received, sent: game.sent, refused: game.refused, delayMs: { p50: q(0.5), p95: q(0.95), max: s.length ? s[s.length - 1] : null } };
+}
+let brake = { level: 0 };
+function onBrake(m) {
+  try {
+    const b = { level: m.level };
+    for (const k of ['maxActive', 'budgetFactor']) if (m[k] !== undefined) b[k] = m[k];
+    brake = server.setBrake(b);
+    warn(`brake level ${brake.level}${typeof m.reason === 'string' ? ` (${m.reason.slice(0, 64)})` : ''}`);
+  } catch (e) { warn(`brake: ${e?.message ?? e}`); }
+}
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   let m;
@@ -137,13 +168,15 @@ rl.on('line', (line) => {
   if (m.op === 'mic') { onMic(m); return; } // fire-and-forget: never a reply
   if (m.op === 'campop') { try { server.setCamPopInfo(m); } catch (e) { warn(`campop: ${e?.message ?? e}`); } return; } // D487, no reply
   if (m.op === 'hype') { if (m.kind === 'kill') { try { server.rule?.onHype('kill'); } catch (e) { warn(`campop: ${e?.message ?? e}`); } } return; } // D491 b, no reply
+  if (m.op === 'game') { try { onGame(m); } catch (e) { warn(`game: ${e?.message ?? e}`); } return; } // D494, no reply
+  if (m.op === 'brake') { onBrake(m); return; } // D494, no reply
   if (!Number.isInteger(m.id)) return;
   try {
     if (m.op === 'effect') {
       const meta = isPlain(m.meta) ? m.meta : {};
       out({ type: 'reply', id: m.id, ok: true, result: server.fireEffect(m.name, meta) });
     } else if (m.op === 'stats') {
-      out({ type: 'reply', id: m.id, ok: true, result: { ...server.bridge.stats(), campop: server.rule ? server.rule.stats() : null, data: dataStatus(), guards: guardsSummary() } });
+      out({ type: 'reply', id: m.id, ok: true, result: { ...server.bridge.stats(), campop: server.rule ? server.rule.stats() : null, data: dataStatus(), guards: guardsSummary(), game: gameStats(), brake } });
     } else {
       out({ type: 'reply', id: m.id, ok: false, error: 'unknown op' });
     }

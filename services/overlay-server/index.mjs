@@ -11,16 +11,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFeedServer, createOverlayBridge } from './bridge.mjs';
 import { createCamPopRule } from './campop-rule.mjs';
-import { createEffectGuards, loadFlashMeasurements, loadGuardConfig } from './guards.mjs';
+import { createEffectGuards, loadFlashMeasurements, loadGuardConfig, validateBrake } from './guards.mjs';
 import { createStaticServer } from './static.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
 
-export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, maskChatText, MODES } from './bridge.mjs';
+export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
 export { createRemoteBus, readLiveState } from './event-source.mjs';
-export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig } from './guards.mjs';
+export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig, validateBrake, BRAKE_DEFAULT } from './guards.mjs';
 export { createCamPopRule, TRIGGER_KINDS } from './campop-rule.mjs';
 
 export const DEFAULT_GUARDS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'effects', 'guards.json');
@@ -236,6 +236,16 @@ export function createOverlayServer(opts) {
     fireEffect(name, meta = {}) {
       if (camPopFire && name === guards.config.rules.campop.effect) return camPopFire({ name, source: typeof meta.source === 'string' ? meta.source.slice(0, 40) : 'manual' });
       return bridge.publishEffect(name, meta);
+    },
+    /** D494: a live gameplay event (host game.event, op "game" on the child) to the feeds as frame type 'game'.
+     *  Returns the frame data, or null when a field is wrong (bridge.gameBusEvent). */
+    gameEvent(ev) { return bridge.publishGame(ev); },
+    /** D494: the stream brake (host overlay.brake, op "brake" on the child): the effect guards calm down at level 2
+     *  and the feeds get frame type 'brake' { level }. Throws RangeError on a bad brake. */
+    setBrake(b) {
+      const v = guards ? guards.setBrake(b) : validateBrake(b);
+      bridge.publishBrake(v.level);
+      return v;
     },
     get staticPort() { return stat.port; },
     get feedPort() { return feed.port; },

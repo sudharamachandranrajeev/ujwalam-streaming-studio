@@ -20,6 +20,31 @@ export const PACK_FILES = {
   capturePlan: ['capture-plan.json', 'capture-plan.schema.json'],
   matchReels: ['match-reels.json', 'match-reels.schema.json'],
 };
+// D494: pack files a game may have. Checked against their schema when present (the schema itself is needed only
+// then), then cross-checked against detectors.json.
+export const OPTIONAL_PACK_FILES = {
+  liveEvents: ['live-events.json', 'live-events.schema.json'],
+};
+
+/** D494 live-events.json against detectors.json: every detector exists, labels are texts that detector can read
+ *  (its patterns, or medal texts for the medal catalogue detector), the game id matches, event ids are unique. */
+export function checkLiveEvents(le, detectors, events, gameId) {
+  const errs = [];
+  if (le.game !== gameId) errs.push(`game "${le.game}" does not match game.json id "${gameId}"`);
+  for (const x of dupes(le.events.map((e) => e.id))) errs.push(`duplicate event id "${x}"`);
+  const dets = new Map(detectors.detectors.map((d) => [d.id, d]));
+  const catalogue = (d) => events.catalogues.find((c) => c.id === d.catalogue)?.events.map((e) => e.text) ?? [];
+  for (const ev of le.events) {
+    for (const s of ev.sources) {
+      const d = dets.get(s.detector);
+      if (!d) { errs.push(`event ${ev.id}: unknown detector ${s.detector}`); continue; }
+      if (s.ownKill && s.labels) errs.push(`event ${ev.id}: ${s.detector} ownKill takes no labels (one event per own kill line)`);
+      const known = [...(d.patterns ?? []), ...(d.catalogue ? catalogue(d) : [])];
+      for (const l of s.labels ?? []) if (!known.includes(l)) errs.push(`event ${ev.id}: label "${l}" is not a text ${s.detector} reads`);
+    }
+  }
+  return errs;
+}
 
 // Screen kinds on which no detector runs (also enforced by screens.schema.json).
 const EXCLUDED_KINDS = new Set(['menu', 'overlay', 'signal_loss']);
@@ -299,6 +324,18 @@ export function validateGames(gamesRoot, repoRoot = process.cwd()) {
     }
     if (!ok) continue; // cross-file checks need schema-valid files
     const found = checkPack(id, p, rel, repoRoot);
+    for (const [k, [file, schemaFile]] of Object.entries(OPTIONAL_PACK_FILES)) {
+      const f = path.join(dir, file);
+      if (!existsSync(f)) continue;
+      const doc = readJson(f, errors, rel(file));
+      if (doc === undefined) continue;
+      const sf = path.join(gamesRoot, schemaFile);
+      if (!existsSync(sf)) { found.push({ file: relRoot(sf), message: 'schema file missing' }); continue; }
+      let v;
+      try { v = ajv.getSchema(JSON.parse(readFileSync(sf, 'utf8')).$id) ?? ajv.compile(JSON.parse(readFileSync(sf, 'utf8'))); } catch (e) { found.push({ file: relRoot(sf), message: `schema does not compile: ${e.message}` }); continue; }
+      if (!v(doc)) { for (const e of v.errors) found.push({ file: rel(file), message: `schema: ${e.instancePath || '/'} ${e.message}` }); continue; }
+      if (k === 'liveEvents') for (const m of checkLiveEvents(doc, p.detectors, p.events, p.game.id)) found.push({ file: rel(file), message: m });
+    }
     errors.push(...found);
     if (!found.length) packs.push({ id, version: p.detectors.version });
   }

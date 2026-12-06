@@ -29,7 +29,9 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // D489 voice callouts (Settings > Chat > Voice callouts)
   'voice-callout', 'voice-callout-dictation',
   // D488 d: host priority while live or recording (Settings > Stream)
-  'host-priority-live'];
+  'host-priority-live',
+  // D494: heavy clip work after the stream unless this is on (Settings > Clips)
+  'process-clips-live'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

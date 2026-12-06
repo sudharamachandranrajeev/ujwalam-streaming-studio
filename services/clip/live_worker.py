@@ -21,6 +21,14 @@ LL1 + LL3 (D340, learning_capture.py): the hits and OCR texts of each OCR'd fram
 (gitignored, scan-blocked, 5 GB cap). A writer thread behind a small queue does the writing; a full queue or a
 failed write drops the item and logs it. No model and no GPU work is added.
 
+D494 live gameplay events: every sampled frame's hits also go through live_events.LiveEvents (rules and event names
+from the pack's live-events.json); each event goes to the host (game.event) from a sender thread, so the overlays get
+kills, deaths, medals and the rest about 1-2 s after the moment instead of only the kill chain 12-15 s late. Same 1 fps
+scan, no new model. D494 heavy clip work after the stream: while a stream is live and also recorded, a closed kill
+chain is only marked (marker.add, spotted.jsonl) and the replay is not saved, unless the launcher's live-worker.json
+says a live feature needs the saves ("saves": true: the "Process clips while live" switch, or kill snaps). The clips
+are then cut from the recording after the stream.
+
   live_worker.py --layer <game layer id> [--data-dir DIR] [--game codm] [--once FILE.bmp]
 """
 
@@ -44,6 +52,7 @@ import detector_pass as dp  # noqa: E402
 import g1_scan  # noqa: E402
 import game_pack  # noqa: E402
 import learning_capture as lcap  # noqa: E402
+import live_events as lev  # noqa: E402
 import reel_length as rl  # noqa: E402
 from live_chain import LiveChain  # noqa: E402
 
@@ -102,6 +111,29 @@ def streaming(host):
     if not isinstance(s, dict) or not isinstance(s.get("live"), bool):
         return None
     return s["live"]
+
+
+def air_state(host):
+    """D494: (streaming, recording) from host.status, or None when unknown (no answer or a bad answer)."""
+    try:
+        s = host.call("host.status")
+    except cc.ClipError:
+        return None
+    if not isinstance(s, dict) or not isinstance(s.get("live"), bool):
+        return None
+    return s["live"], s.get("recording") is True
+
+
+def saves_wanted(data_dir):
+    """D494: True when the launcher says the replay saves are needed while live (live-worker.json "saves": the
+    "Process clips while live" switch, or kill snaps). A file without the field (an older launcher) or none at all:
+    True, the old behaviour."""
+    try:
+        j = cc.load_json(os.path.join(data_dir, cc.WORKER_FILE)) if data_dir else None
+    except (OSError, cc.ClipError):
+        return True
+    v = j.get("saves") if isinstance(j, dict) else None
+    return v if isinstance(v, bool) else True
 
 
 def wanted(data_dir, host):
@@ -165,8 +197,18 @@ class Worker:
         self.ocr_gpu = self.gpu  # D470: DirectML now; off while streaming when live-clips.json ocrWhileLive is "cpu"
         self.session = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.out = os.path.join(a.data_dir, "live-clips", self.session)
-        self.stats = {"frames": 0, "saves": 0, "errors": 0}
+        self.stats = {"frames": 0, "saves": 0, "errors": 0, "spotted": 0, "events": 0}
         self.capture = None  # LL1 + LL3 (D340): start_capture(); None in --once checks and in tests
+        # D494: live gameplay events (None when the pack has no live-events.json or it is broken: clipping goes on)
+        try:
+            doc = lev.load_live_events(game_pack.pack_dir(dp.pack_path(st)), pack)
+            self.events = lev.LiveEvents(doc, pack) if doc else None
+        except (OSError, ValueError, KeyError) as e:
+            self.events = None
+            log(f"live-clips: live events off ({type(e).__name__}: {str(e)[:120]})")
+        self.sender = None  # EventSender (main); events then go to self.sent_events (tests, --once)
+        self.sent_events = []
+        self.defer_saves = False  # D494: streaming + recording + no live feature needs the saves
 
     def start_capture(self):
         """Evidence and review items of this session into the local learning store (<data>/learning-store/
@@ -211,18 +253,73 @@ class Worker:
     def tick(self, img=None):
         """One sample: grab (unless img is given), scan, chain; returns the save row or None."""
         t = self.clock()
+        at_ms = int(time.time() * 1000)  # D494: the wall time of the grab, carried by each event (latency)
         if img is None:
             r = self.host.call("frames.grab", {"layer": self.a.layer})
             img = read_bmp(r["path"])
         scanner = self._scanner_for(img)
         rows = scanner.scan(t, img)
         self.stats["frames"] += 1
+        self._events(t, rows, scanner, at_ms)
         if self.capture is not None:  # queued for the writer thread; never waits, never raises
             self.capture.frame(t, img, rows, scanner.boxes, scanner.mode, scanner.fresh)
         act = self.chain.step(t, rows)
         return self._save(act) if act else None
 
+    def _events(self, t, rows, scanner, at_ms):
+        """D494: this frame's hits as overlay events (sender thread; never waits, never stops the clipping)."""
+        if getattr(self, "events", None) is None:
+            return
+        try:
+            kills = getattr(getattr(scanner, "kills", None), "feeds", ())
+            for ev in self.events.step(t, rows, kills, at_ms):
+                self.stats["events"] += 1
+                if self.sender is not None:
+                    self.sender.send(ev)
+                else:
+                    self.sent_events.append(ev)
+        except Exception as e:  # noqa: BLE001 - an event bug must never stop the live clipper
+            self.log(f"live-clips: live events skipped a frame ({type(e).__name__})")
+
+    def set_air(self, state, saves_ok=True):
+        """D494: state = air_state() result. While a stream is live and recorded and no live feature needs the saves
+        (saves_ok False), closed kill chains are only marked; the recording gives the clips after the stream. A stream
+        without a recording keeps saving (nothing else could make its clips). Unknown state keeps the last choice."""
+        if state is None:
+            return getattr(self, "defer_saves", False)
+        live, recording = state
+        want = bool(live and recording and not saves_ok)
+        if want != getattr(self, "defer_saves", False):
+            self.defer_saves = want
+            self.log("live-clips: " + ("kill chains are marked now; clips are cut from the recording after the stream"
+                                       if want else "kill chains are saved from the replay buffer"))
+        return want
+
+    def _spot(self, act):
+        """D494: a closed kill chain while saves wait: the marker (timeline, hype) and one line in spotted.jsonl
+        (times and medal labels only, like saves.jsonl), no replay save."""
+        try:
+            self.host.call("marker.add", {"source": "clip", "note": f"kill chain {act['score']:g}"})
+        except cc.ClipError as e:
+            self.log(f"live-clips: marker failed: {e}")
+        row = {"v": 1, "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+               "reason": act["reason"], "score": act["score"], "labels": act["labels"], "deferred": True,
+               "startBack": round(self.clock() - act["start"], 2), "endBack": round(max(0.0, self.clock() - act["end"]), 2)}
+        try:  # D494 review: a full disk or a locked file is logged; the worker goes on
+            os.makedirs(self.out, exist_ok=True)
+            with open(os.path.join(self.out, "spotted.jsonl"), "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError as e:
+            self.stats["errors"] += 1
+            self.log(f"live-clips: could not write spotted.jsonl ({type(e).__name__}); the recording still has the moment")
+            return row
+        self.stats["spotted"] += 1
+        self.log(f"live-clips: kill chain marked ({act['reason']}, score {act['score']:g}); cut after the stream")
+        return row
+
     def _save(self, act):
+        if getattr(self, "defer_saves", False):
+            return self._spot(act)
         now = self.clock()
         saved = self.host.call("replay.save", {})
         row = {"v": 1, "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
@@ -237,9 +334,14 @@ class Worker:
             self.host.call("marker.add", {"source": "clip", "note": f"kill chain {act['score']:g}"})
         except cc.ClipError as e:
             self.log(f"live-clips: marker failed: {e}")
-        os.makedirs(self.out, exist_ok=True)
-        with open(os.path.join(self.out, "saves.jsonl"), "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(row) + "\n")
+        try:  # D494 review: a full disk or a locked file is logged; the worker goes on
+            os.makedirs(self.out, exist_ok=True)
+            with open(os.path.join(self.out, "saves.jsonl"), "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError as e:
+            self.stats["errors"] += 1
+            self.log(f"live-clips: could not write saves.jsonl ({type(e).__name__}); the replay files are saved")
+            return row
         self.stats["saves"] += 1
         self.log(f"live-clips: saved ({act['reason']}, score {act['score']:g}, {len(row['files'])} file(s))")
         return row
@@ -293,6 +395,8 @@ def main(argv=None):
         return 64
     w = Worker(a, HostLink(disc, token))
     w.start_capture()
+    if w.events is not None:  # D494: its own host link (one request at a time per link), 2 s timeout
+        w.sender = lev.EventSender(HostLink(disc, token, timeout=2.0).call)
     gone = watch_parent()
     period = 1.0 / float(w.live["fps"])
     backoff, next_flag, on = 1.0, 0.0, False
@@ -304,7 +408,9 @@ def main(argv=None):
             if was != on:
                 cc.eprint(f"live-clips: {'on' if on else 'off'}")
             if on:
-                w.set_streaming(streaming(w.host))
+                air = air_state(w.host)  # one host.status for the OCR mode and the save choice (D494)
+                w.set_streaming(None if air is None else air[0])
+                w.set_air(air, saves_wanted(a.data_dir))
         if not on:
             gone.wait(FLAG_EVERY_SEC)
             continue
@@ -320,6 +426,9 @@ def main(argv=None):
         gone.wait(max(0.0, period - (time.monotonic() - start)))
     if w.capture is not None:
         w.capture.close()
+    if w.sender is not None:
+        w.sender.close()
+        cc.eprint(f"live-clips: live events {json.dumps(w.sender.stats())}")
     cc.eprint("live-clips: launcher gone; stopped")
     return 0
 
