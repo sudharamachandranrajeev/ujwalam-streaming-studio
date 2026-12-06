@@ -4498,3 +4498,34 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
       camera). None known: nothing dims, and Settings says so.
   - UNVERIFIED: every new effect on a real stream; the rim's level range on the real mic; the tilt's look; which layers
     count as info (the 90 % background rule, full-canvas alert pages); 5 s as the heartbeat limit.
+
+## D493 — Live game effects wave 1: takeover, replay, voice word, hype meter, emote fountain, edge arcs, matched looks (2026-12-06)
+
+Plan: `docs/plan/2026-12-06-gameplay-live-fx-plan.md` (approved by the user 2026-12-06), decisions 1.1 ("effects
+that work today") and 2 ("effect sets"). Evidence: `docs/evidence/2026-12-06-live-fx-wave1.md`.
+
+- **Built:** A6 big-moment takeover, E4 instant replay PiP, F4 voice word, G2 hype meter, G3 emote fountain, H2 edge
+  arcs, ported from the approved lab onto a new overlay page `ujwalam-live-fx` (layers "Live FX H" / "Live FX V").
+  Driven by a director in the overlay child (`services/overlay-server/livefx.mjs`) on events already live: the host's
+  kill-chain `hype` op plus the matching `saves.jsonl` row, chat message counts, `voice.callout` words, live state.
+- **Not built:** F3 and E6. Camera pop D491 covers them (voice rim and bounce; spotlight and V takeover). Nothing that
+  needs a per-kill event (plan decision 1.2 comes first).
+- **Big moment:** the strongest medal of the save weighs at least "Fury Kill" in the clip ranking weights
+  (`data/clip/ranking.json`); threshold in `data/effects/live-fx.json`. Existing data, not new weights. UNVERIFIED with
+  the medal detectors.
+- **Effect sets:** looks Esports, Neon, Fire as presets of `live-fx-look` (colour roles naming brand tokens). One per
+  stream from the seeded pool (no-repeat-last-1); `live-fx-look-per-moment` (off) picks per moment. Bursts (fountain,
+  arcs) are a second pool; a refused burst tries the other one once.
+- **Budget:** each effect has a guard entry (`lfx-*`, timing `unverified`, source `D493: ...`); takeover, replay, voice
+  and hype level-up queue; fountain and arcs drop. New regions `lfx-center`, `lfx-pip`, `lfx-fountain`, `lfx-hype`
+  clear of the built-in camera boxes; regions may carry `rectsV`. The takeover cuts a hole at the live camera box.
+- **Replay files:** served by the overlay static server only by a random 16-hex token for a checked `replay-*` file of
+  the save row (no path in the URL), byte ranges, loopback only.
+- **Switches (Settings > Game effects, new page in the Live group after Camera):** `live-fx` (master); per effect
+  `live-fx-takeover`, `live-fx-replay`, `live-fx-voice-word`, `live-fx-hype`, `live-fx-fountain`, `live-fx-arcs`; per
+  look `live-fx-look-esports`, `live-fx-look-neon`, `live-fx-look-fire`. All ON by default (onBy D493, user-requested
+  features ship on). `live-fx-look-per-moment` is off.
+  "Add game effects to this scene" adds the two layers on its own click.
+- **Flashes:** measured with `tools/live-fx-flash-test.mjs` on H and V, worst 1 flash/s (limit 3).
+- UNVERIFIED: every effect on a real stream, CEF `.mkv` replay playback, regions on the user's own scenes, hype values,
+  the word showing twice next to the D489 voice-callout page.
