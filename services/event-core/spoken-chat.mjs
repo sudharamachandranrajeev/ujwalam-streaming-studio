@@ -22,6 +22,12 @@
 // 2026-11-29 stream (Speaker.bot 0.1.5, not 0.1.7): the link was open and chat arrived, yet Speaker.bot's own log shows no
 // line from Ujwalam; every spoken line carried a voice alias. Likely cause: Speak without "voice" is ignored. UNVERIFIED
 // until a Test spoken chat click with and without a voice name; readiness warns while the voice name is empty.
+// 2026-12-06 (user screenshot of Speaker.bot's log, studio running with no voice name set): Speak without "voice" is NOT
+// ignored. Speaker.bot picks a voice for "Websocket speak action N" by itself, and on the user's setup that voice was a
+// Google ko-KR Chirp3-HD voice that Speaker.bot could not find, so nothing was spoken ("... was not found for a Websocket
+// speak action"). A second screenshot showed why: the user's only voice alias (used as Default, Highlight and Event
+// voice) holds that one Google voice and nothing else, so naming the alias does not help either. Fix on the user's
+// side, in Speaker.bot: give the alias a voice that Speaker.bot can play.
 
 import { renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
