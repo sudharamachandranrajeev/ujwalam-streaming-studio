@@ -860,7 +860,7 @@ def cmd_live_review(a):
                 except ValueError:
                     eprint("live-review: skipped a bad saves.jsonl line")
     rows = saves_between(rows, a.since, a.until)
-    window_files = [fl.get("path") for r in rows for fl in r.get("files", []) if fl.get("path")]
+    window_files = [rf.get("path") for r in rows for rf in r.get("files", []) if rf.get("path")]
     gate_info = {"applied": False, "reason": "no matches.json (--matches) and no recording (--recording): every save kept"}
     matches_path = a.matches
     if not matches_path and getattr(a, "recording", None):
@@ -882,9 +882,9 @@ def cmd_live_review(a):
         print(f"live-review: match gate kept {len(rows)} save(s), skipped {len(dropped)}")
     infos = {}
     for r in rows:
-        for fl in r.get("files", []):
-            p = fl.get("path")
-            if str(fl.get("canvas", "")).lower() == "v" and p and p not in infos and os.path.isfile(p):
+        for rf in r.get("files", []):  # not `fl`: that name is the footage_ledger module (a loop here made it local)
+            p = rf.get("path")
+            if str(rf.get("canvas", "")).lower() == "v" and p and p not in infos and os.path.isfile(p):
                 infos[p] = media_info(ffprobe, p)
     clips = merge_saves(rows, {p: i["duration"] for p, i in infos.items()})
     retimed = _retime_live_clips(a, clips, matches_path, {p: i["duration"] for p, i in infos.items()})
