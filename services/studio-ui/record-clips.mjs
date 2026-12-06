@@ -35,9 +35,9 @@ import path from 'node:path';
 import { PARENT_PIPE_ENV } from '../common/parent-pipe.mjs';
 import { findBlender, modelsDirFor } from '../common/blender.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
-import { clipsFolder, readSettings, taskDefaults, writeSettings } from './user-settings.mjs';
+import { clipsFolder, readSettings, videoQuality, writeSettings } from './user-settings.mjs';
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
-import { DEFAULT_NEXT_START, DEFAULT_PRIORITY, DEFAULT_QUALITY, NEXT_START, PRIORITIES, QUALITIES, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
+import { DEFAULT_NEXT_START, NEXT_START, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
 import { CLEANUP_FLAG, appendJobRecord, cleanupPlan, fileIdentity, longVideoDone, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
 import { ackMakeRequest, againable, againText, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
@@ -571,10 +571,10 @@ export function speedThreads(dataDir) {
 // Speed stages (D462): the pace is a stage id of data/clip/speed-stages.json or a hold, with an optional plain-words
 // note (the time estimate, a bottleneck warning, or "Slowed to Light: the PC is short of memory").
 const PACE_RE = /^ujwalam-pace (\{.{1,400}\})$/;
-export const PACE_TEXT = Object.freeze({ full: 'Full speed (you are away)', gentle: 'Going slowly while you use the PC',
+export const PACE_TEXT = Object.freeze({ full: 'Full speed (you are away)',
   'hold-fullscreen': 'Paused while a game is full screen', 'hold-presentation': 'Paused while you present',
   'hold-busy': 'Paused while a full-screen app runs', 'hold-battery': 'Paused on battery',
-  'hold-paused': 'Paused: Processing speed is set to Paused in Settings > Clips' });
+  'hold-paused': 'Paused: Clip speed is set to Paused' });
 /** The plain words for a pace id (a hold, an old pace or a speed stage), or null. */
 export function paceText(pace) {
   return Object.hasOwn(PACE_TEXT, pace) ? PACE_TEXT[pace] : stagePaceText(pace);
@@ -616,7 +616,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // look: FX (D411) clip look for this job only. D442: paused, nextStart; jobId (unique task id); stopReq and pauseAt (the
 // user's stop or pause, kept in status.json before the child is signalled, so a close in between keeps them); continuation.
 // applied: the keys of the control requests already applied to this job (Codex round 2: one that is read again is skipped).
-const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'nextStartChosen', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'packSig', 'safePath', 'recovered', 'userStarted', 'starts', 'heldNote', 'priority', 'quality', 'autoRetry'];
+const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'nextStartChosen', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'packSig', 'safePath', 'recovered', 'userStarted', 'starts', 'heldNote', 'autoRetry'];
 const newJobId = () => randomBytes(4).toString('hex');
 const pickJob = (j) => Object.fromEntries(JOB_KEYS.filter((k) => j[k] !== undefined).map((k) => [k, j[k]]));
 
@@ -642,26 +642,8 @@ export function clipsState({ current = null, halted = false, queue = [], liveNow
   return { state: 'idle', stateText: null };
 }
 
-// D496: a task's own quality (Fast / Balanced / Best) changes how its videos are encoded (clip_render.QUALITY_ENCODERS), so
-// a job that makes no video has none to choose. Everything else in the clip queue renders (reels, review clips, BeatDrop,
-// the long video).
-export const APPLYING = 'Applying...';
-export const QUALITY_NONE = 'This task only checks data. It makes no video, so there is no quality to choose.';
-export const qualityInfo = (j) => (j?.type === 'train' ? { ok: false, why: QUALITY_NONE } : { ok: true, why: null });
-/** The words under a task's priority and quality buttons: when a change takes effect (`running`: its process runs now). */
-export const priorityNote = (j, running) => {
-  const p = PRIORITIES.includes(j?.priority) ? j.priority : DEFAULT_PRIORITY;
-  if (running) return p === 'run-now' ? 'Run now only moves a job to the front of the line. This one is already running.' : p === 'background' ? 'Runs slower now, so the PC stays free.' : 'Runs at your Settings speed.';
-  return p === 'run-now' ? 'First in line. A job already running is not stopped.' : p === 'background' ? 'Runs slower when it starts, so the PC stays free.' : 'Runs at your Settings speed when its turn comes.';
-};
-// BeatDrop and the long video read their encoder settings once, when the job starts: a change on one that is running is for the
-// next job of that kind. Reels and review clips read them for every clip.
-export const qualityOnce = (j) => j?.type === 'beatdrop' || j?.type === 'long';
-export const qualityNote = (j, running) => (!running ? 'Applies when it starts.'
-  : qualityOnce(j) ? 'This job keeps the quality it started with. The change applies to the next one.'
-  : 'Applies from the next clip it makes. A clip already made keeps its quality.');
-/** The process priority class for a task priority: never above Below normal, so a job never competes with the stream. */
-export const classOf = (priority) => (priority === 'background' ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL);
+// D502 Part 2: clip jobs always run at Below normal priority (never above Below normal, so a job never competes with the stream).
+export const classOf = () => os.constants.priority.PRIORITY_BELOW_NORMAL;
 
 /** The queue and the child. feed(status) is called with each outputs.status. */
 // The speech model for reel captions, checked before the first clip job of each app run (Codex review round 2): an
@@ -860,11 +842,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     const held = j.paused === true || j.awaitStart === true;
     // 2026-11-26: a job stopped for the stream or recording carries on by itself afterwards: Stop only (no Pause, no Resume)
     const onAir = j === current && j.pausedForLive === true && !held;
-    const qi = qualityInfo(j); const running = j === current && !!child;
-    return { category: jobCategory(j), controls: ['stop', ...(pi.pausable && !held && !onAir ? ['pause'] : []), ...((held || j.pauseAt) && !onAir ? ['resume'] : []), 'next', 'priority', ...(qi.ok ? ['quality'] : [])], heldOnAir: onAir,
-      priority: PRIORITIES.includes(j.priority) ? j.priority : DEFAULT_PRIORITY, quality: qi.ok ? (QUALITIES.includes(j.quality) ? j.quality : DEFAULT_QUALITY) : null,
-      qualityWhy: qi.why, priorityNote: running && j.optsDirty ? APPLYING : priorityNote(j, running), qualityNote: qi.ok ? (running && j.optsDirty ? APPLYING : qualityNote(j, running)) : null,
-      applying: running && j.optsDirty === true,
+    return { category: jobCategory(j), controls: ['stop', ...(pi.pausable && !held && !onAir ? ['pause'] : []), ...((held || j.pauseAt) && !onAir ? ['resume'] : []), 'next', ...(j !== current && !onAir ? ['front'] : [])], heldOnAir: onAir,
       pausable: pi.pausable, pauseReason: pi.reason, paused: j.paused === true, pausing: j.pauseAt === true && !j.paused,
       nextStart: NEXT_START.includes(j.nextStart) ? j.nextStart : DEFAULT_NEXT_START,
       question: j.awaitStart === true && !j.paused && j.nextStart === 'ask' ? ASK_TEXT : null, logEvents: j.logEvents ?? [] };
@@ -883,7 +861,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       return { ...base, title: j.type === 'beatdrop' ? beatdropTitle(j) : `${STAGE_TITLE[st]} ${nm}`, state: 'running', stage: st, done: p?.done ?? null, total: p?.total ?? null, note: p?.note ?? null,
         ...(p?.note ? {} : { note: j.captionsOk === false ? CAPTIONS_SKIPPED : null }),
         // job pacing: slow or paused shows over the progress note; full speed only when there is no other note
-        ...(j.pace && j.pace !== 'full' && j.pace !== 'gentle' && j.paceNote ? { note: `${paceText(j.pace)}. ${j.paceNote}` }
+        ...(j.pace && j.pace !== 'full' && j.paceNote ? { note: `${paceText(j.pace)}. ${j.paceNote}` }
           : j.pace && j.pace !== 'full' ? { note: paceText(j.pace) } : j.pace === 'full' && !p?.note && j.captionsOk !== false ? { note: PACE_TEXT.full } : {}),
         ...(j.pauseAt ? { note: 'Pausing at the next safe point' } : {}),
         ...(backupNote(j.warns) && !j.pauseAt ? { note: backupNote(j.warns) } : {}),
@@ -968,23 +946,18 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     if (job) pushLogEvent(job.logEvents ??= [], { type: 'end', code: 'not-started' });
     try { write(); } catch { /* next tick */ }
   };
-  // D496: a new task starts with the Settings defaults (clips.taskQuality, clips.taskPriority); its own change affects only it.
-  const taskDefault = () => { try { return taskDefaults(readSettings(dataDir)); } catch { return { quality: DEFAULT_QUALITY, priority: DEFAULT_PRIORITY }; } };
   const add = (job, why) => {
     job.nextStart ??= DEFAULT_NEXT_START; job.jobId ??= newJobId();
-    if (!PRIORITIES.includes(job.priority) || !QUALITIES.includes(job.quality)) { const d = taskDefault(); if (!PRIORITIES.includes(job.priority)) job.priority = d.priority; if (!QUALITIES.includes(job.quality)) job.quality = d.quality; }
     queue.push(job); log(`clips: ${why}`);
   };
-  // D496: the options file the clipper reads at every step (clip_common.job_options): priority (the CPU share, applied at
-  // once) and quality (the encoder settings of the next clip). One file per job, replaced atomically.
+  // D502 Part 2: the options file the clipper reads (clip_common.job_options): video quality from Settings > Clips.
   const optionsFile = (j) => path.join(stateDir, `job-options-${j.jobId ?? 'job'}.json`);
-  // A failed write (the file locked while the clipper reads it: EPERM) or a failed rename marks the job dirty, removes the
-  // .tmp file and is tried again on the next tick; the task says "Applying..." until it is written. The path is returned
-  // either way so the clipper always gets UJWALAM_JOB_OPTIONS (it keeps its last good value meanwhile).
   const writeOptions = (j) => {
     const f = optionsFile(j);
+    let q = 'high';
+    try { q = videoQuality(readSettings(dataDir)); } catch { q = 'high'; }
     try {
-      writeFileSync(`${f}.tmp`, JSON.stringify({ priority: PRIORITIES.includes(j.priority) ? j.priority : DEFAULT_PRIORITY, quality: QUALITIES.includes(j.quality) ? j.quality : DEFAULT_QUALITY }));
+      writeFileSync(`${f}.tmp`, JSON.stringify({ quality: q }));
       renameSync(`${f}.tmp`, f);
       j.optsDirty = false;
     } catch {
@@ -992,13 +965,6 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       try { rmSync(`${f}.tmp`, { force: true }); } catch { /* nothing to clean */ }
     }
     return f;
-  };
-  // The running job takes its new priority at once: the file (the clipper's CPU cap at its next step, under a second) and
-  // the process class of the clipper itself (Background = Idle, otherwise Below normal; never higher).
-  const applyLive = (j) => {
-    if (j !== current || !child) return;
-    writeOptions(j);
-    try { os.setPriority(child.pid, classOf(j.priority)); } catch { /* a fake child has no pid, or it just ended */ }
   };
   const start = () => {
     if (child || stopped || launching || !queue.length || !writeOk) return; // Codex round 2: not before a status commit
@@ -1136,7 +1102,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       if (pending.length > 4000) pending = '';
       if (progress && writeOk && now() - lastWrite >= 0) { lastWrite = now(); writeTasks(); } // Codex round 3: rows follow a committed status
     });
-    try { os.setPriority(child.pid, classOf(job.priority)); } catch { /* a fake child has no pid */ }
+    try { os.setPriority(child.pid, classOf()); } catch { /* a fake child has no pid */ }
     log(`clips: ${jobAction(job)} ${job.name} (log ${logFile})`); // D502: the job's own action, not always "making clips"
     write();
     child.once('exit', (code) => {
@@ -1322,7 +1288,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       if (t >= LONG_AUTO_TRIES) continue;
       tries[p.job.name] = { ver, tries: t + 1, atMs: now() };
       if (!writeLongRetries(dataDir, tries)) return; // an uncounted try could repeat for ever: none
-      add({ type: 'long', kind: p.job.kind ?? 'recording', h: p.h, ...(p.vFile && existsSync(p.vFile) ? { v: p.vFile } : {}), name: p.job.name, autoRetry: true, priority: 'background', nextStart: 'run' },
+      add({ type: 'long', kind: p.job.kind ?? 'recording', h: p.h, ...(p.vFile && existsSync(p.vFile) ? { v: p.vFile } : {}), name: p.job.name, autoRetry: true, nextStart: 'run' },
         `trying the long highlights video of ${p.job.name} again by itself (try ${t + 1} of ${LONG_AUTO_TRIES}): ${p.detail ?? 'not made'}`);
       return; // one at a time: the next one at the next idle check
     }
@@ -1359,7 +1325,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     if (!reqs.length) return;
     // Codex round 2: staged: on a failed status commit every change is undone (nothing starts, nothing is signalled)
     const snap = queue.map((j) => [j, { ...j }]); const qSnap = [...queue];
-    let kill = false; let liveOpts = false; const fLen = finished.length;
+    let kill = false; const fLen = finished.length;
     for (const r of reqs) {
       const j = queue.find((q) => taskId(q) === r.id);
       if (!j) { log(`clips: task ${r.id}: ${r.op} ignored (it is not waiting or running)`); continue; }
@@ -1370,17 +1336,12 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       if (r.key) j.applied = [...(j.applied ?? []), r.key];
       if (halted && r.op !== 'next') continue; // Stop all: nothing more runs in this session
       if (r.op === 'next') { j.nextStart = r.nextStart; j.nextStartChosen = true; }
-      else if (r.op === 'priority') {
-        j.priority = r.priority;
-        if (j === current && child) liveOpts = true;
-        else if (r.priority === 'run-now') { // only the order: the front of the line, behind the running job; nothing is stopped
+      else if (r.op === 'front') {
+        // D502 Part 2 "Do this next": moves a waiting job to the front of the queue, behind the running job; never stops a running job.
+        if (j !== current) {
           const i = queue.indexOf(j);
           if (i >= 0) { queue.splice(i, 1); const at = current && child && queue.includes(current) ? queue.indexOf(current) + 1 : 0; queue.splice(at, 0, j); }
         }
-      } else if (r.op === 'quality') {
-        if (!qualityInfo(j).ok) { log(`clips: ${j.name} has no quality to choose`); continue; }
-        j.quality = r.quality;
-        if (j === current && child) liveOpts = true;
       } else if (r.op === 'stop') {
         if (j === current && child) { j.stopReq = true; kill = true; } else {
           queue.splice(queue.indexOf(j), 1);
@@ -1392,7 +1353,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       } else if (r.op === 'resume') {
         delete j.paused; delete j.awaitStart; delete j.pauseAt; delete j.heldNote; j.starts = 0; j.userStarted = true;
       }
-      log(`clips: ${j.name}: ${r.op}${r.op === 'next' ? ` ${r.nextStart}` : r.op === 'priority' ? ` ${r.priority}` : r.op === 'quality' ? ` ${r.quality}` : ''} (asked by you)`);
+      log(`clips: ${j.name}: ${r.op}${r.op === 'next' ? ` ${r.nextStart}` : ''} (asked by you)`);
     }
     if (!write()) {
       // not committed: undone; the requests stay and are applied again once the status can be saved
@@ -1403,7 +1364,6 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       return;
     }
     ackTaskControls(reqs);
-    if (liveOpts && current) applyLive(current);
     if (kill && child && current?.stopReq) killTreeFn(child);
   };
   // Codex review: the one place a job is picked: Stop all and the task controls are applied first, then a job starts

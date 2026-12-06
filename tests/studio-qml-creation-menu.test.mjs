@@ -17,22 +17,20 @@ const NO_QML_ERRORS = /\.qml:\d+.*(Error|TypeError|ReferenceError|Unable to assi
 const WAIT = ['gl-wait', 'gl-wait'];
 const FLAGS = (dir) => writeFileSync(path.join(dir, 'flags.local.json'), JSON.stringify({ flags: { beatdrop: true } }));
 const run = async (o) => { const r = await probe(o); return { ...r, p: { ...r.p.state, actions: r.p.actions } }; };
-// the control requests the studio posts, recorded by the loopback stand-in (it passes every request through)
-const recorder = (calls) => (url, body) => { if (url === '/ui/api/tasks/control') calls.push(body); return null; };
+// the control & clip-speed settings requests the studio posts, recorded by the loopback stand-in (it passes every request through)
+const recorder = (calls) => (url, body) => { if (url === '/ui/api/tasks/control' || (url === '/ui/api/settings' && body?.clips?.speed)) calls.push({ url, body }); return null; };
 const failed = (r) => r.p.actions.filter((a) => !a.done && a.action !== 'gl-wait');
 const NOW = Date.now();
 const A = 'clip-a-0000000a', B = 'clip-b-0000000b', T = 'learning-t-0000000c';
 const task = (d, o) => writeTaskFile(d, { kind: 'clips', startedAt: NOW - 5000, updatedAt: NOW, category: 'clips', ...o });
-// A running clip job, a waiting clip job and a waiting job that makes no video.
+// A running clip job and two waiting jobs.
 const seed = (d) => {
   FLAGS(d);
   mkdirSync(path.join(d, 'clips'), { recursive: true });
   writeFileSync(path.join(d, 'clips', 'status.json'), JSON.stringify({ running: { type: 'full', name: 'a', jobId: '0000000a' }, queued: [{ type: 'full', name: 'b', jobId: '0000000b' }] }));
-  const ctl = ['stop', 'priority', 'quality'];
-  task(d, { id: A, title: 'Editing clips (3 of 7)', state: 'running', controls: ctl, priority: 'normal', quality: 'balanced', priorityNote: 'Applies at once.', qualityNote: 'Applies from the next clip.' });
-  task(d, { id: B, title: 'Clips for a second recording', state: 'waiting', controls: ctl, priority: 'normal', quality: 'balanced', priorityNote: 'Applies when it starts.', qualityNote: 'Applies when it starts.' });
-  task(d, { id: T, title: 'Learning pass', state: 'waiting', controls: ['stop', 'priority'], priority: 'background', quality: null,
-    qualityWhy: 'This task makes no video, so it has no quality.', priorityNote: 'Applies when it starts.' });
+  task(d, { id: A, title: 'Editing clips (3 of 7)', state: 'running', controls: ['stop'] });
+  task(d, { id: B, title: 'Clips for a second recording', state: 'waiting', controls: ['stop', 'front'] });
+  task(d, { id: T, title: 'Learning pass', state: 'waiting', controls: ['stop', 'front'] });
 };
 
 describe('QML studio: Creation menu and per-task speed (headless probe)', { skip: skipReason }, () => {
@@ -69,17 +67,18 @@ describe('QML studio: Creation menu and per-task speed (headless probe)', { skip
     assert.deepEqual(failed(r), []);
   });
 
-  test('per-task buttons: a click asks for that task only; a task with no video has quality disabled with its reason', { timeout: 120_000 }, async () => {
+  test('universal speed control and "Do this next" action in the task panel (D502 Part 2)', { timeout: 120_000 }, async () => {
     const calls = [];
     const r = await run({ prepare: seed, ms: 9000, answer: recorder(calls), actions: ['workspace-tab:creation', ...WAIT, 'creation-queue', ...WAIT,
-      `tasks:opt:${B}:priority:background`, ...WAIT, `tasks:opt:${A}:quality:best`, ...WAIT, `tasks:opt:${B}:priority:run-now`, ...WAIT, `tasks:opt:${T}:quality:fast`] });
+      'tasks:speed:gentle', ...WAIT, `tasks:front:${B}`, ...WAIT, `tasks:front:${A}`] });
     assert.doesNotMatch(r.err, NO_QML_ERRORS, r.err.slice(0, 600));
     const acts = Object.fromEntries(r.p.actions.map((a) => [a.action, a.done]));
-    assert.equal(acts[`tasks:opt:${B}:priority:background`], true);
-    assert.equal(acts[`tasks:opt:${A}:quality:best`], true);
-    assert.equal(acts[`tasks:opt:${B}:priority:run-now`], true);
-    assert.equal(acts[`tasks:opt:${T}:quality:fast`], false, 'refused here: that task offers no quality, nothing was sent');
-    // each click sent one request for its own task and nothing else; the refused one sent nothing
-    assert.deepEqual(calls, [{ id: B, op: 'priority', priority: 'background' }, { id: A, op: 'quality', quality: 'best' }, { id: B, op: 'priority', priority: 'run-now' }]);
+    assert.equal(acts['tasks:speed:gentle'], true);
+    assert.equal(acts[`tasks:front:${B}`], true);
+    assert.equal(acts[`tasks:front:${A}`], false, 'running task does not offer Do this next');
+    assert.deepEqual(calls, [
+      { url: '/ui/api/settings', body: { clips: { speed: 'gentle' } } },
+      { url: '/ui/api/tasks/control', body: { id: B, op: 'front' } },
+    ]);
   });
 });

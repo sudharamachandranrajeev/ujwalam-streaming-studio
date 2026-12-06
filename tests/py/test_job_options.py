@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Per-task options (D496, docs/plan/2026-12-06-creation-menu-and-task-speed.md): a task's own priority (Run now / Normal /
-Background) moves the stage it runs at and never lifts a hold; its quality (Fast / Balanced / Best) changes the encoder's
-speed and size settings only, Balanced being the old table. A running job reads its options file again at every step."""
+"""Universal speed live updates and Video quality (D502 Part 2): PaceGate picks up clips.speed changes from
+settings.json immediately on running jobs (never lifting holds or gaming slow-down); Video quality (Standard / High /
+Best, migrating old Fast / Balanced) changes the encoder's speed and size settings only, High being the default table."""
 
 import json
 import os
@@ -22,83 +22,73 @@ def sig(idle=1, state=None, battery=False):
     return {"idleSec": idle, "state": state, "onBattery": battery, "batteryPercent": None}
 
 
-def gate(opts, read=None, speed="balanced"):
-    p = {"cfg": STAGES, "speed": speed, "gaming": "very-quiet", "read": read or (lambda: sig()), "options": opts}
+def gate(read=None, speed="balanced", data_dir=None, read_speed=None):
+    p = {"cfg": STAGES, "speed": speed, "gaming": "gentle", "read": read or (lambda: sig()),
+         "data_dir": data_dir, "read_speed": read_speed}
     return cc.PaceGate(p, t0=0.0, cores=16)
 
 
-class PriorityStageTests(unittest.TestCase):
-    def test_normal_keeps_the_users_stage(self):
-        self.assertEqual(ss.apply_priority(STAGES, "balanced", "normal"), "balanced")
+class LiveSpeedGateTests(unittest.TestCase):
+    def test_speed_change_in_settings_takes_effect_immediately_on_running_job(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "settings.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"clips": {"speed": "balanced"}}, f)
+            g = gate(data_dir=d)
+            self.assertFalse(g.step(0.0))
+            self.assertEqual((g.pace, g.percent), ("balanced", 50.0))
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"clips": {"speed": "fast"}}, f)
+            self.assertFalse(g.step(1.0))
+            self.assertEqual((g.pace, g.percent), ("fast", 75.0))
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"clips": {"speed": "paused"}}, f)
+            self.assertTrue(g.step(2.0))
+            self.assertEqual((g.pace, g.percent), ("hold-paused", 0.0))
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"clips": {"speed": "gentle"}}, f)
+            self.assertFalse(g.step(3.0))
+            self.assertEqual((g.pace, g.percent), ("gentle", 25.0))
 
-    def test_run_now_leaves_the_stage_at_the_settings_value(self):
-        for sid in ("very-quiet", "quiet", "balanced", "steady", "very-fast", STAGES["awayStage"]):
-            self.assertEqual(ss.apply_priority(STAGES, sid, "run-now"), sid)
-            self.assertEqual(ss.apply_priority(STAGES, sid, "run-now", fullscreen=True), sid)
+    def test_partial_settings_file_keeps_last_speed(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "settings.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"clips": {"speed": "fast"}}, f)
+            g = gate(data_dir=d)
+            g.step(0.0)
+            self.assertEqual(g.pace, "fast")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write('{"clips": {"speed": ')  # mid-write
+            g.step(1.0)
+            self.assertEqual(g.pace, "fast")
 
-    def test_background_is_two_stages_slower_and_never_paused(self):
-        self.assertEqual(ss.apply_priority(STAGES, "balanced", "background"), "quiet")
-        self.assertEqual(ss.apply_priority(STAGES, "very-quiet", "background"), "very-quiet")
-
-    def test_holds_stay_holds(self):
-        for h in ss.HOLDS:
-            for pr in ss.PRIORITIES:
-                self.assertEqual(ss.apply_priority(STAGES, h, pr), h)
-
-
-class GateTests(unittest.TestCase):
-    def test_priority_changes_the_running_cap_at_the_next_step(self):
-        o = {"priority": "normal", "quality": "balanced"}
-        g = gate(lambda: o)
-        self.assertFalse(g.step(0.0))
-        self.assertEqual((g.pace, g.percent), ("balanced", 50.0))
-        o["priority"] = "background"
-        g.step(1.0)
-        self.assertEqual((g.pace, g.percent), ("quiet", 25.0))
-        o["priority"] = "run-now"
-        g.step(2.0)
-        self.assertEqual((g.pace, g.percent), ("balanced", 50.0))  # Run now only reorders: the Settings stage
-
-    def test_a_hold_beats_run_now(self):
-        g = gate(lambda: {"priority": "run-now"}, read=lambda: sig(state="presentation"))
+    def test_holds_and_fullscreen_game_still_win_over_fast(self):
+        g = gate(read=lambda: sig(state="presentation"), speed="fast")
         self.assertTrue(g.step(0.0))
         self.assertEqual(g.pace, "hold-presentation")
-        g = gate(lambda: {"priority": "run-now"}, read=lambda: sig(battery=True))
+        g = gate(read=lambda: sig(battery=True), speed="fast")
         self.assertTrue(g.step(0.0))
-
-    def test_paused_stays_paused_for_run_now(self):
-        g = gate(lambda: {"priority": "run-now"}, speed="paused")
-        self.assertTrue(g.step(0.0))
-        self.assertEqual(g.pace, "hold-paused")
+        self.assertEqual(g.pace, "hold-battery")
+        g = gate(read=lambda: sig(state="fullscreen"), speed="fast")
+        self.assertFalse(g.step(0.0))
+        self.assertEqual(g.pace, "gentle")
 
 
 class ChildClassTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows process classes")
-    def test_background_starts_the_child_idle(self):
+    def test_child_always_below_normal(self):
         import subprocess
-        with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "o.json")
-            for pr, cls in (("background", subprocess.IDLE_PRIORITY_CLASS), ("normal", subprocess.BELOW_NORMAL_PRIORITY_CLASS), ("run-now", subprocess.BELOW_NORMAL_PRIORITY_CLASS)):
-                with open(p, "w", encoding="utf-8") as f:
-                    json.dump({"priority": pr}, f)
-                old = os.environ.get(cc.JOB_OPTIONS_ENV)
-                os.environ[cc.JOB_OPTIONS_ENV] = p
-                try:
-                    self.assertEqual(cc.child_kwargs()["creationflags"], cls)
-                finally:
-                    if old is None:
-                        del os.environ[cc.JOB_OPTIONS_ENV]
-                    else:
-                        os.environ[cc.JOB_OPTIONS_ENV] = old
+        self.assertEqual(cc.child_kwargs()["creationflags"], subprocess.BELOW_NORMAL_PRIORITY_CLASS)
 
 
 class SignalTests(unittest.TestCase):
     def test_unreadable_signals_count_as_a_full_screen_game(self):
         def broken():
             raise OSError("no signals")
-        g = gate(lambda: {"priority": "normal"}, read=broken, speed="very-fast")
+        g = gate(read=broken, speed="fast")
         self.assertFalse(g.step(0.0))
-        self.assertEqual(g.pace, "very-quiet")  # the gaming speed, not the chosen one
+        self.assertEqual(g.pace, "gentle")
 
 
 class OptionsFileTests(unittest.TestCase):
@@ -109,59 +99,50 @@ class OptionsFileTests(unittest.TestCase):
         return p
 
     def setUp(self):
-        cc._LAST_OPTIONS.update({"priority": "normal", "quality": "balanced"})
+        cc._LAST_OPTIONS.update({"quality": "high"})
 
     def tearDown(self):
         self.setUp()
 
     def test_a_missing_or_partial_file_keeps_the_last_good_value(self):
         with tempfile.TemporaryDirectory() as d:
-            p = self.write(d, {"priority": "background", "quality": "best"})
-            good = {"priority": "background", "quality": "best"}
-            self.assertEqual(cc.job_options(p), good)
+            p = self.write(d, {"quality": "best"})
+            self.assertEqual(cc.job_options(p), {"quality": "best"})
             with open(p, "w", encoding="utf-8") as f:
-                f.write('{"priority": "run-')  # a write caught half way
-            self.assertEqual(cc.job_options(p), good)
+                f.write('{"quality": "stan')  # a write caught half way
+            self.assertEqual(cc.job_options(p), {"quality": "best"})
             os.remove(p)
-            self.assertEqual(cc.job_options(p), good)
+            self.assertEqual(cc.job_options(p), {"quality": "best"})
 
-    def test_a_same_size_rewrite_is_seen(self):
-        # no (mtime, size) cache: "fast" and "best" are the same length, and may be written in one clock tick
+    def test_same_size_rewrite_and_migration(self):
         with tempfile.TemporaryDirectory() as d:
-            for q in ("fast", "best", "fast"):
-                self.assertEqual(cc.job_options(self.write(d, {"priority": "normal", "quality": q}))["quality"], q)
+            for raw, want in (("standard", "standard"), ("high", "high"), ("best", "best"), ("fast", "standard"), ("balanced", "high")):
+                self.assertEqual(cc.job_options(self.write(d, {"quality": raw}))["quality"], want)
 
     def test_default_when_missing_or_wrong(self):
         with tempfile.TemporaryDirectory() as d:
-            want = {"priority": "normal", "quality": "balanced"}
+            want = {"quality": "high"}
             self.assertEqual(cc.job_options(os.path.join(d, "none.json")), want)
             self.assertEqual(cc.job_options(self.write(d, "{not json")), want)
-            self.assertEqual(cc.job_options(self.write(d, {"priority": "turbo", "quality": 3})), want)
-
-    def test_read_again_when_the_file_changes(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = self.write(d, {"priority": "background", "quality": "fast"})
-            self.assertEqual(cc.job_options(p), {"priority": "background", "quality": "fast"})
-            p = self.write(d, {"priority": "run-now", "quality": "best", "pad": "x"})
-            self.assertEqual(cc.job_options(p), {"priority": "run-now", "quality": "best"})
+            self.assertEqual(cc.job_options(self.write(d, {"quality": 3})), want)
 
 
 class QualityTests(unittest.TestCase):
-    def test_balanced_is_the_old_table(self):
-        self.assertEqual(rnd.quality_args("h264_nvenc", "balanced"), rnd._BASE_ENCODERS["h264_nvenc"])
-        self.assertEqual(rnd.quality_args("libopenh264", "balanced"), rnd._BASE_ENCODERS["libopenh264"])
-        self.assertEqual(rnd.quality_args("h264_nvenc", "nonsense"), rnd._BASE_ENCODERS["h264_nvenc"])
+    def test_high_and_legacy_balanced_are_the_default_table(self):
+        for q in ("high", "balanced", "nonsense", None):
+            self.assertEqual(rnd.quality_args("h264_nvenc", q), rnd._BASE_ENCODERS["h264_nvenc"])
+            self.assertEqual(rnd.quality_args("libopenh264", q), rnd._BASE_ENCODERS["libopenh264"])
 
-    def test_fast_and_best_change_only_speed_and_size_settings(self):
+    def test_standard_and_best_change_only_speed_and_size_settings(self):
         base = rnd._BASE_ENCODERS["h264_nvenc"]
-        for q, preset, cq in (("fast", "p3", "25"), ("best", "p7", "18")):
+        for q, preset, cq in (("standard", "p3", "25"), ("fast", "p3", "25"), ("best", "p7", "18")):
             a = rnd.quality_args("h264_nvenc", q)
             self.assertEqual(len(a), len(base))
             self.assertEqual(a[a.index("-preset") + 1], preset)
             self.assertEqual(a[a.index("-cq") + 1], cq)
             self.assertEqual(a[a.index("-g") + 1], "120")  # the frame structure is the same
-        f, b = rnd.quality_args("libopenh264", "fast"), rnd.quality_args("libopenh264", "best")
-        self.assertLess(int(f[f.index("-b:v") + 1][:-1]), 8000)
+        s, b = rnd.quality_args("libopenh264", "standard"), rnd.quality_args("libopenh264", "best")
+        self.assertLess(int(s[s.index("-b:v") + 1][:-1]), 8000)
         self.assertGreater(int(b[b.index("-b:v") + 1][:-1]), 8000)
 
     def test_encoders_follow_the_options_file(self):

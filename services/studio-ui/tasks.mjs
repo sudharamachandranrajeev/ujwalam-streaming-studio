@@ -31,13 +31,9 @@ export const categoryOf = (t) => (TASK_CATEGORIES.includes(t?.category) ? t.cate
 // "ask"/"notify" choice holds them). Before (2026-11-24) the default was notify, so every carried-over job sat idle.
 export const NEXT_START = Object.freeze(['run', 'ask', 'notify']);
 export const DEFAULT_NEXT_START = 'run';
-// The per-task controls a writer offers (the UI server refuses any other): stop, pause, resume, next (change nextStart).
-export const TASK_CONTROLS = Object.freeze(['stop', 'pause', 'resume', 'next', 'priority', 'quality']);
-// D496: a task's own priority (Run now only moves it to the front of the queue) and quality (Fast / Balanced / Best).
-export const PRIORITIES = Object.freeze(['run-now', 'normal', 'background']);
-export const QUALITIES = Object.freeze(['fast', 'balanced', 'best']);
-export const DEFAULT_PRIORITY = 'normal';
-export const DEFAULT_QUALITY = 'balanced';
+// The per-task controls a writer offers (the UI server refuses any other): stop, pause, resume, next (change nextStart),
+// front ("Do this next": moves a waiting clip job to the front of the queue without interrupting a running job; D502 Part 2).
+export const TASK_CONTROLS = Object.freeze(['stop', 'pause', 'resume', 'next', 'front']);
 export const LOG_TAIL_LINES = 8;
 const LOG_LINE_MAX = 160;
 // D442 log tail (Codex review: the deny-list leaked): an ALLOWLIST. The task shows only typed events the job emits,
@@ -128,11 +124,6 @@ function controlFields(t) {
     againText: t.again === true && t.state === 'failed' && AGAIN_TEXTS.includes(t.againText) ? t.againText : null,
     heldOnAir: t.heldOnAir === true, // 2026-11-26: stopped for the stream or recording; carries on by itself after
     nextStart: NEXT_START.includes(t.nextStart) ? t.nextStart : null,
-    // D496: this task's own priority and quality (null = the task offers none), why a quality cannot be chosen, and when a
-    // change takes effect (plain words, shown under the buttons)
-    priority: PRIORITIES.includes(t.priority) ? t.priority : null, quality: QUALITIES.includes(t.quality) ? t.quality : null,
-    qualityWhy: cut(t.qualityWhy, 120), priorityNote: cut(t.priorityNote, 120), qualityNote: cut(t.qualityNote, 120),
-    applying: t.applying === true,
     question: cut(t.question, 160),
     parts: Array.isArray(t.parts) ? t.parts.slice(0, 6).map((p) => cut(p, 40)).filter(Boolean) : [],
     logEvents: cleanEvents(t.logEvents),
@@ -163,14 +154,11 @@ export function writeTaskFile(dataDir, task) {
 let controlSeq = 0;
 export const controlDir = (dataDir) => path.join(dataDir, 'clips', 'control');
 
-/** A clean control request or null: { op, nextStart (op 'next') | priority (op 'priority') | quality (op 'quality'), atMs }. */
+/** A clean control request or null: { op, nextStart (op 'next'), atMs }. */
 export function cleanControl(r) {
   if (!r || typeof r !== 'object' || !TASK_CONTROLS.includes(r.op) || !Number.isFinite(r.atMs)) return null;
   if (r.op === 'next' && !NEXT_START.includes(r.nextStart)) return null;
-  if (r.op === 'priority' && !PRIORITIES.includes(r.priority)) return null;
-  if (r.op === 'quality' && !QUALITIES.includes(r.quality)) return null;
-  return { op: r.op, ...(r.op === 'next' ? { nextStart: r.nextStart } : {}), ...(r.op === 'priority' ? { priority: r.priority } : {}),
-    ...(r.op === 'quality' ? { quality: r.quality } : {}), atMs: Math.floor(r.atMs) };
+  return { op: r.op, ...(r.op === 'next' ? { nextStart: r.nextStart } : {}), atMs: Math.floor(r.atMs) };
 }
 
 export function writeTaskControl(dataDir, id, req) {

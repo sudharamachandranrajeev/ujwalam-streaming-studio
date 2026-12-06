@@ -699,7 +699,7 @@ test('tasks: stderr progress lines drive the task title and bar; exit makes it d
     assert.equal(task().state, 'running');
     // job pacing (2026-11-27): a pace line shows in plain words; a held job is never called stuck
     err.write('ujwalam-pace {"pace":"gentle"}\n'); await tick();
-    assert.equal(task().note, 'Going slowly while you use the PC');
+    assert.equal(task().note, 'Gentle speed while you use the PC');
     err.write('ujwalam-pace {"pace":"hold-fullscreen"}\n'); await tick();
     assert.deepEqual([task().note, task().measured], ['Paused while a game is full screen', false]);
     err.write('ujwalam-pace {"pace":"full"}\n'); await tick();
@@ -1200,7 +1200,7 @@ test('D503: a long video not made is tried again by itself (off air, idle, lowes
     rc.feed(s.S('stopped'));
     assert.equal(longs().length, 1, 'off air and idle: the long video is tried again');
     const run = s.status().running;
-    assert.deepEqual([run.type, run.autoRetry, run.priority, run.name], ['long', true, 'background', 'practice-h-1']);
+    assert.deepEqual([run.type, run.autoRetry, run.name], ['long', true, 'practice-h-1']);
     assert.ok(s.lines.some((l) => /trying the long highlights video of practice-h-1 again by itself \(try 1 of 2\): the long video step did not finish/.test(l)));
     longs()[0].c.emit('exit', 1); await tick();
     rc.feed(s.S('stopped'));

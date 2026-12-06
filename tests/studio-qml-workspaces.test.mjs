@@ -66,7 +66,7 @@ describe('workspaces: settings and source (no shell needed)', () => {
     assert.doesNotMatch(src('CreationPage.qml'), /TaskView \{/, 'D496: the jobs list is a panel behind the queue button, not on the page');
     assert.match(src('CreationPage.qml'), /creationQueue/);
     const cm = readFileSync(path.join(ROOT, 'app', 'studio', 'CMakeLists.txt'), 'utf8');
-    for (const f of ['WorkspaceTabs', 'CreationPage', 'SocialsPage', 'ClipLibrary', 'TaskView', 'TaskPace', 'PostsView', 'YoutubeView']) assert.ok(cm.includes(`qml/${f}.qml`), `${f} in CMakeLists.txt`);
+    for (const f of ['WorkspaceTabs', 'CreationPage', 'SocialsPage', 'ClipLibrary', 'TaskView', 'SpeedControl', 'PostsView', 'YoutubeView']) assert.ok(cm.includes(`qml/${f}.qml`), `${f} in CMakeLists.txt`);
   });
 });
 

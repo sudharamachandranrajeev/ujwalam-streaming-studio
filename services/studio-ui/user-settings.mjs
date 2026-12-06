@@ -50,17 +50,20 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pickableIds } from './speed-stages.mjs';
-import { DEFAULT_PRIORITY, DEFAULT_QUALITY, PRIORITIES, QUALITIES } from './tasks.mjs';
+import { migrateSpeed, pickableIds } from './speed-stages.mjs';
 
 export const SETTINGS_FILE = 'settings.json';
 export const CLIP_MODES = Object.freeze(['ask', 'after', 'while', 'off']);
 export const MIN_KILLS = Object.freeze({ min: 1, max: 200 }); // match gate
-/** D496: the priorities a new task may start with (Run now is for one task at a time, never a default). */
-export const TASK_DEFAULT_PRIORITIES = Object.freeze(PRIORITIES.filter((p) => p !== 'run-now'));
-/** What a new clip task starts with (Settings > Clips, D496). */
-export const taskDefaults = (settings) => ({ quality: QUALITIES.includes(settings?.clips?.taskQuality) ? settings.clips.taskQuality : DEFAULT_QUALITY,
-  priority: TASK_DEFAULT_PRIORITIES.includes(settings?.clips?.taskPriority) ? settings.clips.taskPriority : DEFAULT_PRIORITY });
+/** D502 Part 2: Video quality in Settings > Clips (standard | high | best; default high). Migrates old clips.taskQuality. */
+export const VIDEO_QUALITIES = Object.freeze(['standard', 'high', 'best']);
+export const DEFAULT_VIDEO_QUALITY = 'high';
+export const QUALITY_MIGRATION = Object.freeze({ fast: 'standard', balanced: 'high', best: 'best', standard: 'standard', high: 'high' });
+export const migrateQuality = (v) => (typeof v === 'string' && Object.hasOwn(QUALITY_MIGRATION, v) ? QUALITY_MIGRATION[v] : null);
+export const videoQuality = (settings) => migrateQuality(settings?.clips?.quality ?? settings?.clips?.taskQuality) ?? DEFAULT_VIDEO_QUALITY;
+/** D502 Part 2: a settings patch that changes nothing but clips.speed (allowed while live, saved quietly). */
+export const speedOnly = (patch) => !!patch && typeof patch === 'object' && Object.keys(patch).length === 1 && !!patch.clips && typeof patch.clips === 'object'
+  && !Array.isArray(patch.clips) && Object.keys(patch.clips).length === 1 && patch.clips.speed !== undefined;
 
 export const DEFAULTS = Object.freeze({
   clips: Object.freeze({ recording: 'ask', live: 'ask', recordLive: true, cleanGameplay: true, cleanGameplayPauseLive: true, matchGate: Object.freeze({ top3: true, minKills: null }) }),
@@ -683,10 +686,8 @@ export function readSettings(dataDir) {
       ...(readSlowMotion(c.slowMotion) ? { slowMotion: readSlowMotion(c.slowMotion) } : {}), // slow motion
       ...(readMontageMusic(c.montageMusic) ? { montageMusic: readMontageMusic(c.montageMusic) } : {}), // montage music
       ...(typeof c.goEasy === 'boolean' ? { goEasy: c.goEasy } : {}), // job pacing (absent = on; superseded by speed, D462)
-      ...(pickableIds().includes(c.speed) ? { speed: c.speed } : c.speed === undefined && c.goEasy === false ? { speed: 'very-fast' } : {}), // speed stages (D462; absent = Balanced; old goEasy:false = Very fast)
-      ...(pickableIds().includes(c.gamingSpeed) ? { gamingSpeed: c.gamingSpeed } : {}), // while gaming (absent = Very quiet)
-      ...(QUALITIES.includes(c.taskQuality) ? { taskQuality: c.taskQuality } : {}), // D496 (absent = Balanced)
-      ...(TASK_DEFAULT_PRIORITIES.includes(c.taskPriority) ? { taskPriority: c.taskPriority } : {}) }, // D496 (absent = Normal)
+      ...(migrateSpeed(c.speed) ? { speed: migrateSpeed(c.speed) } : c.speed === undefined && c.goEasy === false ? { speed: 'fast' } : {}), // universal speed (D502 Part 2; absent = Balanced; old stage ids & goEasy:false migrated)
+      ...(migrateQuality(c.quality ?? c.taskQuality) ? { quality: migrateQuality(c.quality ?? c.taskQuality) } : {}) }, // D502 Part 2: video quality (absent = High; migrates old taskQuality)
     folders: { recordings: dir(f.recordings), clips: dir(f.clips) },
     ...uiRead(j), // D290
     ...featuresRead(j), // feature settings (2026-11-26)
@@ -726,9 +727,8 @@ export function settingsProblems(patch, { forbidden = [] } = {}) {
     else if (k === 'cleanGameplay') { if (typeof v !== 'boolean') out.push('clips.cleanGameplay must be true or false'); } // D413
     else if (k === 'cleanGameplayPauseLive') { if (typeof v !== 'boolean') out.push('clips.cleanGameplayPauseLive must be true or false'); } // D488 b
     else if (k === 'goEasy') { if (typeof v !== 'boolean') out.push('clips.goEasy must be true or false'); } // job pacing
-    else if (k === 'taskQuality') { if (!QUALITIES.includes(v)) out.push(`clips.taskQuality must be one of ${QUALITIES.join(', ')}`); } // D496
-    else if (k === 'taskPriority') { if (!TASK_DEFAULT_PRIORITIES.includes(v)) out.push(`clips.taskPriority must be one of ${TASK_DEFAULT_PRIORITIES.join(', ')}`); } // D496
-    else if (k === 'speed' || k === 'gamingSpeed') { if (!pickableIds().includes(v)) out.push(`clips.${k} must be one of ${pickableIds().join(', ')}`); } // speed stages (D462)
+    else if (k === 'quality') { if (!VIDEO_QUALITIES.includes(v)) out.push(`clips.quality must be one of ${VIDEO_QUALITIES.join(', ')}`); } // D502 Part 2
+    else if (k === 'speed') { if (!pickableIds().includes(v)) out.push(`clips.speed must be one of ${pickableIds().join(', ')}`); } // universal speed (D502 Part 2)
     else if (!['recording', 'live'].includes(k)) out.push(`unknown clip setting ${k}`);
     else if (!CLIP_MODES.includes(v)) out.push(`clips.${k} must be one of ${CLIP_MODES.join(', ')}`);
   }

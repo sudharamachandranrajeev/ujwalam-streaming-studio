@@ -192,11 +192,9 @@ Dialog {
             cleanPause: c.cleanGameplayPauseLive !== false,
             hadGoEasy: c.goEasy !== undefined, // job pacing (2026-11-27): on unless set off
             goEasy: c.goEasy !== false,
-            // speed stages (D462): the stage ids; absent = the data file's defaults (Balanced, Very quiet)
+            // universal clip speed & video quality (D502 Part 2): absent = Balanced / High
             speed: typeof c.speed === "string" ? c.speed : ((info.speed || {}).defaultStage || "balanced"),
-            gamingSpeed: typeof c.gamingSpeed === "string" ? c.gamingSpeed : ((info.speed || {}).defaultGamingStage || "very-quiet"),
-            taskPriority: typeof c.taskPriority === "string" ? c.taskPriority : "normal", // D496: what a new task starts with
-            taskQuality: typeof c.taskQuality === "string" ? c.taskQuality : "balanced",
+            quality: typeof c.quality === "string" ? c.quality : "high",
             hadGate: c.matchGate !== undefined,
             top3: gate.top3 !== undefined ? gate.top3 === true : true,
             killsN: kills > 0 ? kills : -1,
@@ -324,7 +322,7 @@ Dialog {
     function transMsNow(d) { return kindRange(d.transKind) ? d.transMs : 0 }
     function isDirty() {
         const d = draft, s = start;
-        for (const k of ["recording", "live", "recordLive", "cleanGameplay", "cleanPause", "goEasy", "speed", "gamingSpeed", "taskPriority", "taskQuality", "top3", "theme", "effects", "motion", "snap", "transKind"])
+        for (const k of ["recording", "live", "recordLive", "cleanGameplay", "cleanPause", "goEasy", "speed", "quality", "top3", "theme", "effects", "motion", "snap", "transKind"])
             if (d[k] !== s[k]) return true;
         if ((d.killsOn ? d.kills : -1) !== s.killsN) return true;
         if (!same(d.reel, s.reel) || !same(d.hooks, s.hooks) || !same(d.look, s.look) || !same(d.reelStyles, s.reelStyles) || !same(d.montageMusic, s.montageMusic) || !same(d.realismLooks, s.realismLooks) || !same(d.slowMotion, s.slowMotion)) return true;
@@ -343,10 +341,8 @@ Dialog {
         if (s.hadCleanGameplay || d.cleanGameplay !== s.cleanGameplay) clips.cleanGameplay = d.cleanGameplay; // D413
         if (s.hadCleanPause || d.cleanPause !== s.cleanPause) clips.cleanGameplayPauseLive = d.cleanPause; // D488 b
         if (s.hadGoEasy || d.goEasy !== s.goEasy) clips.goEasy = d.goEasy;
-        if (d.speed !== s.speed) clips.speed = d.speed; // speed stages (D462; an old goEasy:false reads as Very fast)
-        if (d.gamingSpeed !== s.gamingSpeed) clips.gamingSpeed = d.gamingSpeed;
-        if (d.taskPriority !== s.taskPriority) clips.taskPriority = d.taskPriority; // D496
-        if (d.taskQuality !== s.taskQuality) clips.taskQuality = d.taskQuality;
+        if (d.speed !== s.speed) clips.speed = d.speed; // universal speed (D502 Part 2)
+        if (d.quality !== s.quality) clips.quality = d.quality; // video quality (D502 Part 2)
         const reel = {};
         for (const id in d.reel) if (!same(d.reel[id], s.reel[id])) reel[id] = { minSec: d.reel[id].lo, maxSec: d.reel[id].hi };
         if (Object.keys(reel).length) clips.reelLengths = reel;
@@ -1047,8 +1043,9 @@ Dialog {
             cleanGameplay: { on: draft.cleanGameplay, text: "Also record the game alone", visible: page === "Clips",
                 hint: (info.cleanGameplay || {}).hint || "" }, // D413
             cleanPause: { on: draft.cleanPause, text: "Pause the clean gameplay recording while streaming", visible: page === "Clips" }, // D488 b
-            speed: { value: draft.speed, gaming: draft.gamingSpeed, visible: page === "Clips" && ((info.speed || {}).stages || []).length > 0,
-                stages: ((info.speed || {}).stages || []).filter(s => s.pickable).map(s => s.name + (s.estimate ? ": " + s.estimate : "")) }, // D462
+            speed: { value: draft.speed, visible: page === "Clips" && ((info.speed || {}).stages || []).length > 0,
+                stages: ((info.speed || {}).stages || []).filter(s => s.pickable).map(s => s.name + (s.estimate ? ": " + s.estimate : "")) }, // D502 Part 2
+            quality: { value: draft.quality, visible: page === "Clips" }, // D502 Part 2
             snap: draft.snap, unsavedOpen: unsaved.opened, guide: guide, streamPage: streamPg.active ? streamPg.probe() : null,
             transitionsPage: transPg.active ? transPg.probe() : null,
             postingPage: postPg.active ? postPg.probe() : null,
@@ -1113,9 +1110,12 @@ Dialog {
         case "settings-clean-gameplay": set("cleanGameplay", on(p[1])); return true; // D413
         case "settings-clean-pause": set("cleanPause", on(p[1])); return true; // D488 b
         case "settings-go-easy": set("goEasy", on(p[1])); return true;
-        case "settings-speed": case "settings-gaming-speed": // speed stages (D462): settings-speed:<stage id>
+        case "settings-speed": // universal clip speed (D502 Part 2): settings-speed:<stage id>
             if (!((info.speed || {}).stages || []).some(s => s.pickable && s.id === p[1])) return false;
-            set(p[0] === "settings-speed" ? "speed" : "gamingSpeed", p[1]); return true;
+            set("speed", p[1]); return true;
+        case "settings-quality": // video quality (D502 Part 2): settings-quality:<standard|high|best>
+            if (["standard", "high", "best"].indexOf(p[1]) < 0) return false;
+            set("quality", p[1]); return true;
         case "settings-snap": set("snap", on(p[1])); return true;
         case "settings-theme": if (!Theme.themes().some(t => t.id === p[1])) return false; pickTheme(p[1]); return true;
         case "settings-reduce-effects": if (draft.effects === "performance") return false; setReduce(on(p[1])); return true;

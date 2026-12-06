@@ -104,8 +104,8 @@ QString tasktime::text(const QJsonObject &t)
 		const QString l = leftText(t);
 		if (!l.isEmpty())
 			left = (str(t, "stage").isEmpty() ? QString() : QStringLiteral("this step: ")) + l;
-		else // never a guessed number: the rate is being measured, or the amount of work is not known
-			left = fraction(t) >= 0 ? QStringLiteral("estimating time left") : QStringLiteral("time left unknown");
+		else // never a guessed number: the rate is being measured, or the step is still working
+			left = fraction(t) >= 0 ? QStringLiteral("estimating time left") : QStringLiteral("working on this step");
 		if (t.value(QStringLiteral("stalled")).toBool(false))
 			left += QStringLiteral(" · no progress for %1").arg(ago(t.value(QStringLiteral("silentMs")).toDouble()));
 	}
@@ -132,7 +132,7 @@ QString tasktime::countLine(const QJsonObject &t)
 		return QString();
 	const double f = fraction(t);
 	if (f < 0)
-		return QStringLiteral("Working; how much is left is not known for this step");
+		return QStringLiteral("Working on this step");
 	const int pct = int(std::floor(f * 100));
 	const QString unit = str(t, "unit");
 	const QJsonValue d = t.value(QStringLiteral("done")), n = t.value(QStringLiteral("total"));
@@ -157,7 +157,7 @@ QString tasktime::etaLine(const QJsonObject &t)
 			l[0] = l[0].toUpper();
 			left = str(t, "stage").isEmpty() ? l : l + QStringLiteral(" in this step");
 		} else
-			left = fraction(t) >= 0 ? QStringLiteral("Estimating time left...") : QStringLiteral("Time left unknown");
+			left = fraction(t) >= 0 ? QStringLiteral("Estimating time left...") : QStringLiteral("Checking progress...");
 	}
 	return elapsed.isEmpty() ? left : elapsed + QStringLiteral(" · ") + left;
 }
@@ -178,7 +178,8 @@ QString tasktime::stallLine(const QJsonObject &t)
 {
 	if (!isRunning(t) || !t.value(QStringLiteral("stalled")).toBool(false))
 		return QString();
-	return QStringLiteral("No progress for %1 - it may be stuck").arg(ago(t.value(QStringLiteral("silentMs")).toDouble()));
+	return QStringLiteral("Taking longer than usual (%1) — Ujwalam will recover it if stuck")
+		.arg(ago(t.value(QStringLiteral("silentMs")).toDouble()));
 }
 
 // ---- SmoothBar ----

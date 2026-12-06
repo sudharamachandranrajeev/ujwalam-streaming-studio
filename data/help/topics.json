@@ -412,14 +412,14 @@
         "game full screen",
         "clips slow"
       ],
-      "body": "Clip work after a stream uses your processor. Settings > Clips has a card called PROCESSING SPEED to say how hard it may work.\nPick one speed: Paused, Very quiet, Quiet, Light, Balanced (the default), Steady, Fast, Very fast or Full. Each line says what it costs you, and a time estimate shows after the first clip job on this PC.\n\"While a game is full screen\" is a second pick for when you play. The default is Very quiet.\nClip work always pauses while you stream live or the laptop is on battery. It keeps 2 processor cores and 3 GB of memory free for you. When you are away it runs at Full speed by itself.",
+      "body": "Clip work after a stream uses your processor. You can set one speed in Settings > Clips (PROCESSING SPEED) or right from the task panel, and it takes effect immediately on running jobs.\nPick one of four speeds: Paused, Gentle, Balanced (the default), or Fast. Each choice shows a plain explanation, and time estimates appear after the first clip job on this PC.\nClip work always pauses while you stream live or the laptop is on battery, slows to Gentle automatically during a full-screen game, keeps 2 processor cores and 3 GB of memory free for you, and runs at Full speed by itself while you are away.\nVideo quality (Standard, High or Best) is also in Settings > Clips. To put a waiting clip job ahead of other waiting ones without stopping the running job, click \"Do this next\" in the task panel.",
       "related": [
         "clips-overview",
         "troubleshoot-stutter"
       ],
       "open": "settings:Clips",
       "verified": true,
-      "evidence": "Traced 2026-11-30: SettingsClips UCard \"PROCESSING SPEED\" (settingsSpeed radios, settingsGamingSpeed combo \"While a game is full screen\"); stage names, costs, defaults, reserve and battery hold from data/clip/speed-stages.json (D462)."
+      "evidence": "Traced 2026-12-06: SpeedControl.qml shared by SettingsClips (PROCESSING SPEED), TaskCenter and TaskView; VIDEO QUALITY card in SettingsClips; data/clip/speed-stages.json (D502 Part 2)."
     },
     {
       "id": "elements",

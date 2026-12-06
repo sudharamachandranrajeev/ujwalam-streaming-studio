@@ -24,7 +24,7 @@ def sig(idle=None, state=None, battery=None, pct=None):
     return {"idleSec": idle, "state": state, "onBattery": battery, "batteryPercent": pct}
 
 
-def pacing(read, speed="balanced", gaming="very-quiet", **kw):
+def pacing(read, speed="balanced", gaming="gentle", **kw):
     return dict({"cfg": STAGES, "speed": speed, "gaming": gaming, "read": read}, **kw)
 
 
@@ -48,24 +48,24 @@ class PaceGateTests(unittest.TestCase):
         self.assertAlmostEqual(g.percent, 87.5)  # 16 cores, 2 reserved
         self.assertAlmostEqual(g.run_time(111.0), 10.0)
 
-    def test_fullscreen_game_runs_very_quiet(self):
+    def test_fullscreen_game_runs_gentle(self):
         g = cc.PaceGate(pacing(lambda: sig(idle=1, state="fullscreen")), t0=0.0, cores=8)
         self.assertFalse(g.step(0.0))
-        self.assertEqual((g.pace, g.percent), ("very-quiet", 10.0))
+        self.assertEqual((g.pace, g.percent), ("gentle", 25.0))
 
     def test_room_offset_steps_down(self):
         g = cc.PaceGate(pacing(lambda: sig(idle=1, battery=False)), t0=0.0, cores=8)
         g.offset = -1
         g.step(0.0)
-        self.assertEqual(g.pace, "light")
+        self.assertEqual(g.pace, "gentle")
 
     def test_unreadable_signals_count_as_a_full_screen_game(self):
         # D496 review: a signal that cannot be read is the cautious case, the gaming speed (never a stop)
         def boom():
             raise OSError("no")
-        g = cc.PaceGate(pacing(boom, speed="quiet"), t0=0.0)
+        g = cc.PaceGate(pacing(boom, speed="fast"), t0=0.0)
         self.assertFalse(g.step(0.0))
-        self.assertEqual(g.pace, "very-quiet")
+        self.assertEqual(g.pace, "gentle")
 
 
 class SwitchTests(unittest.TestCase):
@@ -77,7 +77,7 @@ class SwitchTests(unittest.TestCase):
         on = cc.enable_pacing(d)
         self.assertEqual(on, os.name == "nt")
         if on:
-            self.assertEqual((cc._PACING["speed"], cc._PACING["gaming"]), ("fast", "paused"))
+            self.assertEqual((cc._PACING["speed"], cc._PACING["gaming"]), ("fast", "gentle"))
         cc._PACING = None
 
 
@@ -110,7 +110,7 @@ class RunToolPacingTests(unittest.TestCase):
     def test_capped_child_still_finishes(self):
         body = "import time\nfor i in range(5): time.sleep(0.1)\nprint('ok')"
         r = cc.run_tool([PY, "-I", "-c", body], cwd=self.dir, timeout=60, poll_sec=0.2,
-                        pacing=pacing(lambda: sig(idle=1, battery=False), speed="very-quiet"))
+                        pacing=pacing(lambda: sig(idle=1, battery=False), speed="gentle"))
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_pace_line_once_per_change(self):

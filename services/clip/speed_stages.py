@@ -108,18 +108,39 @@ def stage_index(cfg, sid):
     return next((i for i, s in enumerate(cfg["stages"]) if s["id"] == sid), -1)
 
 
+# D502 Part 2: migrate older 8-stage ids to the 4 user-pickable levels (paused / gentle / balanced / fast).
+SPEED_MIGRATION = {
+    "very-quiet": "gentle",
+    "quiet": "gentle",
+    "light": "gentle",
+    "steady": "balanced",
+    "very-fast": "fast",
+}
+
+
+def migrate_speed(cfg, sid):
+    """Map an older saved stage id to a current pickable stage id, or None when unknown/away-only."""
+    if not isinstance(sid, str):
+        return None
+    sid = SPEED_MIGRATION.get(sid, sid)
+    if stage_by_id(cfg, sid) and sid not in cfg.get("awayOnly", []):
+        return sid
+    return None
+
+
 def migrate_go_easy(clips, default):
-    """D462 migration of the old switch while clips.speed is unset: goEasy false (full speed wanted) -> "very-fast",
+    """D462/D502 migration of the old switch while clips.speed is unset: goEasy false (full speed wanted) -> "fast",
     goEasy true -> the default (Balanced). The studio does the same (user-settings.mjs) and the first Save stores
     clips.speed, after which goEasy is ignored."""
     if "speed" in clips or not isinstance(clips.get("goEasy"), bool):
         return default
-    return "very-fast" if clips["goEasy"] is False else default
+    return "fast" if clips["goEasy"] is False else default
 
 
 def user_choice(cfg, data_dir):
-    """Settings > Clips "Processing speed": (speed, gamingSpeed) from <data>/settings.json clips.speed and
-    clips.gamingSpeed; a missing or unknown id (or an away-only stage as the at-the-PC speed) keeps the default."""
+    """Settings > Clips universal speed (D502 Part 2): (speed, gamingSpeed) from <data>/settings.json clips.speed.
+    Older saved stage ids and goEasy are migrated; a missing or unknown id (or an away-only stage) keeps the default.
+    Full-screen games always use defaultGamingStage ("gentle")."""
     sp, gs = cfg["defaultStage"], cfg["defaultGamingStage"]
     try:
         with open(os.path.join(data_dir, "settings.json"), encoding="utf-8") as f:
@@ -128,11 +149,29 @@ def user_choice(cfg, data_dir):
         c = {}
     if isinstance(c, dict):
         sp = migrate_go_easy(c, sp)
-        if stage_by_id(cfg, c.get("speed")) and c.get("speed") not in cfg.get("awayOnly", []):
-            sp = c["speed"]
-        if stage_by_id(cfg, c.get("gamingSpeed")) and c.get("gamingSpeed") not in cfg.get("awayOnly", []):
-            gs = c["gamingSpeed"]
+        m = migrate_speed(cfg, c.get("speed"))
+        if m is not None:
+            sp = m
     return sp, gs
+
+
+def read_speed_live(cfg, data_dir, last):
+    """D502 Part 2: re-read clips.speed from <data>/settings.json while a job runs so a speed change in Settings or
+    the task panel takes effect immediately. A missing, partial or unreadable file keeps `last` (never flickers)."""
+    if not data_dir:
+        return last
+    try:
+        with open(os.path.join(data_dir, "settings.json"), encoding="utf-8") as f:
+            j = json.load(f)
+    except (OSError, ValueError):
+        return last
+    c = j.get("clips") if isinstance(j, dict) else None
+    if not isinstance(c, dict):
+        return cfg["defaultStage"]
+    m = migrate_speed(cfg, c.get("speed"))
+    if m is not None:
+        return m
+    return migrate_go_easy(c, cfg["defaultStage"])
 
 
 def choose_stage(signals, cfg, speed, gaming):
@@ -178,18 +217,22 @@ def step_down(cfg, sid, steps=1):
     return cfg["stages"][max(floor, min(i, i - steps))]["id"]
 
 
-# Per-task priority (D496): Run now / Normal / Background. It changes the stage one job runs at, never any hold
-# (stream, battery, presentation, full-screen game): a job's priority never lifts it above the stream.
-PRIORITIES = ("run-now", "normal", "background")
-QUALITIES = ("fast", "balanced", "best")
+# Video quality in Settings > Clips (D502 Part 2): Standard / High (default) / Best.
+# Migrates older clips.taskQuality values (fast -> standard, balanced -> high, best -> best).
+QUALITIES = ("standard", "high", "best")
+DEFAULT_QUALITY = "high"
+QUALITY_MIGRATION = {
+    "fast": "standard",
+    "balanced": "high",
+    "best": "best",
+    "standard": "standard",
+    "high": "high",
+}
 
 
-def apply_priority(cfg, sid, priority, fullscreen=False):
-    """The stage a job runs at after its own priority. Holds stay holds. Background: two stages slower (never Paused).
-    Run now only moves the job in the queue (record-clips.mjs); it never speeds the job up, so the stage stays as set."""
-    if sid in HOLDS or priority != "background":
-        return sid
-    return step_down(cfg, sid, 2)
+def migrate_quality(q, default=DEFAULT_QUALITY):
+    """Map an older or current quality id to standard | high | best, else default."""
+    return QUALITY_MIGRATION.get(q, default) if isinstance(q, str) else default
 
 
 # ---------------------------------------------------------------- history and estimates

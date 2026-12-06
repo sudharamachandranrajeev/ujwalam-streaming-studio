@@ -71,11 +71,11 @@ import { createReelStyles } from './reel-styles.mjs';
 import { createUserLooks } from './user-looks.mjs';
 import { createMontageMusic } from './montage-music.mjs';
 import { createBeatdropReview } from './beatdrop-review.mjs';
-import { clipsFolder, EDIT_TYPES, guideOnly, lookInfo, lookOverrideProblems, montageMusicInfo, readSettings, realismDefault, reelHookInfo, reelLengthInfo, reelTransitionInfo, SETTINGS_FILE, settingsProblems, slowMotionInfo, writeSettings } from './user-settings.mjs';
+import { clipsFolder, EDIT_TYPES, guideOnly, lookInfo, lookOverrideProblems, montageMusicInfo, readSettings, realismDefault, reelHookInfo, reelLengthInfo, reelTransitionInfo, SETTINGS_FILE, settingsProblems, slowMotionInfo, speedOnly, writeSettings } from './user-settings.mjs';
 import { cleanGameplayInfo } from './clean-gameplay.mjs';
 import { readBrakeState } from './stream-brake.mjs'; // D494: Settings > Clips shows the stream brake
 import { speedInfo } from './speed-stages.mjs'; // D462: Settings > Clips Processing speed
-import { NEXT_START, PRIORITIES, QUALITIES, TASKS_CONFIG, TASK_CONTROLS, createTasks, currentClipTaskIds, loadTaskConfig, parseTaskConfig, readTaskFiles, writeTaskControl, writeTaskFile } from './tasks.mjs';
+import { NEXT_START, TASKS_CONFIG, TASK_CONTROLS, createTasks, currentClipTaskIds, loadTaskConfig, parseTaskConfig, readTaskFiles, writeTaskControl, writeTaskFile } from './tasks.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../common/data-reload.mjs';
 import { READINESS_FLAG, createReadiness, diskFreeBytes, lastCiPass, listProcessNames, loadReadinessConfig, logOverride, planTargets, readinessSummary } from './readiness.mjs';
 import { STOP_TASKS_FILE, clipTools } from './record-clips.mjs';
@@ -1022,10 +1022,10 @@ export function createStudioServer(opts) {
   }
   async function settingsRoute(res, body) {
     if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
-    if (live && !guideOnly(body)) return json(res, 409, { error: 'live', detail: 'Change settings after the stream.' }); // guide: tips only change what the window shows
+    if (live && !guideOnly(body) && !speedOnly(body)) return json(res, 409, { error: 'live', detail: 'Change settings after the stream.' }); // guide & clip speed never touch the live stream
     const problems = settingsProblems(body, { forbidden: [REPO_ROOT] });
     if (problems.length) return json(res, 400, { error: 'bad-settings', detail: problems.join('; ').slice(0, 400) });
-    if (guideOnly(body)) { try { return json(res, 200, { settings: writeSettings(opts.dataDir, body) }); } catch (e) { return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); } } // guide: no task, no toast
+    if (guideOnly(body) || speedOnly(body)) { try { return json(res, 200, { settings: writeSettings(opts.dataDir, body) }); } catch (e) { return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); } } // guide & clip speed: no task, no toast
     const t = tasks.start({ title: 'Saving your settings', kind: 'settings' });
     let settings;
     try { settings = writeSettings(opts.dataDir, body); t.done(); } catch (e) { t.fail('Could not save'); return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); }
@@ -1131,27 +1131,22 @@ export function createStudioServer(opts) {
     renameSync(path.join(dir, 'stop-tasks.json.tmp'), path.join(dir, STOP_TASKS_FILE));
     return json(res, 200, { ok: true });
   }
-  // D442: one task's control from the task manager: { id, op: stop | pause | resume | next | priority | quality, nextStart? (op next:
-  // run | ask | notify), priority? (op priority: run-now | normal | background), quality? (op quality: fast | balanced | best, D496) }. Only a control the task offers (its controls list) is accepted; pause also needs pausable
+  // D442/D502: one task's control from the task manager: { id, op: stop | pause | resume | next | front, nextStart? (op next:
+  // run | ask | notify) }. Only a control the task offers (its controls list) is accepted; pause also needs pausable
   // (else 409 not-pausable with the task's plain reason). The launcher applies it on its next status tick
   // (<dataDir>/clips/control/<id>.json, atomic). 202: asked; the task list shows the result.
   function taskControl(res, body) {
     if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
-    if (!body || typeof body !== 'object' || Object.keys(body).some((k) => !['id', 'op', 'nextStart', 'priority', 'quality'].includes(k))) return json(res, 400, { error: 'bad-params' });
+    if (!body || typeof body !== 'object' || Object.keys(body).some((k) => !['id', 'op', 'nextStart'].includes(k))) return json(res, 400, { error: 'bad-params' });
     if (typeof body.id !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(body.id)) return json(res, 400, { error: 'bad-id' });
     if (!TASK_CONTROLS.includes(body.op)) return json(res, 400, { error: 'bad-op' });
     if (body.op === 'next' ? !NEXT_START.includes(body.nextStart) : body.nextStart !== undefined) return json(res, 400, { error: 'bad-next-start' });
-    // D496: a task's own priority and quality: the value goes with its op only
-    if (body.op === 'priority' ? !PRIORITIES.includes(body.priority) : body.priority !== undefined) return json(res, 400, { error: 'bad-priority' });
-    if (body.op === 'quality' ? !QUALITIES.includes(body.quality) : body.quality !== undefined) return json(res, 400, { error: 'bad-quality' });
     const t = tasks.list().find((x) => x.id === body.id);
     // Codex round 3: only a job the launcher has running or queued now (a row left from a gone job is not controllable)
     if (!t || !currentClipTaskIds(opts.dataDir).has(body.id)) return json(res, 404, { error: 'no-task' });
     if (body.op === 'pause' && !t.pausable) return json(res, 409, { error: 'not-pausable', reason: t.pauseReason ?? 'This task cannot be paused' });
-    if (body.op === 'quality' && !t.controls?.includes('quality')) return json(res, 409, { error: 'not-offered', reason: t.qualityWhy ?? 'This task makes no video, so it has no quality to choose' });
-    if (!t.controls?.includes(body.op)) return json(res, 409, { error: 'not-offered', reason: `This task cannot ${body.op === 'next' ? 'change its next start' : body.op === 'priority' ? 'change its priority' : body.op === 'quality' ? 'change its quality' : body.op} now` });
-    writeTaskControl(opts.dataDir, body.id, { op: body.op, ...(body.op === 'next' ? { nextStart: body.nextStart } : {}), ...(body.op === 'priority' ? { priority: body.priority } : {}),
-      ...(body.op === 'quality' ? { quality: body.quality } : {}), atMs: now() });
+    if (!t.controls?.includes(body.op)) return json(res, 409, { error: 'not-offered', reason: `This task cannot ${body.op === 'next' ? 'change its next start' : body.op === 'front' ? 'move to the front' : body.op} now` });
+    writeTaskControl(opts.dataDir, body.id, { op: body.op, ...(body.op === 'next' ? { nextStart: body.nextStart } : {}), atMs: now() });
     return json(res, 202, { ok: true, id: body.id, op: body.op });
   }
 
@@ -1205,6 +1200,7 @@ export function createStudioServer(opts) {
         ...(onAir ? { onAir } : {}),
         effectEditing: !!flags && flags.isOn('effect-editor') },
       clips: clipStatus(),
+      clipSpeed: typeof opts.dataDir === 'string' ? (readSettings(opts.dataDir).clips.speed ?? 'balanced') : 'balanced',
       recovery: typeof opts.dataDir === 'string' ? statCache(recoveryStatusFile(opts.dataDir), () => readRecoveryStatus(opts.dataDir, liveSession)) : null,
       updates: updatesState(),
       tasks: tasks.list(),

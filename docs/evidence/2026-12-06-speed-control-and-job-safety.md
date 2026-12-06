@@ -4,9 +4,8 @@ Branch `worktree-agent-aefd215806561e9aa`. Decision: D502 in `docs/plan/2026-10-
 Rules kept: no full CI and no GPU tests (the user's installed studio was running); targeted `node --test`, Python
 `unittest` and lint only; fixtures only, never the user's recordings or running job.
 
-Status: **done** for the safety measures and the "never stuck" work below. **Not done**: the universal speed control
-(Part 2: `clips.speed` four levels, Video quality setting, "Do this next", shared QML control) and the C++ task card
-wording. See "Not done".
+Status: **done** (Part 1 safety measures + Part 2 universal speed control, Video quality setting, "Do this next", shared
+QML `SpeedControl.qml`, and calm C++ task card wording).
 
 ## Issues found, cause, fix, test
 
@@ -116,15 +115,47 @@ with `TMP`/`TEMP` under `C:\AI\Claude\_data\Ujwalam\scratch\tmp`.
 - The watchdog, warn-line, pack-check, fingerprint and stale tests are new behaviour: each fails on the base commit
   (the functions or options do not exist there).
 
-## Not done, and why
+## Part 2 — Universal speed control, Video quality, "Do this next" and calm task card wording (2026-12-06)
 
-- **Universal speed control (Part 2)**: `clips.speed` with Paused / Gentle / Balanced / Fast, the migration map, Video
-  quality in Settings > Clips, "Do this next", one shared QML control with its explanation line, removing gamingSpeed /
-  taskPriority / taskQuality and the "New tasks start with" card. Not started: the "never stuck" scope additions were
-  marked top priority and took this round. It needs QML, settings migration and a studio build.
-- **C++ task card wording** (`taskbar.cpp`: "Time left unknown", "Working; how much is left is not known", "may be
-  stuck"): not changed; it needs a studio build, not run while the user's studio is open. The task rows now carry the
-  exact text and units the card shows.
+- **Universal speed (`clips.speed`)**: `data/clip/speed-stages.json` simplified to 4 user-pickable levels — `paused`
+  ("Paused", 0%), `gentle` ("Gentle", 25%, `defaultGamingStage`), `balanced` ("Balanced", 50%, `defaultStage`), `fast`
+  ("Fast", 75%) — plus away-only `full` ("Full", 100%, `awayOnly: ["full"]`).
+- **Backward-compatible migration**: older saved stage ids (`very-quiet`/`quiet`/`light` -> `gentle`, `steady` ->
+  `balanced`, `very-fast` -> `fast`, legacy `goEasy: false` -> `fast`) and older `clips.taskQuality` (`fast` ->
+  `standard`, `balanced` -> `high`, `best` -> `best`) migrate cleanly on read in both `services/studio-ui/user-settings.mjs`
+  and `services/clip/speed_stages.py`.
+- **Live updates on running jobs**: `PaceGate` in `services/clip/clip_common.py` re-reads `clips.speed` from
+  `settings.json` (`speed_stages.read_speed_live`) on every step, so changing speed in Settings > Clips or the task
+  panel/manager applies immediately to running jobs without restarting them (and never lifts a hold or full-screen game
+  slow-down). `POST /ui/api/settings` accepts `speedOnly` patches quietly even while live.
+- **Video quality (`clips.quality`)**: moved to Settings > Clips only (`Standard`, `High` default, `Best`) and passed to
+  `clip_render.py` via `UJWALAM_JOB_OPTIONS`. Removed per-task quality buttons, `gamingSpeed`, `taskPriority`,
+  `taskQuality`, and the `"NEW TASKS START WITH"` card from `SettingsClips.qml` / `SettingsDialog.qml`.
+- **"Do this next" (`op: 'front'`)**: replaced per-task Priority selectors on waiting clip tasks with a single
+  `"Do this next"` button that moves a waiting job to the front of the queue behind any running job without interrupting
+  it or lifting above the stream.
+- **Shared QML control**: `app/studio/qml/SpeedControl.qml` (registered in `app/studio/CMakeLists.txt`, replacing
+  `TaskPace.qml`) is used in `SettingsClips.qml`, `TaskCenter.qml` and `TaskView.qml`. `CreationPage.qml` tooltip and
+  `data/help/topics.json` (`processing-speed`) updated to match.
+- **C++ task card wording (`app/studio/src/taskbar.cpp`, `app/studio/src/taskbar.h`, `app/studio/qml/TaskCenter.qml`)**:
+  replaced `"Time left unknown"`, `"Working; how much is left is not known for this step"`, and `"may be stuck"` with
+  calm wording (`"Working on this step"`, `"Checking progress..."`, `"Taking longer than usual (<t>) — Ujwalam will
+  recover it if stuck"`, and `"taking longer than usual"` on the task chip and notification).
+
+### Part 2 commands and results
+
+| Command | Result |
+|---|---|
+| `npm run lint` | 0 findings |
+| `npm run build:studio` | Built `out/studio/build/ujwalam-studio.exe` cleanly (Qt 6.8.3 / MSVC) |
+| `python -I -m unittest discover -s tests/py -t tests/py -p "test_speed_stages.py"` | Ran 30 tests, OK |
+| `python -I -m unittest discover -s tests/py -t tests/py -p "test_job_pacing.py"` | Ran 10 tests, OK |
+| `python -I -m unittest discover -s tests/py -t tests/py -p "test_job_options.py"` | Ran 11 tests, OK |
+| `node --test tests/speed-stages.test.mjs tests/task-priority-quality.test.mjs tests/clip-argv-contract.test.mjs tests/record-clips.test.mjs tests/task-manager-jobs.test.mjs tests/package-alpha.test.mjs` | 130 pass, 0 fail (1 skipped: E2E full build) |
+| `UJWALAM_HEADLESS=1 node --test tests/studio-qml-settings.test.mjs tests/studio-qml-tasks.test.mjs tests/studio-qml-creation-menu.test.mjs tests/studio-qml-workspaces.test.mjs` | All D502 Part 2 tests (`studio-qml-tasks`, `studio-qml-creation-menu`, `studio-qml-workspaces`, and `Settings > Clips` speed/quality) pass; 1 unrelated pre-existing failure in `Settings > Mission (D495)` (`21 !== 19`) |
+
+## Remaining notes
+
 - UNVERIFIED on a real run: the watchdog limits (10 min floor, 3x gap) and the safe-path retry on a real stalled GPU
   job; the time-left estimate on the long video, whose lines alternate between parts and seconds of a part.
 - Known minor: when `run_tool`'s memory retry runs an ffmpeg command again, its argv already holds the removed
