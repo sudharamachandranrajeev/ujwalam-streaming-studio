@@ -26,9 +26,11 @@ export const TASK_CATEGORIES = Object.freeze(['clips', 'reels', 'long-video', 'p
 const KIND_CATEGORY = { clips: 'clips', 'live-clips': 'clips', beatdrop: 'reels', reels: 'reels', montage: 'reels', long: 'long-video',
   upload: 'posting', posting: 'posting', train: 'learning', learning: 'learning', download: 'downloads', downloads: 'downloads' };
 export const categoryOf = (t) => (TASK_CATEGORIES.includes(t?.category) ? t.category : KIND_CATEGORY[t?.kind] ?? 'maintenance');
-// What a task that did not finish does at the next start: run it, ask the user, or only say so (default, user 2026-11-24).
+// What a task that did not finish does at the next start: run it, ask the user, or only say so. Default: run (user
+// 2026-12-06, D502: unfinished jobs resume by themselves off air, keeping finished work; only Stop, Pause or an own
+// "ask"/"notify" choice holds them). Before (2026-11-24) the default was notify, so every carried-over job sat idle.
 export const NEXT_START = Object.freeze(['run', 'ask', 'notify']);
-export const DEFAULT_NEXT_START = 'notify';
+export const DEFAULT_NEXT_START = 'run';
 // The per-task controls a writer offers (the UI server refuses any other): stop, pause, resume, next (change nextStart).
 export const TASK_CONTROLS = Object.freeze(['stop', 'pause', 'resume', 'next', 'priority', 'quality']);
 // D496: a task's own priority (Run now only moves it to the front of the queue) and quality (Fast / Balanced / Best).
@@ -105,6 +107,8 @@ export function cleanTask(t, id = t?.id) {
     note: cut(t.note, 160), startedAt: int(t.startedAt), updatedAt: int(t.updatedAt),
     stages: stages.length ? stages : null, stageText: cut(t.stageText, 60), unit: cut(t.unit, 16), activeAt: int(t.activeAt), progressAt: int(t.progressAt),
     measured: t.measured === false ? false : null, // false = this stage reports no progress while it works
+    // D502: the process that writes this task (pid + when it started); a reader marks the task ended when it is gone
+    ...(Number.isInteger(t.owner?.pid) && t.owner.pid > 0 ? { owner: { pid: t.owner.pid, startMs: int(t.owner.startMs) } } : {}),
     ...controlFields(t) };
 }
 
@@ -297,6 +301,18 @@ export function loadTaskConfig(file = TASKS_CONFIG) {
   } catch { return { stallAfterMs: null }; }
 }
 
+/** D502: the clip queue's stall watchdog ({ floorMs, gapFactor, maxGapMs }) from data/studio/tasks.json; null (off)
+ *  when the file or the block is missing or wrong. */
+export function loadWatchdog(file = TASKS_CONFIG) {
+  try {
+    const w = JSON.parse(readFileSync(file, 'utf8')).watchdog;
+    const ok = (v, lo) => Number.isFinite(v) && v >= lo;
+    return ok(w?.floorMs, 60_000) && ok(w?.gapFactor, 1) && ok(w?.maxGapMs, w.floorMs) ? { floorMs: w.floorMs, gapFactor: w.gapFactor, maxGapMs: w.maxGapMs } : null;
+  } catch { return null; }
+}
+/** D502: the stall limit of a step: max(floor, gapFactor x the slowest gap seen for it), in ms. */
+export const stallLimitMs = (wd, slowestGapMs) => Math.max(wd.floorMs, wd.gapFactor * Math.min(wd.maxGapMs, Number.isFinite(slowestGapMs) ? slowestGapMs : 0));
+
 /** LU2: data/studio/tasks.json as data. Strict (a reload keeps the last good version on any problem): an object whose
  *  stallAfterMs is null (no warning) or an integer of at least 10000 ms. */
 export function parseTaskConfig(j) {
@@ -324,13 +340,30 @@ export function stepOf(t) {
   return i < 0 ? null : { index: i + 1, count: t.stages.length };
 }
 
+// ---- D502 stale tasks (2026-12-06: tasks stayed "running" after the studio restarted or the clip maker was killed) ----
+// A writer that names itself (owner: { pid, startMs }) rewrites its running and waiting task files on every status tick
+// (record-clips: each few seconds). Such a file still running or waiting whose writer process is gone, or that was not
+// rewritten for TASK_STALE_MS, is shown as ended with the reason, never as running.
+export const TASK_STALE_MS = 2 * 60_000;
+export const STALE_NOTE = 'Ended without finishing: the program running it closed or crashed. Unfinished clip work runs again by itself when Ujwalam starts.';
+export const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
+/** The task as shown: a running or waiting file task whose writer is gone (or silent past TASK_STALE_MS) is failed. */
+export function reconcileTask(t, now, alive = pidAlive) {
+  // only tasks whose writer says who it is (owner) and rewrites them every tick: the clip queue (record-clips.mjs)
+  if ((t?.state !== 'running' && t?.state !== 'waiting') || !t.owner?.pid) return t;
+  const gone = !alive(t.owner.pid);
+  const silent = Number.isFinite(t.updatedAt) && now - t.updatedAt > TASK_STALE_MS;
+  if (!gone && !silent) return t;
+  return { ...t, state: 'failed', stale: true, note: STALE_NOTE, controls: [] };
+}
+
 const RANK = { running: 0, waiting: 1, failed: 2, done: 3 };
 const order = (a, b) => RANK[a.state] - RANK[b.state] || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
 
 /** opts: { dataDir?, now?, stallAfterMs? (default: data/studio/tasks.json; a number, or a function read on each
  *  list() so a reloaded config applies at once) }. start() returns a handle; track() runs a
  *  function as a task. */
-export function createTasks({ dataDir = null, now = Date.now, stallAfterMs = loadTaskConfig().stallAfterMs } = {}) {
+export function createTasks({ dataDir = null, now = Date.now, stallAfterMs = loadTaskConfig().stallAfterMs, alive = pidAlive } = {}) {
   const stallMs = typeof stallAfterMs === 'function' ? stallAfterMs : () => stallAfterMs;
   const mem = new Map();
   const clock = createTiming(now);
@@ -369,7 +402,7 @@ export function createTasks({ dataDir = null, now = Date.now, stallAfterMs = loa
   function list() {
     prune();
     const all = [...mem.values()].map((x) => ({ ...x }));
-    if (dataDir) all.push(...readTaskFiles(dataDir, now()));
+    if (dataDir) all.push(...readTaskFiles(dataDir, now()).map((t) => reconcileTask(t, now(), alive))); // D502
     const n = now();
     const stallAfterMs = stallMs();
     const out = all.sort(order).slice(0, MAX_TASKS).map((t) => ({ stages: null, stageText: null, unit: null, activeAt: null, progressAt: null, measured: null, ...t,

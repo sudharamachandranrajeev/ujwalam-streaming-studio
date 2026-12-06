@@ -13,7 +13,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_NEXT_START, END_TEXT, LOG_TAIL_LINES, TASK_CATEGORIES, categoryOf, cleanControl, cleanTask, controlDir, createTasks, logEventText, peekTaskControls, pushLogEvent, takeTaskControls, writeTaskControl, writeTaskFile } from '../services/studio-ui/tasks.mjs';
+import { DEFAULT_NEXT_START, END_TEXT, LOG_TAIL_LINES, TASK_CATEGORIES, categoryOf, cleanControl, cleanTask, controlDir, createTasks, logEventText, peekTaskControls, pushLogEvent, reconcileTask, STALE_NOTE, takeTaskControls, TASK_STALE_MS, writeTaskControl, writeTaskFile } from '../services/studio-ui/tasks.mjs';
 import { ASK_TEXT, createRecordClips, isSafePoint, jobCategory, parseSafepoint, partsOf, pauseInfo } from '../services/studio-ui/record-clips.mjs';
 import { writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
@@ -46,7 +46,7 @@ test('D442 cleanTask: controls filtered, pause reason only when not pausable, ne
   assert.equal(cleanTask({ id: 'x', title: 'x', state: 'done', logTail: ['C:\\x\\a.mkv'] }).logTail.length, 0);
   const n = cleanTask({ id: 'b', title: 'x', state: 'waiting', pausable: false, pauseReason: 'r'.repeat(300), nextStart: 'ask', question: 'Run it?' });
   assert.deepEqual([n.pausable, n.pauseReason.length, n.nextStart, n.question, n.controls], [false, 120, 'ask', 'Run it?', []]);
-  assert.equal(DEFAULT_NEXT_START, 'notify', 'user 2026-11-24');
+  assert.equal(DEFAULT_NEXT_START, 'run', 'D502, user 2026-12-06: unfinished jobs resume by themselves (was notify, 2026-11-24)');
 });
 
 test('D442 log tail (Codex review 6): an allowlist of typed events with fixed text; anything else is not shown', () => {
@@ -207,6 +207,10 @@ test('D442 pause: BeatDrop and the pack check have no safe point: pause is not o
     // a job carried over from the last session (status.json), started by the user
     mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
     writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ queued: [{ type: 'train', kind: 'train', name: 'pack-check-1', nextStart: 'run' }] }));
+    for (const n of ['s1', 's2', 's3']) { // D502: a carried-over check runs only when it can pass (3 labelled sessions)
+      mkdirSync(path.join(s.dataDir, 'learning-store', n), { recursive: true });
+      writeFileSync(path.join(s.dataDir, 'learning-store', n, 'labels.jsonl'), JSON.stringify({ action: 'confirmed', source: 'review', ref: { item: 'i', value: 'x' } }) + '\n');
+    }
     const rc = s.make();
     writeFileSync(path.join(s.root, 'services', 'clip', 'pack_tune.py'), '');
     rc.feed(s.S('stopped'));
@@ -241,12 +245,14 @@ test('D442 stop one task: the running one ends (whole tree) and does not come ba
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('D442 next start: default notify waits with a notice; ask carries its question; run starts by itself; the choice survives restarts', async () => {
+test('D442 next start: notify (chosen) waits with a notice; ask carries its question; run (default, D502) starts by itself; the choice survives restarts', async () => {
   const s = setup();
   try {
     const rc = s.make();
     s.record(rc, s.files(1)); s.record(rc, s.files(2)); s.record(rc, s.files(3));
-    assert.equal(s.task('clip-game-h-2').nextStart, 'notify', 'default');
+    assert.equal(s.task('clip-game-h-2').nextStart, 'run', 'default (D502)');
+    s.ctl('clip-game-h-1', 'next', { nextStart: 'notify' });
+    rc.feed(s.S('stopped'));
     s.ctl('clip-game-h-2', 'next', { nextStart: 'ask' });
     s.ctl('clip-game-h-3', 'next', { nextStart: 'run' });
     rc.feed(s.S('stopped'));
@@ -415,7 +421,7 @@ test('Codex review 10: two jobs with the same name have their own task ids; an o
   try {
     mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
     const h = s.files(1);
-    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ queued: [{ type: 'full', kind: 'live', h, name: 'game-h-1' }, { type: 'long', kind: 'live', h, name: 'game-h-1' }, { type: 'review', kind: 'live', name: 'game-h-1' }] }));
+    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ queued: [{ type: 'full', kind: 'live', h, name: 'game-h-1' }, { type: 'long', kind: 'live', h, name: 'game-h-1' }, { type: 'review', kind: 'live', name: 'game-h-1' }].map((q) => ({ ...q, nextStart: 'notify', nextStartChosen: true })) }));
     const rc = s.make(); rc.feed(s.S('stopped'));
     const ids = s.status().queued.map((q) => q.jobId);
     assert.equal(ids.length, 3); assert.ok(ids.every((x) => /^[0-9a-f]{8}$/.test(x))); assert.equal(new Set(ids).size, 3);
@@ -479,7 +485,7 @@ test('Codex round 2 #3: a control the last launcher never read is applied to its
     s.ctl('clip-game-h-2', 'stop'); // accepted by the route; the app closes before the next poll
     rc.stop(); s.advance(10_000);
     const rc2 = s.make(); rc2.feed(s.S('stopped'));
-    assert.equal(s.spawned.length, 1, 'the stopped job did not run again');
+    assert.ok(!s.spawned.slice(1).some((x) => /game-h-2/.test(x.argv.join(' '))), 'the stopped job did not run again');
     assert.equal(s.task('clip-game-h-2').note, 'Stopped by you');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
@@ -584,6 +590,7 @@ test('Codex round 3 #3: a Next start "run" asked before the close lets the carri
     s.ctl('clip-game-h-2', 'next', { nextStart: 'run' }); // asked after the last poll, before the close
     s.advance(10_000);
     const rc2 = s.make(); rc2.feed(s.S('stopped'));
+    for (const x of s.spawned) x.c.emit('exit', 0); // D502: game-h-1 resumes too (default run); let it finish
     s.advance(10 * 60_000); rc2.feed(s.S('stopped'));
     assert.ok(s.spawned.some((x) => /game-h-2/.test(x.argv.join(' '))), 'not held as "notify"');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
@@ -714,4 +721,34 @@ test('D442 POST /ui/api/tasks/control: checks id, op and nextStart; only offered
     const list = (await raw(port, { url: '/ui/api/tasks', headers: { cookie } })).body.tasks;
     assert.deepEqual(Object.fromEntries(list.map((t) => [t.id, t.category])), { [A]: 'clips', [B]: 'reels', 'clip-z-0000000c': 'clips', 'up-c': 'posting' });
   } finally { srv.close(); rmSync(d, { recursive: true, force: true }); }
+});
+
+// ---- D502 stale tasks ----
+test('D502 stale: a clip task whose launcher is gone or silent is shown ended with the reason; tasks without an owner are left as they are', () => {
+  const now = 1_000_000_000;
+  const t = { id: 'clip-a-12345678', title: 'Clips from a', kind: 'clips', state: 'running', startedAt: now - 60_000, updatedAt: now - 5_000, controls: ['stop'], owner: { pid: 4242, startMs: now - 90_000 } };
+  assert.equal(reconcileTask(t, now, () => true), t, 'writer alive and fresh: unchanged');
+  const gone = reconcileTask(t, now, () => false);
+  assert.deepEqual([gone.state, gone.note, gone.controls, gone.stale], ['failed', STALE_NOTE, [], true]);
+  const silent = reconcileTask({ ...t, updatedAt: now - TASK_STALE_MS - 1 }, now, () => true);
+  assert.equal(silent.state, 'failed', 'not rewritten for TASK_STALE_MS: ended');
+  assert.equal(reconcileTask({ ...t, owner: undefined, updatedAt: 0 }, now, () => false).state, 'running', 'no owner: an older writer, unchanged');
+  assert.equal(reconcileTask({ ...t, state: 'done' }, now, () => false).state, 'done');
+});
+
+test('D502 stale: list() ends a running clip task of a dead launcher; a new launcher ends rows of jobs it does not hold', async () => {
+  const s = setup();
+  try {
+    const now = s.now();
+    writeTaskFile(s.dataDir, { id: 'clip-old-abcdef01', title: 'Clips from old', kind: 'clips', state: 'running', startedAt: now, updatedAt: now, owner: { pid: 999999, startMs: now } });
+    const tasks = createTasks({ dataDir: s.dataDir, now: s.now, alive: (pid) => pid !== 999999 });
+    const row = tasks.list().find((x) => x.id === 'clip-old-abcdef01');
+    assert.deepEqual([row.state, row.stalled], ['failed', false], 'never "running" or "may be stuck"');
+    const rc = s.make(); rc.feed(s.S('stopped'));
+    const file = JSON.parse(readFileSync(path.join(s.dataDir, 'tasks', 'clip-old-abcdef01.json'), 'utf8'));
+    assert.equal(file.state, 'failed', 'the launcher rewrote the orphan row');
+    assert.match(file.note, /Ended when Ujwalam closed/);
+    assert.ok(s.lines.some((l) => /task clip-old-abcdef01 was left running by the last session; marked ended/.test(l)));
+    rc.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
