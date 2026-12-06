@@ -16,7 +16,7 @@ import { ANALYTICS_SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, SCOPE, createYoutubeAu
 import { UploadError } from './youtube.mjs';
 import { IG_FLAG, InstagramError, createInstagramAuth } from './instagram.mjs';
 import { queueInstagramNow } from './instagram-queue.mjs';
-import { repackageMissing } from './repackage-missing.mjs';
+import { MUSIC_SKIP_TEXT, repackageMissing } from './repackage-missing.mjs';
 import { REWRITE_FLAG, runRewrite, runUndo } from './rewrite.mjs';
 import { runHold, runUnhold } from './hold.mjs';
 import { AI_TEXT_FLAG } from './ai-text.mjs';
@@ -134,7 +134,7 @@ export async function main(argv, out = (s) => console.log(s), err = (s) => conso
   }
 }
 
-/** D497 `repackage-missing`: lists the queued posts whose package is gone and whether a copy of the clip survives (reads
+/** D498 `repackage-missing`: lists the queued posts whose package is gone and whether a copy of the clip survives (reads
  *  only); with --apply re-makes them (services/posting/repackage-missing.mjs), with --requeue also puts the Instagram jobs
  *  that failed for it back to waiting. Never posts. Run --apply with the studio closed. */
 async function repackageMain(a, out, err, deps) {
@@ -148,12 +148,12 @@ async function repackageMain(a, out, err, deps) {
     }
     const r = await (deps.repackageMissing ?? repackageMissing)({ dataDir, apply, requeue: apply && a.requeue === true, profile,
       ffmpeg: typeof a.ffmpeg === 'string' ? a.ffmpeg : undefined, log: out });
-    for (const f of r.found) out(`  ${f.id} [${f.queues.join('+')}${f.igState ? ` ${f.igState}` : ''}] ${f.ok ? `copy found (${f.from}), music check: ${f.music === 'refuse' ? 'held (no music record)' : 'passes'}${f.musicSource ? ` [${f.musicSource}]` : ''}` : `no usable copy (${f.reason})`}`);
+    for (const f of r.found) out(`  ${f.id} [${f.queues.join('+')}${f.igState ? ` ${f.igState}` : ''}] ${f.ok ? `copy found (${f.from}), music: ${f.musicSource ?? 'no record'}, ${f.keep ? 'kept' : `skipped: ${MUSIC_SKIP_TEXT[f.skipReason] ?? f.skipReason}`}` : `skipped: no usable copy (${f.reason})`}`);
     const copies = r.found.filter((f) => f.ok).length;
-    const can = r.found.filter((f) => f.ok && f.music !== 'refuse').length;
-    out(apply ? `repackage-missing: made ${r.made.length} of ${r.found.length}, skipped ${r.skipped.length}${r.requeued.length ? `, ${r.requeued.length} back in the Instagram queue` : ''}`
-      : `repackage-missing (check only): ${r.found.length} queued post(s) without a package, ${copies} with a copy of the clip, ${can} pass the music check; run with --apply (studio closed) to make them`);
-    for (const s of r.skipped) out(`  skipped ${s.id}: ${s.reason}`);
+    const keep = r.found.filter((f) => f.ok && f.keep).length;
+    out(apply ? `repackage-missing: made ${r.made.length} of ${keep} kept (${r.found.length} found), skipped ${r.skipped.length}${r.requeued.length ? `, ${r.requeued.length} back in the Instagram queue` : ''}`
+      : `repackage-missing (check only): ${r.found.length} queued post(s) without a package, ${copies} with a copy of the clip, ${keep} kept to make again; run with --apply (studio closed) to make them`);
+    if (apply) for (const s of r.skipped) out(`  skipped ${s.id}: ${MUSIC_SKIP_TEXT[s.reason] ?? s.reason}`);
     return 0;
   } catch (e) {
     err(`repackage-missing: ${e instanceof PostingError ? e.message : (e?.message ?? 'error')}`);

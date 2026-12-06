@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// D497: re-make the post copies (packages) that the storage tidy removed while an Instagram or YouTube job still waited
+// D498: re-make the post copies (packages) that the storage tidy removed while an Instagram or YouTube job still waited
 // for them (docs/evidence/2026-12-06-instagram-packages-missing.md). Node stdlib only.
 //   findMissingPackages({ dataDir })  -> reads only: every queue job not done whose ledger entry is known but whose package
 //                                         is gone, with the clip's surviving copy (same SHA-256) or the reason none is usable
@@ -15,6 +15,8 @@
 //     the same target and the same folder. The run copy is staged under that name in a scratch folder (its change time
 //     kept, for the music rule) and packaged with a throwaway ledger: the real ledger entry (uploaded, video id, publish
 //     time) is never rewritten. The new post.json names the original clips-folder file as its source (not the stage).
+//   - Music (user 2026-12-06): only a post whose clip has its own music record and does not carry the made-here synth
+//     bed is made again; the rest are skipped with a plain reason (musicSkip).
 //   - Nothing is posted. --requeue only puts the Instagram jobs that failed for a missing package back to waiting.
 //   - Run it with the studio closed: the studio writes the same ledger and queues.
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -121,8 +123,22 @@ export async function findMissingPackages({ dataDir }) {
     const mm = musicOf(row, { legacyMadeHere: legacyFor(ctx, item.source) });
     item.music = musicCredit(mm).use;
     item.musicSource = isPlain(row.music) && typeof row.music.source === 'string' ? row.music.source : null;
+    // a record of its own (render, sidecar or montage pick); the legacy rule alone is not a record
+    item.musicRecord = row.montageMusic !== undefined || (item.musicSource !== null && item.musicSource !== 'unknown');
   }
   return out;
+}
+
+/** User 2026-12-06: only posts with a music record of their own and without the made-here synth bed are made again. */
+export const MUSIC_SKIP_TEXT = {
+  'no-music-record': 'no record of the clip\'s music survives, so it is left out',
+  'made-here-synth-bed': 'the clip carries the made-here synth bed (banned 2026-12-03), so it is left out',
+};
+/** -> null (make it) | 'no-music-record' | 'made-here-synth-bed'. Only for items with a usable copy. */
+export function musicSkip(f) {
+  if (f.musicSource === 'generated') return 'made-here-synth-bed';
+  if (!f.musicRecord) return 'no-music-record';
+  return null;
 }
 
 /**
@@ -133,13 +149,18 @@ export async function repackageMissing(opts) {
   const { dataDir, apply = false, requeue = false } = opts;
   const log = opts.log ?? (() => {});
   const found = await findMissingPackages({ dataDir });
-  const made = []; const skipped = found.filter((f) => !f.ok).map((f) => ({ id: f.id, reason: f.reason }));
+  const made = []; const skipped = [];
+  for (const f of found) {
+    if (!f.ok) { skipped.push({ id: f.id, reason: f.reason }); continue; }
+    const why = musicSkip(f);
+    if (why) { f.keep = false; f.skipReason = why; skipped.push({ id: f.id, reason: why }); } else f.keep = true;
+  }
   const requeued = [];
   if (!apply) return { found, made, skipped, requeued };
   const stageRoot = opts.stageRoot ?? path.join(dataDir, 'posting', '.repackage');
   mkdirSync(stageRoot, { recursive: true });
   const since = legacyContext(dataDir).since;
-  for (const f of found.filter((x) => x.ok)) {
+  for (const f of found.filter((x) => x.ok && x.keep)) {
     const stage = mkdtempSync(path.join(stageRoot, 'r-'));
     try {
       let staged = f.source;
@@ -166,7 +187,7 @@ export async function repackageMissing(opts) {
       const pj = path.join(p.dir, 'post.json');
       const doc = JSON.parse(readFileSync(pj, 'utf8'));
       doc.source = { ...doc.source, file: path.resolve(f.row.file) }; // the original clips-folder name, never the stage
-      doc.repackaged = { at: new Date().toISOString(), from: f.from, why: 'D497' };
+      doc.repackaged = { at: new Date().toISOString(), from: f.from, why: 'D498' };
       writeFileSync(`${pj}.tmp`, JSON.stringify(doc, null, 2)); renameSync(`${pj}.tmp`, pj);
       made.push({ id: f.id, dir: p.dir });
       log(`repackage: ${f.id} made again from the ${f.from === 'run-folder' ? 'run folder copy' : 'clips folder file'}`);

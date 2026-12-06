@@ -1,6 +1,6 @@
 # 2026-12-06 — Instagram posts failed "The package was not found" (16 post copies removed while queued)
 
-Decision: D497 (`docs/plan/2026-10-29-v1-decisions.md`). Status: root cause VERIFIED from live data (read only) and
+Decision: D498 (`docs/plan/2026-10-29-v1-decisions.md`). Status: root cause VERIFIED from live data (read only) and
 code history; posting-side fix and recovery op tested; storage-side fix handed to the storage optimiser branch.
 Placeholders: `<data>` = the install's `data\core` folder; `<home>` = the user's profile folder. No live file was
 written; nothing was posted; the recovery op was not run against the live data.
@@ -103,7 +103,7 @@ UNVERIFIED: what put the 13 failed jobs back to `waiting` with `dueAt` 2026-12-0
 cleared, container id kept: the shape of `queueInstagramNow`, i.e. the Retry / "Post now" route or `cli.mjs instagram
 post`). No log line names it. It only resurfaced the loss; it did not cause it.
 
-## Fix (D497)
+## Fix (D498)
 
 - Shared reader `services/posting/queue-entries.mjs` `queueEntries(json)`: accepts the object shape (id from the key
   when missing) and a list; anything else -> null (unreadable, fail closed). The storage optimiser branch adopts it in
@@ -147,7 +147,43 @@ fe6626b627a61d9e failed run-folder refuse unknown     (montage)
   new creation time in the D481 move, so the legacy rule cannot apply). The packager holds them as `music-unknown`
   until the user decides; the op never guesses.
 - The 12 `generated` clips carry the made-here synth bed, which the user banned from renders on 2026-12-03. They are
-  already public on YouTube with it. Whether they may go to Instagram is the user's call (UNVERIFIED).
+  already public on YouTube with it.
+
+### User decision (2026-12-06) and the filtered check
+
+User: make again and re-queue only the lost posts that have a music record and do not carry the made-here synth bed;
+the rest stay out. `repackage-missing` now does that by default (`musicSkip`): a post with no music record of its own
+(the legacy rule alone does not count) is skipped as `no-music-record`, one with the synth bed as
+`made-here-synth-bed`, each with a plain reason. Skipped posts are never made and never re-queued.
+
+Read-only run against the live data (no `--apply`; the posting folder's files had the same times and sizes before and
+after; no stage folder made):
+
+```
+> node 2026-12-06-d498-check.mjs <repo> <data>        (repackageMissing({ dataDir }) with apply false)
+e8d67c84aec0c6f3 skipped no-music-record music=unknown kind=short ig=failed
+fe6626b627a61d9e skipped no-music-record music=unknown kind=montage ig=failed
+0d1f0f500b7b7687 skipped no-music-record music=unknown kind=won-reel ig=failed
+7c46c4472eccb651 kept    - music=none kind=won-reel ig=failed
+4105b82fc1323700 skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+bb103bf0cf7da880 skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+46a70e209a1747ef skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+f770db0c18e47a97 skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+627a53da7c008dd1 skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+8e1c5fe70b04e10f skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+95ac9a890c6ca71b skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+ad8b0a74045ef6dc skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+93a33ac060982af8 skipped made-here-synth-bed music=generated kind=won-reel ig=failed
+105ce43a9825250e skipped made-here-synth-bed music=generated kind=montage ig=waiting
+62a62ec9f4110de4 skipped made-here-synth-bed music=generated kind=won-reel ig=waiting
+4cc571d29a6cc6de skipped made-here-synth-bed music=generated kind=won-reel ig=waiting
+found 16 kept 1 skipped 15 made 0
+posting files unchanged: True
+```
+
+Result: 1 post is kept (`7c46c4472eccb651`, its record says no song). 15 stay out: 3 with no music record and 12 with
+the synth bed. The 3 skipped jobs that still read `waiting` stay in the Instagram queue and will fail as
+`package-missing` on their turn (plain reason, no retry); dropping them is a separate click.
 
 ## Tests
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// D497: one reader for the posting queue files' items, for every reader outside the queue modules (the storage tidy,
+// D498: one reader for the posting queue files' items, for every reader outside the queue modules (the storage tidy,
 // the recovery op). Node stdlib only, pure.
 //   queueEntries(json) -> [item] | null
 // The queues keep `items` as an object keyed by the post id (auto-chain.mjs upload-queue.json, instagram-queue.mjs

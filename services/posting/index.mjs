@@ -683,7 +683,7 @@ export function createPostStore(opts) {
       return out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     },
     get(id) { const e = find(id); const p = e && load(e); return p ? view(e, p) : null; },
-    /** D497: true when the ledger knows the post but its package (folder or post.json) is gone. */
+    /** D498: true when the ledger knows the post but its package (folder or post.json) is gone. */
     missing(id) { const e = find(id); return !!e && !load(e); },
     /** fields: { title?, description?, tags?, hashtags? } -> view | error string. A changed package goes back to draft. */
     edit(id, fields) {

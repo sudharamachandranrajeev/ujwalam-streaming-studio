@@ -339,7 +339,7 @@ describe('instagram queue (IP2)', async () => {
   test('sync spaces jobs by the gap; only Shorts; nothing while not connected', async () => {
     const d = dir(); let t = Date.parse('2026-11-24T10:00:00Z');
     const posts = { a: { target: 'youtube-shorts' }, b: { target: 'youtube-video' }, c: { target: 'youtube-shorts' } };
-    const store = { get: (id) => posts[id], media: (id) => (posts[id] ? { file: `${id}.mp4` } : null) }; // D497: sync checks the post copy
+    const store = { get: (id) => posts[id], media: (id) => (posts[id] ? { file: `${id}.mp4` } : null) }; // D498: sync checks the post copy
     const items = [{ id: 'a', state: 'done' }, { id: 'b', state: 'queued' }, { id: 'c', state: 'queued' }, { id: 'x', state: 'failed' }];
     const off = createInstagramPoster({ dataDir: d, flags: { isOn: () => true }, auth: { status: async () => ({ connected: false }) }, liveBlock: async () => null, nowMs: () => t });
     assert.equal(await off.sync(items, store), 0);

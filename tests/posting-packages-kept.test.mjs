@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// D497 (docs/evidence/2026-12-06-instagram-packages-missing.md): a post copy (package) needed by a queue job that is not
+// D498 (docs/evidence/2026-12-06-instagram-packages-missing.md): a post copy (package) needed by a queue job that is not
 // done is never removed, and Instagram never gets a job for a clip whose post copy is gone. The queues here are in the
-// format the app writes (items: an object keyed by post id); the storage tests before D497 used a list, which hid that
+// format the app writes (items: an object keyed by post id); the storage tests before D498 used a list, which hid that
 // storage.mjs read every real queue as empty. Also the recovery op (services/posting/repackage-missing.mjs) on a temp data
 // folder: it finds the lost package, re-makes it from the run folder copy and changes nothing else.
 // Temp data root: UJWALAM_TEST_TMP when set (e.g. a scratch folder), else the system temp folder.
@@ -16,7 +16,7 @@ import { createStorage, loadLimits } from '../services/studio-ui/storage.mjs';
 import { queueEntries } from '../services/posting/queue-entries.mjs';
 import { createInstagramPoster, createInstagramQueue } from '../services/posting/instagram-queue.mjs';
 import { createPostStore } from '../services/posting/index.mjs';
-import { findMissingPackages, repackageMissing } from '../services/posting/repackage-missing.mjs';
+import { MUSIC_SKIP_TEXT, findMissingPackages, musicSkip, repackageMissing } from '../services/posting/repackage-missing.mjs';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -59,7 +59,7 @@ const storage = (w) => createStorage({ dataDir: w.core, installRoot: null, runni
 // run as todo: they fail on this branch (the evidence file shows the failure) and pass once storage.mjs reads both shapes.
 const STORAGE_TODO = 'storage.mjs reads the queues with queueEntries (storage optimiser branch)';
 
-describe('D497: post copies needed by a queue are kept', () => {
+describe('D498: post copies needed by a queue are kept', () => {
   test('queueEntries reads the queue files as the app writes them (items keyed by id), ids from the key too', () => {
     const w = world();
     const ig = queueEntries(JSON.parse(readFileSync(path.join(w.core, 'posting', 'instagram-queue.json'), 'utf8')));
@@ -91,7 +91,7 @@ describe('D497: post copies needed by a queue are kept', () => {
   });
 });
 
-describe('D497: Instagram never queues a clip whose post copy is gone', () => {
+describe('D498: Instagram never queues a clip whose post copy is gone', () => {
   const poster = (dataDir, logs) => createInstagramPoster({ dataDir, flags: { isOn: () => true }, auth: { status: async () => ({ connected: true }) },
     liveBlock: async () => null, gapMs: () => 3600e3, cfg: { pollEveryMs: 1000, maxAttempts: 3, retryMinutes: 1 }, log: (s) => logs.push(s), audience: null });
 
@@ -123,8 +123,8 @@ describe('D497: Instagram never queues a clip whose post copy is gone', () => {
   });
 });
 
-describe('D497: repackage-missing (recovery op)', () => {
-  function lost() {
+describe('D498: repackage-missing (recovery op)', () => {
+  function lost(clipRecord = { id: 'W04p1', music: null }) {
     const base = mkdtempSync(path.join(TMP, 'ujw-d497-op-')); dirs.push(base);
     const core = path.join(base, 'data', 'core');
     const clips = path.join(base, 'Clips');
@@ -137,7 +137,7 @@ describe('D497: repackage-missing (recovery op)', () => {
     const h = sha(bytes);
     const pubName = path.join(clips, '2026-11-14', 'chan_won-reel_20261114-182935_victory-kills-9_04_v.mp4');
     put(path.join(scope, 'published.json'), JSON.stringify({ tool: 'clipper.publish', files: [{ id: 'W04p1', layout: 'montage-v', file: pubName, how: 'link', kind: 'won-reel', label: 'victory-kills-9', seconds: 56.017 }] }));
-    put(path.join(scope, 'render.json'), JSON.stringify({ clips: [{ id: 'W04p1', music: null }] }));
+    put(path.join(scope, 'render.json'), JSON.stringify({ clips: [clipRecord] }));
     put(path.join(core, 'clips', 'uploads.json'), JSON.stringify({ version: 1, files: [{ file: pubName, kind: 'won-reel', label: 'victory-kills-9', seconds: 56.017, run: 'alpha-20261114-174508', posted: [{ platform: 'youtube' }] }] }));
     // the footage ledger names the run copy at the data folder of before the move (another root)
     const db = new DatabaseSync(path.join(core, 'clips', 'footage-ledger.sqlite'));
@@ -197,6 +197,25 @@ describe('D497: repackage-missing (recovery op)', () => {
     assert.deepEqual(r.requeued, [qid(L.h)]);
     const it = createInstagramQueue(path.join(L.core, 'posting', 'instagram-queue.json')).get(qid(L.h));
     assert.equal(it.state, 'waiting'); assert.equal(it.reason, null); assert.ok(!it.mediaId, 'not posted');
+  });
+
+  test('music filter (user 2026-12-06): no music record or the made-here synth bed: skipped with a plain reason, nothing made', async () => {
+    for (const [rec, why] of [[{ id: 'W04p1', music: { source: 'made-here', seed: 7 } }, 'made-here-synth-bed'], [{ id: 'W04p1' }, 'no-music-record']]) {
+      const L = lost(rec);
+      const before = snap(L.core);
+      const check = await repackageMissing({ dataDir: L.core });
+      assert.equal(check.found[0].ok, true, 'a copy is there');
+      assert.equal(check.found[0].keep, false);
+      assert.deepEqual(check.skipped, [{ id: qid(L.h), reason: why }]);
+      assert.ok(MUSIC_SKIP_TEXT[why].includes('left out'));
+      const r = await repackageMissing({ dataDir: L.core, apply: true, requeue: true, ffmpeg: process.execPath });
+      assert.equal(r.made.length, 0); assert.deepEqual(r.requeued, []);
+      assert.equal(existsSync(L.dir), false);
+      assert.deepEqual(snap(L.core), before, 'queues and ledger unchanged');
+    }
+    assert.equal(musicSkip({ musicSource: 'none', musicRecord: true }), null, 'a record of no song: kept');
+    assert.equal(musicSkip({ musicSource: 'ncs', musicRecord: true }), null);
+    assert.equal(musicSkip({ musicSource: null, musicRecord: false }), 'no-music-record', 'the legacy rule alone is not a record');
   });
 
   test('no copy with the same bytes: reported, nothing made', async () => {

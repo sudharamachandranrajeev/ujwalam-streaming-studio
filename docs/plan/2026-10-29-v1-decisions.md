@@ -4723,7 +4723,7 @@ changeable from the task itself. Plan: `docs/plan/2026-12-06-creation-menu-and-t
 - UNVERIFIED: the QML on screen; a real clip render at Fast and Best quality (sizes, times); the process class of a real
   ffmpeg child after a live change; whether Best quality fits the encode budget on the 6 GB laptop.
 
-## D497 — Post copies a queue still needs are never removed; a lost copy fails as package-missing and can be made again (2026-12-06)
+## D498 — Post copies a queue still needs are never removed; a lost copy fails as package-missing and can be made again (2026-12-06)
 
 After the 1.0.8 install, 13 Instagram jobs failed "The package was not found" and 3 more waited on the same loss. Cause:
 the storage tidy (D469, hourly since D480) read both posting queues as lists, but they keep `items` as an object keyed
@@ -4744,6 +4744,9 @@ by post id, so every queue read as empty and 16 post copies that Instagram jobs 
   run's `published.json`, and with `--apply` (studio closed) re-makes each package with the normal packager into the
   folder the ledger names. The real ledger entry is untouched; the D414 music check applies; nothing is posted.
   `--requeue` puts the Instagram jobs that failed for it back to waiting.
-- Read-only check on the live data: 16 lost, 16 copies found, 13 pass the music check, 3 held (no music record).
-- UNVERIFIED: what reset the 13 failed jobs to waiting on 2026-12-04 09:47; the op has not run against the live data;
-  whether the 12 clips with the made-here synth bed (already public on YouTube) may go to Instagram is the user's call.
+- **Music filter (user, 2026-12-06).** Only lost posts with a music record of their own and without the made-here
+  synth bed are made again and re-queued; the rest stay out, each with a plain reason (`no-music-record`,
+  `made-here-synth-bed`). The legacy rule alone does not count as a record.
+- Read-only check on the live data: 16 lost, 16 copies found; 1 kept (record: no song), 15 skipped (3 no music record,
+  12 synth bed). The 3 skipped jobs still waiting will fail as `package-missing` on their turn.
+- UNVERIFIED: what reset the 13 failed jobs to waiting on 2026-12-04 09:47; `--apply` has not run against the live data.

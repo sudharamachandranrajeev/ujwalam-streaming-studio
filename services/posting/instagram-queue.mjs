@@ -49,7 +49,7 @@ export const IG_REASON_TEXT = Object.freeze({
   'video-missing': 'The video file is missing',
   'not-approved': 'The package is not approved',
   'unknown-post': 'The package was not found',
-  // D497: the ledger knows the post but its post copy folder is gone (removed before Instagram had it)
+  // D498: the ledger knows the post but its post copy folder is gone (removed before Instagram had it)
   'package-missing': 'The post copy of this clip was removed before it went to Instagram; make it again with the posting tool (repackage-missing), then click Retry',
   'request-timeout': 'Waiting: Instagram did not answer in time',
   'network-error': 'Waiting: Instagram could not be reached',
@@ -171,7 +171,7 @@ export function createInstagramPoster(opts) {
       if (known.has(it.id) || it.state === 'failed' || it.deleteState === 'deleted') continue;
       const post = store.get(it.id);
       if (!post || post.target !== SHORTS) continue;
-      // D497: never a job for a clip whose post copy (its video) is gone: it could only fail. Not added, said once a pass.
+      // D498: never a job for a clip whose post copy (its video) is gone: it could only fail. Not added, said once a pass.
       if (!store.media(it.id, 'video')) { noCopy++; continue; }
       const at = slotNow(p);
       if (at === null) {
