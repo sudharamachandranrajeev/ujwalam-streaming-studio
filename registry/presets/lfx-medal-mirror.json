@@ -1,0 +1,31 @@
+{
+  "id": "lfx-medal-mirror",
+  "version": "0.1.0",
+  "function": "medal-mirror",
+  "functionVersion": "^0.1.0",
+  "name": "Medal mirror",
+  "params": {
+    "showMs": 1700,
+    "caption": "MEDAL"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-kill-slam",
+    "lfx-takeover",
+    "lfx-voice-word"
+  ]
+}

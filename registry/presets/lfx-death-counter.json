@@ -1,0 +1,31 @@
+{
+  "id": "lfx-death-counter",
+  "version": "0.1.0",
+  "function": "death-counter",
+  "functionVersion": "^0.1.0",
+  "name": "Death counter + chat F",
+  "params": {
+    "showMs": 2200,
+    "label": "DEATHS"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-death-scrim",
+    "lfx-stats-chip",
+    "lfx-emote-fountain"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "lfx-heat-glow",
+  "version": "0.1.0",
+  "function": "heat-glow",
+  "functionVersion": "^0.1.0",
+  "name": "Heat glow edge",
+  "params": {
+    "minStreak": 3,
+    "showMs": 1400
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-ember-atmo",
+    "lfx-reactive-border",
+    "lfx-flame-meter"
+  ]
+}

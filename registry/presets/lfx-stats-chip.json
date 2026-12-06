@@ -1,0 +1,31 @@
+{
+  "id": "lfx-stats-chip",
+  "version": "0.1.0",
+  "function": "stats-chip",
+  "functionVersion": "^0.1.0",
+  "name": "Session stats chip",
+  "params": {
+    "showMs": 1000,
+    "label": "SESSION"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-win-ribbon",
+    "lfx-death-counter",
+    "lfx-streak-ring"
+  ]
+}

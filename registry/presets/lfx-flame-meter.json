@@ -1,0 +1,31 @@
+{
+  "id": "lfx-flame-meter",
+  "version": "0.1.0",
+  "function": "flame-meter",
+  "functionVersion": "^0.1.0",
+  "name": "Flame meter",
+  "params": {
+    "maxStreak": 10,
+    "showMs": 1200
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-hype-meter",
+    "lfx-streak-ring",
+    "lfx-heat-glow"
+  ]
+}

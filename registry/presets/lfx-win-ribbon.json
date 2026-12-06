@@ -1,0 +1,31 @@
+{
+  "id": "lfx-win-ribbon",
+  "version": "0.1.0",
+  "function": "win-ribbon",
+  "functionVersion": "^0.1.0",
+  "name": "Win / loss ribbon",
+  "params": {
+    "showMs": 3200,
+    "label": "RECORD"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-stats-chip",
+    "lfx-match-summary",
+    "lfx-match-wipe"
+  ]
+}

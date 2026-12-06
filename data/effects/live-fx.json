@@ -12,7 +12,24 @@
     "voice": { "flag": "live-fx-voice-word", "preset": "lfx-voice-word", "guard": "lfx-voice" },
     "hype": { "flag": "live-fx-hype", "preset": "lfx-hype-meter", "guard": "lfx-hype-level" },
     "fountain": { "flag": "live-fx-fountain", "preset": "lfx-emote-fountain", "guard": "lfx-fountain" },
-    "arcs": { "flag": "live-fx-arcs", "preset": "lfx-edge-arcs", "guard": "lfx-arcs" }
+    "arcs": { "flag": "live-fx-arcs", "preset": "lfx-edge-arcs", "guard": "lfx-arcs" },
+    "kill-slam": { "flag": "live-fx-kill-slam", "preset": "lfx-kill-slam", "guard": "lfx-kill-slam" },
+    "spark-hit": { "flag": "live-fx-spark-hit", "preset": "lfx-spark-hit", "guard": "lfx-spark-hit" },
+    "medal-mirror": { "flag": "live-fx-medal-mirror", "preset": "lfx-medal-mirror", "guard": "lfx-medal-mirror" },
+    "flame-meter": { "flag": "live-fx-flame-meter", "preset": "lfx-flame-meter", "guard": "lfx-flame-meter" },
+    "streak-ring": { "flag": "live-fx-streak-ring", "preset": "lfx-streak-ring", "guard": "lfx-streak-ring" },
+    "heat-glow": { "flag": "live-fx-heat-glow", "preset": "lfx-heat-glow", "guard": "lfx-heat-glow" },
+    "stats-chip": { "flag": "live-fx-stats-chip", "preset": "lfx-stats-chip", "guard": "lfx-stats-chip" },
+    "death-scrim": { "flag": "live-fx-death-scrim", "preset": "lfx-death-scrim", "guard": "lfx-death-scrim" },
+    "revenge-plate": { "flag": "live-fx-revenge-plate", "preset": "lfx-revenge-plate", "guard": "lfx-revenge-plate" },
+    "death-counter": { "flag": "live-fx-death-counter", "preset": "lfx-death-counter", "guard": "lfx-death-counter" },
+    "match-wipe": { "flag": "live-fx-match-wipe", "preset": "lfx-match-wipe", "guard": "lfx-match-wipe" },
+    "match-summary": { "flag": "live-fx-match-summary", "preset": "lfx-match-summary", "guard": "lfx-match-summary" },
+    "mvp-crown": { "flag": "live-fx-mvp-crown", "preset": "lfx-mvp-crown", "guard": "lfx-mvp-crown" },
+    "win-ribbon": { "flag": "live-fx-win-ribbon", "preset": "lfx-win-ribbon", "guard": "lfx-win-ribbon" },
+    "reactive-border": { "flag": "live-fx-reactive-border", "preset": "lfx-reactive-border", "guard": "lfx-reactive-border" },
+    "ember-atmo": { "flag": "live-fx-ember-atmo", "preset": "lfx-ember-atmo", "guard": "lfx-ember-atmo" },
+    "lock-victory": { "flag": "live-fx-lock-victory", "preset": "lfx-lock-victory", "guard": "lfx-lock-victory" }
   },
   "looks": {
     "pool": "live-fx-looks",
@@ -46,6 +63,8 @@
   "game": {
     "chainMs": 15000,
     "coverMs": 30000,
+    "deathFWindowMs": 12000,
+    "streakMilestones": [3, 5, 7, 10, 15, 20, 25, 30],
     "source": "D494 live gameplay events (frame type game, about 1-2 s after the moment) come first: a medal event plays the moment at once (the takeover for a big medal, else one burst; one moment per chain, a chain = medals less than chainMs apart, a big medal later in the chain still gets its takeover once), a kill event fills the hype meter. The kill-chain save (12-15 s after the last kill) then plays only the replay when a game moment played within coverMs; without game events the save plays the whole moment as before (fallback). chainMs = the live clipper chain gap order of magnitude, coverMs = chainMs plus the save delay; agent defaults.",
     "status": "unverified"
   },

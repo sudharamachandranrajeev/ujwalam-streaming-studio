@@ -1,0 +1,52 @@
+{
+  "id": "heat-glow",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Heat glow edge",
+  "description": "B4. Soft breathing heat glow along the canvas edges that builds with killstreak and cools on death. Drawn by ujwalam-live-fx via services/overlay-server/livefx.mjs after the shared effect guards admit it. Colours are the look token roles (live-fx-look). D504, gameplay live-fx plan 2026-12-06 wave 3a.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minStreak": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 15
+        },
+        "showMs": {
+          "type": "integer",
+          "minimum": 800,
+          "maximum": 3000
+        }
+      }
+    },
+    "defaults": {
+      "minStreak": 3,
+      "showMs": 1400
+    },
+    "safeRanges": {
+      "minStreak": [
+        2,
+        15
+      ],
+      "showMs": [
+        800,
+        3000
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 1800,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

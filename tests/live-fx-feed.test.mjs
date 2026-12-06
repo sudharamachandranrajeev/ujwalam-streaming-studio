@@ -60,3 +60,36 @@ test('a game medal reaches the Live FX page feed as a live-fx frame; the minute 
     await s.stop();
   }
 });
+
+test('D504 wave 3a: kill, death, revenge, win and mvp events reach the Live FX page feed on loopback', async () => {
+  const root = tmpRoot();
+  const s = createOverlayServer({ root, dataDir: root, guards: GUARDS, flashMeasurements: false, liveFx: true,
+    flags: { isOn: () => true } });
+  await s.start();
+  try {
+    const inbox = [];
+    const ws = await new Promise((ok, fail) => {
+      const w = new WebSocket(`ws://127.0.0.1:${s.feedPort}/`, { headers: { Origin: `http://127.0.0.1:${s.staticPort}` } });
+      w.onmessage = (m) => inbox.push(JSON.parse(m.data));
+      w.onerror = () => fail(new Error('feed did not open'));
+      w.onopen = () => ok(w);
+    });
+    await sleep(40);
+    const base = { detector: 'M5', status: 'unverified', atMs: Date.now() };
+    s.gameEvent({ ...base, event: 'kill', seq: 1 });
+    s.gameEvent({ ...base, event: 'death', detector: 'N1', seq: 2 });
+    s.gameEvent({ ...base, event: 'revenge', detector: 'M3', label: 'Revenge', seq: 3 });
+    s.gameEvent({ ...base, event: 'win', detector: 'W1', seq: 4 });
+    s.gameEvent({ ...base, event: 'mvp', detector: 'M1', seq: 5 });
+    const want = ['flame-meter', 'stats-chip', 'death-counter', 'win-ribbon', 'mvp-crown'];
+    for (const end = Date.now() + 2000; Date.now() < end; await sleep(10)) {
+      const got = new Set(inbox.filter((f) => f.type === 'livefx').map((f) => f.data?.effect));
+      if (want.every((e) => got.has(e))) break;
+    }
+    const got = new Set(inbox.filter((f) => f.type === 'livefx').map((f) => f.data?.effect));
+    for (const e of want) assert.ok(got.has(e), `expected ${e} on feed, got ${[...got].join(',')}`);
+    ws.close();
+  } finally {
+    await s.stop();
+  }
+});

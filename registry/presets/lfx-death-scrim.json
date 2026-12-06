@@ -1,0 +1,31 @@
+{
+  "id": "lfx-death-scrim",
+  "version": "0.1.0",
+  "function": "death-scrim",
+  "functionVersion": "^0.1.0",
+  "name": "Death scrim + ELIMINATED",
+  "params": {
+    "showMs": 2000,
+    "word": "ELIMINATED"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-death-counter",
+    "lfx-revenge-plate",
+    "lfx-match-wipe"
+  ]
+}

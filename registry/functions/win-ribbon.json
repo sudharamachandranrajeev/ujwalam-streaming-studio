@@ -1,0 +1,47 @@
+{
+  "id": "win-ribbon",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Win / loss ribbon",
+  "description": "D5. Session win/loss ribbon pill showing W-L tally and recent match dots. Drawn by ujwalam-live-fx via services/overlay-server/livefx.mjs after the shared effect guards admit it. Colours are the look token roles (live-fx-look). D504, gameplay live-fx plan 2026-12-06 wave 3a.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "showMs": {
+          "type": "integer",
+          "minimum": 1500,
+          "maximum": 6000
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 24
+        }
+      }
+    },
+    "defaults": {
+      "showMs": 3200,
+      "label": "RECORD"
+    },
+    "safeRanges": {
+      "showMs": [
+        1500,
+        6000
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 3600,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

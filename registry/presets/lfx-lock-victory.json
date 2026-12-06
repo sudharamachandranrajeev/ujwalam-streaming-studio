@@ -1,0 +1,31 @@
+{
+  "id": "lfx-lock-victory",
+  "version": "0.1.0",
+  "function": "lock-victory",
+  "functionVersion": "^0.1.0",
+  "name": "Lock-on + victory gold",
+  "params": {
+    "lockMs": 900,
+    "victoryMs": 1800
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-reactive-border",
+    "lfx-match-wipe",
+    "lfx-mvp-crown"
+  ]
+}

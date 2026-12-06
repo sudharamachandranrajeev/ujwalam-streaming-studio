@@ -1,0 +1,52 @@
+{
+  "id": "spark-hit",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Spark hitmarker",
+  "description": "A4. Crisp crosshair hitmarker, spark burst and floating points on own kills. Drawn by ujwalam-live-fx via services/overlay-server/livefx.mjs after the shared effect guards admit it. Colours are the look token roles (live-fx-look). D504, gameplay live-fx plan 2026-12-06 wave 3a.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sparks": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 48
+        },
+        "showMs": {
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 1200
+        }
+      }
+    },
+    "defaults": {
+      "sparks": 24,
+      "showMs": 550
+    },
+    "safeRanges": {
+      "sparks": [
+        4,
+        48
+      ],
+      "showMs": [
+        400,
+        1200
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 900,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

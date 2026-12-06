@@ -64,6 +64,24 @@ export function plan(bundle) {
   add('hype', 3, [{ effect: 'hype-state', value: 85, level: 1, params: params('hype') }, { effect: 'hype-level', level: 2, params: params('hype') }], true);
   add('fountain', 3.5, [{ effect: 'fountain', params: params('fountain') }], false);
   add('arcs', 1.5, [{ effect: 'arcs', params: params('arcs') }], false);
+  // Wave 3a (D504)
+  add('kill-slam', 2.2, [{ effect: 'kill-slam', word: 'DOUBLE KILL', points: 200, params: params('kill-slam') }], false);
+  add('spark-hit', 1.4, [{ effect: 'spark-hit', points: 100, params: params('spark-hit') }], false);
+  add('medal-mirror', 2.6, [{ effect: 'medal-mirror', medal: 'HEADSHOT', params: params('medal-mirror') }], false);
+  add('flame-meter', 2.1, [{ effect: 'flame-meter', streak: 5, shatter: false, params: params('flame-meter') }], false);
+  add('streak-ring', 2.7, [{ effect: 'streak-ring', streak: 10, params: params('streak-ring') }], false);
+  add('heat-glow', 2.3, [{ effect: 'heat-glow', streak: 6, level: 0.6, params: params('heat-glow') }], false);
+  add('stats-chip', 1.9, [{ effect: 'stats-chip', kills: 12, deaths: 3, bestStreak: 6, params: params('stats-chip') }], false);
+  add('death-scrim', 2.9, [{ effect: 'death-scrim', word: 'ELIMINATED', params: params('death-scrim') }], false);
+  add('revenge-plate', 2.6, [{ effect: 'revenge-plate', label: 'REVENGE', params: params('revenge-plate') }], false);
+  add('death-counter', 3.1, [{ effect: 'death-counter', deaths: 3, fCount: 2, params: params('death-counter') }, { effect: 'death-f', deaths: 3, fCount: 3 }], false);
+  add('match-wipe', 3.1, [{ effect: 'match-wipe', outcome: 'win', word: 'VICTORY', params: params('match-wipe') }], false);
+  add('match-summary', 5.3, [{ effect: 'match-summary', outcome: 'win', kills: 18, deaths: 4, bestStreak: 7, wins: 3, losses: 1, params: params('match-summary') }], false);
+  add('mvp-crown', 3.7, [{ effect: 'mvp-crown', camera, params: params('mvp-crown') }], false);
+  add('win-ribbon', 4.1, [{ effect: 'win-ribbon', wins: 3, losses: 1, results: ['W', 'L', 'W', 'W'], params: params('win-ribbon') }], false);
+  add('reactive-border', 2.0, [{ effect: 'reactive-border', state: 'kill', params: params('reactive-border') }], false);
+  add('ember-atmo', 2.9, [{ effect: 'ember-atmo', streak: 5, intensity: 0.5, params: params('ember-atmo') }], false);
+  add('lock-victory', 2.7, [{ effect: 'lock-victory', mode: 'victory', params: params('lock-victory') }], false);
   return runs;
 }
 
@@ -72,7 +90,8 @@ async function main() {
   mkdirSync(SCRATCH, { recursive: true });
   const tmp = mkdtempSync(path.join(SCRATCH, 'lfx-flash-'));
   const runs = plan(loadLiveFx()).filter((r) => !ONLY || ONLY.test(r.effect));
-  const server = createOverlayServer({ root: path.join(ROOT, 'legacy') });
+  const rootDir = arg('root') || path.join(ROOT, 'legacy');
+  const server = createOverlayServer({ root: rootDir });
   const { staticPort } = await server.start();
   const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${path.join(tmp, 'prof')}`, '--window-size=1920,1920', 'about:blank'], { windowsHide: true, stdio: 'ignore' });
   const results = [];

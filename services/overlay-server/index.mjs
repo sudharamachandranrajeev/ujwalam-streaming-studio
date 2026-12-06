@@ -151,16 +151,18 @@ export function createOverlayServer(opts) {
   let guards = null;
   let rule = null;
   let mission = null; // D495, set below once the bridge exists
+  let liveFx = null;  // D493 + D504, set below once the bridge exists
   if (opts.guards) {
     const config = typeof opts.guards === 'object' ? opts.guards : loadGuardConfig(opts.guards === true ? DEFAULT_GUARDS_FILE : opts.guards);
     // Measured flash rates (fx test): flashMeasurements is a file path, a parsed object, or false for none; by default
     // the repo file is used with guards: true (the live path), and none with a config object or file (tests).
     const fm = opts.flashMeasurements ?? (opts.guards === true ? DEFAULT_FLASH_MEASUREMENTS_FILE : false);
     const measurements = fm === false ? null : typeof fm === 'object' ? fm : loadFlashMeasurements(fm);
-    // D495: a mission effect cut by a higher one is told to the mission, so its page stops drawing it
-    // and a queued mission effect the guards drop is forgotten (D495 review)
-    guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements, onPreempt: (p) => mission?.onPreempt(p),
-      onDecision: (row) => { if (row.verdict === 'drop') mission?.dropped(row.effect); } });
+    // D495 + D504: a preempted effect is told to its director so the page stops drawing it;
+    // a dropped queued effect is forgotten so it never delivers later.
+    guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements,
+      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); },
+      onDecision: (row) => { if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); } } });
   }
   // Flag `chat-effects` (D149, D204): chat-fired effects run only while it is on; it is read on every decision, so a
   // flip on the control page acts at once, also while live. No flags object: off.
@@ -177,7 +179,6 @@ export function createOverlayServer(opts) {
   const effectGate = (e) => (e?.source === 'chat' && !chatFx() ? { allow: false, reason: 'flag-off' } : (baseGate ? baseGate(e) : { allow: true }));
   const bridge = createOverlayBridge({ effectGate, log: opts.log });
   // D493 live game effects: their queued cues are held by the live-fx module (the guards release names only)
-  let liveFx = null;
   if (opts.liveFx) {
     try {
       liveFx = createLiveFx({ bundle: opts.liveFx === true ? loadLiveFx() : opts.liveFx, flagOn, gate: effectGate, publish: (f) => bridge.publishLiveFx(f),

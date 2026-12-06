@@ -18,10 +18,28 @@
   const EXIT_MAX = 380;  // ms: every exit takes less than 400
   const TOKEN = /^--[a-z0-9-]{1,40}$/;
   const ROLES = ['a', 'b', 'c', 'deep', 'hot', 'arc', 'text'];
-  const EFFECTS = ['takeover', 'replay', 'voice', 'hype-level', 'hype-state', 'fountain', 'arcs'];
-  const HEAVY = ['takeover', 'replay', 'hype-level', 'fountain', 'arcs']; // heavy: true in guards.json
+  const EFFECTS = [
+    'takeover', 'replay', 'voice', 'hype-level', 'hype-state', 'fountain', 'arcs',
+    'kill-slam', 'spark-hit', 'medal-mirror',
+    'flame-meter', 'streak-ring', 'heat-glow', 'stats-chip',
+    'death-scrim', 'revenge-plate', 'death-counter', 'death-f',
+    'match-wipe', 'match-summary', 'mvp-crown', 'win-ribbon',
+    'reactive-border', 'ember-atmo', 'lock-victory',
+  ];
+  const HEAVY = [
+    'takeover', 'replay', 'hype-level', 'fountain', 'arcs',
+    'spark-hit', 'heat-glow', 'death-scrim', 'match-wipe',
+    'reactive-border', 'ember-atmo', 'lock-victory',
+  ]; // heavy: true in guards.json
   // the guards' durations (data/effects/guards.json), used when a cue has no maxMs (tests/live-fx.test.mjs checks them)
-  const MAX_MS = { takeover: 2300, replay: 6300, voice: 2100, 'hype-level': 1900, fountain: 3050, arcs: 800 };
+  const MAX_MS = {
+    takeover: 2300, replay: 6300, voice: 2100, 'hype-level': 1900, fountain: 3050, arcs: 800,
+    'kill-slam': 1700, 'spark-hit': 900, 'medal-mirror': 2100,
+    'flame-meter': 1600, 'streak-ring': 2200, 'heat-glow': 1800, 'stats-chip': 1400,
+    'death-scrim': 2400, 'revenge-plate': 2100, 'death-counter': 2600,
+    'match-wipe': 2600, 'match-summary': 4800, 'mvp-crown': 3200, 'win-ribbon': 3600,
+    'reactive-border': 1500, 'ember-atmo': 2400, 'lock-victory': 2200,
+  };
   const SEEK_WAIT = 1500; // ms: a replay that has no picture by then is skipped
   let brake = 0;
 
@@ -106,9 +124,11 @@
   }
   resize();
   window.addEventListener('resize', resize);
+  const MAX_PARTS = 120;
   let made = 0;
   function p(o) {
     if (brake >= 2 && (made++ % 3) !== 0) return; // D494 brake: one particle in three
+    if (parts.length >= MAX_PARTS) parts.shift();
     parts.push(Object.assign({ life: 0, max: 0.6, vx: 0, vy: 0, g: 0, drag: 1, a: 1, w: 2, c: rgb.text, t: 'dot', size: 4, rot: 0, vrot: 0 }, o)); }
   let hole = null; // [x, y, w, h] 0..1: the camera box the takeover keeps clear, also of particles
   function tick(dt) {
@@ -185,7 +205,14 @@
   }
 
   // ---------- effects ----------
-  const state = { takeover: null, replay: null, voice: null, hype: null, arcs: false };
+  const state = {
+    takeover: null, replay: null, voice: null, hype: null, arcs: false,
+    killSlam: null, sparkHit: null, medalMirror: null,
+    flameMeter: null, streakRing: null, heatGlow: null, statsChip: null,
+    deathScrim: null, revengePlate: null, deathCounter: null,
+    matchWipe: null, matchSummary: null, mvpCrown: null, winRibbon: null,
+    reactiveBorder: null, lockVictory: null,
+  };
 
   function takeover(d) {
     const pr = d.params || {};
@@ -395,6 +422,296 @@
     };
   }
 
+  // ---------- Wave 3a effects (D504) ----------
+  function killSlam(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.killSlam) out(state.killSlam, 260);
+    const box = el('div', 'a1'); state.killSlam = box;
+    el('span', 'kword gold-text', str(d.word, 24, 'ELIMINATION'), box);
+    const pts = num(d.points, 0, 9999, 100) | 0;
+    if (pts > 0) el('span', 'kpts', '+' + pts, box);
+    anim(box, [{ opacity: 0, transform: 'translateX(-50%) translateY(-40%) skewX(-10deg) scale(1.18)' }, { opacity: 1, transform: 'translateX(-50%) skewX(-10deg) scale(1)' }], 340);
+    const hold = Math.min(num(pr.showMs, 700, 2500, 1300), maxMs - 340);
+    after(hold, () => { if (state.killSlam !== box) return; state.killSlam = null; out(box, 300); });
+  }
+
+  function sparkHit(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.sparkHit) out(state.sparkHit, 220);
+    const box = el('div', 'a4'); state.sparkHit = box;
+    for (const cls of ['t1', 't2', 't3', 't4']) el('div', 'hm ' + cls, null, box);
+    const pts = num(d.points, 0, 9999, 100) | 0;
+    if (pts > 0) el('div', 'pts', '+' + pts, box);
+    anim(box, [{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)' }], 200);
+    const n = num(pr.sparks, 4, 48, 24) | 0;
+    const h = cv.height, cx = cv.width / 2, cy = cv.height / 2;
+    const pal = [rgb.a, rgb.text, rgb.hot];
+    for (let i = 0; i < n; i++) {
+      const a = rnd(0, Math.PI * 2), sp = rnd(0.25, 0.95) * h;
+      p({ t: 'spark', x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, max: rnd(0.25, 0.55), w: rnd(1.2, 2.2) * (h / 540), c: pick(pal), drag: 0.88, g: h * 0.25, len: 0.03 });
+    }
+    const hold = Math.min(num(pr.showMs, 400, 1200, 550), maxMs - 300);
+    after(hold, () => { if (state.sparkHit !== box) return; state.sparkHit = null; out(box, 260); });
+  }
+
+  function medalMirror(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.medalMirror) out(state.medalMirror, 280);
+    const box = el('div', 'a5'); state.medalMirror = box;
+    el('div', 'mcap', str(pr.caption, 32, 'MEDAL'), box);
+    el('div', 'mword gold-text', str(d.medal, 28, 'MEDAL'), box);
+    anim(box, [{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.3)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)' }], 380);
+    const hold = Math.min(num(pr.showMs, 900, 2800, 1700), maxMs - 340);
+    after(hold, () => { if (state.medalMirror !== box) return; state.medalMirror = null; out(box, 300); });
+  }
+
+  function flameMeter(d) {
+    if (d.off === true) {
+      if (state.flameMeter) { const old = state.flameMeter; state.flameMeter = null; out(old, 240); }
+      return;
+    }
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.flameMeter) out(state.flameMeter, 240);
+    const box = el('div', 'b1'); state.flameMeter = box;
+    const streak = num(d.streak, 0, 999, 1) | 0;
+    const maxS = num(pr.maxStreak, 3, 30, 10);
+    const shatter = d.shatter === true;
+    const hd = el('div', 'bhd', null, box);
+    el('span', null, shatter ? 'STREAK BROKEN' : 'STREAK FLAME', hd);
+    el('span', null, shatter ? '0' : String(streak) + 'X', hd);
+    const tr = el('div', 'btr', null, box);
+    const fill = el('div', 'bfill', null, tr);
+    const pct = shatter ? 0 : Math.min(100, Math.round((streak / maxS) * 100));
+    anim(box, [{ opacity: 0, transform: V ? 'translateX(-50%) translateY(20%)' : 'translateY(20%)' }, { opacity: 1, transform: V ? 'translateX(-50%)' : 'none' }], 300);
+    anim(fill, [{ width: shatter ? '100%' : '0%' }, { width: pct + '%' }], 420, { fill: 'forwards' });
+    if (shatter && brake < 2) {
+      const rx = V ? cv.width * 0.5 : cv.width * 0.82, ry = V ? cv.height * 0.82 : cv.height * 0.88;
+      for (let i = 0; i < 14; i++) {
+        const a = rnd(0, Math.PI * 2), sp = rnd(0.15, 0.55) * cv.height;
+        p({ t: 'spark', x: rx, y: ry, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, max: rnd(0.3, 0.65), w: 2, c: pick([rgb.hot, rgb.a]), drag: 0.9, g: cv.height * 0.5, len: 0.03 });
+      }
+    }
+    const hold = Math.min(num(pr.showMs, 800, 4000, 1200), maxMs - 340);
+    after(hold, () => { if (state.flameMeter !== box) return; state.flameMeter = null; out(box, 300); });
+  }
+
+  function streakRing(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.streakRing) out(state.streakRing, 260);
+    const box = el('div', 'b3'); state.streakRing = box;
+    el('div', 'snum hot-text', String(num(d.streak, 1, 999, 3) | 0), box);
+    el('div', 'scap', str(pr.caption, 24, 'STREAK'), box);
+    anim(box, [{ opacity: 0, transform: 'scale(.45) rotate(-18deg)' }, { opacity: 1, transform: 'scale(1) rotate(0deg)' }], 420);
+    const hold = Math.min(num(pr.showMs, 1000, 3500, 1800), maxMs - 340);
+    after(hold, () => { if (state.streakRing !== box) return; state.streakRing = null; out(box, 300); });
+  }
+
+  function heatGlow(d) {
+    if (d.off === true) {
+      if (state.heatGlow) { const old = state.heatGlow; state.heatGlow = null; out(old, 300); }
+      return;
+    }
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.heatGlow) out(state.heatGlow, 260);
+    const box = el('div', 'b4'); state.heatGlow = box;
+    const peak = Math.min(0.65, 0.25 + num(d.level, 0, 1, 0.4) * 0.4);
+    anim(box, [{ opacity: 0 }, { opacity: peak }], 480);
+    const hold = Math.min(num(pr.showMs, 800, 3000, 1400), maxMs - 360);
+    after(hold, () => { if (state.heatGlow !== box) return; state.heatGlow = null; out(box, 340); });
+  }
+
+  function statsChip(d) {
+    if (d.off === true) {
+      if (state.statsChip) { const old = state.statsChip; state.statsChip = null; out(old, 280); }
+      return;
+    }
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.statsChip) out(state.statsChip, 220);
+    const box = el('div', 'b5'); state.statsChip = box;
+    const k = num(d.kills, 0, 9999, 0) | 0, de = num(d.deaths, 0, 9999, 0) | 0;
+    const kd = (de > 0 ? k / de : k).toFixed(2);
+    const best = num(d.bestStreak, 0, 999, 0) | 0;
+    const lbl = str(pr.label, 24, '');
+    if (lbl) el('span', 'st-lbl', lbl, box);
+    el('span', null, 'K ', box); el('span', 'st-val', String(k), box);
+    el('span', null, 'D ', box); el('span', 'st-val', String(de), box);
+    el('span', null, 'K/D ', box); el('span', 'st-val', kd, box);
+    el('span', null, 'BEST ', box); el('span', 'st-val', String(best), box);
+    anim(box, [{ opacity: 0, transform: 'translateY(-30%)' }, { opacity: 1, transform: 'none' }], 280);
+    const hold = Math.min(num(pr.showMs, 700, 3000, 1000), maxMs - 340);
+    after(hold, () => { if (state.statsChip !== box) return; state.statsChip = null; out(box, 300); });
+  }
+
+  function deathScrim(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.deathScrim) out(state.deathScrim, 260);
+    const box = el('div', 'c1'); state.deathScrim = box;
+    const scrim = el('div', 'scrim', null, box);
+    const stamp = el('div', 'stamp', str(d.word, 24, str(pr.word, 24, 'ELIMINATED')), box);
+    anim(scrim, [{ opacity: 0 }, { opacity: 0.42 }], 360);
+    anim(stamp, [{ opacity: 0, transform: 'translate(-50%,-50%) rotate(-8deg) scale(1.45)' }, { opacity: 1, transform: 'translate(-50%,-50%) rotate(-4deg) scale(1)' }], 320, { delay: 80 });
+    const hold = Math.min(num(pr.showMs, 1000, 3500, 2000), maxMs - 360);
+    after(hold, () => { if (state.deathScrim !== box) return; state.deathScrim = null; out(box, 340); });
+  }
+
+  function revengePlate(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.revengePlate) out(state.revengePlate, 260);
+    const box = el('div', 'c3'); state.revengePlate = box;
+    el('div', 'rcap', str(pr.caption, 32, 'PAYBACK'), box);
+    el('div', 'rword hot-text', str(d.label, 24, 'REVENGE'), box);
+    anim(box, [{ opacity: 0, transform: 'translate(-50%,-50%) skewX(-8deg) scale(1.28)' }, { opacity: 1, transform: 'translate(-50%,-50%) skewX(-8deg) scale(1)' }], 340);
+    const hold = Math.min(num(pr.showMs, 900, 3000, 1700), maxMs - 340);
+    after(hold, () => { if (state.revengePlate !== box) return; state.revengePlate = null; out(box, 300); });
+  }
+
+  function deathCounter(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.deathCounter) out(state.deathCounter, 240);
+    const box = el('div', 'c5'); state.deathCounter = box;
+    el('span', null, str(pr.label, 24, 'DEATHS'), box);
+    el('span', 'dnum', String(num(d.deaths, 0, 9999, 1) | 0), box);
+    const fc = num(d.fCount, 0, 9999, 0) | 0;
+    const fEl = el('span', 'fnum', fc > 0 ? 'F x' + fc : '', box);
+    box._fEl = fEl;
+    anim(box, [{ opacity: 0, transform: 'translateX(20%)' }, { opacity: 1, transform: 'none' }], 300);
+    const hold = Math.min(num(pr.showMs, 1000, 4000, 2200), maxMs - 340);
+    after(hold, () => { if (state.deathCounter !== box) return; state.deathCounter = null; out(box, 300); });
+  }
+
+  function deathF(d) {
+    if (brake >= 2) return;
+    const fc = num(d.fCount, 1, 9999, 1) | 0;
+    if (state.deathCounter && state.deathCounter._fEl) state.deathCounter._fEl.textContent = 'F x' + fc;
+    const H = cv.height, W = cv.width, sz = rnd(24, 38) * (H / 540);
+    const bx = V ? W * 0.25 : W * 0.85, by = V ? H * 0.7 : H * 0.76;
+    p({ t: 'glyph', x: bx + rnd(-W * 0.04, W * 0.04), y: by, vx: rnd(-0.08, 0.08) * H, vy: -rnd(0.35, 0.65) * H, g: H * 0.2, max: rnd(0.8, 1.3),
+      text: 'F', size: sz, font: '900 ' + Math.round(sz) + 'px Bahnschrift, sans-serif', fill: rgb.c, rot: rnd(-0.2, 0.2), vrot: rnd(-0.8, 0.8), drag: 0.98, a: 1 });
+  }
+
+  function matchWipe(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.matchWipe) out(state.matchWipe, 280);
+    const loss = d.outcome === 'loss';
+    const box = el('div', 'd2' + (loss ? ' loss' : '')); state.matchWipe = box;
+    el('div', 'mword ' + (loss ? 'hot-text' : 'gold-text'), str(d.word, 24, loss ? 'DEFEAT' : 'VICTORY'), box);
+    anim(box, [{ clipPath: 'inset(0 100% 0 0)', opacity: 0.2 }, { clipPath: 'inset(0 0% 0 0)', opacity: 1 }], 440);
+    const hold = Math.min(num(pr.showMs, 1200, 3500, 2200), maxMs - 360);
+    after(hold, () => { if (state.matchWipe !== box) return; state.matchWipe = null; out(box, 340); });
+  }
+
+  function matchSummary(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.matchSummary) out(state.matchSummary, 280);
+    const box = el('div', 'd3'); state.matchSummary = box;
+    el('div', 'stitle', str(pr.title, 32, 'MATCH SUMMARY'), box);
+    const grid = el('div', 'sgrid', null, box);
+    const k = num(d.kills, 0, 9999, 0) | 0, de = num(d.deaths, 0, 9999, 0) | 0;
+    const bs = num(d.bestStreak, 0, 999, 0) | 0;
+    const w = num(d.wins, 0, 999, 0) | 0, l = num(d.losses, 0, 999, 0) | 0;
+    const cells = [['KILLS', String(k)], ['DEATHS', String(de)], ['BEST', String(bs)], ['W-L', w + '-' + l]];
+    for (const [label, val] of cells) {
+      const c = el('div', 'scell', null, grid);
+      el('div', 'sv gold-text', val, c);
+      el('div', 'sk', label, c);
+    }
+    anim(box, [{ opacity: 0, transform: 'translate(-50%,-42%)' }, { opacity: 1, transform: 'translate(-50%,-50%)' }], 400);
+    const hold = Math.min(num(pr.showMs, 2000, 7000, 4400), maxMs - 360);
+    after(hold, () => { if (state.matchSummary !== box) return; state.matchSummary = null; out(box, 340); });
+  }
+
+  function mvpCrown(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.mvpCrown) out(state.mvpCrown, 280);
+    const box = el('div', 'd4'); state.mvpCrown = box;
+    const cam = d.camera && Array.isArray(d.camera[V ? 'v' : 'h']) ? d.camera[V ? 'v' : 'h'][0] : null;
+    if (Array.isArray(cam) && cam.length === 4 && cam.every((x) => typeof x === 'number' && x >= 0 && x <= 1)) {
+      const cxRaw = cam[0] + cam[2] / 2;
+      const cx = V ? Math.max(0.56, Math.min(0.88, cxRaw)) : Math.max(0.08, Math.min(0.92, cxRaw));
+      const cy = cam[1] >= 0.14 ? Math.max(0.06, cam[1] - 0.06) : Math.min(0.9, cam[1] + cam[3] + 0.03);
+      box.style.left = (cx * 100).toFixed(2) + '%';
+      box.style.top = (cy * 100).toFixed(2) + '%';
+    }
+    el('div', 'crown', '\u265B', box);
+    el('div', 'mlbl gold-text', str(pr.label, 16, 'MVP'), box);
+    anim(box, [{ opacity: 0, transform: 'translate(-50%,-80%) scale(.7)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)' }], 420);
+    const hold = Math.min(num(pr.showMs, 1500, 5000, 2800), maxMs - 360);
+    after(hold, () => { if (state.mvpCrown !== box) return; state.mvpCrown = null; out(box, 340); });
+  }
+
+  function winRibbon(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.winRibbon) out(state.winRibbon, 260);
+    const box = el('div', 'd5'); state.winRibbon = box;
+    const w = num(d.wins, 0, 999, 0) | 0, l = num(d.losses, 0, 999, 0) | 0;
+    el('span', null, str(pr.label, 24, 'RECORD') + ' ' + w + 'W - ' + l + 'L', box);
+    const dots = el('div', 'rdots', null, box);
+    const res = Array.isArray(d.results) ? d.results.slice(-10) : [];
+    for (const r of res) el('span', 'rdot' + (r === 'L' ? ' l' : ''), null, dots);
+    anim(box, [{ opacity: 0, transform: 'translateX(-50%) translateY(-40%)' }, { opacity: 1, transform: 'translateX(-50%)' }], 320);
+    const hold = Math.min(num(pr.showMs, 1500, 6000, 3200), maxMs - 340);
+    after(hold, () => { if (state.winRibbon !== box) return; state.winRibbon = null; out(box, 300); });
+  }
+
+  function reactiveBorder(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.reactiveBorder) out(state.reactiveBorder, 240);
+    const st = d.state === 'death' ? 'death' : d.state === 'win' ? 'win' : 'kill';
+    const box = el('div', 'h1 ' + st); state.reactiveBorder = box;
+    box.style.borderWidth = num(pr.widthPx, 2, 10, 4) + 'px';
+    anim(box, [{ opacity: 0 }, { opacity: 0.85 }], 260);
+    const hold = Math.min(num(pr.showMs, 600, 2500, 1100), maxMs - 360);
+    after(hold, () => { if (state.reactiveBorder !== box) return; state.reactiveBorder = null; out(box, 340); });
+  }
+
+  function emberAtmo(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    const n = num(pr.count, 6, 40, 18) | 0;
+    const every = Math.min(45, Math.max(0, maxMs - 1400) / Math.max(1, n));
+    for (let i = 0; i < n; i++) after(i * every, () => {
+      const H = cv.height, W = cv.width;
+      const side = i % 2 === 0;
+      const x = side ? rnd(W * 0.01, W * 0.1) : rnd(W * 0.9, W * 0.99);
+      p({ t: 'dot', x, y: H * rnd(0.75, 1.02), vx: (side ? 1 : -1) * rnd(0.01, 0.04) * W, vy: -rnd(0.25, 0.55) * H,
+        g: -H * 0.04, max: rnd(0.7, 1.3), size: rnd(3, 8) * (H / 540), c: pick([rgb.hot, rgb.a]), drag: 0.99, a: 0.85 });
+    });
+  }
+
+  function lockVictory(d) {
+    const pr = d.params || {};
+    const maxMs = budget(d);
+    if (state.lockVictory) out(state.lockVictory, 260);
+    const vic = d.mode === 'victory';
+    const box = el('div', 'h4' + (vic ? ' vic' : '')); state.lockVictory = box;
+    if (vic) {
+      const sw = el('div', 'sweep', null, box);
+      anim(box, [{ opacity: 0 }, { opacity: 1 }], 340);
+      anim(sw, [{ left: '-25%' }, { left: '115%' }], 580);
+    } else {
+      for (const cls of ['tl', 'tr', 'bl', 'br']) el('div', 'brk ' + cls, null, box);
+      anim(box, [{ opacity: 0, transform: 'scale(1.06)' }, { opacity: 1, transform: 'scale(1)' }], 240);
+    }
+    const baseHold = vic ? num(pr.victoryMs, 1000, 2800, 1800) : num(pr.lockMs, 500, 1800, 900);
+    const hold = Math.min(baseHold, maxMs - 360);
+    after(hold, () => { if (state.lockVictory !== box) return; state.lockVictory = null; out(box, 340); });
+  }
+
   // ---------- one cue ----------
   function budget(d) { return num(d.maxMs, 500, 20000, MAX_MS[d.effect] || 2000); }
   function setBrake(level) {
@@ -403,8 +720,28 @@
     if (sh && !MANUAL) { if (brake >= 2) sh.pause(); else sh.play(); }
     return true;
   }
+  function stopEffect(effect) {
+    if (effect === 'takeover' && state.takeover) { const o = state.takeover; state.takeover = null; out(o, 220); hole = null; }
+    else if (effect === 'replay' && state.replay) { const o = state.replay; state.replay = null; const v = o.querySelector('video'); if (v) v.pause(); out(o, 220); }
+    else if (effect === 'voice' && state.voice) { const o = state.voice; state.voice = null; out(o.w, 220); out(o.cap, 220); }
+    else if ((effect === 'hype-state' || effect === 'hype-level') && state.hype) { const o = state.hype.box; state.hype = null; out(o, 220); }
+    else if (effect === 'arcs') { draw = null; state.arcs = false; }
+    else {
+      const map = {
+        'kill-slam': 'killSlam', 'spark-hit': 'sparkHit', 'medal-mirror': 'medalMirror',
+        'flame-meter': 'flameMeter', 'streak-ring': 'streakRing', 'heat-glow': 'heatGlow', 'stats-chip': 'statsChip',
+        'death-scrim': 'deathScrim', 'revenge-plate': 'revengePlate', 'death-counter': 'deathCounter',
+        'match-wipe': 'matchWipe', 'match-summary': 'matchSummary', 'mvp-crown': 'mvpCrown', 'win-ribbon': 'winRibbon',
+        'reactive-border': 'reactiveBorder', 'lock-victory': 'lockVictory',
+      };
+      const k = map[effect];
+      if (k && state[k]) { const o = state[k]; state[k] = null; out(o, 220); }
+    }
+  }
   function cue(d) {
     if (!d || typeof d !== 'object' || EFFECTS.indexOf(d.effect) < 0) return false;
+    // Always honour off: true cleanup/preemption frames even under brake level 2
+    if (d.off === true) { stopEffect(d.effect); return true; }
     if (brake >= 2 && HEAVY.indexOf(d.effect) >= 0) return false; // D494 brake: no new heavy effect
     if (d.look) setLook(d.look);
     try {
@@ -415,6 +752,24 @@
       else if (d.effect === 'hype-level') hypeLevel(d);
       else if (d.effect === 'fountain') fountain(d);
       else if (d.effect === 'arcs') arcs(d);
+      else if (d.effect === 'kill-slam') killSlam(d);
+      else if (d.effect === 'spark-hit') sparkHit(d);
+      else if (d.effect === 'medal-mirror') medalMirror(d);
+      else if (d.effect === 'flame-meter') flameMeter(d);
+      else if (d.effect === 'streak-ring') streakRing(d);
+      else if (d.effect === 'heat-glow') heatGlow(d);
+      else if (d.effect === 'stats-chip') statsChip(d);
+      else if (d.effect === 'death-scrim') deathScrim(d);
+      else if (d.effect === 'revenge-plate') revengePlate(d);
+      else if (d.effect === 'death-counter') deathCounter(d);
+      else if (d.effect === 'death-f') deathF(d);
+      else if (d.effect === 'match-wipe') matchWipe(d);
+      else if (d.effect === 'match-summary') matchSummary(d);
+      else if (d.effect === 'mvp-crown') mvpCrown(d);
+      else if (d.effect === 'win-ribbon') winRibbon(d);
+      else if (d.effect === 'reactive-border') reactiveBorder(d);
+      else if (d.effect === 'ember-atmo') emberAtmo(d);
+      else if (d.effect === 'lock-victory') lockVictory(d);
     } catch (e) { console.error('[live-fx]', e); }
     return true;
   }
@@ -426,7 +781,7 @@
       step(ms) { let left = Math.max(0, Number(ms) || 0); while (left > 0) { const d = Math.min(50, left); clockMs += d; left -= d; step(d / 1000); } },
       cue(d) { return cue(d); },
       brake(level) { return setBrake(level); },
-      busy() { return parts.length > 0 || timers.length > 0 || !!draw || root.querySelectorAll('.a6,.pip,.f4,.lvl,.flash').length > 0; },
+      busy() { return parts.length > 0 || timers.length > 0 || !!draw || root.querySelectorAll('.a6,.pip,.f4,.lvl,.flash,.a1,.a4,.a5,.b1,.b3,.b4,.b5,.c1,.c3,.c5,.d2,.d3,.d4,.d5,.h1,.h4').length > 0; },
     };
   } else {
     let last = 0;

@@ -1,0 +1,42 @@
+{
+  "id": "match-wipe",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Victory / defeat wipe",
+  "description": "D2. Full-width diagonal broadcast wipe showing VICTORY or DEFEAT at match end. Drawn by ujwalam-live-fx via services/overlay-server/livefx.mjs after the shared effect guards admit it. Colours are the look token roles (live-fx-look). D504, gameplay live-fx plan 2026-12-06 wave 3a.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "showMs": {
+          "type": "integer",
+          "minimum": 1200,
+          "maximum": 3500
+        }
+      }
+    },
+    "defaults": {
+      "showMs": 2200
+    },
+    "safeRanges": {
+      "showMs": [
+        1200,
+        3500
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 2600,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

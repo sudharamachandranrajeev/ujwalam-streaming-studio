@@ -5002,6 +5002,52 @@ all steps of a session shared one log; and every replay save named by a live cli
   clipped (pending marker; unreadable = all). Saves no row names keep the old rule (the keep days).
 - Fail closed throughout: unknown, unreadable or unmatched = kept.
 
+## D504 — Gameplay Live FX Wave 3a: overlay-driven kill, streak, death, match and frame effects (2026-12-06)
+
+Plan: `docs/plan/2026-12-06-gameplay-live-fx-plan.md` (Wave 3, overlay-driven effects on top of D493 Wave 1 and D494
+live gameplay events). Evidence: `docs/evidence/2026-12-06-live-fx-wave3a.md`.
+
+- **Flags (ON by default, user-requested feature):** `live-fx-kill-slam`, `live-fx-spark-hit`, `live-fx-medal-mirror`,
+  `live-fx-flame-meter`, `live-fx-streak-ring`, `live-fx-heat-glow`, `live-fx-stats-chip`, `live-fx-death-scrim`,
+  `live-fx-revenge-plate`, `live-fx-death-counter`, `live-fx-match-wipe`, `live-fx-match-summary`, `live-fx-mvp-crown`,
+  `live-fx-win-ribbon`, `live-fx-reactive-border`, `live-fx-ember-atmo`, `live-fx-lock-victory` (each `page: "livefx"`,
+  `setting: true`, `onBy: "D504"`, shown in `app/studio/qml/SettingsGameFx.qml`).
+- **17 new overlay-driven effects**, each registered as a core function (`registry/functions/*.json`) + preset with
+  `similar` tags (`registry/presets/lfx-*.json`) + guard entry (`data/effects/guards.json`, 7 new camera-clear regions)
+  + wiring (`data/effects/live-fx.json`):
+  - **Kills (A):** `A1` `kill-slam`, `A4` `spark-hit`, `A5` `medal-mirror`.
+  - **Streaks (B):** `B1` `flame-meter` (builds on kills, shatters on death), `B3` `streak-ring` (milestones 3/5/7/10/15/20/25/30),
+    `B4` `heat-glow`, `B5` `stats-chip` (session K/D/best tracked in `livefx.mjs`, reset on `onLiveState`).
+  - **Deaths (C):** `C1` `death-scrim`, `C3` `revenge-plate`, `C5` `death-counter` + chat `"F"` glyph reaction (boolean
+    match `/^\s*f+\s*$/i` within 12 s after death; zero chat text stored, logged or sent).
+  - **Match (D):** `D2` `match-wipe`, `D3` `match-summary` (queues behind wipe in `lfx-center`), `D4` `mvp-crown`
+    (positioned from `opts.camera()` rect when available, safe fallback otherwise), `D5` `win-ribbon`.
+  - **Frames (H):** `H1` `reactive-border`, `H3` `ember-atmo`, `H4/H5` `lock-victory`.
+- **Overlay safety & stream brake:** plain `<script>` IIFE, safe DOM (`textContent` / `createElement` only), CSS token
+  variables only, entrances ≤ 600 ms, exits ≤ 380 ms, flash guard ≤ 3/s. Heavy effects (`spark-hit`, `heat-glow`,
+  `death-scrim`, `match-wipe`, `reactive-border`, `ember-atmo`, `lock-victory`) are refused at stream brake level 2 in
+  both `guards.mjs` and `livefx.js`.
+- **Deferred:** host-native camera/game shader/transform effects (`E1`, `E2+E3`, `F1`, `F2`) stay for Wave 3b; chat
+  games (`G1`/`G4`/`G5`) for Wave 4; clutch mode (`C4`) for Wave 5.
+- **Review fixes (independent `pro` review of `73c60b8b`, 2026-12-06):**
+  - Preemption wired in `services/overlay-server/index.mjs` (`liveFx?.onPreempt(p)` + `liveFx?.dropped(row.effect)`)
+    so preempted effects receive `{ effect, off: true }` and stop drawing immediately (`livefx.js` handles `off: true`
+    before the `brake >= 2` heavy gate).
+  - Dedicated `lfx-frame` thin perimeter region in `data/effects/guards.json` for `heat-glow`, `reactive-border`,
+    `ember-atmo` and `lock-victory` (mutually exclusive with each other, clear of `cam.h`, `cam.v`, `lfx-hype` and
+    every interior Wave 3a HUD region on both H and V); V regions and `D4` (`mvp-crown`) placement adjusted so none
+    overlap.
+  - Shared 30/min budget protection: `stats-chip` and `flame-meter` send throttled lightweight state frames (never
+    dropped as `busy` on `kill`+`death`, never burning shared budget slots); each kill picks 1 kill accent (`kill-slam`
+    or `spark-hit`) and at most 1 paced frame accent (rotating all 4 via seeded no-repeat pool); short dedup windows on
+    duplicate `kill` (400 ms) and `death` (1500 ms).
+  - `death-f` throttled to 1 frame per `hypeStateMs` (250 ms) with batched count; `livefx.js` `parts` capped at 120.
+  - `multikill` within 2 s of `kill` avoids double-adding hype and upgrades an active `kill-slam` in place.
+  - `M3` "Revenge" medals route directly to `revenge-plate` (deduping trailing `revenge` within 3 s) without queuing
+    behind a 3050 ms `fountain`.
+  - Brake level 2 hides an already-shown hype meter and `heat-glow`; `onLiveState` clears `pending`, `hp.timer` and
+    `fTimer` and always sends `off: true` cleanup frames.
+- **UNVERIFIED:** all 17 effects on a real stream (detectors remain `unverified` in data).
 
 ## D505 — Stream mascots: VEIN, ASHFANG and JADEWARD with local loops and Speaker.bot voices (2026-12-06)
 

@@ -1,0 +1,47 @@
+{
+  "id": "match-summary",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Post-match summary card",
+  "description": "D3. Post-match summary card showing match kills, deaths, K/D, best streak and session W-L record. Drawn by ujwalam-live-fx via services/overlay-server/livefx.mjs after the shared effect guards admit it. Colours are the look token roles (live-fx-look). D504, gameplay live-fx plan 2026-12-06 wave 3a.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "showMs": {
+          "type": "integer",
+          "minimum": 2000,
+          "maximum": 7000
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 32
+        }
+      }
+    },
+    "defaults": {
+      "showMs": 4400,
+      "title": "MATCH SUMMARY"
+    },
+    "safeRanges": {
+      "showMs": [
+        2000,
+        7000
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 4800,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

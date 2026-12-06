@@ -1,0 +1,52 @@
+{
+  "id": "ember-atmo",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Ember atmosphere",
+  "description": "H3. Rising glowing embers along the frame edges that intensify with killstreak. Drawn by ujwalam-live-fx via services/overlay-server/livefx.mjs after the shared effect guards admit it. Colours are the look token roles (live-fx-look). D504, gameplay live-fx plan 2026-12-06 wave 3a.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minStreak": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 15
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 40
+        }
+      }
+    },
+    "defaults": {
+      "minStreak": 2,
+      "count": 18
+    },
+    "safeRanges": {
+      "minStreak": [
+        2,
+        15
+      ],
+      "count": [
+        6,
+        40
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 2400,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

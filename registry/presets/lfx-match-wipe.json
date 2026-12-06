@@ -1,0 +1,30 @@
+{
+  "id": "lfx-match-wipe",
+  "version": "0.1.0",
+  "function": "match-wipe",
+  "functionVersion": "^0.1.0",
+  "name": "Victory / defeat wipe",
+  "params": {
+    "showMs": 2200
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "high",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-match-summary",
+    "lfx-takeover",
+    "lfx-lock-victory"
+  ]
+}
