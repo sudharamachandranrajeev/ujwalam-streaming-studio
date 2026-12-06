@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULTS_FILE = path.join(REPO, 'data', 'chat', 'spoken-chat.json');
 export const SETTINGS_FILE = 'spoken-chat.json';
-export const USER_KEYS = Object.freeze(['enabled', 'muted', 'voice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames', 'skipSeq', 'testSeq']);
+export const USER_KEYS = Object.freeze(['enabled', 'muted', 'voice', 'sitrepVoice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames', 'skipSeq', 'testSeq']);
 export const LIMITS = Object.freeze({ maxChars: [20, 500], maxBacklog: [1, 50], words: 500, wordLen: 60, botNames: 200, voiceLen: 64 });
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -39,6 +39,8 @@ export function settingsProblems(v) {
   for (const k of Object.keys(v)) if (!USER_KEYS.includes(k)) out.push({ field: k, message: `unknown setting "${k}"` });
   for (const k of ['enabled', 'muted', 'nameSays']) if (k in v && typeof v[k] !== 'boolean') out.push({ field: k, message: `${k} must be on or off` });
   if ('voice' in v && (typeof v.voice !== 'string' || v.voice.length > LIMITS.voiceLen || /[\u0000-\u001f]/.test(v.voice))) out.push({ field: 'voice', message: `the voice name must be text of at most ${LIMITS.voiceLen} characters` });
+  // D500: the Mission SITREP radio voice (Settings > Mission), same rule as the chat voice name
+  if ('sitrepVoice' in v && (typeof v.sitrepVoice !== 'string' || v.sitrepVoice.length > LIMITS.voiceLen || /[\u0000-\u001f]/.test(v.sitrepVoice))) out.push({ field: 'sitrepVoice', message: `the radio voice name must be text of at most ${LIMITS.voiceLen} characters` });
   if ('maxChars' in v && !inRange(v.maxChars, LIMITS.maxChars)) out.push({ field: 'maxChars', message: `the longest message must be ${LIMITS.maxChars[0]} to ${LIMITS.maxChars[1]} characters` });
   if ('maxBacklog' in v && !inRange(v.maxBacklog, LIMITS.maxBacklog)) out.push({ field: 'maxBacklog', message: `the waiting list must hold ${LIMITS.maxBacklog[0]} to ${LIMITS.maxBacklog[1]} messages` });
   if ('words' in v && !strList(v.words, LIMITS.words, LIMITS.wordLen)) out.push({ field: 'words', message: `words to skip: at most ${LIMITS.words}, each 1 to ${LIMITS.wordLen} characters` });

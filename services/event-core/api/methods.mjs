@@ -122,6 +122,18 @@ export const METHODS = Object.freeze({
     schema: { afterId: { type: 'int', min: 0 }, limit: { type: 'int', min: 1, max: 500 } },
     run: async (c, p) => safe(await needAudit(c).exportPage({ afterId: p.afterId ?? 0, limit: p.limit ?? 100 })),
   },
+  // D500 Mission SITREP voice: the overlay child asks the event core to read one line through its Speaker.bot link
+  // (spoken-chat.mjs sitrep: Mute, one line per minGapMs, stale lines dropped). Plain text only (the line comes from
+  // data/overlays/mission-sitrep.json, never from chat); the api token only (never remote or system).
+  'speech.sitrep': {
+    roles: ['api'],
+    schema: { text: { type: 'string', required: true, max: 120, pattern: /^[A-Za-z0-9 .,!?'-]{1,120}$/ }, atMs: { type: 'int', required: true, min: 0 } },
+    run: (c, p) => {
+      const sp = c.speech?.();
+      if (!sp || typeof sp.sitrep !== 'function') throw new RpcError(E.UNAVAILABLE, 'speech-unavailable');
+      return safe(sp.sitrep({ text: p.text, atMs: p.atMs }));
+    },
+  },
   // Not a direct purge: a catalogue action 'chat.raw.purge' (class write, destructive verb, so chat can never reach
   // it). From the api token (the user's own surface) the gate runs it at once (D332); a rule / remote / system request
   // waits for an approval click through actions.confirm.

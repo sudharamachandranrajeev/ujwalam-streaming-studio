@@ -17,6 +17,13 @@
   "perUserPerMinute": 6,
   "botNames": ["nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "botrix", "kicklet", "sery_bot", "streamerbot", "speakerbot"],
   "words": [],
+  "sitrepVoice": "",
+  "sitrep": {
+    "$comment": "D500 Mission SITREP voice (flag mission-sitrep-voice): the overlay sends a SITREP line (data/overlays/mission-sitrep.json) to the event core, which reads it through this same Speaker.bot link with the voice name sitrepVoice (Settings > Mission > Radio voice; empty: Speaker.bot picks its own voice). At most one line every minGapMs; a line older than staleMs (from the game moment) is dropped, never read late; nothing while Mute speech is on. The user's Streamer.bot also sends chat to Speaker.bot, so the lines stay short. Proposed values (user request 2026-12-06: about 20 s and 5 s).",
+    "minGapMs": 20000,
+    "staleMs": 5000,
+    "maxChars": 120
+  },
   "facebook": {
     "$comment": "Facebook Page Live comments (D450 part 3): polled from the live video of the running Facebook broadcast (D447) every pollSec seconds, at most 'limit' comments per poll. Graph API Comments edge; the request shape is UNVERIFIED against real Meta. Meta rate limits Page calls by the Page's engagement (Business Use Case limits); one call every 5 s is about 720 an hour.",
     "pollSec": 5,

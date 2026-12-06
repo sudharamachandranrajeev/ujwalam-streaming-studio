@@ -61,7 +61,7 @@ const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) 
 
 /** opts: { core, tokens?: { api, system } (64 hex each; generated when absent), host? (only 127.0.0.1), port? (0 = random),
  *  limits?, timers?, status?: () => object (extra, text-free fields for core.status), now?: () => ms,
- *  remote?: { bind: { address, prefixLen }, token } }
+ *  remote?: { bind: { address, prefixLen }, token }, speech?: () => spoken chat | null (D500 speech.sitrep) }
  * remote (D327 IN1, "Allow remote connections"): this server is the LAN listener instead of the loopback API. It binds
  * the given private IPv4 address only (lan-remote.mjs; never 0.0.0.0 or a public address), closes any connection from
  * outside that subnet before reading a byte, accepts only the remote pairing token (never the api or system token, so a
@@ -240,7 +240,7 @@ export function createApiServer(opts) {
     const bad = validateParams(m.schema, params);
     if (bad) return rpcErr(res, 200, id, E.INVALID_PARAMS, bad);
     try {
-      const result = await m.run({ core, handle: handles()[role], role, status }, params);
+      const result = await m.run({ core, handle: handles()[role], role, status, speech: () => { try { return opts.speech?.() ?? null; } catch { return null; } } }, params);
       stats.rpcOk++;
       send(res, 200, { jsonrpc: '2.0', id, result });
     } catch (e) {

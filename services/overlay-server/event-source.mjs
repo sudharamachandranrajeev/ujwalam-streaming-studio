@@ -91,6 +91,47 @@ export function createRemoteBus(opts) {
   };
 }
 
+/** One JSON-RPC call to <events origin>/rpc over node:http (no Sec-Fetch-* headers). Resolves the result, or null on
+ *  any failure (refused, timeout, error answer). The token goes only in the Authorization header; nothing is logged. */
+export function rpcCall({ url, token, method, params, timeoutMs = 2000 }) {
+  return new Promise((resolve) => {
+    let rpc;
+    try { rpc = new URL('/rpc', url); } catch { resolve(null); return; }
+    if (rpc.hostname !== '127.0.0.1' || rpc.protocol !== 'http:') { resolve(null); return; }
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    const req = http.request(rpc, { method: 'POST', agent: false, timeout: timeoutMs,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => {
+      const chunks = []; let n = 0;
+      res.on('data', (b) => { n += b.length; if (n <= 16_384) chunks.push(b); });
+      res.on('end', () => { try { const j = JSON.parse(Buffer.concat(chunks).toString('utf8')); finish(j && 'result' in j ? j.result : null); } catch { finish(null); } });
+      res.on('error', () => finish(null));
+    });
+    req.on('timeout', () => { req.destroy(); finish(null); });
+    req.on('error', () => finish(null));
+    req.end(body);
+  });
+}
+
+/**
+ * D500 SITREP voice: speak({ text, atMs }) asks the event core (speech.sitrep) to read the line through its one
+ * Speaker.bot link, which applies Mute, the one-line-per-20-s limit and the stale drop. One call at a time: a line
+ * that comes while one is on its way is dropped (the next game moment brings a fresh one). -> promise of { ok, reason }.
+ * opts: { url: events URL, token, call? (test seam: rpcCall) }
+ */
+export function createSitrepSpeaker({ url, token, call = rpcCall }) {
+  let busy = false;
+  return async function speak({ text, atMs }) {
+    if (busy) return { ok: false, reason: 'busy' };
+    busy = true;
+    try {
+      const r = await call({ url, token, method: 'speech.sitrep', params: { text, atMs } });
+      return r && typeof r === 'object' ? { ok: r.ok === true, reason: typeof r.reason === 'string' ? r.reason.slice(0, 32) : undefined } : { ok: false, reason: 'no-answer' };
+    } finally { busy = false; }
+  };
+}
+
 /**
  * Element uptime after an overlay restart (D463): the event core's current live state, read once with core.status
  * (read only) at <events origin>/rpc. The core keeps no "live since" time, so a stream that is live now counts from

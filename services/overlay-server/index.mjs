@@ -22,7 +22,7 @@ import { createElementEvents } from '../elements/events.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
-export { createRemoteBus, readLiveState } from './event-source.mjs';
+export { createRemoteBus, createSitrepSpeaker, readLiveState, rpcCall } from './event-source.mjs';
 export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig, validateBrake, BRAKE_DEFAULT } from './guards.mjs';
 export { createCamPopRule, TRIGGER_KINDS } from './campop-rule.mjs';
 export { createMission, loadMissionTheme, MANUAL_EFFECTS, MISSION_EFFECTS, ALL_MISSION_FLAGS } from './mission.mjs';
@@ -134,8 +134,10 @@ export function feedQuery(feedPort, scope = 'effects', effect = '') {
 }
 
 /** opts: { root, bus?, staticPort?, feedPort?, guards?, flashMeasurements?, audit?, now?, effectGate?, extraOrigins?, csp?, log?, flags?, elements?, onCamPop?,
- *  liveFx?, dataDir?, replayDir?, mission?: false | { theme?, dataDir? } }.
+ *  liveFx?, dataDir?, replayDir?, mission?: false | { theme?, dataDir?, sitrep? }, speak? }.
  *  mission (D495): the military mission theme's state (services/overlay-server/mission.mjs); on unless false.
+ *  speak({ text, atMs }) -> promise of { ok, reason } (D500): reads a SITREP line aloud through the event core's
+ *  Speaker.bot link (the overlay child's speech.sitrep call); without it the SITREP voice is off.
  *  liveFx (D493): true (data/effects/live-fx.json and the registry), a loadLiveFx() bundle, or nothing (off). Its
  *  effects pass the same gate as every other effect; dataDir is where the live clipper's saves.jsonl rows are read;
  *  replayDir (absolute, the host's <recordings>/replay) the only folder instant replays are served from.
@@ -244,7 +246,11 @@ export function createOverlayServer(opts) {
       mission = createMission({ theme, flags: opts.flags, now: opts.now, log: opts.log, dataDir: opts.mission?.dataDir ?? opts.dataDir,
         liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() ?? undefined : opts.liveSince ?? undefined,
         pageLive: () => now() - missionPageAt <= MISSION_PAGE_MS,
-        publish: (name, meta) => bridge.publishEffect(name, meta) });
+        publish: (name, meta) => bridge.publishEffect(name, meta),
+        // D500 SITREP: the voice goes to the event core's Speaker.bot link (opts.speak, the overlay child's RPC); the
+        // corner line knows a card's length from the guards
+        speak: typeof opts.speak === 'function' ? opts.speak : undefined, sitrep: opts.mission?.sitrep,
+        effectMs: (name) => guards?.config?.effects?.[name]?.durationMs ?? null });
       // the mission regions follow the theme's boxes on each canvas (guards.json holds the H boxes)
       const box = (cv, key) => (key === 'centre' ? missionCentre(theme.canvases[cv].game) : theme.canvases[cv][key]);
       for (const [region, key] of [['mission-corner', 'corner'], ['mission-game', 'game'], ['mission-centre', 'centre']]) {
