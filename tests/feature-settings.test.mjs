@@ -28,7 +28,10 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // D489 voice callouts (Settings > Chat > Voice callouts)
   'voice-callout', 'voice-callout-dictation',
   // D488 d: host priority while live or recording (Settings > Stream)
-  'host-priority-live'];
+  'host-priority-live',
+  // D493 live game effects (Settings > Game effects)
+  'live-fx', 'live-fx-takeover', 'live-fx-replay', 'live-fx-voice-word', 'live-fx-hype', 'live-fx-fountain', 'live-fx-arcs',
+  'live-fx-look-esports', 'live-fx-look-neon', 'live-fx-look-fire', 'live-fx-look-per-moment'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

@@ -38,6 +38,30 @@
       "rects": [[0.0104, 0.5639, 0.2052, 0.3463]],
       "source": "default camera rect 20,609,394,374 on 1920x1080 (legacy/overlays/cam-pop-frame/index.html:197), normalised",
       "status": "legacy"
+    },
+    "lfx-pip": {
+      "rects": [[0.535, 0.06, 0.44, 0.44]],
+      "rectsV": [[0.07, 0.5, 0.86, 0.27]],
+      "source": "D493 live game effects: the instant replay picture-in-picture box (services/overlay-server/pages/ujwalam-live-fx). H: right 2.5 %, top 6 %, 44 % wide, 16:9, as in the approved lab (2026-12-06). V: 86 % wide at 50 % height, below the camera, which sits at the top of the vertical layout (the lab had it at 8 %)",
+      "status": "unverified"
+    },
+    "lfx-fountain": {
+      "rects": [[0.22, 0.2, 0.56, 0.8]],
+      "rectsV": [[0.08, 0.3, 0.84, 0.7]],
+      "source": "D493: where the emote fountain plumes fly. H fountains at 26 % and 74 % (the lab's 18 % and 82 %, moved in so the left plume does not rise out of the bottom-left camera); V at 18 % and 82 % as in the lab",
+      "status": "unverified"
+    },
+    "lfx-hype": {
+      "rects": [[0.22, 0.62, 0.56, 0.38]],
+      "rectsV": [[0.06, 0.7, 0.88, 0.3]],
+      "source": "D493: the hype meter at the bottom centre (60 % wide on H, 88 % on V, 6 % from the bottom) with its level-up word and spark burst above it, as in the approved lab",
+      "status": "unverified"
+    },
+    "lfx-center": {
+      "rects": [[0.22, 0.2, 0.56, 0.52]],
+      "rectsV": [[0.04, 0.3, 0.92, 0.42]],
+      "source": "D493: the takeover word and caption and the voice word, clear of the camera (H bottom left, V top): the plain center region reaches the H camera box, so a big moment would wait behind the camera pop of the same kill chain and expire",
+      "status": "unverified"
     }
   },
   "effects": {
@@ -85,6 +109,74 @@
       "flashes": [],
       "flashesSource": "D487 review: the Cam-Pop Frame (ujwalam-campop-frame) measured with tools/fx-test.mjs --host on 2026-12-05, H and V, 270 frames at 30 fps each: 0 flashes/s (wcag2-2.3.1-general+red, data/effects/flash-measurements.json). The 3 claw flares in 420 ms are small (corner claws on a camera-sized frame) and stay under the definition's area share in every analysed region, so none counts as a flash; the page itself keeps them inside the camera's edge",
       "status": { "timing": "legacy", "region": "unverified", "priority": "unverified", "onOverlap": "legacy", "flashes": "verified" }
+    },
+    "lfx-takeover": {
+      "kind": "effect",
+      "durationMs": 2300, "durationSource": "D493: the approved lab's A6 big-moment takeover, out at 1950 ms plus a 350 ms exit (services/overlay-server/pages/ujwalam-live-fx/livefx.js)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: big moments (a 4+ kill chain) are rare; no own cooldown, the budget and the kill-chain save pace it",
+      "region": "lfx-center",
+      "priority": 90,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "flashes": [300],
+      "flashesSource": "D493: one soft warm flash (peak 22 %, 260 ms) 300 ms in, as in the lab; measured with tools/live-fx-flash-test.mjs (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-replay": {
+      "kind": "effect",
+      "durationMs": 4750, "durationSource": "D493: the lab's E4 replay picture-in-picture, 4 s of replay at 0.5x, out at 4400 ms plus a 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: one per kill-chain save",
+      "region": "lfx-pip",
+      "priority": 60,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-voice": {
+      "kind": "effect",
+      "durationMs": 2100, "durationSource": "D493: the lab's F4 voice word, out at 1800 ms plus a 300 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: every voice callout word may show (D489 already paces the words)",
+      "region": "lfx-center",
+      "priority": 50,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-hype-level": {
+      "kind": "effect",
+      "durationMs": 1900, "durationSource": "D493: the lab's G2 level-up, the HYPE LEVEL word out at 1600 ms plus a 300 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: a level-up needs the meter filled again",
+      "region": "lfx-hype",
+      "priority": 55,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "flashes": [0],
+      "flashesSource": "D493: one soft flash (peak 20 %, 300 ms) at the level-up, as in the lab; measured with tools/live-fx-flash-test.mjs",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-fountain": {
+      "kind": "effect",
+      "durationMs": 3050, "durationSource": "D493: the lab's G3 emote fountain, 52 glyphs 22 ms apart, each up to 1.9 s",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: one per kill-chain save",
+      "region": "lfx-fountain",
+      "priority": 45,
+      "onOverlap": "drop", "onOverlapSource": "D493: a burst is for the moment itself: when its region is busy it is refused, and the live effects try the other burst instead of playing it seconds late",
+      "interruptible": false,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-arcs": {
+      "kind": "effect",
+      "durationMs": 800, "durationSource": "D493: the lab's H2 edge arcs, 0.12 s up, 0.6 s down, gone at 0.75 s",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: one per kill-chain save",
+      "region": "edge",
+      "priority": 40,
+      "onOverlap": "drop", "onOverlapSource": "D493: a burst is for the moment itself: when its region is busy (the camera pop holds the camera box on the same kill chain) it is refused, and the live effects try the other burst instead of playing it seconds late",
+      "interruptible": false,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     }
   },
   "pools": {

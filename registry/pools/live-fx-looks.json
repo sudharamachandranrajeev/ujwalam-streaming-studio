@@ -1,0 +1,20 @@
+{
+  "id": "live-fx-looks",
+  "version": "0.1.0",
+  "name": "Live effects looks (D493 effect sets)",
+  "presets": [
+    {
+      "preset": "lfx-look-esports",
+      "weight": 1
+    },
+    {
+      "preset": "lfx-look-neon",
+      "weight": 1
+    },
+    {
+      "preset": "lfx-look-fire",
+      "weight": 1
+    }
+  ],
+  "noRepeatLastN": 1
+}

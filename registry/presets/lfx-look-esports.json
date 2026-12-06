@@ -1,0 +1,37 @@
+{
+  "id": "lfx-look-esports",
+  "version": "0.1.0",
+  "function": "live-fx-look",
+  "functionVersion": "^0.1.0",
+  "name": "Esports",
+  "params": {
+    "palette": {
+      "a": "--flare",
+      "b": "--ink",
+      "c": "--hud-cyan",
+      "deep": "--bus-yellow",
+      "hot": "--ember",
+      "arc": "--hud-cyan",
+      "text": "--ink"
+    }
+  },
+  "themeOverrides": {},
+  "family": "live-fx-looks",
+  "tags": {
+    "motion": "none",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-look-neon",
+    "lfx-look-fire"
+  ]
+}

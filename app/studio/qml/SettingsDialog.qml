@@ -29,19 +29,20 @@ Dialog {
     // ---- the pages, in the nav's order; words = more words the search box finds the page by ----
     readonly property var groups: [
         { heading: "GENERAL", pages: ["Appearance", "Help & tips"] },
-        { heading: "LIVE", pages: ["Stream", "Camera", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491
+        { heading: "LIVE", pages: ["Stream", "Camera", "Game effects", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493
         { heading: "STUDIO", pages: ["Editing", "Preview"] },
         { heading: "CLIPS", pages: ["Clips", "Posting & growth", "Folders", "Storage", "Downloads"] },
         { heading: "", pages: ["Advanced"] }
     ]
     readonly property var pageIds: ({ "Appearance": "appearance", "Help & tips": "", "Stream": "stream", "Transitions": "transitions",
-        "Camera": "camera", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
+        "Camera": "camera", "Game effects": "livefx", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
         "Posting & growth": "posting", "Folders": "", "Storage": "", "Downloads": "", "Advanced": "advanced" })
     readonly property var pageWords: ({
         "Appearance": "theme colours colors look dark light effects reduce high performance animations motion",
         "Help & tips": "help tips tour welcome don't show again",
         "Stream": "stream bitrate resolution quality youtube twitch kick output encoder",
         "Camera": "camera pops facecam webcam pop in grow zoom punch shake flip swing neon glow frame voice talk always visible",
+        "Game effects": "game effects live fx kill chain takeover replay hype meter emote fountain edge arcs voice word looks esports neon fire",
         "Transitions": "transitions scene change fade cut stinger",
         "Connections": "connections sign in account key youtube twitch kick",
         "Chat & bots": "chat bots streamer.bot speaker.bot integrations spoken chat speech voice read aloud",
@@ -54,7 +55,7 @@ Dialog {
         "Downloads": "downloads download models speech captions whisper face ai background pause resume cancel",
         "Advanced": "advanced developer"
     })
-    readonly property var knownPages: ["clips", "posting", "stream", "camera", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced"]
+    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced"]
     readonly property var modes: [
         { value: "ask", rec: "Ask me each time I stop recording", live: "Ask me each time a stream ends" },
         { value: "after", rec: "Make clips automatically when I stop recording", live: "Make clips automatically when the stream ends" },
@@ -147,6 +148,7 @@ Dialog {
             if (store.flags["integrations"] === true) chatPg.load();
             chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
             camPg.loadCamPop(); // D487: Camera pops (own page since D491)
+            gfxPg.load(); // D493: Game effects
             if (store.flags["stream-settings"] === true) streamPg.load(); // in step with the settings, not after them
             if (store.flags["stream-settings"] === true && store.flags["transitions"] === true) transPg.load();
             Api.get("ui/api/settings", (ok, b, err) => {
@@ -725,6 +727,15 @@ Dialog {
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
+                title: "Game effects"
+                pageId: "livefx"
+                lead: "Effects that react to your game while live: kill-chain moments, replays, a hype meter and your voice callout words. Add the layers to your scene once, then pick what plays."
+                SettingsGameFx { id: gfxPg; box: dlg }
+            }
+
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
                 title: "Transitions"
                 pageId: "transitions"
                 lead: !dlg.flagOn("transitions") ? "Switch on " + dlg.flagLabel("transitions") + " below and click Save to use these settings."
@@ -1029,6 +1040,7 @@ Dialog {
             integrationsPage: chatPg.active ? chatPg.probe() : null,
             spokenChat: chatPg.probe(), // D450: the Spoken chat card (always shown)
             cameraPage: camPg.probe(), // D491: Settings > Camera (camera pops)
+            gameFxPage: gfxPg.probe(), // D493: Settings > Game effects
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
         };
@@ -1071,6 +1083,7 @@ Dialog {
         if (p[0].startsWith("tr-")) return transPg.active && transPg.probeAction(p);
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);
         if (p[0].startsWith("campop-")) return camPg.probeAction(p); // D491: Settings > Camera
+        if (p[0].startsWith("livefx-")) return gfxPg.probeAction(p); // D493: Settings > Game effects
         if (p[0].startsWith("int-spoken")) return chatPg.probeAction(p); // D450: not behind the integrations flag
         if (p[0].startsWith("int-")) return chatPg.active && chatPg.probeAction(p);
         if (p[0].startsWith("conn-")) return connPg.active && connPg.probeAction(p);

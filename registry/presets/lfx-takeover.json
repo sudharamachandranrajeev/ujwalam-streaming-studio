@@ -1,0 +1,33 @@
+{
+  "id": "lfx-takeover",
+  "version": "0.1.0",
+  "function": "big-moment-takeover",
+  "functionVersion": "^0.1.0",
+  "name": "Big-moment takeover",
+  "params": {
+    "showMs": 1950,
+    "barPct": 11,
+    "caption": "KILL CHAIN",
+    "flashPeak": 0.22,
+    "streaks": 40
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slam",
+    "intensity": "high",
+    "mood": "aggressive",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-voice-word",
+    "lfx-emote-fountain"
+  ]
+}

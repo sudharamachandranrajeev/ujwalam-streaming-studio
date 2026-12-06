@@ -24,7 +24,9 @@
 //                                                           and the camera rectangle per canvas (Cam-Pop Frame page).
 //                                                           Fire-and-forget like "mic"; malformed parts are dropped.
 //     {"op":"hype","kind":"kill"}                       -> D491 b: rule.onHype(kind) (the spotlight: the live clipper saved
-//                                                           a kill chain). Fire-and-forget like "mic".
+//                                                           a kill chain). Fire-and-forget like "mic". D493: also the live
+//                                                           game effects (server.liveFx.onHype: hype meter, takeover or
+//                                                           burst, instant replay).
 //   stdin closed (host gone or stopping) -> the servers stop and the process exits 0.
 // No new port: only the parent can fire effects. Logs go to stderr (the host copies them, truncated, to its log).
 //   node app/host/overlay/child.mjs --root <legacy dir> [--port 0] [--feed-port 0] [--events-url http://127.0.0.1:<p>/events]
@@ -83,7 +85,7 @@ const elementStore = createInstanceStore({ dataDir });
 const elements = { instances: cached(1000, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()),
   images: cached(1000, () => (dataDir ? listImages(dataDir) : new Set())), imagesDir: dataDir ? path.join(dataDir, IMAGES_DIR) : undefined };
 const onCamPop = (m) => out({ type: 'campop', phase: m.phase, source: String(m.source ?? '').slice(0, 48), durationMs: m.durationMs });
-const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop });
+const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveFx: Boolean(flags), dataDir: dataDir ?? undefined, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop });
 const ports = await server.start();
 if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT) { warn('bound to 8093; stopping'); await server.stop(); process.exit(70); }
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.
@@ -136,7 +138,13 @@ rl.on('line', (line) => {
   if (!isPlain(m)) return;
   if (m.op === 'mic') { onMic(m); return; } // fire-and-forget: never a reply
   if (m.op === 'campop') { try { server.setCamPopInfo(m); } catch (e) { warn(`campop: ${e?.message ?? e}`); } return; } // D487, no reply
-  if (m.op === 'hype') { if (m.kind === 'kill') { try { server.rule?.onHype('kill'); } catch (e) { warn(`campop: ${e?.message ?? e}`); } } return; } // D491 b, no reply
+  if (m.op === 'hype') { // D491 b (camera spotlight), D493 (live game effects); no reply
+    if (m.kind === 'kill') {
+      try { server.rule?.onHype('kill'); } catch (e) { warn(`campop: ${e?.message ?? e}`); }
+      try { server.liveFx?.onHype('kill'); } catch (e) { warn(`live-fx: ${e?.message ?? e}`); }
+    }
+    return;
+  }
   if (!Number.isInteger(m.id)) return;
   try {
     if (m.op === 'effect') {

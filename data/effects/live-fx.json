@@ -1,0 +1,46 @@
+{
+  "$comment": "Live game effects (D493, gameplay live-fx plan 2026-12-06, wave 1). Read by services/overlay-server/livefx.mjs. Which switch turns what on, which registry preset holds each effect's numbers, which guard effect (data/effects/guards.json) admits it, and the rule for a big moment. Effects and looks are registry presets (registry/presets/lfx-*.json, pools live-fx-looks and live-fx-moment); nothing here is a new gameplay event: the moments are the live clipper's kill-chain saves (marker.add source clip, saves.jsonl), D489 voice callout words and chat messages (counted only).",
+  "version": 1,
+  "seed": 20261206,
+  "flags": {
+    "master": "live-fx",
+    "perMoment": "live-fx-look-per-moment"
+  },
+  "effects": {
+    "takeover": { "flag": "live-fx-takeover", "preset": "lfx-takeover", "guard": "lfx-takeover" },
+    "replay": { "flag": "live-fx-replay", "preset": "lfx-replay", "guard": "lfx-replay" },
+    "voice": { "flag": "live-fx-voice-word", "preset": "lfx-voice-word", "guard": "lfx-voice" },
+    "hype": { "flag": "live-fx-hype", "preset": "lfx-hype-meter", "guard": "lfx-hype-level" },
+    "fountain": { "flag": "live-fx-fountain", "preset": "lfx-emote-fountain", "guard": "lfx-fountain" },
+    "arcs": { "flag": "live-fx-arcs", "preset": "lfx-edge-arcs", "guard": "lfx-arcs" }
+  },
+  "looks": {
+    "pool": "live-fx-looks",
+    "flags": { "lfx-look-esports": "live-fx-look-esports", "lfx-look-neon": "live-fx-look-neon", "lfx-look-fire": "live-fx-look-fire" },
+    "note": "All looks on: one is picked at random (per stream, or per moment with the per-moment switch). One on: that look. All off: the pool's first look."
+  },
+  "moment": {
+    "pool": "live-fx-moment",
+    "note": "A kill-chain save that is not a big moment plays one burst picked from this pool (fountain or arcs, no repeat of the last one); when the guards refuse it, the other one is tried. Then the replay. A big moment plays the takeover, then the replay. The shared guards queue or drop overlaps, nothing stacks."
+  },
+  "bigMoment": {
+    "detector": "M3",
+    "atLeast": "Fury Kill",
+    "weights": "data/clip/ranking.json detectorWeights",
+    "source": "Plan A6 (2026-12-06): a takeover for 4+ chains. A save is a big moment when one of its medal labels weighs at least M3:Fury Kill (4) in the approved clip ranking weights (user 2026-11-07: Triple 3, Fury 4, Frenzy and above 5 to 6). The weights stay unverified there; this rule adds no number of its own.",
+    "status": "unverified"
+  },
+  "saves": {
+    "pollMs": 150,
+    "waitMs": 4000,
+    "source": "The live clipper (services/clip/live_worker.py _save) calls replay.save, then marker.add (which reaches here as the kill hype), then appends the row to <data>/live-clips/<session>/saves.jsonl. The row is looked for every pollMs for up to waitMs; without it the moment plays the burst only (no replay, no takeover).",
+    "status": "unverified"
+  },
+  "replayFile": {
+    "pattern": "^replay-[A-Za-z0-9_.-]{1,80}\\.(mkv|mp4)$",
+    "keep": 6,
+    "source": "the host's replay.save names the saved files replay-<canvas>-<stamp>[-<n>].mkv in <recordings>/replay (app/host/src/methods.cpp replay.save); only such a name from a saves.jsonl row is ever served, by token, newest keep tokens",
+    "status": "unverified"
+  },
+  "hypeStateMs": 250
+}

@@ -214,12 +214,19 @@ export function createOverlayBridge(opts = {}) {
     return true;
   }
 
+  /** D493 live game effects: one 'livefx' bus frame to the effects scope (the page ujwalam-live-fx). The caller
+   *  (services/overlay-server/livefx.mjs) has already passed it through the guards; numbers, ids and token names only. */
+  function publishLiveFx(data) {
+    broadcastBus('livefx', data, ['effects']);
+    return true;
+  }
+
   /** Subscribe to chat and alert events on an event-core bus. Returns the unsubscribe function. */
   function attach(bus, name = 'overlay-bridge') {
     return bus.subscribe({ name, kinds: ['chat.', 'alert.', 'voice.'], handler: onEvent });
   }
 
-  return { addClient, onEvent, publishEffect, deliverEffect, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
+  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
 }
 
 /** The feed's own HTTP server: WebSocket upgrades only, on its own port. opts: { bridge, port, allowedOrigins: string[] }.
