@@ -37,7 +37,7 @@ import { findBlender, modelsDirFor } from '../common/blender.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
 import { clipsFolder, readSettings, taskDefaults, writeSettings } from './user-settings.mjs';
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
-import { DEFAULT_NEXT_START, DEFAULT_PRIORITY, DEFAULT_QUALITY, NEXT_START, PRIORITIES, QUALITIES, ackTaskControls, clipJobTaskId, listTaskControls, pushLogEvent, removeTaskFile, writeTaskFile } from './tasks.mjs';
+import { DEFAULT_NEXT_START, DEFAULT_PRIORITY, DEFAULT_QUALITY, NEXT_START, PRIORITIES, QUALITIES, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
 import { CLEANUP_FLAG, appendJobRecord, fileIdentity, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
 import { ackMakeRequest, againable, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
@@ -311,6 +311,102 @@ export function trainNote(code, out, { readJson = (f) => JSON.parse(readFileSync
   return `No game pack change${why ? `: ${why.slice(0, 140)}` : ''}`;
 }
 
+// D502 (2026-12-06, user: "redundant" jobs): the game pack check was queued after every stream's clip job and ended
+// "No game pack change: labels in 0 session(s); 3 or more are needed" each time. It is queued only when it can pass its
+// first rule (pack_tune.evaluate_value: HELD_OUT 2 held-out sessions + 1 to train) and the labels changed since the last
+// check; otherwise the reason is logged once and no task is made. The learning store layout is pack_tune.py's
+// (<dataDir>/learning-store/<session>/labels.jsonl; a session counts when it has a confirmed answer from review).
+export const PACK_CHECK_MIN_SESSIONS = 3;
+export const PACK_CHECK_FILE = 'pack-check.json'; // <dataDir>/clips/: { sig, at } of the last finished check
+const LABEL_SCAN_BYTES = 4 << 20;
+export function packCheckWanted(dataDir, { readFile = readFileSync, list = readdirSync, stat = statSync } = {}) {
+  const store = path.join(dataDir, 'learning-store');
+  let names = [];
+  try { names = list(store, { withFileTypes: true }).filter((d) => d.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(d.name)).map((d) => d.name).sort(); } catch { names = []; }
+  let sessions = 0; const sig = [];
+  for (const n of names) {
+    const f = path.join(store, n, 'labels.jsonl');
+    let st; try { st = stat(f); } catch { continue; }
+    if (!st.isFile?.() || st.size <= 0) continue;
+    sig.push(`${n}:${st.size}:${Math.floor(st.mtimeMs)}`);
+    let text = ''; try { text = String(readFile(f, 'utf8')).slice(0, LABEL_SCAN_BYTES); } catch { continue; }
+    if (/"action"\s*:\s*"confirmed"/.test(text) && /"source"\s*:\s*"review"/.test(text)) sessions += 1;
+  }
+  const key = sig.join('|');
+  if (sessions < PACK_CHECK_MIN_SESSIONS) return { ok: false, sig: key, reason: `labels in ${sessions} session(s); ${PACK_CHECK_MIN_SESSIONS} or more are needed` };
+  let last = null; try { last = JSON.parse(readFile(path.join(dataDir, 'clips', PACK_CHECK_FILE), 'utf8')); } catch { last = null; }
+  if (last && last.sig === key) return { ok: false, sig: key, reason: 'no new labels since the last check' };
+  return { ok: true, sig: key, reason: null };
+}
+
+// ---- D502 failure fingerprints (2026-12-06: one job failed three times with the same AttributeError on resume and
+// "make again"). A failed job leaves exit code + last error line + clip maker version in <dataDir>/clips/failures.json;
+// an automatic start (carried over, continued) of the same job with the same fingerprint is not made. The user's own
+// click (Make clips again: userStarted) always runs; a new clip maker version clears the match.
+export const FAILURES_FILE = 'failures.json';
+const ERROR_LINE = /^(?:[A-Za-z_][\w.]*(?:Error|Exception|Interrupt)\b.*|[\w.-]+\.py: error: .*|error: .*|clipper: error.*|ClipError.*)$/;
+/** The last error line of a log text (a Python exception, an argparse error), or null. */
+export function lastErrorLine(text) {
+  const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) if (ERROR_LINE.test(lines[i])) return lines[i].slice(0, 300);
+  return null;
+}
+/** The task note of a failed job, in plain words (never a bare "Something went wrong"). */
+export function failureNote(code, text) {
+  const t = String(text ?? '');
+  // argparse: exit 2 with its usage line and an "error:" line (a studio/clip maker mismatch, as on 2026-12-06)
+  if (code === 2 && /(^|\n)usage: /.test(t) && /(^|\n)[^\n]*error: /.test(t)) return "The clip maker could not read this job's settings. This is a bug in Ujwalam; the details are in the log.";
+  const line = lastErrorLine(t);
+  const kind = line ? /^([A-Za-z_][\w.]*(?:Error|Exception))\b/.exec(line)?.[1] : null;
+  if (kind && kind !== 'ClipError') return `The clip maker stopped with an error (${kind.split('.').at(-1)}). This is a bug in Ujwalam; the details are in the log.`;
+  if (line) return `Not finished: ${line.replace(/^(?:ClipError:|clipper: error:?|error:)\s*/i, '').slice(0, 140)}`;
+  return `The clip maker ended with exit code ${code}; the details are in the log.`;
+}
+/** The clip maker's version: names, sizes and times of services/clip/*.py (a new install or update changes it). */
+export function clipMakerVersion(clipRoot, { list = readdirSync, stat = statSync } = {}) {
+  const d = path.join(clipRoot, 'services', 'clip');
+  try {
+    return list(d).filter((n) => n.endsWith('.py')).sort().map((n) => { const s = stat(path.join(d, n)); return `${n}:${s.size}:${Math.floor(s.mtimeMs)}`; })
+      .reduce((h, x) => { for (const c of x) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }, 7).toString(16);
+  } catch { return 'unknown'; }
+}
+// D502 review 5: only a failure that is the same each time blocks an automatic retry: an argparse error or a Python
+// exception, seen twice in a row with the same exit code, error line and clip maker version. Transient ones (another
+// heavy job running, a full disk, out of memory, a graphics driver reset) never block.
+const TRANSIENT = /HeavyJobLock|another heavy job|No space left|ENOSPC|disk is full|MemoryError|out of memory|Cannot allocate memory|bad_alloc|device (?:removed|lost|hung)|DXGI_ERROR|CUDA error|NVENC|nvlddmkm|OpenEncodeSession/i;
+export function deterministicFailure(code, text) {
+  const t = String(text ?? '');
+  if (TRANSIENT.test(t)) return false;
+  if (code === 2 && /(^|\n)usage: /.test(t)) return true;
+  const line = lastErrorLine(t);
+  return !!line && /^[A-Za-z_][\w.]*(?:Error|Exception)\b/.test(line) && !/^ClipError\b/.test(line);
+}
+/** Same failure as the stored one: exit code, error line and clip maker version all equal. */
+export const sameFailure = (a, b) => !!a && !!b && a.code === b.code && a.line === b.line && a.ver === b.ver;
+export const failureKey = (j) => `${j?.type ?? 'full'}|${j?.step ?? ''}|${j?.retake ?? ''}|${j?.name ?? ''}`;
+export function readFailures(dataDir) { try { const j = JSON.parse(readFileSync(path.join(dataDir, 'clips', FAILURES_FILE), 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } }
+function writeFailures(dataDir, all) {
+  const f = path.join(dataDir, 'clips', FAILURES_FILE);
+  const keep = Object.fromEntries(Object.entries(all).sort((a, b) => (b[1]?.atMs ?? 0) - (a[1]?.atMs ?? 0)).slice(0, 100));
+  try { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(`${f}.tmp`, JSON.stringify(keep)); renameSync(`${f}.tmp`, f); } catch { /* next failure */ }
+}
+/** Keeps the job's failure; repeat = it failed the same way as the one stored (then automatic retries stop). */
+export function recordFailure(dataDir, j, fp, note, atMs) {
+  const all = readFailures(dataDir); const prev = all[failureKey(j)];
+  const repeat = sameFailure(prev?.fp, fp);
+  all[failureKey(j)] = { fp, note, atMs, repeat }; writeFailures(dataDir, all); return repeat;
+}
+export function clearFailure(dataDir, j) { const all = readFailures(dataDir); if (all[failureKey(j)]) { delete all[failureKey(j)]; writeFailures(dataDir, all); } }
+
+/** D502: what a job does, in the launcher log (clips: <this> <name>). */
+export function jobAction(job) {
+  if (job?.type === 'train') return 'checking the game pack against the labels for';
+  if (job?.type === 'long') return 'making the long highlights video from';
+  if (job?.type === 'beatdrop') return job.step === 'render' ? 'making the BeatDrop montage from' : job.step === 'retake' ? 'making a new BeatDrop take from' : 'finding the BeatDrop moments in';
+  if (job?.type === 'review') return 'making clips from the live saves of';
+  return 'making clips from';
+}
+
 export function countClips(out) {
   // D406 (Codex P2): the long highlights video counts too, so a run that made only that still reaches auto-post.
   const pubs = [path.join(out, 'published.json'), path.join(out, 'montage', 'published.json'), path.join(out, 'long', 'published.json')].filter((p) => existsSync(p));
@@ -323,10 +419,12 @@ export function countClips(out) {
   } catch { return 0; }
 }
 
-export const PROGRESS_STAGES = Object.freeze(['detect', 'candidates', 'render', 'validate', 'review', 'gate', 'publish', 'montage', 'long', 'train']);
+export const PROGRESS_STAGES = Object.freeze(['detect', 'candidates', 'render', 'validate', 'review', 'gate', 'publish', 'montage', 'long', 'train', 'moments']);
+/** D502: what a progress count may count besides the stage's usual unit (clip_common.PROGRESS_UNITS). */
+export const PROGRESS_UNITS = Object.freeze(['frame', 'clip', 'reel', 'second', 'file', 'match', 'step', 'part']);
 const PROGRESS_RE = /^ujwalam-progress\s+(\{.*\})\s*$/;
 const STAGE_TITLE = { detect: 'Finding the best moments in', candidates: 'Choosing the best moments in', render: 'Editing clips from', validate: 'Checking the clips from', review: 'Reviewing the moments in', gate: 'Checking the match results of',
-  publish: 'Saving the clips from', montage: 'Making the kill montage from', long: 'Making the long highlights video from', train: 'Checking the game pack against' };
+  publish: 'Saving the clips from', montage: 'Making the kill montage from', long: 'Making the long highlights video from', train: 'Checking the game pack against', moments: 'Finding the BeatDrop moments in' };
 // Task panel (2026-11-10): each stage in plain words, what its done/total counts (null = only a percent shown), and
 // whether it reports progress while it works. publish writes one line when it starts and none after (clipper.py), so
 // its silence is not counted by the stall warning (measured: false; tasks.mjs stallOf). montage (2026-12-06: a stuck
@@ -334,15 +432,17 @@ const STAGE_TITLE = { detect: 'Finding the best moments in', candidates: 'Choosi
 // measured; a BeatDrop job's montage is one reel made in one piece and stays unmeasured (stageWords).
 const STAGE_TEXT = { detect: ['Reading the game screen', 'frame'], candidates: ['Choosing the best moments', null], gate: ['Sorting clips by match', 'match'],
   render: ['Making clip videos', 'clip'], validate: ['Checking the clip files', 'clip'], review: ['Making clip videos from live saves', 'clip'],
-  publish: ['Copying the finished clips to your clips folder', null, false], montage: ['Making the kill montage', 'reel'],
-  long: ['Making the long highlights video', null, false],
-  train: ['Testing a game pack update on held-out streams', null, false] };
+  publish: ['Copying the finished clips to your clips folder', 'file'], // D502: one line per file (clip_publish)
+  montage: ['Making the kill montage', 'reel'],
+  long: ['Making the long highlights video', 'part'], // D502: parts done of all, seconds of each part while it renders
+  train: ['Testing a game pack update on held-out streams', null, false],
+  moments: ['Reading the stream recording', 'frame'] };
 /** The stages a job goes through, in order (clipper.py cmd_run: detect, candidates, gate, render, validate, publish,
  *  then the montage when the V recording exists; live-review: detect and gate over the stream's own recording when
  *  there is one, then review and publish, then the montage when the V recording exists too, D322 proposed). */
 export function jobStages(job) {
   if (job?.type === 'train') return ['train'];
-  if (job?.type === 'beatdrop') return ['montage']; // BD7b
+  if (job?.type === 'beatdrop') return job.step === undefined || job.step === 'moments' ? ['moments'] : ['montage']; // BD7b; D502: the moment finder is its own measured stage
   if (job?.type === 'long') return ['long']; // D406: its own job (detect only when the clip job left no hits)
   if (job?.type === 'review') {
     const h = typeof job.h === 'string' && job.h;
@@ -355,7 +455,8 @@ export function jobStages(job) {
 export function stageWords(stage, job) {
   const [text, unit, measured = true] = STAGE_TEXT[stage] ?? [null, null];
   if (stage === 'gate' && job?.type === 'review') return { stageText: 'Sorting saves by match', unit: null, measured: true };
-  if (stage === 'montage' && job?.type === 'beatdrop') return { stageText: text, unit: null, measured: false };
+  // D502: the BeatDrop montage reports seconds of the reel made (clip_common.run_tool ffmpeg progress): measured
+  if (stage === 'montage' && job?.type === 'beatdrop') return { stageText: 'Making the BeatDrop montage', unit: 'second', measured: true };
   return { stageText: text, unit, measured };
 }
 
@@ -370,8 +471,31 @@ export function parseProgress(line) {
   const total = n(j.total) || null;
   let done = n(j.done); if (done !== null && total !== null && done > total) done = total;
   const note = typeof j.note === 'string' ? j.note.replace(/[\x00-\x1f]/g, ' ').replace(/[A-Za-z]:[\x5c/]\S*/g, '').trim().slice(0, 160) : null;
-  return { stage: j.stage, done, total, note: note || null };
+  return { stage: j.stage, done, total, note: note || null, ...(PROGRESS_UNITS.includes(j.unit) ? { unit: j.unit } : {}) };
 }
+
+/** D502 review 5: starts without a finish before a job waits for the user, and its task note. */
+export const MAX_STARTS = 3;
+export const HELD_STARTS_NOTE = 'Held: it started 3 times and Ujwalam closed or crashed each time before it finished. Press Resume to try again.';
+/** D502 watchdog: the slowest progress gaps of the last \keep\ runs per `<job type>:<stage>` (old runs fall out). */
+export const GAP_RUNS = 10;
+export function mergeGaps(gaps, run, keep = GAP_RUNS) {
+  const out = { ...gaps };
+  for (const [k, ms] of Object.entries(run ?? {})) if (Number.isFinite(ms) && ms > 0) out[k] = [...(out[k] ?? []), ms].slice(-keep);
+  return out;
+}
+/** D502: a clip maker `ujwalam-warn {"code","reason"}` line (a backup method was used) -> { code, reason } or null. */
+const WARN_RE = /^ujwalam-warn\s+(\{.*\})\s*$/;
+export function parseWarn(line) {
+  if (typeof line !== 'string' || line.length > 1000) return null;
+  const m = WARN_RE.exec(line.trim()); if (!m) return null;
+  let j; try { j = JSON.parse(m[1]); } catch { return null; }
+  if (!j || typeof j.code !== 'string' || typeof j.reason !== 'string') return null;
+  const clean = (s, n) => s.replace(/[\x00-\x1f]/g, ' ').replace(/[A-Za-z]:[\x5c/]\S*/g, '').trim().slice(0, n);
+  return { code: clean(j.code, 32), reason: clean(j.reason, 140) };
+}
+/** D502: the task line for the backup methods a job used (null = none). */
+export const backupNote = (warns) => (Array.isArray(warns) && warns.length ? `Made with the slower backup method: ${[...new Set(warns.map((w) => w.reason))].join('; ')}` : null);
 
 // ---- task manager, job side (D442) ----
 /** The task manager category of a clip queue job. */
@@ -450,7 +574,7 @@ const iso = (ms) => new Date(ms).toISOString();
 // look: FX (D411) clip look for this job only. D442: paused, nextStart; jobId (unique task id); stopReq and pauseAt (the
 // user's stop or pause, kept in status.json before the child is signalled, so a close in between keeps them); continuation.
 // applied: the keys of the control requests already applied to this job (Codex round 2: one that is read again is skipped).
-const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'priority', 'quality'];
+const JOB_KEYS = ['type', 'kind', 'h', 'v', 'since', 'until', 'name', 'minutes', 'look', 'step', 'retake', 'piece', 'paused', 'nextStart', 'nextStartChosen', 'jobId', 'stopReq', 'pauseAt', 'continuation', 'applied', 'packSig', 'safePath', 'recovered', 'userStarted', 'starts', 'heldNote', 'priority', 'quality'];
 const newJobId = () => randomBytes(4).toString('hex');
 const pickJob = (j) => Object.fromEntries(JOB_KEYS.filter((k) => j[k] !== undefined).map((k) => [k, j[k]]));
 
@@ -514,6 +638,8 @@ export function blenderEnv(dataDir, { env = process.env, find = findBlender } = 
 export function createRecordClips({ clipRoot, dataDir, project = null, log, spawnFn = spawn, now = Date.now, postChain = null, killTreeFn = killChildTree, liveClipper = null, trainFlag = () => false, resumeHoldMs = 0, captionsModel = speechModelUsable,
   // D403: the recordings folder in use (string or () => string) and the flag check for Delete clipped recordings.
   recordingsFolder = null, cleanupFlag = () => false, cleanupImpl = runRecordingCleanup, tidy = null,
+  // D502: the stall watchdog ({ floorMs, gapFactor, maxGapMs } or null = off; default data/studio/tasks.json).
+  watchdog = loadWatchdog(),
   // D406: the flag long-highlights-video (a recording with no clip job waits for its long video while it is on).
   longFlag = () => false,
   // BD7b (D420): the flag beatdrop (a montage after each full clip job; retakes).
@@ -557,6 +683,76 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   const dropPending = () => { pendingWritten = false; try { rmSync(pendingFile, { force: true }); } catch { /* next finish or start */ } };
   const samePath = (a, b) => typeof a === 'string' && typeof b === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
+  // D502: the clip maker version (once per launcher: an update restarts it) and the end of a job's log (its error line)
+  const OWNER = SELF_OWNER; // D502 review 4: the process start, so a reused pid is told apart
+  let makerVerCache = null;
+  const makerVer = () => (makerVerCache ??= clipMakerVersion(clipRoot));
+  // D502 stall watchdog: the slowest gap between two progress lines per "<job type>:<stage>" of each of the last
+  // GAP_RUNS runs (<dataDir>/clips/progress-gaps.json; old runs fall out, so one slow night does not raise the limit
+  // for ever) sets each step's stall limit (tasks.mjs stallLimitMs). A run's gaps are kept when it ends.
+  const gapsFile = path.join(dataDir, 'clips', 'progress-gaps.json');
+  let gaps = (() => {
+    try {
+      const j = JSON.parse(readFileSync(gapsFile, 'utf8'));
+      if (!j || typeof j !== 'object' || Array.isArray(j)) return {};
+      // older files kept one number per key
+      return Object.fromEntries(Object.entries(j).map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).filter((x) => Number.isFinite(x) && x > 0).slice(-GAP_RUNS)]));
+    } catch { return {}; }
+  })();
+  const noteGap = (job, key, ms) => { if (watchdog && ms > ((job.runGaps ??= {})[key] ?? 0)) job.runGaps[key] = Math.min(watchdog.maxGapMs, Math.round(ms)); };
+  const keepGaps = (job) => {
+    const run = job?.runGaps; if (job) delete job.runGaps;
+    if (!watchdog || !run || !Object.keys(run).length) return;
+    gaps = mergeGaps(gaps, run, GAP_RUNS);
+    try { mkdirSync(path.dirname(gapsFile), { recursive: true }); writeFileSync(`${gapsFile}.tmp`, JSON.stringify(gaps)); renameSync(`${gapsFile}.tmp`, gapsFile); } catch { /* kept in memory */ }
+  };
+  const slowestGap = (j, key) => Math.max(0, ...(gaps[key] ?? []), j.runGaps?.[key] ?? 0);
+  // D502 review 2: the laptop asleep (or the studio frozen) is not silence: a jump between two status ticks restarts
+  // the silence count and the gap across it is never kept
+  const TICK_JUMP_MS = 30_000;
+  let lastTickAt = null;
+  const tickClock = () => {
+    const t = now(); const jumped = lastTickAt !== null && t - lastTickAt > TICK_JUMP_MS; lastTickAt = t;
+    if (!jumped || !current) return;
+    if (current.progressAt) current.progressAt = t; else if (current.activeAt) current.activeAt = t;
+    current.lastStage = null; // the next progress line starts a new gap
+    if (current.pauseAt && current.pauseAskedAt) current.pauseAskedAt = t;
+  };
+  const HELD_PACE = /^(hold|paused)/;
+  /** The running job's stall: { silentMs, limitMs, stage, words, pause } when it is past its limit, else null. Holds
+   *  (live, Paused, full-screen game, presentation, battery), a stop in flight and unmeasured steps are never stalls. A
+   *  pause asked for that did not reach a safe point within the limit is one (pause: true; D502 review 6). */
+  const stallNow = () => {
+    const j = current;
+    if (!watchdog || !child || !j || j.pausedForLive || j.pausing || j.stopReq || j.stallKill || HELD_PACE.test(String(j.pace ?? ''))) return null;
+    const stage = progress?.stage ?? jobStages(j)[0];
+    const words = stageWords(stage, j);
+    const limitMs = stallLimitMs(watchdog, slowestGap(j, `${j.type ?? 'full'}:${stage}`));
+    if (j.pauseAt) {
+      const since = now() - (j.pauseAskedAt ?? now());
+      return since >= limitMs ? { silentMs: since, limitMs, stage, words, pause: true } : null;
+    }
+    if (words.measured === false) return null;
+    const ref = j.progressAt ?? j.activeAt;
+    if (!Number.isFinite(ref)) return null;
+    const silentMs = now() - ref;
+    return silentMs >= limitMs ? { silentMs, limitMs, stage, words } : null;
+  };
+  const watchdogTick = () => {
+    tickClock();
+    const s = stallNow();
+    if (!s) return;
+    const mins = Math.round(s.silentMs / 60_000);
+    if (s.pause) {
+      // the pause asked for never met a safe point: the job is ended now and parked as paused (its finished work stays)
+      current.pausing = true;
+      log(`clips: ${current.name}: no safe point for ${mins} min after the pause was asked for; pausing it now`);
+      killTreeFn(child); return;
+    }
+    current.stallKill = { ...s, mins };
+    log(`clips: ${current.name}: no progress for ${mins} min in "${s.words.stageText ?? s.stage}" (limit ${Math.round(s.limitMs / 60_000)} min); ending it${current.safePath ? ' (second stall)' : ' and starting it again on the safe path'}`);
+    killTreeFn(child);
+  };  const logTail = (f) => { try { const b = readFileSync(f); return b.subarray(Math.max(0, b.length - 16384)).toString('utf8'); } catch { return ''; } };
   // A run cut short by closing Ujwalam (or queued, or still to be answered) comes back at the next start.
   const stoppedAtClose = []; // stopped by the user just before the close: their tasks say so below
   const pendingAtStart = listTaskControls(dataDir).reqs; // in the order asked
@@ -566,8 +762,20 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     // D442: each job's next-start choice: "run" comes back as before (after resumeHoldMs); "notify" (default) and "ask"
     // wait until the user starts it ("ask" also puts its question in the task); a job paused by the user stays paused.
     for (const j of [old.running, ...(old.queued ?? [])]) {
+      if (j?.type === 'train' && j.stopReq !== true) {
+        // D502: a game pack check left from the last session comes back only when it can pass now; else no task
+        const pc = packCheckWanted(dataDir);
+        if (!pc.ok) {
+          log(`clips: the game pack check from the last session is not run: ${pc.reason}`);
+          if (typeof j.jobId === 'string') removeTaskFile(dataDir, clipJobTaskId(j));
+          continue;
+        }
+      }
       if (j && (j.type === 'review' || j.type === 'train' || (typeof j.h === 'string' && existsSync(j.h)))) {
-        const nextStart = NEXT_START.includes(j.nextStart) ? j.nextStart : DEFAULT_NEXT_START;
+        // D502: only a choice the user made (Next start in the task) holds a job; a saved default (the old "notify") runs
+        // D502 review 10: 'ask' was never a default, so a saved 'ask' is the user's choice too; only the old default
+        // 'notify' (and anything unknown) becomes the new default
+        const nextStart = (j.nextStartChosen === true && NEXT_START.includes(j.nextStart)) || j.nextStart === 'ask' ? j.nextStart : DEFAULT_NEXT_START;
         const job = { ...pickJob(j), nextStart, resumed: true };
         if (!(typeof j.jobId === 'string' && /^[0-9a-f]{8}$/.test(j.jobId))) {
           // an older status: the job gets an id; its old task row (named after the job alone) is retired (Codex round 2)
@@ -580,9 +788,15 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         // wait is derived; its key is kept so the first dispatch skips it
         for (const r of pendingAtStart) {
           if (r.op !== 'next' || r.id !== clipJobTaskId(job)) continue;
-          job.nextStart = r.nextStart; if (r.key) job.applied = [...(job.applied ?? []), r.key];
+          job.nextStart = r.nextStart; job.nextStartChosen = true; if (r.key) job.applied = [...(job.applied ?? []), r.key];
         }
         if (j.paused === true || j.pauseAt === true) { job.paused = true; delete job.pauseAt; } else { delete job.paused; if (job.nextStart !== 'run') job.awaitStart = true; }
+        // D502 review 5: a job that started MAX_STARTS times and never finished (Ujwalam closed or crashed each time, so
+        // it may be what crashes it) waits for the user instead of starting for ever
+        if ((job.starts ?? 0) >= MAX_STARTS && !job.paused) {
+          job.paused = true; job.heldNote = HELD_STARTS_NOTE;
+          log(`clips: ${job.name} started ${job.starts} times without finishing; it waits until you press Resume`);
+        }
         queue.push(job);
       }
     }
@@ -613,22 +827,28 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   };
   const taskFor = (j, p) => {
     const nm = j.type === 'train' ? 'your answers from the streams' : j.name ?? 'the stream';
-    const base = { id: taskId(j), kind: 'clips', startedAt: j.taskStart ?? now(), updatedAt: now(), ...ctl(j) };
+    // D502: owner = this launcher; a reader shows the row as ended when this process is gone (tasks.mjs reconcileTask)
+    const base = { id: taskId(j), kind: 'clips', startedAt: j.taskStart ?? now(), updatedAt: now(), owner: OWNER, ...ctl(j) };
     if (j === current && !j.pausedForLive) {
       const st = p?.stage ?? jobStages(j)[0];
       // No progress line yet: the stage is the first one expected, with no count (the panel says "Starting").
-      const words = p ? stageWords(st, j) : { stageText: 'Starting', unit: null, measured: true };
+      // D502: never a bare "Starting": before the first progress line the step's own words say it is getting ready
+      const first = stageWords(st, j);
+      const words = p ? { ...first, ...(p.unit ? { unit: p.unit } : {}), ...(p.stage === 'moments' && p.unit === 'second' ? { stageText: 'Listening to the sound of the recording' } : {}) }
+        : { ...first, stageText: `${first.stageText ?? 'Working'} (getting ready)`, measured: true };
       return { ...base, title: j.type === 'beatdrop' ? beatdropTitle(j) : `${STAGE_TITLE[st]} ${nm}`, state: 'running', stage: st, done: p?.done ?? null, total: p?.total ?? null, note: p?.note ?? null,
         ...(p?.note ? {} : { note: j.captionsOk === false ? CAPTIONS_SKIPPED : null }),
         // job pacing: slow or paused shows over the progress note; full speed only when there is no other note
         ...(j.pace && j.pace !== 'full' && j.pace !== 'gentle' && j.paceNote ? { note: `${paceText(j.pace)}. ${j.paceNote}` }
           : j.pace && j.pace !== 'full' ? { note: paceText(j.pace) } : j.pace === 'full' && !p?.note && j.captionsOk !== false ? { note: PACE_TEXT.full } : {}),
         ...(j.pauseAt ? { note: 'Pausing at the next safe point' } : {}),
+        ...(backupNote(j.warns) && !j.pauseAt ? { note: backupNote(j.warns) } : {}),
+        ...(j.recovered && !j.pauseAt ? { note: `Recovered: ${j.recovered}`.slice(0, 160) } : {}), // D502 watchdog
         stages: jobStages(j), ...words, ...(j.pace?.startsWith('hold') ? { measured: false } : {}), activeAt: j.activeAt ?? null, progressAt: j.progressAt ?? null, parts: partsOf(p ? st : null) };
     }
     return { ...base, title: j.type === 'train' ? 'Game pack check' : j.type === 'beatdrop' ? beatdropTitle(j) : j.type === 'long' ? `Long highlights video from ${nm}` : `Clips from ${nm}`, state: 'waiting', stage: null, done: null, total: null,
       note: j === current ? (liveNow ? 'Paused while the stream runs' : 'Paused while recording')
-        : j.paused ? 'Paused by you; press Resume to continue'
+        : j.paused ? (j.heldNote ?? 'Paused by you; press Resume to continue')
         : j.awaitStart ? (j.nextStart === 'ask' ? ASK_TEXT : 'Did not finish last time; it waits until you start it')
         : liveNow ? 'Waiting until the stream ends'
         : ((j.type === 'long' || j.type === 'beatdrop') || j.resumed || j.userStarted || j.continuation) && recNow ? 'Waiting until the recording ends' : 'Waiting for its turn' };
@@ -647,12 +867,24 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   let finished = [];
   // 2026-11-27: a clip job that ended stopped or failed keeps "Make clips again" (clips-again.mjs): its job is saved by the task id.
   const finishTask = (j, ok, note) => {
-    const row = finishRow(j, ok, note);
+    // D502: a job made with a backup method says so on its finished row too (after its own note)
+    const bn = [j.recovered && ok ? `Recovered: ${j.recovered}` : null, backupNote(j.warns)].filter(Boolean).join('. ') || null;
+    const row = finishRow(j, ok, bn && ok ? `${note ? `${note}. ` : ''}${bn}`.slice(0, 160) : note);
     if (!ok && againable(j) && writeAgain(dataDir, row.id, j, now())) row.again = true;
     finished.push(row);
   };
   const finishRow = (j, ok, note) => ({ id: taskId(j), kind: 'clips', category: jobCategory(j), logEvents: j.logEvents ?? [], title: j.type === 'beatdrop' ? (ok ? `${beatdropTitle(j)} done` : `${beatdropTitle(j)} not made`) : j.type === 'train' ? (ok ? 'Game pack check done' : 'Game pack check did not finish') : j.type === 'long' ? (ok ? `Long highlights video done for ${j.name}` : `Long highlights video from ${j.name} not made`) : ok ? `Clips ready from ${j.name}` : `Clips from ${j.name} did not finish`, state: ok ? 'done' : 'failed', note, startedAt: j.taskStart ?? now(), updatedAt: now() });
   for (const j of stoppedAtClose) finishTask(j, false, 'Stopped by you');
+  // D502 stale rows: a clip task left running or waiting by the last launcher whose job is not queued now (its recording
+  // is gone, a check that cannot pass, a crash between writes) is ended with the reason, never left running.
+  {
+    const live = new Set([...queue, ...stoppedAtClose].map(taskId));
+    for (const t of readTaskFiles(dataDir, now())) {
+      if (t.kind !== 'clips' || (t.state !== 'running' && t.state !== 'waiting') || live.has(t.id) || !/^(clip|long|beatdrop)-/.test(t.id)) continue;
+      writeTaskFile(dataDir, { ...t, state: 'failed', controls: [], updatedAt: now(), note: 'Ended when Ujwalam closed; this job is not waiting any more (its files are gone or it is not needed).' });
+      log(`clips: task ${t.id} was left ${t.state} by the last session; marked ended`);
+    }
+  }
   const trainOn = () => { try { return trainFlag() === true; } catch { return false; } };
 
   const write = () => {
@@ -743,6 +975,17 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     if (at < 0) return;
     const job = queue[at];
     if (at > 0) { queue.splice(at, 1); queue.unshift(job); }
+    // D502: an automatic start (carried over or continued, not the user's click) of a job that failed the same way with
+    // this clip maker version is not made; the task says why and keeps Make clips again for the user
+    if (job.userStarted !== true && (job.resumed === true || job.continuation === true)) {
+      const f = readFailures(dataDir)[failureKey(job)];
+      if (f?.repeat === true && f.fp?.ver === makerVer()) {
+        queue.shift();
+        finishTask(job, false, `Not run again by itself: it failed the same way twice. ${String(f.note ?? '').slice(0, 110)}`);
+        log(`clips: ${job.name} not run again by itself: it failed last time with the same clip maker (exit ${f.fp.code}: ${String(f.fp.line ?? 'no error line').slice(0, 120)})`);
+        write(); dispatch(); return;
+      }
+    }
     // The speech model check (captions): a failure skips only the captions step, the job still runs.
     if (job.type !== 'train' && job.type !== 'long' && job.type !== 'beatdrop' && job.captionsOk === undefined) {
       const settle = (ok) => { job.captionsOk = ok === true; if (!job.captionsOk) log(`clips: ${CAPTIONS_SKIPPED}`); };
@@ -798,8 +1041,11 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       job.activeAt = now(); job.progressAt = null; // the stall warning measures silence from here (tasks.mjs stallOf)
       // stdin: the parent pipe (D234): when the launcher is gone (even hard-killed) the clipper ends itself and its ffmpeg
       // children (clip_common.end_tree_when_parent_gone), so nothing runs on unseen after Ujwalam closed (D311 proposed).
+      // D502 review 5: the user's own start clears the stored failure; every start is counted until the job's exit is seen
+      if (job.userStarted === true) clearFailure(dataDir, job);
+      job.starts = (job.starts ?? 0) + 1;
       const optsFile = writeOptions(job); // D496: this job's priority and quality, read by the clipper (clip_common.job_options)
-      child = spawnFn(spec.exe, spec.argv, { stdio: ['pipe', fd, 'pipe'], windowsHide: true, cwd: clipRoot, env: { ...process.env, [PARENT_PIPE_ENV]: '1', ...blenderEnv(dataDir), ...(optsFile ? { UJWALAM_JOB_OPTIONS: optsFile } : {}), ...(job.captionsOk === false ? { UJWALAM_REEL_CAPTIONS: 'off' } : {}), ...(job.look ? { UJWALAM_CLIP_LOOK: JSON.stringify(job.look) } : {}) } });
+      child = spawnFn(spec.exe, spec.argv, { stdio: ['pipe', fd, 'pipe'], windowsHide: true, cwd: clipRoot, env: { ...process.env, [PARENT_PIPE_ENV]: '1', ...blenderEnv(dataDir), ...(optsFile ? { UJWALAM_JOB_OPTIONS: optsFile } : {}), ...(job.captionsOk === false ? { UJWALAM_REEL_CAPTIONS: 'off' } : {}), ...(job.look ? { UJWALAM_CLIP_LOOK: JSON.stringify(job.look) } : {}), ...(job.safePath ? { UJWALAM_SAFE_PATH: '1' } : {}) } });
       child.stdin?.on?.('error', () => {});
       // Codex round 4: a spawn that fails later (a missing program) says so here; the job stays queued
       me = child;
@@ -826,8 +1072,13 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         const p = parseProgress(line);
         const sp = p ? null : parseSafepoint(line);
         const pc = p || sp ? null : parsePace(line);
+        const wn = p || sp || pc ? null : parseWarn(line);
+        if (wn) { (job.warns ??= []).push(wn); job.warns = job.warns.slice(-8); log(`clips: ${job.name}: backup method used: ${wn.reason}`); if (writeOk) writeTasks(); continue; } // D502: never silent
         if (pc) { job.pace = pc; job.paceNote = parsePaceNote(line); job.progressAt = now(); if (writeOk) writeTasks(); continue; } // held: never called stuck
         if (p) {
+          // D502: the slowest gap between two progress lines of one step, per job type (the watchdog's limit)
+          if (job.progressAt && job.lastStage === p.stage) noteGap(job, `${job.type ?? 'full'}:${p.stage}`, now() - job.progressAt);
+          job.lastStage = p.stage;
           progress = p; job.progressAt = now();
           pushLogEvent(job.logEvents ??= [], { type: 'progress', stage: p.stage, done: p.done, total: p.total });
           for (const name of partsOf(p.stage)) if (!(job.partsSeen ??= []).includes(name)) { job.partsSeen.push(name); pushLogEvent(job.logEvents, { type: 'part', name }); }
@@ -841,7 +1092,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       if (progress && writeOk && now() - lastWrite >= 0) { lastWrite = now(); writeTasks(); } // Codex round 3: rows follow a committed status
     });
     try { os.setPriority(child.pid, classOf(job.priority)); } catch { /* a fake child has no pid */ }
-    log(`clips: making clips from ${job.name} (log ${logFile})`);
+    log(`clips: ${jobAction(job)} ${job.name} (log ${logFile})`); // D502: the job's own action, not always "making clips"
     write();
     child.once('exit', (code) => {
       if (child !== me) return; // Codex round 4: its spawn failed ('error'), already handled
@@ -850,7 +1101,32 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       const done = current; child = null; current = null;
       const drop = () => { const i = queue.indexOf(done); if (i >= 0) queue.splice(i, 1); };
       delete done.partsSeen;
+      keepGaps(done); // D502: this run's slowest gaps join the last runs'
+      done.starts = 0; // D502 review 5: it finished this start (whatever the outcome)
+      // D502 review 7: a stall kill counts only when the job did not end by itself (exit 0 = done) and nothing else
+      // (stream, pause, stop) ended it; the mark never outlives this exit
+      const stall = done.stallKill && code !== 0 && !done.pausedForLive && !done.pausing && !done.stopReq ? done.stallKill : null;
+      delete done.stallKill;
       if (done.stopReq) { delete done.pausedForLive; delete done.pausing; drop(); progress = null; pushLogEvent(done.logEvents ??= [], { type: 'end', code: 'stopped' }); finishTask(done, false, 'Stopped by you'); log(`clips: ${done.name} stopped by you`); write(); dispatch(); return; }
+      if (stall) {
+        // D502 watchdog: the first stall runs the job again on the safe path (finished work stays in its run folder:
+        // kept reels, cached analysis); a second stall ends it with a plain reason, keeping every finished file.
+        const st = stall; progress = null;
+        const what = st.words.stageText ?? 'this step';
+        if (!done.safePath) {
+          done.safePath = true; done.continuation = true;
+          done.recovered = `No progress for ${st.mins} min while ${what.toLowerCase()}; started again the safe way (the processor instead of the graphics card). Finished work is kept.`;
+          pushLogEvent(done.logEvents ??= [], { type: 'end', code: 'failed' });
+          log(`clips: ${done.name}: running again on the safe path after the stall`);
+          write(); dispatch(); return;
+        }
+        drop();
+        const note = `Stopped: no progress for ${st.mins} min while ${what.toLowerCase()}, also on the safe path. Finished clips are kept.`;
+        pushLogEvent(done.logEvents ??= [], { type: 'end', code: 'failed' });
+        finishTask(done, false, note);
+        log(`clips: ${done.name} ended after a second stall (${st.stage}); finished files kept in ${spec.out}`);
+        write(); dispatch(); return;
+      }
       if (done.pausedForLive) {
         delete done.pausedForLive; delete done.pausing;
         // Codex review: an interrupted job is a continuation: it waits until neither a stream nor a recording runs.
@@ -869,8 +1145,15 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       }
       drop(); progress = null;
       pushLogEvent(done.logEvents ??= [], { type: 'end', code: code === 0 ? 'done' : 'failed' });
+      // D502: a failure says why in plain words and leaves its fingerprint (exit code, last error line, clip maker version)
+      const tail = code === 0 ? '' : logTail(logFile);
+      const failNote = code === 0 ? null : failureNote(code, tail);
+      if (code === 0) clearFailure(dataDir, done);
+      else if (!(done.type === 'train' && code === 3) && deterministicFailure(code, tail)) recordFailure(dataDir, done, { code, line: lastErrorLine(tail), ver: makerVer() }, failNote, now());
       if (done.type === 'train') {
-        const note = trainNote(code, spec.out);
+        const note = code !== 0 && code !== 3 ? failNote : trainNote(code, spec.out);
+        // D502: the labels this check read; the same labels do not queue another check
+        if (code === 0 && typeof done.packSig === 'string') { try { writeFileSync(path.join(stateDir, PACK_CHECK_FILE), JSON.stringify({ sig: done.packSig, at: iso(now()) })); } catch { /* checked again next time */ } }
         log(`clips: game pack check ${code === 0 ? 'done' : `ended (exit ${code})`}: ${note}`);
         finishTask(done, code === 0, note);
         write(); dispatch(); return;
@@ -880,14 +1163,16 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         if (done.step === undefined || done.step === 'moments') {
           if (code === 0) {
             try { mkdirSync(spec.out, { recursive: true }); writeFileSync(path.join(spec.out, 'beatdrop-source.json'), JSON.stringify({ h: done.h, v: done.v ?? null })); } catch { /* retakes then say the source is unknown */ }
-            queue.unshift({ ...done, step: 'render' });
+            // D502 review 8: the render step starts fresh: no safe path, recovery note or stall mark of the moment finder
+            const { safePath: _sp, recovered: _rc, stallKill: _sk, ...next } = done;
+            queue.unshift({ ...next, step: 'render' });
             log(`clips: moments found in ${done.name}; making its BeatDrop montage next`);
-          } else { log(`clips: BeatDrop moments of ${done.name} failed (exit ${code}); see ${logFile}`); finishTask(done, false, 'Not made: the moments could not be found; see the log'); }
+          } else { log(`clips: BeatDrop moments of ${done.name} failed (exit ${code}); see ${logFile}`); finishTask(done, false, `The BeatDrop moments could not be found. ${failNote}`); }
           write(); dispatch(); return;
         }
         const what = done.step === 'retake' ? 'retake' : 'montage';
         log(code === 0 ? `clips: BeatDrop ${what} of ${done.name} done` : `clips: BeatDrop ${what} of ${done.name} not made (exit ${code}); see ${logFile}`);
-        finishTask(done, code === 0, code === 0 ? 'Saved to your clips folder' : 'Not made; see the log');
+        finishTask(done, code === 0, code === 0 ? 'Saved to your clips folder' : failNote);
         write(); dispatch(); cleanupSoon('the BeatDrop montage finished'); return;
       }
       if (done.type === 'long') {
@@ -908,7 +1193,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       appendJobRecord(dataDir, { h: done.h ?? null, hId: done.hId ?? null, v: done.v ?? null, ...(done.v ? { vId: done.vId ?? null } : {}), type: done.type, kind: done.kind ?? null, name: done.name, result: code === 0 ? 'done' : 'failed', code, reelsNotMade: reels ?? null, at: iso(now()) });
       log(code === 0 ? `clips: ${n} clip(s) made from ${done.name} in ${spec.folder}` : `clips: making clips from ${done.name} failed (exit ${code}); see ${logFile}`);
       const capNote = done.captionsOk === false ? `${CAPTIONS_SKIPPED} ` : ''; // first: the task note is cut at 160
-      finishTask(done, code === 0, code === 0 ? `${capNote}${n} clip${n === 1 ? '' : 's'} made${reels ? `. Reels not made: ${reels}` : ''}` : `${capNote}Something went wrong; see the log`);
+      finishTask(done, code === 0, code === 0 ? `${capNote}${n} clip${n === 1 ? '' : 's'} made${reels ? `. Reels not made: ${reels}` : ''}` : `${capNote}${failNote}`);
       // D300: package + auto-approve + private upload (flags posting + auto-post; each step fails closed while live).
       if (code === 0 && n > 0 && postChain) void Promise.resolve(postChain.afterRun(spec.out, lastStatus)).catch(() => {});
       // D406: the long highlights video of the H recording, its own job (off air, no recording running: Codex P1).
@@ -924,7 +1209,12 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         add({ type: 'beatdrop', kind: done.kind, h: done.h, v: done.v ?? undefined, name: done.name }, `clips from ${done.name} done; making its BeatDrop montage next`);
       }
       // LL4 (D342): after a stream's clip job, the game pack check runs last (flag learning-train, off by default).
-      if (done.kind === 'live' && trainOn() && !queue.some((q) => q.type === 'train')) add({ type: 'train', kind: 'train', name: `pack-check-${stamp(now())}` }, 'stream clips done; checking the game pack against the labels (runs last)');
+      // D502: only when the check can pass its first rule and the labels changed; else the reason once, no task
+      if (done.kind === 'live' && trainOn() && !queue.some((q) => q.type === 'train')) {
+        const pc = packCheckWanted(dataDir);
+        if (pc.ok) add({ type: 'train', kind: 'train', name: `pack-check-${stamp(now())}`, packSig: pc.sig }, 'stream clips done; checking the game pack against the labels (runs last)');
+        else logOnce(`pack:${pc.reason}`, `clips: no game pack check queued: ${pc.reason}`);
+      }
       write();
       dispatch();
       cleanupSoon('a clip job finished');
@@ -1002,7 +1292,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       if (r.key && (j.applied ?? []).includes(r.key)) continue;
       if (r.key) j.applied = [...(j.applied ?? []), r.key];
       if (halted && r.op !== 'next') continue; // Stop all: nothing more runs in this session
-      if (r.op === 'next') j.nextStart = r.nextStart;
+      if (r.op === 'next') { j.nextStart = r.nextStart; j.nextStartChosen = true; }
       else if (r.op === 'priority') {
         j.priority = r.priority;
         if (j === current && child) liveOpts = true;
@@ -1021,9 +1311,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         }
       } else if (r.op === 'pause') {
         if (!pauseInfo(j).pausable) { log(`clips: ${j.name} cannot be paused: ${pauseInfo(j).reason}`); continue; }
-        if (j === current && child) j.pauseAt = true; else j.paused = true;
+        if (j === current && child) { j.pauseAt = true; j.pauseAskedAt = now(); } else j.paused = true; // D502 review 6: when it was asked
       } else if (r.op === 'resume') {
-        delete j.paused; delete j.awaitStart; delete j.pauseAt; j.userStarted = true;
+        delete j.paused; delete j.awaitStart; delete j.pauseAt; delete j.heldNote; j.starts = 0; j.userStarted = true;
       }
       log(`clips: ${j.name}: ${r.op}${r.op === 'next' ? ` ${r.nextStart}` : r.op === 'priority' ? ` ${r.priority}` : r.op === 'quality' ? ` ${r.quality}` : ''} (asked by you)`);
     }
@@ -1194,11 +1484,15 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       // Only that job: the other clip stages keep running beside a plain local recording, as before.
       if (rec && child && current && (current.type === 'long' || current.type === 'beatdrop') && !current.pausedForLive) { current.pausedForLive = true; killTreeFn(child); }
       dispatch();
+      watchdogTick(); // D502: a measured step with no progress past its limit is ended and run again on the safe path
       if (!live && !rec && (lastCleanAt === null || now() - lastCleanAt >= CLEANUP_EVERY_MS)) cleanupSoon(lastCleanAt === null ? 'start-up' : 'an idle check');
       if (postChain) void Promise.resolve(postChain.tick(status)).catch(() => {}); // retries of queued uploads; the chain itself refuses while a stream is live
       write();
     },
-    stop() { stopped = true; if (child) killTreeFn(child); try { writeFileSync(workerFile, JSON.stringify({ on: false, atMs: now() })); } catch { /* gone */ } },
+    stop() {
+      // D502 review 5: closing Ujwalam is not a crash: the running job's start is not counted
+      if (current) { current.starts = Math.max(0, (current.starts ?? 1) - 1); try { write(); } catch { /* the next start counts it */ } }
+      stopped = true; if (child) killTreeFn(child); try { writeFileSync(workerFile, JSON.stringify({ on: false, atMs: now() })); } catch { /* gone */ } },
     state: () => ({ running: current, queued: [...queue], asks: [...asks], last }),
     /** The running clip job's process (tests, and the launcher's stray check), or null. */
     child: () => child,

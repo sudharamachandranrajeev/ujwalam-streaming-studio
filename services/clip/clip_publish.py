@@ -27,7 +27,7 @@ import learning_mix as lmix
 import reel_thumbnail as rt
 import hashlib
 
-from clip_common import ClipError, ensure_provenance_since, load_json, write_json_atomic
+from clip_common import ClipError, ensure_provenance_since, load_json, progress_line, write_json_atomic
 
 PUBLISHED = "published.json"
 UPLOADS = os.path.join("clips", "uploads.json")
@@ -180,12 +180,27 @@ def _publish_subtitles(clip_dir, video):
 
 
 def _link_or_copy(src, dst):
+    """A hard link (all or nothing), else a copy to <dst>.part moved into place (D502 review 9: a run cut short never
+    leaves a half-copied video under a clip name)."""
     try:
         os.link(src, dst)
         return "link"
     except OSError:
-        shutil.copy2(src, dst)
+        part = dst + ".part"
+        shutil.copy2(src, part)
+        os.replace(part, dst)
         return "copy"
+
+
+REUSE_MAX = 99  # clip numbers looked at for a video a cut-short run already put in place
+
+
+def _same_bytes(a, b):
+    """True when two files look the same (size and the first and last MiB)."""
+    try:
+        return os.path.getsize(a) == os.path.getsize(b) and video_binding(a) == video_binding(b)
+    except OSError:
+        return False
 
 
 def _passed(report):
@@ -221,7 +236,9 @@ def publish(work, to, data_dir, game, layouts_by_id, det_weights=None, run_name=
     # video to the old row and its posted record
     listed = {os.path.normcase(os.path.abspath(r["file"])) for r in prev_all if isinstance(r.get("file"), str)}
     listed |= _listed_uploads(data_dir)
-    for c, f, kind, when, label, canvas in name_rows(rdoc, game, layouts_by_id, det_weights, rec_start_local):
+    todo = list(name_rows(rdoc, game, layouts_by_id, det_weights, rec_start_local))
+    for n_row, (c, f, kind, when, label, canvas) in enumerate(todo, 1):
+        progress_line("publish", n_row - 1, len(todo), f"{n_row - 1} of {len(todo)}", unit="file")  # D502: measured
         if not passed.get((c["id"], f["file"])):
             continue
         src = os.path.join(work, "clips", c["id"], f["file"])
@@ -237,11 +254,24 @@ def publish(work, to, data_dir, game, layouts_by_id, det_weights=None, run_name=
         day = os.path.join(to, names.day_folder(when))
         os.makedirs(day, exist_ok=True)
         start_nn = counters.get((kind, canvas), 0) + 1
-        name, nn = names.free_name(lambda n: os.path.exists(os.path.join(day, n))
-                                   or os.path.normcase(os.path.abspath(os.path.join(day, n))) in listed,
-                                   lambda n: names.clip_name(game, kind, when, label, n, canvas), start_nn)
+        # D502 review 9: a file a cut-short run already put in place (not yet in published.json) with this clip's
+        # bytes keeps its name; it is not published a second time under the next free name
+        def make_name(n):
+            return names.clip_name(game, kind, when, label, n, canvas)
+
+        def kept(n):
+            p = os.path.join(day, make_name(n))
+            return os.path.normcase(os.path.abspath(p)) not in listed and os.path.isfile(p) and _same_bytes(p, src)
+        again = next((n for n in range(1, REUSE_MAX + 1) if kept(n)), None)
+        if again is not None:
+            name, nn = make_name(again), max(again, start_nn - 1)
+        else:
+            name, nn = names.free_name(lambda n: os.path.exists(os.path.join(day, n))
+                                       or os.path.normcase(os.path.abspath(os.path.join(day, n))) in listed,
+                                       make_name, start_nn)
         counters[(kind, canvas)] = nn
-        how = _link_or_copy(src, os.path.join(day, name))
+        dst = os.path.join(day, name)
+        how = "kept" if os.path.exists(dst) else _link_or_copy(src, dst)
         subs = _publish_subtitles(os.path.join(work, "clips", c["id"]), os.path.join(day, name))
         prov = music_provenance(c, bool(rdoc.get("musicRecords")))
         write_music_sidecar(os.path.join(day, name), prov)
@@ -261,6 +291,11 @@ def publish(work, to, data_dir, game, layouts_by_id, det_weights=None, run_name=
                      # RP5 (D373): the edit choices a reel was made with, so its results can be linked to them
                      **({"choices": lmix.choices_record(c, (c.get("learning") or {}).get("mixAt"))}
                         if tool.startswith("clipper.montage") else {})})
+        listed.add(os.path.normcase(os.path.abspath(dst)))
+        # D502 review 9: listed after each file, so a run cut short knows every video it already published
+        write_json_atomic(prev_path, {"tool": "clipper.publish", "to": to, "files": prev_all + rows})
+    if todo:
+        progress_line("publish", len(todo), len(todo), f"{len(todo)} of {len(todo)}", unit="file")
     run = run_name or os.path.basename(os.path.normpath(work))
     # Codex BD7c: rows of gone files are kept (a later retake still supersedes them); `prev` (existing files) decides what is published again
     write_json_atomic(prev_path, {"tool": "clipper.publish", "to": to, "files": prev_all + rows})

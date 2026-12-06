@@ -152,7 +152,7 @@ test('recordings list: H paired with its V by name, finished runs left out, newe
     assert.deepEqual(list.map((r) => r.name), ['alpha-20261127-090000', 'alpha-20261126-090000']);
     assert.equal(list[0].v, path.join(rec, 'alpha-v-20261127-090000.mkv'));
     assert.equal(list[1].v, null, 'no V file: H only');
-    assert.deepEqual(jobFromRecording(list[0], { nowMs: 0 }), { type: 'full', kind: 'recording', h: list[0].h, v: list[0].v, name: 'alpha-20261127-090000', until: '1970-01-01T00:00:00.000Z', nextStart: 'notify', userStarted: true });
+    assert.deepEqual(jobFromRecording(list[0], { nowMs: 0 }), { type: 'full', kind: 'recording', h: list[0].h, v: list[0].v, name: 'alpha-20261127-090000', until: '1970-01-01T00:00:00.000Z', nextStart: 'run', userStarted: true });
     assert.deepEqual(listRecordings({ folder: path.join(rec, 'nope'), dataDir }), []);
     assert.equal(listRecordings({ folder: rec, dataDir, limit: 1 }).length, 1);
   } finally { rmSync(s.d, { recursive: true, force: true }); }

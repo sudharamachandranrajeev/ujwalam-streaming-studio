@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 from typing import Any
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -311,7 +311,8 @@ PROGRESS_PREFIX = "ujwalam-progress "
 # its silence; services/studio-ui/record-clips.mjs STAGE_TEXT, 2026-11-10). The kill montage step writes one line per
 # reel (done = reels finished, total = reels planned) since 2026-12-06 and is measured (a BeatDrop montage is one
 # reel: unmeasured).
-PROGRESS_STAGES = ("detect", "candidates", "render", "validate", "review", "gate", "publish", "montage", "long")  # long: D406
+PROGRESS_STAGES = ("detect", "candidates", "render", "validate", "review", "gate", "publish", "montage", "long",
+                   "moments")  # long: D406; moments: the BeatDrop moment finder (moments.py, D502)
 
 
 SAFEPOINT_PREFIX = "ujwalam-safepoint "
@@ -329,14 +330,97 @@ def safepoint_line(stage, done):
           flush=True)
 
 
-def progress_line(stage, done, total, note=""):
+# D502: the job watchdog's retry after a stall (the studio sets it): CPU decode, CPU encoder. The argv stays the same,
+# so the resume keys (which name the requested encoder) still match the finished rows.
+SAFE_PATH_ENV = "UJWALAM_SAFE_PATH"
+# D502: what a progress count counts when it is not the stage's usual unit (the studio's allowlist, record-clips.mjs)
+PROGRESS_UNITS = ("frame", "clip", "reel", "second", "file", "match", "step", "part")
+
+
+def safe_path():
+    """True in the watchdog's retry run (UJWALAM_SAFE_PATH=1): GPU decode and encode are not used."""
+    return os.environ.get(SAFE_PATH_ENV) == "1"
+
+
+def progress_line(stage, done, total, note="", unit=None):
     """One progress line for the UI (contract shared with the studio): on stderr,
-    ujwalam-progress {"stage":"<stage>","done":<int>,"total":<int>,"note":"<short plain text, no names>"}"""
+    ujwalam-progress {"stage":"<stage>","done":<int>,"total":<int>,"note":"<short plain text, no names>"[,"unit":"<unit>"]}
+    unit (D502): what done/total count when it is not the stage's usual unit (e.g. seconds of one reel)."""
     if stage not in PROGRESS_STAGES:
         raise ValueError(f"unknown progress stage {stage}")
+    if unit is not None and unit not in PROGRESS_UNITS:
+        raise ValueError(f"unknown progress unit {unit}")
     note = " ".join(str(note or "").split())[:120]
-    line = PROGRESS_PREFIX + json.dumps({"stage": stage, "done": int(done), "total": int(total), "note": note},
-                                        separators=(",", ":"), ensure_ascii=True)
+    row = {"stage": stage, "done": int(done), "total": int(total), "note": note}
+    if unit:
+        row["unit"] = unit
+    line = PROGRESS_PREFIX + json.dumps(row, separators=(",", ":"), ensure_ascii=True)
+    print(line, file=sys.stderr, flush=True)
+    _LAST_PROGRESS.clear()
+    _LAST_PROGRESS.update(row)
+    return line
+
+
+# D502 review 3: a child that runs for minutes without its own progress (smooth slow motion, music, loudness, speech)
+# still shows it is working: run_tool repeats the step's last progress line with what it is doing and the minutes so
+# far, but only while the child is alive and its processor time keeps rising (real work, never a bare timer).
+_LAST_PROGRESS = {}
+_DOING = []
+HEARTBEAT_SEC = 60.0
+
+
+class doing:  # noqa: N801  (used as `with doing("Smoothing slow motion: span 2 of 3"):`)
+    """What the next run_tool children do, in plain words (the heartbeat's note)."""
+
+    def __init__(self, text):
+        self.text = " ".join(str(text or "").split())[:90]
+
+    def __enter__(self):
+        _DOING.append(self.text)
+        return self
+
+    def __exit__(self, *exc):
+        if _DOING:
+            _DOING.pop()
+        return False
+
+
+def heartbeat_line(started, now):
+    """The heartbeat progress line (the last one's stage and count, a note saying what runs and for how long), or
+    None when no step has shown progress yet."""
+    last = dict(_LAST_PROGRESS)
+    if not last.get("stage"):
+        return None
+    what = _DOING[-1] if _DOING else (last.get("note") or "Working")
+    mins = int(max(0.0, now - started) // 60)
+    note = f"{what}, {mins} min so far" if mins else f"{what}, under a minute so far"
+    line = progress_line(last["stage"], last["done"], last["total"], note, unit=last.get("unit"))
+    _LAST_PROGRESS["note"] = last.get("note", "")  # the step's own note stays the base of the next heartbeat
+    return line
+
+
+def child_cpu_sec(job, pid):
+    """Processor seconds of a run_tool child (its whole job on Windows), or None when unknown."""
+    if os.name == "nt":
+        s = speed_stages.job_stats(job)
+        return None if s is None else s["cpuSec"]
+    try:
+        with open(f"/proc/{int(pid)}/stat", encoding="ascii") as f:
+            parts = f.read().rsplit(")", 1)[1].split()
+        return (int(parts[11]) + int(parts[12])) / float(os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+WARN_PREFIX = "ujwalam-warn "
+
+
+def warn_line(code, reason):
+    """D502: a backup method was used (CPU encoder after the GPU one failed, repeated frames after smooth slow motion
+    failed, ...). Never silent: one line on stderr the studio shows on the task ("Made with the slower backup method:
+    <reason>"). ujwalam-warn {"code":"<id>","reason":"<short plain text, no names or paths>"}"""
+    reason = " ".join(str(reason or "").split())[:140]
+    line = WARN_PREFIX + json.dumps({"code": str(code)[:32], "reason": reason}, separators=(",", ":"), ensure_ascii=True)
     print(line, file=sys.stderr, flush=True)
     return line
 
@@ -779,11 +863,69 @@ def stall_limit(stall_sec, percent):
     return stall_sec * min(20.0, 100.0 / max(1.0, percent))
 
 
+def _emit_ffmpeg_progress(prog):
+    """One progress line when the ffmpeg -progress file shows a new whole second of output (D502)."""
+    try:
+        with open(prog["path"], "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 4096))
+            sec = ffmpeg_out_sec(f.read().decode("utf-8", "replace"))
+    except OSError:
+        return
+    total = max(1, int(round(float(prog["total"]))))
+    if sec is None or int(sec) == prog["last"]:
+        return
+    prog["last"] = int(sec)
+    progress_line(prog["stage"], min(int(sec), total), total, prog.get("note", ""), unit="second")
+
+
 MEMORY_RC = -5  # run_tool: the child passed its job's memory limit and was ended (retried once at a slower stage)
 
 
+def ffmpeg_out_sec(text):
+    """D502: the newest out_time of an ffmpeg -progress file (seconds), or None. out_time_us and out_time_ms are both
+    microseconds (ffmpeg names the second one wrongly); N/A before the first frame."""
+    for line in reversed(str(text or "").splitlines()):
+        k, _, v = line.partition("=")
+        if k in ("out_time_us", "out_time_ms") and v.strip().isdigit():
+            return int(v.strip()) / 1e6
+    return None
+
+
+PROGRESS_FILE_PREFIX = "ujw-progress-"
+
+
+def sweep_progress_files(folder=None, older_sec=3600, now=None):
+    """D502 review 11: removes ffmpeg progress files (run_tool progress=) older than an hour from the temp folder (a
+    run killed by the watchdog or a crash cannot remove its own). -> how many were removed."""
+    import tempfile  # noqa: PLC0415
+    folder = folder or tempfile.gettempdir()
+    now = time.time() if now is None else now
+    gone = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for n in names:
+        if not (n.startswith(PROGRESS_FILE_PREFIX) and n.endswith(".txt")):
+            continue
+        f = os.path.join(folder, n)
+        try:
+            if now - os.path.getmtime(f) > older_sec:
+                os.remove(f)
+                gone += 1
+        except OSError:
+            pass
+    return gone
+
+
+def with_progress(argv, path):
+    """argv of an ffmpeg run with -progress <path> -stats_period 2 (global options, right after the program)."""
+    return [argv[0], "-progress", path, "-stats_period", "2", *argv[1:]]
+
+
 def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=2.0, setup_sec=300.0, stop=None,
-             pacing=None):
+             pacing=None, progress=None, heartbeat_sec=None):
     """Runs a child at below-normal priority; returns CompletedProcess (text, utf-8, errors replaced).
 
     watch + stall_sec (2026-11-12, a render hung for 30 min after a GPU driver reset): the child is stopped when the
@@ -806,8 +948,25 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
     sample, "memLimit"?: bytes} (tests). While paced (Windows only) the child's job has a CPU hard cap at the stage's
     share (changed live), a memory limit (over it: MEMORY_RC, retried once a stage slower) and the child runs in
     Efficiency mode; Paused and holds suspend it. The stall watchdog and timeout count only its running time; stop()
-    still wins; the child is always resumed before any kill."""
+    still wins; the child is always resumed before any kill.
+
+    progress (D502, 2026-12-06: a reel render showed no progress for its whole run): {"stage", "total" (seconds of
+    output), "note"?} for an ffmpeg child: ffmpeg writes its -progress file every 2 s and each new out_time becomes a
+    progress line (seconds of the output made of total), so the task shows "41 s of 56 s" while one reel renders.
+
+    heartbeat (D502 review 3): a child without its own progress repeats the step's last progress line every
+    heartbeat_sec (HEARTBEAT_SEC) with what it does (`with doing(...)`) and the minutes so far, while it is alive and
+    its processor time rose since the last one."""
     import tempfile  # noqa: PLC0415
+    prog = None
+    if progress and os.path.basename(str(argv[0])).lower().startswith("ffmpeg"):
+        # D502 review 11: in the job's work folder when there is one (it goes with the job); a file left in the temp
+        # folder by a killed run is swept by sweep_progress_files at the clipper's start
+        fd, prog_path = tempfile.mkstemp(prefix=PROGRESS_FILE_PREFIX, suffix=".txt",
+                                         dir=cwd if cwd and os.path.isdir(cwd) else None)
+        os.close(fd)
+        prog = {"path": prog_path, "last": -1, **progress}
+        argv = with_progress(argv, prog_path)
     if pacing is None:
         pacing = dict(_PACING, read=read_user_signals) if _PACING is not None else False
     if pacing and os.name != "nt":
@@ -817,8 +976,16 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:  # files, not pipes: no pipe can fill and block
         nt = os.name == "nt"
         # Windows: no console, below-normal, suspended until the job holds it; elsewhere: its own session (group kill)
-        p = subprocess.Popen(argv, cwd=cwd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, start_new_session=not nt,
-                             **child_kwargs(creationflags=NO_WINDOW.get("creationflags", 0) | (_CREATE_SUSPENDED if nt else 0)))
+        try:
+            p = subprocess.Popen(argv, cwd=cwd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, start_new_session=not nt,
+                                 **child_kwargs(creationflags=NO_WINDOW.get("creationflags", 0) | (_CREATE_SUSPENDED if nt else 0)))
+        except OSError:
+            if prog is not None:  # D502 review 11: no progress file is left behind by a child that never started
+                try:
+                    os.remove(prog["path"])
+                except OSError:
+                    pass
+            raise
         job = None
         if nt:
             try:
@@ -931,6 +1098,9 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         clock = (lambda: gate.run_time(time.monotonic())) if gate is not None else time.monotonic
         t0 = last = clock()
         size, stalled, grew, stopped = -1, False, False, False
+        beat_every = HEARTBEAT_SEC if heartbeat_sec is None else float(heartbeat_sec)
+        # the first look only sets the base: the child's start-up (loading its program) is not work of the step
+        beat = {"at": time.monotonic(), "cpu": None, "t0": time.monotonic()}
         if gate is not None:
             set_pace(gate.step(time.monotonic()), time.monotonic())
             pace_line(gate.pace, gate.percent, None, cfg)
@@ -956,6 +1126,14 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     watch_room(time.monotonic())
                     set_pace(gate.suspended, time.monotonic())
                     pace_line(gate.pace, gate.percent, mem["note"], cfg)
+                if prog is not None:
+                    _emit_ffmpeg_progress(prog)
+                elif beat_every > 0 and time.monotonic() - beat["at"] >= beat_every and p.poll() is None \
+                        and not (gate is not None and gate.suspended):
+                    cpu = child_cpu_sec(job, p.pid)
+                    if cpu is not None and beat["cpu"] is not None and cpu > beat["cpu"]:
+                        heartbeat_line(beat["t0"], time.monotonic())
+                    beat["at"], beat["cpu"] = time.monotonic(), cpu
                 now = clock()
                 if path is not None:
                     try:
@@ -988,6 +1166,12 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
             except OSError:
                 pass
             kill_group()
+            if prog is not None:
+                _emit_ffmpeg_progress(prog)
+                try:
+                    os.remove(prog["path"])
+                except OSError:
+                    pass
         fo.seek(0)
         fe.seek(0)
         out = fo.read().decode("utf-8", errors="replace")
@@ -1067,7 +1251,6 @@ def installed_hosts(base=None, with_root=False):
     if os.name != "nt" or not roots:
         return None
     import ctypes
-    import datetime
     from ctypes import wintypes
 
     class _Entry(ctypes.Structure):
@@ -1118,7 +1301,7 @@ def installed_hosts(base=None, with_root=False):
             if not k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
                 return None
             ft = (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
-            utc = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(microseconds=ft // 10)
+            utc = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=ft // 10)
             out.append((utc, root) if with_root else utc)  # Codex: UTC throughout; a local clock repeats an hour each autumn
         finally:
             k.CloseHandle(h)
@@ -1141,13 +1324,12 @@ def log_for_start(names, start):
     within LOG_BIND_SEC around the start. None when no log belongs to it. The host names its log in UTC
     (app/host/src/main.cpp, hlog::utc_now) and both sides are compared in UTC (Astra review: a local reading missed
     every log by an hour in summer time; Codex: local times are ambiguous in the repeated autumn hour)."""
-    import datetime
     best = None
     for f in names:
         m = _LOG_NAME.match(f)
         if not m:
             continue
-        t = datetime.datetime(*map(int, m.groups()), tzinfo=datetime.timezone.utc)
+        t = datetime(*map(int, m.groups()), tzinfo=timezone.utc)
         if abs((t - start).total_seconds()) <= LOG_BIND_SEC and (best is None or t > best[0]):
             best = (t, f)
     return best and best[1]

@@ -38,7 +38,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from clip_common import REPO_ROOT as REPO, ClipError, HeavyJobLock, eprint, load_json, lower_own_priority, on_air, write_json_atomic  # noqa: E402
+from clip_common import REPO_ROOT as REPO, ClipError, HeavyJobLock, eprint, load_json, lower_own_priority, on_air, progress_line, safepoint_line, write_json_atomic  # noqa: E402
 import style_analyse as sa  # noqa: E402
 
 KINDS = ("gunshot", "hit", "kill", "killcam", "scope-in", "scope-out", "flick", "jump", "slide", "third-person")
@@ -137,9 +137,34 @@ def gray_frames(path, w, h, gpu_ok=None):
                             f"{err.strip().splitlines()[-1] if err.strip() else 'no message'})")
 
 
-def frame_pass(path, cfg, guard=None, gpu_ok=None):
+PROGRESS_SHARE = 0.02  # D502: a progress line every 2 % of the frames ...
+PROGRESS_EVERY_SEC = 10.0  # ... or every 10 s, whichever comes first
+
+
+class Progress:
+    """D502 (2026-12-06: a BeatDrop job sat at "Starting" for 41 min while this pass read a whole recording with no
+    progress line): frames read of the expected total (duration x fps), a line every PROGRESS_SHARE of the total or
+    PROGRESS_EVERY_SEC, whichever comes first, plus one at the end. The total is an estimate from the container; the
+    count never passes it (a longer file shows the total until it ends)."""
+
+    def __init__(self, total, note="reading the stream recording", unit="frame", clock=time.monotonic, emit=progress_line):
+        self.total = max(1, int(total))
+        self.note, self.unit = note, unit
+        self.clock, self.emit = clock, emit
+        self.step = max(1, int(self.total * PROGRESS_SHARE))
+        self.next_n, self.next_t = 0, clock()
+
+    def tick(self, n, force=False):
+        now = self.clock()
+        if force or n >= self.next_n or now >= self.next_t:
+            self.emit("moments", min(n, self.total), self.total, self.note, unit=self.unit)
+            self.next_n, self.next_t = n + self.step, now + PROGRESS_EVERY_SEC
+
+
+def frame_pass(path, cfg, guard=None, gpu_ok=None, progress=None):
     """Per decoded frame, small numbers only: time, weapon-area brightness, hit-marker white share, scope ring and
-    centre brightness, camera shift (dx, dy as a share of the width / height), lower-middle and whole-frame change."""
+    centre brightness, camera shift (dx, dy as a share of the width / height), lower-middle and whole-frame change.
+    progress: a Progress (D502), told the frame count as frames are read."""
     import cv2  # noqa: PLC0415
     np = _np()
     a = cfg["analysis"]
@@ -162,6 +187,8 @@ def frame_pass(path, cfg, guard=None, gpu_ok=None):
         for n, g8 in frames:
             if guard:
                 guard.tick()
+            if progress is not None:
+                progress.tick(n)
             g = g8.astype(np.float32)
             t = n / fps
             s = cv2.resize(g, (fw, fh), interpolation=cv2.INTER_AREA)
@@ -188,15 +215,18 @@ def frame_pass(path, cfg, guard=None, gpu_ok=None):
         frames.close()  # a guard stop ends the ffmpeg child here
     if not out["t"]:
         raise ClipError(f"{os.path.basename(path)}: no frames decoded")
+    if progress is not None:
+        progress.tick(len(out["t"]), force=True)
     out["fps"] = fps
     return out
 
 
 # ---------------------------------------------------------------- sound pass
 
-def audio_transients(path, cfg, guard=None, seconds=None):
+def audio_transients(path, cfg, guard=None, seconds=None, progress=None):
     """Band-limited spectral flux, streamed (bounded memory for long recordings) -> [(t, flux)] peaks above
-    median + thresholdMad * MAD, at least minGapSec apart. [] when the recording has no sound."""
+    median + thresholdMad * MAD, at least minGapSec apart. [] when the recording has no sound. progress: a Progress
+    counting seconds of sound (D502)."""
     import av  # noqa: PLC0415
     np = _np()
     gc = cfg["gunshot"]
@@ -234,10 +264,14 @@ def audio_transients(path, cfg, guard=None, seconds=None):
                 guard.tick()
             for o in rs.resample(fr):
                 feed(o.to_ndarray().reshape(-1).astype(np.float32, copy=False))
+            if progress is not None:
+                progress.tick(int(pos * hop / sr))
         for o in rs.resample(None):
             feed(o.to_ndarray().reshape(-1).astype(np.float32, copy=False))
     finally:
         c.close()
+    if progress is not None:
+        progress.tick(progress.total, force=True)
     if len(flux) < 3:
         return []
     f = np.asarray(flux)
@@ -418,7 +452,7 @@ def third_person(fp, cfg):
 
 # ---------------------------------------------------------------- the job
 
-def find_moments(recording, cfg=None, hits_path=None, live=on_air, guard=None):
+def find_moments(recording, cfg=None, hits_path=None, live=on_air, guard=None, progress=True):
     import reel_style as rs  # noqa: PLC0415 - the local-file rule (no links, local fixed drive)
     cfg = cfg or load_config()
     if live is not None and live() is not False:
@@ -431,8 +465,10 @@ def find_moments(recording, cfg=None, hits_path=None, live=on_air, guard=None):
         raise ClipError(f"{os.path.basename(recording)}: longer than {cfg['guard']['maxSec']:g} s")
     guard = guard or make_guard(cfg, seconds, live)
     t0 = time.perf_counter()
-    fp = frame_pass(recording, cfg, guard)
-    trans = audio_transients(recording, cfg, guard, seconds)
+    prog = Progress(seconds * _video_fps(recording)) if progress else None
+    fp = frame_pass(recording, cfg, guard, progress=prog)
+    trans = audio_transients(recording, cfg, guard, seconds,
+                             progress=Progress(seconds, "listening to the sound", "second") if progress else None)
     hits = []
     if hits_path:
         import clip_signals  # noqa: PLC0415
@@ -461,13 +497,18 @@ def probe_seconds(path):
     return sec
 
 
-def main(argv=None):
+def build_parser():
+    """The command line (the studio's argv is checked against it: tests/clip-argv-contract.test.mjs)."""
     ap = argparse.ArgumentParser(description="BD1 moment finder (off air only)")
     ap.add_argument("--recording", required=True)
     ap.add_argument("--hits", help="detector hits jsonl from detector_pass.py")
     ap.add_argument("--game", default="codm")
     ap.add_argument("--out", help="write the moments here (JSON); else print")
-    a = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    a = build_parser().parse_args(argv)
     lower_own_priority()
     try:
         cfg = load_config(a.game)

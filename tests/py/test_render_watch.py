@@ -4,7 +4,9 @@ montage step was lost): clip_common.run_tool stops a child whose output stops gr
 failed, stalled or timed-out GPU render once more on the CPU encoder and never raises on a timeout. No ffmpeg needed:
 the children are small Python scripts."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -107,6 +109,163 @@ class RenderJobTests(unittest.TestCase):
         r, _ = clipper._render_job(lambda e: [e], "h264_nvenc", self.dir, "a.mp4.part", "render L01")
         self.assertEqual(r.returncode, cc.STALLED_RC)
 
+
+    def test_the_cpu_retry_is_never_silent(self):
+        """D502: the backup method says so on a ujwalam-warn line (the studio shows it on the task)."""
+        import io  # noqa: PLC0415
+        from contextlib import redirect_stderr  # noqa: PLC0415
+        self.fake([1, 0])
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            clipper._render_job(lambda e: [e], "h264_nvenc", self.dir, "a.mp4.part", "montage X")
+        warn = [l for l in buf.getvalue().splitlines() if l.startswith("ujwalam-warn ")]
+        self.assertEqual(len(warn), 1, buf.getvalue())
+        self.assertEqual(json.loads(warn[0].split(" ", 1)[1])["code"], "cpu-encoder")
+
+    def test_safe_path_renders_on_the_cpu_at_once(self):
+        """D502: the watchdog's retry after a stall (UJWALAM_SAFE_PATH=1) never tries the GPU encoder."""
+        self.fake([0])
+        os.environ[cc.SAFE_PATH_ENV] = "1"
+        try:
+            r, enc = clipper._render_job(lambda e: [e], "h264_nvenc", self.dir, "a.mp4.part", "montage X")
+        finally:
+            del os.environ[cc.SAFE_PATH_ENV]
+        self.assertEqual(([c[0] for c in self.calls], enc), ([clipper.CPU_ENCODER], clipper.CPU_ENCODER))
+
+
+class DetectKeptTests(unittest.TestCase):
+    """D502 review 1: a job run again after a stall (or resumed past its detect step) keeps a finished detector pass of
+    the same key; a pass cut short (checkpoint left, no summary) or of another key is run again."""
+
+    def test_a_finished_pass_of_the_same_key_is_kept(self):
+        import types  # noqa: PLC0415
+        dp = types.SimpleNamespace(SUMMARY="detector-pass.json", HITS="detector-hits.jsonl", CHECKPOINT="detect.ckpt")
+        d = tempfile.mkdtemp(prefix="ujw-det-")
+        try:
+            self.assertFalse(clipper._detect_done(d, "k1", dp), "nothing there")
+            with open(os.path.join(d, dp.HITS), "w") as f:
+                f.write("")
+            with open(os.path.join(d, dp.SUMMARY), "w") as f:
+                json.dump({"passKey": "k1"}, f)
+            self.assertTrue(clipper._detect_done(d, "k1", dp))
+            self.assertFalse(clipper._detect_done(d, "k2", dp), "another recording, pack or settings: run again")
+            open(os.path.join(d, dp.CHECKPOINT), "w").close()
+            self.assertFalse(clipper._detect_done(d, "k1", dp), "a pass cut short: run again (it resumes)")
+            os.remove(os.path.join(d, dp.CHECKPOINT))
+            with open(os.path.join(d, dp.SUMMARY), "w") as f:
+                json.dump({}, f)
+            self.assertFalse(clipper._detect_done(d, "k1", dp), "a summary from before the key: run again")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_safe_path_keeps_the_resume_key(self):
+        """The montage reel key names the requested encoder; the safe path never changes it (the argv is the same)."""
+        os.environ[cc.SAFE_PATH_ENV] = "1"
+        try:
+            k1 = clipper._row_key({"id": "M01", "plan": {}}, None, "h264_nvenc", {"w": 1}, None, None)
+        finally:
+            del os.environ[cc.SAFE_PATH_ENV]
+        self.assertEqual(k1, clipper._row_key({"id": "M01", "plan": {}}, None, "h264_nvenc", {"w": 1}, None, None))
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class FfmpegProgressTests(unittest.TestCase):
+    """D502: run_tool(progress=...) turns ffmpeg's -progress file into seconds-of-output progress lines."""
+
+    def test_out_time_parsing(self):
+        self.assertEqual(cc.ffmpeg_out_sec("frame=1\nout_time_us=2500000\nout_time_ms=3000000\nprogress=continue\n"), 3.0)
+        self.assertIsNone(cc.ffmpeg_out_sec("out_time_us=N/A\n"))
+        self.assertEqual(cc.with_progress(["ffmpeg", "-i", "x"], "p.txt")[:5], ["ffmpeg", "-progress", "p.txt", "-stats_period", "2"])
+
+    def test_a_real_encode_reports_seconds_made(self):
+        import io  # noqa: PLC0415
+        from contextlib import redirect_stderr  # noqa: PLC0415
+        d = tempfile.mkdtemp(prefix="ujw-prog-")
+        try:
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                r = cc.run_tool(["ffmpeg", "-v", "error", "-nostdin", "-y", "-re", "-f", "lavfi", "-i",
+                                 "testsrc2=size=160x90:rate=10:duration=5", "-c:v", "libopenh264", "out.mp4"],
+                                cwd=d, timeout=120, poll_sec=0.5, progress={"stage": "montage", "total": 5, "note": "reel 1 of 1"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rows = [json.loads(l.split(" ", 1)[1]) for l in buf.getvalue().splitlines() if l.startswith("ujwalam-progress ")]
+            self.assertGreaterEqual(len(rows), 2, buf.getvalue())
+            self.assertTrue(all(x["unit"] == "second" and x["total"] == 5 and x["note"] == "reel 1 of 1" for x in rows))
+            self.assertEqual(rows[-1]["done"], 5, "the last line: the whole reel")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+
+class HeartbeatTests(unittest.TestCase):
+    """D502 review 3: a child without its own progress repeats the step's last progress line, saying what it does,
+    only while it is alive and its processor time rises."""
+
+    def run_child(self, body, sec=0.5):
+        import contextlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        cc._LAST_PROGRESS.clear()
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            cc.progress_line("montage", 3, 9, "reel 3 of 9")
+            with cc.doing("Smoothing slow motion: span 2 of 3"):
+                r = cc.run_tool(script(body), timeout=60, poll_sec=0.1, pacing=False, heartbeat_sec=sec)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [json.loads(x[len(cc.PROGRESS_PREFIX):]) for x in buf.getvalue().splitlines()
+                if x.startswith(cc.PROGRESS_PREFIX)][1:]
+
+    def test_a_busy_child_beats_with_what_it_does(self):
+        beats = self.run_child("import time\nt=time.monotonic()\nwhile time.monotonic()-t<2.5: pass")
+        self.assertGreaterEqual(len(beats), 2, beats)
+        self.assertEqual({(b["stage"], b["done"], b["total"]) for b in beats}, {("montage", 3, 9)})
+        self.assertTrue(all(b["note"].startswith("Smoothing slow motion: span 2 of 3, ") for b in beats), beats)
+        self.assertIn("under a minute so far", beats[0]["note"])
+
+    def test_an_idle_child_never_beats(self):
+        self.assertEqual(self.run_child("import time\ntime.sleep(2.5)"), [], "a bare timer is not activity")
+
+    def test_no_heartbeat_before_any_progress(self):
+        cc._LAST_PROGRESS.clear()
+        self.assertIsNone(cc.heartbeat_line(0.0, 120.0))
+        cc.progress_line("montage", 1, 4, "reel 1 of 4", unit="reel")
+        self.assertIn('"note":"reel 1 of 4, 2 min so far"', cc.heartbeat_line(0.0, 120.0))
+        self.assertEqual(cc._LAST_PROGRESS["note"], "reel 1 of 4", "the step's own note stays the base")
+
+
+class ProgressFileTests(unittest.TestCase):
+    """D502 review 11: progress files go in the job's work folder; old ones in the temp folder are swept."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="ujw-progfile-")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_old_progress_files_are_swept_new_ones_and_others_stay(self):
+        now = time.time()
+        for name, age in (("ujw-progress-old.txt", 7200), ("ujw-progress-new.txt", 60), ("other-old.txt", 7200)):
+            f = os.path.join(self.dir, name)
+            open(f, "w").close()
+            os.utime(f, (now - age, now - age))
+        self.assertEqual(cc.sweep_progress_files(self.dir, now=now), 1)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["other-old.txt", "ujw-progress-new.txt"])
+
+    def test_the_progress_file_is_made_in_the_work_folder(self):
+        seen = []
+        real = tempfile.mkstemp
+
+        def spy(*a, **k):
+            seen.append(k.get("dir"))
+            return real(*a, **k)
+        tempfile.mkstemp = spy
+        try:
+            cc.run_tool(["ffmpeg-not-there.exe", "-version"], cwd=self.dir, timeout=10,
+                        progress={"stage": "montage", "total": 5})
+        except OSError:
+            pass
+        finally:
+            tempfile.mkstemp = real
+        self.assertEqual(seen, [self.dir])
+        self.assertEqual([n for n in os.listdir(self.dir) if n.startswith("ujw-progress-")], [], "removed after the run")
 
 if __name__ == "__main__":
     unittest.main()

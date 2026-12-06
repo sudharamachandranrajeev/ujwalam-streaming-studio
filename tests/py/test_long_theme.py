@@ -50,7 +50,8 @@ class Theme(unittest.TestCase):
             expected = planned["seconds"]
             probes, renders, cards = [], [], []
 
-            def fake_job(builder, encoder, folder, name, what):
+            def fake_job(builder, encoder, folder, name, what, progress=None):  # D502: seconds of the part made
+                assert progress is None or progress["stage"] == "long", progress
                 argv = builder(encoder)
                 renders.append(argv)
                 cards.append((Path(folder) / "captions.ass").read_text(encoding="utf-8"))

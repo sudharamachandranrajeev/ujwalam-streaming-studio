@@ -4,7 +4,9 @@
   "status": "proposed",
   "checked": "2026-11-10",
   "stallAfterMs": 180000,
+  "watchdog": { "floorMs": 600000, "gapFactor": 3, "maxGapMs": 7200000 },
   "source": {
-    "stallAfterMs": "3 min, proposed in the 2026-11-10 task brief. The clip detector pass writes a progress line at most every 2 s (services/clip/detector_pass.py PROGRESS_EVERY_SEC = 2.0), uploads one per chunk; editing one clip writes a line when the clip is done. UNVERIFIED on a real run: a single long step without progress lines (kill montage, publish) may pass 3 min and show the warning although it still works."
+    "stallAfterMs": "3 min, proposed in the 2026-11-10 task brief. The clip detector pass writes a progress line at most every 2 s (services/clip/detector_pass.py PROGRESS_EVERY_SEC = 2.0), uploads one per chunk; editing one clip writes a line when the clip is done. UNVERIFIED on a real run: a single long step without progress lines (kill montage, publish) may pass 3 min and show the warning although it still works.",
+    "watchdog": "D502 (user 2026-12-06: jobs must never look stuck and must recover by themselves). The clip queue ends a running step that sent no progress for max(floorMs, gapFactor x the slowest gap between two progress lines seen for that job type and step, kept in <dataDir>/clips/progress-gaps.json, each gap capped at maxGapMs) and runs it once more on the safe path (processor decode and encode, fewer threads); a second stall ends the job with a plain reason and keeps every finished file. Holds (Paused, live, full-screen game, presentation, battery) are not stalls. floorMs 10 min: the moment finder and every reel now report at least every 10 s, so 10 min of silence is 60 missed lines. Proposed by the agent, UNVERIFIED on a real stalled run."
   }
 }

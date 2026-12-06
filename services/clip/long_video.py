@@ -295,7 +295,7 @@ def clear_attempts(wd):
 
 def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, batch_pieces, render_job, run_tool, encoders,
            audio, overlay=None, overlay_failed=None, gain_db=None, music=None, grade=None, on_part=None, part_ok=None,
-           realism=None, smooth_out=None):
+           realism=None, smooth_out=None, progress_stage=None):
     """Renders the segments into wd/long-h.mp4. render_job(mk_argv, encoder, wd, part, what) -> (CompletedProcess,
     encoder) (clipper._render_job: stall watch, CPU retry). The parts and their list live in a per-attempt folder that
     is removed in finally (and by the next start, after a kill). overlay (LV1a/LV1b, D421/D422): overlay(chunk, first
@@ -307,7 +307,8 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
     realism (D459): a clip_realism.filter_graph fragment, once per batch on its joined picture (the same look and grain
     seed in every batch); the caller leaves grade out when it is set (one grade only). A segment's "ramp" (plan_ramps)
     is rendered unless the batch burns captions. smooth_out (D476): a list told one clip_slowmo smooth record per batch
-    with slowed spans (the spans made smooth, or why one kept its repeated frames).
+    with slowed spans (the spans made smooth, or why one kept its repeated frames). progress_stage (D502): render_job
+    is given progress={stage, total: the batch's seconds, note: "part i of n"} (seconds of the part made, from ffmpeg).
     -> (ok, expected seconds, error or None)."""
     clear_attempts(wd)
     # D442 resume: the parts live in a fixed folder (not an attempt folder), each with the key of its inputs, so a run
@@ -318,6 +319,8 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
     finished = False
     try:
         parts, expected, first = [], 0.0, 1
+        n_parts = sum(1 for _ in batches(segs, batch_pieces))
+        render_plain = render_job
         for i, (chunk, seconds, bed) in enumerate(_render_batches(segs, batch_pieces, tr, music)):
             name = f"part-{i:03d}.{PART_CONTAINER}"
             ov = (overlay(chunk, first, adir) if overlay else None) or {}
@@ -344,6 +347,9 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
                                         audio_tracks=audio_tracks, transition=tr, captions=ov.get("ass"),
                                         fontsdir=ov.get("fontsdir"), fx=ov.get("fx"), gain_db=gain_db, music=bed, grade=grade,
                                         container=PART_CONTAINER, realism=realism, smooth=spans or None)
+            if progress_stage:  # D502: seconds of this part made, every 2 s
+                def render_job(*a, _rj=render_plain, _p={"stage": progress_stage, "total": seconds, "note": f"part {i + 1} of {n_parts}"}):
+                    return _rj(*a, progress=_p)
             try:
                 r, encoder = render_job(mk, encoder, adir, name + ".part", f"long video part {i + 1}")
                 if r.returncode != 0 and spans:

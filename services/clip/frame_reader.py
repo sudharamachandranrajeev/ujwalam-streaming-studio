@@ -37,7 +37,7 @@ import threading
 import time
 
 import g1_scan
-from clip_common import ClipError, end_job, end_job_members, kill_on_close_job, on_air
+from clip_common import SAFE_PATH_ENV, ClipError, end_job, end_job_members, kill_on_close_job, on_air
 
 GPU_DECODERS = ("cuda", "d3d11va")
 AUTO = GPU_DECODERS + ("cpu",)
@@ -110,7 +110,10 @@ def power_throttling_off(proc):
 def default_gpu_ok(env=None):
     """GPU decode is allowed while the studio is off air (on_air() False; unknown counts as on air). Test runs
     (UJWALAM_HEADLESS=1) never use it, so CI next to an open studio stays off the GPU."""
-    if (env if env is not None else os.environ).get("UJWALAM_HEADLESS") == "1":
+    e = env if env is not None else os.environ
+    if e.get("UJWALAM_HEADLESS") == "1":
+        return False
+    if e.get(SAFE_PATH_ENV) == "1":  # D502: the job watchdog's retry after a stall decodes on the CPU
         return False
     return on_air() is False
 

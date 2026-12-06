@@ -130,6 +130,36 @@ class MomentTests(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    def test_progress_lines_name_the_work_and_count_to_the_total(self):
+        """D502: the moment finder reports frames read of the total and seconds of sound, a line at least every 2 %
+        (10 s at most) and one at the end of each pass, so a BeatDrop job never shows "Starting" for the whole pass."""
+        import io  # noqa: PLC0415
+        from contextlib import redirect_stderr  # noqa: PLC0415
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            self.mo.find_moments(self.rec, self.cfg, live=lambda: False)
+        rows = [json.loads(l.split(" ", 1)[1]) for l in buf.getvalue().splitlines() if l.startswith("ujwalam-progress ")]
+        frames = [r for r in rows if r["unit"] == "frame"]
+        sound = [r for r in rows if r["unit"] == "second"]
+        self.assertTrue(frames and sound, rows)
+        self.assertTrue(all(r["stage"] == "moments" for r in rows))
+        self.assertEqual(frames[-1]["done"], frames[-1]["total"], "the picture pass ends at its total")
+        self.assertEqual(sound[-1]["done"], sound[-1]["total"])
+        self.assertGreaterEqual(len(frames), 10, "about one line per 2 % of the frames")
+        self.assertEqual([r["done"] for r in frames], sorted(r["done"] for r in frames), "never goes back")
+        self.assertEqual(frames[0]["note"], "reading the stream recording")
+
+    def test_progress_by_time_as_well(self):
+        """A line every PROGRESS_EVERY_SEC even when 2 % of the frames takes longer (a slow, long recording)."""
+        t = [0.0]
+        out = []
+        p = self.mo.Progress(10_000, clock=lambda: t[0], emit=lambda *a, **k: out.append(a[1]))
+        p.tick(0)
+        t[0] = 11.0
+        p.tick(5)
+        p.tick(6)
+        self.assertEqual(out, [0, 5])
+
     def frames_of(self, kind):
         return [m["frame"] for m in self.res["moments"] if m["kind"] == kind]
 

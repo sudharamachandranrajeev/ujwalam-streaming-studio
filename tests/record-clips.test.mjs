@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, liveClipperTask, longNotMade, parsePace, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { cleanupPlan } from '../services/studio-ui/recording-cleanup.mjs';
 
@@ -160,7 +160,12 @@ function setup() {
 const tick = () => new Promise((r) => setImmediate(r));
 const make = (s) => createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now });
 /** D442: sets the next-start choice of every unfinished job in status.json (as the control route would). */
-const setNext = (s, v) => { const f = path.join(s.dataDir, 'clips', 'status.json'); const j = JSON.parse(readFileSync(f, 'utf8')); for (const q of [j.running, ...(j.queued ?? [])]) if (q) q.nextStart = v; writeFileSync(f, JSON.stringify(j)); };
+/** D502: one learning-store session with (or without) a confirmed answer from review (pack_tune.py's layout). */
+const labelSession = (dataDir, name, confirmed = true) => {
+  const d = path.join(dataDir, 'learning-store', name); mkdirSync(d, { recursive: true });
+  writeFileSync(path.join(d, 'labels.jsonl'), JSON.stringify({ action: confirmed ? 'confirmed' : 'skipped', source: 'review', ref: { item: 'i1', value: 'VICTORY' }, at: '2026-12-06T10:00:00Z' }) + '\n');
+};
+const setNext = (s, v) => { const f = path.join(s.dataDir, 'clips', 'status.json'); const j = JSON.parse(readFileSync(f, 'utf8')); for (const q of [j.running, ...(j.queued ?? [])]) if (q) { q.nextStart = v; q.nextStartChosen = true; } writeFileSync(f, JSON.stringify(j)); }; // the user's own Next start choice
 
 test('after: a stopped recording is clipped whole, hidden, then counted; off: nothing', async () => {
   const s = setup();
@@ -383,13 +388,23 @@ test('a stream that starts pauses the run; it runs again after; closing Ujwalam 
     assert.equal(s.status().running.h, s.h, 'the killed run stays in the status');
     assert.equal(s.worker().on, false);
     const rc2 = make(s);
-    assert.ok(s.lines.some((l) => /1 unfinished clip job\(s\).*0 run again, 1 wait until you start them/.test(l)));
+    assert.ok(s.lines.some((l) => /1 unfinished clip job\(s\).*1 run again, 0 wait until you start them/.test(l)), s.lines.join('\n'));
     rc2.feed(s.S('stopped'));
-    assert.equal(s.spawned.length, 2, 'D442: next start "notify" (default): it waits until you start it');
-    setNext(s, 'run'); rc2.stop();
+    assert.equal(s.spawned.length, 3, 'D502: an unfinished job resumes by itself (default run, user 2026-12-06)');
+    rc2.stop(); await tick(); await tick();
+    setNext(s, 'notify'); // the user's own choice in the task still holds it
     const rc3 = make(s);
     rc3.feed(s.S('stopped'));
-    assert.equal(s.spawned.length, 3, 'next start "run": it runs again as before');
+    assert.equal(s.spawned.length, 3, 'next start "notify" chosen by the user: it waits until you start it');
+    rc3.stop(); await tick(); await tick();
+    // a status saved by an older Ujwalam: "notify" was only the old default (no nextStartChosen): it runs (D502 migration)
+    const f = path.join(s.dataDir, 'clips', 'status.json'); const old = JSON.parse(readFileSync(f, 'utf8'));
+    for (const q of [old.running, ...(old.queued ?? [])]) if (q) { q.nextStart = 'notify'; delete q.nextStartChosen; }
+    writeFileSync(f, JSON.stringify(old));
+    const rc4 = make(s);
+    rc4.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 4, 'an old saved default no longer holds the job');
+    rc4.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -479,11 +494,15 @@ test('task panel: the stages of each job type in order, and their plain words', 
   assert.deepEqual(stageWords('render', {}), { stageText: 'Making clip videos', unit: 'clip', measured: true });
   assert.deepEqual(stageWords('montage', { type: 'review' }), { stageText: 'Making the kill montage', unit: 'reel', measured: true }, '2026-12-06: one line per reel');
   assert.deepEqual(stageWords('montage', { type: 'full' }), { stageText: 'Making the kill montage', unit: 'reel', measured: true });
-  assert.deepEqual(stageWords('montage', { type: 'beatdrop' }), { stageText: 'Making the kill montage', unit: null, measured: false }, 'BeatDrop: one reel, no progress while it works');
+  assert.deepEqual(stageWords('montage', { type: 'beatdrop' }), { stageText: 'Making the BeatDrop montage', unit: 'second', measured: true }, 'D502: BeatDrop reports seconds of its reel made');
+  assert.deepEqual(stageWords('moments', { type: 'beatdrop' }), { stageText: 'Reading the stream recording', unit: 'frame', measured: true }, 'D502: the moment finder counts frames');
+  assert.deepEqual(jobStages({ type: 'beatdrop' }), ['moments']); assert.deepEqual(jobStages({ type: 'beatdrop', step: 'render' }), ['montage']);
+  assert.deepEqual(parseProgress('ujwalam-progress {"stage":"montage","done":41,"total":56,"note":"reel 3 of 9","unit":"second"}'), { stage: 'montage', done: 41, total: 56, note: 'reel 3 of 9', unit: 'second' });
+  assert.equal(parseProgress('ujwalam-progress {"stage":"montage","done":1,"total":2,"unit":"C:/x"}').unit, undefined, 'only known units');
   assert.deepEqual(parseProgress('ujwalam-progress {"stage":"montage","done":3,"total":9,"note":"reel 3 of 9 done"}'), { stage: 'montage', done: 3, total: 9, note: 'reel 3 of 9 done' });
-  assert.equal(stageWords('publish', {}).measured, false);
+  assert.deepEqual(stageWords('publish', {}), { stageText: 'Copying the finished clips to your clips folder', unit: 'file', measured: true }, 'D502: one line per file');
   assert.equal(parseProgress('ujwalam-progress {"stage":"montage","done":0,"total":1,"note":"making the kill montage"}').stage, 'montage');
-  assert.deepEqual(stageWords('long', {}), { stageText: 'Making the long highlights video', unit: null, measured: false }, 'D406: no progress while it works');
+  assert.deepEqual(stageWords('long', {}), { stageText: 'Making the long highlights video', unit: 'part', measured: true }, 'D502: parts of all, seconds of each part');
   assert.equal(parseProgress('ujwalam-progress {"stage":"long","done":0,"total":1,"note":"making the long highlights video"}').stage, 'long');
 });
 
@@ -507,6 +526,138 @@ test('task panel: the kill montage counts reels (2026-12-06), so a silent one is
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+test('D502: a backup method is never silent: the running task and the finished row say "Made with the slower backup method"; in-reel seconds show', async () => {
+  const s = setup();
+  const { PassThrough } = await import('node:stream');
+  const spawnFn = (exe, argv, o) => { const c = new EventEmitter(); c.stderr = new PassThrough(); c.kill = () => {}; s.spawned.push({ exe, argv, o, c }); return c; };
+  const task = () => readTask(s.dataDir, 'clip-practice-h-1');
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn, now: s.now });
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    s.spawned[0].c.stderr.write('ujwalam-progress {"stage":"montage","done":41,"total":56,"note":"reel 3 of 9","unit":"second"}\n'); await tick();
+    assert.deepEqual([task().stageText, task().unit, task().done, task().total, task().note], ['Making the kill montage', 'second', 41, 56, 'reel 3 of 9']);
+    s.spawned[0].c.stderr.write('ujwalam-warn {"code":"cpu-encoder","reason":"the graphics card encoder did not finish a video, so it was made on the processor"}\n'); await tick();
+    assert.equal(task().note, 'Made with the slower backup method: the graphics card encoder did not finish a video, so it was made on the processor');
+    assert.ok(s.lines.some((l) => /backup method used: the graphics card encoder/.test(l)));
+    s.spawned[0].c.emit('exit', 0);
+    assert.match(task().note, /^0 clips made\..*Made with the slower backup method: the graphics card encoder/);
+    assert.equal(parseWarn('ujwalam-warn {"code":"x","reason":"D:/clips/run/file.mp4 failed"}').reason, 'failed', 'no paths');
+    assert.equal(parseWarn('ujwalam-warn not json'), null);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 watchdog: a silent measured step is ended and run again on the safe path; a second stall fails it, files kept; holds are never stalls', async () => {
+  const s = setup();
+  const { PassThrough } = await import('node:stream');
+  const spawnFn = (exe, argv, o) => { const c = new EventEmitter(); c.stderr = new PassThrough(); c.kill = () => {}; s.spawned.push({ exe, argv, o, c }); return c; };
+  const killed = [];
+  const killTreeFn = (c) => { killed.push(c); setImmediate(() => c.emit('exit', 1)); };
+  const task = () => readTask(s.dataDir, 'clip-practice-h-1');
+  const watchdog = { floorMs: 10 * 60_000, gapFactor: 3, maxGapMs: 2 * 3600_000 };
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn, killTreeFn, now: s.now, watchdog });
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    // the studio feeds a status about every second; the test steps 10 s at a time (a longer jump is sleep, review 2)
+    const run = async (ms) => { for (let left = ms; left > 0; left -= 10_000) { s.advance(Math.min(10_000, left)); rc.feed(s.S('stopped')); } await tick(); await tick(); };
+    const first = s.spawned[0];
+    assert.ok(first.argv.includes('h264_nvenc') && !first.o.env.UJWALAM_SAFE_PATH, 'a normal run first');
+    // a hold is never a stall: 30 min held for a full-screen game
+    first.c.stderr.write('ujwalam-pace {"pace":"hold-fullscreen"}\n'); await tick();
+    await run(30 * 60_000);
+    assert.equal(killed.length, 0, 'held: not a stall');
+    first.c.stderr.write('ujwalam-pace {"pace":"balanced"}\n'); await tick(); // the hold ends (clip_common: a pace line per change)
+    // progress, then two lines 2 min apart: the limit is max(10 min, 3 x 2 min) = 10 min
+    first.c.stderr.write('ujwalam-progress {"stage":"detect","done":100,"total":1000}\n'); await tick();
+    await run(2 * 60_000);
+    first.c.stderr.write('ujwalam-progress {"stage":"detect","done":200,"total":1000}\n'); await tick();
+    await run(9 * 60_000);
+    assert.equal(killed.length, 0, '9 min of silence: under the 10 min limit');
+    await run(2 * 60_000);
+    assert.equal(killed.length, 1, '11 min of silence: ended');
+    assert.ok(s.lines.some((l) => /no progress for 10 min in "Reading the game screen".*starting it again on the safe path/.test(l)), s.lines.join('\n'));
+    rc.feed(s.S('stopped')); await tick();
+    assert.equal(s.spawned.length, 2, 'started again');
+    const second = s.spawned[1];
+    assert.deepEqual(second.argv, first.argv, 'the same argv: the resume keys still match the finished rows (D502 review 1)');
+    assert.equal(second.o.env.UJWALAM_SAFE_PATH, '1', 'the decode side: no GPU decoder');
+    assert.match(task().note, /^Recovered: No progress for 10 min while reading the game screen; started again the safe way/);
+    const gaps = JSON.parse(readFileSync(path.join(s.dataDir, 'clips', 'progress-gaps.json'), 'utf8'));
+    assert.deepEqual(gaps['full:detect'], [2 * 60_000], 'the slowest gap of the run is kept for the next session (one entry per run)');
+    // the second stall on the safe path ends the job with a plain reason
+    await run(11 * 60_000);
+    assert.equal(killed.length, 2);
+    assert.equal(task().state, 'failed');
+    assert.match(task().note, /^Stopped: no progress for 10 min while reading the game screen, also on the safe path\. Finished clips are kept\./);
+    assert.equal(s.spawned.length, 2, 'not started a third time');
+    await run(10_000);
+    assert.equal(s.spawned.length, 2, 'not started a third time on the next tick either');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+// D502 review: a running job for the watchdog tests (status fed every 10 s by run(ms))
+async function watchdogRig(extra = {}) {
+  const s = setup();
+  const { PassThrough } = await import('node:stream');
+  const spawnFn = (exe, argv, o) => { const c = new EventEmitter(); c.stderr = new PassThrough(); c.kill = () => {}; s.spawned.push({ exe, argv, o, c }); return c; };
+  const killed = [];
+  const exitCode = { v: 1 };
+  const killTreeFn = (c) => { killed.push(c); setImmediate(() => c.emit('exit', exitCode.v)); };
+  writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+  const watchdog = { floorMs: 10 * 60_000, gapFactor: 3, maxGapMs: 2 * 3600_000 };
+  const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn, killTreeFn, now: s.now, watchdog, ...extra });
+  const run = async (ms) => { for (let left = ms; left > 0; left -= 10_000) { s.advance(Math.min(10_000, left)); rc.feed(s.S('stopped')); } await tick(); await tick(); };
+  const line = async (i, l) => { s.spawned[i].c.stderr.write(`${l}\n`); await tick(); };
+  return { s, rc, run, line, killed, exitCode };
+}
+
+test('D502 review 2: the laptop asleep is not silence; a gap across the sleep is not kept; gaps of old runs fall out', async () => {
+  const { s, rc, run, line, killed } = await watchdogRig();
+  try {
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    await line(0, 'ujwalam-progress {"stage":"detect","done":1,"total":9}');
+    await run(5 * 60_000);
+    s.advance(60 * 60_000); // asleep for an hour: no status ticks
+    await run(10_000);
+    assert.equal(killed.length, 0, 'the hour asleep is not counted');
+    await line(0, 'ujwalam-progress {"stage":"detect","done":2,"total":9}');
+    await run(9 * 60_000);
+    assert.equal(killed.length, 0, 'counted from the wake-up');
+    s.spawned[0].c.emit('exit', 0); await tick();
+    const gf = path.join(s.dataDir, 'clips', 'progress-gaps.json');
+    assert.equal(existsSync(gf) ? JSON.parse(readFileSync(gf, 'utf8'))['full:detect'] : undefined, undefined, 'the gap across the sleep is not kept');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+  // old runs fall out: the last 10 runs are kept, an older huge gap is gone
+  let g = { 'full:detect': [3_600_000] };
+  for (let i = 0; i < GAP_RUNS; i++) g = mergeGaps(g, { 'full:detect': 60_000 + i });
+  assert.equal(g['full:detect'].length, GAP_RUNS);
+  assert.equal(Math.max(...g['full:detect']), 60_000 + GAP_RUNS - 1, 'the one slow night is gone after 10 runs');
+});
+test('D502 review 7: a job that ends by itself (exit 0) right after its stall kill counts as done, not as a stall', async () => {
+  const { s, rc, run, line, killed, exitCode } = await watchdogRig();
+  const task = () => readTask(s.dataDir, 'clip-practice-h-1');
+  try {
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    await line(0, 'ujwalam-progress {"stage":"detect","done":1,"total":9}');
+    exitCode.v = 0;
+    await run(11 * 60_000);
+    assert.equal(killed.length, 1);
+    assert.equal(task().state, 'done');
+    assert.doesNotMatch(String(task().note), /Recovered|Stopped/);
+    assert.equal(s.spawned.length, 1);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 watchdog: off without its config; stallLimitMs and loadWatchdog', async () => {
+  const { stallLimitMs, loadWatchdog } = await import('../services/studio-ui/tasks.mjs');
+  const wd = loadWatchdog();
+  assert.deepEqual(wd, { floorMs: 600_000, gapFactor: 3, maxGapMs: 7_200_000 }, 'data/studio/tasks.json');
+  assert.equal(stallLimitMs(wd, undefined), 600_000);
+  assert.equal(stallLimitMs(wd, 5 * 60_000), 15 * 60_000);
+  assert.equal(stallLimitMs(wd, 10 * 3600_000), 6 * 3600_000, 'a gap is capped at maxGapMs');
+  assert.equal(loadWatchdog(path.join(os.tmpdir(), 'no-such-tasks.json')), null);
+});
 test('tasks: a queued run shows as waiting while the stream is live, then running', () => {
   const s = setup();
   const task = () => readTask(s.dataDir, 'clip-practice-h-1');
@@ -534,7 +685,7 @@ test('tasks: stderr progress lines drive the task title and bar; exit makes it d
     // Task panel (2026-11-10): before any progress line the task says "Starting", knows its 5 steps, and has no
     // progressAt (the stall warning then measures from activeAt).
     assert.deepEqual([task().stage, task().stageText, task().unit, task().stages, task().activeAt, task().progressAt],
-      ['detect', 'Starting', null, ['detect', 'candidates', 'gate', 'render', 'validate', 'publish', 'montage'], t0, null]);
+      ['detect', 'Reading the game screen (getting ready)', 'frame', ['detect', 'candidates', 'gate', 'render', 'validate', 'publish', 'montage'], t0, null]); // D502: never a bare "Starting"
     const err = s.spawned[0].c.stderr;
     s.advance(5000);
     err.write('warming up\nujwalam-progress {"stage":"detect","done":40,"total":100,"note":"scanning"}\n');
@@ -683,6 +834,7 @@ test('LL4 (D342): after a stream clip job the game pack check runs last, hidden 
     writeFileSync(path.join(s.root, 'services', 'clip', 'pack_tune.py'), '');
     writeSettings(s.dataDir, { clips: { recording: 'after', live: 'after' } });
     let on = false;
+    for (const n of [1, 2, 3]) labelSession(s.dataDir, `s${n}`); // D502: the check is queued only when it can pass (3 sessions)
     const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, trainFlag: () => on });
     const stream = () => { rc.feed(s.S('live', { stream: 'live' })); s.advance(60000); rc.feed(s.S('stopped')); };
     // flag off (the default): the stream's clips are made, no check follows
@@ -722,18 +874,47 @@ test('LL4 (D342): after a stream clip job the game pack check runs last, hidden 
     assert.deepEqual([task.state, task.title], ['done', 'Game pack check done']);
     assert.match(task.note, /Game pack 0\.8\.1 proposed \(status unverified\); it waits for your approval/);
     assert.equal(s.status().last.kind, 'live', 'the check does not replace the last clip run');
-    // closing Ujwalam during a check keeps it for the next start
+    // closing Ujwalam during a check keeps it for the next start (D502: only with labels new since the last check)
+    stream();
+    s.spawned.at(-1).c.emit('exit', 0);
+    assert.notEqual(s.status().running?.type, 'train', 'D502: the same labels do not queue another check');
+    assert.ok(s.lines.some((l) => /no game pack check queued: no new labels since the last check/.test(l)));
+    labelSession(s.dataDir, 's4');
     stream();
     s.spawned.at(-1).c.emit('exit', 0);
     assert.equal(s.status().running.type, 'train');
     rc.stop();
     await tick(); await tick();
-    setNext(s, 'run'); // D442: set to run again by itself (the default, notify, waits for you)
-    const rc2 = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, trainFlag: () => on });
+    const rc2 = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, trainFlag: () => on }); // D502: runs again by itself
     const n = s.spawned.length;
     rc2.feed(s.S('stopped'));
     assert.equal(s.spawned.length, n + 1);
     assert.ok(s.spawned.at(-1).argv.includes('propose'));
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502: no game pack check task without enough labelled sessions; the reason is logged once; a carried-over one is dropped', async () => {
+  const s = setup();
+  try {
+    writeFileSync(path.join(s.root, 'services', 'clip', 'pack_tune.py'), '');
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'after' } });
+    labelSession(s.dataDir, 's1'); labelSession(s.dataDir, 's2', false); // one with a confirmed review answer, one without
+    assert.deepEqual(packCheckWanted(s.dataDir), { ok: false, sig: packCheckWanted(s.dataDir).sig, reason: 'labels in 1 session(s); 3 or more are needed' });
+    const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, trainFlag: () => true });
+    for (let i = 0; i < 2; i++) { rc.feed(s.S('live', { stream: 'live' })); s.advance(60000); rc.feed(s.S('stopped')); s.spawned.at(-1).c.emit('exit', 0); }
+    assert.equal(s.spawned.length, 2, 'two stream clip jobs, no check');
+    assert.ok(!s.spawned.some((x) => x.argv.includes('propose')));
+    assert.ok(!readdirSync(path.join(s.dataDir, 'tasks')).some((n) => n.startsWith('clip-pack-check')), 'no task row');
+    assert.equal(s.lines.filter((l) => /no game pack check queued: labels in 1 session\(s\); 3 or more are needed/.test(l)).length, 1, 'logged once');
+    rc.stop(); await tick();
+    // a status from an older Ujwalam with a queued check: not run, no task
+    const f = path.join(s.dataDir, 'clips', 'status.json'); const st = JSON.parse(readFileSync(f, 'utf8'));
+    st.queued = [{ type: 'train', kind: 'train', name: 'pack-check-x', jobId: 'abcdef01' }]; writeFileSync(f, JSON.stringify(st));
+    const rc2 = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, trainFlag: () => true });
+    rc2.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 2);
+    assert.ok(s.lines.some((l) => /game pack check from the last session is not run: labels in 1 session/.test(l)));
+    rc2.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -967,4 +1148,123 @@ test('clipStyles: the reel styles a job used and the plain-word notes per layout
   assert.deepEqual(clipStyles('o', { readJson: () => rows }), { names: ['Warm'], notApplied: ['style not applied: v-crop (crop)'] });
   assert.equal(clipStyles('o', { readJson: () => ({ clips: [{ style: null }] }) }), null);
   assert.equal(clipStyles('o', { readJson: () => { throw new Error('missing'); } }), null);
+});
+
+// ---- D502: failures in plain words, failure fingerprints, the job's own action in the log ----
+test('D502 failureNote: argparse errors and Python crashes are named in plain words; lastErrorLine finds the last one', () => {
+  const argparse = 'usage: clipper.py run [-h] ...\nclipper.py run: error: argument --threads: invalid choice: \'8\' (choose from 1, 2, 3, 4)\n';
+  assert.equal(failureNote(2, argparse), "The clip maker could not read this job's settings. This is a bug in Ujwalam; the details are in the log.");
+  const crash = 'Traceback (most recent call last):\n  File "clipper.py", line 9\nAttributeError: \'NoneType\' object has no attribute \'get\'\n';
+  assert.equal(lastErrorLine(crash), "AttributeError: 'NoneType' object has no attribute 'get'");
+  assert.equal(failureNote(1, crash), 'The clip maker stopped with an error (AttributeError). This is a bug in Ujwalam; the details are in the log.');
+  assert.equal(failureNote(1, 'clipper: error: the recording has no sound\n'), 'Not finished: the recording has no sound');
+  assert.equal(failureNote(1, ''), 'The clip maker ended with exit code 1; the details are in the log.');
+  assert.doesNotMatch(failureNote(1, ''), /Something went wrong/);
+});
+
+test('D502 jobAction: the launcher log names what each job does', () => {
+  assert.equal(jobAction({ type: 'long' }), 'making the long highlights video from');
+  assert.equal(jobAction({ type: 'beatdrop', step: 'render' }), 'making the BeatDrop montage from');
+  assert.equal(jobAction({ type: 'beatdrop' }), 'finding the BeatDrop moments in');
+  assert.equal(jobAction({ type: 'full' }), 'making clips from');
+});
+
+test('D502 failure fingerprint: a job that failed the same way twice is not started again by itself; the user can; a new version can (review 5)', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    const rc = make(s);
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1);
+    assert.ok(s.lines.some((l) => /^clips: making clips from /.test(l)));
+    const logFile = readdirSync(path.join(s.dataDir, 'clips')).find((n) => /^run-.*\.log$/.test(n));
+    const crash = "Traceback (most recent call last):\nAttributeError: 'NoneType' object has no attribute 'get'\n";
+    writeFileSync(path.join(s.dataDir, 'clips', logFile), crash);
+    s.spawned[0].c.emit('exit', 1);
+    const failed = readdirSync(path.join(s.dataDir, 'tasks')).map((n) => JSON.parse(readFileSync(path.join(s.dataDir, 'tasks', n), 'utf8'))).find((x) => x.state === 'failed');
+    assert.match(failed.note, /stopped with an error \(AttributeError\)\. This is a bug in Ujwalam/);
+    assert.equal(failed.again, true, 'Make clips again stays for the user');
+    const rec0 = Object.values(readFailures(s.dataDir))[0];
+    assert.deepEqual([rec0.fp.code, rec0.fp.line, rec0.repeat], [1, "AttributeError: 'NoneType' object has no attribute 'get'", false]);
+    rc.stop(); await tick();
+    const name = Object.keys(readFailures(s.dataDir))[0].split('|')[3];
+    const f = path.join(s.dataDir, 'clips', 'status.json');
+    const carry = (job) => { const st = JSON.parse(readFileSync(f, 'utf8')); st.running = job; st.queued = []; writeFileSync(f, JSON.stringify(st)); };
+    const job = { type: 'full', kind: 'recording', h: s.h, name, jobId: 'abcdef02' };
+    // once: an automatic retry still runs (one failure may be chance); it fails the same way: now a repeat
+    carry(job);
+    const rc2 = make(s); rc2.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 2, 'one failure: the automatic retry runs');
+    writeFileSync(path.join(s.dataDir, 'clips', logFile), crash);
+    s.spawned[1].c.emit('exit', 1);
+    assert.equal(Object.values(readFailures(s.dataDir))[0].repeat, true, 'the same failure twice');
+    rc2.stop(); await tick();
+    carry({ ...job, jobId: 'abcdef03' });
+    const rc3 = make(s); rc3.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 2, 'the same failure twice: no automatic start');
+    assert.ok(s.lines.some((l) => /not run again by itself: it failed last time with the same clip maker \(exit 1: AttributeError/.test(l)));
+    rc3.stop(); await tick();
+    // A: a job the user started (Make clips again / Resume) that was cut short by a restart runs again by itself
+    carry({ ...job, jobId: 'abcdef04', userStarted: true });
+    const rc4 = make(s); rc4.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 3, 'the user started it: a restart mid-run is not blocked');
+    assert.deepEqual(readFailures(s.dataDir), {}, 'the user start cleared the stored failure');
+    rc4.stop(); await tick();
+    // a new clip maker version (an update): it may run again by itself
+    for (let k = 0; k < 2; k++) recordFailure(s.dataDir, job, { code: 1, line: "AttributeError: 'NoneType' object has no attribute 'get'", ver: 'x' }, 'n', 1);
+    carry({ ...job, jobId: 'abcdef05' });
+    writeFileSync(path.join(s.root, 'services', 'clip', 'clipper.py'), '# fixed\n');
+    const rc5 = make(s); rc5.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 4, 'a new version clears the match');
+    s.spawned[3].c.emit('exit', 0);
+    assert.deepEqual(readFailures(s.dataDir), {}, 'a finished run clears the fingerprint');
+    rc5.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 review 5 B: transient failures (busy, disk full, out of memory, driver reset) never block; ClipError is not a bug', () => {
+  for (const text of ['HeavyJobLock: another heavy job is running', 'OSError: [Errno 28] No space left on device', 'MemoryError', 'RuntimeError: CUDA error: device removed', 'ValueError: x\nnvlddmkm reset'])
+    assert.equal(deterministicFailure(1, text), false, text);
+  assert.equal(deterministicFailure(2, 'usage: clipper.py run\nclipper.py: error: argument --threads: invalid choice'), true);
+  assert.equal(deterministicFailure(1, "AttributeError: 'NoneType' object has no attribute 'get'"), true);
+  assert.equal(deterministicFailure(1, 'ClipError: the recording is missing'), false, 'a plain stop reason, not a code bug');
+  assert.equal(deterministicFailure(1, 'no error line at all'), false);
+});
+
+test('D502 review 5: a job that started 3 times without a finish waits for the user, with a plain note; a clean close is not counted', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef06', starts: 3 }, queued: [] }));
+    const rc = make(s); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 0, 'held');
+    const row = readTask(s.dataDir, 'clip-practice-h-1');
+    assert.equal(row.note, HELD_STARTS_NOTE);
+    assert.ok(row.controls.includes('resume'));
+    assert.ok(s.lines.some((l) => /started 3 times without finishing; it waits until you press Resume/.test(l)));
+    rc.stop();
+    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef07', starts: 1 }, queued: [] }));
+    const rc2 = make(s); rc2.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1);
+    rc2.stop();
+    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', 'status.json'), 'utf8')).running.starts, 1, 'the closed run is not counted');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D502 review 10: a saved "ask" stays the user choice after an update; only the old default "notify" becomes "run"', () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    const st = path.join(s.dataDir, 'clips', 'status.json');
+    writeFileSync(st, JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef08', nextStart: 'ask' }, queued: [] }));
+    const rc = make(s); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 0, 'ask: waits for the user');
+    rc.stop();
+    writeFileSync(st, JSON.stringify({ running: { type: 'full', kind: 'recording', h: s.h, name: 'practice-h-1', jobId: 'abcdef09', nextStart: 'notify' }, queued: [] }));
+    const rc2 = make(s); rc2.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1, 'the old default notify: runs');
+    rc2.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

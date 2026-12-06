@@ -4921,3 +4921,46 @@ known" for hours). Evidence: `docs/evidence/2026-12-06-montage-render-fix.md`.
   warning while it still works). A BeatDrop job's montage (one reel, in one piece) stays unmeasured.
 - UNVERIFIED: a real review job on the user's recordings with NVENC (not run: the user's studio and job are running
   from the installed app; the running job keeps the old code until it is started again).
+
+## D502 — Clip jobs never look stuck and recover by themselves; safety measures after the threads bug (2026-12-06)
+
+Cause: on 2026-12-05 the Fast, Very fast and Full speed stages stopped every clip job at once (`--threads` rejected 8,
+fixed in 20e6d09e). Afterwards the user asked that jobs never look stuck, recover by themselves, show exact progress,
+and never repeat the same failure in a loop.
+
+- **argv contract test** (1156d649): every clip job type, speed stage and quality is checked against the clipper's own
+  argparse, so a studio-to-Python mismatch fails a test, not a job.
+- **py-shadow lint** (7e470368): a function may not bind a module import alias of its own file.
+- **Plain failure notes**: an argparse error (exit 2) says "The clip maker could not read this job's settings. This is
+  a bug in Ujwalam; the details are in the log."; other failures name their last error line, never "Something went wrong".
+- **Failure fingerprints** (`<dataDir>/clips/failures.json`): exit code + last error line + clip maker version (hash
+  of `services/clip/*.py` names, sizes, times). A job resumed or carried over by itself is not run again when its last
+  failure has the same fingerprint; the task says so. "Make clips again" and a new clip maker version always run it.
+- **Unfinished jobs resume by themselves** (`DEFAULT_NEXT_START` run): a carried-over job waits only when the user
+  chose "notify" for it (`nextStartChosen`). The live hold stays.
+- **Game pack check** is queued only when it can pass: at least 3 streams with confirmed review answers in the learning
+  store and labels changed since the last check (`clips/pack-check.json`). Otherwise one log line, no task.
+- **Stale tasks**: task rows carry their owner (pid, start). On startup and on every list, a running or waiting row
+  whose owner is gone or silent past 2 min is marked ended with a plain reason; the launcher rewrites rows of the last
+  session that no queue holds.
+- **Measured progress everywhere**: the moment finder (frames, then seconds of sound), every reel of a kill montage and
+  the BeatDrop montage (seconds made, from ffmpeg `-progress`), each long-video part (parts of all, seconds of the part),
+  publish (files of all). Before the first line the task says "<step> (getting ready)", never a bare "Starting".
+- **Backup methods are never silent**: a `ujwalam-warn` line (CPU encoder after the GPU one, repeated frames after
+  smooth slow motion) shows on the task as "Made with the slower backup method: <reason>".
+- **Stall watchdog** (`data/studio/tasks.json` `watchdog`): a measured step silent for max(10 min, 3 x the slowest gap
+  seen for that job type and step, kept in `clips/progress-gaps.json`) is ended and run again once on the safe path
+  (processor decode and encode, at most 2 threads; `UJWALAM_SAFE_PATH=1`). The task shows "Recovered: ...". A second
+  stall ends the job with a plain reason; finished files are kept and the fingerprint is recorded. Holds, pauses and
+  stops in flight are never stalls.
+- Log lines name the job's own action ("making the long highlights video from", "making the BeatDrop montage from").
+- Not done in this round: the universal speed control (`clips.speed`, four levels, quality setting, "Do this next"),
+  and the C++ task card wording (needs a studio build). Evidence: `docs/evidence/2026-12-06-speed-control-and-job-safety.md`.
+- **Review amendments (same day, independent review):** the safe path keeps the argv (the resume keys name the
+  encoder) and only sets `UJWALAM_SAFE_PATH=1`; a finished detector pass of the same key is kept. Sleep is not silence
+  (a tick jump over 30 s restarts the count); gaps keep the newest 10 runs. Children without progress send a heartbeat
+  only while their processor time rises. Stale rows: owner process gone (pid + start), never row age. Fingerprints
+  block only a deterministic failure seen twice the same way; transient ones never; a user start clears it; 3 starts
+  with no finish hold the job for Resume. A pause with no safe point is forced at the stall limit. Publish copies via
+  a part file and lists each video at once. A saved "ask" next start is kept. Keeping the laptop awake: not added (no
+  existing path).

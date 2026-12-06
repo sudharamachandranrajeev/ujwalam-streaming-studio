@@ -36,8 +36,8 @@ import re
 import shutil
 import subprocess
 
-from clip_common import (CLIP_DATA, NO_JOB_RC, NO_WINDOW, SETTINGS_FILE, STOPPED_RC, ClipError, HeavyJobLock, eprint,
-                         load_json, on_air, run_tool, write_json_atomic)
+from clip_common import (CLIP_DATA, NO_JOB_RC, NO_WINDOW, SETTINGS_FILE, STOPPED_RC, ClipError, HeavyJobLock, doing,
+                         eprint, load_json, on_air, run_tool, write_json_atomic)
 
 CONFIG_FILE = os.path.join(CLIP_DATA, "music-gen.json")
 WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ace_worker.py")
@@ -268,7 +268,9 @@ def _run(root, req, cfg, mlcfg, py, worker, rt, live):
         if not _off_air(live):  # Codex review: again right before the child starts, inside the lock
             return None, "live, or the live state is unknown"
         try:
-            r = run_tool([py, "-I", worker, job], cwd=rt, timeout=float(cfg["timeoutSec"]), stop=lambda: not _off_air(live))
+            with doing("Making the music"):  # D502 review 3: the heartbeat note
+                r = run_tool([py, "-I", worker, job], cwd=rt, timeout=float(cfg["timeoutSec"]),
+                             stop=lambda: not _off_air(live))
         except subprocess.TimeoutExpired:
             return None, f"took longer than {cfg['timeoutSec']} s"
         if r.returncode == STOPPED_RC:

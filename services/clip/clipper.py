@@ -79,6 +79,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import clip_captions as caps  # noqa: E402
+import clip_common as cc  # noqa: E402
 import clip_look as look  # noqa: E402
 import clip_publish as pub  # noqa: E402
 import clip_rank as rank  # noqa: E402
@@ -357,6 +358,24 @@ def _dml_available():
         return False
 
 
+def total_frames_of(info, st):
+    return int(info["duration"] * float(st["fps"])) + 1
+
+
+def _detect_done(out, pass_key, dp):
+    """D502 review: True when out holds a finished detector pass with this pass key (summary + hits, no checkpoint of
+    a pass cut short)."""
+    summ = os.path.join(out, dp.SUMMARY)
+    if not (os.path.isfile(summ) and os.path.isfile(os.path.join(out, dp.HITS))):
+        return False
+    if os.path.exists(os.path.join(out, dp.CHECKPOINT)):
+        return False
+    try:
+        return load_json(summ).get("passKey") == pass_key
+    except (ClipError, OSError, ValueError, AttributeError):
+        return False
+
+
 def cmd_detect(a):
     """Post-stream detector pass over the H recording -> DIR/detector-hits.jsonl + DIR/detector-pass.json."""
     import detector_pass as dp  # needs the OCR venv (numpy, cv2, rapidocr) only from here on
@@ -374,11 +393,18 @@ def cmd_detect(a):
     except ValueError as e:
         raise ClipError(f"--project: {e}")
     print(f"detect: layout {lsrc}, game {layout['game']}, visible {layout['visible']}")
+    # D502 review: a finished pass of the same recording, settings, pack, names and layout is kept (a job run again
+    # after a stall, or resumed after a pause past its detect step, never reads the whole recording again)
+    pass_key = dp._sha(dp.checkpoint_key(a.recording, dp.g1_scan.visible_box(layout), st, pack, names, layout, None, None))
+    if _detect_done(a.out, pass_key, dp):
+        print("detect: kept from the earlier run (same recording, settings and game pack)")
+        progress_line("detect", total_frames_of(info, st), total_frames_of(info, st), "kept from the earlier run")
+        return 0
     gpu = _dml_available()
     if gpu:  # OCR on the GPU (D227): only when this Python has onnxruntime-directml (.venv-gpu)
         import g1_scan
         g1_scan.set_ocr_params({"EngineConfig.onnxruntime.use_dml": True})
-    total = int(info["duration"] * float(st["fps"])) + 1
+    total = total_frames_of(info, st)
     if not os.path.exists(os.path.join(a.out, dp.CHECKPOINT)):  # a resumed pass starts its lines at its own count
         progress_line("detect", 0, total, "reading the game screen")
     with dp.HeavyJobLock():
@@ -396,6 +422,7 @@ def cmd_detect(a):
         "profileNames": len(names) if have_profile else 0,
         "detectorStatus": {d["id"]: d.get("status") for d in pack["detectors"]},
         "threads": a.threads, "ocr": "gpu-directml" if gpu else "cpu", **summ,
+        "passKey": pass_key,  # D502 review: _detect_done
     }
     write_json_atomic(os.path.join(a.out, dp.SUMMARY), doc)
     print(f"detect: {summ['hits']} hit(s), {summ['signalHits']} with signal, from {summ['ocrFrames']} OCR frames "
@@ -1294,18 +1321,24 @@ def _done_row(wd, key):
     return dict(row, resumed=True)
 
 
-def _render_job(mk_argv, encoder, wd, part, what):
+def _render_job(mk_argv, encoder, wd, part, what, progress=None):
     """Runs one reel render (mk_argv(encoder) -> argv writing `part` in wd) with the stall watch. A GPU render that
     fails, stalls or times out is tried once more on the CPU encoder (the part file is removed first). A timeout never
-    raises: it comes back as a failed result, so one reel never stops the others. -> (CompletedProcess, encoder)."""
+    raises: it comes back as a failed result, so one reel never stops the others. -> (CompletedProcess, encoder).
+    progress (D502): run_tool's ffmpeg progress ({stage, total seconds, note}): seconds of this reel made.
+    The CPU retry is never silent (D502): a ujwalam-warn line says why, and the task shows it."""
+    if cc.safe_path() and encoder != CPU_ENCODER:  # D502: the watchdog's retry after a stall uses the CPU encoder
+        encoder = CPU_ENCODER
+
     def once(enc):
         try:
-            return rnd.run_tool(mk_argv(enc), cwd=wd, timeout=1800, watch=part, stall_sec=RENDER_STALL_SEC)
+            return rnd.run_tool(mk_argv(enc), cwd=wd, timeout=1800, watch=part, stall_sec=RENDER_STALL_SEC, progress=progress)
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess([], 1, "", "timed out after 1800 s")
     r = once(encoder)
     if r.returncode != 0 and encoder != CPU_ENCODER:
         eprint(f"{what}: the {encoder} render did not finish ({r.stderr.strip()[-120:]}); trying again on the CPU")
+        cc.warn_line("cpu-encoder", "the graphics card encoder did not finish a video, so it was made on the processor")
         try:
             os.remove(os.path.join(wd, part))
         except OSError:
@@ -1315,22 +1348,23 @@ def _render_job(mk_argv, encoder, wd, part, what):
     return r, encoder
 
 
-def _render_smooth(ffmpeg, src, pieces, frame, wd, mk_argv, encoder, part, what, layout=None):
+def _render_smooth(ffmpeg, src, pieces, frame, wd, mk_argv, encoder, part, what, layout=None, progress=None):
     """D476: _render_job with the slowed spans made smooth first (clip_slowmo.smooth_prepare: motion interpolation with
     a shutter blur instead of repeated frames). mk_argv(encoder, smooth) -> argv. A render that fails with the smooth
     spans is made once more without them (today's path), and the record says so. -> (CompletedProcess, encoder,
     record for render.json or None). The span files go on every path."""
     try:
         spans, srec = slowmo.smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=layout)
-        r, enc = _render_job(lambda e: mk_argv(e, spans or None), encoder, wd, part, what)
+        r, enc = _render_job(lambda e: mk_argv(e, spans or None), encoder, wd, part, what, progress=progress)
         if r.returncode != 0 and spans:
             eprint(f"{what}: the render with smooth slow motion did not finish; trying again with frames repeated")
+            cc.warn_line("smooth-slowmo", "smooth slow motion did not render, so the slowed parts repeat frames")
             srec = slowmo.smooth_failed(srec, r.stderr or "")
             try:
                 os.remove(os.path.join(wd, part))
             except OSError:
                 pass
-            r, enc = _render_job(lambda e: mk_argv(e, None), encoder, wd, part, what)
+            r, enc = _render_job(lambda e: mk_argv(e, None), encoder, wd, part, what, progress=progress)
         return r, enc, srec
     finally:
         slowmo.smooth_cleanup(wd)
@@ -1344,7 +1378,8 @@ def _loud_plan(wd, mk_gain, tgt, parts=None):
     try:
         cfg = cl.load_cfg()
         build = (lambda g: [(b(g), s) for b, s in parts]) if parts else (lambda g: [(mk_gain(g), 1.0)])
-        return cl.plan(build, rnd.run_tool, wd, tgt, cfg)
+        with cc.doing("Measuring the sound level"):  # D502 review 3: the heartbeat note
+            return cl.plan(build, rnd.run_tool, wd, tgt, cfg)
     except Exception as e:  # noqa: BLE001
         return None, {"target": tgt, "status": "failed", "reason": f"{type(e).__name__}: {str(e)[-160:]}"}
 
@@ -1534,7 +1569,8 @@ def _long_video_steps(a, lv, out):
     infos, at = [], [0.0]  # at: where the next batch starts in the video (C1: its caption lines move there)
 
     def overlay(chunk, first, adir):
-        ass, fd, inf = lt.batch_overlay(ffmpeg, rec, chunk, first, tr, frame, adir, ctx)
+        with cc.doing("Writing the teaching notes and captions"):  # D502 review 3: the heartbeat note (speech model)
+            ass, fd, inf = lt.batch_overlay(ffmpeg, rec, chunk, first, tr, frame, adir, ctx)
         inf = dict(inf, cues=[(a0 + at[0], b0 + at[0], t) for a0, b0, t in inf.get("cues") or []])
         at[0] += lv.video_seconds(chunk, tr)
         try:
@@ -1568,13 +1604,17 @@ def _long_video_steps(a, lv, out):
     # D476: no theme music loop (a made-here synth bed): the long video keeps the game sound only
     gain, lrec = _loud_plan(wd, None, _loud_target(data_dir), parts=audio_parts(None))
     smooth_recs = []  # D476: one smooth slow-motion record per batch with a slow moment
+    n_parts = sum(1 for _ in lv.batches(segs, cfg["batchPieces"]))
     ok, expected, err = lv.render(ffmpeg, rec, segs, frame, enc0, wd, tracks,
                                   int(mcfg["audioFadeMs"]), tr, cfg["batchPieces"], _render_job, rnd.run_tool,
                                   rnd.ENCODERS, rnd.AUDIO, overlay=overlay if ctx else None,
                                   overlay_failed=overlay_failed, gain_db=gain, music=None,
                                   grade=grade, realism=realism, smooth_out=smooth_recs,
-                                  # D442: one line per finished batch (total 0 = unknown): the studio's pause point
-                                  on_part=lambda n: (progress_line("long", n, 0, f"part {n} done"), safepoint_line("long", n)),
+                                  # D442: one line per finished batch: the studio's pause point. D502: done of all
+                                  # parts (was total 0 = unknown), and seconds of each part while it renders
+                                  on_part=lambda n: (progress_line("long", n, n_parts, f"part {n} of {n_parts} done", unit="part"),
+                                                     safepoint_line("long", n)),
+                                  progress_stage="long",
                                   part_ok=lambda pth: _has_duration(ffprobe, pth))
     if ok:
         lrec = _loud_check(ffmpeg, os.path.join(wd, lv.FILE), lrec, "long video")
@@ -2394,7 +2434,9 @@ def cmd_montage(a):
         gain, lrec = _loud_plan(wd, lambda g, mk=mk: mk(encoder, gain=g), ex.get("loud"))  # D440 audio-only pre-pass
         r, _, smrec = _render_smooth(ffmpeg, vrec, m["pieces"], frame, wd,
                                      lambda enc, sm, mk=mk, gain=gain: mk(enc, gain=gain, smooth=sm), encoder,
-                                     "montage-v.mp4.part", f"montage {cid}")  # D476: smooth slow motion
+                                     "montage-v.mp4.part", f"montage {cid}",  # D476: smooth slow motion
+                                     progress={"stage": "montage", "note": f"reel {n_job} of {len(jobs)}",  # D502
+                                               "total": min(float(lim[typ]["maxSec"]), mont._length(m["pieces"]))})
         _drop_fonts(wd)
         rti.cleanup(wd)
         rmu.cleanup(wd)
@@ -2468,7 +2510,14 @@ def cmd_montage(a):
                          "part": r.get("part"), "parts": r.get("parts"), "hook": r.get("hook")}
                        for i, r in enumerate((r for r in rows if r["files"]), 1)],
     })
-    print(f"montage: {len(montage_jobs)} montage video(s), {len(reel_jobs)} won-match reel video(s), {failed} failed")
+    # 2026-12-06: counts of the videos made (a file), not of the planned reels: a reel the footage rule (D466) refused or
+    # whose render failed is not counted as made
+    made = {k: sum(1 for r in rows if r["files"] and r["id"][:1] == k) for k in ("M", "W", "I")}
+    planned = len(montage_jobs) + len(reel_jobs) + len(impact_jobs)
+    ip_text = f", {made['I']} impact-play reel video(s)" if impact_jobs else ""
+    rule_text = f", {planned - len(jobs)} not made by the footage rule" if planned > len(jobs) else ""
+    print(f"montage: {made['M']} montage video(s), {made['W']} won-match reel video(s){ip_text} made, "
+          f"{failed} failed{rule_text}")
     sub = argparse.Namespace(**{**vars(a), "out": out})
     rc = cmd_validate(sub)
     if getattr(a, "publish", None):
@@ -3148,6 +3197,7 @@ def main(argv=None):
             a.out = os.path.abspath(a.out)
             check_out_dir(a.out, corpus_dir())
         lower_own_priority(background_io=True)  # post-stream job: the user's clicks come first (2026-11-26)
+        cc.sweep_progress_files()  # D502 review 11: progress files a killed run left in the temp folder
         fl.backfill_once(data_dir, log=eprint)  # 6h D3 (D466): footage of older reels, once, off air, time-bounded
         # speed stages (D462, Settings > Clips "Processing speed"): CPU cap, estimate and bottleneck warnings, history
         job_type = getattr(getattr(a, "fn", None), "__name__", "job").removeprefix("cmd_")

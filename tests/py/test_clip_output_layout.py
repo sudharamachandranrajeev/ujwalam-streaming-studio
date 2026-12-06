@@ -246,6 +246,55 @@ class PublishTests(unittest.TestCase):
             pub.publish(self.work, self.clips, self.data, "codm", LAYOUTS, WEIGHTS)
 
 
+class PublishCutShortTests(PublishTests):
+    """D502 review 9: a publish cut short leaves no half-copied video, lists every file it finished, and a retry
+    reuses a name it already put in place (never a second copy of the same clip)."""
+
+    def test_a_copy_goes_through_a_part_file(self):
+        self._run((True, True))
+        seen, real_link, real_copy = [], os.link, shutil.copy2
+
+        def no_link(*a, **k):
+            raise OSError("no hard links here")
+
+        def spy(src, dst, *a, **k):
+            seen.append(dst)
+            return real_copy(src, dst, *a, **k)
+        pub.os.link, pub.shutil.copy2 = no_link, spy
+        try:
+            rows = pub.publish(self.work, self.clips, self.data, "codm", LAYOUTS, WEIGHTS)
+        finally:
+            pub.os.link, pub.shutil.copy2 = real_link, real_copy
+        self.assertEqual([r["how"] for r in rows], ["copy", "copy"])
+        self.assertTrue(seen and all(s.endswith(".mp4.part") for s in seen if s.endswith((".mp4", ".mp4.part"))), seen)
+        day = os.path.join(self.clips, "2026-11-08")
+        self.assertFalse([n for n in os.listdir(day) if n.endswith(".part")])
+
+    def test_cut_short_then_retried_lists_each_file_and_publishes_each_once(self):
+        self._run((True, True))
+        real = pub._publish_subtitles
+        calls = []
+
+        def stop_on_second(*a):
+            calls.append(a)
+            if len(calls) == 2:
+                raise KeyboardInterrupt("closed")
+            return real(*a)
+        pub._publish_subtitles = stop_on_second
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                pub.publish(self.work, self.clips, self.data, "codm", LAYOUTS, WEIGHTS)
+        finally:
+            pub._publish_subtitles = real
+        listed = read_json(os.path.join(self.work, pub.PUBLISHED))["files"]
+        self.assertEqual([r["id"] for r in listed], ["c01"], "the first file is listed at once")
+        day = os.path.join(self.clips, "2026-11-08")
+        self.assertEqual(len(os.listdir(day)), 2, "the second video was put in place before the stop")
+        rows = pub.publish(self.work, self.clips, self.data, "codm", LAYOUTS, WEIGHTS)
+        self.assertEqual([(r["id"], r["how"]) for r in rows], [("c02", "kept")], "its name is reused")
+        self.assertEqual(len(os.listdir(day)), 2, "never a second copy")
+        self.assertEqual([r["id"] for r in read_json(os.path.join(self.work, pub.PUBLISHED))["files"]], ["c01", "c02"])
+
 class SavesAndTidyTests(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="ujw-tidy-")

@@ -4,8 +4,11 @@ receive the montage clips"): `clipper.py live-review --recording H --v-recording
 clips from the live saves, then the kill montages and match reels of the stream's recording into DIR/montage, and
 publishes both. A montage that cannot be made keeps the shorts and the exit code; render.json `montage` says why.
 
-Generated media only (lavfi, 12 s), fixture detector hits (two own kills and a VICTORY, as test_clip_pipeline's montage
-case), placeholder data. The end-to-end cases need ffmpeg and ffprobe on PATH and are skipped without them; they write
+Generated media only (lavfi: a 40 s recording and a 12 s replay save), fixture detector hits (two own kills and a VICTORY,
+as test_clip_pipeline's montage case, late in the recording), placeholder data. The save covers recording seconds 4-11
+and the match reel the kills at 23-25 s: the short and the reel share no footage, so the D466 rule (a reel may share at
+most half its footage with another video) keeps both. 2026-12-06: the old fixture was one 12 s recording that the short
+used whole, so D466 refused the reel ("shares 100 % of its footage") and this test stayed red. The end-to-end cases need ffmpeg and ffprobe on PATH and are skipped without them; they write
 only to a temp folder outside the repository."""
 import importlib.util
 import io
@@ -28,8 +31,9 @@ import clipper  # noqa: E402
 HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 HAVE_NP = importlib.util.find_spec("numpy") is not None  # montage renders make sounds and music with numpy (FX3, D411)
 START = "2026-11-03T07:00:00Z"
-HITS = ({"t": 3.0, "detector": "M5", "signal": True}, {"t": 5.0, "detector": "M5", "signal": True},
-        {"t": 9.0, "detector": "W1", "label": "VICTORY", "signal": True, "tEnd": 10.0, "banner": "match"})
+REC_SEC = 40  # the recording; the replay save is 12 s
+HITS = ({"t": 23.0, "detector": "M5", "signal": True}, {"t": 25.0, "detector": "M5", "signal": True},
+        {"t": 29.0, "detector": "W1", "label": "VICTORY", "signal": True, "tEnd": 30.0, "banner": "match"})
 
 
 def _write(path, text):
@@ -42,10 +46,10 @@ def _run_folder(out, rec):
     os.makedirs(out, exist_ok=True)
     _write(os.path.join(out, "detector-hits.jsonl"), "".join(json.dumps(h) + "\n" for h in HITS))
     _write(os.path.join(out, "detector-pass.json"), json.dumps({"recording": os.path.basename(rec), "game": "codm",
-                                                                "duration": 12.0}))
+                                                                "duration": float(REC_SEC)}))
     _write(os.path.join(out, "match-stats.json"), json.dumps({
-        "recording": os.path.basename(rec), "ownKills": {"times": [3.0, 5.0]},
-        "readings": [{"t": 9.5, "kind": "top3", "ownRank": 1, "ownScore": 1000, "gameMode": "hardpoint", "cards": []}]}))
+        "recording": os.path.basename(rec), "ownKills": {"times": [23.0, 25.0]},
+        "readings": [{"t": 29.5, "kind": "top3", "ownRank": 1, "ownScore": 1000, "gameMode": "hardpoint", "cards": []}]}))
 
 
 class SkipTests(unittest.TestCase):
@@ -94,12 +98,14 @@ class LiveMontageEndToEnd(unittest.TestCase):
         rec_dir = os.path.join(d, "recordings")
         os.makedirs(rec_dir)
         cls.rec = os.path.join(rec_dir, "stream-h-20261103-070000.mkv")
-        r = cc.run_tool(["ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "4",
-                         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=12",
-                         "-f", "lavfi", "-i", "aevalsrc='sin(2*PI*440*t)*0.1':s=48000:d=12",
-                         "-c:v", "libopenh264", "-b:v", "800k", "-c:a", "aac", "-b:a", "96k", cls.rec], timeout=300)
-        if r.returncode != 0:
-            raise unittest.SkipTest(f"cannot generate test media: {r.stderr[-200:]}")
+        cls.save_src = os.path.join(d, "save-source.mkv")  # the live clipper's replay save (12 s)
+        for out, sec in ((cls.rec, REC_SEC), (cls.save_src, 12)):
+            r = cc.run_tool(["ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "4",
+                             "-f", "lavfi", "-i", f"testsrc2=size=640x360:rate=30:duration={sec}",
+                             "-f", "lavfi", "-i", f"aevalsrc='sin(2*PI*440*t)*0.1':s=48000:d={sec}",
+                             "-c:v", "libopenh264", "-b:v", "800k", "-c:a", "aac", "-b:a", "96k", out], timeout=300)
+            if r.returncode != 0:
+                raise unittest.SkipTest(f"cannot generate test media: {r.stderr[-200:]}")
         cls.vrec = cls.rec.replace("-h-", "-v-")
         shutil.copyfile(cls.rec, cls.vrec)
         cls.v_silent = os.path.join(rec_dir, "silent-v-20261103-070000.mkv")
@@ -122,7 +128,7 @@ class LiveMontageEndToEnd(unittest.TestCase):
         self.saves = os.path.join(self.case, "saves")
         os.makedirs(self.saves)
         save = os.path.join(self.saves, "save-1.mkv")  # not host-named: --drop-used-saves leaves it
-        shutil.copyfile(self.vrec, save)
+        shutil.copyfile(self.save_src, save)
         _write(os.path.join(self.saves, "saves.jsonl"), json.dumps({
             "v": 1, "at": "2026-11-03T07:00:12.000Z", "reason": "streak", "score": 3, "labels": ["TRIPLE KILL"],
             "startBack": 8, "endBack": 1, "files": [{"canvas": "v", "path": save}]}) + "\n")
@@ -159,6 +165,8 @@ class LiveMontageEndToEnd(unittest.TestCase):
         self.assertEqual(sum(1 for n in names if "_won-reel_" in n), 1, names)
         self.assertTrue(os.path.isfile(os.path.join(self.out, "montage", "published.json")))
         self.assertRegex(log, r'ujwalam-progress \{"stage": ?"montage"', "progress line for the montage stage")
+        self.assertIn("1 won-match reel video(s) made", log, "the summary counts videos made, not reels planned")
+        self.assertNotIn("not made by the footage rule", log, "the reel uses footage the short does not")
         self.assertTrue(os.path.isfile(self.rec) and os.path.isfile(self.vrec), "the recordings are never deleted")
 
     def test_montage_failure_keeps_the_shorts(self):

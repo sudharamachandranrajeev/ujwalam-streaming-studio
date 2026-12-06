@@ -213,8 +213,8 @@ class MergeTests(unittest.TestCase):
         rows[30] = self.row(30.0)
         rows[31] = self.row(31.0)
         out = dp.merge_hits(rows, 2.5, split_by_signal=[rows[0]["detector"]])
-        sig = [(r["t"], r["tEnd"]) for r in out if r["signal"]]
-        self.assertEqual(sig, [(30.0, 31.0)])
+        spans = [(r["t"], r["tEnd"]) for r in out if r["signal"]]
+        self.assertEqual(spans, [(30.0, 31.0)])
         self.assertEqual(len(dp.merge_hits(rows, 2.5)), 1, "without the split: one whole-span instance")
 
     def test_signal_upgrade_clears_why(self):

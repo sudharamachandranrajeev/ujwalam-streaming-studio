@@ -139,7 +139,7 @@ class ClipperStyleTests(unittest.TestCase):
         self.assertEqual(lut, "style.cube")
         seen = {}
         real = self.cl._render_job
-        def fake(mk, encoder, wd, part, what):
+        def fake(mk, encoder, wd, part, what, progress=None):  # D502: render progress
             seen["argv"] = " ".join(mk(encoder))
             raise cc.ClipError("stop here")
         self.cl._render_job = fake
