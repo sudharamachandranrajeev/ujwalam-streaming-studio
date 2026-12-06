@@ -75,7 +75,7 @@ import { clipsFolder, EDIT_TYPES, guideOnly, lookInfo, lookOverrideProblems, mon
 import { cleanGameplayInfo } from './clean-gameplay.mjs';
 import { readBrakeState } from './stream-brake.mjs'; // D494: Settings > Clips shows the stream brake
 import { speedInfo } from './speed-stages.mjs'; // D462: Settings > Clips Processing speed
-import { NEXT_START, TASKS_CONFIG, TASK_CONTROLS, createTasks, currentClipTaskIds, loadTaskConfig, parseTaskConfig, readTaskFiles, writeTaskControl, writeTaskFile } from './tasks.mjs';
+import { NEXT_START, PRIORITIES, QUALITIES, TASKS_CONFIG, TASK_CONTROLS, createTasks, currentClipTaskIds, loadTaskConfig, parseTaskConfig, readTaskFiles, writeTaskControl, writeTaskFile } from './tasks.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../common/data-reload.mjs';
 import { READINESS_FLAG, createReadiness, diskFreeBytes, lastCiPass, listProcessNames, loadReadinessConfig, logOverride, planTargets, readinessSummary } from './readiness.mjs';
 import { STOP_TASKS_FILE, clipTools } from './record-clips.mjs';
@@ -1131,22 +1131,27 @@ export function createStudioServer(opts) {
     renameSync(path.join(dir, 'stop-tasks.json.tmp'), path.join(dir, STOP_TASKS_FILE));
     return json(res, 200, { ok: true });
   }
-  // D442: one task's control from the task manager: { id, op: stop | pause | resume | next, nextStart? (op next:
-  // run | ask | notify) }. Only a control the task offers (its controls list) is accepted; pause also needs pausable
+  // D442: one task's control from the task manager: { id, op: stop | pause | resume | next | priority | quality, nextStart? (op next:
+  // run | ask | notify), priority? (op priority: run-now | normal | background), quality? (op quality: fast | balanced | best, D496) }. Only a control the task offers (its controls list) is accepted; pause also needs pausable
   // (else 409 not-pausable with the task's plain reason). The launcher applies it on its next status tick
   // (<dataDir>/clips/control/<id>.json, atomic). 202: asked; the task list shows the result.
   function taskControl(res, body) {
     if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
-    if (!body || typeof body !== 'object' || Object.keys(body).some((k) => !['id', 'op', 'nextStart'].includes(k))) return json(res, 400, { error: 'bad-params' });
+    if (!body || typeof body !== 'object' || Object.keys(body).some((k) => !['id', 'op', 'nextStart', 'priority', 'quality'].includes(k))) return json(res, 400, { error: 'bad-params' });
     if (typeof body.id !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(body.id)) return json(res, 400, { error: 'bad-id' });
     if (!TASK_CONTROLS.includes(body.op)) return json(res, 400, { error: 'bad-op' });
     if (body.op === 'next' ? !NEXT_START.includes(body.nextStart) : body.nextStart !== undefined) return json(res, 400, { error: 'bad-next-start' });
+    // D496: a task's own priority and quality: the value goes with its op only
+    if (body.op === 'priority' ? !PRIORITIES.includes(body.priority) : body.priority !== undefined) return json(res, 400, { error: 'bad-priority' });
+    if (body.op === 'quality' ? !QUALITIES.includes(body.quality) : body.quality !== undefined) return json(res, 400, { error: 'bad-quality' });
     const t = tasks.list().find((x) => x.id === body.id);
     // Codex round 3: only a job the launcher has running or queued now (a row left from a gone job is not controllable)
     if (!t || !currentClipTaskIds(opts.dataDir).has(body.id)) return json(res, 404, { error: 'no-task' });
     if (body.op === 'pause' && !t.pausable) return json(res, 409, { error: 'not-pausable', reason: t.pauseReason ?? 'This task cannot be paused' });
-    if (!t.controls?.includes(body.op)) return json(res, 409, { error: 'not-offered', reason: `This task cannot ${body.op === 'next' ? 'change its next start' : body.op} now` });
-    writeTaskControl(opts.dataDir, body.id, { op: body.op, ...(body.op === 'next' ? { nextStart: body.nextStart } : {}), atMs: now() });
+    if (body.op === 'quality' && !t.controls?.includes('quality')) return json(res, 409, { error: 'not-offered', reason: t.qualityWhy ?? 'This task makes no video, so it has no quality to choose' });
+    if (!t.controls?.includes(body.op)) return json(res, 409, { error: 'not-offered', reason: `This task cannot ${body.op === 'next' ? 'change its next start' : body.op === 'priority' ? 'change its priority' : body.op === 'quality' ? 'change its quality' : body.op} now` });
+    writeTaskControl(opts.dataDir, body.id, { op: body.op, ...(body.op === 'next' ? { nextStart: body.nextStart } : {}), ...(body.op === 'priority' ? { priority: body.priority } : {}),
+      ...(body.op === 'quality' ? { quality: body.quality } : {}), atMs: now() });
     return json(res, 202, { ok: true, id: body.id, op: body.op });
   }
 

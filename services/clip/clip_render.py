@@ -21,13 +21,46 @@ from __future__ import annotations
 import os
 import re
 
-from clip_common import ClipError, FFMPEG_THREADS, host_running, run_tool
+from clip_common import ClipError, FFMPEG_THREADS, host_running, job_options, run_tool
 
-ENCODERS = {
+_BASE_ENCODERS = {
     "libopenh264": ["-c:v", "libopenh264", "-b:v", "8000k", "-maxrate", "10000k", "-g", "120"],
     "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "10000k",
                    "-maxrate", "14000k", "-bufsize", "20000k", "-g", "120", "-bf", "2"],
 }
+
+# D496: Fast / Balanced / Best quality per task. Balanced is the table above, unchanged. The other two change only the
+# encoder's own speed and size settings (NVENC preset and cq, or the bitrate); the picture format, frame rate and audio
+# stay the same.
+QUALITY_ENCODERS = {
+    "libopenh264": {"fast": ("5000k", "7000k"), "best": ("12000k", "15000k")},
+    "h264_nvenc": {"fast": ("p3", "25", "7000k", "10000k", "14000k"), "best": ("p7", "18", "14000k", "20000k", "28000k")},
+}
+
+
+def quality_args(name, quality):
+    """The encoder arguments of `name` at a quality (fast | balanced | best). Unknown = balanced (the table above)."""
+    base = list(_BASE_ENCODERS[name])
+    q = QUALITY_ENCODERS.get(name, {}).get(quality)
+    if q is None:
+        return base
+    if name == "libopenh264":
+        base[base.index("-b:v") + 1], base[base.index("-maxrate") + 1] = q
+    else:
+        for flag, val in zip(("-preset", "-cq", "-b:v", "-maxrate", "-bufsize"), q):
+            base[base.index(flag) + 1] = val
+    return base
+
+
+class _QualityEncoders(dict):
+    """ENCODERS[name] = the arguments at the running job's quality (its options file, clip_common.job_options), read at
+    every lookup: a change applies to the next clip or stage that is rendered, never to one already running."""
+
+    def __getitem__(self, name):
+        return quality_args(name, job_options().get("quality"))
+
+
+ENCODERS = _QualityEncoders(_BASE_ENCODERS)
 AUDIO = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
 
 

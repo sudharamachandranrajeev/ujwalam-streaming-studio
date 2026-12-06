@@ -175,6 +175,20 @@ def step_down(cfg, sid, steps=1):
     return cfg["stages"][max(floor, min(i, i - steps))]["id"]
 
 
+# Per-task priority (D496): Run now / Normal / Background. It changes the stage one job runs at, never any hold
+# (stream, battery, presentation, full-screen game): a job's priority never lifts it above the stream.
+PRIORITIES = ("run-now", "normal", "background")
+QUALITIES = ("fast", "balanced", "best")
+
+
+def apply_priority(cfg, sid, priority, fullscreen=False):
+    """The stage a job runs at after its own priority. Holds stay holds. Background: two stages slower (never Paused).
+    Run now only moves the job in the queue (record-clips.mjs); it never speeds the job up, so the stage stays as set."""
+    if sid in HOLDS or priority != "background":
+        return sid
+    return step_down(cfg, sid, 2)
+
+
 # ---------------------------------------------------------------- history and estimates
 
 def read_history(data_dir):
@@ -501,6 +515,22 @@ def eco_qos_pid(pid):
         return False
     try:
         return eco_qos(h)
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+
+
+def priority_class_pid(pid, idle):
+    """D496: Idle (a task set to Background) or Below normal (any other) for one process by pid; never higher than Below
+    normal, so a clip task never competes with the stream. -> True when taken."""
+    if os.name != "nt":
+        return False
+    from ctypes import wintypes  # noqa: PLC0415
+    k, h = _open(pid, 0x0200)
+    if not h:
+        return False
+    try:
+        k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        return bool(k.SetPriorityClass(wintypes.HANDLE(h), 0x40 if idle else 0x4000))
     finally:
         k.CloseHandle(wintypes.HANDLE(h))
 

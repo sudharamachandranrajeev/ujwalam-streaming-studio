@@ -7,7 +7,8 @@
 // plain words; one that was asked to pause says "Pausing at the next safe point…". Clicking a task opens its details:
 // stage, progress, current step, time spent and left, the parts running and the log tail (plain text, never rendered as
 // rich text). "Dock", or closing the own window, returns to the panel (TaskCenter.qml). A size column is left out: the status
-// snapshot carries no size per task. Never shown in the hidden test mode (studioUnseen): the probe reads the same state.
+// snapshot carries no size per task. D496: each running or waiting task also shows its own Priority (Run now, Normal,
+// Background) and Speed or quality (Fast, Balanced, Best quality) buttons (TaskPace.qml). Never shown in the hidden test mode (studioUnseen): the probe reads the same state.
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -154,7 +155,10 @@ Item {
             sortText: sortBox.text, stateText: stateBox.text, catText: catBox.text, sizeColumn: false,
             ids: shown.map(r => r.id), message: message, postsSent: postsSent, lastPost: lastPost, selected: selected,
             rows: shown.map(r => ({ id: r.id, state: r.state, category: r.category, stateText: stateText(r), buttons: buttonsOf(r),
-                                    busy: busyOf(r), note: pauseNote(r), nextStart: r.nextStart, question: r.question })),
+                                    busy: busyOf(r), note: pauseNote(r), nextStart: r.nextStart, question: r.question,
+                                    priority: taskCenter.chosen(r, "priority"), quality: taskCenter.chosen(r, "quality"), qualityOffered: r.controls.indexOf("quality") >= 0,
+                                    qualityWhy: r.qualityWhy, priorityNote: r.priorityNote, qualityNote: r.qualityNote,
+                                    paceShown: (r.state === "running" || r.state === "waiting") && r.controls.indexOf("priority") >= 0 })),
             detail: cur ? { id: cur.id, title: cur.title, fields: detailFields(cur), parts: cur.parts, log: cur.logTail, logPlain: logText.textFormat === Text.PlainText,
                             stage: cur.l.stage, count: cur.l.count, eta: cur.l.eta, fraction: cur.l.fraction } : null
         };
@@ -330,6 +334,12 @@ Item {
                                     color: Theme.c.text
                                     font.family: Theme.family
                                     font.pixelSize: Theme.ty.small
+                                }
+                                TaskPace { // D496: this task's own priority and speed or quality (only for a task that offers them)
+                                    objectName: "mgrPace"
+                                    row: row.r
+                                    taskCenter: win.taskCenter
+                                    idPrefix: "mgrPace"
                                 }
                                 Flow { // the buttons this job offers, nothing else; they wait for the list to change after a click
                                     visible: row.btns.length > 0

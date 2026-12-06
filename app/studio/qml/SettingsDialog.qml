@@ -194,6 +194,8 @@ Dialog {
             // speed stages (D462): the stage ids; absent = the data file's defaults (Balanced, Very quiet)
             speed: typeof c.speed === "string" ? c.speed : ((info.speed || {}).defaultStage || "balanced"),
             gamingSpeed: typeof c.gamingSpeed === "string" ? c.gamingSpeed : ((info.speed || {}).defaultGamingStage || "very-quiet"),
+            taskPriority: typeof c.taskPriority === "string" ? c.taskPriority : "normal", // D496: what a new task starts with
+            taskQuality: typeof c.taskQuality === "string" ? c.taskQuality : "balanced",
             hadGate: c.matchGate !== undefined,
             top3: gate.top3 !== undefined ? gate.top3 === true : true,
             killsN: kills > 0 ? kills : -1,
@@ -321,7 +323,7 @@ Dialog {
     function transMsNow(d) { return kindRange(d.transKind) ? d.transMs : 0 }
     function isDirty() {
         const d = draft, s = start;
-        for (const k of ["recording", "live", "recordLive", "cleanGameplay", "cleanPause", "goEasy", "speed", "gamingSpeed", "top3", "theme", "effects", "motion", "snap", "transKind"])
+        for (const k of ["recording", "live", "recordLive", "cleanGameplay", "cleanPause", "goEasy", "speed", "gamingSpeed", "taskPriority", "taskQuality", "top3", "theme", "effects", "motion", "snap", "transKind"])
             if (d[k] !== s[k]) return true;
         if ((d.killsOn ? d.kills : -1) !== s.killsN) return true;
         if (!same(d.reel, s.reel) || !same(d.hooks, s.hooks) || !same(d.look, s.look) || !same(d.reelStyles, s.reelStyles) || !same(d.montageMusic, s.montageMusic) || !same(d.realismLooks, s.realismLooks) || !same(d.slowMotion, s.slowMotion)) return true;
@@ -342,6 +344,8 @@ Dialog {
         if (s.hadGoEasy || d.goEasy !== s.goEasy) clips.goEasy = d.goEasy;
         if (d.speed !== s.speed) clips.speed = d.speed; // speed stages (D462; an old goEasy:false reads as Very fast)
         if (d.gamingSpeed !== s.gamingSpeed) clips.gamingSpeed = d.gamingSpeed;
+        if (d.taskPriority !== s.taskPriority) clips.taskPriority = d.taskPriority; // D496
+        if (d.taskQuality !== s.taskQuality) clips.taskQuality = d.taskQuality;
         const reel = {};
         for (const id in d.reel) if (!same(d.reel[id], s.reel[id])) reel[id] = { minSec: d.reel[id].lo, maxSec: d.reel[id].hi };
         if (Object.keys(reel).length) clips.reelLengths = reel;

@@ -4686,3 +4686,39 @@ Evidence: `docs/evidence/2026-12-06-live-wiring-and-brake.md`.
   the QML on screen; the V scene pages' safe zone on screen; corner cards against `lfx-voice`, `lfx-fountain` and
   `lfx-arcs` (they can share screen area; not measured). Flash rates: all 9 looks measured at 30 fps (342 runs on H
   and V, worst 0.5 flashes/s, 0 over the limit; review fix).
+
+## D496 — Creation opens on a make-something menu; each render task has its own priority and quality (2026-12-06)
+
+User (2026-12-06): the Creation page had become a render progress viewer, and each render task's speed should be
+changeable from the task itself. Plan: `docs/plan/2026-12-06-creation-menu-and-task-speed.md`.
+
+- **Menu.** Creation opens on big cards in this order: New reel, New BeatDrop (flag `beatdrop`), New long video, New snap,
+  then Clip settings, Open clips folder and Review reads (flag `learning-review`, only with reads to confirm). Each card
+  opens the flow that already exists: New reel and New long video open the recording picker, New BeatDrop its dialog,
+  New snap switches to Socials (snaps are made from kills, D492; their styles live there). There is no separate
+  long-video or snap starter; those two cards are the nearest existing entry points and their text says so.
+- **Jobs off the page.** The job list is gone from Creation. A "Queue (N)" button (N = running plus waiting) opens the
+  existing task panel (FloatSurface). The inline `TaskView` is removed from the page.
+- **Per task.** `priority` (Run now, Normal, Background) and `quality` (Fast, Balanced, Best quality) through
+  `POST ui/api/tasks/control` (ops `priority`, `quality`), in the same request files the launcher already applies.
+  Defaults: `clips.taskPriority` (normal or background) and `clips.taskQuality` in Settings > Clips. A change on one
+  task never changes the defaults or another task. A task that makes no video (a learning pass) shows quality disabled
+  with a plain reason; the server answers 409 `not-offered` with it.
+- **Priority.** Run now only moves a waiting job to the front, behind the running one; it never stops a job. Normal is
+  the chosen processing speed stage (D462). Background steps the stage down two and sets the idle process class on the
+  job's processes (a Background child also starts Idle). Run now changes only the order of the line: the stage stays at
+  the Settings value (review fix; it no longer steps up, so a local recording is never competed with). The process class is
+  never above Below normal, so a job's priority never lifts it above the stream. A priority change on a running job reaches
+  its process class at once and its pacing within one poll. Signals that cannot be read count as a full screen game.
+- **Quality.** Fast, Balanced (today's settings, unchanged) and Best quality change the encoder preset and bitrate in
+  `clip_render.ENCODERS`. On a running reel or review job a change applies from the next clip; BeatDrop and the long
+  video read the settings once at their start, so a change on a running one is for the next job. The task row says which.
+- **Options file.** A failed write (EPERM while the clipper reads) or rename is retried every tick, the .tmp file is
+  removed, the clipper always gets the file name and keeps its last good value, and the task says "Applying..." until
+  the file is written.
+- **Files.** `services/studio-ui/{record-clips,tasks,server,user-settings}.mjs`, `services/clip/{speed_stages,clip_common,clip_render}.py`
+  (options file `job-options-<id>.json`, env `UJWALAM_JOB_OPTIONS`),
+  `app/studio/qml/{CreationPage,TaskPace,TaskCenter,TaskView,SettingsClips,SettingsDialog}.qml`.
+- Evidence: `docs/evidence/2026-12-06-creation-menu-task-speed.md`.
+- UNVERIFIED: the QML on screen; a real clip render at Fast and Best quality (sizes, times); the process class of a real
+  ffmpeg child after a live change; whether Best quality fits the encode budget on the 6 GB laptop.
