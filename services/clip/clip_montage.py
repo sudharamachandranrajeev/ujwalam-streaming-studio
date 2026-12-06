@@ -524,7 +524,11 @@ def _smooth_splice(i, p, sm, k):
     if sm.get("tail"):
         lines.append(f"{heads.pop(0)}trim=start_frame={int(sm['n1'])},setpts=PTS-STARTPTS[vsc{i}]")
         segs.append(f"[vsc{i}]")
-    lines.append("".join(segs) + f"concat=n={len(segs)}:v=1:a=0,setpts=PTS-STARTPTS{_frames_video(p)}[v{i}]")
+    # 2026-12-06 (every montage with a smooth span failed): concat hands out time base 1/1000000, every other piece's
+    # chain ends at 1/60 (fps=60), and xfade (the montage's joins) refuses inputs whose time bases differ ("First input
+    # link main timebase (1/1000000) do not match ..."): the graph never started and ffmpeg wrote nothing. settb puts
+    # the spliced piece back on 1/60 (each frame keeps its slot: its time stamps are whole 1/60 s steps).
+    lines.append("".join(segs) + f"concat=n={len(segs)}:v=1:a=0,settb=1/60,setpts=PTS-STARTPTS{_frames_video(p)}[v{i}]")
     return lines
 
 

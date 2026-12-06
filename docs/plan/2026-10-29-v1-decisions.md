@@ -4852,3 +4852,32 @@ small. Evidence: `docs/evidence/2026-12-06-get-3d-snaps.md`.
     "Paused at 100 %".
   - `tools/snap-elements.mjs` finds the downloaded copy through `--data-dir` or UJWALAM_DATA_ROOT.
 - UNVERIFIED: the real 406 MB download and unpack of the Blender zip (not run: needs the user's yes).
+
+## D500 — Kill montage: smooth slow motion renders with crossfades; reels resume; progress counts reels (2026-12-06)
+
+User 2026-12-06: "this task is stuck - fix it now" (a review job's kill montage step showed "how much is left is not
+known" for hours). Evidence: `docs/evidence/2026-12-06-montage-render-fix.md`.
+
+- **Root cause.** Every montage reel with a smooth slow-motion span (D476) failed on NVENC, again on the CPU, and only
+  the third render with frames repeated worked. `clip_montage._smooth_splice` joins the piece's frames and the smooth
+  file with `concat`, which hands out time base 1/1000000; every other piece ends at `fps=60` (1/60). The montage's
+  joins are `xfade`, which refuses inputs with different time bases ("First input link main timebase (1/1000000) do not
+  match the corresponding second input link xfade timebase (1/60)"), so the graph never started and ffmpeg ended with
+  "Nothing was written into output file, because at least one of its streams received no packets". Hard-cut reels and
+  the D476 test (one piece, no audio, no joins) never hit it. Fix: `settb=1/60` after that concat (each frame keeps its
+  slot). Each reel now costs the pre-pass plus one render, not the pre-pass plus three.
+- **No run-level "smooth failed" memory.** With the root cause fixed, the failure class is gone; remembering failures
+  for the run would only hide a new one. A pre-pass that runs past `timeoutSec` (600 s) still costs at most that per
+  span and falls back for that span only (unchanged).
+- **Resume.** `cmd_montage` keys each reel (`clipper._reel_key`: its plan, the settings without the look history, its
+  type's limits, the montage config, the learned mix, encoder, frame, speech model files, the V recording's identity,
+  the tool version) and writes the D442 `done-row.json` after the reel's file. A restarted or resumed job keeps a reel
+  whose marker matches the key and whose file is unchanged, with its stored row (look, music, title decisions); a
+  changed plan, setting or source renders it again. `--resume` (D411) still works as before.
+- **Progress and pause.** One `ujwalam-progress` line per reel (stage montage, done = reels finished, total = reels
+  planned, note "reel 3 of 9 done", no names); `montage` is a safe point stage (after the reel's marker), so a pause
+  can end the job between reels. Studio: STAGE_TEXT montage is unit `reel`, measured, so the panel shows "3 of 9" and
+  the stall warning counts its silence (3 min, `data/studio/tasks.json`; one long reel can pass that and show the
+  warning while it still works). A BeatDrop job's montage (one reel, in one piece) stays unmeasured.
+- UNVERIFIED: a real review job on the user's recordings with NVENC (not run: the user's studio and job are running
+  from the installed app; the running job keeps the old code until it is started again).

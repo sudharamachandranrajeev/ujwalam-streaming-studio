@@ -74,6 +74,51 @@ class ClipRowResume(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(wd, clipper.DONE_ROW)), "the marker goes before a re-render")
 
 
+class MontageReelResume(unittest.TestCase):
+    """2026-12-06: a restarted review job made every finished kill montage again (montage-v.mp4 complete from the
+    earlier run). A reel with the same plan and inputs is kept; a changed plan, setting or V recording is not."""
+    PLAN = {"pieces": [{"start": 10.0, "end": 14.0, "kills": 1}, {"start": 20.0, "end": 23.5, "kills": 2}],
+            "seconds": 7.5, "score": 3.0, "hook": {"on": False}}
+    EX = {"hooks": {"montage": False}, "look": {"mode": "random", "history": ["a"]}}
+
+    def _key(self, v, plan=None, ex=None, cfg=None):
+        return clipper._reel_key("M01", plan or self.PLAN, "h264_nvenc", {"width": 1080, "height": 1920}, ex or self.EX,
+                                 {"minSec": 20, "maxSec": 60}, cfg or {"preSec": 3}, None, {"model": None},
+                                 clipper._file_identity(v))
+
+    def test_same_plan_kept_changed_plan_or_source_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            v = os.path.join(d, "v.mkv")
+            _write(v, b"recording")
+            k0 = self._key(v)
+            self.assertEqual(k0, self._key(v), "the same reel, the same key")
+            self.assertEqual(k0, self._key(v, ex=dict(self.EX, look={"mode": "random", "history": ["a", "b"]})),
+                             "the look history (rendering changes it) is not part of the key")
+            moved = dict(self.PLAN, pieces=[dict(self.PLAN["pieces"][0], end=15.0), self.PLAN["pieces"][1]])
+            self.assertNotEqual(k0, self._key(v, plan=moved), "a changed plan renders the reel again")
+            self.assertNotEqual(k0, self._key(v, ex=dict(self.EX, hooks={"montage": True})), "a changed setting")
+            self.assertNotEqual(k0, self._key(v, cfg={"preSec": 4}), "a changed montage config")
+            wd = os.path.join(d, "M01")
+            os.makedirs(wd)
+            row = {"id": "M01", "files": [{"layout": "montage-v", "file": "montage-v.mp4"}], "errors": [],
+                   "music": None}
+            _write(os.path.join(wd, "montage-v.mp4"), b"reel")
+            self.assertTrue(clipper._save_done_row(wd, k0, row))
+            self.assertEqual(clipper._done_row(wd, k0), dict(row, resumed=True), "a restarted job keeps the reel")
+            self.assertIsNone(clipper._done_row(wd, self._key(v, plan=moved)), "never a stale reel for a new plan")
+            _write(v, b"recording-replaced")
+            self.assertIsNone(clipper._done_row(wd, self._key(v)), "the V recording was replaced")
+
+    def test_montage_is_a_safe_point_stage(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            clip_common.safepoint_line("montage", 2)
+            clip_common.progress_line("montage", 3, 9, "reel 3 of 9 done")
+        self.assertEqual(err.getvalue().splitlines(), [
+            'ujwalam-safepoint {"stage":"montage","done":2}',
+            'ujwalam-progress {"stage":"montage","done":3,"total":9,"note":"reel 3 of 9 done"}'])
+
+
 class LongPartResume(unittest.TestCase):
     def test_key_holds_recording_identity_and_song_content_not_its_path(self):  # finding 5
         with tempfile.TemporaryDirectory() as d:

@@ -313,7 +313,7 @@ export function stallOf(t, now, stallAfterMs) {
   const ref = t.progressAt ?? t.activeAt ?? t.startedAt;
   if (!Number.isFinite(ref)) return { silentMs: null, stalled: false };
   const silentMs = Math.max(0, now - ref);
-  // A stage that reports no progress while it works (measured: false: publish, montage) is never called stuck.
+  // A stage that reports no progress while it works (measured: false: publish, a BeatDrop montage) is never called stuck.
   return { silentMs, stalled: t.measured !== false && Number.isFinite(stallAfterMs) && silentMs >= stallAfterMs };
 }
 

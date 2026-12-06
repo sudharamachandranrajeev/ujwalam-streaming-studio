@@ -1874,6 +1874,17 @@ def _resume_row(a, wd, cid, old_rows):
     return dict(kept, resumed=True)
 
 
+def _reel_key(cid, plan, encoder, frame, ex, limits, cfg, mix, cap_assets, v_ident):
+    """2026-12-06 (a restarted review job made every finished kill montage again): the D442 resume key of one reel of
+    cmd_montage. This reel's plan (its pieces, hook, part) and the stable inputs of its render: the settings without the
+    look history (_stable_extras), its type's length limits, the montage config, the learned mix, encoder, frame, the
+    speech model's files, the V recording's identity (path, size, mtime) and the tool version (_row_key). A reel whose
+    marker (done-row.json, _done_row) matches the key and whose file is still the one the marker was written for is
+    kept with its stored row (its look, music and title decisions); a changed plan, setting or file renders it again."""
+    return _row_key({"id": cid, "plan": plan}, None, encoder, frame, None,
+                    [_stable_extras(ex), limits, cfg, mix, cap_assets], None, {"v": v_ident})
+
+
 def _file_stamp(path):
     """Size and mtime (ns) of a finished reel file, stored in its row: the row belongs to exactly that file."""
     try:
@@ -2324,15 +2335,27 @@ def cmd_montage(a):
                            "impactPlayReels": len(impacts)},
         })
 
-    for cid, m in jobs:
+    # 2026-12-06 (a review job's kill montage showed no progress for hours): one progress line per reel, done of planned
+    progress_line("montage", 0, len(jobs), f"{len(jobs)} reel(s) planned")
+    v_ident = _file_identity(vrec)
+    for n_job, (cid, m) in enumerate(jobs, 1):
         wd = os.path.join(out, "clips", cid)
         os.makedirs(wd, exist_ok=True)
         typ = KIND_TYPE[cid[:1]]
         done =os.path.join(wd, "montage-v.mp4")
+        # 2026-12-06 (a restarted review job made every finished reel again): D442 resume for reels (_reel_key)
+        rkey = _reel_key(cid, m, encoder, frame, ex, lim[typ], cfg, mix, _caption_assets(ex.get("opts"), a), v_ident)
         kept = _resume_row(a, wd, cid, old_rows)
+        if kept is None:
+            kept = _done_row(wd, rkey)
+            if kept is not None:
+                print(f"montage {cid}: kept from the earlier run")
         if kept is not None:
             rows.append(kept)
+            progress_line("montage", n_job, len(jobs), f"reel {n_job} of {len(jobs)} kept")
+            safepoint_line("montage", n_job)
             continue
+        _drop_done_row(wd)  # the marker goes before any file of this reel is made again
         src_pieces = m["pieces"]
         tdoc, cinfo = _caption_reel(ffmpeg, vrec, m["pieces"], frame, wd, ex, m["seconds"])
         exr = lmix.reel_choices(ex, mix, cid, vrec)  # RP5: this reel's transition/title/music (ex as is without a mix)
@@ -2423,6 +2446,10 @@ def cmd_montage(a):
         # Codex verify (D411): each reel's row is saved (temp + rename) as soon as the reel is done, with the stored rows
         # of the reels not reached yet, so a stopped run never leaves a finished reel without its decisions
         _write_render(rows + [x for x in old_rows if x.get("id") not in {y["id"] for y in rows}])
+        saved = not errors and _save_done_row(wd, rkey, rows[-1])  # 2026-12-06: the reel's resume marker, after its file
+        progress_line("montage", n_job, len(jobs), f"reel {n_job} of {len(jobs)} {'failed' if errors else 'done'}")
+        if saved:
+            safepoint_line("montage", n_job)
     _write_render(rows)
     _footage_record(a, "montage", out, {"recording": os.path.basename(a.recording), "clips": rows}, "montage",
                     wall0=fl.wall_start(a.recording, getattr(a, "record_start", None)))  # 6h D1 (D466)
