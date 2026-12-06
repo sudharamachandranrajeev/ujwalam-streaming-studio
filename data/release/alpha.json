@@ -3,7 +3,7 @@
   "product": "ujwalam",
   "base": "0.1.0",
   "channel": "alpha",
-  "current": 65,
+  "current": 66,
   "nodeMin": "22.13.0",
   "obsRuntime": {
     "version": "32.1.2",
@@ -12,6 +12,7 @@
     "note": "The vendored runtime folder is named for 32.1.2 and the host build links against the obs-studio checkout at that tag; the runtime binaries were not rebuilt from source here."
   },
   "builds": [
+    { "n": 66, "date": "2026-12-06", "version": "1.0.9", "changelog": "CHANGELOG-1.0.md", "title": "Storage optimiser, one speed control, job safety, live game effects, mascots, kill sounds" },
     { "n": 65, "date": "2026-12-06", "version": "1.0.8", "changelog": "CHANGELOG-1.0.md", "title": "Camera looks, game effects, mission theme, safety brake, Creation menu" },
     { "n": 64, "date": "2026-12-05", "version": "1.0.7", "changelog": "CHANGELOG-1.0.md", "title": "Stream presets with checks, camera pops on voice and chat, lighter streaming" },
     { "n": 63, "date": "2026-12-05", "version": "1.0.6", "changelog": "CHANGELOG-1.0.md", "title": "Recording and stream starts right after a stop: no crash, no silent output" },

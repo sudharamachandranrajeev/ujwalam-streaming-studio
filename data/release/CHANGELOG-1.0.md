@@ -2,6 +2,25 @@
 
 The changes in release 1.0.
 
+## 1.0.9 — 2026-12-06
+
+### Clip jobs, speed and storage
+
+- **One speed control everywhere:** Settings > Clips, the task panel and the task manager now share one 4-level speed picker (Paused, Gentle, Balanced, Fast; Full automatically when you are away, Gentle automatically while a game is full screen). Changing it applies right away to running jobs.
+- **Video quality in Settings > Clips:** Pick Standard, High or Best quality once in Settings. Waiting tasks have a single "Do this next" button to move a job to the front of the queue without stopping the one running.
+- **Clip jobs never look stuck and recover by themselves:** Measured progress on every step (moment finder, each reel, BeatDrop, long video parts and publish), automatic safe-path recovery if a step stalls, failure memory so a repeated bug does not loop forever, and calm task wording ("Taking longer than usual").
+- **Smooth montage slow motion and resume:** Fixed the mixed time-base error that caused smooth slow-motion montages to fail and fall back; finished reels are remembered across restarts.
+- **Storage optimiser and recordings cleanup:** Settings > Storage shows why each kept recording is still on disk, automatically retries failed long videos safely, keeps separate logs per step, and tidies processed replay saves off air.
+- **Instagram package protection:** Fixed storage cleanup mistakenly treating keyed Instagram queue files as empty and added a safe repackage check.
+- **Get 3D snaps:** One-click optional Blender download in Settings > Posting & growth (checked against a pinned SHA-256) so Setup stays small.
+
+### Live game effects, mascots and kill sounds
+
+- **Gameplay Live FX (waves 3–5):** 17 new live effects reacting to kills, streaks, deaths, revenges, matches and MVP (kill slam, spark hitmarker, medal mirror, flame meter, streak ring, heat glow, session stats chip, death scrim, revenge plate, death counter + chat F, victory/defeat wipe, post-match card, MVP crown, win/loss ribbon, reactive border, ember atmosphere, lock-on + victory gold), plus read-only chat prediction (`!win`/`!loss`) and kill bounty (`!bounty`), and Search & Destroy clutch mode (off by default until tested on real S&D footage). All flash-checked at 0 flashes/s.
+- **Mission SITREP:** Short military radio-style lines on game moments, shown in the Mission corner and spoken over Speaker.bot.
+- **Bundled CC0 kill sounds:** 17 built-in CC0 Kenney sound effects wired to the live kill stinger (H canvas only so sound never doubles), with custom `.ogg`/`.wav`/`.mp3` overrides in `data/sounds/kill-sounds/` and in-app help.
+- **Stream mascots:** Three original mascots (VEIN, ASHFANG, JADEWARD) with local-only 3D video loops, filtered chat greetings (never echoing viewer text), game reactions, per-match or 5-minute rotation, and Speaker.bot voices.
+
 ## 1.0.8 — 2026-12-06
 
 ### Camera pops
