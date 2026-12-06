@@ -123,7 +123,8 @@ test('a valid level reaches the rule: held at or above spikeLevel for holdMs it 
   const before = (await statsOnly(mark)).campop;
   send({ op: 'mic', level: 0 });               // quiet
   send({ op: 'mic', level: spikeLevel });      // loud: hold starts
-  await sleep(holdMs + 60);
+  for (let ms = 50; ms < holdMs + 60; ms += 50) { await sleep(50); send({ op: 'mic', level: spikeLevel }); } // the host's 50 ms meter rate
+  await sleep(50);
   send({ op: 'mic', level: 1 });               // still loud after holdMs: voice-spike trigger
   await sleep(50);
   const pops = popLines.length;

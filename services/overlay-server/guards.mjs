@@ -148,6 +148,7 @@ function validateCamPopVoice(r, bad) {
   if (typeof v.enabled !== 'boolean') bad('rules.campop.voice.enabled must be boolean');
   if (!num(v.spikeLevel, 0, 1) || v.spikeLevel === 0) bad('rules.campop.voice.spikeLevel must be a linear level above 0, at most 1');
   if (!num(v.holdMs, 0, 60_000)) bad('rules.campop.voice.holdMs must be 0..60000');
+  if (v.gapMs !== undefined && !num(v.gapMs, 0, 2000)) bad('rules.campop.voice.gapMs must be 0..2000');
   const a = v.audioSource;
   if (a === undefined || a === null) return;
   if (!isObj(a)) { bad('rules.campop.voice.audioSource must be an object or null'); return; }

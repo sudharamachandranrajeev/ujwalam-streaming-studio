@@ -218,7 +218,7 @@ export function createOverlayServer(opts) {
       camPopFire = fire;
       const m = guards.config.rules.campop.motion;
       if (m) camPopMotion = { fromScale: m.fromScale, steps: m.steps, inMs: m.inMs, outMs: m.outMs };
-      rule = createCamPopRule({ config: guards.config.rules.campop, fire, now: opts.now, enabled: (k) => camPopOn() && flagOn(CAMPOP_FLAGS[k]), spikeLevel: () => camPopInfo.spikeLevel });
+      rule = createCamPopRule({ config: guards.config.rules.campop, fire, now: opts.now, enabled: (k) => camPopOn() && flagOn(CAMPOP_FLAGS[k]), spikeLevel: () => camPopInfo.spikeLevel, log: opts.log });
     }
   }
   // Cam-Pop Frame page (D487): /_ujwalam/campop.json?canvas=h|v -> { on, rect: [x, y, w, h] | null, canvas: [w, h] | null,

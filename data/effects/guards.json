@@ -371,7 +371,10 @@
       "chatMessage": { "enabled": true, "source": "legacy/tools/cam-pop.json:5-8, cam-pop.mjs:224", "status": "legacy" },
       "chatBurst": { "messages": 5, "windowSec": 10, "source": "legacy/tools/cam-pop.json:9-12, cam-pop.mjs:225-231", "status": "legacy" },
       "voice": {
-        "enabled": true, "spikeLevel": 0.12, "holdMs": 150, "source": "legacy/tools/cam-pop.json:13-19, cam-pop.mjs:243-250 (level scale of the legacy mic reader; the host mic meter must use the same scale)", "status": "legacy",
+        "enabled": true, "spikeLevel": 0.12, "holdMs": 150,
+        "gapMs": 200, "gapStatus": "unverified",
+        "gapSource": "User 2026-12-06: 'cam turns on only at sometimes'. holdMs counted only an unbroken run of loud 50 ms meter readings, so one quiet reading between syllables restarted it. Now a dip under the threshold of at most gapMs between loud readings keeps the count (pauses between syllables are about 50-200 ms). Own value, UNVERIFIED until the per-minute voice counts in the overlay log are read after a real stream",
+        "source": "legacy/tools/cam-pop.json:13-19, cam-pop.mjs:243-250 (level scale of the legacy mic reader; the host mic meter must use the same scale)", "status": "legacy",
         "audioSource": {
           "id": "aud-mic",
           "source": "project audio source id of the mic in the Alpha project (services/studio-ui/alpha.mjs, audio sources: aud-mic is the mic device, aud-game the game capture). The host sends this source's meter peak to the rule every 50 ms",

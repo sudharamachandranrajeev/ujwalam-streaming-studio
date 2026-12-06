@@ -407,18 +407,45 @@ describe('cam-pop rule against the legacy capture', () => {
     assert.equal(s.byEffect.campop.allowed, 3);
   });
 
-  test('voice: a level at or above 0.12 for 150 ms fires once; a dip resets the hold', () => {
+  test('voice: a level at or above 0.12 for 150 ms fires once; a short dip keeps the count, a long quiet resets it', () => {
     const r = rig();
     const fired = [];
     const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok: true }; }, now: () => r.t });
     for (const [dt, lvl] of [[0, 0.05], [50, 0.13], [50, 0.2], [50, 0.2], [50, 0.2]]) { r.adv(dt); rule.onMicLevel(lvl); }
     assert.deepEqual(fired, ['campop-voice-spike'], 'fires at 150 ms above the threshold');
     fired.length = 0;
-    for (const [dt, lvl] of [[100, 0.13], [50, 0.13], [50, 0.05], [50, 0.13], [50, 0.13]]) { r.adv(dt); rule.onMicLevel(lvl); }
-    assert.deepEqual(fired, [], 'a dip below the level resets the timer');
+    // user 2026-12-06 ("cam turns on only at sometimes"): one quiet 50 ms reading between syllables no longer restarts it
+    for (const [dt, lvl] of [[100, 0.13], [50, 0.13], [50, 0.05], [50, 0.13]]) { r.adv(dt); rule.onMicLevel(lvl); }
+    assert.deepEqual(fired, ['campop-voice-spike'], 'a dip of one reading (under gapMs 200) keeps the count');
+    fired.length = 0;
+    // quiet for longer than gapMs between loud readings: a new count
+    for (const [dt, lvl] of [[1000, 0.13], [50, 0.13], [50, 0.05], [50, 0.05], [50, 0.05], [50, 0.05], [50, 0.05], [50, 0.13], [50, 0.13]]) { r.adv(dt); rule.onMicLevel(lvl); }
+    assert.deepEqual(fired, [], 'quiet for 300 ms resets the count');
     rule.onMicLevel(0.11);
     r.adv(500); rule.onMicLevel(0.119);
     assert.deepEqual(fired, []);
+    const s = rule.stats();
+    assert.equal(s.voice.triggers, 2);
+    assert.equal(s.voice.admitted, 2);
+  });
+
+  test('voice: refusals are counted by reason and logged once a minute, numbers only', () => {
+    const r = rig();
+    const lines = [];
+    let tick = null;
+    let answer = { ok: false, reason: 'max-up' };
+    const rule = createCamPopRule({ config: r.config.rules.campop, fire: () => answer, now: () => r.t, log: (l) => lines.push(l),
+      setInterval: (fn, ms) => { if (ms === 60_000) tick = fn; return { unref() {} }; }, clearInterval: () => {}, enabled: (k) => k === 'voice' });
+    rule.start();
+    const speak = () => { for (let i = 0; i < 4; i++) { r.adv(50); rule.onMicLevel(0.3); } r.adv(1000); rule.onMicLevel(0); };
+    speak(); answer = { ok: false, reason: 'rest' }; speak(); answer = { ok: true }; speak();
+    assert.deepEqual(rule.stats().refusedBy, { 'max-up': 1, rest: 1 });
+    tick();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /voice triggers 3 \(popped 1, kept up 0, refused 2\)/);
+    assert.match(lines[0], /refused: max-up 1, rest 1/);
+    tick();
+    assert.equal(lines.length, 1, 'nothing new: no line');
   });
 
   test('random: fires with chance 1/meanMin per check (seeded RNG decides), not otherwise', () => {

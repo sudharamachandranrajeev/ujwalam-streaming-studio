@@ -37,7 +37,7 @@ export const TRIGGER_KINDS = Object.freeze(['voice', 'chatMessage', 'chatBurst',
 export const BIG_KINDS = Object.freeze(['spotlight', 'takeover']);
 export const BIG_MARGIN_MS = 250;
 
-export function createCamPopRule({ config, fire, now = Date.now, rng = Math.random, setInterval: si = setInterval, clearInterval: ci = clearInterval, enabled = () => true, spikeLevel = () => null }) {
+export function createCamPopRule({ config, fire, now = Date.now, rng = Math.random, setInterval: si = setInterval, clearInterval: ci = clearInterval, enabled = () => true, spikeLevel = () => null, log = null, statsEveryMs = 60_000 }) {
   if (typeof fire !== 'function') throw new TypeError('fire must be a function');
   let c = config;
   const chatTimes = [];
@@ -45,8 +45,16 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
   let lastBigAt = -Infinity;
   let lastFreezeAt = -Infinity;
   let loudSince = 0;
+  let lastLoudAt = 0;
   let timer = null;
   const counts = { triggers: 0, admitted: 0, extended: 0, refused: 0, gap: 0, big: 0, freeze: 0 };
+  // Voice evidence (user 2026-12-06: "cam turns on only at sometimes"): mic readings at or above the threshold, voice
+  // triggers and what became of them, and every refusal by its reason (max-up, rest, busy, budget, region...).
+  const voice = { loudReadings: 0, triggers: 0, admitted: 0, extended: 0, refused: 0 };
+  const refusedBy = {};
+  let logged = { voice: {}, refusedBy: {}, admitted: 0 };
+  let started = false;
+  let statsTimer = null;
   const on = (kind) => { try { return enabled(kind) === true; } catch { return false; } };
   const level = () => {
     let v = null;
@@ -75,8 +83,16 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
     if ((t - lastPopAt) / 1000 < c.minGapSec) { counts.gap++; return false; }
     const r = fire({ name: c.effect, source: `campop-${reason}` });
     const ok = r?.ok === true || r?.allow === true;
-    if (ok && r?.extended === true) counts.extended++;
-    else if (ok) { lastPopAt = t; counts.admitted++; } else counts.refused++;
+    const isVoice = reason === 'voice-spike';
+    if (isVoice) voice.triggers++;
+    if (ok && r?.extended === true) { counts.extended++; if (isVoice) voice.extended++; }
+    else if (ok) { lastPopAt = t; counts.admitted++; if (isVoice) voice.admitted++; }
+    else {
+      counts.refused++;
+      if (isVoice) voice.refused++;
+      const why = typeof r?.reason === 'string' && /^[a-z-]{1,24}$/.test(r.reason) ? r.reason : 'other';
+      refusedBy[why] = (refusedBy[why] ?? 0) + 1;
+    }
     return ok;
   }
 
@@ -105,24 +121,47 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
       if (ready && (big || maybePop('freeze-kill'))) { lastFreezeAt = t; counts.freeze++; }
     },
     /** One mic level reading (0..1). Call at the meter rate (legacy polled every 50 ms). */
+    // Talking is loud for holdMs in total, with dips under the threshold of at most gapMs between loud readings (the
+    // quiet between syllables and words). Before (until 2026-12-06) one quiet 50 ms reading restarted the count, so
+    // normal speech rarely stayed loud for 4 readings in a row and the camera popped only now and then.
     onMicLevel(lv) {
-      if (!c.voice.enabled || !on('voice')) { loudSince = 0; return; }
+      if (!c.voice.enabled || !on('voice')) { loudSince = 0; lastLoudAt = 0; return; }
+      const t = now();
+      const gap = Number.isFinite(c.voice.gapMs) && c.voice.gapMs > 0 ? c.voice.gapMs : 0;
       if (lv >= level()) {
-        const t = now();
-        loudSince ||= t;
-        if (t - loudSince >= c.voice.holdMs) { loudSince = 0; maybePop('voice-spike'); }
-      } else loudSince = 0;
+        voice.loudReadings++;
+        if (!loudSince || t - lastLoudAt > gap) loudSince = t;
+        lastLoudAt = t;
+        if (t - loudSince >= c.voice.holdMs) { loudSince = 0; lastLoudAt = 0; maybePop('voice-spike'); }
+      } else if (loudSince && t - lastLoudAt > gap) { loudSince = 0; lastLoudAt = 0; }
     },
     /** One random check (legacy: once a minute). */
     tickRandom() {
       if (c.random.enabled && on('random') && rng() < 1 / c.random.meanMin) maybePop('random');
     },
-    start() { if (!timer && c.random.enabled) { timer = si(() => this.tickRandom(), c.random.checkEveryMs); timer.unref?.(); } },
-    stop() { if (timer) ci(timer); timer = null; },
-    stats: () => ({ ...counts, spikeLevel: level() }),
+    start() {
+      started = true;
+      if (!timer && c.random.enabled) { timer = si(() => this.tickRandom(), c.random.checkEveryMs); timer.unref?.(); }
+      if (!statsTimer && typeof log === 'function' && statsEveryMs > 0) { statsTimer = si(() => this.logStats(), statsEveryMs); statsTimer.unref?.(); }
+    },
+    stop() { started = false; if (timer) ci(timer); timer = null; if (statsTimer) ci(statsTimer); statsTimer = null; },
+    stats: () => ({ ...counts, spikeLevel: level(), voice: { ...voice }, refusedBy: { ...refusedBy } }),
+    /** One log line with what changed since the last one (numbers only; nothing when nothing happened). */
+    logStats() {
+      const d = (k) => voice[k] - (logged.voice[k] ?? 0);
+      const why = Object.entries(refusedBy).map(([k, n]) => [k, n - (logged.refusedBy[k] ?? 0)]).filter(([, n]) => n > 0);
+      const pops = counts.admitted - logged.admitted;
+      if (d('loudReadings') === 0 && d('triggers') === 0 && pops === 0 && why.length === 0) return;
+      try {
+        log(`campop: last ${Math.round(statsEveryMs / 1000)} s: voice loud readings ${d('loudReadings')} (threshold ${level()}), voice triggers ${d('triggers')}`
+          + ` (popped ${d('admitted')}, kept up ${d('extended')}, refused ${d('refused')}); all pops ${pops}`
+          + (why.length ? `; refused: ${why.map(([k, n]) => `${k} ${n}`).join(', ')}` : ''));
+      } catch { /* logging never stops the rule */ }
+      logged = { voice: { ...voice }, refusedBy: { ...refusedBy }, admitted: counts.admitted };
+    },
     /** LU2: a new rules.campop config while running; counters and the last pop time carry over. */
     setConfig(next) {
-      const running = timer !== null;
+      const running = started;
       this.stop();
       c = next;
       if (running) this.start();
