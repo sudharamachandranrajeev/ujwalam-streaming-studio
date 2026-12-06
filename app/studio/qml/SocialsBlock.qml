@@ -135,7 +135,17 @@ Column {
         objectName: "socSnapNote"
         text: !sb.snaps ? "" : sb.snaps.blender
             ? "Snaps in these styles are made after the stream ends, with Blender on the graphics card, and then post as stories. Kills wait in a list until then" + (sb.snaps.queued > 0 ? " (" + sb.snaps.queued + " waiting now)." : ".")
-            : "Blender is not installed on this PC, so the styles above are not used: each kill gets the quick snap, made on the processor while you are live. Install Blender 5 or newer to get them."
+            : "Blender is not on this PC, so the styles above are not used: each kill gets the plain snap, made on the processor while you are live. Click Get 3D snaps below to add them."
+    }
+    // D499: Blender as an optional download (one click; progress, cancel, try again; never while live). The row stays
+    // when it is ready and then offers Remove 3D snaps. The note above is read again when it becomes ready or goes.
+    DownloadsList {
+        id: snapDl
+        objectName: "socSnapDownload"
+        only: "blender-3d-snaps"
+        keepReady: true
+        width: sb.width
+        onReadyIdsChanged: sb.load()
     }
     Plain { objectName: "socDrafts"; text: sb.drafts > 0 ? sb.drafts + " item(s) are waiting as drafts for your click above." : "No drafts waiting." }
     Plain { objectName: "socSupply"; visible: sb.supply !== ""; text: sb.supply }
@@ -231,9 +241,10 @@ Column {
     function probe() {
         return { loaded: loaded, allowed: s ? s.allowed : null, kinds: s ? s.kinds : null, drafts: drafts, supply: supply, fbNote: fbNote, msg: msg,
             needsClick: s ? s.needsClick.map(x => x.text) : [], safePages: st.safePages ? st.safePages.pages.map(p => p.handle + ":" + p.type) : [], ytDrafts: (st.ytDrafts || []).length,
-            snaps: snaps, snapNote: snapNote.text };
+            snaps: snaps, snapNote: snapNote.text, snapDownload: snapDl.shown.length ? { state: snapDl.shown[0].state, words: snapDl.words(snapDl.shown[0]), go: snapDl.goText(snapDl.shown[0]) } : null };
     }
     // soc-allow:<gate> | soc-switch:<kind>:<on|off> | soc-page:<handle>:<type> | soc-page-remove:<id> | soc-news:<source>:<text> | soc-yt:<kind> | soc-refresh
+    // | soc-snaps-get | soc-snaps-remove (D499)
     function probeAction(p) {
         const a = p[0], on = (v) => v === "on" || v === "1";
         if (a === "soc-allow") return allow(p[1]);
@@ -242,7 +253,9 @@ Column {
         if (a === "soc-page-remove") return removePage(p[1]);
         if (a === "soc-news") { newsSource = p[1]; newsText = decodeURIComponent(p.slice(2).join(":")); return queueNews() }
         if (a === "soc-yt") return draftPost(p[1]);
-        if (a === "soc-refresh") { load(); return true }
+        if (a === "soc-refresh") { load(); snapDl.load(); return true }
+        if (a === "soc-snaps-get") { snapDl.act("blender-3d-snaps", "start"); return true }
+        if (a === "soc-snaps-remove") { snapDl.act("blender-3d-snaps", "remove"); return true }
         return false;
     }
 }

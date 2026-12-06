@@ -42,13 +42,21 @@ class Fallback(Exception):
 
 
 # ------------------------------------------------------------------------------------------------ data
-def settings(cfg):
-    """cfg["titles"] -> {"backend", "exe" (absolute or None), "timeLimitSec", "cacheKeep", "threads"}."""
+def settings(cfg, env=None):
+    """cfg["titles"] -> {"backend", "exe" (absolute or None), "timeLimitSec", "cacheKeep", "threads"}.
+    D499: the exe is UJWALAM_BLENDER when set (the studio sets it for each clip job from the one lookup order,
+    services/common/blender.mjs: the copy Settings downloaded, the repo's .vendor, Program Files); else the data's path
+    relative to the app folder (a clip run started by hand in a checkout)."""
+    env = os.environ if env is None else env
     tc = cfg.get("titles") or {}
     bl = tc.get("blender") or {}
     rel = bl.get("exe")
     exe = None
-    if (isinstance(rel, str) and rel and not os.path.isabs(rel) and rel[0] not in "/\\"
+    given = env.get("UJWALAM_BLENDER")
+    if (isinstance(given, str) and os.path.isabs(given) and os.path.basename(given).lower() == "blender.exe"
+            and os.path.isfile(given)):  # removed since the job started: the data's path instead
+        exe = os.path.normpath(given)
+    elif (isinstance(rel, str) and rel and not os.path.isabs(rel) and rel[0] not in "/\\"
             and ".." not in rel.replace("\\", "/").split("/")):
         exe = os.path.normpath(os.path.join(REPO_ROOT, rel))
     return {"backend": tc.get("backend") or "ass", "exe": exe,

@@ -85,7 +85,9 @@ describe('QML studio: stories block (headless probe)', { skip }, () => {
     assert.equal(soc.kinds['snap-style-c'], true); assert.equal(soc.kinds['snap-style-d'], true);
     assert.equal(approvals(r.dataDir).off['snap-style-b'], true);
     assert.equal(typeof soc.snaps.blender, 'boolean'); assert.equal(soc.snaps.queued, 0);
-    assert.match(soc.snapNote, soc.snaps.blender ? /after the stream ends/ : /quick snap/);
+    assert.match(soc.snapNote, soc.snaps.blender ? /after the stream ends/ : /plain snap/);
+    // D499: the optional Blender download sits under the note; not downloaded in this data root, so it offers it by name
+    assert.deepEqual(soc.snapDownload, { state: 'missing', words: 'Not downloaded: each kill gets the plain snap, made on the processor.', go: 'Get 3D snaps (955 MB)' });
   });
   test('Manager: open Stories and socials; add and remove a safe page, queue a news story as a draft, make a YouTube draft and open Studio', async () => {
     const r = await run({ actions: ['sched:open', 'sched:search:', 'sched:socials', 'sched:search:', 'sched:soc-page:page_one:news', 'sched:search:', 'sched:search:', 'sched:soc-news:page_one:News%20in%20my%20words', 'sched:search:', 'sched:soc-yt:live', 'sched:search:', 'sched:search:'] });

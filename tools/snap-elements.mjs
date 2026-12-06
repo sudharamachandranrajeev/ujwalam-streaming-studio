@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findBlender, modelsDirFor } from '../services/common/blender.mjs';
 import { createFlashAnalyser, DEFINITION } from '../services/overlay-server/flash-detect.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -157,8 +158,11 @@ async function main() {
   const only = arg('only') ? new RegExp(arg('only')) : null;
   const out = path.resolve(arg('out', DEFAULT_OUT));
   const cfg = loadRecipes();
-  const exe = path.join(REPO, cfg.blender.exe);
-  if (!existsSync(exe)) { console.error('snap-elements: Blender not found at the data path (no install is made)'); process.exit(2); }
+  // D499: the one lookup order (UJWALAM_BLENDER, the copy Settings downloaded, the repo's .vendor, Program Files)
+  // the downloaded copy sits next to the studio's data folder: --data-dir, else UJWALAM_DATA_ROOT (UJWALAM_MODELS_DIR wins)
+  const dataDir = arg('data-dir', process.env.UJWALAM_DATA_ROOT ?? null);
+  const exe = findBlender({ modelsDir: modelsDirFor({ dataDir }) });
+  if (!exe) { console.error('snap-elements: Blender 5+ not found (UJWALAM_BLENDER, Settings > Get 3D snaps (pass --data-dir), .vendor or Program Files; no install is made)'); process.exit(2); }
   let profile = null;
   try { profile = JSON.parse(readFileSync(path.join(REPO, 'data', 'profile.local.json'), 'utf8')); } catch { /* no brand elements */ }
   const brand = brandValues(profile);

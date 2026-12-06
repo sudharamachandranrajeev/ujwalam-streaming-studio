@@ -4797,3 +4797,58 @@ by post id, so every queue read as empty and 16 post copies that Instagram jobs 
 - Read-only check on the live data: 16 lost, 16 copies found; 1 kept (record: no song), 15 skipped (3 no music record,
   12 synth bed). The 3 skipped jobs still waiting will fail as `package-missing` on their turn.
 - UNVERIFIED: what reset the 13 failed jobs to waiting on 2026-12-04 09:47; `--apply` has not run against the live data.
+
+## D499 — Get 3D snaps: Blender is an optional one-click download in Settings, never part of the setup (2026-12-06)
+
+Plan `docs/plan/2026-12-06-gameplay-live-fx-plan.md` item 3 (D492): the 3D kill snaps need Blender; the setup stays
+small. Evidence: `docs/evidence/2026-12-06-get-3d-snaps.md`.
+
+- **Data, not code.** `data/downloads/blender-3d-snaps.json`: Blender 5.3.0 `blender-5.3.0-windows-x64.zip` from
+  download.blender.org (https), 425,299,259 bytes, SHA-256 from Blender's own `blender-5.3.0.sha256`, unpacked size
+  1,000,963,755 bytes (955 MB, the size the button shows), version, licence, source and checked date. A new Blender is a
+  data change.
+- **The download manager does it** (`services/studio-ui/downloads.mjs`, no second downloader): an item with `unpack`
+  is one zip. Free space is checked first (what is left to download plus the unpacked size, 5 % to spare). The zip goes
+  to a `.part` file (resume with Range, retries, pause when live) and must match its SHA-256 before anything reads it; a
+  mismatch is fetched once more, then deleted and reported. Then Windows' own `tar.exe` (full System32 path, hidden,
+  below-normal priority) lists the entries: every name must sit inside the one root folder (no `..`, drive, colon,
+  backslash or absolute path), else the zip is deleted. It unpacks into a temp folder next to the target; no link may
+  come out; one rename puts it in place (an old copy moves aside first and comes back on failure). The ready marker
+  (zip SHA-256, size, time and file id of blender.exe) is written last. Nothing ever runs blender.exe here.
+- **Where.** `<data root>\models\blender\blender-5.3.0-windows-x64` (never `program\`): kept across updates and counted
+  by the Storage page's models row.
+- **One lookup order** (`services/common/blender.mjs` `findBlender`): UJWALAM_BLENDER, the downloaded copy (only when
+  its marker matches), the repo's `.vendor`, Program Files; 5.x+. Used by the kill snaps (looked up again every 30 s
+  while there is none, and when the one found is gone), the Instagram route's snap note, `tools/snap-elements.mjs`,
+  `tools/snap3d-render.mjs`; the clip worker gets it as UJWALAM_BLENDER (record-clips sets it per job;
+  `beatdrop_title3d.settings` reads it first, the data path stays the fallback for a run by hand).
+- **Settings.** Posting & growth > the kill snap styles: under the note, the row "Get 3D snaps (955 MB)" (one click, no
+  confirm, D332) with MB and % progress, Pause, Cancel, a plain failure reason and Try again. Ready: "3D snaps are
+  ready (Blender 5.3.0)" and "Remove 3D snaps" (one click; the folder moves aside, then is deleted). Absent: the note
+  and the row say each kill gets the plain snap. The full Settings > Downloads list shows the same item.
+- **Never while live.** Start, Try again and Remove are refused while the stream or a recording is on (or its state
+  cannot be read), with "Get 3D snaps waits for the stream to end ... Click it again after the stream."; a running
+  download or unpack stops (paused) when one starts.
+- **Review fixes (independent Opus review, 2026-12-06; no high findings).**
+  - Large deletes are async (`fs.promises.rm`): Remove answers once the folder is moved aside; the 1 GB delete runs on.
+    The link check after unpacking uses async `readdir`.
+  - A removable item needs its own folder at least two levels deep (`models/<x>`), never equal to, inside or around
+    another item's folder; otherwise the list fails closed.
+  - The zip is hashed again right before `tar.exe` reads it.
+  - The marker also stores the unpacked tree's file count and total size. The list's cheap check stays blender.exe
+    only (it runs on every refresh); the first use in each app run walks the tree once, asynchronously, and a changed
+    count or size removes the marker, so the row offers the download again. Hashing all 6,909 files on every start was
+    rejected as too slow for a check whose zip was already hashed.
+  - Leftover `.unpacking-*`, `.old-*` and `blender.removing-*` folders are deleted at start; after an install,
+    everything in the folder except the new root and the marker goes (an older version after a data bump).
+  - UJWALAM_BLENDER counts only as an absolute path to `blender.exe` in Node and Python; Python also checks the file
+    is there.
+  - Remove during a 3D snap render: Windows refuses to rename a folder whose `blender.exe` is running, so Remove says
+    it is in use. A render that fails because Blender went away keeps its kill queued (the simpler choice: the post
+    chain runs in another process than the download manager).
+  - Remove sets the state to removing before it waits for the live check, so a Start clicked meanwhile is refused.
+  - Free space also counts an old unpacked copy, which stays until the new one is in place.
+  - A failed unpack whose zip is kept writes a note, so after a restart the row shows the failure and "Try again", not
+    "Paused at 100 %".
+  - `tools/snap-elements.mjs` finds the downloaded copy through `--data-dir` or UJWALAM_DATA_ROOT.
+- UNVERIFIED: the real 406 MB download and unpack of the Blender zip (not run: needs the user's yes).

@@ -108,7 +108,9 @@ describe('where things are', () => {
     const b53 = path.join(vendor, 'blender-5.3.0-windows-x64', 'blender.exe'); const b510 = path.join(vendor, 'blender-5.10.0-windows-x64', 'blender.exe');
     const p44 = path.join(pf, 'Blender 4.4', 'blender.exe'); const p51 = path.join(pf, 'Blender 5.1', 'blender.exe');
     const dirs = { [vendor]: ['blender-5.3.0-windows-x64', 'blender-5.10.0-windows-x64', 'other'], [pf]: ['Blender 4.4', 'Blender 5.1'] };
-    assert.equal(findBlender({ env: { UJWALAM_BLENDER: 'X' }, repo, ...fs(['X', b53], dirs) }), 'X');
+    const x = path.resolve('X', 'blender.exe'); // D499: only an absolute path to a blender.exe counts
+    assert.equal(findBlender({ env: { UJWALAM_BLENDER: x }, repo, ...fs([x, b53], dirs) }), x);
+    assert.equal(findBlender({ env: { UJWALAM_BLENDER: 'X' }, repo, ...fs(['X', b53], dirs) }), b53);
     assert.equal(findBlender({ env: {}, repo, ...fs([b53, b510], dirs) }), b510);
     assert.equal(findBlender({ env: { ProgramFiles: 'P' }, repo, ...fs([p44, p51], dirs) }), p51);
     assert.equal(findBlender({ env: { ProgramFiles: 'P' }, repo, ...fs([p44], dirs) }), null);

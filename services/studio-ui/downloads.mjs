@@ -17,12 +17,22 @@
 // Never while live: start and resume are refused while the stream or the recording runs (or when that cannot be read),
 // and a running download pauses itself when either starts (checked every 2 s; the download is never on the stream's
 // path). Only https URLs, except http on 127.0.0.1 (tests).
+// D499 (3D snaps, 2026-12-06): an item with `unpack` ({ root, exe, bytes }) is one .zip that is unpacked whole into
+// <data root>\<dest>\<root> (Blender for the 3D kill snaps). Free disk space is checked first (the download plus the
+// unpacked size). The zip is checked against its SHA-256 before anything reads it; its entry list is checked (every name
+// inside <root>, no "..", no drive or absolute path) before Windows' own tar.exe unpacks it, hidden and at below-normal
+// priority, into a temp folder next to the target; no link may come out of it; then one rename puts it in place. The
+// marker is written last, so a half-unpacked folder never reads as ready. `removable` items offer Remove (one click).
+// Optional words from the data: getLabel, removeLabel, readyText, missingText, version.
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { readdir as readdirAsync, rm as rmAsync, stat as statAsync } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setBackgroundPriority } from '../event-core/priority.mjs';
 import { extractEntry, readZip } from '../../tools/package/zip.mjs';
 
 export const ROUTE = '/ui/api/downloads';
@@ -53,8 +63,143 @@ export function itemProblems(it) {
       if (typeof f.archive.member !== 'string' || !Number.isInteger(f.bytes) || !SHA_RE.test(f.sha256 ?? '')) p.push(`archive member of ${f.name}`);
     }
   }
+  if (it.unpack !== undefined) {
+    const u = it.unpack;
+    if (!u || typeof u !== 'object' || !SAFE_NAME.test(u.root ?? '') || !SAFE_NAME.test(u.exe ?? '') || !Number.isInteger(u.bytes) || u.bytes <= 0) p.push('unpack');
+    if (!Array.isArray(it.files) || it.files.length !== 1 || it.files[0]?.archive || !/\.zip$/i.test(it.files[0]?.name ?? '')) p.push('unpack (one .zip file)');
+  }
+  for (const k of ['getLabel', 'removeLabel', 'readyText', 'missingText', 'version']) if (it[k] !== undefined && (typeof it[k] !== 'string' || !it[k].trim())) p.push(k);
+  if (it.removable !== undefined && typeof it.removable !== 'boolean') p.push('removable');
+  // Remove deletes the whole dest: at least two levels (models/<x>), never a shared top folder
+  if (it.removable === true && String(it.dest ?? '').split('/').length < 2) p.push('dest of a removable item (needs two levels, e.g. models/x)');
   return p;
 }
+
+/** Pure: a removable item's dest may not equal, contain or sit inside another item's dest (Remove deletes it whole). */
+export function destOverlaps(items) {
+  const inside = (a, b) => a === b || a.startsWith(`${b}/`);
+  const out = [];
+  for (const r of items.filter((x) => x.removable === true)) {
+    for (const o of items) if (o !== r && (inside(o.dest, r.dest) || inside(r.dest, o.dest))) out.push(`${r.id} and ${o.id} share ${r.dest}`);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- D499: unpacked items
+
+/** Windows' own tar.exe (bsdtar; reads zip), by its full path (never from PATH). */
+export const tarExe = (env = process.env) => path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+
+/** Pure: a zip entry name that stays inside root/ (forward slashes, no "..", ".", empty part, drive, colon or backslash). */
+export function safeEntryName(name, root) {
+  if (typeof name !== 'string' || !name || name.length > 400) return false;
+  if (/[\\:\0]/.test(name) || name.startsWith('/')) return false;
+  const segs = name.replace(/\/$/, '').split('/');
+  if (segs.some((x) => x === '' || x === '.' || x === '..')) return false;
+  return segs[0] === root;
+}
+
+/** Runs tar.exe hidden at below-normal priority; stops it on the signal. -> { code, out, err } | rejects (e.code 'aborted'). */
+export function runTar(args, { signal, spawnFn = spawn, tar = tarExe() } = {}) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(abortedError()); return; }
+    let p;
+    try { p = spawnFn(tar, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { reject(e); return; }
+    try { if (p.pid) setBackgroundPriority(p.pid); } catch { /* stays at the default */ }
+    const out = []; const err = [];
+    p.stdout?.on('data', (d) => out.push(d));
+    p.stderr?.on('data', (d) => { if (err.length < 64) err.push(d); });
+    const onAbort = () => { try { p.kill(); } catch { /* gone */ } };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const done = () => signal?.removeEventListener('abort', onAbort);
+    p.on('error', (e) => { done(); reject(e); });
+    p.on('close', (code) => {
+      done();
+      if (signal?.aborted) reject(abortedError());
+      else resolve({ code, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8') });
+    });
+  });
+}
+
+const unpackError = (why, { keep = true } = {}) => Object.assign(new Error(why), { code: 'unpack', keep });
+
+/**
+ * Unpacks a zip (already checked against its SHA-256) into dir/root: the entry list first (every name inside root/,
+ * root/exe present), then tar.exe into a temp folder next to the target, no link in the result, then one rename. An old
+ * dir/root is moved aside and deleted only after the new one is in place (put back when the rename fails).
+ * run: runTar stand-in (tests). Rejects with e.code 'unpack' (e.keep false: the zip itself is unsafe) or 'aborted'.
+ */
+export async function unpackZip({ zip, dir, root, exe, signal, run = runTar, now = Date.now }) {
+  mkdirSync(dir, { recursive: true });
+  const tmpDir = path.join(dir, `.unpacking-${process.pid}-${now()}`);
+  mkdirSync(tmpDir, { recursive: true });
+  try {
+    const l = await run(['-tf', zip], { signal });
+    if (l.code !== 0) throw unpackError('the downloaded zip could not be read', { keep: false });
+    const names = l.out.split(/\r?\n/).filter((n) => n !== '');
+    const bad = names.find((n) => !safeEntryName(n, root));
+    if (!names.length || bad !== undefined) throw unpackError(`the zip has a file outside the ${root} folder (${JSON.stringify(String(bad ?? '')).slice(0, 80)}); nothing was unpacked`, { keep: false });
+    if (!names.includes(`${root}/${exe}`)) throw unpackError(`${exe} is not in the zip`, { keep: false });
+    throwIfAborted(signal);
+    const x = await run(['-xf', zip, '-C', tmpDir], { signal });
+    if (x.code !== 0) throw unpackError(`unpacking stopped (${(x.err.split(/\r?\n/).find((s) => s.trim()) ?? `tar exit ${x.code}`).trim().slice(0, 120)})`);
+    // a link (symlink or junction) could point outside the folder: none may come out of the zip
+    const link = (await readdirAsync(tmpDir, { withFileTypes: true, recursive: true })).find((d) => d.isSymbolicLink());
+    if (link) throw unpackError(`the zip holds a link (${link.name}); nothing was kept`, { keep: false });
+    const top = readdirSync(tmpDir);
+    if (top.length !== 1 || top[0] !== root) throw unpackError(`the zip did not unpack into one ${root} folder`, { keep: false });
+    if (!statSync(path.join(tmpDir, root, exe)).isFile()) throw unpackError(`${exe} is missing after unpacking`);
+    throwIfAborted(signal);
+    const target = path.join(dir, root);
+    const old = existsSync(target) ? path.join(dir, `.old-${process.pid}-${now()}`) : null;
+    if (old) { try { renameSync(target, old); } catch (e) { throw unpackError(`the old copy is in use (${e.code ?? e.message}); close what uses it and try again`); } }
+    try { renameSync(path.join(tmpDir, root), target); } catch (e) {
+      if (old) { try { renameSync(old, target); } catch { /* left aside */ } }
+      throw unpackError(`the unpacked folder could not be moved into place (${e.code ?? e.message})`);
+    }
+    // async deletes (review 2026-12-06): a 1 GB tree removed with rmSync blocked the UI server for seconds
+    if (old) await rmAsync(old, { recursive: true, force: true }).catch(() => { /* swept on the next start */ });
+  } finally {
+    await rmAsync(tmpDir, { recursive: true, force: true }).catch(() => { /* swept on the next start */ });
+  }
+}
+
+/** Files and bytes of an unpacked tree (async, 64 stats at a time): { files, bytes, links }. */
+export async function treeSize(dir) {
+  const ents = await readdirAsync(dir, { withFileTypes: true, recursive: true });
+  let files = 0; let bytes = 0; let links = 0;
+  const list = ents.filter((d) => { if (d.isSymbolicLink()) links++; return d.isFile(); });
+  for (let i = 0; i < list.length; i += 64) {
+    const sizes = await Promise.all(list.slice(i, i + 64).map((d) => statAsync(path.join(d.parentPath ?? d.path, d.name)).then((s) => s.size)));
+    files += sizes.length; bytes += sizes.reduce((a, b) => a + b, 0);
+  }
+  return { files, bytes, links };
+}
+
+/** Leftovers of a stopped unpack, replace or remove (.unpacking-*, .old-* in dest; <dest>.removing-* next to it):
+ *  deleted in the background. Returns the promise (tests). */
+export function sweepLeftovers(dest) {
+  const jobs = [];
+  const list = (d) => { try { return readdirSync(d); } catch { return []; } };
+  for (const n of list(dest)) if (/^\.(unpacking|old)-/.test(n)) jobs.push(path.join(dest, n));
+  const base = path.basename(dest);
+  for (const n of list(path.dirname(dest))) if (n.startsWith(`${base}.removing-`)) jobs.push(path.join(path.dirname(dest), n));
+  return Promise.all(jobs.map((p) => rmAsync(p, { recursive: true, force: true }).catch(() => {})));
+}
+
+/** Free bytes on the drive of dir (its nearest existing parent), or null when it cannot be read. */
+export function freeBytesAt(dir) {
+  let d = path.resolve(dir);
+  for (;;) {
+    try { const s = statfsSync(d); return Number(s.bavail) * Number(s.bsize); } catch {
+      const up = path.dirname(d);
+      if (up === d) return null;
+      d = up;
+    }
+  }
+}
+
+const sizeText = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1048576))} MB`);
 
 /** Reads data/downloads/*.json (each { items: [...] }); throws on a bad item (fail closed). */
 export function loadItems(repo = REPO) {
@@ -71,12 +216,16 @@ export function loadItems(repo = REPO) {
       out.push(it);
     }
   }
+  const shared = destOverlaps(out);
+  if (shared.length) throw new Error(`data/downloads: a removable item's folder is shared (${shared.join('; ')})`);
   return out;
 }
 
 export const itemBytes = (it) => it.files.reduce((s, f) => s + (f.archive ? 0 : f.bytes), 0)
   + [...new Map(it.files.filter((f) => f.archive).map((f) => [f.archive.url, f.archive.bytes])).values()].reduce((s, b) => s + b, 0);
 
+/** States of an item that is on its way (D499: unpacking too). */
+const BUSY = Object.freeze(['queued', 'downloading', 'verifying', 'unpacking']);
 const abortedError = () => Object.assign(new Error('aborted'), { code: 'aborted' });
 const throwIfAborted = (signal) => { if (signal?.aborted) throw abortedError(); };
 
@@ -114,6 +263,11 @@ export function isReady(dataRoot, it) {
   const dest = path.join(dataRoot, ...it.dest.split('/'));
   let m;
   try { m = JSON.parse(readFileSync(path.join(dest, MARKER), 'utf8')); } catch { return false; }
+  if (it.unpack) { // D499: the zip's SHA-256 was checked before unpacking; the program file must be the one unpacked then
+    const u = m.unpacked;
+    const s = statOf(path.join(dest, it.unpack.root, it.unpack.exe));
+    return !!u && !!s && u.sha256 === it.files[0].sha256 && u.root === it.unpack.root && u.exe?.size === s.size && u.exe.mtimeMs === s.mtimeMs && u.exe.ino === s.ino;
+  }
   return it.files.every((f) => {
     const e = m.files?.[f.name];
     const s = statOf(path.join(dest, f.name));
@@ -124,6 +278,13 @@ export function isReady(dataRoot, it) {
 // Per process: files whose full SHA-256 matched, keyed by path + size + mtime + id (a change of any of those hashes
 // again). Codex review round 2.
 const verifiedFiles = new Set();
+// D499: unpacked trees whose file count and size were walked, keyed by marker file + its text -> true | false.
+const verifiedTrees = new Map();
+/** The cached tree check of an unpacked item (no walk): true, false, or undefined when not walked in this process yet. */
+export function treeVerdict(dataRoot, it) {
+  const mf = path.join(dataRoot, ...it.dest.split('/'), MARKER);
+  return verifiedTrees.get(`${mf}|${readMarker(mf)}`);
+}
 
 /**
  * Full check before a worker or feature first uses the model in this app run: isReady, then the SHA-256 of every file
@@ -135,6 +296,25 @@ export async function verifyOnUse(dataRoot, it, { log = () => {}, between } = {}
   const markerFile = path.join(dest, MARKER);
   const seen = readMarker(markerFile); // the marker this check is about (Codex review round 3)
   if (!isReady(dataRoot, it)) return false;
+  if (it.unpack) {
+    // D499: the unpacked tree (thousands of files) is not hashed again (the zip was, right before unpacking). Its file
+    // count and total size must still equal what the marker recorded: walked once per marker per process, async.
+    const key = `${markerFile}|${seen}`;
+    if (!verifiedTrees.has(key)) {
+      let ok = false;
+      try {
+        const m = JSON.parse(seen);
+        const t = await treeSize(path.join(dest, it.unpack.root));
+        ok = t.links === 0 && t.files === m.unpacked.files && t.bytes === m.unpacked.bytes;
+      } catch { ok = false; }
+      verifiedTrees.set(key, ok);
+      if (!ok) {
+        if (readMarker(markerFile) === seen) rmSync(markerFile, { force: true });
+        log(`downloads: ${it.id} was changed after it was unpacked; it reads as missing until downloaded again`);
+      }
+    }
+    return verifiedTrees.get(key);
+  }
   try {
     for (const f of it.files) {
       const p = path.join(dest, f.name);
@@ -265,13 +445,24 @@ export function createDownloads(opts) {
   const watchMs = opts.watchMs ?? 2000;
   let items;
   let loadError = null;
-  try { items = opts.items ?? loadItems(opts.repo ?? REPO); } catch (e) { items = []; loadError = e.message; log(`downloads: ${e.message}`); }
+  try {
+    items = opts.items ?? loadItems(opts.repo ?? REPO);
+    const shared = destOverlaps(items);
+    if (shared.length) throw new Error(`a removable item's folder is shared (${shared.join('; ')})`);
+  } catch (e) { items = []; loadError = e.message; log(`downloads: ${e.message}`); }
   const st = new Map(); // id -> { state, done, total, message, ctrl, promise }
   const queue = [];
   let running = null;
+  const background = new Set(); // D499: deletes running after an answer (tests wait for them: settled())
+  const later = (p) => { background.add(p); p.finally(() => background.delete(p)); return p; };
 
   const partialDir = (it) => path.join(dataRoot, 'downloads', 'partial', it.id);
   const destDir = (it) => path.join(dataRoot, ...it.dest.split('/'));
+  // D499: an unpack that failed (the checked zip kept) says so after a restart too, not "Paused at 100 %"
+  const failNote = (it) => path.join(partialDir(it), 'unpack-failed.json');
+  const readFailNote = (it) => { try { return JSON.parse(readFileSync(failNote(it), 'utf8')).message ?? null; } catch { return null; } };
+  // leftovers of a stopped unpack, replace or remove from an earlier run
+  for (const it of items) if (it.unpack || it.removable) later(sweepLeftovers(destDir(it)));
   const sources = (it) => { // what is fetched: plain files, and each archive once
     const m = new Map();
     for (const f of it.files) {
@@ -286,10 +477,14 @@ export function createDownloads(opts) {
     const s = st.get(it.id);
     const total = itemBytes(it);
     const ready = !s?.state || s.state === 'ready' ? isReady(dataRoot, it) : false;
-    const state = s?.state && s.state !== 'ready' ? s.state : ready ? 'ready' : partialBytes(it) > 0 ? 'paused' : 'missing';
+    const failed = !s?.state && !ready && it.unpack ? readFailNote(it) : null;
+    const state = s?.state && s.state !== 'ready' ? s.state : ready ? 'ready' : failed ? 'failed' : partialBytes(it) > 0 ? 'paused' : 'missing';
     return {
       id: it.id, name: it.name, purpose: it.purpose, neededBy: it.neededBy ?? null, bytes: total, licence: it.licence, checked: it.checked,
-      state, done: state === 'ready' ? total : s?.done ?? partialBytes(it), total, message: s?.message ?? null,
+      state, done: state === 'ready' ? total : s?.done ?? partialBytes(it), total, message: s?.message ?? failed ?? null,
+      // D499: the size on disk once unpacked (the button shows it), and the item's own words
+      diskBytes: it.unpack ? it.unpack.bytes : total, version: it.version ?? null, removable: it.removable === true,
+      getLabel: it.getLabel ?? null, removeLabel: it.removeLabel ?? null, readyText: it.readyText ?? null, missingText: it.missingText ?? null,
     };
   }
   const list = () => items.map(view);
@@ -349,7 +544,31 @@ export function createDownloads(opts) {
   }
 
   // Every step checks the signal: an abort at any point leaves the item paused or cancelled, never ready.
+  // D499: the checked zip is unpacked whole (unpackZip), then the marker names the program file as it was unpacked.
+  async function installUnpacked(it, zip, signal) {
+    const dest = destDir(it);
+    const { root, exe } = it.unpack;
+    rmSync(failNote(it), { force: true });
+    // checked once more right before tar reads it: the file checked is the file unpacked (as install() does for files)
+    if (sizeOf(zip) !== it.files[0].bytes || (await sha256File(zip, { signal, between: opts.hashBetween })) !== it.files[0].sha256) {
+      rmSync(zip, { force: true });
+      throw Object.assign(new Error(`${it.files[0].name} changed after it was checked; it was deleted. Click Try again to fetch it again.`), { code: 'sha' });
+    }
+    await unpackZip({ zip, dir: dest, root, exe, signal, run: opts.tarRun ?? runTar, now: opts.now ?? Date.now });
+    const s = statOf(path.join(dest, root, exe));
+    const tree = await treeSize(path.join(dest, root)); // what the first-use check compares (verifyOnUse)
+    const marker = { id: it.id, checked: new Date(opts.now?.() ?? Date.now()).toISOString(), version: it.version ?? null, files: {},
+      unpacked: { root, sha256: it.files[0].sha256, files: tree.files, bytes: tree.bytes, exe: { path: `${root}/${exe}`, size: s.size, mtimeMs: s.mtimeMs, ino: s.ino } } };
+    const mf = path.join(dest, MARKER);
+    writeFileSync(`${mf}.new`, `${JSON.stringify(marker, null, 2)}\n`);
+    renameSync(`${mf}.new`, mf);
+    rmSync(partialDir(it), { recursive: true, force: true });
+    // anything else in dest (an older version's folder after a version bump) goes, in the background
+    for (const n of readdirSync(dest)) if (n !== root && n !== MARKER) later(rmAsync(path.join(dest, n), { recursive: true, force: true }).catch(() => {}));
+  }
+
   async function install(it, got, signal) {
+    if (it.unpack) { await installUnpacked(it, got.get(it.files[0].url), signal); return; }
     const dest = destDir(it);
     mkdirSync(dest, { recursive: true });
     const marker = { id: it.id, checked: new Date(opts.now?.() ?? Date.now()).toISOString(), files: {} };
@@ -422,7 +641,7 @@ export function createDownloads(opts) {
     try {
       const got = new Map();
       for (const src of sources(it)) got.set(src.url, await fetchSource(it, s, src, ctrl));
-      s.state = 'verifying';
+      s.state = it.unpack ? 'unpacking' : 'verifying';
       await install(it, got, ctrl.signal);
       throwIfAborted(ctrl.signal);
       s.state = 'ready';
@@ -437,9 +656,16 @@ export function createDownloads(opts) {
           s.state = 'paused';
           s.message = s.why === 'live' ? 'Paused because the stream or a recording started. Resume it when you are off air.' : 'Paused.';
         }
+      } else if (e.code === 'unpack') {
+        // D499: an unsafe zip is deleted; any other unpack failure keeps the checked zip, so Try again does not download it again
+        if (!e.keep) rmSync(partialDir(it), { recursive: true, force: true });
+        s.state = 'failed'; s.done = e.keep ? s.done : 0;
+        s.message = `${it.name} could not be unpacked: ${e.message}. ${e.keep ? 'The download is kept' : 'Nothing was kept'}; click Try again.`;
+        if (e.keep) { try { writeFileSync(failNote(it), `${JSON.stringify({ message: s.message })}\n`); } catch { /* shown as paused after a restart */ } }
+        log(`downloads: ${it.id} unpack failed (${e.message})`);
       } else {
         s.state = 'failed';
-        s.message = e.code === 'sha' || e.code === 'in-use' ? e.message : `The download stopped: ${e.message}. Click Resume to try again; what is already downloaded is kept.`;
+        s.message = e.code === 'sha' || e.code === 'in-use' ? e.message : `The download stopped: ${e.message}. Click ${it.getLabel ? 'Try again' : 'Resume'} to try again; what is already downloaded is kept.`;
         log(`downloads: ${it.id} failed (${e.code ?? ''} ${e.message})`);
       }
     } finally {
@@ -490,8 +716,22 @@ export function createDownloads(opts) {
     if (action === 'start' || action === 'resume') {
       if (!isOn()) return [409, { error: 'off', message: 'The download manager is switched off (Settings > Advanced).' }];
       if (cur === 'ready') return [200, { item: view(it) }];
-      if (['queued', 'downloading', 'verifying'].includes(cur)) return [200, { item: view(it) }];
-      if (await onAir()) return [409, { error: 'live', message: 'Downloads wait until the stream and the recording have stopped, so they never slow the stream down.' }];
+      if (cur === 'removing') return [409, { error: 'busy', message: 'It is being removed; try again in a moment.' }];
+      if (BUSY.includes(cur)) return [200, { item: view(it) }];
+      if (await onAir()) {
+        return [409, { error: 'live', message: it.getLabel ? `${it.getLabel} waits for the stream to end: downloads never run while the stream or a recording is on, so they never slow it down. Click it again after the stream.`
+          : 'Downloads wait until the stream and the recording have stopped, so they never slow the stream down.' }];
+      }
+      if (s.state === 'removing') return [409, { error: 'busy', message: 'It is being removed; try again in a moment.' }];
+      if (BUSY.includes(s.state)) return [200, { item: view(it) }]; // started by another click during the wait
+      // D499: free space first: what is still to download plus the unpacked size, with 5 % to spare; an old unpacked
+      // copy stays until the new one is in place, so its size is not counted as free
+      const need = Math.round((Math.max(0, itemBytes(it) - partialBytes(it)) + (it.unpack?.bytes ?? 0)) * 1.05)
+        + (it.unpack && existsSync(path.join(destDir(it), it.unpack.root)) ? it.unpack.bytes : 0);
+      const free = (opts.freeBytes ?? freeBytesAt)(dataRoot);
+      if (Number.isFinite(free) && free < need) {
+        return [409, { error: 'space', message: `Not enough free space for ${it.name}: it needs ${sizeText(need)} and the drive with Ujwalam's data has ${sizeText(free)} free. Free some space (Settings > Storage) and try again.` }];
+      }
       s.state = 'queued'; s.message = null;
       queue.push(it);
       pump();
@@ -504,6 +744,30 @@ export function createDownloads(opts) {
         rmSync(partialDir(it), { recursive: true, force: true });
         s.state = cur === 'ready' ? null : 'missing'; s.done = 0; s.message = cur === 'ready' ? null : 'Cancelled; the partial download was deleted.';
       } else if (cur === 'queued') { s.state = 'paused'; s.message = 'Paused.'; }
+      return [200, { item: view(it) }];
+    }
+    if (action === 'remove') { // D499: one click frees the space of a removable item; the folder moves aside first, then goes
+      if (!it.removable) return [400, { error: 'bad-action', message: 'This download cannot be removed here.' }];
+      if (BUSY.includes(cur) || cur === 'removing') return [409, { error: 'busy', message: 'Wait for the download to finish, or click Cancel first.' }];
+      // 'removing' before the wait: a Start clicked meanwhile is refused (review 2026-12-06)
+      const before = { state: s.state, message: s.message };
+      s.state = 'removing'; s.message = null;
+      const undo = (r) => { s.state = before.state; s.message = before.message; return r; };
+      if (await onAir()) return undo([409, { error: 'live', message: 'Removing waits until the stream and the recording have stopped.' }]);
+      // A 3D snap being rendered holds blender.exe open, so Windows refuses the rename below (in-use). A kill whose
+      // render fails because Blender went away stays queued (services/posting/kill-snaps.mjs render3d).
+      const dest = destDir(it);
+      if (existsSync(dest)) {
+        const aside = `${dest}.removing-${process.pid}-${opts.now?.() ?? Date.now()}`;
+        try { (opts.renameFn ?? renameSync)(dest, aside); } catch (e) {
+          return undo([409, { error: 'in-use', message: `${it.name} is in use right now (${e.code ?? 'busy'}), probably by a snap being made. Try again when it has finished.` }]);
+        }
+        // the answer comes now; the 1 GB delete runs on in the background (async: the server never waits on it)
+        later(rmAsync(aside, { recursive: true, force: true }).catch((e) => log(`downloads: ${it.id} removed, but some files stay in ${path.basename(aside)} (${e.code ?? e.message}); deleted at the next start`)));
+      }
+      rmSync(partialDir(it), { recursive: true, force: true });
+      st.set(id, { state: null, done: 0, total: itemBytes(it), message: 'Removed; the space is free again.' });
+      log(`downloads: ${it.id} removed`);
       return [200, { item: view(it) }];
     }
     return [400, { error: 'bad-action', message: 'Unknown action.' }];
@@ -522,9 +786,9 @@ export function createDownloads(opts) {
   // verified(id): the full check before first use in this run (verifyOnUse); false also for an unknown id.
   const verified = async (id) => {
     const it = items.find((x) => x.id === id);
-    if (!it || ['queued', 'downloading', 'verifying'].includes(st.get(id)?.state)) return false; // a download is on its way
+    if (!it || BUSY.includes(st.get(id)?.state)) return false; // a download is on its way
     return verifyOnUse(dataRoot, it, { log });
   };
-  return { handle, list, act, verified, promise: (id) => st.get(id)?.promise, ready: (id) => { const it = items.find((x) => x.id === id); return !!it && isReady(dataRoot, it); } };
+  return { handle, list, act, verified, promise: (id) => st.get(id)?.promise, settled: () => Promise.all([...background]), ready: (id) => { const it = items.find((x) => x.id === id); return !!it && isReady(dataRoot, it); } };
 }
 

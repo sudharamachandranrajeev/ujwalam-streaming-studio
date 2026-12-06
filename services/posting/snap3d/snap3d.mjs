@@ -9,7 +9,7 @@
 //   curves(timing, dur)                 -> { srcOf, camOf, audioOf }: output time -> source seconds from the kill
 //   pickStyle(enabled, history, n, rng) -> a style id (seeded, never one of the last n while another is on), or null
 //   snapTexts({ row, profile, text, history, rng }) -> { label, label2, cta, labels } from data/posting/snap-text.json only
-//   findBlender({ env, repo })          -> blender.exe (UJWALAM_BLENDER, the repo's .vendor, Program Files; 5.x+) or null
+//   findBlender({ env, repo, modelsDir }) -> blender.exe (services/common/blender.mjs, D499) or null
 //   killAnchorSec(durationSec, row)     -> the kill's time in a save file (the file's length minus row.anchorBack)
 //   regionsFromProject(project)         -> { game, faces } rects of the active scene's capture layers (H, and V faces)
 //   renderSnap3d(o)                     -> { ok, style, calm, flash, ms, encoder } | { ok: false, reason }
@@ -97,18 +97,9 @@ export function snapTexts({ row, profile, text, history = { hooks: [], cta: [] }
 
 // ---------------------------------------------------------------- where things are
 
-const verOf = (name, re) => { const m = re.exec(name); return m ? [Number(m[1]), Number(m[2] ?? 0)] : null; };
-const byVersionDesc = (re) => (a, b) => { const x = verOf(a, re); const y = verOf(b, re); return y[0] - x[0] || y[1] - x[1]; };
-/** blender.exe of version 5 or newer (the scripts are tested on 5.3): UJWALAM_BLENDER, then the repo's .vendor (dev),
- *  then %ProgramFiles%\Blender Foundation. None ships with Ujwalam. -> path | null */
-export function findBlender({ env = process.env, repo = REPO, exists = existsSync, list = readdirSync } = {}) {
-  const c = [];
-  if (env.UJWALAM_BLENDER) c.push(env.UJWALAM_BLENDER);
-  const scan = (dir, re) => { try { for (const n of list(dir).filter((x) => (verOf(x, re)?.[0] ?? 0) >= 5).sort(byVersionDesc(re))) c.push(path.join(dir, n, 'blender.exe')); } catch { /* not there */ } };
-  scan(path.join(repo, '.vendor'), /^blender-(\d+)\.(\d+)/i);
-  if (env.ProgramFiles) scan(path.join(env.ProgramFiles, 'Blender Foundation'), /^Blender (\d+)\.(\d+)/i);
-  return c.find((p) => { try { return exists(p); } catch { return false; } }) ?? null;
-}
+// blender.exe: the one lookup order lives in services/common/blender.mjs (D499: UJWALAM_BLENDER, the copy Settings
+// downloaded, the repo's .vendor, Program Files; 5.x+). None ships with the setup.
+export { findBlender, modelsDirFor } from '../../common/blender.mjs';
 
 /** Seconds from the start of a save file to the kill: its length minus the row's anchorBack (else endBack, else 1). */
 export function killAnchorSec(durationSec, row) {

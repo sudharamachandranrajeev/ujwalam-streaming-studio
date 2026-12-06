@@ -87,7 +87,7 @@ class JobAndCacheTests(unittest.TestCase):
         self.assertEqual(tc["backend"], "blender-3d")
         self.assertEqual(tc["presets"]["title-3d"], "title-3d-ice")
         self.assertFalse(os.path.isabs(tc["blender"]["exe"]), "never an absolute path in data")
-        st = self.t3d.settings(self.cfg)
+        st = self.t3d.settings(self.cfg, env={})
         self.assertTrue(st["exe"].startswith(os.path.normpath(REPO)))
         self.assertLess(self.p["inMs"], 600)
         self.assertLess(self.p["outMs"], 400)
@@ -95,7 +95,22 @@ class JobAndCacheTests(unittest.TestCase):
     def test_settings_refuse_absolute_or_escaping_paths(self):
         for bad in ("C:/x/blender.exe", "/usr/bin/blender", "../outside/blender.exe"):
             c = dict(self.cfg, titles=dict(self.cfg["titles"], blender={"exe": bad}))
-            self.assertIsNone(self.t3d.settings(c)["exe"], bad)
+            self.assertIsNone(self.t3d.settings(c, env={})["exe"], bad)
+
+    def test_settings_take_the_studios_blender_first(self):
+        """D499: UJWALAM_BLENDER (set by the studio from services/common/blender.mjs) wins over the data path; only an
+        absolute path to a blender.exe that is there counts (removed since the job started: the data path)."""
+        with tempfile.TemporaryDirectory() as d:
+            got = os.path.join(d, "blender-5.3.0-windows-x64", "blender.exe")
+            os.makedirs(os.path.dirname(got))
+            with open(got, "wb") as f:
+                f.write(b"not run")
+            self.assertEqual(self.t3d.settings(self.cfg, env={"UJWALAM_BLENDER": got})["exe"], os.path.normpath(got))
+        gone = os.path.join(REPO, "x", "models", "blender", "blender-5.3.0-windows-x64", "blender.exe")
+        for bad in ("blender.exe", "rel/blender.exe", os.path.join(REPO, "x", "evil.exe"), gone):
+            st = self.t3d.settings(self.cfg, env={"UJWALAM_BLENDER": bad})
+            self.assertTrue(st["exe"].startswith(os.path.normpath(REPO)) and st["exe"].endswith("blender.exe"), bad)
+            self.assertNotEqual(st["exe"], os.path.normpath(bad))
 
     def test_job_file_is_data_sized_to_the_cut(self):
         font = os.path.join(REPO, "data", "fonts", "Anton-Regular.ttf")

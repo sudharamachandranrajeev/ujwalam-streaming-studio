@@ -5,21 +5,22 @@
 // <style>.json (times, flashes, encoder, calm). Read-only on the save and the project.
 //   node tools/snap3d-render.mjs --h <H save> [--v <V save>] --anchor-back <s before the file end> --project <project.json>
 //        --out <folder> [--styles A,B,C,D] [--labels "4X MULTI-KILL|..."] [--hook "LINE 1|LINE 2"] [--seed 492]
-//        [--ffmpeg <path>] [--blender <path>]
+//        [--ffmpeg <path>] [--blender <path>] [--data-dir <studio data folder>]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadKillSnapsConfig } from '../services/posting/kill-snaps.mjs';
 import { loadSnapText } from '../services/posting/snap-style.mjs';
 import { mulberry32 } from '../services/overlay-server/guards.mjs';
-import { findBlender, regionsFromProject, renderSnap3d, snapTexts, STYLE_IDS } from '../services/posting/snap3d/snap3d.mjs';
+import { findBlender, modelsDirFor, regionsFromProject, renderSnap3d, snapTexts, STYLE_IDS } from '../services/posting/snap3d/snap3d.mjs';
 
 async function main(argv) {
   const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i > -1 ? argv[i + 1] : d; };
   const h = arg('h'); const v = arg('v', null); const project = arg('project'); const out = arg('out');
   const back = Number(arg('anchor-back'));
   if (!h || !project || !out || !Number.isFinite(back)) { console.error('usage: snap3d-render --h <file> [--v <file>] --anchor-back <s> --project <project.json> --out <folder> [--styles A,B,C,D]'); return 2; }
-  const blender = arg('blender', null) ?? findBlender();
+  // D499: the downloaded copy sits next to the studio's data folder: --data-dir, else UJWALAM_DATA_ROOT
+  const blender = arg('blender', null) ?? findBlender({ modelsDir: modelsDirFor({ dataDir: arg('data-dir', process.env.UJWALAM_DATA_ROOT ?? null) }) });
   if (!blender) { console.error('snap3d-render: no Blender 5+ found'); return 2; }
   const cfg = loadKillSnapsConfig().snap3d; const text = loadSnapText();
   const reg = regionsFromProject(JSON.parse(readFileSync(project, 'utf8')));

@@ -1,0 +1,31 @@
+{
+  "$comment": "D499 (plan 2026-12-06 gameplay live FX item 3, D492): Blender for the 3D kill snaps, an optional download (the setup stays small). URL pattern from download.blender.org/release; SHA-256 from Blender's own blender-5.3.0.sha256 (same folder). bytes = the Content-Length download.blender.org answered to a HEAD request on 2026-12-06 (the zip itself was not downloaded). unpack.bytes = the size of the unpacked folder blender-5.3.0-windows-x64 (6909 files) measured on the development PC 2026-12-06. Found by services/common/blender.mjs findBlender (the one lookup order for Node, and through UJWALAM_BLENDER for the clip worker).",
+  "items": [
+    {
+      "id": "blender-3d-snaps",
+      "name": "3D snaps (Blender 5.3.0)",
+      "purpose": "Makes the 3D kill snaps (styles A to D) after the stream, with Blender on the graphics card. Without it each kill gets the plain snap, made on the processor.",
+      "neededBy": "3D kill snaps",
+      "licence": "GPL-2.0-or-later (Blender, Blender Foundation)",
+      "licenceSource": "blender-5.3.0-windows-x64/license and copyright.txt inside the zip; https://www.blender.org/about/license/",
+      "source": "https://download.blender.org/release/Blender5.3/blender-5.3.0.sha256",
+      "checked": "2026-12-06",
+      "version": "5.3.0",
+      "dest": "models/blender",
+      "removable": true,
+      "getLabel": "Get 3D snaps",
+      "removeLabel": "Remove 3D snaps",
+      "readyText": "3D snaps are ready (Blender 5.3.0). Kills are made into 3D snaps after the stream.",
+      "missingText": "Not downloaded: each kill gets the plain snap, made on the processor.",
+      "unpack": { "root": "blender-5.3.0-windows-x64", "exe": "blender.exe", "bytes": 1000963755 },
+      "files": [
+        {
+          "name": "blender-5.3.0-windows-x64.zip",
+          "url": "https://download.blender.org/release/Blender5.3/blender-5.3.0-windows-x64.zip",
+          "bytes": 425299259,
+          "sha256": "3ac567a63d59d9934f7b9213bfb27ba05760e1fb366f8f55c381573ec3eabfa8"
+        }
+      ]
+    }
+  ]
+}

@@ -33,6 +33,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import os from 'node:os';
 import path from 'node:path';
 import { PARENT_PIPE_ENV } from '../common/parent-pipe.mjs';
+import { findBlender, modelsDirFor } from '../common/blender.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
 import { clipsFolder, readSettings, taskDefaults, writeSettings } from './user-settings.mjs';
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
@@ -500,6 +501,13 @@ export const classOf = (priority) => (priority === 'background' ? os.constants.p
 const speechModelUsable = () => (process.env.UJWALAM_MODELS_DIR ? modelUsable('speech-captions') : true);
 export const CAPTIONS_SKIPPED = 'Captions skipped: download the speech model in Settings > Downloads.';
 
+/** D499: the clip worker's Blender (BeatDrop 3D titles and kill effects): the one lookup order of services/common/blender.mjs,
+ *  handed over as UJWALAM_BLENDER (read first by services/clip/beatdrop_title3d.py). {} when it is set already or none is found. */
+export function blenderEnv(dataDir, { env = process.env, find = findBlender } = {}) {
+  if (env.UJWALAM_BLENDER) return {};
+  try { const b = find({ env, modelsDir: modelsDirFor({ env, dataDir }) }); return b ? { UJWALAM_BLENDER: b } : {}; } catch { return {}; }
+}
+
 export function createRecordClips({ clipRoot, dataDir, project = null, log, spawnFn = spawn, now = Date.now, postChain = null, killTreeFn = killChildTree, liveClipper = null, trainFlag = () => false, resumeHoldMs = 0, captionsModel = speechModelUsable,
   // D403: the recordings folder in use (string or () => string) and the flag check for Delete clipped recordings.
   recordingsFolder = null, cleanupFlag = () => false, cleanupImpl = runRecordingCleanup, tidy = null,
@@ -788,7 +796,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       // stdin: the parent pipe (D234): when the launcher is gone (even hard-killed) the clipper ends itself and its ffmpeg
       // children (clip_common.end_tree_when_parent_gone), so nothing runs on unseen after Ujwalam closed (D311 proposed).
       const optsFile = writeOptions(job); // D496: this job's priority and quality, read by the clipper (clip_common.job_options)
-      child = spawnFn(spec.exe, spec.argv, { stdio: ['pipe', fd, 'pipe'], windowsHide: true, cwd: clipRoot, env: { ...process.env, [PARENT_PIPE_ENV]: '1', ...(optsFile ? { UJWALAM_JOB_OPTIONS: optsFile } : {}), ...(job.captionsOk === false ? { UJWALAM_REEL_CAPTIONS: 'off' } : {}), ...(job.look ? { UJWALAM_CLIP_LOOK: JSON.stringify(job.look) } : {}) } });
+      child = spawnFn(spec.exe, spec.argv, { stdio: ['pipe', fd, 'pipe'], windowsHide: true, cwd: clipRoot, env: { ...process.env, [PARENT_PIPE_ENV]: '1', ...blenderEnv(dataDir), ...(optsFile ? { UJWALAM_JOB_OPTIONS: optsFile } : {}), ...(job.captionsOk === false ? { UJWALAM_REEL_CAPTIONS: 'off' } : {}), ...(job.look ? { UJWALAM_CLIP_LOOK: JSON.stringify(job.look) } : {}) } });
       child.stdin?.on?.('error', () => {});
       // Codex round 4: a spawn that fails later (a missing program) says so here; the job stays queued
       me = child;

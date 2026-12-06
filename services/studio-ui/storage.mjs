@@ -108,7 +108,7 @@ export const CATEGORIES = Object.freeze([
   { id: 'snapwork', name: 'Kill-snap render leftovers', what: 'Working folders of the 3D kill-snap renders.', safe: 'Folders older than a day. The finished post copies are counted under Uploaded post copies.' },
   { id: 'caches', name: 'Caches', what: 'Temporary files of the browser layers and old cache folders. They are made again when needed.', safe: 'The browser caches, and cache files not used for a month. Files in use right now are kept.' },
   { id: 'backups', name: 'Backups', what: 'Backup copies of your data.', safe: 'Nothing: backups are never removed here.' },
-  { id: 'models', name: 'AI models', what: 'The speech, face and clip models Ujwalam uses.', safe: 'Nothing: Ujwalam needs them. Remove a model in Settings > Downloads if you want.' },
+  { id: 'models', name: 'AI models', what: 'The speech, face and clip models Ujwalam uses, and Blender for the 3D snaps.', safe: 'Nothing: Ujwalam needs them. Remove a model in Settings > Downloads if you want.' },
 ]);
 /** Kinds the size limit never counts (the program itself). */
 const CAP_SKIP = new Set(['versions', 'setup']);
