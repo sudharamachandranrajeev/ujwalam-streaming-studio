@@ -1378,7 +1378,8 @@ def _loud_plan(wd, mk_gain, tgt, parts=None):
     try:
         cfg = cl.load_cfg()
         build = (lambda g: [(b(g), s) for b, s in parts]) if parts else (lambda g: [(mk_gain(g), 1.0)])
-        return cl.plan(build, rnd.run_tool, wd, tgt, cfg)
+        with cc.doing("Measuring the sound level"):  # D502 review 3: the heartbeat note
+            return cl.plan(build, rnd.run_tool, wd, tgt, cfg)
     except Exception as e:  # noqa: BLE001
         return None, {"target": tgt, "status": "failed", "reason": f"{type(e).__name__}: {str(e)[-160:]}"}
 
@@ -1568,7 +1569,8 @@ def _long_video_steps(a, lv, out):
     infos, at = [], [0.0]  # at: where the next batch starts in the video (C1: its caption lines move there)
 
     def overlay(chunk, first, adir):
-        ass, fd, inf = lt.batch_overlay(ffmpeg, rec, chunk, first, tr, frame, adir, ctx)
+        with cc.doing("Writing the teaching notes and captions"):  # D502 review 3: the heartbeat note (speech model)
+            ass, fd, inf = lt.batch_overlay(ffmpeg, rec, chunk, first, tr, frame, adir, ctx)
         inf = dict(inf, cues=[(a0 + at[0], b0 + at[0], t) for a0, b0, t in inf.get("cues") or []])
         at[0] += lv.video_seconds(chunk, tr)
         try:

@@ -356,7 +356,60 @@ def progress_line(stage, done, total, note="", unit=None):
         row["unit"] = unit
     line = PROGRESS_PREFIX + json.dumps(row, separators=(",", ":"), ensure_ascii=True)
     print(line, file=sys.stderr, flush=True)
+    _LAST_PROGRESS.clear()
+    _LAST_PROGRESS.update(row)
     return line
+
+
+# D502 review 3: a child that runs for minutes without its own progress (smooth slow motion, music, loudness, speech)
+# still shows it is working: run_tool repeats the step's last progress line with what it is doing and the minutes so
+# far, but only while the child is alive and its processor time keeps rising (real work, never a bare timer).
+_LAST_PROGRESS = {}
+_DOING = []
+HEARTBEAT_SEC = 60.0
+
+
+class doing:  # noqa: N801  (used as `with doing("Smoothing slow motion: span 2 of 3"):`)
+    """What the next run_tool children do, in plain words (the heartbeat's note)."""
+
+    def __init__(self, text):
+        self.text = " ".join(str(text or "").split())[:90]
+
+    def __enter__(self):
+        _DOING.append(self.text)
+        return self
+
+    def __exit__(self, *exc):
+        if _DOING:
+            _DOING.pop()
+        return False
+
+
+def heartbeat_line(started, now):
+    """The heartbeat progress line (the last one's stage and count, a note saying what runs and for how long), or
+    None when no step has shown progress yet."""
+    last = dict(_LAST_PROGRESS)
+    if not last.get("stage"):
+        return None
+    what = _DOING[-1] if _DOING else (last.get("note") or "Working")
+    mins = int(max(0.0, now - started) // 60)
+    note = f"{what}, {mins} min so far" if mins else f"{what}, under a minute so far"
+    line = progress_line(last["stage"], last["done"], last["total"], note, unit=last.get("unit"))
+    _LAST_PROGRESS["note"] = last.get("note", "")  # the step's own note stays the base of the next heartbeat
+    return line
+
+
+def child_cpu_sec(job, pid):
+    """Processor seconds of a run_tool child (its whole job on Windows), or None when unknown."""
+    if os.name == "nt":
+        s = speed_stages.job_stats(job)
+        return None if s is None else s["cpuSec"]
+    try:
+        with open(f"/proc/{int(pid)}/stat", encoding="ascii") as f:
+            parts = f.read().rsplit(")", 1)[1].split()
+        return (int(parts[11]) + int(parts[12])) / float(os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 WARN_PREFIX = "ujwalam-warn "
@@ -845,7 +898,7 @@ def with_progress(argv, path):
 
 
 def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=2.0, setup_sec=300.0, stop=None,
-             pacing=None, progress=None):
+             pacing=None, progress=None, heartbeat_sec=None):
     """Runs a child at below-normal priority; returns CompletedProcess (text, utf-8, errors replaced).
 
     watch + stall_sec (2026-11-12, a render hung for 30 min after a GPU driver reset): the child is stopped when the
@@ -872,7 +925,11 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
 
     progress (D502, 2026-12-06: a reel render showed no progress for its whole run): {"stage", "total" (seconds of
     output), "note"?} for an ffmpeg child: ffmpeg writes its -progress file every 2 s and each new out_time becomes a
-    progress line (seconds of the output made of total), so the task shows "41 s of 56 s" while one reel renders."""
+    progress line (seconds of the output made of total), so the task shows "41 s of 56 s" while one reel renders.
+
+    heartbeat (D502 review 3): a child without its own progress repeats the step's last progress line every
+    heartbeat_sec (HEARTBEAT_SEC) with what it does (`with doing(...)`) and the minutes so far, while it is alive and
+    its processor time rose since the last one."""
     import tempfile  # noqa: PLC0415
     prog = None
     if progress and os.path.basename(str(argv[0])).lower().startswith("ffmpeg"):
@@ -1003,6 +1060,9 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         clock = (lambda: gate.run_time(time.monotonic())) if gate is not None else time.monotonic
         t0 = last = clock()
         size, stalled, grew, stopped = -1, False, False, False
+        beat_every = HEARTBEAT_SEC if heartbeat_sec is None else float(heartbeat_sec)
+        # the first look only sets the base: the child's start-up (loading its program) is not work of the step
+        beat = {"at": time.monotonic(), "cpu": None, "t0": time.monotonic()}
         if gate is not None:
             set_pace(gate.step(time.monotonic()), time.monotonic())
             pace_line(gate.pace, gate.percent, None, cfg)
@@ -1030,6 +1090,12 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     pace_line(gate.pace, gate.percent, mem["note"], cfg)
                 if prog is not None:
                     _emit_ffmpeg_progress(prog)
+                elif beat_every > 0 and time.monotonic() - beat["at"] >= beat_every and p.poll() is None \
+                        and not (gate is not None and gate.suspended):
+                    cpu = child_cpu_sec(job, p.pid)
+                    if cpu is not None and beat["cpu"] is not None and cpu > beat["cpu"]:
+                        heartbeat_line(beat["t0"], time.monotonic())
+                    beat["at"], beat["cpu"] = time.monotonic(), cpu
                 now = clock()
                 if path is not None:
                     try:

@@ -253,8 +253,11 @@ def smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=None, run=None, stop=N
         return [], {"on": False, "reason": s.get("reason") or "smooth slow motion is off", "spans": len(slowed)}
     if not spans:
         return [], None
+    from clip_common import doing  # noqa: PLC0415  (D502 review 3: the heartbeat says which span runs)
     rec = {"on": True, "backend": s["backend"], "oversample": s["oversample"], "blur": s["blur"], "spans": []}
     out = []
+    n_planned = sum(1 for x in spans if x["status"] == "planned")
+    k = 0
     for x in spans:
         row = {k: x[k] for k in ("piece", "kind", "srcSec", "factor", "n0", "n1")}
         if x["status"] != "planned":
@@ -262,9 +265,11 @@ def smooth_prepare(ffmpeg, src, pieces, frame, wd, layout=None, run=None, stop=N
             continue
         name = f"{SMOOTH_PREFIX}{tag}{x['piece']:03d}.nut"
         t0 = time.monotonic()
+        k += 1
         try:
-            ok, why = interpolate_span(ffmpeg, src, pieces[x["piece"]], x, frame, wd, s, name, layout=layout, run=run,
-                                       stop=stop, threads=threads)
+            with doing(f"Smoothing slow motion: span {k} of {n_planned}"):
+                ok, why = interpolate_span(ffmpeg, src, pieces[x["piece"]], x, frame, wd, s, name, layout=layout,
+                                           run=run, stop=stop, threads=threads)
         except Exception as e:  # noqa: BLE001  (never stops the render: the span keeps today's path)
             ok, why = False, f"{type(e).__name__}: {str(e)[-160:]}"
         sec = round(time.monotonic() - t0, 1)

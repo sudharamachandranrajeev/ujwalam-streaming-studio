@@ -195,5 +195,40 @@ class FfmpegProgressTests(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+
+class HeartbeatTests(unittest.TestCase):
+    """D502 review 3: a child without its own progress repeats the step's last progress line, saying what it does,
+    only while it is alive and its processor time rises."""
+
+    def run_child(self, body, sec=0.5):
+        import contextlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        cc._LAST_PROGRESS.clear()
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            cc.progress_line("montage", 3, 9, "reel 3 of 9")
+            with cc.doing("Smoothing slow motion: span 2 of 3"):
+                r = cc.run_tool(script(body), timeout=60, poll_sec=0.1, pacing=False, heartbeat_sec=sec)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [json.loads(x[len(cc.PROGRESS_PREFIX):]) for x in buf.getvalue().splitlines()
+                if x.startswith(cc.PROGRESS_PREFIX)][1:]
+
+    def test_a_busy_child_beats_with_what_it_does(self):
+        beats = self.run_child("import time\nt=time.monotonic()\nwhile time.monotonic()-t<2.5: pass")
+        self.assertGreaterEqual(len(beats), 2, beats)
+        self.assertEqual({(b["stage"], b["done"], b["total"]) for b in beats}, {("montage", 3, 9)})
+        self.assertTrue(all(b["note"].startswith("Smoothing slow motion: span 2 of 3, ") for b in beats), beats)
+        self.assertIn("under a minute so far", beats[0]["note"])
+
+    def test_an_idle_child_never_beats(self):
+        self.assertEqual(self.run_child("import time\ntime.sleep(2.5)"), [], "a bare timer is not activity")
+
+    def test_no_heartbeat_before_any_progress(self):
+        cc._LAST_PROGRESS.clear()
+        self.assertIsNone(cc.heartbeat_line(0.0, 120.0))
+        cc.progress_line("montage", 1, 4, "reel 1 of 4", unit="reel")
+        self.assertIn('"note":"reel 1 of 4, 2 min so far"', cc.heartbeat_line(0.0, 120.0))
+        self.assertEqual(cc._LAST_PROGRESS["note"], "reel 1 of 4", "the step's own note stays the base")
+
 if __name__ == "__main__":
     unittest.main()
