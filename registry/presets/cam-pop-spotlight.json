@@ -37,6 +37,7 @@
     "cam-pop-slide",
     "cam-pop-rim",
     "cam-pop-tilt",
-    "cam-pop-takeover"
+    "cam-pop-takeover",
+    "cam-pop-freeze"
   ]
 }

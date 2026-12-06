@@ -160,7 +160,7 @@ function validateCamPopMotion(r, bad) {
     else if (!Number.isInteger(r.cap.restMs) || r.cap.restMs < 0 || r.cap.restMs > 120_000) bad('rules.campop.cap.restMs must be an integer 0..120000');
   }
   if (r.regionPad !== undefined && !num(r.regionPad, 0, 0.5)) bad('rules.campop.regionPad must be 0..0.5');
-  validateCamPopEffects(r.effects, bad, r.regionPad);
+  validateCamPopEffects(r.effects, bad, r.regionPad, isObj(r.cap) ? r.cap.maxUpMs : undefined);
   const k = r.calibrate;
   if (k !== undefined) {
     if (!isObj(k)) bad('rules.campop.calibrate must be an object');
@@ -181,7 +181,10 @@ export const CAMPOP_FX = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce
 // (rules.campop.regionPad of the camera width on each side): punch (overshoot - 1) / 2 + shakePct, bounce maxPct / 2 +
 // liftPct, squash amount / 2, slide maxGapPct (the farthest an item slides from; farther ones grow instead). rim and tilt
 // draw inside the camera's own box (no reach); the takeover (V only) covers nothing but the game by design (host).
-function validateCamPopEffects(e, bad, regionPad) {
+// D491 d review fix (M2): a spotlight, takeover or freeze can only start again on the pop it runs on when its cooldown
+// is shorter than that pop: the spotlight's cooldown is at least the longest pop (cap.maxUpMs), the takeover's and the
+// freeze's are longer than their own in + hold + out. (The host keeps the level of one that still shows anyway.)
+function validateCamPopEffects(e, bad, regionPad, maxUpMs) {
   if (e === undefined) return;
   if (!isObj(e)) { bad('rules.campop.effects must be an object'); return; }
   const src = (k) => {
@@ -237,6 +240,7 @@ function validateCamPopEffects(e, bad, regionPad) {
   if (e.spotlight !== undefined && src('spotlight')) {
     const s = e.spotlight;
     ms('spotlight.inMs', s.inMs, 0, 599); ms('spotlight.outMs', s.outMs, 0, 399); ms('spotlight.cooldownMs', s.cooldownMs, 10000, 3600000);
+    if (Number.isInteger(maxUpMs) && Number.isInteger(s.cooldownMs) && s.cooldownMs < maxUpMs) bad('rules.campop.effects.spotlight.cooldownMs must be at least rules.campop.cap.maxUpMs (one spotlight per pop)');
     if (!num(s.dim, 0, 0.8)) bad('rules.campop.effects.spotlight.dim must be 0..0.8');
     // D491 c: the trigger is every chat message and every saved kill chain (user rule 2026-12-05); no burst window
     if (s.chatBurst !== undefined) bad('rules.campop.effects.spotlight.chatBurst is gone (D491 c: every chat message is a big moment)');
@@ -261,6 +265,15 @@ function validateCamPopEffects(e, bad, regionPad) {
     ms('takeover.inMs', k.inMs, 0, 599); ms('takeover.outMs', k.outMs, 0, 399); ms('takeover.holdMs', k.holdMs, 0, 30000);
     ms('takeover.cooldownMs', k.cooldownMs, 10000, 3600000);
     if (!num(k.maxPct, 10, 100)) bad('rules.campop.effects.takeover.maxPct must be 10..100');
+    if ([k.inMs, k.holdMs, k.outMs, k.cooldownMs].every(Number.isInteger) && k.cooldownMs <= k.inMs + k.holdMs + k.outMs) bad('rules.campop.effects.takeover.cooldownMs must be longer than inMs + holdMs + outMs');
+  }
+  if (e.freeze !== undefined && src('freeze')) { // D491 d freeze-zoom
+    const z = e.freeze;
+    ms('freeze.inMs', z.inMs, 0, 599); ms('freeze.outMs', z.outMs, 0, 399); ms('freeze.holdMs', z.holdMs, 0, 5000);
+    ms('freeze.cooldownMs', z.cooldownMs, 10000, 3600000);
+    if (!num(z.zoom, 1, 1.6)) bad('rules.campop.effects.freeze.zoom must be 1..1.6');
+    if (!num(z.centerX, 0, 1) || !num(z.centerY, 0, 1)) bad('rules.campop.effects.freeze.centerX and centerY must be 0..1');
+    if ([z.inMs, z.holdMs, z.outMs, z.cooldownMs].every(Number.isInteger) && z.cooldownMs <= z.inMs + z.holdMs + z.outMs) bad('rules.campop.effects.freeze.cooldownMs must be longer than inMs + holdMs + outMs');
   }
   if (isObj(e.punch)) reach('punch', ((e.punch.overshoot ?? 1) - 1) / 2 + (e.punch.shakePct ?? 0) / 100);
   if (e.weights !== undefined) {

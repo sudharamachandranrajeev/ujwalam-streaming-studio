@@ -1,0 +1,43 @@
+{
+  "id": "cam-pop-freeze",
+  "version": "0.1.0",
+  "function": "camera-pop",
+  "functionVersion": "^0.2.0",
+  "name": "Cam Pop freeze-zoom",
+  "params": {
+    "fromScale": 0.72,
+    "steps": 6,
+    "inMs": 360,
+    "outMs": 300,
+    "anchor": "centre",
+    "effect": "freeze"
+  },
+  "themeOverrides": {},
+  "family": "frame-effects",
+  "tags": {
+    "motion": "burst",
+    "intensity": "high",
+    "mood": "party",
+    "colourUse": "none",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "cam-pop-rule",
+    "cam-pop-punch",
+    "cam-pop-flip",
+    "cam-pop-neon",
+    "cam-pop-bounce",
+    "cam-pop-squash",
+    "cam-pop-slide",
+    "cam-pop-spotlight",
+    "cam-pop-rim",
+    "cam-pop-tilt",
+    "cam-pop-takeover"
+  ]
+}

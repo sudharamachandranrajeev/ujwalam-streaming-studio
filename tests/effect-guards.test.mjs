@@ -461,6 +461,45 @@ describe('cam-pop rule against the legacy capture', () => {
     assert.deepEqual(fired, ['campop-spotlight-chat', 'campop-spotlight-chat']);
   });
 
+  test('freeze-zoom (D491 d): every saved kill chain freezes, at most once per its own cooldown; it rides a big moment or pops by itself', () => {
+    const r = rig();
+    const fcd = r.config.rules.campop.effects.freeze.cooldownMs;
+    const run = (kinds) => {
+      const fired = [];
+      const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok: true }; }, now: () => r.t, enabled: (k) => kinds.includes(k) });
+      return { fired, rule };
+    };
+    const both = run(['spotlight', 'freeze']);
+    r.adv(100); both.rule.onHype('kill');
+    assert.deepEqual(both.fired, ['campop-spotlight-kill'], 'one pop: the big moment carries the freeze (the host freezes on a kill source)');
+    assert.equal(both.rule.stats().freeze, 1);
+    r.adv(1000); both.rule.onHype('kill');
+    assert.deepEqual(both.fired.length, 1, 'inside the freeze cooldown: nothing');
+    r.adv(fcd); both.rule.onHype('kill');
+    assert.deepEqual(both.fired.at(-1), 'campop-freeze-kill', 'inside the big-moment cooldown but past the freeze one: a freeze pop by itself');
+    assert.equal(both.rule.stats().freeze, 2);
+    both.rule.onChat();
+    assert.ok(!both.fired.slice(3).some((s) => s.includes('freeze')), 'a chat message never freezes');
+    const alone = run(['freeze']);
+    r.adv(100); alone.rule.onHype('kill');
+    assert.deepEqual(alone.fired, ['campop-freeze-kill']);
+    const off = run(['spotlight']);
+    r.adv(fcd * 10); off.rule.onHype('kill');
+    assert.equal(off.rule.stats().freeze, 0, 'switch off: no freeze counted');
+  });
+
+  test('guards (D491 d review, M2): no cooldown shorter than what it guards; freeze values in range', () => {
+    const base = JSON.parse(readFileSync(new URL('../data/effects/guards.json', import.meta.url), 'utf8'));
+    const tryWith = (edit) => { const c = structuredClone(base); edit(c.rules.campop); return () => validateGuardConfig(c); };
+    assert.doesNotThrow(tryWith(() => {}));
+    assert.throws(tryWith((c) => { c.effects.spotlight.cooldownMs = 10000; c.cap.maxUpMs = 15000; }), /spotlight\.cooldownMs must be at least/);
+    assert.throws(tryWith((c) => { c.effects.takeover.cooldownMs = 10000; c.effects.takeover.holdMs = 30000; }), /takeover\.cooldownMs must be longer/);
+    assert.throws(tryWith((c) => { c.effects.freeze.inMs = 700; }), /freeze\.inMs/);
+    assert.throws(tryWith((c) => { c.effects.freeze.outMs = 400; }), /freeze\.outMs/);
+    assert.throws(tryWith((c) => { c.effects.freeze.zoom = 2; }), /freeze\.zoom/);
+    assert.throws(tryWith((c) => { delete c.effects.freeze.source; }), /freeze\.source/);
+  });
+
   test('minGapSec is honoured after an admitted pop (legacy default 0 = none)', () => {
     const r = rig((c) => { c.rules.campop.minGapSec = 30; });
     const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => ({ ok: r.guards.gate(e).allow }), now: () => r.t });

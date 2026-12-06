@@ -819,10 +819,12 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 	});
 	// campop.status {layer?}: campop_status with the trace of the last pop (parity evidence); item = what the first
 	// target's scene item holds, or that of `layer` (a layer that stopped being a target: tests check it was put back).
+	// D491 d (review M3): {brief: true} = no trace and no item, so the model lock is not taken (the tests' tick watch
+	// polls it next to a pop without making a frame busy).
 	add("campop.status", [&a](const json::Value &p) {
-		Params q(p, {"layer"});
+		Params q(p, {"layer", "brief"});
 		const std::string layer = q.str_or("layer", "", 80);
-		return a.studio->campop_status(true, layer);
+		return a.studio->campop_status(!q.bool_or("brief", false), layer);
 	});
 	// campop.voiceLevels {ms}: the mic levels of the last ms (<= 30000) for "Set from my voice"; numbers only.
 	add("campop.voiceLevels", [&a](const json::Value &p) {

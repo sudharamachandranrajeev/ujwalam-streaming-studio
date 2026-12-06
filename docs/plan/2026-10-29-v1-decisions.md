@@ -4499,6 +4499,39 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
   - UNVERIFIED: every new effect on a real stream; the rim's level range on the real mic; the tilt's look; which layers
     count as info (the 90 % background rule, full-canvas alert pages); 5 s as the heartbeat limit.
 
+- **D491 d (2026-12-06, camera pop review fixes and freeze-zoom).**
+  - **Freeze-zoom: built (user approved 2026-12-06: about 16 MB of GPU memory while live, its own switch, ON).
+    Settings switch `campop-fx-freeze`, ON by default, onBy D491.** On every kill chain the live clipper saves (at most
+    once per 30 s) the game layer's frame freezes for 1.8 s and zooms from 1 to 1.25 (300 ms in) while the camera
+    pops; on the way out (350 ms) the zoom goes back and the frozen frame crossfades into the live game. A new
+    `ujw_pass` kind `freeze` (`app/host/data/effects/ujw_freeze.effect`), the innermost filter on each game item's own
+    wrapper, copies the frame once (one texture per game item: H and V) and frees it when the freeze ends or the switch
+    goes off. Nothing changes in the encoders (no NVENC cost). Values in `guards.json rules.campop.effects.freeze`
+    (unverified). The zoom centre is the middle of the picture: UNVERIFIED (no detector says where the action is).
+    Never part of the random pick; a kill chain inside the big-moment cooldown pops with source `campop-freeze-kill`.
+  - **Review fixes (independent Opus review of 814f75e1):**
+    - M1: an extend re-anchors the spotlight or takeover fade only while its fade-out is the smaller term; during the
+      fade-in nothing changes, so repeated extends never slow the entrance.
+    - M2: a spotlight or takeover that starts again on the pop it still shows on starts from its level now, never from
+      0. The guards also refuse the configs that allow it: spotlight cooldown under `cap.maxUpMs`, takeover (and
+      freeze) cooldown not longer than in + hold + out.
+    - M3: the step tests measure a render stall on their own (a tick watch polls the host's video tick count next to
+      the pop; never the step times they check). The checks are strict; one run may be spoiled by a watched stall of at
+      most 300 ms, then the pop runs again and must pass. A repeated stall fails.
+    - L4: a switch turned off mid-pop fades its look out (dim, takeover and freeze over their out time; the neon, rim
+      glow and tilt turn over the effect's out time) and keeps its filter until that pop has ended.
+    - L5: the takeover box keeps the item's effects outset clear of info layers too, and a box whose way from the
+      camera crosses an info layer is not used (an exact check: every edge moves in a straight line). During a
+      takeover, what the pop adds past the box (overshoot, bounce, shake, slide) fades out as it comes in.
+    - L6: the tilt's sway and sheen run on the pop's own clock, which a regrow never moves.
+    - L7: a game layer pick that has become the camera falls back to the found game layers, and Settings says so.
+  - **L8 (recorded, not changed): with no mic and a quiet chat the camera stays hidden at rest. That is the design (the
+    pop shows you when something happens).** Proposal, not built: the random pop ("Pop now and then", about once every
+    12 minutes) already covers a quiet stream when it is on; a stream with neither mic nor chat for longer could
+    shorten that wait (for example a pop after 3 quiet minutes). Waits for the user's word.
+  - UNVERIFIED: freeze-zoom on a real stream (the look, the 30 s cooldown, the centre); its VRAM on a 4K capture (about
+    33 MB per copy).
+
 ## D492 — Kill snaps in four 3D styles, rendered after the stream (2026-12-06)
 
 User 2026-12-06: the four lab styles are "Good, polish it", all four picked; Ujwalam picks one at random per snap.

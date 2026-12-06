@@ -11,6 +11,7 @@ import path from 'node:path';
 import { launchHost, stopHost } from '../lib/launch.mjs';
 import { loadIntoHost } from '../lib/project.mjs';
 import { REPO_ROOT } from '../lib/config.mjs';
+import { withStallRetry } from '../lib/campop-stall.mjs';
 
 const OUT = path.join(REPO_ROOT, 'out', 'host', 'tests');
 const GUARDS = JSON.parse((await import('node:fs')).readFileSync(path.join(REPO_ROOT, 'data', 'effects', 'guards.json'), 'utf8'));
@@ -81,58 +82,47 @@ test('on: the camera layer is hidden at rest; the eye (layers.list) is unchanged
 test('a pop follows the legacy steps on the frame, about the centre, and hides at 5000 ms', async () => {
   await setOn();
   await sleep(100);
-  const r = await c.call('campop.testTrigger', { durationMs: DURATION });
-  assert.equal(r.phase, 'start');
-  await sleep(DURATION + 400);
-  const s = await status();
-  const tr = s.trace.filter((e) => e.phase);
-  writeFileSync(path.join(OUT, 'campop-trace.json'), `${JSON.stringify(s.trace, null, 1)}\n`);
-  const ins = tr.filter((e) => e.phase === 'in');
-  const outs = tr.filter((e) => e.phase === 'out');
-  const hold = tr.find((e) => e.phase === 'hold');
-  const rest = tr.find((e) => e.phase === 'rest');
-  // D491 review: libobs's video thread sometimes ticks no frames for a few hundred ms on this laptop (the trace's tick
-  // count stops while busyTicks stays: not the model lock; seen with the studio rendering on the same GPU). A step drawn
-  // in no frame is then missing. Only such a stall excuses a missing step or a late one; it is logged.
-  // D491 c review fix: a stall excuses lateness only inside its own window (in: start..hold, out: hold..rest) and only
-  // by its own length (the frames that window did not tick); every upper bound stays.
-  const FRAME = 1000 / 60;
-  const stalled = (a, b) => a && b && (b.ticks - a.ticks) < 0.8 * (b.t - a.t) / FRAME && b.busyTicks === a.busyTicks;
-  const stallMs = (a, b) => (stalled(a, b) ? Math.max(0, (b.t - a.t) - (b.ticks - a.ticks) * FRAME) : 0);
-  const steps = (list, what, a, b) => {
-    const got = list.map((e) => e.step);
-    const st = stallMs(a, b);
-    if (got.join() === '1,2,3,4,5,6') return st;
-    assert.ok(stalled(a, b), `${what}: steps ${got} with no stall (ticks ${a?.ticks} -> ${b?.ticks} in ${a?.t} -> ${b?.t} ms)`);
-    assert.ok(got.every((x, i) => i === 0 || x > got[i - 1]), `${what}: in order`);
-    console.log(`${what}: steps ${got}: the video thread ticked ${b.ticks - a.ticks} frames in ${b.t - a.t} ms (a ${Math.round(st)} ms stall)`);
-    return st;
-  };
-  const lateIn = steps(ins, 'in', tr[0], hold);
-  const lateOut = steps(outs, 'out', hold, rest);
-  const stepIn = MOTION.inMs / MOTION.steps, stepOut = MOTION.outMs / MOTION.steps;
+  // D491 d review fix (M3): every step, on time, with no allowance. A render stall (libobs's video thread ticking no
+  // frames for a few hundred ms, seen on this laptop) is measured on its own by a tick watch next to the pop
+  // (lib/campop-stall.mjs), never read from the step times checked here; it may spoil one run only, at most 300 ms,
+  // and the pop then runs again and must pass. A stall that repeats fails the test.
   const cx = CAM_H.x + CAM_H.width / 2, cy = CAM_H.y + CAM_H.height / 2;
-  for (const e of ins) {
-    const want = (e.step - 1) * stepIn;
-    assert.ok(e.t >= want - 1 && e.t <= want + SLACK + lateIn, `in-step ${e.step} at ${e.t} ms, want ${want} (stall ${lateIn})`);
-    assert.ok(Math.abs(e.scale - inScale(e.step)) < 1e-3, `in-step ${e.step} scale ${e.scale}`);
-    assert.equal(e.item.visible, true);
-    assert.ok(Math.abs(e.item.w - e.item.baseW * inScale(e.step)) <= 0.3, `item width ${e.item.w} at step ${e.step}`); // libobs keeps bounds to 0.5 px
-    assert.ok(Math.abs(e.item.x - cx) < 0.01 && Math.abs(e.item.y - cy) < 0.01, 'centre does not move');
-  }
-  assert.ok(hold && hold.t >= MOTION.inMs - 1 && hold.t <= MOTION.inMs + SLACK + lateIn, `hold from ${hold?.t} (stall ${lateIn})`);
-  assert.equal(hold.item.w, hold.item.baseW, 'full size in the hold');
-  for (const e of outs) {
-    const want = DURATION - MOTION.outMs + (e.step - 1) * stepOut;
-    assert.ok(e.t >= want - 1 && e.t <= want + SLACK + lateOut, `out-step ${e.step} at ${e.t} ms, want ${want} (stall ${lateOut})`);
-    assert.ok(Math.abs(e.scale - outScale(e.step)) < 1e-3, `out-step ${e.step} scale ${e.scale}`);
-    assert.ok(Math.abs(e.item.w - e.item.baseW * outScale(e.step)) <= 0.3, `item width ${e.item.w} at out-step ${e.step}`);
-    assert.ok(Math.abs(e.item.x - cx) < 0.01 && Math.abs(e.item.y - cy) < 0.01, 'centre does not move');
-  }
-  assert.ok(rest && rest.t >= DURATION - 1 && rest.t <= DURATION + SLACK + lateOut, `hidden at ${rest?.t} (stall ${lateOut})`);
-  assert.equal(rest.item.visible, false);
-  assert.equal(rest.item.w, rest.item.baseW, 'back to full size for the next pop (hidden)');
-  assert.equal(s.up, false);
+  const stepIn = MOTION.inMs / MOTION.steps, stepOut = MOTION.outMs / MOTION.steps;
+  await withStallRetry('legacy steps', () => c.call('campop.status', { brief: true }), async () => {
+    const r = await c.call('campop.testTrigger', { durationMs: DURATION });
+    assert.equal(r.phase, 'start');
+    await sleep(DURATION + 400);
+    const s = await status();
+    const tr = s.trace.filter((e) => e.phase);
+    writeFileSync(path.join(OUT, 'campop-trace.json'), `${JSON.stringify(s.trace, null, 1)}\n`);
+    const ins = tr.filter((e) => e.phase === 'in');
+    const outs = tr.filter((e) => e.phase === 'out');
+    const hold = tr.find((e) => e.phase === 'hold');
+    const rest = tr.find((e) => e.phase === 'rest');
+    assert.equal(ins.map((e) => e.step).join(), '1,2,3,4,5,6', 'every in-step drawn');
+    assert.equal(outs.map((e) => e.step).join(), '1,2,3,4,5,6', 'every out-step drawn');
+    for (const e of ins) {
+      const want = (e.step - 1) * stepIn;
+      assert.ok(e.t >= want - 1 && e.t <= want + SLACK, `in-step ${e.step} at ${e.t} ms, want ${want}`);
+      assert.ok(Math.abs(e.scale - inScale(e.step)) < 1e-3, `in-step ${e.step} scale ${e.scale}`);
+      assert.equal(e.item.visible, true);
+      assert.ok(Math.abs(e.item.w - e.item.baseW * inScale(e.step)) <= 0.3, `item width ${e.item.w} at step ${e.step}`); // libobs keeps bounds to 0.5 px
+      assert.ok(Math.abs(e.item.x - cx) < 0.01 && Math.abs(e.item.y - cy) < 0.01, 'centre does not move');
+    }
+    assert.ok(hold && hold.t >= MOTION.inMs - 1 && hold.t <= MOTION.inMs + SLACK, `hold from ${hold?.t}`);
+    assert.equal(hold.item.w, hold.item.baseW, 'full size in the hold');
+    for (const e of outs) {
+      const want = DURATION - MOTION.outMs + (e.step - 1) * stepOut;
+      assert.ok(e.t >= want - 1 && e.t <= want + SLACK, `out-step ${e.step} at ${e.t} ms, want ${want}`);
+      assert.ok(Math.abs(e.scale - outScale(e.step)) < 1e-3, `out-step ${e.step} scale ${e.scale}`);
+      assert.ok(Math.abs(e.item.w - e.item.baseW * outScale(e.step)) <= 0.3, `item width ${e.item.w} at out-step ${e.step}`);
+      assert.ok(Math.abs(e.item.x - cx) < 0.01 && Math.abs(e.item.y - cy) < 0.01, 'centre does not move');
+    }
+    assert.ok(rest && rest.t >= DURATION - 1 && rest.t <= DURATION + SLACK, `hidden at ${rest?.t}`);
+    assert.equal(rest.item.visible, false);
+    assert.equal(rest.item.w, rest.item.baseW, 'back to full size for the next pop (hidden)');
+    assert.equal(s.up, false);
+  });
 });
 
 test('a trigger while up extends the hold; during the shrink it grows back without a jump', async () => {

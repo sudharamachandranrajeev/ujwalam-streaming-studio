@@ -3,7 +3,8 @@
 // under Spoken chat, and the user could not find them. The switches are features (Save applies them, also while live);
 // the camera layer and "Set from my voice" act on their own click. POP EFFECTS: one switch per way the camera comes
 // in; the studio picks one of the switched-on ones at random for each pop. BIG MOMENTS (D491 c): the spotlight and the
-// vertical takeover, on a chat message or a saved kill chain at most once every 2 minutes, and the game layer they act on.
+// vertical takeover, on a chat message or a saved kill chain at most once every 2 minutes, the freeze-zoom on a saved
+// kill chain (D491 d), and the game layer they act on.
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -29,6 +30,7 @@ Column {
     property var cpGameChoices: []         // D491 c: [{id, name, scene}] layers that can be the game (not the camera)
     property string cpGameChosen: ""       // "" = the known game layers (game capture device or the scene's game)
     property int cpGameLayers: 0           // how many layers the spotlight dims now (0: none known)
+    property string cpGamePick: "none"     // D491 d: none | picked | camera (the pick is the camera now) | missing
 
     function loadCamPop() {
         const g = ++cpGen;
@@ -47,6 +49,7 @@ Column {
             cpGameChoices = Array.isArray(b.gameChoices) ? b.gameChoices : [];
             cpGameChosen = typeof b.gameChosen === "string" ? b.gameChosen : "";
             cpGameLayers = typeof b.gameLayers === "number" ? b.gameLayers : 0;
+            cpGamePick = typeof b.gamePick === "string" ? b.gamePick : "none";
             cpInfo = typeof b.error === "string" && b.error !== "" ? "The studio did not take the camera pop settings: " + b.error : "";
             cpLoaded = true;
         });
@@ -255,6 +258,11 @@ Column {
             text: "Camera takeover on big moments (vertical)"
             hint: "On the same big moments, your camera grows over the game on the vertical canvas for about 3 seconds, then goes back. It never covers counters, banners or other info. At most once every 2 minutes."
         }
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-freeze"
+            text: "Freeze and zoom on a kill chain"
+            hint: "When a kill chain is saved, the game picture freezes for about 2 seconds and zooms in a little while your camera pops, then fades back to the live game. At most once every 30 seconds."
+        }
         Field {
             label: "Game layer:"
             width: 330
@@ -272,15 +280,17 @@ Column {
         Quiet {
             objectName: "campopGameState"
             visible: cam.cpLoaded
-            text: cam.cpGameLayers > 0 ? "The spotlight dims " + cam.cpGameLayers + (cam.cpGameLayers === 1 ? " game layer." : " game layers (one per canvas).")
-                : "No game layer found: the spotlight dims nothing. Pick your game layer above."
+            text: (cam.cpGamePick === "camera" ? "The game layer you picked is your camera now, so the studio uses the game capture it found. "
+                    : cam.cpGamePick === "missing" ? "The game layer you picked is gone, so the studio uses the game capture it found. " : "")
+                + (cam.cpGameLayers > 0 ? "Big moments act on " + cam.cpGameLayers + (cam.cpGameLayers === 1 ? " game layer." : " game layers (one per canvas).")
+                : "No game layer found: big moments leave the game alone. Pick your game layer above.")
         }
     }
 
     // ---- probe (tests) ----
     function probe() {
         return { campopLoaded: cpLoaded, campopLayers: cpLayers, campopFrom: cpFrom, campopLevel: cpLevel, campopListening: cpListening,
-            campopDecider: cpDecider, campopInfo: cpInfo, campopGameLayers: cpGameLayers, campopGameChosen: cpGameChosen };
+            campopDecider: cpDecider, campopInfo: cpInfo, campopGameLayers: cpGameLayers, campopGameChosen: cpGameChosen, campopGamePick: cpGamePick };
     }
     // campop-voice | campop-layer:<id> | campop-game:<id>
     function probeAction(p) {

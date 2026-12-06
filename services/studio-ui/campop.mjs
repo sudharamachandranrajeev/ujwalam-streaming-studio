@@ -16,7 +16,8 @@
 //   motion        data/effects/guards.json rules.campop.motion (the legacy steps)
 //   fx            D491: { enabled: the pop effects switched on (flags campop-fx-<name>), weights, punch, flip, neon, ... }
 //                 from guards.json rules.campop.effects (numbers only; neon.color as 0xRRGGBB). None on: the host grows.
-//                 The spotlight's dimLayers and the takeover's underLayers are the game layers (gameLayers below)
+//                 The spotlight's dimLayers, the takeover's underLayers and the freeze-zoom's layers (D491 d) are the
+//                 game layers (gameLayers below)
 //   info          for the overlay child: spikeLevel (the user's voice level, else null = guards.json) and the camera
 //                 rectangle per canvas (its project placement) for the Cam-Pop Frame page
 // and a key over all of it; host.status campop.key different -> campop.set. A host restart (key "") is set again.
@@ -42,7 +43,8 @@ export const FLAG = 'campop';
 export const ALWAYS_FLAG = 'campop-always-visible';
 // flag campop-fx-<name> each (D491). spotlight and takeover are not in the random pick: the big-moment trigger (a chat
 // message or a kill chain, at most once per cooldown; services/overlay-server/campop-rule.mjs) adds them to a pop.
-export const FX_NAMES = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide', 'spotlight', 'rim', 'tilt', 'takeover']);
+// freeze (D491 d) neither: a saved kill chain adds it.
+export const FX_NAMES = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide', 'spotlight', 'rim', 'tilt', 'takeover', 'freeze']);
 const numbersOf = (o, keys) => Object.fromEntries(keys.filter((k) => typeof o?.[k] === 'number' && Number.isFinite(o[k])).map((k) => [k, o[k]]));
 
 /** D491: the fx part of campop.set from the switches and guards.json rules.campop.effects (numbers only).
@@ -65,12 +67,15 @@ export function camPopFx(effects, isOn, extra = {}) {
   fx.rim = numbersOf(e.rim, ['min', 'attackMs', 'releaseMs']);
   fx.tilt = numbersOf(e.tilt, ['inMs', 'outMs', 'yawDeg', 'pitchDeg', 'swayDeg', 'swayMs', 'sheen', 'sheenMs', 'sheenEveryMs']);
   fx.takeover = { ...numbersOf(e.takeover, ['maxPct', 'inMs', 'outMs', 'holdMs', 'cooldownMs']), underLayers: games };
+  fx.freeze = { ...numbersOf(e.freeze, ['zoom', 'centerX', 'centerY', 'inMs', 'outMs', 'holdMs', 'cooldownMs']), layers: games };
   return fx;
 }
 
-/** D491 b/c: the game layers (the spotlight dims them; the takeover may cover them), never a camera target. D491 c
- *  review fix: only a known game, never "any other video device" (that dimmed second cameras):
- *    1. the layer the user picked as the game in Settings > Camera (picked: a capture or duplicate layer id), else
+/** D491 b/c: the game layers (the spotlight dims them; the takeover may cover them; D491 d: the freeze-zoom freezes
+ *  them), never a camera target. D491 c review fix: only a known game, never "any other video device" (that dimmed
+ *  second cameras):
+ *    1. the layer the user picked as the game in Settings > Camera (picked: a capture or duplicate layer id that is not
+ *       the camera now; D491 d review fix: a pick that has become the camera falls back to 2), else
  *    2. capture layers on the game device (the device bound to the game-capture role, else every capture card), and
  *       layers a scene preset placed as its game (origin preset id '<preset>/game');
  *  plus the duplicates of those. None known: [] (the spotlight dims nothing; Settings > Camera says so). Overlays, alerts
@@ -80,7 +85,7 @@ export function gameLayers(doc, cameraIds = [], picked = null) {
   const devs = Array.isArray(doc.devices) ? doc.devices : [];
   const all = doc.scenes.flatMap((s) => (Array.isArray(s?.layers) ? s.layers : []));
   const ids = new Set();
-  if (typeof picked === 'string' && all.some((l) => l?.id === picked && CAMERA_TYPES.includes(l.type))) ids.add(picked);
+  if (gamePick(doc, cameraIds, picked) === 'picked') ids.add(picked);
   else {
     const byRole = devs.filter((d) => d?.origin?.id === 'role/game-capture').map((d) => d.id);
     const gameDevs = new Set(byRole.length ? byRole : devs.filter((d) => d?.kind === 'capture-card').map((d) => d.id));
@@ -93,6 +98,14 @@ export function gameLayers(doc, cameraIds = [], picked = null) {
     for (const l of all) if (l?.type === 'duplicate' && ids.has(l.source?.layer) && !ids.has(l.id)) { ids.add(l.id); grew = true; }
   }
   return [...ids].filter((id) => LAYER_ID.test(id ?? '') && !cameraIds.includes(id)).slice(0, 16);
+}
+/** D491 d (L7): what became of the user's game layer pick: 'none' (no pick), 'picked' (in use), 'camera' (it is the
+ *  camera now: the known game layers are used) or 'missing' (no such capture or duplicate layer now: the same). */
+export function gamePick(doc, cameraIds = [], picked = null) {
+  if (typeof picked !== 'string') return 'none';
+  const all = isPlain(doc) && Array.isArray(doc.scenes) ? doc.scenes.flatMap((s) => (Array.isArray(s?.layers) ? s.layers : [])) : [];
+  if (!all.some((l) => l?.id === picked && CAMERA_TYPES.includes(l.type))) return 'missing';
+  return cameraIds.includes(picked) ? 'camera' : 'picked';
 }
 export const DEFAULT_PRESETS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'registry', 'presets');
 const PRESET_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -269,6 +282,8 @@ export function createCamPop(opts) {
         // gameChosen = the user's pick or null (the known game layers); gameLayers = how many the spotlight dims (0: none)
         gameChoices: cameraChoices(doc).filter((c) => !w.params.layers.includes(c.id)), gameChosen: typeof per.game === 'string' ? per.game : null,
         gameLayers: (w.params.fx?.spotlight?.dimLayers ?? []).length,
+        // D491 d (L7): 'camera' = the picked game layer is the camera now, so the found game layers are used
+        gamePick: gamePick(doc, w.params.layers, per.game),
         spikeLevel: w.params.info.spikeLevel, defaultSpikeLevel: r?.voice?.spikeLevel ?? null, setAt: per.setAt ?? null,
         sampleMs: r?.calibrate?.sampleMs ?? 10000, calibrating,
         host: host ? { up: host.up === true, phase: host.phase, starts: host.starts ?? 0, extends: host.extends ?? 0, busyTicks: host.busyTicks ?? 0 } : null,

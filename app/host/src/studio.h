@@ -409,6 +409,15 @@ private:
 		bool take_on = false;            // D491 c: the V takeover switch
 		std::vector<std::string> take_under; // the layers a takeover may cover (the game)
 		uint64_t takes = 0;              // takeovers started
+		bool freeze_on = false;          // D491 d: the freeze-zoom switch
+		std::vector<std::string> freeze_layers; // the game layers a freeze-zoom freezes
+		uint64_t freezes = 0;            // freeze-zooms started
+		// D491 d (L4): a switch turned off while its look still shows on the pop that is up keeps its filter (fading to
+		// none) until that pop has ended; the next campop.set or a trigger after it then takes the filter away
+		struct Linger {
+			bool neon = false, tilt = false, dim = false, freeze = false;
+			bool any() const { return neon || tilt || dim || freeze; }
+		} linger;
 		double tilt_sheen = 0.35;        // D491 c card tilt: the sheen strength (the tilt filter's colour)
 		std::string voice_src;           // bounce: the project audio source id of the mic
 		campop::Smooth voice;            // bounce: the smoothed voice share
@@ -420,22 +429,24 @@ private:
 	struct CamPopFilter {
 		obs_source_t *filter = nullptr;      // our reference
 		obs_weak_source_t *parent = nullptr; // the item's own wrapper it was added to
-		char kind = 'n';                     // 'n' neon (neon, rim), 'd' spotlight dim, 't' card tilt (D491 c)
+		char kind = 'n';                     // 'n' neon (neon, rim), 'd' spotlight dim, 't' card tilt (D491 c), 'z' freeze (D491 d)
 	};
 	std::map<std::string, CamPopFilter> cp_filt_;
 	struct CamPopWant {
-		bool neon = false, spot = false, tilt = false;
+		bool neon = false, spot = false, tilt = false, freeze = false;
 		double sheen = 0.35;
-		std::vector<std::string> layers, dim_layers;
+		std::vector<std::string> layers, dim_layers, freeze_layers;
 	};
 	CamPopWant campop_want() const; // cp_m_
 	bool campop_neon_target(const Layer &l, const std::vector<model::Effect> &fx, const CamPopWant &w) const;
 	bool campop_tilt_target(const Layer &l, const CamPopWant &w) const;
 	bool campop_dim_target(const Scene &sc, const Layer &l, const CamPopWant &w) const;
+	bool campop_freeze_target(const Scene &sc, const Layer &l, const CamPopWant &w) const;
 	// D491 c takeover, m_ held: the takeover box of camera item l (scene sc), worked out once per takeover (k.take_id)
 	// from the scene's other layers (campop::takeover_box) and kept in cp_take_ until the next one.
+	// D491 d: pad = the item's effects outset (what it draws past its box): kept off the info layers too.
 	campop::Box campop_take_box_locked(const Scene &sc, const Layer &l, const campop::Sample &k, const std::vector<std::string> &cams,
-					   const std::vector<std::string> &under);
+					   const std::vector<std::string> &under, double pad);
 	std::map<std::string, campop::Box> cp_take_; // under m_
 	uint64_t cp_take_id_ = 0;
 	// Never on the graphics thread (takes m_): the wrappers and filters above follow the switches and the layer lists

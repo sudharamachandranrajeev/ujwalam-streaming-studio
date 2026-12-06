@@ -317,3 +317,56 @@ All under the limit of 3.
 Every new effect on a real stream; the rim's level range on the real mic; how the tilt looks; which layers count as
 info for the takeover (the 90 % background rule; full-canvas alert pages are treated as backgrounds); 5 s as the
 heartbeat limit.
+
+## D491 d: review fixes on 814f75e1 and the freeze-zoom (2026-12-06)
+
+The user approved the freeze-zoom on 2026-12-06 (about 16 MB of GPU memory while live, its own switch, ON). Code and
+unit tests were written while the GPU was in use elsewhere (no host build, host test or measurement then).
+
+### Review fixes (independent Opus review of 814f75e1)
+
+| Finding | Fix | Test |
+|---|---|---|
+| M1: repeated extends stalled the dim and takeover fade-in | `reanchor()` re-anchors only while the fade-out is the smaller term | host: extends every 150 ms; dim and takeover full within 600 ms, never back down |
+| M2: a restart on the same pop reset a running accent to 0 | `begin()` starts from the accent's level now; guards refuse spotlight cooldown < `cap.maxUpMs` and takeover/freeze cooldown <= in + hold + out | host: the reviewer's edge configs (cooldown 1 s; takeover hold 30 s) keep full dim and take for 600 ms after the restart; unit: the guard refusals |
+| M3: the stall excuse was read from the trace it excused | `app/host/lib/campop-stall.mjs`: a tick watch polls `campop.status {brief:true}` (no model lock) next to the pop; the longest span with no video tick is the stall. The step tests are strict; a miss is allowed once, only with a watched stall of 1..300 ms, and the pop runs again and must pass | `host-campop` legacy steps, `host-campop-fx` flip |
+| L4: a switch off mid-pop snapped its look | `quiet()` (glow and turn), `spot_off/take_off/freeze_off` fade over their out time; `cp_.linger` keeps the filters until the pop has ended (dropped at the next trigger or set) | host: all looks off at once mid-pop; poll to poll no faster than their fades, all at 0 after, filters kept while up, gone after |
+| L5: takeover box ignored pop scale, outset and path | box padded by the effects outset; candidates whose straight path from the camera crosses an info layer are skipped; overshoot, shake, bounce and slide fade out as the take comes in | host: punch + takeover polled every 10 ms; never over the info box; at full take no overshoot or shake |
+| L6: tilt sway and sheen restarted on a regrow | the pop's own clock `phase0_` | host: regrow from the out; yaw moves no faster than sway + turn; the sheen never runs back |
+| L7: a game pick that became the camera disabled the dim | `gamePick()`: falls back to the found game layers; Settings > Camera says so | unit |
+| L8: no mic and a quiet chat keep the camera hidden at rest | recorded as the design in the decisions file; proposal only | none |
+
+### Freeze-zoom
+
+`ujw_pass` kind `freeze` (`app/host/data/effects/ujw_freeze.effect`), the innermost filter on each game item's own
+wrapper (H and V). On the first frame of a freeze it copies the item's frame once (`gs_texrender`, w x h x 4 bytes),
+draws the copy zoomed into the centre (1 to 1.25 over 300 ms), holds 1.5 s, and on the way out (350 ms) the zoom goes
+back while the copy crossfades into the live picture. The copy is freed when the opacity reaches 0 (tick or render) and
+when the filter is destroyed. Nothing changes in the encoders. Values: `guards.json rules.campop.effects.freeze`
+(unverified; the centre is UNVERIFIED).
+
+### Results
+
+The studio was closed (`node tools/live-check.mjs`: off air) before the host build, the host tests and the
+measurements. A mascot render in Blender may have shared the GPU during them.
+
+- Host build and studio build: current (`ninja: no work to do`; the host exe is newer than every changed source).
+- Host: `host-campop.test.mjs`, `host-campop-fx.test.mjs`, `host-campop-decider.test.mjs`: 35/35 in one run, no stall
+  logged. Two earlier runs each failed one new test, and both were fixed in the test only:
+  - Freeze: "the zoom never jumps at 2057 ms" (it passed when run alone, its largest step 0.46 of the bound). The freeze
+    test now uses the same once-only watched-stall retry as the step tests.
+  - L5 "no shake at full take": the item read next to the first full-take sample was one frame older than the take
+    value. The test now checks samples well inside the full take; 246 of them sat at one place and size (972 px wide).
+- Freeze-zoom GPU memory: the host's own count of the copy (`freezeBytes`, w x h x 4) was H 8,294,400 B (1920 x 1080)
+  and V 4,320,000 B (1080 x 1000) in the test project: 12.0 MiB, only while frozen, 0 B after and with the switch off.
+  The copy has the game source's own size, so a 1080p game capture costs 8.3 MB per canvas: about 16.6 MB with H and
+  V (4K: about 33 MB each, UNVERIFIED). There is no per-process VRAM reading under WDDM, so the host's count is the
+  measure. No encoder settings change.
+- Flashes: `node tools/fx-test.mjs --campop freeze --canvas <h|v> --write`: H 0 flashes/s, V 0 flashes/s (0
+  transitions in the worst 1 s window, 270 frames at 30 fps, `wcag2-2.3.1-general+red`). The game layer there is a
+  still colour, so this covers the zoom and the crossfade only. A moving game, where the frozen and live frames differ,
+  is UNVERIFIED.
+- Unit: campop, effect-guards, feature-settings, flags, overlay-child-mic, overlay-server, registry-layer-effects,
+  registry, fx-test: all pass.
+- QML: the Settings > Camera test failed against the older studio build, which did not have the new switch. Against
+  the current studio build it passes 1/1, with the "Freeze and zoom on a kill chain" switch on the Camera page.

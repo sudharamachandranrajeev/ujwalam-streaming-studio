@@ -985,9 +985,9 @@ const char *blinds_name(void *)
 // seed (p.w, from the filter's name). Each kind's shader compiles once per process (shared_effect), so changing effects
 // while live does not stall the graphics thread on a shader compile after the first use of a kind.
 
-enum PassKind { K_VIGNETTE, K_GRAIN, K_PIXELATE, K_POSTERIZE, K_FLIP, K_OPACITY, K_GRADIENT, K_SHAPE, K_CHROMATIC, K_NEON, K_DIM, K_TILT, K_COUNT };
+enum PassKind { K_VIGNETTE, K_GRAIN, K_PIXELATE, K_POSTERIZE, K_FLIP, K_OPACITY, K_GRADIENT, K_SHAPE, K_CHROMATIC, K_NEON, K_DIM, K_TILT, K_FREEZE, K_COUNT };
 const char *const PASS_KINDS[K_COUNT] = {"vignette", "grain", "pixelate", "posterize", "flip", "opacity", "gradient", "shape",
-					 "chromatic", "neon", "dim", "tilt"}; // neon, dim, tilt: D491 camera pop glow, spotlight and card tilt (studio_campop.cpp), never layer effects
+					 "chromatic", "neon", "dim", "tilt", "freeze"}; // neon, dim, tilt, freeze: D491 camera pop glow, spotlight, card tilt and freeze-zoom (studio_campop.cpp), never layer effects
 
 gs_effect_t *shared_effect(int kind)
 {
@@ -996,11 +996,11 @@ gs_effect_t *shared_effect(int kind)
 	static bool tried[K_COUNT] = {};
 	static const char *const src[K_COUNT] = {ujw_vignette_effect, ujw_grain_effect, ujw_pixelate_effect, ujw_posterize_effect,
 						 ujw_flip_effect, ujw_opacity_effect, ujw_gradient_mask_effect, ujw_shape_mask_effect,
-						 ujw_chromatic_effect, ujw_neon_effect, ujw_dim_effect, ujw_tilt_effect};
+						 ujw_chromatic_effect, ujw_neon_effect, ujw_dim_effect, ujw_tilt_effect, ujw_freeze_effect};
 	static const char *const file[K_COUNT] = {"ujw_vignette.effect", "ujw_grain.effect", "ujw_pixelate.effect",
 						  "ujw_posterize.effect", "ujw_flip.effect", "ujw_opacity.effect",
 						  "ujw_gradient_mask.effect", "ujw_shape_mask.effect", "ujw_chromatic.effect",
-						  "ujw_neon.effect", "ujw_dim.effect", "ujw_tilt.effect"};
+						  "ujw_neon.effect", "ujw_dim.effect", "ujw_tilt.effect", "ujw_freeze.effect"};
 	if (kind < 0 || kind >= K_COUNT)
 		return nullptr;
 	std::lock_guard<std::mutex> g(lock);
@@ -1020,7 +1020,21 @@ struct Pass {
 	std::atomic<uint32_t> color{0};
 	uint32_t frame = 0; // graphics thread only (video_tick and render)
 	float seed = 0;
+	// D491 d freeze: the copy of the frame it froze (graphics thread only; made on the first frame p0 > 0, freed at
+	// p0 = 0 by the tick or the render, and with the filter). bytes: its size, read by the probe from any thread.
+	gs_texrender_t *frozen = nullptr;
+	std::atomic<uint64_t> bytes{0};
 };
+
+// The freeze's copy goes (graphics thread, or with the graphics context entered).
+void freeze_free(Pass *t)
+{
+	if (!t->frozen)
+		return;
+	gs_texrender_destroy(t->frozen);
+	t->frozen = nullptr;
+	t->bytes = 0;
+}
 
 void pass_update(void *data, obs_data_t *s)
 {
@@ -1056,13 +1070,78 @@ void *pass_create(obs_data_t *s, obs_source_t *src)
 
 void pass_destroy(void *data)
 {
-	delete static_cast<Pass *>(data); // the effect is shared (shared_effect)
+	auto *t = static_cast<Pass *>(data);
+	if (t->frozen) {
+		obs_enter_graphics();
+		freeze_free(t);
+		obs_leave_graphics();
+	}
+	delete t; // the effect is shared (shared_effect)
 }
 
 void pass_tick(void *data, float)
 {
 	auto *t = static_cast<Pass *>(data);
 	t->frame = (t->frame + 1) % 1009u; // a prime, small enough for exact float maths in the hash
+	if (t->frozen && t->p[0] <= 0.001f) { // the freeze ended: its copy goes now, also when the item is not drawn
+		obs_enter_graphics();
+		freeze_free(t);
+		obs_leave_graphics();
+	}
+}
+
+// D491 d freeze-zoom (ujw_freeze.effect). p0 = the frozen frame's opacity (0: the live picture and no copy), p1 = its
+// zoom (>= 1), p2, p3 = the zoom's centre (share of the width, height). The first frame with p0 > 0 copies the
+// filter's target (the source's own frame: the freeze is the innermost filter) once, at its size; while p0 is 1 only
+// the copy is drawn, zoomed; below 1 the live picture is drawn and the copy over it at that opacity (the way out: a
+// crossfade). No other texture: the copy is the one GPU cost (w x h x 4 bytes).
+void freeze_render(Pass *t, uint32_t w, uint32_t h)
+{
+	const float a = std::clamp(t->p[0].load(), 0.0f, 1.0f);
+	if (a <= 0.001f) {
+		freeze_free(t);
+		obs_source_skip_video_filter(t->ctx);
+		return;
+	}
+	obs_source_t *target = obs_filter_get_target(t->ctx), *parent = obs_filter_get_parent(t->ctx);
+	if (!t->frozen) {
+		t->frozen = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_blend_state_push();
+		gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+		const bool ok = t->frozen && target && parent && render_target(t->frozen, target, parent, w, h);
+		gs_blend_state_pop();
+		if (!ok) { // no copy this frame: the live picture, never nothing; the next frame tries again
+			freeze_free(t);
+			obs_source_skip_video_filter(t->ctx);
+			return;
+		}
+		t->bytes = (uint64_t)w * h * 4;
+	}
+	gs_texture_t *tex = gs_texrender_get_texture(t->frozen);
+	if (!tex) {
+		obs_source_skip_video_filter(t->ctx);
+		return;
+	}
+	if (a < 0.999f)
+		obs_source_skip_video_filter(t->ctx); // the live picture under the copy on its way out
+	struct vec2 size;
+	vec2_set(&size, (float)w, (float)h);
+	struct vec4 p;
+	vec4_set(&p, a, std::max(1.0f, t->p[1].load()), t->p[2].load(), t->p[3].load());
+	if (t->p_size)
+		gs_effect_set_vec2(t->p_size, &size);
+	if (t->p_p)
+		gs_effect_set_vec4(t->p_p, &p);
+	gs_eparam_t *img = gs_effect_get_param_by_name(t->effect, "image");
+	const bool prev_srgb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(true);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA); // the shader gives premultiplied colour x opacity
+	gs_effect_set_texture_srgb(img, tex);
+	while (gs_effect_loop(t->effect, "Draw"))
+		gs_draw_sprite(tex, 0, w, h);
+	gs_blend_state_pop();
+	gs_enable_framebuffer_srgb(prev_srgb);
 }
 
 void pass_render(void *data, gs_effect_t *)
@@ -1070,7 +1149,13 @@ void pass_render(void *data, gs_effect_t *)
 	auto *t = static_cast<Pass *>(data);
 	obs_source_t *target = obs_filter_get_target(t->ctx);
 	const uint32_t w = target ? obs_source_get_base_width(target) : 0, h = target ? obs_source_get_base_height(target) : 0;
-	if (!t->effect || !w || !h || ((t->kind == K_NEON || t->kind == K_DIM || t->kind == K_TILT) && t->p[0] <= 0.001f)) { // at rest: nothing
+	if (t->kind == K_FREEZE && t->effect && w && h) {
+		freeze_render(t, w, h);
+		return;
+	}
+	if (t->kind == K_FREEZE)
+		freeze_free(t);
+	if (!t->effect || !w || !h || ((t->kind == K_NEON || t->kind == K_DIM || t->kind == K_TILT || t->kind == K_FREEZE) && t->p[0] <= 0.001f)) { // at rest: nothing
 		obs_source_skip_video_filter(t->ctx);
 		return;
 	}
@@ -2015,6 +2100,12 @@ float pass_get(obs_source_t *filter, int i)
 {
 	const Pass *t = i >= 0 && i < 4 ? pass_of(filter) : nullptr;
 	return t ? t->p[i].load() : 0.0f;
+}
+
+uint64_t freeze_bytes(obs_source_t *filter)
+{
+	const Pass *t = pass_of(filter);
+	return t && t->kind == K_FREEZE ? t->bytes.load() : 0;
 }
 
 } // namespace fx
