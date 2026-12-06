@@ -103,7 +103,7 @@ export const GROWTH_EVERY_MS = 60 * 60 * 1000; // S2: one YouTube numbers read a
 export const STATUS_EVERY_MS = 15 * 60 * 1000;
 /** At most this many status checks per pass (1 quota unit each). */
 export const STATUS_PER_PASS = 10;
-const PERMANENT = new Set(['not-approved', 'video-changed', 'superseded', 'over-limit', 'unresolved-placeholders', 'unknown-post', 'video-missing', 'bad-publish-at', 'publish-at-required', 'music-credit-missing', 'music-unchecked']);
+const PERMANENT = new Set(['not-approved', 'video-changed', 'superseded', 'over-limit', 'unresolved-placeholders', 'unknown-post', 'package-missing', 'video-missing', 'bad-publish-at', 'publish-at-required', 'music-credit-missing', 'music-unchecked']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** PT3 (D408): the "Run auto-post now" request file (<dataDir>/posting/auto-run-now.json). The studio writes it (refused
@@ -515,6 +515,7 @@ const FAIL_TEXT = {
   'music-unchecked': "This package's music was never checked; package the clip again (or re-render it) to post it",
   'music-credit-missing': 'The montage song credit (artist and title) is missing from the description; add it in Settings > Clips > Montage music',
   'unknown-post': 'The package was not found',
+  'package-missing': 'The post copy of this clip was removed before it was sent; make it again with the posting tool (repackage-missing)',
   'went-public-early': 'Uploaded, but its planned public time had already passed, so YouTube may have made it public at once; check it in YouTube Studio',
 };
 export function reasonText(code) {
@@ -949,7 +950,7 @@ export function createPostChain(opts) {
       const cur = queue.get(item.id);
       if (!cur || cur.state !== 'queued') continue;
       const post = store.get(item.id);
-      if (!post) { queue.patch(item.id, { state: 'failed', reason: 'unknown-post' }); continue; }
+      if (!post) { queue.patch(item.id, { state: 'failed', reason: store.missing?.(item.id) ? 'package-missing' : 'unknown-post' }); continue; }
       if (post.status === 'uploaded') { queue.patch(item.id, { state: 'done', videoId: post.videoId, reason: null, session: null }); continue; }
       // Only an item with a slot uploads (the slot is fixed before the upload starts, never guessed).
       const publishAt = cur.publishAt ?? null;

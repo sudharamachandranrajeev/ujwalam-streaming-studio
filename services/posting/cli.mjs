@@ -16,6 +16,7 @@ import { ANALYTICS_SCOPE, CAPTIONS_SCOPE, READONLY_SCOPE, SCOPE, createYoutubeAu
 import { UploadError } from './youtube.mjs';
 import { IG_FLAG, InstagramError, createInstagramAuth } from './instagram.mjs';
 import { queueInstagramNow } from './instagram-queue.mjs';
+import { MUSIC_SKIP_TEXT, repackageMissing } from './repackage-missing.mjs';
 import { REWRITE_FLAG, runRewrite, runUndo } from './rewrite.mjs';
 import { runHold, runUnhold } from './hold.mjs';
 import { AI_TEXT_FLAG } from './ai-text.mjs';
@@ -105,6 +106,7 @@ export async function main(argv, out = (s) => console.log(s), err = (s) => conso
   if (a._[0] === 'youtube') return youtubeMain(a, out, err, deps);
   if (a._[0] === 'instagram') return instagramMain(a, out, err, deps);
   if (a._[0] === 'auto') return autoMain(a, out, err, deps);
+  if (a._[0] === 'repackage-missing') return repackageMain(a, out, err, deps);
   if (a._[0] !== 'package' || typeof a.run !== 'string') {
     err('usage: node services/posting/cli.mjs package --run <clip run folder> [--data-dir DIR] [--profile FILE] [--ffmpeg FILE] [--targets a,b]\n       node services/posting/cli.mjs youtube signin|status|signout\n       node services/posting/cli.mjs youtube upload --id <post id> [--data-dir DIR]\n       node services/posting/cli.mjs auto [--run | --preview [--json]] [--data-dir DIR] [--rules FILE]\n       node services/posting/cli.mjs auto --init-rules [--data-dir DIR]');
     return 2;
@@ -128,6 +130,33 @@ export async function main(argv, out = (s) => console.log(s), err = (s) => conso
     return 0;
   } catch (e) {
     err(`posting: ${e instanceof PostingError ? e.message : (e?.message ?? 'error')}`);
+    return 1;
+  }
+}
+
+/** D498 `repackage-missing`: lists the queued posts whose package is gone and whether a copy of the clip survives (reads
+ *  only); with --apply re-makes them (services/posting/repackage-missing.mjs), with --requeue also puts the Instagram jobs
+ *  that failed for it back to waiting. Never posts. Run --apply with the studio closed. */
+async function repackageMain(a, out, err, deps) {
+  try {
+    const dataDir = cliDataDir(a, out);
+    const apply = a.apply === true;
+    let profile = {};
+    if (apply) {
+      const profileFile = typeof a.profile === 'string' ? a.profile : path.join(REPO, 'data', 'profile.local.json');
+      if (existsSync(profileFile)) profile = JSON.parse(readFileSync(profileFile, 'utf8'));
+    }
+    const r = await (deps.repackageMissing ?? repackageMissing)({ dataDir, apply, requeue: apply && a.requeue === true, profile,
+      ffmpeg: typeof a.ffmpeg === 'string' ? a.ffmpeg : undefined, log: out });
+    for (const f of r.found) out(`  ${f.id} [${f.queues.join('+')}${f.igState ? ` ${f.igState}` : ''}] ${f.ok ? `copy found (${f.from}), music: ${f.musicSource ?? 'no record'}, ${f.keep ? 'kept' : `skipped: ${MUSIC_SKIP_TEXT[f.skipReason] ?? f.skipReason}`}` : `skipped: no usable copy (${f.reason})`}`);
+    const copies = r.found.filter((f) => f.ok).length;
+    const keep = r.found.filter((f) => f.ok && f.keep).length;
+    out(apply ? `repackage-missing: made ${r.made.length} of ${keep} kept (${r.found.length} found), skipped ${r.skipped.length}${r.requeued.length ? `, ${r.requeued.length} back in the Instagram queue` : ''}`
+      : `repackage-missing (check only): ${r.found.length} queued post(s) without a package, ${copies} with a copy of the clip, ${keep} kept to make again; run with --apply (studio closed) to make them`);
+    if (apply) for (const s of r.skipped) out(`  skipped ${s.id}: ${MUSIC_SKIP_TEXT[s.reason] ?? s.reason}`);
+    return 0;
+  } catch (e) {
+    err(`repackage-missing: ${e instanceof PostingError ? e.message : (e?.message ?? 'error')}`);
     return 1;
   }
 }

@@ -30,7 +30,7 @@ const WAIT_MS = 30 * 60 * 1000;
 const DEFAULT_STUCK_MS = 2 * 60 * 60 * 1000;
 const LIMIT_WAIT_MS = 60 * 60 * 1000;
 // media-rejected (R1 phase 6): Meta refused the video itself (format, size, aspect ratio); the same file fails the same way.
-const FINAL = new Set(['over-limit', 'video-missing', 'not-approved', 'unknown-post', 'media-rejected']);
+const FINAL = new Set(['over-limit', 'video-missing', 'not-approved', 'unknown-post', 'package-missing', 'media-rejected']);
 // The user must act (Connect Instagram again, allow a permission, or the account is restricted): wait, tries not counted.
 const NEEDS_USER = new Set(['reauth-needed', 'no-app', 'not-permitted', 'account-restricted']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -49,6 +49,8 @@ export const IG_REASON_TEXT = Object.freeze({
   'video-missing': 'The video file is missing',
   'not-approved': 'The package is not approved',
   'unknown-post': 'The package was not found',
+  // D498: the ledger knows the post but its post copy folder is gone (removed before Instagram had it)
+  'package-missing': 'The post copy of this clip was removed before it went to Instagram; make it again with the posting tool (repackage-missing), then click Retry',
   'request-timeout': 'Waiting: Instagram did not answer in time',
   'network-error': 'Waiting: Instagram could not be reached',
   'container-stuck': 'Instagram never finished the upload; uploading it again',
@@ -162,13 +164,15 @@ export function createInstagramPoster(opts) {
    *  Then a clip that failed for good as container-stuck gets its one fresh upload once reviveStuckAfterHours have passed. */
   async function sync(ytItems, store) {
     if ((await wants()) !== 'yes') return 0;
-    let added = 0; let storied = 0;
+    let added = 0; let storied = 0; let noCopy = 0;
     const p = pacing();
     const known = new Set(queue.items().map((i) => i.id));
     for (const it of ytItems) {
       if (known.has(it.id) || it.state === 'failed' || it.deleteState === 'deleted') continue;
       const post = store.get(it.id);
       if (!post || post.target !== SHORTS) continue;
+      // D498: never a job for a clip whose post copy (its video) is gone: it could only fail. Not added, said once a pass.
+      if (!store.media(it.id, 'video')) { noCopy++; continue; }
       const at = slotNow(p);
       if (at === null) {
         // D475 S3: the next horizonDays are full. The clip goes out as a story instead (once; its job keeps the state
@@ -179,6 +183,7 @@ export function createInstagramPoster(opts) {
       if (queue.add(it.id, iso(at))) { added++; known.add(it.id); }
     }
     if (added) log(`posting: ${added} clip(s) added to the Instagram queue`);
+    if (noCopy) log(`posting: ${noCopy} clip(s) not added to the Instagram queue: their post copy is missing`);
     if (storied) log(`posting: ${storied} clip(s) go out as Instagram stories (the next ${p.horizonDays} days of Reels are full)`);
     if (p?.reviveMs) {
       let revived = 0;
@@ -247,7 +252,7 @@ export function createInstagramPoster(opts) {
     const job = due[0];
     const post = store.get(job.id);
     const fail = (code) => { queue.patch(job.id, { state: 'failed', reason: code }); log(`posting: Instagram: ${igReasonText(code)}`); return { skipped: code }; };
-    if (!post) return fail('unknown-post');
+    if (!post) return fail(store.missing?.(job.id) ? 'package-missing' : 'unknown-post');
     if (post.status !== 'approved' && post.status !== 'uploaded') return fail('not-approved');
     const cap = reelCaption(post, opts.limits ?? loadLimits());
     if (!cap.ok) return fail('over-limit');
