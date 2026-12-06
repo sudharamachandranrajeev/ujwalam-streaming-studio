@@ -180,6 +180,25 @@ export function createOverlayServer(opts) {
         guardMs: (name) => guards?.config?.effects?.[name]?.durationMs ?? null });
     } catch (e) { opts.log?.(`live game effects off (${String(e?.message ?? e).slice(0, 200)})`); liveFx = null; }
   }
+  // User 2026-12-06 on air: "don't see any live effect". Once a minute, what changed in the live-fx counts: moments,
+  // cues sent per effect, refused per guard reason (numbers only; no line when nothing happened).
+  let liveFxLogTimer = null;
+  if (liveFx && typeof opts.log === 'function') {
+    let last = liveFx.stats();
+    const diff = (a = {}, b = {}) => Object.entries(a).map(([k, n]) => [k, n - (b[k] ?? 0)]).filter(([, n]) => n > 0);
+    const list = (xs) => xs.map(([k, n]) => `${k} ${n}`).join(', ');
+    liveFxLogTimer = setInterval(() => {
+      try {
+        const s = liveFx.stats();
+        const head = ['moments', 'game', 'big', 'replayOnly', 'noRow', 'queued'].map((k) => [k, (s[k] ?? 0) - (last[k] ?? 0)]).filter(([, n]) => n > 0);
+        const sent = diff(s.sent, last.sent); const refused = diff(s.refused, last.refused);
+        last = s;
+        if (!head.length && !sent.length && !refused.length) return;
+        opts.log(`live-fx: last 60 s: ${head.length ? list(head) : 'no moments'}; sent: ${sent.length ? list(sent) : 'none'}; refused: ${refused.length ? list(refused) : 'none'}`);
+      } catch { /* logging never stops the effects */ }
+    }, 60_000);
+    liveFxLogTimer.unref?.();
+  }
   if (guards) {
     // D495: a released mission effect is recorded for the Mission page first, then sent like any other
     guards.setDeliver((e) => {
@@ -345,6 +364,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); liveFx?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }
