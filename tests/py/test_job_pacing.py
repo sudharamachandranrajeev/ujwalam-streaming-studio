@@ -59,12 +59,13 @@ class PaceGateTests(unittest.TestCase):
         g.step(0.0)
         self.assertEqual(g.pace, "light")
 
-    def test_unreadable_signals_mean_the_chosen_speed(self):
+    def test_unreadable_signals_count_as_a_full_screen_game(self):
+        # D496 review: a signal that cannot be read is the cautious case, the gaming speed (never a stop)
         def boom():
             raise OSError("no")
         g = cc.PaceGate(pacing(boom, speed="quiet"), t0=0.0)
-        g.step(0.0)
-        self.assertEqual(g.pace, "quiet")
+        self.assertFalse(g.step(0.0))
+        self.assertEqual(g.pace, "very-quiet")
 
 
 class SwitchTests(unittest.TestCase):

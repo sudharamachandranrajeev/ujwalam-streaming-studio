@@ -23,7 +23,7 @@ Item {
     readonly property string priority: taskCenter.chosen(row, "priority")
     readonly property string quality: taskCenter.chosen(row, "quality")
     readonly property var priorityChoices: [
-        { v: "run-now", t: "Run now", tip: "Move this task to the front of the line. A job that is already running is not stopped." },
+        { v: "run-now", t: "Run now", tip: "Move to the front. It only changes the order of the line; a job that is already running is not stopped or sped up." },
         { v: "normal", t: "Normal", tip: "Run at the processing speed you chose in Settings > Clips." },
         { v: "background", t: "Background", tip: "Run slower, so your PC stays free for other things." }]
     readonly property var qualityChoices: [
@@ -42,8 +42,9 @@ Item {
     }
 
     component Label: Text {
-        width: 92
+        width: 112
         height: 26
+        elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
         color: Theme.c.muted
         font.family: Theme.family
@@ -92,6 +93,9 @@ Item {
         Text {
             objectName: pace.idPrefix + "Note"
             width: parent.width
+            height: 2 * (Theme.ty.caption + 4) // two lines always: a click that changes the words never moves what is below
+            maximumLineCount: 2
+            elide: Text.ElideRight
             text: (pace.row.priorityNote || "") + (pace.qualityOffered ? " " + (pace.row.qualityNote || "") : " " + (pace.row.qualityWhy || ""))
             wrapMode: Text.Wrap
             color: Theme.c.muted

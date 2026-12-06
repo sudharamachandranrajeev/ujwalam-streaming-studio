@@ -30,7 +30,8 @@ What the tests prove:
 - Run now on a waiting job moves it behind the running job and kills nothing (node test, real queue).
 - A priority change on a running job reaches a real spawned process (`os.getPriority` read back) and the options file.
 - Priority and quality changes stay on their own task and survive a launcher restart.
-- Holds (gaming, live, stream) beat Run now in the pacing gate; the process class is never above Below normal.
+- Run now leaves the speed stage at the Settings value (review fix); holds (gaming, live, stream) stay holds; the process class is never above Below normal; a Background child starts Idle.
+- A failed options write or rename (first write, EPERM) is retried each tick, leaves no .tmp, the clipper still gets the file name, and the task says "Applying..." until it is written. A partial or missing file keeps the last good value.
 
 ## UNVERIFIED
 

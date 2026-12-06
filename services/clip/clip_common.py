@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import uuid
+from typing import Any
 from datetime import datetime, timezone
 
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
@@ -29,7 +30,7 @@ import speed_stages  # noqa: E402 - speed stages (D462): data, estimates, job-ob
 import install_root  # noqa: E402 - where the installed app lives (2026-12-04, Inno installer)
 
 # No console window on Windows (D191): every subprocess call passes **NO_WINDOW.
-NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+NO_WINDOW: dict[str, Any] = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 
 PARENT_PIPE_ENV = "UJWALAM_PARENT_PIPE"
 _JOB = None  # the kill-on-close job of contain_children(); held (never closed) for the life of this process
@@ -443,9 +444,10 @@ def find_tool(name, explicit=None):
 
 
 def child_kwargs(creationflags=0):
-    """subprocess kwargs: below-normal priority on Windows."""
+    """subprocess kwargs: below-normal priority on Windows; idle priority when this job's priority is Background (D496)."""
     if os.name == "nt":
-        return {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS | creationflags}
+        cls = subprocess.IDLE_PRIORITY_CLASS if job_options().get("priority") == "background" else subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        return {"creationflags": cls | creationflags}
     return {}
 
 
@@ -549,37 +551,28 @@ def read_user_signals():
 
 
 JOB_OPTIONS_ENV = "UJWALAM_JOB_OPTIONS"
-_OPTIONS_CACHE = {"key": None, "value": {"priority": "normal", "quality": "balanced"}}
+_LAST_OPTIONS = {"priority": "normal", "quality": "balanced"}
 
 
 def job_options(path=None):
     """This job's own options (D496), written by the launcher in the file named by UJWALAM_JOB_OPTIONS and rewritten when
-    the user changes the task: {"priority": run-now|normal|background, "quality": fast|balanced|best}. A missing, wrong
-    or unreadable file is the default (normal, balanced); never an error. Read again only when the file changed."""
+    the user changes the task: {"priority": run-now|normal|background, "quality": fast|balanced|best}. Read from the
+    file each time (a few bytes; no (mtime, size) cache that a same-size rewrite in one clock tick could fool). A
+    missing, partial or unreadable file keeps the last good value (normal, balanced at the start); never an error."""
     path = path or os.environ.get(JOB_OPTIONS_ENV)
-    default = {"priority": "normal", "quality": "balanced"}
     if not path:
-        return dict(default)
-    try:
-        st = os.stat(path)
-        key = (path, st.st_mtime_ns, st.st_size)
-    except OSError:
-        return dict(default)
-    if _OPTIONS_CACHE["key"] == key:
-        return dict(_OPTIONS_CACHE["value"])
-    out = dict(default)
+        return {"priority": "normal", "quality": "balanced"}
     try:
         with open(path, encoding="utf-8") as f:
             j = json.load(f)
-        if isinstance(j, dict):
-            if j.get("priority") in speed_stages.PRIORITIES:
-                out["priority"] = j["priority"]
-            if j.get("quality") in speed_stages.QUALITIES:
-                out["quality"] = j["quality"]
     except (OSError, ValueError):
-        pass
-    _OPTIONS_CACHE["key"], _OPTIONS_CACHE["value"] = key, dict(out)
-    return out
+        return dict(_LAST_OPTIONS)
+    if isinstance(j, dict):
+        if j.get("priority") in speed_stages.PRIORITIES:
+            _LAST_OPTIONS["priority"] = j["priority"]
+        if j.get("quality") in speed_stages.QUALITIES:
+            _LAST_OPTIONS["quality"] = j["quality"]
+    return dict(_LAST_OPTIONS)
 
 
 class PaceGate:
@@ -617,9 +610,10 @@ class PaceGate:
             sg = self.read_signals()
             fullscreen = sg.get("state") == "fullscreen"
             chosen = speed_stages.choose_stage(sg, self.cfg, self.speed, self.gaming)
-        except Exception:  # noqa: BLE001 - a signal that cannot be read never stops the job: the chosen speed
-            st = speed_stages.stage_by_id(self.cfg, self.speed)
-            chosen = self.speed if st and st["cpuPercent"] > 0 else "hold-paused"
+        except Exception:  # noqa: BLE001 - a signal that cannot be read never stops the job; it is treated as a full screen game: the gaming speed
+            fullscreen = True
+            st = speed_stages.stage_by_id(self.cfg, self.gaming)
+            chosen = self.gaming if st and st["cpuPercent"] > 0 else "hold-paused"
         # D496: this job's own priority (the task's Run now / Normal / Background), read again at every step so a change
         # on a running job applies at once; a hold stays a hold.
         self.priority = self.options().get("priority", "normal")

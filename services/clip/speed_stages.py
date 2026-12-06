@@ -181,33 +181,12 @@ PRIORITIES = ("run-now", "normal", "background")
 QUALITIES = ("fast", "balanced", "best")
 
 
-def step_up(cfg, sid, steps=1):
-    """The stage `steps` faster than sid; an away-only stage (Full) is never reached by stepping up."""
-    i = stage_index(cfg, sid)
-    if i < 0:
-        return sid
-    away = set(cfg.get("awayOnly", []))
-    j = i
-    for _ in range(steps):
-        k = j + 1
-        while k < len(cfg["stages"]) and cfg["stages"][k]["id"] in away:
-            k += 1
-        if k >= len(cfg["stages"]):
-            break
-        j = k
-    return cfg["stages"][j]["id"]
-
-
 def apply_priority(cfg, sid, priority, fullscreen=False):
     """The stage a job runs at after its own priority. Holds stay holds. Background: two stages slower (never Paused).
-    Run now: one stage faster, only at the PC (not while a game is full screen, not above the away stage)."""
-    if sid in HOLDS or priority not in PRIORITIES:
+    Run now only moves the job in the queue (record-clips.mjs); it never speeds the job up, so the stage stays as set."""
+    if sid in HOLDS or priority != "background":
         return sid
-    if priority == "background":
-        return step_down(cfg, sid, 2)
-    if priority == "run-now" and not fullscreen and sid != cfg.get("awayStage"):
-        return step_up(cfg, sid, 1)
-    return sid
+    return step_down(cfg, sid, 2)
 
 
 # ---------------------------------------------------------------- history and estimates

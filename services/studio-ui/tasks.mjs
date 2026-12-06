@@ -125,6 +125,7 @@ function controlFields(t) {
     // change takes effect (plain words, shown under the buttons)
     priority: PRIORITIES.includes(t.priority) ? t.priority : null, quality: QUALITIES.includes(t.quality) ? t.quality : null,
     qualityWhy: cut(t.qualityWhy, 120), priorityNote: cut(t.priorityNote, 120), qualityNote: cut(t.qualityNote, 120),
+    applying: t.applying === true,
     question: cut(t.question, 160),
     parts: Array.isArray(t.parts) ? t.parts.slice(0, 6).map((p) => cut(p, 40)).filter(Boolean) : [],
     logEvents: cleanEvents(t.logEvents),

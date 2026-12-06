@@ -475,15 +475,21 @@ export function clipsState({ current = null, halted = false, queue = [], liveNow
 // D496: a task's own quality (Fast / Balanced / Best) changes how its videos are encoded (clip_render.QUALITY_ENCODERS), so
 // a job that makes no video has none to choose. Everything else in the clip queue renders (reels, review clips, BeatDrop,
 // the long video).
+export const APPLYING = 'Applying...';
 export const QUALITY_NONE = 'This task only checks data. It makes no video, so there is no quality to choose.';
 export const qualityInfo = (j) => (j?.type === 'train' ? { ok: false, why: QUALITY_NONE } : { ok: true, why: null });
 /** The words under a task's priority and quality buttons: when a change takes effect (`running`: its process runs now). */
 export const priorityNote = (j, running) => {
   const p = PRIORITIES.includes(j?.priority) ? j.priority : DEFAULT_PRIORITY;
-  if (running) return p === 'run-now' ? 'Runs a little faster now. Other jobs are not stopped.' : p === 'background' ? 'Runs slower now, so the PC stays free.' : 'Runs at your Settings speed.';
+  if (running) return p === 'run-now' ? 'Run now only moves a job to the front of the line. This one is already running.' : p === 'background' ? 'Runs slower now, so the PC stays free.' : 'Runs at your Settings speed.';
   return p === 'run-now' ? 'First in line. A job already running is not stopped.' : p === 'background' ? 'Runs slower when it starts, so the PC stays free.' : 'Runs at your Settings speed when its turn comes.';
 };
-export const qualityNote = (j, running) => (running ? 'Applies from the next clip or part it makes. A clip already made keeps its quality.' : 'Applies when it starts.');
+// BeatDrop and the long video read their encoder settings once, when the job starts: a change on one that is running is for the
+// next job of that kind. Reels and review clips read them for every clip.
+export const qualityOnce = (j) => j?.type === 'beatdrop' || j?.type === 'long';
+export const qualityNote = (j, running) => (!running ? 'Applies when it starts.'
+  : qualityOnce(j) ? 'This job keeps the quality it started with. The change applies to the next one.'
+  : 'Applies from the next clip it makes. A clip already made keeps its quality.');
 /** The process priority class for a task priority: never above Below normal, so a job never competes with the stream. */
 export const classOf = (priority) => (priority === 'background' ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL);
 
@@ -588,7 +594,8 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     const qi = qualityInfo(j); const running = j === current && !!child;
     return { category: jobCategory(j), controls: ['stop', ...(pi.pausable && !held && !onAir ? ['pause'] : []), ...((held || j.pauseAt) && !onAir ? ['resume'] : []), 'next', 'priority', ...(qi.ok ? ['quality'] : [])], heldOnAir: onAir,
       priority: PRIORITIES.includes(j.priority) ? j.priority : DEFAULT_PRIORITY, quality: qi.ok ? (QUALITIES.includes(j.quality) ? j.quality : DEFAULT_QUALITY) : null,
-      qualityWhy: qi.why, priorityNote: priorityNote(j, running), qualityNote: qi.ok ? qualityNote(j, running) : null,
+      qualityWhy: qi.why, priorityNote: running && j.optsDirty ? APPLYING : priorityNote(j, running), qualityNote: qi.ok ? (running && j.optsDirty ? APPLYING : qualityNote(j, running)) : null,
+      applying: running && j.optsDirty === true,
       pausable: pi.pausable, pauseReason: pi.reason, paused: j.paused === true, pausing: j.pauseAt === true && !j.paused,
       nextStart: NEXT_START.includes(j.nextStart) ? j.nextStart : DEFAULT_NEXT_START,
       question: j.awaitStart === true && !j.paused && j.nextStart === 'ask' ? ASK_TEXT : null, logEvents: j.logEvents ?? [] };
@@ -684,13 +691,20 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   // D496: the options file the clipper reads at every step (clip_common.job_options): priority (the CPU share, applied at
   // once) and quality (the encoder settings of the next clip). One file per job, replaced atomically.
   const optionsFile = (j) => path.join(stateDir, `job-options-${j.jobId ?? 'job'}.json`);
+  // A failed write (the file locked while the clipper reads it: EPERM) or a failed rename marks the job dirty, removes the
+  // .tmp file and is tried again on the next tick; the task says "Applying..." until it is written. The path is returned
+  // either way so the clipper always gets UJWALAM_JOB_OPTIONS (it keeps its last good value meanwhile).
   const writeOptions = (j) => {
+    const f = optionsFile(j);
     try {
-      const f = optionsFile(j);
       writeFileSync(`${f}.tmp`, JSON.stringify({ priority: PRIORITIES.includes(j.priority) ? j.priority : DEFAULT_PRIORITY, quality: QUALITIES.includes(j.quality) ? j.quality : DEFAULT_QUALITY }));
       renameSync(`${f}.tmp`, f);
-      return f;
-    } catch { return null; }
+      j.optsDirty = false;
+    } catch {
+      j.optsDirty = true;
+      try { rmSync(`${f}.tmp`, { force: true }); } catch { /* nothing to clean */ }
+    }
+    return f;
   };
   // The running job takes its new priority at once: the file (the clipper's CPU cap at its next step, under a second) and
   // the process class of the clipper itself (Background = Idle, otherwise Below normal; never higher).
@@ -1016,7 +1030,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   };
   // Codex review: the one place a job is picked: Stop all and the task controls are applied first, then a job starts
   // (start() itself refuses on a stale or live status).
-  const dispatch = () => { readStop(); readControls(); start(); };
+  // A job whose options file could not be written is tried again here, every tick, until it is (then the task stops saying "Applying...").
+  const retryOptions = () => { if (current && child && current.optsDirty) { writeOptions(current); if (!current.optsDirty && writeOk) writeTasks(); } };
+  const dispatch = () => { readStop(); readControls(); retryOptions(); start(); };
   // BD7b (D420): a retake asked in the studio (beatdrop-review.mjs writes <dataDir>/clips/retake.json); checked again here.
   const readRetake = () => {
     let r = null;

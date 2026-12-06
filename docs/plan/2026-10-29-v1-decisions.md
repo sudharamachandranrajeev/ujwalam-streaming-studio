@@ -4706,12 +4706,16 @@ changeable from the task itself. Plan: `docs/plan/2026-12-06-creation-menu-and-t
   with a plain reason; the server answers 409 `not-offered` with it.
 - **Priority.** Run now only moves a waiting job to the front, behind the running one; it never stops a job. Normal is
   the chosen processing speed stage (D462). Background steps the stage down two and sets the idle process class on the
-  job's processes. Run now steps one stage up, but never while a hold applies (gaming, live), never into the away-only
-  stage, and the process class is never above Below normal. A job's priority therefore never lifts it above the stream.
-  A priority change on a running job reaches its process class at once and its pacing within one poll.
+  job's processes (a Background child also starts Idle). Run now changes only the order of the line: the stage stays at
+  the Settings value (review fix; it no longer steps up, so a local recording is never competed with). The process class is
+  never above Below normal, so a job's priority never lifts it above the stream. A priority change on a running job reaches
+  its process class at once and its pacing within one poll. Signals that cannot be read count as a full screen game.
 - **Quality.** Fast, Balanced (today's settings, unchanged) and Best quality change the encoder preset and bitrate in
-  `clip_render.ENCODERS`. On a running job a change applies from the next clip or part; clips already made keep theirs.
-  The task row says which applies when.
+  `clip_render.ENCODERS`. On a running reel or review job a change applies from the next clip; BeatDrop and the long
+  video read the settings once at their start, so a change on a running one is for the next job. The task row says which.
+- **Options file.** A failed write (EPERM while the clipper reads) or rename is retried every tick, the .tmp file is
+  removed, the clipper always gets the file name and keeps its last good value, and the task says "Applying..." until
+  the file is written.
 - **Files.** `services/studio-ui/{record-clips,tasks,server,user-settings}.mjs`, `services/clip/{speed_stages,clip_common,clip_render}.py`
   (options file `job-options-<id>.json`, env `UJWALAM_JOB_OPTIONS`),
   `app/studio/qml/{CreationPage,TaskPace,TaskCenter,TaskView,SettingsClips,SettingsDialog}.qml`.

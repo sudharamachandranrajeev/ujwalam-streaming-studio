@@ -8,13 +8,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_PRIORITY, DEFAULT_QUALITY, PRIORITIES, QUALITIES, TASK_CONTROLS, cleanControl, cleanTask, takeTaskControls, writeTaskControl, writeTaskFile } from '../services/studio-ui/tasks.mjs';
-import { QUALITY_NONE, classOf, createRecordClips, qualityInfo } from '../services/studio-ui/record-clips.mjs';
+import { APPLYING, QUALITY_NONE, classOf, qualityNote, createRecordClips, qualityInfo } from '../services/studio-ui/record-clips.mjs';
 import { readSettings, settingsProblems, taskDefaults, writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
@@ -151,7 +151,7 @@ test('D496 a priority or quality change on a running job reaches its process at 
     assert.deepEqual(optionsOf(call), { priority: 'background', quality: 'best' });
     assert.equal(os.getPriority(call.c.pid), classOf('background'), 'Idle class for Background');
     assert.equal(classOf('background'), os.constants.priority.PRIORITY_LOW);
-    assert.match(s.task('clip-game-h-1').qualityNote, /next clip or part/, 'the words say when a quality change applies');
+    assert.match(s.task('clip-game-h-1').qualityNote, /next clip it makes/, 'the words say when a quality change applies');
     s.ctl('clip-game-h-1', 'priority', { priority: 'run-now' }); rc.feed(s.S('stopped'));
     assert.equal(os.getPriority(call.c.pid), os.constants.priority.PRIORITY_BELOW_NORMAL, 'never above Below normal, also for Run now');
     assert.deepEqual(optionsOf(call), { priority: 'run-now', quality: 'best' });
@@ -159,6 +159,55 @@ test('D496 a priority or quality change on a running job reaches its process at 
     call.c.emit('exit', 0); await tick();
     assert.ok(!existsSync(call.o.env.UJWALAM_JOB_OPTIONS), 'the options file goes with the job');
   } finally { s.cleanup(); }
+});
+
+test('D496 the first options write fails: the clipper still gets the file name, the task says Applying, and the next tick writes it', () => {
+  const s = setup();
+  try {
+    const rc = s.make();
+    s.record(rc, s.files(1)); s.record(rc, s.files(2)); // the second waits behind the first; its job id is known now
+    const second = s.status().queued[0];
+    const file = path.join(s.dataDir, 'clips', `job-options-${second.jobId}.json`);
+    mkdirSync(`${file}.tmp`, { recursive: true }); // the temp file cannot be written: a folder is in its place
+    s.spawned[0].c.emit('exit', 0); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 2, 'the second job started');
+    assert.equal(s.spawned[1].o.env.UJWALAM_JOB_OPTIONS, file, 'the clipper is told the file even though the first write failed');
+    assert.equal(s.task('clip-game-h-2').applying, true);
+    assert.equal(s.task('clip-game-h-2').priorityNote, APPLYING);
+    rmdirSync(`${file}.tmp`);
+    rc.feed(s.S('stopped'));
+    assert.deepEqual(optionsOf(s.spawned[1]), { priority: 'normal', quality: 'balanced' });
+    assert.notEqual(s.task('clip-game-h-2').applying, true);
+  } finally { s.cleanup(); }
+});
+
+test('D496 a rename that fails (EPERM while the clipper reads) marks the job Applying, leaves no .tmp, and the next tick writes it', () => {
+  const s = setup();
+  try {
+    const rc = s.make();
+    s.record(rc, s.files(1));
+    const call = s.spawned[0];
+    const file = call.o.env.UJWALAM_JOB_OPTIONS;
+    // a directory in place of the file: the rename onto it fails
+    rmSync(file, { force: true }); mkdirSync(file);
+    s.ctl('clip-game-h-1', 'priority', { priority: 'background' }); rc.feed(s.S('stopped'));
+    assert.equal(s.task('clip-game-h-1').applying, true);
+    assert.equal(s.task('clip-game-h-1').priorityNote, APPLYING);
+    assert.equal(s.task('clip-game-h-1').qualityNote, APPLYING);
+    assert.ok(!existsSync(`${file}.tmp`), 'the temp file is cleaned up');
+    rmdirSync(file);
+    rc.feed(s.S('stopped')); // the next tick
+    assert.deepEqual(optionsOf(call), { priority: 'background', quality: 'balanced' });
+    assert.notEqual(s.task('clip-game-h-1').applying, true);
+    assert.match(s.task('clip-game-h-1').priorityNote, /slower/);
+  } finally { s.cleanup(); }
+});
+
+test('D496 the quality note says when it applies, per job type', () => {
+  assert.match(qualityNote({ type: 'full' }, true), /next clip it makes/);
+  assert.match(qualityNote({ type: 'beatdrop' }, true), /keeps the quality it started with/);
+  assert.match(qualityNote({ type: 'long' }, true), /next one/);
+  assert.match(qualityNote({ type: 'long' }, false), /when it starts/);
 });
 
 test('D496 a job that makes no video has no quality to choose, in plain words; every video job has one', () => {
