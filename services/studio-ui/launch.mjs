@@ -1850,13 +1850,17 @@ export async function main(argv = process.argv.slice(2)) {
       };
       // D488 d: the host at Above Normal while a stream or recording runs, Normal otherwise (setting host-priority-live, ON).
       const hostPriority = createHostPriority({ log: (l) => console.log(`[studio] ${l}`) });
+      let tidyOnAir = false; // the storage tidy's per-item live check: the last host status said live or recording (D497 review)
       const priorityFeed = (st) => {
+        try { tidyOnAir = isLive(st) || isRecording(st); } catch { tidyOnAir = true; }
         try { hostPriority.tick({ pid: hostChild && hostChild.exitCode === null && hostChild.signalCode === null ? hostChild.pid : undefined, flagOn: flagIsOn(HOST_PRIORITY_FLAG), onAir: isLive(st) || isRecording(st) }); } catch { /* never in the way of the tick */ }
       };
       // D469 storage manager for the automatic tidy (the UI server has its own for Settings > Storage).
       const storageTidy = createStorage({ dataDir, log: (l) => console.log(`[studio] ${l}`),
         status: async () => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken }).call('outputs.status'); },
-        clipBusy: () => { const s = recordClips?.state?.(); return !!s && (!!s.running || (s.queued?.length ?? 0) > 0); },
+        clipBusy: () => { const s = recordClips?.state?.(); return !!s && (!!s.running || (s.queued?.length ?? 0) > 0 || (s.asks?.length ?? 0) > 0 || (s.waitingForYou ?? 0) > 0); },
+        liveNow: () => tidyOnAir, clipState: () => { const s = recordClips?.state?.(); return { running: s?.running ?? null, queued: s?.queued ?? [], asks: s?.asks ?? [] }; },
+        clipperWatching: () => recordClips?.state?.()?.liveClipper?.watching === true,
         recordingsFolder: () => hostCfg?.recordings ?? null, clipsFolder: () => clipsFolder(dataDir), longOn: () => flagIsOn('long-highlights-video'),
         flagOn: () => flagIsOn(STORAGE_FLAG), writeTask: writeTaskFile });
       // User 2026-12-04: copies go as soon as their posts are out, and uploads happen between clip jobs, so the tidy

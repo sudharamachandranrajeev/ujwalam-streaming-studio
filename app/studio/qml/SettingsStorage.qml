@@ -20,7 +20,7 @@ Column {
     readonly property bool scanning: view.scanning === true
     // the rows follow the ids; each reads its category by id, so a new answer changes only texts
     readonly property var byId: { const m = {}; for (const c of (view.categories || [])) m[c.id] = c; return m }
-    readonly property var ids: ["recordings", "replays", "clips", "runs", "intermediates", "packages", "snapwork", "temp", "versions", "setup", "logs", "caches", "backups", "models"]
+    readonly property var ids: ["recordings", "replays", "clips", "runs", "intermediates", "packages", "snapwork", "versions", "setup", "logs", "caches", "backups", "models"]
 
     function gb(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(b >= 10737418240 ? 0 : 1) + " GB" : Math.max(0, b / 1048576).toFixed(b < 10485760 ? 1 : 0) + " MB" }
     function summary() {
@@ -44,6 +44,10 @@ Column {
         });
         return true;
     }
+    // The spin boxes save after a short pause, not on every step (one request for a run of clicks).
+    property var pendingLimits: ({})
+    function queueLimits(body) { pendingLimits = Object.assign({}, pendingLimits, body); limitsTimer.restart(); }
+    Timer { id: limitsTimer; interval: 800; repeat: false; onTriggered: { const b = sp.pendingLimits; sp.pendingLimits = ({}); sp.saveLimits(b); } }
     function saveLimits(body) {
         Api.post("ui/api/storage/limits", body, (ok, b, e) => {
             sp.msg = ok ? "Limits saved." : "Could not save the limits: " + e;
@@ -178,7 +182,7 @@ Column {
                 suffix: " days"
                 from: 0; to: 3650
                 value: sp.view.settings && sp.view.settings.keepDays !== null && sp.view.settings.keepDays !== undefined ? sp.view.settings.keepDays : 7
-                onValueModified: sp.saveLimits({ keepDays: value })
+                onValueModified: sp.queueLimits({ keepDays: value })
             }
         }
         Row {
@@ -191,13 +195,13 @@ Column {
                 suffix: " GB"
                 from: 0; to: 100000
                 value: sp.view.settings && sp.view.settings.maxGB ? sp.view.settings.maxGB : 0
-                onValueModified: sp.saveLimits({ maxGB: value })
+                onValueModified: sp.queueLimits({ maxGB: value })
             }
         }
         FeatureSwitch {
             box: sp.box; fid: "storage-auto-tidy"
             text: "Tidy storage automatically"
-            hint: "Every hour, after each clip job and when Ujwalam starts, when you are not live: removes unfinished render files, clip work folders and post copies once their posts are out, posted clips, replay files and leftover temp files older than your keep days, and old app versions after an update. If you set a size limit, it also removes posted clips and replays inside the keep days until you are under it. Raw recordings are cleared by Delete clipped recordings in Settings > Clips. Never touched: clips not posted yet, held posts, recordings a clip job needs, models, settings and what Ujwalam has learned. Changes when you click Save."
+            hint: "Every hour, after each clip job and when Ujwalam starts, when you are not live: removes unfinished render files, clip work folders and post copies once their posts are out, posted clips and replay files older than your keep days, and old app versions after an update. If you set a size limit (it counts only what Ujwalam can remove here, not models, backups or app versions), it also removes posted clips and replays inside the keep days until you are under it. Raw recordings are cleared by Delete clipped recordings in Settings > Clips. Never touched: clips not posted yet, held posts, recordings a clip job needs, models, settings and what Ujwalam has learned. Changes when you click Save."
         }
     }
 }

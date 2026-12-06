@@ -36,11 +36,11 @@
 //                  recording-cleanup.mjs cleanupPlan) proves processed; never one named by <dataDir>\clips\pending-
 //                  recording.json (D494), a clip job, the Keep for labelling list, or while a clip job exists. The clear
 //                  runs recording-cleanup's own runRecordingCleanup (same gates, same deleted-recordings.jsonl).
-//   replays        <recordings>\replay saves older than the keep days (and never newer than 6 hours).
+//   replays        <recordings>\replay\replay-<H|V>-<stamp>.mkv saves older than the keep days (and never newer than 6 hours);
+//                  never while a clip job or the live clipper is on, nor one a live-clips saves.jsonl still names.
 //   clips          posted reels in the clips folder, older than the keep days: the uploads row says posted or the posting
 //                  ledger has the same bytes uploaded with a video id; never one with a waiting post or a queue entry.
 //   snapwork       <dataDir>\posting\snap3d-work\j-* kill-snap render folders older than snapWork.minAgeHours.
-//   temp           <data root>\tmp and <dataDir>\tmp entries older than temp.minAgeHours.
 //   backups        <data root>\backup: shown, NEVER offered. The learning store, settings, profile and models are in no
 //                  category at all.
 // The user's limits (Settings > Storage) are <dataDir>\storage\limits.json: keepDays (posted clips and replays), maxGB
@@ -60,7 +60,7 @@
 //     and label file are never in any category (ST4: removing a video never removes its ledger rows).
 // Each clear: one line in <dataDir>\storage\cleared.jsonl ({ category, removed, freedBytes, kept, auto, at }) and one
 // task bar line "Freed X GB".
-import { appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, existsSync, unlinkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -77,6 +77,8 @@ export const USER_LIMITS = 'limits.json';
 const VIDEO_RE = /\.(mp4|mov|mkv|webm|m4v|flv|ts)$/i;
 const FLOOR_MS = 6 * 3_600_000; // nothing newer than this is ever removed, whatever the keep days
 export const CLEARED_LOG = 'cleared.jsonl';
+const LOCK_FILE = 'clearing.lock';
+const LOCK_STALE_MS = 30 * 60_000;
 export const TIDY_STATE = 'tidy-state.json';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const LIMITS_FILE = path.join(REPO, 'data', 'studio', 'storage.json');
@@ -104,19 +106,20 @@ export const CATEGORIES = Object.freeze([
   { id: 'setup', name: 'Setup leftovers', what: 'Folders the installer unpacked and did not clean up.', safe: 'All of them that are older than a day.' },
   { id: 'logs', name: 'Old logs', what: 'Diary files Ujwalam writes while it runs, used to find problems.', safe: 'Logs older than two weeks.' },
   { id: 'snapwork', name: 'Kill-snap render leftovers', what: 'Working folders of the 3D kill-snap renders.', safe: 'Folders older than a day. The finished post copies are counted under Uploaded post copies.' },
-  { id: 'temp', name: 'Leftover temp files', what: 'Temporary files Ujwalam left in its own temp folders.', safe: 'Anything older than a day.' },
   { id: 'caches', name: 'Caches', what: 'Temporary files of the browser layers and old cache folders. They are made again when needed.', safe: 'The browser caches, and cache files not used for a month. Files in use right now are kept.' },
   { id: 'backups', name: 'Backups', what: 'Backup copies of your data.', safe: 'Nothing: backups are never removed here.' },
   { id: 'models', name: 'AI models', what: 'The speech, face and clip models Ujwalam uses.', safe: 'Nothing: Ujwalam needs them. Remove a model in Settings > Downloads if you want.' },
 ]);
-const CLEARABLE = new Set(['recordings', 'replays', 'clips', 'snapwork', 'temp', 'runs', 'intermediates', 'packages', 'versions', 'setup', 'logs', 'caches']);
+/** Kinds the size limit never counts (the program itself). */
+const CAP_SKIP = new Set(['versions', 'setup']);
+const CLEARABLE = new Set(['recordings', 'replays', 'clips', 'snapwork', 'runs', 'intermediates', 'packages', 'versions', 'setup', 'logs', 'caches']);
 /** Plain words for why an item is kept (shown as counts on the page). */
 export const KEEP_WORDS = Object.freeze({
   'kept-for-labelling': 'kept for labelling', 'post-waiting': 'a post is waiting', 'reels-unknown': 'its reels are not known',
   'reels-not-posted': 'reels not posted yet', recent: 'changed recently', 'not-uploaded': 'not uploaded yet', 'not-published-yet': 'not published yet',
   'instagram-not-posted': 'not on Instagram yet', 'queued': 'queued to post', 'running-version': 'the version running', 'current-version': 'the version that starts next',
   'previous-version': 'kept to go back', 'in-use': 'in use', 'changed-since-scan': 'changed since it was measured', 'outside-folder': 'outside its folder', link: 'a link',
-  'not-clipped-yet': 'not clipped yet', 'not-posted': 'not posted yet', 'job-pending': 'a clip job needs it', 'kept-for-labelling-rec': 'kept for labelling',
+  'not-clipped-yet': 'not clipped yet', 'not-posted': 'not posted yet', 'job-pending': 'a clip job needs it', 'live-clipper': 'the live clipper is on', 'live-save': 'a live clip still needs it', 'not-in-plan': 'not in the list shown', 'kept-for-labelling-rec': 'kept for labelling',
   'job-failed': 'its clip job did not finish well', 'reels-not-made': 'its reels are not made', 'long-video-not-made': 'its long video is not made', 'file-changed-since-clipped': 'changed since it was clipped',
   'live': 'live or recording', 'clip-job': 'a clip job is running', 'last-good-program': 'the last working copy of the program',
 });
@@ -142,9 +145,9 @@ export function loadLimits(file = LIMITS_FILE) {
     caches: Array.isArray(j.caches) ? j.caches.filter((c) => typeof c === 'string' && c && !c.includes('..') && !path.isAbsolute(c)) : [],
     staleMs: g('scan', 'staleMinutes', 30) * 60_000, yieldEvery: Math.max(10, Math.floor(g('scan', 'yieldEvery', 200))),
     clipsMinAgeDays: g('clips', 'minAgeDays', 7), replaysMinAgeDays: g('replays', 'minAgeDays', 2), snapWorkMinAgeHours: g('snapWork', 'minAgeHours', 24),
-    tempMinAgeHours: g('temp', 'minAgeHours', 24), cachesMinAgeDays: g('cacheFolders', 'minAgeDays', 30), maxBytes: 0,
+    cachesMinAgeDays: g('cacheFolders', 'minAgeDays', 30), maxBytes: 0,
     auto: { intermediates: j?.auto?.intermediates !== false, runs: j?.auto?.runs === true, packages: j?.auto?.packages !== false, versions: j?.auto?.versions !== false,
-      clips: j?.auto?.clips !== false, replays: j?.auto?.replays !== false, snapwork: j?.auto?.snapwork !== false, temp: j?.auto?.temp !== false, caches: j?.auto?.caches === true },
+      clips: j?.auto?.clips !== false, replays: j?.auto?.replays !== false, snapwork: j?.auto?.snapwork !== false, caches: j?.auto?.caches === true, recordings: j?.auto?.recordings === true },
   };
 }
 
@@ -195,7 +198,31 @@ const fileId = (f) => { try { const s = statSync(f, { bigint: true }); return { 
 const dirsIn = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name); } catch { return []; } };
 const qId = (e) => `${String(e.sha256).slice(0, 16)}.${e.target}`;
 /** A queue's items; null when the file is there but cannot be read (fail closed). */
-const queueItems = (f) => { if (!existsSync(f)) return []; const j = readJson(f); return Array.isArray(j?.items) ? j.items.filter(isPlain) : null; };
+const queueItems = (f) => {
+  if (!existsSync(f)) return [];
+  const j = readJson(f);
+  // The real queue files keep `items` as an object keyed by id (auto-chain.mjs, instagram-queue.mjs); an array is also read.
+  const it = j?.items;
+  if (Array.isArray(it)) return it.filter(isPlain);
+  return isPlain(it) ? Object.values(it).filter(isPlain) : null;
+};
+const REPLAY_RE = /^replay-[HV]-\d{8}-\d{6}(-\d+)?\.mkv$/i;
+/** Replay files the live clipper's saves.jsonl rows (<dataDir>\live-clips\<session>\) still name. all = a file could not be read. */
+function savesNamed(core) {
+  const out = { all: false, paths: new Set() };
+  const root = path.join(core, 'live-clips');
+  for (const d of dirsIn(root)) {
+    const f = path.join(root, d, 'saves.jsonl');
+    if (!existsSync(f)) continue;
+    let text; try { text = readFileSync(f, 'utf8'); } catch { out.all = true; continue; }
+    for (const line of text.split('\n')) {
+      let r; try { r = JSON.parse(line); } catch { continue; }
+      for (const x of Array.isArray(r?.files) ? r.files : []) if (typeof x?.path === 'string' && x.path) out.paths.add(lower(path.resolve(x.path)));
+    }
+  }
+  return out;
+}
+const isShorts = (e) => /shorts/i.test(String(e?.target ?? ''));
 const shaCache = new Map(); // path -> { size, mtimeMs, sha }
 /** sha256 of a reel file (streamed, cached by path, size and change time); null when unreadable. */
 async function reelSha(file) {
@@ -218,8 +245,11 @@ function postingView(core) {
   let ig = queueItems(path.join(core, 'posting', 'instagram-queue.json'));
   const queuesOk = up !== null && ig !== null;
   up ??= []; ig ??= [];
-  const pendingIds = new Set([...up, ...ig].filter((i) => i.state !== 'done' && typeof i.id === 'string').map((i) => i.id));
-  const igDone = new Set(ig.filter((i) => i.state === 'done' && typeof i.id === 'string').map((i) => i.id));
+  // Instagram (instagram-queue.mjs holdsFile): a job is held until done or dropped (a story too); done and dropped are released.
+  const igReleased = (i) => i.state === 'done' || i.state === 'dropped';
+  const pendingIds = new Set([...up.filter((i) => i.state !== 'done'), ...ig.filter((i) => !igReleased(i))].filter((i) => typeof i.id === 'string').map((i) => i.id));
+  const igDone = new Set(ig.filter((i) => igReleased(i) && typeof i.id === 'string').map((i) => i.id));
+  const igHasJob = new Set(ig.filter((i) => typeof i.id === 'string').map((i) => i.id));
   const pkgRoot = path.join(core, 'posting', 'packages');
   const runOf = (e) => { if (typeof e.dir !== 'string') return null; const rel = path.relative(pkgRoot, path.resolve(e.dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep)[0].toLowerCase() : null; };
   const waitingRuns = new Set();
@@ -230,8 +260,8 @@ function postingView(core) {
   // trusts) and, when the Instagram queue is in use, Instagram has it done too (the packages rule).
   const igUsed = ig.length > 0;
   const uploadedSha = new Set(entries.filter((e) => e.status === 'uploaded' && typeof e.videoId === 'string' && e.videoId && typeof e.sha256 === 'string')
-    .filter((e) => !igUsed || igDone.has(qId(e))).map((e) => e.sha256));
-  return { entries, pendingIds, waitingShas, igDone, igUsed, waitingRuns, pkgRoot, ledgerOk, uploadedSha };
+    .filter((e) => !igUsed || igDone.has(qId(e)) || (!igHasJob.has(qId(e)) && !isShorts(e))).map((e) => e.sha256));
+  return { entries, pendingIds, waitingShas, igDone, igUsed, igHasJob, waitingRuns, pkgRoot, ledgerOk, uploadedSha };
 }
 
 /**
@@ -254,6 +284,7 @@ export async function planCategory(id, ctx) {
       const ln = name.toLowerCase();
       const mine = (rows ?? []).filter((r) => typeof r.run === 'string' && r.run.toLowerCase() === ln);
       const posted = async (r) => {
+        if (ctx.live?.()) return false; // a stream started: no more hashing, nothing is offered
         if ((Array.isArray(r.posted) && r.posted.length > 0) || r.supersededBy !== undefined) return true;
         if (!(typeof r.file === 'string' && path.isAbsolute(r.file) && existsSync(r.file))) return true; // deleted from the clips folder
         const h = pv.ledgerOk ? await reelSha(r.file) : null;
@@ -288,10 +319,11 @@ export async function planCategory(id, ctx) {
       if (!inside(lower(dir), lower(pv.pkgRoot)) || seen.has(lower(dir)) || !existsSync(dir)) continue;
       seen.add(lower(dir));
       const upAt = Date.parse(e.updatedAt ?? '');
-      const reason = e.status !== 'uploaded' || typeof e.videoId !== 'string' ? 'not-uploaded'
+      const reason = !pv.ledgerOk ? 'post-waiting' // a queue or the ledger that cannot be read deletes nothing
+        : e.status !== 'uploaded' || typeof e.videoId !== 'string' ? 'not-uploaded'
         : pv.pendingIds.has(qId(e)) ? 'queued'
           // a scheduled (not yet public) upload is on YouTube already: its copy goes too (user 2026-12-04)
-          : pv.igUsed && !pv.igDone.has(qId(e)) ? 'instagram-not-posted'
+          : pv.igUsed && !pv.igDone.has(qId(e)) && (pv.igHasJob.has(qId(e)) || isShorts(e)) ? 'instagram-not-posted'
             : !(nowMs - upAt >= L.packagesAfterDays * DAY) ? 'recent' : null;
       await add(dir, pv.pkgRoot, 'dir', reason);
     }
@@ -353,7 +385,7 @@ export async function planCategory(id, ctx) {
     const folder = roots.recordings;
     if (!folder || !existsSync(folder)) return { items, bytes: 0, files: 0, unavailable: true };
     const verdict = new Map();
-    for (const sess of cleanupPlan({ dataDir: roots.core, state: {}, longOn: ctx.longOn === true })) {
+    for (const sess of cleanupPlan({ dataDir: roots.core, state: ctx.clipState ?? {}, longOn: ctx.longOn === true })) {
       verdict.set(lower(path.resolve(sess.h)), sess.reason);
       if (sess.v) verdict.set(lower(path.resolve(sess.v)), sess.reason);
     }
@@ -366,7 +398,15 @@ export async function planCategory(id, ctx) {
   } else if (id === 'replays') {
     const dir = roots.recordings ? path.join(roots.recordings, 'replay') : null;
     if (!dir || !existsSync(dir)) return { items, bytes: 0, files: 0, unavailable: !roots.recordings };
-    for (const e of namesIn(dir)) if (!e.dir) age(await add(path.join(dir, e.name), dir, 'file', null), floorMs(L.replaysMinAgeDays));
+    // Only the host's own names (clip_publish.py REPLAY_RE). Live-clipper saves are clip sources until edited: kept while
+    // a clip job or the live clipper runs, and while a live-clips saves.jsonl still names the file (unreadable = all kept).
+    const named = savesNamed(roots.core);
+    for (const e of namesIn(dir)) {
+      if (e.dir || !REPLAY_RE.test(e.name)) continue;
+      const p = path.join(dir, e.name);
+      const it = await add(p, dir, 'file', ctx.clipBusy === true ? 'clip-job' : ctx.watching === true ? 'live-clipper' : named.all || named.paths.has(lower(path.resolve(p))) ? 'live-save' : null);
+      age(it, floorMs(L.replaysMinAgeDays));
+    }
   } else if (id === 'clips') {
     const dir = roots.clips;
     if (!dir || !existsSync(dir)) return { items, bytes: 0, files: 0, unavailable: !dir };
@@ -380,6 +420,7 @@ export async function planCategory(id, ctx) {
       const it = await add(p, dir, 'file', null);
       age(it, floorMs(L.clipsMinAgeDays));
       if (it.reason) continue;
+      if (ctx.live?.()) { it.reason = 'live'; continue; } // a stream started: stop hashing at once
       const row = rowOf.get(lower(path.resolve(p)));
       const h = pv.ledgerOk ? await reelSha(p) : null;
       if (!pv.ledgerOk) it.reason = 'post-waiting';
@@ -391,10 +432,6 @@ export async function planCategory(id, ctx) {
   } else if (id === 'snapwork') {
     const dir = path.join(roots.core, 'posting', 'snap3d-work');
     for (const e of namesIn(dir)) if (e.dir && /^j-[A-Za-z0-9_.-]{1,60}$/.test(e.name)) age(await add(path.join(dir, e.name), dir, 'dir', null), floorMs(L.snapWorkMinAgeHours / 24));
-  } else if (id === 'temp') {
-    for (const dir of [path.join(roots.root, 'tmp'), path.join(roots.core, 'tmp')]) {
-      for (const e of namesIn(dir)) age(await add(path.join(dir, e.name), dir, e.dir ? 'dir' : 'file', null), floorMs(L.tempMinAgeHours / 24));
-    }
   } else if (id === 'backups') {
     const p = path.join(roots.root, 'backup');
     if (existsSync(p)) await add(p, roots.root, 'dir', 'needed');
@@ -455,6 +492,23 @@ export function createStorage(opts) {
   const limits = baseLimits; const roots = roots0; // the stable bits (staleMs, yieldEvery, auto) never change
   const liveNow = () => { try { return opts.liveNow?.() === true; } catch { return true; } };
   const clipBusy = () => { try { return opts.clipBusy?.() === true; } catch { return true; } };
+  const watching = () => { try { return opts.clipperWatching?.() === true; } catch { return true; } };
+  /** The clip queue as the launcher holds it (running, queued, asks); null = unreadable (fail closed). */
+  const clipState = () => { if (typeof opts.clipState !== 'function') return {}; try { const s = opts.clipState(); return isPlain(s) ? s : null; } catch { return null; } };
+  const ctxNow = (limits) => ({ roots: rootsNow(), limits, nowMs: now(), clipBusy: clipBusy(), watching: watching(), clipState: clipState() ?? {}, longOn: opts.longOn?.() === true, live: liveNow });
+  // One clear at a time across every instance (the studio server and the launcher each have one): a lock file in the data root.
+  const lockFile = path.join(roots0.core, 'storage', LOCK_FILE);
+  const takeLock = () => {
+    for (let n = 0; n < 2; n++) {
+      try { mkdirSync(path.dirname(lockFile), { recursive: true }); writeFileSync(lockFile, JSON.stringify({ pid: process.pid, at: now() }), { flag: 'wx' }); return true; } catch (e) { if (e?.code !== 'EEXIST') return false; }
+      const j = readJson(lockFile);
+      let alive = true; try { process.kill(Number(j?.pid), 0); } catch (e) { alive = e?.code === 'EPERM'; }
+      if (alive && Number.isFinite(j?.at) && now() - j.at < LOCK_STALE_MS) return false;
+      try { unlinkSync(lockFile); } catch { return false; }
+    }
+    return false;
+  };
+  const dropLock = () => { try { unlinkSync(lockFile); } catch { /* gone */ } };
   let last = null; let scanning = null; let clearing = false; let lastClear = null;
   const plans = new Map(); // category -> Map(path -> item) of the scan the page showed
 
@@ -472,7 +526,7 @@ export function createStorage(opts) {
       const cats = [];
       for (const c of CATEGORIES) {
         if (liveNow()) { log('storage: measuring paused (live)'); return { paused: 'live' }; }
-        const ctx = { roots: rootsNow(), limits: limitsNow(), nowMs: now(), clipBusy: clipBusy(), longOn: opts.longOn?.() === true };
+        const ctx = ctxNow(limitsNow());
         let p; try { p = await planCategory(c.id, ctx); } catch (e) { p = { items: [], bytes: 0, files: 0, error: String(e?.code ?? 'error') }; }
         plans.set(c.id, new Map(p.items.map((i) => [lower(i.path), i])));
         const ok = p.items.filter((i) => !i.reason);
@@ -498,30 +552,40 @@ export function createStorage(opts) {
   /** One category cleared (a click, or the automatic tidy with auto: true). -> [code, body]. */
   async function clear(id, { auto = false, force = false } = {}) {
     if (!CLEARABLE.has(id)) return [400, { error: 'bad-category', message: 'That kind of data cannot be cleared here.' }];
-    if (clearing) return [409, { error: 'busy', message: 'Another clear is running; try again in a moment.' }];
+    if (clearing || !takeLock()) return [409, { error: 'busy', message: 'Another clear is running; try again in a moment.' }];
     clearing = true;
     try {
       const air = await onAir();
       if (air) return [409, { error: air, message: air === 'live' ? 'Not while you are live or recording. Nothing was removed.' : 'Could not tell whether you are live; nothing was removed.' }];
-      const runSide = id === 'runs' || id === 'intermediates' || id === 'recordings';
+      const runSide = id === 'runs' || id === 'intermediates' || id === 'recordings' || id === 'replays';
       if (runSide && clipBusy()) return [409, { error: 'clip-job', message: 'A clip job is running or waiting; try again when it is done. Nothing was removed.' }];
       const seen = auto ? null : plans.get(id) ?? null;
       const lim = force ? floored(limitsNow()) : limitsNow();
-      const fresh = await planCategory(id, { roots: rootsNow(), limits: lim, nowMs: now(), clipBusy: clipBusy(), longOn: opts.longOn?.() === true });
-      const gate = () => (liveNow() ? 'live' : runSide && clipBusy() ? 'clip-job' : null);
+      const fresh = await planCategory(id, ctxNow(lim));
+      const gate = () => (liveNow() ? 'live' : runSide && (clipBusy() || (id === 'replays' && watching())) ? 'clip-job' : null);
       let freed = 0; let removed = 0; const kept = {};
       const keep = (r) => { kept[r] = (kept[r] ?? 0) + 1; };
       if (id === 'recordings') {
-        // Recordings go through recording-cleanup's own pass (D403: its proofs, gates, deleted-recordings.jsonl). The plan
-        // above only counts what it would offer; a file the pass keeps is counted by its reason.
-        for (const it of fresh.items) if (it.reason) keep(it.reason);
+        // Recordings go through recording-cleanup's own pass (D403: its proofs, gates, deleted-recordings.jsonl). Only what
+        // the plan above proved (and, for a click, what the page showed unchanged) is offered to it: "Free X" never
+        // deletes more than it said. A file the pass keeps is counted by its reason.
+        const st0 = clipState();
+        if (!st0) return [409, { error: 'clip-job', message: 'Could not read the clip queue; nothing was removed.' }];
+        const only = new Set();
+        for (const it of fresh.items) {
+          if (it.reason) { keep(it.reason); continue; }
+          const was = seen?.get(lower(it.path));
+          if (seen && (!was || was.reason || was.newestMs !== it.newestMs || was.bytes !== it.bytes)) { keep('changed-since-scan'); continue; }
+          only.add(lower(path.resolve(it.path)));
+        }
         const folder = rootsNow().recordings;
         const live = { sinks: [{ kind: 'record', state: 'live' }] };
-        const res = await runRecordingCleanup({ dataDir: roots.core, folder, flagOn: true, status: await opts.status?.().catch(() => null), state: {}, nowMs: now(), log,
-          recheck: () => ({ status: liveNow() || clipBusy() ? live : { sinks: [] }, state: {} }), clipperBusy: clipBusy(), longOn: opts.longOn?.() === true });
+        const res = await runRecordingCleanup({ dataDir: roots.core, folder, flagOn: true, status: await opts.status?.().catch(() => null), state: st0, nowMs: now(), log, only,
+          recheck: () => { const st = clipState(); return { status: liveNow() || clipBusy() || watching() || !st ? live : { sinks: [] }, state: st ?? {} }; },
+          clipperBusy: watching(), longOn: opts.longOn?.() === true });
         if (res.refused) return [409, { error: res.refused, message: 'Nothing was removed: ' + res.refused + '.' }];
         for (const d of res.deleted) { removed++; freed += Number(d.size) || 0; }
-        for (const k of res.kept) if (!fresh.items.some((i) => lower(i.path) === lower(k.file) && i.reason)) keep(k.reason);
+        for (const k of res.kept) if (!fresh.items.some((i) => lower(i.path) === lower(k.file) && i.reason) && k.reason !== 'not-in-plan') keep(k.reason);
         fresh.items.length = 0;
       }
       for (const it of fresh.items) {
@@ -557,7 +621,7 @@ export function createStorage(opts) {
       plans.delete(id);
       if (last) { const c = last.categories.find((x) => x.id === id); if (c) { c.bytes = Math.max(0, c.bytes - freed); c.removable = { bytes: Math.max(0, c.removable.bytes - freed), count: Math.max(0, c.removable.count - removed) }; } }
       return [200, { freedBytes: freed, removed, kept, keptText: Object.entries(kept).map(([r, n]) => `${n} ${KEEP_WORDS[r] ?? r}`), message }];
-    } finally { clearing = false; }
+    } finally { clearing = false; dropLock(); }
   }
 
   /** ST3: the automatic tidy (flag storage-auto-tidy). After a clip job, at start-up and on the studio's timer, off
@@ -571,15 +635,17 @@ export function createStorage(opts) {
     if (limits.auto.runs && !clipBusy()) results.runs = (await clear('runs', { auto: true }))[1];
     if (limits.auto.packages) results.packages = (await clear('packages', { auto: true }))[1];
     // One folder (D482): leftover old version folders go whenever the tidy runs (nothing of them is used any more).
-    for (const k of ['clips', 'replays', 'snapwork', 'temp', 'caches']) if (limits.auto[k]) results[k] = (await clear(k, { auto: true }))[1];
+    for (const k of ['clips', 'replays', 'snapwork', 'caches']) if (limits.auto[k]) results[k] = (await clear(k, { auto: true }))[1];
     if (limits.auto.recordings && !clipBusy()) results.recordings = (await clear('recordings', { auto: true }))[1];
     // The cap: still over the user's maximum, so clips and replays inside the keep days go too (6 hour floor).
     const cap = limitsNow().maxBytes;
     if (cap > 0) {
-      const total = async () => { const v = await scan(); return v.paused ? null : v.categories.reduce((n, c) => n + c.bytes, 0); };
+      // The limit counts only what Ujwalam can remove here: models, backups and app versions are not in the total.
+      const total = async () => { const v = await scan(); return v.paused ? null : v.categories.filter((c) => c.clearable && !CAP_SKIP.has(c.id)).reduce((n, c) => n + c.bytes, 0); };
       let t = await total();
-      for (const k of ['replays', 'clips', 'recordings', 'caches', 'temp']) {
+      for (const k of ['replays', 'clips', 'recordings', 'caches']) {
         if (t === null || t <= cap) break;
+        if (!limits.auto[k] || liveNow()) continue; // a kind whose automatic switch is off is never cleared by the cap
         results[`cap-${k}`] = (await clear(k, { auto: true, force: true }))[1];
         t = await total();
       }

@@ -7,6 +7,7 @@ import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync,
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { appendJobRecord } from '../services/studio-ui/recording-cleanup.mjs';
 import { CATEGORIES, createStorage, loadLimits } from '../services/studio-ui/storage.mjs';
 
@@ -55,7 +56,7 @@ function world() {
   writeFileSync(path.join(core, 'clips', 'pending-recording.json'), JSON.stringify({ h: path.join(rec, 'rec-pending.mkv'), v: null, since: new Date(NOW).toISOString() }));
   writeFileSync(path.join(core, 'clips', 'keep-for-labelling.json'), JSON.stringify({ sessions: ['rec-label'] }));
   // replays
-  put(path.join(rec, 'replay', 'old.mkv'), Buffer.alloc(300, 2)); put(path.join(rec, 'replay', 'new.mkv'), Buffer.alloc(310, 2), false);
+  put(path.join(rec, 'replay', 'replay-H-20250101-000000.mkv'), Buffer.alloc(300, 2)); put(path.join(rec, 'replay', 'replay-H-20250102-000000.mkv'), Buffer.alloc(310, 2), false);
   // clips + ledger
   const reel = (n, body, old = true) => { const f = put(path.join(clips, `${n}.mp4`), body, old); return { f, sha: sha(body) }; };
   const R = {
@@ -70,13 +71,13 @@ function world() {
   const E = [entry(R.ledgerUp, 'uploaded', { videoId: 'vid1' }), entry(R.held, 'approved'), entry(R.queued, 'uploaded', { videoId: 'vid2' })];
   mkdirSync(path.join(core, 'posting'), { recursive: true });
   writeFileSync(path.join(core, 'posting', 'ledger.json'), JSON.stringify({ version: 1, entries: Object.fromEntries(E.map((e) => [`${e.sha256}:${e.target}`, e])) }));
-  writeFileSync(path.join(core, 'posting', 'upload-queue.json'), JSON.stringify({ version: 1, items: [{ id: `${R.queued.sha.slice(0, 16)}.youtube-shorts`, state: 'waiting' }] }));
-  writeFileSync(path.join(core, 'posting', 'instagram-queue.json'), JSON.stringify({ version: 1, items: [] }));
+  writeFileSync(path.join(core, 'posting', 'upload-queue.json'), JSON.stringify({ version: 1, items: { [`${R.queued.sha.slice(0, 16)}.youtube-shorts`]: { id: `${R.queued.sha.slice(0, 16)}.youtube-shorts`, state: 'waiting' } } }));
+  writeFileSync(path.join(core, 'posting', 'instagram-queue.json'), JSON.stringify({ version: 1, items: {} }));
   // kill-snap work, temp
   put(path.join(core, 'posting', 'snap3d-work', 'j-old', 'a.bin'), 'x'); utimesSync(path.join(core, 'posting', 'snap3d-work', 'j-old'), OLD, OLD);
   put(path.join(core, 'posting', 'snap3d-work', 'j-new', 'a.bin'), 'x', false);
   put(path.join(core, 'posting', 'snap3d-work', 'not-ours', 'a.bin'), 'x');
-  put(path.join(root, 'tmp', 'leftover.bin'), 'tmp'); put(path.join(core, 'tmp', 'fresh.bin'), 'tmp', false);
+  put(path.join(root, 'tmp', 'leftover.bin'), 'tmp'); // nothing of Ujwalam's: never offered
   // old cache folder entries
   put(path.join(core, 'cache', 'old.json'), 'c'); put(path.join(core, 'cache', 'new.json'), 'c', false);
   w.R = R;
@@ -96,7 +97,7 @@ describe('storage optimiser (D497)', () => {
   test('sizes by kind with a plain line each, scanned off air; no private or hard-coded paths in the words', async () => {
     const w = world(); const s = storage(w);
     const v = await s.scan();
-    for (const id of ['recordings', 'replays', 'clips', 'snapwork', 'temp', 'caches', 'backups', 'models']) assert.ok(cat(v, id), id);
+    for (const id of ['recordings', 'replays', 'clips', 'snapwork', 'caches', 'backups', 'models']) assert.ok(cat(v, id), id);
     for (const c of CATEGORIES) { assert.ok(c.name && c.what && c.safe, c.id); assert.doesNotMatch(`${c.name} ${c.what} ${c.safe}`, /\bD\d{2,}\b|\.json|\.mjs|[A-Z]:\\/); }
     assert.equal(cat(v, 'recordings').bytes, 4 * 4000);
     assert.equal(cat(v, 'replays').bytes, 610);
@@ -143,15 +144,15 @@ describe('storage optimiser (D497)', () => {
     const w = world(); const s = storage(w);
     await s.scan();
     assert.equal((await s.clear('replays'))[1].removed, 1);
-    assert.ok(alive(path.join(w.rec, 'replay', 'new.mkv'))); assert.equal(existsSync(path.join(w.rec, 'replay', 'old.mkv')), false);
+    assert.ok(alive(path.join(w.rec, 'replay', 'replay-H-20250102-000000.mkv'))); assert.equal(existsSync(path.join(w.rec, 'replay', 'replay-H-20250101-000000.mkv')), false);
     assert.equal((await s.clear('snapwork'))[1].removed, 1);
     assert.ok(alive(path.join(w.core, 'posting', 'snap3d-work', 'j-new'), path.join(w.core, 'posting', 'snap3d-work', 'not-ours')));
-    assert.equal((await s.clear('temp'))[1].removed, 1);
-    assert.ok(alive(path.join(w.core, 'tmp', 'fresh.bin')));
+    assert.equal((await s.clear('temp'))[0], 400, 'no temp kind: a folder named tmp is not ours to empty');
+    assert.ok(alive(path.join(w.root, 'tmp', 'leftover.bin')));
     assert.equal((await s.clear('caches'))[1].removed, 1);
     assert.ok(alive(path.join(w.core, 'cache', 'new.json')));
     const log = readFileSync(path.join(w.core, 'storage', 'cleared.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual(log.map((l) => l.category), ['replays', 'snapwork', 'temp', 'caches']);
+    assert.deepEqual(log.map((l) => l.category), ['replays', 'snapwork', 'caches']);
     assert.ok(log.every((l) => l.freedBytes > 0 && !JSON.stringify(l).includes(w.base)), 'a log line has what and how much, no paths');
   });
 
@@ -168,9 +169,9 @@ describe('storage optimiser (D497)', () => {
     const w = world();
     for (const over of [{ liveNow: () => true }, { status: async () => ({ sinks: [{ kind: 'record', state: 'live' }] }) }, { status: async () => { throw new Error('x'); } }]) {
       const s = storage(w, over);
-      for (const id of ['recordings', 'replays', 'clips', 'snapwork', 'temp']) assert.equal((await s.clear(id))[0], 409, id);
+      for (const id of ['recordings', 'replays', 'clips', 'snapwork']) assert.equal((await s.clear(id))[0], 409, id);
     }
-    assert.ok(alive(path.join(w.rec, 'rec-done.mkv'), w.R.posted.f, path.join(w.rec, 'replay', 'old.mkv')));
+    assert.ok(alive(path.join(w.rec, 'rec-done.mkv'), w.R.posted.f, path.join(w.rec, 'replay', 'replay-H-20250101-000000.mkv')));
     assert.deepEqual(await storage(w, { liveNow: () => true }).autoTidy(), { ran: false, why: 'live' });
   });
 
@@ -180,7 +181,7 @@ describe('storage optimiser (D497)', () => {
     assert.ok(alive(w.R.posted.f));
     const out = await storage(w).autoTidy('test');
     assert.equal(out.ran, true);
-    assert.equal(existsSync(w.R.posted.f), false); assert.equal(existsSync(path.join(w.rec, 'replay', 'old.mkv')), false);
+    assert.equal(existsSync(w.R.posted.f), false); assert.equal(existsSync(path.join(w.rec, 'replay', 'replay-H-20250101-000000.mkv')), false);
     assert.ok(alive(path.join(w.rec, 'rec-done.mkv')), 'raw recordings are not in the automatic tidy by default');
     assert.ok(alive(w.R.unposted.f, w.R.held.f, w.R.queued.f));
   });
@@ -198,11 +199,148 @@ describe('storage optimiser (D497)', () => {
     const res = {}; await s.handle('GET', '/ui/api/storage', res, null, new URL('http://x/ui/api/storage'));
     assert.deepEqual(res.body.settings, { keepDays: 60, maxGB: 0 });
     // the cap: over 1 GB, so a big replay inside the keep days goes (down to the 6 hour floor); a fresh one never
-    big(path.join(w.rec, 'replay', 'huge.mkv'), 1.1 * 1024 ** 3);
-    big(path.join(w.rec, 'replay', 'huge-fresh.mkv'), 1.1 * 1024 ** 3, false);
+    big(path.join(w.rec, 'replay', 'replay-V-20250103-000000.mkv'), 1.1 * 1024 ** 3);
+    big(path.join(w.rec, 'replay', 'replay-V-20250104-000000.mkv'), 1.1 * 1024 ** 3, false);
     await post({ maxGB: 1 });
     await s.autoTidy('test');
-    assert.equal(existsSync(path.join(w.rec, 'replay', 'huge.mkv')), false);
-    assert.ok(alive(path.join(w.rec, 'replay', 'huge-fresh.mkv'), w.R.unposted.f, w.R.held.f, w.R.queued.f, ...w.sentinels));
+    assert.equal(existsSync(path.join(w.rec, 'replay', 'replay-V-20250103-000000.mkv')), false);
+    assert.ok(alive(path.join(w.rec, 'replay', 'replay-V-20250104-000000.mkv'), w.R.unposted.f, w.R.held.f, w.R.queued.f, ...w.sentinels));
+  });
+});
+
+// ---- review fixes (2026-12-06) ----
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ago = (f, ms) => { const t = (NOW - ms) / 1000; utimesSync(f, t, t); return f; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+describe('storage optimiser review fixes (D497)', () => {
+  // The real queue files keep items as an object keyed by id (auto-chain.mjs, instagram-queue.mjs).
+  const pkg = (w, n, extra = {}) => {
+    const body = `pkg-${n}`; const h = sha(body); const dir = path.join(w.core, 'posting', 'packages', 'run1', h.slice(0, 8));
+    put(path.join(dir, 'v.mp4'), body);
+    const e = { sha256: h, target: 'youtube-shorts', status: 'uploaded', videoId: `v${n}`, dir, updatedAt: new Date(NOW - 20 * DAY).toISOString(), ...extra };
+    return { dir, e, id: `${h.slice(0, 16)}.youtube-shorts` };
+  };
+  const setPosting = (w, pkgs, igItems, { raw = null } = {}) => {
+    writeFileSync(path.join(w.core, 'posting', 'ledger.json'), JSON.stringify({ version: 1, entries: Object.fromEntries(pkgs.map((p) => [`${p.e.sha256}:${p.e.target}`, p.e])) }));
+    writeFileSync(path.join(w.core, 'posting', 'upload-queue.json'), JSON.stringify({ version: 1, items: {} }));
+    writeFileSync(path.join(w.core, 'posting', 'instagram-queue.json'), raw ?? JSON.stringify({ version: 1, items: Object.fromEntries(igItems.map((i) => [i.id, i])) }));
+  };
+
+  test('packages: an Instagram job that still waits (real object-shaped queue) keeps the package; done and dropped release it; no job yet keeps a Shorts copy', async () => {
+    const w = world();
+    const waiting = pkg(w, 1); const story = pkg(w, 2); const done = pkg(w, 3); const dropped = pkg(w, 4); const nojob = pkg(w, 5);
+    const other = pkg(w, 6); // a second Instagram job in the queue so Instagram counts as in use
+    setPosting(w, [waiting, story, done, dropped, nojob, other], [
+      { id: waiting.id, state: 'waiting' }, { id: story.id, state: 'story' }, { id: done.id, state: 'done' }, { id: dropped.id, state: 'dropped' }, { id: other.id, state: 'done' }]);
+    const [, r] = await storage(w).clear('packages');
+    assert.ok(alive(waiting.dir, story.dir, nojob.dir), 'waiting, story and not-yet-queued Shorts copies stay');
+    assert.equal(existsSync(done.dir), false); assert.equal(existsSync(dropped.dir), false); assert.equal(existsSync(other.dir), false);
+    assert.equal(r.removed, 3);
+  });
+
+  test('packages: an unreadable queue deletes nothing; an array-shaped queue is read too', async () => {
+    const w = world(); const a = pkg(w, 1);
+    setPosting(w, [a], [], { raw: '{ broken' });
+    assert.equal((await storage(w).clear('packages'))[1].removed, 0); assert.ok(alive(a.dir));
+    writeFileSync(path.join(w.core, 'posting', 'instagram-queue.json'), JSON.stringify({ version: 1, items: [{ id: a.id, state: 'waiting' }] }));
+    assert.equal((await storage(w).clear('packages'))[1].removed, 0); assert.ok(alive(a.dir));
+  });
+
+  test('the size limit never clears a kind whose automatic switch is off (raw recordings), and does not count models or backups', async () => {
+    const w = world();
+    mkdirSync(path.join(w.core, 'storage'), { recursive: true });
+    writeFileSync(path.join(w.core, 'storage', 'limits.json'), JSON.stringify({ keepDays: 60, maxGB: 1 }));
+    big(path.join(w.rec, 'rec-done.mkv'), 1.2 * 1024 ** 3); // the processed recording, now huge
+    await storage(w).autoTidy('test');
+    assert.ok(alive(path.join(w.rec, 'rec-done.mkv')), 'auto.recordings is off: the cap leaves it');
+    // models and backups are over the limit but can never be removed: they are not in the total
+    const w2 = world();
+    mkdirSync(path.join(w2.core, 'storage'), { recursive: true });
+    writeFileSync(path.join(w2.core, 'storage', 'limits.json'), JSON.stringify({ keepDays: 60, maxGB: 1 }));
+    big(path.join(w2.root, 'models', 'big.onnx'), 2 * 1024 ** 3); big(path.join(w2.root, 'backup', 'big.7z'), 2 * 1024 ** 3);
+    const mid = put(path.join(w2.rec, 'replay', 'replay-H-20250105-000000.mkv'), Buffer.alloc(400, 3), false); ago(mid, DAY); // a day old: inside the keep days, past the 6 hour floor
+    await storage(w2).autoTidy('test');
+    assert.ok(alive(mid, ...w2.sentinels), 'under the limit once models and backups are not counted: the replay inside the keep days stays');
+  });
+
+  test('a recording waiting on a "make clips?" ask, or an unreadable clip queue, survives; a changed queue stops the pass', async () => {
+    const w = world();
+    const ask = { asks: [{ id: 'a1', h: path.join(w.rec, 'rec-done.mkv') }], queued: [], running: null };
+    const [c, r] = await storage(w, { clipState: () => ask }).clear('recordings');
+    assert.equal(c, 200); assert.equal(r.removed, 0); assert.ok(alive(path.join(w.rec, 'rec-done.mkv')));
+    const [c2] = await storage(w, { clipState: () => null }).clear('recordings');
+    assert.equal(c2, 409); assert.ok(alive(path.join(w.rec, 'rec-done.mkv')));
+    const [, rw] = await storage(w, { clipperWatching: () => true }).clear('replays');
+    assert.equal(rw.removed, 0); assert.equal(rw.kept['live-clipper'], 2, 'the live clipper is on: its saves stay');
+  });
+
+  test('a stream that starts mid-tidy stops the work: nothing is hashed or deleted', async () => {
+    const w = world(); let live = false;
+    const s = storage(w, { liveNow: () => live, clipBusy: () => { live = true; return false; } }); // goes live right after the first check
+    const [, r] = await s.clear('clips');
+    assert.equal(r.removed, 0); assert.ok(r.kept.live >= 1, 'kept as live');
+    assert.ok(alive(w.R.posted.f, w.R.ledgerUp.f));
+    const launch = readFileSync(path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), 'utf8');
+    assert.match(launch, /liveNow: \(\) => tidyOnAir/, 'the automatic tidy is given the real live and recording check');
+  });
+
+  test('replays: only the host-named replay-*.mkv files; kept while a clip job runs, the live clipper is on, or saves.jsonl names them', async () => {
+    const w = world(); const rp = (n) => path.join(w.rec, 'replay', n);
+    put(rp('notes.mkv'), 'x'); put(rp('replay-V-20250106-000000.mkv'), 'x'); put(rp('replay-H-20250107-000000.mkv'), 'x');
+    const sess = path.join(w.core, 'live-clips', 's1'); mkdirSync(sess, { recursive: true });
+    writeFileSync(path.join(sess, 'saves.jsonl'), `${JSON.stringify({ files: [{ canvas: 'H', path: rp('replay-H-20250107-000000.mkv') }] })}\nnot json\n`);
+    const s = storage(w); await s.scan();
+    const [, r] = await s.clear('replays');
+    assert.ok(alive(rp('notes.mkv'), rp('replay-H-20250107-000000.mkv')), 'a foreign name and a save a live clip still names stay');
+    assert.equal(existsSync(rp('replay-V-20250106-000000.mkv')), false);
+    assert.equal(r.kept['live-save'], 1);
+    assert.equal((await storage(w, { clipBusy: () => true }).clear('replays'))[0], 409);
+    writeFileSync(path.join(sess, 'saves.jsonl'), '');
+    rmSync(path.join(sess, 'saves.jsonl')); mkdirSync(path.join(sess, 'saves.jsonl')); // unreadable: all kept
+    put(rp('replay-V-20250108-000000.mkv'), 'x');
+    assert.equal((await storage(w).clear('replays'))[1].removed, 0);
+  });
+
+  test('"Free X" for recordings deletes only what the page showed: one that became processed after the scan stays', async () => {
+    const w = world(); const s = storage(w);
+    const v = await s.scan();
+    assert.equal(cat(v, 'recordings').removable.count, 1);
+    const f = path.join(w.rec, 'rec-nojob.mkv');
+    appendJobRecord(w.core, { h: f, v: null, type: 'full', kind: null, name: 'rec-nojob', result: 'done', code: 0, reelsNotMade: null, longNotMade: null, at: new Date(NOW - DAY).toISOString() });
+    const [, r] = await s.clear('recordings');
+    assert.equal(r.removed, 1, 'only the shown one');
+    assert.ok(alive(f), 'the one processed after the scan waits for the next Refresh');
+    await s.scan();
+    assert.equal((await s.clear('recordings'))[1].removed, 1);
+  });
+
+  test('no temp kind: a tmp folder beside the data is never offered', async () => {
+    const w = world(); const s = storage(w);
+    const v = await s.scan();
+    assert.equal(cat(v, 'temp'), undefined); assert.ok(!CATEGORIES.some((c) => c.id === 'temp'));
+    await s.autoTidy('test');
+    assert.ok(alive(path.join(w.root, 'tmp', 'leftover.bin')));
+  });
+
+  test('one clear at a time across instances (a lock file in the data root)', async () => {
+    const w = world();
+    const a = storage(w, { status: async () => { await sleep(300); return OFF; } }); const b = storage(w);
+    const first = a.clear('snapwork');
+    await sleep(60);
+    const [c] = await b.clear('snapwork');
+    assert.equal(c, 409, 'the second instance is told another clear is running');
+    assert.equal((await first)[0], 200);
+    assert.equal(existsSync(path.join(w.core, 'storage', 'clearing.lock')), false, 'the lock is released');
+    // a lock left by a dead process does not block
+    writeFileSync(path.join(w.core, 'storage', 'clearing.lock'), JSON.stringify({ pid: 2147483000, at: NOW }));
+    assert.equal((await b.clear('snapwork'))[0], 200);
+  });
+
+  test('Settings > Storage: the keep days and size boxes save after a pause, not on every step', () => {
+    const q = readFileSync(path.join(REPO, 'app', 'studio', 'qml', 'SettingsStorage.qml'), 'utf8');
+    assert.doesNotMatch(q, /onValueModified: sp\.saveLimits/);
+    assert.match(q, /onValueModified: sp\.queueLimits\(\{ keepDays: value \}\)/);
+    assert.match(q, /Timer \{ id: limitsTimer; interval: [0-9]+/);
   });
 });

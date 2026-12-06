@@ -85,8 +85,8 @@ function world() {
   };
   writeFileSync(path.join(core, 'posting', 'ledger.json'), JSON.stringify({ version: 1, entries: Object.fromEntries(Object.values(L).map((x) => [`${x.sha256}:${x.target}`, x])) }));
   const id = (x) => `${x.sha256.slice(0, 16)}.youtube-shorts`;
-  writeFileSync(path.join(core, 'posting', 'upload-queue.json'), JSON.stringify({ version: 1, items: [{ id: id(L.done), state: 'done' }, { id: id(L.draft), state: 'waiting' }] }));
-  writeFileSync(path.join(core, 'posting', 'instagram-queue.json'), JSON.stringify({ version: 1, items: [{ id: id(L.done), state: 'done' }, { id: id(L.future), state: 'done' }, { id: id(L.recent), state: 'done' }] }));
+  writeFileSync(path.join(core, 'posting', 'upload-queue.json'), JSON.stringify({ version: 1, items: Object.fromEntries([{ id: id(L.done), state: 'done' }, { id: id(L.draft), state: 'waiting' }].map((i) => [i.id, i])) }));
+  writeFileSync(path.join(core, 'posting', 'instagram-queue.json'), JSON.stringify({ version: 1, items: Object.fromEntries([{ id: id(L.done), state: 'done' }, { id: id(L.future), state: 'done' }, { id: id(L.recent), state: 'done' }].map((i) => [i.id, i])) }));
   // logs
   put(path.join(core, 'logs', 'studio-2026-10-01.log'), 600);
   put(path.join(core, 'logs', 'studio-crash-2026-10-01.txt'), 60);
@@ -348,7 +348,7 @@ describe('storage manager (D469)', () => {
       writeFileSync(lf, JSON.stringify(led));
       const qf = path.join(w.core, 'posting', 'instagram-queue.json');
       const q = JSON.parse(readFileSync(qf, 'utf8'));
-      if (igDone) q.items.push({ id: `${h.slice(0, 16)}.youtube-shorts`, state: 'done' });
+      if (igDone) q.items[`${h.slice(0, 16)}.youtube-shorts`] = { id: `${h.slice(0, 16)}.youtube-shorts`, state: 'done' };
       writeFileSync(qf, breakQueue ? '{ not json' : JSON.stringify(q));
       return { w, run };
     };

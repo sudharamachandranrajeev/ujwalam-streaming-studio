@@ -4729,7 +4729,7 @@ User 2026-12-06: "there is a large pile of data keeps on building ... Ujwalam ne
 ("Yes, build it"). Plan: `docs/plan/2026-12-06-storage-optimiser.md`. Extends Settings > Storage and
 `services/studio-ui/storage.mjs` (D469, D480, D482); no second system.
 
-- **Kinds added:** raw recordings, replay files, posted clips, kill-snap render leftovers, leftover temp files, old cache
+- **Kinds added:** raw recordings, replay files, posted clips, kill-snap render leftovers, old cache
   folders, backups (shown only). Existing kinds stay. Each has a plain line and a one-click "Free X" button that shows the
   space before the click (D332). "Refresh" measures again; measuring is off air only, in the background, cached.
 - **Raw recordings** reuse Delete clipped recordings (D403): the page offers what `cleanupPlan` proves processed and the
@@ -4741,7 +4741,7 @@ User 2026-12-06: "there is a large pile of data keeps on building ... Ujwalam ne
   `<data>\core\storage\limits.json` by `POST /ui/api/storage/limits`. Over the cap, the automatic tidy also clears
   clips and replays inside the keep days, down to a 6 hour floor, until under. Nothing newer than 6 hours is ever removed.
 - **Automatic cleanup:** same switch as before (`storage-auto-tidy`, ON, visible text). New kinds auto: clips, replays,
-  kill-snap leftovers, temp (on); old cache folders and raw recordings (off: recordings have their own D403 switch).
+  kill-snap leftovers (on); old cache folders and raw recordings (off: recordings have their own D403 switch).
   Runs off air only (live and recording are read first and again before each item).
 - **Never deleted:** unposted, held or queued reels; recordings of a pending, labelled or unclipped session; models;
   backups; settings; the learning store; `profile.local.json`; the footage ledger; anything outside the kind's folder.
@@ -4756,3 +4756,16 @@ User 2026-12-06: "there is a large pile of data keeps on building ... Ujwalam ne
 - UNVERIFIED: a run on a real install data folder (never touched); the real folder names a build writes under
   `<data root>\tmp`, `<data>\cache` and `posting\snap3d-work` (taken from the code, not from a live install); the
   "favourite" idea has no code in the app, so unposted reels stand in for it.
+
+D497 review fixes (2026-12-06, independent review):
+- Queue files keep `items` as an object keyed by id; storage reads both shapes. A package whose Instagram job waits (or is a
+  story) stays; done and dropped release it; a Shorts copy with no Instagram job yet stays while Instagram is in use. An
+  unreadable queue or ledger deletes no package.
+- The size limit counts only what Ujwalam can remove here (not models, backups, app versions or setup folders) and clears only
+  kinds whose automatic switch is on (raw recordings stay off).
+- Recordings: the clip queue (running, queued, asks) and the live clipper are read at the click and again before each file;
+  the click removes only what the shown list proved (the new `only` set in runRecordingCleanup).
+- The launcher's tidy gets the real live and recording check. Replay saves: only `replay-<H|V>-<stamp>.mkv`, kept while a clip
+  job or the live clipper is on and while a live-clips saves.jsonl names them.
+- The leftover temp kind is removed (nothing of Ujwalam writes there). One clear at a time across instances: `storage\clearing.lock`.
+  The keep days and size boxes save after a pause.

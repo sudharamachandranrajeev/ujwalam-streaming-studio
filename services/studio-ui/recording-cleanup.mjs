@@ -186,7 +186,7 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
  * One cleanup pass. folder: the configured recordings folder. status: the latest outputs.status (null = unknown: refused).
  * -> { ran, refused?, deleted: [{ file, size }], kept: [{ file, reason }] }.
  */
-export async function runRecordingCleanup({ dataDir, folder, flagOn, status, state = {}, nowMs = Date.now(), log = () => {}, writeTask = null, deleteImpl = safeDeleteFile, recheck = null, clipperBusy = false, clipsDirOf = clipsFolder, longOn = false }) {
+export async function runRecordingCleanup({ dataDir, folder, flagOn, status, state = {}, nowMs = Date.now(), log = () => {}, writeTask = null, deleteImpl = safeDeleteFile, recheck = null, clipperBusy = false, clipsDirOf = clipsFolder, longOn = false, only = null }) {
   const res = { ran: false, deleted: [], kept: [] };
   if (flagOn !== true) return { ...res, refused: 'flag-off' };
   if (typeof folder !== 'string' || !folder || !existsSync(folder)) return { ...res, refused: 'no-recordings-folder' };
@@ -220,6 +220,8 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
   };
   for (const s of cleanupPlan({ dataDir, state, longOn })) {
     if (s.reason) { res.kept.push({ file: s.h, reason: s.reason }); continue; }
+    // only: the storage page's list (D497): a session it did not show is left alone, so a click never deletes more than it said
+    if (only instanceof Set && !only.has(key(s.h))) { res.kept.push({ file: s.h, reason: 'not-in-plan' }); continue; }
     if (s.vReason && s.vReason !== 'no-v') res.kept.push({ file: `${s.name} (V)`, reason: s.vReason });
     for (const [file, expectId] of [[s.h, s.hId], [s.v, s.vId]].filter(([f]) => typeof f === 'string' && f)) {
       if (res.stopped) { res.kept.push({ file, reason: res.stopped }); continue; }

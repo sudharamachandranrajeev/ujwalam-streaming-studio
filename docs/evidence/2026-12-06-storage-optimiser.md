@@ -13,3 +13,12 @@ Tests use a temp data root under the project scratch folder only. No real instal
 - QML: `tests/studio-qml-settings.test.mjs` Storage test (all 14 rows, no button for models or backups) passes headless
   against a studio built in the worktree.
 - Layout at 1100x680 and 1920x1080, light and night: `tests/studio-qml-layout.test.mjs`, 29 of 29 pass (all Settings pages incl. Storage, 1100x680 and 1920x1080, light and night).
+
+## Review fixes (same day)
+
+`node --test tests/storage-optimiser.test.mjs tests/studio-storage.test.mjs`: 28 of 28 pass. Ten new tests in
+"storage optimiser review fixes" (packages with the real object-shaped queues, unreadable queue, size limit with the recordings
+switch off and models not counted, a "make clips?" ask and an unreadable queue, a stream starting mid-tidy, replay names and
+saves.jsonl, "Free X" for recordings limited to the shown list, no temp kind, the shared lock, the QML pause before saving).
+Run against the code before the fixes, 13 of 18 tests in the file failed (the new ones, and the ones whose fixtures changed
+to the real shapes). Fixtures use the real object-shaped queue files. The temp kind is gone.

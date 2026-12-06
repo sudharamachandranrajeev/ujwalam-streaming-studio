@@ -1791,6 +1791,9 @@ export function createStudioServer(opts) {
     status: opts.storage?.status ?? (() => host.call('outputs.status', {})),
     clipBusy: () => { const s = clipStatus(); return !!s && (s.state !== 'idle' || s.waitingForYou > 0 || (s.asks?.length ?? 0) > 0); },
     flagOn: () => !flags || !flags.ids().includes(STORAGE_FLAG) || flags.isOn(STORAGE_FLAG),
+    // the launcher's status file as written (job h/v paths and asks), not the page's trimmed view; unreadable = busy
+    clipState: () => { const f = path.join(opts.dataDir, 'clips', 'status.json'); if (!existsSync(f)) return { running: null, queued: [], asks: [] }; try { const s = JSON.parse(readFileSync(f, 'utf8')); return { running: s.running ?? null, queued: Array.isArray(s.queued) ? s.queued : [], asks: Array.isArray(s.asks) ? s.asks : [] }; } catch { return null; } },
+    clipperWatching: () => { const f = path.join(opts.dataDir, 'clips', 'status.json'); if (!existsSync(f)) return false; try { return JSON.parse(readFileSync(f, 'utf8'))?.liveClipper?.watching === true; } catch { return true; } },
     recordingsFolder: () => recordingsDir(), clipsFolder: () => clipsFolder(opts.dataDir),
     longOn: () => !!flags && flags.isOn('long-highlights-video'),
     writeTask: writeTaskFile,
