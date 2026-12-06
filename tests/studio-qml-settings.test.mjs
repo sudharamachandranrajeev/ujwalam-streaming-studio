@@ -164,7 +164,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.deepEqual(done(p), [['settings-open', true], ['settings-page:Mission', true]]);
     assert.equal(s.settings.page, 'Mission');
     const ids = DEFS.filter((d) => d.id === 'mission' || d.id.startsWith('mission-')).map((d) => d.id);
-    assert.equal(ids.length, 19);
+    assert.equal(ids.length, 21);
     for (const id of ids) {
       assert.equal(DEFS.find((d) => d.id === id).page, 'mission', id);
       assert.equal(node(p, `feature:${id}`)?.visible, true, `${id}: its switch is on the Mission page`);
