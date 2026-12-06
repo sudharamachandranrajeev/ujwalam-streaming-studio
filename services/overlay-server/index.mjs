@@ -127,9 +127,10 @@ export function feedQuery(feedPort, scope = 'effects', effect = '') {
 }
 
 /** opts: { root, bus?, staticPort?, feedPort?, guards?, flashMeasurements?, audit?, now?, effectGate?, extraOrigins?, csp?, log?, flags?, elements?, onCamPop?,
- *  liveFx?, dataDir? }.
+ *  liveFx?, dataDir?, replayDir? }.
  *  liveFx (D493): true (data/effects/live-fx.json and the registry), a loadLiveFx() bundle, or nothing (off). Its
- *  effects pass the same gate as every other effect; dataDir is where the live clipper's saves.jsonl rows are read.
+ *  effects pass the same gate as every other effect; dataDir is where the live clipper's saves.jsonl rows are read;
+ *  replayDir (absolute, the host's <recordings>/replay) the only folder instant replays are served from.
  *  flags: { isOn(id) } read on every /_ujwalam/flags.json request, so a flip on the control page reaches the pages live.
  *  guards: true (data/effects/guards.json), a file path, or a parsed config object; it builds the effect guards and
  *  the cam-pop rule and plugs them in. Without guards the gate allows everything (tests only). */
@@ -163,7 +164,8 @@ export function createOverlayServer(opts) {
   if (opts.liveFx) {
     try {
       liveFx = createLiveFx({ bundle: opts.liveFx === true ? loadLiveFx() : opts.liveFx, flagOn, gate: effectGate, publish: (f) => bridge.publishLiveFx(f),
-        dataDir: opts.dataDir, now: opts.now, log: opts.log, camera: () => camPopRegion(camPopInfo, 0.04) });
+        dataDir: opts.dataDir, replayDir: opts.replayDir, now: opts.now, log: opts.log, camera: () => camPopRegion(camPopInfo, 0.04),
+        guardMs: (name) => guards?.config?.effects?.[name]?.durationMs ?? null });
     } catch (e) { opts.log?.(`live game effects off (${String(e?.message ?? e).slice(0, 200)})`); liveFx = null; }
   }
   if (guards) {
@@ -254,12 +256,17 @@ export function createOverlayServer(opts) {
     },
     /** D494: a live gameplay event (host game.event, op "game" on the child) to the feeds as frame type 'game'.
      *  Returns the frame data, or null when a field is wrong (bridge.gameBusEvent). */
-    gameEvent(ev) { return bridge.publishGame(ev); },
+    gameEvent(ev) {
+      const d = bridge.publishGame(ev);
+      if (d && liveFx) { try { liveFx.onGame(d); } catch (e) { opts.log?.(`live-fx: game event (${e?.message ?? e})`); } } // D493
+      return d;
+    },
     /** D494: the stream brake (host overlay.brake, op "brake" on the child): the effect guards calm down at level 2
      *  and the feeds get frame type 'brake' { level }. Throws RangeError on a bad brake. */
     setBrake(b) {
       const v = guards ? guards.setBrake(b) : validateBrake(b);
       bridge.publishBrake(v.level);
+      liveFx?.onBrake(v.level); // D493: no hype meter frames at level 2
       return v;
     },
     get staticPort() { return stat.port; },

@@ -4592,6 +4592,12 @@ that work today") and 2 ("effect sets"). Evidence: `docs/evidence/2026-12-06-liv
 - **Flashes:** measured with `tools/live-fx-flash-test.mjs` on H and V, worst 1 flash/s (limit 3).
 - UNVERIFIED: every effect on a real stream, CEF `.mkv` replay playback, regions on the user's own scenes, hype values,
   the word showing twice next to the D489 voice-callout page.
+- **Review fixes (2026-12-06, independent review "yes with fixes"):** every cue carries its guard's duration and the
+  page fits into it (replay guard 6300 ms, seek wait 1.5 s); an old takeover, replay or voice word leaves with its exit;
+  D494 game events drive the moment (medal: at once, once per chain; kill: the meter), the save adds the replay (and
+  the whole moment only when no game event came); at brake level 2 no meter frames, and the page starts no heavy effect,
+  makes fewer particles and pauses the shimmer; replays only from the host's replay folder (`--replay-dir`, real path),
+  tokens 60 s and cleared on stop. Evidence: `docs/evidence/2026-12-06-live-fx-wave1.md`.
 
 ## D494 — Live gameplay events to the overlays, clip work after the stream, and the stream brake (2026-12-06)
 

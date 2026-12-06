@@ -3,7 +3,7 @@
 // rule, the saves.jsonl reader, the director (moments, looks, the guards' queue, hype meter, voice word), the replay
 // file route, the Live FX layers and the page's safety rules (safe DOM, no CDN, entrance and exit times).
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,12 +22,14 @@ const bundle = loadLiveFx();
 const FLAGS = JSON.parse(readFileSync(path.join(REPO, 'data', 'flags.json'), 'utf8')).flags;
 
 /** A director with fake flags, gate and clock. rows: what readSaveRows returns (mutable). */
-function rig({ flags = {}, gate = () => ({ allow: true }), rows = [], camera } = {}) {
+const GUARDS = loadGuardConfig(path.join(REPO, 'data', 'effects', 'guards.json'));
+function rig({ flags = {}, gate = () => ({ allow: true }), rows = [], camera, replayDir } = {}) {
   let t = Date.parse('2026-12-06T20:00:00Z');
   const timers = [];
   const out = [];
   const on = (id) => (id in flags ? flags[id] : FLAGS.find((f) => f.id === id)?.default === true);
-  const fx = createLiveFx({ bundle, flagOn: on, gate, publish: (f) => out.push(f), now: () => t, readRows: () => rows, camera,
+  const fx = createLiveFx({ bundle, flagOn: on, gate, publish: (f) => out.push(f), now: () => t, readRows: () => rows, camera, replayDir,
+    guardMs: (name) => GUARDS.effects[name]?.durationMs ?? null,
     setTimer: (fn, ms) => { const x = { at: t + ms, fn }; timers.push(x); return x; }, clearTimer: (x) => { const i = timers.indexOf(x); if (i >= 0) timers.splice(i, 1); } });
   const advance = (ms) => {
     const end = t + ms;
@@ -135,12 +137,25 @@ describe('saves.jsonl and replay files', () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].at, '2026-12-06T20:00:01Z');
     const pat = bundle.config.replayFile.pattern;
-    assert.equal(path.basename(replayPath(rows[0], pat)), 'replay-H-20261206-200000.mkv');
-    assert.equal(path.basename(replayPath({ files: [{ canvas: 'V', path: fv }] }, pat)), 'replay-V-20261206-200000.mkv');
+    assert.equal(path.basename(replayPath(rows[0], pat, rec)), 'replay-H-20261206-200000.mkv');
+    assert.equal(path.basename(replayPath({ files: [{ canvas: 'V', path: fv }] }, pat, rec)), 'replay-V-20261206-200000.mkv');
     const other = path.join(rec, 'secret.mkv'); writeFileSync(other, 'z');
-    assert.equal(replayPath({ files: [{ canvas: 'H', path: other }] }, pat), null, 'not a replay name');
-    assert.equal(replayPath({ files: [{ canvas: 'H', path: 'replay-H-1.mkv' }] }, pat), null, 'not absolute');
-    assert.equal(replayPath({ files: [{ canvas: 'H', path: path.join(rec, 'replay-H-gone.mkv') }] }, pat), null, 'missing');
+    assert.equal(replayPath({ files: [{ canvas: 'H', path: other }] }, pat, rec), null, 'not a replay name');
+    assert.equal(replayPath({ files: [{ canvas: 'H', path: 'replay-H-1.mkv' }] }, pat, rec), null, 'not absolute');
+    assert.equal(replayPath({ files: [{ canvas: 'H', path: path.join(rec, 'replay-H-gone.mkv') }] }, pat, rec), null, 'missing');
+    // review L5: only a file directly in the host's replay folder (real paths); no folder given: nothing
+    assert.equal(replayPath(rows[0], pat), null, 'no replay folder');
+    assert.equal(replayPath(rows[0], pat, 'replay'), null, 'a relative replay folder');
+    const elsewhere = path.join(d, 'elsewhere'); mkdirSync(elsewhere);
+    const fo = path.join(elsewhere, 'replay-H-20261206-200001.mkv'); writeFileSync(fo, 'o');
+    assert.equal(replayPath({ files: [{ canvas: 'H', path: fo }] }, pat, rec), null, 'outside the replay folder');
+    const sub = path.join(rec, 'sub'); mkdirSync(sub);
+    const fs2 = path.join(sub, 'replay-H-20261206-200002.mkv'); writeFileSync(fs2, 's');
+    assert.equal(replayPath({ files: [{ canvas: 'H', path: fs2 }] }, pat, rec), null, 'a sub-folder is not the replay folder');
+    assert.equal(replayPath({ files: [{ canvas: 'H', path: path.join(rec, '..', 'elsewhere', 'replay-H-20261206-200001.mkv') }] }, pat, rec), null, 'a .. path out');
+    let linked = false;
+    try { symlinkSync(fo, path.join(rec, 'replay-H-20261206-200003.mkv'), 'file'); linked = true; } catch { /* no symlink right on this PC */ }
+    if (linked) assert.equal(replayPath({ files: [{ canvas: 'H', path: path.join(rec, 'replay-H-20261206-200003.mkv') }] }, pat, rec), null, 'a link out of the folder');
     assert.deepEqual(readSaveRows(path.join(d, 'nothing')), []);
   });
 });
@@ -149,7 +164,7 @@ describe('director', () => {
   test('a kill-chain save with a big medal: hype, then the takeover (with the camera box), then the replay by token', () => {
     const d = tmp();
     const f = path.join(d, 'replay-H-20261206-200000.mkv'); writeFileSync(f, 'video');
-    const r = rig({ camera: () => ({ h: [[0.01, 0.56, 0.2, 0.35]] }) });
+    const r = rig({ camera: () => ({ h: [[0.01, 0.56, 0.2, 0.35]] }), replayDir: d });
     assert.equal(r.fx.onHype('kill'), true);
     assert.deepEqual(effects(r.out), [], 'waits for the saves.jsonl row');
     r.rows.push({ at: r.iso(500), labels: ['Triple Kill', 'Fury Kill'], anchorBack: 6.5, endBack: 3, files: [{ canvas: 'H', path: f }] });
@@ -168,6 +183,78 @@ describe('director', () => {
     const hs = r.out.find((x) => x.effect === 'hype-state');
     assert.equal(hs.kill, true);
     assert.equal(hs.value, 25);
+    // review M1/L4: every cue carries its guard's duration; the page fits its timeline into it
+    assert.equal(to.maxMs, GUARDS.effects['lfx-takeover'].durationMs);
+    assert.equal(rp.maxMs, GUARDS.effects['lfx-replay'].durationMs);
+    // review L6: a token lives tokenMs after its cue, and stop() drops every token
+    const tok = rp.src.slice(REPLAY_PATH.length);
+    r.advance(bundle.config.replayFile.tokenMs + 1);
+    assert.equal(r.fx.replayFile(tok), null, 'expired');
+    const r2 = rig({ replayDir: d });
+    r2.fx.onHype('kill');
+    r2.rows.push({ at: r2.iso(500), labels: ['Double Kill'], files: [{ canvas: 'H', path: f }] });
+    r2.advance(300);
+    const tok2 = r2.out.find((x) => x.effect === 'replay').src.slice(REPLAY_PATH.length);
+    assert.equal(r2.fx.replayFile(tok2), path.resolve(f));
+    r2.fx.stop();
+    assert.equal(r2.fx.replayFile(tok2), null, 'stop clears the tokens');
+  });
+
+  test('D494 game events first: a medal plays the moment at once, once per chain; a later big medal still gets its takeover; the save then adds only the replay', () => {
+    const d = tmp();
+    const f = path.join(d, 'replay-H-20261206-200000.mkv'); writeFileSync(f, 'video');
+    const r = rig({ replayDir: d });
+    const g = (event, label, seq) => ({ event, detector: event === 'kill' ? 'M5' : 'M3', label: label ?? null, status: 'unverified', mode: null, tier: null, atMs: r.now(), seq });
+    assert.equal(r.fx.onGame(g('kill', null, 1)), true);
+    assert.equal(r.out.at(-1).effect, 'hype-state', 'a kill fills the meter');
+    const r1 = r.fx.onGame(g('medal', 'Double Kill', 2));
+    assert.equal(r1, 'shown');
+    assert.equal(effects(r.out).length, 1);
+    assert.ok(['fountain', 'arcs'].includes(effects(r.out)[0]), 'a small medal: one burst');
+    r.advance(2000);
+    assert.equal(r.fx.onGame(g('medal', 'Triple Kill', 3)), 'none', 'the same chain: no second burst');
+    r.advance(2000);
+    assert.equal(r.fx.onGame(g('medal', 'Fury Kill', 4)), 'shown');
+    assert.deepEqual(effects(r.out).slice(1), ['takeover'], 'the chain grew big: the takeover, once');
+    assert.equal(r.out.find((x) => x.effect === 'takeover').word, 'FURY');
+    r.advance(2000);
+    assert.equal(r.fx.onGame(g('medal', 'Mega Kill', 5)), 'none', 'one takeover per chain');
+    const looks = new Set(r.out.filter((x) => x.effect !== 'hype-state').map((x) => x.look.id));
+    assert.equal(looks.size, 1, 'one look for the chain');
+    const hype = r.fx.hype().value;
+    r.advance(12_000);
+    r.fx.onHype('kill');
+    r.rows.push({ at: r.iso(100), labels: ['Fury Kill', 'Mega Kill'], files: [{ canvas: 'H', path: f }] });
+    r.advance(300);
+    assert.deepEqual(effects(r.out).slice(2), ['replay'], 'the save adds only its replay');
+    assert.ok(r.fx.hype().value <= hype, 'the kills were already counted');
+    assert.equal(r.fx.stats().replayOnly, 1);
+    // a new chain after chainMs: a moment again; without game events the save plays the whole moment (fallback)
+    r.advance(bundle.config.game.coverMs + 1000);
+    assert.equal(r.fx.onGame(g('medal', 'Double Kill', 6)), 'shown');
+    r.advance(bundle.config.game.coverMs + 1000);
+    const n = effects(r.out).length;
+    r.fx.onHype('kill');
+    r.rows.push({ at: r.iso(100), labels: ['Frenzy Kill'], files: [] });
+    r.advance(300);
+    assert.deepEqual(effects(r.out).slice(n), ['takeover'], 'fallback: the save plays the moment');
+    assert.equal(r.fx.onGame({ event: 'medal' }), false, 'no label');
+    assert.equal(r.fx.onGame(null), false);
+  });
+
+  test('stream brake (D494): at level 2 the meter sends no frames; back below 2 it shows the state again', () => {
+    const r = rig();
+    r.fx.onChat();
+    const n = r.out.length;
+    assert.equal(r.fx.onBrake(2), true);
+    for (let i = 0; i < 5; i++) r.fx.onChat();
+    r.advance(5000);
+    r.fx.onHype('kill');
+    r.advance(bundle.config.saves.waitMs + 200);
+    assert.equal(r.out.slice(n).filter((x) => x.effect === 'hype-state').length, 0, 'no meter frames under the brake');
+    assert.equal(r.fx.onBrake(0), true);
+    assert.equal(r.out.at(-1).effect, 'hype-state');
+    assert.equal(r.fx.onBrake(5), false);
   });
 
   test('a normal save plays one burst from the pool, the other when the guards refuse it; no row in time: the burst only', () => {
@@ -335,6 +422,21 @@ describe('page rules', () => {
     assert.match(html, /<script src="livefx\.js"><\/script>/);
     assert.doesNotMatch(html, /<script>/);
   });
+  test('the page\'s fallback durations and heavy list match data/effects/guards.json (review M1, M3, L4)', () => {
+    const cfg = loadGuardConfig(path.join(REPO, 'data', 'effects', 'guards.json'));
+    const m = /const MAX_MS = \{([^}]*)\}/.exec(js);
+    const pageMs = Object.fromEntries([...m[1].matchAll(/'?([a-z-]+)'?: (\d+)/g)].map((x) => [x[1], Number(x[2])]));
+    const heavyPage = /const HEAVY = \[([^\]]*)\]/.exec(js)[1].match(/[a-z-]+/g).sort();
+    const heavyCfg = [];
+    for (const [k, e] of Object.entries(bundle.config.effects)) {
+      const effect = k === 'hype' ? 'hype-level' : k;
+      assert.equal(pageMs[effect], cfg.effects[e.guard].durationMs, effect);
+      if (cfg.effects[e.guard].heavy === true) heavyCfg.push(effect);
+    }
+    assert.deepEqual(heavyPage, heavyCfg.sort());
+    assert.match(js, /f\.type === 'brake'/, 'the page reads the brake frame');
+  });
+
   test('exits under 400 ms, entrances end by 600 ms, at most 3 flashes per second', () => {
     assert.match(js, /const EXIT_MAX = 380;/);
     assert.match(js, /const ENTER_MAX = 600;/);

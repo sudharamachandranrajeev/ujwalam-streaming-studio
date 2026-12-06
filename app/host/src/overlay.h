@@ -45,6 +45,7 @@ public:
 	struct Config {
 		std::string node, script, root, events_url, events_token;
 		std::string data_dir; // D491: the event core's data dir, given to the child as --data-dir (feature switches)
+		std::string replay_dir; // D493: <recordings>/replay, given as --replay-dir; the only folder replays are served from
 		uint16_t port = 0, feed_port = 0;
 	};
 	explicit Overlay(Config c);

@@ -2,6 +2,10 @@
 // Ujwalam Live FX page (D493). Plain script, no network but the local bridge feed, safe DOM (textContent only).
 // Port of the approved live FX lab engine (particles: spark, ring, glyph, streak, dot; WAAPI for the DOM parts) with one
 // clock, so tests can step it (clock=manual) and every removal runs on that clock, not on animation events.
+// Each cue carries maxMs, its guard's duration (data/effects/guards.json): every effect fits its whole timeline (entrance,
+// hold, exit, its particles) into it, so the guards never admit a second effect over one still on screen. Stream brake
+// (D494, frame type 'brake'): at level 2 no new heavy effect starts, fewer particles are made and the meter's shimmer
+// loop pauses.
 'use strict';
 (function () {
   const root = document.getElementById('lfx');
@@ -15,6 +19,11 @@
   const TOKEN = /^--[a-z0-9-]{1,40}$/;
   const ROLES = ['a', 'b', 'c', 'deep', 'hot', 'arc', 'text'];
   const EFFECTS = ['takeover', 'replay', 'voice', 'hype-level', 'hype-state', 'fountain', 'arcs'];
+  const HEAVY = ['takeover', 'replay', 'hype-level', 'fountain', 'arcs']; // heavy: true in guards.json
+  // the guards' durations (data/effects/guards.json), used when a cue has no maxMs (tests/live-fx.test.mjs checks them)
+  const MAX_MS = { takeover: 2300, replay: 6300, voice: 2100, 'hype-level': 1900, fountain: 3050, arcs: 800 };
+  const SEEK_WAIT = 1500; // ms: a replay that has no picture by then is skipped
+  let brake = 0;
 
   // ---------- helpers ----------
   function el(tag, cls, text, parent) {
@@ -97,7 +106,10 @@
   }
   resize();
   window.addEventListener('resize', resize);
-  function p(o) { parts.push(Object.assign({ life: 0, max: 0.6, vx: 0, vy: 0, g: 0, drag: 1, a: 1, w: 2, c: rgb.text, t: 'dot', size: 4, rot: 0, vrot: 0 }, o)); }
+  let made = 0;
+  function p(o) {
+    if (brake >= 2 && (made++ % 3) !== 0) return; // D494 brake: one particle in three
+    parts.push(Object.assign({ life: 0, max: 0.6, vx: 0, vy: 0, g: 0, drag: 1, a: 1, w: 2, c: rgb.text, t: 'dot', size: 4, rot: 0, vrot: 0 }, o)); }
   let hole = null; // [x, y, w, h] 0..1: the camera box the takeover keeps clear, also of particles
   function tick(dt) {
     g.clearRect(0, 0, cv.width, cv.height);
@@ -177,7 +189,8 @@
 
   function takeover(d) {
     const pr = d.params || {};
-    if (state.takeover) remove(state.takeover);
+    const maxMs = budget(d);
+    if (state.takeover) out(state.takeover, 300);
     const w = el('div', 'a6'); state.takeover = w;
     // the camera box stays clear: no dim, bar or word over it (a hole in the takeover, even-odd)
     const cam = d.camera && Array.isArray(d.camera[V ? 'v' : 'h']) ? d.camera[V ? 'v' : 'h'][0] : null;
@@ -208,15 +221,19 @@
     const peak = num(pr.flashPeak, 0, 0.3, 0.22);
     if (peak > 0) after(300, () => flash(rgb.a, peak, 260));
     const h = cv.height, wd = cv.width, n = num(pr.streaks, 0, 80, 40) | 0;
-    for (let i = 0; i < n; i++) after(i * 35, () => p({ t: 'streak', x: wd + rnd(0, wd * 0.2), y: rnd(h * 0.12, h * 0.88), vx: -rnd(1.8, 3.2) * wd, vy: 0, len: 0.06, w: rnd(1, 2.4) * (h / 540), c: pick([rgb.text, rgb.a]), max: 0.7, a: 0.5 }));
-    after(num(pr.showMs, 1200, 3000, 1950), () => { if (state.takeover !== w) return; state.takeover = null; out(w, 350); after(360, () => { if (!state.takeover) hole = null; }); });
+    const showMs = Math.min(num(pr.showMs, 1200, 3000, 1950), maxMs - 360);
+    // the streaks (0.7 s each) start inside the hold and are gone before the exit ends
+    const gap = n > 1 ? Math.min(35, Math.max(0, maxMs - 360 - 700) / (n - 1)) : 0;
+    for (let i = 0; i < n; i++) after(i * gap, () => p({ t: 'streak', x: wd + rnd(0, wd * 0.2), y: rnd(h * 0.12, h * 0.88), vx: -rnd(1.8, 3.2) * wd, vy: 0, len: 0.06, w: rnd(1, 2.4) * (h / 540), c: pick([rgb.text, rgb.a]), max: 0.7, a: 0.5 }));
+    after(showMs, () => { if (state.takeover !== w) return; state.takeover = null; out(w, 350); after(360, () => { if (!state.takeover) hole = null; }); });
   }
 
   const REPLAY_SRC = /^\/_ujwalam\/livefx-replay\/[a-f0-9]{16}$/;
   function replay(d) {
     const pr = d.params || {};
     if (!REPLAY_SRC.test(d.src || '')) return;
-    if (state.replay) remove(state.replay);
+    const maxMs = budget(d), t0 = now();
+    if (state.replay) { const old = state.replay; const ov = old.querySelector('video'); if (ov) ov.pause(); out(old, 300); }
     const box = el('div', 'pip'); state.replay = box;
     const v = el('video', null, null, box);
     v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -226,16 +243,20 @@
     const prog = el('div', 'prog', null, box);
     let shown = false;
     const show = () => {
-      if (shown || state.replay !== box) return; shown = true;
+      if (shown || state.replay !== box) return;
+      // the hold fits what is left of the guard's time: entrance and hold, then 400 ms, then a 320 ms exit
+      const hold = Math.min(showMs, maxMs - (now() - t0) - 400 - 330);
+      if (hold < 1000) { state.replay = null; remove(box); return; }
+      shown = true;
       v.playbackRate = rate; v.play().catch(() => {});
       anim(box, [{ opacity: 0, transform: 'translateX(20%) scale(.92)' }, { opacity: 1, transform: 'none' }], 380);
       anim(rec, [{ transform: 'translateX(-100%)' }, { transform: 'none' }], 300, { delay: 200 });
-      track(prog.animate([{ width: '0%' }, { width: '100%' }], { duration: showMs, fill: 'forwards', easing: 'linear' }));
-      after(showMs + 400, () => { if (state.replay !== box) return; state.replay = null; v.pause(); out(box, 320, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(12%)' }]); });
+      track(prog.animate([{ width: '0%' }, { width: '100%' }], { duration: hold, fill: 'forwards', easing: 'linear' }));
+      after(hold + 400, () => { if (state.replay !== box) return; state.replay = null; v.pause(); out(box, 320, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(12%)' }]); });
     };
     box.style.opacity = '0';
-    // a file the page cannot play (or no picture within 3 s) is skipped: nothing shows
-    const give = after(3000, () => { if (!shown && state.replay === box) { state.replay = null; remove(box); } });
+    // a file the page cannot play (or no picture within SEEK_WAIT) is skipped: nothing shows
+    const give = after(SEEK_WAIT, () => { if (!shown && state.replay === box) { state.replay = null; remove(box); } });
     v.addEventListener('error', () => { if (!shown && state.replay === box) { state.replay = null; remove(box); } }, { once: true });
     v.addEventListener('loadedmetadata', () => {
       const back = num(d.backSec, 0, 600, 0);
@@ -251,7 +272,8 @@
     const pr = d.params || {};
     const word = str(d.word, 32, '');
     if (!word) return;
-    if (state.voice) { remove(state.voice.w); remove(state.voice.cap); }
+    const maxMs = budget(d);
+    if (state.voice) { const old = state.voice; state.voice = null; out(old.w, 250); out(old.cap, 250); }
     const w = el('div', 'f4');
     const chars = [...word];
     // lab stagger 35 ms per letter; a long word staggers less so the last letter lands by 600 ms
@@ -263,7 +285,7 @@
     const cap = el('div', 'f4cap', str(pr.caption, 32, ''));
     anim(cap, [{ opacity: 0 }, { opacity: 0.85 }], 300, { delay: 250 });
     const me = { w, cap }; state.voice = me;
-    after(num(pr.showMs, 800, 3000, 1800), () => {
+    after(Math.min(num(pr.showMs, 800, 3000, 1800), maxMs - 310), () => {
       if (state.voice !== me) return; state.voice = null;
       out(w, 300, [{ opacity: 1, transform: 'translate(-50%,-50%)' }, { opacity: 0, transform: 'translate(-50%,-70%)' }]);
       out(cap, 250);
@@ -278,9 +300,10 @@
     const tr = el('div', 'tr', null, box);
     const fill = el('i', null, null, tr);
     const sh = el('div', 'sh', null, tr);
-    track(sh.animate([{ left: '-15%' }, { left: '110%' }], { duration: 2200, iterations: Infinity, easing: 'ease-in-out' }));
+    const shimmer = track(sh.animate([{ left: '-15%' }, { left: '110%' }], { duration: 2200, iterations: Infinity, easing: 'ease-in-out' }));
+    if (brake >= 2 && !MANUAL) shimmer.pause();
     anim(box, [{ opacity: 0 }, { opacity: 1 }], 300);
-    state.hype = { box, hl, fill, v: 0, title: str(pr.title, 24, 'HYPE LEVEL') };
+    state.hype = { box, hl, fill, shimmer, v: 0, title: str(pr.title, 24, 'HYPE LEVEL') };
     return state.hype;
   }
   function hypeState(d) {
@@ -302,7 +325,7 @@
     s.hl.textContent = s.title + ' ' + lvl;
     const L = el('div', 'lvl hot-text', s.title + ' ' + lvl, s.box);
     anim(L, [{ opacity: 0, transform: 'translateX(-50%) scale(1.6)' }, { opacity: 1, transform: 'translateX(-50%) scale(1)' }], 380);
-    after(1600, () => out(L, 300));
+    after(Math.min(1600, budget(d) - 310), () => out(L, 300));
     const peak = num(pr.flashPeak, 0, 0.3, 0.2);
     if (peak > 0) flash(rgb.hot, peak, 300);
     sparkBurst(cv.width / 2, cv.height * 0.9, num(pr.sparks, 0, 80, 50) | 0, 1);
@@ -322,7 +345,8 @@
     const images = (Array.isArray(pr.images) ? pr.images : []).filter((x) => typeof x === 'string').slice(0, 8);
     for (const n of images) image(n); // start loading
     if (!glyphs.length && !images.length) return;
-    const n = num(pr.count, 8, 80, 52) | 0, every = num(pr.everyMs, 10, 60, 22);
+    // the last glyph (up to 1.9 s in the air) lands inside the guard's time
+    const n = num(pr.count, 8, 80, 52) | 0, every = Math.min(num(pr.everyMs, 10, 60, 22), Math.max(0, budget(d) - 1910) / n);
     // lab x .18 / .82; H uses .26 / .74 so the H camera (bottom left) stays clear
     const xl = V ? 0.18 : 0.26;
     for (let i = 0; i < n; i++) after(i * every, () => {
@@ -342,7 +366,10 @@
     if (state.arcs) return;
     state.arcs = true;
     const nArcs = num(pr.arcs, 2, 12, 6) | 0, nPts = num(pr.points, 6, 24, 14) | 0;
-    const jitter = num(pr.jitterMs, 30, 120, 50) / 1000, up = num(pr.upMs, 50, 400, 120) / 1000, down = num(pr.downMs, 200, 1000, 600) / 1000;
+    const jitter = num(pr.jitterMs, 30, 120, 50) / 1000;
+    let up = num(pr.upMs, 50, 400, 120) / 1000, down = num(pr.downMs, 200, 1000, 600) / 1000;
+    const fit = Math.min(1, (budget(d) - 40) / 1000 / (up + down)); // up and down shrink to fit the guard's time
+    up *= fit; down *= fit;
     let t = 0, jt = 0, list = [];
     const mk = () => {
       const W = cv.width, H = cv.height, res = [];
@@ -369,8 +396,16 @@
   }
 
   // ---------- one cue ----------
+  function budget(d) { return num(d.maxMs, 500, 20000, MAX_MS[d.effect] || 2000); }
+  function setBrake(level) {
+    brake = num(level, 0, 2, 0) | 0;
+    const sh = state.hype && state.hype.shimmer;
+    if (sh && !MANUAL) { if (brake >= 2) sh.pause(); else sh.play(); }
+    return true;
+  }
   function cue(d) {
     if (!d || typeof d !== 'object' || EFFECTS.indexOf(d.effect) < 0) return false;
+    if (brake >= 2 && HEAVY.indexOf(d.effect) >= 0) return false; // D494 brake: no new heavy effect
     if (d.look) setLook(d.look);
     try {
       if (d.effect === 'takeover') takeover(d);
@@ -390,6 +425,7 @@
     window.__lfxTest = {
       step(ms) { let left = Math.max(0, Number(ms) || 0); while (left > 0) { const d = Math.min(50, left); clockMs += d; left -= d; step(d / 1000); } },
       cue(d) { return cue(d); },
+      brake(level) { return setBrake(level); },
       busy() { return parts.length > 0 || timers.length > 0 || !!draw || root.querySelectorAll('.a6,.pip,.f4,.lvl,.flash').length > 0; },
     };
   } else {
@@ -413,6 +449,7 @@
         ws.onmessage = (m) => {
           let f; try { f = JSON.parse(m.data); } catch (e) { return; }
           if (f && f.rp === 'event' && f.type === 'livefx') cue(f.data);
+          else if (f && f.rp === 'event' && f.type === 'brake' && f.data) setBrake(f.data.level);
         };
         ws.onclose = () => { setTimeout(open, wait); wait = Math.min(10000, wait * 2); };
       };

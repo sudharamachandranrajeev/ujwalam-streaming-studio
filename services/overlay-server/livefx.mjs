@@ -3,11 +3,14 @@
 //
 // Decides which live game effect plays when, in which look, and hands each one to the shared effect guards before the
 // page ujwalam-live-fx draws it. Moments come only from events that are live today:
+//   - D494 live gameplay events (onGame: the 'game' frame data, about 1-2 s after the moment): a medal plays the moment
+//     at once (one per chain), a kill fills the hype meter;
 //   - a kill-chain save: the host tells the overlay child {"op":"hype","kind":"kill"} when the live clipper adds its
-//     marker (source clip); the clipper's saves.jsonl row (medal labels, replay files) is read right after;
+//     marker (source clip); the clipper's saves.jsonl row (medal labels, replay files) is read right after. With a game
+//     moment just played it adds only the replay; without game events it plays the whole moment (the fallback);
 //   - a D489 voice callout word (event-core voice.callout: the matched word only);
 //   - chat messages, counted only (never read) for the hype meter.
-// Per kill-chain save: the hype meter gains; a big moment (a medal weighing at least the Fury Kill weight of the
+// Per moment: the hype meter gains; a big moment (a medal weighing at least the Fury Kill weight of the
 // approved clip ranking) plays the takeover, any other save one burst from the moment pool (fountain or arcs); then
 // the instant replay of the saved file. Every effect passes the guards (budget, region, queue, flash rule); a queued
 // one is sent when the guards release it (deliver), so nothing stacks.
@@ -16,8 +19,12 @@
 // Frames to the page (bridge bus type 'livefx', effects scope):
 //   { seq, effect: 'takeover'|'replay'|'voice'|'hype-level'|'fountain'|'arcs', look: { id, palette }, params, ... }
 //   { seq, effect: 'hype-state', look, params, value (0..100), level } | { seq, effect: 'hype-state', off: true }
-// The replay file is never named to the page: a random token maps to the file of a saves.jsonl row, and the static
-// server serves /_ujwalam/livefx-replay/<token> only through replayFile(token).
+// The replay file is never named to the page: a random token maps to the file of a saves.jsonl row (only a file
+// directly in the host's replay folder, opts.replayDir), and the static server serves /_ujwalam/livefx-replay/<token>
+// only through replayFile(token), for replayFile.tokenMs after the cue.
+// Stream brake (D494, onBrake): at level 2 the guards refuse the heavy effects; the hype meter sends no state frames
+// (the page also gets the 'brake' frame and pauses its own loops). Every cue carries maxMs, the guard's duration, and
+// the page fits its timeline into it, so the guards always cover what is on screen.
 
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -60,6 +67,8 @@ export function validateLiveFxConfig(c) {
   if (!isObj(c.replayFile) || typeof c.replayFile.pattern !== 'string' || !(Number.isInteger(c.replayFile.keep) && c.replayFile.keep >= 1 && c.replayFile.keep <= 32)) bad('replayFile needs pattern and keep 1..32');
   else { try { new RegExp(c.replayFile.pattern); } catch { bad('replayFile.pattern is not a regular expression'); } }
   if (!(c.hypeStateMs >= 50 && c.hypeStateMs <= 5000)) bad('hypeStateMs 50..5000');
+  if (isObj(c.replayFile) && !(Number.isInteger(c.replayFile.tokenMs) && c.replayFile.tokenMs >= 5000 && c.replayFile.tokenMs <= 600_000)) bad('replayFile.tokenMs 5000..600000');
+  if (!isObj(c.game) || !(c.game.chainMs >= 1000 && c.game.chainMs <= 120_000) || !(c.game.coverMs >= c.game.chainMs && c.game.coverMs <= 300_000)) bad('game.chainMs 1000..120000 and coverMs chainMs..300000');
   if (errs.length) throw new RangeError(`live-fx: ${errs.join('; ')}`);
   return c;
 }
@@ -143,8 +152,11 @@ export function readSaveRows(dataDir) {
   const root = path.join(dataDir, 'live-clips');
   let dir = null;
   try {
+    // the newest session = the newest saves.jsonl (a folder's time does not change when the file in it grows); same
+    // time: the later folder name
     dir = readdirSync(root, { withFileTypes: true }).filter((x) => x.isDirectory() && existsSync(path.join(root, x.name, 'saves.jsonl')))
-      .map((x) => path.join(root, x.name)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? null;
+      .map((x) => ({ dir: path.join(root, x.name), name: x.name, t: statSync(path.join(root, x.name, 'saves.jsonl')).mtimeMs }))
+      .sort((a, b) => b.t - a.t || (a.name < b.name ? 1 : a.name > b.name ? -1 : 0))[0]?.dir ?? null;
   } catch { return []; }
   if (!dir) return [];
   let fd = null;
@@ -164,24 +176,33 @@ export function readSaveRows(dataDir) {
 }
 
 /** The replay file of a row for the picture-in-picture: the horizontal one (16:9 box), else the vertical one. Only an
- *  existing file whose name matches the host's replay names; returns its real path or null. */
-export function replayPath(row, pattern) {
+ *  existing file whose name matches the host's replay names and whose real path (links resolved) sits directly in the
+ *  real replay folder (replayDir, absolute); returns that real path or null. No replayDir: null (nothing is served). */
+export function replayPath(row, pattern, replayDir) {
+  if (typeof replayDir !== 'string' || !path.isAbsolute(replayDir)) return null;
+  let realDir;
+  try { realDir = realpathSync(replayDir); } catch { return null; }
+  const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
   const re = new RegExp(pattern);
   const files = Array.isArray(row?.files) ? row.files.filter((f) => isObj(f) && typeof f.path === 'string' && f.path.length < 1024) : [];
   const on = (cv) => files.find((f) => String(f.canvas ?? '').toLowerCase() === cv);
   for (const f of [on('h'), on('v')]) {
     if (!f || !path.isAbsolute(f.path) || !re.test(path.basename(f.path))) continue;
-    try { const real = realpathSync(f.path); if (statSync(real).isFile() && re.test(path.basename(real))) return real; } catch { /* gone */ }
+    try {
+      const real = realpathSync(f.path);
+      if (statSync(real).isFile() && re.test(path.basename(real)) && same(path.dirname(real), realDir)) return real;
+    } catch { /* gone */ }
   }
   return null;
 }
 
 /**
  * opts: { bundle (loadLiveFx()), flagOn(id) -> bool, gate(effect) -> { allow, reason }, publish(frame), dataDir?,
+ *         replayDir? (absolute: the host's <recordings>/replay), guardMs?(guardName) -> the guard's durationMs,
  *         now?, setTimer?, clearTimer?, seed?, readRows?(dataDir) (test seam), log?,
  *         camera?() -> { h: [[x, y, w, h]], v: [...] } | null (the camera box per canvas, 0..1; the takeover leaves it clear) }
- * Returns { onHype(kind), onEvent(busEvent), onVoice(word), onChat(), onLiveState(live), deliver(guardName) -> bool,
- *           owns(guardName), replayFile(token), hype(), stop(), stats() }.
+ * Returns { onHype(kind), onGame(gameData), onBrake(level), onEvent(busEvent), onVoice(word), onChat(), onLiveState(live),
+ *           deliver(guardName) -> bool, owns(guardName), replayFile(token), hype(), stop(), stats() }.
  */
 export function createLiveFx(opts) {
   const { config, presets, looks, moment, weights } = opts.bundle;
@@ -197,14 +218,16 @@ export function createLiveFx(opts) {
   const params = (k) => presets.get(config.effects[k].preset).params;
   const guardNames = new Map(LIVEFX_KEYS.map((k) => [config.effects[k].guard, k]));
   const pending = new Map();      // guard name -> frame waiting for the guards to release it
-  const replays = new Map();      // token -> real path (newest config.replayFile.keep)
+  const replays = new Map();      // token -> { file (real path), at } (newest config.replayFile.keep, each tokenMs)
   const timers = new Set();
-  const stats = { moments: 0, big: 0, noRow: 0, sent: {}, refused: {}, queued: 0 };
+  const stats = { moments: 0, big: 0, noRow: 0, game: 0, replayOnly: 0, sent: {}, refused: {}, queued: 0 };
   let seq = 0;
   let streamLook = null;
   let lastLook = null;
   let lastRowAt = '';
   let stopped = false;
+  let brake = 0;                  // D494 stream brake level
+  const game = { lastKillAt: -Infinity, lastMomentAt: -Infinity, chainAt: -Infinity, chain: null };
   // the newest row already there at start is old: only rows after it are moments
   for (const r of readRows(opts.dataDir)) if (r.at > lastRowAt) lastRowAt = r.at;
 
@@ -237,7 +260,9 @@ export function createLiveFx(opts) {
   // ---- one effect through the guards ----
   function cue(key, extra, lk) {
     const name = config.effects[key].guard;
-    const frame = { effect: key === 'hype' ? 'hype-level' : key, look: lk, params: structuredClone(params(key)), ...extra };
+    let maxMs = null;
+    try { maxMs = opts.guardMs?.(name) ?? null; } catch { maxMs = null; }
+    const frame = { effect: key === 'hype' ? 'hype-level' : key, look: lk, params: structuredClone(params(key)), ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}), ...extra };
     let v;
     try { v = opts.gate({ name, source: 'livefx' }) ?? { allow: true }; } catch { v = { allow: false, reason: 'gate-error' }; }
     if (v.allow) { send(frame); return 'shown'; }
@@ -250,6 +275,7 @@ export function createLiveFx(opts) {
   const hp = { v: 0, level: 1, lastTick: 0, timer: null, shown: false, lastSent: -1, lastSentAt: 0 };
   // force: send now (a kill, a level-up, the meter emptied); otherwise at most one frame per hypeStateMs (chat floods)
   function hypeState(force = false, kill = false) {
+    if (brake >= 2) return; // D494: no meter frames while the stream brake calms the effects
     if (!fxOn('hype')) {
       if (hp.shown) { hp.shown = false; send({ effect: 'hype-state', off: true }); }
       return;
@@ -287,38 +313,43 @@ export function createLiveFx(opts) {
     if (!hp.timer) { hp.lastTick = now(); hp.timer = later(hypeTick, config.hypeStateMs); }
   }
 
-  // ---- a kill-chain save ----
+  // ---- a moment: the takeover (big medal) or one burst ----
+  const ok = (r) => r === 'shown' || r === 'queued';
+  function playTakeover(big, lk) {
+    stats.big++;
+    let camera = null;
+    try { camera = opts.camera?.() ?? null; } catch { camera = null; }
+    return cue('takeover', { word: big.word, caption: params('takeover').caption, ...(camera ? { camera } : {}) }, lk);
+  }
+  function playBurst(lk) {
+    // one burst from the moment pool; the other one when the guards refuse it (busy region), never both at once
+    const order = [momentPool.pick()];
+    for (const it of moment.items) if (!order.includes(it.id)) order.push(it.id);
+    for (const pid of order) {
+      const key = config.effects.fountain.preset === pid ? 'fountain' : 'arcs';
+      if (!fxOn(key)) continue;
+      const res = cue(key, {}, lk);
+      if (ok(res)) return res;
+    }
+    return 'refused';
+  }
+  function playReplay(row, lk) {
+    if (!row || !fxOn('replay')) return;
+    const file = replayPath(row, config.replayFile.pattern, opts.replayDir);
+    if (!file) return;
+    const token = randomBytes(8).toString('hex');
+    replays.set(token, { file, at: now() });
+    while (replays.size > config.replayFile.keep) replays.delete(replays.keys().next().value);
+    later(() => replays.delete(token), config.replayFile.tokenMs);
+    const back = [row.anchorBack, row.endBack].find((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0) ?? 0;
+    cue('replay', { src: `${REPLAY_PATH}${token}`, backSec: Math.round(back * 100) / 100 }, lk);
+  }
+  // a kill-chain save without game events (the fallback): the whole moment from its row
   function playMoment(row, lk) {
     stats.moments++;
     const big = row && fxOn('takeover') ? bigMoment(row, weights, config.bigMoment) : null;
-    let r = null;
-    if (big) {
-      stats.big++;
-      let camera = null;
-      try { camera = opts.camera?.() ?? null; } catch { camera = null; }
-      r = cue('takeover', { word: big.word, caption: params('takeover').caption, ...(camera ? { camera } : {}) }, lk);
-    }
-    if (!big || (r !== 'shown' && r !== 'queued')) {
-      // one burst from the moment pool; the other one when the guards refuse it (busy region), never both at once
-      const order = [momentPool.pick()];
-      for (const it of moment.items) if (!order.includes(it.id)) order.push(it.id);
-      for (const pid of order) {
-        const key = config.effects.fountain.preset === pid ? 'fountain' : 'arcs';
-        if (!fxOn(key)) continue;
-        const res = cue(key, {}, lk);
-        if (res === 'shown' || res === 'queued') break;
-      }
-    }
-    if (row && fxOn('replay')) {
-      const file = replayPath(row, config.replayFile.pattern);
-      if (file) {
-        const token = randomBytes(8).toString('hex');
-        replays.set(token, file);
-        while (replays.size > config.replayFile.keep) replays.delete(replays.keys().next().value);
-        const back = [row.anchorBack, row.endBack].find((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0) ?? 0;
-        cue('replay', { src: `${REPLAY_PATH}${token}`, backSec: Math.round(back * 100) / 100 }, lk);
-      }
-    }
+    if (!big || !ok(playTakeover(big, lk))) playBurst(lk);
+    playReplay(row, lk);
   }
   const momentPool = createPool({ items: moment.items, noRepeatLast: moment.noRepeatLastN, rng });
   const freshMs = 120_000;
@@ -334,15 +365,48 @@ export function createLiveFx(opts) {
   return {
     onHype(kind) {
       if (kind !== 'kill' || stopped || !master()) return false;
-      hypeAdd(params('hype').killAdd, true);
-      const lk = look();
       const t0 = now();
+      // D494 game events already played this chain's moment (and filled the meter): the save adds only its replay
+      const covered = t0 - game.lastMomentAt <= config.game.coverMs;
+      if (t0 - game.lastKillAt > config.game.coverMs) hypeAdd(params('hype').killAdd, true);
+      const lk = covered && game.chain?.look ? game.chain.look : look();
       const wait = () => {
         const row = takeRow();
-        if (row || now() - t0 >= config.saves.waitMs) { if (!row) stats.noRow++; playMoment(row, lk); return; }
+        if (row || now() - t0 >= config.saves.waitMs) {
+          if (!row) stats.noRow++;
+          if (covered) { stats.replayOnly++; playReplay(row, lk); } else playMoment(row, lk);
+          return;
+        }
         later(wait, config.saves.pollMs);
       };
       wait();
+      return true;
+    },
+    /** D494: a live gameplay event (the bridge's checked 'game' frame data). A kill fills the hype meter; a medal plays
+     *  the chain's moment at once: the takeover for a big medal (once per chain, also when a smaller medal of the same
+     *  chain already got its burst), else one burst (once per chain). Other events are for later waves. */
+    onGame(d) {
+      if (stopped || !master() || !isObj(d) || typeof d.event !== 'string') return false;
+      const t = now();
+      if (d.event === 'kill') { game.lastKillAt = t; hypeAdd(params('hype').killAdd, true); return true; }
+      if (d.event !== 'medal' || typeof d.label !== 'string') return false;
+      if (!game.chain || t - game.chainAt > config.game.chainMs) game.chain = { look: look(), takeover: false, burst: false };
+      game.chainAt = t;
+      const c = game.chain;
+      const big = fxOn('takeover') ? bigMoment({ labels: [d.label] }, weights, config.bigMoment) : null;
+      let r = 'none';
+      if (big && !c.takeover) { stats.moments++; r = playTakeover(big, c.look); if (ok(r)) c.takeover = true; }
+      if (!ok(r) && !c.burst && !c.takeover) { stats.moments++; r = playBurst(c.look); if (ok(r)) c.burst = true; }
+      if (ok(r)) game.lastMomentAt = t;
+      stats.game++;
+      return r;
+    },
+    /** D494 stream brake level 0..2 (the guards refuse heavy effects at 2; the meter sends no frames). */
+    onBrake(level) {
+      if (!Number.isInteger(level) || level < 0 || level > 2) return false;
+      const was = brake;
+      brake = level;
+      if (was >= 2 && level < 2) hypeState(true);
       return true;
     },
     onVoice(raw) {
@@ -376,12 +440,13 @@ export function createLiveFx(opts) {
     },
     replayFile(token) {
       if (typeof token !== 'string' || !REPLAY_TOKEN.test(token)) return null;
-      const p = replays.get(token);
-      if (!p) return null;
-      try { return statSync(p).isFile() ? p : null; } catch { return null; }
+      const r = replays.get(token);
+      if (!r) return null;
+      if (now() - r.at > config.replayFile.tokenMs) { replays.delete(token); return null; }
+      try { return statSync(r.file).isFile() ? r.file : null; } catch { return null; }
     },
     hype: () => ({ value: hp.v, level: hp.level }),
     stats: () => structuredClone(stats),
-    stop() { stopped = true; for (const t of timers) clearTimer(t); timers.clear(); },
+    stop() { stopped = true; for (const t of timers) clearTimer(t); timers.clear(); replays.clear(); pending.clear(); },
   };
 }

@@ -47,7 +47,7 @@ All six effects go through `services/overlay-server/guards.mjs` `gate()` with th
 | Guard | Duration | Region | Priority | On overlap |
 |---|---|---|---|---|
 | `lfx-takeover` | 2300 ms | `lfx-center` | 90 | queue |
-| `lfx-replay` | 4750 ms | `lfx-pip` | 60 | queue |
+| `lfx-replay` | 6300 ms | `lfx-pip` | 60 | queue |
 | `lfx-voice` | 2100 ms | `lfx-center` | 50 | queue |
 | `lfx-hype-level` | 1900 ms | `lfx-hype` | 55 | queue |
 | `lfx-fountain` | 3050 ms | `lfx-fountain` | 45 | drop |
@@ -55,8 +55,15 @@ All six effects go through `services/overlay-server/guards.mjs` `gate()` with th
 
 - Stream brake (D494, merged 2026-12-06): `lfx-takeover`, `lfx-replay`, `lfx-hype-level`, `lfx-fountain` and
   `lfx-arcs` carry `"heavy": true` (with `heavySource`), so at brake level 2 the gate refuses them with reason `brake`.
-  The voice word (plain DOM letters) and the hype meter bar (not gated) keep running. Test: `stream brake (D494)` in
-  `tests/live-fx.test.mjs`. The page itself does not yet read the `brake` frame.
+  The voice word (plain DOM letters) keeps running. Test: `stream brake (D494)` in `tests/live-fx.test.mjs`.
+  Review fix M3: at level 2 the director sends no hype meter frames (they do not pass the gate), and the page reads the
+  `brake` frame: it starts no new heavy effect, makes one particle in three and pauses the meter's shimmer loop.
+- **The guard covers what is on screen (review M1, L4):** every cue carries `maxMs`, its guard's `durationMs`, and the
+  page fits the whole timeline into it (hold, exit, the takeover's streaks, the fountain's last glyph, the arcs). The
+  replay waits at most 1.5 s for its seek (then it is skipped), plays 4 s, 400 ms, a 320 ms exit: 6300 ms (was 4750,
+  while the page could run about 7.7 s). The page's own fallback durations are checked against `guards.json` by a test.
+- **No cut (review M2):** a new takeover, replay or voice word sends the old one out with its exit (300 ms, the old
+  replay paused first) instead of removing it.
 - A queued effect is sent when `setDeliver` releases it (queue time-to-live 3 s, as for every effect).
 - New: a region may carry `rectsV`, its own rects on the vertical canvas (`lfx-pip` sits top right on H and in the
   lower middle on V).
@@ -70,11 +77,17 @@ All six effects go through `services/overlay-server/guards.mjs` `gate()` with th
 
 ## Pieces
 
-- Director: `services/overlay-server/livefx.mjs` (`createLiveFx`). Reads the newest `live-clips/<session>/saves.jsonl`
-  tail (64 KB) after the host's `hype` op for up to 4 s (poll 150 ms), then plays the moment. Replays: only an absolute,
-  existing file named `replay-*.mkv|mp4` from that row, handed to the page as a random 16-hex token
-  (`/_ujwalam/livefx-replay/<token>`, the last 6 kept). Wired in `services/overlay-server/index.mjs` (bus `livefx`,
-  effects scope) and `app/host/overlay/child.mjs` (`hype` op).
+- Director: `services/overlay-server/livefx.mjs` (`createLiveFx`). D494 live game events come first (review M3): a
+  medal plays the chain's moment at once (the takeover for a big medal, else one burst; once per chain, a later big
+  medal of the same chain still gets its takeover once), a kill fills the hype meter (`game` in `live-fx.json`). The
+  host's `hype` op then reads the newest `live-clips/<session>/saves.jsonl` tail (64 KB) for up to 4 s (poll 150 ms):
+  with a game moment in the last 30 s it adds only the replay, without one it plays the whole moment (the fallback).
+  The newest session is the one with the newest `saves.jsonl` (was: the newest folder, which made a test flaky).
+  Replays: only an existing file named `replay-*.mkv|mp4` whose real path (links resolved) sits directly in the host's
+  replay folder, given to the overlay child as `--replay-dir <recordings>/replay` (review L5; no folder, no replay),
+  handed to the page as a random 16-hex token (`/_ujwalam/livefx-replay/<token>`, the last 6 kept, each for 60 s after
+  its cue, all dropped on stop: review L6). Wired in `services/overlay-server/index.mjs` (bus `livefx`, effects scope;
+  `gameEvent` and `setBrake` feed the director) and `app/host/overlay/child.mjs` (`hype` op, `--replay-dir`).
 - Replay route: `services/overlay-server/static.mjs`, loopback only like the rest; token map only (no path from the
   URL), byte ranges (206 / 416), `nosniff`, `no-store`.
 - Page: `services/overlay-server/pages/ujwalam-live-fx/` (`index.html`, `livefx.js`). Plain script, safe DOM (no
@@ -101,8 +114,17 @@ All six effects go through `services/overlay-server/guards.mjs` `gate()` with th
 
 ```
 node --test tests/live-fx.test.mjs
-ℹ tests 19  ℹ pass 19  ℹ fail 0
+ℹ tests 22  ℹ pass 22  ℹ fail 0
 ```
+
+Review fixes (2026-12-06): `node --test tests/live-fx.test.mjs tests/effect-guards.test.mjs` passed 12 runs in a row,
+then 20 more runs, 4 at a time (32/32). Related suites after the fixes (campop, d494-live-events-brake, data-reload,
+effect-guards, element-flash-static, elements-events, feature-settings, flash-detect, live-fx, overlay-child-mic,
+overlay-server, stream-brake, voice-callout, event-core-counters): 197 tests, all pass. New tests: game events first
+(one moment per chain, the save adds only the replay, the fallback), the brake (no meter frames at level 2), replay
+folder checks (outside, sub-folder, `..`, a link out, no folder), token expiry and stop, `maxMs` on cues, and the page's
+fallback durations and heavy list against `guards.json`. The flaky failure: the session folder was picked by the
+folder's time, which does not change when its file is written, and two test folders made in the same millisecond tied.
 
 Covers: presets and params, flags (11, page, defaults), guards (regions clear of the camera, measurements present),
 `rectsV`, the big-moment rule, `saves.jsonl` reading and the replay file checks, the director (big moment with camera
@@ -141,10 +163,11 @@ counting, the same method as the D491 measurements). Saved to `data/effects/flas
 | Replay | 0 | 0 |
 | Voice word | 0 | 0 |
 | Hype level-up | 0 | 0 |
-| Emote fountain | 0 | 1 |
+| Emote fountain | 0 | 0.5 |
 | Edge arcs | 0 | 0 |
 
-Worst: 1 flash/s (limit 3). The takeover was measured again after the camera hole was added (same numbers).
+Worst: 0.5 flash/s (limit 3; before the review fixes the fountain on V measured 1). The takeover was measured again
+after the camera hole was added (same numbers), and everything again after the review fixes (20 runs, 0 over).
 Control (`--control`: the arcs and voice word re-cued faster than the guard allows) fails at 5.5 flashes/s on every run, as it must, so
 the tool sees flashes. Screenshots of every effect (local only): `<scratch>/lfx/shots/`.
 
@@ -153,7 +176,8 @@ the tool sees flashes. Screenshots of every effect (local only): `<scratch>/lfx/
 - Everything on a real stream: timing, look, regions on the user's own scenes, cost on the stream laptop (plan rule:
   measure on the next test stream).
 - Replay playback of `.mkv` in the host's browser source (CEF); the page skips the replay if the file does not seek
-  within 3 s.
+  within 1.5 s.
+- The game-event chain gap (`game.chainMs` 15 s) and cover window (`game.coverMs` 30 s) are agent defaults.
 - The interplay with camera pops on the user's own camera position (the hole follows the live camera box; the regions
   were checked only against the built-in scenes' boxes).
 - Hype meter values (chat add, kill add, decay, level size) are the lab's; tune them from a stream.

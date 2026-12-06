@@ -125,7 +125,7 @@
     },
     "lfx-replay": {
       "kind": "effect",
-      "durationMs": 4750, "durationSource": "D493: the lab's E4 replay picture-in-picture, 4 s of replay at 0.5x, out at 4400 ms plus a 320 ms exit",
+      "durationMs": 6300, "durationSource": "D493: the lab's E4 replay picture-in-picture: up to 1.5 s for the file to seek (the page skips it after that), 4 s of replay at 0.5x, 400 ms, a 320 ms exit; the page fits its hold into this (review M1)",
       "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: one per kill-chain save",
       "region": "lfx-pip",
       "priority": 60,
