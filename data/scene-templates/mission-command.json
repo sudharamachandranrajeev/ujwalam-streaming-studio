@@ -1,0 +1,41 @@
+{
+  "id": "mission-command",
+  "version": "1.0.0",
+  "status": "unverified",
+  "label": "Mission: command centre",
+  "description": "Starting soon as a command centre: map, readiness checklist and a 5 minute countdown.",
+  "sceneName": "Mission start",
+  "order": 7,
+  "slots": {
+    "h": [
+      {
+        "role": "graphics",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1
+        },
+        "page": {
+          "overlay": "ujwalam-mission/scene.html",
+          "query": "id=d1&canvas=h"
+        }
+      }
+    ],
+    "v": [
+      {
+        "role": "graphics",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.7082
+        },
+        "page": {
+          "overlay": "ujwalam-mission/scene.html",
+          "query": "id=d1&canvas=v"
+        }
+      }
+    ]
+  }
+}

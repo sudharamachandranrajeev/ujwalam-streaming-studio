@@ -1,0 +1,29 @@
+{
+  "id": "mission-tone-arcade",
+  "version": "1.0.0",
+  "function": "mission-look",
+  "functionVersion": "^1.0.0",
+  "name": "Mission tone: arcade",
+  "params": {
+    "tone": "arcade"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-tone-cinematic",
+    "mission-tone-realistic"
+  ]
+}

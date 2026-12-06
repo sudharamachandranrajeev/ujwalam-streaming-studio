@@ -64,6 +64,7 @@ import { loadProject, saveProject } from '../project/store.mjs';
 import { EASED_TYPES, SHADER_TRANSITIONS, TRANSITION_RANGES, TRANSITION_TYPES, ownFields, validateProject } from '../project/validate.mjs';
 import { listStingerPresets, stingerTransition } from '../project/stinger-presets.mjs';
 import { MAX_NOTE, MAX_TITLE, REPORT_FLAG, createReporter } from './report.mjs';
+import { MANUAL_EFFECTS } from '../overlay-server/mission.mjs';
 import { countsOnly, importSession, resolveSessionFile } from './import.mjs';
 import { tokensCssFor, WEB_THEME_FLAG } from './web-theme.mjs';
 import { createReelStyles } from './reel-styles.mjs';
@@ -235,6 +236,10 @@ export const HOST_CALLS = Object.freeze({
   // Track routing (D273, flag mixer-routing): which project audio tracks a source goes to. Every output encodes track 1,
   // so this changes what the stream and recording hear. Applied on the click, offline or live (D332). Saved to the project.
   'mixer.setTracks': { schema: { id: { type: 'string', pattern: MIXER_ID, required: true }, tracks: { type: 'ids', max: 6, required: true } }, liveConfirm: true, flag: 'mixer-routing', summary: 'Change which tracks a sound goes to while live' },
+  // D495: the military mission theme's manual effects (Briefing button, Ctrl+Alt+B, the control page). Only these names:
+  // the overlay server's effect guards still decide, and the mission state makes the effect's numbers. No confirm: an
+  // overlay effect never changes the stream's outputs.
+  'effect.fire': { schema: { name: { type: 'enum', values: MANUAL_EFFECTS, required: true } }, flag: 'mission' },
   'stream.start': { schema: {}, confirm: 'onair', summary: 'Start the stream' },
   'stream.stop': { schema: {}, confirm: 'live', summary: 'Stop the stream' },
   'record.start': { schema: {}, confirm: 'live', summary: 'Start recording' },

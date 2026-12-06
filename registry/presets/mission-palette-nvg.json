@@ -1,0 +1,29 @@
+{
+  "id": "mission-palette-nvg",
+  "version": "1.0.0",
+  "function": "mission-look",
+  "functionVersion": "^1.0.0",
+  "name": "Mission palette: NVG green",
+  "params": {
+    "palette": "nvg"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-palette-olive",
+    "mission-palette-blue"
+  ]
+}

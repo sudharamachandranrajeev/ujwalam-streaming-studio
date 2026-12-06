@@ -1,0 +1,58 @@
+{
+  "$comment": "D495 military mission theme: where the mission overlay draws on each canvas, the looks it picks from, and the generated words it uses. Boxes are [x, y, w, h] fractions of the canvas. They are measured against the default scene presets (registry/presets/scene-default-h.json, scene-default-v.json) and the CODM HUD zones (data/games/codm/hud-zones.json, unverified, MP only, default control layout); evidence docs/evidence/2026-12-06-military-theme-build.md. A user scene that moves the game or the info layers needs these boxes moved too.",
+  "version": 1,
+  "source": "D495, docs/evidence/2026-12-06-military-theme-build.md (placement section)",
+  "checked": "2026-12-06",
+  "status": "unverified",
+  "canvases": {
+    "h": {
+      "game": [0.24373, 0.02887, 0.73844, 0.90541],
+      "corner": [0.251, 0.047, 0.134, 0.318],
+      "compass": [0.712, 0.034, 0.09, 0.034],
+      "camera": [0.01397, 0.5652, 0.20165, 0.34522],
+      "why": {
+        "game": "the game layer of scene-default-h",
+        "corner": "game frame x 0.01..0.19, y 0.02..0.37: left of the score and timer (HUD zone x 0.26; on a real frame the score widget starts at game x 0.21) and above the left fire button and weapon slots (y 0.38). The left column outside the game holds the chat list, the wordmark, the test-broadcast box and the camera, so it is not free.",
+        "compass": "game frame x 0.63..0.75, top 4 %: the gap between the score and timer (x 0.26..0.6) and the minimap (x 0.76); right of the subscribe call-to-action (canvas x 0.707)",
+        "camera": "the facecam layer of scene-default-h, used when the host has not sent the camera rectangle"
+      }
+    },
+    "v": {
+      "game": [0, 0.23866, 1, 0.4872],
+      "gameCrop": [0.175, 0.825],
+      "corner": [0.02, 0.078, 0.385, 0.155],
+      "cornerAlt": [0.655, 0.266, 0.232, 0.07],
+      "altWhenFlag": "test-broadcast",
+      "compass": [0.655, 0.242, 0.24, 0.02],
+      "camera": [0.41759, 0.0099, 0.48241, 0.23177],
+      "why": {
+        "game": "the game layer of scene-default-v (it shows game x 0.175..0.825 of the frame)",
+        "corner": "left of the camera and under the subscribe call-to-action (ends at y 0.071), above the game (starts at y 0.239). Nothing but the test-broadcast box uses it, and that box shows only while a test broadcast runs.",
+        "cornerAlt": "used while the test-broadcast box is on: game frame x 0.6..0.74, y 0.06..0.2, between the score (ends x 0.6) and the minimap (x 0.76), left of the right-side buttons (canvas x 0.946)",
+        "compass": "the same gap, top 4 % of the game band; hidden while the corner uses cornerAlt",
+        "camera": "the facecam layer of scene-default-v"
+      }
+    }
+  },
+  "looks": {
+    "tones": ["cinematic", "realistic", "arcade"],
+    "palettes": ["olive", "nvg", "blue"],
+    "noRepeatLast": 1,
+    "note": "Picked once per stream with the seeded pool (createPool, mulberry32) from the tones and palettes switched on in Settings > Effects > Mission theme; none on = all."
+  },
+  "words": {
+    "opA": ["IRON", "SILENT", "BROKEN", "COLD", "BLACK", "NIGHT", "GHOST", "STEEL", "RED", "GRANITE", "HOLLOW", "AMBER", "SHADOW", "FALLEN", "COPPER"],
+    "opB": ["VEIL", "ANVIL", "TIDE", "LANTERN", "MERIDIAN", "SPEAR", "HARVEST", "CITADEL", "WAKE", "COMPASS", "BASTION", "EMBER", "HALO", "TALON", "RIDGE"],
+    "callsigns": ["VIPER", "RAVEN", "NOMAD", "WRAITH", "SABRE", "ATLAS", "HAVOC", "ECHO", "KESTREL", "BISHOP", "ROOK", "TITAN", "JACKAL", "ORBIT"],
+    "player": "OPERATOR",
+    "note": "Generic words only: no real person, unit, brand or channel. The player callsign is a placeholder; it is shown on stream."
+  },
+  "timing": {
+    "voteMs": 60000,
+    "predictMs": 45000,
+    "intelPerUserMs": 60000,
+    "resultDedupeMs": 20000,
+    "mvpAfterResultMs": 30000,
+    "note": "Proposed values (D495), to tune from live use."
+  }
+}

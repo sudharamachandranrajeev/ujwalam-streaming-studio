@@ -93,7 +93,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['settings-open', 'settings-section:Advanced']);
     assert.deepEqual(done(p), [['settings-open', true], ['settings-section:Advanced', true]]);
     assert.deepEqual(s.settings.navGroups, ['GENERAL', 'LIVE', 'STUDIO', 'CLIPS'], 'headings are not pages');
-    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Camera', 'Game effects', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469
+    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Camera', 'Game effects', 'Mission', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469
     assert.equal(s.settings.motionChoices, 3, 'Follow Windows / Always on / Off');
     assert.equal(s.settings.motion, 'system');
     assert.equal(s.flagsInSettings, true);
@@ -157,6 +157,20 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(typeof s.settings.gameFxPage.livefxLoaded, 'boolean');
     const q = await probe(['click:settingsBtn', 'settings-search:hype meter'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Game effects']);
+  });
+
+  test('Settings > Mission (D495): the mission theme page has every mission switch, looks included; "briefing" finds it', async () => {
+    const { p, s } = await probe(['settings-open', 'settings-page:Mission'], 7000);
+    assert.deepEqual(done(p), [['settings-open', true], ['settings-page:Mission', true]]);
+    assert.equal(s.settings.page, 'Mission');
+    const ids = DEFS.filter((d) => d.id === 'mission' || d.id.startsWith('mission-')).map((d) => d.id);
+    assert.equal(ids.length, 19);
+    for (const id of ids) {
+      assert.equal(DEFS.find((d) => d.id === id).page, 'mission', id);
+      assert.equal(node(p, `feature:${id}`)?.visible, true, `${id}: its switch is on the Mission page`);
+    }
+    const q = await probe(['click:settingsBtn', 'settings-search:briefing'], 6000);
+    assert.deepEqual(q.s.settings.shownPages, ['Mission']);
   });
 
   test('the Settings button opens the window on Clips; the search box narrows the list and picks a shown page', async () => {

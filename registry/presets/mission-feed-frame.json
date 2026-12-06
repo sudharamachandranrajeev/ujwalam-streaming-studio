@@ -1,0 +1,29 @@
+{
+  "id": "mission-feed-frame",
+  "version": "1.0.0",
+  "function": "mission-hud-frames",
+  "functionVersion": "^1.0.0",
+  "name": "Feed frame",
+  "params": {
+    "effect": "mil-frame"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-helmet-cam",
+    "mission-compass"
+  ]
+}

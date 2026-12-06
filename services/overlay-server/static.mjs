@@ -11,6 +11,9 @@
 //   /_ujwalam/counters.json                     latest audience counts while flag live-counters is on (opts.countersJson, D250)
 //   /_ujwalam/elements.json?canvas=h|v          the element list for one canvas (opts.elementsJson(canvas), D463)
 //   /_ujwalam/campop.json?canvas=h|v            camera pop state for the Cam-Pop Frame page (opts.campopJson(canvas), D487)
+//   /_ujwalam/mission.json?canvas=h|v[&fx=1]    mission theme state for the Mission page (opts.missionJson(canvas, { fx }),
+//                                               D495; fx=1: the effects page, which tells the server it is drawing)
+//   /_fonts/<file>                              the bundled open-licence fonts (data/fonts), when opts.extraMounts names it (D495)
 //   /_ujwalam/livefx-replay/<token>             D493: the saved replay file a live game effect plays, by a random token
 //                                               only (opts.livefxReplay(token) -> path | null); byte ranges for seeking
 // Only the top-level folders in `allowDirs` are served; nothing else under <root> is reachable.
@@ -54,6 +57,7 @@ export const COUNTERS_PATH = '/_ujwalam/counters.json';
 export const ELEMENTS_PATH = '/_ujwalam/elements.json';
 export const ELEMENT_IMAGES_PATH = '/_ujwalam/element-images/';
 export const CAMPOP_PATH = '/_ujwalam/campop.json';
+export const MISSION_PATH = '/_ujwalam/mission.json';
 export const LIVEFX_REPLAY_PATH = '/_ujwalam/livefx-replay/';
 const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4' });
 
@@ -70,7 +74,7 @@ export function byteRange(header, size) {
 }
 
 /** opts: { root, allowDirs?: string[], extraMounts?: { '/_ujwalam': absDir }, ownOverlays?: absDir, flagsJson?: () => object, countersJson?: () => object,
- *  elementsJson?: (canvas: string) => object, campopJson?: (canvas: string) => object, elementImagesDir?: absDir (imported element images, served flat),
+ *  elementsJson?: (canvas: string) => object, campopJson?: (canvas: string) => object, missionJson?: (canvas: string) => object, elementImagesDir?: absDir (imported element images, served flat),
  *  livefxReplay?: (token: string) => string | null (D493: the replay file path for a token),
  *  port, csp?: string|false }. root is the folder that holds overlays/, brand/ and kit/. Returns { server, port, listen(), close() }. */
 export function createStaticServer(opts) {
@@ -148,10 +152,12 @@ export function createStaticServer(opts) {
       stream.on('error', () => res.destroy());
       return stream.pipe(res);
     }
-    const canvasQ = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH ? (new URLSearchParams(String(req.url).split('?')[1] ?? '').get('canvas') ?? '').slice(0, 4) : '';
+    const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
+    const canvasQ = query ? (query.get('canvas') ?? '').slice(0, 4) : '';
     const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson
       : decoded === ELEMENTS_PATH && typeof opts.elementsJson === 'function' ? () => opts.elementsJson(canvasQ)
-        : decoded === CAMPOP_PATH && typeof opts.campopJson === 'function' ? () => opts.campopJson(canvasQ) : null;
+        : decoded === CAMPOP_PATH && typeof opts.campopJson === 'function' ? () => opts.campopJson(canvasQ)
+          : decoded === MISSION_PATH && typeof opts.missionJson === 'function' ? () => opts.missionJson(canvasQ, { fx: query.get('fx') === '1' }) : null;
     if (typeof jsonFn === 'function') {
       let body;
       try { body = JSON.stringify(jsonFn()); } catch { body = '{}'; } // a failed read reads as "all off"

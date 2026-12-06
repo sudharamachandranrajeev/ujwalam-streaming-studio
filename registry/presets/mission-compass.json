@@ -1,0 +1,29 @@
+{
+  "id": "mission-compass",
+  "version": "1.0.0",
+  "function": "mission-hud-frames",
+  "functionVersion": "^1.0.0",
+  "name": "Compass tape",
+  "params": {
+    "effect": "mil-compass"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-helmet-cam",
+    "mission-feed-frame"
+  ]
+}

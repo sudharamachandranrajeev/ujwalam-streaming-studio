@@ -33,6 +33,11 @@
       "properties": {
         "role": { "enum": ["game", "camera", "chat", "alerts", "graphics", "screen"], "description": "screen: never emitted by the detector; only the scenario templates (D390) use it." },
         "text": { "type": "string", "minLength": 1, "maxLength": 80, "description": "graphics only, scenario templates: the message on the panel." },
+        "page": {
+          "type": "object", "additionalProperties": false, "required": ["overlay"],
+          "description": "graphics only, scenario templates (D495): an own overlay page instead of the panel.",
+          "properties": { "overlay": { "type": "string", "maxLength": 90 }, "query": { "type": "string", "maxLength": 120 }, "over": { "type": "boolean" } }
+        },
         "box": { "$ref": "#/$defs/box" },
         "confidence": { "$ref": "#/$defs/unit" },
         "evidence": { "type": "array", "maxItems": 12, "items": { "type": "string", "maxLength": 120 } },

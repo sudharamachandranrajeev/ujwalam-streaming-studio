@@ -94,7 +94,8 @@ test('scenario routes: list, no flag needed, dry run in plain words, live lock, 
     // the list needs no flag
     let r = await t.get();
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.templates.map((x) => x.id), ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending']);
+    assert.deepEqual(r.body.templates.map((x) => x.id), ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending',
+      'mission-command', 'mission-uplink', 'mission-drone', 'mission-board', 'mission-nvg', 'mission-radar']); // D495 Mission scenes
     const lobby = r.body.templates.find((x) => x.id === 'lobby');
     assert.equal(lobby.label, 'Lobby / just chatting');
     assert.ok(lobby.preview.h.length && lobby.preview.v.length);

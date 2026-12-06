@@ -1,0 +1,48 @@
+{
+  "id": "mission-debrief",
+  "version": "1.0.0",
+  "category": "effects",
+  "family": "mission",
+  "name": "Mission debrief (B)",
+  "description": "D495 section B: MISSION ACCOMPLISHED / FAILED stamp on win or loss, then the after-action report from the session counts (battle royale: exit status); commendation on MVP; the service record in the corner rotation.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "mil-debrief",
+            "mil-medal",
+            "mil-record"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "effect": "mil-debrief"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--cyan",
+    "--line"
+  ],
+  "durationMs": 11000,
+  "maxConcurrent": 1,
+  "flashesPerSec": 1,
+  "budgetCost": 2,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D495"
+}

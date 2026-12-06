@@ -1,0 +1,28 @@
+{
+  "id": "mission-uav-sweep",
+  "version": "1.0.0",
+  "function": "mission-chat-play",
+  "functionVersion": "^1.0.0",
+  "name": "UAV sweep",
+  "params": {
+    "effect": "mil-uav"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "scroll",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-intel-drop"
+  ]
+}

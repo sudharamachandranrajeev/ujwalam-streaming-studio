@@ -1,0 +1,51 @@
+{
+  "id": "mission-scenes",
+  "version": "1.0.0",
+  "category": "scenes-packages",
+  "family": "mission",
+  "name": "Mission realism scenes (D)",
+  "description": "D495 section D: six full-canvas scenes on scene.html (command centre start, uplink lost BRB, drone debrief end, ops board lobby, night ops, radar). Added as new scene templates; existing scenes are never changed.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "mission-command",
+            "mission-uplink",
+            "mission-drone",
+            "mission-board",
+            "mission-nvg",
+            "mission-radar"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "effect": "mission-command"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--cyan",
+    "--line"
+  ],
+  "durationMs": 0,
+  "maxConcurrent": 1,
+  "flashesPerSec": 1,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D495"
+}

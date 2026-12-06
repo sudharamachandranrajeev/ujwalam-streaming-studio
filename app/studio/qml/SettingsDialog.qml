@@ -29,19 +29,20 @@ Dialog {
     // ---- the pages, in the nav's order; words = more words the search box finds the page by ----
     readonly property var groups: [
         { heading: "GENERAL", pages: ["Appearance", "Help & tips"] },
-        { heading: "LIVE", pages: ["Stream", "Camera", "Game effects", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493
+        { heading: "LIVE", pages: ["Stream", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495
         { heading: "STUDIO", pages: ["Editing", "Preview"] },
         { heading: "CLIPS", pages: ["Clips", "Posting & growth", "Folders", "Storage", "Downloads"] },
         { heading: "", pages: ["Advanced"] }
     ]
     readonly property var pageIds: ({ "Appearance": "appearance", "Help & tips": "", "Stream": "stream", "Transitions": "transitions",
-        "Camera": "camera", "Game effects": "livefx", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
+        "Camera": "camera", "Game effects": "livefx", "Mission": "mission", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
         "Posting & growth": "posting", "Folders": "", "Storage": "", "Downloads": "", "Advanced": "advanced" })
     readonly property var pageWords: ({
         "Appearance": "theme colours colors look dark light effects reduce high performance animations motion",
         "Help & tips": "help tips tour welcome don't show again",
         "Stream": "stream bitrate resolution quality youtube twitch kick output encoder",
         "Camera": "camera pops facecam webcam pop in grow zoom punch shake flip swing neon glow frame voice talk always visible",
+        "Mission": "mission military theme briefing debrief after action report clock helmet cam compass tango down operator down enlist callsign vote intel prediction tactical",
         "Game effects": "game effects live fx kill chain takeover replay hype meter emote fountain edge arcs voice word looks esports neon fire",
         "Transitions": "transitions scene change fade cut stinger",
         "Connections": "connections sign in account key youtube twitch kick",
@@ -55,7 +56,7 @@ Dialog {
         "Downloads": "downloads download models speech captions whisper face ai background pause resume cancel",
         "Advanced": "advanced developer"
     })
-    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced"]
+    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced"]
     readonly property var modes: [
         { value: "ask", rec: "Ask me each time I stop recording", live: "Ask me each time a stream ends" },
         { value: "after", rec: "Make clips automatically when I stop recording", live: "Make clips automatically when the stream ends" },
@@ -731,6 +732,15 @@ Dialog {
                 pageId: "livefx"
                 lead: "Effects that react to your game while live: kill-chain moments, replays, a hype meter and your voice callout words. Add the layers to your scene once, then pick what plays."
                 SettingsGameFx { id: gfxPg; box: dlg }
+            }
+
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
+                title: "Mission"
+                pageId: "mission"
+                lead: "Military mission overlays for your game: a briefing before a match, a debrief after it, HUD frames and chat play. Add the Mission overlay with a Mission scene option (Add scene) or as an overlay layer."
+                SettingsMission { box: dlg }
             }
 
             SettingsPage {

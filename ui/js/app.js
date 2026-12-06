@@ -465,6 +465,13 @@
   }
   function cancelConfirm() { var p = state.pending; closeConfirm(); if (p) Api.cancel(p.pendingId).catch(function () {}); }
 
+  // D495: the Mission panel's buttons play one mission effect on the overlay (host effect.fire; the guards decide).
+  function fireMission(name) {
+    guard(Api.host('effect.fire', { name: name }).then(function (r) {
+      var res = r && r.result;
+      setText($('mission-note'), res && res.ok === false ? 'Not shown now (' + String(res.reason || 'refused') + ').' : 'Sent.');
+    }));
+  }
   function hostAction(method) {
     guard(Api.host(method).then(showResult));
   }
@@ -540,6 +547,7 @@
     var elementsOn = (list || []).some(function (f) { return f.id === 'elements' && f.on; }); // E4: Shown / Hidden per element
     $('elements').hidden = !elementsOn;
     if (elementsOn) loadElements(); else clear($('element-list'));
+    $('mission').hidden = !(list || []).some(function (f) { return f.id === 'mission' && f.on; }); // D495
     var botsOn = (list || []).some(function (f) { return f.id === 'bot-manager' && f.on; });
     $('bots').hidden = !botsOn;
     if (botsOn) loadBots(); else clear($('bot-list'));
@@ -872,6 +880,9 @@
     ['h', 'v'].forEach(function (c) {
       $('btn-open-' + c).addEventListener('click', function () { guard(Api.host('preview.open', { canvas: c }).then(function (r) { setText($('preview-note'), (r.result && r.result.note) || 'Preview ' + c.toUpperCase() + ' opened' + (r.result && r.result.display ? ' on the ' + r.result.display : '') + '.'); })); });
       $('btn-focus-' + c).addEventListener('click', function () { guard(Api.host('preview.focus', { canvas: c })); });
+    });
+    Array.prototype.forEach.call($('mission-buttons').querySelectorAll('button[data-effect]'), function (b) {
+      b.addEventListener('click', function () { fireMission(b.getAttribute('data-effect')); });
     });
     $('btn-import').addEventListener('click', runImport);
     $('import-close').addEventListener('click', function () { $('import').hidden = true; });

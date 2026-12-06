@@ -306,6 +306,15 @@ Rectangle {
             tip: "Mark this moment for the clipper (same as the marker hotkey, Ctrl+Alt+Shift+M by default)."
             onClicked: bar.store.markMoment()
         }
+        // D495: the mission briefing card (also Ctrl+Alt+B and the control page). Only while the mission theme is on.
+        UButton {
+            objectName: "briefingBtn"
+            visible: bar.store.flags["mission"] === true
+            text: bar.compact ? "Brief" : "Briefing"
+            iconName: "flag"
+            tip: "Play the mission briefing card on the Mission overlay (Ctrl+Alt+B)."
+            onClicked: bar.store.fireBriefing()
+        }
         UButton {
             objectName: "recordBtn"
             text: bar.store.recording ? "Stop recording" : "Record"

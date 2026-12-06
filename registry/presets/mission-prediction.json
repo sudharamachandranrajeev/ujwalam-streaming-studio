@@ -1,0 +1,28 @@
+{
+  "id": "mission-prediction",
+  "version": "1.0.0",
+  "function": "mission-chat-play",
+  "functionVersion": "^1.0.0",
+  "name": "Win prediction",
+  "params": {
+    "effect": "mil-predict"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-op-vote"
+  ]
+}

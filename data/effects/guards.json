@@ -39,6 +39,21 @@
       "source": "default camera rect 20,609,394,374 on 1920x1080 (legacy/overlays/cam-pop-frame/index.html:197), normalised",
       "status": "legacy"
     },
+    "mission-corner": {
+      "rects": [[0.251, 0.047, 0.134, 0.318]],
+      "source": "D495 mission theme corner box on H (data/overlays/mission-theme.json canvases.h.corner); the overlay server sets the V box from the same file",
+      "status": "unverified"
+    },
+    "mission-game": {
+      "rects": [[0.24373, 0.02887, 0.73844, 0.90541]],
+      "source": "D495 the game layer of scene-default-h (data/overlays/mission-theme.json canvases.h.game); the overlay server sets the V box from the same file",
+      "status": "unverified"
+    },
+    "mission-centre": {
+      "rects": [[0.31758, 0.37293, 0.59075, 0.30784]],
+      "source": "D495 the middle of the game picture, clear of the mission corner: game x 0.1..0.9, y 0.38..0.72 (the corner ends at game y 0.37 on H); the overlay server sets both canvases from data/overlays/mission-theme.json (missionCentre in services/overlay-server/mission.mjs)",
+      "status": "unverified"
+    },
     "lfx-pip": {
       "rects": [[0.535, 0.06, 0.44, 0.44]],
       "rectsV": [[0.07, 0.5, 0.86, 0.27]],
@@ -109,6 +124,164 @@
       "flashes": [],
       "flashesSource": "D487 review: the Cam-Pop Frame (ujwalam-campop-frame) measured with tools/fx-test.mjs --host on 2026-12-05, H and V, 270 frames at 30 fps each: 0 flashes/s (wcag2-2.3.1-general+red, data/effects/flash-measurements.json). The 3 claw flares in 420 ms are small (corner claws on a camera-sized frame) and stay under the definition's area share in every analysed region, so none counts as a flash; the page itself keeps them inside the camera's edge",
       "status": { "timing": "legacy", "region": "unverified", "priority": "unverified", "onOverlap": "legacy", "flashes": "verified" }
+    },
+    "mil-briefing": {
+      "kind": "effect",
+      "durationMs": 19000, "durationSource": "D495 the briefing card: satellite lock, operation, orders, squad, radio, infil, approved stamp (about 18.6 s), the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 5000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 600 frames), V 0 flashes/s (cinematic/olive, 600 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-opvote": {
+      "kind": "effect",
+      "durationMs": 60000, "durationSource": "D495 chat names the next operation, 60 s vote (mission-theme.json timing.voteMs), the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 5000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 1830 frames), V 0 flashes/s (cinematic/olive, 1830 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-predict": {
+      "kind": "effect",
+      "durationMs": 45000, "durationSource": "D495 mission prediction, 45 s vote (timing.predictMs); settled by the next win or loss inside the debrief, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 5000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 1380 frames), V 0 flashes/s (cinematic/olive, 1380 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-exfil": {
+      "kind": "effect",
+      "durationMs": 60000, "durationSource": "D495 exfil window, a 60 s countdown started by hand, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 5000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 1830 frames), V 0 flashes/s (cinematic/olive, 1830 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-round": {
+      "kind": "effect",
+      "durationMs": 8500, "durationSource": "D495 round plate, started by hand, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 1000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 285 frames), V 0 flashes/s (cinematic/olive, 285 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-debrief": {
+      "kind": "effect",
+      "durationMs": 15000, "durationSource": "D495 mission stamp (5 s) then the after-action report (about 9.6 s); battle royale gets the exit status instead, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 3000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner", "regionSource": "D495 review: the debrief is a corner card like the briefing (stamp, then the report), so it holds only the corner box",
+      "priority": 65, "prioritySource": "D495 review: above the other mission corner cards (60), so a match end cuts a running vote or card; below gg (70) and the big-moment takeover (90), which cut it",
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 480 frames), V 0 flashes/s (cinematic/olive, 480 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-medal": {
+      "kind": "effect",
+      "durationMs": 7000, "durationSource": "D495 commendation medal: MVP after a result, or a 10 streak once per match, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 240 frames), V 0 flashes/s (cinematic/olive, 240 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-tango": {
+      "kind": "effect",
+      "durationMs": 2400, "durationSource": "D495 tango-down lock and callout on an own kill, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-centre",
+      "priority": 30,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 102 frames), V 0 flashes/s (cinematic/olive, 102 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-down": {
+      "kind": "effect",
+      "durationMs": 4200, "durationSource": "D495 operator down: a thermal wash over the whole game picture and a flatline, on an own death, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-game",
+      "priority": 38, "prioritySource": "D495 review: below every live game effect that can meet the game picture (edge arcs 40, fountain 45, voice word 50), which cut it",
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 156 frames), V 0 flashes/s (cinematic/olive, 156 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-enlist": {
+      "kind": "effect",
+      "durationMs": 3600, "durationSource": "D495 enlistment slip on !enlist, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0.5 flashes/s (realistic/nvg, 138 frames), V 0.5 flashes/s (cinematic/olive, 138 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-intel": {
+      "kind": "effect",
+      "durationMs": 6000, "durationSource": "D495 intel crate and card on !intel, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 15000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-corner",
+      "priority": 60,
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 210 frames), V 0 flashes/s (cinematic/olive, 210 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-uav": {
+      "kind": "effect",
+      "durationMs": 4200, "durationSource": "D495 UAV sweep across the whole game picture, on a UAV reward or by hand; cooldown 120 s from the research sample, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 120000, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-game",
+      "priority": 35,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 156 frames), V 0 flashes/s (cinematic/olive, 156 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "mil-tminus": {
+      "kind": "effect",
+      "durationMs": 12500, "durationSource": "D495 T-minus 10 s countdown for the lobby, started by hand, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D495 proposed",
+      "region": "mission-centre",
+      "priority": 50,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0 flashes/s (cinematic/olive, 405 frames), V 0 flashes/s (cinematic/olive, 405 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "lfx-takeover": {
       "kind": "effect",

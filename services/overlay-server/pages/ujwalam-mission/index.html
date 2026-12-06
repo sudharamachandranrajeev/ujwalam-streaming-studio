@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Mission (D495): the military mission theme, live layer. Browser layer, full canvas, above the game and the
+     camera. Ported from the approved military lab (samples A1-F5, 2026-12-06).
+     Query:  canvas=h|v   streamerbot=1&sbHost=127.0.0.1&sbPort=<feed>&sbPath=/  (the bridge feed: effect, game, brake)
+             fire=<mission effect>  (headless test: play one effect from the current state)
+     Placement: data/overlays/mission-theme.json. The briefing is a corner card in the free space at the game's
+     top-left (H) or above the game band (V); it never covers the game's minimap, score, kill feed or controls, nor
+     Ujwalam's info layers. Entrances 580 ms at most, exits 380 ms at most, no flash. Plain script, no network but
+     the overlay server, safe DOM only. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ujwalam Mission</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="mission.css">
+</head>
+<body>
+<script src="engine.js"></script>
+<script src="brief.js"></script>
+<script src="fx-b.js"></script>
+<script src="fx-c.js"></script>
+<script src="fx-e.js"></script>
+<script src="fx-f.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

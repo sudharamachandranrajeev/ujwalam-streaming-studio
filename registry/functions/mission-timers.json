@@ -1,0 +1,49 @@
+{
+  "id": "mission-timers",
+  "version": "1.0.0",
+  "category": "effects",
+  "family": "mission",
+  "name": "Mission timers (C)",
+  "description": "D495 section C: mission clock (T+ since go-live) in the corner rotation, T-minus 10 ring, 60 s exfil countdown and the round plate. Manual fire from the studio or control page.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "mil-clock",
+            "mil-tminus",
+            "mil-exfil",
+            "mil-round"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "effect": "mil-clock"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--cyan",
+    "--line"
+  ],
+  "durationMs": 60000,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D495"
+}

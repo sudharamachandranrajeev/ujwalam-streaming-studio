@@ -29,7 +29,10 @@ const validateRead = ajv.compile(rd('data/schemas/reference-read.schema.json'));
 const profile = rd('tests/fixtures/project/profile.fixture.json');
 const RULES = loadBuildRules();
 const TEMPLATES = listTemplates();
-const IDS = ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending'];
+const SCENARIOS = ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending'];
+// D495: the Mission scenes (a page backdrop of the ujwalam-mission overlay; drone and night ops draw over the game)
+const MISSION = ['mission-command', 'mission-uplink', 'mission-drone', 'mission-board', 'mission-nvg', 'mission-radar'];
+const IDS = [...SCENARIOS, ...MISSION];
 const WINDOW_LAYERS = JSON.stringify(rd('data/schemas/project.schema.json')).includes('"window"');
 const gate = WINDOW_LAYERS ? false : 'needs the capture branch: project schema without layer types window / screen';
 const EDGE_TOL = 0.03;
@@ -72,9 +75,9 @@ const presetOf = (pkg, canvas) => pkg.presets.find((p) => p.params.canvas === ca
 const layerOf = (pkg, canvas, key) => presetOf(pkg, canvas).params.layers.find((l) => l.key === key);
 
 describe('scenario templates (data)', () => {
-  test('six templates, each valid against the schema and the loader; ids and order are unique', () => {
+  test('six scenarios and six Mission scenes, each valid against the schema and the loader; ids and order are unique', () => {
     assert.deepEqual(TEMPLATES.map((t) => t.id).sort(), [...IDS].sort());
-    assert.deepEqual(TEMPLATES.map((t) => t.id), ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending']);
+    assert.deepEqual(TEMPLATES.map((t) => t.id), IDS);
     assert.equal(new Set(TEMPLATES.map((t) => t.order)).size, TEMPLATES.length);
     for (const t of TEMPLATES) {
       assert.ok(validateTemplate(t), `${t.id}: ${JSON.stringify(validateTemplate.errors?.slice(0, 3))}`);
@@ -94,19 +97,26 @@ describe('scenario templates (data)', () => {
     const w = structuredClone(TEMPLATES[0]);
     w.slots.h[0].text = 'hello';
     assert.match(templateProblems(w)[0], /text is for a graphics slot/);
+    for (const bad of [{ overlay: 'chat-list/index.html' }, { overlay: 'ujwalam-mission/scene.html', query: 'id=<x>' }, { overlay: '../ujwalam-mission/scene.html' }]) {
+      const x = structuredClone(TEMPLATES.find((t) => t.id === 'mission-command'));
+      x.slots.h[0].page = bad;
+      assert.equal(validateTemplate(x), false, JSON.stringify(bad));
+      assert.match(templateProblems(x)[0], /page is for a graphics slot/);
+    }
   });
 
   test('V boxes sit inside the V safe zone and do not overlap; every template has H and V boxes of its own', () => {
     for (const t of TEMPLATES) {
       const v = t.slots.v.map((s) => s.box);
       for (const b of v) assert.ok(within(b, S, 1e-6), `${t.id}: a V box leaves the safe zone ${JSON.stringify(b)}`);
-      for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) assert.equal(overlap(v[i], v[j]) < 1e-9, true, `${t.id}: V boxes ${i} and ${j} overlap`);
+      const over = (i) => t.slots.v[i].page?.over === true; // a look drawn over the game on purpose (D495)
+      for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (!over(i) && !over(j)) assert.equal(overlap(v[i], v[j]) < 1e-9, true, `${t.id}: V boxes ${i} and ${j} overlap`);
       assert.notDeepEqual(t.slots.h.map((s) => s.box), t.slots.v.map((s) => s.box));
     }
   });
 
-  test('roles: every template has chat; the holding screens carry a message and no game; screen-share uses the screen role', () => {
-    for (const t of TEMPLATES) for (const c of ['h', 'v']) assert.ok(slotOf(t, c, 'chat'), `${t.id} ${c} has chat`);
+  test('roles: every scenario has chat; the holding screens carry a message and no game; screen-share uses the screen role', () => {
+    for (const id of SCENARIOS) for (const c of ['h', 'v']) assert.ok(slotOf(TEMPLATES.find((t) => t.id === id), c, 'chat'), `${id} ${c} has chat`);
     for (const id of ['starting-soon', 'brb', 'ending']) {
       const t = TEMPLATES.find((x) => x.id === id);
       for (const c of ['h', 'v']) { assert.ok(slotOf(t, c, 'graphics').text.length > 0); assert.equal(slotOf(t, c, 'game'), undefined); }
@@ -203,6 +213,26 @@ describe('building each scenario against a project', () => {
     assert.match(pkg.placeholders[0].reason, /no chat overlay layer/);
     const { diff } = planScenePackage(project({ chat: false }), pkg);
     assert.equal(diff.placeholders.length >= 2, true);
+  });
+
+  test('Mission scenes (D495): the backdrop is the ujwalam-mission scene page for its canvas, under the rest; drone and night ops sit over the game', () => {
+    const p = project();
+    for (const id of MISSION) {
+      const t = TEMPLATES.find((x) => x.id === id);
+      const pkg = buildScenario(t, p, { rules: RULES });
+      for (const canvas of ['h', 'v']) {
+        const g = presetOf(pkg, canvas).params.layers.find((l) => l.slot.role === 'graphics');
+        assert.equal(g.type, 'browser');
+        assert.equal(g.overlay, 'ujwalam-mission/scene.html');
+        const q = new URLSearchParams(g.query);
+        assert.match(q.get('id'), /^d[1-6]$/);
+        assert.equal(q.get('canvas'), canvas);
+        const layers = presetOf(pkg, canvas).params.layers;
+        const game = layers.find((l) => l.slot.role === 'game');
+        if (slotOf(t, canvas, 'graphics').page.over) { assert.ok(game, `${id} ${canvas}: a game under the look`); assert.ok(g.z > game.z, `${id} ${canvas}: the look is above the game`); }
+        else { assert.equal(game, undefined); assert.equal(g.z, 0, `${id} ${canvas}: the backdrop is the lowest layer`); }
+      }
+    }
   });
 
   test('holding screens: the message is the panel text; text= replaces it; a bad message is refused', () => {

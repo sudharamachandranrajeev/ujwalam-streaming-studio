@@ -7,6 +7,7 @@
 //
 // Layer URL for an imported browser layer (host builds it; the layer's own query string is kept as it is):
 //   http://127.0.0.1:<staticPort>/overlays/<rel>?<layer query>&<feedQuery(feedPort, scope)>
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFeedServer, createOverlayBridge } from './bridge.mjs';
@@ -14,6 +15,7 @@ import { createCamPopRule } from './campop-rule.mjs';
 import { createLiveFx, loadLiveFx } from './livefx.mjs';
 import { createEffectGuards, loadFlashMeasurements, loadGuardConfig, validateBrake } from './guards.mjs';
 import { createStaticServer } from './static.mjs';
+import { createMission, loadMissionTheme, missionCentre } from './mission.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
@@ -23,13 +25,18 @@ export { createStaticServer, OVERLAY_CSP } from './static.mjs';
 export { createRemoteBus, readLiveState } from './event-source.mjs';
 export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig, validateBrake, BRAKE_DEFAULT } from './guards.mjs';
 export { createCamPopRule, TRIGGER_KINDS } from './campop-rule.mjs';
+export { createMission, loadMissionTheme, MANUAL_EFFECTS, MISSION_EFFECTS, ALL_MISSION_FLAGS } from './mission.mjs';
 export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_PATH, LIVEFX_KEYS } from './livefx.mjs';
 
+/** D495 review: a Mission page counts as drawing for this long after its last mission.json read (it reads every 1 s). */
+export const MISSION_PAGE_MS = 5000;
 export const DEFAULT_GUARDS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'effects', 'guards.json');
 export const DEFAULT_FLASH_MEASUREMENTS_FILE = path.join(path.dirname(DEFAULT_GUARDS_FILE), 'flash-measurements.json');
 
 const RELAY_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'relay');
 export const OWN_OVERLAYS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'pages');
+/** The bundled open-licence fonts (data/fonts, OFL only, D344), served at /_fonts/ for the Ujwalam pages (D495). */
+export const FONTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'fonts');
 /** Feature flags an overlay page may read live at /_ujwalam/flags.json (D196). Nothing else about flags reaches a page. */
 export const OVERLAY_FLAGS = Object.freeze(['test-broadcast']);
 /** Audience counters (D250): the latest `system.counter` value per platform and counter, served read-only at
@@ -127,7 +134,8 @@ export function feedQuery(feedPort, scope = 'effects', effect = '') {
 }
 
 /** opts: { root, bus?, staticPort?, feedPort?, guards?, flashMeasurements?, audit?, now?, effectGate?, extraOrigins?, csp?, log?, flags?, elements?, onCamPop?,
- *  liveFx?, dataDir?, replayDir? }.
+ *  liveFx?, dataDir?, replayDir?, mission?: false | { theme?, dataDir? } }.
+ *  mission (D495): the military mission theme's state (services/overlay-server/mission.mjs); on unless false.
  *  liveFx (D493): true (data/effects/live-fx.json and the registry), a loadLiveFx() bundle, or nothing (off). Its
  *  effects pass the same gate as every other effect; dataDir is where the live clipper's saves.jsonl rows are read;
  *  replayDir (absolute, the host's <recordings>/replay) the only folder instant replays are served from.
@@ -137,13 +145,17 @@ export function feedQuery(feedPort, scope = 'effects', effect = '') {
 export function createOverlayServer(opts) {
   let guards = null;
   let rule = null;
+  let mission = null; // D495, set below once the bridge exists
   if (opts.guards) {
     const config = typeof opts.guards === 'object' ? opts.guards : loadGuardConfig(opts.guards === true ? DEFAULT_GUARDS_FILE : opts.guards);
     // Measured flash rates (fx test): flashMeasurements is a file path, a parsed object, or false for none; by default
     // the repo file is used with guards: true (the live path), and none with a config object or file (tests).
     const fm = opts.flashMeasurements ?? (opts.guards === true ? DEFAULT_FLASH_MEASUREMENTS_FILE : false);
     const measurements = fm === false ? null : typeof fm === 'object' ? fm : loadFlashMeasurements(fm);
-    guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements });
+    // D495: a mission effect cut by a higher one is told to the mission, so its page stops drawing it
+    // and a queued mission effect the guards drop is forgotten (D495 review)
+    guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements, onPreempt: (p) => mission?.onPreempt(p),
+      onDecision: (row) => { if (row.verdict === 'drop') mission?.dropped(row.effect); } });
   }
   // Flag `chat-effects` (D149, D204): chat-fired effects run only while it is on; it is read on every decision, so a
   // flip on the control page acts at once, also while live. No flags object: off.
@@ -169,7 +181,12 @@ export function createOverlayServer(opts) {
     } catch (e) { opts.log?.(`live game effects off (${String(e?.message ?? e).slice(0, 200)})`); liveFx = null; }
   }
   if (guards) {
-    guards.setDeliver((e) => (liveFx?.owns(e.name) ? liveFx.deliver(e.name) : bridge.deliverEffect(e.name)));
+    // D495: a released mission effect is recorded for the Mission page first, then sent like any other
+    guards.setDeliver((e) => {
+      if (liveFx?.owns(e.name)) return liveFx.deliver(e.name);
+      if (mission?.owns(e.name)) mission.delivered(e.name);
+      return bridge.deliverEffect(e.name);
+    });
     if (guards.config.rules?.campop) {
       // An admitted pop (or a trigger that lengthens the running one, guards.extend) is told to the host through
       // opts.onCamPop({ phase: 'start' | 'extend', source, durationMs }); the host moves the camera layer itself.
@@ -216,6 +233,25 @@ export function createOverlayServer(opts) {
     return { on, rect: camPopInfo.rects[cv] ?? null, canvas: camPopInfo.canvases[cv] ?? null, motion: camPopMotion,
       pop: up ? { seq: pop.seq, elapsedMs: Math.round(t - pop.start), remainingMs: Math.round(left) } : null };
   }
+  // D495 military mission theme: mission state for the Mission page, fed by game events, chat commands and the live
+  // state; its effects (mil-*) go through the same guarded publishEffect. A bad theme file leaves it off (logged).
+  // D495 review: mil-* effects fire only while a Mission page draws them (it read mission.json with fx=1 within
+  // MISSION_PAGE_MS), so the theme never holds screen regions or budget when no scene has a Mission layer.
+  let missionPageAt = -Infinity;
+  if (opts.mission !== false) {
+    try {
+      const theme = opts.mission?.theme ?? loadMissionTheme();
+      mission = createMission({ theme, flags: opts.flags, now: opts.now, log: opts.log, dataDir: opts.mission?.dataDir ?? opts.dataDir,
+        liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() ?? undefined : opts.liveSince ?? undefined,
+        pageLive: () => now() - missionPageAt <= MISSION_PAGE_MS,
+        publish: (name, meta) => bridge.publishEffect(name, meta) });
+      // the mission regions follow the theme's boxes on each canvas (guards.json holds the H boxes)
+      const box = (cv, key) => (key === 'centre' ? missionCentre(theme.canvases[cv].game) : theme.canvases[cv][key]);
+      for (const [region, key] of [['mission-corner', 'corner'], ['mission-game', 'game'], ['mission-centre', 'centre']]) {
+        if (guards?.config.regions[region]) guards.setRegionRects(region, { h: [box('h', key)], v: [box('v', key)] });
+      }
+    } catch (e) { mission = null; opts.log?.(`mission theme off: ${e?.message ?? e}`); }
+  }
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
@@ -223,12 +259,13 @@ export function createOverlayServer(opts) {
   // opts.liveSince: when the stream went live, if it already was at start (ms or null); keeps uptime over a restart
   const elementEvents = createElementEvents({ now: opts.now, liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() : opts.liveSince ?? null });
   const onAlert = (e) => { const t = elementEvents.onEvent(e); if (t) elementScheduler.trigger(t); };
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), livefxReplay: (token) => liveFx?.replayFile(token) ?? null });
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, livefxReplay: (token) => liveFx?.replayFile(token) ?? null });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
   let detachCounters = null;
   let detachAlerts = null;
+  let detachMission = null;
   let detachLiveFx = null;
   return {
     bridge,
@@ -237,6 +274,7 @@ export function createOverlayServer(opts) {
     elementScheduler,
     elementEvents,
     rule,
+    mission,
     liveFx,
     /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */
     setCamPopInfo(m) {
@@ -252,12 +290,14 @@ export function createOverlayServer(opts) {
      *  bridge.publishEffect. */
     fireEffect(name, meta = {}) {
       if (camPopFire && name === guards.config.rules.campop.effect) return camPopFire({ name, source: typeof meta.source === 'string' ? meta.source.slice(0, 40) : 'manual' });
+      if (mission?.handles(name)) return mission.fire(name, meta); // D495: opens a vote or prediction, briefs the match
       return bridge.publishEffect(name, meta);
     },
     /** D494: a live gameplay event (host game.event, op "game" on the child) to the feeds as frame type 'game'.
      *  Returns the frame data, or null when a field is wrong (bridge.gameBusEvent). */
     gameEvent(ev) {
       const d = bridge.publishGame(ev);
+      if (d && mission) { try { mission.onGame(d); } catch (e) { opts.log?.(`mission: ${e?.message ?? e}`); } } // D495
       if (d && liveFx) { try { liveFx.onGame(d); } catch (e) { opts.log?.(`live-fx: game event (${e?.message ?? e})`); } } // D493
       return d;
     },
@@ -266,6 +306,7 @@ export function createOverlayServer(opts) {
     setBrake(b) {
       const v = guards ? guards.setBrake(b) : validateBrake(b);
       bridge.publishBrake(v.level);
+      mission?.onBrake(v.level);
       liveFx?.onBrake(v.level); // D493: no hype meter frames at level 2
       return v;
     },
@@ -278,6 +319,15 @@ export function createOverlayServer(opts) {
       if (opts.bus) detach = bridge.attach(opts.bus);
       if (opts.bus) detachCounters = opts.bus.subscribe({ name: 'counter-cache', kinds: ['system.counter'], handler: (e) => counters.onEvent(e) });
       if (opts.bus) detachAlerts = opts.bus.subscribe({ name: 'element-events', kinds: ['alert.', 'system.livestate'], handler: onAlert });
+      if (opts.bus && mission) {
+        detachMission = opts.bus.subscribe({ name: 'mission', kinds: ['chat.', 'alert.redemption', 'system.livestate'], handler: (e) => {
+          try {
+            if (e?.kind === 'chat.message') mission.onChat(e);
+            else if (e?.kind === 'alert.redemption') mission.onAlert(e);
+            else if (e?.kind === 'system.livestate') mission.onLive(e.live);
+          } catch (err) { opts.log?.(`mission: ${err?.message ?? err}`); }
+        } });
+      }
       if (opts.bus && liveFx) detachLiveFx = opts.bus.subscribe({ name: 'live-fx', kinds: ['chat.', 'voice.', 'system.livestate'], handler: (e) => liveFx.onEvent(e) });
       if (opts.bus && rule) { detachRule = opts.bus.subscribe({ name: 'campop-rule', kinds: ['chat.'], handler: () => rule.onChat() }); rule.start(); }
       opts.bus?.start?.();
@@ -295,6 +345,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachLiveFx?.(); liveFx?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); liveFx?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

@@ -11,6 +11,9 @@
 //   buildScenario(template, project, { rules, bind, text, now }) -> scene package
 //     bind.screen: see sources.mjs (a layer id, or { create: { type, source, content? } } for a picked window / screen).
 //     text: replaces the message on a holding screen (graphics slot), up to 80 characters.
+// A graphics slot may name one of Ujwalam's own overlay pages instead of the message panel (page: {overlay, query},
+// D495 Mission scenes): a backdrop that may cover the whole canvas and sits under the other slots; over: true draws it
+// above the game slot (a look over the gameplay), still under the camera and chat.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -22,6 +25,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 export const TEMPLATES_DIR = path.join(REPO, 'data', 'scene-templates');
 const ROLES = ['game', 'camera', 'chat', 'alerts', 'screen', 'graphics'];
 const ID_RE = /^[a-z][a-z0-9-]{0,39}$/;
+const PAGE_RE = /^ujwalam-[a-z0-9-]{1,40}\/[a-z0-9-]{1,40}\.html$/;
+const PAGE_QUERY_RE = /^[a-z0-9]{1,16}=[a-z0-9-]{1,24}(&[a-z0-9]{1,16}=[a-z0-9-]{1,24}){0,3}$/;
 const DEFAULT_SIZE = { h: { width: 1920, height: 1080 }, v: { width: 1080, height: 1920 } };
 
 /** Problems with a template's shape (plain words; [] when usable). The JSON schema is the full check (tests). */
@@ -39,6 +44,7 @@ export function templateProblems(t) {
       if (!ROLES.includes(s?.role)) { p.push(`${c}: unknown role "${s?.role}"`); continue; }
       if (!b || ['x', 'y', 'w', 'h'].some((k) => typeof b[k] !== 'number' || b[k] < 0 || b[k] > 1) || b.x + b.w > 1 + 1e-9 || b.y + b.h > 1 + 1e-9) p.push(`${c}: the ${s.role} box must sit inside the canvas`);
       if (s.text !== undefined && (s.role !== 'graphics' || typeof s.text !== 'string' || !s.text || s.text.length > 80)) p.push(`${c}: text is for a graphics slot, 1 to 80 characters`);
+      if (s.page !== undefined && (s.role !== 'graphics' || !PAGE_RE.test(s.page?.overlay ?? '') || (s.page.query !== undefined && !PAGE_QUERY_RE.test(s.page.query)) || (s.page.over !== undefined && typeof s.page.over !== 'boolean'))) p.push(`${c}: page is for a graphics slot: an own overlay page (ujwalam-*/name.html) and a short query`);
       if (s.role !== 'graphics') { if (seen.has(s.role)) p.push(`${c}: more than one ${s.role} slot`); seen.add(s.role); }
     }
   }
@@ -73,6 +79,7 @@ export function templateRead(t, canvas, size = DEFAULT_SIZE[canvas], text = null
     slots: t.slots[canvas].map((s) => ({
       role: s.role, box: { ...s.box }, confidence: 1, evidence: [`scenario template ${t.id}`], source: 'rules',
       ...(s.role === 'graphics' && (text ?? s.text) ? { text: String(text ?? s.text).slice(0, 80) } : {}),
+      ...(s.role === 'graphics' && s.page ? { page: { ...s.page } } : {}),
     })),
     notes: [],
   };

@@ -1,0 +1,51 @@
+{
+  "id": "mission-hud-frames",
+  "version": "1.0.0",
+  "category": "layers-graphics",
+  "family": "mission",
+  "name": "Mission HUD frames (E)",
+  "description": "D495 section E: helmet-cam frame on the camera, compass tape over the game top edge clear of the HUD, squad radio log, feed frame corners, operator down on death and tango down on each kill.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "mil-helmet",
+            "mil-compass",
+            "mil-radio",
+            "mil-frame",
+            "mil-down",
+            "mil-tango"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "effect": "mil-helmet"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--cyan",
+    "--line"
+  ],
+  "durationMs": 1600,
+  "maxConcurrent": 1,
+  "flashesPerSec": 1,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D495"
+}

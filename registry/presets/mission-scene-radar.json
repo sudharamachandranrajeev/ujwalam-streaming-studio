@@ -1,0 +1,29 @@
+{
+  "id": "mission-scene-radar",
+  "version": "1.0.0",
+  "function": "mission-scenes",
+  "functionVersion": "^1.0.0",
+  "name": "Radar",
+  "params": {
+    "effect": "mission-radar"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-scene-command",
+    "mission-scene-uplink"
+  ]
+}
