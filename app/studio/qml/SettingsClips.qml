@@ -105,6 +105,19 @@ Column {
             text: "Save kill streaks while I stream"
             hint: "Watches the game while you are live or recording and saves each kill streak from the replay buffer, so it can become a clip after the stream. Uses some GPU while live."
         }
+        // D494: heavy clip work waits for the end of the stream unless this is on (off by default)
+        FeatureSwitch {
+            box: cp.box; fid: "process-clips-live"
+            text: "Process clips while live"
+            hint: "Off: while you stream and record, kill streaks are only marked, and the clips are cut from the recording after the stream, so the stream has more room. On: kill streaks are saved from the replay buffer while you stream (the old way). Kill snaps keep their own switch."
+        }
+        // D494 stream brake: shown while it holds background work back (read when Settings opens)
+        Quiet {
+            objectName: "settingsBrake"
+            visible: (cp.box.info.brake || {}).level > 0
+            color: Theme.c.danger
+            text: "Paused to protect the stream: " + ((cp.box.info.brake || {}).why || "the stream was struggling") + ". Live clips and face effects wait" + (((cp.box.info.brake || {}).level || 0) > 1 ? ", and fewer overlay effects play at once" : "") + ". They start again by themselves once the stream is smooth."
+        }
     }
 
     UCard {

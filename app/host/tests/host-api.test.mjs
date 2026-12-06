@@ -163,7 +163,7 @@ test('markers token: marker.add (chat/audio) and mixer.list only; every other me
     'outputs.clear', 'outputs.clean', 'outputs.status', 'outputs.start', 'outputs.stop', 'stream.start', 'stream.stop', 'record.start',
     'record.stop', 'replay.start', 'replay.stop', 'replay.status', 'replay.save', 'panic.now', 'panic.status',
     'panic.clear', 'feedback.capture', 'feedback.status', 'hotkeys.status', 'hotkeys.trigger', 'encoders.probe', 'frames.grab',
-    'capture.listTargets', 'transitions.types']; // D390/D391: window titles are personal; the markers role never reads them
+    'capture.listTargets', 'transitions.types', 'game.event', 'overlay.brake']; // D390/D391: window titles are personal; the markers role never reads them
   for (const method of others) {
     const e = await mk.call(method, {}).then(() => null, (x) => x);
     assert.equal(e?.code, -32001, `${method} forbidden for the markers role`);
@@ -212,7 +212,15 @@ test('clips token: frames.grab, replay.save, replay.status, marker.add (clip) an
     'mixer.setCue', 'mixer.setTracks', 'outputs.configure', 'outputs.clear', 'outputs.clean', 'outputs.status', 'outputs.start', 'outputs.stop', 'stream.start',
     'stream.stop', 'record.start', 'record.stop', 'replay.start', 'replay.stop', 'panic.now', 'panic.status', 'panic.clear',
     'feedback.capture', 'feedback.status', 'hotkeys.status', 'hotkeys.trigger', 'encoders.probe',
-    'capture.listTargets', 'transitions.types'];
+    'capture.listTargets', 'transitions.types', 'overlay.brake'];
+  // D494: the live clipper sends gameplay events; every field is checked (no overlay server here: not delivered)
+  const ev = { event: 'kill', detector: 'M5', status: 'unverified', atMs: Date.now(), seq: 1, mode: 'mp' };
+  assert.deepEqual(await cl.call('game.event', ev), { delivered: false });
+  for (const bad of [{ event: 'Kill<' }, { detector: 'm5' }, { status: 'sure' }, { label: '<img>' }, { mode: 'zombies' },
+    { tier: -1 }, { extra: 1 }]) {
+    const e = await cl.call('game.event', { ...ev, ...bad }).then(() => null, (x) => x);
+    assert.equal(e?.code, -32602, `game.event refuses ${JSON.stringify(bad)}`);
+  }
   for (const method of others) {
     const e = await cl.call(method, {}).then(() => null, (x) => x);
     assert.equal(e?.code, -32001, `${method} forbidden for the clips role`);

@@ -97,7 +97,7 @@ import { userLooksDir } from '../project/looks.mjs';
 import { APP_DATA_DIR, alphaBases, alphaFile, buildAlphaProject, prepareAlphaProject, readProfile, stampOf, upgradeAlphaFile, upgradePresets } from './alpha.mjs';
 import { placeholderRoles, rebindPlaceholders } from '../project/rebind-roles.mjs';
 import { upgradeScenes } from '../project/scene-upgrades.mjs';
-import { createRecordClips, isLive, isRecording, pythonIn } from './record-clips.mjs';
+import { createRecordClips, isLive, isRecording, PROCESS_CLIPS_LIVE_FLAG, pythonIn } from './record-clips.mjs';
 import { STORAGE_FLAG, createStorage } from './storage.mjs';
 
 const STORAGE_TIDY_EVERY_MS = 60 * 60_000; // the automatic storage tidy's timer (user 2026-12-04: clear soon after posting)
@@ -131,6 +131,8 @@ import { createFaceRateSync, createLagPause, LAG_PAUSE_REASON } from './lag-paus
 import { createLogTail, createStreamQuality, STREAM_QUALITY_FLAG } from './stream-quality.mjs';
 import { createHostPriority, HOST_PRIORITY_FLAG } from './host-priority.mjs';
 import { createLoadLog } from './load-log.mjs';
+import { BRAKE_REASON, createStreamBrake, writeBrakeState } from './stream-brake.mjs';
+import { createStoryGate, loadStoriesConfig } from '../posting/stories.mjs';
 import { botUrl, integrationsInEffect } from './integrations.mjs';
 import { INTEGRATIONS_FLAG, STREAM_SETTINGS_FLAG } from './settings-routes.mjs';
 import { GUARD_ABORT_EXIT, LIVE_TEST_BUDGET, loadBudget, MAX_TEST_MINUTES, parseMinutes, parseSinkMinutes, runGuard } from './live-guard.mjs';
@@ -1683,6 +1685,10 @@ export async function main(argv = process.argv.slice(2)) {
     let qualityFeed = () => {}; // D468 stream quality timeline (set up with the workers below)
     let loadFeed = () => {}; // D488 e per-stream load log (set up with the quality timeline)
     let lagPaused = () => false;
+    let brakeFeed = () => {}; // D494 stream brake (set up with the lag pause below)
+    let brakeStale = () => {};
+    let brakeLevel = () => 0;
+    let brakeReset = () => {};
     // Start-up time (2026-11-19): the live clipper and the face worker (Python, GPU models) start WORKER_START_DELAY_MS
     // after this point, so they do not compete with the studio window opening. Neither is needed before Go live is
     // clicked, and both only act while live or recording.
@@ -1703,6 +1709,15 @@ export async function main(argv = process.argv.slice(2)) {
       // Clips from each finished recording (D283, flag clip-pipeline): outputs.status every 5 s; the discovery file is
       // read each time, so a restarted host is followed.
       const liveClipsFlag = () => flagIsOn('live-clips');
+      // D494: kill snaps (posting, SM15) render from the live clipper's replay saves while live: on in stories.json, not
+      // switched off by the user, and allowed with the user's click. Any read error: assume they need the saves.
+      const killSnapsNeedSaves = () => {
+        try {
+          if (loadStoriesConfig().storyKinds?.['kill-snap'] === false) return false;
+          const g = createStoryGate(dataDir);
+          return g.switchOn('kill-snap') && g.allowed('kill-snap');
+        } catch { return true; }
+      };
       // D454: while live, late or skipped frames pause the live clipper and the face worker (lag-pause.mjs); they start
       // again once the stream is smooth. The clip jobs from the recording after the stream are not affected.
       let lagPause = null;
@@ -1715,6 +1730,50 @@ export async function main(argv = process.argv.slice(2)) {
       };
       const faceRate = createFaceRateSync({ call: (m, p) => { try { return faceCall(m, p); } catch (e) { return Promise.reject(e); } } });
       try { lagPause = createLagPause(); } catch (e) { console.log(`[studio] lag pause off: ${String(e?.message ?? e).slice(0, 120)}`); }
+      // D494 stream brake (stream-brake.mjs, data/outputs/guard/stream-brake.json): while live, late, skipped or dropped
+      // frames or a GPU/NVENC load that stays high raise it. Level 1 pauses the live clipper and the face worker (as the
+      // lag pause does); level 2 also calms the overlay effects (host overlay.brake). It steps down one level after a
+      // healthy stretch. Every change goes to the studio log and the open load log; Settings shows it (live/stream-brake.json).
+      // host.status at most once per tick, 2 s timeout, never awaited by the tick; errors drop the load part only.
+      let brake = null;
+      try { brake = createStreamBrake(); } catch (e) { console.log(`[studio] stream brake off: ${String(e?.message ?? e).slice(0, 120)}`); }
+      let brakeBusy = false; let brakeSent = 0; let brakeSentAt = 0; let brakeFedAt = null;
+      const brakeHost = () => { const d = JSON.parse(readFileSync(hostDiscovery, 'utf8')); return new HostClient({ port: d.port, token: hostToken, timeoutMs: 2000 }); };
+      const brakeChanged = (ch, at) => {
+        console.log(`[studio] stream brake ${ch.from} -> ${ch.to} (${ch.why})${ch.to >= 2 ? ': live clips and face effects paused, overlay effects calmed' : ch.to === 1 ? ': live clips and face effects paused to protect the stream' : ': background work starts again'}`);
+        try { loadLog?.note({ type: 'brake', from: ch.from, to: ch.to, why: ch.why, values: brake.view().values }, at); } catch { /* the log is a record, never in the way */ }
+        writeBrakeState(dataDir, brake.view(), at);
+        if ((ch.from >= 1) !== (ch.to >= 1)) syncWorkers();
+      };
+      const brakeSend = async (c, at) => { // the overlay guards follow the level; a failed or stale send is tried again
+        const lv = brake.level();
+        if (lv === brakeSent && (lv === 0 || at - brakeSentAt < 30_000)) return;
+        try { await c.call('overlay.brake', brake.overlayBrake()); brakeSent = lv; brakeSentAt = at; } catch { /* overlay off or host restarting: next tick */ }
+      };
+      brakeFeed = (st, at) => {
+        if (!brake || brakeBusy) return;
+        const live = isLive(st);
+        if (!live && brake.level() === 0 && brakeSent === 0) return; // off air and at rest: nothing to do
+        brakeBusy = true;
+        void (async () => {
+          let c = null; let host = null;
+          try { c = brakeHost(); } catch { /* no discovery file: frames only */ }
+          if (live && c) host = await c.call('host.status').catch(() => null);
+          brakeFedAt = at;
+          const ch = brake.feed(st, host, at);
+          if (ch) brakeChanged(ch, at);
+          else if (brake.level() > 0) writeBrakeState(dataDir, brake.view(), at); // Settings: still fresh
+          if (c) await brakeSend(c, at);
+        })().catch(() => {}).finally(() => { brakeBusy = false; });
+      };
+      // No stream status for 1.5 windows (host restarting or gone): the brake lets go, like the lag pause (D454 review).
+      brakeStale = (at = Date.now()) => {
+        if (!brake || !brake.level() || brakeFedAt === null || at - brakeFedAt <= 15_000) return;
+        const ch = brake.reset();
+        if (ch) brakeChanged({ ...ch, why: 'no stream status' }, at);
+      };
+      brakeLevel = () => brake?.level() ?? 0;
+      brakeReset = () => { const ch = brake?.reset(); if (ch) { writeBrakeState(dataDir, brake.view()); console.log('[studio] stream brake released (studio stopping)'); } };
       lagFeed = (st, at) => {
         const ch = lagPause?.feed(st, at);
         if (ch === 'paused') { console.log(`[studio] stream frames late or skipped (${lagPause.view().worstPct} % over the last seconds): live clipper and face worker paused`); syncWorkers(); }
@@ -1723,8 +1782,8 @@ export async function main(argv = process.argv.slice(2)) {
         // when face.status shows another interval (restarted host); one call at a time, never awaited, errors dropped.
         void faceRate.tick(lagPause?.faceFps(), at);
       };
-      lagPaused = () => lagPause?.paused() === true;
-      lagReset = () => lagPause?.reset();
+      lagPaused = () => lagPause?.paused() === true || brakeLevel() >= 1;
+      lagReset = () => { lagPause?.reset(); brakeReset(); };
       // D468 stream quality timeline (flag stream-quality, ON): while live, every sampleSec one row of counter deltas and
       // load from host.status (+ overlay.stats for effects) and the new host log lines as events; a report at the end.
       // Read-only RPCs with a short timeout, never awaited by this tick, one at a time; every error is dropped.
@@ -1800,6 +1859,9 @@ export async function main(argv = process.argv.slice(2)) {
         // D469 ST3 automatic tidy (Settings > Storage, flag storage-auto-tidy, on by default): unfinished render files,
         // uploaded post copies past their days and old versions after an update; off air, after each clip job and at start-up.
         tidy: (why) => storageTidy.autoTidy(why),
+        // D494: the live clipper saves replays while live only for "Process clips while live" (Settings > Clips, off by
+        // default) or for kill snaps that are on and allowed (they are cut from those saves while live; read-only check).
+        liveSaves: () => flagIsOn(PROCESS_CLIPS_LIVE_FLAG) || killSnapsNeedSaves(),
         // Codex round 2 (main session): a fresh outputs.status right before each spawn (the same call as the tick's);
         // the clip queue starts the job only when it answers within 1 s that the outputs allow it.
         freshStatus: async () => {
@@ -1815,17 +1877,19 @@ export async function main(argv = process.argv.slice(2)) {
           // The host watch loop reads outputs.status every 2 s; a fresh answer from it is used (one call fewer).
           // Codex review: the clip queue gets the time of the answer, so a job never starts on an old status.
           const recent = hostSup?.recentSample?.(2500);
-          if (recent) { priorityFeed(recent.outputs); lagFeed(recent.outputs, recent.at); qualityFeed(recent.outputs, recent.at); loadFeed(recent.outputs, recent.at); recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
+          if (recent) { priorityFeed(recent.outputs); lagFeed(recent.outputs, recent.at); brakeFeed(recent.outputs, recent.at); qualityFeed(recent.outputs, recent.at); loadFeed(recent.outputs, recent.at); recordClips.feed(recent.outputs, recent.at); syncWorkersWhenDue(recent.outputs); return; }
           const d = JSON.parse(readFileSync(hostDiscovery, 'utf8'));
           const st = await new HostClient({ port: d.port, token: hostToken }).call('outputs.status');
           priorityFeed(st);
           lagFeed(st, Date.now());
+          brakeFeed(st, Date.now());
           qualityFeed(st, Date.now());
           loadFeed(st, Date.now());
           recordClips.feed(st, Date.now());
           syncWorkersWhenDue(st);
         } catch { // host restarting: next tick; a pause ends once no status came for 1.5 windows (D454 review)
           if (lagPause?.stale() === 'resumed') { console.log('[studio] no stream status for a while: live clipper and face worker start again'); syncWorkers(); }
+          brakeStale();
         }
       };
       setInterval(clipTick, 5000).unref();
@@ -1892,8 +1956,9 @@ export async function main(argv = process.argv.slice(2)) {
       const syncClipper = () => {
         if (stopping) return;
         if (lagPaused() && clipperWanted()) {
-          if (clipSlot.stop()) console.log('[studio] live clipper paused (stream frames late or skipped)');
-          Object.assign(lcView, { state: 'paused', reason: LAG_PAUSE_REASON });
+          const braked = brakeLevel() >= 1; // D494: the stream brake, else the D454 lag pause
+          if (clipSlot.stop()) console.log(`[studio] live clipper paused (${braked ? 'stream brake' : 'stream frames late or skipped'})`);
+          Object.assign(lcView, { state: 'paused', reason: braked ? BRAKE_REASON : LAG_PAUSE_REASON });
           return;
         }
         if (lcView.state === 'paused') Object.assign(lcView, { state: 'not-started', reason: null });
@@ -1954,7 +2019,7 @@ export async function main(argv = process.argv.slice(2)) {
           const on = flagIsOn('face-ai');
           if (on && lagPaused()) { // D454: the stream first; face effects show the plain camera meanwhile
             faceChild = null;
-            if (faceSlot.stop()) console.log('[studio] face worker paused (stream frames late or skipped)');
+            if (faceSlot.stop()) console.log(`[studio] face worker paused (${brakeLevel() >= 1 ? 'stream brake' : 'stream frames late or skipped'})`);
             return;
           }
           if (!on) {

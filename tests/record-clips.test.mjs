@@ -271,6 +271,32 @@ test('while: the moment watcher is on only while recording or live; the moments 
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+test('D494: with no live feature needing saves, a recorded stream (clips while live) gets a full job from the recording after it', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'off', live: 'while' } });
+    let saves = false;
+    const rc = createRecordClips({ clipRoot: s.root, dataDir: s.dataDir, log: s.log, spawnFn: s.spawnFn, now: s.now, liveSaves: () => saves });
+    rc.feed(s.S('live', { stream: 'live' }));
+    assert.deepEqual([s.worker().on, s.worker().saves], [true, false], 'the worker is told to mark only');
+    assert.equal(s.spawned.length, 0, 'nothing heavy while live');
+    s.advance(60000); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1);
+    assert.ok(s.spawned[0].argv.includes('--detect'), 'a full job over the recording');
+    assert.ok(!s.spawned[0].argv.includes('live-review'));
+    assert.equal(s.worker().saves, false, 'the field is written also when the worker is off');
+    s.spawned[0].c.emit('exit', 0);
+    // "Process clips while live" (or kill snaps) on: the old way, saves while live and a review job after
+    saves = true;
+    rc.feed(s.S('stopped'));
+    assert.equal(s.worker().saves, true, 'a changed value is written even while the worker is off');
+    rc.feed(s.S('live', { stream: 'live' }));
+    s.advance(60000); rc.feed(s.S('stopped'));
+    assert.equal(s.spawned.length, 1, 'no saves were made: a review job has nothing to edit (as before)');
+    assert.match(s.lines.at(-2), /editing the moments found into clips/, 'review of the live saves as before');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
 test('a stream that starts pauses the run; it runs again after; closing Ujwalam keeps it for the next start', async () => {
   const s = setup();
   try {

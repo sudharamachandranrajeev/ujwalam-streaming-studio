@@ -1,0 +1,49 @@
+{
+  "$comment": "D494 fixture: 1 fps frames of a made-up MP match as detector_pass.FrameScanner.scan rows (detector, label, signal, why, mode) plus the scanner kill counter's feed list after each frame (ownKillFeeds). Built by hand for the event rules; labels are pack texts only, no names, no OCR text. Not a recording of real play: the expected events check the rules (hold, merge, allowWhy, labels, tier), not a detector.",
+  "frames": [
+    { "t": 0, "rows": [], "ownKillFeeds": [] },
+    { "t": 1, "rows": [{ "detector": "M5", "label": "MP kill feed", "signal": true, "why": [], "mode": "mp" }], "ownKillFeeds": ["M5"] },
+    { "t": 2, "rows": [{ "detector": "M5", "label": "MP kill feed", "signal": true, "why": [], "mode": "mp" }], "ownKillFeeds": ["M5"] },
+    { "t": 3, "rows": [
+      { "detector": "M5", "label": "MP kill feed", "signal": true, "why": [], "mode": "mp" },
+      { "detector": "M3", "label": "Double Kill", "signal": true, "why": [], "mode": "mp" }
+    ], "ownKillFeeds": ["M5", "M5"] },
+    { "t": 4, "rows": [{ "detector": "M3", "label": "Double Kill", "signal": true, "why": [], "mode": "mp" }], "ownKillFeeds": ["M5", "M5"] },
+    { "t": 5, "rows": [{ "detector": "M3", "label": "Double Kill", "signal": true, "why": [], "mode": "mp" }], "ownKillFeeds": ["M5", "M5"] },
+    { "t": 6, "rows": [{ "detector": "M3", "label": "Headshot", "signal": false, "why": ["reference_medal"], "mode": "mp" }], "ownKillFeeds": ["M5", "M5"] },
+    { "t": 7, "rows": [{ "detector": "M3", "label": "Revenge", "signal": false, "why": ["reference_medal"], "mode": "mp" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 8, "rows": [{ "detector": "X1", "label": "On a 5 killstreak", "signal": true, "why": [], "mode": "mp" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 9, "rows": [{ "detector": "M3", "label": "Triple Kill", "signal": false, "why": ["outside_roi"], "mode": "mp" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 12, "rows": [{ "detector": "N1", "label": "KILLCAM", "signal": false, "why": ["negative_role"], "mode": "mp" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 13, "rows": [{ "detector": "N1", "label": "KILLCAM", "signal": false, "why": ["negative_role"], "mode": "mp" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 14, "rows": [{ "detector": "N1", "label": "KILLCAM", "signal": false, "why": ["negative_role", "outside_roi"], "mode": "mp" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 30, "rows": [{ "detector": "M1", "label": "MVP", "signal": false, "why": ["no_name_in_roi"], "mode": "mp" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 31, "rows": [{ "detector": "W1", "label": "VICTORY", "signal": true, "why": [], "mode": "mp", "banner": "match" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 32, "rows": [
+      { "detector": "W1", "label": "VICTORY", "signal": true, "why": [], "mode": "mp", "banner": "match" },
+      { "detector": "M1", "label": "MVP", "signal": true, "why": [], "mode": "mp" }
+    ], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 40, "rows": [{ "detector": "W1", "label": "DEFEAT", "signal": true, "why": [], "mode": "mp", "banner": "match" }], "ownKillFeeds": ["M5", "M5", "M5"] },
+    { "t": 50, "rows": [
+      { "detector": "B1", "label": "BR kill feed", "signal": true, "why": [], "mode": "br" },
+      { "detector": "B2", "label": "ELIMINATED", "signal": true, "why": [], "mode": "br" }
+    ], "ownKillFeeds": ["M5", "M5", "M5", "B1"] },
+    { "t": 51, "rows": [{ "detector": "B2", "label": "ELIMINATED", "signal": true, "why": [], "mode": "br" }], "ownKillFeeds": ["M5", "M5", "M5", "B1"] },
+    { "t": 60, "rows": [{ "detector": "N2", "label": "Waiting for Revival Flight", "signal": false, "why": ["negative_role"], "mode": "br" }], "ownKillFeeds": ["M5", "M5", "M5", "B1"] }
+  ],
+  "expected": [
+    { "t": 1, "event": "kill", "detector": "M5", "label": null },
+    { "t": 3, "event": "kill", "detector": "M5", "label": null },
+    { "t": 3, "event": "medal", "detector": "M3", "label": "Double Kill" },
+    { "t": 6, "event": "medal", "detector": "M3", "label": "Headshot" },
+    { "t": 7, "event": "kill", "detector": "M5", "label": null },
+    { "t": 7, "event": "medal", "detector": "M3", "label": "Revenge" },
+    { "t": 7, "event": "revenge", "detector": "M3", "label": "Revenge" },
+    { "t": 8, "event": "multikill", "detector": "X1", "label": "On a 5 killstreak", "tier": 5 },
+    { "t": 12, "event": "death", "detector": "N1", "label": "KILLCAM" },
+    { "t": 31, "event": "win", "detector": "W1", "label": "VICTORY" },
+    { "t": 32, "event": "mvp", "detector": "M1", "label": "MVP" },
+    { "t": 50, "event": "kill", "detector": "B1", "label": null },
+    { "t": 60, "event": "death", "detector": "N2", "label": "Waiting for Revival Flight" }
+  ]
+}

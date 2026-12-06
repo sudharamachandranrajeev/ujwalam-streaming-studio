@@ -1,0 +1,23 @@
+{
+  "$comment": "Stream brake (D494, services/studio-ui/stream-brake.mjs): while a stream is live, the launcher watches late frames (render lag), skipped frames (encoder lag), network drops and the GPU and NVENC load (host.status, NVML). Trouble: over the last windowSec a frame share passes its *Pct, or the GPU or NVENC load stays at or over its *Pct for loadSec. Level 1 (first trouble): background work stops (live clipper, face worker; clip jobs already wait for the end of the stream). Level 2 (trouble for escalateSec more while at level 1): effects calm down too (overlay guards: at most effectsMaxActive plays at once, effects marked heavy off, effectsBudgetFactor of the budget). Healthy (every share under its resume*Pct and the loads under their resume*Pct): after stepDownSec healthy in a row the level steps down by one; between trouble and healthy nothing changes (hysteresis). Off air: level 0 at once. Spans under minFrames frames are not judged.",
+  "source": "user plan 2026-12-06 (D494: pause background work, then calm effects, then resume step by step); conservative start values against the 2026-12-05 baseline (0 % late frames, GPU 37 % mean and 60 % max, NVENC 32 % mean) and the lag pause values (data/outputs/guard/lag-pause.json). UNVERIFIED: not yet tuned on a real stream.",
+  "status": "unverified",
+  "checked": "2026-12-06",
+  "windowSec": 10,
+  "minFrames": 300,
+  "renderLagPct": 1,
+  "encoderSkipPct": 1,
+  "networkDropPct": 2,
+  "gpuPct": 80,
+  "nvencPct": 75,
+  "loadSec": 15,
+  "escalateSec": 20,
+  "resumeRenderLagPct": 0.2,
+  "resumeEncoderSkipPct": 0.2,
+  "resumeNetworkDropPct": 0.5,
+  "resumeGpuPct": 65,
+  "resumeNvencPct": 60,
+  "stepDownSec": 60,
+  "effectsMaxActive": 1,
+  "effectsBudgetFactor": 0.5
+}
