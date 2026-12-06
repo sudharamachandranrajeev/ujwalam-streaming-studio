@@ -13,7 +13,7 @@ import Ujwalam.Core
 
 ApplicationWindow {
     id: win
-    title: "Ujwalam Studio"
+    title: "Ujwalam Studio" + (studioStore.appVersion !== "" ? " " + studioStore.appVersion : "")
     width: 1600
     height: 900
     minimumWidth: 1100
@@ -30,6 +30,8 @@ ApplicationWindow {
         s.settings = settingsDlg.ready ? settingsDlg.probe() : null;
         s.flagsInSettings = settingsDlg.opened;
         s.flags = studioStore.flagList.map(f => ({ id: f.id, on: f.on === true }));
+        s.appVersion = studioStore.appVersion;
+        s.windowTitle = win.title;
         s.motionMode = Theme.motionMode();
         s.motion = Theme.motion;
         s.effects = Theme.effects();
@@ -457,7 +459,8 @@ ApplicationWindow {
             text: !studioStore.uiUp ? "UI server: not reachable (the host and your outputs may still be running)" :
                   (studioStore.fake ? "Host: test stand-in" : studioStore.hostUp ? "Host: running" : "Host: not running") +
                   "   ·   " + (studioStore.coreUp ? "Event core: running" : "Event core: not running") +
-                  (studioStore.taskWords !== "" ? "   ·   " + studioStore.taskWords : "")
+                  (studioStore.taskWords !== "" ? "   ·   " + studioStore.taskWords : "") +
+                  (studioStore.appVersion !== "" ? "   ·   Ujwalam " + studioStore.appVersion : "")
             color: studioStore.uiUp && studioStore.hostUp ? Theme.c.muted : Theme.c.danger
             font.family: Theme.family
             font.pixelSize: Theme.ty.small

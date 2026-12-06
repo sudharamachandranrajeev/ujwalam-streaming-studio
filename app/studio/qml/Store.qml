@@ -50,6 +50,9 @@ QtObject {
     property var structure: ({})     // ui/api/project/structure: what a new layer can be made from (devices, overlays, assets)
     property bool addOpen: false     // an add window is open: a device plugged in or out refreshes its lists (D329)
     property string note: ""
+    // The running Ujwalam's version (user 2026-12-06: "show which version it is running"): "current" of the start-up
+    // update check (ui/api/setup/update, UpdateButton.qml); "dev" in a checkout that is not an install; "" until read.
+    property string appVersion: ""
     property var clips: ({})         // status "clips" (D283, D284): settings, the clip job's state, questions, the last run
     property int reviewCount: 0      // Review reads waiting (flag learning-review, D340)
     // Workspaces (D477, W1): which of the window's three pages shows. A pure window choice: it never reaches the host, the

@@ -28,6 +28,7 @@ UButton {
         Api.get("ui/api/setup/update" + (fresh ? "?fresh=1" : ""), (ok, b, err) => {
             if (!ok) { if (fresh) btn.store.say("Could not check for updates: " + err); return; }
             btn.st = b;
+            btn.store.appVersion = (typeof b.current === "string" && b.current !== "") ? b.current : "dev";
             btn.installing = !!b.installing;
             if (b.last && !b.installing && btn.watching) { btn.watching = false; btn.store.say(b.last.message); }
             if (!fresh) return;
