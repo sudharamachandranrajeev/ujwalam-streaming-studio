@@ -4829,5 +4829,4 @@ small. Evidence: `docs/evidence/2026-12-06-get-3d-snaps.md`.
 - **Never while live.** Start, Try again and Remove are refused while the stream or a recording is on (or its state
   cannot be read), with "Get 3D snaps waits for the stream to end ... Click it again after the stream."; a running
   download or unpack stops (paused) when one starts.
-- UNVERIFIED: the real 406 MB download and unpack of the Blender zip (not run: needs the user's yes); the headless QML
-  probe of the new row (the studio shell is not built in this worktree).
+- UNVERIFIED: the real 406 MB download and unpack of the Blender zip (not run: needs the user's yes).
