@@ -4975,7 +4975,9 @@ all steps of a session shared one log; and every replay save named by a live cli
 - **Long video retry**: on the idle cadence (15 min), off air, nothing running or queued, the long video switched on,
   a recording whose verdict is "long video not made" (its clip jobs done, its H file there) is queued again as a long
   job at the lowest priority (`background`, `autoRetry`). At most 2 automatic tries per recording per clip maker version
-  (`<dataDir>/clips/long-retries.json`); a made video clears the count. The D502 fingerprint, safe path and watchdog
+  (`<dataDir>/clips/long-retries.json`); the count clears only when the cleanup itself sees the video made or skipped
+  for this very recording (`longVideoDone`; review 2), so a clipper "off" or a long.json of another file keeps it. An
+  automatic retry never posts (review 3), and a waiting "make clips?" question holds the sweep (review 5). The D502 fingerprint, safe path and watchdog
   apply. After the tries the card says "Tried 2 times by itself. Not made: <why>" and offers **Make long video again**
   (long jobs added to "make again"; `againText` on the task row; TaskCenter.qml and TaskView.qml read it: a studio
   build is needed for the button words).
@@ -4991,8 +4993,10 @@ all steps of a session shared one log; and every replay save named by a live cli
   recording with the reason and, for a long video, why (the clipper's own reason from long.json). A V file now carries
   its own verdict (it showed "not clipped yet" before).
 - **Replay saves**: a save named by `saves.jsonl` goes (Settings > Storage "Replay files", and the automatic tidy, off
-  air, through safe delete, counted in `storage/cleared.jsonl`) when its row time lies inside a recording whose deciding
-  clip jobs all finished well (name stamp to the H file's recorded last write, +/- `replays.windowSlackSeconds` 120),
+  air, through safe delete, counted in `storage/cleared.jsonl`) when its row time lies inside exactly one known H
+  recording and that one's deciding clip jobs all finished well (review 1: spans from the recordings folder, every
+  jobs.jsonl session and the pending marker; start = name stamp, the earlier reading in the autumn repeated hour; end =
+  last write + `replays.windowSlackSeconds` 120, no slack before the start; two or more matches = kept),
   after `replays.processedMinAgeHours` (6, never under the 6 hour floor). Kept and shown: no time or no such recording
   ("not proven used by a finished clip job yet"), a recording kept for labelling, a recording still waiting to be
   clipped (pending marker; unreadable = all). Saves no row names keep the old rule (the keep days).

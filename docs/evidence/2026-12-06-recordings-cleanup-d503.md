@@ -41,6 +41,18 @@ was not visible to this session (UNVERIFIED how much of the 20.7 GB each case ho
 | 5 | Replay saves used by a finished clip job of their recording go; unproven, labelled or pending ones stay and say so; limits in `data/studio/storage.json` | `tests/storage-optimiser.test.mjs` "D503 replays", and the updated "replays: only the host-named" test |
 | 6 | Regression guards for the long-video causes | `tests/py/test_long_theme.py` `LongRetryCauses` (threads 1-16 accepted by `clipper long`; no `soundtrack.wav` in the long job). These fixes predate this branch, so these two were green at once (no red run). |
 
+## Review fixes (independent review, 2026-12-06)
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| R1 HIGH | A save of an unclipped recording B could go when its time fell inside the 120 s slack of a clipped recording A (the pending, keep and job checks looked at A) | `recordingSpans` builds a span for every known H recording (recordings folder: name stamp, or the file's creation if earlier, to last write; every jobs.jsonl session; the pending marker, open-ended). A save goes only when exactly one span covers its time and that span is clipped, not pending and not kept; slack after the end only. `stampStartMs` starts a name in the autumn repeated hour at its earlier reading, so that span is wide and overlaps resolve to "kept" | `tests/storage-optimiser.test.mjs` "D503 review 1" (A clipped; B starts 1 min after A ends, unclipped; C unclipped, ends just before A; then B clipped and on the Keep list: the overlap save still stays); `tests/recording-cleanup.test.mjs` "D503 review 1: a name stamp in the autumn repeated hour" (fake zone) |
+| R2 MED | The retry count was cleared on any `long.json` that longNotMade calls fine (`off`, or a made file of another recording identity) | Cleared only when `longVideoDone(dataDir, name, h).done` | `tests/record-clips.test.mjs` "D503 review 2/3/5" (`off`, then an identity mismatch: count 1, 2, then no third try); the first retry test now writes a real identity |
+| R3 LOW | An automatic retry could post the long video | `postChain.afterRun` skipped for `autoRetry` jobs | same test (nothing posted) |
+| R4 LOW | The rotated `run-*.log.1` was not a log for Storage or import | Regex `/^run-.+\.log(\.1)?$/i`; `core/clips/run-*.log.1` in `data/install/import-groups.json` | `tests/studio-storage.test.mjs` (a `.log.1` counted and cleared), `tests/import-groups.test.mjs` |
+| R5 NIT | The sweep could start while a "make clips?" question waited | `asks.length` in the sweep guard | same record-clips test |
+
+Each was red first, then green. Commits: b2c05d19 (R1), cafb4f29 (R2, R3, R5), 1c20fcff (R4).
+
 ## Commands and results (2026-12-06)
 
 - `node --test` over every test file that imports record-clips, tasks, clips-again, recording-cleanup or storage:
@@ -51,6 +63,8 @@ was not visible to this session (UNVERIFIED how much of the 20.7 GB each case ho
 - `python -m unittest tests.py.test_long_theme tests.py.test_clip_montage tests.py.test_no_synth_bed`: 51 tests, OK.
 - `npm run lint`: 0 findings.
 - Commit hook quick CI: 9/9 passed on every commit.
+- After the review fixes: the targeted files (import-groups, studio-storage, storage-optimiser, recording-cleanup,
+  install-root, record-clips, clips-again, tasks, task-manager-jobs): 214 pass, 0 fail. `npm run lint`: 0 findings.
 
 ## Studio build
 
@@ -74,4 +88,5 @@ Changed: `services/studio-ui/record-clips.mjs`, `services/studio-ui/clips-again.
 `app/studio/qml/TaskCenter.qml`, `app/studio/qml/TaskView.qml`, `app/studio/qml/SettingsStorage.qml`,
 `tests/record-clips.test.mjs`, `tests/clips-again.test.mjs`, `tests/task-manager-jobs.test.mjs`,
 `tests/recording-cleanup.test.mjs`, `tests/storage-optimiser.test.mjs`, `tests/py/test_long_theme.py`,
+`tests/studio-storage.test.mjs`, `tests/import-groups.test.mjs`, `data/install/import-groups.json`,
 `docs/plan/2026-10-29-v1-decisions.md`. Created: this file.
