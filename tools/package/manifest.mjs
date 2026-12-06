@@ -82,10 +82,11 @@ export const REPO_FILES = Object.freeze([
   'data/clip/themes/romance-pink.json', 'data/clip/themes/moods/wasteland-drone.json', 'data/clip/themes/moods/underground-dread.json',
   'data/clip/themes/moods/romance-glow.json', 'data/music/moods/starting-soon.json', 'data/schemas/music-mood.schema.json',
   'data/actions/catalogue.json', 'data/actions/catalogue.schema.json',
-  'data/effects/guards.json', 'data/effects/flash-measurements.json',
+  'data/effects/guards.json', 'data/effects/flash-measurements.json', 'data/effects/live-fx.json', // D493 live FX (services/overlay-server/livefx.mjs)
   'data/moderation/blocklist.json', 'data/moderation/blocklist.schema.json',
-  'data/overlays/feed-scopes.json',
-  'data/outputs/alpha-live.json', 'data/outputs/alpha-practice.json', 'data/outputs/guard/live-test-budget.json', 'data/outputs/guard/lag-pause.json', 'data/outputs/guard/stream-quality.json', 'data/outputs/guard/load-log.json', 'data/outputs/addons/instagram-live.json', 'data/outputs/addons/facebook-live.json',
+  'data/overlays/feed-scopes.json', 'data/overlays/mission-theme.json', // D495 mission theme (services/overlay-server/mission.mjs)
+  'data/outputs/alpha-live.json', 'data/outputs/alpha-practice.json', 'data/outputs/guard/live-test-budget.json', 'data/outputs/guard/lag-pause.json', 'data/outputs/guard/stream-brake.json', // D494 (services/studio-ui/stream-brake.mjs)
+  'data/outputs/guard/stream-quality.json', 'data/outputs/guard/load-log.json', 'data/outputs/addons/instagram-live.json', 'data/outputs/addons/facebook-live.json',
   'data/posting/templates.json', 'data/posting/limits.json',
   'data/posting/instagram-audience.json', 'data/posting/stories.json', 'data/posting/safe-pages.json', 'data/posting/youtube-posts.json', 'data/posting/kill-snaps.json', // D472 audience hours, stories
   'data/posting/instagram.json', // D444 Instagram Reels autopost (services/posting/instagram.mjs)

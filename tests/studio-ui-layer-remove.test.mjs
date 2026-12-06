@@ -15,7 +15,7 @@ function harness({ live = false, answer = true } = {}) {
   const els = new Map();
   const mk = (id) => ({
     id, hidden: id === 'confirm', value: '', textContent: '', className: '', disabled: false, title: '', style: {}, children: [], handlers: {},
-    addEventListener(t, h) { (this.handlers[t] ??= []).push(h); }, appendChild(c) { this.children.push(c); }, removeChild() {}, setAttribute() {}, focus() {},
+    addEventListener(t, h) { (this.handlers[t] ??= []).push(h); }, appendChild(c) { this.children.push(c); }, removeChild() {}, setAttribute() {}, querySelectorAll: () => [], focus() {},
     checkValidity: () => true, classList: { add() {}, remove() {}, toggle() {} },
     get firstChild() { return this.children[0] ?? null; },
   });
