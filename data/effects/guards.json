@@ -77,6 +77,48 @@
       "rectsV": [[0.04, 0.3, 0.92, 0.42]],
       "source": "D493: the takeover word and caption and the voice word, clear of the camera (H bottom left, V top): the plain center region reaches the H camera box, so a big moment would wait behind the camera pop of the same kill chain and expire",
       "status": "unverified"
+    },
+    "lfx-kill": {
+      "rects": [[0.3, 0.09, 0.4, 0.1]],
+      "rectsV": [[0.08, 0.245, 0.84, 0.05]],
+      "source": "D504 wave 3a: A1 kill slam angled plate at top centre on H (between lfx-ribbon and lfx-center) and below the camera on V, clear of both built-in camera boxes",
+      "status": "unverified"
+    },
+    "lfx-streak-bar": {
+      "rects": [[0.7, 0.84, 0.26, 0.1]],
+      "rectsV": [[0.08, 0.78, 0.84, 0.08]],
+      "source": "D504 wave 3a: B1 streak flame meter at bottom right on H and lower canvas on V, clear of both built-in camera boxes",
+      "status": "unverified"
+    },
+    "lfx-streak-badge": {
+      "rects": [[0.03, 0.06, 0.16, 0.22]],
+      "rectsV": [[0.06, 0.26, 0.28, 0.14]],
+      "source": "D504 wave 3a: B3 streak ring milestone badge at top left on H (above the camera) and below the camera on V",
+      "status": "unverified"
+    },
+    "lfx-chip": {
+      "rects": [[0.74, 0.03, 0.24, 0.07]],
+      "rectsV": [[0.04, 0.03, 0.34, 0.06]],
+      "source": "D504 wave 3a: B5 session stats chip at top right on H and top left on V (clear of the V camera box)",
+      "status": "unverified"
+    },
+    "lfx-death-chip": {
+      "rects": [[0.74, 0.72, 0.23, 0.11]],
+      "rectsV": [[0.06, 0.73, 0.44, 0.045]],
+      "source": "D504 wave 3a: C5 death counter and rising chat F glyphs at lower right on H and lower left on V, clear of both camera boxes and lfx-center",
+      "status": "unverified"
+    },
+    "lfx-mvp": {
+      "rects": [[0.01, 0.44, 0.21, 0.11]],
+      "rectsV": [[0.4, 0.245, 0.48, 0.05]],
+      "source": "D504 wave 3a: D4 MVP crown badge sitting directly above the H camera box and directly below the V camera box without overlapping either or lfx-center",
+      "status": "unverified"
+    },
+    "lfx-ribbon": {
+      "rects": [[0.34, 0.02, 0.32, 0.06]],
+      "rectsV": [[0.12, 0.88, 0.76, 0.05]],
+      "source": "D504 wave 3a: D5 session win/loss ribbon at top centre on H and bottom on V, clear of both camera boxes",
+      "status": "unverified"
     }
   },
   "effects": {
@@ -365,6 +407,200 @@
       "onOverlap": "drop", "onOverlapSource": "D493: a burst is for the moment itself: when its region is busy (the camera pop holds the camera box on the same kill chain) it is refused, and the live effects try the other burst instead of playing it seconds late",
       "interruptible": false,
       "heavy": true, "heavySource": "D494 brake: arcs redrawn on a full-canvas particle layer every frame; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-kill-slam": {
+      "kind": "effect",
+      "durationMs": 1700, "durationSource": "D493: D504 wave 3a A1 kill slam, 1300 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: paced by own-kill events and shared budget",
+      "region": "lfx-kill",
+      "priority": 48,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-spark-hit": {
+      "kind": "effect",
+      "durationMs": 900, "durationSource": "D493: D504 wave 3a A4 crosshair spark burst and hitmarker, 550 ms hold plus 280 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: paced by own-kill events",
+      "region": "lfx-center",
+      "priority": 35,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true, "heavySource": "D494 brake: canvas spark burst on own kill; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-medal-mirror": {
+      "kind": "effect",
+      "durationMs": 2100, "durationSource": "D493: D504 wave 3a A5 medal mirror, 1700 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per medal event",
+      "region": "lfx-center",
+      "priority": 58,
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-flame-meter": {
+      "kind": "effect",
+      "durationMs": 1600, "durationSource": "D493: D504 wave 3a B1 streak flame meter update/shatter, 1200 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: updates on kill and shatters on death",
+      "region": "lfx-streak-bar",
+      "priority": 42,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-streak-ring": {
+      "kind": "effect",
+      "durationMs": 2200, "durationSource": "D493: D504 wave 3a B3 streak ring milestone badge, 1800 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: fires only on streak milestones",
+      "region": "lfx-streak-badge",
+      "priority": 52,
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-heat-glow": {
+      "kind": "effect",
+      "durationMs": 1800, "durationSource": "D493: D504 wave 3a B4 heat glow edge, 1400 ms hold plus 340 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: streak edge glow",
+      "region": "edge",
+      "priority": 32,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true, "heavySource": "D494 brake: full-edge radial glow layer; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-stats-chip": {
+      "kind": "effect",
+      "durationMs": 1400, "durationSource": "D493: D504 wave 3a B5 session stats chip pulse, 1000 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: updates on kill/death/match result",
+      "region": "lfx-chip",
+      "priority": 30,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-death-scrim": {
+      "kind": "effect",
+      "durationMs": 2400, "durationSource": "D493: D504 wave 3a C1 death scrim + ELIMINATED stamp, 2000 ms hold plus 340 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per death event",
+      "region": "lfx-center",
+      "priority": 62,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true, "heavySource": "D494 brake: full-canvas grey wash scrim; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-revenge-plate": {
+      "kind": "effect",
+      "durationMs": 2100, "durationSource": "D493: D504 wave 3a C3 revenge payoff plate, 1700 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per revenge event",
+      "region": "lfx-center",
+      "priority": 68,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-death-counter": {
+      "kind": "effect",
+      "durationMs": 2600, "durationSource": "D493: D504 wave 3a C5 death counter + chat F badge, 2200 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per death event",
+      "region": "lfx-death-chip",
+      "priority": 44,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-match-wipe": {
+      "kind": "effect",
+      "durationMs": 2600, "durationSource": "D493: D504 wave 3a D2 victory/defeat wipe, 2200 ms hold plus 350 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per match end",
+      "region": "lfx-center",
+      "priority": 85,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: full-width diagonal match wipe; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-match-summary": {
+      "kind": "effect",
+      "durationMs": 4800, "durationSource": "D493: D504 wave 3a D3 post-match summary card, 4400 ms hold plus 340 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per match end, queued after wipe",
+      "region": "lfx-center",
+      "priority": 75,
+      "onOverlap": "queue",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-mvp-crown": {
+      "kind": "effect",
+      "durationMs": 3200, "durationSource": "D493: D504 wave 3a D4 MVP crown badge, 2800 ms hold plus 340 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per MVP event",
+      "region": "lfx-mvp",
+      "priority": 72,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-win-ribbon": {
+      "kind": "effect",
+      "durationMs": 3600, "durationSource": "D493: D504 wave 3a D5 win/loss ribbon, 3200 ms hold plus 320 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: one per match end",
+      "region": "lfx-ribbon",
+      "priority": 46,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-reactive-border": {
+      "kind": "effect",
+      "durationMs": 1500, "durationSource": "D493: D504 wave 3a H1 reactive border pulse, 1100 ms hold plus 340 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: reacts to kill/death/win",
+      "region": "edge",
+      "priority": 34,
+      "onOverlap": "drop",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: full-frame animated border glow; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-ember-atmo": {
+      "kind": "effect",
+      "durationMs": 2400, "durationSource": "D493: D504 wave 3a H3 ember atmosphere particles, up to 2.2 s flight",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: fires on streaks",
+      "region": "edge",
+      "priority": 30,
+      "onOverlap": "drop",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: rising canvas ember particles; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-lock-victory": {
+      "kind": "effect",
+      "durationMs": 2200, "durationSource": "D493: D504 wave 3a H4/H5 lock-on brackets and victory gold sweep, up to 1800 ms hold plus 340 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D504: lock-on on kill, victory gold on win",
+      "region": "edge",
+      "priority": 44,
+      "onOverlap": "drop",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: full-frame corner brackets and victory light sweep; refused at brake level 2",
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     }

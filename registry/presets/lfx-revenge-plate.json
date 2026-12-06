@@ -1,0 +1,31 @@
+{
+  "id": "lfx-revenge-plate",
+  "version": "0.1.0",
+  "function": "revenge-plate",
+  "functionVersion": "^0.1.0",
+  "name": "Revenge plate",
+  "params": {
+    "showMs": 1700,
+    "caption": "PAYBACK"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slam",
+    "intensity": "high",
+    "mood": "aggressive",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-kill-slam",
+    "lfx-medal-mirror",
+    "lfx-death-scrim"
+  ]
+}

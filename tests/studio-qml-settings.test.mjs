@@ -149,7 +149,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(s.settings.page, 'Game effects');
     for (const n of ['livefxCard', 'livefxFxCard', 'livefxLookCard', 'livefxAdd']) assert.equal(node(p, n)?.visible, true, n);
     const ids = DEFS.filter((d) => d.id === 'live-fx' || d.id.startsWith('live-fx-')).map((d) => d.id);
-    assert.equal(ids.length, 11);
+    assert.equal(ids.length, 28);
     for (const id of ids) {
       assert.equal(DEFS.find((d) => d.id === id).page, 'livefx', id);
       assert.equal(node(p, `feature:${id}`)?.visible, true, `${id}: its switch is on the Game effects page`);

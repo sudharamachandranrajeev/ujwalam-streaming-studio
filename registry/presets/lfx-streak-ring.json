@@ -1,0 +1,31 @@
+{
+  "id": "lfx-streak-ring",
+  "version": "0.1.0",
+  "function": "streak-ring",
+  "functionVersion": "^0.1.0",
+  "name": "Streak ring badge",
+  "params": {
+    "showMs": 1800,
+    "caption": "STREAK"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-flame-meter",
+    "lfx-stats-chip",
+    "lfx-medal-mirror"
+  ]
+}

@@ -3,7 +3,7 @@
 // rule, the saves.jsonl reader, the director (moments, looks, the guards' queue, hype meter, voice word), the replay
 // file route, the Live FX layers and the page's safety rules (safe DOM, no CDN, entrance and exit times).
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,13 +54,13 @@ describe('config and registry', () => {
     assert.throws(() => validateLiveFxConfig({ ...bundle.config, saves: { pollMs: 1, waitMs: 4000 } }), /pollMs/);
   });
 
-  test('switches: every live-fx flag is a Settings feature on the Game effects page, ON (onBy D493) except the per-moment look', () => {
+  test('switches: every live-fx flag is a Settings feature on the Game effects page, ON (onBy D493/D504) except the per-moment look', () => {
     const ids = FLAGS.filter((f) => f.id === 'live-fx' || f.id.startsWith('live-fx-'));
-    assert.equal(ids.length, 11);
+    assert.equal(ids.length, 28);
     for (const f of ids) {
       assert.equal(f.page, 'livefx'); assert.equal(f.setting, true);
       assert.equal(f.default, f.id !== 'live-fx-look-per-moment', f.id);
-      if (f.default) assert.equal(f.onBy, 'D493');
+      if (f.default) assert.ok(['D493', 'D504'].includes(f.onBy), `${f.id} onBy ${f.onBy}`);
     }
   });
 
@@ -86,15 +86,23 @@ describe('config and registry', () => {
     assert.equal(cfg.effects['lfx-fountain'].onOverlap, 'drop');
   });
 
-  test('stream brake (D494): at level 2 the heavy live effects are refused; the voice word (plain letters) still plays', () => {
+  test('stream brake (D494): at level 2 the heavy live effects are refused; light DOM effects still play', () => {
     const cfg = loadGuardConfig(path.join(REPO, 'data', 'effects', 'guards.json'));
     const heavy = Object.keys(cfg.effects).filter((id) => id.startsWith('lfx-') && cfg.effects[id].heavy === true).sort();
-    assert.deepEqual(heavy, ['lfx-arcs', 'lfx-fountain', 'lfx-hype-level', 'lfx-replay', 'lfx-takeover']);
+    assert.deepEqual(heavy, [
+      'lfx-arcs', 'lfx-death-scrim', 'lfx-ember-atmo', 'lfx-fountain', 'lfx-heat-glow',
+      'lfx-hype-level', 'lfx-lock-victory', 'lfx-match-wipe', 'lfx-reactive-border',
+      'lfx-replay', 'lfx-spark-hit', 'lfx-takeover',
+    ]);
     for (const id of heavy) assert.match(cfg.effects[id].heavySource, /^D494 brake: /, id);
-    const g = createEffectGuards({ config: cfg, now: () => 0 });
+    let nowMs = 0;
+    const g = createEffectGuards({ config: cfg, now: () => nowMs });
     g.setBrake({ level: 2 });
     for (const id of heavy) assert.equal(g.gate({ name: id, source: 'test' }).reason, 'brake', id);
-    assert.equal(g.gate({ name: 'lfx-voice', source: 'test' }).allow, true);
+    for (const light of ['lfx-voice', 'lfx-kill-slam', 'lfx-stats-chip', 'lfx-mvp-crown']) {
+      assert.equal(g.gate({ name: light, source: 'test' }).allow, true, light);
+      nowMs += 5000;
+    }
     g.setBrake({ level: 0 });
     g.stop();
   });
@@ -205,17 +213,18 @@ describe('director', () => {
     const f = path.join(d, 'replay-H-20261206-200000.mkv'); writeFileSync(f, 'video');
     const r = rig({ replayDir: d });
     const g = (event, label, seq) => ({ event, detector: event === 'kill' ? 'M5' : 'M3', label: label ?? null, status: 'unverified', mode: null, tier: null, atMs: r.now(), seq });
+    const w1 = (xs) => xs.filter((e) => ['fountain', 'arcs', 'takeover', 'replay'].includes(e));
     assert.equal(r.fx.onGame(g('kill', null, 1)), true);
-    assert.equal(r.out.at(-1).effect, 'hype-state', 'a kill fills the meter');
+    assert.ok(r.out.some((x) => x.effect === 'hype-state'), 'a kill fills the meter');
     const r1 = r.fx.onGame(g('medal', 'Double Kill', 2));
     assert.equal(r1, 'shown');
-    assert.equal(effects(r.out).length, 1);
-    assert.ok(['fountain', 'arcs'].includes(effects(r.out)[0]), 'a small medal: one burst');
+    assert.equal(w1(effects(r.out)).length, 1);
+    assert.ok(['fountain', 'arcs'].includes(w1(effects(r.out))[0]), 'a small medal: one burst');
     r.advance(2000);
     assert.equal(r.fx.onGame(g('medal', 'Triple Kill', 3)), 'none', 'the same chain: no second burst');
     r.advance(2000);
     assert.equal(r.fx.onGame(g('medal', 'Fury Kill', 4)), 'shown');
-    assert.deepEqual(effects(r.out).slice(1), ['takeover'], 'the chain grew big: the takeover, once');
+    assert.deepEqual(w1(effects(r.out)).slice(1), ['takeover'], 'the chain grew big: the takeover, once');
     assert.equal(r.out.find((x) => x.effect === 'takeover').word, 'FURY');
     r.advance(2000);
     assert.equal(r.fx.onGame(g('medal', 'Mega Kill', 5)), 'none', 'one takeover per chain');
@@ -226,20 +235,154 @@ describe('director', () => {
     r.fx.onHype('kill');
     r.rows.push({ at: r.iso(100), labels: ['Fury Kill', 'Mega Kill'], files: [{ canvas: 'H', path: f }] });
     r.advance(300);
-    assert.deepEqual(effects(r.out).slice(2), ['replay'], 'the save adds only its replay');
+    assert.deepEqual(w1(effects(r.out)).slice(2), ['replay'], 'the save adds only its replay');
     assert.ok(r.fx.hype().value <= hype, 'the kills were already counted');
     assert.equal(r.fx.stats().replayOnly, 1);
     // a new chain after chainMs: a moment again; without game events the save plays the whole moment (fallback)
     r.advance(bundle.config.game.coverMs + 1000);
     assert.equal(r.fx.onGame(g('medal', 'Double Kill', 6)), 'shown');
     r.advance(bundle.config.game.coverMs + 1000);
-    const n = effects(r.out).length;
+    const n = w1(effects(r.out)).length;
     r.fx.onHype('kill');
     r.rows.push({ at: r.iso(100), labels: ['Frenzy Kill'], files: [] });
     r.advance(300);
-    assert.deepEqual(effects(r.out).slice(n), ['takeover'], 'fallback: the save plays the moment');
+    assert.deepEqual(w1(effects(r.out)).slice(n), ['takeover'], 'fallback: the save plays the moment');
     assert.equal(r.fx.onGame({ event: 'medal' }), false, 'no label');
     assert.equal(r.fx.onGame(null), false);
+  });
+
+  test('D504 wave 3a: kill, streak milestones, multikill, medal mirror, death + chat F, revenge, win/loss, mvp and session reset', () => {
+    const cam = { h: [[0.01, 0.56, 0.2, 0.35]], v: [[0.4, 0.01, 0.48, 0.23]] };
+    const r = rig({ camera: () => cam });
+    const ev = (event, extra = {}) => ({ event, detector: 'M5', status: 'unverified', atMs: r.now(), seq: 1, ...extra });
+
+    // 3 kills -> kill-slam, spark-hit, flame-meter, stats-chip, reactive-border, lock-victory, ember-atmo (streak>=2), streak-ring (3), heat-glow (streak>=3)
+    r.fx.onGame(ev('kill'));
+    assert.ok(effects(r.out).includes('kill-slam'));
+    assert.ok(effects(r.out).includes('spark-hit'));
+    assert.ok(effects(r.out).includes('flame-meter'));
+    assert.ok(effects(r.out).includes('stats-chip'));
+    assert.ok(effects(r.out).includes('reactive-border'));
+    assert.ok(effects(r.out).includes('lock-victory'));
+    assert.equal(r.fx.session().kills, 1);
+    assert.equal(r.fx.session().streak, 1);
+
+    r.out.length = 0;
+    r.fx.onGame(ev('kill'));
+    assert.ok(effects(r.out).includes('ember-atmo'), 'ember-atmo starts at streak 2');
+
+    r.out.length = 0;
+    r.fx.onGame(ev('kill'));
+    assert.ok(effects(r.out).includes('streak-ring'), 'streak-ring fires on milestone 3');
+    assert.ok(effects(r.out).includes('heat-glow'), 'heat-glow fires at streak 3');
+    assert.equal(r.fx.session().bestStreak, 3);
+
+    // multikill
+    r.out.length = 0;
+    r.fx.onGame(ev('multikill', { tier: 3, label: 'Triple Kill' }));
+    const mk = r.out.find((x) => x.effect === 'kill-slam');
+    assert.equal(mk.word, 'TRIPLE KILL');
+    assert.equal(mk.points, 300);
+
+    // small medal -> medal-mirror
+    r.out.length = 0;
+    r.fx.onGame(ev('medal', { detector: 'M3', label: 'Headshot' }));
+    assert.equal(r.out.find((x) => x.effect === 'medal-mirror')?.medal, 'HEADSHOT');
+
+    // death -> death-scrim, flame-meter shatter, heat-glow off, death-counter, stats-chip, reactive-border death
+    r.out.length = 0;
+    r.fx.onGame(ev('death', { detector: 'N1' }));
+    assert.ok(effects(r.out).includes('death-scrim'));
+    assert.equal(r.out.find((x) => x.effect === 'flame-meter')?.shatter, true);
+    assert.equal(r.out.find((x) => x.effect === 'heat-glow')?.off, true);
+    assert.equal(r.out.find((x) => x.effect === 'death-counter')?.deaths, 1);
+    assert.equal(r.out.find((x) => x.effect === 'reactive-border')?.state, 'death');
+    assert.equal(r.fx.session().streak, 0);
+    assert.equal(r.fx.session().deaths, 1);
+
+    // chat "F" reaction within window after death (and non-F ignored; expired window ignored)
+    r.out.length = 0;
+    r.fx.onEvent({ kind: 'chat.message', text: 'F' });
+    r.fx.onEvent({ kind: 'chat.message', text: 'fff' });
+    r.fx.onEvent({ kind: 'chat.message', text: 'nice try' });
+    const fs = r.out.filter((x) => x.effect === 'death-f');
+    assert.equal(fs.length, 2);
+    assert.equal(fs[1].fCount, 2);
+    r.advance(bundle.config.game.deathFWindowMs + 100);
+    r.out.length = 0;
+    r.fx.onEvent({ kind: 'chat.message', text: 'F' });
+    assert.equal(r.out.filter((x) => x.effect === 'death-f').length, 0, 'window expired');
+
+    // revenge event
+    r.out.length = 0;
+    r.fx.onGame(ev('revenge', { detector: 'M3', label: 'Revenge' }));
+    assert.equal(r.out.find((x) => x.effect === 'revenge-plate')?.label, 'REVENGE');
+
+    // win -> match-wipe, match-summary, win-ribbon, lock-victory victory mode
+    r.out.length = 0;
+    r.fx.onGame(ev('win', { detector: 'W1' }));
+    assert.equal(r.out.find((x) => x.effect === 'match-wipe')?.word, 'VICTORY');
+    const sum = r.out.find((x) => x.effect === 'match-summary');
+    assert.equal(sum.kills, 3);
+    assert.equal(sum.deaths, 1);
+    assert.equal(sum.wins, 1);
+    assert.deepEqual(r.out.find((x) => x.effect === 'win-ribbon')?.results, ['W']);
+    assert.equal(r.out.find((x) => x.effect === 'lock-victory')?.mode, 'victory');
+
+    // loss -> match-wipe DEFEAT, no victory lock-victory
+    r.out.length = 0;
+    r.fx.onGame(ev('loss', { detector: 'W1' }));
+    assert.equal(r.out.find((x) => x.effect === 'match-wipe')?.word, 'DEFEAT');
+    assert.equal(r.out.find((x) => x.effect === 'lock-victory'), undefined);
+    assert.deepEqual(r.out.find((x) => x.effect === 'win-ribbon')?.results, ['W', 'L']);
+
+    // mvp -> mvp-crown with camera rect
+    r.out.length = 0;
+    r.fx.onGame(ev('mvp', { detector: 'M1' }));
+    assert.deepEqual(r.out.find((x) => x.effect === 'mvp-crown')?.camera, cam);
+
+    // onLiveState resets session stats
+    r.fx.onLiveState(true);
+    assert.deepEqual(r.fx.session(), {
+      kills: 0, deaths: 0, wins: 0, losses: 0, streak: 0, bestStreak: 0,
+      matchKills: 0, matchDeaths: 0, matchBestStreak: 0, results: [], lastDeathAt: -Infinity, fCount: 0,
+    });
+  });
+
+  test('D504 wave 3a guards: match-summary queues behind match-wipe in lfx-center; edge effects never stack', () => {
+    let t = Date.parse('2026-12-06T20:00:00Z');
+    const g = createEffectGuards({ config: GUARDS, now: () => t });
+    const out = [];
+    const fx = createLiveFx({
+      bundle,
+      flagOn: (id) => FLAGS.find((f) => f.id === id)?.default === true,
+      gate: (e) => g.gate(e),
+      publish: (f) => out.push(f),
+      now: () => t,
+      guardMs: (name) => GUARDS.effects[name]?.durationMs ?? null,
+    });
+    g.setDeliver((e) => fx.deliver(e.name));
+    fx.onGame({ event: 'win', detector: 'W1', status: 'unverified', atMs: t, seq: 1 });
+    assert.ok(out.some((x) => x.effect === 'match-wipe'), 'wipe admitted immediately');
+    assert.ok(!out.some((x) => x.effect === 'match-summary'), 'summary queued while wipe holds lfx-center');
+    // advance past match-wipe + win-ribbon, then fire edge effects on a kill: at most one edge effect is admitted
+    t += 4000;
+    out.length = 0;
+    const edgeFlags = { 'live-fx-kill-slam': false, 'live-fx-spark-hit': false, 'live-fx-flame-meter': false, 'live-fx-stats-chip': false };
+    const fx2 = createLiveFx({
+      bundle,
+      flagOn: (id) => (id in edgeFlags ? edgeFlags[id] : FLAGS.find((f) => f.id === id)?.default === true),
+      gate: (e) => g.gate(e),
+      publish: (f) => out.push(f),
+      now: () => t,
+      guardMs: (name) => GUARDS.effects[name]?.durationMs ?? null,
+    });
+    fx2.onGame({ event: 'kill', detector: 'M5', status: 'unverified', atMs: t, seq: 2 });
+    const edgeShown = out.filter((x) => ['lock-victory', 'reactive-border', 'heat-glow', 'ember-atmo'].includes(x.effect));
+    assert.equal(edgeShown.length, 1, 'edge effects never stack');
+    fx2.stop();
+    g.stop();
+    fx.stop();
   });
 
   test('stream brake (D494): at level 2 the meter sends no frames; back below 2 it shows the state again', () => {
@@ -371,7 +514,8 @@ describe('replay route', () => {
     const f = path.join(d, 'replay-H-1.mkv'); writeFileSync(f, '0123456789');
     const map = new Map([['00112233aabbccdd', f], ['ffffffffffffffff', path.join(d, 'notes.txt')]]);
     writeFileSync(path.join(d, 'notes.txt'), 'x');
-    const s = createStaticServer({ root: path.join(REPO, 'legacy'), livefxReplay: (t) => map.get(t) ?? null });
+    const staticRoot = existsSync(path.join(REPO, 'legacy')) ? path.join(REPO, 'legacy') : d;
+    const s = createStaticServer({ root: staticRoot, livefxReplay: (t) => map.get(t) ?? null });
     const port = await s.listen();
     try {
       const u = (t) => `http://127.0.0.1:${port}${REPLAY_PATH}${t}`;

@@ -5001,3 +5001,28 @@ all steps of a session shared one log; and every replay save named by a live cli
   ("not proven used by a finished clip job yet"), a recording kept for labelling, a recording still waiting to be
   clipped (pending marker; unreadable = all). Saves no row names keep the old rule (the keep days).
 - Fail closed throughout: unknown, unreadable or unmatched = kept.
+
+## D504 — Gameplay Live FX Wave 3a: overlay-driven kill, streak, death, match and frame effects (2026-12-06)
+
+Plan: `docs/plan/2026-12-06-gameplay-live-fx-plan.md` (Wave 3, overlay-driven effects on top of D493 Wave 1 and D494
+live gameplay events). Evidence: `docs/evidence/2026-12-06-live-fx-wave3a.md`.
+
+- **17 new overlay-driven effects**, each registered as a core function (`registry/functions/*.json`) + preset with
+  `similar` tags (`registry/presets/lfx-*.json`) + guard entry (`data/effects/guards.json`, 7 new camera-clear regions)
+  + wiring (`data/effects/live-fx.json`) + Settings toggle (`data/flags.json`, `page: "livefx"`, `setting: true`,
+  `default: true`, `onBy: "D504"`, shown in `app/studio/qml/SettingsGameFx.qml`):
+  - **Kills (A):** `A1` `kill-slam`, `A4` `spark-hit`, `A5` `medal-mirror`.
+  - **Streaks (B):** `B1` `flame-meter` (builds on kills, shatters on death), `B3` `streak-ring` (milestones 3/5/7/10/15/20/25/30),
+    `B4` `heat-glow`, `B5` `stats-chip` (session K/D/best tracked in `livefx.mjs`, reset on `onLiveState`).
+  - **Deaths (C):** `C1` `death-scrim`, `C3` `revenge-plate`, `C5` `death-counter` + chat `"F"` glyph reaction (boolean
+    match `/^\s*f+\s*$/i` within 12 s after death; zero chat text stored, logged or sent).
+  - **Match (D):** `D2` `match-wipe`, `D3` `match-summary` (queues behind wipe in `lfx-center`), `D4` `mvp-crown`
+    (positioned from `opts.camera()` rect when available, safe fallback otherwise), `D5` `win-ribbon`.
+  - **Frames (H):** `H1` `reactive-border`, `H3` `ember-atmo`, `H4/H5` `lock-victory`.
+- **Overlay safety & stream brake:** plain `<script>` IIFE, safe DOM (`textContent` / `createElement` only), CSS token
+  variables only, entrances ≤ 600 ms, exits ≤ 380 ms, flash guard ≤ 3/s. Heavy effects (`spark-hit`, `heat-glow`,
+  `death-scrim`, `match-wipe`, `reactive-border`, `ember-atmo`, `lock-victory`) are refused at stream brake level 2 in
+  both `guards.mjs` and `livefx.js`.
+- **Deferred:** host-native camera/game shader/transform effects (`E1`, `E2+E3`, `F1`, `F2`) stay for Wave 3b; chat
+  games (`G1`/`G4`/`G5`) for Wave 4; clutch mode (`C4`) for Wave 5.
+- **UNVERIFIED:** all 17 effects on a real stream (detectors remain `unverified` in data).

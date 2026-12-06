@@ -1,0 +1,31 @@
+{
+  "id": "lfx-mvp-crown",
+  "version": "0.1.0",
+  "function": "mvp-crown",
+  "functionVersion": "^0.1.0",
+  "name": "MVP crown",
+  "params": {
+    "showMs": 2800,
+    "label": "MVP"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-match-wipe",
+    "lfx-streak-ring",
+    "lfx-lock-victory"
+  ]
+}

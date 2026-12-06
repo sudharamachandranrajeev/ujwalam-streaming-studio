@@ -115,6 +115,91 @@ Column {
             text: "Edge arcs"
             hint: "Electric arcs crawl along the edges of the screen for under a second. No flash."
         }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-kill-slam"
+            text: "Kill slam"
+            hint: "An angled broadcast plate slams in with your kill tier and points on own kills and multi-kills."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-spark-hit"
+            text: "Spark hitmarker"
+            hint: "A brief crosshair hitmarker, spark burst and floating points on each own kill."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-medal-mirror"
+            text: "Medal mirror"
+            hint: "Mirrors in-game medals in bold layered type in your current look."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-flame-meter"
+            text: "Flame meter"
+            hint: "A streak bar builds with each consecutive kill and shatters when you go down."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-streak-ring"
+            text: "Streak ring badge"
+            hint: "A circular milestone badge pops at 3, 5, 7, 10 and higher killstreaks."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-heat-glow"
+            text: "Heat glow edge"
+            hint: "A soft warm glow builds along the screen edges as your streak grows."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-stats-chip"
+            text: "Session stats chip"
+            hint: "A compact chip updates with live session kills, deaths, K/D and best streak."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-death-scrim"
+            text: "Death scrim + ELIMINATED"
+            hint: "A brief grey wash and ELIMINATED stamp appear when you are eliminated."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-revenge-plate"
+            text: "Revenge plate"
+            hint: "A high-contrast payback plate slams in when you score a revenge kill."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-death-counter"
+            text: "Death counter + chat F"
+            hint: "Counts session deaths and floats F glyphs when viewers type F right after a death."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-match-wipe"
+            text: "Victory / defeat wipe"
+            hint: "A full-width VICTORY or DEFEAT broadcast wipe plays at match end."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-match-summary"
+            text: "Post-match summary card"
+            hint: "Shows match kills, deaths, best streak and session W-L right after the match wipe."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-mvp-crown"
+            text: "MVP crown"
+            hint: "Places a glowing MVP crown badge by your camera when MVP is detected."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-win-ribbon"
+            text: "Win / loss ribbon"
+            hint: "Displays your session W-L tally and recent match dots."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-reactive-border"
+            text: "Reactive border"
+            hint: "A running frame border pulses with your kills, deaths and victories."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-ember-atmo"
+            text: "Ember atmosphere"
+            hint: "Warm glowing embers rise along the screen edges during streaks."
+        }
+        FeatureSwitch {
+            box: gfx.box; fid: "live-fx-lock-victory"
+            text: "Lock-on + victory gold"
+            hint: "Corner lock-on brackets snap in on kills and a gold sweep lights the frame on victory."
+        }
     }
 
     UCard {

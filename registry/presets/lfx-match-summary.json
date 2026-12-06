@@ -1,0 +1,31 @@
+{
+  "id": "lfx-match-summary",
+  "version": "0.1.0",
+  "function": "match-summary",
+  "functionVersion": "^0.1.0",
+  "name": "Post-match summary card",
+  "params": {
+    "showMs": 4400,
+    "title": "MATCH SUMMARY"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-match-wipe",
+    "lfx-stats-chip",
+    "lfx-win-ribbon"
+  ]
+}

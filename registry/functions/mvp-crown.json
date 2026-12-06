@@ -1,0 +1,47 @@
+{
+  "id": "mvp-crown",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "MVP crown",
+  "description": "D4. Glowing MVP crown badge positioned above the live camera box (with safe fallback when no camera rect is present). Drawn by ujwalam-live-fx via services/overlay-server/livefx.mjs after the shared effect guards admit it. Colours are the look token roles (live-fx-look). D504, gameplay live-fx plan 2026-12-06 wave 3a.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "showMs": {
+          "type": "integer",
+          "minimum": 1500,
+          "maximum": 5000
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 16
+        }
+      }
+    },
+    "defaults": {
+      "showMs": 2800,
+      "label": "MVP"
+    },
+    "safeRanges": {
+      "showMs": [
+        1500,
+        5000
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 3200,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

@@ -36,7 +36,14 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 export const DEFAULT_LIVEFX_FILE = path.join(REPO, 'data', 'effects', 'live-fx.json');
 export const DEFAULT_REGISTRY = path.join(REPO, 'registry');
 export const DEFAULT_RANKING_FILE = path.join(REPO, 'data', 'clip', 'ranking.json');
-export const LIVEFX_KEYS = Object.freeze(['takeover', 'replay', 'voice', 'hype', 'fountain', 'arcs']);
+export const LIVEFX_KEYS = Object.freeze([
+  'takeover', 'replay', 'voice', 'hype', 'fountain', 'arcs',
+  'kill-slam', 'spark-hit', 'medal-mirror',
+  'flame-meter', 'streak-ring', 'heat-glow', 'stats-chip',
+  'death-scrim', 'revenge-plate', 'death-counter',
+  'match-wipe', 'match-summary', 'mvp-crown', 'win-ribbon',
+  'reactive-border', 'ember-atmo', 'lock-victory',
+]);
 export const PALETTE_ROLES = Object.freeze(['a', 'b', 'c', 'deep', 'hot', 'arc', 'text']);
 export const REPLAY_PATH = '/_ujwalam/livefx-replay/';
 export const REPLAY_TOKEN = /^[a-f0-9]{16}$/;
@@ -69,6 +76,8 @@ export function validateLiveFxConfig(c) {
   if (!(c.hypeStateMs >= 50 && c.hypeStateMs <= 5000)) bad('hypeStateMs 50..5000');
   if (isObj(c.replayFile) && !(Number.isInteger(c.replayFile.tokenMs) && c.replayFile.tokenMs >= 5000 && c.replayFile.tokenMs <= 600_000)) bad('replayFile.tokenMs 5000..600000');
   if (!isObj(c.game) || !(c.game.chainMs >= 1000 && c.game.chainMs <= 120_000) || !(c.game.coverMs >= c.game.chainMs && c.game.coverMs <= 300_000)) bad('game.chainMs 1000..120000 and coverMs chainMs..300000');
+  if (isObj(c.game) && c.game.deathFWindowMs !== undefined && !(c.game.deathFWindowMs >= 1000 && c.game.deathFWindowMs <= 60_000)) bad('game.deathFWindowMs 1000..60000');
+  if (isObj(c.game) && c.game.streakMilestones !== undefined && (!Array.isArray(c.game.streakMilestones) || !c.game.streakMilestones.every((n) => Number.isInteger(n) && n >= 2 && n <= 100))) bad('game.streakMilestones ints 2..100');
   if (errs.length) throw new RangeError(`live-fx: ${errs.join('; ')}`);
   return c;
 }
@@ -228,6 +237,22 @@ export function createLiveFx(opts) {
   let stopped = false;
   let brake = 0;                  // D494 stream brake level
   const game = { lastKillAt: -Infinity, lastMomentAt: -Infinity, chainAt: -Infinity, chain: null };
+  const session = {
+    kills: 0, deaths: 0, wins: 0, losses: 0,
+    streak: 0, bestStreak: 0,
+    matchKills: 0, matchDeaths: 0, matchBestStreak: 0,
+    results: [], lastDeathAt: -Infinity, fCount: 0,
+  };
+  const milestones = new Set(config.game.streakMilestones ?? [3, 5, 7, 10, 15, 20, 25, 30]);
+  const cleanWord = (raw, fallback) => {
+    const w = typeof raw === 'string' ? raw.toUpperCase().replace(/[^A-Z0-9 '-]/g, '').trim().slice(0, 24) : '';
+    return WORD.test(w) ? w : fallback;
+  };
+  const sessionPayload = () => ({
+    kills: session.kills, deaths: session.deaths, wins: session.wins, losses: session.losses,
+    streak: session.streak, bestStreak: session.bestStreak,
+  });
+  const cameraBox = () => { try { return opts.camera?.() ?? null; } catch { return null; } };
   // the newest row already there at start is old: only rows after it are moments
   for (const r of readRows(opts.dataDir)) if (r.at > lastRowAt) lastRowAt = r.at;
 
@@ -317,8 +342,7 @@ export function createLiveFx(opts) {
   const ok = (r) => r === 'shown' || r === 'queued';
   function playTakeover(big, lk) {
     stats.big++;
-    let camera = null;
-    try { camera = opts.camera?.() ?? null; } catch { camera = null; }
+    const camera = cameraBox();
     return cue('takeover', { word: big.word, caption: params('takeover').caption, ...(camera ? { camera } : {}) }, lk);
   }
   function playBurst(lk) {
@@ -382,13 +406,102 @@ export function createLiveFx(opts) {
       wait();
       return true;
     },
-    /** D494: a live gameplay event (the bridge's checked 'game' frame data). A kill fills the hype meter; a medal plays
-     *  the chain's moment at once: the takeover for a big medal (once per chain, also when a smaller medal of the same
-     *  chain already got its burst), else one burst (once per chain). Other events are for later waves. */
+    /** D494 + D504 wave 3a: live gameplay events (the bridge's checked 'game' frame data).
+     *  Handles kill, multikill, medal, death, revenge, win, loss, mvp and tracks session stats. */
     onGame(d) {
       if (stopped || !master() || !isObj(d) || typeof d.event !== 'string') return false;
       const t = now();
-      if (d.event === 'kill') { game.lastKillAt = t; hypeAdd(params('hype').killAdd, true); return true; }
+      if (d.event === 'kill') {
+        game.lastKillAt = t;
+        session.kills++;
+        session.matchKills++;
+        session.streak++;
+        if (session.streak > session.bestStreak) session.bestStreak = session.streak;
+        if (session.streak > session.matchBestStreak) session.matchBestStreak = session.streak;
+        hypeAdd(params('hype').killAdd, true);
+        const lk = currentLook();
+        if (fxOn('kill-slam')) cue('kill-slam', { word: cleanWord(d.label, 'ELIMINATION'), streak: session.streak, points: 100 }, lk);
+        if (fxOn('spark-hit')) cue('spark-hit', { points: 100 }, lk);
+        if (fxOn('flame-meter')) cue('flame-meter', { streak: session.streak, shatter: false }, lk);
+        if (fxOn('streak-ring') && milestones.has(session.streak)) cue('streak-ring', { streak: session.streak }, lk);
+        if (fxOn('heat-glow') && session.streak >= (params('heat-glow').minStreak ?? 3)) cue('heat-glow', { streak: session.streak, level: Math.min(1, session.streak / 10) }, lk);
+        if (fxOn('stats-chip')) cue('stats-chip', sessionPayload(), lk);
+        if (fxOn('reactive-border')) cue('reactive-border', { state: 'kill' }, lk);
+        if (fxOn('ember-atmo') && session.streak >= (params('ember-atmo').minStreak ?? 2)) cue('ember-atmo', { streak: session.streak, intensity: Math.min(1, session.streak / 10) }, lk);
+        if (fxOn('lock-victory')) cue('lock-victory', { mode: 'lock' }, lk);
+        stats.game++;
+        return true;
+      }
+      if (d.event === 'multikill') {
+        game.lastKillAt = t;
+        const tier = Number.isInteger(d.tier) && d.tier >= 2 ? d.tier : 2;
+        hypeAdd(params('hype').killAdd, true);
+        const lk = look();
+        if (fxOn('kill-slam')) cue('kill-slam', { word: cleanWord(d.label, `${tier}X MULTI KILL`), tier, streak: session.streak, points: tier * 100 }, lk);
+        if (fxOn('spark-hit')) cue('spark-hit', { points: tier * 100 }, lk);
+        if (fxOn('reactive-border')) cue('reactive-border', { state: 'kill' }, lk);
+        stats.game++;
+        return true;
+      }
+      if (d.event === 'death') {
+        const hadStreak = session.streak;
+        session.deaths++;
+        session.matchDeaths++;
+        session.streak = 0;
+        session.lastDeathAt = t;
+        session.fCount = 0;
+        const lk = currentLook();
+        if (fxOn('death-scrim')) cue('death-scrim', { word: params('death-scrim').word || 'ELIMINATED' }, lk);
+        if (fxOn('flame-meter') && hadStreak > 0) cue('flame-meter', { streak: 0, prevStreak: hadStreak, shatter: true }, lk);
+        if (fxOn('heat-glow') && hadStreak > 0 && brake < 2) send({ effect: 'heat-glow', off: true });
+        if (fxOn('death-counter')) cue('death-counter', { deaths: session.deaths, fCount: 0 }, lk);
+        if (fxOn('stats-chip')) cue('stats-chip', sessionPayload(), lk);
+        if (fxOn('reactive-border')) cue('reactive-border', { state: 'death' }, lk);
+        stats.game++;
+        return true;
+      }
+      if (d.event === 'revenge') {
+        const lk = look();
+        let r = 'none';
+        if (fxOn('revenge-plate')) r = cue('revenge-plate', { label: cleanWord(d.label, 'REVENGE') }, lk);
+        stats.game++;
+        return ok(r) ? r : true;
+      }
+      if (d.event === 'win' || d.event === 'loss') {
+        const won = d.event === 'win';
+        if (won) session.wins++; else session.losses++;
+        session.results.push(won ? 'W' : 'L');
+        if (session.results.length > 10) session.results.shift();
+        const lk = look();
+        const matchSnap = {
+          outcome: won ? 'win' : 'loss',
+          kills: session.matchKills,
+          deaths: session.matchDeaths,
+          bestStreak: session.matchBestStreak,
+          wins: session.wins,
+          losses: session.losses,
+        };
+        if (fxOn('match-wipe')) cue('match-wipe', { outcome: won ? 'win' : 'loss', word: won ? 'VICTORY' : 'DEFEAT' }, lk);
+        if (fxOn('match-summary')) cue('match-summary', matchSnap, lk);
+        if (fxOn('win-ribbon')) cue('win-ribbon', { wins: session.wins, losses: session.losses, results: session.results.slice() }, lk);
+        if (fxOn('stats-chip')) cue('stats-chip', sessionPayload(), lk);
+        if (won && fxOn('lock-victory')) cue('lock-victory', { mode: 'victory' }, lk);
+        if (fxOn('reactive-border')) cue('reactive-border', { state: won ? 'win' : 'death' }, lk);
+        session.matchKills = 0;
+        session.matchDeaths = 0;
+        session.matchBestStreak = 0;
+        session.streak = 0;
+        stats.game++;
+        return true;
+      }
+      if (d.event === 'mvp') {
+        const lk = look();
+        const camera = cameraBox();
+        let r = 'none';
+        if (fxOn('mvp-crown')) r = cue('mvp-crown', { ...(camera ? { camera } : {}) }, lk);
+        stats.game++;
+        return ok(r) ? r : true;
+      }
       if (d.event !== 'medal' || typeof d.label !== 'string') return false;
       if (!game.chain || t - game.chainAt > config.game.chainMs) game.chain = { look: look(), takeover: false, burst: false };
       game.chainAt = t;
@@ -397,6 +510,8 @@ export function createLiveFx(opts) {
       let r = 'none';
       if (big && !c.takeover) { stats.moments++; r = playTakeover(big, c.look); if (ok(r)) c.takeover = true; }
       if (!ok(r) && !c.burst && !c.takeover) { stats.moments++; r = playBurst(c.look); if (ok(r)) c.burst = true; }
+      if (/revenge/i.test(d.label) && fxOn('revenge-plate')) cue('revenge-plate', { label: cleanWord(d.label, 'REVENGE') }, c.look);
+      else if (!big && fxOn('medal-mirror')) cue('medal-mirror', { medal: cleanWord(d.label, 'MEDAL') }, c.look);
       if (ok(r)) game.lastMomentAt = t;
       stats.game++;
       return r;
@@ -414,17 +529,34 @@ export function createLiveFx(opts) {
       if (stopped || !fxOn('voice') || !WORD.test(word)) return false;
       return cue('voice', { word }, look());
     },
-    onChat() { if (!stopped) hypeAdd(params('hype').chatAdd); },
+    onChat(ev) {
+      if (stopped) return;
+      hypeAdd(params('hype').chatAdd);
+      // C5: count chat "F" messages briefly after death (boolean match only; chat text is never stored or sent)
+      if (master() && brake < 2 && fxOn('death-counter') && ev && typeof ev.text === 'string' &&
+          now() - session.lastDeathAt <= (config.game.deathFWindowMs ?? 12000) && /^\s*f+\s*$/i.test(ev.text)) {
+        session.fCount++;
+        send({ effect: 'death-f', deaths: session.deaths, fCount: session.fCount, look: currentLook() });
+      }
+    },
     onLiveState(live) {
       if (typeof live !== 'boolean') return;
       streamLook = null; lastLook = null; // a new stream gets its own look
       hp.v = 0; hp.level = 1;
+      session.kills = 0; session.deaths = 0; session.wins = 0; session.losses = 0;
+      session.streak = 0; session.bestStreak = 0;
+      session.matchKills = 0; session.matchDeaths = 0; session.matchBestStreak = 0;
+      session.results = []; session.lastDeathAt = -Infinity; session.fCount = 0;
       hypeState(true);
+      if (brake < 2) {
+        send({ effect: 'stats-chip', off: true });
+        send({ effect: 'heat-glow', off: true });
+      }
     },
     /** Event-core bus handler (chat., voice., system.livestate). Never throws. */
     onEvent(ev) {
       try {
-        if (ev?.kind === 'chat.message') this.onChat();
+        if (ev?.kind === 'chat.message') this.onChat(ev);
         else if (ev?.kind === 'voice.callout') this.onVoice(ev.word);
         else if (ev?.kind === 'system.livestate') this.onLiveState(ev.live);
       } catch { /* a bad event never stops the feed */ }
@@ -446,6 +578,7 @@ export function createLiveFx(opts) {
       try { return statSync(r.file).isFile() ? r.file : null; } catch { return null; }
     },
     hype: () => ({ value: hp.v, level: hp.level }),
+    session: () => structuredClone(session),
     stats: () => structuredClone(stats),
     stop() { stopped = true; for (const t of timers) clearTimer(t); timers.clear(); replays.clear(); pending.clear(); },
   };

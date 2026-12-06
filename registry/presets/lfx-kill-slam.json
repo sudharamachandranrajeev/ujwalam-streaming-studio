@@ -1,0 +1,31 @@
+{
+  "id": "lfx-kill-slam",
+  "version": "0.1.0",
+  "function": "kill-slam",
+  "functionVersion": "^0.1.0",
+  "name": "Kill slam",
+  "params": {
+    "showMs": 1300,
+    "caption": "CONFIRMED"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-medal-mirror",
+    "lfx-takeover",
+    "lfx-spark-hit"
+  ]
+}

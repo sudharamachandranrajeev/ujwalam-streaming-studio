@@ -1,0 +1,31 @@
+{
+  "id": "lfx-reactive-border",
+  "version": "0.1.0",
+  "function": "reactive-border",
+  "functionVersion": "^0.1.0",
+  "name": "Reactive border",
+  "params": {
+    "showMs": 1100,
+    "widthPx": 4
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "low",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-edge-arcs",
+    "lfx-heat-glow",
+    "lfx-lock-victory"
+  ]
+}

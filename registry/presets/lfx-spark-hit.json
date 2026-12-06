@@ -1,0 +1,31 @@
+{
+  "id": "lfx-spark-hit",
+  "version": "0.1.0",
+  "function": "spark-hit",
+  "functionVersion": "^0.1.0",
+  "name": "Spark hitmarker",
+  "params": {
+    "sparks": 24,
+    "showMs": 550
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "burst",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-kill-slam",
+    "lfx-emote-fountain",
+    "lfx-edge-arcs"
+  ]
+}

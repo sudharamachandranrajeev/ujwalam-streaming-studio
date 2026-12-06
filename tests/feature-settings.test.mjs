@@ -37,9 +37,14 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   'mission-helmet', 'mission-compass', 'mission-feed-frame', 'mission-kill-fx', 'mission-death-fx', 'mission-chat', 'mission-keep-callsigns',
   'mission-sitrep', 'mission-sitrep-voice', // D500 SITREP lines and voice
   'mission-tone-cinematic', 'mission-tone-realistic', 'mission-tone-arcade', 'mission-palette-olive', 'mission-palette-nvg', 'mission-palette-blue',
-  // D493 live game effects (Settings > Game effects)
+  // D493 + D504 live game effects (Settings > Game effects)
   'live-fx', 'live-fx-takeover', 'live-fx-replay', 'live-fx-voice-word', 'live-fx-hype', 'live-fx-fountain', 'live-fx-arcs',
-  'live-fx-look-esports', 'live-fx-look-neon', 'live-fx-look-fire', 'live-fx-look-per-moment'];
+  'live-fx-look-esports', 'live-fx-look-neon', 'live-fx-look-fire', 'live-fx-look-per-moment',
+  'live-fx-kill-slam', 'live-fx-spark-hit', 'live-fx-medal-mirror',
+  'live-fx-flame-meter', 'live-fx-streak-ring', 'live-fx-heat-glow', 'live-fx-stats-chip',
+  'live-fx-death-scrim', 'live-fx-revenge-plate', 'live-fx-death-counter',
+  'live-fx-match-wipe', 'live-fx-match-summary', 'live-fx-mvp-crown', 'live-fx-win-ribbon',
+  'live-fx-reactive-border', 'live-fx-ember-atmo', 'live-fx-lock-victory'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {
