@@ -1,0 +1,20 @@
+{
+  "id": "mission-tone",
+  "version": "1.0.0",
+  "name": "Mission tone per stream",
+  "presets": [
+    {
+      "preset": "mission-tone-cinematic",
+      "weight": 1
+    },
+    {
+      "preset": "mission-tone-realistic",
+      "weight": 1
+    },
+    {
+      "preset": "mission-tone-arcade",
+      "weight": 1
+    }
+  ],
+  "noRepeatLastN": 1
+}

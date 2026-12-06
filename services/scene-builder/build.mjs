@@ -219,10 +219,15 @@ export function buildPackage(read, project, { rules = loadBuildRules(), bind = {
       });
     }
     if (fromRef) {
-      graphics.forEach((slot, i) => add('graphics', `graphics-${i + 1}`, slot, slot.box, () => ({
-        type: 'browser', name: `Panel ${i + 1}`, overlay: rules.panel.overlay,
-        query: query([['radius', radiusToken], ['glow', glow], ['text', slot.text], ['theme', theme]]),
-      })));
+      // a scenario's page slot (D495): one of Ujwalam's own pages with its own query, else the token message panel
+      graphics.forEach((slot, i) => add('graphics', `graphics-${i + 1}`, slot, slot.box, () => (slot.page?.over
+        ? { type: 'browser', name: `Look ${i + 1}`, overlay: slot.page.overlay, query: slot.page.query ?? '', z: rules.z.game + 1 }
+        : slot.page
+        ? { type: 'browser', name: `Backdrop ${i + 1}`, overlay: slot.page.overlay, query: slot.page.query ?? '' }
+        : {
+          type: 'browser', name: `Panel ${i + 1}`, overlay: rules.panel.overlay,
+          query: query([['radius', radiusToken], ['glow', glow], ['text', slot.text], ['theme', theme]]),
+        })));
       if (canvas === 'v') {
         for (const role of ['camera', 'chat', 'alerts', 'screen']) {
           if (roles.has(role) && !inside(best[role].box, rules.v.safeBox)) warnings.push(`v: the reference puts the ${role} outside the V safe zone (${rules.v.safe.target}); kept as drawn`);

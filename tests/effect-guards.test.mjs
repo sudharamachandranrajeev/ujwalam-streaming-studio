@@ -39,7 +39,10 @@ describe('config as data', () => {
     assert.equal(c.flash.status, 'settled');
     for (const [id, e] of Object.entries(c.effects)) {
       assert.ok(e.durationSource && e.cooldownSource, `${id} has legacy sources`);
-      assert.equal(e.status.timing, 'legacy', id);
+      // D495: the mission theme's effects are new (ported from the approved lab, no legacy twin): their timing is
+      // unverified until a real stream; every other effect copies legacy
+      assert.equal(e.status.timing, id.startsWith('mil-') ? 'unverified' : 'legacy', id);
+      if (id.startsWith('mil-')) assert.match(e.durationSource, /^D495 /, id);
     }
     assert.equal(c.budget.status, 'unverified');
   });

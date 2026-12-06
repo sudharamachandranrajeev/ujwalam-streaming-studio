@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Mission scenes (D495, lab section D): full-canvas pages for the Mission scene options.
+     Query:  id=d1..d6  canvas=h|v   fire=1 (headless test: play the scene's beat once)
+       d1 command centre (Starting soon)   d2 uplink lost (Be right back)   d3 drone feed debrief (Ending)
+       d4 ops board (Lobby)                d5 night ops (intermission)      d6 radar room (Just chatting)
+     d3 and d5 are see-through and tint the game layer of their scene. Plain script, safe DOM, no network but the
+     overlay server. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ujwalam Mission Scene</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="mission.css">
+</head>
+<body>
+<script src="engine.js"></script>
+<script src="fx-d.js"></script>
+<script src="scene.js"></script>
+</body>
+</html>

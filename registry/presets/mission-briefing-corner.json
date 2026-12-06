@@ -1,0 +1,28 @@
+{
+  "id": "mission-briefing-corner",
+  "version": "1.0.0",
+  "function": "mission-briefing",
+  "functionVersion": "^1.0.0",
+  "name": "Briefing corner card",
+  "params": {
+    "effect": "mil-briefing"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-debrief-stamp"
+  ]
+}

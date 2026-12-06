@@ -1,0 +1,29 @@
+{
+  "id": "mission-round",
+  "version": "1.0.0",
+  "function": "mission-timers",
+  "functionVersion": "^1.0.0",
+  "name": "Round plate",
+  "params": {
+    "effect": "mil-round"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-tminus",
+    "mission-exfil"
+  ]
+}

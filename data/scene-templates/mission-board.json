@@ -1,0 +1,41 @@
+{
+  "id": "mission-board",
+  "version": "1.0.0",
+  "status": "unverified",
+  "label": "Mission: ops board",
+  "description": "Lobby as a pinned ops board with tonight's record and the last intel tip from chat.",
+  "sceneName": "Mission lobby",
+  "order": 10,
+  "slots": {
+    "h": [
+      {
+        "role": "graphics",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1
+        },
+        "page": {
+          "overlay": "ujwalam-mission/scene.html",
+          "query": "id=d4&canvas=h"
+        }
+      }
+    ],
+    "v": [
+      {
+        "role": "graphics",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.7082
+        },
+        "page": {
+          "overlay": "ujwalam-mission/scene.html",
+          "query": "id=d4&canvas=v"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "id": "mission-briefing",
+  "version": "1.0.0",
+  "category": "effects",
+  "family": "mission",
+  "name": "Mission briefing card (A)",
+  "description": "D495 section A: the full mission briefing (op name decode, map lock, orders, squad from enlisted callsigns, radio, infil and APPROVED stamp) as one corner card on the Ujwalam Mission page. Fires from the studio Briefing button, the control page, Ctrl+Alt+B, or the first kill when that setting is on. The corner stays clear of the game HUD (evidence 2026-12-06-military-theme-build).",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "mil-briefing"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "effect": "mil-briefing"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--cyan",
+    "--line"
+  ],
+  "durationMs": 19000,
+  "maxConcurrent": 1,
+  "flashesPerSec": 1,
+  "budgetCost": 2,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D495"
+}

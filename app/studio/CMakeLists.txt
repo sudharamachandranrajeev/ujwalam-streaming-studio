@@ -125,6 +125,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/SettingsPosting.qml
 		qml/SettingsChat.qml
 		qml/SettingsCamera.qml
+		qml/SettingsMission.qml
 		qml/SettingsConnections.qml
 		qml/OutputDialog.qml
 		qml/SettingsDialog.qml

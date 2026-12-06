@@ -1,0 +1,29 @@
+{
+  "id": "mission-debrief-stamp",
+  "version": "1.0.0",
+  "function": "mission-debrief",
+  "functionVersion": "^1.0.0",
+  "name": "Debrief stamp and AAR",
+  "params": {
+    "effect": "mil-debrief"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "slam",
+    "intensity": "high",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-commendation",
+    "mission-briefing-corner"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "id": "mission-palette",
+  "version": "1.0.0",
+  "name": "Mission palette per stream",
+  "presets": [
+    {
+      "preset": "mission-palette-olive",
+      "weight": 1
+    },
+    {
+      "preset": "mission-palette-nvg",
+      "weight": 1
+    },
+    {
+      "preset": "mission-palette-blue",
+      "weight": 1
+    }
+  ],
+  "noRepeatLastN": 1
+}

@@ -1,0 +1,29 @@
+{
+  "id": "mission-scene-nvg",
+  "version": "1.0.0",
+  "function": "mission-scenes",
+  "functionVersion": "^1.0.0",
+  "name": "Night ops",
+  "params": {
+    "effect": "mission-nvg"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-scene-command",
+    "mission-scene-uplink"
+  ]
+}

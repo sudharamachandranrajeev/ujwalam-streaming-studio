@@ -4593,3 +4593,50 @@ Evidence: `docs/evidence/2026-12-06-live-wiring-and-brake.md`.
   heavy effects in `data/effects/guards.json`.
 - UNVERIFIED: the detectors and event names, every brake threshold, the whole path in one piece and on a
   real stream.
+
+## D495 — Military mission theme: briefing, debrief, timers, scenes, HUD frames and chat play (2026-12-06)
+
+- **User decisions 2026-12-06:** build all sections A to F of the research
+  (`docs/evidence/2026-12-06-military-mission-theme-research.md`), port the approved lab samples A1 to F5 faithfully;
+  three tones (cinematic, realistic, arcade) and three palettes (olive and amber, NVG green, blue tactical) as
+  selectable looks, one picked at random per stream with the seeded pool; the full briefing as a corner card on H and
+  V that never covers gameplay-critical HUD (minimap, kill feed, controls) or Ujwalam's info layers; no rights caveats.
+  Requested features ship ON with visible Settings switches; scenes are new options and never change existing ones.
+- **Mission state.** `services/overlay-server/mission.mjs` (stdlib only), created by the overlay server. Fed by the
+  D494 `game` events (kill, death, medal, multikill, win, loss, mvp, revenge), the D494 brake, `chat.message`,
+  `alert.redemption` and `system.livestate`. It keeps the match and session counts, the record, the operation name,
+  the roster, the op-name vote and the prediction, and serves `/_ujwalam/mission.json?canvas=h|v` to the page. Every
+  effect (`mil-*`) goes through the guarded `publishEffect`.
+- **A briefing.** `mil-briefing`: satellite lock, operation, orders, squad, radio, infil, approved stamp (about 19 s)
+  in the mission corner. Fired from the studio's Briefing button (on-air bar), the control page's Mission panel,
+  Ctrl+Alt+B, and once per match on the first own kill when the match was not briefed
+  (`mission-briefing-first-kill`). The studio and control page use host call `effect.fire`, an enum of the hand
+  effects only, refused while `mission` is off.
+- **B debrief.** On a win or loss (one result per match end: a repeat inside 20 s is the same end) `mil-debrief` plays
+  the mission stamp, then the after-action report from the match's own counts (kills, deaths, K/D, best streak, MVP,
+  the settled prediction); battle royale gets the exit status. An MVP within 30 s of a result, or a 10+ streak once per
+  match, gives the commendation medal (`mil-medal`). The service record (W/L of the session) is an always-on corner card.
+- **C timers.** Mission clock (always-on card), T-minus ring, round plate and exfil window (hand-fired).
+- **D scenes.** Six scene templates (`data/scene-templates/mission-*.json`): command centre (starting), uplink lost
+  (BRB), drone debrief (ending, over the game), ops board (lobby), night ops (over the game), radar. The template
+  schema gains a `page` slot (one of Ujwalam's own overlay pages; `over: true` puts it above the game); existing
+  templates and scenes are unchanged.
+- **E HUD frames.** Helmet-cam frame around the camera (hidden while a camera pop moves it), compass tape, tactical
+  feed frame, radio log, tango down on own kills, operator down (a tinted wash, not a recolour) on own deaths, UAV sweep.
+- **F chat.** Whitelisted commands only: `!enlist`, `!op 1|2|3`, `!yes`, `!no`, `!intel <tip>`. Chat text is untrusted:
+  exact patterns, names cleaned to 24 plain characters, tips to 80 with link-like text refused, one vote per viewer,
+  intel once a minute per viewer, safe DOM on the page (no innerHTML). Callsigns are generic words and reset each
+  stream unless `mission-keep-callsigns` is on (then kept in the data folder only).
+- **Guards.** Regions `mission-corner`, `mission-centre` and `mission-game` follow `data/overlays/mission-theme.json`
+  per canvas. Corner cards share one priority (none cuts another); the debrief cuts any running mission effect (the
+  page clears it, so nothing stacks and the debrief is never lost to the 3 s queue). `mil-down` and `mil-uav` are
+  marked `heavy` (the D494 brake refuses them at level 2). No effect draws a flash.
+- **Flags ON by default** (user decision above; Settings > Mission): `mission`, `mission-briefing`,
+  `mission-briefing-first-kill`, `mission-debrief`, `mission-clock`, `mission-record`, `mission-helmet`,
+  `mission-compass`, `mission-feed-frame`, `mission-kill-fx`, `mission-death-fx`, `mission-chat`,
+  `mission-tone-cinematic`, `mission-tone-realistic`, `mission-tone-arcade`, `mission-palette-olive`,
+  `mission-palette-nvg`, `mission-palette-blue`. `mission-keep-callsigns` is OFF by default.
+- Evidence: `docs/evidence/2026-12-06-military-theme-build.md` (placement against the CODM HUD zones, shots, tests).
+- UNVERIFIED: a real stream; the placement on real CODM frames beyond the one checked; the guard timings and regions;
+  the QML on screen; the V scene pages' safe zone on screen; the flash rates of the mission pages are measured
+  with the fx test only where the evidence says so.

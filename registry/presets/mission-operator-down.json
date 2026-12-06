@@ -1,0 +1,28 @@
+{
+  "id": "mission-operator-down",
+  "version": "1.0.0",
+  "function": "mission-hud-frames",
+  "functionVersion": "^1.0.0",
+  "name": "Operator down",
+  "params": {
+    "effect": "mil-down"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "flicker",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-tango-down"
+  ]
+}

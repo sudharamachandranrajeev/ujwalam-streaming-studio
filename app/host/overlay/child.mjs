@@ -90,7 +90,7 @@ const elementStore = createInstanceStore({ dataDir });
 const elements = { instances: cached(1000, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()),
   images: cached(1000, () => (dataDir ? listImages(dataDir) : new Set())), imagesDir: dataDir ? path.join(dataDir, IMAGES_DIR) : undefined };
 const onCamPop = (m) => out({ type: 'campop', phase: m.phase, source: String(m.source ?? '').slice(0, 48), durationMs: m.durationMs });
-const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop });
+const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop, mission: { dataDir: dataDir ?? undefined } });
 const ports = await server.start();
 if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT) { warn('bound to 8093; stopping'); await server.stop(); process.exit(70); }
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.

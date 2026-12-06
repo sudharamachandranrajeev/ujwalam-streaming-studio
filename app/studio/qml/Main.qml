@@ -523,6 +523,12 @@ ApplicationWindow {
         sequence: "F1"
         onActivated: guide.openHelp("")
     }
+    // D495: the mission briefing. Off while a text box has the focus (AltGr+B is Ctrl+Alt+B on some keyboards).
+    Shortcut {
+        sequence: "Ctrl+Alt+B"
+        enabled: !win.typing && studioStore.flags["mission"] === true
+        onActivated: studioStore.fireBriefing()
+    }
     // Workspace keys (D477): Ctrl+Alt+1/2/3. Ctrl+1..9 are the scene keys (flag scene-hotkeys), so these use Alt too.
     // Off while a text box has the focus (W1 review): on German, Polish or French keyboards AltGr is Ctrl+Alt, so AltGr+2
     // and AltGr+3 type ² and ³ (or @ and #); the key then goes to the text box instead of switching the workspace.

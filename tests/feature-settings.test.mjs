@@ -31,7 +31,11 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // D488 d: host priority while live or recording (Settings > Stream)
   'host-priority-live',
   // D494: heavy clip work after the stream unless this is on (Settings > Clips)
-  'process-clips-live'];
+  'process-clips-live',
+  // D495 military mission theme (Settings > Mission)
+  'mission', 'mission-briefing', 'mission-briefing-first-kill', 'mission-debrief', 'mission-clock', 'mission-record',
+  'mission-helmet', 'mission-compass', 'mission-feed-frame', 'mission-kill-fx', 'mission-death-fx', 'mission-chat', 'mission-keep-callsigns',
+  'mission-tone-cinematic', 'mission-tone-realistic', 'mission-tone-arcade', 'mission-palette-olive', 'mission-palette-nvg', 'mission-palette-blue'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

@@ -1,0 +1,28 @@
+{
+  "id": "mission-tango-down",
+  "version": "1.0.0",
+  "function": "mission-hud-frames",
+  "functionVersion": "^1.0.0",
+  "name": "Tango down",
+  "params": {
+    "effect": "mil-tango"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-operator-down"
+  ]
+}

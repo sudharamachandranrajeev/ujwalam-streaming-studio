@@ -1,0 +1,29 @@
+{
+  "id": "mission-scene-uplink",
+  "version": "1.0.0",
+  "function": "mission-scenes",
+  "functionVersion": "^1.0.0",
+  "name": "Uplink lost (BRB)",
+  "params": {
+    "effect": "mission-uplink"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "drift",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-scene-command",
+    "mission-scene-drone"
+  ]
+}

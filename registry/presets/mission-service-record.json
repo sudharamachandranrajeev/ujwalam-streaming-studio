@@ -1,0 +1,29 @@
+{
+  "id": "mission-service-record",
+  "version": "1.0.0",
+  "function": "mission-debrief",
+  "functionVersion": "^1.0.0",
+  "name": "Service record",
+  "params": {
+    "effect": "mil-record"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-commendation",
+    "mission-clock"
+  ]
+}

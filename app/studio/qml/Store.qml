@@ -654,6 +654,16 @@ QtObject {
             say(n ? "Clip saved: " + n + " file(s) in the replay folder." : why.indexOf("off air") === 0 ? "Clip not saved: " + why + "." : "Clip not saved: the replay buffer is not running.");
         });
     }
+    // D495: play the mission briefing (top bar button, Ctrl+Alt+B). The overlay server's guards and the mission switches
+    // decide; a refusal says why in plain words.
+    function fireBriefing() {
+        if (flags["mission"] !== true) return say("The mission theme is off: switch it on in Settings > Mission.");
+        Api.host("effect.fire", { name: "mil-briefing" }, (ok, b, err) => {
+            if (!ok) return say("Briefing not played: " + err);
+            const r = b ? b.result : null;
+            say(r && r.ok === false ? "Briefing not played now (" + String(r.reason || "refused") + ")." : "Briefing on the Mission overlay.");
+        });
+    }
     function markMoment() {
         Api.host("marker.add", { source: "api" }, (ok, b, err) => say(ok ? "Moment marked." : "Moment not marked: " + err));
     }

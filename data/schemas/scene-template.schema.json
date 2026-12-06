@@ -17,7 +17,17 @@
       "properties": {
         "role": { "enum": ["game", "camera", "chat", "alerts", "screen", "graphics"] },
         "box": { "$ref": "#/$defs/box" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 80, "description": "graphics only: the message shown on the panel (ujwalam-panel ?text=)." }
+        "text": { "type": "string", "minLength": 1, "maxLength": 80, "description": "graphics only: the message shown on the panel (ujwalam-panel ?text=)." },
+        "page": { "$ref": "#/$defs/page" }
+      }
+    },
+    "page": {
+      "type": "object", "additionalProperties": false, "required": ["overlay"],
+      "description": "graphics only (D495): one of Ujwalam's own overlay pages instead of the message panel, e.g. a Mission scene backdrop. A page slot may cover the whole canvas and sits under every other slot (over: above the game); the page keeps its own text inside the V safe zone.",
+      "properties": {
+        "overlay": { "type": "string", "pattern": "^ujwalam-[a-z0-9-]{1,40}/[a-z0-9-]{1,40}\\.html$" },
+        "query": { "type": "string", "pattern": "^[a-z0-9]{1,16}=[a-z0-9-]{1,24}(&[a-z0-9]{1,16}=[a-z0-9-]{1,24}){0,3}$" },
+        "over": { "type": "boolean", "description": "true: a look drawn over the game slot (above the game, still under camera and chat); it may overlap the game box." }
       }
     },
     "slots": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/slot" } }

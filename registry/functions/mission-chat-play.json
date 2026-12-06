@@ -1,0 +1,50 @@
+{
+  "id": "mission-chat-play",
+  "version": "1.0.0",
+  "category": "chat-community",
+  "family": "mission",
+  "name": "Mission chat play (F)",
+  "description": "D495 section F: !enlist callsigns and the reserve roster, !op operation-name vote, !intel tips, !uav sweep and !yes/!no predictions. Chat text is untrusted: whitelisted commands, length limits, textContent only. Callsigns reset each stream unless the keep setting is on.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "mil-enlist",
+            "mil-opvote",
+            "mil-intel",
+            "mil-uav",
+            "mil-predict"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "effect": "mil-enlist"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--cyan",
+    "--line"
+  ],
+  "durationMs": 60000,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D495"
+}

@@ -43,6 +43,13 @@ The changes in release 1.0.
 - Clip work now waits for the end of the stream: while you stream and record, kill streaks are only marked, and the clips are cut from the recording afterwards. "Process clips while live" in Settings > Clips brings back the old way (off by default). Kill snaps keep their own switch. If Ujwalam closes during such a stream, the clips are made from its recording the next time it opens.
 - Kills, deaths, medals, multi-kills, wins, losses and MVP seen in the game are now sent to the overlays about a second after they happen, so overlay effects can react to them (only the moments the game pack turns on).
 
+### Mission theme
+
+- New military mission theme (Settings > Mission, on): a mission briefing card in a corner that never covers the minimap, kill feed, buttons or your info layers; a debrief stamp and after-action report after each win or loss, from the match's real kills and deaths; a mission clock, service record, helmet-cam frame and compass; "tango down" on kills and "operator down" on deaths. Start the briefing with the Briefing button, the control page's Mission panel or Ctrl+Alt+B, or let the first kill start it.
+- Chat joins in: !enlist gives a viewer a callsign, !op 1-3 names the next operation, !yes / !no predicts the match, !intel leaves a short tip. Plain text only, no links; callsigns reset each stream unless you switch on "Keep callsigns next stream".
+- Three looks (cinematic, realistic, arcade) and three colour sets (olive and amber, night-vision green, blue tactical): each stream picks one of the ones you have on.
+- Six new mission scenes to add from the scene list: command centre (starting soon), uplink lost (be right back), drone debrief (ending), ops board (lobby), night ops and radar. Your own scenes are never changed.
+
 ## 1.0.6 — 2026-12-05
 
 ### Starting again right after a stop is safe

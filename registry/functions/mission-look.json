@@ -1,0 +1,53 @@
+{
+  "id": "mission-look",
+  "version": "1.0.0",
+  "category": "theme-brand",
+  "family": "mission",
+  "name": "Mission look (tone and palette)",
+  "description": "D495: the Mission page look. Tone (cinematic, realistic, arcade) and palette (olive/amber, NVG green, blue tactical) are each picked per stream from the seeded pool among the switched-on looks.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tone": {
+          "enum": [
+            "cinematic",
+            "realistic",
+            "arcade"
+          ]
+        },
+        "palette": {
+          "enum": [
+            "olive",
+            "nvg",
+            "blue"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "tone": "cinematic",
+      "palette": "olive"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--cyan",
+    "--line"
+  ],
+  "durationMs": 0,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D495"
+}

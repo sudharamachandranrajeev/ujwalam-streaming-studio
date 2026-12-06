@@ -1,0 +1,29 @@
+{
+  "id": "mission-radio-log",
+  "version": "1.0.0",
+  "function": "mission-hud-frames",
+  "functionVersion": "^1.0.0",
+  "name": "Squad radio log",
+  "params": {
+    "effect": "mil-radio"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "scroll",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-compass",
+    "mission-roster"
+  ]
+}

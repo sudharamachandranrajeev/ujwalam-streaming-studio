@@ -1,0 +1,29 @@
+{
+  "id": "mission-intel-drop",
+  "version": "1.0.0",
+  "function": "mission-chat-play",
+  "functionVersion": "^1.0.0",
+  "name": "Intel drop",
+  "params": {
+    "effect": "mil-intel"
+  },
+  "themeOverrides": {},
+  "family": "mission",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-roster",
+    "mission-uav-sweep"
+  ]
+}
