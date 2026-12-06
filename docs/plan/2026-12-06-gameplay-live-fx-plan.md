@@ -49,6 +49,21 @@ Gallery (local only): `<scratch>/live-fx-lab/index.html`.
      numbers, not guesses. Baseline 2026-12-05: 0 % late frames, GPU 37 % mean (60 % max), NVENC 32 % mean, clip and
      AI workers 29 % CPU.
 
+## Mascots (user 2026-12-06)
+
+- The agents will not build versions of existing game characters (Alias, Ghost, Kui Ji). Three original
+  mascots on the same moods are used instead: VEIN (marble knight), ASHFANG (fire-wolf ranger), JADEWARD (jade warden).
+  Lab: `<scratch>/mascot3d-lab/`.
+- Now: a quick polish draft of the three originals for the user's review.
+- **User 2026-12-06: all mascot heads are designed on the streamer's own head** (a stylised 3D caricature
+  from the user's own reference photos). Each mascot keeps its own body and theme. Face photos and every render
+  with the face stay local (`<scratch>/mascot3d-lab/ref-face/`, gitignored data only); nothing with the face is committed.
+- **Parked for later: the complete premium redesign** (estimated about 1 day, ceiling about 7/10 by script).
+  The other routes are user-supplied art or models (about half a day to rig, animate and voice), or a local AI
+  3D-model generator (needs an install yes).
+- Decided: Blender 3D, a Speaker.bot voice per mascot, viewer names in the bubble and the voice (filtered),
+  random mode each match or every 5 min (default each match). Pick before the stream, switch any time live.
+
 ## Rules kept
 
 - New features ship ON with visible toggles (user-requested features), each in Settings, switchable while live.
