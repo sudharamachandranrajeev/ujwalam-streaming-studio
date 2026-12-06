@@ -230,5 +230,42 @@ class HeartbeatTests(unittest.TestCase):
         self.assertIn('"note":"reel 1 of 4, 2 min so far"', cc.heartbeat_line(0.0, 120.0))
         self.assertEqual(cc._LAST_PROGRESS["note"], "reel 1 of 4", "the step's own note stays the base")
 
+
+class ProgressFileTests(unittest.TestCase):
+    """D502 review 11: progress files go in the job's work folder; old ones in the temp folder are swept."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="ujw-progfile-")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_old_progress_files_are_swept_new_ones_and_others_stay(self):
+        now = time.time()
+        for name, age in (("ujw-progress-old.txt", 7200), ("ujw-progress-new.txt", 60), ("other-old.txt", 7200)):
+            f = os.path.join(self.dir, name)
+            open(f, "w").close()
+            os.utime(f, (now - age, now - age))
+        self.assertEqual(cc.sweep_progress_files(self.dir, now=now), 1)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["other-old.txt", "ujw-progress-new.txt"])
+
+    def test_the_progress_file_is_made_in_the_work_folder(self):
+        seen = []
+        real = tempfile.mkstemp
+
+        def spy(*a, **k):
+            seen.append(k.get("dir"))
+            return real(*a, **k)
+        tempfile.mkstemp = spy
+        try:
+            cc.run_tool(["ffmpeg-not-there.exe", "-version"], cwd=self.dir, timeout=10,
+                        progress={"stage": "montage", "total": 5})
+        except OSError:
+            pass
+        finally:
+            tempfile.mkstemp = real
+        self.assertEqual(seen, [self.dir])
+        self.assertEqual([n for n in os.listdir(self.dir) if n.startswith("ujw-progress-")], [], "removed after the run")
+
 if __name__ == "__main__":
     unittest.main()

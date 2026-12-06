@@ -892,6 +892,33 @@ def ffmpeg_out_sec(text):
     return None
 
 
+PROGRESS_FILE_PREFIX = "ujw-progress-"
+
+
+def sweep_progress_files(folder=None, older_sec=3600, now=None):
+    """D502 review 11: removes ffmpeg progress files (run_tool progress=) older than an hour from the temp folder (a
+    run killed by the watchdog or a crash cannot remove its own). -> how many were removed."""
+    import tempfile  # noqa: PLC0415
+    folder = folder or tempfile.gettempdir()
+    now = time.time() if now is None else now
+    gone = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for n in names:
+        if not (n.startswith(PROGRESS_FILE_PREFIX) and n.endswith(".txt")):
+            continue
+        f = os.path.join(folder, n)
+        try:
+            if now - os.path.getmtime(f) > older_sec:
+                os.remove(f)
+                gone += 1
+        except OSError:
+            pass
+    return gone
+
+
 def with_progress(argv, path):
     """argv of an ffmpeg run with -progress <path> -stats_period 2 (global options, right after the program)."""
     return [argv[0], "-progress", path, "-stats_period", "2", *argv[1:]]
@@ -933,7 +960,10 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
     import tempfile  # noqa: PLC0415
     prog = None
     if progress and os.path.basename(str(argv[0])).lower().startswith("ffmpeg"):
-        fd, prog_path = tempfile.mkstemp(prefix="ujw-progress-", suffix=".txt")
+        # D502 review 11: in the job's work folder when there is one (it goes with the job); a file left in the temp
+        # folder by a killed run is swept by sweep_progress_files at the clipper's start
+        fd, prog_path = tempfile.mkstemp(prefix=PROGRESS_FILE_PREFIX, suffix=".txt",
+                                         dir=cwd if cwd and os.path.isdir(cwd) else None)
         os.close(fd)
         prog = {"path": prog_path, "last": -1, **progress}
         argv = with_progress(argv, prog_path)
@@ -946,8 +976,16 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:  # files, not pipes: no pipe can fill and block
         nt = os.name == "nt"
         # Windows: no console, below-normal, suspended until the job holds it; elsewhere: its own session (group kill)
-        p = subprocess.Popen(argv, cwd=cwd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, start_new_session=not nt,
-                             **child_kwargs(creationflags=NO_WINDOW.get("creationflags", 0) | (_CREATE_SUSPENDED if nt else 0)))
+        try:
+            p = subprocess.Popen(argv, cwd=cwd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, start_new_session=not nt,
+                                 **child_kwargs(creationflags=NO_WINDOW.get("creationflags", 0) | (_CREATE_SUSPENDED if nt else 0)))
+        except OSError:
+            if prog is not None:  # D502 review 11: no progress file is left behind by a child that never started
+                try:
+                    os.remove(prog["path"])
+                except OSError:
+                    pass
+            raise
         job = None
         if nt:
             try:
