@@ -143,6 +143,42 @@ export function pendingMarker(dataDir) {
 const stateMark = (state = {}) => JSON.stringify([state.running ? [key(state.running.h), key(state.running.v), state.running.name ?? null] : null,
   ...(state.queued ?? []).map((j) => [key(j?.h), key(j?.v), j?.name ?? null]), ...(state.asks ?? []).map((j) => [key(j?.h), key(j?.v), j?.id ?? null])]);
 
+/** The job records that decide a recording: the latest of each type (full, review). */
+export function latestJobs(recs) {
+  const latest = new Map();
+  for (const r of recs) { const p = latest.get(r.type); if (!p || r.at >= p.at) latest.set(r.type, r); }
+  // D503 (b): a whole-recording clip job that finished after a failed review made clips from all of the recording, so
+  // that review no longer decides (it stayed "job-failed" for ever). Only this way round: a later failed review, or a
+  // failed full job, still keeps the recording.
+  const fullR = latest.get('full'); const revR = latest.get('review');
+  if (fullR && revR && fullR.result === 'done' && fullR.code === 0 && (revR.result !== 'done' || revR.code !== 0) && fullR.at > revR.at) latest.delete('review');
+  return [...latest.values()];
+}
+const jobOk = (r) => r.result === 'done' && r.code === 0;
+
+/**
+ * D503 replay saves: the time span of each recording whose deciding clip jobs all finished well, from the start stamp in
+ * its H file name to the H file's last write as the job recorded it (hId.mtimeNs). A replay save the live clipper made
+ * inside that span (saves.jsonl "at") was a clip source of that recording, which is clipped now. A recording whose name
+ * has no stamp, or whose span is not plain, gives no span (its saves stay). -> [{ name, h, startMs, endMs }].
+ */
+export function processedWindows({ dataDir, records = readJobRecords(dataDir) }) {
+  const byH = new Map();
+  for (const r of records.filter(validJobRecord)) { const k = key(r.h); if (!byH.has(k)) byH.set(k, []); byH.get(k).push(r); }
+  const out = [];
+  for (const recs of byH.values()) {
+    const used = latestJobs(recs);
+    if (!used.length || !used.every(jobOk)) continue;
+    const newest = used.reduce((a, r) => (r.at >= a.at ? r : a));
+    const name = sessionName(newest.h);
+    const startMs = stampMs(name);
+    let endMs = null; try { endMs = Number(BigInt(newest.hId.mtimeNs) / 1_000_000n); } catch { endMs = null; }
+    if (startMs === null || !Number.isFinite(endMs) || endMs < startMs || endMs - startMs > 24 * 3600_000) continue;
+    out.push({ name, h: newest.h, startMs, endMs });
+  }
+  return out;
+}
+
 /**
  * Every processed recording session with its verdict. Reads the logs, the keep list and the files' identities.
  * state: { running, queued: [], asks: [] } from record-clips. -> [{ name, h, hId, v, vId, reason, vReason }]: reason null =
@@ -165,14 +201,7 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
   const out = [];
   for (const [h, s] of sessions) {
     const name = sessionName(s.h);
-    const latest = new Map();
-    for (const r of s.recs) { const p = latest.get(r.type); if (!p || r.at >= p.at) latest.set(r.type, r); }
-    // D503 (b): a whole-recording clip job that finished after a failed review made clips from all of the recording, so
-    // that review no longer decides (it stayed "job-failed" for ever). Only this way round: a later failed review, or a
-    // failed full job, still keeps the recording.
-    const fullR = latest.get('full'); const revR = latest.get('review');
-    if (fullR && revR && fullR.result === 'done' && fullR.code === 0 && (revR.result !== 'done' || revR.code !== 0) && fullR.at > revR.at) latest.delete('review');
-    const used = [...latest.values()];
+    const used = latestJobs(s.recs);
     const hNow = idOf(s.h);
     // V: the one file every deciding entry lists, unchanged since.
     const vPath = used[0].v;
