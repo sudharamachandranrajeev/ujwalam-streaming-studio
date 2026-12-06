@@ -46,8 +46,10 @@ Item {
         const keyed = rs.map((r, i) => ({ r: r, i: i }));
         keyed.sort((a, b) => {
             let d = 0;
-            if (sortKey === "state") d = (stateRank[a.r.state] ?? 9) - (stateRank[b.r.state] ?? 9);
-            else if (sortKey === "category") d = a.r.category < b.r.category ? -1 : a.r.category > b.r.category ? 1 : 0;
+            if (sortKey === "state") {
+                d = (stateRank[a.r.state] ?? 9) - (stateRank[b.r.state] ?? 9);
+                if (d === 0 && a.r.state === "waiting" && a.r.queuePos >= 0 && b.r.queuePos >= 0) d = a.r.queuePos - b.r.queuePos;
+            } else if (sortKey === "category") d = a.r.category < b.r.category ? -1 : a.r.category > b.r.category ? 1 : 0;
             if (d === 0) d = b.r.startedAt - a.r.startedAt; // newer first
             return d !== 0 ? d : a.i - b.i;
         });
@@ -88,7 +90,7 @@ Item {
         if (!r.pausable && r.pauseReason !== "" && (r.state === "running" || r.state === "waiting")) return r.pauseReason;
         return "";
     }
-    function sigOf(r) { return JSON.stringify([r.state, r.paused, r.pausing, r.nextStart, r.controls, r.stage, r.stageText]) }
+    function sigOf(r) { return JSON.stringify([r.state, r.paused, r.pausing, r.nextStart, r.controls, r.stage, r.stageText, r.queuePos]) }
     function busyOf(r) { const p = pending[r.id]; return p !== undefined && p.sig === sigOf(r) }
     function purgePending() {
         const keep = {}, now = Date.now();

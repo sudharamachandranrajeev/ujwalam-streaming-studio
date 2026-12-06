@@ -671,6 +671,7 @@ class PaceGate:
         self.gaming = pacing.get("gaming") or self.cfg["defaultGamingStage"]
         self.data_dir = pacing.get("data_dir")
         self.read_speed = pacing.get("read_speed")
+        self.max_speed = self.speed if pacing.get("retried") else None  # memory-limit retry: never speed back up above slower
         self.cores = cores or os.cpu_count() or 1
         self.t0, self.suspended, self.susp_since, self.susp_total = t0, False, None, 0.0
         self.pace, self.chosen, self.percent, self.offset = None, None, None, 0
@@ -687,15 +688,20 @@ class PaceGate:
             self.suspended, self.susp_since = False, None
 
     def _refresh_speed(self):
+        live = None
         if self.read_speed is not None:
             try:
-                sp = speed_stages.migrate_speed(self.cfg, self.read_speed())
-                if sp is not None:
-                    self.speed = sp
+                live = speed_stages.migrate_speed(self.cfg, self.read_speed())
             except Exception:  # noqa: BLE001
-                pass
+                live = None
         elif self.data_dir:
-            self.speed = speed_stages.read_speed_live(self.cfg, self.data_dir, self.speed)
+            live = speed_stages.read_speed_live(self.cfg, self.data_dir, self.speed)
+        if live is None:
+            return
+        if self.max_speed is not None and speed_stages.stage_index(self.cfg, live) > speed_stages.stage_index(self.cfg, self.max_speed):
+            self.speed = self.max_speed
+        else:
+            self.speed = live
 
     def step(self, now=None):
         self._refresh_speed()

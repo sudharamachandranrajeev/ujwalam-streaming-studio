@@ -59,12 +59,14 @@ QtObject {
     property real pPendingSpeedAt: 0
     function setClipSpeed(id) {
         if (["paused", "gentle", "balanced", "fast"].indexOf(id) < 0 || clipSpeed === id) return false;
+        const prev = clipSpeed;
         clipSpeed = id;
         pPendingSpeed = id;
         pPendingSpeedAt = Date.now();
         Api.post("ui/api/settings", { clips: { speed: id } }, (ok, b, err) => {
             if (!ok) {
                 pPendingSpeed = "";
+                clipSpeed = prev;
                 say((b && b.detail) ? String(b.detail) : "Could not change speed: " + err);
             }
         });

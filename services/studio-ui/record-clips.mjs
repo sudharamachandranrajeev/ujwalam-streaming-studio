@@ -842,7 +842,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     const held = j.paused === true || j.awaitStart === true;
     // 2026-11-26: a job stopped for the stream or recording carries on by itself afterwards: Stop only (no Pause, no Resume)
     const onAir = j === current && j.pausedForLive === true && !held;
-    return { category: jobCategory(j), controls: ['stop', ...(pi.pausable && !held && !onAir ? ['pause'] : []), ...((held || j.pauseAt) && !onAir ? ['resume'] : []), 'next', ...(j !== current && !onAir ? ['front'] : [])], heldOnAir: onAir,
+    return { category: jobCategory(j), controls: ['stop', ...(pi.pausable && !held && !onAir ? ['pause'] : []), ...((held || j.pauseAt) && !onAir ? ['resume'] : []), 'next', ...(j !== current && !held && !onAir ? ['front'] : [])], heldOnAir: onAir,
       pausable: pi.pausable, pauseReason: pi.reason, paused: j.paused === true, pausing: j.pauseAt === true && !j.paused,
       nextStart: NEXT_START.includes(j.nextStart) ? j.nextStart : DEFAULT_NEXT_START,
       question: j.awaitStart === true && !j.paused && j.nextStart === 'ask' ? ASK_TEXT : null, logEvents: j.logEvents ?? [] };
@@ -868,7 +868,8 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         ...(j.recovered && !j.pauseAt ? { note: `Recovered: ${j.recovered}`.slice(0, 160) } : {}), // D502 watchdog
         stages: jobStages(j), ...words, ...(j.pace?.startsWith('hold') ? { measured: false } : {}), activeAt: j.activeAt ?? null, progressAt: j.progressAt ?? null, parts: partsOf(p ? st : null) };
     }
-    return { ...base, title: j.type === 'train' ? 'Game pack check' : j.type === 'beatdrop' ? beatdropTitle(j) : j.type === 'long' ? `Long highlights video from ${nm}` : `Clips from ${nm}`, state: 'waiting', stage: null, done: null, total: null,
+    const qPos = queue.indexOf(j);
+    return { ...base, ...(qPos >= 0 ? { queuePos: qPos } : {}), title: j.type === 'train' ? 'Game pack check' : j.type === 'beatdrop' ? beatdropTitle(j) : j.type === 'long' ? `Long highlights video from ${nm}` : `Clips from ${nm}`, state: 'waiting', stage: null, done: null, total: null,
       note: j === current ? (liveNow ? 'Paused while the stream runs' : 'Paused while recording')
         : j.paused ? (j.heldNote ?? 'Paused by you; press Resume to continue')
         : j.awaitStart ? (j.nextStart === 'ask' ? ASK_TEXT : 'Did not finish last time; it waits until you start it')

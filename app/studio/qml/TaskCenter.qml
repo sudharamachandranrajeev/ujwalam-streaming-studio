@@ -81,10 +81,10 @@ Item {
             }
             last[id] = s;
             const isStalled = s === "running" && t.stalled === true;
-            // Once per stall (again only after progress came back): a calm notification that it is taking longer than usual.
+            // Once per stall (again only after progress came back): a calm amber notification that it is taking longer than usual.
             if (isStalled && !warned[id]) {
                 warned[id] = true;
-                toast("Taking longer than usual: " + title, TaskText.lines(t).warn + ". Click to check on it.", true);
+                toast("Taking longer than usual: " + title, TaskText.lines(t).warn + ". Click to check on it.", false);
             } else if (!isStalled) delete warned[id];
             if (s === "running") { r++; st += isStalled ? 1 : 0; lines.push(title + " - " + TaskText.lines(t).text) }
             else if (s === "waiting") { w++; lines.push(title + " - waiting") }
@@ -111,7 +111,7 @@ Item {
     property int rowsMade: 0 // rows built by the panel and the task window (probe: a poll must not build them again)
     readonly property var emptyRow: ({ id: "", title: "", state: "", note: "", stalled: false, stop: false, finished: false,
         l: { text: "", stage: "", count: "", eta: "", last: "", warn: "", fraction: -1 }, category: "", controls: [], pausable: false,
-        pauseReason: "", paused: false, pausing: false, again: false, nextStart: "", question: "", parts: [], logTail: [], startedAt: 0, stageText: "" })
+        pauseReason: "", paused: false, pausing: false, again: false, nextStart: "", question: "", parts: [], logTail: [], startedAt: 0, stageText: "", queuePos: -1 })
     function rowOf(id) { const r = rowById[id]; return r !== undefined ? r : emptyRow }
     // Keeps a ListModel of { rid } in the order of ids: removes, inserts and moves only (shared with TaskWindow.qml).
     function syncIds(model, ids, then) {
@@ -136,7 +136,8 @@ Item {
             pausable: t.pausable === true, pauseReason: t.pauseReason ? String(t.pauseReason) : "", paused: t.paused === true,
             pausing: t.pausing === true, again: t.again === true && t.state === "failed", againText: t.againText ? String(t.againText) : "Make clips again", heldOnAir: t.heldOnAir === true, nextStart: typeof t.nextStart === "string" ? t.nextStart : "", question: t.question ? String(t.question) : "",
             parts: Array.isArray(t.parts) ? t.parts.map(String) : [], logTail: Array.isArray(t.logTail) ? t.logTail.map(String) : [],
-            startedAt: typeof t.startedAt === "number" ? t.startedAt : 0, stageText: t.stageText ? String(t.stageText) : ""
+            startedAt: typeof t.startedAt === "number" ? t.startedAt : 0, stageText: t.stageText ? String(t.stageText) : "",
+            queuePos: typeof t.queuePos === "number" ? t.queuePos : -1
         }));
         const by = {};
         for (const r of next) by[r.id] = r;
@@ -206,7 +207,7 @@ Item {
         if (held(r)) return "Waiting for you";
         if (r.pausing) return "Pausing";
         if (r.state === "waiting") return "Waiting";
-        return r.stalled ? "May be stuck" : "Running";
+        return r.stalled ? "Taking longer than usual" : "Running";
     }
     function control(id, op) {
         controlsSent++;
@@ -649,7 +650,7 @@ Item {
                     // The tone (Molten Stone, 2026-11-27; every theme): a failure red, a warning (may be stuck, unstable) amber, a
                     // finished job green, anything else the accent. It colours the edge bar and, on a stone plate, the plate's rim.
                     readonly property color tone: t.failed ? Theme.c.danger
-                        : /stuck|unstable|warning|waiting/i.test(t.title) ? Theme.c.warn
+                        : /stuck|taking longer than usual|unstable|warning|waiting/i.test(t.title) ? Theme.c.warn
                         : /^(done|saved|finished|ready|posted|uploaded)\b/i.test(t.title) ? Theme.c.ok : Theme.c.accent
                     radius: Theme.radiusMedium
                     color: toastTex.on ? "transparent" : Theme.c.panel

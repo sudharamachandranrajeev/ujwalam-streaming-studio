@@ -59,7 +59,7 @@ Common: [--data-dir DIR] (flags.local.json; default paths.event_core_data from d
 
 Inputs are only read (the recording is an ffmpeg input; the chat db is opened read-only). --out must be outside the
 repository or gitignored, and never inside the clips corpus. One render at a time; children run at below-normal
-priority with 4 threads. Run isolated: python -I services/clip/clipper.py ...
+priority with capped threads. Run isolated: python -I services/clip/clipper.py ...
 """
 
 from __future__ import annotations

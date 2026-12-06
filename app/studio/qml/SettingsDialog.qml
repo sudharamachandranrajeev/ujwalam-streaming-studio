@@ -49,7 +49,7 @@ Dialog {
         "Chat & bots": "chat bots streamer.bot speaker.bot integrations spoken chat speech voice read aloud",
         "Editing": "editing scenes layers effects mixer",
         "Preview": "preview snap drag mouse move layers",
-        "Clips": "clips reels record live matches top 3 kills length opening teaser transition",
+        "Clips": "clips reels record live matches top 3 kills length opening teaser transition speed quality",
         "Posting & growth": "posting posts auto-post schedule growth",
         "Folders": "folders recordings clips where files saved",
         "Storage": "storage disk space free up delete remove old versions cache logs tidy clean",

@@ -1025,7 +1025,7 @@ export function createStudioServer(opts) {
     if (live && !guideOnly(body) && !speedOnly(body)) return json(res, 409, { error: 'live', detail: 'Change settings after the stream.' }); // guide & clip speed never touch the live stream
     const problems = settingsProblems(body, { forbidden: [REPO_ROOT] });
     if (problems.length) return json(res, 400, { error: 'bad-settings', detail: problems.join('; ').slice(0, 400) });
-    if (guideOnly(body) || speedOnly(body)) { try { return json(res, 200, { settings: writeSettings(opts.dataDir, body) }); } catch (e) { return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); } } // guide & clip speed: no task, no toast
+    if (guideOnly(body) || speedOnly(body)) { try { const settings = writeSettings(opts.dataDir, body); if (lastSnapshot && body.clips?.speed) lastSnapshot.clipSpeed = settings.clips.speed ?? 'balanced'; return json(res, 200, { settings }); } catch (e) { return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); } } // guide & clip speed: no task, no toast
     const t = tasks.start({ title: 'Saving your settings', kind: 'settings' });
     let settings;
     try { settings = writeSettings(opts.dataDir, body); t.done(); } catch (e) { t.fail('Could not save'); return json(res, 500, { error: 'not-saved', detail: String(e.message).slice(0, 200) }); }

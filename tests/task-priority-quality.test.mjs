@@ -92,6 +92,7 @@ test('D502 Part 2 "Do this next" moves a waiting task to the front without stopp
     assert.deepEqual([s.killed.length, s.spawned.length], [0, 1], 'nothing running was stopped');
     assert.equal(s.task('clip-game-h-1').state, 'running');
     assert.deepEqual(s.status().queued.map((j) => j.name), ['game-h-3', 'game-h-2'], 'third is now first in line');
+    assert.ok(s.task('clip-game-h-3').queuePos < s.task('clip-game-h-2').queuePos, 'queuePos reflects the new queue order');
     s.spawned[0].c.emit('exit', 0);
     rc.feed(s.S('stopped'));
     assert.equal(s.spawned.length, 2);

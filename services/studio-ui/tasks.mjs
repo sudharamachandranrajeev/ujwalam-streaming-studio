@@ -103,6 +103,7 @@ export function cleanTask(t, id = t?.id) {
     note: cut(t.note, 160), startedAt: int(t.startedAt), updatedAt: int(t.updatedAt),
     stages: stages.length ? stages : null, stageText: cut(t.stageText, 60), unit: cut(t.unit, 16), activeAt: int(t.activeAt), progressAt: int(t.progressAt),
     measured: t.measured === false ? false : null, // false = this stage reports no progress while it works
+    ...(int(t.queuePos) !== null ? { queuePos: int(t.queuePos) } : {}), // D502 Part 2: waiting queue order for "Do this next"
     // D502: the process that writes this task (pid + when it started); a reader marks the task ended when it is gone
     ...(Number.isInteger(t.owner?.pid) && t.owner.pid > 0 ? { owner: { pid: t.owner.pid, startMs: int(t.owner.startMs) } } : {}),
     ...controlFields(t) };
@@ -349,7 +350,9 @@ export function reconcileTask(t, now, alive = pidAlive, self = SELF_OWNER) {
   return { ...t, state: 'failed', stale: true, note: STALE_NOTE, controls: [] };
 }
 const RANK = { running: 0, waiting: 1, failed: 2, done: 3 };
-const order = (a, b) => RANK[a.state] - RANK[b.state] || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+const order = (a, b) => RANK[a.state] - RANK[b.state]
+  || (a.state === 'waiting' && Number.isInteger(a.queuePos) && Number.isInteger(b.queuePos) ? a.queuePos - b.queuePos : 0)
+  || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
 
 /** opts: { dataDir?, now?, stallAfterMs? (default: data/studio/tasks.json; a number, or a function read on each
  *  list() so a reloaded config applies at once) }. start() returns a handle; track() runs a

@@ -283,14 +283,25 @@ class JobObjectTests(unittest.TestCase):
     def test_memory_retry_lowers_threads_and_clears_partial_output(self):
         cc._LAST_PACE = None
         d = tempfile.mkdtemp(prefix="ujw-speed-")
+        with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"clips": {"speed": "fast"}}, f)
         body = ("import sys\nopen('out.part','ab').write(sys.argv[2].encode()+b';')\n"
                 "b = []\nfor i in range(40): b.append(bytearray(32 * 1024 * 1024))")
         r = cc.run_tool([PY, "-I", "-c", body, "--threads", "4"], cwd=d, timeout=60, poll_sec=0.2, watch="out.part",
-                        stall_sec=30, pacing={"cfg": CFG, "speed": "balanced", "gaming": "gentle",
+                        stall_sec=30, pacing={"cfg": CFG, "speed": "balanced", "gaming": "gentle", "data_dir": d,
                                               "read": lambda: sig(idle=1, battery=False), "memLimit": 300 * 1024 ** 2})
         self.assertEqual(r.returncode, cc.MEMORY_RC)
         with open(os.path.join(d, "out.part"), encoding="utf-8") as f:
-            self.assertEqual(f.read(), "2;", "first partial output removed; the retry ran with Gentle's 2 threads")
+            self.assertEqual(f.read(), "4;", "first partial output removed; retry stepped down from Fast to Balanced (4 threads)")
+        # Regression: memory-limit retry PaceGate never speeds back up above its stepped-down cap, but still honors Paused
+        g = cc.PaceGate({"cfg": CFG, "speed": "gentle", "gaming": "gentle", "data_dir": d, "retried": True,
+                         "read": lambda: sig(idle=1, battery=False)}, t0=0.0, cores=16)
+        self.assertFalse(g.step(0.0))
+        self.assertEqual((g.pace, g.percent), ("gentle", 25.0), "fast in settings.json must not override memory-retry cap")
+        with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+            json.dump({"clips": {"speed": "paused"}}, f)
+        self.assertTrue(g.step(1.0))
+        self.assertEqual(g.pace, "hold-paused", "slowing further to Paused still works during memory retry")
 
     def test_live_stop_ends_a_capped_running_job(self):
         n = {"i": 0}

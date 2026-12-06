@@ -33,12 +33,11 @@
 //                 (the old pacing.json duty cycle, removed 2026-11-30). Stored only once set.
 //                 Superseded by clips.speed (D462): kept in old files; read only to pick the first speed stage until
 //                 clips.speed is saved.
-//   clips.speed / clips.gamingSpeed: Settings > Clips "Processing speed" (D462): a stage id of data/clip/speed-stages.json
-//                 for while the user is at the PC (absent = Balanced) and while a game is full screen (absent = Very quiet).
-//                 Away-only stages (Full) cannot be picked; Full runs by itself while the user is away.
-//   clips.taskQuality / clips.taskPriority (D496): what a new clip task starts with (the task itself can change its own):
-//                 Fast | Balanced (absent) | Best quality; Normal (absent) | Background. "Run now" is not a default: it
-//                 only moves one task to the front of the queue.
+//   clips.speed: Settings > Clips & task panel universal clip speed (D502 Part 2): a pickable stage id of
+//                 data/clip/speed-stages.json (paused | gentle | balanced | fast; absent = balanced). Older stage ids
+//                 and goEasy:false migrate on read; gamingSpeed is automatic (gentle); Full runs while away.
+//   clips.quality: Settings > Clips video quality (D502 Part 2): standard | high (absent) | best. Migrates older
+//                 clips.taskQuality (fast -> standard, balanced -> high, best -> best) on read.
 //   folders.recordings: where recordings are saved (used from the next start); null = <host data>/recordings
 //   folders.clips: where finished clips are saved; null = <dataDir>/clips
 //   ui.motion (D290), ui.guide (D294 proposed): see the blocks below
@@ -687,7 +686,7 @@ export function readSettings(dataDir) {
       ...(readMontageMusic(c.montageMusic) ? { montageMusic: readMontageMusic(c.montageMusic) } : {}), // montage music
       ...(typeof c.goEasy === 'boolean' ? { goEasy: c.goEasy } : {}), // job pacing (absent = on; superseded by speed, D462)
       ...(migrateSpeed(c.speed) ? { speed: migrateSpeed(c.speed) } : c.speed === undefined && c.goEasy === false ? { speed: 'fast' } : {}), // universal speed (D502 Part 2; absent = Balanced; old stage ids & goEasy:false migrated)
-      ...(migrateQuality(c.quality ?? c.taskQuality) ? { quality: migrateQuality(c.quality ?? c.taskQuality) } : {}) }, // D502 Part 2: video quality (absent = High; migrates old taskQuality)
+      ...(migrateQuality(c.quality) ?? migrateQuality(c.taskQuality) ? { quality: migrateQuality(c.quality) ?? migrateQuality(c.taskQuality) } : {}) }, // D502 Part 2: video quality (absent = High; migrates old taskQuality)
     folders: { recordings: dir(f.recordings), clips: dir(f.clips) },
     ...uiRead(j), // D290
     ...featuresRead(j), // feature settings (2026-11-26)
