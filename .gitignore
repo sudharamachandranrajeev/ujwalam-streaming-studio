@@ -92,5 +92,7 @@ data/core/live/quality/
 
 # Blender 5.3.0 portable (D476, user 2026-12-03), never committed
 /.vendor/
+# CODM leak and upcoming-content videos the user drops in for mascot research (user 2026-12-06): third-party media, never committed
+/data/leak videos/
 # Kill-snap 3D element library (D490): rendered locally by tools/snap-elements.mjs; brand elements hold the real brand. Never committed.
 data/posting/local/
