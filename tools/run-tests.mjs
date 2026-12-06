@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { installedUjwalamProcesses } from './ci.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const STUDIO_AT_ONCE = 4;
+// 6 (user, 2026-12-06): the test step took 1385 s instead of 1979.5 s with 4, all 554 studio tests passing.
+const STUDIO_AT_ONCE = 6;
 const STUDIO_MARK = /app\/studio\/tools\/build\.mjs/;
 
 export function testFiles(root = ROOT) {

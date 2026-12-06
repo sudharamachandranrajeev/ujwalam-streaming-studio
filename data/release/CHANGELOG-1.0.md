@@ -2,20 +2,11 @@
 
 The changes in release 1.0.
 
-## 1.0.7 — 2026-12-05
-
-### Stream presets
-
-- New in Settings > Stream: the "Performance 1080p" preset. One 1080p60 stream at 6000 kbps that YouTube, Twitch, Kick and Facebook all accept, encoded once and shared, plus YouTube vertical and Instagram at their own sizes.
-- Loading a preset checks every platform and tells you in plain words what is fine and what is not: stream key saved (the key itself is never shown or read out), server reachable, the best Twitch server, YouTube status, graphics card encoder, Streamer.bot and Speaker.bot, and a 10-second test encode that goes nowhere.
-- "Run Twitch speed test" sends 20 seconds of test video to Twitch that viewers never see. Clicking Go live during the test ends the test first.
+## 1.0.8 — 2026-12-06
 
 ### Camera pops
 
-- With "Camera pops in when you talk or chat is busy" on, your camera stays hidden and pops in when you talk, when chat writes, when chat gets busy, or now and then at random. It grows in, stays 5 seconds, and shrinks away, like your old setup.
-- One switch for each trigger, and "Camera always visible" if you want it to stay. Find them in Settings > Camera and on the control page; they work while live.
-- "Set from my voice": talk normally for 10 seconds and Ujwalam sets how loud you must be to pop the camera. Only the level is kept, never any sound.
-- The Cam-Pop frame comes back around the camera while it shows.
+- Camera pop switches moved to their own page, Settings > Camera (before: Settings > Chat > Camera pops).
 - Four pop looks, each with its own switch in Settings > Camera: grow (the old one), zoom punch with a short shake, flip and swing, and a neon glow around the camera. Each pop picks one of the ones you have on, never the same one twice in a row.
 - Fixed: on the 5 December stream the camera stayed hidden and never popped. The pop switches were not read by the part that decides the pops. Now they are, and if nothing can pop the camera it stays on screen.
 - The log now says when Streamer.bot itself has lost its connection to Twitch, YouTube or Kick (that is why Kick chat read nothing on 5 December), and again when it is back. It only warns about the platforms you stream to.
@@ -34,11 +25,6 @@ The changes in release 1.0.
 
 ### Smoother streams
 
-- Ujwalam's video engine gets a higher priority while you stream or record ("Give the studio priority while live or recording" in Settings > Stream, on).
-- Psycho visual tuning is off on every graphics card encode: less work for the encoder, the same picture.
-- The clean gameplay recording pauses while you stream (Settings > Clips), so streaming gets the encoder.
-- Every stream now writes a load log: which program used the most processor, graphics card and memory, and why frames dropped. A one-line summary shows in the stream report.
-- The checks show whether Windows GPU scheduling is on, and where to change it.
 - New stream brake: if the stream starts to stutter (late or skipped frames) or the graphics card stays too busy, Ujwalam pauses live clips and face effects first, then plays fewer overlay effects at once. It lets go step by step once the stream is smooth, writes each step in the load log, and Settings > Clips says "Paused to protect the stream" while it holds.
 - Clip work now waits for the end of the stream: while you stream and record, kill streaks are only marked, and the clips are cut from the recording afterwards. "Process clips while live" in Settings > Clips brings back the old way (off by default). Kill snaps keep their own switch. If Ujwalam closes during such a stream, the clips are made from its recording the next time it opens.
 - Kills, deaths, medals, multi-kills, wins, losses and MVP seen in the game are now sent to the overlays about a second after they happen, so overlay effects can react to them (only the moments the game pack turns on).
@@ -61,6 +47,36 @@ The changes in release 1.0.
 - A hype meter at the bottom fills with chat messages and kill chains and cools down slowly. When it is full the stream levels up. Chat is counted, never read.
 - Three matched looks, Esports, Neon and Fire, in your theme's colours. One is picked at random for each stream, or for each moment if you switch that on.
 - Each effect and each look has its own switch, all on. Effects take turns and never pile up, and none flashes more than 3 times a second.
+
+### Creation
+
+- Creation now opens on a menu of big cards: New reel, New BeatDrop, New long video, New snap, then Clip settings, Open clips folder and Review reads. Each card opens the flow you already know.
+- The job list has left the page. The "Queue (N)" button shows how many jobs run or wait and opens the task panel.
+- Each job has its own speed: Run now (moves it to the front of the line, never stops another job), Normal or Background (slower, stays out of the way). Run now and Normal never put a job above your stream.
+- Each job has its own quality: Fast, Balanced (as before) or Best quality. A job that makes no video says why quality does not apply. The defaults for new jobs are in Settings > Clips; a change on one job never changes the others.
+
+## 1.0.7 — 2026-12-05
+
+### Stream presets
+
+- New in Settings > Stream: the "Performance 1080p" preset. One 1080p60 stream at 6000 kbps that YouTube, Twitch, Kick and Facebook all accept, encoded once and shared, plus YouTube vertical and Instagram at their own sizes.
+- Loading a preset checks every platform and tells you in plain words what is fine and what is not: stream key saved (the key itself is never shown or read out), server reachable, the best Twitch server, YouTube status, graphics card encoder, Streamer.bot and Speaker.bot, and a 10-second test encode that goes nowhere.
+- "Run Twitch speed test" sends 20 seconds of test video to Twitch that viewers never see. Clicking Go live during the test ends the test first.
+
+### Camera pops
+
+- With "Camera pops in when you talk or chat is busy" on, your camera stays hidden and pops in when you talk, when chat writes, when chat gets busy, or now and then at random. It grows in, stays 5 seconds, and shrinks away, like your old setup.
+- One switch for each trigger, and "Camera always visible" if you want it to stay. Find them in Settings > Chat > Camera pops and on the control page; they work while live.
+- "Set from my voice": talk normally for 10 seconds and Ujwalam sets how loud you must be to pop the camera. Only the level is kept, never any sound.
+- The Cam-Pop frame comes back around the camera while it shows.
+
+### Smoother streams
+
+- Ujwalam's video engine gets a higher priority while you stream or record ("Give the studio priority while live or recording" in Settings > Stream, on).
+- Psycho visual tuning is off on every graphics card encode: less work for the encoder, the same picture.
+- The clean gameplay recording pauses while you stream (Settings > Clips), so streaming gets the encoder.
+- Every stream now writes a load log: which program used the most processor, graphics card and memory, and why frames dropped. A one-line summary shows in the stream report.
+- The checks show whether Windows GPU scheduling is on, and where to change it.
 
 ## 1.0.6 — 2026-12-05
 
