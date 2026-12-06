@@ -115,6 +115,7 @@ export function cleanTask(t, id = t?.id) {
 /** D442 fields of a clean task: category, the controls offered, pause (pausable + plain reason when not, paused,
  *  pausing = asked, waits for the next safe point), nextStart (null = not an unfinished job), question (nextStart "ask":
  *  the task waits for the user's answer), parts running (plain names) and a bounded, sanitised log tail. */
+const AGAIN_TEXTS = ['Make clips again', 'Make long video again'];
 function controlFields(t) {
   const controls = Array.isArray(t.controls) ? TASK_CONTROLS.filter((c) => t.controls.includes(c)) : [];
   const pausable = t.pausable === true;
@@ -123,6 +124,8 @@ function controlFields(t) {
     pausable, pauseReason: pausable ? null : cut(t.pauseReason, 120),
     paused: t.paused === true, pausing: t.pausing === true,
     again: t.again === true && t.state === 'failed', // 2026-11-27: stopped or failed clip task: "Make clips again" (clips-again.mjs)
+    // D503: the button's words (a long video: "Make long video again"); only the known texts pass
+    againText: t.again === true && t.state === 'failed' && AGAIN_TEXTS.includes(t.againText) ? t.againText : null,
     heldOnAir: t.heldOnAir === true, // 2026-11-26: stopped for the stream or recording; carries on by itself after
     nextStart: NEXT_START.includes(t.nextStart) ? t.nextStart : null,
     // D496: this task's own priority and quality (null = the task offers none), why a quality cannot be chosen, and when a

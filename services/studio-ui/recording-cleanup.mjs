@@ -178,7 +178,15 @@ export function cleanupPlan({ dataDir, state = {}, records = readJobRecords(data
     else if (keepList.all || keepList.names.has(name.toLowerCase())) reason = 'kept-for-labelling';
     else if (!hNow) reason = 'file-gone';
     else if (!used.every((r) => sameId(r.hId, hNow))) reason = 'file-changed-since-clipped';
-    out.push({ name, h: s.h, hId: hNow, v: vReason ? null : vPath, vId: vReason ? null : vNow, reason, vReason: reason ? reason : vReason });
+    // D503: the newest deciding job (its run folder name and kind: the long video retry uses them) and, for a long video
+    // not made, why (long.json of that run; no long.json = the step never finished)
+    const newest = used.reduce((a, r) => (r.at >= a.at ? r : a));
+    let detail = null;
+    if (reason === 'long-video-not-made') {
+      const lv = longOn ? longVideoDone(dataDir, newest.name, s.h) : { why: String(used.find((r) => typeof r.longNotMade === 'string' && r.longNotMade)?.longNotMade ?? '') };
+      detail = lv.why === 'no long video yet' ? 'the long video step did not finish' : lv.detail ? `${lv.why}: ${lv.detail}` : lv.why;
+    }
+    out.push({ name, h: s.h, hId: hNow, v: vReason ? null : vPath, vId: vReason ? null : vNow, vFile: vPath ?? null, reason, vReason: reason ? reason : vReason, detail, job: { name: newest.name, kind: newest.kind ?? null } });
   }
   return out;
 }
@@ -427,7 +435,8 @@ export function longVideoDone(dataDir, session, file) {
   if (!samePath || !sameFile) return { done: false, why: 'the long video is for another recording' };
   if (j.status === 'made' || j.status === 'skipped') return { done: true, why: j.status };
   if (j.status === 'off') return { done: false, why: 'made while the long video was switched off' };
-  return { done: false, why: 'the long video failed' };
+  // D503: the clipper's own reason (long.json "reason") is shown on Settings > Storage
+  return { done: false, why: 'the long video failed', ...(typeof j.reason === 'string' && j.reason.trim() ? { detail: j.reason.trim().slice(0, 200) } : {}) };
 }
 
 /** Verdicts and the job records to add for recordings with no job record (reads only).
