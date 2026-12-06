@@ -461,13 +461,18 @@ def probe_seconds(path):
     return sec
 
 
-def main(argv=None):
+def build_parser():
+    """The command line (the studio's argv is checked against it: tests/clip-argv-contract.test.mjs)."""
     ap = argparse.ArgumentParser(description="BD1 moment finder (off air only)")
     ap.add_argument("--recording", required=True)
     ap.add_argument("--hits", help="detector hits jsonl from detector_pass.py")
     ap.add_argument("--game", default="codm")
     ap.add_argument("--out", help="write the moments here (JSON); else print")
-    a = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    a = build_parser().parse_args(argv)
     lower_own_priority()
     try:
         cfg = load_config(a.game)
