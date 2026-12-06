@@ -169,11 +169,13 @@ public:
 
 	// ---- camera pop (D487, campop.h) ----
 	// campop.set: {on, alwaysVisible, layers: [project layer ids], motion?: {fromScale, steps, inMs, outMs}, key?,
-	//   fx?: {enabled: ["grow"|"punch"|"flip"|"neon"|"bounce"|"squash"|"slide"|"spotlight"], seed?, weights?: {name: w},
-	//   punch?, flip?, neon?: {color: 0xRRGGBB, rimPct, glowPct}, bounce?: {..., audioSource}, squash?, slide?,
-	//   spotlight?: {dim, inMs, outMs, cooldownMs, dimLayers: [game layer ids]}}} (D491; campop.h). Each new pop picks one
-	//   of the enabled effects (spotlight is never picked: its own trigger adds it to a pop). on:false is applied even
-	//   when the rest of the call is refused (D491 review fix: an "off" is never lost).
+	//   fx?: {enabled: ["grow"|"punch"|"flip"|"neon"|"bounce"|"squash"|"slide"|"rim"|"tilt"|"spotlight"|"takeover"], seed?,
+	//   weights?: {name: w}, punch?, flip?, neon?: {color: 0xRRGGBB, rimPct, glowPct}, bounce?: {..., audioSource}, squash?,
+	//   slide?, rim?: {min, attackMs, releaseMs}, tilt?: {inMs, outMs, yawDeg, pitchDeg, swayDeg, swayMs, sheen, sheenMs,
+	//   sheenEveryMs}, spotlight?: {dim, inMs, outMs, cooldownMs, dimLayers: [game layer ids]}, takeover?: {maxPct, inMs,
+	//   outMs, holdMs, cooldownMs, underLayers: [game layer ids]}}} (D491; campop.h). Each new pop picks one of the
+	//   enabled effects (spotlight and takeover are never picked: the big-moment trigger adds them to a pop). on:false and
+	//   alwaysVisible:true are applied even when the rest of the call is refused (D491 review fixes: never lost).
 	//   neon and the spotlight dim are ujw_pass filters ("neon" on each camera item, "dim" on each game item of a scene
 	//   with a camera item) on the item's OWN wrapper (ujw_effects_wrap; one is made with the stage-and-commit swap when
 	//   the layer has none), never on the shared source: other items of that source (the other canvas, another scene, a
@@ -404,6 +406,10 @@ private:
 		bool spot_on = false;            // D491 b: the spotlight switch
 		std::vector<std::string> dim_layers; // the game layers the spotlight dims
 		uint64_t spots = 0, dead = 0;    // spotlights started; ticks with no decider alive
+		bool take_on = false;            // D491 c: the V takeover switch
+		std::vector<std::string> take_under; // the layers a takeover may cover (the game)
+		uint64_t takes = 0;              // takeovers started
+		double tilt_sheen = 0.35;        // D491 c card tilt: the sheen strength (the tilt filter's colour)
 		std::string voice_src;           // bounce: the project audio source id of the mic
 		campop::Smooth voice;            // bounce: the smoothed voice share
 		int64_t voice_t = 0;             // bounce: last tick that stepped it
@@ -414,16 +420,24 @@ private:
 	struct CamPopFilter {
 		obs_source_t *filter = nullptr;      // our reference
 		obs_weak_source_t *parent = nullptr; // the item's own wrapper it was added to
-		bool dim = false;
+		char kind = 'n';                     // 'n' neon (neon, rim), 'd' spotlight dim, 't' card tilt (D491 c)
 	};
 	std::map<std::string, CamPopFilter> cp_filt_;
 	struct CamPopWant {
-		bool neon = false, spot = false;
+		bool neon = false, spot = false, tilt = false;
+		double sheen = 0.35;
 		std::vector<std::string> layers, dim_layers;
 	};
 	CamPopWant campop_want() const; // cp_m_
 	bool campop_neon_target(const Layer &l, const std::vector<model::Effect> &fx, const CamPopWant &w) const;
+	bool campop_tilt_target(const Layer &l, const CamPopWant &w) const;
 	bool campop_dim_target(const Scene &sc, const Layer &l, const CamPopWant &w) const;
+	// D491 c takeover, m_ held: the takeover box of camera item l (scene sc), worked out once per takeover (k.take_id)
+	// from the scene's other layers (campop::takeover_box) and kept in cp_take_ until the next one.
+	campop::Box campop_take_box_locked(const Scene &sc, const Layer &l, const campop::Sample &k, const std::vector<std::string> &cams,
+					   const std::vector<std::string> &under);
+	std::map<std::string, campop::Box> cp_take_; // under m_
+	uint64_t cp_take_id_ = 0;
 	// Never on the graphics thread (takes m_): the wrappers and filters above follow the switches and the layer lists
 	// (after campop.set, a project load, a layer add or remove and an effects swap). A layer that needs a wrapper and
 	// has none gets one (restage_items_locked); a wrapper made for the camera pop stays until the next load (it only
@@ -464,7 +478,9 @@ private:
 	static bool campop_audio_layer(const Layer &l);
 	// m_ held: puts the pop's visibility, size, offset, tilt and glow on every item of the target layers (the tick's
 	// work). At rest every value is the placement's own, so nothing is left behind.
-	void campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers);
+	// under: the layers a takeover may cover (only read while s.take > 0).
+	void campop_apply_locked(const campop::Sample &s, bool active, const std::vector<std::string> &layers,
+				 const std::vector<std::string> &under = {});
 	// m_ held: what the first target item holds {canvas, layer, visible, w, h, baseW, baseH, x, y} (bounds and centre
 	// in canvas px, read back from the item), or null when no item is a target. For the trace and campop.status.
 	json::Value campop_probe_locked(const std::vector<std::string> &layers) const;

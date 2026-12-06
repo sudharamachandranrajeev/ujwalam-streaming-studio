@@ -34,6 +34,9 @@
     "cam-pop-neon",
     "cam-pop-squash",
     "cam-pop-slide",
-    "cam-pop-spotlight"
+    "cam-pop-spotlight",
+    "cam-pop-rim",
+    "cam-pop-tilt",
+    "cam-pop-takeover"
   ]
 }

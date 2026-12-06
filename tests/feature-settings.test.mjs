@@ -24,6 +24,7 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // D487 camera pops (Settings > Camera since D491), and D491 pop effects
   'campop', 'campop-voice', 'campop-chat-message', 'campop-chat-burst', 'campop-random', 'campop-always-visible',
   'campop-fx-grow', 'campop-fx-punch', 'campop-fx-flip', 'campop-fx-neon', 'campop-fx-bounce', 'campop-fx-squash', 'campop-fx-slide', 'campop-fx-spotlight',
+  'campop-fx-rim', 'campop-fx-tilt', 'campop-fx-takeover', // D491 c
   // D489 voice callouts (Settings > Chat > Voice callouts)
   'voice-callout', 'voice-callout-dictation',
   // D488 d: host priority while live or recording (Settings > Stream)

@@ -11,6 +11,7 @@ import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { camPopRegion, createCamPopRule, createEffectGuards, createOverlayServer, createPool, DEFAULT_GUARDS_FILE, loadGuardConfig, mulberry32, validateGuardConfig } from '../services/overlay-server/index.mjs';
 import { maxInWindow } from '../services/overlay-server/guards.mjs';
+import { BIG_KINDS } from '../services/overlay-server/campop-rule.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CAPOP = JSON.parse(readFileSync(path.join(HERE, 'fixtures', 'overlays', 'campop-legacy.json'), 'utf8'));
@@ -105,14 +106,21 @@ describe('camera pop effects (D491 b and review)', () => {
     }
   });
 
-  test('spotlight: entrance < 600 ms, exit < 400 ms, a cooldown, a chat burst window; bad values are refused', () => {
+  test('spotlight: entrance < 600 ms, exit < 400 ms, a cooldown, the approved trigger rule; bad values are refused', () => {
     const s = real().rules.campop.effects.spotlight;
     assert.ok(s.inMs < 600 && s.outMs < 400 && s.cooldownMs >= 10000);
-    assert.ok(s.chatBurst.messages >= 2 && s.chatBurst.windowSec >= 1);
-    assert.match(s.source, /PROPOSED/, 'the trigger window and cooldown wait for the user');
+    assert.equal(s.cooldownMs, 120000, 'D491 c: 2 minutes, kept by the user');
+    assert.equal(s.chatBurst, undefined, 'D491 c: every chat message is a big moment, no burst window');
+    assert.doesNotMatch(s.source, /PROPOSED/, 'the user approved the rule 2026-12-05');
+    assert.match(s.source, /EVERY chat message/);
     for (const mutate of [(x) => { x.spotlight.inMs = 600; }, (x) => { x.spotlight.outMs = 400; }, (x) => { x.spotlight.cooldownMs = 1000; },
-      (x) => { x.spotlight.chatBurst.messages = 1; }, (x) => { x.spotlight.chatBurst.windowSec = 0; }, (x) => { x.spotlight.dim = 0.9; },
-      (x) => { x.bounce.ceil = x.bounce.floor; }, (x) => { x.squash.inMs = 700; }, (x) => { x.slide.outMs = 450; }]) {
+      (x) => { x.spotlight.chatBurst = { messages: 10, windowSec: 10 }; }, (x) => { x.spotlight.dim = 0.9; },
+      (x) => { x.bounce.ceil = x.bounce.floor; }, (x) => { x.squash.inMs = 700; }, (x) => { x.slide.outMs = 450; },
+      // D491 c
+      (x) => { x.rim.min = 1.5; }, (x) => { x.rim.attackMs = 0; }, (x) => { x.tilt.inMs = 600; }, (x) => { x.tilt.outMs = 400; },
+      (x) => { x.tilt.yawDeg = 45; }, (x) => { x.tilt.sheen = 0.9; }, (x) => { x.tilt.sheenMs = 5000; }, (x) => { x.tilt.sheenEveryMs = 500; },
+      (x) => { x.takeover.inMs = 600; }, (x) => { x.takeover.outMs = 400; }, (x) => { x.takeover.cooldownMs = 5000; },
+      (x) => { x.takeover.maxPct = 120; }, (x) => { delete x.takeover.source; }]) {
       const c = clone(real());
       mutate(c.rules.campop.effects);
       assert.throws(() => validateGuardConfig(c), RangeError, mutate.toString());
@@ -371,7 +379,8 @@ describe('cam-pop rule against the legacy capture', () => {
   function drive(run) {
     const r = rig();
     const rule = createCamPopRule({ config: { ...r.config.rules.campop, chatMessage: { ...r.config.rules.campop.chatMessage, enabled: run.config.chatMessageEnabled } },
-      fire: (e) => { const v = r.guards.gate(e); const ok = v.allow; if (ok) pops.push(r.t - 1_000_000); return { ok }; }, now: () => r.t });
+      fire: (e) => { const v = r.guards.gate(e); const ok = v.allow; if (ok) pops.push(r.t - 1_000_000); return { ok }; }, now: () => r.t,
+      enabled: (k) => !BIG_KINDS.includes(k) }); // the legacy tool had no big moments (D491 spotlight / takeover)
     const pops = [];
     for (const at of run.chatMessagesMs) { r.at(1_000_000 + at); rule.onChat(); }
     return { pops, rule, r };
@@ -417,28 +426,39 @@ describe('cam-pop rule against the legacy capture', () => {
     assert.deepEqual(fired, ['campop-random', 'campop-random']);
   });
 
-  test('spotlight (D491 b): a hype chat burst and a saved kill chain pop with campop-spotlight-*, only with its switch on', () => {
+  test('spotlight (D491 c, user rule 2026-12-05): every chat message and every saved kill chain is a big moment, at most once per cooldown', () => {
     const r = rig();
-    const hb = r.config.rules.campop.effects.spotlight.chatBurst;
+    const cd = r.config.rules.campop.effects.spotlight.cooldownMs;
     const run = (kinds) => {
       const fired = [];
       const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok: true }; }, now: () => r.t, enabled: (k) => kinds.includes(k) });
-      for (let i = 0; i < hb.messages - 1; i++) { r.adv(100); rule.onChat(); }
-      const before = fired.length;
-      r.adv(100); rule.onChat();
-      rule.onHype('kill');
-      rule.onHype('other');
-      return { fired, before };
+      return { fired, rule };
     };
-    const on = run(['spotlight']);
-    assert.equal(on.before, 0, 'not before the burst is full');
-    assert.deepEqual(on.fired, ['campop-spotlight-chat', 'campop-spotlight-kill']);
-    assert.deepEqual(run([]).fired, [], 'switch off: nothing');
-    // a burst spread wider than windowSec is not a burst
+    const on = run(['spotlight', 'chatMessage']);
+    r.adv(100); on.rule.onChat();
+    assert.deepEqual(on.fired, ['campop-spotlight-chat'], 'the first chat message is a big moment (and is its own chat-message pop)');
+    r.adv(1000); on.rule.onChat();
+    on.rule.onHype('kill');
+    on.rule.onHype('other');
+    assert.deepEqual(on.fired.slice(1), ['campop-chat-message'], 'inside the cooldown: an ordinary chat pop; the kill chain pops nothing');
+    r.adv(cd); on.rule.onHype('kill');
+    assert.deepEqual(on.fired.at(-1), 'campop-spotlight-kill', 'after the cooldown a kill chain is a big moment');
+    assert.equal(on.rule.stats().big, 2);
+    // the takeover switch alone also makes big moments (same triggers)
+    const take = run(['takeover']);
+    r.adv(100); take.rule.onChat();
+    assert.deepEqual(take.fired, ['campop-spotlight-chat']);
+    r.adv(100); take.rule.onChat();
+    assert.deepEqual(take.fired, ['campop-spotlight-chat'], 'chat-message switch off: nothing inside the cooldown');
+    assert.deepEqual((() => { const x = run([]); r.adv(100); x.rule.onChat(); x.rule.onHype('kill'); return x.fired; })(), [], 'switches off: nothing');
+    // a big pop the guards refused (busy) does not start the cooldown
     const fired = [];
-    const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok: true }; }, now: () => r.t, enabled: (k) => k === 'spotlight' });
-    for (let i = 0; i < hb.messages; i++) { r.adv(hb.windowSec * 1000 / (hb.messages - 1) + 50); rule.onChat(); }
-    assert.deepEqual(fired, []);
+    let ok = false;
+    const rule = createCamPopRule({ config: r.config.rules.campop, fire: (e) => { fired.push(e.source); return { ok }; }, now: () => r.t, enabled: (k) => k === 'spotlight' });
+    r.adv(100); rule.onChat();
+    ok = true;
+    r.adv(100); rule.onChat();
+    assert.deepEqual(fired, ['campop-spotlight-chat', 'campop-spotlight-chat']);
   });
 
   test('minGapSec is honoured after an admitted pop (legacy default 0 = none)', () => {

@@ -14,11 +14,14 @@
 // Sync (every status tick, like the transitions): the wanted state is { on, alwaysVisible, layers, motion, info } with
 //   on            flag campop (Settings > Camera), alwaysVisible flag campop-always-visible
 //   motion        data/effects/guards.json rules.campop.motion (the legacy steps)
-//   fx            D491: { enabled: the pop effects switched on (flags campop-fx-<name>), weights, punch, flip, neon }
-//                 from guards.json rules.campop.effects (numbers only; neon.color as 0xRRGGBB). None on: the host grows
+//   fx            D491: { enabled: the pop effects switched on (flags campop-fx-<name>), weights, punch, flip, neon, ... }
+//                 from guards.json rules.campop.effects (numbers only; neon.color as 0xRRGGBB). None on: the host grows.
+//                 The spotlight's dimLayers and the takeover's underLayers are the game layers (gameLayers below)
 //   info          for the overlay child: spikeLevel (the user's voice level, else null = guards.json) and the camera
 //                 rectangle per canvas (its project placement) for the Cam-Pop Frame page
 // and a key over all of it; host.status campop.key different -> campop.set. A host restart (key "") is set again.
+// Off is sent bare ({on:false}); "camera always visible" too ({on, alwaysVisible:true}, D491 c): nothing else in the
+// call can make the host refuse them.
 // D491: on also needs a decider. host.status campop.decider false (the overlay child is not running, or it cannot read
 // the switches) sends on: false, so the camera stays on screen: on 2026-12-05 the installed app hid the camera for a
 // whole stream while nothing could pop it in. A host without the field (older) counts as able.
@@ -34,16 +37,17 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_GUARDS_FILE, loadGuardConfig } from '../overlay-server/index.mjs';
 
 export const CAMPOP_FILE = 'campop.json';
-export const CAMPOP_ROUTES = Object.freeze(['/ui/api/campop', '/ui/api/campop/voice', '/ui/api/campop/layer']);
+export const CAMPOP_ROUTES = Object.freeze(['/ui/api/campop', '/ui/api/campop/voice', '/ui/api/campop/layer', '/ui/api/campop/game']);
 export const FLAG = 'campop';
 export const ALWAYS_FLAG = 'campop-always-visible';
-// flag campop-fx-<name> each (D491). spotlight is not in the random pick: its own trigger (a kill chain or a hype chat
-// burst, services/overlay-server/campop-rule.mjs) adds it to a pop.
-export const FX_NAMES = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide', 'spotlight']);
+// flag campop-fx-<name> each (D491). spotlight and takeover are not in the random pick: the big-moment trigger (a chat
+// message or a kill chain, at most once per cooldown; services/overlay-server/campop-rule.mjs) adds them to a pop.
+export const FX_NAMES = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide', 'spotlight', 'rim', 'tilt', 'takeover']);
 const numbersOf = (o, keys) => Object.fromEntries(keys.filter((k) => typeof o?.[k] === 'number' && Number.isFinite(o[k])).map((k) => [k, o[k]]));
 
 /** D491: the fx part of campop.set from the switches and guards.json rules.campop.effects (numbers only).
- *  extra: { audioSource: the mic's project audio source id (voice bounce), dimLayers: the game layer ids (spotlight) }. */
+ *  extra: { audioSource: the mic's project audio source id (voice bounce, rim), dimLayers: the game layer ids (spotlight
+ *  dims them; the takeover may cover them) }. */
 export function camPopFx(effects, isOn, extra = {}) {
   const e = isPlain(effects) ? effects : {};
   const fx = { enabled: FX_NAMES.filter((n) => isOn(`campop-fx-${n}`)) };
@@ -56,28 +60,38 @@ export function camPopFx(effects, isOn, extra = {}) {
   if (typeof extra.audioSource === 'string' && LAYER_ID.test(extra.audioSource)) fx.bounce.audioSource = extra.audioSource;
   fx.squash = numbersOf(e.squash, ['inMs', 'outMs', 'wobbleMs', 'amount']);
   fx.slide = numbersOf(e.slide, ['inMs', 'outMs', 'maxGapPct']);
-  fx.spotlight = { ...numbersOf(e.spotlight, ['dim', 'inMs', 'outMs', 'cooldownMs']), dimLayers: (Array.isArray(extra.dimLayers) ? extra.dimLayers : []).filter((id) => typeof id === 'string' && LAYER_ID.test(id)).slice(0, 16) };
+  const games = (Array.isArray(extra.dimLayers) ? extra.dimLayers : []).filter((id) => typeof id === 'string' && LAYER_ID.test(id)).slice(0, 16);
+  fx.spotlight = { ...numbersOf(e.spotlight, ['dim', 'inMs', 'outMs', 'cooldownMs']), dimLayers: games };
+  fx.rim = numbersOf(e.rim, ['min', 'attackMs', 'releaseMs']);
+  fx.tilt = numbersOf(e.tilt, ['inMs', 'outMs', 'yawDeg', 'pitchDeg', 'swayDeg', 'swayMs', 'sheen', 'sheenMs', 'sheenEveryMs']);
+  fx.takeover = { ...numbersOf(e.takeover, ['maxPct', 'inMs', 'outMs', 'holdMs', 'cooldownMs']), underLayers: games };
   return fx;
 }
 
-/** D491 b spotlight: the game layers the spotlight dims, never a camera target. Capture layers on a capture-card device
- *  (and their duplicates); a project with none (the Meld importer files every video device as 'camera') uses the capture
- *  layers on any video device other than the camera targets' own devices. A project with a capture card never falls back. Overlays, alerts and text are other layer types
- *  and are never in the list. */
-export function gameLayers(doc, cameraIds = []) {
+/** D491 b/c: the game layers (the spotlight dims them; the takeover may cover them), never a camera target. D491 c
+ *  review fix: only a known game, never "any other video device" (that dimmed second cameras):
+ *    1. the layer the user picked as the game in Settings > Camera (picked: a capture or duplicate layer id), else
+ *    2. capture layers on the game device (the device bound to the game-capture role, else every capture card), and
+ *       layers a scene preset placed as its game (origin preset id '<preset>/game');
+ *  plus the duplicates of those. None known: [] (the spotlight dims nothing; Settings > Camera says so). Overlays, alerts
+ *  and text are other layer types and are never in the list. */
+export function gameLayers(doc, cameraIds = [], picked = null) {
   if (!isPlain(doc) || !Array.isArray(doc.scenes)) return [];
   const devs = Array.isArray(doc.devices) ? doc.devices : [];
   const all = doc.scenes.flatMap((s) => (Array.isArray(s?.layers) ? s.layers : []));
-  const byId = new Map(all.map((l) => [l?.id, l]));
-  const deviceOf = (l) => (l?.type === 'duplicate' ? byId.get(l.source?.layer)?.source?.device : l?.source?.device);
-  const camDevs = new Set(cameraIds.map((id) => deviceOf(byId.get(id))).filter(Boolean));
-  const captures = all.filter((l) => l?.type === 'capture' && !cameraIds.includes(l.id));
-  const cards = new Set(devs.filter((d) => d?.kind === 'capture-card').map((d) => d.id));
-  const video = new Set(devs.filter((d) => d?.kind === 'capture-card' || d?.kind === 'camera').map((d) => d.id));
-  let games = captures.filter((l) => cards.has(l.source?.device));
-  if (!cards.size) games = captures.filter((l) => video.has(l.source?.device) && !camDevs.has(l.source?.device));
-  const ids = new Set(games.map((l) => l.id));
-  for (const l of all) if (l?.type === 'duplicate' && ids.has(l.source?.layer)) ids.add(l.id);
+  const ids = new Set();
+  if (typeof picked === 'string' && all.some((l) => l?.id === picked && CAMERA_TYPES.includes(l.type))) ids.add(picked);
+  else {
+    const byRole = devs.filter((d) => d?.origin?.id === 'role/game-capture').map((d) => d.id);
+    const gameDevs = new Set(byRole.length ? byRole : devs.filter((d) => d?.kind === 'capture-card').map((d) => d.id));
+    const presetGame = (l) => l?.origin?.importer === 'preset' && typeof l.origin.id === 'string' && l.origin.id.endsWith('/game');
+    for (const l of all) if (CAMERA_TYPES.includes(l?.type) && ((l.type === 'capture' && gameDevs.has(l.source?.device)) || presetGame(l))) ids.add(l.id);
+  }
+  for (const id of cameraIds) ids.delete(id); // a layer picked as the camera is never the game (nor its duplicates)
+  for (let grew = true; grew;) { // duplicates of a game layer (and of those)
+    grew = false;
+    for (const l of all) if (l?.type === 'duplicate' && ids.has(l.source?.layer) && !ids.has(l.id)) { ids.add(l.id); grew = true; }
+  }
   return [...ids].filter((id) => LAYER_ID.test(id ?? '') && !cameraIds.includes(id)).slice(0, 16);
 }
 export const DEFAULT_PRESETS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'registry', 'presets');
@@ -221,7 +235,7 @@ export function createCamPop(opts) {
     const m = r?.motion ?? {};
     const motion = { fromScale: m.fromScale ?? 0.72, steps: m.steps ?? 6, inMs: m.inMs ?? 360, outMs: m.outMs ?? 300, anchor: 'centre' };
     const spikeLevel = typeof per.spikeLevel === 'number' && per.spikeLevel > 0 && per.spikeLevel <= 1 ? per.spikeLevel : null;
-    const fx = camPopFx(r?.effects, flagOn, { audioSource: r?.voice?.audioSource?.id, dimLayers: gameLayers(doc, t.layers) });
+    const fx = camPopFx(r?.effects, flagOn, { audioSource: r?.voice?.audioSource?.id, dimLayers: gameLayers(doc, t.layers, per.game) });
     const p = { on: flagOn(FLAG) && decider !== false, alwaysVisible: flagOn(ALWAYS_FLAG), layers: t.layers, motion, fx, info: { spikeLevel, rects: t.rects, canvases: t.canvases } };
     return { params: p, from: t.from, key: JSON.stringify(p).slice(0, 4096) };
   }
@@ -233,8 +247,9 @@ export function createCamPop(opts) {
     const w = want();
     const key = String(hashKey(w.key));
     if (hs.campop.key === key) return;
-    // D491 review fix: off is sent bare, so nothing else in the call can make the host refuse it
-    const send = w.params.on ? w.params : { on: false };
+    // D491 review fix: off is sent bare, so nothing else in the call can make the host refuse it; D491 c: "camera always
+    // visible" too (the host shows the camera at full size for both)
+    const send = !w.params.on ? { on: false } : w.params.alwaysVisible ? { on: true, alwaysVisible: true } : w.params;
     try { await opts.host.call('campop.set', { ...send, key }); lastSet = { key, error: null }; } catch (e) { lastSet = { key, error: String(e?.message ?? e).slice(0, 200) }; }
   }
 
@@ -250,6 +265,10 @@ export function createCamPop(opts) {
       json(res, 200, {
         on: w.params.on, alwaysVisible: w.params.alwaysVisible, layers: w.params.layers, from: w.from, decider,
         choices: cameraChoices(doc), chosen: Array.isArray(per.layers) ? per.layers : [],
+        // D491 c: the game layer (spotlight, takeover): choices = capture and duplicate layers that are not the camera;
+        // gameChosen = the user's pick or null (the known game layers); gameLayers = how many the spotlight dims (0: none)
+        gameChoices: cameraChoices(doc).filter((c) => !w.params.layers.includes(c.id)), gameChosen: typeof per.game === 'string' ? per.game : null,
+        gameLayers: (w.params.fx?.spotlight?.dimLayers ?? []).length,
         spikeLevel: w.params.info.spikeLevel, defaultSpikeLevel: r?.voice?.spikeLevel ?? null, setAt: per.setAt ?? null,
         sampleMs: r?.calibrate?.sampleMs ?? 10000, calibrating,
         host: host ? { up: host.up === true, phase: host.phase, starts: host.starts ?? 0, extends: host.extends ?? 0, busyTicks: host.busyTicks ?? 0 } : null,
@@ -270,6 +289,18 @@ export function createCamPop(opts) {
       j.projects[doc.id] = per;
       try { writeCamPopFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
       json(res, 200, { ok: true, layers: camPopTargets(doc, keysOf, per.layers).layers });
+      return true;
+    }
+    if (route === '/ui/api/campop/game') { // { layer: id | null } (null: back to the known game layers) D491 c
+      if (!isPlain(body) || Object.keys(body).some((k) => k !== 'layer') || !(body.layer === null || (typeof body.layer === 'string' && LAYER_ID.test(body.layer)))) { json(res, 400, { error: 'bad-params' }); return true; }
+      const cams = want().params.layers;
+      if (body.layer !== null && !cameraChoices(doc).some((c) => c.id === body.layer && !cams.includes(c.id))) { json(res, 404, { error: 'no-layer' }); return true; }
+      const j = readCamPopFile(opts.dataDir);
+      const per = { ...(isPlain(j.projects[doc.id]) ? j.projects[doc.id] : {}) };
+      if (body.layer === null) delete per.game; else per.game = body.layer;
+      j.projects[doc.id] = per;
+      try { writeCamPopFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
+      json(res, 200, { ok: true, gameLayers: gameLayers(doc, cams, per.game) });
       return true;
     }
     if (route === '/ui/api/campop/voice') { // {} -> listens sampleMs, then { ok, spikeLevel, level, samples } | 422 { error }

@@ -2,7 +2,8 @@
 // Settings > Camera (D491): camera pops have their own page. They were a card low on Settings > Chat & bots (D487),
 // under Spoken chat, and the user could not find them. The switches are features (Save applies them, also while live);
 // the camera layer and "Set from my voice" act on their own click. POP EFFECTS: one switch per way the camera comes
-// in; the studio picks one of the switched-on ones at random for each pop.
+// in; the studio picks one of the switched-on ones at random for each pop. BIG MOMENTS (D491 c): the spotlight and the
+// vertical takeover, on a chat message or a saved kill chain at most once every 2 minutes, and the game layer they act on.
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -25,6 +26,9 @@ Column {
     property bool cpListening: false
     property var cpDecider: null           // D491: false = nothing can pop the camera in now (it stays on screen)
     property string cpInfo: ""
+    property var cpGameChoices: []         // D491 c: [{id, name, scene}] layers that can be the game (not the camera)
+    property string cpGameChosen: ""       // "" = the known game layers (game capture device or the scene's game)
+    property int cpGameLayers: 0           // how many layers the spotlight dims now (0: none known)
 
     function loadCamPop() {
         const g = ++cpGen;
@@ -40,6 +44,9 @@ Column {
             cpSampleMs = typeof b.sampleMs === "number" ? b.sampleMs : 10000;
             cpListening = b.calibrating === true;
             cpDecider = typeof b.decider === "boolean" ? b.decider : null;
+            cpGameChoices = Array.isArray(b.gameChoices) ? b.gameChoices : [];
+            cpGameChosen = typeof b.gameChosen === "string" ? b.gameChosen : "";
+            cpGameLayers = typeof b.gameLayers === "number" ? b.gameLayers : 0;
             cpInfo = typeof b.error === "string" && b.error !== "" ? "The studio did not take the camera pop settings: " + b.error : "";
             cpLoaded = true;
         });
@@ -50,6 +57,17 @@ Column {
         Api.post("ui/api/campop/layer", { layer: id === "" ? null : id }, (ok, b, err) => {
             if (g !== cpGen) return;
             if (!ok) { cpInfo = "Camera layer not saved: " + err; return }
+            cpInfo = "";
+            loadCamPop();
+        });
+        return true;
+    }
+    function setGameLayer(id) {
+        if (!cpLoaded) return false;
+        const g = cpGen;
+        Api.post("ui/api/campop/game", { layer: id === "" ? null : id }, (ok, b, err) => {
+            if (g !== cpGen) return;
+            if (!ok) { cpInfo = "Game layer not saved: " + err; return }
             cpInfo = "";
             loadCamPop();
         });
@@ -212,6 +230,16 @@ Column {
             text: "Slide in from the edge"
             hint: "The camera slides in from the nearest screen edge and back out. A camera far from every edge grows in instead."
         }
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-rim"
+            text: "Voice rim"
+            hint: "The camera grows in with a glowing edge that gets brighter as you talk and fainter when you are quiet. Only the mic level is read."
+        }
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-tilt"
+            text: "Card tilt"
+            hint: "The camera turns in like a trading card, sways gently with a soft light sweep across it, then shrinks away. It stays inside its own box."
+        }
     }
 
     UCard {
@@ -220,20 +248,46 @@ Column {
         FeatureSwitch {
             box: cam.box; fid: "campop-fx-spotlight"
             text: "Spotlight on big moments"
-            hint: "After a kill chain or a burst of chat, your camera pops and the game picture dims gently for a few seconds. Alerts and overlays never dim. At most once every 2 minutes."
+            hint: "On a chat message or a kill chain, your camera pops and the game picture dims gently for a few seconds. Alerts, overlays and other cameras never dim. At most once every 2 minutes."
+        }
+        FeatureSwitch {
+            box: cam.box; fid: "campop-fx-takeover"
+            text: "Camera takeover on big moments (vertical)"
+            hint: "On the same big moments, your camera grows over the game on the vertical canvas for about 3 seconds, then goes back. It never covers counters, banners or other info. At most once every 2 minutes."
+        }
+        Field {
+            label: "Game layer:"
+            width: 330
+            PickBox {
+                objectName: "campopGame"
+                width: parent.width
+                label: "Game layer"
+                enabled: cam.cpLoaded
+                model: [{ value: "", text: "The game capture (found by the studio)" }]
+                    .concat(cam.cpGameChoices.map(c => ({ value: c.id, text: c.name + " (" + c.scene + ")" })))
+                want: Math.max(0, cam.cpGameChoices.findIndex(c => c.id === cam.cpGameChosen) + 1)
+                onChose: (v) => cam.setGameLayer(v)
+            }
+        }
+        Quiet {
+            objectName: "campopGameState"
+            visible: cam.cpLoaded
+            text: cam.cpGameLayers > 0 ? "The spotlight dims " + cam.cpGameLayers + (cam.cpGameLayers === 1 ? " game layer." : " game layers (one per canvas).")
+                : "No game layer found: the spotlight dims nothing. Pick your game layer above."
         }
     }
 
     // ---- probe (tests) ----
     function probe() {
         return { campopLoaded: cpLoaded, campopLayers: cpLayers, campopFrom: cpFrom, campopLevel: cpLevel, campopListening: cpListening,
-            campopDecider: cpDecider, campopInfo: cpInfo };
+            campopDecider: cpDecider, campopInfo: cpInfo, campopGameLayers: cpGameLayers, campopGameChosen: cpGameChosen };
     }
-    // campop-voice | campop-layer:<id>
+    // campop-voice | campop-layer:<id> | campop-game:<id>
     function probeAction(p) {
         const a = p[0], arg = p[1];
         if (a === "campop-voice") return setFromVoice();
         if (a === "campop-layer") return setCamLayer(arg || "");
+        if (a === "campop-game") return setGameLayer(arg || "");
         return false;
     }
 }

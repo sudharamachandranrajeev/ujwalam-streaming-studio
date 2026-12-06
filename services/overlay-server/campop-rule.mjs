@@ -15,10 +15,13 @@
 // voice | chatMessage | chatBurst | random (the studio switches, data/flags.json campop-*). spikeLevel() may give the
 // voice threshold the user set with "Set from my voice" (null = rules.campop.voice.spikeLevel).
 // The rule never reads chat text: it counts messages only.
-// D491 b spotlight (kind 'spotlight', flag campop-fx-spotlight): a big moment pops with source campop-spotlight-<why>,
-// and the host then dims the game while the camera is up (app/host/src/campop.h; at most one per cooldown, kept by the
-// host). Big moments: a hype chat burst (rules.campop.effects.spotlight.chatBurst: messages inside windowSec, its own window,
-// emptied when it fires) and onHype('kill') (the host's live clipper saved a kill chain).
+// D491 b spotlight (kind 'spotlight', flag campop-fx-spotlight) and D491 c takeover (kind 'takeover', flag
+// campop-fx-takeover): a big moment pops with source campop-spotlight-<why>; the host then dims the game and / or takes
+// the V canvas over while the camera is up (app/host/src/campop.h; each at most once per its cooldownMs, kept by the
+// host). Big moments (user rule 2026-12-05): EVERY chat message (any platform) and onHype('kill') (the host's live
+// clipper saved a kill chain). The rule keeps the same cooldown (the smallest cooldownMs of the switched-on ones, plus
+// BIG_MARGIN_MS so the host's own check has passed too): inside it a chat message is an ordinary chat-message trigger
+// (when that switch is on) and a kill chain pops nothing.
 //
 // Mic level: the host feeds onMicLevel() every 50 ms with the libobs meter peak (10^(dB/20), 0..1) of the project audio
 // source named in rules.campop.voice.audioSource (app/host/src/overlay.h, op "mic" in app/host/overlay/child.mjs).
@@ -26,23 +29,40 @@
 // device peak; "Set from my voice" measures on the same meter the trigger reads. Without a host feed the voice trigger
 // never fires.
 
-export const TRIGGER_KINDS = Object.freeze(['voice', 'chatMessage', 'chatBurst', 'random', 'spotlight']);
+export const TRIGGER_KINDS = Object.freeze(['voice', 'chatMessage', 'chatBurst', 'random', 'spotlight', 'takeover']);
+export const BIG_KINDS = Object.freeze(['spotlight', 'takeover']);
+export const BIG_MARGIN_MS = 250;
 
 export function createCamPopRule({ config, fire, now = Date.now, rng = Math.random, setInterval: si = setInterval, clearInterval: ci = clearInterval, enabled = () => true, spikeLevel = () => null }) {
   if (typeof fire !== 'function') throw new TypeError('fire must be a function');
   let c = config;
   const chatTimes = [];
-  const hypeTimes = [];
   let lastPopAt = -Infinity;
+  let lastBigAt = -Infinity;
   let loudSince = 0;
   let timer = null;
-  const counts = { triggers: 0, admitted: 0, extended: 0, refused: 0, gap: 0 };
+  const counts = { triggers: 0, admitted: 0, extended: 0, refused: 0, gap: 0, big: 0 };
   const on = (kind) => { try { return enabled(kind) === true; } catch { return false; } };
   const level = () => {
     let v = null;
     try { v = spikeLevel(); } catch { v = null; }
     return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? v : c.voice.spikeLevel;
   };
+
+  // A big moment now? Some big-moment effect on, and the shortest cooldown of the switched-on ones (plus the margin)
+  // since the last big moment that popped.
+  function bigReady(t) {
+    const cds = BIG_KINDS.filter((k) => c.effects?.[k] && on(k)).map((k) => c.effects[k].cooldownMs);
+    if (!cds.length) return false;
+    return t - lastBigAt >= Math.min(...cds) + BIG_MARGIN_MS;
+  }
+  function bigPop(reason) {
+    const t = now();
+    if (!bigReady(t)) return false;
+    const ok = maybePop(`spotlight-${reason}`);
+    if (ok) { lastBigAt = t; counts.big++; }
+    return ok;
+  }
 
   function maybePop(reason) {
     const t = now();
@@ -58,7 +78,9 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
   return {
     /** A live chat message arrived (any platform). Only the fact of a message is used. */
     onChat() {
-      if (c.chatMessage.enabled && on('chatMessage')) maybePop('chat-message');
+      // D491 b/c (user rule 2026-12-05): a chat message is a big moment (spotlight, takeover) once their cooldown is
+      // over; that pop is also this message's chat-message pop
+      if (!bigPop('chat') && c.chatMessage.enabled && on('chatMessage')) maybePop('chat-message');
       const t = now();
       chatTimes.push(t);
       while (chatTimes.length && t - chatTimes[0] > c.chatBurst.windowSec * 1000) chatTimes.shift();
@@ -66,19 +88,11 @@ export function createCamPopRule({ config, fire, now = Date.now, rng = Math.rand
         chatTimes.length = 0; // one burst, one pop
         if (on('chatBurst')) maybePop('chat-burst');
       }
-      const hb = c.effects?.spotlight?.chatBurst;
-      if (hb) {
-        hypeTimes.push(t);
-        while (hypeTimes.length && t - hypeTimes[0] > hb.windowSec * 1000) hypeTimes.shift();
-        if (hypeTimes.length >= hb.messages) {
-          hypeTimes.length = 0;
-          if (on('spotlight')) maybePop('spotlight-chat');
-        }
-      }
     },
-    /** D491 b: a big moment the host saw ('kill': a saved kill chain). Pops with the spotlight when its switch is on. */
+    /** D491 b: a big moment the host saw ('kill': a saved kill chain). Pops with the spotlight / takeover when one of
+     *  their switches is on and their cooldown is over. */
     onHype(kind) {
-      if (kind === 'kill' && c.effects?.spotlight && on('spotlight')) maybePop('spotlight-kill');
+      if (kind === 'kill') bigPop('kill');
     },
     /** One mic level reading (0..1). Call at the meter rate (legacy polled every 50 ms). */
     onMicLevel(lv) {

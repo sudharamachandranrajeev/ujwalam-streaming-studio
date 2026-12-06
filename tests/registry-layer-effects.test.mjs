@@ -24,7 +24,8 @@ function doc(effect) {
 }
 
 const functions = new Map(read('functions').map((f) => [f.id, f]));
-const effectPresets = read('presets').filter((p) => p.params && p.params.effect);
+// a layer effect is an object; camera-pop presets (D491) name their pop effect with a string in the same param
+const effectPresets = read('presets').filter((p) => p.params && p.params.effect && typeof p.params.effect === 'object');
 
 test('layer effect presets and function defaults are valid project effects', () => {
   assert.ok(effectPresets.length >= 17, `found ${effectPresets.length}`);

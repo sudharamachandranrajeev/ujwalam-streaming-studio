@@ -7,6 +7,8 @@
 // D491 b: voice bounce, squash and stretch, slide-in, the spotlight (the game layer dims on a big moment) and the review
 // fixes: the host's own fail-safe (no decider: the camera shows), a bare {on:false} always applies, neon on the layer's
 // own wrapper (never the shared source), no tilt jump when a flip grows back from its exit.
+// D491 c: voice rim, card tilt, the V takeover, and the review fixes: the spotlight dim belongs to its pop (an extend
+// during its fade-out fades it back in from where it is, no jump), "camera always visible" applies even with bad fields.
 //   node --test app/host/tests/host-campop-fx.test.mjs   (needs the built host and the OBS runtime)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +25,8 @@ const MOTION = { fromScale, steps, inMs, outMs, anchor };
 const E = GUARDS.rules.campop.effects;
 const nums = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === 'number'));
 const FX = { punch: nums(E.punch), flip: nums(E.flip), neon: { rimPct: E.neon.rimPct, glowPct: E.neon.glowPct, color: parseInt(E.neon.color.slice(1), 16) },
-  bounce: nums(E.bounce), squash: nums(E.squash), slide: nums(E.slide) };
+  bounce: nums(E.bounce), squash: nums(E.squash), slide: nums(E.slide), rim: nums(E.rim), tilt: nums(E.tilt) };
+const TAKE = nums(E.takeover);
 const SPOT = { dim: E.spotlight.dim, inMs: E.spotlight.inMs, outMs: E.spotlight.outMs };
 const DURATION = GUARDS.effects.campop.durationMs;
 let h;
@@ -40,6 +43,11 @@ const PROJECT = {
       { id: 'bg', type: 'color', name: 'Bg', source: { color: '#202020' }, placements: { h: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } } },
       { id: 'cam', type: 'color', name: 'Facecam', source: { color: '#00ff00' }, placements: { h: CAM_H, v: { visible: true, x: 431, y: 21, width: 521, height: 445 } } },
       { id: 'alert', type: 'color', name: 'Alert', source: { color: '#ff00ff' }, placements: { h: { visible: true, x: 1500, y: 40, width: 380, height: 120 } } },
+      // D491 c takeover, V only: the game, an info box below the camera, a full-canvas page (not an info box)
+      { id: 'gamev', type: 'color', name: 'Game V', source: { color: '#3050a0' }, placements: { v: { visible: true, x: 0, y: 466, width: 1080, height: 1000 } } },
+      { id: 'camv', type: 'color', name: 'Facecam V only', source: { color: '#00ff80' }, placements: { v: { visible: true, x: 431, y: 21, width: 521, height: 445 } } },
+      { id: 'info', type: 'color', name: 'Counters', source: { color: '#ffff00' }, placements: { v: { visible: true, x: 60, y: 1390, width: 960, height: 160 } } },
+      { id: 'page', type: 'color', name: 'Effects page', source: { color: '#101010' }, placements: { v: { visible: true, x: 0, y: 0, width: 1080, height: 1920 } } },
     ] },
   ],
   audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
@@ -50,7 +58,7 @@ const setFx = (enabled, extra = {}) => c.call('campop.set', { on: true, alwaysVi
 // at rest or switched off: the placement's own size, centre and tilt, no glow
 const base = (it) => Math.abs(it.w - it.baseW) <= 0.3 && Math.abs(it.h - it.baseH) <= 0.3 && Math.abs(it.x - CX) < 0.01 &&
   Math.abs(it.y - CY) < 0.01 && Math.abs(it.rot - it.baseRot) < 0.01 && it.glow === 0;
-const ALL = ['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide'];
+const ALL = ['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide', 'rim', 'tilt'];
 
 before(async () => {
   mkdirSync(OUT, { recursive: true });
@@ -99,9 +107,10 @@ test('zoom punch: overshoots past full size, shakes around the centre within sha
 });
 
 test('flip: the width opens from a thin edge, tilted; it swings while up and the swing dies out; ends hidden at base', async () => {
-  const { tr, mid } = await onePop(['flip'], 'flip');
+  const { s, tr, mid } = await onePop(['flip'], 'flip');
   const ins = tr.filter((e) => e.phase === 'in');
   const first = ins[0];
+  const ev = s.trace.filter((e) => e.event === 'start' && e.t <= first.t).at(-1); // the trigger, with its tick counts
   // D491 review: the first frame drawn may come late (a host stall of a few hundred ms was seen once under load). The
   // trace says which: ticks barely moved (no frames) or busyTicks moved (the model lock was held). Frames before 25 % of
   // inMs must open from the edge; a late first frame must still be narrower than full and tilted, and the stall is logged.
@@ -109,7 +118,15 @@ test('flip: the width opens from a thin edge, tilted; it swings while up and the
     assert.ok(first.sx < 0.45 && first.sy > 0.85, `opens from the edge: ${first.sx} x ${first.sy}`);
     assert.ok(first.item.w < first.item.baseW * 0.5, `item width ${first.item.w}`);
   } else {
-    console.log(`flip: first frame at ${first.t} ms (ticks ${first.ticks}, busyTicks ${first.busyTicks}): a stall, checked loosely`);
+    // D491 c review fix: a late first frame needs the trace's stall (the video thread ticked too few frames since the
+    // trigger, the model lock not held) and may be late only by that stall's length
+    const FRAME = 1000 / 60;
+    assert.ok(ev, 'the trigger is in the trace');
+    const stalled = (first.ticks - ev.ticks) < 0.8 * (first.t - ev.t) / FRAME && first.busyTicks === ev.busyTicks;
+    assert.ok(stalled, `flip: first frame at ${first.t} ms with no stall (ticks ${ev.ticks} -> ${first.ticks}, busyTicks ${ev.busyTicks} -> ${first.busyTicks})`);
+    const stallMs = (first.t - ev.t) - (first.ticks - ev.ticks) * FRAME;
+    assert.ok(first.t <= E.flip.inMs * 0.25 + stallMs + FRAME, `late by more than the stall: ${first.t} ms, stall ${stallMs} ms`);
+    console.log(`flip: first frame at ${first.t} ms after a ${Math.round(stallMs)} ms stall`);
     assert.ok(first.sx < 1 && first.item.w < first.item.baseW, `still opening: ${first.sx}`);
   }
   assert.ok(first.rot < 0 || first.t >= E.flip.inMs, 'comes in tilted');
@@ -179,6 +196,7 @@ test('hide/restore safety (D487) for every effect: off or Camera always visible 
       assert.equal(s.item.visible, true);
       assert.ok(base(s.item), `${name} ${JSON.stringify(off)}: ${JSON.stringify(s.item)}`);
       assert.equal(s.item.neonFilter, false, `${name} ${JSON.stringify(off)}: the neon filter is removed, not only at 0`);
+      assert.equal(s.item.tiltFilter, false, `${name} ${JSON.stringify(off)}: the tilt filter is removed`);
     }
   }
 });
@@ -369,4 +387,157 @@ test('spotlight (D491 b): a big-moment pop dims the game layer only, fades, and 
   await c.call('campop.set', { on: false });
   await sleep(100);
   assert.equal((await bg()).dimFilter, false, 'off: the dim filter is removed');
+});
+
+test('D491 c review: the spotlight dim belongs to its pop: an extend during its fade-out fades it back in from where it is (no jump)', async () => {
+  await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'], motion: MOTION,
+    fx: { enabled: ['grow', 'spotlight'], seed: 7, spotlight: { ...SPOT, cooldownMs: 0, dimLayers: ['bg'] } } });
+  await sleep(150);
+  const bg = () => c.call('campop.status', { layer: 'bg' }).then((x) => x.item.dim);
+  assert.equal((await c.call('campop.testTrigger', { durationMs: 1500, source: 'campop-spotlight-kill' })).spotlight, true);
+  await sleep(900);
+  let d = await bg();
+  assert.ok(d > SPOT.dim - 0.01, `full dim before the fade-out: ${d}`);
+  for (let i = 0; i < 60 && d > SPOT.dim * 0.75; i++) { await sleep(10); d = await bg(); } // in the dim's fade-out
+  assert.ok(d < SPOT.dim * 0.8 && d > 0, `in the fade-out: ${d}`);
+  // what the dim filter holds, read as fast as the RPC allows, from just before the extend to well into the new hold
+  // (the trace keeps only phase changes)
+  const seen = [{ at: Date.now(), dim: d }];
+  const x = await c.call('campop.testTrigger', { durationMs: 1500, source: 'test' }); // a plain trigger lengthens the pop
+  assert.equal(x.phase, 'extend');
+  while (Date.now() - seen[0].at < 900) seen.push({ at: Date.now(), dim: await bg() });
+  // poll to poll the dim moves at most as fast as its smoothstep fades (1.5 x dim / the shorter fade, per ms) plus one
+  // frame: never a jump to 0 (a new fade-in) or to full
+  const slope = 1.5 * SPOT.dim / Math.min(SPOT.inMs, SPOT.outMs);
+  for (let i = 1; i < seen.length; i++) {
+    const a = seen[i - 1], b = seen[i];
+    assert.ok(Math.abs(b.dim - a.dim) <= slope * (b.at - a.at + 17) + 0.01, `dim ${a.dim} -> ${b.dim} in ${b.at - a.at} ms`);
+  }
+  assert.ok(seen.every((e) => e.dim > 0), `the dim stays with the lengthened pop: ${seen.map((e) => e.dim)}`);
+  assert.ok(seen.at(-1).dim > SPOT.dim - 0.01, `back to the full dim: ${seen.map((e) => e.dim)}`);
+  await sleep(1200);
+  assert.equal(await bg(), 0, 'bright after the pop');
+  writeFileSync(path.join(OUT, 'campop-fx-spot-extend.json'), `${JSON.stringify(seen.map((e) => ({ ms: e.at - seen[0].at, dim: e.dim })), null, 1)}\n`);
+  await c.call('campop.set', { on: false });
+});
+
+test('D491 c review: "camera always visible" applies even with bad fields next to it', async () => {
+  await setFx(['punch']);
+  await c.call('campop.testTrigger', { durationMs: DURATION });
+  await sleep(200);
+  await assert.rejects(c.call('campop.set', { on: true, alwaysVisible: true, layers: ['cam'], fx: { enabled: ['spin'] } }), (e) => e.code === -32602);
+  await sleep(100);
+  const s = await status();
+  assert.equal(s.alwaysVisible, true, 'applied');
+  assert.equal(s.up, false);
+  assert.equal(s.item.visible, true);
+  assert.ok(base(s.item), JSON.stringify(s.item));
+  await c.call('campop.set', { on: true, alwaysVisible: true });
+  assert.equal((await status()).alwaysVisible, true, 'the bare form the studio sends is accepted');
+});
+
+test('voice rim (D491 c): the neon edge follows the mic level, smoothed; no level = the full glow; within min..1', async () => {
+  await setFx(['rim']);
+  await sleep(100);
+  assert.equal((await status()).item.neonFilter, true, 'the rim uses the neon filter');
+  await c.call('campop.testVoice', { level: null });
+  await c.call('campop.testTrigger', { durationMs: 4000 });
+  await sleep(700);
+  let s = await status();
+  assert.equal(s.effect, 'rim');
+  assert.equal(s.item.glow, 1, 'no mic level: the full glow');
+  await c.call('campop.testVoice', { level: E.bounce.floor }); // quiet
+  await sleep(E.rim.releaseMs * 3);
+  s = await status();
+  assert.ok(Math.abs(s.item.glow - E.rim.min) < 0.08, `quiet: about min ${E.rim.min}: ${s.item.glow}`);
+  const gs = [];
+  for (let i = 0; i < 12; i++) { // a choppy voice: the glow must not jump with it
+    await c.call('campop.testVoice', { level: i % 2 ? E.bounce.floor : E.bounce.ceil });
+    await sleep(50);
+    gs.push((await status()).item.glow);
+  }
+  for (let i = 1; i < gs.length; i++) assert.ok(Math.abs(gs[i] - gs[i - 1]) < 0.45, `smooth: ${gs}`);
+  assert.ok(gs.every((g) => g >= E.rim.min - 0.01 && g <= 1 + 1e-6), `within min..1: ${gs}`);
+  await c.call('campop.testVoice', { level: E.bounce.ceil });
+  await sleep(E.rim.attackMs * 5);
+  s = await status();
+  assert.ok(s.item.glow > 0.9, `loud: near full: ${s.item.glow}`);
+  assert.ok(base({ ...s.item, glow: 0 }), 'the rim moves nothing');
+  await c.call('campop.testVoice', { level: null });
+  await sleep(3800);
+  s = await status();
+  assert.equal(s.up, false);
+  assert.equal(s.item.glow, 0, 'no glow at rest');
+});
+
+test('card tilt (D491 c): turns in from yawDeg to flat, sways within swayDeg with a sheen sweep, inside its own box; ends flat at base', async () => {
+  await setFx(['tilt']);
+  await sleep(100);
+  let s = await status();
+  assert.equal(s.item.tiltFilter, true, 'filter added by campop.set (not on the tick)');
+  assert.equal(s.item.tiltOn, 0, 'off at rest (the filter is skipped)');
+  const { tr, mid } = await onePop(['tilt'], 'tilt');
+  const ins = tr.filter((e) => e.phase === 'in');
+  assert.ok(ins[0].yaw <= -E.tilt.yawDeg * 0.5 || ins[0].t > E.tilt.inMs * 0.3, `comes in turned: ${ins[0].yaw} at ${ins[0].t} ms`);
+  for (const e of tr) {
+    assert.ok(Math.abs(e.yaw) <= E.tilt.yawDeg + 1e-6 && Math.abs(e.pitch) <= E.tilt.pitchDeg + 1e-6, `angles ${e.yaw}, ${e.pitch}`);
+    if (e.item) assert.ok(e.item.w <= e.item.baseW + 0.3 && e.item.h <= e.item.baseH + 0.3, 'inside its own box');
+  }
+  // the trace keeps only phase changes: the hold is read from the status samples (every 100 ms for the first 1.4 s)
+  const hold = mid.filter((m) => m.phase === 'hold');
+  assert.ok(hold.length >= 5, `hold samples: ${hold.length}`);
+  assert.ok(hold.every((m) => Math.abs(m.yaw) <= E.tilt.swayDeg + 0.01), `the sway stays within swayDeg: ${hold.map((m) => m.yaw)}`);
+  assert.ok(hold.some((m) => Math.abs(m.yaw) > 0.5), `it sways: ${hold.map((m) => m.yaw)}`);
+  // the sheen band crosses the card from -0.3 to 1.3 (just off each side) in sheenMs, from the start of the hold
+  const sheens = hold.filter((m) => m.sheen > -0.5);
+  assert.ok(sheens.length >= 2 && sheens.every((m) => m.sheen <= 1.3 + 1e-6), `a sheen sweep while up: ${hold.map((m) => m.sheen)}`);
+  assert.ok(sheens.every((m, i) => i === 0 || m.sheen > sheens[i - 1].sheen), 'one way across');
+  assert.ok(mid.some((m) => m.phase !== 'rest' && m.item.tiltOn === 1), 'the filter is on while up');
+  const rest = tr.find((e) => e.phase === 'rest');
+  assert.ok(base(rest.item), JSON.stringify(rest.item));
+  s = await status();
+  assert.equal(s.item.tiltOn, 0, 'off again at rest');
+});
+
+test('V takeover (D491 c): on a big moment the V camera grows over the game only, never over an info box; H untouched; back at base', async () => {
+  await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam', 'camv'], motion: MOTION,
+    fx: { enabled: ['grow', 'takeover'], seed: 7, takeover: { ...TAKE, cooldownMs: 4000, underLayers: ['gamev'] } } });
+  await sleep(150);
+  const v = () => c.call('campop.status', { layer: 'camv' }).then((x) => x.item);
+  assert.equal((await c.call('campop.testTrigger', { durationMs: 5000, source: 'test' })).takeover, false, 'a plain pop: no takeover');
+  await sleep(1000);
+  assert.ok(Math.abs((await v()).w - (await v()).baseW) <= 0.3, 'plain pop: the V camera keeps its size');
+  await sleep(4300);
+  const r = await c.call('campop.testTrigger', { durationMs: 5000, source: 'campop-spotlight-chat' });
+  assert.equal(r.takeover, true);
+  await sleep(TAKE.inMs + 250);
+  const big = await v();
+  const box = { x: big.x - big.w / 2, y: big.y - big.h / 2, w: big.w, h: big.h };
+  const info = { x: 60, y: 1390, w: 960, h: 160 };
+  assert.ok(big.w > big.baseW * 1.5, `grew: ${big.w} of ${big.baseW}`);
+  assert.ok(big.w <= 1080 * TAKE.maxPct / 100 + 1 && big.h <= 1920 * TAKE.maxPct / 100 + 1, 'at most maxPct of the canvas');
+  assert.ok(Math.abs(big.w / big.h - big.baseW / big.baseH) < 0.01, 'its own shape');
+  assert.ok(box.x >= -0.5 && box.y >= -0.5 && box.x + box.w <= 1080.5 && box.y + box.h <= 1920.5, `inside the canvas: ${JSON.stringify(box)}`);
+  const overlap = Math.max(0, Math.min(box.x + box.w, info.x + info.w) - Math.max(box.x, info.x)) * Math.max(0, Math.min(box.y + box.h, info.y + info.h) - Math.max(box.y, info.y));
+  assert.ok(overlap < 1, `never over the info box: ${JSON.stringify(box)}`);
+  const h = await status(); // the H camera: a plain pop
+  assert.ok(Math.abs(h.item.w - h.item.baseW) <= 0.3, 'H keeps its size');
+  await sleep(5000);
+  const s = await status();
+  assert.equal(s.up, false);
+  const back = await v();
+  assert.ok(Math.abs(back.w - back.baseW) <= 0.3 && Math.abs(back.x - back.baseX) < 0.01 && Math.abs(back.y - back.baseY) < 0.01, `back at base: ${JSON.stringify(back)}`);
+  // timing from the trace (the V item is not in it; the take strength is): in <= inMs, out <= outMs, one rise and one fall
+  const tk = s.trace.filter((e) => e.phase);
+  const t0 = s.trace.filter((e) => e.event === 'start' && e.takeover).at(-1)?.t ?? s.trace.filter((e) => e.event === 'start').at(-1).t;
+  const full = tk.find((e) => e.t >= t0 && e.take >= 0.999);
+  assert.ok(full && full.t - t0 <= TAKE.inMs + 50, `full by ${full?.t - t0} ms`);
+  // the trace keeps the takeover's edges: its start, full size, the way back starting and its end
+  const leave = tk.find((e) => e.t > full.t && e.take < 0.999);
+  const gone = tk.find((e) => leave && e.t >= leave.t && e.take === 0);
+  assert.ok(leave && Math.abs(leave.t - full.t - TAKE.holdMs) <= TAKE.inMs + 100, `held ${leave?.t - full.t} ms`);
+  assert.ok(gone && gone.t - leave.t <= TAKE.outMs + 50, `back ${gone?.t - leave?.t} ms after it began to go`);
+  assert.equal(s.takeovers, 1);
+  writeFileSync(path.join(OUT, 'campop-fx-takeover-trace.json'), `${JSON.stringify(s.trace, null, 1)}\n`);
+  await c.call('campop.set', { on: false });
 });

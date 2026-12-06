@@ -865,6 +865,17 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		a.studio->campop_test_voice(v->is_null() ? -1.0 : v->as_double());
 		return json::Value(true);
 	});
+	// overlay.testBeats {ignore: bool}: while true the overlay child's heartbeats are dropped, as if it had hung (D491 c:
+	// after Overlay::kBeatDeadMs the camera pop counts it as dead). --test-hooks only.
+	add("overlay.testBeats", [&a](const json::Value &p) {
+		Params q(p, {"ignore"});
+		if (!a.test_hooks)
+			throw Error(rpc::FORBIDDEN, "overlay.testBeats needs a host started with --test-hooks");
+		if (!a.overlay)
+			throw Error(rpc::UNAVAILABLE, "the overlay server is off (start the host with --overlay-root)");
+		a.overlay->test_ignore_beats(q.boolean("ignore"));
+		return a.overlay->status();
+	});
 	// music.testPreviewDelay {ms}: the next Listen opens its file this much later. --test-hooks only.
 	add("music.testPreviewDelay", [&a](const json::Value &p) {
 		Params q(p, {"ms"});

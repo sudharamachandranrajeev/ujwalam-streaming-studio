@@ -128,7 +128,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['settings-open', 'settings-page:Camera'], 7000);
     assert.deepEqual(done(p), [['settings-open', true], ['settings-page:Camera', true]]);
     assert.equal(s.settings.page, 'Camera');
-    for (const n of ['campopCard', 'campopFxCard']) assert.equal(node(p, n)?.visible, true, n);
+    for (const n of ['campopCard', 'campopFxCard', 'campopSpotCard', 'campopGame']) assert.equal(node(p, n)?.visible, true, n); // D491 c: the game layer picker
     const ids = DEFS.filter((d) => d.id.startsWith('campop')).map((d) => d.id);
     assert.ok(ids.includes('campop-fx-punch') && ids.includes('campop-fx-neon'));
     for (const id of ids) {

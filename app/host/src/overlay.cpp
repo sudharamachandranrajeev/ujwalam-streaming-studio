@@ -145,6 +145,7 @@ void close_h(void *&h)
 	}
 }
 
+int64_t steady_ms(); // below (D491 c: the heartbeat age is read in status and campop_decider)
 } // namespace
 
 Overlay::Overlay(Config c) : cfg_(std::move(c))
@@ -227,6 +228,7 @@ json::Value Overlay::status() const
 	s.set("childEnvKeys", child_env_);
 	s.set("childHasEventToken", child_token_);
 	s.set("campopDecider", state_ == "running" && child_campop_);
+	s.set("beatAgeMs", beat_ms_.load() ? json::Value((int64_t)(steady_ms() - beat_ms_.load())) : json::Value());
 	json::Value mic = json::Value::object();
 	mic.set("source", mic_source_.empty() ? json::Value() : json::Value(mic_source_));
 	mic.set("found", mic_found_.load());
@@ -238,7 +240,8 @@ json::Value Overlay::status() const
 
 bool Overlay::campop_decider() const
 {
-	return decider_.load(); // lock-free: the studio's camera pop tick asks once per frame (D491 review fix)
+	// lock-free: the studio's camera pop tick asks once per frame (D491 review fix); D491 c: a fresh heartbeat as well
+	return decider_.load() && steady_ms() - beat_ms_.load() <= kBeatDeadMs;
 }
 
 void Overlay::set_state_locked(const char *s)
@@ -662,7 +665,10 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 			std::lock_guard<std::mutex> lk(m_);
 			if (generation_ != gen)
 				continue;
-			if (t->as_string() == "ready") {
+			if (t->as_string() == "beat") { // D491 c: the child's event loop is alive
+				if (!beat_ignore_.load())
+					beat_ms_ = steady_ms();
+			} else if (t->as_string() == "ready") {
 				const json::Value *sp = pr.value.find("staticPort"), *fp = pr.value.find("feedPort");
 				if (!sp || !fp || !sp->is_int() || !fp->is_int())
 					continue;
@@ -684,6 +690,7 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 				mic_source_ = ms && ms->is_string() && valid_audio_id(ms->as_string()) ? ms->as_string() : "";
 				cfg_.port = s; // pinned: browser layer URLs stay valid across restarts
 				cfg_.feed_port = f;
+				beat_ms_ = steady_ms(); // the ready line counts as the first beat
 				set_state_locked("running");
 				last_error_.clear();
 				hlog::info("overlay: ready (static 127.0.0.1:%u, feed 127.0.0.1:%u, mic feed %s, camera pops %s)", s, f,

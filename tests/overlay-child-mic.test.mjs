@@ -64,8 +64,15 @@ const sendRaw = (s) => child.stdin.write(s + '\n');
 
 // Sends a stats call and returns its reply; asserts it is the only stdout line since `mark`, so no mic op answered.
 // D487: a {"type":"campop"} line (a pop the guards admitted, for the host) is not an answer; it is set aside.
+// D491 c: a {"type":"beat"} line (the heartbeat, every second) is not an answer either; its arrival times are kept.
 const popLines = [];
-function dropPops() { for (let i = lines.length - 1; i >= 0; i--) if (lines[i]?.type === 'campop') popLines.push(...lines.splice(i, 1)); }
+const beatAt = [];
+function dropPops() {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i]?.type === 'campop') popLines.push(...lines.splice(i, 1));
+    else if (lines[i]?.type === 'beat') { lines.splice(i, 1); beatAt.push(Date.now()); }
+  }
+}
 async function statsOnly(mark) {
   dropPops();
   mark = Math.min(mark, lines.length);
@@ -153,4 +160,18 @@ test('the child keeps answering after mic lines (stdin channel intact)', async (
   for (let i = 0; i < 50; i++) send({ op: 'mic', level: 0.001 * i });
   const s = await statsOnly(mark);
   assert.equal(typeof s.effects, 'number');
+});
+
+test('D491 c: the child sends a heartbeat about every second while it runs', async () => {
+  dropPops();
+  const from = beatAt.length;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 3600) { await sleep(50); dropPops(); }
+  const got = beatAt.slice(from);
+  assert.ok(got.length >= 3 && got.length <= 5, `3 to 5 beats in 3.6 s, got ${got.length}`);
+  for (let i = 1; i < got.length; i++) {
+    const gap = got[i] - got[i - 1];
+    assert.ok(gap >= 600 && gap <= 1600, `beats about 1 s apart, got ${gap} ms`);
+  }
+  assert.ok(lines.every((l) => l?.type !== 'beat'), 'no beat line is taken for an answer');
 });

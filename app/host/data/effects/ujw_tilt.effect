@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ujwalam-host: ujw_tilt (src/effects.cpp "ujw_pass" kind tilt; D491 c camera pop "Card tilt"). Embedded into the host
+// exe at build time (CMakeLists.txt generates ujw_effects.h). Direct3D 11 (libobs-d3d11) only.
+// The layer's finished picture as a card turned in 3D: yaw (about its vertical axis) and pitch (about its horizontal
+// axis), seen in perspective from a point 4 card half-sizes in front of it, plus a light sheen band across it. The card
+// is drawn a little smaller while it is turned (by how far its near edge comes forward), so it never leaves its own box:
+// the layout never changes. Outside the card the output is transparent.
+// p.x = on (> 0 draws; the camera pop sets 0 at rest and the filter is skipped then), p.y = yaw degrees, p.z = pitch
+// degrees, p.w = the sheen band's place across the card (0..1, < -0.5 none). color = the sheen colour at its strength
+// (white x strength, added as a screen blend). Alpha is kept.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 size;
+uniform float4 p;
+uniform float4 color;
+
+sampler_state clampSampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSTilt(VertData v_in) : TARGET
+{
+	// card half-size in units of half the shorter side
+	float2 half_sz = size / min(size.x, size.y);
+	float f = 4.0 * max(half_sz.x, half_sz.y); // eye distance
+	float yaw = radians(p.y), pitch = radians(p.z);
+	float cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch);
+	// how far the near edge comes forward: shrink by that, so the turned card stays inside the box
+	float fwd = abs(sy) * half_sz.x + abs(sp) * half_sz.y;
+	float m = (f - fwd) / f;
+	// screen point (z = 0 plane), eye at (0, 0, -f)
+	float2 s = (v_in.uv * 2.0 - 1.0) * half_sz;
+	float3 d = float3(s, f);
+	// card plane: rotated by yaw about y, then by pitch about x; its normal and axes
+	float3 ax = float3(cy, 0.0, -sy);
+	float3 ay = float3(sy * sp, cp, cy * sp);
+	float3 n = cross(ax, ay);
+	float dn = dot(n, d);
+	if (abs(dn) < 1e-5)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float t = f * n.z / dn; // eye + t * d lies on the plane through the origin
+	float3 h = float3(0.0, 0.0, -f) + t * d;
+	float2 l = float2(dot(h, ax), dot(h, ay)) / (m * half_sz);
+	float2 uv = l * 0.5 + 0.5;
+	if (t <= 0.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
+		return float4(0.0, 0.0, 0.0, 0.0);
+	float4 rgba = image.Sample(clampSampler, uv);
+	if (p.w > -0.5) {
+		float band = (uv.x + 0.6 * uv.y) / 1.6 - p.w; // a diagonal band across the card
+		float a = exp(-band * band / 0.006) * rgba.a;
+		rgba.rgb = 1.0 - (1.0 - rgba.rgb) * (1.0 - color.rgb * a);
+	}
+	return rgba;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSTilt(v_in);
+	}
+}

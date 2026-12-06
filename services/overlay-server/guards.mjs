@@ -176,10 +176,11 @@ function validateCamPopMotion(r, bad) {
 // D491: rules.campop.effects (the pop effects the host draws; ranges = the ones campop.set accepts, studio_campop.cpp).
 // Entrances stay under 600 ms and exits under 400 ms (the overlay motion rule), each block has a source and a status.
 const HEX = /^#[0-9a-f]{6}$/i;
-export const CAMPOP_FX = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide']); // the random pick (spotlight: own trigger)
+export const CAMPOP_FX = Object.freeze(['grow', 'punch', 'flip', 'neon', 'bounce', 'squash', 'slide', 'rim', 'tilt']); // the random pick (spotlight, takeover: the big-moment trigger)
 // D491 review fix: every effect that moves or grows the camera stays inside the camera region the guards claim
 // (rules.campop.regionPad of the camera width on each side): punch (overshoot - 1) / 2 + shakePct, bounce maxPct / 2 +
-// liftPct, squash amount / 2, slide maxGapPct (the farthest an item slides from; farther ones grow instead).
+// liftPct, squash amount / 2, slide maxGapPct (the farthest an item slides from; farther ones grow instead). rim and tilt
+// draw inside the camera's own box (no reach); the takeover (V only) covers nothing but the game by design (host).
 function validateCamPopEffects(e, bad, regionPad) {
   if (e === undefined) return;
   if (!isObj(e)) { bad('rules.campop.effects must be an object'); return; }
@@ -237,8 +238,29 @@ function validateCamPopEffects(e, bad, regionPad) {
     const s = e.spotlight;
     ms('spotlight.inMs', s.inMs, 0, 599); ms('spotlight.outMs', s.outMs, 0, 399); ms('spotlight.cooldownMs', s.cooldownMs, 10000, 3600000);
     if (!num(s.dim, 0, 0.8)) bad('rules.campop.effects.spotlight.dim must be 0..0.8');
-    const cb = s.chatBurst;
-    if (!isObj(cb) || !Number.isInteger(cb.messages) || cb.messages < 2 || cb.messages > 200 || !num(cb.windowSec, 1, 120)) bad('rules.campop.effects.spotlight.chatBurst must be { messages: 2..200, windowSec: 1..120 }');
+    // D491 c: the trigger is every chat message and every saved kill chain (user rule 2026-12-05); no burst window
+    if (s.chatBurst !== undefined) bad('rules.campop.effects.spotlight.chatBurst is gone (D491 c: every chat message is a big moment)');
+  }
+  if (e.rim !== undefined && src('rim')) {
+    const r = e.rim;
+    ms('rim.attackMs', r.attackMs, 1, 2000); ms('rim.releaseMs', r.releaseMs, 1, 5000);
+    if (!num(r.min, 0, 1)) bad('rules.campop.effects.rim.min must be 0..1');
+  }
+  if (e.tilt !== undefined && src('tilt')) {
+    const t = e.tilt;
+    ms('tilt.inMs', t.inMs, 1, 599); ms('tilt.outMs', t.outMs, 0, 399); ms('tilt.swayMs', t.swayMs, 0, 10000);
+    ms('tilt.sheenMs', t.sheenMs, 0, 3000); ms('tilt.sheenEveryMs', t.sheenEveryMs, 1000, 20000);
+    if (!num(t.yawDeg, 0, 30)) bad('rules.campop.effects.tilt.yawDeg must be 0..30');
+    if (!num(t.pitchDeg, 0, 15)) bad('rules.campop.effects.tilt.pitchDeg must be 0..15');
+    if (!num(t.swayDeg, 0, 10)) bad('rules.campop.effects.tilt.swayDeg must be 0..10');
+    if (!num(t.sheen, 0, 0.6)) bad('rules.campop.effects.tilt.sheen must be 0..0.6');
+    if (Number.isInteger(t.sheenMs) && Number.isInteger(t.sheenEveryMs) && t.sheenMs > t.sheenEveryMs) bad('rules.campop.effects.tilt.sheenMs must not be longer than sheenEveryMs');
+  }
+  if (e.takeover !== undefined && src('takeover')) {
+    const k = e.takeover;
+    ms('takeover.inMs', k.inMs, 0, 599); ms('takeover.outMs', k.outMs, 0, 399); ms('takeover.holdMs', k.holdMs, 0, 30000);
+    ms('takeover.cooldownMs', k.cooldownMs, 10000, 3600000);
+    if (!num(k.maxPct, 10, 100)) bad('rules.campop.effects.takeover.maxPct must be 10..100');
   }
   if (isObj(e.punch)) reach('punch', ((e.punch.overshoot ?? 1) - 1) / 2 + (e.punch.shakePct ?? 0) / 100);
   if (e.weights !== undefined) {

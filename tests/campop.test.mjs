@@ -220,6 +220,9 @@ test('sync: sets the host once per change of the wanted state; the project file 
     await r.cp.sync({ campop: { key: r.host.key } });
     const last = r.calls.filter((c) => c.method === 'campop.set').at(-1);
     assert.equal(last.params.alwaysVisible, true, 'a switch flip reaches the host on the next tick');
+    // D491 c review fix: "camera always visible" is sent bare like off, so no other field can make the host refuse it
+    assert.deepEqual(Object.keys(last.params).sort(), ['alwaysVisible', 'key', 'on']);
+    assert.equal(last.params.on, true);
     await r.cp.sync({});
     assert.equal(r.calls.filter((c) => c.method === 'campop.set').length, 2, 'an older host without campop: nothing');
     assert.equal(readFileSync(r.projectFile, 'utf8'), before);
@@ -363,13 +366,19 @@ test('pop effects (D491 b): bounce, squash, slide and spotlight reach campop.set
   assert.deepEqual(fx.squash, nums(E.squash));
   assert.deepEqual(fx.slide, nums(E.slide));
   assert.deepEqual(fx.spotlight, { dim: E.spotlight.dim, inMs: E.spotlight.inMs, outMs: E.spotlight.outMs, cooldownMs: E.spotlight.cooldownMs, dimLayers: ['game', 'g2'] });
+  // D491 c: rim, tilt and takeover (the takeover may cover only the game layers)
+  assert.deepEqual(fx.rim, nums(E.rim));
+  assert.deepEqual(fx.tilt, nums(E.tilt));
+  assert.deepEqual(fx.takeover, { ...nums(E.takeover), underLayers: ['game', 'g2'] });
+  for (const k of ['tilt', 'takeover']) assert.ok(E[k].inMs < 600 && E[k].outMs < 400, `${k}: entrance < 600 ms, exit < 400 ms`);
+  for (const k of ['rim', 'tilt', 'takeover']) assert.ok(E[k].source && ['unverified', 'verified'].includes(E[k].status), k);
   assert.equal(camPopFx(E, () => true, { audioSource: '../x' }).bounce.audioSource, undefined, 'ids only');
   for (const k of ['squash', 'slide', 'spotlight']) assert.ok(E[k].inMs < 600 && E[k].outMs < 400, `${k}: entrance < 600 ms, exit < 400 ms`);
   for (const k of ['bounce', 'squash', 'slide', 'spotlight']) assert.ok(E[k].source && ['unverified', 'verified'].includes(E[k].status), k);
   assert.ok(E.spotlight.dim > 0 && E.spotlight.dim <= 0.5, 'a gentle dim');
 });
 
-test('spotlight (D491 b): the game layers are capture-card layers and their duplicates; never the camera or an overlay', () => {
+test('spotlight (D491 b, c review): the game layers are a picked layer, else the known game; never the camera, an overlay or another video device', () => {
   const doc = {
     devices: [{ id: 'card', kind: 'capture-card' }, { id: 'web', kind: 'camera' }],
     scenes: [{ id: 's', layers: [
@@ -381,9 +390,20 @@ test('spotlight (D491 b): the game layers are capture-card layers and their dupl
     ] }],
   };
   assert.deepEqual(gameLayers(doc, ['cam', 'cam-v']), ['game', 'game-v']);
-  // the Meld importer files every video device as 'camera': then any capture on another device than the camera's
-  const meld = { ...doc, devices: [{ id: 'card', kind: 'camera' }, { id: 'web', kind: 'camera' }] };
-  assert.deepEqual(gameLayers(meld, ['cam', 'cam-v']), ['game', 'game-v']);
+  // D491 c review fix (LOW 4): the Meld importer files every video device as 'camera'. No known game then: nothing is
+  // dimmed (it used to dim "any other video device", a second camera too)
+  const meld = { ...doc, devices: [{ id: 'card', kind: 'camera' }, { id: 'web', kind: 'camera' }, { id: 'cam2', kind: 'camera' }] };
+  meld.scenes = [{ id: 's', layers: [...doc.scenes[0].layers, { id: 'second-cam', type: 'capture', source: { device: 'cam2' } }] }];
+  assert.deepEqual(gameLayers(meld, ['cam', 'cam-v']), [], 'no known game: no dim');
+  // the device bound to the game-capture role is known
+  const role = { ...meld, devices: [{ id: 'card', kind: 'camera', origin: { id: 'role/game-capture' } }, ...meld.devices.slice(1)] };
+  assert.deepEqual(gameLayers(role, ['cam', 'cam-v']), ['game', 'game-v']);
+  // a scene preset's game layer is known
+  const preset = { ...meld, scenes: [{ id: 's', layers: meld.scenes[0].layers.map((l) => (l.id === 'game' ? { ...l, origin: { importer: 'preset', id: 'scene-default-h/game' } } : l)) }] };
+  assert.deepEqual(gameLayers(preset, ['cam', 'cam-v']), ['game', 'game-v']);
+  // the user's pick wins (and its duplicates come with it); a pick that is not a capture or duplicate layer is ignored
+  assert.deepEqual(gameLayers(meld, ['cam', 'cam-v'], 'second-cam'), ['second-cam']);
+  assert.deepEqual(gameLayers(doc, ['cam', 'cam-v'], 'alert'), ['game', 'game-v']);
   assert.deepEqual(gameLayers(doc, ['game']), [], 'a game layer picked as the camera is never dimmed');
   assert.deepEqual(gameLayers(null), []);
 });
@@ -396,5 +416,28 @@ test('sync (D491 review): the master switch off is sent bare ({on:false}), so no
     assert.equal(set.length, 1);
     assert.deepEqual(Object.keys(set[0].params).sort(), ['key', 'on']);
     assert.equal(set[0].params.on, false);
+  } finally { r.done(); }
+});
+
+test('routes (D491 c): POST game saves the game layer per project; GET says how many the spotlight dims', async () => {
+  const r = rig({ flags: ['campop', 'campop-fx-spotlight'] });
+  try {
+    await r.cp.handle('GET', '/ui/api/campop', null, {});
+    let g = r.replies.at(-1).body;
+    assert.equal(g.gameLayers, 1, 'the scene preset game layer');
+    assert.equal(g.gameChosen, null);
+    assert.deepEqual(g.gameChoices.map((c) => c.id), ['game'], 'the camera layers are not offered as the game');
+    await r.cp.handle('POST', '/ui/api/campop/game', { layer: 'cam-h' }, {});
+    assert.equal(r.replies.at(-1).status, 404, 'a camera is never the game');
+    await r.cp.handle('POST', '/ui/api/campop/game', { layer: 'txt' }, {});
+    assert.equal(r.replies.at(-1).status, 404);
+    await r.cp.handle('POST', '/ui/api/campop/game', { layer: 'game', x: 1 }, {});
+    assert.equal(r.replies.at(-1).status, 400);
+    await r.cp.handle('POST', '/ui/api/campop/game', { layer: 'game' }, {});
+    assert.deepEqual(r.replies.at(-1), { status: 200, body: { ok: true, gameLayers: ['game'] } });
+    assert.equal(readCamPopFile(r.dir).projects.p1.game, 'game');
+    assert.deepEqual(r.cp.want().params.fx.spotlight.dimLayers, ['game']);
+    await r.cp.handle('POST', '/ui/api/campop/game', { layer: null }, {});
+    assert.equal(readCamPopFile(r.dir).projects.p1.game, undefined);
   } finally { r.done(); }
 });

@@ -2,7 +2,8 @@
 // Camera pop fail-safe in the host itself (D491 review fix): the host hides the camera at rest only while the overlay
 // child that decides pops is running and says it can decide them. Kill that child mid-pop and the host's own tick shows
 // the camera at its base look within a few frames, without any word from the studio; when the child is back (the
-// overlay supervisor restarts it), the camera is hidden at rest again.
+// overlay supervisor restarts it), the camera is hidden at rest again. D491 c: a child that stops sending its heartbeat
+// (hung, but alive) counts as dead after 5 s too.
 //   node --test app/host/tests/host-campop-decider.test.mjs   (needs the built host, the OBS runtime and the overlay root)
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,5 +76,28 @@ test('the overlay child killed mid-pop: the host shows the camera at base within
   await until(async () => (await c.call('host.status', {})).campop?.decider === true, 30000, 'the child is back');
   s = await until(async () => { const x = await c.call('campop.status', {}); return x.decider === true && !x.item.visible && x; }, 2000, 'hidden again');
   assert.equal(s.up, false);
+  await c.call('campop.set', { on: false });
+});
+
+test('D491 c: a hung overlay child (no heartbeat for Overlay::kBeatDeadMs = 5 s) counts as dead: the camera shows; beats again: hidden at rest', async () => {
+  await until(async () => (await c.call('host.status', {})).campop?.decider === true, 30000, 'the child decides pops');
+  let o = await c.call('overlay.status', {});
+  assert.ok(Number.isInteger(o.beatAgeMs) && o.beatAgeMs <= 2500, `beats arrive about every second: age ${o.beatAgeMs} ms`);
+  await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'] });
+  await sleep(150);
+  assert.equal((await c.call('campop.status', {})).item.visible, false, 'hidden at rest');
+  // the child keeps running (its process and pipe are fine) but its beats are dropped: as if its event loop hung
+  const t0 = Date.now();
+  await c.call('overlay.testBeats', { ignore: true });
+  const s = await until(async () => { const x = await c.call('campop.status', {}); return x.decider === false && x.item.visible && x; }, 9000, 'shown once the beats stop');
+  const ms = Date.now() - t0;
+  assert.ok(ms >= 3000, `not before the limit (5 s since the last beat): ${ms} ms`);
+  assert.ok(Math.abs(s.item.w - s.item.baseW) <= 0.3, 'base look');
+  o = await c.call('overlay.status', {});
+  assert.ok(o.beatAgeMs >= 5000, `beat age ${o.beatAgeMs}`);
+  console.log(`camera shown ${ms} ms after the beats stopped`);
+  await c.call('overlay.testBeats', { ignore: false });
+  await until(async () => { const x = await c.call('campop.status', {}); return x.decider === true && !x.item.visible && x; }, 4000, 'hidden again once a beat arrives');
+  await assert.rejects(c.call('overlay.testBeats', { ignore: 'yes' }), (e) => e.code === -32602);
   await c.call('campop.set', { on: false });
 });

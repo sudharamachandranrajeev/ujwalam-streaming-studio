@@ -19,6 +19,8 @@
 //     locks are only tried, and a line is written only when the stdin pipe has room for it plus a reserve for
 //     effect/stats calls, so a hung child cannot make it block. A dead, restarting or busy child drops the sample.
 //     The pump also keeps the last 30 s of levels it read (numbers only, never audio) for "Set from my voice" (D487).
+//   - Heartbeat (D491 c): the child writes {"type":"beat"} every second; campop_decider() is false once none came for
+//     5 s (a hung child cannot pop the camera, so the camera shows).
 //   - Camera pop (D487): the child writes {"type":"campop","phase":"start"|"extend","source","durationMs"} when its
 //     guards admitted a pop; the handler set with set_campop_handler gets it (called with no Overlay lock held). The
 //     host's camera-pop info (voice threshold, camera rectangles; set_campop_info) is sent as {"op":"campop",...}
@@ -74,7 +76,12 @@ public:
 	// rule is loaded). The UI server keeps the camera on screen while this is false: nothing could pop it in; so does
 	// the host itself (Studio::campop_alive, D491 review fix): a closed launcher or a dead child never leaves it hidden.
 	// Lock-free (an atomic set with every state change), so the camera pop tick may ask once per frame.
+	// D491 c review fix: and only while the child's heartbeat ({"type":"beat"}, every kBeatMs) is fresh: a child that
+	// still runs but hangs (no beat for kBeatDeadMs) counts as dead too, so the camera shows.
 	bool campop_decider() const;
+	static constexpr int64_t kBeatMs = 1000, kBeatDeadMs = 5000;
+	// Tests only (--test-hooks): beats are dropped while on, as if the child had hung.
+	void test_ignore_beats(bool on) { beat_ignore_ = on; }
 	// D491 b spotlight: a big moment the host saw (kind "kill": the live clipper saved a kill chain) goes to the child as
 	// {"op":"hype","kind":"kill"}; its cam-pop rule decides (switch, guards) and pops with source campop-spotlight-kill.
 	void campop_hype(const std::string &kind);
@@ -95,6 +102,8 @@ private:
 	bool child_token_ = false;                     // the child reported an event-core token
 	bool child_campop_ = false;                    // D491: the child's ready line said it can decide camera pops
 	std::atomic<bool> decider_{false};             // state_ == "running" && child_campop_ (set_state_locked)
+	std::atomic<int64_t> beat_ms_{0};              // steady ms of the child's last heartbeat (or its ready line)
+	std::atomic<bool> beat_ignore_{false};
 	void *job_ = nullptr, *proc_ = nullptr, *in_w_ = nullptr; // HANDLEs
 	int64_t next_id_ = 0;
 	std::map<int64_t, json::Value> replies_;

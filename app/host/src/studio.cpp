@@ -2665,7 +2665,9 @@ json::Value Studio::scene_create(const json::Value &def)
 	try {
 		Scene &s = make_scene(def);
 		dirty_ = true;
-		return scene_json(s);
+		json::Value r = scene_json(s);
+		campop_neon_sync(); // D491 c review fix: a new scene's camera and game items get their camera pop filters
+		return r;
 	} catch (...) {
 		if (scenes_.size() > before) {
 			destroy_scene(scenes_.back());

@@ -7,6 +7,8 @@
 //       micSource: rules.campop.voice.audioSource.id from data/effects/guards.json while the voice trigger is
 //       enabled, else null; the host feeds that project audio source's meter with op "mic"
 //     {"type":"reply","id":n,"ok":true,"result":{...}} | {"type":"reply","id":n,"ok":false,"error":"..."}
+//     {"type":"beat"}   D491 c: a heartbeat every second from the ready line on; the host counts this child as unable
+//       to pop the camera once none came for 5 s (a hung child), and the camera shows (app/host/src/overlay.h)
 //     {"type":"campop","phase":"start"|"extend","source":"campop-<trigger>","durationMs":n}
 //       D487: the guards admitted a camera pop (start) or a trigger lengthened the one that is up (extend); the host
 //       grows / holds / shrinks the camera layer itself (app/host/src/campop.h). Sent unasked, at most once per trigger.
@@ -90,6 +92,9 @@ const micSource = server.rule && voice?.enabled === true && typeof voice.audioSo
 // campop (D491): true when this child can decide camera pops (switches readable and the cam-pop rule loaded). The host
 // reports it, and the UI server keeps the camera on screen while it is false: nothing could pop a hidden camera.
 out({ type: 'ready', staticPort: ports.staticPort, feedPort: ports.feedPort, envKeys: Object.keys(process.env).sort().slice(0, 64), eventToken: Boolean(token), micSource, campop: Boolean(flags && server.rule) });
+// D491 c heartbeat: proves this event loop still runs (a hung child cannot pop the camera, so the host shows it)
+const BEAT_MS = 1000;
+const beat = setInterval(() => out({ type: 'beat' }), BEAT_MS);
 
 // Effect presets: data/effects/guards.json (budget, cooldowns, regions, pools, cam-pop) and the measured flash rates.
 const guardsSrc = createDataSource({ kind: 'effect-guards', file: DEFAULT_GUARDS_FILE, parse: (t) => validateGuardConfig(parseJsonText(t)), report });
@@ -146,4 +151,4 @@ rl.on('line', (line) => {
     out({ type: 'reply', id: m.id, ok: false, error: String(e?.message ?? e).slice(0, 200) });
   }
 });
-rl.on('close', () => { for (const f of stopWatch) { try { f(); } catch { /* gone */ } } server.stop().finally(() => process.exit(0)); });
+rl.on('close', () => { clearInterval(beat); for (const f of stopWatch) { try { f(); } catch { /* gone */ } } server.stop().finally(() => process.exit(0)); });
