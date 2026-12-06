@@ -163,8 +163,16 @@ class Splice(unittest.TestCase):
         pieces = [{"start": 0, "end": 2.04, "speed": 0.5, "outFrames": 240}]
         g = _graph(self._argv(pieces, [{"piece": 0, "file": "s.nut", "n0": 0, "n1": 240, "tail": False}]))
         self.assertNotIn("[0:v]", g)
-        self.assertIn("[vsb0]concat=n=1:v=1:a=0,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=4,trim=end_frame=240",
-                      g)
+        self.assertIn("[vsb0]concat=n=1:v=1:a=0,settb=1/60,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=4,"
+                      "trim=end_frame=240", g)
+
+    def test_spliced_piece_is_back_on_the_60_fps_time_base(self):
+        # 2026-12-06: concat gives 1/1000000; xfade needs every piece on the same time base as the others (1/60)
+        pieces = [{"start": 0, "end": 3, "ramp": RAMP}, {"start": 5, "end": 7}]
+        g = _graph(self._argv(pieces, [{"piece": 0, "file": "s.nut", "n0": 60, "n1": 120, "tail": True}],
+                              transition={"xfade": "fade", "ms": 300}))
+        self.assertIn("[vsa0][vsb0][vsc0]concat=n=3:v=1:a=0,settb=1/60,", g)
+        self.assertIn("[v0][v1]xfade=transition=fade", g)
 
     def test_loudness_probe_drops_the_smooth_picture(self):
         pieces = [{"start": 0, "end": 3, "ramp": RAMP}]
@@ -216,6 +224,51 @@ class SyntheticRender(unittest.TestCase):
         self.assertLess(repeat_share(small["new"][n0:n1]), 0.05, "the smooth span has (almost) no repeated frame")
         self.assertEqual(full["old"][:n0], full["new"][:n0], "frames before the span unchanged")
         self.assertEqual(full["old"][n1:], full["new"][n1:], "frames after the span unchanged")
+
+
+def _scratch():
+    """Test files go under the project scratch folder when it is there (never the user's recordings), else temp."""
+    root = os.environ.get("UJWALAM_SCRATCH") or r"C:\AI\Claude\_data\Ujwalam\scratch"
+    return root if os.path.isdir(root) else None
+
+
+def _streams(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-show_entries",
+                        "stream=codec_type,nb_read_packets", "-of", "csv=p=0", path],
+                       capture_output=True, text=True, check=True, **NO_WINDOW)
+    return [tuple(x.split(",")[:2]) for x in r.stdout.split()]
+
+
+@unittest.skipUnless(HAVE_FFMPEG and shutil.which("ffprobe"), "needs ffmpeg and ffprobe")
+class SyntheticMontageRender(unittest.TestCase):
+    def test_montage_with_a_smooth_span_and_crossfades_writes_picture_and_sound(self):
+        """2026-12-06 (a kill montage stuck for hours): every montage with a smooth span failed on NVENC, again on the
+        CPU, and only the third render without the span worked. The montage's xfade joins refused the spliced piece
+        (concat's time base 1/1000000 against 1/60); ffmpeg wrote nothing ("at least one of its streams received no
+        packets"). Synthetic source (lavfi test pattern + two sine tracks), CPU encoder, 2 threads."""
+        w, h = FRAME["width"], FRAME["height"]
+        with tempfile.TemporaryDirectory(dir=_scratch()) as d:
+            src = os.path.join(d, "src.mkv")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-threads", "2", "-f", "lavfi", "-i",
+                            f"testsrc2=s={w}x{h}:r=60:d=8", "-f", "lavfi", "-i", "sine=f=440:d=8:sample_rate=48000",
+                            "-f", "lavfi", "-i", "sine=f=660:d=8:sample_rate=48000", "-map", "0:v", "-map", "1:a",
+                            "-map", "2:a", "-c:v", "ffv1", "-c:a", "pcm_s16le", src], check=True, **NO_WINDOW)
+            pieces = [{"start": 4.0, "end": 6.0, "kills": 1}, {"start": 0.5, "end": 3.5, "ramp": RAMP, "kills": 1},
+                      {"start": 6.5, "end": 7.8, "kills": 1}]
+            s = dict(S, oversample=2, blur=0.5)
+            spans, rec = sm.smooth_prepare("ffmpeg", src, pieces, FRAME, d, s=s, threads=2)
+            self.assertEqual(rec["spans"][0]["status"], "smooth", rec)
+            out = {}
+            for tag, smo in (("old", None), ("new", spans)):
+                argv = mont.render_argv("ffmpeg", src, pieces, FRAME, ["-c:v", "libopenh264", "-g", "120"],
+                                        ["-c:a", "aac", "-b:a", "96k"], 80, f"{tag}.mp4", threads=2, audio_tracks=2,
+                                        max_sec=60, transition={"xfade": "fade", "ms": 300}, smooth=smo)
+                r = subprocess.run(argv, cwd=d, capture_output=True, text=True, **NO_WINDOW)
+                self.assertEqual(r.returncode, 0, r.stderr[-400:])
+                out[tag] = _streams(os.path.join(d, f"{tag}.mp4"))
+        self.assertEqual([k for k, _ in out["new"]], ["video", "audio", "audio"], out)
+        self.assertTrue(all(int(n) > 0 for _, n in out["new"]), out)
+        self.assertEqual(out["new"][0], out["old"][0], "the same number of picture frames as without the span")
 
 
 if __name__ == "__main__":

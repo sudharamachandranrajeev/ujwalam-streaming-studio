@@ -477,14 +477,17 @@ test('task panel: the stages of each job type in order, and their plain words', 
   assert.deepEqual(stageWords('gate', { type: 'full' }), { stageText: 'Sorting clips by match', unit: 'match', measured: true });
   assert.deepEqual(stageWords('gate', { type: 'review' }), { stageText: 'Sorting saves by match', unit: null, measured: true });
   assert.deepEqual(stageWords('render', {}), { stageText: 'Making clip videos', unit: 'clip', measured: true });
-  assert.deepEqual(stageWords('montage', {}), { stageText: 'Making the kill montage', unit: null, measured: false }, 'no progress while it works');
+  assert.deepEqual(stageWords('montage', { type: 'review' }), { stageText: 'Making the kill montage', unit: 'reel', measured: true }, '2026-12-06: one line per reel');
+  assert.deepEqual(stageWords('montage', { type: 'full' }), { stageText: 'Making the kill montage', unit: 'reel', measured: true });
+  assert.deepEqual(stageWords('montage', { type: 'beatdrop' }), { stageText: 'Making the kill montage', unit: null, measured: false }, 'BeatDrop: one reel, no progress while it works');
+  assert.deepEqual(parseProgress('ujwalam-progress {"stage":"montage","done":3,"total":9,"note":"reel 3 of 9 done"}'), { stage: 'montage', done: 3, total: 9, note: 'reel 3 of 9 done' });
   assert.equal(stageWords('publish', {}).measured, false);
   assert.equal(parseProgress('ujwalam-progress {"stage":"montage","done":0,"total":1,"note":"making the kill montage"}').stage, 'montage');
   assert.deepEqual(stageWords('long', {}), { stageText: 'Making the long highlights video', unit: null, measured: false }, 'D406: no progress while it works');
   assert.equal(parseProgress('ujwalam-progress {"stage":"long","done":0,"total":1,"note":"making the long highlights video"}').stage, 'long');
 });
 
-test('task panel: a long montage (no progress lines) is never called stuck; a silent detect is', async () => {
+test('task panel: the kill montage counts reels (2026-12-06), so a silent one is called stuck; a silent detect is', async () => {
   const s = setup();
   const { PassThrough } = await import('node:stream');
   const spawnFn = (exe, argv, o) => { const c = new EventEmitter(); c.stderr = new PassThrough(); c.kill = () => {}; s.spawned.push({ exe, argv, o, c }); return c; };
@@ -496,10 +499,11 @@ test('task panel: a long montage (no progress lines) is never called stuck; a si
     const { stallOf } = await import('../services/studio-ui/tasks.mjs');
     s.advance(10 * 60_000);
     assert.equal(stallOf(task(), s.now(), 180_000).stalled, true, 'no line at all for 10 min: stuck');
-    s.spawned[0].c.stderr.write('ujwalam-progress {"stage":"montage","done":0,"total":1,"note":"making the kill montage"}\n'); await tick();
-    assert.deepEqual([task().stageText, task().measured, task().step ?? null], ['Making the kill montage', false, null]);
+    s.spawned[0].c.stderr.write('ujwalam-progress {"stage":"montage","done":3,"total":9,"note":"reel 3 of 9 done"}\n'); await tick();
+    assert.deepEqual([task().stageText, task().unit, task().measured], ['Making the kill montage', 'reel', null], 'measured (null = not false)');
+    assert.equal(stallOf(task(), s.now(), 180_000).stalled, false, 'a reel just finished');
     s.advance(20 * 60_000);
-    assert.deepEqual(stallOf(task(), s.now(), 180_000), { silentMs: 20 * 60_000, stalled: false }, '20 min of montage: still not stuck');
+    assert.deepEqual(stallOf(task(), s.now(), 180_000), { silentMs: 20 * 60_000, stalled: true }, '20 min without a reel: the stall warning shows');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 

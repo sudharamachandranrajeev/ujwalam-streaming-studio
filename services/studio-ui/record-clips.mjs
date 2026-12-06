@@ -328,11 +328,13 @@ const PROGRESS_RE = /^ujwalam-progress\s+(\{.*\})\s*$/;
 const STAGE_TITLE = { detect: 'Finding the best moments in', candidates: 'Choosing the best moments in', render: 'Editing clips from', validate: 'Checking the clips from', review: 'Reviewing the moments in', gate: 'Checking the match results of',
   publish: 'Saving the clips from', montage: 'Making the kill montage from', long: 'Making the long highlights video from', train: 'Checking the game pack against' };
 // Task panel (2026-11-10): each stage in plain words, what its done/total counts (null = only a percent shown), and
-// whether it reports progress while it works. publish and montage write one line when they start and none after
-// (clipper.py), so their silence is not counted by the stall warning (measured: false; tasks.mjs stallOf).
+// whether it reports progress while it works. publish writes one line when it starts and none after (clipper.py), so
+// its silence is not counted by the stall warning (measured: false; tasks.mjs stallOf). montage (2026-12-06: a stuck
+// kill montage showed "how much is left is not known" for hours) writes one line per reel, done of planned, so it is
+// measured; a BeatDrop job's montage is one reel made in one piece and stays unmeasured (stageWords).
 const STAGE_TEXT = { detect: ['Reading the game screen', 'frame'], candidates: ['Choosing the best moments', null], gate: ['Sorting clips by match', 'match'],
   render: ['Making clip videos', 'clip'], validate: ['Checking the clip files', 'clip'], review: ['Making clip videos from live saves', 'clip'],
-  publish: ['Copying the finished clips to your clips folder', null, false], montage: ['Making the kill montage', null, false],
+  publish: ['Copying the finished clips to your clips folder', null, false], montage: ['Making the kill montage', 'reel'],
   long: ['Making the long highlights video', null, false],
   train: ['Testing a game pack update on held-out streams', null, false] };
 /** The stages a job goes through, in order (clipper.py cmd_run: detect, candidates, gate, render, validate, publish,
@@ -353,6 +355,7 @@ export function jobStages(job) {
 export function stageWords(stage, job) {
   const [text, unit, measured = true] = STAGE_TEXT[stage] ?? [null, null];
   if (stage === 'gate' && job?.type === 'review') return { stageText: 'Sorting saves by match', unit: null, measured: true };
+  if (stage === 'montage' && job?.type === 'beatdrop') return { stageText: text, unit: null, measured: false };
   return { stageText: text, unit, measured };
 }
 
@@ -383,7 +386,7 @@ export function pauseInfo(job) {
 // the work's record is committed (clip_common.safepoint_line: the detect checkpoint, a clip's done-row manifest, a
 // long-video part manifest); a pause ends the job only on that line.
 const SAFEPOINT_RE = /^ujwalam-safepoint (\{.{1,200}\})$/;
-const SAFE_STAGES = new Set(['detect', 'render', 'review']);
+const SAFE_STAGES = new Set(['detect', 'render', 'review', 'montage']); // montage: after a reel's done-row (2026-12-06)
 /** One clipper stderr line -> { stage, done } when it is a safe point line, else null. */
 export function parseSafepoint(line) {
   const m = typeof line === 'string' ? SAFEPOINT_RE.exec(line.trim()) : null;

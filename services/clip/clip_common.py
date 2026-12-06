@@ -307,13 +307,15 @@ def match_gate_settings(data_dir):
 
 
 PROGRESS_PREFIX = "ujwalam-progress "
-# publish and montage write one line when they start and none while they work (unmeasured: the studio's stall warning
-# does not count their silence; services/studio-ui/record-clips.mjs STAGE_TEXT, 2026-11-10).
+# publish writes one line when it starts and none while it works (unmeasured: the studio's stall warning does not count
+# its silence; services/studio-ui/record-clips.mjs STAGE_TEXT, 2026-11-10). The kill montage step writes one line per
+# reel (done = reels finished, total = reels planned) since 2026-12-06 and is measured (a BeatDrop montage is one
+# reel: unmeasured).
 PROGRESS_STAGES = ("detect", "candidates", "render", "validate", "review", "gate", "publish", "montage", "long")  # long: D406
 
 
 SAFEPOINT_PREFIX = "ujwalam-safepoint "
-SAFEPOINT_STAGES = ("detect", "render", "review", "long")
+SAFEPOINT_STAGES = ("detect", "render", "review", "long", "montage")  # montage: after a reel's done-row (2026-12-06)
 
 
 def safepoint_line(stage, done):

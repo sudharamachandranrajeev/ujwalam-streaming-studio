@@ -101,7 +101,9 @@ test('D442 safe points and parts: clip jobs between pieces, the long video betwe
   assert.equal(isSafePoint({ stage: 'render', done: 1 }, full), true, 'a clip was made and its record committed');
   assert.equal(isSafePoint({ stage: 'render', done: 0 }, full), false);
   assert.equal(isSafePoint({ stage: 'gate', done: 1 }, full), false, 'no committed record behind it');
-  assert.equal(isSafePoint({ stage: 'montage', done: 1 }, full), false);
+  assert.equal(isSafePoint({ stage: 'montage', done: 1 }, full), true, '2026-12-06: a reel and its done-row were saved');
+  assert.equal(isSafePoint({ stage: 'montage', done: 0 }, full), false);
+  assert.equal(isSafePoint({ stage: 'montage', done: 1 }, { type: 'beatdrop' }), false, 'BeatDrop is never paused');
   assert.equal(isSafePoint({ stage: 'long', done: 2 }, long), true, 'a batch and its manifest were saved');
   assert.equal(isSafePoint({ stage: 'render', done: 2 }, long), false);
   for (const type of ['beatdrop', 'train']) {
