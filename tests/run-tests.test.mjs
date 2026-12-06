@@ -48,15 +48,15 @@ test('the split reads each file: a stub tree splits by the import of the studio 
 });
 
 test('both groups together stay at node\'s default total: the other files get the cores the studio group leaves', () => {
-  assert.equal(otherAtOnce(16), 9); // 15 - 4 studio - 2 spare
+  assert.equal(otherAtOnce(16), 7); // 15 - 6 studio - 2 spare
   assert.equal(otherAtOnce(4), 1);
   assert.equal(otherAtOnce(1), 1);
 });
 
-test('cores other programs keep busy are left to them: 8 busy of 16 -> 1 other file at once, 2.6 busy -> 6', () => {
+test('cores other programs keep busy are left to them: 8 busy of 16 -> 1 other file at once, 2.6 busy -> 4', () => {
   assert.equal(otherAtOnce(16, 8), 1);
-  assert.equal(otherAtOnce(16, 2.6), 6);
-  assert.equal(otherAtOnce(16, 0), 9);
+  assert.equal(otherAtOnce(16, 2.6), 4);
+  assert.equal(otherAtOnce(16, 0), 7);
 });
 
 test('busyCoresNow: a share of the cores between 0 and the core count', async () => {
