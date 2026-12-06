@@ -4498,3 +4498,29 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
       camera). None known: nothing dims, and Settings says so.
   - UNVERIFIED: every new effect on a real stream; the rim's level range on the real mic; the tilt's look; which layers
     count as info (the 90 % background rule, full-canvas alert pages); 5 s as the heartbeat limit.
+
+## D494 — Live gameplay events to the overlays, clip work after the stream, and the stream brake (2026-12-06)
+
+From the user's gameplay live-effects plan (`docs/plan/2026-12-06-gameplay-live-fx-plan.md`, decisions 1 step 2 and 4).
+Evidence: `docs/evidence/2026-12-06-live-wiring-and-brake.md`.
+
+- **Events.** The live clipper (1 fps, no new model) sends each detector hit as its own event through the host
+  (`game.event`, clips token only) to the overlay feeds (frame type `game`, both scopes), about 1 s after it is on
+  screen. Event names and detectors are data (`data/games/<id>/live-events.json`, schema and validator; CODM: kill,
+  death, medal, multikill, win, mvp, revenge on; loss off until the user approves the name). Every event carries its
+  detector's status (all CODM detectors unverified). Only enabled events are sent. Repeats are held 4 s; a second
+  detector within 2 s is merged. Moments are never queued; a failing host is logged once a minute.
+- **Clip work after the stream.** New Settings > Clips switch "Process clips while live" (`process-clips-live`, OFF by
+  default). Off: while a stream runs and is recorded, kill chains are only marked (no replay saves); after it a full
+  clip job runs from the recording. Saves still happen with the switch on, for kill snaps that are on and allowed
+  (posting untouched, read-only check), with clips for streams off, or without a recording.
+- **Stream brake.** `services/studio-ui/stream-brake.mjs`, values in `data/outputs/guard/stream-brake.json`
+  (unverified start values above the 2026-12-05 baseline). Level 1 on late, skipped or dropped frames or a lasting
+  GPU/NVENC load: the live clipper and face worker pause. Level 2 after 20 s more: the host's `overlay.brake` makes the
+  overlay guards admit at most 1 play at once, no effect marked `heavy`, half the budget; pages get a `brake` frame.
+  Down one level per 60 s healthy; off air releases at once. Every change goes to the studio log, the load log
+  (`type: 'brake'` row) and Settings > Clips ("Paused to protect the stream").
+- The overlay effects agent consumes the `game` and `brake` frames, `Overlay::brake_level()` in the host, and marks
+  heavy effects in `data/effects/guards.json`.
+- UNVERIFIED: the detectors and event names, every brake threshold, the whole path in one piece and on a
+  real stream.

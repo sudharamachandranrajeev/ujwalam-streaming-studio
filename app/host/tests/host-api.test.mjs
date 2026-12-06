@@ -216,6 +216,12 @@ test('clips token: frames.grab, replay.save, replay.status, marker.add (clip) an
   // D494: the live clipper sends gameplay events; every field is checked (no overlay server here: not delivered)
   const ev = { event: 'kill', detector: 'M5', status: 'unverified', atMs: Date.now(), seq: 1, mode: 'mp' };
   assert.deepEqual(await cl.call('game.event', ev), { delivered: false });
+  { // the RPC hop measured (printed for the evidence, docs/evidence/2026-12-06-live-wiring-and-brake.md)
+    const ms = [];
+    for (let i = 0; i < 30; i++) { const t0 = performance.now(); await cl.call('game.event', { ...ev, seq: 2 + i }); ms.push(performance.now() - t0); }
+    ms.sort((a, b) => a - b);
+    console.log(`D494 game.event round trip ms: p50 ${ms[15].toFixed(2)}, p95 ${ms[28].toFixed(2)}, max ${ms[29].toFixed(2)}`);
+  }
   for (const bad of [{ event: 'Kill<' }, { detector: 'm5' }, { status: 'sure' }, { label: '<img>' }, { mode: 'zombies' },
     { tier: -1 }, { extra: 1 }]) {
     const e = await cl.call('game.event', { ...ev, ...bad }).then(() => null, (x) => x);
