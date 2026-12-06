@@ -39,7 +39,7 @@ import { clipsFolder, readSettings, taskDefaults, writeSettings } from './user-s
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, DEFAULT_PRIORITY, DEFAULT_QUALITY, NEXT_START, PRIORITIES, QUALITIES, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
-import { CLEANUP_FLAG, appendJobRecord, cleanupPlan, fileIdentity, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
+import { CLEANUP_FLAG, appendJobRecord, cleanupPlan, fileIdentity, longVideoDone, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
 import { ackMakeRequest, againable, againText, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
 
 const ACTIVE = new Set(['starting', 'live', 'reconnecting', 'retrying']);
@@ -1227,10 +1227,13 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         else log(`clips: long highlights video of ${done.name} done`);
         // D503: made (or none to make): the automatic try count goes; the last automatic try says how many were made
         const tries = readLongRetries(dataDir);
-        if (!long && tries[done.name]) { delete tries[done.name]; writeLongRetries(dataDir, tries); }
+        // review 2: cleared only on the cleanup's own proof (made or skipped for this very recording); "off" or a long.json
+        // of another file identity keeps the count, so the tries stay bounded
+        if (tries[done.name] && longVideoDone(dataDir, done.name, done.h).done) { delete tries[done.name]; writeLongRetries(dataDir, tries); }
         const auto = long && done.autoRetry === true && tries[done.name]?.tries >= LONG_AUTO_TRIES ? `Tried ${tries[done.name].tries} times by itself. ` : '';
         finishTask(done, !long, long ? `${auto}Not made: ${long}` : 'Saved to your clips folder');
-        if (!long && countClips(spec.out) > 0 && postChain) void Promise.resolve(postChain.afterRun(spec.out, lastStatus)).catch(() => {});
+        // review 3: an automatic retry never posts by itself (the user can post the video by hand)
+        if (!long && done.autoRetry !== true && countClips(spec.out) > 0 && postChain) void Promise.resolve(postChain.afterRun(spec.out, lastStatus)).catch(() => {});
         write(); dispatch(); cleanupSoon('the long highlights video finished'); return;
       }
       const n = code === 0 ? countClips(spec.out) : 0;
@@ -1305,7 +1308,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
   // maker version. The D502 failure fingerprint, safe path and watchdog apply as to any automatic start.
   let lastLongAt = null;
   const longRetrySweep = () => {
-    if (stopped || halted || child || current || launching || queue.length || liveNow || recNow || airNow) return;
+    if (stopped || halted || child || current || launching || queue.length || asks.length || liveNow || recNow || airNow) return; // review 5: a "make clips?" question waits
     if (now() - createdAt < resumeHoldMs) return;
     let on = false; try { on = longFlag() === true; } catch { on = false; }
     if (!on || (lastLongAt !== null && now() - lastLongAt < CLEANUP_EVERY_MS)) return;

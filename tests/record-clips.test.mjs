@@ -7,9 +7,9 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE, readLongRetries } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
-import { appendJobRecord, cleanupPlan } from '../services/studio-ui/recording-cleanup.mjs';
+import { appendJobRecord, cleanupPlan, fileIdentity } from '../services/studio-ui/recording-cleanup.mjs';
 
 const RUNGS = [{ id: 'rec-h', canvas: 'H' }, { id: 'rec-v', canvas: 'V' }];
 const st = (state, { stream = 'stopped', h = 'C:/r/practice-h-1.mkv', v = 'C:/r/practice-v-1.mkv' } = {}) => ({
@@ -1222,10 +1222,58 @@ test('D503: a long video not made is tried again by itself (off air, idle, lowes
     const rc2 = makeLong(s); rc2.feed(s.S('stopped'));
     assert.equal(longs().length, 3, 'a new version: tried again');
     const out = path.join(s.dataDir, 'clips', 'runs', 'practice-h-1', 'long'); mkdirSync(out, { recursive: true });
-    writeFileSync(path.join(out, 'long.json'), JSON.stringify({ status: 'made' }));
+    const id = fileIdentity(s.h);
+    writeFileSync(path.join(out, 'long.json'), JSON.stringify({ status: 'made', recordingPath: path.resolve(s.h), recordingId: { size: id.size, ino: id.ino, mtimeNs: id.mtimeNs } }));
+    const posted = [];
     longs()[2].c.emit('exit', 0); await tick();
-    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', LONG_RETRY_FILE), 'utf8'))['practice-h-1'], undefined, 'made: the count is cleared');
-    rc2.stop();
+    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', LONG_RETRY_FILE), 'utf8'))['practice-h-1'], undefined, 'made for this recording: the count is cleared');
+    rc2.stop(); await tick();
+    assert.deepEqual(posted, []);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D503 review 2/3/5: the count clears only when the cleanup would see the video made; an automatic retry never posts; a "make clips?" question holds it', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    writeFileSync(s.h, 'h');
+    appendJobRecord(s.dataDir, { h: s.h, v: null, type: 'full', kind: 'recording', name: 'practice-h-1', result: 'done', code: 0, reelsNotMade: null, at: '2026-11-08T09:00:00.000Z' });
+    const longs = () => s.spawned.filter((x) => x.argv.includes('long'));
+    const out = path.join(s.dataDir, 'clips', 'runs', 'practice-h-1', 'long');
+    const posted = [];
+    const rc = makeLong(s, { postChain: { afterRun: (o) => { posted.push(o); }, tick: () => {} } });
+    rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 1);
+    // the clipper says "off" (the flag read off on its side): longNotMade calls that done, the cleanup does not
+    mkdirSync(out, { recursive: true }); writeFileSync(path.join(out, 'long.json'), JSON.stringify({ status: 'off' }));
+    longs()[0].c.emit('exit', 0); await tick();
+    assert.equal(readLongRetries(s.dataDir)['practice-h-1'].tries, 1, 'off: the count stays');
+    // made, but for another file identity: still not proof
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 2);
+    writeFileSync(path.join(out, 'long.json'), JSON.stringify({ status: 'made', recordingPath: path.resolve(s.h), recordingId: { size: '1', ino: '1', mtimeNs: '1' } }));
+    mkdirSync(path.join(s.dataDir, 'clips', 'runs', 'practice-h-1', 'long'), { recursive: true });
+    writeFileSync(path.join(out, 'published.json'), JSON.stringify({ files: [{ file: 'x_long_h.mp4' }] }));
+    longs()[1].c.emit('exit', 0); await tick();
+    assert.equal(readLongRetries(s.dataDir)['practice-h-1'].tries, 2, 'identity mismatch: the count stays');
+    assert.deepEqual(posted, [], 'an automatic retry never posts; the user can post it by hand');
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(longs().length, 2, 'two tries, then no more');
+    rc.stop(); await tick();
+    // a pending "make clips?" question: no retry at all
+    writeFileSync(path.join(s.root, 'services', 'clip', 'clipper.py'), '# v2');
+    const rc2 = makeLong(s);
+    rc2.feed(s.S('live')); rc2.feed(s.S('stopped')); // a recording ended with mode "after": a clip job queued
+    writeSettings(s.dataDir, { clips: { recording: 'ask', live: 'off' } });
+    s.spawned.at(-1).c.emit('exit', 0); await tick();
+    rc2.stop(); await tick();
+    const rc3 = makeLong(s, { recordingsFolder: null });
+    rc3.feed(s.S('live')); rc3.feed(s.S('stopped')); // ask: a question waits
+    assert.equal(rc3.state().asks.length, 1);
+    const before = longs().length;
+    s.advance(15 * 60000); rc3.feed(s.S('stopped'));
+    assert.equal(longs().length, before, 'a question waiting: no automatic retry');
+    rc3.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
