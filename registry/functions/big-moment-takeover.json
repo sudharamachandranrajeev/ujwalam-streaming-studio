@@ -1,0 +1,73 @@
+{
+  "id": "big-moment-takeover",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Big-moment takeover",
+  "description": "A6. For a kill chain of 4 or more (a saved chain whose strongest medal weighs at least the Fury Kill weight in data/clip/ranking.json): cinema bars slide in, the edges dim, the medal name as a giant outlined word fills with the look's gold from left to right, a short caption fades in, speed streaks run past, one soft warm flash 300 ms in. Out after showMs with a 350 ms fade. Drawn by the page ujwalam-live-fx (one full-canvas browser layer per canvas, \"Live FX H\" / \"Live FX V\"); the overlay server's live game effects (services/overlay-server/livefx.mjs) sends the cue over the bridge feed after the shared effect guards admit it (budget, region, queue, flash rule, data/effects/guards.json). Colours are the look's token roles (live-fx-look). D493, gameplay live-fx plan 2026-12-06, port of the approved lab.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "showMs": {
+          "type": "integer",
+          "minimum": 1200,
+          "maximum": 3000
+        },
+        "barPct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "flashPeak": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.3
+        },
+        "streaks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 80
+        }
+      }
+    },
+    "defaults": {
+      "showMs": 1950,
+      "barPct": 11,
+      "caption": "KILL CHAIN",
+      "flashPeak": 0.22,
+      "streaks": 40
+    },
+    "safeRanges": {
+      "showMs": [
+        1200,
+        3000
+      ],
+      "flashPeak": [
+        0,
+        0.3
+      ],
+      "streaks": [
+        0,
+        80
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 2300,
+  "maxConcurrent": 1,
+  "flashesPerSec": 1,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

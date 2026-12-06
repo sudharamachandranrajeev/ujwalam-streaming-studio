@@ -13,6 +13,8 @@
 //   /_ujwalam/campop.json?canvas=h|v            camera pop state for the Cam-Pop Frame page (opts.campopJson(canvas), D487)
 //   /_ujwalam/mission.json?canvas=h|v           mission theme state for the Mission page (opts.missionJson(canvas), D495)
 //   /_fonts/<file>                              the bundled open-licence fonts (data/fonts), when opts.extraMounts names it (D495)
+//   /_ujwalam/livefx-replay/<token>             D493: the saved replay file a live game effect plays, by a random token
+//                                               only (opts.livefxReplay(token) -> path | null); byte ranges for seeking
 // Only the top-level folders in `allowDirs` are served; nothing else under <root> is reachable.
 //
 // Refused: any method but GET and HEAD (405), a Host that is not 127.0.0.1:<port> or localhost:<port> (421),
@@ -55,9 +57,24 @@ export const ELEMENTS_PATH = '/_ujwalam/elements.json';
 export const ELEMENT_IMAGES_PATH = '/_ujwalam/element-images/';
 export const CAMPOP_PATH = '/_ujwalam/campop.json';
 export const MISSION_PATH = '/_ujwalam/mission.json';
+export const LIVEFX_REPLAY_PATH = '/_ujwalam/livefx-replay/';
+const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4' });
+
+/** One "bytes=a-b" range of a file of `size` bytes -> { start, end } (inclusive), null for none, false when unsatisfiable. */
+export function byteRange(header, size) {
+  if (typeof header !== 'string' || !header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === '' && m[2] === '')) return false;
+  let start, end;
+  if (m[1] === '') { const n = Number(m[2]); if (!(n > 0)) return false; start = Math.max(0, size - n); end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) return false;
+  return { start, end };
+}
 
 /** opts: { root, allowDirs?: string[], extraMounts?: { '/_ujwalam': absDir }, ownOverlays?: absDir, flagsJson?: () => object, countersJson?: () => object,
  *  elementsJson?: (canvas: string) => object, campopJson?: (canvas: string) => object, missionJson?: (canvas: string) => object, elementImagesDir?: absDir (imported element images, served flat),
+ *  livefxReplay?: (token: string) => string | null (D493: the replay file path for a token),
  *  port, csp?: string|false }. root is the folder that holds overlays/, brand/ and kit/. Returns { server, port, listen(), close() }. */
 export function createStaticServer(opts) {
   const root = realpathSync(opts.root);
@@ -112,6 +129,27 @@ export function createStaticServer(opts) {
         stream.on('error', () => res.destroy());
         return stream.pipe(res);
       } catch { return send(res, 404); }
+    }
+    // D493 live game effects: a saved replay file, only by a token the live-fx module handed out for it
+    if (decoded.startsWith(LIVEFX_REPLAY_PATH) && typeof opts.livefxReplay === 'function') {
+      const token = decoded.slice(LIVEFX_REPLAY_PATH.length);
+      if (!/^[a-f0-9]{16}$/.test(token)) return send(res, 404);
+      let real = null;
+      try { real = opts.livefxReplay(token); } catch { real = null; }
+      const type = typeof real === 'string' ? REPLAY_MIME[path.extname(real).toLowerCase()] : null;
+      if (!type) return send(res, 404);
+      let st;
+      try { st = statSync(real); } catch { return send(res, 404); }
+      if (!st.isFile()) return send(res, 404);
+      const r = byteRange(req.headers.range, st.size);
+      if (r === false) return send(res, 416, { 'Content-Range': `bytes */${st.size}` });
+      const base = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
+      if (r) res.writeHead(206, { ...base, 'Content-Length': r.end - r.start + 1, 'Content-Range': `bytes ${r.start}-${r.end}/${st.size}` });
+      else res.writeHead(200, { ...base, 'Content-Length': st.size });
+      if (req.method === 'HEAD') return res.end();
+      const stream = createReadStream(real, r ? { start: r.start, end: r.end } : undefined);
+      stream.on('error', () => res.destroy());
+      return stream.pipe(res);
     }
     const canvasQ = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH ? (new URLSearchParams(String(req.url).split('?')[1] ?? '').get('canvas') ?? '').slice(0, 4) : '';
     const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson

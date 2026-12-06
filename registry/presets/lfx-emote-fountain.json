@@ -1,0 +1,41 @@
+{
+  "id": "lfx-emote-fountain",
+  "version": "0.1.0",
+  "function": "emote-fountain",
+  "functionVersion": "^0.1.0",
+  "name": "Emote fountain",
+  "params": {
+    "glyphs": [
+      "GG",
+      "W",
+      "🔥",
+      "💀",
+      "😱",
+      "👑",
+      "💯",
+      "EZ"
+    ],
+    "images": [],
+    "count": 52,
+    "everyMs": 22
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "burst",
+    "intensity": "medium",
+    "mood": "party",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-edge-arcs",
+    "lfx-hype-meter"
+  ]
+}

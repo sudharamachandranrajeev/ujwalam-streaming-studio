@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Live FX (D493, gameplay live-fx plan 2026-12-06, wave 1): the live game effects, ported from the approved
+     lab (A6 big-moment takeover, E4 instant replay, F4 voice word, G2 hype meter, G3 emote fountain, H2 edge arcs).
+     Browser layer, full canvas, on top of the scene ("Live FX H" / "Live FX V"). It draws only what the overlay server
+     sends over the bridge feed (bus type livefx) after the shared effect guards admit it; it decides nothing itself.
+     Query:  canvas=h|v   sbHost=127.0.0.1  sbPort=<feed port>  sbPath=/   (the host adds the feed part)
+             clock=manual (tests only: window.__lfxTest steps the clock and plays a cue; no feed)
+     Colours are the look's token roles (--lfx-a ... --lfx-text), each set to var(<brand token>); nothing else is a
+     colour. Entrances end by 600 ms, exits take under 400 ms, flashes stay at most 3 per second (also guarded here). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live FX</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  :root {
+    --lfx-a: var(--flare); --lfx-b: var(--ink); --lfx-c: var(--hud-cyan); --lfx-deep: var(--bus-yellow);
+    --lfx-hot: var(--ember); --lfx-arc: var(--hud-cyan); --lfx-text: var(--ink);
+    --lfx-font: "Bahnschrift", var(--font-display);
+  }
+  .lfx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; font-family: var(--lfx-font); color: var(--lfx-text); }
+  .lfx canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; }
+  .probe { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+  .flash { position: absolute; inset: 0; z-index: 20; opacity: 0; }
+  .gold-text { background: linear-gradient(180deg, var(--lfx-text) 0%, var(--lfx-a) 38%, var(--lfx-deep) 62%, var(--lfx-text) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hot-text { background: linear-gradient(180deg, var(--lfx-text) 0%, var(--lfx-a) 35%, var(--lfx-hot) 70%, var(--lfx-deep) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  /* A6 big-moment takeover */
+  .a6 { position: absolute; inset: 0; z-index: 3; }
+  .a6 .dim { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 0%, var(--ink-shadow) 100%); opacity: 0; }
+  .a6 .lb { position: absolute; left: 0; right: 0; height: 11%; background: var(--ink-shadow); z-index: 3; }
+  .a6 .lb.t { top: 0; } .a6 .lb.b { bottom: 0; }
+  .a6 .w { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 26vh; font-weight: 900; letter-spacing: .02em;
+    font-stretch: 75%; font-variation-settings: "wdth" 75; white-space: nowrap; line-height: 1.1; }
+  .v .a6 .w { font-size: 11vh; }
+  .a6 .w.out { color: transparent; -webkit-text-stroke: .35vh var(--lfx-text); }
+  .a6 .w.fill { clip-path: inset(0 100% 0 0); }
+  .a6 .cap { position: absolute; left: 50%; top: 68%; transform: translateX(-50%); font-size: 3vh; letter-spacing: .6em; color: var(--lfx-a); font-weight: 700; white-space: nowrap; }
+  .v .a6 .cap { font-size: 1.9vh; letter-spacing: .3em; }
+
+  /* E4 instant replay (box --pw wide, 16:9; H top right, V in the lower half, clear of the V camera at the top) */
+  .pip { --pw: 44vw; --ph: calc(var(--pw) * 9 / 16); position: absolute; right: 2.5vw; top: 6%; width: var(--pw); height: var(--ph); overflow: hidden;
+    border: .4vh solid var(--lfx-hot); box-sizing: border-box; background: var(--ink-shadow);
+    box-shadow: 0 2vh 5vh var(--ink-shadow), 0 0 3vh var(--lfx-hot); z-index: 2; }
+  .v .pip { --pw: 86vw; right: 7vw; top: 50%; }
+  .pip video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(1.15) contrast(1.05); }
+  .pip .rec { position: absolute; left: 0; top: 0; font-size: calc(var(--ph) * .12); letter-spacing: .3em; font-weight: 900; color: var(--ink-shadow); background: var(--lfx-a);
+    padding: calc(var(--ph) * .01) calc(var(--ph) * .03); z-index: 2; line-height: 1.15; }
+  .pip .spd { position: absolute; right: calc(var(--ph) * .03); top: calc(var(--ph) * .03); font-size: calc(var(--ph) * .1); font-weight: 800; color: var(--lfx-text);
+    text-shadow: 0 0 calc(var(--ph) * .02) var(--ink-shadow); z-index: 2; line-height: 1.1; }
+  .pip .prog { position: absolute; left: 0; bottom: 0; height: calc(var(--ph) * .03); background: var(--lfx-hot); z-index: 2; width: 0; }
+
+  /* F4 voice word */
+  .f4 { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); display: flex; gap: .6vh; font-size: 14vh; font-weight: 900; letter-spacing: .02em;
+    font-stretch: 75%; font-variation-settings: "wdth" 75; white-space: nowrap; z-index: 3; line-height: 1.1; }
+  .v .f4 { font-size: 8vh; }
+  .f4 span { display: inline-block; }
+  .f4cap { position: absolute; left: 50%; top: 56%; transform: translateX(-50%); font-size: 2.2vh; letter-spacing: .5em; color: var(--lfx-c); font-weight: 700; white-space: nowrap; opacity: 0; z-index: 3; }
+
+  /* G2 hype meter */
+  .g2 { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); width: 60vw; z-index: 2; }
+  .v .g2 { width: 88vw; }
+  .g2 .hd { display: flex; justify-content: space-between; font-size: 2.3vh; letter-spacing: .3em; font-weight: 800; margin-bottom: .6vh; color: var(--lfx-text); }
+  .g2 .tr { position: relative; height: 2.2vh; overflow: hidden; }
+  .g2 .tr::before { content: ''; position: absolute; inset: 0; background: var(--ink-shadow); opacity: .75; }
+  .g2 .tr::after { content: ''; position: absolute; inset: 0; border: 1px solid var(--lfx-text); opacity: .12; }
+  .g2 .tr i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, var(--lfx-c), var(--lfx-hot), var(--lfx-a)); box-shadow: 0 0 2vh var(--lfx-hot); }
+  .g2 .tr .sh { position: absolute; top: 0; bottom: 0; width: 12%; left: -15%; background: linear-gradient(90deg, transparent, var(--lfx-text), transparent); opacity: .45; }
+  .g2 .lvl { position: absolute; left: 50%; bottom: 140%; transform: translateX(-50%); font-size: 7vh; font-weight: 900; letter-spacing: .06em; white-space: nowrap; line-height: 1.1; }
+</style>
+</head>
+<body>
+<div class="lfx" id="lfx"></div>
+<script src="livefx.js"></script>
+</body>
+</html>

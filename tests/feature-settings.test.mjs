@@ -35,7 +35,10 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // D495 military mission theme (Settings > Mission)
   'mission', 'mission-briefing', 'mission-briefing-first-kill', 'mission-debrief', 'mission-clock', 'mission-record',
   'mission-helmet', 'mission-compass', 'mission-feed-frame', 'mission-kill-fx', 'mission-death-fx', 'mission-chat', 'mission-keep-callsigns',
-  'mission-tone-cinematic', 'mission-tone-realistic', 'mission-tone-arcade', 'mission-palette-olive', 'mission-palette-nvg', 'mission-palette-blue'];
+  'mission-tone-cinematic', 'mission-tone-realistic', 'mission-tone-arcade', 'mission-palette-olive', 'mission-palette-nvg', 'mission-palette-blue',
+  // D493 live game effects (Settings > Game effects)
+  'live-fx', 'live-fx-takeover', 'live-fx-replay', 'live-fx-voice-word', 'live-fx-hype', 'live-fx-fountain', 'live-fx-arcs',
+  'live-fx-look-esports', 'live-fx-look-neon', 'live-fx-look-fire', 'live-fx-look-per-moment'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

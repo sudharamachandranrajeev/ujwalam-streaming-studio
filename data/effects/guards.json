@@ -53,6 +53,30 @@
       "rects": [[0.31758, 0.37293, 0.59075, 0.30784]],
       "source": "D495 the middle of the game picture, clear of the mission corner: game x 0.1..0.9, y 0.38..0.72 (the corner ends at game y 0.37 on H); the overlay server sets both canvases from data/overlays/mission-theme.json (missionCentre in services/overlay-server/mission.mjs)",
       "status": "unverified"
+    },
+    "lfx-pip": {
+      "rects": [[0.535, 0.06, 0.44, 0.44]],
+      "rectsV": [[0.07, 0.5, 0.86, 0.27]],
+      "source": "D493 live game effects: the instant replay picture-in-picture box (services/overlay-server/pages/ujwalam-live-fx). H: right 2.5 %, top 6 %, 44 % wide, 16:9, as in the approved lab (2026-12-06). V: 86 % wide at 50 % height, below the camera, which sits at the top of the vertical layout (the lab had it at 8 %)",
+      "status": "unverified"
+    },
+    "lfx-fountain": {
+      "rects": [[0.22, 0.2, 0.56, 0.8]],
+      "rectsV": [[0.08, 0.3, 0.84, 0.7]],
+      "source": "D493: where the emote fountain plumes fly. H fountains at 26 % and 74 % (the lab's 18 % and 82 %, moved in so the left plume does not rise out of the bottom-left camera); V at 18 % and 82 % as in the lab",
+      "status": "unverified"
+    },
+    "lfx-hype": {
+      "rects": [[0.22, 0.62, 0.56, 0.38]],
+      "rectsV": [[0.06, 0.7, 0.88, 0.3]],
+      "source": "D493: the hype meter at the bottom centre (60 % wide on H, 88 % on V, 6 % from the bottom) with its level-up word and spark burst above it, as in the approved lab",
+      "status": "unverified"
+    },
+    "lfx-center": {
+      "rects": [[0.22, 0.2, 0.56, 0.52]],
+      "rectsV": [[0.04, 0.3, 0.92, 0.42]],
+      "source": "D493: the takeover word and caption and the voice word, clear of the camera (H bottom left, V top): the plain center region reaches the H camera box, so a big moment would wait behind the camera pop of the same kill chain and expire",
+      "status": "unverified"
     }
   },
   "effects": {
@@ -110,8 +134,8 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (600 frames), V 0 flashes/s (600 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-opvote": {
       "kind": "effect",
@@ -122,8 +146,8 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (1830 frames), V 0 flashes/s (1830 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-predict": {
       "kind": "effect",
@@ -134,8 +158,8 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (1380 frames), V 0 flashes/s (1380 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-exfil": {
       "kind": "effect",
@@ -146,8 +170,8 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (1830 frames), V 0 flashes/s (1830 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-round": {
       "kind": "effect",
@@ -158,8 +182,8 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (285 frames), V 0 flashes/s (285 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-debrief": {
       "kind": "effect",
@@ -170,8 +194,8 @@
       "onOverlap": "queue",
       "interruptible": false,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (480 frames), V 0 flashes/s (480 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-medal": {
       "kind": "effect",
@@ -182,8 +206,8 @@
       "onOverlap": "queue",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (240 frames), V 0 flashes/s (240 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-tango": {
       "kind": "effect",
@@ -194,8 +218,8 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (102 frames), V 0 flashes/s (102 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-down": {
       "kind": "effect",
@@ -207,8 +231,8 @@
       "interruptible": true,
       "heavy": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (156 frames), V 0 flashes/s (156 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-enlist": {
       "kind": "effect",
@@ -219,8 +243,8 @@
       "onOverlap": "queue",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (138 frames), V 0.5 flashes/s (138 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-intel": {
       "kind": "effect",
@@ -231,8 +255,8 @@
       "onOverlap": "queue",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (210 frames), V 0 flashes/s (210 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-uav": {
       "kind": "effect",
@@ -244,8 +268,8 @@
       "interruptible": true,
       "heavy": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (156 frames), V 0 flashes/s (156 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
     "mil-tminus": {
       "kind": "effect",
@@ -256,8 +280,81 @@
       "onOverlap": "drop",
       "interruptible": true,
       "flashes": [],
-      "flashesSource": "D495: the page draws no flash (no white frame, no brightness pulse); fx test measurement pending",
-      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+      "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, look arcade/olive): H 0 flashes/s (405 frames), V 0 flashes/s (405 frames), limit 3 (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-takeover": {
+      "kind": "effect",
+      "durationMs": 2300, "durationSource": "D493: the approved lab's A6 big-moment takeover, out at 1950 ms plus a 350 ms exit (services/overlay-server/pages/ujwalam-live-fx/livefx.js)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: big moments (a 4+ kill chain) are rare; no own cooldown, the budget and the kill-chain save pace it",
+      "region": "lfx-center",
+      "priority": 90,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: full-canvas bars, a gradient fill and a particle canvas; refused at brake level 2",
+      "flashes": [300],
+      "flashesSource": "D493: one soft warm flash (peak 22 %, 260 ms) 300 ms in, as in the lab; measured with tools/live-fx-flash-test.mjs (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-replay": {
+      "kind": "effect",
+      "durationMs": 6300, "durationSource": "D493: the lab's E4 replay picture-in-picture: up to 1.5 s for the file to seek (the page skips it after that), 4 s of replay at 0.5x, 400 ms, a 320 ms exit; the page fits its hold into this (review M1)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: one per kill-chain save",
+      "region": "lfx-pip",
+      "priority": 60,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: decodes a video file in the browser source; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-voice": {
+      "kind": "effect",
+      "durationMs": 2100, "durationSource": "D493: the lab's F4 voice word, out at 1800 ms plus a 300 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: every voice callout word may show (D489 already paces the words)",
+      "region": "lfx-center",
+      "priority": 50,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-hype-level": {
+      "kind": "effect",
+      "durationMs": 1900, "durationSource": "D493: the lab's G2 level-up, the HYPE LEVEL word out at 1600 ms plus a 300 ms exit",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: a level-up needs the meter filled again",
+      "region": "lfx-hype",
+      "priority": 55,
+      "onOverlap": "queue",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: a spark particle burst; refused at brake level 2",
+      "flashes": [0],
+      "flashesSource": "D493: one soft flash (peak 20 %, 300 ms) at the level-up, as in the lab; measured with tools/live-fx-flash-test.mjs",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-fountain": {
+      "kind": "effect",
+      "durationMs": 3050, "durationSource": "D493: the lab's G3 emote fountain, 52 glyphs 22 ms apart, each up to 1.9 s",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: one per kill-chain save",
+      "region": "lfx-fountain",
+      "priority": 45,
+      "onOverlap": "drop", "onOverlapSource": "D493: a burst is for the moment itself: when its region is busy it is refused, and the live effects try the other burst instead of playing it seconds late",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: a particle fountain over most of the canvas; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "lfx-arcs": {
+      "kind": "effect",
+      "durationMs": 800, "durationSource": "D493: the lab's H2 edge arcs, 0.12 s up, 0.6 s down, gone at 0.75 s",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D493: one per kill-chain save",
+      "region": "edge",
+      "priority": 40,
+      "onOverlap": "drop", "onOverlapSource": "D493: a burst is for the moment itself: when its region is busy (the camera pop holds the camera box on the same kill chain) it is refused, and the live effects try the other burst instead of playing it seconds late",
+      "interruptible": false,
+      "heavy": true, "heavySource": "D494 brake: arcs redrawn on a full-canvas particle layer every frame; refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     }
   },
   "pools": {

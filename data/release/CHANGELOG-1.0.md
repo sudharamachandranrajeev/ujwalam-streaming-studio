@@ -50,6 +50,17 @@ The changes in release 1.0.
 - Three looks (cinematic, realistic, arcade) and three colour sets (olive and amber, night-vision green, blue tactical): each stream picks one of the ones you have on.
 - Six new mission scenes to add from the scene list: command centre (starting soon), uplink lost (be right back), drone debrief (ending), ops board (lobby), night ops and radar. Your own scenes are never changed.
 
+### Game effects
+
+- New page Settings > Game effects: effects that react to your game while you are live. Click "Add game effects to this scene" once to put the effect layers on your scene (H and V).
+- When Ujwalam saves a kill chain, the screen reacts. A big moment (a Fury Kill or bigger medal) gets the takeover: cinema bars, the medal name as a giant word and speed lines for about 2 seconds. Your camera stays clear.
+- Any other kill chain gets a short burst: an emote fountain or electric arcs along the screen edges.
+- Instant replay: the saved clip plays without sound at half speed in a framed box for 4 seconds, from just before the kill.
+- Your voice callout words land as big moving letters. Only the word is shown.
+- A hype meter at the bottom fills with chat messages and kill chains and cools down slowly. When it is full the stream levels up. Chat is counted, never read.
+- Three matched looks, Esports, Neon and Fire, in your theme's colours. One is picked at random for each stream, or for each moment if you switch that on.
+- Each effect and each look has its own switch, all on. Effects take turns and never pile up, and none flashes more than 3 times a second.
+
 ## 1.0.6 — 2026-12-05
 
 ### Starting again right after a stop is safe

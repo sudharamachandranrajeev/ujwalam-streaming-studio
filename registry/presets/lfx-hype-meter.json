@@ -1,0 +1,37 @@
+{
+  "id": "lfx-hype-meter",
+  "version": "0.1.0",
+  "function": "hype-meter",
+  "functionVersion": "^0.1.0",
+  "name": "Hype meter",
+  "params": {
+    "chatAdd": 2,
+    "killAdd": 25,
+    "decayPerSec": 0.5,
+    "levelAt": 100,
+    "resetTo": 12,
+    "title": "HYPE LEVEL",
+    "sub": "CHAT + KILLS",
+    "sparks": 50,
+    "flashPeak": 0.2
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "medium",
+    "mood": "party",
+    "colourUse": "tokens",
+    "flashes": "low"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-emote-fountain",
+    "lfx-voice-word"
+  ]
+}

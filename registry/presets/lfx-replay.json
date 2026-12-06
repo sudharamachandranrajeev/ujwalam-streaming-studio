@@ -1,0 +1,31 @@
+{
+  "id": "lfx-replay",
+  "version": "0.1.0",
+  "function": "instant-replay-pip",
+  "functionVersion": "^0.1.0",
+  "name": "Instant replay",
+  "params": {
+    "rate": 0.5,
+    "showMs": 4000,
+    "leadSec": 1.5,
+    "tag": "REPLAY"
+  },
+  "themeOverrides": {},
+  "family": "live-game-fx",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "lfx-takeover"
+  ]
+}

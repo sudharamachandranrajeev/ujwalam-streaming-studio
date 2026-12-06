@@ -1,0 +1,79 @@
+{
+  "id": "emote-fountain",
+  "version": "0.1.0",
+  "category": "effects",
+  "family": "live-game-fx",
+  "name": "Emote fountain",
+  "description": "G3. On a saved kill chain, emoji and short text reactions erupt from two fountains at the bottom edge and fall away (count glyphs, one every everyMs). Glyphs are emoji or text from the preset only, or images the user put in the element images folder; nothing is downloaded from a platform. Drawn by the page ujwalam-live-fx (one full-canvas browser layer per canvas, \"Live FX H\" / \"Live FX V\"); the overlay server's live game effects (services/overlay-server/livefx.mjs) sends the cue over the bridge feed after the shared effect guards admit it (budget, region, queue, flash rule, data/effects/guards.json). Colours are the look's token roles (live-fx-look). D493, gameplay live-fx plan 2026-12-06, port of the approved lab.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "glyphs": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "maxLength": 8
+          }
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 80
+        },
+        "everyMs": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 60
+        }
+      }
+    },
+    "defaults": {
+      "glyphs": [
+        "GG",
+        "W",
+        "🔥",
+        "💀",
+        "😱",
+        "👑",
+        "💯",
+        "EZ"
+      ],
+      "images": [],
+      "count": 52,
+      "everyMs": 22
+    },
+    "safeRanges": {
+      "count": [
+        8,
+        80
+      ],
+      "everyMs": [
+        10,
+        60
+      ]
+    }
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [],
+  "durationMs": 3050,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "4.2"
+}

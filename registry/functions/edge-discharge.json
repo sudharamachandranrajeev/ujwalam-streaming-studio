@@ -1,24 +1,70 @@
 {
   "id": "edge-discharge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "effects",
   "family": "edge-effects",
   "name": "Edge discharge",
-  "description": "Electric arcs around the canvas edge; colour, duration, thickness. Planned; behaviour not yet specified.",
+  "description": "H2. Electric arcs crawl along the canvas edges for about 0.75 s on a saved kill chain: arcs jagged polylines rebuilt every jitterMs, a wide soft pass in the look's arc token and a thin bright core, up over upMs and down over downMs. Under 3 % of the frame with steady total brightness, so it is no flash. Drawn by the page ujwalam-live-fx (one full-canvas browser layer per canvas, \"Live FX H\" / \"Live FX V\"); the overlay server's live game effects (services/overlay-server/livefx.mjs) sends the cue over the bridge feed after the shared effect guards admit it (budget, region, queue, flash rule, data/effects/guards.json). Colours are the look's token roles (live-fx-look). D493, gameplay live-fx plan 2026-12-06, port of the approved lab.",
   "params": {
-    "schema": {},
-    "defaults": {},
-    "safeRanges": {}
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "arcs": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 12
+        },
+        "points": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 24
+        },
+        "jitterMs": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 120
+        },
+        "upMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 400
+        },
+        "downMs": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 1000
+        }
+      }
+    },
+    "defaults": {
+      "arcs": 6,
+      "points": 14,
+      "jitterMs": 50,
+      "upMs": 120,
+      "downMs": 600
+    },
+    "safeRanges": {
+      "arcs": [
+        2,
+        12
+      ],
+      "jitterMs": [
+        30,
+        120
+      ]
+    }
   },
   "canvases": [
     "H",
     "V"
   ],
   "themeTokens": [],
-  "durationMs": 0,
-  "maxConcurrent": 0,
+  "durationMs": 800,
+  "maxConcurrent": 1,
   "flashesPerSec": 0,
-  "budgetCost": 0,
-  "status": "planned",
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
   "planSection": "4.2"
 }

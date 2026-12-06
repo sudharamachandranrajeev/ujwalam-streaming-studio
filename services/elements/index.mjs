@@ -485,18 +485,24 @@ export function scheduleEntries({ catalogue, instances, handles = {}, images = n
 export const elementsQuery = (canvasId) => `canvas=${String(canvasId).toLowerCase()}`;
 
 /**
- * ensureElementsLayers(doc, sceneId, canvases) -> { project, added: [layer] } with the project overlay entry for the
- * element page and one browser layer per asked canvas ("Elements H", "Elements V") on top of the scene, each placed on
- * its own canvas only at full size. The input is never changed; a layer that is already there is not added again.
- * at (optional): layer index to insert at instead of on top.
+ * ensurePageLayers(doc, sceneId, canvases, newId, page, at) -> { project, added: [layer] } with the project overlay entry
+ * for one of our own full-canvas pages and one browser layer per asked canvas ("<layer> H", "<layer> V") on top of the
+ * scene, each placed on its own canvas only at full size, its query canvas=h|v. The input is never changed; a layer
+ * that is already there is not added again. page: { rel, overlay (overlay entry name), layer (layer name), kind (id
+ * prefix) }. at (optional): layer index to insert at instead of on top.
  */
+export const ELEMENTS_PAGE = Object.freeze({ rel: ELEMENTS_OVERLAY, overlay: 'Elements', layer: 'Elements', kind: 'elements' });
+/** The shared element page's layers ("Elements H", "Elements V"). */
 export function ensureElementsLayers(doc, sceneId, canvases, newId, at = null) {
+  return ensurePageLayers(doc, sceneId, canvases, newId, ELEMENTS_PAGE, at);
+}
+export function ensurePageLayers(doc, sceneId, canvases, newId, page, at = null) {
   const project = structuredClone(doc);
   const scene = project.scenes.find((s) => s.id === sceneId);
   if (!scene) return { error: 'unknown-scene' };
   project.overlays ??= [];
-  let ov = project.overlays.find((o) => o.file?.base === 'overlays' && o.file?.rel === ELEMENTS_OVERLAY);
-  if (!ov) { ov = { id: newId('overlay'), name: 'Elements', file: { base: 'overlays', rel: ELEMENTS_OVERLAY } }; project.overlays.push(ov); }
+  let ov = project.overlays.find((o) => o.file?.base === 'overlays' && o.file?.rel === page.rel);
+  if (!ov) { ov = { id: newId('overlay'), name: page.overlay, file: { base: 'overlays', rel: page.rel } }; project.overlays.push(ov); }
   const added = [];
   for (const c of canvases.map((x) => String(x).toLowerCase())) {
     const cdef = project.canvases.find((x) => x.id === c);
@@ -504,7 +510,7 @@ export function ensureElementsLayers(doc, sceneId, canvases, newId, at = null) {
     const q = elementsQuery(c);
     if (scene.layers.some((l) => l.type === 'browser' && l.source?.overlay === ov.id && l.source?.query === q)) continue;
     if (scene.layers.length >= 64) return { error: 'too-many-layers' };
-    const layer = { id: newId('elements'), type: 'browser', name: `Elements ${c.toUpperCase()}`,
+    const layer = { id: newId(page.kind), type: 'browser', name: `${page.layer} ${c.toUpperCase()}`,
       source: { overlay: ov.id, query: q, width: cdef.width, height: cdef.height },
       placements: { [c]: { visible: true, x: 0, y: 0, width: cdef.width, height: cdef.height } } };
     // at: index to insert at (E6: where the old layers sat, so the z order stays); default on top

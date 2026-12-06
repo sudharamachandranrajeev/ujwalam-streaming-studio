@@ -1,0 +1,16 @@
+{
+  "id": "live-fx-moment",
+  "version": "0.1.0",
+  "name": "Live effects: one burst per kill-chain save (D493)",
+  "presets": [
+    {
+      "preset": "lfx-emote-fountain",
+      "weight": 1
+    },
+    {
+      "preset": "lfx-edge-arcs",
+      "weight": 1
+    }
+  ],
+  "noRepeatLastN": 1
+}

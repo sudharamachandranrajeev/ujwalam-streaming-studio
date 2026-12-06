@@ -17,6 +17,7 @@ import {
 } from '../services/overlay-server/mission.mjs';
 import { createOverlayServer } from '../services/overlay-server/index.mjs';
 import { HOST_CALLS } from '../services/studio-ui/server.mjs';
+import { plan } from '../tools/mission-flash-test.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rd = (...p) => JSON.parse(readFileSync(path.join(REPO, ...p), 'utf8'));
@@ -60,6 +61,18 @@ describe('chat is untrusted', () => {
     assert.equal(cleanTip('<script>alert(1)</script> push left'), 'script alert 1 script push left');
     assert.equal(cleanTip('a'.repeat(100)).length, 80);
     assert.equal(cleanTip('www something'), null, 'link-like text is dropped');
+    // security review 2026-12-06: no web address gets on stream, whatever its ending or spelling
+    for (const bad of ['go to evil.ru now', 'scam.shop has skins', 'bit . ly slash abc', 'free skins at bit. ly',
+      'visit example dot com', 'visit example (dot) com', 'example[.]shop for codes', 'example d0t com today',
+      'ｅｖｉｌ．ｒｕ fullwidth', 'evil\u200B.ru hidden space', 'evil\u3002ru ideographic', 'evil\uFF61ru halfwidth',
+      'p\u0430ypal.com mixed script', '\u0440\u0430\u0443\u0440\u0430l.\u0441\u043Em', 'HTTP colon slash', 'a://b c d']) {
+      assert.equal(cleanTip(bad), null, JSON.stringify(bad));
+      assert.equal(parseCommand(`!intel ${bad}`), null, JSON.stringify(bad));
+    }
+    assert.equal(cleanTip('two on the roof, push left!'), 'two on the roof, push left!', 'plain tips still pass');
+    assert.equal(cleanTip('\u0441\u043D\u0430\u0439\u043F\u0435\u0440 up top'), 'up top', 'other scripts are not shown');
+    assert.equal(cleanName('evil.ru'), 'evilru', 'a name never shows a dot');
+    assert.equal(cleanName('Re\u200Bcruit'), 'Recruit');
     assert.equal(cleanTip('!!! 12 ??'), null, 'needs three letters');
   });
 
@@ -183,6 +196,19 @@ describe('game events', () => {
     assert.equal(m.fire('mil-briefing').reason, 'flag-off');
     assert.equal(m.json('h').on, false);
     assert.equal(sent.length, 0);
+  });
+
+  test('a queued effect is drawn when the guards release it, with its details', () => {
+    const clock = { t: 1_700_000_000_000 };
+    const m = createMission({ theme: THEME, flags: { isOn: (id) => id !== 'mission-keep-callsigns' }, now: () => clock.t,
+      publish: (name) => (name === 'mil-debrief' ? { ok: false, reason: 'queued' } : { ok: true }) });
+    m.onGame({ event: 'loss', detector: 'W1', status: 'unverified', atMs: 1, seq: 1, mode: 'mp' });
+    assert.equal(m.json('h').fx['mil-debrief'], undefined, 'not drawn while queued');
+    assert.equal(m.owns('mil-debrief'), true);
+    clock.t += 2000;
+    m.delivered('mil-debrief');
+    assert.deepEqual(m.json('h').fx['mil-debrief'], { kind: 'loss', n: null, callsign: null, atMs: clock.t });
+    assert.equal(m.owns('mil-debrief'), false);
   });
 
   test('a refused effect (guards busy) is not recorded in fx, so the page does not play it', () => {
@@ -313,6 +339,10 @@ describe('overlay server and studio wiring', () => {
       assert.ok(presetEffects.has(n), `${n} has a registry preset`);
     }
     for (const n of ['mil-down', 'mil-uav']) assert.equal(GUARDS.effects[n].heavy, true, `${n} is heavy (full-picture wash)`);
+    // the flash test (tools/mission-flash-test.mjs) runs every mission effect for its full time and every scene
+    const runs = plan();
+    for (const n of Object.values(MISSION_EFFECTS)) assert.equal(runs.find((r) => r.effect === n)?.sec, GUARDS.effects[n].durationMs / 1000 + 1, n);
+    assert.equal(runs.filter((r) => r.page === 'scene.html').length, 6);
   });
 
   test('the studio may fire only the hand effects, and only while the mission theme is on', () => {

@@ -24,7 +24,9 @@
 //                                                           and the camera rectangle per canvas (Cam-Pop Frame page).
 //                                                           Fire-and-forget like "mic"; malformed parts are dropped.
 //     {"op":"hype","kind":"kill"}                       -> D491 b: rule.onHype(kind) (the spotlight: the live clipper saved
-//                                                           a kill chain). Fire-and-forget like "mic".
+//                                                           a kill chain). Fire-and-forget like "mic". D493: also the live
+//                                                           game effects (server.liveFx.onHype: hype meter, takeover or
+//                                                           burst, instant replay).
 //     {"op":"game","event":"kill","detector":"M5","status":"unverified","atMs":n,"seq":n,"label"?,"mode"?,"tier"?}
 //                                                        -> D494: server.gameEvent(m): feed frame type 'game' (a live
 //                                                           gameplay event from the live clipper; host game.event).
@@ -36,6 +38,7 @@
 // No new port: only the parent can fire effects. Logs go to stderr (the host copies them, truncated, to its log).
 //   node app/host/overlay/child.mjs --root <legacy dir> [--port 0] [--feed-port 0] [--events-url http://127.0.0.1:<p>/events]
 //     [--data-dir <event-core data dir>]   (D491: where the feature switches are; else the profile's)
+//     [--replay-dir <recordings>/replay]   (D493: the only folder the live game effects serve instant replays from)
 // The event-core token, if any, comes only from UJWALAM_EVENT_CORE_API_TOKEN (the host passes it only with
 // --events-url) and goes only into the one SSE request header (services/overlay-server/event-source.mjs).
 import path from 'node:path';
@@ -76,6 +79,10 @@ const liveAtStart = eventsUrl ? await readLiveState({ url: eventsUrl, token }) :
 // app had neither, so every overlay switch read as off and the camera never popped on a 90-minute stream.
 const dataDirArg = arg('--data-dir', '');
 if (dataDirArg && !path.isAbsolute(dataDirArg)) { warn('--data-dir must be absolute'); process.exit(64); }
+// D493: the host's <recordings>/replay; the live game effects' instant replay serves only files in this folder. None:
+// no replays (the other live effects still play).
+const replayDirArg = arg('--replay-dir', '');
+if (replayDirArg && !path.isAbsolute(replayDirArg)) { warn('--replay-dir must be absolute'); process.exit(64); }
 let dataDir = null;
 try { dataDir = resolveDataDir({ dataDir: dataDirArg || undefined }); } catch { dataDir = null; }
 // LU2 (D324): a changed data file applies here without a restart; a broken one keeps the last good version, with a
@@ -90,7 +97,7 @@ const elementStore = createInstanceStore({ dataDir });
 const elements = { instances: cached(1000, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()),
   images: cached(1000, () => (dataDir ? listImages(dataDir) : new Set())), imagesDir: dataDir ? path.join(dataDir, IMAGES_DIR) : undefined };
 const onCamPop = (m) => out({ type: 'campop', phase: m.phase, source: String(m.source ?? '').slice(0, 48), durationMs: m.durationMs });
-const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop, mission: { dataDir: dataDir ?? undefined } });
+const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveFx: Boolean(flags), dataDir: dataDir ?? undefined, replayDir: replayDirArg || undefined, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop });
 const ports = await server.start();
 if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT) { warn('bound to 8093; stopping'); await server.stop(); process.exit(70); }
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.
@@ -167,7 +174,13 @@ rl.on('line', (line) => {
   if (!isPlain(m)) return;
   if (m.op === 'mic') { onMic(m); return; } // fire-and-forget: never a reply
   if (m.op === 'campop') { try { server.setCamPopInfo(m); } catch (e) { warn(`campop: ${e?.message ?? e}`); } return; } // D487, no reply
-  if (m.op === 'hype') { if (m.kind === 'kill') { try { server.rule?.onHype('kill'); } catch (e) { warn(`campop: ${e?.message ?? e}`); } } return; } // D491 b, no reply
+  if (m.op === 'hype') { // D491 b (camera spotlight), D493 (live game effects); no reply
+    if (m.kind === 'kill') {
+      try { server.rule?.onHype('kill'); } catch (e) { warn(`campop: ${e?.message ?? e}`); }
+      try { server.liveFx?.onHype('kill'); } catch (e) { warn(`live-fx: ${e?.message ?? e}`); }
+    }
+    return;
+  }
   if (m.op === 'game') { try { onGame(m); } catch (e) { warn(`game: ${e?.message ?? e}`); } return; } // D494, no reply
   if (m.op === 'brake') { onBrake(m); return; } // D494, no reply
   if (!Number.isInteger(m.id)) return;

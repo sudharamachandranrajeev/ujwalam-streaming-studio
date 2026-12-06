@@ -75,17 +75,28 @@ export function missionCentre(game) {
   return [r(game[0] + 0.1 * game[2]), r(game[1] + 0.38 * game[3]), r(0.8 * game[2]), r(0.34 * game[3])];
 }
 
-/** A viewer display name as shown on stream: letters, digits, space, _ . - only, 24 characters at most. */
+/** Chat text as checked: compatibility forms folded (NFKC: fullwidth and styled letters become plain ones) and
+ *  invisible format characters (zero-width space, joiners, direction marks) removed, so they cannot split a word. */
+const fold = (s) => String(s ?? '').normalize('NFKC').replace(/\p{Cf}/gu, '');
+/** A viewer display name as shown on stream: letters, digits, space, _ - only (no dot, so a name never reads as a web
+ *  address), 24 characters at most. */
 export function cleanName(s) {
-  return String(s ?? '').normalize('NFKC').replace(/[^A-Za-z0-9 _.-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  return fold(s).replace(/[^A-Za-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
 }
-const LINKISH = /(https?|www)|\b[a-z0-9-]+\.(com|net|org|gg|tv|io|ly|me|in|co|xyz|app|link)\b/i;
-/** An intel tip: plain words and . , ! ? ' - only, 80 characters at most, needs 3 letters; null when it is not usable
- *  (nothing left, or it looks like a link). */
+// Anything that could read as a web address, whatever the ending and in any script: a scheme or www, a word, a dot
+// (also the ideographic and halfwidth ones NFKC keeps) and 2+ letters even with spaces around the dot ("bit . ly"),
+// and spelled-out dots ("dot com", "(dot)", "[.]").
+const LINKISH = [
+  /https?|www|:\/\//i,
+  /[\p{L}\p{N}-]\s*[.。｡․·]\s*\p{L}{2,}/u,
+  /\bd[o0]t\b|[([{]\s*(?:d[o0]t|\.)\s*[)\]}]/i,
+];
+/** An intel tip: plain words and , ! ? ' - only, 80 characters at most, needs 3 letters; null when it is not usable
+ *  (nothing left, or anything in it looks like a link). Dots are never shown. */
 export function cleanTip(s) {
-  const raw = String(s ?? '').normalize('NFKC');
-  if (LINKISH.test(raw)) return null;
-  const t = raw.replace(/[^A-Za-z0-9 .,!?'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).trim();
+  const raw = fold(s);
+  if (LINKISH.some((re) => re.test(raw))) return null;
+  const t = raw.replace(/[^A-Za-z0-9 ,!?'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).trim();
   return (t.match(/[A-Za-z]/g) ?? []).length >= 3 ? t : null;
 }
 /** The one chat command a message carries, or null. Only the whitelist is read; anything else is ignored. */
@@ -161,11 +172,14 @@ export function createMission(opts = {}) {
     s.radio.push({ from: String(from).slice(0, 20), text: String(text).slice(0, 90), atMs: now() });
     if (s.radio.length > 6) s.radio.shift();
   }
+  const queued = new Map(); // effect name -> how to draw it, while the guards hold it in their queue
   function fire(name, meta = {}) {
     let r;
     try { r = publish(name, { source: 'mission', ...meta }) ?? { ok: false }; } catch { r = { ok: false, reason: 'error' }; }
     // the bus frame carries only the name: the page reads how to draw it (kind, count, callsign) from json().fx
-    if (r?.ok) s.fx[name] = { kind: typeof meta.kind === 'string' ? meta.kind : null, n: Number.isInteger(meta.n) ? meta.n : null, callsign: typeof meta.callsign === 'string' ? meta.callsign : null, atMs: now() };
+    const how = { kind: typeof meta.kind === 'string' ? meta.kind : null, n: Number.isInteger(meta.n) ? meta.n : null, callsign: typeof meta.callsign === 'string' ? meta.callsign : null };
+    if (r?.ok) s.fx[name] = { ...how, atMs: now() };
+    else if (r?.reason === 'queued') queued.set(name, how); // drawn when the guards release it (delivered)
     bump();
     return r;
   }
@@ -267,6 +281,16 @@ export function createMission(opts = {}) {
     onPreempt(p) {
       const f = s.fx[p?.name];
       if (f && !f.stopAtMs) { f.stopAtMs = now(); bump(); }
+    },
+    /** True for the mission's own effect names (the overlay server routes a guards release here first). */
+    owns(name) { return queued.has(name); },
+    /** The guards released a queued mission effect: record it, so the page draws it with its details. */
+    delivered(name) {
+      const how = queued.get(name);
+      if (!how) return;
+      queued.delete(name);
+      s.fx[name] = { ...how, atMs: now() };
+      bump();
     },
     /** system.livestate: going live starts a new session (counts, roster unless kept, operation, look). */
     onLive(live) {
