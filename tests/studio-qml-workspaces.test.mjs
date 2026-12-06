@@ -63,9 +63,10 @@ describe('workspaces: settings and source (no shell needed)', () => {
     assert.match(src('SocialsPage.qml'), /PostsView \{[\s\S]*hosted: true/);
     assert.match(src('SocialsPage.qml'), /YoutubeView \{[\s\S]*hosted: true/);
     assert.match(src('SocialsPage.qml'), /ScheduleView \{ center: page\.scheduleCenter; inline: true \}/);
-    assert.match(src('CreationPage.qml'), /TaskView \{[\s\S]*inline: true/);
+    assert.doesNotMatch(src('CreationPage.qml'), /TaskView \{/, 'D496: the jobs list is a panel behind the queue button, not on the page');
+    assert.match(src('CreationPage.qml'), /creationQueue/);
     const cm = readFileSync(path.join(ROOT, 'app', 'studio', 'CMakeLists.txt'), 'utf8');
-    for (const f of ['WorkspaceTabs', 'CreationPage', 'SocialsPage', 'ClipLibrary', 'TaskView', 'PostsView', 'YoutubeView']) assert.ok(cm.includes(`qml/${f}.qml`), `${f} in CMakeLists.txt`);
+    for (const f of ['WorkspaceTabs', 'CreationPage', 'SocialsPage', 'ClipLibrary', 'TaskView', 'TaskPace', 'PostsView', 'YoutubeView']) assert.ok(cm.includes(`qml/${f}.qml`), `${f} in CMakeLists.txt`);
   });
 });
 
@@ -108,7 +109,7 @@ describe('workspaces: the window (headless probe)', { skip: skipReason }, () => 
     assert.deepEqual(failed(r), []);
   });
 
-  test('Creation: the page holds the jobs list, the clip entry points and the finished clips; the dialogs open from it', { timeout: 120_000 }, async () => {
+  test('Creation: the page holds the make-something menu, the queue button and the finished clips; the dialogs open from it', { timeout: 120_000 }, async () => {
     const r = await runQmlProbe({ prepare: FLAGS, ms: 7000, actions: ['workspace-tab:creation', ...WAIT, 'creation-open:beatdrop', ...WAIT, 'beatdrop-open'] });
     assert.ok(r.p, 'probe line');
     assert.doesNotMatch(r.err, NO_QML_ERRORS, r.err.slice(0, 600));
@@ -119,8 +120,13 @@ describe('workspaces: the window (headless probe)', { skip: skipReason }, () => 
     const c = r.p.workspacePages.creation;
     assert.ok(c, 'the Creation page was made');
     assert.equal(c.active, true);
-    for (const b of ['makeFromRecording', 'beatdrop', 'openFolder', 'clipSettings']) assert.ok(c.buttons.includes(b), `${b} button`);
-    assert.ok(c.tasks && Array.isArray(c.tasks.ids), 'the jobs list (TaskView) is on the page');
+    // D496: a make-something menu, in this order; the jobs list is not on the page (a queue button opens it as a panel)
+    assert.deepEqual(c.cards.map((x) => x.id), ['reel', 'beatdrop', 'long', 'snap', 'settings', 'folder']);
+    assert.deepEqual(c.cards.slice(0, 4).map((x) => x.title), ['New reel', 'New BeatDrop', 'New long video', 'New snap']);
+    assert.equal(c.jobsOnPage, false);
+    assert.equal(c.tasks, undefined, 'no TaskView on the page');
+    assert.match(c.queue.text, /^Queue \(0\)$/);
+    assert.ok(c.cardsBottom <= c.libraryTop, 'the cards sit above the finished clips');
     assert.ok(c.library && c.library.reads >= 1, 'the finished clips list read once on showing');
     assert.match(c.liveText, /^Off air/);
   });

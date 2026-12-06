@@ -175,6 +175,41 @@ def step_down(cfg, sid, steps=1):
     return cfg["stages"][max(floor, min(i, i - steps))]["id"]
 
 
+# Per-task priority (D496): Run now / Normal / Background. It changes the stage one job runs at, never any hold
+# (stream, battery, presentation, full-screen game): a job's priority never lifts it above the stream.
+PRIORITIES = ("run-now", "normal", "background")
+QUALITIES = ("fast", "balanced", "best")
+
+
+def step_up(cfg, sid, steps=1):
+    """The stage `steps` faster than sid; an away-only stage (Full) is never reached by stepping up."""
+    i = stage_index(cfg, sid)
+    if i < 0:
+        return sid
+    away = set(cfg.get("awayOnly", []))
+    j = i
+    for _ in range(steps):
+        k = j + 1
+        while k < len(cfg["stages"]) and cfg["stages"][k]["id"] in away:
+            k += 1
+        if k >= len(cfg["stages"]):
+            break
+        j = k
+    return cfg["stages"][j]["id"]
+
+
+def apply_priority(cfg, sid, priority, fullscreen=False):
+    """The stage a job runs at after its own priority. Holds stay holds. Background: two stages slower (never Paused).
+    Run now: one stage faster, only at the PC (not while a game is full screen, not above the away stage)."""
+    if sid in HOLDS or priority not in PRIORITIES:
+        return sid
+    if priority == "background":
+        return step_down(cfg, sid, 2)
+    if priority == "run-now" and not fullscreen and sid != cfg.get("awayStage"):
+        return step_up(cfg, sid, 1)
+    return sid
+
+
 # ---------------------------------------------------------------- history and estimates
 
 def read_history(data_dir):
@@ -501,6 +536,22 @@ def eco_qos_pid(pid):
         return False
     try:
         return eco_qos(h)
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+
+
+def priority_class_pid(pid, idle):
+    """D496: Idle (a task set to Background) or Below normal (any other) for one process by pid; never higher than Below
+    normal, so a clip task never competes with the stream. -> True when taken."""
+    if os.name != "nt":
+        return False
+    from ctypes import wintypes  # noqa: PLC0415
+    k, h = _open(pid, 0x0200)
+    if not h:
+        return False
+    try:
+        k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        return bool(k.SetPriorityClass(wintypes.HANDLE(h), 0x40 if idle else 0x4000))
     finally:
         k.CloseHandle(wintypes.HANDLE(h))
 

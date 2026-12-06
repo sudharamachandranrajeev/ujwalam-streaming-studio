@@ -548,6 +548,40 @@ def read_user_signals():
     return out
 
 
+JOB_OPTIONS_ENV = "UJWALAM_JOB_OPTIONS"
+_OPTIONS_CACHE = {"key": None, "value": {"priority": "normal", "quality": "balanced"}}
+
+
+def job_options(path=None):
+    """This job's own options (D496), written by the launcher in the file named by UJWALAM_JOB_OPTIONS and rewritten when
+    the user changes the task: {"priority": run-now|normal|background, "quality": fast|balanced|best}. A missing, wrong
+    or unreadable file is the default (normal, balanced); never an error. Read again only when the file changed."""
+    path = path or os.environ.get(JOB_OPTIONS_ENV)
+    default = {"priority": "normal", "quality": "balanced"}
+    if not path:
+        return dict(default)
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return dict(default)
+    if _OPTIONS_CACHE["key"] == key:
+        return dict(_OPTIONS_CACHE["value"])
+    out = dict(default)
+    try:
+        with open(path, encoding="utf-8") as f:
+            j = json.load(f)
+        if isinstance(j, dict):
+            if j.get("priority") in speed_stages.PRIORITIES:
+                out["priority"] = j["priority"]
+            if j.get("quality") in speed_stages.QUALITIES:
+                out["quality"] = j["quality"]
+    except (OSError, ValueError):
+        pass
+    _OPTIONS_CACHE["key"], _OPTIONS_CACHE["value"] = key, dict(out)
+    return out
+
+
 class PaceGate:
     """Speed stage and running-time clock for one child (D462, replaces the 2026-11-27 suspend/resume duty cycle).
     step(now) -> True when the child should be suspended now (Paused or a hold); otherwise `percent` is the CPU hard
@@ -563,6 +597,8 @@ class PaceGate:
         self.cores = cores or os.cpu_count() or 1
         self.t0, self.suspended, self.susp_since, self.susp_total = t0, False, None, 0.0
         self.pace, self.chosen, self.percent, self.offset = None, None, None, 0
+        self.options = pacing.get("options") or job_options
+        self.priority = "normal"
 
     def run_time(self, now):
         held = (now - self.susp_since) if self.suspended and self.susp_since is not None else 0.0
@@ -576,11 +612,18 @@ class PaceGate:
             self.suspended, self.susp_since = False, None
 
     def step(self, now=None):
+        fullscreen = False
         try:
-            chosen = speed_stages.choose_stage(self.read_signals(), self.cfg, self.speed, self.gaming)
+            sg = self.read_signals()
+            fullscreen = sg.get("state") == "fullscreen"
+            chosen = speed_stages.choose_stage(sg, self.cfg, self.speed, self.gaming)
         except Exception:  # noqa: BLE001 - a signal that cannot be read never stops the job: the chosen speed
             st = speed_stages.stage_by_id(self.cfg, self.speed)
             chosen = self.speed if st and st["cpuPercent"] > 0 else "hold-paused"
+        # D496: this job's own priority (the task's Run now / Normal / Background), read again at every step so a change
+        # on a running job applies at once; a hold stays a hold.
+        self.priority = self.options().get("priority", "normal")
+        chosen = speed_stages.apply_priority(self.cfg, chosen, self.priority, fullscreen)
         self.chosen = chosen
         if chosen in speed_stages.HOLDS:
             self.pace, self.percent = chosen, 0.0
@@ -838,6 +881,13 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     if pid not in mem.setdefault("eco", {p.pid}):
                         mem["eco"].add(pid)
                         speed_stages.eco_qos_pid(pid)
+                        if gate.priority == "background":
+                            speed_stages.priority_class_pid(pid, True)
+                bg = gate.priority == "background"  # D496: Background = Idle class for the job's processes; else Below normal
+                if mem.get("bg") != bg:
+                    mem["bg"] = bg
+                    for pid in {p.pid, *speed_stages.job_pids(job)}:
+                        speed_stages.priority_class_pid(pid, bg)
                 s = pacing["sample"]() if pacing.get("sample") else None
                 if s is None:
                     free, _t = speed_stages.ram_mb()

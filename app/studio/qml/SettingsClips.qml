@@ -197,6 +197,50 @@ Column {
         }
     }
 
+    // D496: what a new clip task starts with. Each task can change its own (Creation > Queue); this only sets the start.
+    UCard {
+        title: "NEW TASKS START WITH"
+        objectName: "settingsTaskDefaults"
+        Quiet {
+            text: "Every clip task has its own Priority and Speed or quality buttons in the Creation queue. These two say what a new task starts with. A change on one task never changes these."
+        }
+        Row {
+            spacing: Theme.sp.xs
+            Text { width: 120; height: 28; verticalAlignment: Text.AlignVCenter; text: "Priority"; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+            Repeater {
+                model: [{ v: "normal", t: "Normal" }, { v: "background", t: "Background" }]
+                UButton {
+                    required property var modelData
+                    objectName: "settingsTaskPriority_" + modelData.v
+                    implicitHeight: 28
+                    text: modelData.t
+                    kind: (cp.d.taskPriority || "normal") === modelData.v ? "primary" : "normal"
+                    focusPolicy: Qt.NoFocus
+                    tip: modelData.v === "normal" ? "New tasks run at the processing speed above." : "New tasks run slower, so your PC stays free."
+                    onClicked: cp.box.set("taskPriority", modelData.v)
+                }
+            }
+        }
+        Row {
+            spacing: Theme.sp.xs
+            Text { width: 120; height: 28; verticalAlignment: Text.AlignVCenter; text: "Speed or quality"; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+            Repeater {
+                model: [{ v: "fast", t: "Fast" }, { v: "balanced", t: "Balanced" }, { v: "best", t: "Best quality" }]
+                UButton {
+                    required property var modelData
+                    objectName: "settingsTaskQuality_" + modelData.v
+                    implicitHeight: 28
+                    text: modelData.t
+                    kind: (cp.d.taskQuality || "balanced") === modelData.v ? "primary" : "normal"
+                    focusPolicy: Qt.NoFocus
+                    tip: modelData.v === "fast" ? "New tasks make videos sooner, with a little less detail." : modelData.v === "best" ? "New tasks take longer for more detail and bigger files." : "The usual mix of speed and detail."
+                    onClicked: cp.box.set("taskQuality", modelData.v)
+                }
+            }
+        }
+        Quiet { text: "Run now is not a default: it is for one task at a time and only moves it to the front of the line." }
+    }
+
     UCard {
         title: "WHICH MATCHES GET CLIPS"
         USwitch {
