@@ -4,7 +4,7 @@
 // out/) are never linted. Files that .gitattributes marks binary (or that hold a NUL byte) are skipped.
 // Finding format: "path:line: rule: message". Exit 1 if any finding.
 //
-// Rules: syntax-js, syntax-py, eol, trailing-ws, spdx, secret, user-path, hidden-window.
+// Rules: syntax-js, syntax-py, py-shadow, eol, trailing-ws, spdx, secret, user-path, hidden-window.
 // An allow marker (the word lint-allow, a colon, then a rule id) on a line silences that rule on that line.
 // Only secret and user-path honour markers. A bare marker, an unknown rule id, or a rule that does not
 // support markers is itself a finding (rule "lint-allow"). The secret marker is accepted only in test
@@ -24,7 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OFL_FONT_LICENCES } from './package/manifest.mjs';
 
-export const RULES = ['syntax-js', 'syntax-py', 'eol', 'trailing-ws', 'spdx', 'secret', 'user-path', 'hidden-window'];
+export const RULES = ['syntax-js', 'syntax-py', 'py-shadow', 'eol', 'trailing-ws', 'spdx', 'secret', 'user-path', 'hidden-window'];
 // Rules whose findings an allow marker can silence.
 const MARKER_RULES = new Set(['secret', 'user-path']);
 // SELF-EXEMPTION (the only one): the pattern definition below contains the marker text itself, so the
@@ -423,6 +423,27 @@ function checkPySyntax(root, files, out) {
   for (const [rel, line, msg] of JSON.parse(r.stdout)) out.push([rel, line, 'syntax-py', msg]);
 }
 
+// py-shadow (2026-12-06): a function that binds a module import alias of its own file (tools/py-shadow-check.py; the
+// clipper's live review crashed when a loop variable named fl hid the footage_ledger module). Files that do not parse
+// are left to syntax-py.
+const PY_SHADOW = path.join(path.dirname(fileURLToPath(import.meta.url)), 'py-shadow-check.py');
+function checkPyShadow(root, files, out) {
+  if (!files.length) return;
+  const tool = PY_SHADOW;
+  if (!existsSync(tool)) { out.push([files[0], 1, 'py-shadow', 'tools/py-shadow-check.py is missing']); return; }
+  const r = spawnSync('python', ['-I', tool, '--json'], {
+    cwd: root, input: JSON.stringify(files), encoding: 'utf8', maxBuffer: 1 << 26,
+    windowsHide: true,
+  });
+  let rows = null;
+  try { rows = JSON.parse(r.stdout); } catch { rows = null; }
+  if (r.error || !Array.isArray(rows)) {
+    out.push([files[0], 1, 'py-shadow', `the shadow check failed to run: ${r.error?.message ?? String(r.stderr ?? '').trim().slice(0, 200)}`]);
+    return;
+  }
+  for (const [rel, line, msg, kind] of rows) if (kind === 'shadow') out.push([rel, line, 'py-shadow', msg]);
+}
+
 /**
  * Lint files under root. Returns findings sorted as [{path, line, rule, message}].
  * opts.files: explicit relative file list (default: git list). opts.rules: subset of RULES.
@@ -456,6 +477,7 @@ export async function lintReport(root, opts = {}) {
   }
   if (wanted('syntax-js')) await checkJsSyntax(root, jsFiles, out);
   if (wanted('syntax-py')) checkPySyntax(root, pyFiles, out);
+  if (wanted('py-shadow')) checkPyShadow(root, pyFiles, out);
   const findings = out
     .map(([p, line, rule, message]) => ({ path: p, line, rule, message }))
     .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.rule.localeCompare(b.rule));

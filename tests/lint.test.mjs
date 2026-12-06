@@ -51,6 +51,17 @@ test('syntax-py: bad file flagged with line, good file clean', async () => {
   assert.deepEqual(await run({ 'a.py': '# SPDX-License-Identifier: GPL-3.0-or-later\nx = 1\n' }, 'syntax-py'), []);
 });
 
+test('py-shadow: a function that binds a module import alias is flagged; a renamed loop variable and a bad parse are not', async () => {
+  const H = '# SPDX-License-Identifier: GPL-3.0-or-later\n';
+  const bad = await run({ 'a.py': `${H}import footage_ledger as fl\n\ndef f(rows):\n    for fl in rows:\n        pass\n    return fl\n` }, 'py-shadow');
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0].rule, 'py-shadow');
+  assert.equal(bad[0].line, 5);
+  assert.match(bad[0].message, /binds 'fl' \(a for loop\)/);
+  assert.deepEqual(await run({ 'a.py': `${H}import footage_ledger as fl\n\ndef f(rows):\n    for row in rows:\n        fl.add(row)\n` }, 'py-shadow'), []);
+  assert.deepEqual(await run({ 'a.py': `${H}def f(:\n` }, 'py-shadow'), [], 'a file that does not parse is syntax-py only');
+});
+
 test('eol: CRLF in an LF file is flagged', async () => {
   const f = await run({ 'a.mjs': `${HDR_JS}const a = 1;\r\nconst b = 2;\r\n` }, 'eol');
   assert.equal(f.length, 1);

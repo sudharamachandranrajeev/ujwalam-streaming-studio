@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 from typing import Any
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1067,7 +1067,6 @@ def installed_hosts(base=None, with_root=False):
     if os.name != "nt" or not roots:
         return None
     import ctypes
-    import datetime
     from ctypes import wintypes
 
     class _Entry(ctypes.Structure):
@@ -1118,7 +1117,7 @@ def installed_hosts(base=None, with_root=False):
             if not k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
                 return None
             ft = (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
-            utc = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(microseconds=ft // 10)
+            utc = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=ft // 10)
             out.append((utc, root) if with_root else utc)  # Codex: UTC throughout; a local clock repeats an hour each autumn
         finally:
             k.CloseHandle(h)
@@ -1141,13 +1140,12 @@ def log_for_start(names, start):
     within LOG_BIND_SEC around the start. None when no log belongs to it. The host names its log in UTC
     (app/host/src/main.cpp, hlog::utc_now) and both sides are compared in UTC (Astra review: a local reading missed
     every log by an hour in summer time; Codex: local times are ambiguous in the repeated autumn hour)."""
-    import datetime
     best = None
     for f in names:
         m = _LOG_NAME.match(f)
         if not m:
             continue
-        t = datetime.datetime(*map(int, m.groups()), tzinfo=datetime.timezone.utc)
+        t = datetime(*map(int, m.groups()), tzinfo=timezone.utc)
         if abs((t - start).total_seconds()) <= LOG_BIND_SEC and (best is None or t > best[0]):
             best = (t, f)
     return best and best[1]

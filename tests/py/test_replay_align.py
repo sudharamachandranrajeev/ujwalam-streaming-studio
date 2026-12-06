@@ -82,8 +82,8 @@ class Synthetic(unittest.TestCase):
         rng = np.random.default_rng(3)
         lead = rng.normal(0, 0.003, 3 * SR).astype(np.float32)
         p = np.concatenate([lead, _remix(self.full[5 * SR:35 * SR])])
-        pmap, glob = ra.build_map(self.ref, _item(p), rate=1.0)
-        self.assertAlmostEqual(glob["offset"], 2.0, delta=0.03)
+        pmap, gmap = ra.build_map(self.ref, _item(p), rate=1.0)
+        self.assertAlmostEqual(gmap["offset"], 2.0, delta=0.03)
         self.assertAlmostEqual(pmap.pass_to_replay(10.0), 12.0, delta=0.05)
 
     def test_half_speed_detected(self):
@@ -108,13 +108,13 @@ class Synthetic(unittest.TestCase):
         pause = np.zeros(int(3.5 * SR), np.float32)
         b = _remix(self.full[18 * SR:40 * SR], seed=9)
         p = np.concatenate([a, pause, b])
-        pmap, glob = ra.build_map(self.ref, _item(p), rate=1.0)
+        pmap, gmap = ra.build_map(self.ref, _item(p), rate=1.0)
         segs = pmap.segments
         self.assertEqual(len(segs), 2, segs)
         self.assertAlmostEqual(segs[0]["replay_t0"], 4.0, delta=0.05)
         self.assertAlmostEqual(segs[1]["pass_t0"], 17.5, delta=0.3)
         self.assertAlmostEqual(segs[1]["replay_t0"] - segs[1]["pass_t0"], 0.5, delta=0.05)
-        self.assertEqual(glob["gaps"][0]["found_by"], "quiet")
+        self.assertEqual(gmap["gaps"][0]["found_by"], "quiet")
         self.assertIsNone(pmap.pass_to_replay(16.0))  # inside the pause
         self.assertAlmostEqual(pmap.pass_to_replay(30.0), 30.5, delta=0.05)
         self.assertAlmostEqual(pmap.replay_to_pass(30.5), 30.0, delta=0.05)
@@ -123,14 +123,14 @@ class Synthetic(unittest.TestCase):
         other = _match(30.0, seed=42)
         res = ra.align_pair(self.ref["env"], _item(other)["env"], rate="auto")
         self.assertLess(res["margin"], ra.MIN_MARGIN)
-        pmap, glob = ra.build_map(self.ref, _item(other), rate=1.0)
-        self.assertFalse(glob["aligned"])
+        pmap, gmap = ra.build_map(self.ref, _item(other), rate=1.0)
+        self.assertFalse(gmap["aligned"])
 
     def test_silence_without_pause_is_not_a_break(self):
         # a quiet stretch inside the replay itself (no pause): the offset must not change across it
         x = _remix(self.full[6 * SR:36 * SR]).copy()
         x[12 * SR:int(13.2 * SR)] = 0
-        pmap, glob = ra.build_map(self.ref, _item(x), rate=1.0)
+        pmap, gmap = ra.build_map(self.ref, _item(x), rate=1.0)
         self.assertEqual(len(pmap.segments), 1, pmap.segments)
         self.assertAlmostEqual(pmap.pass_to_replay(20.0), 26.0, delta=0.05)
 
