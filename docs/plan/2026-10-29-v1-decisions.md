@@ -4722,3 +4722,28 @@ changeable from the task itself. Plan: `docs/plan/2026-12-06-creation-menu-and-t
 - Evidence: `docs/evidence/2026-12-06-creation-menu-task-speed.md`.
 - UNVERIFIED: the QML on screen; a real clip render at Fast and Best quality (sizes, times); the process class of a real
   ffmpeg child after a live change; whether Best quality fits the encode budget on the 6 GB laptop.
+
+## D497 — Post copies a queue still needs are never removed; a lost copy fails as package-missing and can be made again (2026-12-06)
+
+After the 1.0.8 install, 13 Instagram jobs failed "The package was not found" and 3 more waited on the same loss. Cause:
+the storage tidy (D469, hourly since D480) read both posting queues as lists, but they keep `items` as an object keyed
+by post id, so every queue read as empty and 16 post copies that Instagram jobs still waited for were removed
+(2026-12-02 and 2026-12-03). Evidence: `docs/evidence/2026-12-06-instagram-packages-missing.md`.
+
+- **Shared reader.** `services/posting/queue-entries.mjs` `queueEntries(json)` reads both shapes (object keyed by id,
+  id taken from the key; or a list); any other shape returns null, and the caller keeps everything (fail closed). The
+  storage optimiser branch switches `storage.mjs` to it and makes the packages rule keep every copy while a queue or the
+  ledger cannot be read. Until then the two storage tests in `tests/posting-packages-kept.test.mjs` run as todo.
+- **No job without a copy.** Instagram `sync` adds a job only while the package still has its video; otherwise it logs
+  how many clips it left out.
+- **Plain reason.** A job whose package is gone while the ledger knows the post fails as `package-missing` (Instagram
+  pass and the YouTube upload loop) with words that name the fix; `unknown-post` stays for ids the ledger never had.
+  `createPostStore.missing(id)` tells the two apart.
+- **Recovery.** `node services/posting/cli.mjs repackage-missing [--apply] [--requeue]` finds lost packages that a
+  not-done queue item needs, finds the clip's surviving run-folder copy by SHA-256 through the footage ledger and the
+  run's `published.json`, and with `--apply` (studio closed) re-makes each package with the normal packager into the
+  folder the ledger names. The real ledger entry is untouched; the D414 music check applies; nothing is posted.
+  `--requeue` puts the Instagram jobs that failed for it back to waiting.
+- Read-only check on the live data: 16 lost, 16 copies found, 13 pass the music check, 3 held (no music record).
+- UNVERIFIED: what reset the 13 failed jobs to waiting on 2026-12-04 09:47; the op has not run against the live data;
+  whether the 12 clips with the made-here synth bed (already public on YouTube) may go to Instagram is the user's call.
