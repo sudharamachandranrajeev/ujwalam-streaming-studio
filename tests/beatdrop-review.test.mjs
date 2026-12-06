@@ -57,7 +57,8 @@ test('beatdrop job argv: moments (with hits only when they exist), render (V onl
   assert.equal(spec({ step: 'retake', retake: 'swap' }, []).spec, null, 'swap needs a piece');
   assert.equal(spec({ step: 'retake', retake: 'swap', piece: 0 }, []).spec, null);
   assert.equal(clipRunSpec({ clipRoot: root, dataDir: 'D', job: { type: 'beatdrop', h: 'C:/r/h.mkv', name: 'h' }, exists: has([script, 'C:/r/h.mkv']) }).spec, null, 'no moment finder');
-  assert.deepEqual(jobStages({ type: 'beatdrop' }), ['montage']);
+  assert.deepEqual(jobStages({ type: 'beatdrop' }), ['moments']);
+  assert.deepEqual(jobStages({ type: 'beatdrop', step: 'render' }), ['montage']);
 });
 
 test('hasHits: only a non-empty detector-hits.jsonl', () => {
