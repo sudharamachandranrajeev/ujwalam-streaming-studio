@@ -16,6 +16,8 @@
 //   /_fonts/<file>                              the bundled open-licence fonts (data/fonts), when opts.extraMounts names it (D495)
 //   /_ujwalam/livefx-replay/<token>             D493: the saved replay file a live game effect plays, by a random token
 //                                               only (opts.livefxReplay(token) -> path | null); byte ranges for seeking
+//   /_ujwalam/kill-sounds/manifest.json         bundled CC0 kill sounds + optional user overrides (<dataDir>/sounds/kill-sounds/)
+//   /_ujwalam/kill-sounds/<name>                one kill sound (.ogg/.wav/.mp3), preferring user override over bundled pack
 // Only the top-level folders in `allowDirs` are served; nothing else under <root> is reachable.
 //
 // Refused: any method but GET and HEAD (405), a Host that is not 127.0.0.1:<port> or localhost:<port> (421),
@@ -27,6 +29,7 @@
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, listKillSounds, overrideDirFor, resolveKillSoundFile } from './kill-sounds.mjs';
 
 export const LOOPBACK = '127.0.0.1';
 
@@ -59,6 +62,7 @@ export const ELEMENT_IMAGES_PATH = '/_ujwalam/element-images/';
 export const CAMPOP_PATH = '/_ujwalam/campop.json';
 export const MISSION_PATH = '/_ujwalam/mission.json';
 export const LIVEFX_REPLAY_PATH = '/_ujwalam/livefx-replay/';
+export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH };
 const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4' });
 
 /** One "bytes=a-b" range of a file of `size` bytes -> { start, end } (inclusive), null for none, false when unsatisfiable. */
@@ -76,6 +80,7 @@ export function byteRange(header, size) {
 /** opts: { root, allowDirs?: string[], extraMounts?: { '/_ujwalam': absDir }, ownOverlays?: absDir, flagsJson?: () => object, countersJson?: () => object,
  *  elementsJson?: (canvas: string) => object, campopJson?: (canvas: string) => object, missionJson?: (canvas: string) => object, elementImagesDir?: absDir (imported element images, served flat),
  *  livefxReplay?: (token: string) => string | null (D493: the replay file path for a token),
+ *  killSounds?: boolean, killSoundsDir?: absDir, killSoundsOverrideDir?: absDir, dataDir?: absDir,
  *  port, csp?: string|false }. root is the folder that holds overlays/, brand/ and kit/. Returns { server, port, listen(), close() }. */
 export function createStaticServer(opts) {
   const root = realpathSync(opts.root);
@@ -83,6 +88,9 @@ export function createStaticServer(opts) {
   const mounts = new Map(Object.entries(opts.extraMounts ?? {}).map(([k, v]) => [k.replace(/^\/|\/$/g, ''), realpathSync(v)]));
   const own = opts.ownOverlays ? realpathSync(opts.ownOverlays) : null;
   const csp = opts.csp === undefined ? OVERLAY_CSP : opts.csp;
+  const killSoundsEnabled = opts.killSounds !== false;
+  const killSoundsBundled = killSoundsEnabled ? (opts.killSoundsDir ?? (existsSync(DEFAULT_KILL_SOUNDS_DIR) ? DEFAULT_KILL_SOUNDS_DIR : null)) : null;
+  const killSoundsOverride = killSoundsEnabled ? (opts.killSoundsOverrideDir ?? overrideDirFor(opts.dataDir)) : null;
   let boundPort = opts.port ?? 0;
 
   const hostOk = (h) => typeof h === 'string' && (h === `${LOOPBACK}:${boundPort}` || h === `localhost:${boundPort}`);
@@ -149,6 +157,27 @@ export function createStaticServer(opts) {
       else res.writeHead(200, { ...base, 'Content-Length': st.size });
       if (req.method === 'HEAD') return res.end();
       const stream = createReadStream(real, r ? { start: r.start, end: r.end } : undefined);
+      stream.on('error', () => res.destroy());
+      return stream.pipe(res);
+    }
+    if (decoded === KILL_SOUNDS_MANIFEST_PATH && killSoundsBundled) {
+      let body;
+      try { body = JSON.stringify(listKillSounds({ bundledDir: killSoundsBundled, overrideDir: killSoundsOverride })); } catch { body = '{}'; }
+      res.writeHead(200, { 'Content-Type': MIME['.json'], 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    }
+    if (decoded.startsWith(KILL_SOUNDS_PATH) && killSoundsBundled) {
+      const name = decoded.slice(KILL_SOUNDS_PATH.length);
+      const resolved = resolveKillSoundFile(name, { bundledDir: killSoundsBundled, overrideDir: killSoundsOverride });
+      if (!resolved.ok) return send(res, resolved.status);
+      const type = MIME[resolved.ext];
+      if (!type) return send(res, 404);
+      res.writeHead(200, {
+        'Content-Type': type, 'Content-Length': resolved.size, 'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+      });
+      if (req.method === 'HEAD') return res.end();
+      const stream = createReadStream(resolved.file);
       stream.on('error', () => res.destroy());
       return stream.pipe(res);
     }

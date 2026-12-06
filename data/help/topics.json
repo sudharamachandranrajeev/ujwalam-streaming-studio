@@ -444,6 +444,33 @@
       ],
       "verified": true,
       "evidence": "Traced 2026-11-30: ElementsPanel title \"Elements\", \"Add an element\", Add to H / Add to V / Add to both, Preview H / Preview V, \"Move to Elements\" (move-plan + move-legacy, refuses \"live-locked\"), Save/Discard; ui/index.html #elements card + ui/js/app.js renderElements (Shown/Hidden); flag elements default on."
+    },
+    {
+      "id": "kill-sounds",
+      "title": "Kill sounds and custom sound overrides",
+      "keywords": [
+        "kill sounds",
+        "sound effects",
+        "sfx",
+        "hit",
+        "kill",
+        "multi",
+        "streak",
+        "death",
+        "win",
+        "loss",
+        "custom sounds",
+        "ogg",
+        "wav",
+        "mp3"
+      ],
+      "body": "Ujwalam comes with 17 built-in sound effects (free CC0 sounds by Kenney.nl) grouped into seven moment types: hit, kill, multi, streak, death, win and loss. Overlays can read the list and play them from the local overlay server without any internet connection.\nTo replace a built-in sound with your own, drop a .ogg, .wav or .mp3 file with the same name into your data/sounds/kill-sounds/ folder (for example, kill-01.wav or kill-01.ogg replaces the built-in kill-01.ogg). You can also add extra sounds named for a group, such as kill-04.mp3 or streak-04.wav.\nYour custom files stay in your data folder, so updates never overwrite them. Remove your custom file any time to fall back to the built-in sound.",
+      "related": [
+        "mixer-game-sound",
+        "elements"
+      ],
+      "verified": true,
+      "evidence": "Traced 2026-12-06: data/audio/kill-sounds/manifest.json (17 CC0 sounds across hit, kill, multi, streak, death, win, loss), services/overlay-server/kill-sounds.mjs (overrideDirFor dataDir/sounds/kill-sounds/), services/overlay-server/static.mjs (/_ujwalam/kill-sounds/manifest.json and /_ujwalam/kill-sounds/{name})."
     }
   ]
 }

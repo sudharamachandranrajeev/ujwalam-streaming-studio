@@ -17,6 +17,7 @@
 //     self-contained in studio/ with the Qt 6.8.3 kit it was built with (STUDIO_FILES, D277).
 //   allowProblems(paths) / forbiddenProblems(paths, { fontNames }) -> [msg]   (package-relative paths, '/' separators)
 //   OFL_FONTS / OFL_FONT_LICENCES  the only font files that ship (D344), pinned by SHA-256
+//   KILL_SOUNDS / KILL_SOUND_META  bundled CC0 1.0 kill sound effects (data/audio/kill-sounds/), pinned by SHA-256
 //   fontNamesFromLicenceDoc(text)   -> ['Corbel', 'Consolas', ...]   bold names on "fonts" lines of docs/licence-headers.md
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -68,6 +69,28 @@ export const OFL_FONT_LICENCE_SHA = Object.freeze({
   'data/fonts/BalooChettan2-OFL.txt': 'ad09b05dc8bc678c9daf7c4c5f7ef1f55e5726127f4330b2e98e40b9dffcb860',
 });
 export const OFL_FONT_LICENCES = Object.freeze(Object.keys(OFL_FONT_LICENCE_SHA));
+// Bundled CC0 1.0 kill sounds (2026-12-06; Kenney.nl, sources and licence: docs/third-party-notices.md). Only these
+// 17 .ogg files ship alongside manifest.json and LICENSE-CC0.txt; any other .ogg or arbitrary media stays forbidden.
+export const KILL_SOUNDS = Object.freeze({
+  'data/audio/kill-sounds/death-01.ogg': '320ab357f15c718f39526988f5d66b56fa4a095b946308a5b4f14ccf0e09c58d',
+  'data/audio/kill-sounds/death-02.ogg': '574333ebc9eec2f8d08927056551815066b6be4b72a1bf30ddd2e6e57386f084',
+  'data/audio/kill-sounds/death-03.ogg': '8fdc067feeed1fc36a2babb1ffb23dcc47199539b18cfc2645b8a1fa12466479',
+  'data/audio/kill-sounds/hit-01.ogg': '7a1bb603230075091d152577fc0f9d976b13641b1cdda72243d079e7c1ec95ee',
+  'data/audio/kill-sounds/hit-02.ogg': '8170ff0c4bd2f06bfeb63bfa137baa5017a0124e668a46a4efa840b3e083b04e',
+  'data/audio/kill-sounds/hit-03.ogg': '0d343151c0c441b084afe304ff91d22f606d35dcd2507dff6e5047c0f38484b7',
+  'data/audio/kill-sounds/kill-01.ogg': '269f05b38ebd6ea872f1a69fcbc6627fdf6f0e3ee49b7acdca91604354b5272a',
+  'data/audio/kill-sounds/kill-02.ogg': '46c3480e3f7fdd70ed8c2d0c218ebb5708977ba1a966075352e8bddb6b52aa38',
+  'data/audio/kill-sounds/kill-03.ogg': 'd357a0bad5ebd2eb25515989b736b112277932a0cd12cd69e4cdfb0d58419497',
+  'data/audio/kill-sounds/loss-01.ogg': 'a92a76c5b22b4a57bbb94d4256e78bab89882bb8fc8a885527a67aced6633ad7',
+  'data/audio/kill-sounds/multi-2.ogg': '0187e817c1be7bcab2ffc3fbc96cf6272d03cb9bceb33a32a47328de776c1df4',
+  'data/audio/kill-sounds/multi-3.ogg': '981d73ddd757f6fef2fbe819e0467ce868140624a30fdffa4fe5ceab747fad6d',
+  'data/audio/kill-sounds/multi-4.ogg': '5a38481eceee01c323a07ff7204b3a49335c231f3c3297195c849d19bcfb77e1',
+  'data/audio/kill-sounds/streak-01.ogg': '6ac83ab259d313ed8ae0b33a6fe6684ed4304e96d2fd901d68a65803ea58d156',
+  'data/audio/kill-sounds/streak-02.ogg': 'a75736662ffa4acd39e1975c6d4247e832ec09c42e986f08273f84caf34539ef',
+  'data/audio/kill-sounds/streak-03.ogg': '74e3ac2393334fea0e3a09573aefb1633a11963795b1a433aa69c00555eb4f5f',
+  'data/audio/kill-sounds/win-01.ogg': 'fb0cb965f62d55500ae4d54de0170749d7e83cb81382ab028fabbe16955f6493',
+});
+export const KILL_SOUND_META = Object.freeze(['data/audio/kill-sounds/manifest.json', 'data/audio/kill-sounds/LICENSE-CC0.txt']);
 export const REPO_FILES = Object.freeze([
   'LICENSE',
   'app/host/projects/test-card.project.json',
@@ -99,6 +122,7 @@ export const REPO_FILES = Object.freeze([
   'data/schemas/project.schema.json',
   'data/profile.example.json', 'data/profile.schema.json',
   ...Object.keys(OFL_FONTS), ...OFL_FONT_LICENCES, // bundled theme fonts, the studio loads them from data/fonts (D344)
+  ...Object.keys(KILL_SOUNDS), ...KILL_SOUND_META, // bundled CC0 kill sounds (data/audio/kill-sounds/)
   'data/release/alpha.json',
   // posting text style and growth timing (PT1/PT5, D409/D410): read at run time, missing from the package until now
   'data/posting/text-style.json', 'data/posting/growth-timing.json',
@@ -391,7 +415,7 @@ const FORBIDDEN = [
   [/(^|\/)(recordings|replay|markers|logs|projects\/_old)\//i, 'user data folder'],
   [/(^|\/)(\.git|\.claude|\.venv|node_modules|secrets|session file)(\/|$)/i, 'repo-internal or secret folder'],
   [/(^|\/)(\.env[^/]*|\.agent-lock|host\.local\.json|flags\.local\.json|host-config\.json|outputs-params\.json|system\.json|host\.json)$/i, 'local state or secret file'],
-  [/\.(mkv|mp4|mov|flv|ts|webm|wav|m4a|mp3|log|pdb|pem|key|pfx|p12|sqlite|db)$/i, 'media, log, symbols, key or database file'],
+  [/\.(mkv|mp4|mov|flv|ts|webm|wav|m4a|mp3|ogg|log|pdb|pem|key|pfx|p12|sqlite|db)$/i, 'media, log, symbols, key or database file'],
   [/(^|\/)data\/(labels|datasets)(\/|$)/i, 'labels or datasets'],
   // Committed game packs ship (the clip maker reads them, 2026-11-19); a pack's local/ folder (training data) never does.
   [/(^|\/)data\/games\/[^/]+\/local(\/|$)/i, 'local game-pack data (training footage, crops)'],
@@ -405,7 +429,7 @@ export function forbiddenProblems(paths, { fontNames = [] } = {}) {
   const out = [];
   const fontRes = fontNames.map((n) => new RegExp(`(^|/)${n.toLowerCase().slice(0, 6)}[^/]*$`, 'i'));
   for (const p of paths) {
-    for (const [re, why] of FORBIDDEN) if (re.test(p) && !STINGER_WEBM.test(p) && !(re === EXT_RULE && SITE_PACKAGES.test(p))) out.push(`forbidden (${why}): ${p}`);
+    for (const [re, why] of FORBIDDEN) if (re.test(p) && !STINGER_WEBM.test(p) && !Object.hasOwn(KILL_SOUNDS, p) && !(re === EXT_RULE && SITE_PACKAGES.test(p))) out.push(`forbidden (${why}): ${p}`);
     if (FONT_EXT.test(p) && !Object.hasOwn(OFL_FONTS, p)) out.push(`forbidden (font file not on the OFL allowlist OFL_FONTS; Microsoft fonts are never redistributable): ${p}`);
     if (fontRes.some((re) => re.test(p)) && (FONT_EXT.test(p) || !/\.(m?js|json|css|html|txt)$/i.test(p))) out.push(`forbidden (Microsoft font named in docs/licence-headers.md): ${p}`);
   }

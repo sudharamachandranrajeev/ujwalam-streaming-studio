@@ -1,0 +1,20 @@
+Bundled kill sound effects (data/audio/kill-sounds/)
+
+All 17 audio files in this folder (listed in manifest.json) are created by
+Kenney Vleugels (Kenney.nl) and dedicated to the public domain under:
+
+  CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+  https://creativecommons.org/publicdomain/zero/1.0/
+
+Source packs (checked 2026-12-06):
+  - Digital Audio:     https://kenney.nl/assets/digital-audio
+  - Impact Sounds:     https://kenney.nl/assets/impact-sounds
+  - Interface Sounds:  https://kenney.nl/assets/interface-sounds
+  - Music Jingles:     https://kenney.nl/assets/music-jingles
+
+Summary of CC0 1.0 Universal:
+The person who associated a work with this deed has dedicated the work to the
+public domain by waiving all of his or her rights to the work worldwide under
+copyright law, including all related and neighboring rights, to the extent
+allowed by law. You can copy, modify, distribute and perform the work, even for
+commercial purposes, all without asking permission.

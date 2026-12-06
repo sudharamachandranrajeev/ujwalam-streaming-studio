@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXE as STUDIO_EXE, START_EXE } from '../app/studio/tools/build.mjs';
 import { changelogExcerpt, keepZipFor, releaseInfo, studioQmlFiles } from '../tools/package/build-alpha.mjs';
-import { OFL_FONTS, OFL_FONT_LICENCES, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles } from '../tools/package/manifest.mjs';
+import { KILL_SOUNDS, KILL_SOUND_META, OFL_FONTS, OFL_FONT_LICENCES, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles } from '../tools/package/manifest.mjs';
 import { peInfo } from '../tools/package/pe.mjs';
 import { clipMakerNote, importOpen, installedSpec, nodeOk, pruneLaunchLogs } from '../tools/package/run-installed.mjs';
 import { CLIP_MAKER_FIX, clipTools } from '../services/studio-ui/record-clips.mjs';
@@ -672,6 +672,30 @@ test('D391: the generated cyberpunk stingers ship (presets and per-canvas WebM),
   }
   assert.ok(all.includes('data/transitions/easing.json'));
   for (const p of ['data/transitions/stingers/x.mp4', 'data/transitions/other/a-h.webm', 'data/media/neon-glitch-h.webm', 'data/transitions/stingers/Bad-h.webm']) assert.ok(forbiddenProblems([p], { fontNames: [] }).length > 0, p);
+});
+
+test('bundled kill sounds (CC0 1.0): all 17 .ogg files match manifest.json and KILL_SOUNDS, notices record every hash, arbitrary .ogg stays forbidden', () => {
+  const notices = readFileSync(path.join(REPO, 'docs', 'third-party-notices.md'), 'utf8');
+  const manifest = JSON.parse(readFileSync(path.join(REPO, 'data', 'audio', 'kill-sounds', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.files.length, 17);
+  assert.equal(Object.keys(KILL_SOUNDS).length, 17);
+  for (const entry of manifest.files) {
+    const rel = `data/audio/kill-sounds/${entry.name}`;
+    assert.equal(KILL_SOUNDS[rel], entry.sha256, rel);
+    assert.equal(sha(readFileSync(path.join(REPO, rel))), entry.sha256, rel);
+    assert.ok(notices.includes(entry.sha256), `docs/third-party-notices.md lists ${rel}`);
+  }
+  assert.match(readFileSync(path.join(REPO, 'data', 'audio', 'kill-sounds', 'LICENSE-CC0.txt'), 'utf8'), /CC0 1\.0 Universal/);
+  const all = repoFiles(REPO);
+  for (const rel of [...Object.keys(KILL_SOUNDS), ...KILL_SOUND_META]) {
+    assert.ok(all.includes(rel), `${rel} is packaged`);
+    assert.deepEqual(allowProblems([rel]), [], rel);
+    assert.deepEqual(forbiddenProblems([rel], { fontNames: [] }), [], rel);
+  }
+  for (const p of ['data/audio/kill-sounds/extra.ogg', 'data/audio/other.ogg', 'data/media/hit-01.ogg']) {
+    assert.ok(allowProblems([p]).length > 0, `not allowlisted: ${p}`);
+    assert.ok(forbiddenProblems([p], { fontNames: [] }).length > 0, `forbidden media: ${p}`);
+  }
 });
 
 test('transition (Codex review 2026-11-20): the zip and its .sha256 stay next to the single setup unless --drop-zip; installs from alpha.35 and older find it', () => {

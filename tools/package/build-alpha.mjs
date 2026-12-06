@@ -84,7 +84,7 @@ export function studioQmlFiles(kit, { list = (d) => readdirSync(d, { withFileTyp
   return out;
 }
 import {
-  OFL_FONTS, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles, selectObsRuntime,
+  KILL_SOUNDS, OFL_FONTS, OFL_FONT_LICENCE_SHA, allowProblems, dataRefProblems, disabledModules, fontNamesFromLicenceDoc, forbiddenProblems, importProblems, repoFiles, selectObsRuntime,
 } from './manifest.mjs';
 import { readZip, writeZip } from './zip.mjs';
 import { loadBundle, prepareRuntime } from './runtime-bundle.mjs';
@@ -402,6 +402,8 @@ export async function buildAlpha(opts = {}) {
     const fontBad = [...Object.entries(OFL_FONTS).filter(([r, h]) => { const f = files.find((x) => x.rel === r); return !f || sha256(readFileSync(f.abs)) !== h; }).map(([r]) => `font missing or not the pinned file: ${r}`),
       ...Object.entries(OFL_FONT_LICENCE_SHA).filter(([r, h]) => { const f = files.find((x) => x.rel === r); return !f || sha256(readFileSync(f.abs)) !== h; }).map(([r]) => `font licence text missing or not the pinned file: ${r}`)];
     if (fontBad.length) throw new Error(`package checks failed:\n  ${fontBad.join('\n  ')}`);
+    const soundBad = Object.entries(KILL_SOUNDS).filter(([r, h]) => { const f = files.find((x) => x.rel === r); return !f || sha256(readFileSync(f.abs)) !== h; }).map(([r]) => `kill sound missing or not the pinned file: ${r}`);
+    if (soundBad.length) throw new Error(`package checks failed:\n  ${soundBad.join('\n  ')}`);
     const scan = privateScan(files.filter((f) => f.origin !== 'obs' && f.origin !== 'runtime').map((f) => f.abs), profile);
     if (!scan.ok) throw new Error(`private-term scan failed (terms are never printed):\n${scan.out}`);
     log(`checks passed: allowlist, forbidden paths (fonts: ${fontNames.join(', ')}), import closure, private-term scan over ${files.filter((f) => f.origin !== 'obs' && f.origin !== 'runtime').length} non-OBS files`);

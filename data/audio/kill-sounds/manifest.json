@@ -1,0 +1,35 @@
+{"checked":"2026-12-06","files":[
+{"name":"death-01.ogg","group":"death","duration_s":0.60,"source_page":"https://kenney.nl/assets/digital-audio","original_file":"lowDown.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"320ab357f15c718f39526988f5d66b56fa4a095b946308a5b4f14ccf0e09c58d","date_checked":"2026-12-06"}
+,
+{"name":"death-02.ogg","group":"death","duration_s":0.44,"source_page":"https://kenney.nl/assets/impact-sounds","original_file":"impactPunch_heavy_000.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"574333ebc9eec2f8d08927056551815066b6be4b72a1bf30ddd2e6e57386f084","date_checked":"2026-12-06"}
+,
+{"name":"death-03.ogg","group":"death","duration_s":0.85,"source_page":"https://kenney.nl/assets/digital-audio","original_file":"lowThreeTone.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"8fdc067feeed1fc36a2babb1ffb23dcc47199539b18cfc2645b8a1fa12466479","date_checked":"2026-12-06"}
+,
+{"name":"hit-01.ogg","group":"hit","duration_s":0.10,"source_page":"https://kenney.nl/assets/interface-sounds","original_file":"pluck_002.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"7a1bb603230075091d152577fc0f9d976b13641b1cdda72243d079e7c1ec95ee","date_checked":"2026-12-06"}
+,
+{"name":"hit-02.ogg","group":"hit","duration_s":0.27,"source_page":"https://kenney.nl/assets/impact-sounds","original_file":"impactMetal_medium_000.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"8170ff0c4bd2f06bfeb63bfa137baa5017a0124e668a46a4efa840b3e083b04e","date_checked":"2026-12-06"}
+,
+{"name":"hit-03.ogg","group":"hit","duration_s":0.23,"source_page":"https://kenney.nl/assets/interface-sounds","original_file":"glass_001.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"0d343151c0c441b084afe304ff91d22f606d35dcd2507dff6e5047c0f38484b7","date_checked":"2026-12-06"}
+,
+{"name":"kill-01.ogg","group":"kill","duration_s":0.23,"source_page":"https://kenney.nl/assets/music-jingles","original_file":"Hit jingles/jingles_HIT00.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"269f05b38ebd6ea872f1a69fcbc6627fdf6f0e3ee49b7acdca91604354b5272a","date_checked":"2026-12-06"}
+,
+{"name":"kill-02.ogg","group":"kill","duration_s":0.23,"source_page":"https://kenney.nl/assets/music-jingles","original_file":"Hit jingles/jingles_HIT12.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"46c3480e3f7fdd70ed8c2d0c218ebb5708977ba1a966075352e8bddb6b52aa38","date_checked":"2026-12-06"}
+,
+{"name":"kill-03.ogg","group":"kill","duration_s":0.19,"source_page":"https://kenney.nl/assets/impact-sounds","original_file":"impactMetal_light_000.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"d357a0bad5ebd2eb25515989b736b112277932a0cd12cd69e4cdfb0d58419497","date_checked":"2026-12-06"}
+,
+{"name":"loss-01.ogg","group":"loss","duration_s":1.23,"source_page":"https://kenney.nl/assets/digital-audio","original_file":"zapThreeToneDown.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"a92a76c5b22b4a57bbb94d4256e78bab89882bb8fc8a885527a67aced6633ad7","date_checked":"2026-12-06"}
+,
+{"name":"multi-2.ogg","group":"multi","duration_s":0.39,"source_page":"https://kenney.nl/assets/digital-audio","original_file":"phaserUp1.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"0187e817c1be7bcab2ffc3fbc96cf6272d03cb9bceb33a32a47328de776c1df4","date_checked":"2026-12-06"}
+,
+{"name":"multi-3.ogg","group":"multi","duration_s":0.26,"source_page":"https://kenney.nl/assets/digital-audio","original_file":"powerUp8.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"981d73ddd757f6fef2fbe819e0467ce868140624a30fdffa4fe5ceab747fad6d","date_checked":"2026-12-06"}
+,
+{"name":"multi-4.ogg","group":"multi","duration_s":0.95,"source_page":"https://kenney.nl/assets/digital-audio","original_file":"powerUp1.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"5a38481eceee01c323a07ff7204b3a49335c231f3c3297195c849d19bcfb77e1","date_checked":"2026-12-06"}
+,
+{"name":"streak-01.ogg","group":"streak","duration_s":0.92,"source_page":"https://kenney.nl/assets/music-jingles","original_file":"Hit jingles/jingles_HIT11.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"6ac83ab259d313ed8ae0b33a6fe6684ed4304e96d2fd901d68a65803ea58d156","date_checked":"2026-12-06"}
+,
+{"name":"streak-02.ogg","group":"streak","duration_s":0.99,"source_page":"https://kenney.nl/assets/music-jingles","original_file":"8-Bit jingles/jingles_NES13.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"a75736662ffa4acd39e1975c6d4247e832ec09c42e986f08273f84caf34539ef","date_checked":"2026-12-06"}
+,
+{"name":"streak-03.ogg","group":"streak","duration_s":0.99,"source_page":"https://kenney.nl/assets/music-jingles","original_file":"Sax jingles/jingles_SAX03.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"74e3ac2393334fea0e3a09573aefb1633a11963795b1a433aa69c00555eb4f5f","date_checked":"2026-12-06"}
+,
+{"name":"win-01.ogg","group":"win","duration_s":1.11,"source_page":"https://kenney.nl/assets/music-jingles","original_file":"Hit jingles/jingles_HIT15.ogg","author":"Kenney Vleugels (Kenney.nl)","licence":"CC0 1.0 Universal","licence_url":"https://creativecommons.org/publicdomain/zero/1.0/","sha256":"fb0cb965f62d55500ae4d54de0170749d7e83cb81382ab028fabbe16955f6493","date_checked":"2026-12-06"}
+]}
