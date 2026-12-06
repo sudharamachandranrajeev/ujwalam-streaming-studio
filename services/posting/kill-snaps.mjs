@@ -24,7 +24,7 @@ import { createLagPause } from '../studio-ui/lag-pause.mjs';
 import { socialsLine } from './reach-text.mjs';
 import { createSnapPicker, ctaLayer, hookLayers, LOCAL_ELEMENTS_DIR, loadElementLibrary, loadSnapText, recipeFilters, styledSnapArgs, varsFromRow } from './snap-style.mjs';
 import { GPU_ENCODER, h264Args, loadStoriesConfig, probeCpuEncoder, resolveFont, runFfmpeg } from './stories.mjs';
-import { findBlender, pickStyle, queueFile, readQueue, regionsFromProject, renderSnap3d, snapTexts, STYLE_IDS, styleSwitch, writeQueue } from './snap3d/snap3d.mjs';
+import { findBlender, modelsDirFor, pickStyle, queueFile, readQueue, regionsFromProject, renderSnap3d, snapTexts, STYLE_IDS, styleSwitch, writeQueue } from './snap3d/snap3d.mjs';
 import { outputsOnAir } from '../studio-ui/record-clips.mjs';
 import { projectFile } from '../project/store.mjs';
 
@@ -160,7 +160,7 @@ export function saveFile(row) {
 /**
  * opts: { dataDir, story (createStoryPoster), ffmpeg?, cfg? (kill-snaps.json), storiesCfg?, nowMs?, log?, profile?: () => profile,
  *         looks?: { [id]: look } (test seam), run? (ffmpeg runner seam), lag? ({ feed, paused } seam), lutsDir?, seed?,
- *         D492: blender? (path | null; default findBlender()), render3d? (renderSnap3d seam), liveCheck? (() => exit code seam),
+ *         D492: blender? (path | null; default findBlender() with the data root's models folder, D499), render3d? (renderSnap3d seam), liveCheck? (() => exit code seam),
  *         project? (() => project seam), halted? (() => true after the tray's Stop all) }
  */
 export function createKillSnaps(opts) {
@@ -256,8 +256,18 @@ export function createKillSnaps(opts) {
   }
 
   // ---- D492: 3D snaps, queued while live and rendered after the stream ----
-  let blenderPath; // found once per app start
-  const blender = () => (opts.blender !== undefined ? opts.blender : (blenderPath ??= findBlender() ?? ''));
+  // D499: looked up again while there is none (Settings can download it while the app runs) or the one found is gone
+  // (Remove 3D snaps); the downloaded copy sits in <data root>\models next to this data folder
+  let blenderPath = ''; let lookedAt = -Infinity; // while there is none, looked for at most every 30 s
+  const blender = () => {
+    if (opts.blender !== undefined) return opts.blender;
+    if (blenderPath && !existsSync(blenderPath)) { blenderPath = ''; lookedAt = -Infinity; }
+    if (!blenderPath && nowMs() - lookedAt >= 30000) {
+      lookedAt = nowMs();
+      blenderPath = findBlender({ modelsDir: modelsDirFor({ dataDir: opts.dataDir }) }) ?? '';
+    }
+    return blenderPath;
+  };
   const qFile = queueFile(opts.dataDir);
   const stylesOn = () => STYLE_IDS.filter((id) => opts.story.gate.switchOn(styleSwitch(id)));
   const use3d = (c) => isPlain(c.snap3d) && c.snap3d.enabled === true && !!blender() && stylesOn().length > 0;

@@ -5,7 +5,9 @@
 // opens and once a second only while something downloads; no other polling. Never while live: the server refuses a
 // start and pauses a running download itself; the row says so in plain words.
 // `only` (an item id) shows that one item as a compact offer (Settings > Clips for captions, Editing for Face AI) and
-// hides itself when the item is ready.
+// hides itself when the item is ready; with keepReady it stays (D499: Settings > Posting & growth "Get 3D snaps", whose
+// ready row offers "Remove 3D snaps"). An item's own words (getLabel, removeLabel, readyText, missingText) come from
+// data/downloads; its button shows the size on disk (diskBytes).
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -13,30 +15,39 @@ import Ujwalam.Core
 Column {
     id: dl
     property string only: ""
+    property bool keepReady: false
     property var items: []
     property bool on: true
     property string err: ""
+    // ids of the ready items, so a page can reload what depends on them (D499: the snap note)
+    readonly property string readyIds: items.filter(i => i.state === "ready").map(i => i.id).join("|")
     width: parent ? parent.width : 0
     spacing: Theme.sp.s
-    readonly property var shown: only ? items.filter(i => i.id === only && i.state !== "ready") : items
+    readonly property var shown: only ? items.filter(i => i.id === only && (keepReady || i.state !== "ready")) : items
     // D432: the rows follow the list of ids, and each row reads its item by id. A download's progress (read every
     // second) then changes only the row's words; a new array as the model rebuilt every row and its buttons each second.
     readonly property var byId: { const m = {}; for (const i of shown) m[i.id] = i; return m }
     property var shownIds: []
     onShownChanged: { const ids = shown.map(i => i.id); if (ids.join("|") !== shownIds.join("|")) shownIds = ids }
-    readonly property bool busy: items.some(i => i.state === "downloading" || i.state === "queued" || i.state === "verifying")
+    readonly property bool busy: items.some(i => i.state === "downloading" || i.state === "queued" || i.state === "verifying" || i.state === "unpacking")
     visible: !only || shown.length > 0
 
     function mb(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : Math.max(0.1, b / 1048576).toFixed(b < 10485760 ? 1 : 0) + " MB" }
+    function pct(i) { return i.total > 0 ? Math.floor(100 * Math.min(1, i.done / i.total)) + " %" : "" }
+    function goText(i) {
+        if (i.state === "missing") return i.getLabel ? i.getLabel + " (" + mb(i.diskBytes || i.total) + ")" : "Download";
+        return i.getLabel && i.state === "failed" ? "Try again" : "Resume";
+    }
     function words(i) {
         if (i.message) return i.message;
-        if (i.state === "ready") return "Downloaded and checked.";
+        if (i.state === "ready") return i.readyText || "Downloaded and checked.";
         if (i.state === "queued") return "Waiting for the download before it to finish.";
-        if (i.state === "downloading") return "Downloading: " + mb(i.done) + " of " + mb(i.total) + ".";
+        if (i.state === "downloading") return "Downloading: " + mb(i.done) + " of " + mb(i.total) + " (" + pct(i) + ").";
         if (i.state === "verifying") return "Checking the download…";
-        if (i.state === "paused") return "Paused at " + mb(i.done) + " of " + mb(i.total) + ".";
+        if (i.state === "unpacking") return "Checked. Unpacking (" + mb(i.diskBytes) + "), this takes a minute or two…";
+        if (i.state === "paused") return "Paused at " + mb(i.done) + " of " + mb(i.total) + " (" + pct(i) + ").";
         if (i.state === "failed") return "The download stopped.";
-        return "Not downloaded (" + mb(i.total) + ").";
+        return i.missingText || "Not downloaded (" + mb(i.total) + ").";
     }
     function load() {
         Api.get("ui/api/downloads", (ok, b, e) => {
@@ -105,9 +116,16 @@ Column {
                             visible: btns.s === "missing" || btns.s === "paused" || btns.s === "failed"
                             kind: "primary"
                             enabled: dl.on
-                            text: btns.s === "missing" ? "Download" : "Resume"
-                            tip: "Downloads " + row.it.name + " (" + dl.mb(row.it.total) + "). Not while live or recording."
+                            text: dl.goText(row.it)
+                            tip: "Downloads " + row.it.name + " (" + dl.mb(row.it.total) + (row.it.diskBytes > row.it.total ? ", " + dl.mb(row.it.diskBytes) + " once unpacked" : "") + "). Not while live or recording."
                             onClicked: dl.act(row.it.id, btns.s === "missing" ? "start" : "resume")
+                        }
+                        UButton {
+                            objectName: "downloadRemove:" + row.it.id
+                            visible: btns.s === "ready" && row.it.removable === true
+                            text: row.it.removeLabel || "Remove"
+                            tip: "Deletes it from this PC and frees " + dl.mb(row.it.diskBytes) + ". You can get it again any time."
+                            onClicked: dl.act(row.it.id, "remove")
                         }
                         UButton {
                             objectName: "downloadPause:" + row.it.id

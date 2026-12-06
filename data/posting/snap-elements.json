@@ -3,7 +3,7 @@
   "version": 1,
   "status": "unverified",
   "checked": "2026-12-05",
-  "blender": { "exe": ".vendor/blender-5.3.0-windows-x64/blender.exe", "threads": 4, "timeLimitSec": 900 },
+  "blender": { "threads": 4, "timeLimitSec": 900 },
   "encode": { "crf": 34, "threads": 2 },
   "fps": 30,
   "elements": [

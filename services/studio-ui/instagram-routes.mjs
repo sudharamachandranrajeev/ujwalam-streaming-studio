@@ -16,7 +16,7 @@ import { createInstagramPoster } from '../posting/instagram-queue.mjs';
 import { GATE_TEXT, createStoryPoster, isSwitch } from '../posting/stories.mjs';
 import { SafePageError, createSafePages, loadSafeConfig } from '../posting/safe-pages.mjs';
 import { createYoutubePosts } from '../posting/youtube-posts.mjs';
-import { findBlender, queueFile, readQueue } from '../posting/snap3d/snap3d.mjs';
+import { findBlender, modelsDirFor, queueFile, readQueue } from '../posting/snap3d/snap3d.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,7 +63,8 @@ export function createInstagramRoutes(opts) {
     try { if (typeof opts.dataDir === 'string') { const sp = createSafePages(opts.dataDir); const c = loadSafeConfig(); safePages = { pages: sp.list(), types: c.types, mentionFeed: c.mentionFeed, noteMax: c.noteMax, newsTextMax: c.newsTextMax, newsSources: sp.newsSources().map((x) => x.handle) }; ytDrafts = ytPosts()?.list() ?? []; } } catch { safePages = null; }
     // D492: is a Blender there for the 3D kill snaps (rendered after the stream), and how many kills wait for it
     let snaps = null;
-    try { snaps = { blender: !!(opts.findBlender ?? findBlender)(), queued: typeof opts.dataDir === 'string' ? readQueue(queueFile(opts.dataDir)).items.length : 0 }; } catch { snaps = null; }
+    // D499: the copy Settings downloaded counts too (<data root>\models next to this data folder)
+    try { snaps = { blender: !!(opts.findBlender ?? findBlender)({ modelsDir: modelsDirFor({ dataDir: typeof opts.dataDir === 'string' ? opts.dataDir : null }) }), queued: typeof opts.dataDir === 'string' ? readQueue(queueFile(opts.dataDir)).items.length : 0 }; } catch { snaps = null; }
     return { ...st, stories, snaps, safePages, ytDrafts, redirectUri, flagOn: !!opts.flags && opts.flags.isOn(IG_FLAG), connecting: connecting !== null, lastError, queue };
   };
   return {
