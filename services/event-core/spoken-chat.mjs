@@ -28,6 +28,10 @@
 // speak action"). A second screenshot showed why: the user's only voice alias (used as Default, Highlight and Event
 // voice) holds that one Google voice and nothing else, so naming the alias does not help either. Fix on the user's
 // side, in Speaker.bot: give the alias a voice that Speaker.bot can play.
+//
+// D500 Mission SITREP voice: sitrep({ text, atMs }) (the API method speech.sitrep, called by the overlay child) reads a
+// SITREP line through this same link with the radio voice (sitrepVoice), so Ujwalam keeps one Speaker.bot client.
+// The lines come from data/overlays/mission-sitrep.json (plain text, never chat).
 
 import { renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -261,6 +265,9 @@ export function createSpokenChat(opts) {
   let lastSkip = s.skipSeq ?? 0;
   let lastTest = s.testSeq ?? 0;
   let busyUntil = 0; let seq = 0; let stopped = false;
+  // D500: when a SITREP line may still be playing (kept apart from busyUntil, the chat line's time, so turning spoken
+  // chat off never cuts a radio line: that has its own switch; Mute cuts both)
+  let srBusyUntil = 0;
   const rid = () => `ujw-spoken-${++seq}`;
   // status: the chat readers (one Streamer.bot connection for YouTube, Twitch and Kick), messages heard per platform
   // (counts only), Speaker.bot reachability, and a pending Test spoken chat click
@@ -276,13 +283,21 @@ export function createSpokenChat(opts) {
       queue.clear();
       // Clear and Stop act on Speaker.bot's whole queue (its own alerts and announcements too), so they are sent only
       // while one of our messages may still be playing (review 2026-11-28; UNVERIFIED what Speaker.bot cuts).
-      if (now() < busyUntil) {
+      // D500: Mute also cuts a SITREP line; plain "off" only a chat line
+      const muting = next.muted === true;
+      if (now() < busyUntil || (muting && now() < srBusyUntil)) {
         link.send({ id: rid(), request: 'Clear' });
         link.send({ id: rid(), request: 'Stop' });
       }
       busyUntil = 0;
+      if (muting) srBusyUntil = 0;
       log(`[spoken-chat] ${next.enabled === true ? 'muted' : 'off'}`);
     } else if (!active && want) log('[spoken-chat] on');
+    else if (!active && next.muted === true && s.muted !== true && now() < srBusyUntil) { // D500: a SITREP line read with chat off
+      link.send({ id: rid(), request: 'Clear' });
+      link.send({ id: rid(), request: 'Stop' });
+      srBusyUntil = 0;
+    }
     active = want;
     if ((next.skipSeq ?? 0) !== lastSkip) { lastSkip = next.skipSeq ?? 0; skip(); }
     if ((next.testSeq ?? 0) !== lastTest) { lastTest = next.testSeq ?? 0; testUntil = now() + TEST_GIVE_UP_MS; log('[spoken-chat] test sentence asked'); }
@@ -291,8 +306,8 @@ export function createSpokenChat(opts) {
 
   /** Skip: Stop only while our message's estimated time has not passed (Stop would cut whatever Speaker.bot says). */
   function skip() {
-    if (now() < busyUntil && link.send({ id: rid(), request: 'Stop' })) st.skipped++;
-    busyUntil = 0;
+    if (now() < Math.max(busyUntil, srBusyUntil) && link.send({ id: rid(), request: 'Stop' })) st.skipped++;
+    busyUntil = 0; srBusyUntil = 0;
   }
 
   function onChat(ev) {
@@ -333,11 +348,63 @@ export function createSpokenChat(opts) {
     lastStatus = cur;
   }
 
+  // ---- D500 Mission SITREP voice ----
+  // One line at a time from the overlay (speech.sitrep). Read with the radio voice (sitrepVoice) through this same link,
+  // also while spoken chat itself is off (its own switch is the mission-sitrep-voice flag, checked by the overlay), but
+  // never while Mute speech is on. At most one line per sitrep.minGapMs; a line older than sitrep.staleMs (from its
+  // game moment) is dropped, never read late by Ujwalam (it waits while one of our chat lines plays, then goes stale);
+  // Speaker.bot's own queue (e.g. Streamer.bot alerts) can still delay it. A newer line replaces one still waiting.
+  const sr = { asked: 0, spoken: 0, muted: 0, stale: 0, rate: 0, replaced: 0, notSent: 0 };
+  let srPending = null; // { text, atMs }
+  let srLastAt = -Infinity;
+  const srCfg = () => ({ minGapMs: s.sitrep?.minGapMs ?? 20_000, staleMs: s.sitrep?.staleMs ?? 5_000, maxChars: s.sitrep?.maxChars ?? 120 });
+  /** -> 'none' | 'muted' | 'stale' | 'waiting' | 'busy' | 'sent' | 'not-sent' */
+  function sitrepSend() {
+    if (!srPending) return 'none';
+    const c = srCfg();
+    if (s.muted === true) { srPending = null; sr.muted++; return 'muted'; }
+    if (now() - srPending.atMs > c.staleMs) { srPending = null; sr.stale++; return 'stale'; }
+    if (!link.isOpen()) return 'waiting'; // the tick sends it once the link is open, unless it goes stale first
+    // one of our chat lines may still be playing: Speaker.bot would queue the radio line behind it and read it late,
+    // so it waits here (the tick sends it when the chat line ends, or the stale check drops it)
+    if (now() < busyUntil || now() < srBusyUntil) return 'busy';
+    const msg = srPending.text;
+    srPending = null;
+    if (link.send(speakRequest(rid(), msg, s.sitrepVoice))) {
+      sr.spoken++; srLastAt = now();
+      const est = [...msg].length * (s.msPerChar ?? 70);
+      srBusyUntil = now() + Math.min(s.maxSpeakMs ?? 15000, Math.max(s.minSpeakMs ?? 1200, est)); // Mute and Skip cut it too
+      keepLinkUntil = Math.max(keepLinkUntil, srBusyUntil + 2_000); // chat switched off meanwhile never closes the link mid-line
+      return 'sent';
+    }
+    sr.notSent++;
+    return 'not-sent';
+  }
+  /** -> { ok, reason }: ok true = sent or waiting for the link (it may still go stale); reason on a drop. */
+  function sitrep(p) {
+    if (stopped) return { ok: false, reason: 'stopped' };
+    try { apply(readSettings()); } catch { /* keep the last settings */ }
+    const c = srCfg();
+    const text = typeof p?.text === 'string' ? p.text.trim() : '';
+    const atMs = Number.isFinite(p?.atMs) ? Math.min(p.atMs, now()) : now(); // a future time would never go stale
+    if (!text || [...text].length > c.maxChars || !/^[A-Za-z0-9 .,!?'-]+$/.test(text)) return { ok: false, reason: 'bad-text' };
+    sr.asked++;
+    if (s.muted === true) { sr.muted++; return { ok: false, reason: 'muted' }; }
+    if (now() - atMs > c.staleMs) { sr.stale++; return { ok: false, reason: 'stale' }; }
+    if (now() - srLastAt < c.minGapMs) { sr.rate++; return { ok: false, reason: 'rate' }; }
+    if (srPending) sr.replaced++;
+    srPending = { text, atMs };
+    if (!link.isOpen()) { keepLinkUntil = Math.max(keepLinkUntil, now() + c.staleMs + 2_000); link.want(true); }
+    const r = sitrepSend();
+    return { ok: r === 'sent' || r === 'waiting' || r === 'busy', reason: r };
+  }
+
   function tick() {
     if (stopped) return;
     try { apply(readSettings()); } catch { /* a bad read keeps the last settings */ }
+    try { sitrepSend(); } catch { /* never stops chat speech */ }
     const testing = now() < testUntil;
-    const want = active || testing || now() < keepLinkUntil;
+    const want = active || testing || now() < keepLinkUntil || srPending !== null;
     if (want && !link.isOpen()) { if (wantedSince === null) wantedSince = now(); } else wantedSince = null;
     link.want(want);
     if (testing && link.isOpen()) {
@@ -346,7 +413,7 @@ export function createSpokenChat(opts) {
       if (link.send(speakRequest(rid(), TEST_SENTENCE, s.voice))) { st.tests = (st.tests ?? 0) + 1; log('[spoken-chat] test sentence sent to Speaker.bot'); }
     } else if (testUntil && !testing) { testUntil = 0; log('[spoken-chat] test sentence not sent: Speaker.bot not reachable'); }
     try { publishStatus(); } catch { /* never stops speech */ }
-    if (!active || !link.isOpen() || now() < busyUntil) return;
+    if (!active || !link.isOpen() || now() < busyUntil || now() < srBusyUntil) return;
     const item = queue.next();
     if (!item) return;
     const msg = spokenText(item, s);
@@ -367,7 +434,8 @@ export function createSpokenChat(opts) {
     tick, // test seam
     skip,
     status,
-    stats: () => ({ active, waiting: queue.size(), droppedOld: queue.dropped(), ...st, byReason: { ...st.byReason }, link: link.stats() }),
+    sitrep, // D500: speech.sitrep
+    stats: () => ({ active, waiting: queue.size(), droppedOld: queue.dropped(), ...st, byReason: { ...st.byReason }, sitrep: { ...sr, pending: srPending !== null }, link: link.stats() }),
     stop() {
       if (stopped) return;
       stopped = true;

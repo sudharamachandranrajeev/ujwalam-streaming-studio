@@ -150,6 +150,7 @@ Dialog {
             chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
             camPg.loadCamPop(); // D487: Camera pops (own page since D491)
             gfxPg.load(); // D493: Game effects
+            missionPg.loadRadio(); // D500: the SITREP radio voice name
             if (store.flags["stream-settings"] === true) streamPg.load(); // in step with the settings, not after them
             if (store.flags["stream-settings"] === true && store.flags["transitions"] === true) transPg.load();
             Api.get("ui/api/settings", (ok, b, err) => {
@@ -743,8 +744,8 @@ Dialog {
                 anchors.fill: parent
                 title: "Mission"
                 pageId: "mission"
-                lead: "Military mission overlays for your game: a briefing before a match, a debrief after it, HUD frames and chat play. Add the Mission overlay with a Mission scene option (Add scene) or as an overlay layer."
-                SettingsMission { box: dlg }
+                lead: "Military mission overlays for your game: a briefing before a match, a debrief after it, SITREP radio lines on game moments, HUD frames and chat play. Add the Mission overlay with a Mission scene option (Add scene) or as an overlay layer."
+                SettingsMission { id: missionPg; box: dlg }
             }
 
             SettingsPage {

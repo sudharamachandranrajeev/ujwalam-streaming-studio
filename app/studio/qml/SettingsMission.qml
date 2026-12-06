@@ -20,6 +20,30 @@ Column {
         font.pixelSize: Theme.ty.small
     }
 
+    // ---- D500 SITREP radio voice: the Speaker.bot voice name for SITREP lines (spoken chat settings, key sitrepVoice).
+    // Saved on Enter or when the field loses focus; applies while live (the event core reads it within a quarter second).
+    property bool radioLoaded: false
+    property string radioVoice: ""
+    property string radioInfo: ""
+    function loadRadio() {
+        Api.get("ui/api/spoken-chat", (ok, b, err) => {
+            if (!ok) { radioInfo = "Radio voice not available: " + err; return }
+            const v = b.value || ({});
+            radioVoice = typeof v.sitrepVoice === "string" ? v.sitrepVoice : "";
+            radioInfo = "";
+            radioLoaded = true;
+        });
+    }
+    function setRadioVoice(v) {
+        if (!radioLoaded) return false;
+        radioVoice = String(v).trim();
+        Api.post("ui/api/spoken-chat", { value: { sitrepVoice: radioVoice } }, (ok, b, err) => {
+            radioInfo = ok ? "Radio voice saved." : "Radio voice not saved: " + err;
+            if (!ok) loadRadio();
+        });
+        return true;
+    }
+
     UCard {
         title: "MISSION THEME"
         objectName: "missionCard"
@@ -52,6 +76,42 @@ Column {
             box: mp.box; fid: "mission-record"
             text: "Service record"
             hint: "Tonight's won and lost operations, taking turns with the clock in the corner."
+        }
+    }
+
+    UCard {
+        title: "SITREP"
+        objectName: "sitrepCard"
+        FeatureSwitch {
+            box: mp.box; fid: "mission-sitrep"
+            text: "SITREP lines on game moments"
+            hint: "When something happens in your game (first kill, streaks, medals, deaths, MVP, win or loss) a short military radio line shows in the corner for about 5 seconds. Quiet when nothing happens. It waits for the briefing and debrief cards and never covers them."
+        }
+        FeatureSwitch {
+            box: mp.box; fid: "mission-sitrep-voice"
+            text: "Read SITREP lines aloud"
+            hint: "Your Speaker.bot reads the line (the port from Settings > Chat & bots). At most one line every 20 seconds, and nothing while Mute speech is on. Ujwalam never sends a late line, but Speaker.bot's own queue (for example Streamer.bot alerts) can still delay it. Plain kills are shown but not read."
+        }
+        Column {
+            width: parent ? parent.width : 0
+            spacing: Theme.sp.xs
+            Text {
+                text: "Radio voice (the voice name you use in Speaker.bot; empty: Speaker.bot picks its own voice):"
+                width: parent.width
+                wrapMode: Text.Wrap
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.body
+            }
+            UField {
+                objectName: "sitrepRadioVoice"
+                width: Math.min(parent.width, 330)
+                label: "Radio voice"
+                enabled: mp.radioLoaded
+                text: mp.radioVoice
+                onEditingFinished: if (text.trim() !== mp.radioVoice) mp.setRadioVoice(text)
+            }
+            Quiet { objectName: "sitrepRadioInfo"; text: mp.radioInfo; visible: text !== "" }
         }
     }
 

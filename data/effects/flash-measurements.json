@@ -1389,6 +1389,50 @@
         "tool": "tools/mission-flash-test.mjs",
         "status": "measured"
       }
+    },
+    "mil-sitrep": {
+      "h": {
+        "flashesPerSecond": 0,
+        "pass": true,
+        "limit": 3,
+        "maxTransitionsInWindow": 0,
+        "worstWindowStartSec": null,
+        "worstRegion": "full",
+        "worstKind": null,
+        "generalPeak": 0,
+        "redPeak": 0,
+        "frames": 180,
+        "fps": 30,
+        "durationSec": 6,
+        "regions": 26,
+        "method": "frames",
+        "input": "ujwalam-mission?canvas=h&fire=mil-sitrep manual clock, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue), worst look cinematic/olive",
+        "date": "2026-12-06",
+        "definition": "wcag2-2.3.1-general+red",
+        "tool": "tools/mission-flash-test.mjs",
+        "status": "measured"
+      },
+      "v": {
+        "flashesPerSecond": 0,
+        "pass": true,
+        "limit": 3,
+        "maxTransitionsInWindow": 0,
+        "worstWindowStartSec": null,
+        "worstRegion": "full",
+        "worstKind": null,
+        "generalPeak": 0,
+        "redPeak": 0,
+        "frames": 180,
+        "fps": 30,
+        "durationSec": 6,
+        "regions": 26,
+        "method": "frames",
+        "input": "ujwalam-mission?canvas=v&fire=mil-sitrep manual clock, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue), worst look cinematic/olive",
+        "date": "2026-12-06",
+        "definition": "wcag2-2.3.1-general+red",
+        "tool": "tools/mission-flash-test.mjs",
+        "status": "measured"
+      }
     }
   }
 }

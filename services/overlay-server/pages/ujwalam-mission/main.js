@@ -3,7 +3,8 @@
 //
 // Where things draw (data/overlays/mission-theme.json, fractions of the canvas):
 //   corner  briefing card, chat vote, prediction, exfil window, round plate, enlistment slip, intel drop,
-//           commendation; between them one always-on card at a time (clock, service record, radio log, roster)
+//           commendation, SITREP line (D500); between them one always-on card at a time (clock, service record,
+//           radio log, roster)
 //   game    mission stamp and after-action report or exit status, tango down, operator down, UAV sweep, T-minus,
 //           the feed frame
 //   compass compass tape;  camera  helmet-cam frame (the camera box the host reports, else the theme's box)
@@ -39,7 +40,7 @@
     on('E2', 'compass'); on('E1', 'camera');
     for (const id of ['C1', 'B5', 'E3', 'F1R']) on(id, 'corner');
     // D495 review: the debrief (stamp B1, then report B2 or exit status B4) is a corner card like the briefing
-    for (const id of ['BRIEF', 'F2', 'F5', 'C3', 'C4', 'F1', 'F3', 'B3', 'B1', 'B2', 'B4']) on(id, 'corner');
+    for (const id of ['BRIEF', 'F2', 'F5', 'C3', 'C4', 'F1', 'F3', 'B3', 'B1', 'B2', 'B4', 'SR']) on(id, 'corner'); // SR: D500 SITREP line
     placed = JSON.stringify(r);
   }
   function replace(data) {
@@ -100,7 +101,7 @@
 
   // ---------- effects ----------
   let debriefTimer = 0;
-  const CORNER = { 'mil-briefing': 'BRIEF', 'mil-opvote': 'F2', 'mil-predict': 'F5', 'mil-exfil': 'C3', 'mil-round': 'C4', 'mil-enlist': 'F1', 'mil-intel': 'F3', 'mil-medal': 'B3' };
+  const CORNER = { 'mil-briefing': 'BRIEF', 'mil-opvote': 'F2', 'mil-predict': 'F5', 'mil-exfil': 'C3', 'mil-round': 'C4', 'mil-enlist': 'F1', 'mil-intel': 'F3', 'mil-medal': 'B3', 'mil-sitrep': 'SR' };
   const GAME = { 'mil-tango': 'E6', 'mil-down': 'E5', 'mil-uav': 'F4', 'mil-tminus': 'C2' };
   function play(name, fx) {
     const kind = fx && fx.kind ? fx.kind : null;

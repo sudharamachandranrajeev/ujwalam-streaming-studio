@@ -246,6 +246,18 @@
       "flashesSource": "D495: measured 2026-12-06 with tools/mission-flash-test.mjs (the Ujwalam Mission page on a manual clock, its full time plus 1 s, 30 fps, all 9 looks (cinematic/realistic/arcade x olive/nvg/blue); worst look per canvas): H 0.5 flashes/s (realistic/nvg, 138 frames), V 0.5 flashes/s (cinematic/olive, 138 frames), limit 3 (data/effects/flash-measurements.json)",
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     },
+    "mil-sitrep": {
+      "kind": "effect",
+      "durationMs": 5000, "durationSource": "D500 the SITREP radio line in the mission corner (data/overlays/mission-sitrep.json showMs), the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission/sitrep.js)",
+      "cooldownMs": 6000, "cooldownFrom": "end", "cooldownSource": "D500 proposed: at most about one corner line every 11 s, so a busy match does not fill the shared effect budget",
+      "region": "mission-corner", "regionSource": "D500: the line is a corner strip like the other corner cards, so it never covers the game's HUD and never stacks on a briefing or debrief",
+      "priority": 30, "prioritySource": "D500: below every other corner card (60), so a briefing, debrief or chat card cuts it (interruptible) and a running card makes it drop",
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D500: the line slides in (360 ms), types and fades (300 ms); no flash is drawn. Measured 2026-12-06 with tools/mission-flash-test.mjs, all 9 looks, H and V: 0 flashes/s (data/effects/flash-measurements.json)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
     "mil-intel": {
       "kind": "effect",
       "durationMs": 6000, "durationSource": "D495 intel crate and card on !intel, the Ujwalam Mission page (services/overlay-server/pages/ujwalam-mission)",

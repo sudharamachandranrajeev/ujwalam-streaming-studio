@@ -131,8 +131,9 @@ export async function startService(opts = {}) {
 
   let sb = null;
   let voice = null; // D489: speech-to-text matcher; counts only, never the words said
+  const speechRef = { spoken: null }; // D500: speech.sitrep reaches spoken chat once the chat extras have started
   const api = createApiServer({
-    core, tokens, port: opts.port ?? 0, limits: opts.limits,
+    core, tokens, port: opts.port ?? 0, limits: opts.limits, speech: () => speechRef.spoken,
     status: () => (sb ? { streamerbot: { state: sb.state(), received: sb.stats().received, published: sb.stats().published, reconnects: sb.stats().reconnects }, ...(voice ? { voice: voice.stats() } : {}) } : {}),
   });
   let addr;
@@ -209,6 +210,7 @@ export async function startService(opts = {}) {
   }
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });
   const chatExtras = startChatExtras({ core, dataDir, opts, out, readerState: () => sb?.state?.() ?? null });
+  speechRef.spoken = chatExtras.spoken;
   // Audience counters (D250, flag 'live-counters'): read-only GetGlobal polls; any failure leaves them off.
   let counters = null;
   if (sb && opts.counters !== false) {
@@ -229,6 +231,7 @@ export async function startService(opts = {}) {
       stopped = true;
       if (chatTimer) clearInterval(chatTimer);
       liveMarkers?.stop();
+      speechRef.spoken = null;
       chatExtras.stop();
       counters?.stop();
       sb?.stop();

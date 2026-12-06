@@ -1,0 +1,45 @@
+{
+  "id": "mission-sitrep",
+  "version": "1.0.0",
+  "category": "effects",
+  "family": "mission",
+  "name": "Mission SITREP line (D500)",
+  "description": "D500: a short military radio line in the Ujwalam Mission page's corner on a game moment from the live game events (first kill, kill, streak steps, multi-kill, medal, death, MVP, win, loss), from the templates in data/overlays/mission-sitrep.json (seeded pool, no repeat of the last 2). Quiet when nothing happens. It yields to the briefing and debrief cards and is cut by any other corner card. The same line can be read aloud by Speaker.bot through the event core (flag mission-sitrep-voice). Plain text only; nothing from chat.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effect"
+      ],
+      "properties": {
+        "effect": {
+          "enum": [
+            "mil-sitrep"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "effect": "mil-sitrep"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--amber",
+    "--sand",
+    "--sand-dim",
+    "--line"
+  ],
+  "durationMs": 5000,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D500"
+}

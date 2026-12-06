@@ -4,7 +4,7 @@
 // within a quarter second, so it applies while live. No chat text and no secret passes through here.
 //
 //   GET  /ui/api/spoken-chat                 { value (settings in effect), exists, corrupt, strip: true|false|null }
-//   POST /ui/api/spoken-chat {value}         saves enabled, voice, nameSays, maxChars, maxBacklog, words, botNames (partial)
+//   POST /ui/api/spoken-chat {value}         saves enabled, voice, sitrepVoice (D500 radio voice), nameSays, maxChars, maxBacklog, words, botNames (partial)
 //                                            -> { ok, value } | 422 { problems }. Turning it on adds the Spoken chat
 //                                            strip when it is missing (best effort: { strip: 'added'|'there'|'not-added' }).
 //   POST /ui/api/spoken-chat/skip            stops the message being spoken (skipSeq + 1) -> { ok }
@@ -33,9 +33,9 @@ export function readSpokenStatus(dataDir, nowMs = Date.now()) {
     return { state: String(j.state), line: j.line, speakerbot: j.speakerbot, chat: j.chat, heard: j.heard ?? {}, spoken: j.spoken ?? 0, tests: j.tests ?? 0 };
   } catch { return unknown; }
 }
-const SETTABLE = ['enabled', 'voice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames'];
+const SETTABLE = ['enabled', 'voice', 'sitrepVoice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames'];
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
-const pick = (s) => Object.fromEntries(['enabled', 'muted', 'voice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames'].map((k) => [k, s[k]]));
+const pick = (s) => Object.fromEntries(['enabled', 'muted', 'voice', 'sitrepVoice', 'nameSays', 'maxChars', 'maxBacklog', 'words', 'botNames'].map((k) => [k, s[k]]));
 
 /** opts: { dataDir, json, audio?: audio routes ({ hasSpeakerStrip(), addSpeakerStrip(res) }), log? } */
 export function createSpokenChatRoutes(opts) {

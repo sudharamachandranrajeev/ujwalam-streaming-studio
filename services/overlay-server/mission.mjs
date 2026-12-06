@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from './guards.mjs';
+import { createSitrep, loadSitrep, validateSitrep } from './sitrep.mjs';
 
 export const DEFAULT_MISSION_THEME_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'overlays', 'mission-theme.json');
 export const ROSTER_FILE = 'mission-roster.json';
@@ -28,6 +29,7 @@ export const MISSION_FLAGS = Object.freeze({
   master: 'mission', briefing: 'mission-briefing', firstKill: 'mission-briefing-first-kill', debrief: 'mission-debrief',
   clock: 'mission-clock', record: 'mission-record', helmet: 'mission-helmet', compass: 'mission-compass', frame: 'mission-feed-frame',
   kill: 'mission-kill-fx', death: 'mission-death-fx', chat: 'mission-chat', keep: 'mission-keep-callsigns',
+  sitrep: 'mission-sitrep', sitrepVoice: 'mission-sitrep-voice', // D500
 });
 export const TONES = Object.freeze(['cinematic', 'realistic', 'arcade']);
 export const PALETTES = Object.freeze(['olive', 'nvg', 'blue']);
@@ -39,8 +41,12 @@ export const ALL_MISSION_FLAGS = Object.freeze([...Object.values(MISSION_FLAGS),
 export const MISSION_EFFECTS = Object.freeze({
   briefing: 'mil-briefing', debrief: 'mil-debrief', medal: 'mil-medal', kill: 'mil-tango', death: 'mil-down',
   enlist: 'mil-enlist', intel: 'mil-intel', uav: 'mil-uav', vote: 'mil-opvote', predict: 'mil-predict',
-  tminus: 'mil-tminus', exfil: 'mil-exfil', round: 'mil-round',
+  tminus: 'mil-tminus', exfil: 'mil-exfil', round: 'mil-round', sitrep: 'mil-sitrep',
 });
+/** D500: the corner cards a SITREP line never covers (it is skipped while one shows). */
+const SITREP_YIELDS_TO = Object.freeze(['mil-briefing', 'mil-debrief']);
+const CARD_MS_FALLBACK = 20_000;
+const SITREP_LOG_MS = 60_000;
 /** Effects a person may fire by hand (studio button, control page, hotkey): host effect.fire with one of these names. */
 export const MANUAL_EFFECTS = Object.freeze(['mil-briefing', 'mil-debrief', 'mil-tminus', 'mil-exfil', 'mil-round', 'mil-opvote', 'mil-predict', 'mil-uav']);
 
@@ -125,7 +131,10 @@ export function parseCommand(text) {
 /** opts: { flags: { isOn(id) }, publish(name, meta) -> { ok }, theme?, now?, liveSince?, dataDir? (for the kept roster),
  *  pageLive?() -> boolean, log? }. pageLive (D495 review): true while a Mission page is drawing (the overlay server: it
  *  read mission.json in the last few seconds); without one, no mil-* effect is fired, so the theme never takes screen
- *  regions or effect budget from other effects. The counts, AAR and chat state still run. Absent: always true (tests). */
+ *  regions or effect budget from other effects. The counts, AAR and chat state still run. Absent: always true (tests).
+ *  D500 SITREP: sitrep? (a loaded data/overlays/mission-sitrep.json, or false for none; default: the repo file),
+ *  speak?({ text, atMs }) -> promise of { ok, reason } (the event core's Speaker.bot link; fire-and-forget here),
+ *  effectMs?(name) -> ms | null (the guards' duration of a card, so a SITREP line knows when a briefing or debrief ends). */
 export function createMission(opts = {}) {
   const theme = opts.theme ?? loadMissionTheme();
   const now = opts.now ?? Date.now;
@@ -181,6 +190,23 @@ export function createMission(opts = {}) {
   s.live = typeof opts.liveSince === 'number';
   const pageLive = () => { if (typeof opts.pageLive !== 'function') return true; try { return opts.pageLive() === true; } catch { return false; } };
 
+  // D500 SITREP: its own seeded rng (repeatable per run, apart from the session's), so line picks never change the
+  // operation names or looks the session draws
+  let sitrep = null;
+  if (opts.sitrep !== false) {
+    try {
+      let guardMs = null;
+      try { guardMs = opts.effectMs?.(MISSION_EFFECTS.sitrep) ?? null; } catch { guardMs = null; }
+      const config = opts.sitrep ? validateSitrep(opts.sitrep, { guardMs }) : loadSitrep(undefined, { guardMs });
+      sitrep = createSitrep({ config, rng: mulberry32((s.seed ^ 0x51e7) >>> 0) });
+    } catch (e) { opts.log?.(`mission sitrep off: ${e?.message ?? e}`); }
+  }
+  let line = null; // the SITREP line on screen: { text, moment, priority, atMs, until, seq }
+  let lineSeq = 0;
+  const sr = { lines: 0, shown: 0, upgraded: 0, yielded: 0, refused: 0, voiceAsked: 0, voiceSpoken: 0, voiceDropped: 0 };
+  let srLogged = { ...sr };
+  let srLogAt = now();
+
   const bump = () => { s.seq++; };
   function radio(from, text) {
     s.radio.push({ from: String(from).slice(0, 20), text: String(text).slice(0, 90), atMs: now() });
@@ -197,6 +223,79 @@ export function createMission(opts = {}) {
     else if (r?.reason === 'queued') queued.set(name, how); // drawn when the guards release it (delivered)
     bump();
     return r;
+  }
+
+  // ---- D500 SITREP ----
+  /** True while a briefing or debrief card shows (it was played, is not cut, and its guard time has not passed). */
+  function cardUp(t) {
+    return SITREP_YIELDS_TO.some((name) => {
+      const f = s.fx[name];
+      if (!f || f.stopAtMs) return false;
+      let ms = null;
+      try { ms = opts.effectMs?.(name); } catch { ms = null; }
+      return t - f.atMs < (Number.isFinite(ms) && ms > 0 ? ms : CARD_MS_FALLBACK);
+    }) || SITREP_YIELDS_TO.some((name) => queued.has(name)); // a card waiting in the guards' queue comes first too
+  }
+  /** The corner line: a new one through the guards (mil-sitrep), or a more important one replaces the text of the line
+   *  on screen within its time (no second guard claim). Skipped while a briefing or debrief card shows. */
+  function showLine(l, t) {
+    const f = s.fx[MISSION_EFFECTS.sitrep];
+    if (line && t < line.until && !(f && f.stopAtMs)) {
+      if (l.priority > line.priority) {
+        line = { ...line, text: l.text, moment: l.moment, priority: l.priority, seq: ++lineSeq };
+        sr.upgraded++; bump();
+        return 'upgraded';
+      }
+      sr.refused++;
+      return 'busy';
+    }
+    if (cardUp(t)) { sr.yielded++; return 'yield'; }
+    const r = fire(MISSION_EFFECTS.sitrep, { kind: l.moment });
+    if (r?.ok) {
+      line = { text: l.text, moment: l.moment, priority: l.priority, atMs: t, until: t + sitrep.config.showMs, seq: ++lineSeq };
+      sr.shown++; bump();
+      return 'shown';
+    }
+    sr.refused++;
+    return r?.reason ?? 'refused';
+  }
+  /** Numbers only, at most once a minute, and only when something happened (no timer: checked on each game event). */
+  function logSitrep(t) {
+    if (t - srLogAt < SITREP_LOG_MS || typeof opts.log !== 'function') return;
+    const d = Object.fromEntries(Object.keys(sr).map((k) => [k, sr[k] - srLogged[k]]));
+    srLogAt = t; srLogged = { ...sr };
+    if (!Object.values(d).some((v) => v > 0)) return;
+    opts.log(`mission sitrep: last ${Math.round(SITREP_LOG_MS / 1000)} s: lines ${d.lines}, shown ${d.shown}, upgraded ${d.upgraded}, yielded to a card ${d.yielded}, refused ${d.refused}, voice asked ${d.voiceAsked}, spoken ${d.voiceSpoken}, dropped ${d.voiceDropped}`);
+  }
+  /** A game moment: picks a line, shows it (flag mission-sitrep) and asks the event core to speak it (flag
+   *  mission-sitrep-voice). Only while a Mission page draws (the same rule as every mission effect). Returns what it
+   *  did, for tests: { text, moment, screen, voice } or null. */
+  function sitrepMoment(moment, vars, d) {
+    if (!sitrep || !flagOn(MISSION_FLAGS.master)) return null;
+    const screen = flagOn(MISSION_FLAGS.sitrep);
+    const voice = flagOn(MISSION_FLAGS.sitrepVoice);
+    if ((!screen && !voice) || !pageLive()) return null;
+    // the newest enlisted callsign, only when its word is one of the theme's callsign words (a kept roster file is data)
+    const cs = s.roster.length ? s.roster[s.roster.length - 1].callsign : undefined;
+    const callsign = typeof cs === 'string' && W.callsigns.includes(cs.split('-')[0]) ? cs : undefined;
+    const l = sitrep.line(moment, { ...vars, callsign });
+    if (!l) return null;
+    const t = now();
+    sr.lines++;
+    const out = { text: l.text, moment, screen: screen ? showLine(l, t) : 'off', voice: 'off' };
+    if (voice && !l.voice) out.voice = 'not-spoken';
+    else if (voice && typeof opts.speak !== 'function') out.voice = 'no-link';
+    else if (voice) {
+      // the moment's own time (the frame grab), so a line that reached us late is dropped as stale, not read late
+      const at = typeof d?.atMs === 'number' && Number.isFinite(d.atMs) && d.atMs <= t && d.atMs > t - 600_000 ? Math.round(d.atMs) : t;
+      sr.voiceAsked++;
+      out.voice = 'asked';
+      try {
+        Promise.resolve(opts.speak({ text: l.text, atMs: at })).then((r) => { if (r?.ok) sr.voiceSpoken++; else sr.voiceDropped++; }, () => { sr.voiceDropped++; });
+      } catch { sr.voiceDropped++; }
+    }
+    logSitrep(t);
+    return out;
   }
 
   // Votes and predictions close lazily: every read or write checks the clock first, so no timer is needed.
@@ -242,6 +341,8 @@ export function createMission(opts = {}) {
     }
     radio('OVERLORD', win ? `${s.op}: objective secured. RTB.` : `${s.op}: objective lost. Regroup.`);
     const r = on('debrief') ? fire(MISSION_EFFECTS.debrief, { kind: s.aar.result }) : null;
+    // D500: after the debrief, so the corner line yields to the card (the voice still reads it)
+    sitrepMoment(win ? 'win' : 'loss', { op: s.op, kills: m.kills, deaths: m.deaths, streak: m.bestStreak }, d);
     s.match = freshMatch();
     s.op = s.nextOp ?? opName(s.rng); // the next operation
     s.nextOp = null;
@@ -265,30 +366,49 @@ export function createMission(opts = {}) {
           // fallback start (D495): the first own kill of a match that was not briefed starts the briefing
           if (!m.briefed && on('firstKill')) startBriefing('first-kill');
           bump();
-          return on('kill') ? fire(MISSION_EFFECTS.kill, { n: m.kills }) : null;
+          const r = on('kill') ? fire(MISSION_EFFECTS.kill, { n: m.kills }) : null;
+          // D500: the first kill of a match, a streak step, or a plain kill
+          sitrepMoment(m.kills === 1 ? 'firstKill' : sitrep?.streakStep(m.streak) ? 'streak' : 'kill', { kills: m.kills, deaths: m.deaths, streak: m.streak }, d);
+          return r;
         }
-        case 'death':
+        case 'death': {
+          const lost = m.streak;
           m.deaths++; m.streak = 0; s.deaths++; bump();
-          return on('death') ? fire(MISSION_EFFECTS.death) : null;
+          const r = on('death') ? fire(MISSION_EFFECTS.death) : null;
+          sitrepMoment('death', { kills: m.kills, deaths: m.deaths, streak: lost }, d); // D500
+          return r;
+        }
         case 'medal':
         case 'revenge':
           if (typeof d.label === 'string') radio('OVERLORD', `${d.label.toUpperCase()} confirmed.`);
           bump();
+          if (typeof d.label === 'string') sitrepMoment('medal', { medal: d.label, kills: m.kills, streak: m.streak }, d); // D500
           return null;
-        case 'multikill':
+        case 'multikill': {
           if (typeof d.tier === 'number') radio('OVERLORD', `${d.tier} streak. Keep moving.`);
           bump();
-          if (d.tier >= 10 && !m.valor && on('debrief')) { m.valor = true; return fire(MISSION_EFFECTS.medal, { kind: 'valor' }); }
-          return null;
+          let r = null;
+          if (d.tier >= 10 && !m.valor && on('debrief')) { m.valor = true; r = fire(MISSION_EFFECTS.medal, { kind: 'valor' }); }
+          if (Number.isInteger(d.tier)) sitrepMoment('multikill', { tier: d.tier, kills: m.kills, streak: m.streak }, d); // D500
+          return r;
+        }
         case 'mvp':
-          if (s.aar && now() - s.aar.atMs < T.mvpAfterResultMs) { s.aar.mvp = true; bump(); return on('debrief') ? fire(MISSION_EFFECTS.medal, { kind: 'mvp' }) : null; }
+          if (s.aar && now() - s.aar.atMs < T.mvpAfterResultMs) {
+            s.aar.mvp = true; bump();
+            const r = on('debrief') ? fire(MISSION_EFFECTS.medal, { kind: 'mvp' }) : null;
+            sitrepMoment('mvp', {}, d); // D500
+            return r;
+          }
           m.mvp = true; bump();
+          sitrepMoment('mvp', {}, d); // D500
           return null;
         case 'win': return onResult(true, d);
         case 'loss': return onResult(false, d);
         default: return null;
       }
     },
+    /** D500: SITREP counts (numbers only). */
+    sitrepStats() { return { on: Boolean(sitrep), ...sr }; },
     /** D494 brake level 0..2: the page lightens its own loops at 2 (the guards already refuse heavy effects). */
     onBrake(level) { if (Number.isInteger(level) && level >= 0 && level <= 2) { s.brake = level; bump(); } },
     /** The guards cut a running mission effect for a higher one (e.g. the debrief over a vote card): the page stops
@@ -429,6 +549,9 @@ export function createMission(opts = {}) {
         vote: v ? { options: [...v.options], counts: [...v.counts], leftMs: Math.max(0, v.endsAtMs - t), closed: v.closed, winner: v.winner } : null,
         predict: p ? { yes: p.yes, no: p.no, leftMs: Math.max(0, p.endsAtMs - t), locked: p.locked, settled: p.settled } : null,
         uavBy: s.uavBy ?? null,
+        // D500: the SITREP line while it shows (plain text from the data file); seq changes when a more important
+        // line replaces it on screen
+        sitrep: line && t < line.until && !s.fx[MISSION_EFFECTS.sitrep]?.stopAtMs && flagOn(MISSION_FLAGS.sitrep) ? { text: line.text, moment: line.moment, seq: line.seq, leftMs: line.until - t } : null,
         fx: Object.fromEntries(Object.entries(s.fx).map(([k, v]) => [k, { ...v }])),
       };
     },

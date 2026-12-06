@@ -1,0 +1,48 @@
+{
+  "$comment": "D500 Mission SITREP: short radio-style lines about what happens in the game, shown in the Mission page's corner (flag mission-sitrep) and spoken by Speaker.bot (flag mission-sitrep-voice). Read by services/overlay-server/sitrep.mjs. A line is picked only on a game moment from the live game events (D494) and the mission counts; nothing is said when nothing happens. The detectors are unverified, so no line claims more than the event says (no map, score or objective). Placeholders: {streak} {kills} {deaths} {tier} {medal} {op} {callsign}; a line whose placeholder has no value is skipped. Plain text only: letters, digits, space and . , ! ? ' -. The voice timing (one line per 20 s, stale after 5 s) lives in data/chat/spoken-chat.json (sitrep), where the event core speaks it.",
+  "version": 1,
+  "source": "D500, agent-written templates from the user's request (2026-12-06): military style, on game moments, screen and voice",
+  "checked": "2026-12-06",
+  "status": "proposed",
+  "noRepeatLast": 2,
+  "showMs": 5000,
+  "streakSteps": [3, 5, 7, 10, 15, 20, 25, 30],
+  "moments": {
+    "firstKill": {
+      "priority": 3, "voice": true,
+      "lines": ["First contact. One tango down.", "Contact. First kill confirmed.", "Weapons free. First tango down.", "Engaged. First target neutralised.", "{callsign}, first contact down. Stay sharp."]
+    },
+    "kill": {
+      "priority": 1, "voice": false,
+      "lines": ["Contact down. Streak {streak}.", "Tango down. {kills} this op.", "Target neutralised.", "Hostile down. Keep moving.", "Confirmed kill. Count {kills}."]
+    },
+    "streak": {
+      "priority": 3, "voice": true,
+      "lines": ["Streak {streak}. Momentum is ours.", "{streak} in a row. Push forward.", "Streak {streak}. Hold the pressure.", "{streak} down without a loss. Outstanding.", "Command sees streak {streak}. Keep it going."]
+    },
+    "multikill": {
+      "priority": 3, "voice": true,
+      "lines": ["Multi-kill, tier {tier}. Keep moving.", "Multiple contacts down. Tier {tier}.", "Tier {tier} multi-kill confirmed. Stay on it."]
+    },
+    "medal": {
+      "priority": 2, "voice": true,
+      "lines": ["{medal} confirmed.", "Command confirms {medal}.", "{medal}. Good work, operator."]
+    },
+    "death": {
+      "priority": 2, "voice": true,
+      "lines": ["Operator down. Regroup.", "Man down. Get back in the fight.", "Operator down. Redeploy.", "We lost one. Regroup and push.", "Taking losses. Reset and re-engage."]
+    },
+    "mvp": {
+      "priority": 4, "voice": true,
+      "lines": ["MVP confirmed. Top of the board.", "Command names you MVP.", "MVP. Outstanding work, operator."]
+    },
+    "win": {
+      "priority": 5, "voice": true,
+      "lines": ["Match won. Mission accomplished.", "{op} complete. Mission accomplished.", "Mission accomplished. RTB.", "Victory confirmed. Good work, team."]
+    },
+    "loss": {
+      "priority": 5, "voice": true,
+      "lines": ["Mission failed. Regroup for the next op.", "{op} lost. Fall back and regroup.", "Match lost. We go again.", "Mission failed. Debrief and redeploy."]
+    }
+  }
+}

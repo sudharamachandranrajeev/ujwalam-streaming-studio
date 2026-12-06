@@ -94,8 +94,9 @@ export async function startSwappableService(opts = {}) {
   let state = 'standby';
   let sb = null;
   let voice = null; // D489: speech-to-text matcher; counts only, never the words said
+  const speechRef = { spoken: null }; // D500: the active core's spoken chat (speech.sitrep); null in standby
   const api = createApiServer({
-    core: facade, tokens, port: opts.port ?? 0, limits: opts.limits,
+    core: facade, tokens, port: opts.port ?? 0, limits: opts.limits, speech: () => speechRef.spoken, // D500 speech.sitrep
     status: () => ({
       swap: { state, ...counts, bufferedNow: buffer.length },
       ...(sb ? { streamerbot: { state: sb.state(), received: sb.stats().received, published: sb.stats().published, reconnects: sb.stats().reconnects } } : {}),
@@ -265,6 +266,7 @@ export async function startSwappableService(opts = {}) {
     if (!sb) startIngest(); // activated again after a hand-over (restore path): ingest had stopped
     liveMarkers = startLiveMarkers({ core: c, dataDir, opts, out });
     chatExtras = startChatExtras({ core: c, dataDir, opts, out, readerState: () => sb?.state?.() ?? null });
+    speechRef.spoken = chatExtras.spoken;
     if (sb && opts.counters !== false) {
       try {
         counters = createAudienceCounters({ core: c, readGlobal: (n) => sb.readGlobal(n), flags: opts.counters?.flags ?? createFlags({ dataDir }), config: opts.counters?.config, log: out });
@@ -283,6 +285,7 @@ export async function startSwappableService(opts = {}) {
     drainUnpaced = true;
     await drain; // a late replay finishes first (finite now: ingest has stopped), so its events reach the streams below
     liveMarkers?.stop(); liveMarkers = null;
+    speechRef.spoken = null;
     chatExtras?.stop(); chatExtras = null;
     counters?.stop(); counters = null;
     const g = core.actions?.state();
@@ -320,6 +323,7 @@ export async function startSwappableService(opts = {}) {
       stopped = true;
       if (chatTimer) clearInterval(chatTimer);
       liveMarkers?.stop();
+      speechRef.spoken = null;
       chatExtras?.stop();
       counters?.stop();
       sb?.stop();

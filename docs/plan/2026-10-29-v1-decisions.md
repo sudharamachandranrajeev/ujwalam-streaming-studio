@@ -4852,3 +4852,43 @@ small. Evidence: `docs/evidence/2026-12-06-get-3d-snaps.md`.
     "Paused at 100 %".
   - `tools/snap-elements.mjs` finds the downloaded copy through `--data-dir` or UJWALAM_DATA_ROOT.
 - UNVERIFIED: the real 406 MB download and unpack of the Blender zip (not run: needs the user's yes).
+
+## D500 — Mission SITREP: short radio lines on game moments, on screen and spoken (2026-12-06)
+
+User request (2026-12-06): on game moments, show short military radio-style lines on screen and speak them; quiet when
+nothing happens. Evidence: `docs/evidence/2026-12-06-mission-sitrep.md`.
+
+- **Facts only from the game events.** A line is picked only on a D494 game event (kill, death, medal, revenge,
+  multi-kill tier, win, loss, MVP) with the mission counts. Moments: first kill of a match, plain kill, streak step
+  (3, 5, 7, 10, 15, 20, 25, 30), multi-kill, medal, death, MVP, win, loss. The detectors are unverified, so no line
+  says more than the event: no map, score or objective.
+- **Lines are data.** `data/overlays/mission-sitrep.json` (status proposed): templates per moment with a priority and a
+  voice switch, picked with the seeded pool (no repeat of the last 2). Placeholders are numbers, the operation name, a
+  callsign whose word is in the theme's callsign list, or a medal label cleaned to letters and digits; a template with a
+  missing value is skipped. Plain text only (letters, digits, space and . , ! ? ' -); chat never reaches a line.
+- **Screen.** Effect `mil-sitrep` (5 s, region mission-corner, priority 30, interruptible, drop on overlap, cooldown 6 s
+  from end): a radio strip in the Mission page corner (`sitrep.js`, theme tokens, textContent only, entrance 360 ms,
+  exit 300 ms, no flash). It is skipped while a briefing or debrief card shows or waits in the guards' queue, and any
+  other corner card cuts it. A more important line that comes while one shows replaces its text (no second guard
+  claim); a lesser one is dropped. Only while a Mission page draws (pageLive), like every mission effect.
+- **Voice through the one Speaker.bot link.** The overlay child calls the new API method `speech.sitrep` (api token
+  only, plain-text pattern, at most 120 characters, one call in flight); the event core's spoken chat reads it with the
+  radio voice (`sitrepVoice`, Settings > Mission > Radio voice; empty: Speaker.bot picks its own voice). Ujwalam keeps
+  one Speaker.bot client. Limits in `data/chat/spoken-chat.json` `sitrep`: one line per 20 s (`minGapMs`), a line older
+  than 5 s from its game moment is dropped (`staleMs`; a future time counts as now), nothing while Mute speech is on
+  (also a line waiting for the link). Ujwalam never sends a line late: while one of its chat lines plays, the radio
+  line waits and goes stale; Speaker.bot's own queue (e.g. Streamer.bot alerts) can still delay it. Chat and radio
+  lines keep separate playing times: switching spoken chat off cuts only a chat line, Mute cuts both. The link stays
+  open until a sent radio line has played. It speaks also while spoken chat itself is off: its own switch is the flag.
+  Plain kills are shown, not spoken, so the 20 s slot goes to bigger moments.
+- **One time for the line.** `showMs` in the data file must equal the page's 5000 ms (`PAGE_SHOW_MS`, `sitrep.js`) and
+  the guards' `mil-sitrep` durationMs; a mismatch switches SITREP off with a log line (review 2026-12-06).
+- **Flags.** `mission-sitrep` (screen) and `mission-sitrep-voice` (speech), on by default (requested feature), in
+  Settings > Mission with plain text, switchable while live.
+- **Log.** At most once a minute, only after something happened: `mission sitrep: last 60 s: lines n, shown n, ...`
+  (numbers only). The overlay stats reply carries the same counts.
+- Flash rate measured: `tools/mission-flash-test.mjs`, all 9 looks, H and V, 0 flashes/s (saved to
+  `data/effects/flash-measurements.json`).
+- UNVERIFIED: the line on a real stream with real game events, the Settings > Mission card in the studio window (the
+  headless QML probe needs the built studio shell), and how the user's Speaker.bot queues a SITREP line next to its own
+  alerts.

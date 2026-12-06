@@ -59,6 +59,13 @@ body:not(.on) .stage { display: none; }
 .zone-corner .b3-card { left: 0; width: 100%; top: auto; bottom: 0; padding: calc(var(--u)*1.2) calc(var(--u)*1.6); }
 .zone-corner .b3-t { font-size: calc(var(--u)*3); }
 .zone-corner .b3-cit { font-size: calc(var(--u)*1.8); min-height: 0; }
+/* D500 SITREP line: a slim radio strip at the top of the corner (where the clock card sits), palette tokens only */
+.zone-corner .sr { left: 0; top: 0; width: 100%; padding: calc(var(--u)*1) calc(var(--u)*1.4) calc(var(--u)*1.2); border-left: 3px solid var(--amber); }
+.sr-h { display: flex; justify-content: space-between; gap: calc(var(--u)*1); align-items: baseline; }
+.sr-k { font: 700 calc(var(--u)*1.4) var(--font-m); letter-spacing: .3em; color: var(--amber); }
+.sr-t { font: 600 calc(var(--u)*1.1) var(--font-m); letter-spacing: .12em; color: var(--sand-dim); white-space: nowrap; }
+.sr-x { margin-top: calc(var(--u)*.6); font: 600 calc(var(--u)*2) var(--font-m); line-height: 1.25; color: var(--sand); overflow-wrap: anywhere; min-height: 1.25em; }
+.tone-arcade .sr-k { filter: drop-shadow(0 0 calc(var(--u)*.5) var(--amber)); }
 /* the debrief as a corner card (D495 review): the mission stamp, then the after-action report or the exit status */
 .stage.zone-corner .b1 { place-items: start stretch; }
 .stage.zone-corner .b1-dim { display: none; }

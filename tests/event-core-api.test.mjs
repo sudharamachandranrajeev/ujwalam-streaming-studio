@@ -265,6 +265,7 @@ test('roles table: each method is callable by exactly its declared roles (403 ot
     // 'remote' (D327 IN1) exists only on the LAN listener; tests/lan-remote.test.mjs covers it
     'core.status': ['api', 'system', 'remote'], 'actions.request': ['api', 'system', 'remote'], 'actions.confirm': ['api'], 'actions.panic': ['api', 'system'],
     'live.set': ['system'], 'audit.verify': ['api', 'system'], 'audit.export': ['api'], 'audit.purge': ['api'],
+    'speech.sitrep': ['api'], // D500: the overlay child's SITREP line to the event core's spoken chat
   };
   assert.deepEqual(roleTable(), expected);
   const r = await rig({ audit: true });
@@ -272,6 +273,7 @@ test('roles table: each method is callable by exactly its declared roles (403 ot
     const valid = {
       'core.status': {}, 'actions.request': { id: 'state.read' }, 'actions.confirm': { confirmId: 'a'.repeat(32), phrase: 'yes', actionHash: 'b'.repeat(64) },
       'actions.panic': { reason: 'role table test' }, 'live.set': { state: 'unknown' }, 'audit.verify': {}, 'audit.export': { limit: 1 }, 'audit.purge': { olderThanDays: 30 },
+      'speech.sitrep': { text: 'Contact down.', atMs: Date.now() },
     };
     assert.deepEqual(Object.keys(valid).sort(), Object.keys(expected).sort());
     for (const role of ['api', 'system']) {
