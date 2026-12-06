@@ -10,7 +10,7 @@ import { after, describe, test } from 'node:test';
 import { safeRoot } from './helpers/data-root-guard.mjs';
 import { safeDeleteFile } from '../services/common/safe-delete.mjs';
 import {
-  BACKFILL_LOG, CLEANUP_FLAG, DELETED_RECORDINGS_LOG, appendJobRecord, backfillVerdict, dryRun, fileIdentity, gNameOf, isPartnerName, planBackfill, recName, vNameOf, cleanupPlan, keptWords, readKeepList, runRecordingCleanup, setKeep,
+  BACKFILL_LOG, CLEANUP_FLAG, DELETED_RECORDINGS_LOG, appendJobRecord, backfillVerdict, dryRun, fileIdentity, gNameOf, isPartnerName, planBackfill, recName, vNameOf, cleanupPlan, keptWords, readKeepList, runRecordingCleanup, setKeep, stampStartMs,
 } from '../services/studio-ui/recording-cleanup.mjs';
 import { loadDefinitions, DEFAULT_FLAGS_FILE } from '../services/flags/index.mjs';
 
@@ -84,6 +84,16 @@ describe('recording cleanup (D403)', () => {
     assert.equal(lines.filter((l) => /kept recording/.test(l)).at(-1), 'clips: kept recording 2026-11-18 20-00-00 H: its reels are not made (the reel step did not finish; see the log)');
     assert.equal(keptWords('long-video-not-made', 'the long video failed: the parts did not join'), 'its long video is not made (the long video failed: the parts did not join)');
     assert.equal(keptWords('some-new-reason'), 'some-new-reason', 'an unknown reason is shown as it is (still kept)');
+  });
+
+  test('D503 review 1: a name stamp in the autumn repeated hour starts at its earlier reading; a plain one is exact', () => {
+    // a fake zone: UTC+2 until 2025-10-26 01:00 UTC, then UTC+1 (local 02:00-02:59 happens twice)
+    const shift = Date.UTC(2025, 9, 26, 1, 0, 0);
+    const offsetAt = (ms) => (ms < shift ? -120 : -60); // getTimezoneOffset sign: minutes behind UTC
+    assert.equal(stampStartMs('alpha-20251026-023000', offsetAt), Date.UTC(2025, 9, 26, 0, 30, 0), 'twice: the earlier one');
+    assert.equal(stampStartMs('alpha-20251026-043000', offsetAt), Date.UTC(2025, 9, 26, 3, 30, 0));
+    assert.equal(stampStartMs('alpha-20251025-120000', offsetAt), Date.UTC(2025, 9, 25, 10, 0, 0));
+    assert.equal(stampStartMs('no-stamp', offsetAt), null);
   });
 
   test('D503: a later finished whole-recording clip job supersedes an earlier failed review; a later failed review still keeps it', async () => {

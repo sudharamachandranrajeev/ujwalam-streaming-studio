@@ -329,6 +329,35 @@ describe('storage optimiser review fixes (D497)', () => {
     assert.deepEqual(loadLimits().replaysProcessedMinAgeHours, 6, 'the limit lives in data/studio/storage.json');
   });
 
+  test('D503 review 1: a save is proven only when exactly one recording covers its time and that one is clipped; neighbours keep it', async () => {
+    const w = world(); const rp = (n) => path.join(w.rec, 'replay', n);
+    const local = (hh, mm = 0, ss = 0) => new Date(2025, 0, 20, hh, mm, ss);
+    const rec = (n, end, job = null) => {
+      const f = put(path.join(w.rec, `${n}.mkv`), Buffer.alloc(4000, 1)); utimesSync(f, end, end);
+      if (job) appendJobRecord(w.core, { h: f, v: null, type: 'review', kind: 'recording', name: n, result: 'done', code: 0, reelsNotMade: null, longNotMade: null, at: local(23).toISOString() });
+      return n;
+    };
+    rec('alpha-20250120-090000', local(9, 59, 30)); // C: unclipped, just before A (no job)
+    rec('alpha-20250120-100000', local(11), true); // A: clipped 10:00-11:00
+    rec('alpha-20250120-110100', local(12)); // B: unclipped, starts 1 min after A ends (inside A's 120 s slack)
+    const save = (hh, mm, ss) => { const name = `replay-H-20250120-${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}${String(ss).padStart(2, '0')}.mkv`; put(rp(name), 'x'); return { at: local(hh, mm, ss).toISOString(), files: [{ canvas: 'H', path: rp(name) }], name }; };
+    const S = { inA: save(10, 30, 0), inB: save(11, 1, 30), inC: save(9, 59, 50) };
+    const sess = path.join(w.core, 'live-clips', 's1'); mkdirSync(sess, { recursive: true });
+    writeFileSync(path.join(sess, 'saves.jsonl'), Object.values(S).map(({ name: _n, ...r }) => JSON.stringify(r)).join('\n') + '\n');
+    const c = cat(await storage(w).scan(), 'replays');
+    assert.ok(c.keptDetails.includes(`${S.inB.name}: not proven used by a finished clip job yet`), 'B overlaps A\'s slack: two recordings, kept');
+    assert.ok(c.keptDetails.includes(`${S.inC.name}: not proven used by a finished clip job yet`), 'no slack before A\'s start: only C (unclipped) covers it');
+    await storage(w).clear('replays');
+    assert.equal(existsSync(rp(S.inA.name)), false, 'only A covers it, and A is clipped');
+    assert.ok(alive(rp(S.inB.name), rp(S.inC.name)));
+    // B clipped too but on the Keep list: the save in the overlap still names two recordings: kept
+    const f = path.join(w.rec, 'alpha-20250120-110100.mkv');
+    appendJobRecord(w.core, { h: f, v: null, type: 'review', kind: 'recording', name: 'alpha-20250120-110100', result: 'done', code: 0, reelsNotMade: null, longNotMade: null, at: local(23).toISOString() });
+    writeFileSync(path.join(w.core, 'clips', 'keep-for-labelling.json'), JSON.stringify({ sessions: ['alpha-20250120-110100'] }));
+    await storage(w).clear('replays');
+    assert.ok(alive(rp(S.inB.name)));
+  });
+
   test('D503 kept reasons: a V kept for its own reason says so (not "not clipped yet"); a long video not made says why, per recording; every reason has plain words', async () => {
     const w = world();
     const h = put(path.join(w.rec, 'rec-vchg.mkv'), Buffer.alloc(4000, 1)); const v = put(path.join(w.rec, 'rec-vchg-v.mkv'), Buffer.alloc(4000, 1));

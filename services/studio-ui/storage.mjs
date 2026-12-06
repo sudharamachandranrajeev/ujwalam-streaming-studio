@@ -67,7 +67,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROGRAM_DIR, layoutOf } from '../common/install-root.mjs';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
-import { KEPT_WORDS, cleanupPlan, keptWords, pendingMarker, processedWindows, readKeepList, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
+import { KEPT_WORDS, cleanupPlan, keptWords, pendingMarker, readKeepList, recordingSpans, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
 
 export const STORAGE_FLAG = 'storage-auto-tidy';
 export const ROUTE = '/ui/api/storage';
@@ -425,22 +425,26 @@ export async function planCategory(id, ctx) {
     // a clip job or the live clipper runs, and while a live-clips saves.jsonl still names the file (unreadable = all kept).
     const named = savesNamed(roots.core);
     // D503 (2026-12-06: 20.7 GB of saves kept for ever): a named save is a clip source of the recording it was made in.
-    // Once every deciding clip job of that recording finished well (processedWindows), the save goes like any other
+    // Once every deciding clip job of that recording finished well (recordingSpans), the save goes like any other
     // (after replays.processedMinAgeHours, never under the 6 hour floor). Fail closed: a save whose rows have no time, or
     // fall in no such recording, stays ("not proven"); so do the saves of a recording kept for labelling or still
     // waiting to be clipped (pending-recording.json; unreadable = all).
-    const windows = processedWindows({ dataDir: roots.core });
-    const keep = readKeepList(roots.core); const marker = pendingMarker(roots.core);
+    // D503 review 1: a save is tied to a recording only when exactly one known recording covers its time (slack after
+    // the end only: the save is written as the recording stops); two, none, or one not clipped yet = not proven
+    const marker = pendingMarker(roots.core);
+    const spans = recordingSpans({ dataDir: roots.core, folder: roots.recordings, marker });
+    const keep = readKeepList(roots.core);
     const slack = L.replaysWindowSlackMs;
     const savedVerdict = (ats) => {
       if (marker.all) return 'job-pending';
       if (!ats.length || ats.some((a) => a === null)) return 'replay-not-proven';
       let why = null;
       for (const a of ats) {
-        const w = windows.find((x) => a >= x.startMs - slack && a <= x.endMs + slack);
-        if (!w) return 'replay-not-proven';
-        if (marker.keys.has(lower(path.resolve(w.h)))) return 'job-pending';
-        if (keep.all || keep.names.has(w.name.toLowerCase())) why = 'kept-for-labelling';
+        const hits = spans.filter((x) => a >= x.startMs && a <= x.endMs + slack);
+        if (hits.length !== 1) return 'replay-not-proven';
+        if (hits[0].pending) return 'job-pending';
+        if (!hits[0].processed) return 'replay-not-proven';
+        if (keep.all || keep.names.has(hits[0].name.toLowerCase())) why = 'kept-for-labelling';
       }
       return why;
     };

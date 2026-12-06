@@ -157,27 +157,40 @@ export function latestJobs(recs) {
 const jobOk = (r) => r.result === 'done' && r.code === 0;
 
 /**
- * D503 replay saves: the time span of each recording whose deciding clip jobs all finished well, from the start stamp in
- * its H file name to the H file's last write as the job recorded it (hId.mtimeNs). A replay save the live clipper made
- * inside that span (saves.jsonl "at") was a clip source of that recording, which is clipped now. A recording whose name
- * has no stamp, or whose span is not plain, gives no span (its saves stay). -> [{ name, h, startMs, endMs }].
+ * D503 replay saves (review 1): the time span of every H recording known, so a replay save is tied to a recording only
+ * when exactly one span covers its time. Sources: the recordings folder (start: the earlier of the name stamp and the
+ * file's creation; end: its last write), every jobs.jsonl session (name stamp to the recorded last write) and the
+ * pending marker (open-ended). processed = its deciding clip jobs all finished well, its start is known, it is not
+ * waiting to be clipped and the span is plain (under a day). -> [{ key, h, name, startMs, endMs, processed, pending }].
  */
-export function processedWindows({ dataDir, records = readJobRecords(dataDir) }) {
-  const byH = new Map();
-  for (const r of records.filter(validJobRecord)) { const k = key(r.h); if (!byH.has(k)) byH.set(k, []); byH.get(k).push(r); }
-  const out = [];
-  for (const recs of byH.values()) {
-    const used = latestJobs(recs);
-    if (!used.length || !used.every(jobOk)) continue;
-    const newest = used.reduce((a, r) => (r.at >= a.at ? r : a));
-    const name = sessionName(newest.h);
-    const startMs = stampMs(name);
-    let endMs = null; try { endMs = Number(BigInt(newest.hId.mtimeNs) / 1_000_000n); } catch { endMs = null; }
-    if (startMs === null || !Number.isFinite(endMs) || endMs < startMs || endMs - startMs > 24 * 3600_000) continue;
-    out.push({ name, h: newest.h, startMs, endMs });
+export function recordingSpans({ dataDir, folder = null, records = readJobRecords(dataDir), marker = pendingMarker(dataDir) }) {
+  const spans = new Map();
+  const span = (h) => {
+    const k = key(h);
+    if (!spans.has(k)) spans.set(k, { key: k, h, name: sessionName(h), startMs: stampStartMs(sessionName(h)) ?? -Infinity, endMs: -Infinity, recs: [] });
+    return spans.get(k);
+  };
+  for (const r of records.filter(validJobRecord)) {
+    const s = span(r.h); s.recs.push(r);
+    try { s.endMs = Math.max(s.endMs, Number(BigInt(r.hId.mtimeNs) / 1_000_000n)); } catch { /* no end from this record */ }
   }
-  return out;
+  if (typeof folder === 'string' && folder) {
+    let names = []; try { names = readdirSync(folder, { withFileTypes: true }).filter((e) => e.isFile() && REC_VIDEO.test(e.name) && !isPartnerName(e.name)).map((e) => e.name); } catch { names = []; }
+    for (const n of names) {
+      let st; try { st = statSync(path.join(folder, n)); } catch { continue; }
+      const s = span(path.join(folder, n));
+      s.startMs = Math.min(Number.isFinite(s.startMs) ? s.startMs : Infinity, st.birthtimeMs, st.mtimeMs);
+      s.endMs = Math.max(s.endMs, st.mtimeMs);
+    }
+  }
+  for (const k of marker.keys) { const s = [...spans.values()].find((x) => x.key === k) ?? span(k); s.pending = true; s.endMs = Infinity; }
+  return [...spans.values()].map((s) => {
+    const used = latestJobs(s.recs);
+    const plain = Number.isFinite(s.startMs) && Number.isFinite(s.endMs) && s.endMs >= s.startMs && s.endMs - s.startMs <= 24 * 3600_000;
+    return { key: s.key, h: s.h, name: s.name, startMs: s.startMs, endMs: s.endMs, pending: s.pending === true, processed: plain && s.pending !== true && used.length > 0 && used.every(jobOk) };
+  });
 }
+const REC_VIDEO = /.(mkv|mp4|mov|flv|ts|m4v)$/i;
 
 /**
  * Every processed recording session with its verdict. Reads the logs, the keep list and the files' identities.
@@ -385,6 +398,17 @@ const REC_EXT = /\.(mkv|mp4|mov|flv|ts|m4v)$/i;
 const readJson = (f) => { try { const j = JSON.parse(readFileSync(f, 'utf8')); return isPlain(j) ? j : null; } catch { return null; } };
 const STAMP = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/;
 /** "YYYYMMDD-HHMMSS" (local time, as the host and the clip maker name files) -> ms, or null. */
+/** D503 review 1: the start of a recording from the local time in its name, in ms. A time the clock showed twice (the
+ *  autumn change) starts at its earlier reading, so its span covers both; a time that never existed takes the earliest
+ *  reading too. offsetAt(ms) = Date's getTimezoneOffset at that instant (a test passes a fake zone). */
+export function stampStartMs(name, offsetAt = (ms) => new Date(ms).getTimezoneOffset()) {
+  const m = STAMP.exec(String(name ?? '')); if (!m) return null;
+  const u = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  if (!Number.isFinite(u)) return null;
+  const all = [...new Set([offsetAt(u - 86_400_000), offsetAt(u), offsetAt(u + 86_400_000)])].map((o) => ({ o, t: u + o * 60_000 }));
+  const fits = all.filter(({ o, t }) => offsetAt(t) === o).map(({ t }) => t);
+  return Math.min(...(fits.length ? fits : all.map(({ t }) => t)));
+}
 export const stampMs = (s) => { const m = STAMP.exec(String(s ?? '')); if (!m) return null; const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); return Number.isFinite(t) ? t : null; };
 /** A recording file name -> { prefix, v, g, stamp } (alpha-20261118-200000.mkv / alpha-v-20261118-200000.mkv /
  *  D413 clean gameplay alpha-g-20261118-200000.mkv), else null. */
