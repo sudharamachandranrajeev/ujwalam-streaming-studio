@@ -24,6 +24,12 @@ The changes in release 1.0.
 - Three more camera looks, each with its own switch: a voice rim (the glowing edge follows your voice), a card tilt (the camera turns in like a trading card with a light sweep), and a camera takeover on the vertical canvas (on a big moment your camera grows over the game for about 3 seconds, never over counters or banners).
 - Safer: if the part that decides the pops stops or hangs, Ujwalam itself shows your camera again (within a few frames, or 5 seconds for a hang). Turning camera pops off always works. The neon glow now stays on that one camera and never on the same camera in another scene or the vertical canvas.
 
+### Kill snaps
+
+- Kill snaps in four new 3D styles: speed ramp, 3D text, reaction cut and glitch HUD. Each snap picks one of the styles you have ticked in Settings > Posting & growth ("Snap style: random of A, B, C and D", all on), never the same as the last two.
+- These snaps are made after the stream ends, with Blender on the graphics card, so they never slow your stream. Kills wait in a list until then. Without Blender, each kill gets the quick snap while you are live, as before; Settings says which one you get.
+- Every snap is checked for flashing: more than 3 flashes a second gets a calmer version, or no snap.
+
 ### Smoother streams
 
 - Ujwalam's video engine gets a higher priority while you stream or record ("Give the studio priority while live or recording" in Settings > Stream, on).

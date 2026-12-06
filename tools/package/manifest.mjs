@@ -102,6 +102,8 @@ export const REPO_FILES = Object.freeze([
   // posting text style and growth timing (PT1/PT5, D409/D410): read at run time, missing from the package until now
   'data/posting/text-style.json', 'data/posting/growth-timing.json',
   'data/posting/ai-text.json', 'data/posting/ai-text-vocab.json', // AI post text prompt and checker vocabulary (D443 T2)
+  'data/posting/snap-text.json', // kill snap hooks and call-to-action lines (D490, D492; services/posting/snap-style.mjs)
+  'data/voice-callouts.json', // the voice call-out trigger words (D489; services/event-core/voice-callout.mjs), missing until D492
   'tools/package/run-installed.mjs', 'tools/package/zip.mjs',
   'tools/package/inno-post.mjs', // the Inno Setup installer's after-install step (tools/package/ujwalam.iss, 2026-12-04)
   // D483: what Setup can bring over from an earlier install, by group; the wizard, inno-post and the uninstaller use them
@@ -134,7 +136,8 @@ export const REPO_FILES = Object.freeze([
 export const REPO_GLOB_DIRS = Object.freeze([['data/platforms', /\.json$/], ['data/outputs/presets', /\.json$/], ['data/luts', /\.cube$/], ['data/looks', /^[a-z0-9-]+\.json$/], ['data/transitions', /\.(json|webm)$/],
   ['data/scene-templates', /^[a-z0-9-]+\.json$/], ['data/chat', /^[a-z0-9-]+\.json$/], ['data/clip', /^[a-z0-9-]+\.json$/], ['data/games', /^([a-z0-9-]+\/)?[a-z0-9-]+(\.schema)?\.json$/], ['data/models', /^[a-z0-9-]+\.json$/], ['data/downloads', /^[a-z0-9-]+\.json$/]]);
 // Python sources of the clip maker and the face worker (run by runtime/python): .py only, no tests.
-export const PY_DIRS = Object.freeze(['services/clip', 'services/face']);
+// D492: the Blender scripts of the 3D kill snaps (run by a Blender the user has; none ships) live in services/posting/snap3d.
+export const PY_DIRS = Object.freeze(['services/clip', 'services/face', 'services/posting/snap3d']);
 const PY_FILE = /^[a-z0-9_]+\.py$/;
 const PY_TEST = /^(test_.*|.*_test)\.py$/;
 // D391: the generated cyberpunk stingers (data/transitions/stingers/<id>-<h|v>.webm) are the only media that ships

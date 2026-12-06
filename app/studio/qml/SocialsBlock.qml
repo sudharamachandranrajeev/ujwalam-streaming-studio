@@ -28,8 +28,12 @@ Column {
     readonly property var kinds: [{ kind: "reel-story", text: "A story for each posted reel" }, { kind: "golive-story", text: "Going-live story" },
         { kind: "ended-story", text: "Stream-ended story" }, { kind: "facebook-post", text: "Facebook Page post when going live" },
         { kind: "reshare-story", text: "Reshare stories that mention you (with credit)" }, { kind: "news-story", text: "News stories from your safe pages" },
-        { kind: "kill-snap", text: "Kill snaps while live: a story with a look on each kill (CPU only, at most a few per stream)" },
-        { kind: "kill-snap-style", text: "New kill snap style: each snap gets a random filter, a 3D effect and bold modern text (off = the plain snap)" }]
+        { kind: "kill-snap", text: "Kill snaps: a short story of a kill (at most a few per stream)" },
+        { kind: "kill-snap-style", text: "Quick snap style (used without Blender): a random filter, a 3D effect and bold modern text (off = the plain snap)" }]
+    // D492: the 3D snap styles; Ujwalam picks one of the ticked ones at random for each snap
+    readonly property var snapStyles: [{ kind: "snap-style-a", text: "A: speed ramp" }, { kind: "snap-style-b", text: "B: 3D text" },
+        { kind: "snap-style-c", text: "C: reaction cut" }, { kind: "snap-style-d", text: "D: glitch HUD" }]
+    readonly property var snaps: st.snaps ? st.snaps : null
     readonly property var s: st.stories
     readonly property int drafts: s ? s.draft : 0
     readonly property string supply: st.queue && st.queue.supplyNote ? st.queue.supplyNote : ""
@@ -107,6 +111,31 @@ Column {
             checked: sb.s ? sb.s.kinds[modelData.kind] !== false : true
             onToggled: sb.setSwitch(modelData.kind, checked)
         }
+    }
+    Plain { objectName: "socSnapStyleTitle"; text: "Snap style: random of A, B, C and D (never the same as the last two snaps)" }
+    Flow {
+        objectName: "socSnapStyles"
+        width: parent.width
+        spacing: Theme.sp.m
+        Repeater {
+            model: sb.snapStyles
+            UCheckbox {
+                required property var modelData
+                objectName: "socSnapStyle:" + modelData.kind
+                text: modelData.text
+                checked: sb.s ? sb.s.kinds[modelData.kind] !== false : true
+                tip: "Ticked styles can be picked. Untick all four to use the quick snap while live instead."
+                onToggled: sb.setSwitch(modelData.kind, checked)
+            }
+        }
+    }
+    // the space stays the same whichever note shows (no layout jump)
+    Plain {
+        id: snapNote
+        objectName: "socSnapNote"
+        text: !sb.snaps ? "" : sb.snaps.blender
+            ? "Snaps in these styles are made after the stream ends, with Blender on the graphics card, and then post as stories. Kills wait in a list until then" + (sb.snaps.queued > 0 ? " (" + sb.snaps.queued + " waiting now)." : ".")
+            : "Blender is not installed on this PC, so the styles above are not used: each kill gets the quick snap, made on the processor while you are live. Install Blender 5 or newer to get them."
     }
     Plain { objectName: "socDrafts"; text: sb.drafts > 0 ? sb.drafts + " item(s) are waiting as drafts for your click above." : "No drafts waiting." }
     Plain { objectName: "socSupply"; visible: sb.supply !== ""; text: sb.supply }
@@ -201,7 +230,8 @@ Column {
 
     function probe() {
         return { loaded: loaded, allowed: s ? s.allowed : null, kinds: s ? s.kinds : null, drafts: drafts, supply: supply, fbNote: fbNote, msg: msg,
-            needsClick: s ? s.needsClick.map(x => x.text) : [], safePages: st.safePages ? st.safePages.pages.map(p => p.handle + ":" + p.type) : [], ytDrafts: (st.ytDrafts || []).length };
+            needsClick: s ? s.needsClick.map(x => x.text) : [], safePages: st.safePages ? st.safePages.pages.map(p => p.handle + ":" + p.type) : [], ytDrafts: (st.ytDrafts || []).length,
+            snaps: snaps, snapNote: snapNote.text };
     }
     // soc-allow:<gate> | soc-switch:<kind>:<on|off> | soc-page:<handle>:<type> | soc-page-remove:<id> | soc-news:<source>:<text> | soc-yt:<kind> | soc-refresh
     function probeAction(p) {

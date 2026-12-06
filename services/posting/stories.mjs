@@ -32,8 +32,9 @@ export const GATE_TEXT = Object.freeze({
   'news-story': 'Allow news stories',
   'kill-snap': 'Allow kill snaps',
 });
-/** D490: user switches that are not a story kind (no gate, no queue items): 'kill-snap-style' = the new snap look. */
-export const SWITCH_ONLY = Object.freeze(['kill-snap-style']);
+/** D490: user switches that are not a story kind (no gate, no queue items): 'kill-snap-style' = the new snap look.
+ *  D492: 'snap-style-a'..'snap-style-d' = the ticks of the 3D snap styles (all on unless unticked). */
+export const SWITCH_ONLY = Object.freeze(['kill-snap-style', 'snap-style-a', 'snap-style-b', 'snap-style-c', 'snap-style-d']);
 /** A known switch: a story kind or a switch-only key. */
 export const isSwitch = (kind) => !!GATE_OF[kind] || SWITCH_ONLY.includes(kind);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -234,12 +235,13 @@ ${sp.creditFor(src.handle)}` } });
   }
   /** SM15 (D474): a kill snap rendered while live (file inside the story tmp folder). Before the user's click only a draft
    *  marker is kept (no file: a snap is about now, so it is never posted later); the click allows the next ones. */
-  function enqueueSnap(key, file, { look = null, element = null, text = null } = {}) {
+  function enqueueSnap(key, file, { look = null, element = null, text = null, style = null, calm = false } = {}) {
     if (!kindOn('kill-snap')) { if (file) try { rmSync(file, { force: true }); } catch { /* ignore */ } return false; }
     const allowed = gate.allowed('kill-snap');
     if (!allowed && file) { try { rmSync(file, { force: true }); } catch { /* ignore */ } }
     const added = queue.add({ id: `kill-snap:${key}`, kind: 'kill-snap', state: allowed ? 'waiting' : 'draft', dueAt: iso(nowMs()), payload: { ...(allowed && file ? { file: path.resolve(String(file)) } : {}), ...(look ? { look: String(look).slice(0, 40) } : {}),
-      ...(element ? { element: String(element).slice(0, 40) } : {}), ...(text ? { text: String(text).slice(0, 40) } : {}) } });
+      ...(element ? { element: String(element).slice(0, 40) } : {}), ...(text ? { text: String(text).slice(0, 40) } : {}),
+      ...(style && /^[A-D]$/.test(style) ? { style, calm: calm === true } : {}) } }); // D492: the 3D style of an after-stream snap
     if (added) queue.trimDrafts(sc().draftsMax ?? 20);
     return added;
   }

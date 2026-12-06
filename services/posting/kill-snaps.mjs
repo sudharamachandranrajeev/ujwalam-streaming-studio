@@ -11,6 +11,10 @@
 // below-normal priority, then queued as story kind 'kill-snap' through the story poster (first post waits for the
 // user's click "Allow kill snaps"). A kill is DROPPED (never queued) when a snap renders already, the per-stream cap or
 // the minimum gap is hit, the stream lags (lag-pause data), or the kind is switched off. It never touches the stream.
+// D492: with a Blender found and a style ticked, a kill that passes the cap and the gap is QUEUED instead and renders in 3D
+// after the stream (snap3d/snap3d.mjs): only when every output has been off for quietSeconds and tools/live-check.mjs
+// says off air, one at a time; an output that starts stops the render and keeps the kill queued. observe(status, full):
+// status = the stream sinks (the live test), full = every sink (records too; the off-air test of the 3D runner).
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,6 +24,9 @@ import { createLagPause } from '../studio-ui/lag-pause.mjs';
 import { socialsLine } from './reach-text.mjs';
 import { createSnapPicker, ctaLayer, hookLayers, LOCAL_ELEMENTS_DIR, loadElementLibrary, loadSnapText, recipeFilters, styledSnapArgs, varsFromRow } from './snap-style.mjs';
 import { GPU_ENCODER, h264Args, loadStoriesConfig, probeCpuEncoder, resolveFont, runFfmpeg } from './stories.mjs';
+import { findBlender, pickStyle, queueFile, readQueue, regionsFromProject, renderSnap3d, snapTexts, STYLE_IDS, styleSwitch, writeQueue } from './snap3d/snap3d.mjs';
+import { outputsOnAir } from '../studio-ui/record-clips.mjs';
+import { projectFile } from '../project/store.mjs';
 
 export { GPU_ENCODER, probeCpuEncoder };
 
@@ -27,6 +34,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 export const KILL_SNAPS_FILE = path.join(REPO, 'data', 'posting', 'kill-snaps.json');
 export const LOOKS_DIR = path.join(REPO, 'data', 'looks');
 export const LUTS_DIR = path.join(REPO, 'data', 'luts');
+const LIVE_CHECK = path.join(REPO, 'tools', 'live-check.mjs');
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const LIVE = new Set(['live', 'starting', 'retrying']);
 
@@ -43,6 +51,10 @@ export function loadKillSnapsConfig(file = KILL_SNAPS_FILE) {
   if (st !== undefined && !(isPlain(st) && Array.isArray(st.filters) && st.filters.length && st.filters.every((f) => typeof f?.id === 'string' && /^[a-z0-9-]+$/.test(f.id) && okN(f.weight, 0.001, 1000)
     && (f.look === undefined || /^[a-z0-9-]+$/.test(f.look)) && (f.recipe === undefined || ['glow', 'chroma-split', 'grain', 'punch-zoom'].includes(f.recipe)))
     && isPlain(st.safe) && ['top', 'bottom', 'left', 'right'].every((k) => okN(st.safe[k], 0, 600)) && okN(st.maxFlashesPerSecond, 0, 3))) throw new Error('kill-snaps.json style is not valid');
+  const s3 = j.snap3d;
+  if (s3 !== undefined && !(isPlain(s3) && typeof s3.enabled === 'boolean' && Number.isInteger(s3.seed) && Number.isInteger(s3.noRepeatLast) && okN(s3.noRepeatLast, 0, 3)
+    && okN(s3.quietSeconds, 0, 3600) && Number.isInteger(s3.maxQueue) && okN(s3.maxQueue, 1, 100) && okN(s3.maxAgeHours, 1, 168) && okN(s3.maxFlashesPerSecond, 0, 3)
+    && Number.isInteger(s3.samples) && okN(s3.samples, 1, 64) && Array.isArray(s3.encoders) && s3.encoders.length && s3.encoders.every((e) => typeof e === 'string' && /^[a-z0-9_]+$/.test(e)))) throw new Error('kill-snaps.json snap3d is not valid');
   return j;
 }
 
@@ -120,6 +132,21 @@ export function newSaveRows(dataDir, after) {
     });
   } catch { return []; }
 }
+/** The existing files of a save row by canvas: { h, v } (null where none). */
+export function saveFiles(row) {
+  const files = Array.isArray(row?.files) ? row.files.filter((f) => typeof f?.path === 'string' && f.path && existsSync(f.path)) : [];
+  const on = (cv) => files.find((f) => String(f.canvas ?? '').toLowerCase() === cv)?.path ?? null;
+  return { h: on('h'), v: on('v') };
+}
+/** The exit code of tools/live-check.mjs (0 off air, 1 live, 2 unknown), run in a hidden child: its process check blocks. */
+export function runLiveCheck(spawnFn = spawn) {
+  return new Promise((resolve) => {
+    let p; try { p = spawnFn(process.execPath, [LIVE_CHECK], { windowsHide: true, stdio: 'ignore' }); } catch { return resolve(2); }
+    const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } resolve(2); }, 60000);
+    p.on('error', () => { clearTimeout(t); resolve(2); });
+    p.on('close', (c) => { clearTimeout(t); resolve(Number.isInteger(c) ? c : 2); });
+  });
+}
 /** The V (9:16) file of a save row, else the H one, else null. Only existing files. */
 export function saveFile(row) {
   const files = Array.isArray(row?.files) ? row.files.filter((f) => typeof f?.path === 'string' && f.path && existsSync(f.path)) : [];
@@ -132,7 +159,9 @@ export function saveFile(row) {
 
 /**
  * opts: { dataDir, story (createStoryPoster), ffmpeg?, cfg? (kill-snaps.json), storiesCfg?, nowMs?, log?, profile?: () => profile,
- *         looks?: { [id]: look } (test seam), run? (ffmpeg runner seam), lag? ({ feed, paused } seam), lutsDir?, seed? }
+ *         looks?: { [id]: look } (test seam), run? (ffmpeg runner seam), lag? ({ feed, paused } seam), lutsDir?, seed?,
+ *         D492: blender? (path | null; default findBlender()), render3d? (renderSnap3d seam), liveCheck? (() => exit code seam),
+ *         project? (() => project seam), halted? (() => true after the tray's Stop all) }
  */
 export function createKillSnaps(opts) {
   const nowMs = opts.nowMs ?? (() => Date.now());
@@ -226,25 +255,120 @@ export function createKillSnaps(opts) {
     return { ok, meta: { look: p.filter.id, element: p.element?.id ?? 'none', text: p.textStyle.id } };
   }
 
-  /** One kill (save row) -> 'started' or the reason it was dropped. Exposed for tests through observe(). */
+  // ---- D492: 3D snaps, queued while live and rendered after the stream ----
+  let blenderPath; // found once per app start
+  const blender = () => (opts.blender !== undefined ? opts.blender : (blenderPath ??= findBlender() ?? ''));
+  const qFile = queueFile(opts.dataDir);
+  const stylesOn = () => STYLE_IDS.filter((id) => opts.story.gate.switchOn(styleSwitch(id)));
+  const use3d = (c) => isPlain(c.snap3d) && c.snap3d.enabled === true && !!blender() && stylesOn().length > 0;
+  let lastOnAir = nowMs(); // the runner also waits quietSeconds after the app starts
+  let retryAt = 0; let job3d = null;
+
+  function queue3d(row, key, c) {
+    const id = `${key}:${row.at}`;
+    // before the user's click "Allow kill snaps": no queue, only the draft marker so the button shows
+    if (!opts.story.gate.allowed('kill-snap')) { opts.story.enqueueSnap(id, null); log('posting: kill snap waits for "Allow kill snaps"'); return 'queued'; }
+    const q = readQueue(qFile);
+    if (q.items.some((i) => i.key === id)) return 'queued';
+    const keep = { at: row.at, labels: Array.isArray(row.labels) ? row.labels.filter((l) => typeof l === 'string').slice(0, 12) : [], anchorBack: row.anchorBack, endBack: row.endBack,
+      files: (Array.isArray(row.files) ? row.files : []).filter((f) => typeof f?.path === 'string').map((f) => ({ canvas: f.canvas, path: f.path })) };
+    q.items.push({ key: id, row: keep, queuedAt: new Date(nowMs()).toISOString() });
+    while (q.items.length > c.snap3d.maxQueue) { q.items.shift(); drop('queue-full'); }
+    writeQueue(qFile, q);
+    log('posting: kill snap queued for a 3D render after the stream');
+    return 'queued';
+  }
+
+  function readProject() {
+    if (opts.project) return opts.project();
+    try { return JSON.parse(readFileSync(projectFile(opts.dataDir, 'alpha'), 'utf8')); } catch { return null; } // the studio's one project (studio-ui/alpha.mjs)
+  }
+
+  /** The oldest queued kill, rendered in 3D. Only called off air; checks live-check first. */
+  async function render3d(c, signal) {
+    const s3 = c.snap3d;
+    const code = await (opts.liveCheck ?? runLiveCheck)();
+    if (code !== 0) { retryAt = nowMs() + 60 * 1000; log(`posting: 3D kill snap waits (live-check: ${code === 1 ? 'live' : 'unknown'})`); return; }
+    if (signal.aborted) return;
+    const q = readQueue(qFile);
+    const item = q.items[0];
+    if (!item) return;
+    const finish = (why) => { const q2 = readQueue(qFile); q2.items = q2.items.filter((i) => i.key !== item.key); writeQueue(qFile, q2); if (why) drop(why); };
+    if (nowMs() - Date.parse(item.queuedAt) > s3.maxAgeHours * 3600 * 1000) return finish('too-old');
+    if (!kindOn()) return finish('switched-off');
+    const files = saveFiles(item.row);
+    if (!files.h) return finish('no-file');
+    const project = readProject();
+    const reg = project ? regionsFromProject(project) : null;
+    const face = reg?.faces.find((f) => !!files[f.canvas]);
+    if (!reg?.game || !face) return finish('no-layout');
+    const rng = mulberry32(s3.seed + q.n);
+    const style = pickStyle(stylesOn(), q.hist.styles, s3.noRepeatLast, rng);
+    const text = opts.snapText ?? loadSnapText();
+    let profile = {}; try { profile = opts.profile?.() ?? {}; } catch { /* no profile values */ }
+    const texts = snapTexts({ row: item.row, profile, text, history: q.hist, rng });
+    if (!style || !texts.label || !texts.cta) return finish('no-text');
+    const seed = s3.seed + q.n; q.n++;
+    writeQueue(qFile, { ...readQueue(qFile), hist: q.hist, n: q.n }); // the picks count even when the render fails
+    const stamp = nowMs();
+    const work = path.join(opts.dataDir, 'posting', 'snap3d-work', `j-${stamp}`);
+    mkdirSync(tmpDir, { recursive: true });
+    const out = path.join(tmpDir, `k3-${stamp}.mp4`);
+    let r;
+    try {
+      r = await (opts.render3d ?? renderSnap3d)({ blender: blender(), ffmpeg: opts.ffmpeg ?? 'ffmpeg', row: item.row, style, seed, texts, work, out, log, signal,
+        game: { file: files.h, rect: reg.game.rect, canvasSize: reg.game.canvasSize }, face: { file: files[face.canvas], rect: face.rect, canvasSize: face.canvasSize },
+        encoders: s3.encoders, maxFlashesPerSecond: s3.maxFlashesPerSecond, samples: s3.samples });
+    } catch (e) {
+      if (e?.code === 'aborted') { rmSync(out, { force: true }); log('posting: 3D kill snap stopped (an output started); it stays queued'); return; }
+      r = { ok: false, reason: String(e?.code ?? e?.name ?? 'error').slice(0, 40) };
+    } finally { try { rmSync(work, { recursive: true, force: true }); } catch { /* ignore */ } }
+    if (!r?.ok) { rmSync(out, { force: true }); return finish(r?.reason === 'flash' ? 'flash' : 'render-failed'); }
+    finish(null);
+    stats.made++;
+    const meta = { style, calm: r.calm === true, flashes: r.flash?.peakFlashesPerSecond ?? null };
+    const added = opts.story.enqueueSnap(item.key, out, meta);
+    log(`posting: kill snap made in 3D (style ${style}${meta.calm ? ', calm' : ''}, ${meta.flashes} flashes/s)`);
+    if (added) await opts.story.pass(null, { kinds: ['kill-snap'] });
+  }
+
+  /** Off air: start the oldest queued 3D snap when every output has been off for quietSeconds. Never waits for it. */
+  function runQueued() {
+    if (job3d || opts.halted?.()) return;
+    const c = cfg();
+    if (!use3d(c) || nowMs() - lastOnAir < c.snap3d.quietSeconds * 1000 || nowMs() < retryAt) return;
+    if (!readQueue(qFile).items.length) return;
+    const ctl = new AbortController(); job3d = ctl;
+    Promise.resolve().then(() => render3d(c, ctl.signal))
+      .catch((e) => log(`posting: 3D kill snap failed (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`)).finally(() => { job3d = null; });
+  }
+
+  /** One kill (save row) -> 'started', 'queued' (3D, after the stream) or the reason it was dropped. Exposed for tests through observe(). */
   function consider(row) {
     const c = cfg();
     if (!kindOn()) return drop('switched-off');
-    if (running) return drop('busy');
-    if (lag?.paused?.()) return drop('stream-lag');
+    const three = use3d(c);
+    if (!three && running) return drop('busy');
+    if (!three && lag?.paused?.()) return drop('stream-lag');
     if (stream.count >= c.maxPerStream) return drop('stream-cap');
     if (stream.lastAt !== null && nowMs() - stream.lastAt < c.minGapMinutes * 60 * 1000) return drop('min-gap');
-    running = true; stream.count++; stream.lastAt = nowMs();
+    stream.count++; stream.lastAt = nowMs();
+    if (three) return queue3d(row, stream.key, c);
+    running = true;
     const key = stream.key;
     Promise.resolve().then(() => make(row, key)).catch((e) => log(`posting: kill snap failed (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`)).finally(() => { running = false; });
     return 'started';
   }
 
-  /** Called with every outputs status. Never throws and never waits for a render. -> array of decisions (for tests). */
-  function observe(status) {
+  /** Called with every outputs status (status: stream sinks; full: every sink, default status). Never throws and never
+   *  waits for a render. -> array of decisions (for tests). */
+  function observe(status, full = status) {
     try {
       try { lag?.feed?.(status); } catch { /* no lag data: no pause */ }
-      if (!isLive(status)) { stream = null; return []; }
+      let onAir = true; try { onAir = isLive(status) || outputsOnAir(full); } catch { /* unknown = on air */ }
+      if (onAir) { lastOnAir = nowMs(); if (job3d && !job3d.signal.aborted) job3d.abort(); }
+      if (opts.halted?.() && job3d && !job3d.signal.aborted) job3d.abort();
+      if (!isLive(status)) { stream = null; if (!onAir) runQueued(); return []; }
       if (!stream) { const t = new Date(nowMs()).toISOString(); stream = { key: `s${nowMs()}`, since: t, seen: t, count: 0, lastAt: null }; return []; }
       const rows = newSaveRows(opts.dataDir, stream.seen);
       if (!rows.length) return [];
@@ -255,5 +379,5 @@ export function createKillSnaps(opts) {
       return res;
     } catch (e) { log(`posting: kill snap check failed (${String(e?.code ?? 'error').slice(0, 40)})`); return []; }
   }
-  return { observe, state: () => ({ running, stream: stream ? { count: stream.count, lastAt: stream.lastAt } : null, ...stats, dropped: { ...stats.dropped } }) };
+  return { observe, state: () => ({ running, rendering3d: !!job3d, queued3d: readQueue(qFile).items.length, stream: stream ? { count: stream.count, lastAt: stream.lastAt } : null, ...stats, dropped: { ...stats.dropped } }) };
 }

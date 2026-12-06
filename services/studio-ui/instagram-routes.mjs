@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // D444 IP3: Settings > Posting & growth > Instagram. Routes (studio UI server; POSTs pass its Origin + CSRF checks first):
 //   GET  /ui/api/posts/instagram             -> { hasApp, connected, username, expiresAt, redirectUri, flagOn, connecting,
-//                                                lastError, queue: { waiting, posting, done, failed, nextAt, lastPostedAt, reasonText } }
+//                                                lastError, queue: { waiting, posting, done, failed, nextAt, lastPostedAt, reasonText },
+//                                                snaps: { blender, queued } (D492 3D kill snaps) }
 //   POST /ui/api/posts/instagram/app         { appId?, appSecret? } -> saved to Windows Credential Manager only; never echoed
 //   POST /ui/api/posts/instagram/connect     -> opens the Facebook Login page in the browser; the answer comes later (GET)
 //   POST /ui/api/posts/instagram/disconnect  -> removes the saved sign-in
@@ -15,6 +16,7 @@ import { createInstagramPoster } from '../posting/instagram-queue.mjs';
 import { GATE_TEXT, createStoryPoster, isSwitch } from '../posting/stories.mjs';
 import { SafePageError, createSafePages, loadSafeConfig } from '../posting/safe-pages.mjs';
 import { createYoutubePosts } from '../posting/youtube-posts.mjs';
+import { findBlender, queueFile, readQueue } from '../posting/snap3d/snap3d.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +61,10 @@ export function createInstagramRoutes(opts) {
     try { stories = typeof opts.dataDir === 'string' ? createStoryPoster({ dataDir: opts.dataDir }).summary() : null; } catch { stories = null; }
     let safePages = null; let ytDrafts = [];
     try { if (typeof opts.dataDir === 'string') { const sp = createSafePages(opts.dataDir); const c = loadSafeConfig(); safePages = { pages: sp.list(), types: c.types, mentionFeed: c.mentionFeed, noteMax: c.noteMax, newsTextMax: c.newsTextMax, newsSources: sp.newsSources().map((x) => x.handle) }; ytDrafts = ytPosts()?.list() ?? []; } } catch { safePages = null; }
-    return { ...st, stories, safePages, ytDrafts, redirectUri, flagOn: !!opts.flags && opts.flags.isOn(IG_FLAG), connecting: connecting !== null, lastError, queue };
+    // D492: is a Blender there for the 3D kill snaps (rendered after the stream), and how many kills wait for it
+    let snaps = null;
+    try { snaps = { blender: !!(opts.findBlender ?? findBlender)(), queued: typeof opts.dataDir === 'string' ? readQueue(queueFile(opts.dataDir)).items.length : 0 }; } catch { snaps = null; }
+    return { ...st, stories, snaps, safePages, ytDrafts, redirectUri, flagOn: !!opts.flags && opts.flags.isOn(IG_FLAG), connecting: connecting !== null, lastError, queue };
   };
   return {
     async handle(method, route, body, res, json) {

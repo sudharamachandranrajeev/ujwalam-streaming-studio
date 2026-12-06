@@ -20,7 +20,8 @@ const LIVE = { sinks: [{ id: 'yt', active: true, state: 'live' }] };
 const OFF = { sinks: [{ id: 'yt', active: false, state: 'stopped' }] };
 const tick = () => new Promise((r) => setImmediate(r));
 
-// D490 style seams: no ffmpeg decoder probe and no local element library in tests
+// D490 style seams: no ffmpeg decoder probe and no local element library in tests; D492: no Blender (the CPU path;
+// the 3D path after the stream: tests/posting-snap3d.test.mjs)
 function rig({ allowed = true, run, lag = null, c = cfg, library = { dir: null, elements: [] } } = {}) {
   const d = dir(); let now = T0;
   const sess = path.join(d, 'live-clips', 'sess1'); mkdirSync(sess, { recursive: true });
@@ -32,7 +33,7 @@ function rig({ allowed = true, run, lag = null, c = cfg, library = { dir: null, 
   const story = { ...poster, pass: async (s, o) => { passes.push(o); return { skipped: 'test' }; } };
   const renders = [];
   const runFn = run ?? (async (exe, args) => { renders.push(args); writeFileSync(args[args.length - 1], 'mp4'); return true; });
-  const ks = createKillSnaps({ dataDir: d, story, nowMs: () => now, run: runFn, encoder: 'libx264', cfg: c, lag: lag ?? { feed() {}, paused: () => false }, profile: () => ({}), vp9: false, library });
+  const ks = createKillSnaps({ dataDir: d, story, nowMs: () => now, run: runFn, encoder: 'libx264', cfg: c, lag: lag ?? { feed() {}, paused: () => false }, profile: () => ({}), vp9: false, library, blender: null });
   const kill = () => { now += 1000; appendFileSync(path.join(sess, 'saves.jsonl'), `${JSON.stringify({ v: 1, at: new Date(now).toISOString(), anchorBack: 2, endBack: 1, files: [{ canvas: 'v', path: vfile }, { canvas: 'h', path: path.join(sess, 'none.mp4') }] })}\n`); };
   return { d, poster, ks, kill, renders, passes, advance: (ms) => { now += ms; } };
 }

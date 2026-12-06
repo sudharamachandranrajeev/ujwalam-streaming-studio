@@ -4498,3 +4498,25 @@ neon frame + glow) next to the grow, each with its own switch, picked at random.
       camera). None known: nothing dims, and Settings says so.
   - UNVERIFIED: every new effect on a real stream; the rim's level range on the real mic; the tilt's look; which layers
     count as info (the 90 % background rule, full-canvas alert pages); 5 s as the heartbeat limit.
+
+## D492 — Kill snaps in four 3D styles, rendered after the stream (2026-12-06)
+
+User 2026-12-06: the four lab styles are "Good, polish it", all four picked; Ujwalam picks one at random per snap.
+Blender GPU renders only off air. Evidence: `docs/evidence/2026-12-06-snap-styles.md`.
+
+- **Styles:** A speed ramp, B 3D text, C reaction cut, D glitch HUD (`services/posting/snap3d/`). One tick per style in
+  the Socials block ("Snap style: random of A, B, C and D"), all ON (`snap-style-a`..`d`, switch-only kinds). Seeded
+  pick over the ticked styles, no repeat of the last 2; the history persists in the queue file.
+- **After the stream:** with Blender 5+ found (`UJWALAM_BLENDER`, `.vendor/blender-5.x`, Program Files), a kill save
+  while live is queued (`<data>/posting/snap3d-queue.json`, max 12, 24 h). Off air (no stream, no recording, unknown =
+  on air) for 120 s and `tools/live-check.mjs` off air: one job at a time, BelowNormal, hidden. An output starting
+  aborts the job and keeps the kill. Without Blender, or with all ticks off, the D490 quick CPU snap runs while live.
+- **Source:** the H save at `anchorBack`; gameplay = the capture-card layer's rect on H; face = the biggest camera layer
+  (H or V) inset 5 %. No other layer is used, so no keyed media or wordmark (the green box) can show.
+- **Polish:** face denoise (`atadenoise`, LGPL ffmpeg) + 2x lanczos under 720 px + light unsharp (no AI upscaler);
+  B's depth of field OFF and its letters fly out sideways, never through the lens; D's glitch at 0.75; the hook text varies (no repeat of the last 3); after-stream calls to action (`ctaAfter`, never
+  "live").
+- **Flash safety:** WCAG analyser on every render; over 3 flashes/s gives one calm re-render (gentler timing, half
+  flashes); still over gives no snap.
+- **Not shipped:** Blender itself (955 MB portable); the install has none and uses the quick snap. The user decides.
+- UNVERIFIED: every style on a real stream; the 120 s quiet time; the face crop on the real camera.
