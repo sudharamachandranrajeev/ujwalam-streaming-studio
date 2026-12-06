@@ -30,6 +30,7 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, listKillSounds, overrideDirFor, resolveKillSoundFile } from './kill-sounds.mjs';
+import { MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH, resolveMascotMediaFile } from './mascots.mjs';
 
 export const LOOPBACK = '127.0.0.1';
 
@@ -62,7 +63,7 @@ export const ELEMENT_IMAGES_PATH = '/_ujwalam/element-images/';
 export const CAMPOP_PATH = '/_ujwalam/campop.json';
 export const MISSION_PATH = '/_ujwalam/mission.json';
 export const LIVEFX_REPLAY_PATH = '/_ujwalam/livefx-replay/';
-export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH };
+export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH };
 const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4' });
 
 /** One "bytes=a-b" range of a file of `size` bytes -> { start, end } (inclusive), null for none, false when unsatisfiable. */
@@ -181,12 +182,34 @@ export function createStaticServer(opts) {
       stream.on('error', () => res.destroy());
       return stream.pipe(res);
     }
-    const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
+    if (decoded.startsWith(MASCOT_MEDIA_PATH)) {
+      const rel = decoded.slice(MASCOT_MEDIA_PATH.length);
+      const segs = rel.split('/');
+      if (segs.length !== 2) return send(res, 400);
+      const resolved = resolveMascotMediaFile(opts.mascotMediaDataDir ?? opts.dataDir, segs[0], segs[1]);
+      if (!resolved.ok) return send(res, resolved.status);
+      const MAX_MASCOT_MEDIA_BYTES = 50 * 1024 * 1024;
+      if (resolved.size > MAX_MASCOT_MEDIA_BYTES) return send(res, 413);
+      const r = byteRange(req.headers.range, resolved.size);
+      if (r === false) return send(res, 416, { 'Content-Range': `bytes */${resolved.size}` });
+      const base = {
+        'Content-Type': MIME['.webm'], 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+      };
+      if (r) res.writeHead(206, { ...base, 'Content-Length': r.end - r.start + 1, 'Content-Range': `bytes ${r.start}-${r.end}/${resolved.size}` });
+      else res.writeHead(200, { ...base, 'Content-Length': resolved.size });
+      if (req.method === 'HEAD') return res.end();
+      const stream = createReadStream(resolved.file, r ? { start: r.start, end: r.end } : undefined);
+      stream.on('error', () => res.destroy());
+      return stream.pipe(res);
+    }
+    const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH || decoded === MASCOTS_JSON_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
     const canvasQ = query ? (query.get('canvas') ?? '').slice(0, 4) : '';
     const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson
       : decoded === ELEMENTS_PATH && typeof opts.elementsJson === 'function' ? () => opts.elementsJson(canvasQ)
         : decoded === CAMPOP_PATH && typeof opts.campopJson === 'function' ? () => opts.campopJson(canvasQ)
-          : decoded === MISSION_PATH && typeof opts.missionJson === 'function' ? () => opts.missionJson(canvasQ, { fx: query.get('fx') === '1' }) : null;
+          : decoded === MISSION_PATH && typeof opts.missionJson === 'function' ? () => opts.missionJson(canvasQ, { fx: query.get('fx') === '1' })
+            : decoded === MASCOTS_JSON_PATH && typeof opts.mascotsJson === 'function' ? () => opts.mascotsJson(canvasQ) : null;
     if (typeof jsonFn === 'function') {
       let body;
       try { body = JSON.stringify(jsonFn()); } catch { body = '{}'; } // a failed read reads as "all off"

@@ -24,6 +24,12 @@
     "staleMs": 5000,
     "maxChars": 120
   },
+  "mascot": {
+    "$comment": "Stream mascots voice (speech.mascot): templated mascot greeting and game-reaction lines spoken with each mascot's Speaker.bot voice alias (falling back to voice when empty). Never raw viewer chat text. Respects muted, minGapMs, staleMs, and busyUntil.",
+    "minGapMs": 15000,
+    "staleMs": 5000,
+    "maxChars": 120
+  },
   "facebook": {
     "$comment": "Facebook Page Live comments (D450 part 3): polled from the live video of the running Facebook broadcast (D447) every pollSec seconds, at most 'limit' comments per poll. Graph API Comments edge; the request shape is UNVERIFIED against real Meta. Meta rate limits Page calls by the Page's engagement (Business Use Case limits); one call every 5 s is about 720 an hour.",
     "pollSec": 5,

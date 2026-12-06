@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ujwalam.local/schemas/mascot-pack.schema.json",
+  "title": "Ujwalam Mascot Packs",
+  "description": "Schema for data/mascots/packs.json. Local .webm loops live outside the repo in <dataDir>/mascots/<id>/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "defaultId", "rotation", "packs"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "seed": { "type": "integer" },
+    "defaultId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "rotation": { "$ref": "#/$defs/rotation" },
+    "packs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/mascotPack" }
+    }
+  },
+  "$defs": {
+    "loopFile": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,60}\\.webm$"
+    },
+    "lineList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "pattern": "^[A-Za-z0-9 .,!?'\\-{}]+$"
+      }
+    },
+    "rect": {
+      "type": "object",
+      "description": "Normalised canvas rect within 0..1; runtime validation enforces x + width <= 1 and y + height <= 1.",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      }
+    },
+    "rotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "intervalMs"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["match", "timer", "manual"] },
+        "intervalMs": { "type": "integer", "minimum": 10000, "maximum": 3600000 }
+      }
+    },
+    "mascotPack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "mood", "loops", "speakerbotVoice", "personality", "placement", "rotation"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "mood": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "loops": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["idle", "talk", "react", "smirk"],
+          "properties": {
+            "idle": { "$ref": "#/$defs/loopFile" },
+            "talk": { "$ref": "#/$defs/loopFile" },
+            "react": { "$ref": "#/$defs/loopFile" },
+            "smirk": { "$ref": "#/$defs/loopFile" }
+          }
+        },
+        "speakerbotVoice": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[A-Za-z0-9 _.-]{0,80}$"
+        },
+        "personality": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["neverEchoViewerText", "lines"],
+          "properties": {
+            "neverEchoViewerText": { "type": "boolean", "const": true },
+            "lines": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["greet", "kill", "multi", "win", "loss"],
+              "properties": {
+                "greet": { "$ref": "#/$defs/lineList" },
+                "kill": { "$ref": "#/$defs/lineList" },
+                "multi": { "$ref": "#/$defs/lineList" },
+                "win": { "$ref": "#/$defs/lineList" },
+                "loss": { "$ref": "#/$defs/lineList" },
+                "mvp": { "$ref": "#/$defs/lineList" }
+              }
+            }
+          }
+        },
+        "placement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["h", "v"],
+          "properties": {
+            "h": { "$ref": "#/$defs/rect" },
+            "v": { "$ref": "#/$defs/rect" }
+          }
+        },
+        "rotation": { "$ref": "#/$defs/rotation" },
+        "palette": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accent", "glow", "ink"],
+          "properties": {
+            "accent": { "type": "string", "pattern": "^--[a-z0-9-]{1,40}$" },
+            "glow": { "type": "string", "pattern": "^--[a-z0-9-]{1,40}$" },
+            "ink": { "type": "string", "pattern": "^--[a-z0-9-]{1,40}$" }
+          }
+        }
+      }
+    }
+  }
+}

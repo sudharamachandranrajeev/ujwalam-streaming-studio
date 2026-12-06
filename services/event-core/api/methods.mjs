@@ -134,6 +134,21 @@ export const METHODS = Object.freeze({
       return safe(sp.sitrep({ text: p.text, atMs: p.atMs }));
     },
   },
+  // Mascots voice: templated mascot reaction/greeting line spoken with the mascot's Speaker.bot voice alias
+  // (never raw viewer chat text). api token only (never remote or system).
+  'speech.mascot': {
+    roles: ['api'],
+    schema: {
+      text: { type: 'string', required: true, max: 120, pattern: /^[A-Za-z0-9 _.,!?'-]{1,120}$/ },
+      voice: { type: 'string', max: 80, pattern: /^[A-Za-z0-9 _.-]{0,80}$/ },
+      atMs: { type: 'int', required: true, min: 0 },
+    },
+    run: (c, p) => {
+      const sp = c.speech?.();
+      if (!sp || typeof sp.mascot !== 'function') throw new RpcError(E.UNAVAILABLE, 'speech-unavailable');
+      return safe(sp.mascot({ text: p.text, voice: p.voice, atMs: p.atMs }));
+    },
+  },
   // Not a direct purge: a catalogue action 'chat.raw.purge' (class write, destructive verb, so chat can never reach
   // it). From the api token (the user's own surface) the gate runs it at once (D332); a rule / remote / system request
   // waits for an approval click through actions.confirm.

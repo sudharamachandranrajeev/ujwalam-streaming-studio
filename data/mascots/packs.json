@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "seed": 20261206,
+  "defaultId": "vein",
+  "rotation": {
+    "mode": "match",
+    "intervalMs": 300000
+  },
+  "packs": [
+    {
+      "id": "vein",
+      "name": "VEIN",
+      "mood": "marble knight",
+      "loops": {
+        "idle": "idle.webm",
+        "talk": "talk.webm",
+        "react": "react.webm",
+        "smirk": "smirk.webm"
+      },
+      "speakerbotVoice": "MascotVein",
+      "personality": {
+        "neverEchoViewerText": true,
+        "lines": {
+          "greet": [
+            "Welcome to the arena, {viewer}.",
+            "Stand tall, {viewer}. The match is on.",
+            "Good to see you in the ranks, {viewer}."
+          ],
+          "kill": [
+            "Clean strike. Target down.",
+            "Carved through without a scratch.",
+            "Another foe falls before the marble guard."
+          ],
+          "multi": [
+            "Unbroken chain! The battlefield yields.",
+            "Multi-kill! Precision in every strike.",
+            "They could not hold the line against that."
+          ],
+          "win": [
+            "Victory secured. Honour stands.",
+            "The match is ours. Well fought.",
+            "Stone does not bend. Victory!"
+          ],
+          "loss": [
+            "We fall only to rise sharper.",
+            "Dust off the armour. Next match is ours.",
+            "A setback, never defeat. Ready again."
+          ],
+          "mvp": [
+            "Most valuable on the field. Well earned.",
+            "Top of the board. The crown fits."
+          ]
+        }
+      },
+      "placement": {
+        "h": { "x": 0.78, "y": 0.64, "width": 0.2, "height": 0.34 },
+        "v": { "x": 0.68, "y": 0.74, "width": 0.3, "height": 0.22 }
+      },
+      "rotation": {
+        "mode": "match",
+        "intervalMs": 300000
+      },
+      "palette": {
+        "accent": "--hud-cyan",
+        "glow": "--flare",
+        "ink": "--ink"
+      }
+    },
+    {
+      "id": "ashfang",
+      "name": "ASHFANG",
+      "mood": "fire-wolf ranger",
+      "loops": {
+        "idle": "idle.webm",
+        "talk": "talk.webm",
+        "react": "react.webm",
+        "smirk": "smirk.webm"
+      },
+      "speakerbotVoice": "MascotAshfang",
+      "personality": {
+        "neverEchoViewerText": true,
+        "lines": {
+          "greet": [
+            "Hey {viewer}, welcome to the pack!",
+            "Glad you jumped in, {viewer}. Let us hunt!",
+            "{viewer} is here! Time to turn up the heat."
+          ],
+          "kill": [
+            "Tagged and toasted!",
+            "Sharp shot! Right through the smoke.",
+            "Got one! Keep the pressure burning."
+          ],
+          "multi": [
+            "Wild multi-kill! The whole pack is howling!",
+            "Blazing streak! Nobody escapes the trail.",
+            "That was pure fire! Keep rolling!"
+          ],
+          "win": [
+            "Hunt complete! Victory is ours!",
+            "We ran the whole lobby! What a win!",
+            "Pack takes the crown! Let us go!"
+          ],
+          "loss": [
+            "Shrug off the embers. We run it back!",
+            "Close hunt. Next round we bite harder.",
+            "Not our round, but the fire is still lit."
+          ],
+          "mvp": [
+            "Alpha of the match! MVP locked in!",
+            "Top hunter on the board! Huge game!"
+          ]
+        }
+      },
+      "placement": {
+        "h": { "x": 0.78, "y": 0.64, "width": 0.2, "height": 0.34 },
+        "v": { "x": 0.68, "y": 0.74, "width": 0.3, "height": 0.22 }
+      },
+      "rotation": {
+        "mode": "match",
+        "intervalMs": 300000
+      },
+      "palette": {
+        "accent": "--ember",
+        "glow": "--flare",
+        "ink": "--ink"
+      }
+    },
+    {
+      "id": "jadeward",
+      "name": "JADEWARD",
+      "mood": "jade warden",
+      "loops": {
+        "idle": "idle.webm",
+        "talk": "talk.webm",
+        "react": "react.webm",
+        "smirk": "smirk.webm"
+      },
+      "speakerbotVoice": "MascotJadeward",
+      "personality": {
+        "neverEchoViewerText": true,
+        "lines": {
+          "greet": [
+            "Greetings, {viewer}. Enjoy the watch.",
+            "Welcome in, {viewer}. Stay sharp.",
+            "Good timing, {viewer}. Watch this."
+          ],
+          "kill": [
+            "Calm aim. Clean finish.",
+            "One less threat on the board.",
+            "Calculated and closed."
+          ],
+          "multi": [
+            "Textbook multi-kill. Total control.",
+            "Flawless sweep! Every angle covered.",
+            "Balance and speed. What a sequence!"
+          ],
+          "win": [
+            "Match closed in style. Victory.",
+            "Discipline wins the day.",
+            "Clean victory. Onward to the next."
+          ],
+          "loss": [
+            "Lesson noted. Adjust and strike back.",
+            "Steady breath. The next match turns.",
+            "We learn fast. Ready for the rematch."
+          ],
+          "mvp": [
+            "MVP honours. Complete command of the match.",
+            "Unmatched poise. Top player of the round."
+          ]
+        }
+      },
+      "placement": {
+        "h": { "x": 0.78, "y": 0.64, "width": 0.2, "height": 0.34 },
+        "v": { "x": 0.68, "y": 0.74, "width": 0.3, "height": 0.22 }
+      },
+      "rotation": {
+        "mode": "match",
+        "intervalMs": 300000
+      },
+      "palette": {
+        "accent": "--hud-cyan",
+        "glow": "--bus-yellow",
+        "ink": "--ink"
+      }
+    }
+  ]
+}

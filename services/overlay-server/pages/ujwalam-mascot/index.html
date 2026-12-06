@@ -1,0 +1,163 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Stream Mascots overlay (2026-12-06).
+     Polls /_ujwalam/mascots.json?canvas=h|v for the active mascot, local .webm loop URLs, and speech bubble.
+     Plays local .webm loops when present in <dataDir>/mascots/<id>/; renders a clean vector/CSS badge when absent.
+     Plain <script>, safe DOM (textContent/createElement only), CSS tokens only, no CDN, entrances < 600 ms, exits < 400 ms. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ujwalam Mascot</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  :root {
+    --mc-accent: var(--hud-cyan);
+    --mc-glow: var(--flare);
+    --mc-ink: var(--ink);
+    --mc-bg: var(--glass);
+    --mc-shadow: var(--ink-shadow);
+    --mc-enter: 360ms;
+    --mc-exit: 260ms;
+  }
+  .mc-root {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    font-family: var(--font-body);
+    color: var(--mc-ink);
+  }
+  .mc-stage {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 1.2vh;
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+    transition: opacity var(--mc-enter) ease-out, transform var(--mc-enter) cubic-bezier(.16, 1, .3, 1);
+    will-change: opacity, transform;
+  }
+  .mc-stage.is-on {
+    opacity: 1;
+    transform: none;
+  }
+  .mc-stage.is-leaving {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+    transition-duration: var(--mc-exit);
+    transition-timing-function: ease-in;
+  }
+  .mc-bubble {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 1.1vh 1.4vh;
+    background: var(--mc-bg);
+    border: 2px solid var(--mc-accent);
+    border-radius: 1.2vh;
+    box-shadow: 0 0.8vh 2.2vh var(--mc-shadow);
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity var(--mc-enter) ease-out, transform var(--mc-enter) cubic-bezier(.16, 1, .3, 1);
+    will-change: opacity, transform;
+  }
+  .mc-bubble.is-on {
+    opacity: 1;
+    transform: none;
+  }
+  .mc-bubble.is-leaving {
+    opacity: 0;
+    transform: translateY(6px);
+    transition-duration: var(--mc-exit);
+    transition-timing-function: ease-in;
+  }
+  .mc-viewer {
+    display: inline-block;
+    font-family: var(--font-display);
+    font-size: 1.5vh;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--mc-accent);
+    margin-bottom: 0.35vh;
+  }
+  .mc-line {
+    font-size: 1.9vh;
+    line-height: 1.25;
+    color: var(--mc-ink);
+    text-shadow: var(--text-outline);
+    overflow-wrap: anywhere;
+  }
+  .mc-figure {
+    position: relative;
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .mc-video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: none;
+  }
+  .mc-video.is-live {
+    display: block;
+  }
+  .mc-badge {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 1.6vh 1.8vh;
+    background: var(--mc-bg);
+    border: 2px solid var(--mc-accent);
+    border-radius: 1.6vh;
+    box-shadow: 0 1vh 2.6vh var(--mc-shadow);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.7vh;
+    text-align: center;
+  }
+  .mc-badge.is-hidden {
+    display: none;
+  }
+  .mc-emblem {
+    width: 7.2vh;
+    height: 7.2vh;
+    color: var(--mc-accent);
+  }
+  .mc-name {
+    font-family: var(--font-display);
+    font-size: 2.6vh;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--mc-ink);
+    line-height: 1.1;
+  }
+  .mc-mood {
+    font-size: 1.45vh;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--mc-glow);
+  }
+  .mc-pill {
+    font-family: var(--font-display);
+    font-size: 1.25vh;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding: 0.25vh 0.9vh;
+    border-radius: 999px;
+    border: 1px solid var(--mc-accent);
+    color: var(--mc-accent);
+  }
+</style>
+</head>
+<body>
+<div class="mc-root" id="mc-root" aria-live="polite"></div>
+<script src="mascot.js"></script>
+</body>
+</html>

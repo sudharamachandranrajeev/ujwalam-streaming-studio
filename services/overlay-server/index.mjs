@@ -16,18 +16,20 @@ import { createLiveFx, loadLiveFx } from './livefx.mjs';
 import { createEffectGuards, loadFlashMeasurements, loadGuardConfig, validateBrake } from './guards.mjs';
 import { createStaticServer } from './static.mjs';
 import { createMission, loadMissionTheme, missionCentre } from './mission.mjs';
+import { createMascotDirector } from './mascots.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
-export { createRemoteBus, createSitrepSpeaker, readLiveState, rpcCall } from './event-source.mjs';
+export { createRemoteBus, createSitrepSpeaker, createMascotSpeaker, readLiveState, rpcCall } from './event-source.mjs';
 export { createEffectGuards, createPool, loadFlashMeasurements, loadGuardConfig, mulberry32, saveFlashMeasurement, validateFlashMeasurements, validateGuardConfig, validateBrake, BRAKE_DEFAULT } from './guards.mjs';
 export { createCamPopRule, TRIGGER_KINDS } from './campop-rule.mjs';
 export { createMission, loadMissionTheme, MANUAL_EFFECTS, MISSION_EFFECTS, ALL_MISSION_FLAGS } from './mission.mjs';
 export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_PATH, LIVEFX_KEYS } from './livefx.mjs';
 export { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUND_EXTS, KILL_SOUND_GROUPS, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, isSafeSoundName, listKillSounds, resolveKillSoundFile } from './kill-sounds.mjs';
+export { createMascotDirector, loadMascotPacks, validateMascotPacks, filterViewerName, prepareSpeechText, resolveMascotMediaFile, scanMascotLoops, readMascotPrefs, writeMascotPrefs, MASCOTS_FLAG, MASCOT_MEDIA_PATH, MASCOTS_JSON_PATH, MASCOT_STATES, ROTATION_MODES, DEFAULT_PACKS_FILE } from './mascots.mjs';
 
 /** D495 review: a Mission page counts as drawing for this long after its last mission.json read (it reads every 1 s). */
 export const MISSION_PAGE_MS = 5000;
@@ -278,6 +280,20 @@ export function createOverlayServer(opts) {
       }
     } catch (e) { mission = null; opts.log?.(`mission theme off: ${e?.message ?? e}`); }
   }
+  let mascots = null;
+  if (opts.mascots !== false) {
+    try {
+      mascots = createMascotDirector({
+        ...(typeof opts.mascots === 'object' ? opts.mascots : {}),
+        dataDir: opts.mascots?.dataDir ?? opts.dataDir,
+        flags: opts.flags,
+        guards,
+        speak: typeof opts.speakMascot === 'function' ? opts.speakMascot : opts.mascots?.speak,
+        now: opts.now,
+        log: opts.log,
+      });
+    } catch (e) { mascots = null; opts.log?.(`mascots off: ${e?.message ?? e}`); }
+  }
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
@@ -285,7 +301,7 @@ export function createOverlayServer(opts) {
   // opts.liveSince: when the stream went live, if it already was at start (ms or null); keeps uptime over a restart
   const elementEvents = createElementEvents({ now: opts.now, liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() : opts.liveSince ?? null });
   const onAlert = (e) => { const t = elementEvents.onEvent(e); if (t) elementScheduler.trigger(t); };
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, livefxReplay: (token) => liveFx?.replayFile(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
@@ -293,6 +309,7 @@ export function createOverlayServer(opts) {
   let detachAlerts = null;
   let detachMission = null;
   let detachLiveFx = null;
+  let detachMascots = null;
   return {
     bridge,
     counters,
@@ -302,6 +319,7 @@ export function createOverlayServer(opts) {
     rule,
     mission,
     liveFx,
+    mascots,
     /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */
     setCamPopInfo(m) {
       camPopInfo = parseCamPopInfo(m);
@@ -325,6 +343,7 @@ export function createOverlayServer(opts) {
       const d = bridge.publishGame(ev);
       if (d && mission) { try { mission.onGame(d); } catch (e) { opts.log?.(`mission: ${e?.message ?? e}`); } } // D495
       if (d && liveFx) { try { liveFx.onGame(d); } catch (e) { opts.log?.(`live-fx: game event (${e?.message ?? e})`); } } // D493
+      if (d && mascots) { try { mascots.onGame(d); } catch (e) { opts.log?.(`mascots: game event (${e?.message ?? e})`); } }
       return d;
     },
     /** D494: the stream brake (host overlay.brake, op "brake" on the child): the effect guards calm down at level 2
@@ -334,6 +353,7 @@ export function createOverlayServer(opts) {
       bridge.publishBrake(v.level);
       mission?.onBrake(v.level);
       liveFx?.onBrake(v.level); // D493: no hype meter frames at level 2
+      mascots?.onBrake(v.level);
       return v;
     },
     get staticPort() { return stat.port; },
@@ -355,6 +375,7 @@ export function createOverlayServer(opts) {
         } });
       }
       if (opts.bus && liveFx) detachLiveFx = opts.bus.subscribe({ name: 'live-fx', kinds: ['chat.', 'voice.', 'system.livestate'], handler: (e) => liveFx.onEvent(e) });
+      if (opts.bus && mascots) detachMascots = opts.bus.subscribe({ name: 'mascots', kinds: ['chat.message'], handler: (e) => { try { mascots.onChat(e); } catch (err) { opts.log?.(`mascots: ${err?.message ?? err}`); } } });
       if (opts.bus && rule) { detachRule = opts.bus.subscribe({ name: 'campop-rule', kinds: ['chat.'], handler: () => rule.onChat() }); rule.start(); }
       opts.bus?.start?.();
       return { staticPort: stat.port, feedPort: feed.port };
@@ -371,6 +392,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

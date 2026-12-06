@@ -268,6 +268,8 @@ export function createSpokenChat(opts) {
   // D500: when a SITREP line may still be playing (kept apart from busyUntil, the chat line's time, so turning spoken
   // chat off never cuts a radio line: that has its own switch; Mute cuts both)
   let srBusyUntil = 0;
+  // Mascots voice: kept apart from chat's busyUntil too; Mute and Skip cut it
+  let mcBusyUntil = 0;
   const rid = () => `ujw-spoken-${++seq}`;
   // status: the chat readers (one Streamer.bot connection for YouTube, Twitch and Kick), messages heard per platform
   // (counts only), Speaker.bot reachability, and a pending Test spoken chat click
@@ -285,18 +287,19 @@ export function createSpokenChat(opts) {
       // while one of our messages may still be playing (review 2026-11-28; UNVERIFIED what Speaker.bot cuts).
       // D500: Mute also cuts a SITREP line; plain "off" only a chat line
       const muting = next.muted === true;
-      if (now() < busyUntil || (muting && now() < srBusyUntil)) {
+      if (now() < busyUntil || (muting && (now() < srBusyUntil || now() < mcBusyUntil))) {
         link.send({ id: rid(), request: 'Clear' });
         link.send({ id: rid(), request: 'Stop' });
       }
       busyUntil = 0;
-      if (muting) srBusyUntil = 0;
+      if (muting) { srBusyUntil = 0; mcBusyUntil = 0; }
       log(`[spoken-chat] ${next.enabled === true ? 'muted' : 'off'}`);
     } else if (!active && want) log('[spoken-chat] on');
-    else if (!active && next.muted === true && s.muted !== true && now() < srBusyUntil) { // D500: a SITREP line read with chat off
+    else if (!active && next.muted === true && s.muted !== true && (now() < srBusyUntil || now() < mcBusyUntil)) { // D500: a SITREP or mascot line read with chat off
       link.send({ id: rid(), request: 'Clear' });
       link.send({ id: rid(), request: 'Stop' });
       srBusyUntil = 0;
+      mcBusyUntil = 0;
     }
     active = want;
     if ((next.skipSeq ?? 0) !== lastSkip) { lastSkip = next.skipSeq ?? 0; skip(); }
@@ -306,8 +309,8 @@ export function createSpokenChat(opts) {
 
   /** Skip: Stop only while our message's estimated time has not passed (Stop would cut whatever Speaker.bot says). */
   function skip() {
-    if (now() < Math.max(busyUntil, srBusyUntil) && link.send({ id: rid(), request: 'Stop' })) st.skipped++;
-    busyUntil = 0; srBusyUntil = 0;
+    if (now() < Math.max(busyUntil, srBusyUntil, mcBusyUntil) && link.send({ id: rid(), request: 'Stop' })) st.skipped++;
+    busyUntil = 0; srBusyUntil = 0; mcBusyUntil = 0;
   }
 
   function onChat(ev) {
@@ -367,7 +370,7 @@ export function createSpokenChat(opts) {
     if (!link.isOpen()) return 'waiting'; // the tick sends it once the link is open, unless it goes stale first
     // one of our chat lines may still be playing: Speaker.bot would queue the radio line behind it and read it late,
     // so it waits here (the tick sends it when the chat line ends, or the stale check drops it)
-    if (now() < busyUntil || now() < srBusyUntil) return 'busy';
+    if (now() < busyUntil || now() < srBusyUntil || now() < mcBusyUntil) return 'busy';
     const msg = srPending.text;
     srPending = null;
     if (link.send(speakRequest(rid(), msg, s.sitrepVoice))) {
@@ -399,12 +402,59 @@ export function createSpokenChat(opts) {
     return { ok: r === 'sent' || r === 'waiting' || r === 'busy', reason: r };
   }
 
+  // ---- Mascots voice (speech.mascot) ----
+  // Templated mascot lines (never raw viewer chat text) read with the mascot's Speaker.bot voice alias through this
+  // same link. Respects muted, minGapMs, busyUntil / srBusyUntil / mcBusyUntil, stale drop, and badWordFilter: true.
+  const mc = { asked: 0, spoken: 0, muted: 0, stale: 0, rate: 0, replaced: 0, notSent: 0 };
+  let mcPending = null; // { text, voice, atMs }
+  let mcLastAt = -Infinity;
+  const mcCfg = () => ({ minGapMs: s.mascot?.minGapMs ?? 15_000, staleMs: s.mascot?.staleMs ?? 5_000, maxChars: s.mascot?.maxChars ?? 120 });
+  function mascotSend() {
+    if (!mcPending) return 'none';
+    const c = mcCfg();
+    if (s.muted === true) { mcPending = null; mc.muted++; return 'muted'; }
+    if (now() - mcPending.atMs > c.staleMs) { mcPending = null; mc.stale++; return 'stale'; }
+    if (!link.isOpen()) return 'waiting';
+    if (now() < busyUntil || now() < srBusyUntil || now() < mcBusyUntil) return 'busy';
+    const { text: msg, voice } = mcPending;
+    mcPending = null;
+    if (link.send(speakRequest(rid(), msg, voice || s.voice))) {
+      mc.spoken++; mcLastAt = now();
+      const est = [...msg].length * (s.msPerChar ?? 70);
+      mcBusyUntil = now() + Math.min(s.maxSpeakMs ?? 15000, Math.max(s.minSpeakMs ?? 1200, est));
+      keepLinkUntil = Math.max(keepLinkUntil, mcBusyUntil + 2_000);
+      return 'sent';
+    }
+    mc.notSent++;
+    return 'not-sent';
+  }
+  function mascot(p) {
+    if (stopped) return { ok: false, reason: 'stopped' };
+    try { apply(readSettings()); } catch { /* keep the last settings */ }
+    const c = mcCfg();
+    const text = typeof p?.text === 'string' ? p.text.trim() : '';
+    const voice = typeof p?.voice === 'string' ? p.voice.trim() : '';
+    const atMs = Number.isFinite(p?.atMs) ? Math.min(p.atMs, now()) : now();
+    if (!text || [...text].length > c.maxChars || !/^[A-Za-z0-9 _.,!?'-]+$/.test(text)) return { ok: false, reason: 'bad-text' };
+    if (voice && (voice.length > 80 || !/^[A-Za-z0-9 _.-]+$/.test(voice))) return { ok: false, reason: 'bad-voice' };
+    mc.asked++;
+    if (s.muted === true) { mc.muted++; return { ok: false, reason: 'muted' }; }
+    if (now() - atMs > c.staleMs) { mc.stale++; return { ok: false, reason: 'stale' }; }
+    if (now() - mcLastAt < c.minGapMs) { mc.rate++; return { ok: false, reason: 'rate' }; }
+    if (mcPending) mc.replaced++;
+    mcPending = { text, voice, atMs };
+    if (!link.isOpen()) { keepLinkUntil = Math.max(keepLinkUntil, now() + c.staleMs + 2_000); link.want(true); }
+    const r = mascotSend();
+    return { ok: r === 'sent' || r === 'waiting' || r === 'busy', reason: r };
+  }
+
   function tick() {
     if (stopped) return;
     try { apply(readSettings()); } catch { /* a bad read keeps the last settings */ }
     try { sitrepSend(); } catch { /* never stops chat speech */ }
+    try { mascotSend(); } catch { /* never stops chat speech */ }
     const testing = now() < testUntil;
-    const want = active || testing || now() < keepLinkUntil || srPending !== null;
+    const want = active || testing || now() < keepLinkUntil || srPending !== null || mcPending !== null;
     if (want && !link.isOpen()) { if (wantedSince === null) wantedSince = now(); } else wantedSince = null;
     link.want(want);
     if (testing && link.isOpen()) {
@@ -413,7 +463,7 @@ export function createSpokenChat(opts) {
       if (link.send(speakRequest(rid(), TEST_SENTENCE, s.voice))) { st.tests = (st.tests ?? 0) + 1; log('[spoken-chat] test sentence sent to Speaker.bot'); }
     } else if (testUntil && !testing) { testUntil = 0; log('[spoken-chat] test sentence not sent: Speaker.bot not reachable'); }
     try { publishStatus(); } catch { /* never stops speech */ }
-    if (!active || !link.isOpen() || now() < busyUntil || now() < srBusyUntil) return;
+    if (!active || !link.isOpen() || now() < busyUntil || now() < srBusyUntil || now() < mcBusyUntil) return;
     const item = queue.next();
     if (!item) return;
     const msg = spokenText(item, s);
@@ -435,7 +485,8 @@ export function createSpokenChat(opts) {
     skip,
     status,
     sitrep, // D500: speech.sitrep
-    stats: () => ({ active, waiting: queue.size(), droppedOld: queue.dropped(), ...st, byReason: { ...st.byReason }, sitrep: { ...sr, pending: srPending !== null }, link: link.stats() }),
+    mascot, // Mascots: speech.mascot
+    stats: () => ({ active, waiting: queue.size(), droppedOld: queue.dropped(), ...st, byReason: { ...st.byReason }, sitrep: { ...sr, pending: srPending !== null }, mascot: { ...mc, pending: mcPending !== null }, link: link.stats() }),
     stop() {
       if (stopped) return;
       stopped = true;

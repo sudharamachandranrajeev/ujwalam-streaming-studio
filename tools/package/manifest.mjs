@@ -106,6 +106,7 @@ export const REPO_FILES = Object.freeze([
   'data/clip/themes/moods/romance-glow.json', 'data/music/moods/starting-soon.json', 'data/schemas/music-mood.schema.json',
   'data/actions/catalogue.json', 'data/actions/catalogue.schema.json',
   'data/effects/guards.json', 'data/effects/flash-measurements.json', 'data/effects/live-fx.json', // D493 live FX (services/overlay-server/livefx.mjs)
+  'data/mascots/packs.json', 'data/mascots/mascot-pack.schema.json', // Mascots product feature (services/overlay-server/mascots.mjs)
   'data/moderation/blocklist.json', 'data/moderation/blocklist.schema.json',
   'data/overlays/feed-scopes.json', 'data/overlays/mission-theme.json', 'data/overlays/mission-sitrep.json', // D495/D500 mission theme + SITREP
   'data/outputs/alpha-live.json', 'data/outputs/alpha-practice.json', 'data/outputs/guard/live-test-budget.json', 'data/outputs/guard/lag-pause.json', 'data/outputs/guard/stream-brake.json', // D494 (services/studio-ui/stream-brake.mjs)

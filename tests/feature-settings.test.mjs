@@ -39,7 +39,9 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   'mission-tone-cinematic', 'mission-tone-realistic', 'mission-tone-arcade', 'mission-palette-olive', 'mission-palette-nvg', 'mission-palette-blue',
   // D493 live game effects (Settings > Game effects)
   'live-fx', 'live-fx-takeover', 'live-fx-replay', 'live-fx-voice-word', 'live-fx-hype', 'live-fx-fountain', 'live-fx-arcs',
-  'live-fx-look-esports', 'live-fx-look-neon', 'live-fx-look-fire', 'live-fx-look-per-moment'];
+  'live-fx-look-esports', 'live-fx-look-neon', 'live-fx-look-fire', 'live-fx-look-per-moment',
+  // Stream mascots (Settings > Game effects)
+  'mascots'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

@@ -133,6 +133,24 @@ export function createSitrepSpeaker({ url, token, call = rpcCall }) {
 }
 
 /**
+ * Mascots voice: speak({ text, voice, atMs }) asks the event core (speech.mascot) to read a templated mascot line
+ * through its Speaker.bot link using the mascot's configured voice alias. -> promise of { ok, reason }.
+ */
+export function createMascotSpeaker({ url, token, call = rpcCall }) {
+  let busy = false;
+  return async function speakMascot({ text, voice, atMs }) {
+    if (busy) return { ok: false, reason: 'busy' };
+    busy = true;
+    try {
+      const params = { text, atMs };
+      if (typeof voice === 'string' && voice.trim()) params.voice = voice.trim();
+      const r = await call({ url, token, method: 'speech.mascot', params });
+      return r && typeof r === 'object' ? { ok: r.ok === true, reason: typeof r.reason === 'string' ? r.reason.slice(0, 32) : undefined } : { ok: false, reason: 'no-answer' };
+    } finally { busy = false; }
+  };
+}
+
+/**
  * Element uptime after an overlay restart (D463): the event core's current live state, read once with core.status
  * (read only) at <events origin>/rpc. The core keeps no "live since" time, so a stream that is live now counts from
  * this read (the restart), never a guessed earlier time. -> 'live' | 'offline' | 'unknown' | null (no answer).

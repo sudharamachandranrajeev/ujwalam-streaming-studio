@@ -45,7 +45,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { resolveDataDir } from '../../../services/event-core/config.mjs';
 import { createFlags } from '../../../services/flags/index.mjs';
-import { DEFAULT_FLASH_MEASUREMENTS_FILE, DEFAULT_GUARDS_FILE, createOverlayServer, createRemoteBus, createSitrepSpeaker, readLiveState, validateFlashMeasurements, validateGuardConfig } from '../../../services/overlay-server/index.mjs';
+import { DEFAULT_FLASH_MEASUREMENTS_FILE, DEFAULT_GUARDS_FILE, createMascotSpeaker, createOverlayServer, createRemoteBus, createSitrepSpeaker, readLiveState, validateFlashMeasurements, validateGuardConfig } from '../../../services/overlay-server/index.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../../../services/common/data-reload.mjs';
 import { writeTaskFile } from '../../../services/studio-ui/tasks.mjs';
 import { IMAGES_DIR, createInstanceStore, listImages, readProfileHandles } from '../../../services/elements/index.mjs';
@@ -100,7 +100,8 @@ const onCamPop = (m) => out({ type: 'campop', phase: m.phase, source: String(m.s
 // D500 SITREP voice: the line goes to the event core (speech.sitrep), which reads it through its one Speaker.bot link
 // (Mute, rate limit and stale drop are applied there). No events URL: no voice (the screen line still shows).
 const speak = eventsUrl ? createSitrepSpeaker({ url: eventsUrl, token }) : undefined;
-const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveFx: Boolean(flags), dataDir: dataDir ?? undefined, replayDir: replayDirArg || undefined, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop, speak });
+const speakMascot = eventsUrl ? createMascotSpeaker({ url: eventsUrl, token }) : undefined;
+const server = createOverlayServer({ root: path.resolve(root), bus, staticPort: port, feedPort, guards: true, log: warn, flags, elements, liveFx: Boolean(flags), dataDir: dataDir ?? undefined, replayDir: replayDirArg || undefined, liveSince: liveAtStart === 'live' ? Date.now() : null, onCamPop, speak, speakMascot });
 const ports = await server.start();
 if (ports.feedPort === STREAMERBOT_PORT || ports.staticPort === STREAMERBOT_PORT) { warn('bound to 8093; stopping'); await server.stop(); process.exit(70); }
 // envKeys: the NAMES of the variables this process got (never values), so the host can show that no token came in.
