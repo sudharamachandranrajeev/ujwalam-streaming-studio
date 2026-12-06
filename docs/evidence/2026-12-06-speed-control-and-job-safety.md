@@ -16,11 +16,11 @@ wording. See "Not done".
 | 2 | A function rebinding a module import alias (`import datetime` inside a function of a file that imports the `datetime` class) | no lint rule | `tools/py-shadow-check.py` in `npm run lint` (7e470368) | `tests/py/test_py_shadow_check.py`, `tests/lint.test.mjs` |
 | 3 | The live montage test was red: "montage W01: not made: shares 100 % of its footage with another video" | the fixture was one 12 s recording the short used whole, so the D466 footage rule (correctly) refused the reel; the summary also counted planned reels as made | 40 s recording, separate 12 s save; summary counts videos made per kind and the ones the footage rule refused | `tests/py/test_clip_live_montage.py` (red then green, below) |
 | 4 | An argparse error showed "Something went wrong; see the log" | the exit handler had one generic note | `failureNote`: exit 2 = "The clip maker could not read this job's settings. This is a bug in Ujwalam; the details are in the log."; other failures name the last error line | `tests/record-clips.test.mjs` "failureNote" |
-| 5 | The same failure could repeat every start (resume, carry-over) | no memory of how a job failed | fingerprint (exit code + last error line + clip maker version) in `clips/failures.json`; an automatic restart with the same fingerprint is not run and says so; "Make clips again" and a new version run it | `tests/record-clips.test.mjs` "failure fingerprint" |
+| 5 | The same failure could repeat every start (resume, carry-over) | no memory of how a job failed | fingerprint (exit code + last error line + clip maker version) in `clips/failures.json`; an automatic restart is not run only after the same deterministic failure twice (review 5, below); "Make clips again" and a new version run it | `tests/record-clips.test.mjs` "failure fingerprint" |
 | 6 | Unfinished jobs waited for a click after a restart | `DEFAULT_NEXT_START` was `notify` | default `run`; `notify` only when the user chose it for that job (`nextStartChosen`); the live hold stays | `tests/record-clips.test.mjs` restart tests, `tests/task-manager-jobs.test.mjs` next-start |
 | 7 | A game pack check task was made that could never pass (no labelled streams) | queued after every job without its precondition | `packCheckWanted`: at least 3 streams with confirmed review answers and labels changed since the last check (`clips/pack-check.json`); else one log line, no task; a carried-over impossible check is dropped | `tests/record-clips.test.mjs` "pack check" (none / logged once / carried-over dropped / same labels not requeued) |
 | 8 | Log said "making clips from" for every job | one fixed verb | `jobAction(job)`: "making the long highlights video from", "making the BeatDrop montage from", ... | `tests/record-clips.test.mjs` "jobAction" |
-| 9 | A task row stayed "running" after its process was gone (crash, kill, closed studio) | rows had no owner | rows carry `owner {pid, startMs}`; `reconcileTask` ends a running or waiting row whose owner is gone or silent past 2 min; the launcher rewrites last-session rows no queue holds | `tests/task-manager-jobs.test.mjs` "stale" (unit + list() + launcher orphan) |
+| 9 | A task row stayed "running" after its process was gone (crash, kill, closed studio) | rows had no owner | rows carry `owner {pid, startMs}` (the process start); `reconcileTask` ends a running or waiting row whose owner process is gone or whose pid now belongs to a later process (review 4: row age alone never ends a row); the launcher rewrites last-session rows no queue holds | `tests/task-manager-jobs.test.mjs` "stale" (unit + list() + launcher orphan) |
 | 10 | Steps with no progress: the moment finder, the BeatDrop montage, one kill-montage reel, each long-video part, publish ("how much is left is not known") | no progress lines in those steps | moment finder: frames then seconds of sound (`moments.Progress`, every 10 s or 2 %); reels, BeatDrop and long parts: seconds made from ffmpeg `-progress` (`clip_common.run_tool(progress=...)`); long: parts of all (was total 0); publish: files of all. Before the first line: "<step> (getting ready)" | `tests/py/test_moments.py` (2 new), `tests/py/test_render_watch.py` `FfmpegProgressTests` (a real 5 s lavfi encode reports seconds up to 5), `tests/record-clips.test.mjs` "in-reel seconds", stage words |
 | 11 | The CPU-encoder retry and the repeated-frames fallback were silent | only an stderr line in the log | `clip_common.warn_line` -> `ujwalam-warn {code, reason}`; the task shows "Made with the slower backup method: <reason>" while running and on the finished row | `tests/py/test_render_watch.py` "never silent", `tests/record-clips.test.mjs` "backup method" |
 | 12 | A truly stuck step (e.g. a hung GPU encoder) sat for hours | the stall warning only showed text | watchdog (below) | `tests/record-clips.test.mjs` "D502 watchdog" (2 tests) |
@@ -31,11 +31,43 @@ wording. See "Not done".
 queue checks the running job: a measured step silent for `max(floorMs, gapFactor x slowest gap)` is ended. The slowest
 gap between two progress lines of one step is kept per `<job type>:<step>` in `<dataDir>/clips/progress-gaps.json`.
 Holds (live, Paused, full-screen game, presentation, battery), a pause or stop in flight and unmeasured steps are
-never stalls. First stall: the job runs again on the safe path (`--encoder libopenh264`, at most 2 threads,
-`UJWALAM_SAFE_PATH=1` so `frame_reader` skips the GPU decoder and `_render_job` uses the CPU encoder at once); the task
+never stalls. First stall: the job runs again on the safe path: the same argv (so the resume keys still match the finished rows),
+plus `UJWALAM_SAFE_PATH=1`, so `frame_reader` skips the GPU decoder and `_render_job` uses the CPU encoder at once
+(review 1); the task
 shows "Recovered: No progress for N min while <step>; started again the safe way ...". Second stall: the job ends,
 "Stopped: no progress for N min while <step>, also on the safe path. Finished clips are kept.", and its fingerprint is
 recorded. Files are never removed by the watchdog.
+
+## Review fixes (independent review, verdict "merge with fixes")
+
+Each fix has a test that fails on the commit before the review fixes (64e7bdea) and passes now. Red runs: the new test
+files were copied into a temporary detached worktree at 64e7bdea (since removed). Where a test file could not load
+there (missing exports), the missing names were stubbed in that scratch copy only, so each test failed on its own
+assertion.
+
+| # | Review item | Fix | Commit | Test (red at 64e7bdea, green now) |
+|---|---|---|---|---|
+| 1 | HIGH: the safe-path retry rewrote `--encoder`/`--threads`; the resume keys name the encoder, so the retry re-rendered everything and re-ran the moment finder | argv unchanged; `UJWALAM_SAFE_PATH=1` alone switches to the processor; `cmd_detect` keeps a finished detector pass of the same key (`passKey` in `detector-pass.json`, hits file present, no checkpoint) | 28fa6e30 | `clip-argv-contract` "review 12" (argv equal with `safePath`), `test_render_watch` `DetectKeptTests` |
+| 2 | HIGH: laptop sleep counted as silence | a jump of more than 30 s between status ticks restarts the silence count, skips the gap across it, resets a pending pause clock; per-run gaps merged into `progress-gaps.json`, newest 10 runs per key | 28fa6e30 | `record-clips` "review 2" (fake clock jump; decay) |
+| 3 | MED: steps silent for over 10 min (smooth slow motion spans, music, loudness pre-pass, teaching notes) | `run_tool` heartbeat: every 60 s repeats the step's last progress line with what runs and the minutes so far ("Smoothing slow motion: span 2 of 3, 4 min so far"); only while the child is alive, not suspended, and its processor time rose (job accounting on Windows, `/proc` elsewhere); the first look only sets the base; `with doing(...)` names the work | db5ab474 | `test_render_watch` `HeartbeatTests` (busy child beats, idle child never beats, nothing before any progress) |
+| 4 | MED: rows ended "closed or crashed" when the host did not answer for 2 min | row age rule removed; stale = owner pid gone, or the pid is this process started at another time (`SELF_OWNER` from `performance.timeOrigin`). The launcher timer the review suggested is not needed once age is not a rule | 60c37f68 | `task-manager-jobs` "review 4" (host silent 5 min, row keeps Stop) and the updated stale unit test |
+| 5 | MED: fingerprints | blocks only a deterministic failure (argparse, a Python exception other than `ClipError`) seen twice the same way (exit code, error line, version); transient ones (heavy-job lock busy, disk full, out of memory, CUDA/NVENC/driver reset) never block; a user start clears the record; `userStarted` kept in status.json; a job with 3 starts and no finish waits for Resume with "Held: it started 3 times and Ujwalam closed or crashed each time before it finished. Press Resume to try again."; a clean close is not counted | 9650b3e2 | `record-clips` "failure fingerprint" (A: a restart after a user retry runs), "review 5 B" (transient), "started 3 times" |
+| 6 | MED: no stall while a pause was pending | a pause that meets no safe point within the stall limit ends the job and parks it as paused | 28fa6e30 | `task-manager-jobs` "review 6" |
+| 7 | LOW: stall mark kept; exit 0 after a stall kill | `stallKill` deleted on every exit; exit 0 counts as done | 28fa6e30 | `record-clips` "review 7" |
+| 8 | LOW: BeatDrop render step inherited the safe path | `safePath`, `recovered`, `stallKill` stripped when chaining | 28fa6e30 | `task-manager-jobs` "review 8" |
+| 9 | LOW/MED: publish copy not atomic, list written at the end | copy to `<name>.part` then `os.replace` (hard links are atomic already); `published.json` written after each file; a retry reuses the name of an unlisted file with the same bytes (size and first/last MiB) | 4d11a13c | `test_clip_output_layout` `PublishCutShortTests` |
+| 10 | LOW: migration turned a saved `ask` into `run` | a saved `ask` is kept; only the old default `notify` (or unknown) becomes `run` | 9650b3e2 | `record-clips` "review 10" |
+| 11 | LOW: `ujw-progress-*` temp files left by killed runs | made in the job's work folder when there is one; `sweep_progress_files` removes ones older than 1 h from the temp folder at clipper start; no file left when the child cannot start | 5e86a32c | `test_render_watch` `ProgressFileTests` |
+| 12 | LOW: argv contract without the safe path | `safePath: true` variants for every job type; argv must be equal | 28fa6e30 | `clip-argv-contract` "review 12" |
+
+Red results at 64e7bdea: `record-clips` 7 fail (watchdog, review 2, review 7, fingerprint, 5 B, 3 starts, review 10);
+`task-manager-jobs` + `clip-argv-contract` 5 fail (review 12, stale unit, review 6, review 8, review 4);
+`test_render_watch` 6 fail/error (`DetectKeptTests`, 3 `HeartbeatTests`, 2 `ProgressFileTests`). For 9:
+`PublishCutShortTests` failed on the commit before 4d11a13c (1 failure, 1 error).
+
+Skipped: keeping the laptop awake during a clip job (review 2, "if cheap via the existing host path"). No existing
+`SetThreadExecutionState` path was found in the repo (host or services), so it was not added; the sleep fix makes sleep
+harmless to the watchdog instead.
 
 ## Places a job could sit with no process, progress or reason (item 7)
 
@@ -57,10 +89,10 @@ with `TMP`/`TEMP` under `C:\AI\Claude\_data\Ujwalam\scratch\tmp`.
 
 | Command | Result |
 |---|---|
-| `node --test tests/record-clips.test.mjs tests/task-manager-jobs.test.mjs tests/clips-again.test.mjs` | 96 pass, 0 fail |
+| `node --test tests/record-clips.test.mjs tests/task-manager-jobs.test.mjs tests/clips-again.test.mjs tests/clip-argv-contract.test.mjs` | 107 pass, 0 fail (after the review fixes) |
 | `node tools/lint.mjs` | 0 findings (one `user-path` hit in a new test fixture fixed, not allowed) |
 | `test_clip_live_montage.py` | Ran 6 tests in 1597.9 s, OK |
-| `test_render_watch.py` (incl. the real lavfi ffmpeg progress encode) | Ran 14, OK |
+| `test_render_watch.py` (incl. the real lavfi ffmpeg progress encode) | Ran 21, OK |
 | `test_moments.py` | Ran 15, OK |
 | `test_long_theme.py` | Ran 6, OK (its fake `_render_job` now takes the new `progress` keyword) |
 | `test_clip_reel_style.py` | Ran 6, OK (same fake change) |
@@ -68,7 +100,8 @@ with `TMP`/`TEMP` under `C:\AI\Claude\_data\Ujwalam\scratch\tmp`.
 | `test_task_resume.py` | Ran 16, OK |
 | `test_beatdrop_publish.py` | Ran 8, OK |
 | `test_clip_frame_reader.py` | Ran 40, OK |
-| `test_clip_output_layout.py` | Ran 18, OK |
+| `test_clip_output_layout.py` | Ran 28, OK |
+| `test_clip_slowmo_smooth.py`, `test_music_gen.py`, `test_long_teaching.py`, `test_clip_loudness.py`, `test_countdown.py`, `test_montage_music.py` | Ran 20 / 22 (1 skipped) / 36 / 12 / 37 / 18, all OK |
 | `test_learning_mix.py` | Ran 9, OK |
 | `test_py_shadow_check.py` | Ran 5, OK |
 | `test_beatdrop.py` | Ran 69: 3 failures, all in `RenderedMontageTests` (beat timing: 43.8 % and 72.1 % within one frame, need 80 %; title still on at the drop). **Pre-existing**: the same 3 fail with the same numbers on the base commit 1156d649 (run in a temporary detached worktree, since removed). Not caused by this change; UNVERIFIED cause (the machine was loaded by the user's open studio). |

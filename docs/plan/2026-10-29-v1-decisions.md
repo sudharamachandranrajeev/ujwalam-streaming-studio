@@ -4956,3 +4956,11 @@ and never repeat the same failure in a loop.
 - Log lines name the job's own action ("making the long highlights video from", "making the BeatDrop montage from").
 - Not done in this round: the universal speed control (`clips.speed`, four levels, quality setting, "Do this next"),
   and the C++ task card wording (needs a studio build). Evidence: `docs/evidence/2026-12-06-speed-control-and-job-safety.md`.
+- **Review amendments (same day, independent review):** the safe path keeps the argv (the resume keys name the
+  encoder) and only sets `UJWALAM_SAFE_PATH=1`; a finished detector pass of the same key is kept. Sleep is not silence
+  (a tick jump over 30 s restarts the count); gaps keep the newest 10 runs. Children without progress send a heartbeat
+  only while their processor time rises. Stale rows: owner process gone (pid + start), never row age. Fingerprints
+  block only a deterministic failure seen twice the same way; transient ones never; a user start clears it; 3 starts
+  with no finish hold the job for Resume. A pause with no safe point is forced at the stall limit. Publish copies via
+  a part file and lists each video at once. A saved "ask" next start is kept. Keeping the laptop awake: not added (no
+  existing path).
