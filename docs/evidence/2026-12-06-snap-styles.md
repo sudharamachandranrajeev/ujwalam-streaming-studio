@@ -71,8 +71,9 @@ Settings says which one applies.
 
 Also run: `tests/posting-stories.test.mjs`, `tests/posting-auto-chain.test.mjs`,
 `tests/studio-ui-posting-instagram.test.mjs`, `tests/package-alpha.test.mjs`, `tests/lint.test.mjs`: pass.
-`node tools/lint.mjs`: 0 findings. `tests/studio-qml-socials.test.mjs` has a new test for the ticks and the note; it
-needs a studio build with the new QML (PENDING with the commit; the shell build runs in the commit hook).
+`node tools/lint.mjs`: 0 findings. `tests/studio-qml-socials.test.mjs` (headless probe on the studio built by the
+commit hook of 5c542b47): 5 tests, 5 pass, including the new one (the four ticks start on, unticking B is kept, the
+note says where snaps are made).
 
 `tests/package-alpha.test.mjs` also found `data/voice-callouts.json` (D489) missing from the package; added to
 `REPO_FILES`.
