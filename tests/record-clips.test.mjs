@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { cleanupPlan } from '../services/studio-ui/recording-cleanup.mjs';
 
@@ -707,7 +707,7 @@ test('tasks: stderr progress lines drive the task title and bar; exit makes it d
     s.spawned[0].c.emit('exit', 1);
     assert.equal(task().state, 'failed');
     assert.match(task().title, /did not finish/);
-    assert.match(readFileSync(path.join(s.dataDir, 'clips', 'run-practice-h-1.log'), 'utf8'), /warming up/, 'stderr still reaches the log');
+    assert.match(readFileSync(path.join(s.dataDir, 'clips', 'run-practice-h-1-clips.log'), 'utf8'), /warming up/, 'stderr still reaches the log (D503: the step\'s own log)');
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
@@ -1126,6 +1126,60 @@ test('D406: a long video alone reaches auto-post (countClips counts long/publish
     assert.equal(longs2.length, 2);
     assert.ok(longs2.some((t2) => t2.state === 'failed' && t2.note === 'Not made: the parts did not join'));
     assert.equal(runs.length, before, 'a failed long video posts nothing');
+    rc.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D503: one log per step (run-<session>-<step>.log); a step reads only its own start for the failure; a big log is rotated', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    const rc = makeLong(s);
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    const clipsDir = path.join(s.dataDir, 'clips');
+    const clipLog = path.join(clipsDir, 'run-practice-h-1-clips.log');
+    assert.ok(existsSync(clipLog), 'the clip job writes its own log');
+    assert.match(readFileSync(clipLog, 'utf8'), /^=== Ujwalam: making clips from practice-h-1, start 1 at /m, 'each start has a header line');
+    // the clip job's own crash text is in its log; it ends well anyway
+    writeFileSync(clipLog, "Traceback\nAttributeError: 'NoneType' object has no attribute 'get'\n", { flag: 'a' });
+    s.spawned[0].c.emit('exit', 0); await tick();
+    rc.feed(s.S('stopped'));
+    const long = s.spawned.find((x) => x.argv.includes('long'));
+    assert.ok(long, 'the long job runs');
+    const longLog = path.join(clipsDir, 'run-practice-h-1-long.log');
+    assert.ok(existsSync(longLog), 'the long video writes its own log, never the clip job\'s');
+    writeFileSync(longLog, 'usage: clipper long [-h] --out OUT\nclipper long: error: argument --threads: invalid choice: \'8\' (choose from \'1\', \'2\', \'3\', \'4\')\n', { flag: 'a' });
+    long.c.emit('exit', 2); await tick();
+    const fp = Object.values(readFailures(s.dataDir)).map((f) => f.fp.line);
+    assert.deepEqual(fp, ["clipper long: error: argument --threads: invalid choice: '8' (choose from '1', '2', '3', '4')"], 'the long step\'s own error line, not the clip job\'s');
+    assert.match(readFileSync(clipLog, 'utf8'), /AttributeError/, 'the clip job\'s log is untouched by the long step');
+    rc.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D503: runLogName and logSince: the step names; the tail after the last start header only', () => {
+  assert.equal(runLogName({ type: 'full', name: 'a-1' }), 'run-a-1-clips.log');
+  assert.equal(runLogName({ type: 'review', name: 'a-1' }), 'run-a-1-review.log');
+  assert.equal(runLogName({ type: 'long', name: 'a-1' }), 'run-a-1-long.log');
+  assert.equal(runLogName({ type: 'beatdrop', name: 'a-1' }), 'run-a-1-beatdrop-moments.log');
+  assert.equal(runLogName({ type: 'beatdrop', step: 'retake', name: 'a-1' }), 'run-a-1-beatdrop-retake.log');
+  assert.equal(runLogName({ type: 'train', name: 'pack-check-1' }), 'run-pack-check-1-check.log');
+  const text = '=== Ujwalam: x, start 1 at t ===\nValueError: old\n=== Ujwalam: x, start 2 at t ===\nok\n';
+  assert.equal(logSince(text), '=== Ujwalam: x, start 2 at t ===\nok\n');
+  assert.equal(logSince('no header\n'), 'no header\n');
+});
+
+test('D503: a step log over the size limit is rotated to .log.1 at the next start (one old copy kept)', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    const f = path.join(s.dataDir, 'clips', 'run-practice-h-1-clips.log');
+    writeFileSync(f, Buffer.alloc(LOG_ROTATE_BYTES + 1, 0x61));
+    const rc = make(s);
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    assert.ok(existsSync(`${f}.1`), 'the old log is kept once');
+    assert.ok(readFileSync(f, 'utf8').length < 1000, 'the new log starts small');
     rc.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

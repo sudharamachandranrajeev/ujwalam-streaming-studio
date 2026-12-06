@@ -344,7 +344,8 @@ export function packCheckWanted(dataDir, { readFile = readFileSync, list = readd
 // an automatic start (carried over, continued) of the same job with the same fingerprint is not made. The user's own
 // click (Make clips again: userStarted) always runs; a new clip maker version clears the match.
 export const FAILURES_FILE = 'failures.json';
-const ERROR_LINE = /^(?:[A-Za-z_][\w.]*(?:Error|Exception|Interrupt)\b.*|[\w.-]+\.py: error: .*|error: .*|clipper: error.*|ClipError.*)$/;
+// D503: argparse names the program as "clipper long" (a subcommand), as in the 2026-12-05 long video log
+const ERROR_LINE = /^(?:[A-Za-z_][\w.]*(?:Error|Exception|Interrupt)\b.*|[\w.-]+(?:\.py)?(?: [\w-]+)?: error: .*|error: .*|clipper: error.*|ClipError.*)$/;
 /** The last error line of a log text (a Python exception, an argparse error), or null. */
 export function lastErrorLine(text) {
   const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -397,6 +398,33 @@ export function recordFailure(dataDir, j, fp, note, atMs) {
   all[failureKey(j)] = { fp, note, atMs, repeat }; writeFailures(dataDir, all); return repeat;
 }
 export function clearFailure(dataDir, j) { const all = readFailures(dataDir); if (all[failureKey(j)]) { delete all[failureKey(j)]; writeFailures(dataDir, all); } }
+
+// ---- D503 one log per step (2026-12-06: every step of a session shared run-<session>.log, so a long video's error line
+// was mixed with the clip job's and BeatDrop's, and the failure fingerprint could read another step's error) ----
+/** The step part of a job's log name: clips (full), review, long, beatdrop-<moments|render|retake>, check (game pack). */
+export function stepOf(job) {
+  if (job?.type === 'long') return 'long';
+  if (job?.type === 'beatdrop') return `beatdrop-${job.step === 'render' || job.step === 'retake' ? job.step : 'moments'}`;
+  if (job?.type === 'train') return 'check';
+  if (job?.type === 'review') return 'review';
+  return 'clips';
+}
+/** <dataDir>/clips/run-<session>-<step>.log: each step of a session has its own file (storage.mjs "Old logs" clears them). */
+export const runLogName = (job) => `run-${job.name}-${stepOf(job)}.log`;
+/** A step log over this size is moved to <log>.1 (one old copy) when the step starts again. */
+export const LOG_ROTATE_BYTES = 8 * 1024 * 1024;
+const LOG_HEADER = '=== Ujwalam: ';
+/** The text after the last start header (the run that just ended); the whole text when it has none. */
+export function logSince(text) {
+  const t = String(text ?? '');
+  const i = t.lastIndexOf(`\n${LOG_HEADER}`);
+  return i >= 0 ? t.slice(i + 1) : t;
+}
+/** Rotates a big step log, then writes the start header. Never throws (the log is a convenience). */
+function startStepLog(file, job, atMs) {
+  try { if (statSync(file).size > LOG_ROTATE_BYTES) renameSync(file, `${file}.1`); } catch { /* no log yet, or it stays */ }
+  try { appendFileSync(file, `${LOG_HEADER}${jobAction(job)} ${job.name}, start ${job.starts ?? 1} at ${new Date(atMs).toISOString()} ===\n`); } catch { /* the child still logs */ }
+}
 
 /** D502: what a job does, in the launcher log (clips: <this> <name>). */
 export function jobAction(job) {
@@ -752,7 +780,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     current.stallKill = { ...s, mins };
     log(`clips: ${current.name}: no progress for ${mins} min in "${s.words.stageText ?? s.stage}" (limit ${Math.round(s.limitMs / 60_000)} min); ending it${current.safePath ? ' (second stall)' : ' and starting it again on the safe path'}`);
     killTreeFn(child);
-  };  const logTail = (f) => { try { const b = readFileSync(f); return b.subarray(Math.max(0, b.length - 16384)).toString('utf8'); } catch { return ''; } };
+  };
+  // D503: the end of this run's own log (after its start header), so an earlier start's error line is never read
+  const logTail = (f) => { try { const b = readFileSync(f); return logSince(b.subarray(Math.max(0, b.length - 16384)).toString('utf8')); } catch { return ''; } };
   // A run cut short by closing Ujwalam (or queued, or still to be answered) comes back at the next start.
   const stoppedAtClose = []; // stopped by the user just before the close: their tasks say so below
   const pendingAtStart = listTaskControls(dataDir).reqs; // in the order asked
@@ -1028,11 +1058,12 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       }).catch((e) => { launching = false; launchFailed(job, e); });
       return;
     }
-    const logFile = path.join(stateDir, `run-${job.name}.log`);
+    const logFile = path.join(stateDir, runLogName(job)); // D503: this step's own log
     let fd = null; let me = null;
     try {
       mkdirSync(spec.out, { recursive: true });
       mkdirSync(stateDir, { recursive: true });
+      startStepLog(logFile, { ...job, starts: (job.starts ?? 0) + 1 }, now());
       fd = openSync(logFile, 'a');
       current = job;
       // Codex round 2: the files' identity when the job starts reading them; the finish record needs the same files.
