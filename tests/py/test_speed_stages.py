@@ -25,6 +25,16 @@ def sig(idle=None, state=None, battery=None, pct=None):
 
 
 class StageDataTests(unittest.TestCase):
+    def test_every_stage_threads_parse_in_the_clipper(self):
+        """2026-12-06: the clipper allowed --threads 1-4 while Fast/Very fast/Full pass 6 and 8 (record-clips.mjs
+        speedThreads), so those jobs stopped at once. Every stage's threads must parse for each command the studio runs."""
+        import clipper  # noqa: PLC0415
+        p = clipper.build_parser()
+        for s in CFG["stages"]:
+            for cmd in (["run", "--detect"], ["live-review", "--saves", "x"], ["long"]):
+                a = p.parse_args([*cmd, "--out", "o", "--recording", "r.mkv", "--threads", str(s["threads"])])
+                self.assertEqual(a.threads, s["threads"], (s["id"], cmd[0]))
+
     def test_committed_stages(self):
         self.assertEqual([(s["id"], s["cpuPercent"]) for s in CFG["stages"]],
                          [("paused", 0), ("very-quiet", 10), ("quiet", 25), ("light", 40), ("balanced", 50),

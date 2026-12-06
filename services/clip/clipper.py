@@ -3,7 +3,7 @@
 (data/flags.json, off by default): every subcommand exits 3 while the flag is off in the data dir.
 
   detect      --recording FILE --out DIR [--game codm] [--detector-config F] [--profile F] [--layout F | --project F] [--fps F]
-              [--threads 1-4]
+              [--threads 1-64]
               -> DIR/detector-hits.jsonl + DIR/detector-pass.json: the game pack's detectors over the H recording
               (OCR venv; sample rate from data/clip/detector-pass.json; one heavy job at a time)
   candidates  --recording FILE [--markers FILE ...] [--chat-db event-core.db] [--hits FILE] [--record-start ISO]
@@ -99,6 +99,7 @@ import excitement as exc  # noqa: E402
 import clip_validate as val  # noqa: E402
 import game_pack  # noqa: E402
 import footage_ledger as fl  # noqa: E402
+import speed_stages as ss  # noqa: E402
 import learning_capture as lcap  # noqa: E402
 import learning_mix as lmix  # noqa: E402
 import match_gate as mg  # noqa: E402
@@ -3038,7 +3039,9 @@ def build_parser():
         sp.add_argument("--project", type=os.path.abspath,
                         help="Ujwalam project of a canvas recording: scan only its game layer's area (D235)")
         sp.add_argument("--fps", type=float)
-        sp.add_argument("--threads", type=int, default=4, choices=range(1, 5), metavar="1-4")
+        # the speed stage's threads (D462, speed_stages.MAX_THREADS); the job's CPU cap does the limiting
+        sp.add_argument("--threads", type=int, default=4, choices=range(1, ss.MAX_THREADS + 1),
+                        metavar=f"1-{ss.MAX_THREADS}")
 
     s = sub.add_parser("detect"); common(s); detect_args(s); s.set_defaults(fn=cmd_detect)
     s = sub.add_parser("candidates"); common(s); cand_args(s); s.set_defaults(fn=cmd_candidates)

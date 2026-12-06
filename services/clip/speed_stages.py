@@ -18,6 +18,9 @@ HISTORY_FILE = os.path.join("clips", "speed-history.json")  # under the data dir
 HOLDS = ("hold-paused", "hold-fullscreen", "hold-presentation", "hold-busy", "hold-battery")
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}  # D191: no console window
 _ID_OK = set("abcdefghijklmnopqrstuvwxyz0123456789-")
+# A stage's threads, and so the clipper's --threads (the studio passes the stage's value; clipper.py parser). 2026-12-06:
+# the parser still allowed only 1-4, so every job at Fast, Very fast or Full (6 and 8 threads) stopped at once.
+MAX_THREADS = 64
 
 
 class StageError(ValueError):
@@ -55,8 +58,8 @@ def check_stages(j):
             out.append(f"stage {i}: stages must go from slow to fast")
         else:
             last = s["cpuPercent"]
-        if not isinstance(s.get("threads"), int) or isinstance(s.get("threads"), bool) or not 1 <= s["threads"] <= 64:
-            out.append(f"stage {i}: threads must be 1-64")
+        if not isinstance(s.get("threads"), int) or isinstance(s.get("threads"), bool) or not 1 <= s["threads"] <= MAX_THREADS:
+            out.append(f"stage {i}: threads must be 1-{MAX_THREADS}")
         if not isinstance(s.get("cost"), str) or not 0 < len(s["cost"]) <= 120:
             out.append(f"stage {i}: bad cost line")
     for k in ("defaultStage", "defaultGamingStage", "awayStage"):
