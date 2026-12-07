@@ -36,11 +36,59 @@ export const IMAGE_NAME = /^[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/
 export const IMAGES_URL = '/_ujwalam/element-images/';
 export const PLATFORMS = Object.freeze(['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x']);
 const ANCHORS = ['tl', 'tc', 'tr', 'cl', 'c', 'cr', 'bl', 'bc', 'br'];
+const ANCHOR_ALIAS = Object.freeze({ ml: 'cl', mc: 'c', mr: 'cr' });
 const MAX_INSTANCES = 64;
 const HANDLE_MAX = 60;
 
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const round4 = (n) => Math.round(n * 1e4) / 1e4;
+
+/** Normalize and validate one placement update ({ x?, y?, anchor?, scale? }) against a base placement.
+ *  x, y in [0, 1]; scale in [0.25, 3.0]; anchor in tl..br (ml/mc/mr accepted as aliases for cl/c/cr). */
+function normalizePlacement(pl, base) {
+  if (!isPlain(pl)) return null;
+  for (const k of Object.keys(pl)) if (!['x', 'y', 'anchor', 'scale'].includes(k)) return null;
+  const out = { x: base.x, y: base.y, anchor: base.anchor ?? 'tl', scale: base.scale ?? 1 };
+  if ('x' in pl) {
+    if (typeof pl.x !== 'number' || !Number.isFinite(pl.x) || pl.x < 0 || pl.x > 1) return null;
+    out.x = round4(pl.x);
+  }
+  if ('y' in pl) {
+    if (typeof pl.y !== 'number' || !Number.isFinite(pl.y) || pl.y < 0 || pl.y > 1) return null;
+    out.y = round4(pl.y);
+  }
+  if ('anchor' in pl) {
+    if (typeof pl.anchor !== 'string') return null;
+    const a = ANCHOR_ALIAS[pl.anchor] ?? pl.anchor;
+    if (!ANCHORS.includes(a)) return null;
+    out.anchor = a;
+  }
+  if ('scale' in pl) {
+    if (typeof pl.scale !== 'number' || !Number.isFinite(pl.scale) || pl.scale < 0.25 || pl.scale > 3.0) return null;
+    out.scale = round4(pl.scale);
+  }
+  return out;
+}
+
+/** Cache a file read by stat mtimeMs + size: returns the cached value while unchanged, re-reads immediately on write. */
+export function createMtimeCache(filePath, read) {
+  let sig = null;
+  let has = false;
+  let value;
+  return () => {
+    let nextSig = 'missing';
+    if (filePath) {
+      try { const st = statSync(filePath); nextSig = `${st.mtimeMs}:${st.size}`; } catch { nextSig = 'missing'; }
+    }
+    if (!has || nextSig !== sig) {
+      sig = nextSig;
+      has = true;
+      try { value = read(); } catch { value = undefined; }
+    }
+    return value;
+  };
+}
 
 /** { functions: Map<id, fn>, presets: Map<id, preset>, style: schema } from registry/ (element-* only). */
 export function loadCatalogue(registryDir = REGISTRY_DIR) {
@@ -242,13 +290,14 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     write(doc);
     return { ok: true };
   }
-  /** update(id, { preset?, overrides?, group? ('' clears), canvases?, name? }) -> { element } | { error, problems? }.
+  /** update(id, { preset?, overrides?, group? ('' clears), canvases?, name?, placements? }) -> { element } | { error, problems? }.
    *  The result must still resolve (unknown preset or bad params: nothing is written). New canvases get the default spot. */
   function update(id, p = {}) {
     const doc = read();
     const e = doc.elements.find((x) => x.id === id);
     if (!e) return { error: 'unknown-element' };
     const next = structuredClone(e);
+    const base = DEFAULT_PLACEMENT[next.function] ?? { H: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 }, V: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 } };
     if (typeof p.preset === 'string') next.preset = p.preset;
     if (isPlain(p.overrides)) { if (Object.keys(p.overrides).length) next.overrides = p.overrides; else delete next.overrides; }
     if (p.group !== undefined) {
@@ -260,9 +309,18 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     if (p.canvases !== undefined) {
       const cv = Array.isArray(p.canvases) ? [...new Set(p.canvases)].filter((c) => c === 'H' || c === 'V') : [];
       if (!cv.length) return { error: 'bad-canvases' };
-      const base = DEFAULT_PLACEMENT[next.function] ?? { H: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 }, V: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 } };
       next.canvases = cv;
       next.placements = Object.fromEntries(cv.map((c) => [c, next.placements?.[c] ?? { ...base[c] }]));
+    }
+    if (p.placements !== undefined) {
+      if (!isPlain(p.placements) || !Object.keys(p.placements).length) return { error: 'bad-placements' };
+      for (const [rawCv, rawPl] of Object.entries(p.placements)) {
+        const cv = rawCv === 'h' || rawCv === 'H' ? 'H' : rawCv === 'v' || rawCv === 'V' ? 'V' : null;
+        if (!cv) return { error: 'bad-placements' };
+        const norm = normalizePlacement(rawPl, next.placements?.[cv] ?? base[cv]);
+        if (!norm) return { error: 'bad-placements' };
+        if (next.canvases.includes(cv)) next.placements[cv] = norm;
+      }
     }
     const r = resolveParams(cat(), next);
     if (r.error) return r;
@@ -342,7 +400,7 @@ function countOf(counters, platform, counter) {
  * -> { on, canvas, elements: [{ id, kind, anchor, x, y, scale, style, items?, text?, missing?, noteText? }] }
  * An element whose params do not check is left out (and counted in `skipped`), never drawn half.
  */
-export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set(), schedule = null, events = null, nowPlaying = null, now = Date.now }) {
+export function elementsDoc({ catalogue, instances, canvas, handles = {}, counters = null, on = true, images = new Set(), schedule = null, events = null, nowPlaying = null, now = Date.now, live = undefined }) {
   const cv = String(canvas ?? '').toUpperCase();
   if (cv !== 'H' && cv !== 'V') return { on: false, canvas: null, elements: [] };
   if (!on) return { on: false, canvas: cv, elements: [] };
@@ -414,7 +472,7 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
     if (el.style.layout === 'rotate' && el.items?.length) el.rotateIndex = schedule ? schedule.rotateIndex(inst.id, el.style.rotateSec ?? 6, el.items.length) : 0;
     elements.push(el);
   }
-  return { on: true, canvas: cv, elements, ...(skipped ? { skipped } : {}) };
+  return { on: true, canvas: cv, ...(typeof live === 'boolean' ? { live } : {}), elements, ...(skipped ? { skipped } : {}) };
 }
 
 /** Event list words, by event kind (events.mjs). */
@@ -457,7 +515,7 @@ const LABEL_SOURCES = Object.freeze({ 'latest-follower': 'follow', 'latest-suppo
 const isTimed = (params) => Number.isFinite(params.showEverySec) && params.showEverySec > 0 && params.showEverySec > (params.showForSec ?? 8);
 
 /** The scheduler's view of every enabled, drawable instance on both canvases (E3). */
-export function scheduleEntries({ catalogue, instances, handles = {}, images = new Set(), events = null, nowPlaying = null, now = Date.now }) {
+export function scheduleEntries({ catalogue, instances, handles = {}, images = new Set(), events = null, nowPlaying = null, now = Date.now, counters = undefined }) {
   const out = [];
   for (const inst of instances?.elements ?? []) {
     if (inst.enabled === false) continue;
@@ -473,8 +531,13 @@ export function scheduleEntries({ catalogue, instances, handles = {}, images = n
     if (kind === 'text-label' && LABEL_SOURCES[r.params.source ?? 'text'] && !events?.latest(LABEL_SOURCES[r.params.source])) continue;
     const rects = (inst.canvases ?? []).filter((c) => inst.placements?.[c]).map((c) => ({ canvas: c, r: approxRect(kind, c, inst.placements[c]) }));
     if (!rects.length) continue;
+    let hidden = false;
+    if (counters !== undefined) {
+      if (kind === 'counter-row' && (r.params.missing ?? 'hide') === 'hide' && r.params.items.every((it) => countOf(counters, it.platform, it.counter) === null)) hidden = true;
+      if (kind === 'goal-bar' && countOf(counters, r.params.platform, r.params.counter) === null) hidden = true;
+    }
     const timed = !r.params.showOn && isTimed(r.params);
-    out.push({ id: inst.id, kind, ...(r.params.showOn ? { showOn: r.params.showOn } : inst.group ? { group: inst.group } : {}), timed, showEverySec: timed ? r.params.showEverySec : 0, showForSec: r.params.showForSec ?? 8, rects });
+    out.push({ id: inst.id, kind, ...(r.params.showOn ? { showOn: r.params.showOn } : inst.group ? { group: inst.group } : {}), timed, showEverySec: timed ? r.params.showEverySec : 0, showForSec: r.params.showForSec ?? 8, ...(hidden ? { hidden: true } : {}), rects });
   }
   return out;
 }

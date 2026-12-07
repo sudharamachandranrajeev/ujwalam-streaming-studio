@@ -12,7 +12,7 @@ import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { validateRegistry } from '../tools/registry-validate.mjs';
 import {
-  RENDERABLE, catalogueView, checkValue, createInstanceStore, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
+  RENDERABLE, catalogueView, checkValue, createInstanceStore, createMtimeCache, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
   profileHandles, resolveParams, scheduleEntries,
 } from '../services/elements/index.mjs';
 import { OWN_OVERLAYS_DIR, createCounterCache, createEffectGuards, elementsJsonFn, loadGuardConfig } from '../services/overlay-server/index.mjs';
@@ -816,16 +816,18 @@ test('E3 review: rects keep their canvas: an H effect only checks H rects, a V e
   assert.equal(g.gate({ name: 'charge', source: 'rule', canvas: 'v' }).allow, false, 'V effect meets it');
 });
 
-test('E3 review: at startup a timed element waits one showEverySec; the clock moves only while a page polls', () => {
+test('E3 review: a timed element shows once right away on first add, then repeats every showEverySec; the clock moves only while a page polls', () => {
   const c = clock();
   const sch = createElementScheduler({ now: c.now });
   const fn = elementsJsonFn({ catalogue: cat, instances: () => ({ version: 1, elements: [cta(ctaPl)] }), handles: () => ({}) }, { isOn: () => true }, { json: () => COUNTS }, sch);
   const vis = () => fn('h').elements[0].visible;
-  assert.equal(vis(), false, 'startup: waits');
-  c.advance(59999); assert.equal(vis(), false);
-  c.advance(2); assert.equal(vis(), true, 'first show one cycle after startup');
+  assert.equal(vis(), true, 'first add: shows once right away');
   assert.equal(sch.stats().shown, 1);
-  c.advance(3_600_000); assert.equal(sch.stats().shown, 1, 'no poll, no shows');
+  c.advance(8001); assert.equal(vis(), false, 'hides after showForSec');
+  c.advance(51998); assert.equal(vis(), false);
+  c.advance(2); assert.equal(vis(), true, 'second show one cycle after first');
+  assert.equal(sch.stats().shown, 2);
+  c.advance(3_600_000); assert.equal(sch.stats().shown, 2, 'no poll, no shows');
 });
 
 // ---- E4: studio panel routes ------------------------------------------------------------------------------------------
@@ -877,5 +879,143 @@ test('E4 routes: remove-layers only for canvases with no element left; previewUr
     assert.equal((await call('POST', '/ui/api/elements/remove-layers', { canvases: ['X'] })).status, 400);
     const g = await call('GET', '/ui/api/elements', {});
     assert.deepEqual(g.j.previewUrls, { H: 'http://127.0.0.1:4321/overlays/ujwalam-elements/index.html?canvas=h&preview=1', V: 'http://127.0.0.1:4321/overlays/ujwalam-elements/index.html?canvas=v&preview=1' });
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+// ---- Phase 1 & Phase 2: reliability, host reconciliation, mtime cache, off-air placeholder, placements ----
+
+test('ensureLayers: reconciles missing host layer after transient addFromProject failure and surfaces refusals honestly', async () => {
+  const base = createProject({ name: 'T' });
+  base.scenes[0].name = 'Main';
+  let saved = null;
+  let hostLayers = [];
+  let failAdd = true;
+  const host = {
+    calls: [],
+    async call(m, p) {
+      this.calls.push(m);
+      if (m === 'host.status') return { live: false };
+      if (m === 'layers.list') return { layers: hostLayers };
+      if (m === 'layers.addFromProject') {
+        if (failAdd) throw new Error('overlay-busy');
+        hostLayers.push({ id: p.layer });
+        return { ok: true };
+      }
+      return {};
+    },
+  };
+  const ops = projectLayerOps({
+    projectSync: { status: () => ({ file: 'f' }), reload() {} },
+    host,
+    loadProject: () => ({ project: structuredClone(saved ?? base) }),
+    saveProject: (_f, p) => { saved = p; },
+    validateProject,
+    addLayerParams: async (_h, p) => p,
+    newId,
+  });
+  // First add: saved to project, but host.addFromProject fails transiently
+  const r1 = await ops.ensureLayers(['H']);
+  assert.equal(r1.added, 1);
+  assert.match(r1.note, /overlay-busy/);
+  assert.equal(saved.scenes[0].layers.length, 1);
+  assert.equal(hostLayers.length, 0);
+  // Second add while still failing: surfaces honest refusal instead of silently returning { added: 0 }
+  const r2 = await ops.ensureLayers(['H']);
+  assert.equal(r2.added, 0);
+  assert.match(r2.note, /overlay-busy/);
+  // Third add once host recovers: reconciles the existing project layer into the running host!
+  failAdd = false;
+  const r3 = await ops.ensureLayers(['H']);
+  assert.equal(r3.added, 1);
+  assert.equal(r3.note, 'Added layer Elements H to scene Main.');
+  assert.equal(hostLayers.length, 1);
+  // Fourth add: already in both project and host -> no-op
+  const r4 = await ops.ensureLayers(['H']);
+  assert.equal(r4.added, 0);
+  assert.equal(r4.note, undefined);
+});
+
+test('createMtimeCache: caches unchanged file and invalidates immediately on write without TTL lag', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'elements-mtime-'));
+  try {
+    const store = createInstanceStore({ dataDir: dir, catalogue: cat });
+    let reads = 0;
+    const readCached = createMtimeCache(store.file, () => { reads += 1; return store.read(); });
+    assert.equal(readCached().elements.length, 0);
+    assert.equal(readCached().elements.length, 0);
+    assert.equal(reads, 1, 'cached while missing');
+    store.add({ function: 'element-text-label', preset: 'element-label-glow', canvases: ['H'] });
+    assert.equal(readCached().elements.length, 1, 'immediately invalidated on write');
+    assert.equal(reads, 2);
+    assert.equal(readCached().elements.length, 1);
+    assert.equal(reads, 2, 'cached again when unchanged');
+    store.add({ function: 'element-cta-pill', preset: 'element-cta-classic-pill', canvases: ['H'] });
+    assert.equal(readCached().elements.length, 2, 'immediately invalidated on second write');
+    assert.equal(reads, 3);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('renderer: off-air (live: false) shows dashed placeholder chip for missing counter-row and goal-bar; on air (live: true) hides them', () => {
+  const d = fakeDom();
+  const patchQs = (n) => {
+    n.querySelector = (sel) => n.querySelectorAll(sel)[0] ?? null;
+    const orig = n.appendChild.bind(n);
+    n.appendChild = (c) => { patchQs(c); return orig(c); };
+    return n;
+  };
+  const origCreate = d.doc.createElement;
+  d.doc.createElement = (tag) => patchQs(origCreate(tag));
+  const stage = patchQs(d.el('div'));
+  const r = UE.createRenderer(stage, d.doc, d.win);
+
+  const missingCounters = { on: false };
+  const goalInst = inst({ id: 'el-goal0001', function: 'element-goal-bar', preset: 'element-goal-follow-thin', overrides: { goal: 500 } });
+  const offAirDoc = JSON.parse(JSON.stringify(elementsDoc({ catalogue: cat, instances: { version: 1, elements: [inst(), goalInst] }, canvas: 'H', counters: missingCounters, live: false })));
+  assert.equal(offAirDoc.live, false);
+  r.apply(offAirDoc);
+  const cNode = stage.children.find((n) => n.attrs['data-id'] === 'el-abcd1234');
+  const gNode = stage.children.find((n) => n.attrs['data-id'] === 'el-goal0001');
+  assert.ok(cNode.classList.contains('is-preview-placeholder'), 'off-air counter-row shows placeholder chip');
+  assert.ok(!cNode.querySelectorAll('item')[0].classList.contains('is-hidden'), 'first item visible in off-air placeholder');
+  assert.ok(gNode.classList.contains('is-preview-placeholder'), 'off-air goal-bar shows placeholder chip');
+  assert.ok(!gNode.classList.contains('is-unknown'), 'off-air goal-bar is not display:none');
+
+  // Switch to on air (live: true): both hide missing counts immediately!
+  const onAirDoc = { ...offAirDoc, live: true };
+  r.apply(onAirDoc);
+  assert.ok(!cNode.classList.contains('is-preview-placeholder'));
+  assert.ok(cNode.querySelectorAll('item').every((it) => it.classList.contains('is-hidden')), 'on-air counter-row hides missing items');
+  assert.ok(!gNode.classList.contains('is-preview-placeholder'));
+  assert.ok(gNode.classList.contains('is-unknown'), 'on-air goal-bar hidden when count unknown');
+});
+
+test('Phase 2 placements: store.update and /ui/api/elements/update validate x/y [0,1], scale [0.25,3.0], anchors and normalize aliases', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'elements-place-'));
+  try {
+    const call = routeCall(createElementsRoutes({ dataDir, catalogue: cat, handles: () => ({}) }));
+    const a = await call('POST', '/ui/api/elements/add', { function: 'element-text-label', preset: 'element-label-glow', canvases: ['H', 'V'] });
+    const id = a.j.element.id;
+    // Valid update with lowercase keys and ml/mc/mr anchor alias
+    const ok = await call('POST', '/ui/api/elements/update', {
+      id,
+      placements: { h: { x: 0.25, y: 0.75, anchor: 'ml', scale: 1.5 }, v: { x: 0.5, y: 0.2, anchor: 'mc', scale: 0.5 } },
+    });
+    assert.equal(ok.status, 200, JSON.stringify(ok.j));
+    assert.deepEqual(ok.j.element.placements.H, { x: 0.25, y: 0.75, anchor: 'cl', scale: 1.5 });
+    assert.deepEqual(ok.j.element.placements.V, { x: 0.5, y: 0.2, anchor: 'c', scale: 0.5 });
+    assert.deepEqual(instancesProblems(JSON.parse(readFileSync(path.join(dataDir, 'elements', 'instances.json'), 'utf8'))), []);
+    // Invalid placements refused
+    for (const bad of [
+      { H: { x: -0.1, y: 0.5 } },
+      { H: { x: 1.1, y: 0.5 } },
+      { H: { x: 0.5, y: 0.5, scale: 0.2 } },
+      { H: { x: 0.5, y: 0.5, scale: 3.5 } },
+      { H: { x: 0.5, y: 0.5, anchor: 'zz' } },
+      { X: { x: 0.5, y: 0.5 } },
+      {},
+    ]) {
+      assert.equal((await call('POST', '/ui/api/elements/update', { id, placements: bad })).status, 409, JSON.stringify(bad));
+    }
+    assert.equal((await call('POST', '/ui/api/elements/update', { id, placements: 'bad' })).status, 400);
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
 });

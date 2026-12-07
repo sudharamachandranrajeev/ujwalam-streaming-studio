@@ -48,7 +48,7 @@ import { createFlags } from '../../../services/flags/index.mjs';
 import { DEFAULT_FLASH_MEASUREMENTS_FILE, DEFAULT_GUARDS_FILE, createMascotSpeaker, createOverlayServer, createRemoteBus, createSitrepSpeaker, readLiveState, validateFlashMeasurements, validateGuardConfig } from '../../../services/overlay-server/index.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../../../services/common/data-reload.mjs';
 import { writeTaskFile } from '../../../services/studio-ui/tasks.mjs';
-import { IMAGES_DIR, createInstanceStore, listImages, readProfileHandles } from '../../../services/elements/index.mjs';
+import { IMAGES_DIR, createInstanceStore, createMtimeCache, listImages, readProfileHandles } from '../../../services/elements/index.mjs';
 
 const STREAMERBOT_PORT = 8093; // the real Streamer.bot keeps this port; the feed must never take it
 const argv = process.argv.slice(2);
@@ -90,12 +90,12 @@ try { dataDir = resolveDataDir({ dataDir: dataDirArg || undefined }); } catch { 
 const report = createDataNotifier({ dataDir, writeTask: writeTaskFile, log: warn });
 let flags;
 try { flags = createFlags({ dataDir, report }); } catch (e) { warn(`overlay flags off (${e.message})`); }
-// Element library (D463): instances from <data>/elements/instances.json, handles from the local profile; both re-read
-// at most every second / 30 s, so an add in the studio shows on the element page's next poll without a restart.
+// Element library (D463): instances from <data>/elements/instances.json (invalidated immediately by mtime+size so
+// writes show on the very next 500 ms poll), handles from the local profile (every 30 s).
 const cached = (ms, read) => { let at = -Infinity; let v; return () => { const t = Date.now(); if (t - at >= ms) { at = t; try { v = read(); } catch { v = undefined; } } return v; }; };
 const elementStore = createInstanceStore({ dataDir });
-const elements = { instances: cached(1000, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()),
-  images: cached(1000, () => (dataDir ? listImages(dataDir) : new Set())), imagesDir: dataDir ? path.join(dataDir, IMAGES_DIR) : undefined };
+const elements = { instances: createMtimeCache(elementStore.file, () => elementStore.read()), handles: cached(30_000, () => readProfileHandles()),
+  images: createMtimeCache(dataDir ? path.join(dataDir, IMAGES_DIR) : null, () => (dataDir ? listImages(dataDir) : new Set())), imagesDir: dataDir ? path.join(dataDir, IMAGES_DIR) : undefined };
 const onCamPop = (m) => out({ type: 'campop', phase: m.phase, source: String(m.source ?? '').slice(0, 48), durationMs: m.durationMs });
 // D500 SITREP voice: the line goes to the event core (speech.sitrep), which reads it through its one Speaker.bot link
 // (Mute, rate limit and stale drop are applied there). No events URL: no voice (the screen line still shows).

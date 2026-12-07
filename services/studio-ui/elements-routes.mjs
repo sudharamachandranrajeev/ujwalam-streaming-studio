@@ -26,7 +26,7 @@
 // opts.ensureLayers(canvases) adds it ("Elements H" / "Elements V"); refused while live (the instance is still saved and
 // the note says the layer comes after the stream).
 import path from 'node:path';
-import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, emptyCanvases, ensurePageLayers, importImage, listImages, loadCatalogue, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
+import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, elementsQuery, emptyCanvases, ensurePageLayers, importImage, listImages, loadCatalogue, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
 import { planLegacyMove, moveLegacyLayers } from '../elements/migrate.mjs';
 import { listAssets } from './assets.mjs';
 
@@ -110,10 +110,11 @@ export function createElementsRoutes(opts) {
     }
     if (typeof body.id !== 'string' || !ID.test(body.id)) { json(res, 400, { error: 'bad-params' }); return true; }
     if (route === '/ui/api/elements/update') {
-      const keys = ['id', 'preset', 'overrides', 'group', 'canvases', 'name'];
+      const keys = ['id', 'preset', 'overrides', 'group', 'canvases', 'name', 'placements'];
       if (Object.keys(body).some((k) => !keys.includes(k)) || ('preset' in body && typeof body.preset !== 'string') || ('overrides' in body && !isPlain(body.overrides))
         || ('group' in body && typeof body.group !== 'string') || ('canvases' in body && (!Array.isArray(body.canvases) || body.canvases.length > 2))
-        || ('name' in body && typeof body.name !== 'string') || JSON.stringify(body.overrides ?? {}).length > 4000) { json(res, 400, { error: 'bad-params' }); return true; }
+        || ('name' in body && typeof body.name !== 'string') || ('placements' in body && !isPlain(body.placements))
+        || JSON.stringify(body.overrides ?? {}).length > 4000 || JSON.stringify(body.placements ?? {}).length > 1000) { json(res, 400, { error: 'bad-params' }); return true; }
       const { id, ...change } = body;
       const r = await serial(() => {
         const before = store.read().elements.find((e) => e.id === id);
@@ -220,22 +221,57 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
     const doc = loadProject(file).project;
     const r = ensurePageLayers(doc, doc.activeScene, canvases, newId, page);
     if (r.error) return { added: 0, note: `Saved. Its layer could not be added (${r.error}).` };
-    if (!r.added.length) return { added: 0 };
-    if (!validateProject(r.project).ok) return { added: 0, note: 'Saved. Its layer could not be added (project check).' };
-    // live may have started since the first check: scenes never change while live (D240)
-    let hs2 = null;
-    try { hs2 = await host.call('host.status', {}); } catch { hs2 = null; }
-    if (!hs2 || hs2.live !== false) return { added: 0, note: 'Saved. Its layer is added after the stream: scenes do not change while live.' };
-    saveProject(file, r.project);
-    projectSync.reload();
-    let later = 0;
-    for (const l of r.added) {
-      try { await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: doc.activeScene, layer: l.id })); } catch { later += 1; }
-    }
     const sceneName = doc.scenes.find((s) => s.id === doc.activeScene)?.name ?? 'the active scene';
-    const names = r.added.map((l) => l.name).join(' and ');
-    return { added: r.added.length, scene: sceneName, layerNames: r.added.map((l) => l.name),
-      note: `Added layer ${names} to scene ${sceneName}.${later ? ' It shows after the next start.' : ''}` };
+    // Find already-in-project page layers for the asked canvases so a transient host addFromProject failure is reconciled
+    // on the next add instead of deadlocking because .project.json already has the layer ID.
+    const toPush = [...r.added];
+    const addedIds = new Set(r.added.map((l) => l.id));
+    const projScene = r.project.scenes.find((s) => s.id === doc.activeScene);
+    const ov = (r.project.overlays ?? []).find((o) => o.file?.base === 'overlays' && o.file?.rel === page.rel);
+    if (projScene && ov) {
+      for (const c of canvases.map((x) => String(x).toLowerCase())) {
+        const q = elementsQuery(c);
+        const existing = projScene.layers.find((l) => l.type === 'browser' && l.source?.overlay === ov.id && l.source?.query === q);
+        if (!existing || addedIds.has(existing.id)) continue;
+        let listed = null;
+        try { listed = await host.call('layers.list', { scene: doc.activeScene, canvas: c }); } catch { listed = null; }
+        if (Array.isArray(listed?.layers) && !listed.layers.some((x) => x.id === existing.id)) toPush.push(existing);
+      }
+    }
+    if (!r.added.length && !toPush.length) return { added: 0 };
+    if (r.added.length) {
+      if (!validateProject(r.project).ok) return { added: 0, note: 'Saved. Its layer could not be added (project check).' };
+      // live may have started since the first check: scenes never change while live (D240)
+      let hs2 = null;
+      try { hs2 = await host.call('host.status', {}); } catch { hs2 = null; }
+      if (!hs2 || hs2.live !== false) return { added: 0, note: 'Saved. Its layer is added after the stream: scenes do not change while live.' };
+      saveProject(file, r.project);
+      projectSync.reload();
+    } else {
+      // Reconciling into the running host only: re-check live right before mutating host layers.
+      let hs2 = null;
+      try { hs2 = await host.call('host.status', {}); } catch { hs2 = null; }
+      if (!hs2 || hs2.live !== false) return { added: 0, note: 'Saved. Its layer is added after the stream: scenes do not change while live.' };
+    }
+    let later = 0;
+    let lastErr = '';
+    const pushed = [];
+    for (const l of toPush) {
+      try {
+        await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: doc.activeScene, layer: l.id }));
+        pushed.push(l);
+      } catch (e) {
+        later += 1;
+        lastErr = String(e?.message ?? e).slice(0, 100);
+      }
+    }
+    const named = r.added.length ? r.added : pushed;
+    if (!named.length) {
+      return { added: 0, note: `Saved. Layer ${toPush.map((l) => l.name).join(' and ')} could not be added to the running studio${lastErr ? ` (${lastErr})` : ''}.` };
+    }
+    const names = named.map((l) => l.name).join(' and ');
+    return { added: named.length, scene: sceneName, layerNames: named.map((l) => l.name),
+      note: `Added layer ${names} to scene ${sceneName}.${later ? ` It could not be loaded right now${lastErr ? ` (${lastErr})` : ''}; it shows after the next start or add.` : ''}` };
   }),
   removeLayers: (async (canvases) => {
     const file = projectSync?.status?.().file;

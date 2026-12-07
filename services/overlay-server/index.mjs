@@ -78,8 +78,10 @@ export function elementsJsonFn(elements, flags, counters, scheduler = createElem
       const handles = elements.handles?.() ?? {};
       const images = elements.images?.() ?? new Set();
       const nowPlaying = elements.nowPlaying ?? null;
-      scheduler.tick(scheduleEntries({ catalogue, instances, handles, images, events, nowPlaying, now }));
-      return elementsDoc({ catalogue, instances, canvas, handles, counters: counters.json(flags), on, images, schedule: scheduler, events, nowPlaying, now });
+      const cjson = counters.json(flags);
+      const live = events ? events.liveSince?.() != null : undefined;
+      scheduler.tick(scheduleEntries({ catalogue, instances, handles, images, events, nowPlaying, now, counters: cjson }));
+      return elementsDoc({ catalogue, instances, canvas, handles, counters: cjson, on, images, schedule: scheduler, events, nowPlaying, now, ...(live !== undefined ? { live } : {}) });
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }

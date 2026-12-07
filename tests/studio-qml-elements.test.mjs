@@ -137,4 +137,33 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
     assert.match(r.ep.note, /^Removed layer Elements H from scene .+\.$/);
     assert.equal(r.ep.removeLayerOffered, false);
   });
+
+  test('Phase 1 & 2: loadLayers refreshes after add, cadence shown, live-counters notice + enable, and placement X/Y/Anchor/Scale save', async () => {
+    const r = await probe({
+      actions: [
+        'elements-type:element-cta-pill', 'elements-add:both',
+        'elements-open:0',
+        'elements-edit:0:hX=25', 'elements-edit:0:hY=80', 'elements-edit:0:hAnchor=bl', 'elements-edit:0:hScale=150',
+        'elements-edit:0:vX=40', 'elements-edit:0:vY=60', 'elements-edit:0:vAnchor=c', 'elements-edit:0:vScale=75',
+        'elements-save:0',
+        'elements-type:element-counter-row',
+        'elements-enable-counters',
+      ],
+    });
+    assert.deepEqual(done(r.p), Array(14).fill(true), JSON.stringify(r.p.actions));
+    // layers.list was called after layers.addFromProject so LayersPanel refreshes immediately
+    const addIdx = r.calls.findIndex((c) => c[0] === 'layers.addFromProject');
+    const listAfterAdd = r.calls.slice(addIdx + 1).some((c) => c[0] === 'layers.list');
+    assert.ok(addIdx >= 0 && listAfterAdd, 'loadLayers called after add');
+    // Schedule cadence shown on timed element
+    assert.equal(r.ep.elements[0].cadence, 'Shows every 10 min');
+    // Open Edit drawer stayed open across polls
+    assert.equal(r.ep.editing, r.inst.elements[0].id);
+    // Placement X/Y/Anchor/Scale saved to instances.json
+    assert.deepEqual(r.inst.elements[0].placements.H, { x: 0.25, y: 0.8, anchor: 'bl', scale: 1.5 });
+    assert.deepEqual(r.inst.elements[0].placements.V, { x: 0.4, y: 0.6, anchor: 'c', scale: 0.75 });
+    // Live counters turned on -> notice hidden
+    assert.equal(r.ep.countersNotice, false);
+    assert.equal(r.ep.adding, false);
+  });
 });

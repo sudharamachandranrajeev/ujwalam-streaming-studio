@@ -132,7 +132,7 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
   /** Brings every slot up to `now`. Call once per elements.json request (cheap; idempotent at one instant). */
   function tick(entries) {
     const t = now();
-    statics = entries.filter((e) => !e.group && !e.timed && !e.showOn);
+    statics = entries.filter((e) => !e.group && !e.timed && !e.showOn && !e.hidden);
     const want = slotsFrom(entries);
     for (const key of [...slots.keys()]) if (!want.has(key)) { free(slots.get(key)); slots.delete(key); }
     for (const [key, members] of want) {
@@ -142,10 +142,10 @@ export function createElementScheduler({ now = Date.now, guards = null } = {}) {
       const every = timedEvery.length === members.length ? Math.min(...timedEvery) : 0;
       const old = slots.get(key);
       if (old && old.sig === sig) { old.members = members; continue; }
-      // New or changed slot, from the first member: at startup a timed slot waits one cycle; later it shows at once.
+      // New or changed slot, from the first member: show once right away on first add, then repeat every showEverySec.
       free(old);
       const trigger = key.startsWith('t:') ? members[0].showOn : null;
-      const nextAt = trigger ? Infinity : !started && every > 0 ? t + every * 1000 : t;
+      const nextAt = trigger ? Infinity : t;
       slots.set(key, { key, sig, members, every: trigger ? 0 : every, index: 0, current: null, shownAt: t, until: t, nextAt, waitSince: null, rects: [], hold: null,
         trigger, pending: old?.trigger === trigger ? (old.pending ?? []) : (trigger && lastTrigger.has(trigger) && t - lastTrigger.get(trigger) <= TRIGGER_TTL_MS ? [lastTrigger.get(trigger)] : []) });
     }

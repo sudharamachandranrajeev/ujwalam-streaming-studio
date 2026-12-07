@@ -189,6 +189,7 @@
   // The words one counter item shows: "Twitch 339 Followers". A missing count on air: hidden (null) or "Twitch —";
   // the plain note ("Twitch count not available") only in the studio preview (page query preview=1).
   var PREVIEW = false;
+  var LIVE = true;
   function counterText(el, it, preview) {
     if (it.value === null) {
       if (preview === true || (preview === undefined && PREVIEW)) return [it.label, el.noteText].filter(function (s) { return s !== ''; }).join(' ');
@@ -397,15 +398,29 @@
     if (el.kind === 'goal-bar') { fillGoal(node, el); return; }
     if (el.kind !== 'counter-row' && el.kind !== 'social-bar') return;
     var items = node.querySelectorAll('.item');
-    for (var i = 0; i < items.length && i < el.items.length; i++) fillItem(items[i], el, el.items[i]);
+    var shown = 0;
+    for (var i = 0; i < items.length && i < el.items.length; i++) {
+      if (fillItem(items[i], el, el.items[i])) shown++;
+    }
+    var placeholder = el.kind === 'counter-row' && shown === 0 && !PREVIEW && LIVE === false;
+    node.classList.toggle('is-preview-placeholder', placeholder);
+    if (placeholder && items.length && el.items.length) {
+      var first = items[0];
+      var it0 = el.items[0];
+      first.classList.remove('is-hidden');
+      first.classList.add('is-missing');
+      first.lastChild.textContent = [it0.label || 'Counter', '\u2014'].filter(function (s) { return s !== ''; }).join(' ');
+    }
   }
 
-  // Goal bar: count text and fill. A count that is not known: hidden on air, a plain note in the studio preview.
+  // Goal bar: count text and fill. A count that is not known: hidden on air, subtle dashed chip off air, plain note in preview=1.
   function fillGoal(node, el) {
     var c = node.querySelector('.count');
     var known = el.value !== null;
-    node.classList.toggle('is-unknown', !known && !PREVIEW);
-    var txt = known ? el.value + ' / ' + el.goal : (PREVIEW ? 'count not available' : '');
+    var placeholder = !known && !PREVIEW && LIVE === false;
+    node.classList.toggle('is-unknown', !known && !PREVIEW && LIVE !== false);
+    node.classList.toggle('is-preview-placeholder', placeholder);
+    var txt = known ? el.value + ' / ' + el.goal : (PREVIEW ? 'count not available' : (placeholder ? '\u2014 / ' + el.goal : ''));
     if (c && c.textContent !== txt) c.textContent = txt;
     var frac = known ? Math.min(1, el.value / el.goal) : 0;
     var fill = node.querySelector('.fill');
@@ -442,6 +457,7 @@
       win.setTimeout(function () { if (r.node.parentNode) r.node.parentNode.removeChild(r.node); }, r.exitMs + 50);
     }
     function apply(json) {
+      if (json && typeof json.live === 'boolean') LIVE = json.live;
       var list = [];
       if (json && json.on === true && Array.isArray(json.elements)) {
         json.elements.slice(0, 64).forEach(function (e) { var c = cleanElement(e); if (c) list.push(c); });

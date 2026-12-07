@@ -27,8 +27,9 @@ UPanel {
     property var emptyCanvases: []      // canvases whose element layer is empty (Remove layer is offered)
     property var movePlan: null         // E6: { sentence, scenes, ... } while old ticker / counter layers can move
     property string lastPreview: ""     // what the last preview click did (opened / refused / headless ...)
-    property var drafts: ({})           // id -> unsaved edits { preset, text, subtext, command, every, for, group, image }
+    property var drafts: ({})           // id -> unsaved edits { preset, text, subtext, command, every, for, group, image, hX/hY/hAnchor/hScale, vX/vY/vAnchor/vScale }
     property string editing: ""         // id whose editor is open
+    property bool adding: false         // true while POST ui/api/elements/add is in flight (prevents duplicate clicks)
     property int gen: 0
     property int reads: 0
 
@@ -36,10 +37,22 @@ UPanel {
     property string addFn: ""
     property string addPreset: ""
 
+    readonly property bool liveCountersOn: panel.store.flags["live-counters"] === true
+    readonly property bool needsCounters: addFn === "element-counter-row" || addFn === "element-goal-bar"
+        || elements.some((e) => e.function === "element-counter-row" || e.function === "element-goal-bar")
+    readonly property var anchorChoices: [
+        { value: "tl", text: "Top left" }, { value: "tc", text: "Top center" }, { value: "tr", text: "Top right" },
+        { value: "cl", text: "Middle left" }, { value: "c", text: "Center" }, { value: "cr", text: "Middle right" },
+        { value: "bl", text: "Bottom left" }, { value: "bc", text: "Bottom center" }, { value: "br", text: "Bottom right" }
+    ]
+
     onVisibleChanged: reads = 0
     Connections {
         target: panel.store
-        function onFlagsRead() { if (panel.visible && panel.reads++ % 10 === 0) panel.load() }
+        function onFlagsRead() {
+            if (!panel.visible) return;
+            if (panel.reads++ % 10 === 0 && panel.editing === "") panel.load();
+        }
     }
 
     readonly property var readyTypes: catalogue.filter((f) => f.ready === true)
@@ -47,6 +60,16 @@ UPanel {
     function presetOf(fnId, pid) { const f = fnOf(fnId); if (!f) return null; for (const p of f.presets) if (p.id === pid) return p; return null }
     function typeName(fnId) { const f = fnOf(fnId); return f ? f.name : fnId }
     function presetName(fnId, pid) { const p = presetOf(fnId, pid); return p ? p.name : pid }
+    function cadenceText(el) {
+        const f = fnOf(el.function);
+        if (!f || f.editable.indexOf("showEverySec") < 0) return "";
+        const p = presetOf(el.function, el.preset);
+        const o = el.overrides || {};
+        const sec = o.showEverySec !== undefined ? o.showEverySec : (p && p.params ? p.params.showEverySec : 0);
+        if (!sec || sec <= 0) return "";
+        const mins = Math.round(sec / 60);
+        return mins >= 1 ? "Shows every " + mins + " min" : "Shows every " + sec + " s";
+    }
 
     function load() {
         const g = ++gen;
@@ -72,11 +95,28 @@ UPanel {
 
     // ---- actions (each on its click) ----
     function add(canvases) {
-        if (addFn === "" || addPreset === "") return false;
+        if (adding || addFn === "" || addPreset === "") return false;
+        adding = true;
         Api.post("ui/api/elements/add", { function: addFn, preset: addPreset, canvases: canvases }, (ok, r, err) => {
-            if (!ok) note = errText(err, r);
-            else say(r, "Added " + typeName(addFn) + " to " + canvases.join(" and ") + ".");
+            adding = false;
+            if (!ok) {
+                note = errText(err, r);
+                panel.store.say(note);
+            } else {
+                say(r, "Added " + typeName(addFn) + " to " + canvases.join(" and ") + ".");
+                panel.store.say(note);
+                panel.store.loadLayers();
+            }
             load();
+        });
+        return true;
+    }
+    function enableLiveCounters() {
+        Api.post("ui/api/flags/set", { id: "live-counters", on: true }, (ok, b, err) => {
+            if (!ok) { note = "Could not turn on live counters: " + err; return }
+            note = "Live counters turned on.";
+            panel.store.say(note);
+            panel.store.loadFlags();
         });
         return true;
     }
@@ -99,7 +139,7 @@ UPanel {
         if (!movePlan) return false;
         Api.post("ui/api/elements/move-legacy", {}, (ok, r, err) => {
             if (!ok) note = r && r.error === "live-locked" ? "Not done: scenes do not change while live. Move after the stream." : errText(err, r);
-            else note = "Moved. " + r.sentence + (r.note ? " " + r.note : "");
+            else { note = "Moved. " + r.sentence + (r.note ? " " + r.note : ""); panel.store.loadLayers(); }
             load();
         });
         return true;
@@ -108,7 +148,7 @@ UPanel {
         if (!emptyCanvases.length) return false;
         Api.post("ui/api/elements/remove-layers", { canvases: emptyCanvases }, (ok, r, err) => {
             if (!ok) note = errText(err, r);
-            else note = r.layers && r.layers.note ? r.layers.note : "No layer to remove.";
+            else { note = r.layers && r.layers.note ? r.layers.note : "No layer to remove."; panel.store.loadLayers(); }
             emptyCanvases = [];
         });
         return true;
@@ -121,9 +161,14 @@ UPanel {
     }
     function setCanvases(el, cv) {
         if (!cv.length) { note = "An element stays on at least one canvas. Remove it to take it off both."; return }
+        const had = el.canvases || [];
+        const addingCanvas = cv.some((c) => had.indexOf(c) < 0);
         Api.post("ui/api/elements/update", { id: el.id, canvases: cv }, (ok, r, err) => {
             if (!ok) note = errText(err, r);
-            else say(r, typeName(el.function) + " is on " + cv.join(" and ") + ".");
+            else {
+                say(r, typeName(el.function) + " is on " + cv.join(" and ") + ".");
+                if (addingCanvas || (r && r.layers && r.layers.added > 0)) panel.store.loadLayers();
+            }
             load();
         });
     }
@@ -134,9 +179,15 @@ UPanel {
         const p = presetOf(el.function, el.preset);
         const base = p ? p.params : {};
         const v = (k) => o[k] !== undefined ? o[k] : base[k];
+        const plH = el.placements && el.placements.H ? el.placements.H : { x: 0.5, y: 0.5, anchor: "c", scale: 1 };
+        const plV = el.placements && el.placements.V ? el.placements.V : { x: 0.5, y: 0.5, anchor: "c", scale: 1 };
         return { preset: el.preset, text: v("text") ?? "", subtext: v("subtext") ?? "", command: v("command") ?? "",
                  every: Math.round((v("showEverySec") ?? 0) / 60), forSec: v("showForSec") ?? 8, group: el.group || "", image: v("image") ?? "",
-                 title: v("title") ?? "", subtitle: v("subtitle") ?? "", label: v("label") ?? "", goal: String(v("goal") ?? ""), target: v("target") ?? "" };
+                 title: v("title") ?? "", subtitle: v("subtitle") ?? "", label: v("label") ?? "", goal: String(v("goal") ?? ""), target: v("target") ?? "",
+                 hX: Math.round((plH.x !== undefined ? plH.x : 0.5) * 100), hY: Math.round((plH.y !== undefined ? plH.y : 0.5) * 100),
+                 hAnchor: plH.anchor || "tl", hScale: Math.round((plH.scale !== undefined ? plH.scale : 1) * 100),
+                 vX: Math.round((plV.x !== undefined ? plV.x : 0.5) * 100), vY: Math.round((plV.y !== undefined ? plV.y : 0.5) * 100),
+                 vAnchor: plV.anchor || "tl", vScale: Math.round((plV.scale !== undefined ? plV.scale : 1) * 100) };
     }
     function setDraft(el, key, value) {
         const d = Object.assign({}, draftOf(el));
@@ -167,7 +218,10 @@ UPanel {
         // a value equal to the style's own is not an override
         const p = presetOf(el.function, d.preset);
         if (p) for (const k of Object.keys(o)) if (JSON.stringify(p.params[k]) === JSON.stringify(o[k])) delete o[k];
-        Api.post("ui/api/elements/update", { id: el.id, preset: d.preset, overrides: o, group: d.group }, (ok, r, err) => {
+        const placements = {};
+        if (el.canvases.indexOf("H") >= 0) placements.H = { x: Math.max(0, Math.min(100, d.hX)) / 100, y: Math.max(0, Math.min(100, d.hY)) / 100, anchor: d.hAnchor, scale: Math.max(25, Math.min(300, d.hScale)) / 100 };
+        if (el.canvases.indexOf("V") >= 0) placements.V = { x: Math.max(0, Math.min(100, d.vX)) / 100, y: Math.max(0, Math.min(100, d.vY)) / 100, anchor: d.vAnchor, scale: Math.max(25, Math.min(300, d.vScale)) / 100 };
+        Api.post("ui/api/elements/update", { id: el.id, preset: d.preset, overrides: o, group: d.group, placements: placements }, (ok, r, err) => {
             if (!ok) { note = errText(err, r); return }
             const all = Object.assign({}, drafts); delete all[el.id]; drafts = all;
             note = "Saved " + typeName(el.function) + ".";
@@ -191,13 +245,13 @@ UPanel {
     // ---- probe (tests) ----
     function probe() {
         const els = [];
-        for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, fields: (fnOf(e.function) || { editable: [] }).editable });
-        return { shown: visible, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
+        for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, placements: e.placements || {}, cadence: cadenceText(e), fields: (fnOf(e.function) || { editable: [] }).editable });
+        return { shown: visible, adding: adding, editing: editing, countersNotice: !liveCountersOn && needsCounters, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
                  removeLayerOffered: removeLayerBtn.visible, moveOffered: moveBtn.visible, moveText: movePlan ? movePlan.sentence : "", previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
     }
     // elements-type:<fn>, elements-style:<preset>, elements-add:H|V|both, elements-remove:<i>, elements-enable:<i>:on|off,
     // elements-canvas:<i>:H|V|both, elements-edit:<i>:<key>=<value>, elements-save:<i>, elements-discard:<i>,
-    // elements-removelayer, elements-preview:H|V, elements-import:<rel>
+    // elements-removelayer, elements-preview:H|V, elements-import:<rel>, elements-open:<i>, elements-enable-counters
     function probeAction(a) {
         if (!visible) return false;
         const p = String(a).split(":");
@@ -209,11 +263,14 @@ UPanel {
         case "elements-remove": { const e = el(p[1]); if (!e) return false; remove(e); return true }
         case "elements-enable": { const e = el(p[1]); if (!e) return false; setEnabled(e, p[2] === "on"); return true }
         case "elements-canvas": { const e = el(p[1]); if (!e) return false; setCanvases(e, p[2] === "both" ? ["H", "V"] : [p[2]]); return true }
+        case "elements-open": { const e = el(p[1]); if (!e) return false; editing = editing === e.id ? "" : e.id; return true }
+        case "elements-enable-counters": return enableLiveCounters();
         case "elements-edit": {
             const e = el(p[1]); if (!e) return false;
             const kv = p.slice(2).join(":"); const i = kv.indexOf("="); if (i < 1) return false;
             const k = kv.slice(0, i), v = kv.slice(i + 1);
-            setDraft(e, k, k === "every" || k === "forSec" ? parseInt(v, 10) : v);
+            const numKeys = ["every", "forSec", "hX", "hY", "hScale", "vX", "vY", "vScale"];
+            setDraft(e, k, numKeys.indexOf(k) >= 0 ? parseInt(v, 10) : v);
             return true
         }
         case "elements-save": { const e = el(p[1]); return e ? save(e) : false }
@@ -334,9 +391,30 @@ UPanel {
         Flow {
             width: body.width
             spacing: Theme.sp.s
-            UButton { id: addH; objectName: "elementsAddH"; text: "Add to H"; enabled: panel.addPreset !== ""; onClicked: panel.add(["H"]) }
-            UButton { id: addV; objectName: "elementsAddV"; text: "Add to V"; enabled: panel.addPreset !== ""; onClicked: panel.add(["V"]) }
-            UButton { id: addBoth; objectName: "elementsAddBoth"; kind: "primary"; text: "Add to both"; enabled: panel.addPreset !== ""; onClicked: panel.add(["H", "V"]) }
+            UButton { id: addH; objectName: "elementsAddH"; text: "Add to H"; enabled: !panel.adding && panel.addPreset !== ""; onClicked: panel.add(["H"]) }
+            UButton { id: addV; objectName: "elementsAddV"; text: "Add to V"; enabled: !panel.adding && panel.addPreset !== ""; onClicked: panel.add(["V"]) }
+            UButton { id: addBoth; objectName: "elementsAddBoth"; kind: "primary"; text: "Add to both"; enabled: !panel.adding && panel.addPreset !== ""; onClicked: panel.add(["H", "V"]) }
+        }
+
+        // ---- live-counters off notice ----
+        Column {
+            visible: !panel.liveCountersOn && panel.needsCounters
+            width: body.width
+            spacing: Theme.sp.xs
+            Text {
+                objectName: "elementsCountersNotice"
+                width: parent.width
+                text: "Live counters are off \u2014 turn them on in Settings > Chat & bots to show real numbers on air."
+                wrapMode: Text.Wrap
+                color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+            UButton {
+                objectName: "elementsEnableCounters"
+                text: "Turn on live counters"
+                onClicked: panel.enableLiveCounters()
+            }
         }
 
         // ---- E6: the old ticker and counter layers onto the shared Elements layer (one click, the sentence says what changes) ----
@@ -403,7 +481,12 @@ UPanel {
                 spacing: Theme.sp.xs
                 Text {
                     width: row.width
-                    text: panel.typeName(row.el.function) + " - " + panel.presetName(row.el.function, row.el.preset) + (row.el.group ? " (takes turns in " + row.el.group + ")" : "")
+                    text: {
+                        const cad = panel.cadenceText(row.el);
+                        return panel.typeName(row.el.function) + " - " + panel.presetName(row.el.function, row.el.preset)
+                            + (row.el.group ? " (takes turns in " + row.el.group + ")" : "")
+                            + (cad !== "" ? " \u2022 " + cad : "");
+                    }
                     wrapMode: Text.Wrap
                     color: Theme.c.text
                     font.family: Theme.family
@@ -472,6 +555,71 @@ UPanel {
                         color: Theme.c.muted
                         font.family: Theme.family
                         font.pixelSize: Theme.ty.caption
+                    }
+                    // ---- Position & size (per enabled canvas) ----
+                    Column {
+                        visible: row.el.canvases.indexOf("H") >= 0
+                        width: row.width
+                        spacing: Theme.sp.xs
+                        Text { text: "Position & size (H)"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.small; font.bold: true }
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.sp.s
+                            Row {
+                                spacing: Theme.sp.xs
+                                Text { text: "X"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                                USpin { from: 0; to: 100; suffix: " %"; label: "Horizontal X (%)"; value: row.d.hX; onValueModified: panel.setDraft(row.el, "hX", value) }
+                            }
+                            Row {
+                                spacing: Theme.sp.xs
+                                Text { text: "Y"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                                USpin { from: 0; to: 100; suffix: " %"; label: "Horizontal Y (%)"; value: row.d.hY; onValueModified: panel.setDraft(row.el, "hY", value) }
+                            }
+                            Row {
+                                spacing: Theme.sp.xs
+                                Text { text: "Size"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                                USpin { from: 25; to: 300; stepSize: 5; suffix: " %"; label: "Horizontal size (%)"; value: row.d.hScale; onValueModified: panel.setDraft(row.el, "hScale", value) }
+                            }
+                        }
+                        UCombo {
+                            width: parent.width
+                            label: "Horizontal anchor"
+                            model: panel.anchorChoices
+                            Component.onCompleted: pick(row.d.hAnchor)
+                            onChose: (v) => panel.setDraft(row.el, "hAnchor", v)
+                        }
+                    }
+                    Column {
+                        visible: row.el.canvases.indexOf("V") >= 0
+                        width: row.width
+                        spacing: Theme.sp.xs
+                        Text { text: "Position & size (V)"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.small; font.bold: true }
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.sp.s
+                            Row {
+                                spacing: Theme.sp.xs
+                                Text { text: "X"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                                USpin { from: 0; to: 100; suffix: " %"; label: "Vertical X (%)"; value: row.d.vX; onValueModified: panel.setDraft(row.el, "vX", value) }
+                            }
+                            Row {
+                                spacing: Theme.sp.xs
+                                Text { text: "Y"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                                USpin { from: 0; to: 100; suffix: " %"; label: "Vertical Y (%)"; value: row.d.vY; onValueModified: panel.setDraft(row.el, "vY", value) }
+                            }
+                            Row {
+                                spacing: Theme.sp.xs
+                                Text { text: "Size"; anchors.verticalCenter: parent.verticalCenter; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.small }
+                                USpin { from: 25; to: 300; stepSize: 5; suffix: " %"; label: "Vertical size (%)"; value: row.d.vScale; onValueModified: panel.setDraft(row.el, "vScale", value) }
+                            }
+                        }
+                        UCombo {
+                            width: parent.width
+                            label: "Vertical anchor"
+                            model: panel.anchorChoices
+                            Component.onCompleted: pick(row.d.vAnchor)
+                            onChose: (v) => panel.setDraft(row.el, "vAnchor", v)
+                        }
                     }
                     Row {
                         spacing: Theme.sp.s
