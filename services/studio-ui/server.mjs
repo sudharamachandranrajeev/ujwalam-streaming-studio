@@ -205,6 +205,7 @@ export const HOST_CALLS = Object.freeze({
   'scenes.activate': { schema: { scene: SCENE, canvas: OPT_CANVAS } },
   'layers.list': { schema: { scene: SCENE, canvas: OPT_CANVAS } },
   'layers.setVisible': { schema: { scene: SCENE, canvas: OPT_CANVAS, layer: LAYER, visible: { type: 'bool', required: true } } },
+  'layers.setLocked': { schema: { scene: SCENE, canvas: OPT_CANVAS, layer: LAYER, locked: { type: 'bool', required: true } } },
   // liveConfirm: a layout change while live (live-lock, D233); since D332 it runs at once on the user's click too.
   // Scene switches, visibility and the mixer stay instant: they are the controls a live show needs.
   'layers.move': { schema: { scene: SCENE, canvas: OPT_CANVAS, layer: LAYER, index: { type: 'int', min: 0, max: 255, required: true } }, liveConfirm: true, summary: 'Change the layer order while live' },

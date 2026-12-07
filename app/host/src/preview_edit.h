@@ -63,7 +63,9 @@ struct Item {
 	std::string id;
 	Rect r;
 };
-// Where the canvas is drawn inside the preview's client area (letterboxed, draw_cb's math).
+// Where the canvas is drawn inside the preview's client area (fitted with a dark overscan margin so handles on
+// full-canvas layers stay visible and clickable; draw_cb's math).
+constexpr double kOverscanLpx = 32.0;
 struct View {
 	double vx = 0, vy = 0, vw = 0, vh = 0; // client px
 	double cw = 0, ch = 0;                 // canvas px
@@ -71,7 +73,8 @@ struct View {
 	double canvas_per_px() const { return vw > 0 ? cw / vw : 1; }
 	double canvas_per_lpx() const { return canvas_per_px() * (dpi > 0 ? dpi : 1); } // canvas px per logical px
 };
-View fit_view(double client_w, double client_h, double canvas_w, double canvas_h);
+View fit_view(double client_w, double client_h, double canvas_w, double canvas_h, double dpi = 1.0,
+	      double overscan_lpx = kOverscanLpx);
 void to_canvas(const View &v, double sx, double sy, double &cx, double &cy);
 bool contains(const Rect &r, double cx, double cy);
 // Corner 0..3 (top-left, top-right, bottom-right, bottom-left, in the layer's own frame) within tol canvas px, or -1.

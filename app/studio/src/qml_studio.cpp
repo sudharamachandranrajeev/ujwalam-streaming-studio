@@ -455,6 +455,16 @@ bool QmlStudio::probeAction(const QString &action)
 	}
 	if (action.startsWith(QStringLiteral("theme:")) || action.startsWith(QStringLiteral("effects:")))
 		return theme::probeAction(action);
+	if (action.startsWith(QStringLiteral("focus:"))) { // focus:<objectName>: give keyboard focus to a field/control
+		auto *item = qobject_cast<QQuickItem *>(findNamed(win_, action.mid(6)));
+		if (!item || !item->isVisible() || !item->isEnabled())
+			return false;
+		win_->requestActivate();
+		QCoreApplication::processEvents();
+		item->forceActiveFocus();
+		QCoreApplication::processEvents();
+		return item->hasActiveFocus();
+	}
 	if (action.startsWith(QStringLiteral("type:"))) { // type:<objectName>=<text>: a text field's whole text, as typed
 		const qsizetype eq = action.indexOf(QLatin1Char('='));
 		QObject *t = eq > 5 ? findNamed(win_, action.mid(5, eq - 5)) : nullptr;

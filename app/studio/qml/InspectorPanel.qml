@@ -11,19 +11,45 @@ UPanel {
     objectName: "inspectorPanel"
     required property var store
     title: "Inspector"
-    implicitHeight: (editable ? form.implicitHeight : empty.implicitHeight) + 56
+    implicitHeight: (editable ? form.implicitHeight : isOverlayHost ? overlayNotice.implicitHeight : empty.implicitHeight) + 56
+
+    function overlayHostBanner(layer) {
+        if (!layer) return "";
+        const rel = String(layer.overlayRel || "");
+        const nm = String(layer.name || "").trim();
+        const lid = String(layer.id || "").trim();
+        if (rel === "ujwalam-elements/index.html" || /^elements(\s+[hv])?$/i.test(nm) || /^elements[-_]?[hv]?$/i.test(lid))
+            return "This full-canvas overlay layer holds your individual elements. To move or resize an element, open the Elements panel and click Edit.";
+        if (rel === "ujwalam-live-fx/index.html" || /^live\s*fx(\s+[hv])?$/i.test(nm) || /^live[-_]?fx([-_][hv])?$/i.test(lid))
+            return "This full-canvas overlay layer holds your Live FX overlays. Use the Live FX controls to trigger or configure them.";
+        if (rel === "ujwalam-mascot/index.html" || /^mascots?(\s+[hv])?$/i.test(nm) || /^mascots?([-_][hv])?$/i.test(lid))
+            return "This full-canvas overlay layer holds your stream mascot overlay. Configure it from the Mascot controls.";
+        if (rel === "ujwalam-chat-spotlight/index.html" || /^chat\s*spotlight(\s+[hv])?$/i.test(nm) || /^chat[-_]?spotlight([-_][hv])?$/i.test(lid))
+            return "This full-canvas overlay layer holds your Chat Spotlight overlay. Configure its appearance in Chat Spotlight controls.";
+        if (layer.overlayHost === true)
+            return "This full-canvas overlay layer holds managed overlay widgets.";
+        return "";
+    }
 
     readonly property var lyr: store.selectedLayer
     readonly property var place: lyr && lyr.placement && typeof lyr.placement === "object" ? lyr.placement : null
-    readonly property bool editable: !!lyr && !!place
+    readonly property string overlayBanner: overlayHostBanner(lyr)
+    readonly property bool isOverlayHost: overlayBanner !== ""
+    readonly property bool editable: !!lyr && !!place && !isOverlayHost
     // name, lo, hi, decimals; crop boxes are whole numbers from 0
     readonly property var specs: ({ x: [-16384, 16384, 0], y: [-16384, 16384, 0], width: [1, 16384, 0], height: [1, 16384, 0], rotation: [-360, 360, 1],
                                     left: [0, 16384, 0], top: [0, 16384, 0], right: [0, 16384, 0], bottom: [0, 16384, 0] })
     readonly property var boxes: ({ x: fx, y: fy, width: fw, height: fh, rotation: frot, left: cl, top: ct, right: cr, bottom: cb })
 
-    // A new layer or a new placement from the host: show it (the widget renders on each layer read).
-    readonly property string shown: editable ? store.activeScene + "/" + store.selected + "/" + JSON.stringify(place) : ""
-    onShownChanged: render()
+    // A new layer or a new placement from the host: show it (skip updating fields that currently hold active focus).
+    property string pLastTarget: ""
+    readonly property string targetKey: editable ? store.activeScene + "/" + store.canvas + "/" + store.selected : ""
+    readonly property string shown: editable ? targetKey + "/" + JSON.stringify(place) : ""
+    onShownChanged: {
+        const force = targetKey !== pLastTarget;
+        pLastTarget = targetKey;
+        render(force);
+    }
 
     function fmt(k, v) { return Number(v || 0).toFixed(specs[k][2]) }
     // The box's value as the widget's spin box keeps it: clamped to its range, rounded to its decimals.
@@ -35,12 +61,16 @@ UPanel {
         const f = Math.pow(10, s[2]);
         return Math.round(v * f) / f;
     }
-    function render() {
+    function render(force) {
         if (!editable) return;
         const p = place, c = p.crop || {};
-        for (const k of ["x", "y", "width", "height"]) boxes[k].text = fmt(k, p[k]);
-        frot.text = fmt("rotation", p.rotation);
-        for (const k of ["left", "top", "right", "bottom"]) boxes[k].text = fmt(k, c[k]);
+        for (const k of ["x", "y", "width", "height"]) {
+            if (force || !boxes[k].field.activeFocus) boxes[k].text = fmt(k, p[k]);
+        }
+        if (force || !frot.field.activeFocus) frot.text = fmt("rotation", p.rotation);
+        for (const k of ["left", "top", "right", "bottom"]) {
+            if (force || !boxes[k].field.activeFocus) boxes[k].text = fmt(k, c[k]);
+        }
     }
     function apply() {
         if (!editable) return false;
@@ -67,11 +97,11 @@ UPanel {
     function probe() {
         const v = {};
         for (const k in boxes) v[k] = boxes[k].text;
-        return { editable: editable, title: title1.text, sub: sub1.text, empty: editable ? "" : empty.text, values: v };
+        return { editable: editable, overlayHost: isOverlayHost, banner: overlayBanner, title: editable ? title1.text : overlayTitle.text, sub: sub1.text, empty: editable || isOverlayHost ? "" : empty.text, values: v };
     }
     function probeAction(a) {
         if (a === "inspector-apply") return apply();
-        if (a === "inspector-undo") { if (!editable) return false; render(); return true }
+        if (a === "inspector-undo") { if (!editable) return false; render(true); return true }
         const p = a.split(":");
         if (p.length < 3 || p[0] !== "inspector-set" || !editable || !boxes[p[1]]) return false;
         boxes[p[1]].text = decodeURIComponent(p.slice(2).join(":"));
@@ -95,13 +125,58 @@ UPanel {
     Text {
         id: empty
         objectName: "inspectorEmpty"
-        visible: !panel.editable
+        visible: !panel.editable && !panel.isOverlayHost
         anchors { left: parent.left; right: parent.right; top: parent.top }
         text: panel.lyr ? panel.lyr.name + " has no editable placement." : "Select a layer to edit its position, size and crop."
         wrapMode: Text.Wrap
         color: Theme.c.muted
         font.family: Theme.family
         font.pixelSize: Theme.ty.small
+    }
+
+    Rectangle {
+        id: overlayNotice
+        objectName: "inspectorOverlayBanner"
+        visible: panel.isOverlayHost
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        implicitHeight: overlayCol.implicitHeight + Theme.sp.m * 2
+        radius: Theme.radiusSmall
+        color: Theme.c.field
+        border.width: 1
+        border.color: Qt.alpha(Theme.c.accent, 0.5)
+        Column {
+            id: overlayCol
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.sp.m }
+            spacing: 4
+            Text {
+                id: overlayTitle
+                width: overlayCol.width
+                text: panel.lyr ? panel.lyr.name : ""
+                elide: Text.ElideRight
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.body
+                font.weight: Font.DemiBold
+            }
+            Text {
+                width: overlayCol.width
+                text: panel.store.canvas.toUpperCase() + " canvas \u00b7 full-canvas overlay"
+                elide: Text.ElideRight
+                color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.caption
+            }
+            Text {
+                id: overlayBannerText
+                objectName: "inspectorOverlayBannerText"
+                width: overlayCol.width
+                text: panel.overlayBanner
+                wrapMode: Text.Wrap
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+        }
     }
 
     Column {
@@ -123,7 +198,7 @@ UPanel {
         Text {
             id: sub1
             width: form.width
-            text: panel.store.canvas.toUpperCase() + " canvas" + (panel.lyr && panel.lyr.width > 0 ? ", source " + panel.lyr.width + "x" + panel.lyr.height : "")
+            text: panel.store.canvas.toUpperCase() + " canvas" + (panel.lyr && panel.lyr.width > 0 ? ", source " + panel.lyr.width + "x" + panel.lyr.height : "") + (panel.lyr && panel.lyr.locked ? ", locked" : "")
             color: Theme.c.muted
             font.family: Theme.family
             font.pixelSize: Theme.ty.caption
@@ -146,7 +221,7 @@ UPanel {
         Row {
             spacing: Theme.sp.s
             UButton { objectName: "inspApply"; text: "Apply"; kind: "primary"; onClicked: panel.apply() }
-            UButton { objectName: "inspUndo"; text: "Undo changes"; tip: "Show the layer's current values again."; onClicked: panel.render() }
+            UButton { objectName: "inspUndo"; text: "Undo changes"; tip: "Show the layer's current values again."; onClicked: panel.render(true) }
         }
     }
 }

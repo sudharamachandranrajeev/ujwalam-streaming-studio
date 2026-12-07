@@ -215,3 +215,22 @@ test('preview.select (D335 F8): the studio\'s list selection goes through to the
     assert.equal((await post({ method: 'preview.select', params: {} })).status, 400, 'canvas required');
   } finally { await c.srv.close(); }
 });
+
+test('layers.setLocked: persists locked: true on the layer in project JSON and omits it when false', async () => {
+  const c = await setup();
+  try {
+    const s = await raw(c.port, { url: '/ui/api/session', headers: { cookie: c.cookie } });
+    const csrf = JSON.parse(s.text).csrf;
+    const post = (body) => raw(c.port, { method: 'POST', url: '/ui/api/host', body: JSON.stringify(body),
+      headers: { cookie: c.cookie, origin: `http://127.0.0.1:${c.port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+    const lockRes = await post({ method: 'layers.setLocked', params: { scene: 'scene-main', canvas: 'h', layer: 'layer-cam', locked: true } });
+    assert.equal(lockRes.status, 200, lockRes.text);
+    assert.equal(JSON.parse(lockRes.text).saved, 'pending');
+    const layerOf = () => JSON.parse(readFileSync(c.file, 'utf8')).scenes.find((x) => x.id === 'scene-main').layers.find((l) => l.id === 'layer-cam');
+    await until(() => layerOf().locked === true, 'locked: true written to project file');
+    const unlockRes = await post({ method: 'layers.setLocked', params: { scene: 'scene-main', canvas: 'h', layer: 'layer-cam', locked: false } });
+    assert.equal(unlockRes.status, 200, unlockRes.text);
+    await until(() => layerOf().locked === undefined, 'locked removed when false');
+    assert.equal((await post({ method: 'layers.setLocked', params: { scene: 'scene-main', layer: 'layer-cam', locked: 'yes' } })).status, 400);
+  } finally { await c.srv.close(); }
+});

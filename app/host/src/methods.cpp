@@ -999,6 +999,13 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		Params q(p, {"scene", "canvas", "layer", "visible"});
 		return a.studio->layer_set_visible(q.str("scene", 64), canvas_opt(q), q.str("layer", 64), q.boolean("visible"));
 	});
+	add("layers.setLocked", [&a](const json::Value &p) {
+		Params q(p, {"scene", "canvas", "layer", "locked"});
+		json::Value r = a.studio->layer_set_locked(q.str("scene", 64), canvas_opt(q), q.str("layer", 64), q.boolean("locked"));
+		a.previews->editor().refresh("H");
+		a.previews->editor().refresh("V");
+		return r;
+	});
 	add("layers.setPlacement", [&a](const json::Value &p) {
 		Params q(p, {"scene", "canvas", "layer", "placement"});
 		return a.studio->layer_set_placement(q.str("scene", 64), canvas_opt(q), q.str("layer", 64), q.obj("placement"));
@@ -1265,8 +1272,8 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		uint32_t cw = 0, ch = 0, fps = 0;
 		if (!a.studio->canvas_size(canvas, cw, ch, fps))
 			throw Error(rpc::CONFLICT, "canvas " + canvas + " does not exist");
-		pedit::View v = pedit::fit_view((double)q.integer("width", 16, 8192), (double)q.integer("height", 16, 8192), cw, ch);
-		v.dpi = (double)q.int_or("dpi", 96, 96, 384) / 96.0;
+		const double dpi = (double)q.int_or("dpi", 96, 96, 384) / 96.0;
+		pedit::View v = pedit::fit_view((double)q.integer("width", 16, 8192), (double)q.integer("height", 16, 8192), cw, ch, dpi);
 		const json::Value &steps = q.arr("steps");
 		if (steps.size() > 256)
 			throw Error(rpc::INVALID_PARAMS, "too many steps");
@@ -1283,28 +1290,44 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		const auto t0 = std::chrono::steady_clock::now();
 		json::Value out = json::Value::array();
 		for (auto &st : steps.as_array()) {
-			Params s(st, {"event", "x", "y", "shift", "alt"});
+			Params s(st, {"event", "x", "y", "shift", "alt", "busy"});
 			std::string ev = s.str("event", 8);
 			double x = s.num_or("x", 0, -16384, 16384), y = s.num_or("y", 0, -16384, 16384);
 			pedit::Mods m;
 			m.shift = s.bool_or("shift", false);
 			m.alt = s.bool_or("alt", false);
+			const bool busy = s.bool_or("busy", false);
 			bool used = false;
 			const char *cursor = nullptr;
-			if (ev == "hover") // the cursor the window shows over that point (D330), no state change
-				cursor = pedit::cursor_name(ed.hover(canvas, v, x, y, m));
-			else if (ev == "down")
-				used = ed.down(canvas, v, x, y, m);
-			else if (ev == "move")
-				used = ed.move(canvas, v, x, y, m);
-			else if (ev == "up")
-				used = ed.up(canvas, v, x, y, m);
-			else if (ev == "cancel")
-				ed.cancel(canvas);
-			else if (ev == "flush")
-				used = ed.flush(canvas);
-			else
-				throw Error(rpc::INVALID_PARAMS, "event must be hover, down, move, up, cancel or flush");
+			auto run_step = [&]() {
+				if (ev == "hover") // the cursor the window shows over that point (D330), no state change
+					cursor = pedit::cursor_name(ed.hover(canvas, v, x, y, m));
+				else if (ev == "down")
+					used = ed.down(canvas, v, x, y, m);
+				else if (ev == "move")
+					used = ed.move(canvas, v, x, y, m);
+				else if (ev == "up")
+					used = ed.up(canvas, v, x, y, m);
+				else if (ev == "cancel")
+					ed.cancel(canvas);
+				else if (ev == "flush")
+					used = ed.flush(canvas);
+				else
+					throw Error(rpc::INVALID_PARAMS, "event must be hover, down, move, up, cancel or flush");
+			};
+			if (busy) {
+				struct BusyReset {
+					Studio *s;
+					~BusyReset() { s->set_test_preview_busy(false); }
+				} br{a.studio.get()};
+				a.studio->set_test_preview_busy(true);
+				a.previews->run_on_ui([&]() -> json::Value {
+					run_step();
+					return json::Value();
+				});
+			} else {
+				run_step();
+			}
 			json::Value o = ed.selection_json(canvas);
 			o.set("used", used);
 			if (cursor)

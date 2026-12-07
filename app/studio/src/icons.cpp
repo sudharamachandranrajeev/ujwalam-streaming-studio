@@ -133,6 +133,16 @@ void draw(QPainter &p, const QString &n, const QColor &c)
 		p.drawEllipse(QPointF(12, 12), 3, 3);
 		if (n == QLatin1String("eye-off"))
 			p.drawLine(QPointF(4.5, 19.5), QPointF(19.5, 4.5));
+	} else if (n == QLatin1String("lock") || n == QLatin1String("unlock")) { // preview edit lock on a layer row
+		p.drawRoundedRect(QRectF(5.5, 11, 13, 9.5), 2, 2);
+		QPainterPath s;
+		s.moveTo(8, 11);
+		s.lineTo(8, 7.5);
+		s.cubicTo(8, 3.5, 16, 3.5, 16, 7.5);
+		s.lineTo(16, n == QLatin1String("lock") ? 11.0 : 8.5);
+		p.drawPath(s);
+		p.setBrush(c);
+		p.drawEllipse(QPointF(12, 15.5), 1.1, 1.1);
 	} else if (n == QLatin1String("help")) { // a question mark in a circle
 		p.drawEllipse(QPointF(12, 12), 8.5, 8.5);
 		QPainterPath q;

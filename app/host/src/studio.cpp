@@ -1075,7 +1075,7 @@ void Studio::apply_order(Scene &s)
 
 Studio::Layer Studio::make_layer(Scene &s, const json::Value &def)
 {
-	only_keys(def, {"id", "type", "name", "visible", "settings", "transform"}, "layer");
+	only_keys(def, {"id", "type", "name", "visible", "locked", "settings", "transform"}, "layer");
 	Layer l;
 	l.id = check_id(def.find("id"), "layer");
 	for (auto &x : s.layers)
@@ -1087,6 +1087,7 @@ Studio::Layer Studio::make_layer(Scene &s, const json::Value &def)
 	l.type = ty->as_string();
 	l.name = get_str(def, "name", l.id, 128, "layer");
 	l.visible = get_bool(def, "visible", true, "layer");
+	l.locked = get_bool(def, "locked", false, "layer");
 	const json::Value *st = def.find("settings");
 	json::Value empty = json::Value::object();
 	l.settings = st ? *st : empty;
@@ -1814,6 +1815,7 @@ json::Value Studio::load_model(const json::Value &doc, const LoadOptions &o)
 					l.type = pi.type;
 					l.placement = pi.placement;
 					l.visible = pi.visible;
+					l.locked = pi.locked;
 					if (pi.type == "duplicate")
 						l.dup_of = pi.source_layer;
 					l.src = get_src(pi.source_layer);
@@ -1929,6 +1931,7 @@ std::shared_ptr<Studio::Src> Studio::make_src(const model::Source &spec, const s
 		set_layer_sound(src, false); // D460: before it plays, so it never joins audio buffering
 	auto w = wrap(src, layer);
 	w->silent = spec.silent;
+	w->overlay_rel = spec.overlay_rel;
 	if (spec.type == "capture") { // D329: the watcher binds / rebinds it
 		w->device = spec.device;
 		const json::Value *id = spec.settings.find("video_device_id");
@@ -2049,6 +2052,7 @@ json::Value Studio::layer_add_model(const json::Value &doc, const std::string &s
 		l.type = pi.type;
 		l.placement = pi.placement;
 		l.visible = pi.visible;
+		l.locked = pi.locked;
 		if (pi.type == "duplicate")
 			l.dup_of = pi.source_layer;
 		auto spec = p.sources.find(pi.source_layer);
@@ -2524,6 +2528,15 @@ json::Value Studio::layer_json(const Scene &s, const Layer &l) const
 	o.set("type", l.type);
 	o.set("canvas", s.canvas);
 	o.set("visible", l.visible); // the eye; a camera pop (D487) may hide the item meanwhile
+	o.set("locked", l.locked);
+	if (l.src && !l.src->overlay_rel.empty()) {
+		const std::string &rel = l.src->overlay_rel;
+		if (rel == "ujwalam-elements/index.html" || rel == "ujwalam-live-fx/index.html" ||
+		    rel == "ujwalam-mascot/index.html" || rel == "ujwalam-chat-spotlight/index.html") {
+			o.set("overlayHost", true);
+			o.set("overlayRel", rel);
+		}
+	}
 	if (format_ == TEST_FORMAT || l.placement.is_null()) {
 		o.set("settings", l.settings);
 		if (!l.transform.is_null())
@@ -2818,6 +2831,27 @@ json::Value Studio::layer_set_visible(const std::string &sid, const std::string 
 	return r;
 }
 
+json::Value Studio::layer_set_locked(const std::string &sid, const std::string &cv, const std::string &lid, bool locked)
+{
+	std::lock_guard<std::recursive_mutex> lk(m_);
+	json::Value done = json::Value::array();
+	for (Scene *s : scenes_named(sid, cv))
+		for (auto &l : s->layers)
+			if (l.id == lid) {
+				l.locked = locked;
+				done.push(s->canvas);
+			}
+	if (done.size() == 0)
+		throw Error(rpc::INVALID_PARAMS, "no such layer");
+	dirty_ = true;
+	json::Value r = json::Value::object();
+	r.set("scene", sid);
+	r.set("layer", lid);
+	r.set("locked", locked);
+	r.set("canvases", std::move(done));
+	return r;
+}
+
 // Inspector edit (P5a, 2026-11-06): merges `patch` (any of x, y, width, height, rotation, crop{left,top,right,bottom},
 // canvas pixels / degrees / source pixels) into the project v1 placement of every item of layer `lid` and applies it.
 // The whole patch is checked before anything changes; width/height stay >= 1 (hide a layer with setVisible instead).
@@ -3027,7 +3061,7 @@ bool Studio::preview_items(const std::string &cv, std::string &sid, std::vector<
 	sid.clear();
 	if (wait)
 		lk.lock();
-	else if (!lk.try_lock()) {
+	else if (test_preview_busy_.load() || !lk.try_lock()) {
 		sid = "busy";
 		return false;
 	}
@@ -3040,7 +3074,7 @@ bool Studio::preview_items(const std::string &cv, std::string &sid, std::vector<
 	sid = s->id;
 	for (auto it = s->layers.rbegin(); it != s->layers.rend(); ++it) {
 		const Layer &l = *it;
-		if (l.placement.is_null() || !l.item || !obs_sceneitem_visible(l.item))
+		if (l.locked || l.placement.is_null() || !l.item || !obs_sceneitem_visible(l.item))
 			continue;
 		const json::Value &p = l.placement;
 		auto num = [&p](const char *k) {

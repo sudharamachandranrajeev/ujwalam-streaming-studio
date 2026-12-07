@@ -110,16 +110,22 @@ void guides(const std::vector<Item> &items, const std::string &skip, std::vector
 	}
 }
 
-View fit_view(double client_w, double client_h, double canvas_w, double canvas_h)
+View fit_view(double client_w, double client_h, double canvas_w, double canvas_h, double dpi, double overscan_lpx)
 {
 	View v;
 	v.cw = canvas_w;
 	v.ch = canvas_h;
+	v.dpi = dpi > 0 ? dpi : 1.0;
 	if (client_w <= 0 || client_h <= 0 || canvas_w <= 0 || canvas_h <= 0)
 		return v;
-	// Same integer math as draw_cb, so a click maps onto exactly the pixels drawn.
-	double scale = std::min(client_w / canvas_w, client_h / canvas_h);
-	int vw = (int)(canvas_w * scale), vh = (int)(canvas_h * scale);
+	// Same integer math as draw_cb, with a logical-px overscan margin clamped safely for tiny viewports.
+	const double want_pad = std::max(0.0, overscan_lpx) * v.dpi;
+	const double pad_x = std::min(want_pad, std::max(0.0, (client_w - 16.0) / 2.0));
+	const double pad_y = std::min(want_pad, std::max(0.0, (client_h - 16.0) / 2.0));
+	const double avail_w = std::max(1.0, client_w - 2.0 * pad_x);
+	const double avail_h = std::max(1.0, client_h - 2.0 * pad_y);
+	double scale = std::min(avail_w / canvas_w, avail_h / canvas_h);
+	int vw = std::max(1, (int)(canvas_w * scale)), vh = std::max(1, (int)(canvas_h * scale));
 	v.vw = vw;
 	v.vh = vh;
 	v.vx = (double)(((int)client_w - vw) / 2);
@@ -306,9 +312,13 @@ Rect drag(const DragIn &d, double *line_x, double *line_y)
 	double ax = c[o][0], ay = c[o][1]; // the opposite corner stays where it is
 	double lx, ly;
 	rot_inv(s.rot, mx - ax, my - ay, lx, ly);
-	double nw = std::max(1.0, kSx[k] * lx), nh = std::max(1.0, kSy[k] * ly);
+	const double ux = kSx[k] * lx, uy = kSy[k] * ly;
+	double nw = std::max(1.0, ux), nh = std::max(1.0, uy);
 	if (!d.free_aspect && s.w > 0 && s.h > 0) {
-		double f = std::max(nw / s.w, nh / s.h);
+		// Dominant-delta scaling: pick whichever axis moved further from 1.0 so inward drags smoothly shrink.
+		const double rx = ux / s.w, ry = uy / s.h;
+		const double min_f = std::max(1.0 / s.w, 1.0 / s.h);
+		const double f = std::max(min_f, std::fabs(rx - 1.0) >= std::fabs(ry - 1.0) ? rx : ry);
 		nw = std::max(1.0, s.w * f);
 		nh = std::max(1.0, s.h * f);
 	}
@@ -492,7 +502,10 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 	}
 	std::string scene;
 	std::vector<Item> items;
-	if (!be_.layers || !be_.layers(canvas, scene, items))
+	const bool ok = be_.layers && be_.layers(canvas, scene, items);
+	if (!ok && scene == "busy")
+		return false; // model busy (project load / RPC): keep the current selection untouched (mirror Editor::refresh)
+	if (!ok)
 		items.clear();
 	double cx, cy;
 	to_canvas(v, sx, sy, cx, cy);

@@ -12,10 +12,12 @@ Item {
     readonly property int gap: 12
     readonly property int caption: 22
     readonly property int bar: 34 // Own window / To front under each preview
-    // the tallest height at which both fit side by side
-    readonly property real ph: Math.max(0, Math.min(height - caption - bar, (width - gap) / (16 / 9 + 9 / 16)))
-    readonly property real hw: Math.floor(ph * 16 / 9)
-    readonly property real vw: Math.floor(ph * 9 / 16)
+    readonly property int overscan: 32 // dark margin around each canvas so full-canvas corner/edge/rotate handles stay inside
+    // the tallest canvas height at which both padded previews fit side by side
+    readonly property real ch: Math.max(0, Math.min(height - caption - bar - 2 * overscan, (width - gap - 4 * overscan) / (16 / 9 + 9 / 16)))
+    readonly property real ph: ch > 0 ? Math.floor(ch) + 2 * overscan : 0
+    readonly property real hw: ch > 0 ? Math.floor(ch * 16 / 9) + 2 * overscan : 0
+    readonly property real vw: ch > 0 ? Math.floor(ch * 9 / 16) + 2 * overscan : 0
     readonly property real left0: Math.floor((width - hw - vw - gap) / 2)
 
     Connections {
@@ -23,7 +25,15 @@ Item {
         function onHostRestarted() { prevH.reembed(); prevV.reembed() }
     }
     // Probe (tests): each native preview's state and counters (W1 review: hidden off Streaming, embedded on return).
-    function probe() { return { h: prevH.probe(), v: prevV.probe() } }
+    function probe() {
+        return {
+            h: prevH.probe(),
+            v: prevV.probe(),
+            overscan: area.overscan,
+            hFrame: [frameH.x, frameH.y, frameH.width, frameH.height],
+            vFrame: [frameV.x, frameV.y, frameV.width, frameV.height]
+        }
+    }
 
     Repeater {
         model: [
@@ -94,7 +104,7 @@ Item {
         PreviewView { id: prevH; objectName: "previewH"; anchors.fill: parent; canvas: "h" }
         Text {
             anchors.centerIn: parent
-            width: parent.width - 24
+            width: Math.max(0, parent.width - 24)
             visible: !prevH.embedded
             text: prevH.message
             wrapMode: Text.Wrap
@@ -115,7 +125,7 @@ Item {
         PreviewView { id: prevV; objectName: "previewV"; anchors.fill: parent; canvas: "v" }
         Text {
             anchors.centerIn: parent
-            width: parent.width - 16
+            width: Math.max(0, parent.width - 16)
             visible: !prevV.embedded
             text: prevV.message
             wrapMode: Text.Wrap

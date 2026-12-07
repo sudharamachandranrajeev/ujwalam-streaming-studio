@@ -147,6 +147,7 @@ public:
 	json::Value voice_apply(const std::string &audio, const json::Value &chain, const std::string &label);
 	json::Value voice_status(const std::string &audio);
 	json::Value layer_set_visible(const std::string &scene, const std::string &canvas, const std::string &layer, bool visible);
+	json::Value layer_set_locked(const std::string &scene, const std::string &canvas, const std::string &layer, bool locked);
 	// Effect editor (D260): replaces a layer's effects on every canvas (project v1 layers only).
 	json::Value layer_set_effects(const std::string &scene, const std::string &layer, const json::Value &effects);
 	json::Value layer_set_placement(const std::string &scene, const std::string &canvas, const std::string &layer,
@@ -157,6 +158,8 @@ public:
 	// placement, topmost first, as rectangles. false: no such canvas / scene, or not a project v1 model.
 	bool preview_items(const std::string &canvas, std::string &scene, std::vector<pedit::Item> &top_first,
 			   bool wait = true) const;
+	// --test-hooks only (preview.editSim): forces non-blocking preview_items to return "busy" while true.
+	void set_test_preview_busy(bool busy) { test_preview_busy_ = busy; }
 
 	// Panic (panic.h): hides every visible browser layer (overlays and effect pages) on every scene of every canvas
 	// and returns what it hid; restore_layers shows those again (skipping layers that no longer exist or were shown
@@ -328,6 +331,7 @@ private:
 		// Capture layers (D329): the project device id, the win-dshow id the source was given, and whether it waits for
 		// its device (built without one, or the device was unplugged). Guarded by the studio mutex.
 		std::string device, bound_id, problem, matched_by;
+		std::string overlay_rel; // project v1 overlay file.rel when built from an overlay
 		bool waiting = false;
 		bool silent = false; // media layer built with the audio drop filter (no sound wanted)
 		uint32_t binds = 0; // device binds after the build (arrivals)
@@ -344,6 +348,7 @@ private:
 		json::Value placement;           // project v1
 		std::string dup_of;              // project v1 duplicate: target layer id
 		bool visible = true;
+		bool locked = false;
 		std::shared_ptr<Src> src;
 		// project v1 layer.effects: the item shows `fx` (a private ujw_effects_wrap over src->src, owned by this
 		// layer, effects.h) instead of the shared source; the placement crop is applied by the wrapper.
@@ -505,6 +510,7 @@ private:
 
 	Flags flags_;
 	mutable std::mutex dev_m_;      // the device list state below (never held while calling into libobs)
+	std::atomic<bool> test_preview_busy_{false};
 	bool test_list_on_ = false;
 	devices::List test_list_;
 	mutable devices::List last_list_; // newest list seen (a build or a watcher pass); host.status reads it

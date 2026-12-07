@@ -76,7 +76,7 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     if (opts.live) await fake.call('stream.start', {});
     if (opts.seed) await opts.seed(fake);
     const calls = [];
-    const host = { describe: () => fake.describe(), call: async (m, p) => {
+    const host = { describe: () => (opts.hostDescribe ? opts.hostDescribe() : fake.describe()), call: async (m, p) => {
       calls.push([m, p]);
       if (opts.hostStatus && m === 'host.status') return { ...(await fake.call(m, p)), ...opts.hostStatus() };
       if (opts.editing && m === 'host.status') return { ...(await fake.call(m, p)), previewEditing: true, previewSelection: { seq: 0, H: null, V: null } };
@@ -363,16 +363,184 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     assert.equal(r.s.selected, 'game', 'the list follows the preview');
     assert.equal(selects(r.calls, 'game').length, 0, 'not sent back to the host');
   });
-  test('preview selection: a click on the V preview does not change the H list', async () => {
-    let sentAt = 0;
+  test('preview selection: clicking a layer on V switches the studio canvas and list to V (including V-only layers) without an echo, and V->H works via previewEdit too', async () => {
+    const hLayers = [
+      { id: 'game', name: 'Game capture', visible: true, placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } },
+      { id: 'cam', name: 'Camera', visible: true, placement: { visible: true, x: 1440, y: 40, width: 440, height: 248 } },
+    ];
+    const vLayers = [
+      { id: 'game', name: 'Game capture', visible: true, placement: { visible: true, x: 0, y: 0, width: 1080, height: 608 } },
+      { id: 'vonly', name: 'V badge', visible: true, placement: { visible: true, x: 100, y: 1200, width: 300, height: 150 } },
+    ];
+    const dual = (m, p) => {
+      if (m === 'scenes.list') return { scenes: [
+        { id: 'scene-1', name: 'Gameplay', canvas: 'H', active: true, layers: hLayers.length },
+        { id: 'scene-1', name: 'Gameplay', canvas: 'V', active: true, layers: vLayers.length },
+      ] };
+      if (m === 'layers.list' && p?.scene === 'scene-1') {
+        const list = String(p.canvas || 'h').toLowerCase() === 'v' ? vLayers : hLayers;
+        return { scene: 'scene-1', canvas: String(p.canvas || 'h').toUpperCase(), layers: list.map((l) => structuredClone(l)) };
+      }
+      return undefined;
+    };
+    let sentAt = 0, pollsAfterV = 0;
     const vClicked = () => sentAt > 0 && Date.now() - sentAt > 1500;
-    let pollsAfterV = 0;
     const r = await probe(['select-layer:cam'], { ms: 9000,
-      hostCall: (m, x) => { if (m === 'preview.select' && x.layer === 'cam') sentAt = Date.now(); return undefined; },
-      hostStatus: () => { if (vClicked()) pollsAfterV++; return { previewEditing: true, previewSelection: vClicked() ? sel(0, 1, null, { scene: 'scene-1', layer: 'game' }) : sel(0, 0, null, null) }; },
+      hostCall: (m, x) => {
+        if (m === 'preview.select' && x.layer === 'cam') sentAt = Date.now();
+        return dual(m, x);
+      },
+      hostStatus: () => {
+        if (vClicked()) pollsAfterV++;
+        return {
+          previewEditing: true,
+          previewSelection: vClicked() ? sel(0, 1, { scene: 'scene-1', layer: 'cam' }, { scene: 'scene-1', layer: 'vonly' }) : sel(0, 0, null, null),
+        };
+      },
     });
     assert.ok(pollsAfterV >= 2, `the window read the status after the V click (${pollsAfterV})`);
-    assert.equal(r.s.selected, 'cam', 'the H list keeps its selection');
+    assert.equal(r.s.canvas, 'v', 'studio switched from H to V');
+    assert.equal(r.s.selected, 'vonly', 'V-only layer stays selected after loadLayers() on V');
+    assert.match(r.s.inspector.sub, /^V canvas/);
+    assert.deepEqual([r.s.inspector.values.x, r.s.inspector.values.y, r.s.inspector.values.width, r.s.inspector.values.height], ['100', '1200', '300', '150']);
+    assert.equal(node(r.p, 'canvasV').checked, true);
+    assert.equal(selects(r.calls, 'vonly').length, 0, 'clicked V layer is not echoed back to host');
+
+    // Drag on V preview (previewEdit with canvas: 'v') while on H syncs canvas to V, then drag on H preview switches back to H.
+    let camSentAt = 0, dragStage = 0;
+    const edits = [];
+    const d = await probe(['select-layer:cam'], { ms: 10500,
+      hostDescribe: () => ({ kind: 'host', available: true }),
+      hostCall: (m, x) => {
+        if (m === 'preview.select' && x.layer === 'cam') camSentAt = Date.now();
+        if (m === 'preview.setEditing' || m === 'preview.setSnap') return { enabled: x.enabled };
+        if (m === 'preview.edits') return { seq: edits.length, truncated: false, edits: edits.filter((e) => e.seq > x.since) };
+        return dual(m, x);
+      },
+      hostStatus: () => {
+        const dt = camSentAt ? Date.now() - camSentAt : 0;
+        if (dt > 800 && dragStage === 0) {
+          dragStage = 1;
+          vLayers[1].placement.x = 250;
+          edits.push({ seq: 1, canvas: 'V', scene: 'scene-1', layer: 'vonly', placement: structuredClone(vLayers[1].placement) });
+        } else if (dt > 3400 && dragStage === 1) {
+          dragStage = 2;
+          hLayers[1].placement.x = 1200;
+          edits.push({ seq: 2, canvas: 'H', scene: 'scene-1', layer: 'cam', placement: structuredClone(hLayers[1].placement) });
+        }
+        return {
+          previewEditing: true,
+          previewEditSeq: edits.length,
+          previewSelection: sel(0, 0, { scene: 'scene-1', layer: 'cam' }, null),
+        };
+      },
+    });
+    assert.equal(dragStage, 2);
+    assert.ok(d.calls.some(([m, p]) => m === 'layers.list' && p?.canvas === 'v'), 'drag on V loaded V layers');
+    assert.equal(d.s.canvas, 'h', 'reverse previewEdit on H switched back from V to H');
+    assert.equal(d.s.selected, 'cam', 'H layer selected');
+    assert.equal(d.s.inspector.values.x, '1200', 'H placement loaded in Inspector');
+  });
+
+  test('overlay host layers (Elements H, Live FX H, Mascot H, Chat Spotlight H): no retry bounce on RPC_-32602 and plain-English banner in Inspector', async () => {
+    const overlays = [
+      { id: 'elements-h', name: 'Elements H', rel: 'ujwalam-elements/index.html',
+        expect: 'This full-canvas overlay layer holds your individual elements. To move or resize an element, open the Elements panel and click Edit.' },
+      { id: 'live-fx-h', name: 'Live FX H', rel: 'ujwalam-live-fx/index.html',
+        expect: /Live FX/ },
+      { id: 'mascot-h', name: 'Mascot H', rel: 'ujwalam-mascot/index.html',
+        expect: /mascot/i },
+      { id: 'chat-spotlight-h', name: 'Chat Spotlight H', rel: 'ujwalam-chat-spotlight/index.html',
+        expect: /Chat Spotlight/ },
+    ];
+    const r = await probe(['select-layer:cam', 'select-layer:elements-h'], { ms: 9500,
+      hostStatus: () => ({ previewEditing: true, previewSelection: sel(0, 0, { scene: 'scene-1', layer: 'cam' }, null) }),
+      hostCall: (m, p) => {
+        if (m === 'layers.list' && p?.scene === 'scene-1') {
+          return {
+            scene: 'scene-1', canvas: 'H',
+            layers: [
+              { id: 'game', name: 'Game capture', visible: true, placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } },
+              { id: 'cam', name: 'Camera', visible: true, placement: { visible: true, x: 1440, y: 40, width: 440, height: 248 } },
+              ...overlays.map((o) => ({ id: o.id, name: o.name, visible: true, overlayHost: true, overlayRel: o.rel,
+                placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } })),
+            ],
+          };
+        }
+        if (m === 'preview.select' && overlays.some((o) => o.id === p?.layer)) {
+          throw Object.assign(new Error(`layer ${p.layer} is not a visible layer`), { code: 'RPC_-32602' });
+        }
+        return undefined;
+      },
+    });
+    assert.equal(selects(r.calls, 'elements-h').length, 1, 'overlay host rejected with RPC_-32602 is NOT retried in pollStatus');
+    assert.deepEqual(r.calls.filter(([m]) => m === 'preview.select').at(-1)[1], { canvas: 'h' }, 'stale preview selection box cleared cleanly');
+    assert.equal(r.s.selected, 'elements-h', 'selection did NOT bounce back to cam');
+    assert.equal(r.s.inspector.editable, false);
+    assert.equal(r.s.inspector.overlayHost, true);
+    assert.equal(r.s.inspector.banner, overlays[0].expect);
+    assert.equal(node(r.p, 'inspectorOverlayBanner').visible, true);
+    assert.equal(node(r.p, 'inspectorOverlayBannerText').text, overlays[0].expect);
+
+    // Check remaining overlay hosts show their banners too.
+    for (const ov of overlays.slice(1)) {
+      const k = await probe([`select-layer:${ov.id}`, `layout-check:${ov.id}`], { ms: 5000,
+        hostCall: (m, p) => {
+          if (m === 'layers.list' && p?.scene === 'scene-1') {
+            return { scene: 'scene-1', canvas: 'H', layers: [{ id: ov.id, name: ov.name, visible: true, overlayHost: true, overlayRel: ov.rel, placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } }] };
+          }
+          return undefined;
+        },
+      });
+      assert.equal(k.s.inspector.overlayHost, true, ov.id);
+      assert.match(k.s.inspector.banner, ov.expect, ov.id);
+      assert.deepEqual(k.p.layout?.[0]?.issues ?? [], [], `${ov.id} banner layout has zero issues`);
+    }
+  });
+
+  test('inspector: focused input is protected from background loadLayers overwrites until focus leaves or Undo is clicked', async () => {
+    const startAt = Date.now();
+    let bumpStarted = false, editSeq = 0;
+    let fakeRef = null;
+    const edits = [];
+    const r = await probe(['select-layer:cam', 'focus:inspW', 'inspector-set:width:777'], { ms: 8500,
+      hostDescribe: () => ({ kind: 'host', available: true }),
+      seed: (f) => { fakeRef = f; },
+      hostCall: (m, x) => {
+        if (m === 'preview.setEditing' || m === 'preview.setSnap') return { enabled: x.enabled };
+        if (m === 'preview.edits') return { seq: editSeq, truncated: false, edits: edits.filter((e) => e.seq > x.since) };
+        return undefined;
+      },
+      hostStatus: () => {
+        if (!bumpStarted && Date.now() - startAt > 4400) {
+          bumpStarted = true;
+          fakeRef.call('layers.setPlacement', { scene: 'scene-1', layer: 'cam', placement: { x: 50 } }).then(() => {
+            edits.push({ seq: 1, canvas: 'H', scene: 'scene-1', layer: 'cam', placement: { x: 50, y: 40, width: 440, height: 248 } });
+            editSeq = 1;
+          });
+        }
+        return { previewEditing: true, previewEditSeq: editSeq, previewSelection: sel(0, 0, null, null) };
+      },
+    });
+    assert.deepEqual(r.done, [true, true, true]);
+    assert.equal(editSeq, 1);
+    assert.equal(r.s.inspector.values.x, '50', 'unfocused box updated from background loadLayers');
+    assert.equal(r.s.inspector.values.width, '777', 'focused Width input kept the typed value');
+  });
+
+  test('layers panel: per-layer Lock toggle updates host, clears preview selection, and persists to project JSON', async () => {
+    const r = await probe(['select-layer:cam', 'click:lock:cam'], { ms: 6500, editing: true, hostDescribe: () => ({ kind: 'host', available: true }) });
+    assert.deepEqual(r.done, [true, true]);
+    assert.ok(r.calls.some(([m, p]) => m === 'layers.setLocked' && p.layer === 'cam' && p.locked === true), 'layers.setLocked(true) called');
+    assert.equal(r.s.layers.find((l) => l.id === 'cam').locked, true, 'locked state reflected in store.layers');
+    assert.equal(r.doc().scenes[0].layers.find((l) => l.id === 'cam').locked, true, 'locked: true saved into project JSON');
+    assert.equal(validateProject(r.doc()).ok, true);
+    assert.deepEqual(r.calls.filter(([m]) => m === 'preview.select').at(-1)[1], { canvas: 'h' }, 'locking clears preview selection');
+    // Toggling again unlocks and removes locked from project JSON.
+    const u = await probe(['click:lock:cam', 'click:lock:cam'], { ms: 6500, hostDescribe: () => ({ kind: 'host', available: true }) });
+    assert.deepEqual(u.done, [true, true]);
+    assert.equal(u.s.layers.find((l) => l.id === 'cam').locked, false);
+    assert.equal(u.doc().scenes[0].layers.find((l) => l.id === 'cam').locked, undefined, 'locked omitted when unlocked');
   });
 
   // ---------------------------------------------------------------- add windows and the trash button (twins of studio-qt-shell)

@@ -16,9 +16,10 @@ const OUT = path.join(REPO_ROOT, 'out', 'host', 'tests');
 let h;
 let c;
 
-// H 1280x720 shown in a 640x400 client: scale 0.5, letterbox 20 px top and bottom. Screen = canvas / 2 + (0, 20).
-const VIEW = { canvas: 'H', width: 640, height: 400 };
-const scr = (x, y) => ({ x: x / 2, y: y / 2 + 20 });
+// H 1280x720 shown in a 704x464 client: 32 lpx overscan margin on every side leaves 640x400 -> scale 0.5,
+// letterbox 20 px top and bottom (view at x=32, y=52). Screen = canvas / 2 + (32, 52).
+const VIEW = { canvas: 'H', width: 704, height: 464 };
+const scr = (x, y) => ({ x: x / 2 + 32, y: y / 2 + 52 });
 const sim = (steps) => c.call('preview.editSim', { ...VIEW, steps });
 const at = (event, x, y, mods = {}) => ({ event, ...scr(x, y), ...mods });
 const placement = async (id) => (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === id).placement;
@@ -73,7 +74,7 @@ test('click selects the topmost visible layer (rotation respected, hidden skippe
   await c.call('preview.setEditing', { enabled: true });
   await c.call('preview.setSnap', { enabled: true }); // the D272 snap tests below need it on
   let r = await sim([at('down', 200, 150), at('up', 200, 150)]);
-  assert.equal(r.view.y, 20, 'letterbox as draw_cb draws it');
+  assert.deepEqual([r.view.x, r.view.y], [32, 52], '32 lpx overscan + letterbox as draw_cb draws it');
   assert.equal(r.steps[0].layer, 'box', 'box, not the hidden full-canvas layer above it');
   assert.equal(r.steps[0].mode, 'move');
   assert.equal(r.steps[1].mode, 'none');
@@ -85,7 +86,7 @@ test('click selects the topmost visible layer (rotation respected, hidden skippe
   assert.deepEqual({ x: t.x, y: t.y }, { x: 600, y: 300 }, 'a click never moves or snaps a layer');
   r = await sim([at('down', 780, 350), at('up', 780, 350)]);
   assert.equal(r.steps[0].layer, 'bg', 'inside the unturned box but outside the turned one');
-  r = await c.call('preview.editSim', { ...VIEW, steps: [{ event: 'down', x: 320, y: 5 }, { event: 'up', x: 320, y: 5 }] });
+  r = await c.call('preview.editSim', { ...VIEW, steps: [{ event: 'down', x: 352, y: 5 }, { event: 'up', x: 352, y: 5 }] });
   assert.equal(r.steps[0].layer, null, 'a click on the letterbox (no layer) clears the selection');
   assert.equal(r.steps[0].used, true);
 });
@@ -411,21 +412,95 @@ test('F9: a drag applies to libobs at most once per interval with the newest poi
 
 test('F9: handle sizes follow the window DPI (100 / 125 / 150 %)', async () => {
   await putBox({ x: 300, y: 500 });
-  await c.call('preview.select', { canvas: 'H', layer: 'box' });
-  // 7 client px right of and below the bottom-right corner (500,600): 9.9 px away. 8 px handles at 96 dpi miss it
-  // (the press picks the layer under it), 10 px at 120 dpi and 12 px at 144 dpi hit the corner.
-  const pt = [500 + 14, 600 + 14];
+  // 7 client px right of and below the bottom-right corner (500,600): 9.9 client px away (~9.9 lpx at 96 dpi -> misses
+  // 8 lpx handle; 9.9 / 1.25 = 7.92 lpx <= 8 at 120 dpi -> hits; 9.9 / 1.5 = 6.6 lpx <= 8 at 144 dpi -> hits).
   const press = async (dpi) => {
     await c.call('preview.select', { canvas: 'H', layer: 'box' });
-    const r = await c.call('preview.editSim', { ...VIEW, dpi, steps: [at('down', ...pt), at('up', ...pt)] });
+    const v = (await c.call('preview.editSim', { ...VIEW, dpi, steps: [] })).view;
+    const px = v.x + (500 / 1280) * v.width + 7, py = v.y + (600 / 720) * v.height + 7;
+    const r = await c.call('preview.editSim', { ...VIEW, dpi, steps: [{ event: 'down', x: px, y: py }, { event: 'up', x: px, y: py }] });
     return [r.steps[0].layer, r.steps[0].mode];
   };
   assert.deepEqual(await press(96), ['bg', 'move'], '100 %: outside the handle');
   assert.deepEqual(await press(120), ['box', 'resize'], '125 %: the corner handle');
   assert.deepEqual(await press(144), ['box', 'resize'], '150 %: the corner handle');
-  const hv = await c.call('preview.editSim', { ...VIEW, dpi: 144, steps: [at('hover', ...pt)] });
+  const v144 = (await c.call('preview.editSim', { ...VIEW, dpi: 144, steps: [] })).view;
+  const hx = v144.x + (500 / 1280) * v144.width + 7, hy = v144.y + (600 / 720) * v144.height + 7;
+  const hv = await c.call('preview.editSim', { ...VIEW, dpi: 144, steps: [{ event: 'hover', x: hx, y: hy }] });
   assert.equal(hv.steps[0].cursor, 'nwse', 'the hover cursor uses the same size');
   await assert.rejects(c.call('preview.editSim', { ...VIEW, dpi: 20, steps: [] }));
+});
+
+test('Phase 3: overscan keeps full-canvas corner, edge and rotate handles inside the viewport', async () => {
+  await c.call('preview.setEditing', { enabled: true });
+  await c.call('layers.setPlacement', { scene: 'main', canvas: 'H', layer: 'bg',
+    placement: { x: 0, y: 0, width: 1280, height: 720, rotation: 0 } });
+  await c.call('preview.select', { canvas: 'H', layer: 'bg' });
+  // Rotate handle sits 24 lpx above top edge center (x=640, y=-48 canvas -> screen (352, 28) inside 704x464).
+  const rotPt = scr(640, -48);
+  assert.ok(rotPt.y >= 4 && rotPt.x >= 4 && rotPt.x <= VIEW.width && rotPt.y <= VIEW.height,
+    `rotate handle inside viewport: ${JSON.stringify(rotPt)}`);
+  const hv = await sim([at('hover', 0, 0), at('hover', 1280, 720), at('hover', 640, -48)]);
+  assert.deepEqual(hv.steps.map((s) => s.cursor), ['nwse', 'nwse', 'rotate']);
+  const r = await sim([at('down', 640, -48), at('move', 740, 360), at('up', 740, 360)]);
+  assert.equal(r.steps[0].mode, 'rotate', 'full-canvas rotate handle is clickable');
+  assert.equal((await placement('bg')).rotation, 90);
+  await c.call('layers.setPlacement', { scene: 'main', canvas: 'H', layer: 'bg', placement: { rotation: 0 } });
+});
+
+test('Phase 3: Editor::down preserves selection when non-blocking preview_items returns busy', async () => {
+  await c.call('preview.setEditing', { enabled: true });
+  await putBox({ x: 300, y: 200 });
+  await c.call('preview.select', { canvas: 'H', layer: 'box' });
+  const beforeSeq = (await c.call('host.status')).previewSelection.seq;
+  // Click empty top-left overscan with busy: true (runs down on the preview UI thread while busy is simulated).
+  const r = await c.call('preview.editSim', { ...VIEW, steps: [{ event: 'down', x: 5, y: 5, busy: true }] });
+  assert.equal(r.steps[0].used, false, 'busy press is ignored');
+  assert.equal(r.steps[0].layer, 'box', 'existing selection stays intact');
+  const st = await c.call('host.status');
+  assert.equal(st.previewSelection.H?.layer, 'box');
+  assert.equal(st.previewSelection.seq, beforeSeq, 'selection seq did not advance');
+});
+
+test('Phase 3: aspect-locked corner drag smoothly shrinks inward in all directions', async () => {
+  await c.call('preview.setEditing', { enabled: true });
+  await putBox({ x: 100, y: 100, width: 400, height: 200 });
+  await c.call('preview.select', { canvas: 'H', layer: 'box' });
+  // Dragging bottom-right corner inward horizontally only (500,300 -> 300,300) must shrink (formerly stalled at 400x200).
+  await sim([at('down', 500, 300), at('move', 300, 300, { alt: true }), at('up', 300, 300, { alt: true })]);
+  let p = await placement('box');
+  assert.deepEqual([p.x, p.y, p.width, p.height], [100, 100, 200, 100], 'horizontal inward corner shrink');
+  // Dragging bottom-right corner inward vertically only (300,200 -> 300,150) must shrink too.
+  await sim([at('down', 300, 200), at('move', 300, 150, { alt: true }), at('up', 300, 150, { alt: true })]);
+  p = await placement('box');
+  assert.deepEqual([p.x, p.y, p.width, p.height], [100, 100, 100, 50], 'vertical inward corner shrink');
+  // Top-left corner dragged far past bottom-right clamps cleanly above 1 px with opposite corner anchored.
+  await sim([at('down', 100, 100), at('move', 500, 500, { alt: true }), at('up', 500, 500, { alt: true })]);
+  p = await placement('box');
+  assert.ok(p.width >= 1 && p.height >= 1, `clamped above minimum size: ${p.width}x${p.height}`);
+  assert.ok(Math.abs(p.x + p.width - 200) < 0.01 && Math.abs(p.y + p.height - 150) < 0.01, 'opposite corner stays put');
+});
+
+test('Phase 3: locked layers are skipped in preview_items and preview.select (JSON and live toggle)', async () => {
+  const lockedDoc = structuredClone(PROJECT);
+  lockedDoc.scenes[0].layers[1].locked = true; // box locked in project JSON
+  await loadIntoHost(c, lockedDoc);
+  await c.call('preview.setEditing', { enabled: true });
+  let list = await c.call('layers.list', { scene: 'main', canvas: 'H' });
+  assert.equal(list.layers.find((l) => l.id === 'box').locked, true);
+  assert.equal(list.layers.find((l) => l.id === 'bg').locked, false);
+  await assert.rejects(c.call('preview.select', { canvas: 'H', layer: 'box' }), /not a visible layer/, 'locked layer refused by preview.select');
+  let r = await sim([at('down', 150, 150), at('up', 150, 150)]);
+  assert.equal(r.steps[0].layer, 'bg', 'click passes through locked box to bg');
+  // Unlocking restores selection and preview mouse editing.
+  await c.call('layers.setLocked', { scene: 'main', canvas: 'H', layer: 'box', locked: false });
+  assert.equal((await c.call('preview.select', { canvas: 'H', layer: 'box' })).layer, 'box');
+  // Re-locking clears the active preview selection and passes clicks through again.
+  await c.call('layers.setLocked', { scene: 'main', canvas: 'H', layer: 'box', locked: true });
+  assert.equal((await c.call('host.status')).previewSelection.H, null, 'locking cleared selection box');
+  r = await sim([at('down', 150, 150), at('up', 150, 150)]);
+  assert.equal(r.steps[0].layer, 'bg', 're-locked box skipped by preview click');
+  await c.call('layers.setLocked', { scene: 'main', canvas: 'H', layer: 'box', locked: false });
 });
 
 // Host crash 2026-11-10 and 2026-11-11: with a layer selected in an open preview, an effect switched on (a shadow on a

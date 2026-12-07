@@ -65,6 +65,7 @@ public:
 	// True on the thread that owns the preview windows. That thread must never block (2026-11-26): an embedded
 	// preview is a child of the studio window in another process, so the two threads share one input queue.
 	static bool on_ui_thread();
+	json::Value run_on_ui(std::function<json::Value()> fn);
 
 	struct OpenArgs {
 		std::string canvas; // "H" | "V"
@@ -102,6 +103,5 @@ private:
 	std::map<std::string, Win *> wins_;
 	void *test_parent_ = nullptr; // HWND from test_parent("create"), used on the UI thread only
 	void ui_loop();
-	json::Value run_on_ui(std::function<json::Value()> fn);
 	json::Value open_embedded(const OpenArgs &a);
 };

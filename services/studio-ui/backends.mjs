@@ -155,7 +155,7 @@ export function createFakeHost({ outputsReady = false, sinks = ['youtube-h', 'yo
           const pl = need(ps.layers.find((x) => x.id === p.layer), 'layer');
           const place = pl.placements[sc.canvas.toLowerCase()] ?? Object.values(pl.placements)[0];
           layers[p.scene] ??= [];
-          layers[p.scene].push({ id: pl.id, name: pl.name, visible: place.visible !== false, placement: structuredClone(place), ...(pl.effects ? { effects: structuredClone(pl.effects) } : {}) });
+          layers[p.scene].push({ id: pl.id, name: pl.name, visible: place.visible !== false, ...(pl.locked ? { locked: true } : {}), placement: structuredClone(place), ...(pl.effects ? { effects: structuredClone(pl.effects) } : {}) });
           return { ok: true };
         }
         case 'layers.orderFromProject': {
@@ -166,6 +166,7 @@ export function createFakeHost({ outputsReady = false, sinks = ['youtube-h', 'yo
         }
         case 'layers.remove': { const arr = need(layers[p.scene], 'scene'); const i = arr.findIndex((l) => l.id === p.layer); need(i >= 0 ? arr[i] : null, 'layer'); arr.splice(i, 1); return { ok: true }; }
         case 'layers.setVisible': need(need(layers[p.scene], 'scene').find((l) => l.id === p.layer), 'layer').visible = p.visible; return { ok: true };
+        case 'layers.setLocked': need(need(layers[p.scene], 'scene').find((l) => l.id === p.layer), 'layer').locked = p.locked === true; return { scene: p.scene, layer: p.layer, locked: p.locked === true };
         case 'layers.setEffects': { // D290: effects are kept per layer and listed by layers.list
           const l = need(need(layers[p.scene], 'scene').find((x) => x.id === p.layer), 'layer');
           if (p.effects.length) l.effects = structuredClone(p.effects); else delete l.effects;

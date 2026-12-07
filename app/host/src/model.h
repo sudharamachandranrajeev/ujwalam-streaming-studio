@@ -69,6 +69,7 @@ struct Source {
 	json::Value settings; // libobs settings (obs_data_create_from_json)
 	std::string device, matched_by;
 	bool overlay = false; // browser layer showing a project overlay from the host's overlay server
+	std::string overlay_rel; // overlay file.rel when overlay is true
 	bool waiting = false; // capture layer built without a device (D329)
 	bool silent = false;  // media layer whose sound is not wanted: its audio is dropped before libobs mixing (D460)
 	std::string wait_problem; // devices::resolve problem while waiting
@@ -144,6 +145,7 @@ struct Item {
 	std::string layer, name, type;
 	std::string source_layer; // == layer, or the duplicate's target
 	bool visible = true;
+	bool locked = false;
 	json::Value placement;
 	std::vector<Effect> effects; // empty: the item shows the shared source directly
 };

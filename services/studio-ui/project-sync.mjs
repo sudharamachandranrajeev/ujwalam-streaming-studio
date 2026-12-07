@@ -4,6 +4,7 @@
 // loads the edited layout. Only the edits that map one-to-one onto the project model are saved:
 //   layers.setPlacement -> scenes[].layers[].placements[canvas] (x, y, width, height, rotation, crop merged per key)
 //   layers.setVisible   -> placements[canvas].visible (and layer.visible, see below)
+//   layers.setLocked    -> scenes[].layers[].locked (true when locked, omitted when false)
 //   layers.setEffects   -> scenes[].layers[].effects (the whole list; empty removes it; D260)
 //   mixer.setTracks     -> audio.sources[audioSource].tracks and .monitoring (D273; params = the host's answer)
 //   mixer.setVolume     -> audio.sources[audioSource].volumeDb   (D358; params = the host's answer)
@@ -56,6 +57,12 @@ export function applyEdit(doc, method, params) {
     else delete layer.effects;
     return 1;
   }
+  if (method === 'layers.setLocked') {
+    if (typeof params.locked !== 'boolean') return 0;
+    if (params.locked) layer.locked = true;
+    else delete layer.locked;
+    return 1;
+  }
   const canvas = typeof params.canvas === 'string' ? params.canvas.toLowerCase() : null;
   if (canvas !== null && !CANVASES.includes(canvas)) return 0;
   const targets = canvas ? [canvas] : Object.keys(layer.placements); // no canvas: the host applies to every canvas
@@ -86,7 +93,7 @@ export function applyEdit(doc, method, params) {
   return changed;
 }
 
-export const SYNCED_METHODS = new Set(['layers.setPlacement', 'layers.setVisible', 'layers.setEffects', 'mixer.setTracks', 'mixer.setVolume',
+export const SYNCED_METHODS = new Set(['layers.setPlacement', 'layers.setVisible', 'layers.setLocked', 'layers.setEffects', 'mixer.setTracks', 'mixer.setVolume',
   'mixer.setMute', 'mixer.setCue']);
 
 /** createProjectSync({ file, delayMs?, setTimer?, clearTimer?, log? })

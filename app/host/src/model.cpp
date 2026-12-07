@@ -768,6 +768,7 @@ Plan build(const json::Value &doc, const Options &o)
 				if (oi == overlays.end())
 					throw Error(rpc::INVALID_PARAMS, what + ": unknown overlay " + oid);
 				src.overlay = true;
+				src.overlay_rel = oi->second;
 				url.clear();
 				auto bu = o.browser_urls.find(lid);
 				std::string want = "http://127.0.0.1:" + std::to_string(o.overlay_port) + "/overlays/" +
@@ -938,7 +939,7 @@ Plan build(const json::Value &doc, const Options &o)
 			it.type = layers[it.layer].type;
 			it.name = label(l, "name", "layer " + it.layer);
 			bool lvis = chk::get_bool(l, "visible", true, "layer " + it.layer);
-			chk::get_bool(l, "locked", false, "layer " + it.layer);
+			it.locked = chk::get_bool(l, "locked", false, "layer " + it.layer);
 			it.source_layer = it.layer;
 			it.effects = parse_effects(l.find("effects"), "layer " + it.layer, &o.bases, &plan.warnings);
 			if (it.type == "duplicate") {

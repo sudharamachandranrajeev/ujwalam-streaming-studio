@@ -224,6 +224,13 @@ QtObject {
         });
     }
 
+    function setLocked(id, locked) {
+        Api.host("layers.setLocked", layerArgs({ layer: id, locked: locked }), (ok, b, err) => {
+            if (!ok) say("Lock failed: " + err);
+            loadLayers();
+        });
+    }
+
     // ---- adding and deleting scenes and layers (the widget's openAddLayer, openAddScene, layerDelete, sceneDelete and
     // structureEdit): the windows only build the body; one structure route sends it and the project file is saved too.
     // Adding and deleting a layer need no flag, only "not live" (D330); deleting a scene needs scene editing (D240).
@@ -322,14 +329,15 @@ QtObject {
         });
     }
 
-    // D335 F8: the layer selected in the list is the one the mouse edits on that canvas's preview (a hidden layer, or
-    // one without a placement, selects none). Sent once per change. The host refuses while live or mid-drag: the selection
-    // is kept and sent again from pollStatus once that preview is not dragging (a newer selection replaces it; a refused
-    // retry puts the list back to the host's), as the widget does.
+    // D335 F8: the layer selected in the list is the one the mouse edits on that canvas's preview (a hidden or locked
+    // layer, or one without a placement, selects none). Sent once per change. The host refuses while live or mid-drag:
+    // the selection is kept and sent again from pollStatus once that preview is not dragging (a newer selection replaces
+    // it; a refused retry puts the list back to the host's). Non-editable layers (RPC_-32602, e.g. full-canvas overlay
+    // hosts) keep the studio selection without retrying or bouncing back.
     function syncPreviewSelection() {
         if (!previewEditing || !activeScene) return;
         const l = selectedLayer;
-        const layer = l && l.placement !== undefined && l.visible ? selected : "";
+        const layer = l && l.placement !== undefined && l.visible && l.locked !== true ? selected : "";
         const key = canvas + "/" + activeScene + "/" + layer;
         if (key === pSelSent) return;
         pSelSent = key;
@@ -337,26 +345,47 @@ QtObject {
         if (layer) p.layer = layer;
         sendPreviewSelection(p, false);
     }
+    function clearPreviewSelection(cv) {
+        pSelWant = null;
+        const gen = ++pSelGen;
+        Api.host("preview.select", { canvas: cv }, (ok) => {
+            if (gen !== pSelGen || !ok) return;
+        });
+    }
     function sendPreviewSelection(p, retry) {
         pSelWant = null; // this one replaces any selection still waiting for a retry
         const gen = ++pSelGen;
-        Api.host("preview.select", p, (ok) => {
+        Api.host("preview.select", p, (ok, b, err) => {
             if (gen !== pSelGen || ok) return; // a newer selection went out meanwhile, or it worked
+            const detail = b && b.detail ? String(b.detail) : "";
+            const msg = detail + " " + String(err || "");
+            if (p.layer && (detail === "RPC_-32602" || detail === "-32602" || /not a visible layer/i.test(msg))) {
+                clearPreviewSelection(p.canvas);
+                return;
+            }
             if (!retry) { pSelWant = p; return; } // refused (a drag on that preview, live): again from pollStatus
-            followPreview(pSelLast, p.canvas); // refused again: the list shows what the preview edits
+            followPreview(pSelLast, p.canvas, false); // refused again: the list shows what the preview edits
         });
     }
 
-    // The list follows the preview's selection (sel: the host's previewSelection; only: that canvas's own answer).
-    function followPreview(sel, only) {
+    // The list follows the preview's selection (sel: the host's previewSelection; onlyOrTarget: canvas id;
+    // switchCanvas: true when the other canvas preview was clicked so the list switches to that canvas).
+    function followPreview(sel, onlyOrTarget, switchCanvas) {
         pSelWant = null;
         pSelGen++; // an answer still on its way no longer counts
-        if (only && only !== canvas) return; // the list shows another canvas now; it sends its own selection
-        const cur = sel ? sel[canvas.toUpperCase()] : null;
+        if (!switchCanvas && onlyOrTarget && onlyOrTarget !== canvas) return; // the list shows another canvas now
+        const cv = (switchCanvas && onlyOrTarget ? onlyOrTarget : canvas).toLowerCase();
+        const cur = sel ? sel[cv.toUpperCase()] : null;
         if (!cur || cur.scene !== activeScene) return;
         const layer = cur.layer || "";
-        pSelSent = canvas + "/" + activeScene + "/" + layer; // no echo
+        const switched = cv !== canvas;
+        if (switched) {
+            if (!layer) return;
+            canvas = cv;
+        }
+        pSelSent = cv + "/" + activeScene + "/" + layer; // no echo
         if (layer !== selected) selected = layer;
+        if (switched) loadLayers();
     }
 
     // ---- mixer ----
@@ -746,11 +775,17 @@ QtObject {
             if (up >= 0) pHostUptime = up;
             const pe = h.previewEditing === true;
             if (pe !== previewEditing) { previewEditing = pe; pSelSent = ""; syncPreviewSelection(); }
-            // D335 F8: a click on this canvas's preview picked another layer: the list follows.
+            // D335 F8: a click on either preview picked a layer: the list and active H/V canvas follow.
             const ps = h.previewSelection || {};
             const seqs = ps.seqs || {};
             const cv = canvas.toUpperCase();
-            if (typeof seqs[cv] === "number" && pSelSeqs[cv] !== undefined && seqs[cv] !== pSelSeqs[cv] && previewEditing) followPreview(ps);
+            const other = cv === "H" ? "V" : "H";
+            const curChanged = typeof seqs[cv] === "number" && pSelSeqs[cv] !== undefined && seqs[cv] !== pSelSeqs[cv];
+            const otherChanged = typeof seqs[other] === "number" && pSelSeqs[other] !== undefined && seqs[other] !== pSelSeqs[other];
+            if (previewEditing) {
+                if (curChanged) followPreview(ps, "", false);
+                else if (otherChanged) followPreview(ps, other, true);
+            }
             const nextSeqs = {};
             for (const k of ["H", "V"]) if (typeof seqs[k] === "number") nextSeqs[k] = seqs[k];
             pSelSeqs = nextSeqs;
@@ -759,10 +794,18 @@ QtObject {
             if (pSelWant && previewEditing && !live && !(ps.dragging || {})[String(pSelWant.canvas).toUpperCase()])
                 sendPreviewSelection(pSelWant, true);
             effectEditing = h.effectEditing === true;
-            // A layer moved or resized with the mouse on the preview (D230): select it and reload the layers.
+            // A layer moved or resized with the mouse on the preview (D230): sync canvas, select it and reload the layers.
             const ed = h.previewEdit;
-            if (ed && typeof ed.seq === "number") {
-                if (pPreviewSeq >= 0 && ed.seq !== pPreviewSeq && ed.scene === activeScene) { selected = ed.layer || selected; loadLayers(); }
+            if (pPreviewSeq < 0) {
+                pPreviewSeq = ed && typeof ed.seq === "number" ? ed.seq : 0;
+            } else if (ed && typeof ed.seq === "number" && ed.seq !== pPreviewSeq) {
+                if (ed.scene === activeScene) {
+                    const edCv = typeof ed.canvas === "string" && (ed.canvas.toLowerCase() === "h" || ed.canvas.toLowerCase() === "v") ? ed.canvas.toLowerCase() : canvas;
+                    if (edCv !== canvas) canvas = edCv;
+                    selected = ed.layer || selected;
+                    pSelSent = canvas + "/" + activeScene + "/" + selected;
+                    loadLayers();
+                }
                 pPreviewSeq = ed.seq;
             }
             // A device was plugged in or out (D329): the layer list shows waiting or connected again.
@@ -978,7 +1021,7 @@ QtObject {
     function probeState() {
         return {
             scenes: scenes.map(s => s.name), activeScene: activeScene, canvas: canvas,
-            layers: layers.map(l => ({ id: l.id, name: l.name, visible: !!l.visible })), selected: selected,
+            layers: layers.map(l => ({ id: l.id, name: l.name, visible: !!l.visible, locked: l.locked === true })), selected: selected,
             mixer: mixer.map(m => ({ id: m.id, name: m.name, volumeDb: m.volumeDb, muted: !!m.muted, cue: !!m.cue, inStream: inStream(m), audioSource: m.audioSource || null, waiting: m.waiting === true, sameAs: m.sameAs || null })),
             connectable: connectable,
             mixerStripsMade: pStripsMade, // B4: strips built so far (a refresh must not build them again)

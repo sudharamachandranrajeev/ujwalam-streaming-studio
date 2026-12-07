@@ -222,7 +222,7 @@ UPanel {
             width: ListView.view.width - 4
             height: twoLines ? 48 : 36
             hoverEnabled: true
-            Accessible.name: modelData.name + (modelData.visible ? "" : ", hidden") + (sel ? ", selected" : "")
+            Accessible.name: modelData.name + (modelData.visible ? "" : ", hidden") + (modelData.locked === true ? ", locked" : "") + (sel ? ", selected" : "")
             focusPolicy: Qt.StrongFocus
             onClicked: panel.store.select(modelData.id)
             DragHandler {
@@ -267,9 +267,18 @@ UPanel {
                     tip: row.modelData.visible ? "Hide this layer" : "Show this layer"
                     onClicked: panel.store.setVisible(row.modelData.id, !row.modelData.visible)
                 }
+                UIconButton {
+                    id: lockBtn
+                    objectName: "lock:" + row.modelData.id
+                    anchors { left: eye.right; leftMargin: 2; verticalCenter: parent.verticalCenter }
+                    iconName: row.modelData.locked === true ? "lock" : "unlock"
+                    iconToken: row.modelData.locked === true ? "accent" : "muted"
+                    tip: row.modelData.locked === true ? "Unlock this layer in the preview" : "Lock this layer against accidental dragging in the preview"
+                    onClicked: panel.store.setLocked(row.modelData.id, !(row.modelData.locked === true))
+                }
                 Text {
                     id: name
-                    anchors { left: eye.right; leftMargin: Theme.sp.s; right: retry.visible ? retry.left : connect.visible ? connect.left : parent.right; top: parent.top; topMargin: row.twoLines ? 4 : 0 }
+                    anchors { left: lockBtn.right; leftMargin: Theme.sp.s; right: retry.visible ? retry.left : connect.visible ? connect.left : parent.right; top: parent.top; topMargin: row.twoLines ? 4 : 0 }
                     height: row.twoLines ? implicitHeight : parent.height
                     verticalAlignment: Text.AlignVCenter
                     text: row.modelData.name

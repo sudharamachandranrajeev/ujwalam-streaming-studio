@@ -166,6 +166,15 @@ void draw_guides(double x, double y, double cw, double ch, double k)
 	solid_pass(fg, [&] { lines(1 * k); });
 }
 
+double update_dpi(const Previews::Win *w)
+{
+	const UINT dpi = w && w->hwnd ? GetDpiForWindow(w->hwnd) : 96;
+	const double d = dpi ? dpi / 96.0 : 1.0;
+	if (w)
+		w->dpi.store(d);
+	return d;
+}
+
 void draw_cb(void *param, uint32_t cx, uint32_t cy)
 {
 	auto *w = static_cast<Previews::Win *>(param);
@@ -177,33 +186,63 @@ void draw_cb(void *param, uint32_t cx, uint32_t cy)
 			obs_canvas_release(c);
 		return;
 	}
-	double scale = std::min((double)cx / bw, (double)cy / bh);
-	int vw = (int)(bw * scale), vh = (int)(bh * scale);
-	int vx = ((int)cx - vw) / 2, vy = ((int)cy - vh) / 2;
-	gs_viewport_push();
-	gs_projection_push();
-	gs_ortho(0.0f, (float)bw, 0.0f, (float)bh, -100.0f, 100.0f);
-	gs_set_viewport(vx, vy, vw, vh);
-	if (w->canvas == "H")
-		obs_render_main_texture();
-	else
-		obs_render_canvas_texture(c);
-	pedit::Rect sel; // copied under the editor's lock; drawn with no lock held
-	const double k = vw > 0 ? (double)bw / vw * w->dpi.load() : 1; // canvas px per logical px (D335: DPI-scaled handles)
-	if (w->owner && vw > 0 && w->owner->editor().selection(w->canvas, sel)) {
-		draw_selection(sel, k);
-		w->selection_draws++;
+	const double dpi = w->dpi.load();
+	const pedit::View v = pedit::fit_view((double)cx, (double)cy, (double)bw, (double)bh, dpi);
+	const int vx = (int)v.vx, vy = (int)v.vy, vw = (int)v.vw, vh = (int)v.vh;
+	if (vw > 0 && vh > 0) {
+		gs_viewport_push();
+		gs_projection_push();
+		gs_ortho(0.0f, (float)bw, 0.0f, (float)bh, -100.0f, 100.0f);
+		gs_set_viewport(vx, vy, vw, vh);
+		if (w->canvas == "H")
+			obs_render_main_texture();
+		else
+			obs_render_canvas_texture(c);
+		gs_projection_pop();
+		gs_viewport_pop();
 	}
-	double gx, gy;
-	if (w->owner && vw > 0 && w->owner->editor().snap_lines(w->canvas, gx, gy))
-		draw_guides(gx, gy, bw, bh, k);
-	gs_projection_pop();
-	gs_viewport_pop();
+	pedit::Rect sel; // copied under the editor's lock; drawn with no lock held
+	const bool has_sel = w->owner && vw > 0 && w->owner->editor().selection(w->canvas, sel);
+	double gx = NAN, gy = NAN;
+	const bool has_guides = w->owner && vw > 0 && w->owner->editor().snap_lines(w->canvas, gx, gy);
+	const bool draw_frame = vx > 0 || vy > 0;
+	if (vw > 0 && vh > 0 && (draw_frame || has_sel || has_guides)) {
+		// Draw in the full preview viewport (0, 0, cx, cy) mapped onto the canvas coordinate space so the rotate
+		// handle and edge/corner handles in the dark overscan margin are never clipped.
+		const double k = (double)bw / vw * dpi; // canvas px per logical px (D335: DPI-scaled handles)
+		const double ox0 = -v.vx * bw / v.vw;
+		const double ox1 = ((double)cx - v.vx) * bw / v.vw;
+		const double oy0 = -v.vy * bh / v.vh;
+		const double oy1 = ((double)cy - v.vy) * bh / v.vh;
+		gs_viewport_push();
+		gs_projection_push();
+		gs_ortho((float)ox0, (float)ox1, (float)oy0, (float)oy1, -100.0f, 100.0f);
+		gs_set_viewport(0, 0, (int)cx, (int)cy);
+		if (draw_frame) {
+			vec4 frame;
+			vec4_set(&frame, 0.22f, 0.22f, 0.28f, 1.0f);
+			solid_pass(frame, [&] {
+				const double t = 1.0 * k;
+				line(-0.5 * t, -0.5 * t, bw + 0.5 * t, -0.5 * t, t);
+				line(bw + 0.5 * t, -0.5 * t, bw + 0.5 * t, bh + 0.5 * t, t);
+				line(bw + 0.5 * t, bh + 0.5 * t, -0.5 * t, bh + 0.5 * t, t);
+				line(-0.5 * t, bh + 0.5 * t, -0.5 * t, -0.5 * t, t);
+			});
+		}
+		if (has_sel) {
+			draw_selection(sel, k);
+			w->selection_draws++;
+		}
+		if (has_guides)
+			draw_guides(gx, gy, bw, bh, k);
+		gs_projection_pop();
+		gs_viewport_pop();
+	}
 	if (c)
 		obs_canvas_release(c);
 }
 
-// The letterbox of a preview window right now (draw_cb's math, from the client size and the canvas size).
+// The letterbox/overscan of a preview window right now (draw_cb's math, from the client size and the canvas size).
 pedit::View view_of(const Previews::Win *w)
 {
 	RECT r;
@@ -213,11 +252,7 @@ pedit::View view_of(const Previews::Win *w)
 	canvas_base(w->canvas, bw, bh, &c);
 	if (c)
 		obs_canvas_release(c);
-	pedit::View v = pedit::fit_view(r.right, r.bottom, bw, bh);
-	const UINT dpi = GetDpiForWindow(w->hwnd);
-	v.dpi = dpi ? dpi / 96.0 : 1.0;
-	w->dpi.store(v.dpi);
-	return v;
+	return pedit::fit_view(r.right, r.bottom, bw, bh, update_dpi(w));
 }
 
 pedit::Mods mods_of(WPARAM wp)
@@ -326,6 +361,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	}
 	switch (msg) {
 	case WM_SIZE:
+		update_dpi(w);
 		if (w && w->display) {
 			RECT r;
 			GetClientRect(hwnd, &r);
@@ -334,6 +370,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			update_drawing(w);
 		}
 		return 0;
+	case WM_DPICHANGED:
+		update_dpi(w);
+		break;
 	case WM_WINDOWPOSCHANGED: // shown or hidden through SetWindowPos / ShowWindow; DefWindowProc still sends WM_SIZE
 		update_drawing(w);
 		break;
@@ -619,6 +658,7 @@ json::Value Previews::open(const OpenArgs &a)
 			throw rpc::Error(rpc::INTERNAL, "CreateWindow failed");
 		SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)w);
 		w->hwnd = hwnd;
+		update_dpi(w);
 		RECT cr;
 		GetClientRect(hwnd, &cr);
 		struct gs_init_data gid = {};
@@ -695,6 +735,7 @@ json::Value Previews::open_embedded(const OpenArgs &a)
 	w->hwnd = hwnd;
 	w->parent = parent;
 	w->never_show = headless_;
+	update_dpi(w);
 	struct gs_init_data gid = {};
 	gid.cx = (uint32_t)a.width;
 	gid.cy = (uint32_t)a.height;
