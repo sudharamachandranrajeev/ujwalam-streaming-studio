@@ -62,7 +62,7 @@ Switch {
         leftPadding: s.indicator.width + s.spacing
         spacing: 2
         Text {
-            width: s.wrap ? Math.max(0, s.availableWidth - parent.leftPadding) : implicitWidth
+            width: s.wrap && s.availableWidth > parent.leftPadding ? s.availableWidth - parent.leftPadding : implicitWidth
             text: s.text
             wrapMode: Text.Wrap
             color: s.enabled ? Theme.c.text : Theme.c.disabled
@@ -70,7 +70,7 @@ Switch {
         }
         Text {
             visible: s.hint !== ""
-            width: s.wrap ? Math.max(0, s.availableWidth - parent.leftPadding) : implicitWidth
+            width: s.wrap && s.availableWidth > parent.leftPadding ? s.availableWidth - parent.leftPadding : implicitWidth
             text: s.hint
             wrapMode: Text.Wrap
             color: Theme.c.muted

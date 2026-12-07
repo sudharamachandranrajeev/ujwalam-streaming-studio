@@ -1261,6 +1261,7 @@ Column {
                     USwitch {
                         id: chSw
                         objectName: "chOn_" + cr.modelData.id
+                        wrap: false
                         text: cr.modelData.enabled ? "Posting on" : "Posting off"
                         checked: cr.modelData.enabled
                         onToggled: ap.setChOn(cr.modelData.id, checked)

@@ -976,6 +976,7 @@ Item {
                             visible: c !== null
                             USwitch {
                                 objectName: "ytPresetOn:" + oc.modelData
+                                wrap: false
                                 text: dlg.outLabel(oc.modelData) + " on"
                                 checked: oc.c ? oc.c.enabled !== false : false
                                 onToggled: dlg.setDraftOut(oc.modelData, { enabled: checked })
