@@ -2,6 +2,18 @@
 
 The changes in release 1.0.
 
+## 1.0.10 — 2026-12-07
+
+### Chat Spotlight
+
+- **Highlight the most relevant chat message on stream (D507):** Automatically picks the best message from YouTube, Twitch, Kick and Facebook Live using a fast local CPU scorer (questions, gameplay-moment reactions, supporters/mods, substance and anti-hogging cooldowns) — zero GPU/VRAM cost while live, with hardened moderation against links, PII, bots and commands.
+- **Six modern gaming-title-inspired styles:** Neural Shard (Cyberpunk-inspired), Tactical Comms (Call of Duty-inspired), Esports Vector (Valorant-inspired), Kinetic Comic (Persona-inspired), Rarity Ping (Apex-inspired, colour-coded by sender/message tier), and Spark Legacy (native zero-CDN parity rebuild). Rotate randomly across your ticked styles, match your active theme, or lock one style. All 6 styles flash-checked on worst-case black at 0 flashes/s.
+- **One-click pin, clear & mode control:** Pin any recent moderated message immediately, dismiss the active card, or switch between Auto + Pin, Manual pin only, and Paused from Settings > Chat & bots or the web control page while live. Optional subtle CC0 UI ping sound plays on the main H canvas only so audio never doubles on H+V streams.
+
+### Studio UI fixes
+
+- **Fixed YouTube Channels "Posting on" toggle overlap:** Switches placed inside a flow or row without a fixed width no longer collapse their text over the ON/OFF pill (fixed in Settings > Posting & growth, YouTube window, and the shared `USwitch` control).
+
 ## 1.0.9 — 2026-12-06
 
 ### Clip jobs, speed and storage
