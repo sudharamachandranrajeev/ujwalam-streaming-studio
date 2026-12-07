@@ -3201,7 +3201,7 @@ def main(argv=None):
         fl.backfill_once(data_dir, log=eprint)  # 6h D3 (D466): footage of older reels, once, off air, time-bounded
         # speed stages (D462, Settings > Clips "Processing speed"): CPU cap, estimate and bottleneck warnings, history
         job_type = getattr(getattr(a, "fn", None), "__name__", "job").removeprefix("cmd_")
-        if enable_pacing(data_dir):
+        if os.environ.get("UJWALAM_HEADLESS") != "1" and enable_pacing(data_dir):
             speed_preflight(data_dir, job_type, getattr(a, "out", None))
         contain_children()  # ffmpeg and other children end with this process, however it ends (D311 proposed)
         end_tree_when_parent_gone()  # started by Ujwalam: ends with it, ffmpeg children included (D311 proposed)
