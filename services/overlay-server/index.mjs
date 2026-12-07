@@ -17,6 +17,7 @@ import { createEffectGuards, loadFlashMeasurements, loadGuardConfig, validateBra
 import { createStaticServer } from './static.mjs';
 import { createMission, loadMissionTheme, missionCentre } from './mission.mjs';
 import { createMascotDirector } from './mascots.mjs';
+import { createChatSpotlight } from './chat-spotlight.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
@@ -30,6 +31,7 @@ export { createMission, loadMissionTheme, MANUAL_EFFECTS, MISSION_EFFECTS, ALL_M
 export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_PATH, LIVEFX_KEYS } from './livefx.mjs';
 export { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUND_EXTS, KILL_SOUND_GROUPS, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, isSafeSoundName, listKillSounds, resolveKillSoundFile } from './kill-sounds.mjs';
 export { createMascotDirector, loadMascotPacks, validateMascotPacks, filterViewerName, prepareSpeechText, resolveMascotMediaFile, scanMascotLoops, readMascotPrefs, writeMascotPrefs, MASCOTS_FLAG, MASCOT_MEDIA_PATH, MASCOTS_JSON_PATH, MASCOT_STATES, ROTATION_MODES, DEFAULT_PACKS_FILE } from './mascots.mjs';
+export { createChatSpotlight, loadChatSpotlightConfig, validateChatSpotlightConfig, extractKeyword, classifyRarity, scoreCandidate, SPOTLIGHT_MODES, STYLE_MODES, RARITY_TIERS, DEFAULT_SPOTLIGHT_FILE, LINKISH, hasPii } from './chat-spotlight.mjs';
 
 /** D495 review: a Mission page counts as drawing for this long after its last mission.json read (it reads every 1 s). */
 export const MISSION_PAGE_MS = 5000;
@@ -152,6 +154,7 @@ export function createOverlayServer(opts) {
   let rule = null;
   let mission = null; // D495, set below once the bridge exists
   let liveFx = null;  // D493 + D504, set below once the bridge exists
+  let chatSpotlight = null; // D507, set below once the bridge exists
   if (opts.guards) {
     const config = typeof opts.guards === 'object' ? opts.guards : loadGuardConfig(opts.guards === true ? DEFAULT_GUARDS_FILE : opts.guards);
     // Measured flash rates (fx test): flashMeasurements is a file path, a parsed object, or false for none; by default
@@ -161,8 +164,8 @@ export function createOverlayServer(opts) {
     // D495 + D504: a preempted effect is told to its director so the page stops drawing it;
     // a dropped queued effect is forgotten so it never delivers later.
     guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements,
-      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); },
-      onDecision: (row) => { if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); } } });
+      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); chatSpotlight?.onPreempt(p); },
+      onDecision: (row) => { if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); chatSpotlight?.dropped(row.effect); } } });
   }
   // Flag `chat-effects` (D149, D204): chat-fired effects run only while it is on; it is read on every decision, so a
   // flip on the control page acts at once, also while live. No flags object: off.
@@ -209,6 +212,7 @@ export function createOverlayServer(opts) {
     // D495: a released mission effect is recorded for the Mission page first, then sent like any other
     guards.setDeliver((e) => {
       if (liveFx?.owns(e.name)) return liveFx.deliver(e.name);
+      if (chatSpotlight?.owns(e.name)) return chatSpotlight.deliver(e.name);
       if (mission?.owns(e.name)) mission.delivered(e.name);
       return bridge.deliverEffect(e.name);
     });
@@ -295,6 +299,19 @@ export function createOverlayServer(opts) {
       });
     } catch (e) { mascots = null; opts.log?.(`mascots off: ${e?.message ?? e}`); }
   }
+  if (opts.chatSpotlight !== false) {
+    try {
+      chatSpotlight = createChatSpotlight({
+        ...(typeof opts.chatSpotlight === 'object' ? opts.chatSpotlight : {}),
+        flags: opts.flags,
+        gate: baseGate ?? opts.effectGate,
+        extend: guards ? (name, ms) => guards.extend(name, ms) : null,
+        publish: (f) => bridge.publishSpotlight(f),
+        now: opts.now,
+        log: opts.log,
+      });
+    } catch (e) { chatSpotlight = null; opts.log?.(`chat-spotlight off: ${e?.message ?? e}`); }
+  }
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
@@ -311,6 +328,7 @@ export function createOverlayServer(opts) {
   let detachMission = null;
   let detachLiveFx = null;
   let detachMascots = null;
+  let detachSpotlight = null;
   return {
     bridge,
     counters,
@@ -321,6 +339,7 @@ export function createOverlayServer(opts) {
     mission,
     liveFx,
     mascots,
+    chatSpotlight,
     /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */
     setCamPopInfo(m) {
       camPopInfo = parseCamPopInfo(m);
@@ -345,6 +364,7 @@ export function createOverlayServer(opts) {
       if (d && mission) { try { mission.onGame(d); } catch (e) { opts.log?.(`mission: ${e?.message ?? e}`); } } // D495
       if (d && liveFx) { try { liveFx.onGame(d); } catch (e) { opts.log?.(`live-fx: game event (${e?.message ?? e})`); } } // D493
       if (d && mascots) { try { mascots.onGame(d); } catch (e) { opts.log?.(`mascots: game event (${e?.message ?? e})`); } }
+      if (d && chatSpotlight) { try { chatSpotlight.onGame(d); } catch (e) { opts.log?.(`chat-spotlight: game event (${e?.message ?? e})`); } }
       return d;
     },
     /** D494: the stream brake (host overlay.brake, op "brake" on the child): the effect guards calm down at level 2
@@ -355,6 +375,7 @@ export function createOverlayServer(opts) {
       mission?.onBrake(v.level);
       liveFx?.onBrake(v.level); // D493: no hype meter frames at level 2
       mascots?.onBrake(v.level);
+      chatSpotlight?.onBrake(v.level);
       return v;
     },
     get staticPort() { return stat.port; },
@@ -377,6 +398,14 @@ export function createOverlayServer(opts) {
       }
       if (opts.bus && liveFx) detachLiveFx = opts.bus.subscribe({ name: 'live-fx', kinds: ['chat.', 'voice.', 'system.livestate'], handler: (e) => liveFx.onEvent(e) });
       if (opts.bus && mascots) detachMascots = opts.bus.subscribe({ name: 'mascots', kinds: ['chat.message'], handler: (e) => { try { mascots.onChat(e); } catch (err) { opts.log?.(`mascots: ${err?.message ?? err}`); } } });
+      if (opts.bus && chatSpotlight) {
+        detachSpotlight = opts.bus.subscribe({ name: 'chat-spotlight', kinds: ['chat.message', 'system.livestate'], handler: (e) => {
+          try {
+            if (e?.kind === 'chat.message') chatSpotlight.onChat(e);
+            else if (e?.kind === 'system.livestate') chatSpotlight.onLiveState(e.live);
+          } catch (err) { opts.log?.(`chat-spotlight: ${err?.message ?? err}`); }
+        } });
+      }
       if (opts.bus && rule) { detachRule = opts.bus.subscribe({ name: 'campop-rule', kinds: ['chat.'], handler: () => rule.onChat() }); rule.start(); }
       opts.bus?.start?.();
       return { staticPort: stat.port, feedPort: feed.port };
@@ -393,6 +422,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

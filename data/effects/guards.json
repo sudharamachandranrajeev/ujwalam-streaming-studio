@@ -149,6 +149,12 @@
       "rectsV": [[0.03, 0.38, 0.45, 0.055]],
       "source": "D506 wave 5: C4 Search & Destroy 1vN clutch badge below H camera (clear of cam.h, lfx-hype, lfx-pip and lfx-frame) and upper-mid-left on V (below lfx-predict, above lfx-pip and lfx-hype)",
       "status": "unverified"
+    },
+    "chat-spotlight": {
+      "rects": [[0.24, 0.78, 0.52, 0.14]],
+      "rectsV": [[0.05, 0.44, 0.9, 0.058]],
+      "source": "D507: Chat Spotlight card region. H: lower-centre band clear of cam.h, mascot.h, lfx-pip, lfx-center and lfx-frame (mutually guarded against transient lfx-hype level-ups). V: mid band strictly between lfx-clutch (ends 0.435) and lfx-pip (starts 0.50), clear of cam.v, mascot.v, lfx-hype, lfx-predict, lfx-bounty and lfx-frame",
+      "status": "unverified"
     }
   },
   "effects": {
@@ -677,6 +683,17 @@
       "onOverlap": "drop",
       "interruptible": true,
       "heavy": true, "heavySource": "D494 brake: clutch edge pulse and badge refused at brake level 2",
+      "flashes": [],
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "chat-spotlight": {
+      "kind": "layer",
+      "durationMs": 6500, "durationSource": "D507: Chat Spotlight card (6000 ms auto hold plus entrance/exit fit; manual pin extends up to 10000 ms), services/overlay-server/pages/ujwalam-chat-spotlight",
+      "cooldownMs": 2500, "cooldownFrom": "end", "cooldownSource": "D507: legacy spark/chat-spotlight.html COOLDOWN_MS 2500 ms guard floor; scorer enforces 10000 ms global auto cooldown",
+      "region": "chat-spotlight",
+      "priority": 55,
+      "onOverlap": "queue",
+      "interruptible": true,
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
     }

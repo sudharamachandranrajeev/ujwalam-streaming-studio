@@ -244,6 +244,13 @@ export function createOverlayBridge(opts = {}) {
     return true;
   }
 
+  /** D507 Chat Spotlight: one 'spotlight' bus frame to the display scope only (ujwalam-chat-spotlight connects to
+   *  /display so moderated chat text never leaks onto the / effects scope). */
+  function publishSpotlight(data) {
+    broadcastBus('spotlight', data, ['display']);
+    return true;
+  }
+
   /** D494: a live gameplay event to both scopes (frame type 'game'). Returns the frame data, or null when refused. */
   function publishGame(ev) {
     const g = gameBusEvent(ev);
@@ -267,7 +274,7 @@ export function createOverlayBridge(opts = {}) {
     return bus.subscribe({ name, kinds: ['chat.', 'alert.', 'voice.'], handler: onEvent });
   }
 
-  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
+  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishSpotlight, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
 }
 
 /** The feed's own HTTP server: WebSocket upgrades only, on its own port. opts: { bridge, port, allowedOrigins: string[] }.

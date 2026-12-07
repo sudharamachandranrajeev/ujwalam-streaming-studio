@@ -1,0 +1,28 @@
+{
+  "id": "cs-rarity-ping",
+  "version": "1.0.0",
+  "function": "chat-spotlight",
+  "functionVersion": "^1.0.0",
+  "name": "Rarity Ping (Apex Legends)",
+  "params": {
+    "style": "cs-rarity-ping",
+    "enterMs": 360,
+    "exitMs": 280,
+    "holdMs": 6000,
+    "keywordSlam": true,
+    "showHoldBar": true
+  },
+  "themeOverrides": {},
+  "family": "chat-display",
+  "tags": {
+    "motion": "pulse",
+    "intensity": "medium",
+    "mood": "informational",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": ["H", "V"],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": ["cs-neural-shard", "cs-tactical-comms", "cs-esports-vector"]
+}

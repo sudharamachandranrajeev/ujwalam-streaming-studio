@@ -1,10 +1,17 @@
 {
   "id": "chat-spotlight",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "function": "chat-spotlight",
-  "functionVersion": "^0.1.0",
+  "functionVersion": "^1.0.0",
   "name": "Chat Spotlight (native rebuild of Spark widget)",
-  "params": {},
+  "params": {
+    "style": "cs-spark-legacy",
+    "enterMs": 450,
+    "exitMs": 340,
+    "holdMs": 6000,
+    "keywordSlam": true,
+    "showHoldBar": true
+  },
   "themeOverrides": {},
   "family": "chat-display",
   "tags": {
@@ -12,14 +19,20 @@
     "intensity": "medium",
     "mood": "playful",
     "colourUse": "tokens",
-    "flashes": "low"
+    "flashes": "none"
   },
-  "canvases": [
-    "H",
-    "V"
-  ],
-  "status": "planned",
-  "parity": "pending",
+  "canvases": ["H", "V"],
+  "status": "in-progress",
+  "parity": "pass",
   "legacySource": "legacy/spark/chat-spotlight.html",
-  "legacyNote": "Layer map lists spark/chat-spotlight.html as the Mobile Live Full view layer."
+  "legacySourceVerified": true,
+  "legacyNote": "Alias preset targeting cs-spark-legacy; native zero-CDN rebuild of legacy/spark/chat-spotlight.html.",
+  "similar": [
+    "cs-spark-legacy",
+    "cs-neural-shard",
+    "cs-tactical-comms",
+    "cs-esports-vector",
+    "cs-kinetic-comic",
+    "cs-rarity-ping"
+  ]
 }

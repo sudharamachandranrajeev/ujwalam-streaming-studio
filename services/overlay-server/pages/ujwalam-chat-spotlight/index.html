@@ -1,0 +1,455 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Chat Spotlight (D507, docs/plan/2026-12-07-chat-spotlight-plan.md).
+     Native zero-CDN overlay for 6 gaming-inspired chat highlight presets:
+       cs-neural-shard, cs-tactical-comms, cs-esports-vector,
+       cs-kinetic-comic, cs-rarity-ping, cs-spark-legacy.
+     Query: canvas=h|v  sbHost=127.0.0.1  sbPort=<feed port>  clock=manual (tests only)
+     Safe DOM only (zero innerHTML), CSS brand tokens only, entrances < 600 ms, exits < 400 ms, <= 3 flashes/s. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat Spotlight</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  :root {
+    --cs-accent: var(--hud-cyan);
+    --cs-accent-2: var(--flare);
+    --cs-bg: var(--ink-shadow);
+    --cs-panel: var(--soot);
+    --cs-text: var(--ink);
+    --cs-muted: var(--dust);
+    --cs-border: var(--steel);
+    --cs-font-display: var(--font-display, "Chakra Petch", sans-serif);
+    --cs-font-hud: var(--font-hud, "Barlow", sans-serif);
+  }
+
+  .cs-root {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    font-family: var(--cs-font-hud);
+    color: var(--cs-text);
+  }
+
+  /* Dedicated guard region: H [0.24, 0.78, 0.52, 0.14], V [0.05, 0.44, 0.90, 0.058] */
+  .cs-stage {
+    position: absolute;
+    left: 24%;
+    top: 78%;
+    width: 52%;
+    height: 14%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+  }
+
+  .cs-root.v .cs-stage {
+    left: 5%;
+    top: 44%;
+    width: 90%;
+    height: 5.8%;
+  }
+
+  /* Base card shell */
+  .cs-card {
+    position: relative;
+    width: 100%;
+    max-height: 100%;
+    box-sizing: border-box;
+    padding: 1.4vh 2.2vh 1.8vh;
+    background: color-mix(in srgb, var(--cs-bg) 88%, transparent);
+    border: 0.18vh solid color-mix(in srgb, var(--cs-accent) 65%, transparent);
+    box-shadow: 0 1.2vh 3vh color-mix(in srgb, var(--ink-shadow) 75%, transparent);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.55vh;
+  }
+
+  .cs-root.v .cs-card {
+    padding: 0.7vh 1.4vh 1vh;
+    gap: 0.3vh;
+  }
+
+  .cs-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1vh;
+    min-width: 0;
+  }
+
+  .cs-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.8vh;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .cs-plat {
+    font-family: var(--cs-font-display);
+    font-size: 1.3vh;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding: 0.2vh 0.7vh;
+    background: color-mix(in srgb, var(--cs-accent) 22%, var(--cs-panel));
+    border: 0.12vh solid var(--cs-accent);
+    color: var(--cs-text);
+    flex: none;
+  }
+
+  .cs-role {
+    font-size: 1.2vh;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 0.2vh 0.65vh;
+    background: color-mix(in srgb, var(--cs-accent-2) 20%, var(--cs-panel));
+    color: var(--cs-accent-2);
+    border: 0.1vh solid color-mix(in srgb, var(--cs-accent-2) 55%, transparent);
+    flex: none;
+  }
+
+  .cs-user {
+    font-family: var(--cs-font-display);
+    font-size: 2.1vh;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: var(--chat-name, var(--cs-accent-2));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .cs-pin {
+    font-size: 1.15vh;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    padding: 0.2vh 0.65vh;
+    background: var(--flare);
+    color: var(--ink-shadow);
+    flex: none;
+  }
+
+  .cs-kw {
+    font-family: var(--cs-font-display);
+    font-size: 1.65vh;
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    padding: 0.22vh 0.9vh;
+    background: var(--cs-accent);
+    color: var(--ink-shadow);
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .cs-body {
+    font-size: 2.25vh;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--cs-text);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+  }
+
+  .cs-root.v .cs-plat,
+  .cs-root.v .cs-role,
+  .cs-root.v .cs-pin { font-size: 0.95vh; padding: 0.14vh 0.5vh; }
+  .cs-root.v .cs-user { font-size: 1.45vh; }
+  .cs-root.v .cs-kw { font-size: 1.2vh; padding: 0.14vh 0.6vh; }
+  .cs-root.v .cs-body { font-size: 1.45vh; -webkit-line-clamp: 2; }
+
+  /* Depleting hold bar */
+  .cs-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0.42vh;
+    background: color-mix(in srgb, var(--cs-panel) 80%, transparent);
+    overflow: hidden;
+  }
+
+  .cs-bar-fill {
+    width: 100%;
+    height: 100%;
+    transform-origin: left center;
+    background: linear-gradient(90deg, var(--cs-accent), var(--cs-accent-2));
+  }
+
+  /* ========== 1. cs-neural-shard (Cyberpunk 2077) ========== */
+  .cs-card.style-cs-neural-shard {
+    --cs-accent: var(--hud-cyan);
+    --cs-accent-2: var(--flare);
+    clip-path: polygon(0 1.4vh, 1.4vh 0, 100% 0, 100% calc(100% - 1.4vh), calc(100% - 1.4vh) 100%, 0 100%);
+    background:
+      repeating-linear-gradient(0deg,
+        color-mix(in srgb, var(--hud-cyan) 6%, transparent) 0 0.15vh,
+        transparent 0.15vh 0.5vh),
+      linear-gradient(135deg, color-mix(in srgb, var(--ink-shadow) 92%, transparent), color-mix(in srgb, var(--soot) 86%, transparent));
+    border-left: 0.55vh solid var(--hud-cyan);
+    border-top: 0.18vh solid color-mix(in srgb, var(--flare) 70%, transparent);
+    border-right: 0.14vh solid color-mix(in srgb, var(--hud-cyan) 45%, transparent);
+    border-bottom: none;
+  }
+
+  .cs-scanline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0.35vh;
+    top: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--hud-cyan) 70%, transparent), transparent);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+
+  /* ========== 2. cs-tactical-comms (Call of Duty) ========== */
+  .cs-card.style-cs-tactical-comms {
+    --cs-accent: var(--brass);
+    --cs-accent-2: var(--flare);
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--soot) 94%, transparent), color-mix(in srgb, var(--ink-shadow) 94%, transparent));
+    border: 0.16vh solid color-mix(in srgb, var(--brass) 65%, transparent);
+    border-left: 0.5vh solid var(--brass);
+  }
+
+  .cs-corner {
+    position: absolute;
+    width: 1.2vh;
+    height: 1.2vh;
+    border-color: var(--flare);
+    border-style: solid;
+    pointer-events: none;
+  }
+  .cs-corner.tl { left: 0.4vh; top: 0.4vh; border-width: 0.22vh 0 0 0.22vh; }
+  .cs-corner.tr { right: 0.4vh; top: 0.4vh; border-width: 0.22vh 0.22vh 0 0; }
+  .cs-corner.bl { left: 0.4vh; bottom: 0.7vh; border-width: 0 0 0.22vh 0.22vh; }
+  .cs-corner.br { right: 0.4vh; bottom: 0.7vh; border-width: 0 0.22vh 0.22vh 0; }
+
+  .cs-wave {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 0.28vh;
+    height: 1.8vh;
+    flex: none;
+  }
+  .cs-wave i {
+    display: block;
+    width: 0.3vh;
+    height: 100%;
+    background: var(--flare);
+    transform-origin: bottom center;
+  }
+
+  /* ========== 3. cs-esports-vector (Valorant) ========== */
+  .cs-card.style-cs-esports-vector {
+    --cs-accent: var(--threat);
+    --cs-accent-2: var(--ink);
+    clip-path: polygon(0 0, calc(100% - 2.4vh) 0, 100% 2.4vh, 100% 100%, 2.4vh 100%, 0 calc(100% - 2.4vh));
+    background: color-mix(in srgb, var(--ink-shadow) 94%, transparent);
+    border: none;
+    border-left: 0.65vh solid var(--threat);
+  }
+
+  .cs-card.style-cs-esports-vector .cs-kw {
+    background: var(--threat);
+    color: var(--ink);
+    clip-path: polygon(0.6vh 0, 100% 0, calc(100% - 0.6vh) 100%, 0 100%);
+  }
+
+  /* ========== 4. cs-kinetic-comic (Persona 5) ========== */
+  .cs-card.style-cs-kinetic-comic {
+    --cs-accent: var(--threat);
+    --cs-accent-2: var(--bus-yellow);
+    transform: skewX(-4deg);
+    background: var(--ink-shadow);
+    border: 0.32vh solid var(--ink);
+    box-shadow: 0.7vh 0.7vh 0 var(--threat);
+  }
+
+  .cs-card.style-cs-kinetic-comic .cs-head,
+  .cs-card.style-cs-kinetic-comic .cs-body {
+    transform: skewX(4deg);
+  }
+
+  .cs-card.style-cs-kinetic-comic .cs-kw {
+    background: var(--bus-yellow);
+    color: var(--ink-shadow);
+    transform: rotate(-3deg);
+    border: 0.2vh solid var(--ink-shadow);
+  }
+
+  /* ========== 5. cs-rarity-ping (Apex Legends) ========== */
+  .cs-card.style-cs-rarity-ping {
+    clip-path: polygon(1.6vh 0, 100% 0, 100% calc(100% - 1.6vh), calc(100% - 1.6vh) 100%, 0 100%, 0 1.6vh);
+    background: linear-gradient(145deg, color-mix(in srgb, var(--soot) 92%, transparent), color-mix(in srgb, var(--ink-shadow) 92%, transparent));
+    border-left: 0.7vh solid var(--cs-accent);
+  }
+
+  .cs-card.style-cs-rarity-ping.rarity-common { --cs-accent: var(--steel); --cs-accent-2: var(--dust); }
+  .cs-card.style-cs-rarity-ping.rarity-rare { --cs-accent: var(--hud-cyan); --cs-accent-2: var(--ink); }
+  .cs-card.style-cs-rarity-ping.rarity-epic { --cs-accent: var(--ember); --cs-accent-2: var(--flare); }
+  .cs-card.style-cs-rarity-ping.rarity-legendary { --cs-accent: var(--bus-yellow); --cs-accent-2: var(--brass); }
+
+  .cs-ping-diamond {
+    width: 1.3vh;
+    height: 1.3vh;
+    transform: rotate(45deg);
+    background: var(--cs-accent);
+    flex: none;
+  }
+
+  /* ========== 6. cs-spark-legacy (★ Parity rebuild of legacy/spark/chat-spotlight.html) ========== */
+  .cs-card.style-cs-spark-legacy {
+    --cs-accent: var(--ember);
+    --cs-accent-2: var(--brass);
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    overflow: visible;
+    gap: 0;
+  }
+
+  .cs-spark-plate {
+    position: relative;
+    padding: 1.1vh 5.2vh 1.3vh 6.6vh;
+    clip-path: polygon(0 1.1vh, 1.1vh 0, calc(100% - 1.8vh) 0, 100% 1.8vh, 100% 100%, 0 100%);
+    background: linear-gradient(177deg, var(--plate-bone) 0%, var(--plate-bone) 55%, var(--plate-bone-deep) 100%);
+    color: var(--ink-shadow);
+    overflow: hidden;
+  }
+
+  .cs-root.v .cs-spark-plate {
+    padding: 0.55vh 3.2vh 0.7vh 4.2vh;
+  }
+
+  .cs-spark-trim {
+    position: absolute;
+    left: 1.1vh;
+    right: 1.8vh;
+    top: 0;
+    height: 0.28vh;
+    background: linear-gradient(90deg, transparent, var(--brass-deep) 10%, var(--brass) 35%, var(--flare) 52%, var(--brass) 70%, var(--brass-deep) 90%, transparent);
+  }
+
+  .cs-spark-cap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: linear-gradient(168deg, var(--soot) 0%, var(--ink-shadow) 100%);
+  }
+  .cs-spark-cap.l { left: 0; width: 5.4vh; clip-path: polygon(0 0, 100% 0, calc(100% - 1.3vh) 100%, 0 100%); }
+  .cs-spark-cap.r { right: 0; width: 3.8vh; clip-path: polygon(1.3vh 0, 100% 0, 100% 100%, 0 100%); }
+  .cs-root.v .cs-spark-cap.l { width: 3.4vh; }
+  .cs-root.v .cs-spark-cap.r { width: 2.4vh; }
+
+  .cs-spark-slot {
+    position: absolute;
+    left: 6vh;
+    right: 4.4vh;
+    bottom: 0.45vh;
+    height: 0.24vh;
+    background: linear-gradient(90deg, transparent, var(--ember-deep) 12%, var(--ember) 48%, var(--flare) 65%, var(--ember) 84%, transparent);
+    overflow: hidden;
+  }
+  .cs-spark-crawl {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 24%;
+    background: linear-gradient(90deg, transparent, var(--ink), transparent);
+  }
+
+  .cs-spark-word {
+    position: relative;
+    z-index: 2;
+    font-family: var(--cs-font-display);
+    font-size: 2.8vh;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-shadow);
+    line-height: 1.05;
+  }
+  .cs-spark-msg {
+    position: relative;
+    z-index: 2;
+    font-size: 1.75vh;
+    font-weight: 700;
+    color: var(--ink-shadow);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cs-root.v .cs-spark-word { font-size: 1.6vh; }
+  .cs-root.v .cs-spark-msg { font-size: 1.15vh; }
+
+  .cs-spark-tag {
+    align-self: flex-start;
+    margin-left: 3.5vh;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7vh;
+    background: linear-gradient(176deg, var(--soot) 0%, var(--ink-shadow) 100%);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 1.1vh) 100%, 0 100%);
+    padding: 0.35vh 1.8vh 0.35vh 0.6vh;
+  }
+
+  .cs-spark-disc {
+    width: 2.2vh;
+    height: 2.2vh;
+    border-radius: 50%;
+    border: 0.18vh solid var(--threat);
+    background: var(--ink-shadow);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--cs-font-display);
+    font-size: 1.2vh;
+    font-weight: 800;
+    color: var(--ink);
+  }
+
+  .cs-spark-from {
+    font-size: 1.05vh;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    color: var(--dust);
+    text-transform: uppercase;
+  }
+
+  .cs-spark-name {
+    font-family: var(--cs-font-display);
+    font-size: 1.65vh;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: var(--chat-name, var(--flare));
+    text-transform: uppercase;
+  }
+
+  .cs-root.v .cs-spark-disc { width: 1.4vh; height: 1.4vh; font-size: 0.85vh; }
+  .cs-root.v .cs-spark-from { font-size: 0.8vh; }
+  .cs-root.v .cs-spark-name { font-size: 1.1vh; }
+</style>
+</head>
+<body>
+<div id="cs-root" class="cs-root"><div id="cs-stage" class="cs-stage"></div></div>
+<script src="spotlight.js"></script>
+</body>
+</html>

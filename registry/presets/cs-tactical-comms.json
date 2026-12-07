@@ -1,0 +1,28 @@
+{
+  "id": "cs-tactical-comms",
+  "version": "1.0.0",
+  "function": "chat-spotlight",
+  "functionVersion": "^1.0.0",
+  "name": "Tactical Comms (Call of Duty)",
+  "params": {
+    "style": "cs-tactical-comms",
+    "enterMs": 360,
+    "exitMs": 280,
+    "holdMs": 6000,
+    "keywordSlam": false,
+    "showHoldBar": true
+  },
+  "themeOverrides": {},
+  "family": "chat-display",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": ["H", "V"],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": ["cs-esports-vector", "cs-neural-shard", "cs-spark-legacy"]
+}

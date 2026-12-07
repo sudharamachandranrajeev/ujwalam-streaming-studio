@@ -1,0 +1,99 @@
+{
+  "$comment": "Chat Spotlight configuration as data (D507, docs/plan/2026-12-07-chat-spotlight-plan.md). Read by services/overlay-server/chat-spotlight.mjs. All weights, windows, cooldowns and style mappings are data-driven.",
+  "version": 1,
+  "seed": 20261207,
+  "guard": "chat-spotlight",
+  "windowMs": 6000,
+  "minScore": 20,
+  "holdMs": {
+    "auto": 6000,
+    "pin": 10000
+  },
+  "cooldownMs": {
+    "global": 10000,
+    "perUser": 30000
+  },
+  "noRepeatUsers": 3,
+  "duplicateWindowMs": 60000,
+  "recentMax": 30,
+  "gameWindowMs": 8000,
+  "textMaxChars": 140,
+  "nameMaxChars": 22,
+  "substanceWords": {
+    "min": 4,
+    "max": 22
+  },
+  "flags": {
+    "master": "chat-spotlight",
+    "sound": "chat-spotlight-sound"
+  },
+  "weights": {
+    "question": 35,
+    "gameMoment": 25,
+    "substance": 15,
+    "roles": {
+      "broadcaster": 30,
+      "moderator": 28,
+      "superchat": 30,
+      "vip": 22,
+      "subscriber": 18,
+      "member": 18,
+      "follower": 10,
+      "viewer": 0
+    }
+  },
+  "questionCues": [
+    "loadout",
+    "sens",
+    "hud",
+    "gun",
+    "build",
+    "settings",
+    "how",
+    "which",
+    "what",
+    "why",
+    "class",
+    "attachments"
+  ],
+  "praiseWords": [
+    "GOOD",
+    "NICE",
+    "LOVE",
+    "GREAT",
+    "FIRE",
+    "HYPE",
+    "WOW",
+    "CLEAN",
+    "INSANE",
+    "COOL",
+    "SICK",
+    "BEST",
+    "GG",
+    "LFG",
+    "CLUTCH",
+    "W"
+  ],
+  "stopwords": [
+    "THE", "A", "AN", "AND", "OR", "BUT", "IF", "SO", "IS", "ARE", "WAS", "WERE",
+    "BE", "BEEN", "AM", "I", "ME", "MY", "YOU", "YOUR", "HE", "SHE", "IT", "ITS",
+    "WE", "US", "OUR", "THEY", "THEM", "THIS", "THAT", "THESE", "THOSE", "OF",
+    "IN", "ON", "AT", "TO", "FOR", "WITH", "FROM", "BY", "AS", "UP", "OUT", "OFF",
+    "DO", "DID", "DOES", "HAS", "HAVE", "HAD", "CAN", "WILL", "JUST", "NOT", "NO",
+    "YES", "OK", "WHAT", "WHEN", "WHO", "WHY", "HOW", "THERE", "HERE", "THEN",
+    "ALL", "ANY", "TOO", "VERY", "BRO", "MAN", "LOL", "LMAO"
+  ],
+  "styles": [
+    { "id": "cs-neural-shard", "flag": "chat-spotlight-neural", "weight": 1, "theme": "neon" },
+    { "id": "cs-tactical-comms", "flag": "chat-spotlight-comms", "weight": 1, "theme": "tactical" },
+    { "id": "cs-esports-vector", "flag": "chat-spotlight-esports", "weight": 1, "theme": "esports" },
+    { "id": "cs-kinetic-comic", "flag": "chat-spotlight-comic", "weight": 1, "theme": "arcade" },
+    { "id": "cs-rarity-ping", "flag": "chat-spotlight-rarity", "weight": 1, "theme": "fire" },
+    { "id": "cs-spark-legacy", "flag": "chat-spotlight-spark", "weight": 1, "theme": "combat" }
+  ],
+  "sound": {
+    "group": "hit",
+    "url": "/_ujwalam/kill-sounds/hit-01.ogg",
+    "volume": 0.32
+  }
+}

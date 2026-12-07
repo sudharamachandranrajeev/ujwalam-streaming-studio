@@ -1,24 +1,73 @@
 {
   "id": "chat-spotlight",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "category": "layers-graphics",
   "family": "chat-display",
   "name": "Chat spotlight",
-  "description": "Highlight one message, slam a keyword, sender badge. Planned; behaviour not yet specified.",
+  "description": "Highlight the most relevant live chat message with gaming-inspired animated cards, kinetic keyword slam, platform/role badge, depleting hold bar and optional H-only audio ping.",
+  "format": "html",
   "params": {
-    "schema": {},
-    "defaults": {},
-    "safeRanges": {}
+    "schema": {
+      "type": "object",
+      "properties": {
+        "style": {
+          "type": "string",
+          "enum": [
+            "cs-neural-shard",
+            "cs-tactical-comms",
+            "cs-esports-vector",
+            "cs-kinetic-comic",
+            "cs-rarity-ping",
+            "cs-spark-legacy"
+          ]
+        },
+        "enterMs": { "type": "integer", "minimum": 150, "maximum": 580 },
+        "exitMs": { "type": "integer", "minimum": 150, "maximum": 380 },
+        "holdMs": { "type": "integer", "minimum": 2000, "maximum": 12000 },
+        "keywordSlam": { "type": "boolean" },
+        "showHoldBar": { "type": "boolean" }
+      }
+    },
+    "defaults": {
+      "style": "cs-neural-shard",
+      "enterMs": 420,
+      "exitMs": 320,
+      "holdMs": 6000,
+      "keywordSlam": true,
+      "showHoldBar": true
+    },
+    "safeRanges": {
+      "enterMs": { "min": 150, "max": 580 },
+      "exitMs": { "min": 150, "max": 380 },
+      "holdMs": { "min": 2000, "max": 12000 }
+    }
   },
   "canvases": [
     "H",
     "V"
   ],
-  "themeTokens": [],
-  "durationMs": 0,
-  "maxConcurrent": 0,
+  "themeTokens": [
+    "--ink",
+    "--ink-shadow",
+    "--soot",
+    "--plate-bone",
+    "--plate-bone-deep",
+    "--flare",
+    "--ember",
+    "--ember-deep",
+    "--hud-cyan",
+    "--brass",
+    "--brass-deep",
+    "--threat",
+    "--chat-name",
+    "--dust",
+    "--steel",
+    "--bus-yellow"
+  ],
+  "durationMs": 6500,
+  "maxConcurrent": 1,
   "flashesPerSec": 0,
-  "budgetCost": 0,
-  "status": "planned",
+  "budgetCost": 1,
+  "status": "in-progress",
   "planSection": "4.1"
 }

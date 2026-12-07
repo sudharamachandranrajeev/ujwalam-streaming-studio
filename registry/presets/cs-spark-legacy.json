@@ -1,0 +1,31 @@
+{
+  "id": "cs-spark-legacy",
+  "version": "1.0.0",
+  "function": "chat-spotlight",
+  "functionVersion": "^1.0.0",
+  "name": "Spark Legacy (Armour Plate)",
+  "params": {
+    "style": "cs-spark-legacy",
+    "enterMs": 450,
+    "exitMs": 340,
+    "holdMs": 6000,
+    "keywordSlam": true,
+    "showHoldBar": true
+  },
+  "themeOverrides": {},
+  "family": "chat-display",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": ["H", "V"],
+  "status": "in-progress",
+  "parity": "pass",
+  "legacySource": "legacy/spark/chat-spotlight.html",
+  "legacySourceVerified": true,
+  "legacyNote": "Native zero-CDN parity rebuild of legacy/spark/chat-spotlight.html: bone armour plate, dark chamfered caps, brass trim, ember slot, torn fringe, soot sender bar with red initial disc.",
+  "similar": ["cs-kinetic-comic", "cs-tactical-comms", "cs-esports-vector"]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "cs-neural-shard",
+  "version": "1.0.0",
+  "function": "chat-spotlight",
+  "functionVersion": "^1.0.0",
+  "name": "Neural Shard (Cyberpunk)",
+  "params": {
+    "style": "cs-neural-shard",
+    "enterMs": 420,
+    "exitMs": 300,
+    "holdMs": 6000,
+    "keywordSlam": true,
+    "showHoldBar": true
+  },
+  "themeOverrides": {},
+  "family": "chat-display",
+  "tags": {
+    "motion": "flicker",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": ["H", "V"],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": ["cs-esports-vector", "cs-tactical-comms", "cs-rarity-ping"]
+}

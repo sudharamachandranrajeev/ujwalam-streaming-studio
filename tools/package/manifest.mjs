@@ -105,7 +105,7 @@ export const REPO_FILES = Object.freeze([
   'data/clip/themes/romance-pink.json', 'data/clip/themes/moods/wasteland-drone.json', 'data/clip/themes/moods/underground-dread.json',
   'data/clip/themes/moods/romance-glow.json', 'data/music/moods/starting-soon.json', 'data/schemas/music-mood.schema.json',
   'data/actions/catalogue.json', 'data/actions/catalogue.schema.json',
-  'data/effects/guards.json', 'data/effects/flash-measurements.json', 'data/effects/live-fx.json', // D493 live FX (services/overlay-server/livefx.mjs)
+  'data/effects/guards.json', 'data/effects/flash-measurements.json', 'data/effects/live-fx.json', 'data/effects/chat-spotlight.json', // D493 live FX + D507 Chat Spotlight
   'data/mascots/packs.json', 'data/mascots/mascot-pack.schema.json', // Mascots product feature (services/overlay-server/mascots.mjs)
   'data/moderation/blocklist.json', 'data/moderation/blocklist.schema.json',
   'data/overlays/feed-scopes.json', 'data/overlays/mission-theme.json', 'data/overlays/mission-sitrep.json', // D495/D500 mission theme + SITREP

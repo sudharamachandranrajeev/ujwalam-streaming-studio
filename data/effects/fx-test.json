@@ -50,7 +50,8 @@
     "lfx-kill-stinger": {"rel": "ujwalam-live-fx/index.html", "query": "canvas=h&clock=manual", "trigger": "live-fx", "status": "verified", "source": "D506 wave 3b: measured with tools/live-fx-flash-test.mjs into data/effects/flash-measurements.json"},
     "lfx-chat-predict": {"rel": "ujwalam-live-fx/index.html", "query": "canvas=h&clock=manual", "trigger": "live-fx", "status": "verified", "source": "D506 wave 4: measured with tools/live-fx-flash-test.mjs into data/effects/flash-measurements.json"},
     "lfx-bounty": {"rel": "ujwalam-live-fx/index.html", "query": "canvas=h&clock=manual", "trigger": "live-fx", "status": "verified", "source": "D506 wave 4: measured with tools/live-fx-flash-test.mjs into data/effects/flash-measurements.json"},
-    "lfx-clutch": {"rel": "ujwalam-live-fx/index.html", "query": "canvas=h&clock=manual", "trigger": "live-fx", "status": "verified", "source": "D506 wave 5: measured with tools/live-fx-flash-test.mjs into data/effects/flash-measurements.json"}
+    "lfx-clutch": {"rel": "ujwalam-live-fx/index.html", "query": "canvas=h&clock=manual", "trigger": "live-fx", "status": "verified", "source": "D506 wave 5: measured with tools/live-fx-flash-test.mjs into data/effects/flash-measurements.json"},
+    "chat-spotlight": {"rel": "ujwalam-chat-spotlight/index.html", "query": "canvas=h&clock=manual", "trigger": "spotlight", "status": "verified", "source": "D507: measured across all 6 presets on H and V with tools/chat-spotlight-flash-test.mjs into data/effects/flash-measurements.json"}
   },
   "render": {
     "canvases": { "h": { "width": 1280, "height": 720 }, "v": { "width": 720, "height": 1280 } },

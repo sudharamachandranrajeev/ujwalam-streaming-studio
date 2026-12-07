@@ -48,7 +48,11 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // D506 live game effects waves 3b, 4 and 5 (Settings > Game effects)
   'live-fx-kill-stinger', 'live-fx-chat-predict', 'live-fx-bounty', 'live-fx-clutch',
   // Stream mascots (Settings > Game effects, D505)
-  'mascots'];
+  'mascots',
+  // Chat Spotlight (Settings > Chat, D507)
+  'chat-spotlight', 'chat-spotlight-sound',
+  'chat-spotlight-neural', 'chat-spotlight-comms', 'chat-spotlight-esports',
+  'chat-spotlight-comic', 'chat-spotlight-rarity', 'chat-spotlight-spark'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

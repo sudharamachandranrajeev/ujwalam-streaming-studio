@@ -2357,6 +2357,50 @@
         "tool": "tools/live-fx-flash-test.mjs",
         "status": "measured"
       }
+    },
+    "chat-spotlight": {
+      "h": {
+        "flashesPerSecond": 0,
+        "pass": true,
+        "limit": 3,
+        "maxTransitionsInWindow": 0,
+        "worstWindowStartSec": null,
+        "worstRegion": "full",
+        "worstKind": null,
+        "generalPeak": 0,
+        "redPeak": 0,
+        "frames": 90,
+        "fps": 30,
+        "durationSec": 3,
+        "regions": 26,
+        "method": "frames",
+        "input": "ujwalam-chat-spotlight?canvas=h&clock=manual style=cs-neural-shard (worst of 6)",
+        "date": "2026-12-07",
+        "definition": "wcag2-2.3.1-general+red",
+        "tool": "tools/chat-spotlight-flash-test.mjs",
+        "status": "measured"
+      },
+      "v": {
+        "flashesPerSecond": 0,
+        "pass": true,
+        "limit": 3,
+        "maxTransitionsInWindow": 0,
+        "worstWindowStartSec": null,
+        "worstRegion": "full",
+        "worstKind": null,
+        "generalPeak": 0,
+        "redPeak": 0,
+        "frames": 90,
+        "fps": 30,
+        "durationSec": 3,
+        "regions": 26,
+        "method": "frames",
+        "input": "ujwalam-chat-spotlight?canvas=v&clock=manual style=cs-neural-shard (worst of 6)",
+        "date": "2026-12-07",
+        "definition": "wcag2-2.3.1-general+red",
+        "tool": "tools/chat-spotlight-flash-test.mjs",
+        "status": "measured"
+      }
     }
   }
 }

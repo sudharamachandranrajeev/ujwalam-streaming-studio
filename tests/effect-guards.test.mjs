@@ -41,10 +41,11 @@ describe('config as data', () => {
       assert.ok(e.durationSource && e.cooldownSource, `${id} has legacy sources`);
       // D493 live game effects and D495 mission effects are new (ported from the approved labs, no legacy twin): their
       // timing is unverified until a real stream; every other effect copies legacy
-      const isNew = id.startsWith('lfx-') || id.startsWith('mil-');
+      const isNew = id.startsWith('lfx-') || id.startsWith('mil-') || id === 'chat-spotlight';
       assert.equal(e.status.timing, isNew ? 'unverified' : 'legacy', id);
       if (id.startsWith('lfx-')) assert.match(e.durationSource, /^D(493|504|506): /, id);
       if (id.startsWith('mil-')) assert.match(e.durationSource, /^D(495|500) /, id);
+      if (id === 'chat-spotlight') assert.match(e.durationSource, /^D507: /, id);
     }
     assert.equal(c.budget.status, 'unverified');
   });

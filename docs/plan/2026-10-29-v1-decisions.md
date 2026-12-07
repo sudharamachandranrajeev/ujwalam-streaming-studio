@@ -5094,3 +5094,30 @@ Plan: `docs/plan/2026-12-06-gameplay-live-fx-plan.md` (Wave 3b audio stinger, Wa
   regions (`lfx-audio`, `lfx-predict`, `lfx-bounty`, `lfx-clutch`); safe DOM (`textContent`/`createElement` only), CSS
   tokens only, entrances <= 600 ms, exits <= 380 ms, 0 flashes/s measured across all 4 effects on H and V.
 - **UNVERIFIED:** all 4 effects on a real stream (detectors remain `unverified` in data).
+
+## D507 — Chat Spotlight: relevant chat highlights with 6 gaming presets (2026-12-07)
+
+User request and approved plan (`docs/plan/2026-12-07-chat-spotlight-plan.md`): highlight the most relevant live chat
+message from YouTube, Twitch, Kick and Facebook Live with 6 gaming-title-inspired animated cards (`cs-neural-shard`,
+`cs-tactical-comms`, `cs-esports-vector`, `cs-kinetic-comic`, `cs-rarity-ping`, `cs-spark-legacy`), replacing the
+legacy CDN-dependent `legacy/spark/chat-spotlight.html` with a native zero-CDN overlay (`ujwalam-chat-spotlight`).
+Evidence: `docs/evidence/2026-12-07-chat-spotlight.md`.
+
+- **Flags (all ON by default, `setting: true`, `page: "chat"`, switchable while live):** `chat-spotlight`,
+  `chat-spotlight-sound`, `chat-spotlight-neural`, `chat-spotlight-comms`, `chat-spotlight-esports`,
+  `chat-spotlight-comic`, `chat-spotlight-rarity`, `chat-spotlight-spark`.
+- **Local CPU scorer & moderation:** sliding-window (`6 s`) relevance scorer (`services/overlay-server/chat-spotlight.mjs`,
+  data in `data/effects/chat-spotlight.json`) scoring questions (`+35`), gameplay-moment proximity within `8 s` of a
+  D494 game event (`+25`), sender role/support tier (`+10..+30`) and substance (`+15`), with fail-closed moderation
+  (NFKD + invisible-char strip, `dropUser`, `dropMessage`, `LINKISH`, commands, PII scrub, displayName `<= 22`, text
+  `<= 140`), per-user (`30 s`) and global (`10 s`) cooldowns, no-repeat-last-3 users, duplicate suppression and
+  one-click `pin` / `clear` / `mode` override.
+- **Guards & audio:** dedicated `chat-spotlight` region in `data/effects/guards.json` clear of cameras, mascots and
+  Live FX HUD regions (`H: [0.24, 0.78, 0.52, 0.14]`, `V: [0.05, 0.44, 0.90, 0.058]`), shared `30/min` budget
+  (`priority: 55`, `interruptible: true`, `onOverlap: "queue"`), preemption (`off: true`), brake level 2 pause, and
+  optional subtle CC0 ping sound on the H canvas only (`!V`, volume `<= 0.35`, silenced at `brake >= 2`).
+- **Flash safety & parity:** safe DOM (`createElement`/`textContent` only, zero `innerHTML`), CSS tokens only,
+  entrances `< 600 ms`, exits `< 400 ms`, measured `<= 3 flashes/s` across all 6 presets on H and V with
+  `tools/chat-spotlight-flash-test.mjs`; `cs-spark-legacy` verified against `legacy/spark/chat-spotlight.html`.
+- **UNVERIFIED:** live stream use (marks done only after a real stream with no high-severity feedback).
+
