@@ -31,7 +31,7 @@ export { createMission, loadMissionTheme, MANUAL_EFFECTS, MISSION_EFFECTS, ALL_M
 export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_PATH, LIVEFX_KEYS } from './livefx.mjs';
 export { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUND_EXTS, KILL_SOUND_GROUPS, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, isSafeSoundName, listKillSounds, resolveKillSoundFile } from './kill-sounds.mjs';
 export { createMascotDirector, loadMascotPacks, validateMascotPacks, filterViewerName, prepareSpeechText, resolveMascotMediaFile, scanMascotLoops, readMascotPrefs, writeMascotPrefs, MASCOTS_FLAG, MASCOT_MEDIA_PATH, MASCOTS_JSON_PATH, MASCOT_STATES, ROTATION_MODES, DEFAULT_PACKS_FILE } from './mascots.mjs';
-export { createChatSpotlight, loadChatSpotlightConfig, validateChatSpotlightConfig, extractKeyword, classifyRarity, scoreCandidate, SPOTLIGHT_MODES, STYLE_MODES, RARITY_TIERS, DEFAULT_SPOTLIGHT_FILE, LINKISH, hasPii } from './chat-spotlight.mjs';
+export { createChatSpotlight, loadChatSpotlightConfig, validateChatSpotlightConfig, moderateSpotlightMessage, capText, extractKeyword, classifyRarity, scoreCandidate, readSpotlightPrefs, writeSpotlightPrefs, readSpotlightControl, writeSpotlightControl, readSpotlightRecent, writeSpotlightRecent, SPOTLIGHT_PREFS_FILE, SPOTLIGHT_CTL_FILE, SPOTLIGHT_RECENT_FILE, SPOTLIGHT_MODES, STYLE_MODES, RARITY_TIERS, PLATFORMS, DEFAULT_SPOTLIGHT_FILE, LINKISH, hasPii } from './chat-spotlight.mjs';
 
 /** D495 review: a Mission page counts as drawing for this long after its last mission.json read (it reads every 1 s). */
 export const MISSION_PAGE_MS = 5000;
@@ -303,6 +303,7 @@ export function createOverlayServer(opts) {
     try {
       chatSpotlight = createChatSpotlight({
         ...(typeof opts.chatSpotlight === 'object' ? opts.chatSpotlight : {}),
+        dataDir: opts.chatSpotlight?.dataDir ?? opts.dataDir,
         flags: opts.flags,
         gate: baseGate ?? opts.effectGate,
         extend: guards ? (name, ms) => guards.extend(name, ms) : null,

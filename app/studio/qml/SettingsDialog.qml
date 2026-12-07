@@ -46,7 +46,7 @@ Dialog {
         "Game effects": "game effects live fx kill chain takeover replay hype meter emote fountain edge arcs voice word looks esports neon fire",
         "Transitions": "transitions scene change fade cut stinger",
         "Connections": "connections sign in account key youtube twitch kick",
-        "Chat & bots": "chat bots streamer.bot speaker.bot integrations spoken chat speech voice read aloud",
+        "Chat & bots": "chat bots streamer.bot speaker.bot integrations spoken chat speech voice read aloud spotlight highlight pin",
         "Editing": "editing scenes layers effects mixer",
         "Preview": "preview snap drag mouse move layers",
         "Clips": "clips reels record live matches top 3 kills length opening teaser transition speed quality",
@@ -148,6 +148,7 @@ Dialog {
             if (store.flags["posting"] === true) postPg.load();
             if (store.flags["integrations"] === true) chatPg.load();
             chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
+            chatPg.loadSpotlight(); // D507: Chat Spotlight live prefs and layer presence
             camPg.loadCamPop(); // D487: Camera pops (own page since D491)
             gfxPg.load(); // D493: Game effects
             missionPg.loadRadio(); // D500: the SITREP radio voice name

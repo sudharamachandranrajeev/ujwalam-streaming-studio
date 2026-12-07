@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ujwalam Chat Spotlight overlay page (D507, docs/plan/2026-12-07-chat-spotlight-plan.md).
 // Plain script IIFE, zero CDN, zero innerHTML (createElement + textContent only), CSS tokens only.
-// Connects to the overlay bridge /display scope (loopback only, read-only), renders all 6 presets,
+// Connects to the overlay bridge feed (loopback only, read-only), renders all 6 presets,
 // honours entrances < 600 ms, exits < 400 ms, <= 3 flashes/s, stream brake >= 2, and H-only audio ping.
 'use strict';
 (function () {
@@ -264,7 +264,7 @@
     const stayMs = Math.max(400, Math.min(holdMs, maxMs - exitMs - 40));
 
     if (active) dismissActive(true);
-    allowFlash();
+    if (!allowFlash()) return false;
 
     let built;
     let baseTransform = 'translateY(0) scale(1)';
@@ -404,13 +404,15 @@
     requestAnimationFrame(loop);
   }
 
-  // ---------- bridge WebSocket (/display scope, loopback only, read-only) ----------
+  // ---------- bridge WebSocket (loopback only, read-only, respects sbPath or '/') ----------
   if (!MANUAL) {
     const host = q.get('sbHost') || '127.0.0.1';
     const port = Number(q.get('sbPort'));
+    const rawPath = q.get('sbPath') || '/';
+    const feedPath = /^\/[A-Za-z0-9/_-]{0,64}$/.test(rawPath) ? rawPath : '/';
     const okHost = host === '127.0.0.1' || host === 'localhost';
     if (okHost && Number.isInteger(port) && port > 0 && port < 65536) {
-      const url = 'ws://' + host + ':' + port + '/display';
+      const url = 'ws://' + host + ':' + port + feedPath;
       let wait = 1000;
       const connect = () => {
         let ws;

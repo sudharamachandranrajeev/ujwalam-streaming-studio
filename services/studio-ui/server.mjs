@@ -115,6 +115,7 @@ import { createLiveExtras } from './live-extras-routes.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
+import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
 
 // Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
@@ -664,6 +665,10 @@ export function createStudioServer(opts) {
   // Stream mascots (2026-12-06): live mascot selection, rotation mode, and adding Mascot H/V layers
   const mascotRoutes = createMascotRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // Chat Spotlight (D507, 2026-12-07): live mode/style prefs, one-click pin/clear, recent moderated messages, H/V layers
+  const chatSpotlightRoutes = createChatSpotlightRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject, now,
+    ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers,
+    ...(opts.chatSpotlight ?? {}) });
   const flagList = () => (flags ? flags.list() : []);
   // Reads outputs.status and brings the Instagram key state up to date (a start on its way is not judged as ended).
   // outputs: the status tick's shared outputs.status read (one per tick); without it a fresh one is read.
@@ -2068,6 +2073,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await camPop.handle('GET', route, null, res)) return undefined; // D487 camera pops
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
+    if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
     if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
     if (req.method === 'GET' && await musicRoutes.handle('GET', route, null, res)) return undefined; // MU2 scene music
     if (req.method !== 'POST') return text(res, 405, 'method-not-allowed');
@@ -2085,6 +2091,7 @@ export function createStudioServer(opts) {
     if (await camPop.handle('POST', route, body, res)) return undefined; // D487
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
+    if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
     if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
     if (await musicRoutes.handle('POST', route, body, res)) return undefined;
     if (await deviceRoutes.handle('POST', route, body, res)) return undefined;

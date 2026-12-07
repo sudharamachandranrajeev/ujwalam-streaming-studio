@@ -167,6 +167,24 @@
       </div>
       <p id="mission-note" class="muted" role="status"></p>
     </section>
+    <section id="chat-spotlight" class="panel" hidden>
+      <h2>Chat Spotlight</h2>
+      <div class="tabs" id="cs-modes" role="group" aria-label="Spotlight mode">
+        <button id="cs-mode-auto" class="btn btn-quiet" type="button" data-cs-mode="auto">Auto + Pin</button>
+        <button id="cs-mode-manual" class="btn btn-quiet" type="button" data-cs-mode="manual">Manual</button>
+        <button id="cs-mode-paused" class="btn btn-quiet" type="button" data-cs-mode="paused">Paused</button>
+        <button id="cs-clear" class="btn btn-quiet" type="button">Clear</button>
+      </div>
+      <div class="struct-edit">
+        <label class="muted" for="cs-style">Style</label>
+        <select id="cs-style" aria-label="Spotlight style">
+          <option value="random">Rotate randomly</option>
+          <option value="theme">Match theme</option>
+        </select>
+      </div>
+      <ul id="cs-recent" class="list" aria-label="Recent moderated chat messages"></ul>
+      <p id="cs-note" class="muted" role="status"></p>
+    </section>
     <section id="bots" class="panel" hidden>
       <h2>Bots</h2>
       <ul id="bot-list" class="list" aria-label="Bots"></ul>

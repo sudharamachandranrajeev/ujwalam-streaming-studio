@@ -548,6 +548,9 @@
     $('elements').hidden = !elementsOn;
     if (elementsOn) loadElements(); else clear($('element-list'));
     $('mission').hidden = !(list || []).some(function (f) { return f.id === 'mission' && f.on; }); // D495
+    var csOn = (list || []).some(function (f) { return f.id === 'chat-spotlight' && f.on; }); // D507
+    $('chat-spotlight').hidden = !csOn;
+    if (csOn) loadChatSpotlight(); else clear($('cs-recent'));
     var botsOn = (list || []).some(function (f) { return f.id === 'bot-manager' && f.on; });
     $('bots').hidden = !botsOn;
     if (botsOn) loadBots(); else clear($('bot-list'));
@@ -654,6 +657,62 @@
     setText($('element-note'), rows && rows.length ? 'Tick to show an element on stream, untick to hide it. Works while live.' : 'No elements yet: add them in the studio Elements box.');
   }
   function loadElements() { return Api.elements().then(function (r) { renderElements(r.elements); }).catch(function (e) { setText($('element-note'), 'Elements: ' + (e.message || 'error')); }); }
+
+  // ---- Chat Spotlight card (D507): one-click mode, style, pin and clear; works while live ----
+  var csStyleSig = '';
+  function renderChatSpotlight(data) {
+    if (!data) return;
+    Array.prototype.forEach.call($('cs-modes').querySelectorAll('button[data-cs-mode]'), function (b) {
+      var active = b.getAttribute('data-cs-mode') === data.mode;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    var sel = $('cs-style');
+    if (sel) {
+      var styles = Array.isArray(data.styles) ? data.styles : [];
+      var sig = styles.map(function (s) { return s.id + ':' + (s.label || s.id); }).join('|');
+      if (sig !== csStyleSig) {
+        csStyleSig = sig;
+        clear(sel);
+        sel.appendChild(el('option', { value: 'random', text: 'Rotate randomly' }));
+        sel.appendChild(el('option', { value: 'theme', text: 'Match theme' }));
+        styles.forEach(function (s) {
+          sel.appendChild(el('option', { value: 'fixed:' + s.id, text: s.label || s.id }));
+        });
+      }
+      var wantVal = data.styleMode === 'fixed' && data.fixedStyle ? ('fixed:' + data.fixedStyle) : (data.styleMode || 'random');
+      if (document.activeElement !== sel && sel.value !== wantVal) sel.value = wantVal;
+    }
+    var ul = $('cs-recent');
+    clear(ul);
+    var rows = Array.isArray(data.recent) ? data.recent : [];
+    rows.forEach(function (m) {
+      var pinBtn = el('button', { class: 'btn btn-quiet', type: 'button', text: 'Pin' });
+      pinBtn.addEventListener('click', function () { pinSpotlight(m.id); });
+      ul.appendChild(el('li', { class: 'row' }, [
+        el('span', { class: 'name', text: '[' + String(m.platform || '').toUpperCase() + '] ' + String(m.user || '') }),
+        el('span', { class: 'muted', text: String(m.text || '') }),
+        pinBtn,
+      ]));
+    });
+    setText($('cs-note'), rows.length ? rows.length + ' recent moderated message(s). Click Pin to feature one now.' : 'No recent moderated chat messages yet.');
+  }
+  function loadChatSpotlight() {
+    return Api.chatSpotlight().then(renderChatSpotlight).catch(function (e) { setText($('cs-note'), 'Chat Spotlight: ' + (e.message || 'error')); });
+  }
+  function setSpotlightMode(mode) {
+    guard(Api.chatSpotlightMode({ mode: mode }).then(function () { return loadChatSpotlight(); }));
+  }
+  function setSpotlightStyle(val) {
+    var body = val.indexOf('fixed:') === 0 ? { styleMode: 'fixed', fixedStyle: val.slice(6) } : { styleMode: val };
+    guard(Api.chatSpotlightMode(body).then(function () { return loadChatSpotlight(); }));
+  }
+  function pinSpotlight(id) {
+    guard(Api.chatSpotlightPin({ id: id }).then(function () { setText($('cs-note'), 'Pinned to stream.'); }));
+  }
+  function clearSpotlight() {
+    guard(Api.chatSpotlightClear().then(function () { setText($('cs-note'), 'Spotlight cleared.'); }));
+  }
 
   function loadBots() { return Api.bots().then(function (r) { renderBots(r.bots); }).catch(function (e) { setText($('bot-note'), 'Bots: ' + (e.message || 'error')); }); }
 
@@ -884,6 +943,11 @@
     Array.prototype.forEach.call($('mission-buttons').querySelectorAll('button[data-effect]'), function (b) {
       b.addEventListener('click', function () { fireMission(b.getAttribute('data-effect')); });
     });
+    Array.prototype.forEach.call($('cs-modes').querySelectorAll('button[data-cs-mode]'), function (b) {
+      b.addEventListener('click', function () { setSpotlightMode(b.getAttribute('data-cs-mode')); });
+    });
+    $('cs-clear').addEventListener('click', clearSpotlight);
+    $('cs-style').addEventListener('change', function () { setSpotlightStyle($('cs-style').value); });
     $('btn-import').addEventListener('click', runImport);
     $('import-close').addEventListener('click', function () { $('import').hidden = true; });
     $('import-load').addEventListener('click', loadImported);
@@ -915,6 +979,7 @@
     wire();
     setInterval(function () { if (!$('bots').hidden) loadBots(); }, 15000); // each check lists processes: slow on purpose
     setInterval(function () { if (!$('instagram').hidden) loadInstagram(); }, 15000); // reads Credential Manager: slow on purpose
+    setInterval(function () { if (!$('chat-spotlight').hidden) loadChatSpotlight(); }, 3000);
     setInterval(pollMeters, 250); // the live-marker audio producer samples mixer.list at the same rate
     Api.session()
       .then(function () { return Promise.all([loadScenes(), loadMixer(), loadFlags(), Api.status().then(applyStatus), Api.edits().then(renderEdits)]); })

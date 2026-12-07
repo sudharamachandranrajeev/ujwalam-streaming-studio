@@ -34,13 +34,14 @@
     color: var(--cs-text);
   }
 
-  /* Dedicated guard region: H [0.24, 0.78, 0.52, 0.14], V [0.05, 0.44, 0.90, 0.058] */
+  /* Dedicated guard region: H [0.24, 0.725, 0.52, 0.14], V [0.05, 0.44, 0.90, 0.058] */
   .cs-stage {
     position: absolute;
     left: 24%;
-    top: 78%;
+    top: 72.5%;
     width: 52%;
     height: 14%;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -321,7 +322,7 @@
     background: transparent;
     border: none;
     box-shadow: none;
-    overflow: visible;
+    overflow: hidden;
     gap: 0;
   }
 
@@ -335,7 +336,7 @@
   }
 
   .cs-root.v .cs-spark-plate {
-    padding: 0.55vh 3.2vh 0.7vh 4.2vh;
+    padding: 0.35vh 2.8vh 0.45vh 3.8vh;
   }
 
   .cs-spark-trim {
@@ -397,8 +398,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .cs-root.v .cs-spark-word { font-size: 1.6vh; }
-  .cs-root.v .cs-spark-msg { font-size: 1.15vh; }
+  .cs-root.v .cs-spark-word { font-size: 1.35vh; }
+  .cs-root.v .cs-spark-msg { font-size: 1vh; }
 
   .cs-spark-tag {
     align-self: flex-start;
@@ -443,9 +444,10 @@
     text-transform: uppercase;
   }
 
-  .cs-root.v .cs-spark-disc { width: 1.4vh; height: 1.4vh; font-size: 0.85vh; }
-  .cs-root.v .cs-spark-from { font-size: 0.8vh; }
-  .cs-root.v .cs-spark-name { font-size: 1.1vh; }
+  .cs-root.v .cs-spark-tag { padding: 0.15vh 1.2vh 0.15vh 0.4vh; }
+  .cs-root.v .cs-spark-disc { width: 1.2vh; height: 1.2vh; font-size: 0.75vh; }
+  .cs-root.v .cs-spark-from { font-size: 0.72vh; }
+  .cs-root.v .cs-spark-name { font-size: 0.95vh; }
 </style>
 </head>
 <body>

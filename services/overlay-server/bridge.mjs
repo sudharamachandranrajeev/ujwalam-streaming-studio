@@ -244,10 +244,10 @@ export function createOverlayBridge(opts = {}) {
     return true;
   }
 
-  /** D507 Chat Spotlight: one 'spotlight' bus frame to the display scope only (ujwalam-chat-spotlight connects to
-   *  /display so moderated chat text never leaks onto the / effects scope). */
+  /** D507 Chat Spotlight: one 'spotlight' bus frame to the effects scope (same scope as publishLiveFx; carries only
+   *  already-moderated spotlight cues, never raw Streamer.bot chat envelopes, keeping feed-scopes.json isolated). */
   function publishSpotlight(data) {
-    broadcastBus('spotlight', data, ['display']);
+    broadcastBus('spotlight', data, ['effects']);
     return true;
   }
 

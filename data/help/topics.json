@@ -471,6 +471,34 @@
       ],
       "verified": true,
       "evidence": "Traced 2026-12-06: data/audio/kill-sounds/manifest.json (17 CC0 sounds across hit, kill, multi, streak, death, win, loss), services/overlay-server/kill-sounds.mjs (overrideDirFor dataDir/sounds/kill-sounds/), services/overlay-server/static.mjs (/_ujwalam/kill-sounds/manifest.json and /_ujwalam/kill-sounds/{name})."
+    },
+    {
+      "id": "chat-spotlight",
+      "title": "Chat Spotlight: highlighting the best live chat message",
+      "keywords": [
+        "chat spotlight",
+        "spotlight",
+        "highlight",
+        "pin",
+        "chat message",
+        "overlay",
+        "neural shard",
+        "tactical comms",
+        "esports vector",
+        "kinetic comic",
+        "rarity ping",
+        "spark legacy",
+        "ping sound"
+      ],
+      "body": "Chat Spotlight automatically picks the most relevant chat message from YouTube, Twitch, Kick and Facebook Live and shows it on screen with an animated card. Messages are checked locally on your PC before anything is shown: bot accounts, links, commands, emote-only spam, personal details and blocked words are always skipped.\nSix gaming-inspired card styles are built in: Neural Shard, Tactical Comms, Esports Vector, Kinetic Comic, Rarity Ping and Spark Legacy. You can tick which styles join the rotation in Settings > Chat & bots, match your active theme, or lock one style.\nIn Settings > Chat & bots, click \"Add Chat Spotlight to this scene\" before going live to add the H and V overlay layers. While live, you can switch between Auto + Pin, Manual pin only and Paused, clear the active card with one click, or pin any recent moderated message from the web control page.\nAn optional soft ping sound plays on the main horizontal canvas only (never doubled on vertical) and silences automatically if the stream brake calms effects.",
+      "related": [
+        "spoken-chat",
+        "elements",
+        "kill-sounds"
+      ],
+      "open": "settings:Chat & bots",
+      "verified": true,
+      "evidence": "Traced 2026-12-07: services/overlay-server/chat-spotlight.mjs, services/studio-ui/chat-spotlight-routes.mjs, app/studio/qml/SettingsChat.qml (CHAT SPOTLIGHT card), ui/index.html #chat-spotlight card + ui/js/app.js, data/effects/chat-spotlight.json, data/flags.json (8 chat-spotlight flags)."
     }
   ]
 }

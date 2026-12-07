@@ -15,7 +15,8 @@
 //      setMode('auto' | 'manual' | 'paused'), recent() (bounded ring of 30 clean moderated messages).
 //   6. Shared effect guard integration: gate, deliver, dropped, onPreempt (off: true), onBrake (>= 2 pauses auto),
 //      onLiveState (resets window/cooldowns/recent), stop().
-import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from './guards.mjs';
@@ -23,6 +24,9 @@ import { cleanName, compileBlocklist, loadBlocklistJson, normalise } from '../ev
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_SPOTLIGHT_FILE = path.join(REPO, 'data', 'effects', 'chat-spotlight.json');
+export const SPOTLIGHT_PREFS_FILE = 'chat-spotlight.json';
+export const SPOTLIGHT_CTL_FILE = 'chat-spotlight-ctl.json';
+export const SPOTLIGHT_RECENT_FILE = 'chat-spotlight-recent.json';
 export const SPOTLIGHT_MODES = Object.freeze(['auto', 'manual', 'paused']);
 export const STYLE_MODES = Object.freeze(['random', 'theme', 'fixed']);
 export const RARITY_TIERS = Object.freeze(['common', 'rare', 'epic', 'legendary']);
@@ -34,13 +38,13 @@ const GUARD_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const INVISIBLE_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
 const COMBINING_RE = /\p{M}+/gu;
 
-// Links and obfuscated domains (http://, www., domain.tld, "foo dot com", discord.gg, bit.ly, t.me, etc.)
-export const LINKISH = /(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b[a-z0-9-]{2,}\s*(?:\.|\[dot\]|\(dot\)|\bdot\b)\s*(?:com|net|org|io|gg|tv|ly|be|me|co|in|xyz|app|dev|link|live|shop|info|ru|cn|uk|de|fr|jp|cc|to|ai|gl|tk|ml|ga|cf|gq|site|online|store|club|vip|click)\b)/i;
+// Links and obfuscated domains (http://, hxxp://, www., 1+ char domain.tld, "foo dot com", "site[.]com", "site(.)gg", etc.)
+export const LINKISH = /(?:(?:https?|hxxps?|ftp|[a-z][a-z0-9+.-]*):\/\/|(?:^|[^a-z0-9-])www\.|(?:^|[^a-z0-9-])[a-z0-9][a-z0-9-]{0,62}\s*(?:\.|\[(?:\.|dot)\]|\((?:\.|dot)\)|\bdot\b)\s*(?:com|net|org|io|gg|tv|ly|be|me|co|in|xyz|app|dev|link|live|shop|info|ru|cn|uk|de|fr|jp|cc|to|ai|gl|tk|ml|ga|cf|gq|site|online|store|club|vip|click)\b)/i;
 
-// PII patterns: email, IPv4, phone numbers (9+ digits with separators), 13-19 digit card-like sequences
+// PII patterns: email, IPv4, US/intl phone numbers (3+3+4) & Indian 5+5 mobile numbers (+91 98765 43210 / 98765 43210), 13-19 digit card numbers
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
 const IPV4_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|1?\d\d?)\b/;
-const PHONE_RE = /(?:^|[^\d])(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}(?:[^\d]|$)/;
+const PHONE_RE = /(?:^|[^\d])(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}|(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5})(?:[^\d]|$)/;
 const CARD_RE = /\b(?:\d[\s-]?){13,19}\b/;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -69,10 +73,11 @@ export function hasPii(text) {
   return EMAIL_RE.test(s) || IPV4_RE.test(s) || PHONE_RE.test(s) || CARD_RE.test(s);
 }
 
-/** True if text is a chat command (!cmd or /cmd). */
+/** True if text is a chat command (!cmd or /cmd, including fullwidth NFKD variants). */
 export function isCommand(text) {
   const s = stripInvisible(text);
-  return s.startsWith('!') || s.startsWith('/');
+  const d = deobfuscate(text);
+  return s.startsWith('!') || s.startsWith('/') || d.startsWith('!') || d.startsWith('/');
 }
 
 /** True if text contains a URL or obfuscated domain. */
@@ -90,13 +95,14 @@ export function isEmoteOnly(text) {
   return stripped.length < 2;
 }
 
-/** Cap text at maxChars on a word boundary. */
+/** Cap text at maxChars code points on a word boundary (never splits UTF-16 emoji surrogate pairs). */
 export function capText(text, maxChars = 140) {
   const s = stripInvisible(text);
-  if (s.length <= maxChars) return s;
-  const slice = s.slice(0, maxChars - 1);
+  const chars = [...s];
+  if (chars.length <= maxChars) return s;
+  const slice = chars.slice(0, maxChars - 1).join('');
   const lastSpace = slice.lastIndexOf(' ');
-  const cut = lastSpace >= Math.floor(maxChars * 0.6) ? slice.slice(0, lastSpace) : slice;
+  const cut = lastSpace >= Math.floor(slice.length * 0.6) ? slice.slice(0, lastSpace) : slice;
   return `${cut.trimEnd()}\u2026`;
 }
 
@@ -112,6 +118,7 @@ export function validateChatSpotlightConfig(c) {
   if (!isObj(c.holdMs) || !isInt(c.holdMs.auto, 1000, 30_000) || !isInt(c.holdMs.pin, 1000, 30_000)) bad('holdMs.auto and holdMs.pin must be 1000..30000');
   if (!isObj(c.cooldownMs) || !isInt(c.cooldownMs.global, 0, 120_000) || !isInt(c.cooldownMs.perUser, 0, 600_000)) bad('cooldownMs.global and perUser invalid');
   if (!isInt(c.noRepeatUsers, 0, 20)) bad('noRepeatUsers must be 0..20');
+  if (c.recentMax !== undefined && !isInt(c.recentMax, 1, 100)) bad('recentMax must be 1..100');
   if (!isInt(c.gameWindowMs, 1000, 60_000)) bad('gameWindowMs must be 1000..60000');
   if (!isObj(c.weights) || !isNum(c.weights.question, 0, 100) || !isNum(c.weights.gameMoment, 0, 100) || !isNum(c.weights.substance, 0, 100) || !isObj(c.weights.roles)) {
     bad('weights missing question, gameMoment, substance or roles');
@@ -237,6 +244,222 @@ function dedupeKey(text) {
   return deobfuscate(text).toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, '').replace(/\s+/g, ' ').trim();
 }
 
+const CTL_MAX_CMDS = 10;
+const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+let ctlCounter = 0;
+
+function atomicWriteJson(filePath, obj) {
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmp, filePath);
+        return;
+      } catch (err) {
+        if (attempt >= 4 || !RETRY_CODES.has(err?.code)) throw err;
+        const until = Date.now() + 5 * (attempt + 1);
+        while (Date.now() < until) { /* brief Windows file-lock backoff */ }
+      }
+    }
+  } catch (err) {
+    try { unlinkSync(tmp); } catch { /* best-effort cleanup */ }
+    throw err;
+  }
+}
+
+/** Read persisted Chat Spotlight preferences from <dataDir>/chat-spotlight.json. Returns object or null. */
+export function readSpotlightPrefs(dataDir, styles = null) {
+  if (typeof dataDir !== 'string' || !dataDir) return null;
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dataDir, SPOTLIGHT_PREFS_FILE), 'utf8'));
+    if (!isObj(raw)) return null;
+    const validIds = Array.isArray(styles) ? new Set(styles.map((s) => s.id)) : null;
+    const out = {};
+    if (SPOTLIGHT_MODES.includes(raw.mode)) out.mode = raw.mode;
+    if (STYLE_MODES.includes(raw.styleMode)) out.styleMode = raw.styleMode;
+    if (typeof raw.fixedStyle === 'string' && ID_RE.test(raw.fixedStyle) && (!validIds || validIds.has(raw.fixedStyle))) {
+      out.fixedStyle = raw.fixedStyle;
+    }
+    return out;
+  } catch { return null; }
+}
+
+/** Atomically persist Chat Spotlight preferences to <dataDir>/chat-spotlight.json. */
+export function writeSpotlightPrefs(dataDir, prefs) {
+  if (typeof dataDir !== 'string' || !dataDir) return false;
+  const out = {};
+  if (SPOTLIGHT_MODES.includes(prefs?.mode)) out.mode = prefs.mode;
+  if (STYLE_MODES.includes(prefs?.styleMode)) out.styleMode = prefs.styleMode;
+  if (typeof prefs?.fixedStyle === 'string' && ID_RE.test(prefs.fixedStyle)) out.fixedStyle = prefs.fixedStyle;
+  atomicWriteJson(path.join(dataDir, SPOTLIGHT_PREFS_FILE), out);
+  return true;
+}
+
+/** Read the bounded control command queue from <dataDir>/chat-spotlight-ctl.json. Returns { cmds: [...] }. */
+export function readSpotlightControl(dataDir) {
+  if (typeof dataDir !== 'string' || !dataDir) return { cmds: [] };
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dataDir, SPOTLIGHT_CTL_FILE), 'utf8'));
+    if (!isObj(raw) || !Array.isArray(raw.cmds)) return { cmds: [] };
+    const cmds = [];
+    for (const c of raw.cmds.slice(-CTL_MAX_CMDS)) {
+      if (!isObj(c) || typeof c.id !== 'string' || !c.id || c.id.length > 64) continue;
+      if (c.op !== 'pin' && c.op !== 'clear') continue;
+      const entry = { id: c.id, op: c.op, at: Number.isFinite(c.at) ? c.at : 0 };
+      if (c.op === 'pin') {
+        if (typeof c.msgId === 'string' && /^cs-\d{1,12}$/.test(c.msgId)) entry.msgId = c.msgId;
+        if (isObj(c.msg)) entry.msg = c.msg;
+        if (typeof c.style === 'string' && ID_RE.test(c.style)) entry.style = c.style;
+        if (!entry.msgId && !entry.msg) continue;
+      }
+      cmds.push(entry);
+    }
+    return { cmds };
+  } catch { return { cmds: [] }; }
+}
+
+/** Atomically append a one-click control command ('pin' | 'clear') to <dataDir>/chat-spotlight-ctl.json (max 10). */
+export function writeSpotlightControl(dataDir, cmd, nowMs = Date.now()) {
+  if (typeof dataDir !== 'string' || !dataDir) return null;
+  const op = cmd?.op ?? cmd?.action;
+  if (!isObj(cmd) || (op !== 'pin' && op !== 'clear')) throw new RangeError('chat-spotlight: bad control action');
+  const entry = {
+    id: `${nowMs}-${++ctlCounter}-${randomBytes(3).toString('hex')}`,
+    op,
+    at: nowMs,
+  };
+  if (op === 'pin') {
+    const msgId = cmd.msgId ?? cmd.id;
+    if (typeof msgId === 'string' && /^cs-\d{1,12}$/.test(msgId)) entry.msgId = msgId;
+    if (isObj(cmd.msg)) entry.msg = cmd.msg;
+    if (typeof cmd.style === 'string' && ID_RE.test(cmd.style)) entry.style = cmd.style;
+    if (!entry.msgId && !entry.msg) throw new RangeError('chat-spotlight: pin requires id or msg');
+  }
+  const existing = readSpotlightControl(dataDir).cmds;
+  const cmds = existing.concat([entry]).slice(-CTL_MAX_CMDS);
+  atomicWriteJson(path.join(dataDir, SPOTLIGHT_CTL_FILE), { cmds });
+  return entry;
+}
+
+/** Read the bounded recent moderated chat ring from <dataDir>/chat-spotlight-recent.json. */
+export function readSpotlightRecent(dataDir) {
+  if (typeof dataDir !== 'string' || !dataDir) return [];
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dataDir, SPOTLIGHT_RECENT_FILE), 'utf8'));
+    if (!isObj(raw) || !Array.isArray(raw.items)) return [];
+    const out = [];
+    for (const r of raw.items.slice(0, 30)) {
+      if (!isObj(r) || typeof r.id !== 'string' || typeof r.user !== 'string' || typeof r.text !== 'string') continue;
+      if (!PLATFORMS.includes(r.platform)) continue;
+      out.push({
+        id: r.id.slice(0, 24),
+        at: Number.isFinite(r.at) ? r.at : 0,
+        platform: r.platform,
+        user: r.user.slice(0, 32),
+        role: typeof r.role === 'string' ? r.role.slice(0, 20) : 'viewer',
+        text: r.text.slice(0, 160),
+        keyword: typeof r.keyword === 'string' ? r.keyword.slice(0, 24) : '',
+        rarity: RARITY_TIERS.includes(r.rarity) ? r.rarity : 'common',
+        score: Number.isFinite(r.score) ? r.score : 0,
+      });
+    }
+    return out;
+  } catch { return []; }
+}
+
+/** Atomically persist the bounded recent moderated chat ring to <dataDir>/chat-spotlight-recent.json. */
+export function writeSpotlightRecent(dataDir, items, nowMs = Date.now()) {
+  if (typeof dataDir !== 'string' || !dataDir) return false;
+  const clean = Array.isArray(items) ? items.slice(0, 30).map((r) => ({
+    id: r.id, at: r.at, platform: r.platform, user: r.user, role: r.role,
+    text: r.text, keyword: r.keyword, rarity: r.rarity, score: r.score,
+  })) : [];
+  atomicWriteJson(path.join(dataDir, SPOTLIGHT_RECENT_FILE), { at: nowMs, items: clean });
+  return true;
+}
+
+function fileStamp(filePath) {
+  try { const s = statSync(filePath); return `${s.mtimeMs}:${s.size}:${s.ino}`; } catch { return null; }
+}
+
+/** Standalone fail-closed moderation & hygiene gate for a chat message (reused by director and studio-ui routes). */
+export function moderateSpotlightMessage(ev, { bl, cfg, nowMs = Date.now(), id = '' } = {}) {
+  if (!ev || typeof ev !== 'object') return { ok: false, reason: 'malformed' };
+  const rawPlatform = String(ev.platform ?? '').toLowerCase();
+  const platform = PLATFORMS.includes(rawPlatform) ? rawPlatform : null;
+  if (!platform) return { ok: false, reason: 'bad-platform' };
+
+  const rawName = String(ev.user?.displayName ?? ev.user?.name ?? ev.displayName ?? (typeof ev.user === 'string' ? ev.user : ''));
+  const normName = stripInvisible(rawName);
+  const deobName = deobfuscate(rawName);
+  if (!normName || !deobName) return { ok: false, reason: 'bad-name' };
+
+  const compactName = deobName.toLowerCase().replace(/[^a-z0-9_]/g, '');
+  if (bl.dropUser.has(normName.toLowerCase()) || bl.dropUser.has(deobName.toLowerCase()) || bl.dropUser.has(compactName)) {
+    return { ok: false, reason: 'bot' };
+  }
+
+  if (hasPii(rawName) || hasPii(normName) || hasPii(deobName)) return { ok: false, reason: 'bad-name' };
+  if (hasLink(rawName) || hasLink(normName) || hasLink(deobName)) return { ok: false, reason: 'bad-name' };
+
+  const safeName = cleanName(normName, bl.dropMessage);
+  if (!safeName) return { ok: false, reason: 'bad-name' };
+  for (const rx of bl.dropMessage) {
+    if (rx.test(deobName)) return { ok: false, reason: 'bad-name' };
+  }
+  if (Array.isArray(bl.rejectReply)) {
+    for (const rx of bl.rejectReply) {
+      if (rx.test(normName) || rx.test(deobName)) return { ok: false, reason: 'bad-name' };
+    }
+  }
+  const displayName = [...safeName].slice(0, cfg?.nameMaxChars ?? 22).join('').trim();
+  if (!displayName) return { ok: false, reason: 'bad-name' };
+
+  const rawText = typeof ev.text === 'string' ? ev.text : (typeof ev.message === 'string' ? ev.message : '');
+  const stripped = stripInvisible(rawText);
+  if (!stripped) return { ok: false, reason: 'empty' };
+  if (isCommand(rawText)) return { ok: false, reason: 'command' };
+  if (hasPii(rawText)) return { ok: false, reason: 'pii' };
+  if (hasLink(rawText)) return { ok: false, reason: 'link' };
+  if (isEmoteOnly(stripped)) return { ok: false, reason: 'emote-only' };
+
+  const deobText = deobfuscate(rawText);
+  for (const rx of bl.dropMessage) {
+    if (rx.test(stripped) || rx.test(deobText)) return { ok: false, reason: 'blocked' };
+  }
+  if (Array.isArray(bl.rejectReply)) {
+    for (const rx of bl.rejectReply) {
+      if (rx.test(stripped) || rx.test(deobText)) return { ok: false, reason: 'blocked' };
+    }
+  }
+
+  const text = capText(stripped, cfg?.textMaxChars ?? 140);
+  const roles = Array.isArray(ev.user?.roles)
+    ? ev.user.roles.filter((r) => typeof r === 'string').map((r) => r.toLowerCase()).slice(0, 8)
+    : (Array.isArray(ev.roles) ? ev.roles.filter((r) => typeof r === 'string').map((r) => r.toLowerCase()).slice(0, 8) : []);
+  const superchat = ev.superchat === true || roles.includes('superchat');
+  const userKey = `${platform}:${String(ev.user?.id ?? displayName).toLowerCase()}`;
+
+  return {
+    ok: true,
+    clean: {
+      id,
+      at: nowMs,
+      platform,
+      user: displayName,
+      userKey,
+      roles,
+      role: primaryRole(roles, superchat),
+      superchat,
+      text,
+      keyword: extractKeyword(text, cfg),
+      dedupe: dedupeKey(text),
+    },
+  };
+}
+
 /**
  * Create the Chat Spotlight director.
  * opts: {
@@ -265,6 +488,13 @@ export function createChatSpotlight(opts = {}) {
     : Math.min(1200, cfg.windowMs);
 
   const rng = mulberry32(cfg.seed);
+  const pinGuard = `${cfg.guard}-pin`;
+  const dataDir = typeof opts.dataDir === 'string' && opts.dataDir ? opts.dataDir : null;
+  const prefsFile = dataDir ? path.join(dataDir, SPOTLIGHT_PREFS_FILE) : null;
+  const ctlFile = dataDir ? path.join(dataDir, SPOTLIGHT_CTL_FILE) : null;
+  const settingsFile = dataDir ? path.join(dataDir, 'settings.json') : null;
+  const pollMs = Number.isInteger(opts.pollMs) && opts.pollMs >= 0 ? opts.pollMs : 500;
+
   let mode = 'auto';             // 'auto' | 'manual' | 'paused'
   let styleMode = 'random';      // 'random' | 'theme' | 'fixed'
   let fixedStyle = cfg.styles[0].id;
@@ -272,6 +502,46 @@ export function createChatSpotlight(opts = {}) {
   let brake = 0;
   let seq = 0;
   let msgSeq = 0;
+  let lastPrefsStamp = null;
+  let lastCtlStamp = null;
+  let lastSettingsStamp = null;
+  const processedCtlIds = new Set();
+  const CTL_ID_LIMIT = 100;
+  let pollTimer = null;
+
+  function markCtlProcessed(id) {
+    processedCtlIds.add(id);
+    if (processedCtlIds.size > CTL_ID_LIMIT) {
+      const oldest = processedCtlIds.values().next().value;
+      if (oldest !== undefined) processedCtlIds.delete(oldest);
+    }
+  }
+
+  function readThemeFromSettings() {
+    if (!settingsFile) return null;
+    try {
+      const j = JSON.parse(readFileSync(settingsFile, 'utf8'));
+      const t = j?.ui?.theme;
+      return typeof t === 'string' && t.trim() ? t.trim().slice(0, 40) : null;
+    } catch { return null; }
+  }
+
+  if (dataDir) {
+    const saved = readSpotlightPrefs(dataDir, cfg.styles);
+    if (saved) {
+      if (saved.mode) mode = saved.mode;
+      if (saved.styleMode) styleMode = saved.styleMode;
+      if (saved.fixedStyle) fixedStyle = saved.fixedStyle;
+    }
+    const initTheme = readThemeFromSettings();
+    if (initTheme) activeTheme = initTheme;
+    lastPrefsStamp = fileStamp(prefsFile);
+    lastCtlStamp = fileStamp(ctlFile);
+    lastSettingsStamp = fileStamp(settingsFile);
+    for (const c of readSpotlightControl(dataDir).cmds) markCtlProcessed(c.id);
+    // MEDIUM 2: clear stale recent chat file on startup so old pre-restart messages never linger
+    try { writeSpotlightRecent(dataDir, [], now()); } catch { /* ignore */ }
+  }
 
   let lastGameAt = null;
   let lastGameEvent = null;
@@ -323,7 +593,14 @@ export function createChatSpotlight(opts = {}) {
     }
     if (styleMode === 'theme' && activeTheme) {
       const tLower = String(activeTheme).toLowerCase();
-      const matched = enabled.find((s) => s.theme && tLower.includes(s.theme));
+      const alias = tLower.includes('mission') || tLower.includes('military') || tLower.includes('tactical') ? 'tactical'
+        : tLower.includes('cyber') || tLower.includes('neon') ? 'neon'
+        : tLower.includes('esport') || tLower.includes('valorant') ? 'esports'
+        : tLower.includes('arcade') || tLower.includes('comic') || tLower.includes('persona') ? 'arcade'
+        : tLower.includes('fire') || tLower.includes('ember') || tLower.includes('apex') ? 'fire'
+        : tLower.includes('combat') || tLower.includes('spark') || tLower.includes('armour') ? 'combat'
+        : tLower;
+      const matched = enabled.find((s) => s.theme && (alias.includes(s.theme) || tLower.includes(s.theme)));
       if (matched) { lastStyleId = matched.id; return matched.id; }
     }
     if (enabled.length === 1) {
@@ -344,68 +621,14 @@ export function createChatSpotlight(opts = {}) {
 
   /** Fail-closed moderation & hygiene gate. Returns { ok: true, clean } or { ok: false, reason }. */
   function moderateMessage(ev) {
-    if (!ev || typeof ev !== 'object') return { ok: false, reason: 'malformed' };
-    const rawPlatform = String(ev.platform ?? '').toLowerCase();
-    const platform = PLATFORMS.includes(rawPlatform) ? rawPlatform : null;
-    if (!platform) return { ok: false, reason: 'bad-platform' };
+    const res = moderateSpotlightMessage(ev, { bl, cfg, nowMs: now(), id: '' });
+    if (res.ok) res.clean.id = `cs-${++msgSeq}`;
+    return res;
+  }
 
-    const rawName = String(ev.user?.displayName ?? ev.user?.name ?? ev.displayName ?? '');
-    const normName = stripInvisible(rawName);
-    const deobName = deobfuscate(rawName);
-    if (!normName || !deobName) return { ok: false, reason: 'bad-name' };
-
-    // Bot check (dropUser) on both raw lowercase and deobfuscated lowercase
-    if (bl.dropUser.has(normName.toLowerCase()) || bl.dropUser.has(deobName.toLowerCase())) {
-      return { ok: false, reason: 'bot' };
-    }
-
-    // Display name hygiene (cleanName + NFKD blocklist check + <= 22 chars)
-    const safeName = cleanName(normName, bl.dropMessage);
-    if (!safeName) return { ok: false, reason: 'bad-name' };
-    for (const rx of bl.dropMessage) {
-      if (rx.test(deobName)) return { ok: false, reason: 'bad-name' };
-    }
-    const displayName = safeName.slice(0, cfg.nameMaxChars ?? 22).trim();
-    if (!displayName) return { ok: false, reason: 'bad-name' };
-
-    // Text hygiene
-    const rawText = typeof ev.text === 'string' ? ev.text : (typeof ev.message === 'string' ? ev.message : '');
-    const stripped = stripInvisible(rawText);
-    if (!stripped) return { ok: false, reason: 'empty' };
-    if (isCommand(stripped)) return { ok: false, reason: 'command' };
-    if (hasPii(rawText)) return { ok: false, reason: 'pii' };
-    if (hasLink(rawText)) return { ok: false, reason: 'link' };
-    if (isEmoteOnly(stripped)) return { ok: false, reason: 'emote-only' };
-
-    // Blocklist check on both stripped and NFKD-deobfuscated forms
-    const deobText = deobfuscate(rawText);
-    for (const rx of bl.dropMessage) {
-      if (rx.test(stripped) || rx.test(deobText)) return { ok: false, reason: 'blocked' };
-    }
-
-    const text = capText(stripped, cfg.textMaxChars ?? 140);
-    const roles = Array.isArray(ev.user?.roles)
-      ? ev.user.roles.filter((r) => typeof r === 'string').map((r) => r.toLowerCase()).slice(0, 8)
-      : (Array.isArray(ev.roles) ? ev.roles.filter((r) => typeof r === 'string').map((r) => r.toLowerCase()).slice(0, 8) : []);
-    const superchat = ev.superchat === true || roles.includes('superchat');
-    const userKey = `${platform}:${String(ev.user?.id ?? displayName).toLowerCase()}`;
-
-    return {
-      ok: true,
-      clean: {
-        id: `cs-${++msgSeq}`,
-        at: now(),
-        platform,
-        user: displayName,
-        userKey,
-        roles,
-        role: primaryRole(roles, superchat),
-        superchat,
-        text,
-        keyword: extractKeyword(text, cfg),
-        dedupe: dedupeKey(text),
-      },
-    };
+  function persistRecent() {
+    if (!dataDir) return;
+    try { writeSpotlightRecent(dataDir, recent(), now()); } catch { /* disk hiccup never breaks live path */ }
   }
 
   function pruneMaps(t) {
@@ -452,9 +675,9 @@ export function createChatSpotlight(opts = {}) {
     return frame;
   }
 
-  function commitShow(cand, frame) {
+  function commitShow(cand, frame, guardName = frame.pinned ? pinGuard : cfg.guard) {
     const t = now();
-    activeCue = { seq: frame.seq, id: cand.id, style: frame.style, endsAt: t + frame.maxMs, pinned: frame.pinned };
+    activeCue = { seq: frame.seq, id: cand.id, style: frame.style, endsAt: t + frame.maxMs, pinned: frame.pinned, guardName };
     if (!frame.pinned) {
       lastAutoAt = t;
       userCooldown.set(cand.userKey, t);
@@ -572,6 +795,7 @@ export function createChatSpotlight(opts = {}) {
     recentRing.unshift(entry);
     const maxRecent = cfg.recentMax ?? 30;
     if (recentRing.length > maxRecent) recentRing.length = maxRecent;
+    if (masterOn() && mode !== 'paused') persistRecent();
 
     if (!masterOn() || mode !== 'auto' || brake >= 2) {
       return { ok: true, buffered: false, id: clean.id };
@@ -614,23 +838,27 @@ export function createChatSpotlight(opts = {}) {
 
     const t = now();
     const holdMs = cfg.holdMs.pin;
-    // If spotlight is already up on screen, extend the guard and swap immediately
+    // If spotlight is already up on screen, try extending the active guard first; ONLY swap immediately if extend() succeeds
     if (activeCue && t < activeCue.endsAt) {
-      if (extend) extend(cfg.guard, holdMs + 500);
-      const frame = buildFrame(clean, { pinned: true, styleOverride: optsPin.style });
-      commitShow(clean, frame);
-      return { ok: true, frame };
+      const curGuard = activeCue.guardName ?? cfg.guard;
+      const extended = extend ? extend(curGuard, holdMs + 500) === true : false;
+      if (extended) {
+        const frame = buildFrame(clean, { pinned: true, styleOverride: optsPin.style });
+        commitShow(clean, frame, curGuard);
+        return { ok: true, frame };
+      }
     }
 
-    const v = gate({ name: cfg.guard, source: 'manual' });
+    // Use dedicated pinGuard (priority 75, 10500 ms) so manual pins receive proper guard coverage & priority
+    const v = gate({ name: pinGuard, source: 'manual' });
     if (v?.allow) {
       const frame = buildFrame(clean, { pinned: true, styleOverride: optsPin.style });
-      commitShow(clean, frame);
+      commitShow(clean, frame, pinGuard);
       return { ok: true, frame };
     }
     if (v?.reason === 'queued') {
       stats.queued++;
-      pendingCue = { cand: clean, pinned: true, styleOverride: optsPin.style ?? null };
+      pendingCue = { cand: clean, pinned: true, styleOverride: optsPin.style ?? null, guardName: pinGuard };
       return { ok: false, reason: 'queued' };
     }
     const reason = String(v?.reason ?? 'blocked');
@@ -655,6 +883,14 @@ export function createChatSpotlight(opts = {}) {
     if (mode !== 'auto') {
       cancelFlush();
       windowBuf.length = 0;
+      if (pendingCue && !pendingCue.pinned) pendingCue = null;
+    }
+    if (mode === 'paused') {
+      pendingCue = null;
+      if (activeCue && !activeCue.pinned) {
+        activeCue = null;
+        publish({ seq: ++seq, effect: cfg.guard, off: true });
+      }
     }
     return mode;
   }
@@ -681,7 +917,7 @@ export function createChatSpotlight(opts = {}) {
   }
 
   function onPreempt(p) {
-    if (p?.name !== cfg.guard) return;
+    if (p?.name !== cfg.guard && p?.name !== pinGuard) return;
     stats.preempted++;
     activeCue = null;
     pendingCue = null;
@@ -694,6 +930,7 @@ export function createChatSpotlight(opts = {}) {
     if (brake >= 2) {
       cancelFlush();
       windowBuf.length = 0;
+      if (pendingCue && !pendingCue.pinned) pendingCue = null;
       if (activeCue && !activeCue.pinned) {
         activeCue = null;
         publish({ seq: ++seq, effect: cfg.guard, off: true });
@@ -716,24 +953,28 @@ export function createChatSpotlight(opts = {}) {
       activeCue = null;
       publish({ seq: ++seq, effect: cfg.guard, off: true });
     }
+    persistRecent();
   }
 
   function owns(name) {
-    return name === cfg.guard;
+    return name === cfg.guard || name === pinGuard;
   }
 
   function deliver(name) {
-    if (name !== cfg.guard || !pendingCue) return false;
+    if (!owns(name) || !pendingCue) return false;
     const job = pendingCue;
     pendingCue = null;
-    if (!masterOn() || (brake >= 2 && !job.pinned)) return false;
+    if (!masterOn()) return false;
+    if (job.pinned && mode === 'paused') return false;
+    if (!job.pinned && (mode !== 'auto' || brake >= 2)) return false;
+    if (job.pinned && extend) extend(name, cfg.holdMs.pin + 500);
     const frame = buildFrame(job.cand, { pinned: job.pinned, styleOverride: job.styleOverride });
-    commitShow(job.cand, frame);
+    commitShow(job.cand, frame, name);
     return true;
   }
 
   function dropped(name) {
-    if (name === cfg.guard) pendingCue = null;
+    if (owns(name)) pendingCue = null;
   }
 
   function recent() {
@@ -758,8 +999,56 @@ export function createChatSpotlight(opts = {}) {
     };
   }
 
+  /** Poll <dataDir>/chat-spotlight.json, settings.json, and chat-spotlight-ctl.json for live Studio/Control Page updates. */
+  function syncControl() {
+    if (!dataDir) return;
+    const pm = fileStamp(prefsFile);
+    if (pm !== null && pm !== lastPrefsStamp) {
+      lastPrefsStamp = pm;
+      const saved = readSpotlightPrefs(dataDir, cfg.styles);
+      if (saved) {
+        if (saved.mode && saved.mode !== mode) { try { setMode(saved.mode); } catch { /* ignore */ } }
+        if (saved.styleMode || saved.fixedStyle) {
+          try { setStyleMode(saved.styleMode ?? styleMode, saved.fixedStyle ?? fixedStyle); } catch { /* ignore */ }
+        }
+      }
+    }
+    const sm = fileStamp(settingsFile);
+    if (sm !== null && sm !== lastSettingsStamp) {
+      lastSettingsStamp = sm;
+      const th = readThemeFromSettings();
+      if (th) setTheme(th);
+    }
+    const cm = fileStamp(ctlFile);
+    if (cm !== null && cm !== lastCtlStamp) {
+      lastCtlStamp = cm;
+      const ctl = readSpotlightControl(dataDir);
+      for (const c of ctl.cmds) {
+        if (processedCtlIds.has(c.id)) continue;
+        markCtlProcessed(c.id);
+        if (c.op === 'clear') {
+          clear();
+        } else if (c.op === 'pin') {
+          const optStyle = c.style ? { style: c.style } : {};
+          if (c.msgId) {
+            const r = pin(c.msgId, optStyle);
+            if (!r.ok && r.reason === 'not-found' && c.msg) pin(c.msg, optStyle);
+          } else if (c.msg) {
+            pin(c.msg, optStyle);
+          }
+        }
+      }
+    }
+  }
+
+  if (dataDir && pollMs > 0) {
+    pollTimer = setInterval(syncControl, pollMs);
+    pollTimer.unref?.();
+  }
+
   function stop() {
     cancelFlush();
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     pendingCue = null;
   }
 
@@ -777,6 +1066,7 @@ export function createChatSpotlight(opts = {}) {
     setTheme,
     evaluate,
     recent,
+    syncControl,
     owns,
     deliver,
     dropped,

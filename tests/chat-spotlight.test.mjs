@@ -9,6 +9,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  capText,
   classifyRarity,
   createChatSpotlight,
   createEffectGuards,
@@ -93,6 +94,8 @@ describe('config & validation', () => {
       (c) => { c.sound.volume = 0.8; },
       (c) => { c.sound.url = 'https://cdn.example/ping.ogg'; },
       (c) => { c.styles = []; },
+      (c) => { c.recentMax = 0; },
+      (c) => { c.recentMax = 500; },
     ]) {
       const c = base();
       mutate(c);
@@ -116,6 +119,17 @@ describe('moderation, hygiene & privacy (fail-closed)', () => {
       [{ platform: 'youtube', user: { displayName: 'Viewer7' }, text: 'Email me at leak@example.com right now' }, 'pii'],
       [{ platform: 'youtube', user: { displayName: 'Viewer8' }, text: 'My IP is 192.168.1.42 join me' }, 'pii'],
       [{ platform: 'kick', user: { displayName: 'Viewer9' }, text: 'Call me 555-867-5309 after match' }, 'pii'],
+      // HIGH 1 regressions: 1-char domains, hxxp, bracketed dots, fullwidth commands, Indian 5+5 phone, displayName PII/link/compact-bot
+      [{ platform: 'twitch', user: { displayName: 'Viewer10' }, text: 'Follow me on x.com right now' }, 'link'],
+      [{ platform: 'twitch', user: { displayName: 'Viewer11' }, text: 'Check hxxps://bad.test/abc now' }, 'link'],
+      [{ platform: 'twitch', user: { displayName: 'Viewer12' }, text: 'Visit site[.]com or site(.)gg now' }, 'link'],
+      [{ platform: 'youtube', user: { displayName: 'Viewer13' }, text: '\uFF01loadout please' }, 'command'],
+      [{ platform: 'youtube', user: { displayName: 'Viewer14' }, text: '\uFF0Fme waves hello' }, 'command'],
+      [{ platform: 'youtube', user: { displayName: 'Viewer15' }, text: 'WhatsApp +91 98765 43210 right now' }, 'pii'],
+      [{ platform: 'youtube', user: { displayName: 'Viewer16' }, text: 'Reach me at 98765 43210 after stream' }, 'pii'],
+      [{ platform: 'twitch', user: { displayName: 'N.i.g.h.t.b.o.t' }, text: 'Hello everyone!' }, 'bot'],
+      [{ platform: 'twitch', user: { displayName: 'promo_x.com' }, text: 'Great gameplay today!' }, 'bad-name'],
+      [{ platform: 'twitch', user: { displayName: 'user@example.com' }, text: 'Great gameplay today!' }, 'bad-name'],
     ];
     for (const [ev, reason] of cases) {
       const res = r.cs.onChat(ev);
@@ -137,6 +151,12 @@ describe('moderation, hygiene & privacy (fail-closed)', () => {
     assert.ok(r.published[0].user.length <= 22);
     assert.ok(r.published[0].text.length <= 140);
     assert.ok(r.published[0].text.endsWith('\u2026'));
+
+    // LOW capText regression: never splits UTF-16 surrogate pairs (emojis)
+    const emojiStr = '🔥'.repeat(80);
+    const capped = capText(emojiStr, 20);
+    assert.equal([...capped].length, 20);
+    assert.equal(/[\uD800-\uDFFF]/.test(capped.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), false, 'no lone UTF-16 surrogate');
   });
 
   test('overlay page uses zero innerHTML, zero CDN URLs and zero hardcoded hex colours', () => {
@@ -316,11 +336,56 @@ describe('manual override, preemption, brake, live reset & audio gating', () => 
     assert.equal(r.cs.recent().length, 0);
   });
 
-  test('overlay spotlight.js gates audio playback strictly to H canvas (!V)', () => {
+  test('overlay spotlight.js gates audio playback strictly to H canvas (!V), enforces allowFlash(), and respects sbPath', () => {
     const js = readFileSync(path.join(REPO, 'services', 'overlay-server', 'pages', 'ujwalam-chat-spotlight', 'spotlight.js'), 'utf8');
     assert.match(js, /if\s*\(\s*V\s*\|\|/, 'audio ping skips V canvas');
     assert.match(js, /SAFE_SOUND_URL/);
     assert.match(js, /0\.35/);
+    assert.match(js, /if\s*\(\s*!allowFlash\(\)\s*\)\s*return\s+false/, 'HIGH 4: enforces allowFlash() return value');
+    assert.doesNotMatch(js, /port\s*\+\s*['"]\/display['"]/, 'HIGH 5: does not hardcode /display');
+    assert.match(js, /q\.get\(['"]sbPath['"]\)/, 'HIGH 5: respects sbPath query param');
+  });
+
+  test('HIGH 2 & HIGH 3: pin uses chat-spotlight-pin guard (priority 75, 10.5 s), checks extend(), and cancels pending cues on mode/brake', () => {
+    const gatedNames = [];
+    let extendOk = false;
+    const r = makeRig({
+      flushDelayMs: 0,
+      gate: (e) => { gatedNames.push(e.name); return { allow: true }; },
+      extra: { extend: () => extendOk },
+    });
+    // Auto message -> gates chat-spotlight
+    r.cs.onChat({ platform: 'twitch', user: { displayName: 'AutoUser', roles: ['moderator'] }, text: 'What loadout is that?' });
+    assert.deepEqual(gatedNames, ['chat-spotlight']);
+
+    // Rapid pin while active when extend() returns false -> MUST fall back to gate('chat-spotlight-pin')
+    const p1 = r.cs.pin({ platform: 'twitch', user: { displayName: 'PinUser' }, text: 'Pinned message while active' });
+    assert.equal(p1.ok, true);
+    assert.deepEqual(gatedNames, ['chat-spotlight', 'chat-spotlight-pin']);
+
+    // Rapid pin while active when extend() returns true -> swaps without extra gate call
+    extendOk = true;
+    const p2 = r.cs.pin({ platform: 'twitch', user: { displayName: 'PinUser2' }, text: 'Second pinned message' });
+    assert.equal(p2.ok, true);
+    assert.equal(gatedNames.length, 2);
+
+    // HIGH 3: queued auto pendingCue is cancelled on setMode('manual') and onBrake(2)
+    const rQ = makeRig({ flushDelayMs: 0, gate: () => ({ allow: false, reason: 'queued' }) });
+    rQ.cs.onChat({ platform: 'twitch', user: { displayName: 'Q1', roles: ['moderator'] }, text: 'What loadout do you prefer?' });
+    rQ.cs.setMode('manual');
+    assert.equal(rQ.cs.deliver('chat-spotlight'), false, 'queued auto cue cancelled by manual mode');
+
+    rQ.cs.setMode('auto');
+    rQ.cs.onChat({ platform: 'twitch', user: { displayName: 'Q2', roles: ['moderator'] }, text: 'Which sens setting is best?' });
+    rQ.cs.onBrake(2);
+    assert.equal(rQ.cs.deliver('chat-spotlight'), false, 'queued auto cue cancelled by brake L2');
+
+    // setMode('paused') dismisses active auto cue
+    const rP = makeRig({ flushDelayMs: 0 });
+    rP.cs.onChat({ platform: 'twitch', user: { displayName: 'ActiveAuto', roles: ['moderator'] }, text: 'What build is on that gun?' });
+    assert.equal(rP.published.length, 1);
+    rP.cs.setMode('paused');
+    assert.equal(rP.published[rP.published.length - 1].off, true, 'paused mode dismisses active auto cue');
   });
 });
 
@@ -337,13 +402,19 @@ describe('geometric clearance & bridge scope isolation', () => {
     const mascotH = [packs.packs[0].placement.h.x, packs.packs[0].placement.h.y, packs.packs[0].placement.h.width, packs.packs[0].placement.h.height];
     const mascotV = [packs.packs[0].placement.v.x, packs.packs[0].placement.v.y, packs.packs[0].placement.v.width, packs.packs[0].placement.v.height];
 
+    const hypeStateH = [0.2, 0.88, 0.6, 0.07]; // persistent bottom hype bar (bottom: 6%, width: 60vw)
     for (const r of csRegion.rects) {
       assert.ok(!hit(r, camH), 'H clear of camera');
       assert.ok(!hit(r, mascotH), 'H clear of mascot');
+      assert.ok(!hit(r, hypeStateH), 'H clear of persistent hype-state bar');
       for (const other of ['lfx-pip', 'lfx-frame', 'lfx-center', 'lfx-kill', 'lfx-ribbon', 'lfx-chip', 'lfx-death-chip', 'lfx-streak-bar', 'lfx-streak-badge', 'lfx-mvp', 'lfx-predict', 'lfx-bounty', 'lfx-clutch', 'lfx-audio']) {
         for (const q of cfg.regions[other].rects) assert.ok(!hit(r, q), `H clear of ${other}`);
       }
     }
+    const html = readFileSync(path.join(REPO, 'services', 'overlay-server', 'pages', 'ujwalam-chat-spotlight', 'index.html'), 'utf8');
+    assert.match(html, /\.cs-stage\s*\{[^}]*overflow:\s*hidden/, 'MEDIUM 3: .cs-stage enforces overflow: hidden');
+    assert.equal(cfg.effects['chat-spotlight-pin']?.priority, 75, 'HIGH 2: chat-spotlight-pin guard priority is 75');
+    assert.equal(cfg.effects['chat-spotlight-pin']?.durationMs, 10500, 'HIGH 2: chat-spotlight-pin guard durationMs is 10500');
 
     for (const r of csRegion.rectsV) {
       assert.ok(!hit(r, camV), 'V clear of camera');
@@ -354,7 +425,7 @@ describe('geometric clearance & bridge scope isolation', () => {
     }
   });
 
-  test('bridge.publishSpotlight delivers ONLY to /display scope, never to / effects scope', () => {
+  test('bridge.publishSpotlight delivers to / effects scope (matching publishLiveFx, isolated from /display)', () => {
     const bridge = createOverlayBridge();
     const sentEffects = [];
     const sentDisplay = [];
@@ -369,7 +440,7 @@ describe('geometric clearance & bridge scope isolation', () => {
     bridge.addClient(fakeConn(sentEffects), 'effects');
     bridge.addClient(fakeConn(sentDisplay), 'display');
     bridge.publishSpotlight({ seq: 1, effect: 'chat-spotlight', style: 'cs-neural-shard', user: 'Viewer', text: 'Hello!' });
-    assert.equal(sentEffects.some((f) => f.type === 'spotlight'), false, 'effects scope never receives chat spotlight text');
-    assert.equal(sentDisplay.some((f) => f.type === 'spotlight'), true, 'display scope receives spotlight frame');
+    assert.equal(sentEffects.some((f) => f.type === 'spotlight'), true, 'effects scope receives moderated spotlight cue');
+    assert.equal(sentDisplay.some((f) => f.type === 'spotlight'), false, 'display scope is untouched by spotlight bus frame');
   });
 });

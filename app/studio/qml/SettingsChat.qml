@@ -115,6 +115,93 @@ Column {
         });
         return true;
     }
+
+    // ---- Chat Spotlight (D507): one-click live controls outside Save/Discard; switches saved with Settings ----
+    property bool csLoaded: false
+    property int csGen: 0
+    property bool csH: false
+    property bool csV: false
+    property bool csAdding: false
+    property string csMode: "auto"
+    property string csStyleMode: "random"
+    property string csFixedStyle: "cs-neural-shard"
+    property var csStyles: []
+    property string csInfo: ""
+
+    readonly property var csModeModel: [
+        { value: "auto", text: "Auto + Pin" },
+        { value: "manual", text: "Manual pin only" },
+        { value: "paused", text: "Paused" }
+    ]
+    readonly property var csStyleModel: {
+        const m = [
+            { value: "random", text: "Rotate randomly" },
+            { value: "theme", text: "Match active theme" }
+        ];
+        for (const s of csStyles) m.push({ value: "fixed:" + s.id, text: s.label || s.id });
+        return m;
+    }
+    readonly property string csStyleValue: csStyleMode === "fixed" ? ("fixed:" + csFixedStyle) : csStyleMode
+
+    function loadSpotlight() {
+        const g = ++csGen;
+        Api.get("ui/api/chat-spotlight", (ok, b, err) => {
+            if (g !== csGen) return;
+            if (!ok) { csInfo = "Chat Spotlight not available: " + err; return }
+            csH = b.canvases && b.canvases.H === true;
+            csV = b.canvases && b.canvases.V === true;
+            csMode = typeof b.mode === "string" ? b.mode : "auto";
+            csStyleMode = typeof b.styleMode === "string" ? b.styleMode : "random";
+            csFixedStyle = typeof b.fixedStyle === "string" ? b.fixedStyle : "cs-neural-shard";
+            csStyles = Array.isArray(b.styles) ? b.styles : [];
+            csLoaded = true;
+        });
+    }
+    function addSpotlightLayers() {
+        if (csAdding) return false;
+        csAdding = true;
+        const g = csGen;
+        Api.post("ui/api/chat-spotlight/add-layers", {}, (ok, b, err) => {
+            csAdding = false;
+            if (g !== csGen) return;
+            if (!ok) { csInfo = "Layers not added: " + err; return }
+            csInfo = typeof b.note === "string" ? b.note : (b.added > 0 ? "Added." : "");
+            loadSpotlight();
+        });
+        return true;
+    }
+    function setSpotlightMode(m) {
+        if (!csLoaded) return false;
+        csMode = m;
+        const g = csGen;
+        Api.post("ui/api/chat-spotlight/mode", { mode: m }, (ok, b, err) => {
+            if (g !== csGen) return;
+            if (!ok) { csInfo = "Mode not saved: " + err; loadSpotlight(); return }
+            csInfo = "";
+        });
+        return true;
+    }
+    function setSpotlightStyle(v) {
+        if (!csLoaded) return false;
+        const body = v.indexOf("fixed:") === 0 ? { styleMode: "fixed", fixedStyle: v.slice(6) } : { styleMode: v };
+        if (body.styleMode === "fixed") { csStyleMode = "fixed"; csFixedStyle = body.fixedStyle } else csStyleMode = body.styleMode;
+        const g = csGen;
+        Api.post("ui/api/chat-spotlight/mode", body, (ok, b, err) => {
+            if (g !== csGen) return;
+            if (!ok) { csInfo = "Style not saved: " + err; loadSpotlight(); return }
+            csInfo = "";
+        });
+        return true;
+    }
+    function clearSpotlight() {
+        if (!csLoaded) return false;
+        const g = csGen;
+        Api.post("ui/api/chat-spotlight/clear", {}, (ok, b, err) => {
+            if (g !== csGen) return;
+            csInfo = ok ? "Active spotlight cleared." : ("Could not clear: " + err);
+        });
+        return true;
+    }
     readonly property bool active: box.ready && box.flagOn("integrations")
     readonly property var addrModel: {
         const m = [{ value: "", text: "Automatic (first home network address)" }];
@@ -150,6 +237,10 @@ Column {
         sbStatus = "Not tested";
         spStatus = "Not tested";
         info = "";
+        csGen++;
+        csLoaded = false;
+        csAdding = false;
+        csInfo = "";
     }
 
     function load() {
@@ -318,6 +409,107 @@ Column {
             }
         }
         Quiet { objectName: "spokenInfo"; visible: text !== ""; text: ch.spInfo }
+    }
+
+    UCard {
+        title: "CHAT SPOTLIGHT"
+        objectName: "chatSpotlightCard"
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight"
+            text: "Chat spotlight"
+            hint: "Automatically highlights the most relevant live chat message on stream with gaming-inspired animated cards. Works while live."
+        }
+        Flow {
+            width: parent.width
+            spacing: Theme.sp.m
+            UButton {
+                objectName: "spotlightAdd"
+                text: ch.csAdding ? "Adding..." : "Add Chat Spotlight to this scene"
+                enabled: ch.csLoaded && !ch.csAdding && !(ch.csH && ch.csV)
+                tip: "Puts the Chat Spotlight H and Chat Spotlight V layers on top of the active scene. Scenes do not change while live: add them before you go live."
+                onClicked: ch.addSpotlightLayers()
+            }
+            UButton {
+                objectName: "spotlightClear"
+                text: "Clear active spotlight"
+                enabled: ch.csLoaded
+                tip: "Dismisses the chat spotlight card currently on screen. Works while live."
+                onClicked: ch.clearSpotlight()
+            }
+        }
+        Quiet {
+            objectName: "spotlightState"
+            visible: ch.csLoaded
+            text: ch.csH && ch.csV ? "This scene has the Chat Spotlight layers (H and V)."
+                : ch.csH || ch.csV ? "This scene has the Chat Spotlight layer on " + (ch.csH ? "H" : "V") + " only. Click Add to put it on both."
+                : "This scene has no Chat Spotlight layer yet: click Add Chat Spotlight to this scene."
+        }
+        Flow {
+            width: parent.width
+            spacing: Theme.sp.l
+            Field {
+                label: "Selection mode (applies live):"
+                width: 260
+                PickBox {
+                    objectName: "spotlightMode"
+                    width: parent.width
+                    label: "Spotlight mode"
+                    enabled: ch.csLoaded
+                    model: ch.csModeModel
+                    want: Math.max(0, ch.csModeModel.findIndex(m => m.value === ch.csMode))
+                    onChose: (v) => ch.setSpotlightMode(v)
+                }
+            }
+            Field {
+                label: "Card style (applies live):"
+                width: 280
+                PickBox {
+                    objectName: "spotlightStyle"
+                    width: parent.width
+                    label: "Spotlight style"
+                    enabled: ch.csLoaded
+                    model: ch.csStyleModel
+                    want: Math.max(0, ch.csStyleModel.findIndex(m => m.value === ch.csStyleValue))
+                    onChose: (v) => ch.setSpotlightStyle(v)
+                }
+            }
+        }
+        Quiet { objectName: "spotlightInfo"; visible: text !== ""; text: ch.csInfo }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight-sound"
+            text: "Spotlight ping sound"
+            hint: "Plays a soft sound ping on the main horizontal canvas only when a chat message is featured."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight-neural"
+            text: "Style: Neural Shard"
+            hint: "Translucent cyberpunk holographic shard card with scanline sweep."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight-comms"
+            text: "Style: Tactical Comms"
+            hint: "Dark military radio feed card with waveform bars and stencil brackets."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight-esports"
+            text: "Style: Esports Vector"
+            hint: "Sharp diagonal cut esports frame with line wipe and keyword slam."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight-comic"
+            text: "Style: Kinetic Comic"
+            hint: "Skewed high-contrast comic panel with diagonal slam and keyword pop."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight-rarity"
+            text: "Style: Rarity Ping"
+            hint: "Chamfered tactical ping card coloured by sender and moment rarity tier."
+        }
+        FeatureSwitch {
+            box: ch.box; fid: "chat-spotlight-spark"
+            text: "Style: Spark Legacy"
+            hint: "Original bone armour plate look with brass trim, ember slot and sender badge."
+        }
     }
 
     UCard {

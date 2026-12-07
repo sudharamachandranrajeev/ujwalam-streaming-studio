@@ -99,7 +99,7 @@ async function main() {
     const page = await cdp(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
     await page.send('Page.enable');
     await page.send('Runtime.enable');
-    await page.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 48, g: 48, b: 48, a: 1 } });
+    await page.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 1 } });
 
     for (const run of runs) {
       for (const cv of ['h', 'v']) {
@@ -154,32 +154,34 @@ async function main() {
       if (!mine.length) continue;
       const top = mine.reduce((a, b) => (b.flashesPerSec > a.flashesPerSec || (b.flashesPerSec === a.flashesPerSec && b.record.generalPeak > a.record.generalPeak) ? b : a));
       const r = top.record;
-      saveFlashMeasurement(MEASUREMENTS, {
-        effect: 'chat-spotlight',
-        canvas: cv,
-        definition: DEFINITION.id,
-        record: {
-          flashesPerSecond: r.peakFlashesPerSecond ?? 0,
-          pass: r.pass,
-          limit: r.limit,
-          maxTransitionsInWindow: r.maxTransitionsInWindow,
-          worstWindowStartSec: r.worstWindowStartSec ?? null,
-          worstRegion: r.worstRegion,
-          worstKind: r.worstKind ?? null,
-          generalPeak: r.generalPeak,
-          redPeak: r.redPeak,
-          frames: r.frames,
-          fps: r.fps,
-          durationSec: r.durationSec,
-          regions: r.regions,
-          method: 'frames',
-          input: `ujwalam-chat-spotlight?canvas=${cv}&clock=manual style=${top.style} (worst of ${mine.length})`,
-          date,
+      for (const effName of ['chat-spotlight', 'chat-spotlight-pin']) {
+        saveFlashMeasurement(MEASUREMENTS, {
+          effect: effName,
+          canvas: cv,
           definition: DEFINITION.id,
-          tool: 'tools/chat-spotlight-flash-test.mjs',
-          status: 'measured',
-        },
-      });
+          record: {
+            flashesPerSecond: r.peakFlashesPerSecond ?? 0,
+            pass: r.pass,
+            limit: r.limit,
+            maxTransitionsInWindow: r.maxTransitionsInWindow,
+            worstWindowStartSec: r.worstWindowStartSec ?? null,
+            worstRegion: r.worstRegion,
+            worstKind: r.worstKind ?? null,
+            generalPeak: r.generalPeak,
+            redPeak: r.redPeak,
+            frames: r.frames,
+            fps: r.fps,
+            durationSec: r.durationSec,
+            regions: r.regions,
+            method: 'frames',
+            input: `ujwalam-chat-spotlight?canvas=${cv}&clock=manual style=${top.style} (worst of ${mine.length})`,
+            date,
+            definition: DEFINITION.id,
+            tool: 'tools/chat-spotlight-flash-test.mjs',
+            status: 'measured',
+          },
+        });
+      }
     }
     console.log(`chat-spotlight-flash-test: saved to ${path.relative(ROOT, MEASUREMENTS)}`);
   }
