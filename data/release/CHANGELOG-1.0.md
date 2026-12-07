@@ -2,6 +2,20 @@
 
 The changes in release 1.0.
 
+## 1.0.11 — 2026-12-07
+
+### Elements reliability & placement
+
+- **Reliable Add with instant feedback:** Add buttons disable while a request is in flight (preventing stacked duplicates), `Layers` refreshes immediately after adding/removing Elements, and `ensureLayers` reconciles with the running host so a transient error never blocks future Adds.
+- **No more invisible counters or 10-minute waits:** Off air in Studio Preview, counter rows and goal bars with missing counts show a subtle dashed placeholder so you can see and position them immediately (on air they still hide missing counts cleanly). When `live-counters` is off, the Elements panel shows a clear one-click Enable notice. Newly added timed elements (`cta-pill`, `sticker`) show once right away instead of waiting 10 minutes, and hidden counters no longer block overlapping elements.
+- **Per-element Position & Size controls:** Open Edit on any element to adjust its `X (%)`, `Y (%)`, `Anchor`, and `Size / Scale (%)` per canvas (H and V) with immediate mtime-cached preview updates (and 20-second background refreshes no longer wipe open Edit drawers).
+
+### Preview move & resize rework
+
+- **Full-canvas handles always reachable:** Added a 32 px overscan margin around the H and V preview canvases so corner, edge, and rotate handles stay 100 % visible and clickable even on full-canvas and edge-aligned layers.
+- **Smooth corner shrinking & reliable clicks:** Fixed aspect-locked corner dragging so inward drags shrink smoothly in all directions; fixed `Editor::down` so lock contention (`busy`) never drops selection mid-click; fixed H/V cross-canvas clicks and drags so `Layers` and `Inspector` follow whichever preview you interacted with.
+- **Clear full-canvas overlay host guidance & per-layer Lock:** Clicking shared full-canvas overlay layers (`Elements H/V`, `Live FX H/V`, `Mascots H/V`, `Chat Spotlight H/V`) no longer silently bounces selection off after 2 seconds — Inspector explains clearly where to edit individual elements. Added a per-layer **Lock** button in `Layers` so background/capture layers stay put while you arrange overlays, and protected focused Inspector inputs from background overwrites.
+
 ## 1.0.10 — 2026-12-07
 
 ### Chat Spotlight
