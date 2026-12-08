@@ -49,25 +49,46 @@ export function toCount(v) {
   return Number.isInteger(n) && n >= 0 && n <= MAX_VALUE ? n : null;
 }
 
-/** opts: { core, readGlobal(name) -> Promise<value|null>, flags: { isOn(id) }, config?, setTimer?, clearTimer?, log? } */
+/** Optional direct YouTube subscriber reader backed by youtube-control.channelStats (1 quota unit, cached >= 60 s).
+ *  Only queries YouTube when signed in; caches signed-out / error backoff for backoffMs so quota & keychain stay idle. */
+export function createYoutubeSubscribersReader({ auth, control, now = Date.now, backoffMs = 60_000 } = {}) {
+  let waitUntil = -Infinity;
+  return async () => {
+    if (!auth || !control || now() < waitUntil) return null;
+    try {
+      const st = await auth.status();
+      if (!st?.signedIn) { waitUntil = now() + backoffMs; return null; }
+      const stats = await control.channelStats();
+      const v = toCount(stats?.subscribers);
+      if (v === null) waitUntil = now() + backoffMs;
+      return v;
+    } catch {
+      waitUntil = now() + backoffMs;
+      return null;
+    }
+  };
+}
+
+/** opts: { core, readGlobal?(name) -> Promise<value|null>, readDirect?(platform, counter) -> Promise<value|null>,
+ *          flags: { isOn(id) }, config?, setTimer?, clearTimer?, log? } */
 export function createAudienceCounters(opts) {
-  const { core, readGlobal } = opts;
+  const { core, readGlobal, readDirect } = opts;
   const cfg = opts.config ? checkCounterConfig(opts.config) : loadCounterConfig();
   const setTimer = opts.setTimer ?? setTimeout;
   const clearTimer = opts.clearTimer ?? clearTimeout;
   const log = opts.log ?? (() => {});
   const on = () => { try { return opts.flags?.isOn(COUNTERS_FLAG) === true; } catch { return false; } };
-  const values = new Map(); // `${platform}.${counter}` -> { value, from: 'global'|'alert' }
+  const values = new Map(); // `${platform}.${counter}` -> { value, from: 'api'|'global'|'alert' }
   let timer = null;
   let detach = null;
   let running = false;
   let busy = false;
 
-  function publish(platform, counter, value, from) {
+  function publish(platform, counter, value, from, source = 'streamerbot') {
     const k = `${platform}.${counter}`;
     if (values.get(k)?.value === value) { values.set(k, { value, from }); return; }
     values.set(k, { value, from });
-    core.ingest({ kind: 'system.counter', platform, source: 'streamerbot', counter, value });
+    core.ingest({ kind: 'system.counter', platform, source, counter, value });
   }
 
   async function poll() {
@@ -76,9 +97,18 @@ export function createAudienceCounters(opts) {
     try {
       for (const e of cfg.entries) {
         let v = null;
-        try { v = toCount(await readGlobal(e.name)); } catch { v = null; }
-        if (!running) return;
-        if (v !== null) publish(e.platform, e.counter, v, 'global');
+        let from = 'global';
+        let source = 'streamerbot';
+        if (typeof readDirect === 'function') {
+          try { v = toCount(await readDirect(e.platform, e.counter)); } catch { v = null; }
+          if (!running) return;
+          if (v !== null) { from = 'api'; source = 'api'; }
+        }
+        if (v === null && typeof readGlobal === 'function') {
+          try { v = toCount(await readGlobal(e.name)); } catch { v = null; }
+          if (!running) return;
+        }
+        if (v !== null) publish(e.platform, e.counter, v, from, source);
       }
     } finally { busy = false; }
   }

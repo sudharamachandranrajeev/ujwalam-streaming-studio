@@ -5,6 +5,12 @@
   "functionVersion": "^0.1.0",
   "name": "Ticker: social line",
   "params": {
+    "platforms": [
+      "twitch",
+      "youtube",
+      "kick",
+      "discord"
+    ],
     "messages": [
       "Welcome to the stream",
       "Follow for more",
@@ -13,6 +19,7 @@
     "mode": "scroll",
     "speedPxPerSec": 70,
     "style": {
+      "colourMode": "platform",
       "sizePx": 24,
       "weight": 700,
       "shape": "none",

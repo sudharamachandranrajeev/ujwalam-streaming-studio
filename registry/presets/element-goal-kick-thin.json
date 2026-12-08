@@ -1,0 +1,41 @@
+{
+  "id": "element-goal-kick-thin",
+  "version": "0.1.0",
+  "function": "element-goal-bar",
+  "functionVersion": "^0.1.0",
+  "name": "Goal (Kick follow): thin line",
+  "params": {
+    "platform": "kick",
+    "counter": "followers",
+    "goal": 500,
+    "label": "Kick follower goal",
+    "bar": "thin",
+    "style": {
+      "colourMode": "platform",
+      "sizePx": 26,
+      "weight": 700,
+      "shadowBlurPx": 6
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-goal-follow-thin",
+    "element-goal-follow-chunky",
+    "element-goal-follow-segmented",
+    "element-goal-sub-thin"
+  ]
+}

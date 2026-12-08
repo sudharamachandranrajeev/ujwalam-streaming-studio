@@ -18,7 +18,17 @@ const KINDS = Object.freeze({
   'alert.superchat': ['tip', 'support'],
   'alert.bits': ['bits', 'support'],
   'alert.raid': ['raid', null],
+  'alert.redemption': ['redeem', null],
 });
+const CURRENCY_SYM = Object.freeze({ USD: '$', EUR: '\u20ac', GBP: '\u00a3', INR: '\u20b9', JPY: '\u00a5', CAD: 'CA$', AUD: 'A$' });
+function formatSuperchat(amount, currency) {
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return '';
+  const amt = Math.min(amount, 1e9);
+  const cur = typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? currency : '';
+  const sym = CURRENCY_SYM[cur];
+  const numStr = cur === 'JPY' ? String(Math.round(amt)) : amt.toFixed(2);
+  return sym ? `${sym}${numStr}` : (cur ? `${cur} ${numStr}` : numStr);
+}
 const PLATFORMS = new Set(['twitch', 'youtube', 'kick']);
 // control characters, zero-width and direction marks or overrides, byte-order mark
 const HIDDEN = (c) => c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c === 0xfeff;
@@ -53,6 +63,15 @@ export function createElementEvents({ now = Date.now, liveSince: seed = null } =
     if (ev.kind === 'alert.giftsub' && Number.isInteger(ev.count)) row.detail = `x${Math.min(ev.count, 9999)}`;
     if (ev.kind === 'alert.bits' && Number.isInteger(ev.amount)) row.detail = `${Math.min(ev.amount, 9999999)} bits`;
     if (ev.kind === 'alert.raid' && Number.isInteger(ev.viewers)) row.detail = `${Math.min(ev.viewers, 9999999)}`;
+    if (ev.kind === 'alert.superchat') { const d = formatSuperchat(ev.amount, ev.currency); if (d) row.detail = d; }
+    if ((ev.kind === 'alert.resub' || ev.kind === 'alert.membership') && Number.isInteger(ev.months) && ev.months >= 1) {
+      const m = Math.min(ev.months, 1200);
+      row.detail = m === 1 ? '1 month' : `${m} months`;
+    }
+    if (ev.kind === 'alert.redemption' && typeof ev.reward === 'string') {
+      const rw = cleanName(ev.reward, 24);
+      if (rw) row.detail = rw;
+    }
     list = [row, ...list].slice(0, MAX_EVENTS);
     if (k[1]) latest[k[1]] = { user, platform };
     return k[1];

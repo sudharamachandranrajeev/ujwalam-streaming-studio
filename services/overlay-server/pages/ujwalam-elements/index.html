@@ -67,12 +67,15 @@
 
   /* colours: theme accent, platform tokens, or plain ink */
   .colour-theme .item, .colour-theme.kind-text-label { --el-accent: var(--ember); }
-  .colour-platform .pf-twitch { --el-accent: var(--platform-twitch, var(--ember)); }
-  .colour-platform .pf-youtube { --el-accent: var(--platform-youtube, var(--ember)); }
-  .colour-platform .pf-kick { --el-accent: var(--platform-kick, var(--ember)); }
-  .colour-platform .pf-discord { --el-accent: var(--platform-discord, var(--ember)); }
+  .colour-platform .pf-twitch, .colour-platform.pf-twitch { --el-accent: var(--platform-twitch, var(--ember)); }
+  .colour-platform .pf-youtube, .colour-platform.pf-youtube { --el-accent: var(--platform-youtube, var(--ember)); }
+  .colour-platform .pf-kick, .colour-platform.pf-kick { --el-accent: var(--platform-kick, var(--ember)); }
+  .colour-platform .pf-discord, .colour-platform.pf-discord { --el-accent: var(--platform-discord, var(--ember)); }
+  .colour-platform .pf-instagram, .colour-platform.pf-instagram { --el-accent: var(--platform-instagram, var(--ember)); }
+  .colour-platform .pf-tiktok, .colour-platform.pf-tiktok { --el-accent: var(--platform-tiktok, var(--ember)); }
+  .colour-platform .pf-x, .colour-platform.pf-x { --el-accent: var(--platform-x, var(--ember)); }
   .colour-mono .item, .colour-mono.kind-text-label { --el-accent: var(--ink); }
-  .colour-platform .item .text { color: var(--el-accent); }
+  .colour-platform .item .text, .colour-platform.kind-text-label .text { color: var(--el-accent); }
 
   /* platform icons: a letter badge in the accent colour (no images: nothing to ship or license) */
   .icon { display: inline-grid; place-items: center; min-width: 1.3em; height: 1.3em; padding: 0 .2em; box-sizing: border-box; font-size: .7em; font-weight: 900; font-style: normal; border-radius: .3em; line-height: 1; }

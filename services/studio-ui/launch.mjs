@@ -924,9 +924,42 @@ export async function stopHostChild(c, child, { askMs = 2000, exitMs = 8000, kil
   return Promise.race([gone, sleep(killMs).then(() => false)]);
 }
 
+/** Keeps event-core's action-gate live state in sync with host outputs.status (system role live.set).
+ *  Sends immediately on state transition and refreshes every refreshMs (< 15 s gate stale window).
+ *  Fails safely when event-core is absent or offline; never throws or leaves unhandled rejections. */
+export function createLiveStateSync({ setState, refreshMs = 5_000, now = Date.now } = {}) {
+  let lastState = null;
+  let lastSentAt = -Infinity;
+  let inFlight = false;
+  let pending = null;
+  function send(state) {
+    if (typeof setState !== 'function') return;
+    if (inFlight) { pending = state; return; }
+    inFlight = true;
+    Promise.resolve()
+      .then(() => setState(state))
+      .then(() => { lastState = state; lastSentAt = now(); })
+      .catch(() => { /* event-core offline or restarting: retry on next poll */ })
+      .finally(() => {
+        inFlight = false;
+        const next = pending;
+        pending = null;
+        if (next !== null && next !== lastState) send(next);
+      });
+  }
+  return {
+    observe(outputs) {
+      if (!outputs || typeof outputs !== 'object') return;
+      const state = isLive(outputs) ? 'live' : 'offline';
+      if (state !== lastState || now() - lastSentAt >= refreshMs) send(state);
+    },
+    state: () => ({ lastState, lastSentAt }),
+  };
+}
+
 // Crash recovery (see the header). Arms an exit handler on the running host child and on every restarted one.
 function superviseHost(o) {
-  const { logsDir, dataDir, hostCfg, args, alpha, hostToken, hostDiscovery, spawnHost, getChild, isStopping, onClient, endSession, embedded = false, liveSession = null, authority = null } = o;
+  const { logsDir, dataDir, hostCfg, args, alpha, hostToken, hostDiscovery, spawnHost, getChild, isStopping, onClient, onOutputs, endSession, embedded = false, liveSession = null, authority = null } = o;
   const backoffEnv = Number(process.env.UJWALAM_HOST_RESTART_BACKOFF_MS);
   const policy = restartPolicy(Number.isFinite(backoffEnv) && backoffEnv >= 0 ? { backoffMs: [backoffEnv] } : {});
   const watchMs = Math.max(100, Number(process.env.UJWALAM_HOST_WATCH_MS ?? 2000) || 2000);
@@ -1001,6 +1034,7 @@ function superviseHost(o) {
     try {
       lastOutputs = await client.call('outputs.status');
       sample = !busy && from && from === getChild() && !hasExited(from) ? { outputs: lastOutputs, at: Date.now(), child: from } : null;
+      if (sample) onOutputs?.(lastOutputs);
     } catch { /* host gone or busy: keep the last answer */ }
   };
   const poll = setInterval(readOutputs, watchMs);
@@ -2069,11 +2103,15 @@ export async function main(argv = process.argv.slice(2)) {
       else syncWorkers();
     }
     if (disc) {
+      const liveSync = Number.isInteger(corePort) && corePort > 0 && HEX64.test(coreTokens?.system ?? '')
+        ? createLiveStateSync({ setState: (state) => rpc({ port: corePort, token: coreTokens.system, method: 'live.set', params: { state }, timeoutMs: 2000 }) })
+        : null;
       hostSup = superviseHost({
         logsDir, dataDir, hostCfg, args, alpha, hostToken, hostDiscovery, spawnHost, embedded: !!shellPaths,
         getChild: () => hostChild, isStopping: () => stopping,
         initialClient: alphaClient ?? new HostClient({ port: disc.port, token: hostToken }),
         onClient: (c) => { if (alpha) alphaClient = c; },
+        onOutputs: liveSync ? (st) => liveSync.observe(st) : null,
         endSession, liveSession, authority,
       });
     }

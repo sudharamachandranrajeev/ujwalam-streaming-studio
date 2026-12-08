@@ -38,6 +38,7 @@ const CHAT_ID_RE = /^[A-Za-z0-9_=.-]{1,200}$/;
 const MAX_THUMB_BYTES = 2 * 1024 * 1024;
 const HTTP_TIMEOUT_MS = 15_000;
 const ACCOUNT_CACHE_MS = 60 * 60_000;
+const STATS_CACHE_MS = 60_000;
 const STATUS_CACHE_MS = 25_000;
 const CATEGORY_CACHE_MS = 24 * 60 * 60_000;
 const LIST_CACHE_MS = 60_000;
@@ -163,6 +164,22 @@ export function createYoutubeControl(opts = {}) {
     const sn = items(d)[0]?.snippet;
     const value = { channelTitle: plainText(sn?.title, 100) || null, regionCode: typeof sn?.country === 'string' && /^[A-Z]{2}$/.test(sn.country) ? sn.country : 'US' };
     acct = { at: now(), value };
+    return { ...value };
+  }
+
+  // ---- channel statistics (cached >= 60 s; 1 quota unit per call) ----
+  let statsCache = null; // { at, value }
+  /** { subscribers|null, views|null, videos|null } of the signed-in channel (cached 60 s). */
+  async function channelStats({ refresh = false } = {}) {
+    if (!refresh && statsCache && now() - statsCache.at < STATS_CACHE_MS) return { ...statsCache.value };
+    const d = await call(`${ep.youtubeApi}/channels?part=statistics&mine=true`);
+    const st = items(d)[0]?.statistics;
+    const value = {
+      subscribers: st?.hiddenSubscriberCount === true ? null : intOrNull(st?.subscriberCount),
+      views: intOrNull(st?.viewCount),
+      videos: intOrNull(st?.videoCount),
+    };
+    statsCache = { at: now(), value };
     return { ...value };
   }
 
@@ -480,5 +497,5 @@ export function createYoutubeControl(opts = {}) {
     readers.clear();
   }
 
-  return { account, categories, liveStatus, updateDetails, setThumbnail, listBroadcasts, lifeCycleOf, endBroadcast, deleteBroadcast, chatRead, chatSend, close, _readers: readers };
+  return { account, channelStats, categories, liveStatus, updateDetails, setThumbnail, listBroadcasts, lifeCycleOf, endBroadcast, deleteBroadcast, chatRead, chatSend, close, _readers: readers };
 }

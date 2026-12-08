@@ -16,6 +16,7 @@
 //                       {op: 'preview', mood: null} stops it.
 // The library is <data dir>/music (MU1 makes it off air: services/clip/scene_music.py --out <it>).
 import { isHostError } from './backends.mjs';
+import { writeNowPlaying } from '../elements/index.mjs';
 import { loadProject, saveProject } from '../project/store.mjs';
 import { validateProject } from '../project/index.mjs';
 import { MOOD_RE, VOLUME_DB, libraryExists, libraryState, listMoods, musicStrip, newMusicStrip, sceneMusicProblems } from '../project/scene-music.mjs';
@@ -88,8 +89,19 @@ export function createMusicRoutes(opts) {
   const log = opts.log ?? (() => {});
   const libraryDir = opts.libraryDir;
   const moods = () => listMoods(opts.moodsDir);
+  const dataDir = typeof opts.dataDir === 'string' ? opts.dataDir : null;
   let busy = false;
   const refuse = (res, code, status = 409, detail) => json(res, status, { error: code, text: MUSIC_ERROR_TEXT[code] ?? code, ...(detail ? { detail } : {}) });
+
+  function updateNowPlayingFile(st) {
+    if (!dataDir || !st || typeof st !== 'object') return;
+    if (st.playing === true && typeof st.mood === 'string' && st.mood) {
+      const m = moods().find((x) => x.id === st.mood);
+      writeNowPlaying(dataDir, { playing: true, title: m?.title ?? st.mood, artist: 'Scene music' });
+    } else {
+      writeNowPlaying(dataDir, { playing: false });
+    }
+  }
 
   function readDoc() {
     const file = opts.projectSync?.status?.().file;
@@ -97,7 +109,7 @@ export function createMusicRoutes(opts) {
     opts.projectSync.reload();
     try { return { file, doc: loadProject(file).project }; } catch { return { error: 'project-unreadable' }; }
   }
-  async function now() { try { return await host.call('music.status', {}); } catch { return null; } }
+  async function now() { try { const st = await host.call('music.status', {}); updateNowPlayingFile(st); return st; } catch { return null; } }
 
   async function state(res) {
     const ms = moods();
@@ -184,6 +196,8 @@ export function createMusicRoutes(opts) {
   }
 
   return {
+    /** Reads host music.status and updates <dataDir>/elements/now-playing.json (no-op if host is unreachable). */
+    async syncNowPlaying() { await now(); },
     /** Stops Listen (the UI server closing). */
     async stopPreview() { try { await host.call('music.preview', { mood: null }); } catch { /* host gone: its shutdown stops it */ } },
     /** true when the route was handled. */

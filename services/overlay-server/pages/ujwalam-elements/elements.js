@@ -91,6 +91,7 @@
     if (e.kind === 'text-label') {
       out.text = str(e.text, TEXT_MAX);
       if (!out.text) return null;
+      out.platform = platformOf(e.platform);
       return out;
     }
     if (e.kind === 'cta-pill') {
@@ -129,6 +130,7 @@
     if (e.kind === 'now-playing') {
       out.label = str(e.label, 24);
       out.title = str(e.title, 80);
+      out.artist = str(e.artist, 80);
       out.disc = e.disc === true;
       return out.title ? out : null;
     }
@@ -149,7 +151,10 @@
     if (e.kind === 'ticker') {
       out.mode = e.mode === 'rotate' ? 'rotate' : 'scroll';
       out.speed = typeof e.speed === 'number' ? Math.min(240, Math.max(40, Math.round(e.speed))) : 90;
-      (Array.isArray(e.items) ? e.items.slice(0, 10) : []).forEach(function (it) { var t = it && str(it.text, 80); if (t) out.items.push({ text: t }); });
+      (Array.isArray(e.items) ? e.items.slice(0, 10) : []).forEach(function (it) {
+        var t = it && str(it.text, 80);
+        if (t) out.items.push({ text: t, platform: platformOf(it.platform) });
+      });
       return out.items.length ? out : null;
     }
     if (e.kind === 'event-list') {
@@ -202,7 +207,7 @@
   // Everything that changes the element's shape (not its counts): a change rebuilds it.
   function shapeKey(el) {
     return JSON.stringify([el.kind, el.anchor, el.x, el.y, el.scale, el.style, el.text, el.missing, el.noteText, el.subtext, el.bellText, el.icons, el.platform,
-      el.arrow, el.sparkles, el.src, el.heightPx, el.goal, el.bar, el.segments, el.mode, el.speed, el.title, el.subtitle, el.disc, el.frame, el.widthPx, el.heightPx, el.thicknessPx,
+      el.arrow, el.sparkles, el.src, el.heightPx, el.goal, el.bar, el.segments, el.mode, el.speed, el.title, el.artist, el.subtitle, el.disc, el.frame, el.widthPx, el.heightPx, el.thicknessPx,
       el.kind === 'timer' ? null : el.label,
       el.items.map(function (it) { return [it.platform, it.label, it.noun, it.handle, it.text, it.user, it.verb, it.detail]; })]);
   }
@@ -287,6 +292,7 @@
     box.className = 'box';
     node.appendChild(box);
     if (el.kind === 'text-label') {
+      if (el.platform) node.classList.add('pf-' + el.platform);
       var t = doc.createElement('span');
       t.className = 'text';
       t.textContent = el.text;
@@ -332,6 +338,7 @@
       np.className = 'lines';
       if (el.label) np.appendChild(span(doc, 'text sub', el.label));
       np.appendChild(span(doc, 'text', el.title));
+      if (el.artist) np.appendChild(span(doc, 'text sub', el.artist));
       box.appendChild(np);
     } else if (el.kind === 'lower-third') {
       node.classList.add('mode-' + el.mode);
@@ -349,14 +356,36 @@
     } else if (el.kind === 'ticker') {
       node.classList.add('mode-' + el.mode);
       if (el.mode === 'rotate') {
-        el.items.forEach(function (it) { var n = doc.createElement('span'); n.className = 'item'; n.appendChild(span(doc, 'text', it.text)); box.appendChild(n); });
+        el.items.forEach(function (it) {
+          var n = doc.createElement('span');
+          n.className = 'item' + (it.platform ? ' pf-' + it.platform : '');
+          if (it.platform && el.style.iconStyle !== 'none') {
+            var ic = doc.createElement('span'); ic.className = 'icon'; ic.textContent = ICON[it.platform] || ''; n.appendChild(ic);
+          }
+          n.appendChild(span(doc, 'text', it.text));
+          box.appendChild(n);
+        });
       } else {
         // the messages twice in a row, moved left by half: a seamless loop with no measuring (speed from the text length)
         var run = doc.createElement('span');
         run.className = 'run';
         var chars = 0;
         for (var rep = 0; rep < 2; rep++) {
-          el.items.forEach(function (it) { run.appendChild(span(doc, 'text', it.text)); if (el.style.separator !== 'none') run.appendChild(span(doc, 'sep', '')); if (rep === 0) chars += it.text.length + 4; });
+          el.items.forEach(function (it) {
+            if (it.platform) {
+              var n = doc.createElement('span');
+              n.className = 'item pf-' + it.platform;
+              if (el.style.iconStyle !== 'none') {
+                var ic = doc.createElement('span'); ic.className = 'icon'; ic.textContent = ICON[it.platform] || ''; n.appendChild(ic);
+              }
+              n.appendChild(span(doc, 'text', it.text));
+              run.appendChild(n);
+            } else {
+              run.appendChild(span(doc, 'text', it.text));
+            }
+            if (el.style.separator !== 'none') run.appendChild(span(doc, 'sep', ''));
+            if (rep === 0) chars += it.text.length + 4;
+          });
         }
         var ms = Math.round(Math.max(4000, Math.min(120000, (chars * el.style.sizePx * 0.55 + el.style.gapPx * el.items.length) / el.speed * 1000)));
         run.style.setProperty('--el-scroll', ms + 'ms');

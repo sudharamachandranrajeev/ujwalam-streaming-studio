@@ -8,7 +8,8 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createEventCore } from '../services/event-core/index.mjs';
-import { checkCounterConfig, COUNTERS_FLAG, createAudienceCounters, loadCounterConfig, toCount } from '../services/event-core/counters.mjs';
+import { checkCounterConfig, COUNTERS_FLAG, createAudienceCounters, createYoutubeSubscribersReader, loadCounterConfig, toCount } from '../services/event-core/counters.mjs';
+import { createYoutubeControl } from '../services/platform-connect/youtube-control.mjs';
 import { createStreamerbotConnector } from '../services/event-core/streamerbot/connector.mjs';
 import { startMockStreamerbot } from '../tools/mock/mock-streamerbot.mjs';
 import { createCounterCache, createRemoteBus, OWN_OVERLAYS_DIR } from '../services/overlay-server/index.mjs';
@@ -169,4 +170,82 @@ test('counter page: params, value pick, text; nothing shown when off, unknown or
   assert.equal(U.pick({ on: true, counters: { twitch: { followers: '339' } } }, p), null);
   assert.equal(U.text({ label: '', noun: '' }, 5), '5');
   assert.ok(!/innerHTML|eval\(|https?:\/\//.test(src), 'safe DOM, no remote loads');
+});
+
+test('youtube channelStats: caches >= 60 s and handles hidden subscriber counts', async () => {
+  let t = 10_000;
+  let fetches = 0;
+  let payload = { items: [{ statistics: { subscriberCount: '1234', viewCount: '56789', videoCount: '42', hiddenSubscriberCount: false } }] };
+  const fetchImpl = async (url) => {
+    fetches += 1;
+    assert.ok(url.includes('/channels?part=statistics&mine=true'));
+    return { status: 200, text: async () => JSON.stringify(payload) };
+  };
+  const yt = createYoutubeControl({ fetchImpl, accessToken: async () => 'tok', now: () => t });
+  const s1 = await yt.channelStats();
+  assert.deepEqual(s1, { subscribers: 1234, views: 56789, videos: 42 });
+  assert.equal(fetches, 1);
+
+  // Within 60 s: cached, zero network calls
+  t += 30_000;
+  assert.deepEqual(await yt.channelStats(), { subscribers: 1234, views: 56789, videos: 42 });
+  assert.equal(fetches, 1);
+
+  // After 60 s: refreshes and respects hiddenSubscriberCount
+  t += 31_000;
+  payload = { items: [{ statistics: { subscriberCount: '1234', hiddenSubscriberCount: true } }] };
+  const s2 = await yt.channelStats();
+  assert.equal(s2.subscribers, null);
+  assert.equal(fetches, 2);
+  yt.close();
+});
+
+test('direct YouTube API stats alongside Streamer.bot GetGlobal fallback', async () => {
+  let t = 100_000;
+  let signedIn = false;
+  let statCalls = 0;
+  const reader = createYoutubeSubscribersReader({
+    now: () => t,
+    backoffMs: 60_000,
+    auth: { status: async () => ({ signedIn }) },
+    control: { channelStats: async () => { statCalls += 1; return { subscribers: 777 }; } },
+  });
+  // Signed out: returns null without hitting API, backs off for 60 s
+  assert.equal(await reader(), null);
+  assert.equal(statCalls, 0);
+  signedIn = true;
+  assert.equal(await reader(), null, 'still in 60 s backoff');
+  t += 60_000;
+  assert.equal(await reader(), 777);
+  assert.equal(statCalls, 1);
+
+  // Audience counters: direct API overrides YouTube subscribers; Streamer.bot provides Twitch & Kick (and fallback)
+  const core = createEventCore({ key: randomBytes(32) });
+  const events = [];
+  core.bus.subscribe({ name: 'collect', kinds: ['system.counter'], handler: (e) => events.push(e) });
+  let directVal = 777;
+  const globals = { tw_f: 339, yt_s: 546, k_f: 120 };
+  const c = createAudienceCounters({
+    core,
+    flags: flagsOn,
+    config: CFG,
+    setTimer: () => null,
+    clearTimer: () => {},
+    readGlobal: async (n) => globals[n] ?? null,
+    readDirect: async (platform, counter) => (platform === 'youtube' && counter === 'subscribers' ? directVal : null),
+  });
+  c.start();
+  await waitFor(() => events.length === 3, 2000, 'three counters');
+  assert.deepEqual(events.map((e) => [e.platform, e.counter, e.source, e.value]), [
+    ['twitch', 'followers', 'streamerbot', 339],
+    ['youtube', 'subscribers', 'api', 777],
+    ['kick', 'followers', 'streamerbot', 120],
+  ]);
+
+  // If direct returns null, falls back to Streamer.bot global
+  directVal = null;
+  await c.poll();
+  await waitFor(() => events.length === 4, 2000, 'fallback to global');
+  assert.deepEqual([events[3].platform, events[3].source, events[3].value], ['youtube', 'streamerbot', 546]);
+  c.stop();
 });

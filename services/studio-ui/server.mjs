@@ -1769,7 +1769,7 @@ export function createStudioServer(opts) {
   let voiceTimer = null;
   const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
   // MU2 scene music (music-routes.mjs): per-scene mood, level and on/off; the library is <dataDir>/music. No flag.
-  const musicRoutes = createMusicRoutes({ host, json, projectSync, log, libraryDir: opts.musicDir ?? (typeof opts.dataDir === 'string' ? libraryDirOf(opts.dataDir) : null), moodsDir: opts.moodsDir });
+  const musicRoutes = createMusicRoutes({ host, json, projectSync, dataDir: opts.dataDir, log, libraryDir: opts.musicDir ?? (typeof opts.dataDir === 'string' ? libraryDirOf(opts.dataDir) : null), moodsDir: opts.moodsDir });
   // Devices that arrive after the start (2026-11-18 bug report): Connect a placeholder layer, Try again (device-routes.mjs).
   const deviceRoutes = createDeviceRoutes({
     host, json, projectSync, flags, profileFile: opts.profileFile, presetsDir: opts.presetsDir ?? DEFAULT_PRESETS_DIR, log,
@@ -2312,6 +2312,7 @@ export function createStudioServer(opts) {
       pt?.done();
       result = withRenames(body.method, result);
       if (body.method === 'mixer.list') result = withSameDevice(result);
+      if (body.method === 'scenes.activate') void musicRoutes.syncNowPlaying();
       remember(body.method, params, before);
       // P5b autosave: only after the host accepted the edit; the real host only (the fake has no project file).
       const saved = projectSync && host.describe().kind === 'host' ? projectSync.record(body.method, syncParams(body.method, params, result)) : false;

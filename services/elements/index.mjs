@@ -21,6 +21,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 export const REGISTRY_DIR = path.join(REPO, 'registry');
 export const PROFILE_FILE = path.join(REPO, 'data', 'profile.local.json');
 export const INSTANCES_FILE = path.join('elements', 'instances.json');
+export const NOW_PLAYING_FILE = path.join('elements', 'now-playing.json');
 export const ELEMENTS_FLAG = 'elements';
 /** Rotation group name (E3): instances with the same group take turns, one at a time. */
 export const GROUP = /^[a-z0-9][a-z0-9-]{0,23}$/;
@@ -175,7 +176,7 @@ export function loadCatalogue(registryDir = REGISTRY_DIR) {
 
 /** What the studio panel may edit per function (E4): the top-level params its schema has, of these. */
 export const EDITABLE = Object.freeze(['text', 'subtext', 'bellText', 'command', 'prefix', 'platforms', 'showEverySec', 'showForSec', 'image', 'heightPx', 'missing',
-  'title', 'subtitle', 'label', 'goal', 'target']);
+  'title', 'subtitle', 'label', 'goal', 'target', 'platform', 'counter']);
 
 /** The catalogue as the studio lists it: renderable functions with their presets. Each preset carries its resolved
  *  params (function defaults <- preset), so the panel can draw a style preview without the renderer page. */
@@ -435,12 +436,12 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
 
 // ---- profile handles ----------------------------------------------------------------------------------------------
 
-/** { <platform>: handle } from the local profile: handles.<p> only (never a links.<p> URL: no URLs on air); placeholder,
- *  empty or URL-looking values are left out. */
+/** { <platform>: handle } from the local profile: handles.<p> (plus links.discord fallback when handles.discord is
+ *  not set; never a URL on air); placeholder, empty or URL-looking values are left out. */
 export function profileHandles(profile) {
   const out = {};
   for (const pl of PLATFORMS) {
-    const x = profile?.handles?.[pl];
+    const x = profile?.handles?.[pl] ?? (pl === 'discord' ? profile?.links?.discord : undefined);
     const v = typeof x === 'string' && x.trim() && !/^<.*>$/.test(x.trim()) && !/:\/\/|^www\./i.test(x.trim()) ? x : null;
     if (v) out[pl] = v.trim().slice(0, HANDLE_MAX);
   }
@@ -508,10 +509,16 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
       if (time === null) { skipped += 1; continue; }
       Object.assign(el, { label: time.label, time: time.text });
     } else if (kind === 'ticker') {
-      // E6: a ticker with platforms scrolls the profile handles (as the old social ticker did); none known: not drawn
+      // E6: a ticker with platforms scrolls the profile handles (as the old social ticker did); if the preset itself
+      // provides fallback messages and handles are empty, fall back cleanly instead of hiding.
       if (Array.isArray(r.params.platforms)) {
         el.items = r.params.platforms.filter((pl2) => handles[pl2]).map((pl2) => ({ text: handles[pl2], platform: pl2 }));
-        if (!el.items.length) { skipped += 1; continue; }
+        if (!el.items.length) {
+          const presetMsgs = catalogue.presets.get(inst.preset)?.params?.messages;
+          if (!inst.overrides?.platforms && Array.isArray(presetMsgs) && presetMsgs.length) {
+            el.items = presetMsgs.map((text) => ({ text }));
+          } else { skipped += 1; continue; }
+        }
       } else el.items = r.params.messages.map((text) => ({ text }));
       el.mode = r.params.mode ?? 'scroll';
       el.speed = r.params.speedPxPerSec ?? 90;
@@ -519,7 +526,7 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
     } else if (kind === 'now-playing') {
       const np = nowPlayingOf(nowPlaying);
       if (!np) { skipped += 1; continue; }
-      Object.assign(el, { label: r.params.label ?? '', title: np, disc: r.params.disc === true });
+      Object.assign(el, { label: r.params.label ?? '', title: np.title, ...(np.artist ? { artist: np.artist } : {}), disc: r.params.disc === true });
     } else if (kind === 'lower-third') {
       Object.assign(el, { title: r.params.title, subtitle: r.params.subtitle ?? '', mode: r.params.mode ?? 'strip' });
     } else if (kind === 'event-list') {
@@ -543,14 +550,53 @@ export function elementsDoc({ catalogue, instances, canvas, handles = {}, counte
 }
 
 /** Event list words, by event kind (events.mjs). */
-const EVENT_VERB = Object.freeze({ follow: 'followed', sub: 'subscribed', gift: 'gifted subs', member: 'became a member', tip: 'sent a tip', bits: 'cheered', raid: 'raided' });
+const EVENT_VERB = Object.freeze({ follow: 'followed', sub: 'subscribed', gift: 'gifted subs', member: 'became a member', tip: 'sent a tip', bits: 'cheered', raid: 'raided', redeem: 'redeemed' });
 
-/** Now playing title from the music source (a function returning a string or null); null when none. */
+/** Now playing { title, artist } from the music source (a function returning a string, { title, artist?, playing? }, or null); null when none. */
 function nowPlayingOf(src) {
   let t = null;
   try { t = typeof src === 'function' ? src() : null; } catch { t = null; }
-  const s = typeof t === 'string' ? cleanName(t, 80) : '';
-  return s || null;
+  if (typeof t === 'string') {
+    const s = cleanName(t, 80);
+    return s ? { title: s, artist: '' } : null;
+  }
+  if (isPlain(t)) {
+    if (t.playing === false) return null;
+    const title = typeof t.title === 'string' ? cleanName(t.title, 80) : '';
+    if (!title) return null;
+    const artist = typeof t.artist === 'string' ? cleanName(t.artist, 80) : '';
+    return { title, artist };
+  }
+  return null;
+}
+
+/** Reads <dataDir>/elements/now-playing.json; returns { title, artist } or null when stopped/missing/broken. */
+export function readNowPlaying(dataDir) {
+  if (!dataDir) return null;
+  const file = path.join(dataDir, NOW_PLAYING_FILE);
+  if (!existsSync(file)) return null;
+  try {
+    const d = readJson(file);
+    return nowPlayingOf(() => d);
+  } catch { return null; }
+}
+
+/** Writes <dataDir>/elements/now-playing.json atomically (tmp + rename). Pass null or { playing: false } to clear. */
+export function writeNowPlaying(dataDir, info) {
+  if (!dataDir) return false;
+  const file = path.join(dataDir, NOW_PLAYING_FILE);
+  const playing = Boolean(info && info.playing !== false && typeof info.title === 'string' && cleanName(info.title, 80));
+  const doc = playing
+    ? { version: 1, playing: true, title: cleanName(info.title, 80), artist: typeof info.artist === 'string' ? cleanName(info.artist, 80) : '' }
+    : { version: 1, playing: false, title: '', artist: '' };
+  const text = `${JSON.stringify(doc, null, 2)}\n`;
+  try {
+    if (existsSync(file) && readFileSync(file, 'utf8') === text) return true;
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(`${file}.tmp`, text);
+    renameSync(`${file}.tmp`, file);
+    return true;
+  } catch { return false; }
 }
 
 const clock = (sec) => {

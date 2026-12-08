@@ -26,7 +26,9 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { chooseLanBind } from '../../common/lan-remote.mjs';
 import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createFlags } from '../../flags/index.mjs';
-import { createAudienceCounters } from '../counters.mjs';
+import { createAudienceCounters, createYoutubeSubscribersReader } from '../counters.mjs';
+import { createYoutubeAuth } from '../../posting/oauth.mjs';
+import { createYoutubeControl } from '../../platform-connect/youtube-control.mjs';
 import { buildVoiceCallout } from '../voice-callout.mjs';
 import { createHostLink, createLiveMarkers, loadLiveMarkerConfig } from '../live-markers.mjs';
 import { createSpokenChat } from '../spoken-chat.mjs';
@@ -211,12 +213,21 @@ export async function startService(opts = {}) {
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });
   const chatExtras = startChatExtras({ core, dataDir, opts, out, readerState: () => sb?.state?.() ?? null });
   speechRef.spoken = chatExtras.spoken;
-  // Audience counters (D250, flag 'live-counters'): read-only GetGlobal polls; any failure leaves them off.
+  // Audience counters (D250, flag 'live-counters'): direct YouTube API (when signed in on real runs) + read-only
+  // Streamer.bot GetGlobal polls; any failure leaves them off.
   let counters = null;
-  if (sb && opts.counters !== false) {
+  let ytCountersControl = null;
+  if ((sb || opts.counters?.readDirect) && opts.counters !== false) {
     try {
       const flags = opts.counters?.flags ?? createFlags({ dataDir });
-      counters = createAudienceCounters({ core, readGlobal: (n) => sb.readGlobal(n), flags, config: opts.counters?.config, log: out });
+      let readDirect = opts.counters?.readDirect;
+      if (!readDirect && opts.chatExtras) {
+        const ytAuth = createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in runs from the studio'); } });
+        ytCountersControl = createYoutubeControl({ accessToken: () => ytAuth.accessToken() });
+        const readYtSubs = createYoutubeSubscribersReader({ auth: ytAuth, control: ytCountersControl });
+        readDirect = (platform, counter) => (platform === 'youtube' && counter === 'subscribers' ? readYtSubs() : null);
+      }
+      counters = createAudienceCounters({ core, readGlobal: sb ? (n) => sb.readGlobal(n) : undefined, readDirect, flags, config: opts.counters?.config, log: out });
       counters.start();
     } catch (e) { out(`[serve] warn: audience counters not started (${String(e?.message ?? 'error').slice(0, 80)})`); counters = null; }
   }
@@ -234,6 +245,7 @@ export async function startService(opts = {}) {
       speechRef.spoken = null;
       chatExtras.stop();
       counters?.stop();
+      ytCountersControl?.close();
       sb?.stop();
       if (mockSb) await mockSb.close();
       core.audit.recordSystem({ subtype: 'api-stop', source: 'api', verdict: 'ok' });

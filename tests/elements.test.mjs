@@ -12,9 +12,12 @@ import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { validateRegistry } from '../tools/registry-validate.mjs';
 import {
-  RENDERABLE, catalogueView, checkValue, createInstanceStore, createMtimeCache, elementPixelBox, elementPixelBoxes, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
-  placementFromPixelBox, profileHandles, resolveParams, scheduleEntries,
+  NOW_PLAYING_FILE, RENDERABLE, catalogueView, checkValue, createInstanceStore, createMtimeCache, elementPixelBox, elementPixelBoxes, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
+  placementFromPixelBox, profileHandles, readNowPlaying, resolveParams, scheduleEntries, writeNowPlaying,
 } from '../services/elements/index.mjs';
+import { createElementEvents } from '../services/elements/events.mjs';
+import { createLiveStateSync } from '../services/studio-ui/launch.mjs';
+import { createMusicRoutes } from '../services/studio-ui/music-routes.mjs';
 import { OWN_OVERLAYS_DIR, createCounterCache, createEffectGuards, elementsJsonFn, loadGuardConfig } from '../services/overlay-server/index.mjs';
 import { approxRect, createElementScheduler } from '../services/elements/scheduler.mjs';
 import { createStaticServer } from '../services/overlay-server/static.mjs';
@@ -1043,4 +1046,152 @@ test('elementPixelBoxes & placementFromPixelBox: round-trip position, pure move 
   assert.equal(tiny.scale, 0.25);
   const huge = placementFromPixelBox(el, 'H', { x: 0, y: 0, width: 5000, height: 2000 });
   assert.equal(huge.scale, 3);
+});
+
+test('Track A: profileHandles discord fallback, editable platform/counter, Kick goal preset', () => {
+  assert.deepEqual(profileHandles({ handles: { twitch: 'tw' }, links: { discord: 'discord.gg/fixture' } }), { twitch: 'tw', discord: 'discord.gg/fixture' });
+  assert.deepEqual(profileHandles({ handles: { discord: 'direct-discord' }, links: { discord: 'discord.gg/fallback' } }), { discord: 'direct-discord' });
+  assert.deepEqual(profileHandles({ links: { discord: 'https://discord.gg/url-rejected', youtube: 'ignored' } }), {});
+  const view = catalogueView(cat);
+  const goalFn = view.find((f) => f.id === 'element-goal-bar');
+  const ctaFn = view.find((f) => f.id === 'element-cta-pill');
+  assert.ok(goalFn.editable.includes('platform') && goalFn.editable.includes('counter'));
+  assert.ok(ctaFn.editable.includes('platform'));
+  const kickGoal = resolveParams(cat, { function: 'element-goal-bar', preset: 'element-goal-kick-thin' });
+  assert.equal(kickGoal.params.platform, 'kick');
+  assert.equal(kickGoal.params.counter, 'followers');
+});
+
+test('Track A: event-list detail formatting (superchat, resub, membership, redemption)', () => {
+  const ev = createElementEvents();
+  ev.onEvent({ kind: 'alert.superchat', platform: 'youtube', amount: 5, currency: 'USD', user: { displayName: 'ViewerOne' } });
+  ev.onEvent({ kind: 'alert.superchat', platform: 'youtube', amount: 500, currency: 'JPY', user: { displayName: 'ViewerTwo' } });
+  ev.onEvent({ kind: 'alert.resub', platform: 'twitch', tier: '1000', months: 3, user: { displayName: 'ViewerThree' } });
+  ev.onEvent({ kind: 'alert.membership', platform: 'youtube', months: 1, user: { displayName: 'ViewerFour' } });
+  ev.onEvent({ kind: 'alert.redemption', platform: 'twitch', reward: 'Hydrate!', user: { displayName: 'ViewerFive' } });
+  const list = elementsDoc({ catalogue: cat, instances: { version: 1, elements: [inst({ function: 'element-event-list', preset: 'element-events-stack' })] }, canvas: 'H', events: ev }).elements[0];
+  assert.deepEqual(list.items.map((i) => [i.verb, i.detail]), [
+    ['redeemed', 'Hydrate!'],
+    ['became a member', '1 month'],
+    ['subscribed', '3 months'],
+    ['sent a tip', '\u00a5500'],
+    ['sent a tip', '$5.00'],
+  ]);
+});
+
+test('Track A: text-label platform accent, ticker platform items & social fallback, CSS tokens', () => {
+  const handles = { twitch: 'fixture-tw', youtube: 'fixture-yt', kick: 'fixture-kick', discord: 'discord.gg/fixture' };
+  const socialWithHandles = elementsDoc({ catalogue: cat, instances: { version: 1, elements: [inst({ function: 'element-ticker', preset: 'element-ticker-social' })] }, canvas: 'H', handles }).elements[0];
+  assert.deepEqual(socialWithHandles.items, [
+    { text: 'fixture-tw', platform: 'twitch' },
+    { text: 'fixture-yt', platform: 'youtube' },
+    { text: 'fixture-kick', platform: 'kick' },
+    { text: 'discord.gg/fixture', platform: 'discord' },
+  ]);
+  const socialFallback = elementsDoc({ catalogue: cat, instances: { version: 1, elements: [inst({ function: 'element-ticker', preset: 'element-ticker-social' })] }, canvas: 'H', handles: {} }).elements[0];
+  assert.equal(socialFallback.items.length, 3, 'falls back to preset messages when handles are empty');
+  assert.equal(socialFallback.items[0].text, 'Welcome to the stream');
+
+  // elements.js preserves platform on text-label and ticker items
+  const cleanLabel = UE.cleanElement({ id: 'el-abcd1234', kind: 'text-label', text: 'Latest: ViewerOne', platform: 'kick' });
+  assert.equal(cleanLabel.platform, 'kick');
+  const cleanTicker = UE.cleanElement({ id: 'el-abcd1234', kind: 'ticker', mode: 'scroll', items: [{ text: 'fixture-tw', platform: 'twitch' }] });
+  assert.equal(cleanTicker.items[0].platform, 'twitch');
+
+  const d = fakeDom();
+  const labelNode = UE.build(d.doc, cleanLabel);
+  assert.ok(labelNode.classList.contains('pf-kick'));
+  const tickerNode = UE.build(d.doc, cleanTicker);
+  assert.ok(tickerNode.querySelectorAll('pf-twitch').length >= 1);
+
+  for (const p of ['instagram', 'tiktok', 'x', 'twitch', 'youtube', 'kick', 'discord']) {
+    assert.ok(html.includes(`--platform-${p}`), `CSS token for ${p}`);
+  }
+});
+
+test('Track A: now-playing file bridge (writeNowPlaying / readNowPlaying / elementsDoc / musicRoutes)', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'elements-np-'));
+  try {
+    assert.equal(readNowPlaying(dir), null);
+    assert.equal(writeNowPlaying(dir, { playing: true, title: 'Lobby Chill', artist: 'Scene music' }), true);
+    assert.deepEqual(readNowPlaying(dir), { title: 'Lobby Chill', artist: 'Scene music' });
+    assert.ok(existsSync(path.join(dir, NOW_PLAYING_FILE)));
+
+    const npInst = inst({ function: 'element-now-playing', preset: 'element-now-playing-vinyl' });
+    const playingDoc = elementsDoc({ catalogue: cat, instances: { version: 1, elements: [npInst] }, canvas: 'H', nowPlaying: () => readNowPlaying(dir) });
+    assert.equal(playingDoc.elements.length, 1);
+    assert.equal(playingDoc.elements[0].title, 'Lobby Chill');
+    assert.equal(playingDoc.elements[0].artist, 'Scene music');
+
+    const cleanNp = UE.cleanElement(playingDoc.elements[0]);
+    assert.equal(cleanNp.artist, 'Scene music');
+
+    writeNowPlaying(dir, { playing: false });
+    assert.equal(readNowPlaying(dir), null);
+    const stoppedDoc = elementsDoc({ catalogue: cat, instances: { version: 1, elements: [npInst] }, canvas: 'H', nowPlaying: () => readNowPlaying(dir) });
+    assert.equal(stoppedDoc.elements.length, 0, 'hides cleanly when stopped');
+
+    // musicRoutes.syncNowPlaying bridges host music.status into now-playing.json
+    let hostMusic = { playing: true, mood: 'lobby' };
+    const mr = createMusicRoutes({ host: { call: async () => hostMusic }, json: () => {}, dataDir: dir });
+    await mr.syncNowPlaying();
+    const np1 = readNowPlaying(dir);
+    assert.ok(np1 && np1.title.length > 0 && np1.artist === 'Scene music');
+    hostMusic = { playing: false, mood: '' };
+    await mr.syncNowPlaying();
+    assert.equal(readNowPlaying(dir), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Track A: createLiveStateSync transitions, refreshes before stale, and fails safely offline', async () => {
+  let t = 1000;
+  const calls = [];
+  let fail = false;
+  const sync = createLiveStateSync({
+    now: () => t,
+    refreshMs: 5000,
+    setState: async (state) => {
+      calls.push(state);
+      if (fail) throw new Error('event-core-offline');
+    },
+  });
+  const offOutputs = { sinks: [{ id: 'youtube-h', kind: 'stream', state: 'idle' }] };
+  const liveOutputs = { sinks: [{ id: 'youtube-h', kind: 'stream', state: 'live' }] };
+
+  sync.observe(offOutputs);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(calls, ['offline']);
+  assert.equal(sync.state().lastState, 'offline');
+
+  // Unchanged within refreshMs: no extra call
+  t += 2000;
+  sync.observe(offOutputs);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(calls, ['offline']);
+
+  // Transition to live: sent immediately
+  t += 500;
+  sync.observe(liveOutputs);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(calls, ['offline', 'live']);
+
+  // Unchanged after refreshMs: refreshed to keep action gate from going stale
+  t += 5000;
+  sync.observe(liveOutputs);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(calls, ['offline', 'live', 'live']);
+
+  // Offline / failing event-core: never throws, retries on next tick
+  fail = true;
+  t += 1000;
+  sync.observe(offOutputs);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(calls, ['offline', 'live', 'live', 'offline']);
+  assert.equal(sync.state().lastState, 'live', 'failed call does not overwrite lastState');
+
+  fail = false;
+  sync.observe(offOutputs);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(calls, ['offline', 'live', 'live', 'offline', 'offline']);
+  assert.equal(sync.state().lastState, 'offline');
 });
