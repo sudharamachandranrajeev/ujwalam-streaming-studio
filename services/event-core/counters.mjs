@@ -77,10 +77,12 @@ export function createAudienceCounters(opts) {
   const setTimer = opts.setTimer ?? setTimeout;
   const clearTimer = opts.clearTimer ?? clearTimeout;
   const log = opts.log ?? (() => {});
+  const flagCheckMs = Number.isInteger(opts.flagCheckMs) && opts.flagCheckMs >= 10 ? opts.flagCheckMs : 1500;
   const on = () => { try { return opts.flags?.isOn(COUNTERS_FLAG) === true; } catch { return false; } };
   const values = new Map(); // `${platform}.${counter}` -> { value, from: 'api'|'global'|'alert' }
   let timer = null;
   let detach = null;
+  let detachFlag = null;
   let running = false;
   let busy = false;
 
@@ -113,11 +115,18 @@ export function createAudienceCounters(opts) {
     } finally { busy = false; }
   }
 
-  function loop() {
+  function scheduleNext() {
+    if (!running) return;
+    if (timer) { clearTimer(timer); timer = null; }
+    const delay = on() ? cfg.pollMs : Math.min(cfg.pollMs, flagCheckMs);
     timer = setTimer(async () => {
-      try { await poll(); } catch { log('[counters] warn: poll failed'); }
-      if (running) loop();
-    }, cfg.pollMs);
+      timer = null;
+      if (!running) return;
+      if (on()) {
+        try { await poll(); } catch { log('[counters] warn: poll failed'); }
+      }
+      if (running) scheduleNext();
+    }, delay);
     timer?.unref?.();
   }
 
@@ -134,10 +143,25 @@ export function createAudienceCounters(opts) {
       if (running) return;
       running = true;
       detach = core.bus.subscribe({ name: 'audience-counters', kinds: ['alert.follow'], handler: onFollow });
+      if (typeof opts.flags?.subscribe === 'function') {
+        detachFlag = opts.flags.subscribe((ev) => {
+          if (!running || ev?.id !== COUNTERS_FLAG || ev.on !== true) return;
+          void poll().catch(() => log('[counters] warn: poll failed'));
+          scheduleNext();
+        });
+      }
       void poll().catch(() => log('[counters] warn: poll failed'));
-      loop();
+      scheduleNext();
     },
-    stop() { running = false; if (timer) clearTimer(timer); timer = null; detach?.(); detach = null; },
+    stop() {
+      running = false;
+      if (timer) clearTimer(timer);
+      timer = null;
+      detach?.();
+      detach = null;
+      detachFlag?.();
+      detachFlag = null;
+    },
     poll,
     state: () => Object.fromEntries([...values].map(([k, v]) => [k, { ...v }])),
   };

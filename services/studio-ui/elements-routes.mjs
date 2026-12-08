@@ -6,6 +6,7 @@
 //                                  -> { ok, element, layers: { added: n, note? } }
 //   POST /ui/api/elements/remove   { id, removeLayers? } -> { ok, emptyCanvases: ['H'|'V'], layers? }: when the last element of a
 //                                  canvas goes, its empty element layer stays unless the click asked removeLayers: true
+//   POST /ui/api/elements/clear    { removeLayers? } -> { ok, removed, emptyCanvases: ['H'|'V'], layers? }: removes every element in one click
 // Every POST answers 404 { error: 'elements-off' } while flag `elements` is off. Writes to instances.json run one at a
 // time (an in-process queue), so two clicks never lose an element.
 //   POST /ui/api/elements/enable   { id, on } -> { ok, element }
@@ -30,7 +31,7 @@ import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, eleme
 import { planLegacyMove, moveLegacyLayers } from '../elements/migrate.mjs';
 import { listAssets } from './assets.mjs';
 
-const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/enable', '/ui/api/elements/import-image',
+const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/clear', '/ui/api/elements/enable', '/ui/api/elements/import-image',
   '/ui/api/elements/update', '/ui/api/elements/remove-layers', '/ui/api/elements/move-plan', '/ui/api/elements/move-legacy',
   '/ui/api/elements/preview-mode']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -194,6 +195,21 @@ export function createElementsRoutes(opts) {
         try { layers = await opts.removeLayers(empty); } catch (e) { layers = { removed: 0, note: `The layer could not be removed (${String(e?.message ?? e).slice(0, 120)}).` }; }
       }
       json(res, 200, { ok: true, layers });
+      return true;
+    }
+    if (route === '/ui/api/elements/clear') {
+      if (Object.keys(body).some((k) => k !== 'removeLayers') || ('removeLayers' in body && typeof body.removeLayers !== 'boolean')) {
+        json(res, 400, { error: 'bad-params' }); return true;
+      }
+      const r = await serial(() => store.clear());
+      let layers;
+      if (r.emptyCanvases.length && body.removeLayers === true && opts.removeLayers) {
+        try { layers = await opts.removeLayers(r.emptyCanvases); } catch (e) { layers = { removed: 0, note: `All elements removed; empty layers could not be removed (${String(e?.message ?? e).slice(0, 120)}).` }; }
+      } else if (r.emptyCanvases.length) {
+        layers = { removed: 0, note: `Removed ${r.removed} element${r.removed === 1 ? '' : 's'}. No elements left on ${r.emptyCanvases.join(' and ')}.` };
+      }
+      await syncActiveCanvases();
+      json(res, 200, { ...r, ...(layers ? { layers } : {}) });
       return true;
     }
     if (typeof body.id !== 'string' || !ID.test(body.id)) { json(res, 400, { error: 'bad-params' }); return true; }

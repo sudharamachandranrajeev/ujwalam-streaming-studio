@@ -249,3 +249,52 @@ test('direct YouTube API stats alongside Streamer.bot GetGlobal fallback', async
   assert.deepEqual([events[3].platform, events[3].source, events[3].value], ['youtube', 'streamerbot', 546]);
   c.stop();
 });
+
+test('immediate counter poll on start and when live-counters flag toggles ON (subscribe & short check)', async () => {
+  // 1. Flag starts OFF, then flips ON via flags.subscribe -> polls immediately without waiting pollMs (60 s)
+  const core1 = createEventCore({ key: randomBytes(32) });
+  const ev1 = [];
+  core1.bus.subscribe({ name: 'collect', kinds: ['system.counter'], handler: (e) => ev1.push(e) });
+  let on1 = false;
+  const subs1 = new Set();
+  const flags1 = {
+    isOn: (id) => id === COUNTERS_FLAG && on1,
+    subscribe: (fn) => { subs1.add(fn); return () => subs1.delete(fn); },
+  };
+  const c1 = createAudienceCounters({
+    core: core1,
+    flags: flags1,
+    config: CFG,
+    setTimer: () => null,
+    clearTimer: () => {},
+    readDirect: async (p, cnt) => (p === 'youtube' && cnt === 'subscribers' ? 888 : null),
+  });
+  c1.start();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ev1.length, 0, 'nothing polled while flag is off');
+  on1 = true;
+  for (const fn of subs1) fn({ id: COUNTERS_FLAG, on: true });
+  await waitFor(() => ev1.length === 1, 1000, 'immediate poll on flag subscribe');
+  assert.deepEqual([ev1[0].platform, ev1[0].counter, ev1[0].value], ['youtube', 'subscribers', 888]);
+  c1.stop();
+
+  // 2. Cross-process style: no subscribe, flag starts OFF, flips ON -> short flagCheckMs picks it up fast (not 60 s)
+  const core2 = createEventCore({ key: randomBytes(32) });
+  const ev2 = [];
+  core2.bus.subscribe({ name: 'collect', kinds: ['system.counter'], handler: (e) => ev2.push(e) });
+  let on2 = false;
+  const c2 = createAudienceCounters({
+    core: core2,
+    flags: { isOn: (id) => id === COUNTERS_FLAG && on2 },
+    config: CFG,
+    flagCheckMs: 25,
+    readDirect: async (p, cnt) => (p === 'youtube' && cnt === 'subscribers' ? 999 : null),
+  });
+  c2.start();
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(ev2.length, 0, 'still off');
+  on2 = true;
+  await waitFor(() => ev2.length === 1, 1000, 'fast poll when flag flips on');
+  assert.deepEqual([ev2[0].platform, ev2[0].counter, ev2[0].value], ['youtube', 'subscribers', 999]);
+  c2.stop();
+});

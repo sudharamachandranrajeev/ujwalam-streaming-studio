@@ -198,7 +198,7 @@ export function loadCatalogue(registryDir = REGISTRY_DIR) {
 
 /** What the studio panel may edit per function (E4): the top-level params its schema has, of these. */
 export const EDITABLE = Object.freeze(['text', 'subtext', 'bellText', 'command', 'prefix', 'platforms', 'showEverySec', 'showForSec', 'image', 'heightPx', 'missing',
-  'title', 'subtitle', 'label', 'goal', 'target', 'platform', 'counter']);
+  'title', 'subtitle', 'label', 'goal', 'target', 'platform', 'counter', 'items']);
 
 /** The catalogue as the studio lists it: renderable functions with their presets. Each preset carries its resolved
  *  params (function defaults <- preset), so the panel can draw a style preview without the renderer page. */
@@ -464,7 +464,15 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     write(doc);
     return { ok: true };
   }
-  return { file, read, write, add, addPlaced, removeMany, remove, setEnabled, update };
+  function clear() {
+    const doc = read();
+    const removed = doc.elements.length;
+    const touched = [...new Set(doc.elements.flatMap((e) => e.canvases ?? []))];
+    doc.elements = [];
+    write(doc);
+    return { ok: true, removed, emptyCanvases: touched };
+  }
+  return { file, read, write, add, addPlaced, removeMany, remove, clear, setEnabled, update };
 }
 
 // ---- profile handles ----------------------------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import { createElementEvents } from '../services/elements/events.mjs';
 import { OWN_OVERLAYS_DIR } from '../services/overlay-server/index.mjs';
 import { createLiveStateSync } from '../services/studio-ui/launch.mjs';
 import { createMusicRoutes } from '../services/studio-ui/music-routes.mjs';
+import { createElementsRoutes } from '../services/studio-ui/elements-routes.mjs';
 
 const cat = loadCatalogue();
 const PAGE_DIR = path.join(OWN_OVERLAYS_DIR, 'ujwalam-elements');
@@ -241,5 +242,130 @@ test('elements polish: tight item-aware counter boxes, auto-stagger on add, SVG 
     assert.equal(item.lastChild.textContent, 'Twitch \u2014');
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('1.0.16: per-platform counter overrides.items, POST /ui/api/elements/clear, no dashed off-air border, QML customiser checks', async () => {
+  // 1. Clean off-air placeholder look: no garish white dashed border
+  assert.ok(!html.includes('border: 2px dashed'), 'index.html must not have border: 2px dashed on off-air placeholders');
+  assert.ok(html.includes('.el.is-preview-placeholder .box { opacity: .75; }'), 'clean opacity-only off-air placeholder');
+
+  // 2. items is editable on element-counter-row and validates YouTube-only, Twitch-only, Kick-only overrides.items
+  const view = catalogueView(cat);
+  const counterFn = view.find((f) => f.id === 'element-counter-row');
+  assert.ok(counterFn.editable.includes('items'), 'element-counter-row exposes items in editable');
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'ujw-el-customiser-'));
+  try {
+    const hostCalls = [];
+    const routes = createElementsRoutes({
+      dataDir: dir,
+      catalogue: cat,
+      host: { call: async (m, p) => { hostCalls.push({ m, p }); return { ok: true }; } },
+    });
+    const post = async (route, body) => {
+      let status = 0;
+      let payload = null;
+      await routes.handle('POST', route, body, {}, (_res, code, data) => { status = code; payload = data; });
+      return { status, payload };
+    };
+
+    // Enable preview mode on H so clear syncs preview boxes
+    await post('/ui/api/elements/preview-mode', { canvas: 'H', active: true });
+
+    const yt = await post('/ui/api/elements/add', {
+      function: 'element-counter-row',
+      preset: 'element-counter-single-ring',
+      canvases: ['H', 'V'],
+      overrides: {
+        items: [{ platform: 'youtube', counter: 'subscribers', label: 'YT', noun: 'Subs' }],
+        missing: 'dash',
+        style: { colourMode: 'platform', sizePx: 36 },
+      },
+    });
+    assert.equal(yt.status, 200);
+    assert.equal(yt.payload.element.overrides.items.length, 1);
+    assert.equal(yt.payload.element.overrides.items[0].platform, 'youtube');
+
+    const tw = await post('/ui/api/elements/add', {
+      function: 'element-counter-row',
+      preset: 'element-counter-single-badge',
+      canvases: ['H'],
+      overrides: {
+        items: [{ platform: 'twitch', counter: 'followers', noun: 'Followers' }],
+        missing: 'hide',
+        style: { colourMode: 'theme', sizePx: 32 },
+      },
+    });
+    assert.equal(tw.status, 200);
+    assert.equal(tw.payload.element.overrides.items[0].platform, 'twitch');
+
+    const kk = await post('/ui/api/elements/add', {
+      function: 'element-counter-row',
+      preset: 'element-counter-glass-pills',
+      canvases: ['V'],
+      overrides: {
+        items: [{ platform: 'kick', counter: 'followers', label: 'Kick' }],
+        missing: 'dash',
+        style: { colourMode: 'mono', sizePx: 44 },
+      },
+    });
+    assert.equal(kk.status, 200);
+    assert.equal(kk.payload.element.overrides.items[0].platform, 'kick');
+
+    // Reject empty items array (minItems: 1)
+    const bad = await post('/ui/api/elements/add', {
+      function: 'element-counter-row',
+      preset: 'element-counter-single-ring',
+      canvases: ['H'],
+      overrides: { items: [] },
+    });
+    assert.equal(bad.status, 409);
+    assert.equal(bad.payload.error, 'bad-params');
+
+    // Verify elementsDoc resolves the customized single-platform items
+    const docH = elementsDoc({
+      catalogue: cat,
+      instances: routes.store.read(),
+      canvas: 'H',
+      counters: { on: true, counters: { youtube: { subscribers: 546 }, twitch: { followers: 339 } } },
+    });
+    assert.equal(docH.elements.length, 2);
+    assert.deepEqual(docH.elements[0].items, [{ platform: 'youtube', label: 'YT', noun: 'Subs', value: 546 }]);
+    assert.deepEqual(docH.elements[1].items, [{ platform: 'twitch', label: '', noun: 'Followers', value: 339 }]);
+
+    // POST /ui/api/elements/clear removes all elements and syncs preview boxes
+    hostCalls.length = 0;
+    const cleared = await post('/ui/api/elements/clear', {});
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.payload.ok, true);
+    assert.equal(cleared.payload.removed, 3);
+    assert.deepEqual(cleared.payload.emptyCanvases.sort(), ['H', 'V']);
+    assert.equal(routes.store.read().elements.length, 0);
+    const syncCall = hostCalls.find((c) => c.m === 'preview.setElementBoxes' && c.p.canvas === 'H');
+    assert.ok(syncCall, 'clear synced active preview boxes');
+    assert.deepEqual(syncCall.p.boxes, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 3. ElementsPanel.qml static checks for platform toggles, customiser fields, and Remove all button
+  const qml = readFileSync(path.resolve('app', 'studio', 'qml', 'ElementsPanel.qml'), 'utf8');
+  for (const token of [
+    'Customise before adding',
+    'elementsAddPfYoutube',
+    'elementsAddPfTwitch',
+    'elementsAddPfKick',
+    'elementsAddLabel',
+    'elementsAddNoun',
+    'elementsAddColour',
+    'elementsAddSize',
+    'elementsAddMissing',
+    'elementsRemoveAll',
+    'Remove all',
+    'ui/api/elements/clear',
+    'On your canvases (',
+  ]) {
+    assert.ok(qml.includes(token), `ElementsPanel.qml contains ${token}`);
   }
 });

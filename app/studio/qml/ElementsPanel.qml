@@ -30,12 +30,23 @@ UPanel {
     property var drafts: ({})           // id -> unsaved edits { preset, text, subtext, command, every, for, group, image, hX/hY/hAnchor/hScale, vX/vY/vAnchor/vScale }
     property string editing: ""         // id whose editor is open
     property bool adding: false         // true while POST ui/api/elements/add is in flight (prevents duplicate clicks)
+    property bool clearing: false       // true while POST ui/api/elements/clear is in flight
     property int gen: 0
     property int reads: 0
 
     // Add form
     property string addFn: ""
     property string addPreset: ""
+    property bool addPfYoutube: true
+    property bool addPfTwitch: true
+    property bool addPfKick: true
+    property string addCounterLabel: ""
+    property string addCounterNoun: ""
+    property string addCounterColour: "platform"
+    property int addCounterSize: 36
+    property string addCounterMissing: "dash"
+    readonly property int addPfCount: (addPfYoutube ? 1 : 0) + (addPfTwitch ? 1 : 0) + (addPfKick ? 1 : 0)
+    readonly property bool canAdd: !adding && addPreset !== "" && (addFn !== "element-counter-row" || addPfCount > 0)
 
     readonly property bool liveCountersOn: panel.store.flags["live-counters"] === true
     readonly property bool needsCounters: addFn === "element-counter-row" || addFn === "element-goal-bar"
@@ -50,6 +61,15 @@ UPanel {
     ]
     readonly property var counterChoices: [
         { value: "followers", text: "Followers" }, { value: "subscribers", text: "Subscribers" }
+    ]
+    readonly property var colourModeChoices: [
+        { value: "platform", text: "Platform colours" }, { value: "theme", text: "Theme accent" }, { value: "mono", text: "Mono" }
+    ]
+    readonly property var counterSizeChoices: [
+        { value: 24, text: "24 px" }, { value: 32, text: "32 px" }, { value: 36, text: "36 px" }, { value: 44, text: "44 px" }, { value: 56, text: "56 px" }
+    ]
+    readonly property var missingChoices: [
+        { value: "dash", text: "Show dash (\u2014)" }, { value: "hide", text: "Hide until read" }
     ]
 
     onVisibleChanged: reads = 0
@@ -77,6 +97,76 @@ UPanel {
     function presetOf(fnId, pid) { const f = fnOf(fnId); if (!f) return null; for (const p of f.presets) if (p.id === pid) return p; return null }
     function typeName(fnId) { const f = fnOf(fnId); return f ? f.name : fnId }
     function presetName(fnId, pid) { const p = presetOf(fnId, pid); return p ? p.name : pid }
+    function closestCounterSize(px) {
+        const sizes = [24, 32, 36, 44, 56];
+        let best = 36;
+        let dist = 9999;
+        const n = Number(px) || 36;
+        for (const s of sizes) {
+            const d = Math.abs(s - n);
+            if (d < dist) { dist = d; best = s; }
+        }
+        return best;
+    }
+    function syncCounterDefaults(presetId) {
+        if (addFn !== "element-counter-row") return;
+        const p = presetOf("element-counter-row", presetId);
+        const items = p && p.params && Array.isArray(p.params.items) ? p.params.items : [];
+        if (items.length > 0) {
+            addPfYoutube = items.some((it) => it.platform === "youtube");
+            addPfTwitch = items.some((it) => it.platform === "twitch");
+            addPfKick = items.some((it) => it.platform === "kick");
+            if (!addPfYoutube && !addPfTwitch && !addPfKick) addPfYoutube = true;
+        } else {
+            addPfYoutube = true;
+            addPfTwitch = true;
+            addPfKick = true;
+        }
+        addCounterLabel = items.length === 1 && items[0].label ? String(items[0].label) : "";
+        addCounterNoun = items.length === 1 && items[0].noun ? String(items[0].noun) : "";
+        const st = p && p.params && p.params.style ? p.params.style : {};
+        addCounterColour = ["platform", "theme", "mono"].indexOf(st.colourMode) >= 0 ? st.colourMode : "theme";
+        addCounterSize = closestCounterSize(st.sizePx);
+        addCounterMissing = p && p.params && p.params.missing === "dash" ? "dash" : "hide";
+        if (addColourCombo) addColourCombo.pick(addCounterColour);
+        if (addSizeCombo) addSizeCombo.pick(addCounterSize);
+        if (addMissingCombo) addMissingCombo.pick(addCounterMissing);
+    }
+    function buildCounterOverrides() {
+        const items = [];
+        const single = addPfCount === 1;
+        const customLabel = addCounterLabel.trim().slice(0, 40);
+        const customNoun = addCounterNoun.trim().slice(0, 40);
+        const pushItem = (platform, counter, defLabel, defNoun) => {
+            const it = { platform: platform, counter: counter };
+            const lbl = single ? customLabel : (customLabel !== "" ? customLabel : defLabel);
+            if (lbl !== "") it.label = lbl;
+            const n = customNoun !== "" ? customNoun : (single ? "" : defNoun);
+            if (n !== "") it.noun = n;
+            items.push(it);
+        };
+        if (addPfYoutube) pushItem("youtube", "subscribers", "YouTube", "Subs");
+        if (addPfTwitch) pushItem("twitch", "followers", "Twitch", "Followers");
+        if (addPfKick) pushItem("kick", "followers", "Kick", "Followers");
+        return {
+            items: items,
+            missing: addCounterMissing === "dash" ? "dash" : "hide",
+            style: { colourMode: addCounterColour, sizePx: addCounterSize }
+        };
+    }
+    function counterPlatformsText(el) {
+        if (!el || el.function !== "element-counter-row") return "";
+        const o = el.overrides || {};
+        const p = presetOf(el.function, el.preset);
+        const items = Array.isArray(o.items) ? o.items : (p && p.params && Array.isArray(p.params.items) ? p.params.items : []);
+        const names = { twitch: "Twitch", youtube: "YouTube", kick: "Kick" };
+        const seen = [];
+        for (const it of items) {
+            const label = names[it.platform] || it.platform || "";
+            if (label && seen.indexOf(label) < 0) seen.push(label);
+        }
+        return seen.join(", ");
+    }
     function cadenceText(el) {
         const f = fnOf(el.function);
         if (!f || f.editable.indexOf("showEverySec") < 0) return "";
@@ -100,7 +190,11 @@ UPanel {
             images = Array.isArray(b.images) ? b.images : [];
             assetImages = Array.isArray(b.assetImages) ? b.assetImages : [];
             previewUrls = b.previewUrls || null;
-            if (addFn === "" && readyTypes.length) { addFn = readyTypes[0].id; addPreset = readyTypes[0].presets.length ? readyTypes[0].presets[0].id : "" }
+            if (addFn === "" && readyTypes.length) {
+                addFn = readyTypes[0].id;
+                addPreset = readyTypes[0].presets.length ? readyTypes[0].presets[0].id : "";
+                syncCounterDefaults(addPreset);
+            }
         });
         loadMovePlan();
     }
@@ -112,9 +206,11 @@ UPanel {
 
     // ---- actions (each on its click) ----
     function add(canvases) {
-        if (adding || addFn === "" || addPreset === "") return false;
+        if (!canAdd) return false;
         adding = true;
-        Api.post("ui/api/elements/add", { function: addFn, preset: addPreset, canvases: canvases }, (ok, r, err) => {
+        const body = { function: addFn, preset: addPreset, canvases: canvases };
+        if (addFn === "element-counter-row") body.overrides = buildCounterOverrides();
+        Api.post("ui/api/elements/add", body, (ok, r, err) => {
             adding = false;
             if (!ok) {
                 note = errText(err, r);
@@ -124,6 +220,26 @@ UPanel {
                 panel.store.say(note);
                 panel.store.loadLayers();
             }
+            load();
+        });
+        return true;
+    }
+    function clearAll() {
+        if (clearing || panel.store.live || elements.length === 0) return false;
+        clearing = true;
+        Api.post("ui/api/elements/clear", {}, (ok, r, err) => {
+            clearing = false;
+            if (!ok) {
+                note = errText(err, r);
+                panel.store.say(note);
+                load();
+                return;
+            }
+            emptyCanvases = Array.isArray(r.emptyCanvases) ? r.emptyCanvases : [];
+            note = r.layers && r.layers.note ? r.layers.note : "Removed all elements.";
+            editing = "";
+            panel.store.say(note);
+            panel.store.loadLayers();
             load();
         });
         return true;
@@ -267,10 +383,10 @@ UPanel {
     function probe() {
         const els = [];
         for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, placements: e.placements || {}, cadence: cadenceText(e), fields: (fnOf(e.function) || { editable: [] }).editable });
-        return { shown: visible, adding: adding, editing: editing, countersNotice: !liveCountersOn && needsCounters, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
-                 removeLayerOffered: removeLayerBtn.visible, moveOffered: moveBtn.visible, moveText: movePlan ? movePlan.sentence : "", previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
+        return { shown: visible, adding: adding, clearing: clearing, editing: editing, countersNotice: !liveCountersOn && needsCounters, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
+                 removeLayerOffered: removeLayerBtn.visible, removeAllOffered: removeAllBtn.visible, moveOffered: moveBtn.visible, moveText: movePlan ? movePlan.sentence : "", previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
     }
-    // elements-type:<fn>, elements-style:<preset>, elements-add:H|V|both, elements-remove:<i>, elements-enable:<i>:on|off,
+    // elements-type:<fn>, elements-style:<preset>, elements-add:H|V|both, elements-remove:<i>, elements-clear, elements-enable:<i>:on|off,
     // elements-canvas:<i>:H|V|both, elements-edit:<i>:<key>=<value>, elements-save:<i>, elements-discard:<i>,
     // elements-removelayer, elements-preview:H|V, elements-import:<rel>, elements-open:<i>, elements-enable-counters
     function probeAction(a) {
@@ -278,10 +394,11 @@ UPanel {
         const p = String(a).split(":");
         const el = (i) => elements[parseInt(i, 10)] || null;
         switch (p[0]) {
-        case "elements-type": { const f = fnOf(p[1]); if (!f || !f.ready) return false; addFn = f.id; addPreset = f.presets.length ? f.presets[0].id : ""; return true }
-        case "elements-style": { if (!presetOf(addFn, p[1])) return false; addPreset = p[1]; return true }
+        case "elements-type": { const f = fnOf(p[1]); if (!f || !f.ready) return false; addFn = f.id; addPreset = f.presets.length ? f.presets[0].id : ""; syncCounterDefaults(addPreset); return true }
+        case "elements-style": { if (!presetOf(addFn, p[1])) return false; addPreset = p[1]; syncCounterDefaults(addPreset); return true }
         case "elements-add": { const b = p[1] === "H" ? addH : p[1] === "V" ? addV : p[1] === "both" ? addBoth : null; if (!b || !b.enabled) return false; b.clicked(); return true }
         case "elements-remove": { const e = el(p[1]); if (!e) return false; remove(e); return true }
+        case "elements-clear": return clearAll();
         case "elements-enable": { const e = el(p[1]); if (!e) return false; setEnabled(e, p[2] === "on"); return true }
         case "elements-canvas": { const e = el(p[1]); if (!e) return false; setCanvases(e, p[2] === "both" ? ["H", "V"] : [p[2]]); return true }
         case "elements-open": { const e = el(p[1]); if (!e) return false; editing = editing === e.id ? "" : e.id; return true }
@@ -373,7 +490,7 @@ UPanel {
             model: panel.readyTypes.map((f) => ({ value: f.id, text: f.name }))
             Component.onCompleted: pick(panel.addFn)
             onModelChanged: pick(panel.addFn)
-            onChose: (v) => { panel.addFn = v; const f = panel.fnOf(v); panel.addPreset = f && f.presets.length ? f.presets[0].id : "" }
+            onChose: (v) => { panel.addFn = v; const f = panel.fnOf(v); panel.addPreset = f && f.presets.length ? f.presets[0].id : ""; panel.syncCounterDefaults(panel.addPreset) }
         }
         Text {
             width: body.width
@@ -404,17 +521,71 @@ UPanel {
                         width: 112
                         text: panel.addPreset === pr.modelData.id ? "Chosen" : "Choose"
                         checked: panel.addPreset === pr.modelData.id
-                        onClicked: panel.addPreset = pr.modelData.id
+                        onClicked: { panel.addPreset = pr.modelData.id; panel.syncCounterDefaults(pr.modelData.id) }
                     }
                 }
+            }
+        }
+        // ---- Customise before adding (element-counter-row) ----
+        Column {
+            objectName: "elementsCounterCustomiser"
+            visible: panel.addFn === "element-counter-row"
+            width: body.width
+            spacing: Theme.sp.xs
+            Text { text: "Customise before adding"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.small; font.bold: true }
+            Text { text: "Platforms"; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.caption }
+            Flow {
+                width: parent.width
+                spacing: Theme.sp.s
+                UToggle { objectName: "elementsAddPfYoutube"; checkable: false; text: "YouTube"; checked: panel.addPfYoutube; onClicked: panel.addPfYoutube = !panel.addPfYoutube }
+                UToggle { objectName: "elementsAddPfTwitch"; checkable: false; text: "Twitch"; checked: panel.addPfTwitch; onClicked: panel.addPfTwitch = !panel.addPfTwitch }
+                UToggle { objectName: "elementsAddPfKick"; checkable: false; text: "Kick"; checked: panel.addPfKick; onClicked: panel.addPfKick = !panel.addPfKick }
+            }
+            Text {
+                visible: panel.addPfCount === 0
+                width: parent.width
+                text: "Pick at least one platform to add a counter."
+                wrapMode: Text.Wrap
+                color: Theme.c.danger
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.caption
+            }
+            UField { objectName: "elementsAddLabel"; width: parent.width; label: "Custom label (optional)"; placeholderText: "Blank uses platform name"; text: panel.addCounterLabel; onTextEdited: panel.addCounterLabel = text }
+            UField { objectName: "elementsAddNoun"; width: parent.width; label: "Suffix / Noun (optional)"; placeholderText: "Subs, Followers, or blank"; text: panel.addCounterNoun; onTextEdited: panel.addCounterNoun = text }
+            UCombo {
+                id: addColourCombo
+                objectName: "elementsAddColour"
+                width: parent.width
+                label: "Colour mode"
+                model: panel.colourModeChoices
+                Component.onCompleted: pick(panel.addCounterColour)
+                onChose: (v) => panel.addCounterColour = v
+            }
+            UCombo {
+                id: addSizeCombo
+                objectName: "elementsAddSize"
+                width: parent.width
+                label: "Size (px)"
+                model: panel.counterSizeChoices
+                Component.onCompleted: pick(panel.addCounterSize)
+                onChose: (v) => panel.addCounterSize = v
+            }
+            UCombo {
+                id: addMissingCombo
+                objectName: "elementsAddMissing"
+                width: parent.width
+                label: "When count is empty"
+                model: panel.missingChoices
+                Component.onCompleted: pick(panel.addCounterMissing)
+                onChose: (v) => panel.addCounterMissing = v
             }
         }
         Flow {
             width: body.width
             spacing: Theme.sp.s
-            UButton { id: addH; objectName: "elementsAddH"; text: "Add to H"; enabled: !panel.adding && panel.addPreset !== ""; onClicked: panel.add(["H"]) }
-            UButton { id: addV; objectName: "elementsAddV"; text: "Add to V"; enabled: !panel.adding && panel.addPreset !== ""; onClicked: panel.add(["V"]) }
-            UButton { id: addBoth; objectName: "elementsAddBoth"; kind: "primary"; text: "Add to both"; enabled: !panel.adding && panel.addPreset !== ""; onClicked: panel.add(["H", "V"]) }
+            UButton { id: addH; objectName: "elementsAddH"; text: "Add to H"; enabled: panel.canAdd; onClicked: panel.add(["H"]) }
+            UButton { id: addV; objectName: "elementsAddV"; text: "Add to V"; enabled: panel.canAdd; onClicked: panel.add(["V"]) }
+            UButton { id: addBoth; objectName: "elementsAddBoth"; kind: "primary"; text: "Add to both"; enabled: panel.canAdd; onClicked: panel.add(["H", "V"]) }
         }
 
         // ---- live-counters off notice ----
@@ -485,7 +656,29 @@ UPanel {
         }
 
         // ---- on the canvases ----
-        Text { text: panel.elements.length ? "On your canvases" : "No elements yet."; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body; font.bold: true }
+        Item {
+            width: body.width
+            height: Math.max(canvasesHead.implicitHeight, removeAllBtn.visible ? removeAllBtn.implicitHeight : 0)
+            Text {
+                id: canvasesHead
+                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                text: panel.elements.length ? "On your canvases (" + panel.elements.length + ")" : "No elements yet."
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.body
+                font.bold: true
+            }
+            UButton {
+                id: removeAllBtn
+                objectName: "elementsRemoveAll"
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                visible: panel.elements.length > 1
+                enabled: !panel.clearing && !panel.store.live
+                kind: "danger"
+                text: "Remove all"
+                onClicked: panel.clearAll()
+            }
+        }
         Repeater {
             id: rows
             model: panel.elements
@@ -504,7 +697,11 @@ UPanel {
                     width: row.width
                     text: {
                         const cad = panel.cadenceText(row.el);
-                        return panel.typeName(row.el.function) + " - " + panel.presetName(row.el.function, row.el.preset)
+                        const pfs = panel.counterPlatformsText(row.el);
+                        const head = pfs !== ""
+                            ? "Counter \u2014 " + pfs + " (" + panel.presetName(row.el.function, row.el.preset) + ")"
+                            : panel.typeName(row.el.function) + " - " + panel.presetName(row.el.function, row.el.preset);
+                        return head
                             + (row.el.group ? " (takes turns in " + row.el.group + ")" : "")
                             + (cad !== "" ? " \u2022 " + cad : "");
                     }

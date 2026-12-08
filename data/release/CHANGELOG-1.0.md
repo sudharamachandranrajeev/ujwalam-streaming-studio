@@ -2,6 +2,15 @@
 
 The changes in release 1.0.
 
+## 1.0.16 — 2026-12-08
+
+### Per-platform Counter Add customiser & clean counter look
+
+- **Add each platform counter separately & customise before adding:** When adding a counter in `Elements`, choose **YouTube**, **Twitch**, and/or **Kick** individually (one platform or any combo), set a custom label, suffix/noun, colour mode, size (`24`–`56 px`), and empty-count behaviour (`Show dash` or `Hide`) right before clicking **Add**.
+- **No more white dashed placeholder boxes:** Removed the dashed border on off-air unpopulated counters so they render cleanly in their chosen pill/badge style without cluttered dashed outlines.
+- **One-click `Remove all` & platform labels in `On your canvases`:** Shows the live element count (`On your canvases (N)`), names each counter's platforms (`Counter — YouTube`, etc.), and adds a one-click **Remove all** button to clear old duplicates cleanly.
+- **Immediate live counter poll:** Turning on `live-counters` (or launching with it on) now polls YouTube/Streamer.bot within ~1.5 s instead of waiting 60 s.
+
 ## 1.0.15 — 2026-12-08
 
 ### Clean single-element preview drag & counter visuals
