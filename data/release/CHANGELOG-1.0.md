@@ -2,6 +2,15 @@
 
 The changes in release 1.0.
 
+## 1.0.20 — 2026-12-08
+
+### Scheduled posts: plain words and Remove for Instagram
+
+- **Every Instagram row says what happened:** a post that could not go out now reads "Not posted" with the reason and whether the clip is on YouTube. Posts whose copy was deleted by the old clean-up bug (fixed in 1.0.8) say so, and that they cannot be sent.
+- **Remove for Instagram posts:** waiting and failed Instagram posts now have a Remove button, and "Remove all failed" clears them too. Nothing is posted or deleted; the clip stays in the Posts window and on YouTube.
+- **No pointless Retry:** a post whose copy is gone no longer shows Retry, which could only fail again.
+- Clearer waiting reasons for posts that Instagram could not process or that were cut off when Ujwalam closed: they are tried again in turn.
+
 ## 1.0.19 — 2026-12-08
 
 ### Battle royale kills follow the game's own kill counter

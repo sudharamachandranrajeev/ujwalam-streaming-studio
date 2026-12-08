@@ -3,7 +3,7 @@
   "product": "ujwalam",
   "base": "0.1.0",
   "channel": "alpha",
-  "current": 76,
+  "current": 77,
   "nodeMin": "22.13.0",
   "obsRuntime": {
     "version": "32.1.2",
@@ -12,6 +12,7 @@
     "note": "The vendored runtime folder is named for 32.1.2 and the host build links against the obs-studio checkout at that tag; the runtime binaries were not rebuilt from source here."
   },
   "builds": [
+    { "n": 77, "date": "2026-12-08", "version": "1.0.20", "changelog": "CHANGELOG-1.0.md", "title": "Scheduled posts say what happened to each Instagram post; Remove for Instagram posts" },
     { "n": 76, "date": "2026-12-08", "version": "1.0.19", "changelog": "CHANGELOG-1.0.md", "title": "Battle royale kills follow the game's own kill counter" },
     { "n": 75, "date": "2026-12-08", "version": "1.0.18", "changelog": "CHANGELOG-1.0.md", "title": "Soft game sounds, Remove copies in Elements, direct follower counts" },
     { "n": 74, "date": "2026-12-08", "version": "1.0.17", "changelog": "CHANGELOG-1.0.md", "title": "Elements Tidy button, Elements layer goes straight into counter editing, counter drag log" },
