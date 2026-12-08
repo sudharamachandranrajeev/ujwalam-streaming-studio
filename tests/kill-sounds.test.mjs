@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bundled CC0 kill sounds (data/audio/kill-sounds/), group listing, custom override precedence, path safety and HTTP serving.
+// Bundled CC0 kill sounds (data/audio/kill-sounds/, made here), group listing, custom override precedence, path safety and HTTP serving.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

@@ -175,26 +175,26 @@ SOFTWARE.
 
 Sonner (toasts) is also MIT; its copyright line is not recorded here yet (UNVERIFIED) and is added with the toast slice, after its `LICENSE` is fetched (plan answer Q11).
 
-## Bundled kill sounds (2026-12-06)
+## Bundled kill sounds (2026-12-08)
 
-Seventeen Ogg Vorbis sound effects in `data/audio/kill-sounds/`, created by **Kenney Vleugels (Kenney.nl)** and dedicated to the public domain under **CC0 1.0 Universal** (`https://creativecommons.org/publicdomain/zero/1.0/`, licence note shipped beside the files as `data/audio/kill-sounds/LICENSE-CC0.txt`, metadata in `data/audio/kill-sounds/manifest.json`). Each `.ogg` file is pinned by SHA-256 in `tools/package/manifest.mjs` (`KILL_SOUNDS`); `tests/package-alpha.test.mjs` and `tests/kill-sounds.test.mjs` fail if a file or hash changes. Checked 2026-12-06.
+Seventeen Ogg Vorbis sound effects in `data/audio/kill-sounds/` are made in this project by `tools/sounds/make-kill-sounds.mjs` (synthesised sine bells, marimba plucks, filtered noise and pads; no samples, no third-party material) and dedicated to the public domain under **CC0 1.0 Universal** (`https://creativecommons.org/publicdomain/zero/1.0/`, note shipped beside the files as `data/audio/kill-sounds/LICENSE-CC0.txt`, metadata in `data/audio/kill-sounds/manifest.json`). They replace the Kenney.nl CC0 set of 2026-12-06, which the user found too loud and abrupt. Each `.ogg` file is pinned by SHA-256 in `tools/package/manifest.mjs` (`KILL_SOUNDS`); `tests/package-alpha.test.mjs` and `tests/kill-sounds.test.mjs` fail if a file or hash changes. Checked 2026-12-08.
 
-| File | Group | Original file | Source pack | SHA-256 | Licence |
-|---|---|---|---|---|---|
-| `death-01.ogg` | death | `lowDown.ogg` | `https://kenney.nl/assets/digital-audio` | `320ab357f15c718f39526988f5d66b56fa4a095b946308a5b4f14ccf0e09c58d` | CC0 1.0 Universal |
-| `death-02.ogg` | death | `impactPunch_heavy_000.ogg` | `https://kenney.nl/assets/impact-sounds` | `574333ebc9eec2f8d08927056551815066b6be4b72a1bf30ddd2e6e57386f084` | CC0 1.0 Universal |
-| `death-03.ogg` | death | `lowThreeTone.ogg` | `https://kenney.nl/assets/digital-audio` | `8fdc067feeed1fc36a2babb1ffb23dcc47199539b18cfc2645b8a1fa12466479` | CC0 1.0 Universal |
-| `hit-01.ogg` | hit | `pluck_002.ogg` | `https://kenney.nl/assets/interface-sounds` | `7a1bb603230075091d152577fc0f9d976b13641b1cdda72243d079e7c1ec95ee` | CC0 1.0 Universal |
-| `hit-02.ogg` | hit | `impactMetal_medium_000.ogg` | `https://kenney.nl/assets/impact-sounds` | `8170ff0c4bd2f06bfeb63bfa137baa5017a0124e668a46a4efa840b3e083b04e` | CC0 1.0 Universal |
-| `hit-03.ogg` | hit | `glass_001.ogg` | `https://kenney.nl/assets/interface-sounds` | `0d343151c0c441b084afe304ff91d22f606d35dcd2507dff6e5047c0f38484b7` | CC0 1.0 Universal |
-| `kill-01.ogg` | kill | `Hit jingles/jingles_HIT00.ogg` | `https://kenney.nl/assets/music-jingles` | `269f05b38ebd6ea872f1a69fcbc6627fdf6f0e3ee49b7acdca91604354b5272a` | CC0 1.0 Universal |
-| `kill-02.ogg` | kill | `Hit jingles/jingles_HIT12.ogg` | `https://kenney.nl/assets/music-jingles` | `46c3480e3f7fdd70ed8c2d0c218ebb5708977ba1a966075352e8bddb6b52aa38` | CC0 1.0 Universal |
-| `kill-03.ogg` | kill | `impactMetal_light_000.ogg` | `https://kenney.nl/assets/impact-sounds` | `d357a0bad5ebd2eb25515989b736b112277932a0cd12cd69e4cdfb0d58419497` | CC0 1.0 Universal |
-| `loss-01.ogg` | loss | `zapThreeToneDown.ogg` | `https://kenney.nl/assets/digital-audio` | `a92a76c5b22b4a57bbb94d4256e78bab89882bb8fc8a885527a67aced6633ad7` | CC0 1.0 Universal |
-| `multi-2.ogg` | multi | `phaserUp1.ogg` | `https://kenney.nl/assets/digital-audio` | `0187e817c1be7bcab2ffc3fbc96cf6272d03cb9bceb33a32a47328de776c1df4` | CC0 1.0 Universal |
-| `multi-3.ogg` | multi | `powerUp8.ogg` | `https://kenney.nl/assets/digital-audio` | `981d73ddd757f6fef2fbe819e0467ce868140624a30fdffa4fe5ceab747fad6d` | CC0 1.0 Universal |
-| `multi-4.ogg` | multi | `powerUp1.ogg` | `https://kenney.nl/assets/digital-audio` | `5a38481eceee01c323a07ff7204b3a49335c231f3c3297195c849d19bcfb77e1` | CC0 1.0 Universal |
-| `streak-01.ogg` | streak | `Hit jingles/jingles_HIT11.ogg` | `https://kenney.nl/assets/music-jingles` | `6ac83ab259d313ed8ae0b33a6fe6684ed4304e96d2fd901d68a65803ea58d156` | CC0 1.0 Universal |
-| `streak-02.ogg` | streak | `8-Bit jingles/jingles_NES13.ogg` | `https://kenney.nl/assets/music-jingles` | `a75736662ffa4acd39e1975c6d4247e832ec09c42e986f08273f84caf34539ef` | CC0 1.0 Universal |
-| `streak-03.ogg` | streak | `Sax jingles/jingles_SAX03.ogg` | `https://kenney.nl/assets/music-jingles` | `74e3ac2393334fea0e3a09573aefb1633a11963795b1a433aa69c00555eb4f5f` | CC0 1.0 Universal |
-| `win-01.ogg` | win | `Hit jingles/jingles_HIT15.ogg` | `https://kenney.nl/assets/music-jingles` | `fb0cb965f62d55500ae4d54de0170749d7e83cb81382ab028fabbe16955f6493` | CC0 1.0 Universal |
+| File | Group | Length (s) | SHA-256 | Licence |
+|---|---|---|---|---|
+| `death-01.ogg` | death | 0.35 | `4765a9fac4c083b22d867483b12ae31c198c06005e1e057cb888f5d80fbb97c5` | CC0 1.0 |
+| `death-02.ogg` | death | 0.57 | `2f1389280be774db9f7e16aa6fbe5afb40314befe3f06e0858583d0aec7c16e2` | CC0 1.0 |
+| `death-03.ogg` | death | 0.5 | `6809a11cc085647235ed3b5bf0590ce2189005890757497cbb689b937bd99508` | CC0 1.0 |
+| `hit-01.ogg` | hit | 0.12 | `36280d6e107ebd950c5b9199976d33c315539074aacfa01c6a1bea12f08ecfeb` | CC0 1.0 |
+| `hit-02.ogg` | hit | 0.16 | `d953d632732de769a3217140a80c6ded2bbe1950091a1771e4eea99244ace646` | CC0 1.0 |
+| `hit-03.ogg` | hit | 0.14 | `a010c5f51bd62ac79248c3abd3b8ab4f3d77b5ef9454e50aa973205488ff6643` | CC0 1.0 |
+| `kill-01.ogg` | kill | 0.54 | `2a1daa96652b05f7ba397daba97cae60b54558a586730412dcd994dd4a13a6bf` | CC0 1.0 |
+| `kill-02.ogg` | kill | 0.44 | `149e267f9791353245b9345c037e868d35b596c9557a0617412e6d9c0edce9dd` | CC0 1.0 |
+| `kill-03.ogg` | kill | 0.45 | `c73b68f3ef07de170741e9fac4ca91761cbed8484a969627cf317795fdb1bd46` | CC0 1.0 |
+| `loss-01.ogg` | loss | 1.12 | `7d25b937ff07910a51adfc1aca5e09d0d5276bfab947c5ce666ebd86e19ce407` | CC0 1.0 |
+| `multi-2.ogg` | multi | 0.59 | `510efbc14eef17f4f0d2cf648322c3586642ab2b5dbf9343e6634b8ba0ce716e` | CC0 1.0 |
+| `multi-3.ogg` | multi | 0.66 | `5168f2b8c87440877fb50038a83bb46691e970b84b179b79bea0eca7e712c87d` | CC0 1.0 |
+| `multi-4.ogg` | multi | 0.73 | `22bca833f98c2473bac94af944ebdb5b4f0aba4d12fd2b2d3b3d29612cf06f5c` | CC0 1.0 |
+| `streak-01.ogg` | streak | 0.65 | `1200e39f326a1f3c5c73e977795b920d599d300dcd1a04bd65d91451fb5b58c3` | CC0 1.0 |
+| `streak-02.ogg` | streak | 0.72 | `c48a1c1384d6222f1d5c98b6ccba5293aff8a68344f2d5d0441886ef9ee0172d` | CC0 1.0 |
+| `streak-03.ogg` | streak | 1.04 | `1c9e3b51f0019982596c4c2c9c913428b4469a82d170373b5ec0529afa9a4e13` | CC0 1.0 |
+| `win-01.ogg` | win | 0.91 | `de52556b2a7e15337fd88be0dceb2feb1d8b44047f82d1261a89083390d3535a` | CC0 1.0 |

@@ -319,7 +319,7 @@ export function createLiveFx(opts) {
     const maxMs = opts.guardMs?.(config.effects['kill-stinger'].guard) ?? null;
     send({
       effect: 'kill-stinger', group: s.group, name: s.name, url: s.url,
-      volume: Math.min(0.55, Math.max(0, p.volume ?? 0.45)),
+      volume: Math.min(0.55, Math.max(0, p.volume ?? 0.3)),
       look: lk, params: structuredClone(p), ...(Number.isFinite(maxMs) && maxMs > 0 ? { maxMs } : {}),
     });
     return true;

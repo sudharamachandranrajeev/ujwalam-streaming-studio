@@ -23,7 +23,7 @@
       }
     },
     "defaults": {
-      "volume": 0.45,
+      "volume": 0.3,
       "cooldownMs": 450
     },
     "safeRanges": {

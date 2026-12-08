@@ -765,7 +765,7 @@
     try {
       a.pause();
       a.currentTime = 0;
-      a.volume = Math.min(STINGER_VOL_MAX, num(d.volume, 0, STINGER_VOL_MAX, num(pr.volume, 0, STINGER_VOL_MAX, 0.45)));
+      a.volume = Math.min(STINGER_VOL_MAX, num(d.volume, 0, STINGER_VOL_MAX, num(pr.volume, 0, STINGER_VOL_MAX, 0.3)));
       a.src = url;
       const pPlay = a.play();
       if (pPlay && typeof pPlay.catch === 'function') pPlay.catch(() => {});

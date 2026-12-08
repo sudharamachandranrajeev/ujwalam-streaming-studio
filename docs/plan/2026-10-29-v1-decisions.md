@@ -5121,3 +5121,44 @@ Evidence: `docs/evidence/2026-12-07-chat-spotlight.md`.
   `tools/chat-spotlight-flash-test.mjs`; `cs-spark-legacy` verified against `legacy/spark/chat-spotlight.html`.
 - **UNVERIFIED:** live stream use (marks done only after a real stream with no high-severity feedback).
 
+
+## D508 — Follower counts read directly from each platform; Remove copies in Elements (2026-12-08)
+
+User decisions in chat, 2026-12-08.
+
+- **Direct counts (reopens settled decision "Kick (D2): via the Streamer.bot bridge only" for counts only):** the live
+  counters (D250, flag `live-counters`, ships ON inside that flag, no new flag) read follower counts directly from each
+  platform first; the Streamer.bot globals in `data/counters.json` stay as the fallback. Chat and alerts are unchanged
+  (Kick chat and alerts still come through Streamer.bot). Code: `services/event-core/counters-direct.mjs`.
+  - YouTube: unchanged (channels.list subscriberCount, Google sign-in).
+  - Twitch: Helix `GET /helix/channels/followers?broadcaster_id=<id>&first=1` -> `total`. Twitch docs (read 2026-12-08):
+    a user access token is enough for `total` without `moderator:read:followers`, so the existing Sign in with Twitch
+    (scope `channel:read:stream_key`) covers it. Its refresh token is single use, so the studio and the event core now
+    refresh it under one cross-process lock file (`<dataDir>/twitch-token.lock`, `services/platform-connect/token-lock.mjs`).
+  - Instagram: Graph `GET /<ig-user-id>?fields=followers_count` with the Instagram Connect token (read only, never renewed
+    by the counter). Docs: `instagram_basic` + `pages_read_engagement` (granted); a Page in a business portfolio may also
+    need `ads_read`/`ads_management` (not asked; UNVERIFIED whether the user's account needs it).
+  - Facebook: Graph `GET /<page-id>?fields=followers_count` with the Facebook Live Page token (`pages_read_engagement`).
+  - Kick: the official public API (docs.kick.com, read 2026-12-08) has no follower count; Kick stays on the Streamer.bot
+    global. Private kick.com endpoints are never called.
+  - `instagram` and `facebook` are counter platforms end to end (event model, overlay-server cache, element counter row,
+    element page icons, the Add customiser toggles, off by default in the customiser).
+  - Every reader: at most one request a minute, backoff on errors (1 min doubling to 30 min, 10 min when signed out),
+    never a guessed number, HTTPS only, tokens in memory only and never logged.
+- **Remove copies:** two elements are copies when they show the same thing (same function and rotation group, same
+  resolved params minus style / missing / noteText; for a counter row the set of platform.counter pairs) and the newer
+  one is on every canvas of the older one and is not hidden while the older is shown. The Elements panel says how many
+  there are and offers Remove copies (one click, no confirm, D332); the newest of each set stays; one Ctrl+Z puts them
+  all back. Tidy now spreads only elements that differ (copies are left where they are).
+- **UNVERIFIED:** every direct read against the real platforms (tests use mocked fetch only).
+
+## D509 — Soft made-here kill stinger sounds (user 2026-12-08)
+
+- **Why:** the user found the per-game sounds added in D506 (Kenney jingles, phasers, 8-bit and sax stings) too loud
+  and abrupt, and asked for modern, aesthetic, subtle sounds.
+- **What:** all 17 files in `data/audio/kill-sounds/` (same names and groups) are now made by
+  `tools/sounds/make-kill-sounds.mjs`: sine bells, marimba taps, airy noise shimmer and soft pads, gentle attacks,
+  a light room tail, every file peaking at -10 dBFS (mean about 11 dB lower than the old set). Deterministic output,
+  CC0, no samples. The default stinger volume drops from 0.45 to 0.30 (range still 0-0.55). Your own files in
+  `data/sounds/kill-sounds/` still replace any of them.
+- **UNVERIFIED:** how they sit in the real stream mix; heard on the next stream after 1.0.18 is installed.

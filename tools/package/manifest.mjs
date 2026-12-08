@@ -69,26 +69,26 @@ export const OFL_FONT_LICENCE_SHA = Object.freeze({
   'data/fonts/BalooChettan2-OFL.txt': 'ad09b05dc8bc678c9daf7c4c5f7ef1f55e5726127f4330b2e98e40b9dffcb860',
 });
 export const OFL_FONT_LICENCES = Object.freeze(Object.keys(OFL_FONT_LICENCE_SHA));
-// Bundled CC0 1.0 kill sounds (2026-12-06; Kenney.nl, sources and licence: docs/third-party-notices.md). Only these
+// Bundled CC0 1.0 kill sounds (2026-12-08; made here by tools/sounds/make-kill-sounds.mjs, docs/third-party-notices.md). Only these
 // 17 .ogg files ship alongside manifest.json and LICENSE-CC0.txt; any other .ogg or arbitrary media stays forbidden.
 export const KILL_SOUNDS = Object.freeze({
-  'data/audio/kill-sounds/death-01.ogg': '320ab357f15c718f39526988f5d66b56fa4a095b946308a5b4f14ccf0e09c58d',
-  'data/audio/kill-sounds/death-02.ogg': '574333ebc9eec2f8d08927056551815066b6be4b72a1bf30ddd2e6e57386f084',
-  'data/audio/kill-sounds/death-03.ogg': '8fdc067feeed1fc36a2babb1ffb23dcc47199539b18cfc2645b8a1fa12466479',
-  'data/audio/kill-sounds/hit-01.ogg': '7a1bb603230075091d152577fc0f9d976b13641b1cdda72243d079e7c1ec95ee',
-  'data/audio/kill-sounds/hit-02.ogg': '8170ff0c4bd2f06bfeb63bfa137baa5017a0124e668a46a4efa840b3e083b04e',
-  'data/audio/kill-sounds/hit-03.ogg': '0d343151c0c441b084afe304ff91d22f606d35dcd2507dff6e5047c0f38484b7',
-  'data/audio/kill-sounds/kill-01.ogg': '269f05b38ebd6ea872f1a69fcbc6627fdf6f0e3ee49b7acdca91604354b5272a',
-  'data/audio/kill-sounds/kill-02.ogg': '46c3480e3f7fdd70ed8c2d0c218ebb5708977ba1a966075352e8bddb6b52aa38',
-  'data/audio/kill-sounds/kill-03.ogg': 'd357a0bad5ebd2eb25515989b736b112277932a0cd12cd69e4cdfb0d58419497',
-  'data/audio/kill-sounds/loss-01.ogg': 'a92a76c5b22b4a57bbb94d4256e78bab89882bb8fc8a885527a67aced6633ad7',
-  'data/audio/kill-sounds/multi-2.ogg': '0187e817c1be7bcab2ffc3fbc96cf6272d03cb9bceb33a32a47328de776c1df4',
-  'data/audio/kill-sounds/multi-3.ogg': '981d73ddd757f6fef2fbe819e0467ce868140624a30fdffa4fe5ceab747fad6d',
-  'data/audio/kill-sounds/multi-4.ogg': '5a38481eceee01c323a07ff7204b3a49335c231f3c3297195c849d19bcfb77e1',
-  'data/audio/kill-sounds/streak-01.ogg': '6ac83ab259d313ed8ae0b33a6fe6684ed4304e96d2fd901d68a65803ea58d156',
-  'data/audio/kill-sounds/streak-02.ogg': 'a75736662ffa4acd39e1975c6d4247e832ec09c42e986f08273f84caf34539ef',
-  'data/audio/kill-sounds/streak-03.ogg': '74e3ac2393334fea0e3a09573aefb1633a11963795b1a433aa69c00555eb4f5f',
-  'data/audio/kill-sounds/win-01.ogg': 'fb0cb965f62d55500ae4d54de0170749d7e83cb81382ab028fabbe16955f6493',
+  'data/audio/kill-sounds/death-01.ogg': '4765a9fac4c083b22d867483b12ae31c198c06005e1e057cb888f5d80fbb97c5',
+  'data/audio/kill-sounds/death-02.ogg': '2f1389280be774db9f7e16aa6fbe5afb40314befe3f06e0858583d0aec7c16e2',
+  'data/audio/kill-sounds/death-03.ogg': '6809a11cc085647235ed3b5bf0590ce2189005890757497cbb689b937bd99508',
+  'data/audio/kill-sounds/hit-01.ogg': '36280d6e107ebd950c5b9199976d33c315539074aacfa01c6a1bea12f08ecfeb',
+  'data/audio/kill-sounds/hit-02.ogg': 'd953d632732de769a3217140a80c6ded2bbe1950091a1771e4eea99244ace646',
+  'data/audio/kill-sounds/hit-03.ogg': 'a010c5f51bd62ac79248c3abd3b8ab4f3d77b5ef9454e50aa973205488ff6643',
+  'data/audio/kill-sounds/kill-01.ogg': '2a1daa96652b05f7ba397daba97cae60b54558a586730412dcd994dd4a13a6bf',
+  'data/audio/kill-sounds/kill-02.ogg': '149e267f9791353245b9345c037e868d35b596c9557a0617412e6d9c0edce9dd',
+  'data/audio/kill-sounds/kill-03.ogg': 'c73b68f3ef07de170741e9fac4ca91761cbed8484a969627cf317795fdb1bd46',
+  'data/audio/kill-sounds/loss-01.ogg': '7d25b937ff07910a51adfc1aca5e09d0d5276bfab947c5ce666ebd86e19ce407',
+  'data/audio/kill-sounds/multi-2.ogg': '510efbc14eef17f4f0d2cf648322c3586642ab2b5dbf9343e6634b8ba0ce716e',
+  'data/audio/kill-sounds/multi-3.ogg': '5168f2b8c87440877fb50038a83bb46691e970b84b179b79bea0eca7e712c87d',
+  'data/audio/kill-sounds/multi-4.ogg': '22bca833f98c2473bac94af944ebdb5b4f0aba4d12fd2b2d3b3d29612cf06f5c',
+  'data/audio/kill-sounds/streak-01.ogg': '1200e39f326a1f3c5c73e977795b920d599d300dcd1a04bd65d91451fb5b58c3',
+  'data/audio/kill-sounds/streak-02.ogg': 'c48a1c1384d6222f1d5c98b6ccba5293aff8a68344f2d5d0441886ef9ee0172d',
+  'data/audio/kill-sounds/streak-03.ogg': '1c9e3b51f0019982596c4c2c9c913428b4469a82d170373b5ec0529afa9a4e13',
+  'data/audio/kill-sounds/win-01.ogg': 'de52556b2a7e15337fd88be0dceb2feb1d8b44047f82d1261a89083390d3535a',
 });
 export const KILL_SOUND_META = Object.freeze(['data/audio/kill-sounds/manifest.json', 'data/audio/kill-sounds/LICENSE-CC0.txt']);
 export const REPO_FILES = Object.freeze([

@@ -5,7 +5,7 @@
   "functionVersion": "^0.1.0",
   "name": "Kill stinger",
   "params": {
-    "volume": 0.45,
+    "volume": 0.3,
     "cooldownMs": 450
   },
   "themeOverrides": {},

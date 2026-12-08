@@ -464,7 +464,7 @@
         "wav",
         "mp3"
       ],
-      "body": "Ujwalam comes with 17 built-in sound effects (free CC0 sounds by Kenney.nl) grouped into seven moment types: hit, kill, multi, streak, death, win and loss. Overlays can read the list and play them from the local overlay server without any internet connection.\nTo replace a built-in sound with your own, drop a .ogg, .wav or .mp3 file with the same name into your data/sounds/kill-sounds/ folder (for example, kill-01.wav or kill-01.ogg replaces the built-in kill-01.ogg). You can also add extra sounds named for a group, such as kill-04.mp3 or streak-04.wav.\nYour custom files stay in your data folder, so updates never overwrite them. Remove your custom file any time to fall back to the built-in sound.",
+      "body": "Ujwalam comes with 17 built-in sound effects (soft, short sounds made for Ujwalam, free to use under CC0) grouped into seven moment types: hit, kill, multi, streak, death, win and loss. Overlays can read the list and play them from the local overlay server without any internet connection.\nTo replace a built-in sound with your own, drop a .ogg, .wav or .mp3 file with the same name into your data/sounds/kill-sounds/ folder (for example, kill-01.wav or kill-01.ogg replaces the built-in kill-01.ogg). You can also add extra sounds named for a group, such as kill-04.mp3 or streak-04.wav.\nYour custom files stay in your data folder, so updates never overwrite them. Remove your custom file any time to fall back to the built-in sound.",
       "related": [
         "mixer-game-sound",
         "elements"
