@@ -362,3 +362,44 @@ test('Element Edit Mode + element drag/resize undo & redo via preview.edits and 
     await until(() => c.host.st.elementBoxes.H?.active === false, 'elements off clears preview mode');
   } finally { await c.srv.close(); }
 });
+
+test('Alt+edge crop preview edit preserves before.crop in undo history and restores crop on Ctrl+Z Undo / Redo', async () => {
+  const c = await setup({ statusPollMs: 5000 });
+  try {
+    await until(() => c.host.st.calls.some(([m]) => m === 'host.status'), 'initial status poll ran');
+    const s = await raw(c.port, { url: '/ui/api/session', headers: { cookie: c.cookie } });
+    const csrf = JSON.parse(s.text).csrf;
+    const post = (route, body = {}) => raw(c.port, { method: 'POST', url: route, body: JSON.stringify(body),
+      headers: { cookie: c.cookie, origin: `http://127.0.0.1:${c.port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+
+    // Seed an existing crop, then Alt+edge crop left further (host emits x, y, width, height, crop).
+    const before1 = { x: 1440, y: 40, width: 440, height: 248, crop: { left: 10, top: 5, right: 0, bottom: 0 } };
+    const after1 = { x: 1460, y: 40, width: 420, height: 248, crop: { left: 30, top: 5, right: 0, bottom: 0 } };
+    c.host.st.layers[0].placement = { visible: true, ...before1 };
+    c.host.drag('layer-cam', after1, before1);
+
+    const undoRes = await post('/ui/api/edits/undo');
+    assert.equal(undoRes.status, 200, undoRes.text);
+    const undoBody = JSON.parse(undoRes.text);
+    assert.equal(undoBody.method, 'layers.setPlacement');
+    assert.equal(undoBody.layer, 'layer-cam');
+    assert.equal(undoBody.edits.undo, 0);
+    assert.equal(undoBody.edits.redo, 1);
+    const plAfterUndo = c.host.st.layers[0].placement;
+    assert.deepEqual(
+      { x: plAfterUndo.x, y: plAfterUndo.y, width: plAfterUndo.width, height: plAfterUndo.height, crop: plAfterUndo.crop },
+      before1,
+      'undo restored geometry and crop { left, top, right, bottom }',
+    );
+    await until(() => placementOf(c.file, 'layer-cam')?.crop?.left === 10, 'project file synced undone crop');
+
+    const redoRes = await post('/ui/api/edits/redo');
+    assert.equal(redoRes.status, 200, redoRes.text);
+    const plAfterRedo = c.host.st.layers[0].placement;
+    assert.deepEqual(
+      { x: plAfterRedo.x, y: plAfterRedo.y, width: plAfterRedo.width, height: plAfterRedo.height, crop: plAfterRedo.crop },
+      after1,
+      'redo re-applied geometry and crop',
+    );
+  } finally { await c.srv.close(); }
+});

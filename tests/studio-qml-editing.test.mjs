@@ -93,7 +93,7 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     const { port } = await srv.listen();
     try {
       const r = await runShell({ UJWALAM_UI_URL: `http://127.0.0.1:${port}/`, UJWALAM_UI_LAUNCH_KEY: key, UJWALAM_STUDIO_PROBE_MS: String(opts.ms ?? 4000 + actions.length * 900),
-        UJWALAM_STUDIO_PROBE_ACTIONS: actions.join(',') });
+        UJWALAM_STUDIO_PROBE_ACTIONS: actions.join(','), ...(opts.env ?? {}) });
       assert.equal(r.code, 0, r.err);
       const m = /^studio probe: (.+)$/m.exec(r.out);
       assert.ok(m, `no probe line: ${r.out} ${r.err}`);
@@ -943,5 +943,191 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     const k = await probe(['select-scene:scene-2', 'scene-key:F2'], { live: true });
     assert.match(k.s.note, /^Not while live\./);
     assert.notEqual(node(k.p, 'renameBox')?.opened, true, 'no rename box (never made: dialogs are made on first use, LazyDialog)');
+  });
+
+  // ---------------------------------------------------------------- Track B fixes (empty-canvas deselect, lock/overlay guards, screen/window, over-crop, narrow V preview)
+  test('empty-canvas click clears LayersPanel & Inspector selection, exits Element Edit Mode, and clicking the same layer row re-selects it on preview', async () => {
+    let firstSentAt = 0;
+    let pollsAfterClear = 0;
+    const cleared = () => firstSentAt > 0 && Date.now() - firstSentAt > 1000;
+    const deselected = await probe(['select-layer:cam'], {
+      ms: 6500,
+      hostCall: (m, p) => { if (m === 'preview.select' && p?.layer === 'cam' && !firstSentAt) firstSentAt = Date.now(); return undefined; },
+      hostStatus: () => {
+        if (cleared()) pollsAfterClear++;
+        return { previewEditing: true, previewSelection: cleared() ? sel(1, 0, null, null) : sel(0, 0, null, null) };
+      },
+    });
+    assert.ok(pollsAfterClear >= 1, `status polled after empty-canvas click (${pollsAfterClear})`);
+    assert.equal(deselected.s.selected, '', 'empty-canvas click clears selected layer');
+    assert.equal(deselected.s.inspector.editable, false, 'Inspector deselects on empty-canvas click');
+    assert.equal(selects(deselected.calls, 'cam').length, 1);
+
+    // Re-selecting the same layer row sends preview.select again because pSelSent was reset.
+    let sentA = 0;
+    let reSelected = false;
+    const clear2 = () => sentA > 0 && Date.now() - sentA > 1000;
+    const reselect = await probe(['select-layer:cam', 'gl-wait', 'gl-wait', 'gl-wait', 'select-layer:cam'], {
+      ms: 10500,
+      hostCall: (m, p) => {
+        if (m === 'preview.select' && p?.layer === 'cam') {
+          if (!sentA) sentA = Date.now();
+          else if (clear2()) reSelected = true;
+        }
+        return undefined;
+      },
+      hostStatus: () => ({
+        previewEditing: true,
+        previewSelection: reSelected
+          ? sel(1, 0, { scene: 'scene-1', layer: 'cam' }, null)
+          : (clear2() ? sel(1, 0, null, null) : sel(0, 0, null, null)),
+      }),
+    });
+    assert.equal(reselect.s.selected, 'cam');
+    assert.equal(selects(reselect.calls, 'cam').length, 2, 'clicking the same row after empty-canvas deselect re-selects on preview');
+
+    // Empty-canvas click while Elements H is selected exits Element Edit Mode cleanly.
+    let elSentAt = 0;
+    const elClear = () => elSentAt > 0 && Date.now() - elSentAt > 1000;
+    const elDrop = await probe(['select-layer:elements-h'], {
+      ms: 7000,
+      flags: ['elements'],
+      hostCall: (m, p) => {
+        if (m === 'layers.list' && p?.scene === 'scene-1') {
+          return {
+            scene: 'scene-1', canvas: 'H',
+            layers: [
+              { id: 'cam', name: 'Camera', visible: true, placement: { visible: true, x: 1440, y: 40, width: 440, height: 248 } },
+              { id: 'elements-h', name: 'Elements H', visible: true, overlayHost: true, overlayRel: 'ujwalam-elements/index.html',
+                placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } },
+            ],
+          };
+        }
+        if (m === 'preview.setElementBoxes' && p?.canvas === 'H' && p?.active === true && !elSentAt) elSentAt = Date.now();
+        return undefined;
+      },
+      hostStatus: () => ({ previewEditing: true, previewSelection: elClear() ? sel(1, 0, null, null) : sel(0, 0, null, null) }),
+    });
+    const elCalls = elDrop.calls.filter(([m, p]) => m === 'preview.setElementBoxes' && p?.canvas === 'H').map(([, p]) => p.active);
+    const onIdx = elCalls.indexOf(true);
+    assert.ok(onIdx >= 0 && elCalls.slice(onIdx + 1).includes(false), `expected Element Edit Mode on then off after empty-canvas deselect: ${JSON.stringify(elCalls)}`);
+    assert.equal(elDrop.s.selected, '');
+  });
+
+  test('lock and overlay-host guards: locked layers block nudge & Inspector (keeping Undo working), and hidden/locked Elements H stays out of Element Edit Mode', async () => {
+    // Locked layer: Inspector non-editable with locked message, inspector-apply and nudge blocked; unlock/Undo after lock still works.
+    const lk = await probe(['select-layer:cam', 'click:lock:cam', 'key:Right', 'inspector-apply'], { ms: 7000, editing: true });
+    assert.equal(lk.done[0], true);
+    assert.equal(lk.done[1], true);
+    assert.equal(lk.done[2], false, 'arrow-key nudge refused on locked layer');
+    assert.equal(lk.done[3], false, 'Inspector apply refused on locked layer');
+    assert.equal(lk.s.inspector.editable, false);
+    assert.equal(lk.s.inspector.locked, true);
+    assert.equal(lk.s.inspector.empty, 'Camera is locked. Unlock it in Layers to edit its placement.');
+    assert.equal(lk.calls.filter(([m]) => m === 'layers.setPlacement').length, 0);
+
+    // Move a layer, then lock it, then Undo (Ctrl+Z) must still work cleanly.
+    const movedLockedUndo = await probe(['select-layer:cam', 'key:Shift+Right', 'click:lock:cam', 'key:Ctrl+Z'], { ms: 7500, editing: true });
+    assert.ok(movedLockedUndo.done.every(Boolean), JSON.stringify(movedLockedUndo.p.actions));
+    assert.equal((await movedLockedUndo.layersOf()).find((l) => l.id === 'cam').placement.x, 1440, 'Ctrl+Z restored placement even after layer was locked');
+
+    // Overlay hosts block nudge even with previewEditing on, and hidden/locked Elements H never enters Element Edit Mode.
+    const hostList = (vis, locked) => ({
+      scene: 'scene-1', canvas: 'H',
+      layers: [
+        { id: 'cam', name: 'Camera', visible: true, placement: { visible: true, x: 1440, y: 40, width: 440, height: 248 } },
+        { id: 'elements-h', name: 'Elements H', visible: vis, ...(locked ? { locked: true } : {}), overlayHost: true, overlayRel: 'ujwalam-elements/index.html',
+          placement: { visible: vis, x: 0, y: 0, width: 1920, height: 1080 } },
+        { id: 'live-fx-h', name: 'Live FX H', visible: true, overlayHost: true, overlayRel: 'ujwalam-live-fx/index.html',
+          placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } },
+      ],
+    });
+    const ov = await probe(['select-layer:elements-h', 'key:Right', 'select-layer:live-fx-h', 'key:Right'], {
+      ms: 7500,
+      flags: ['elements'],
+      hostStatus: () => ({ previewEditing: true, previewSelection: sel(0, 0, null, null) }),
+      hostCall: (m, p) => (m === 'layers.list' && p?.scene === 'scene-1' ? hostList(true, true) : undefined),
+    });
+    assert.deepEqual(ov.done, [true, false, true, false], 'nudge blocked on Elements H and Live FX H overlay hosts');
+    assert.equal(ov.calls.filter(([m]) => m === 'layers.setPlacement').length, 0);
+    const elOnCalls = ov.calls.filter(([m, p]) => m === 'preview.setElementBoxes' && p?.active === true);
+    assert.equal(elOnCalls.length, 0, 'locked Elements H never activates Element Edit Mode');
+
+    const hid = await probe(['select-layer:elements-h'], {
+      ms: 5500,
+      flags: ['elements'],
+      hostStatus: () => ({ previewEditing: true, previewSelection: sel(0, 0, null, null) }),
+      hostCall: (m, p) => (m === 'layers.list' && p?.scene === 'scene-1' ? hostList(false, false) : undefined),
+    });
+    assert.equal(hid.calls.filter(([m, p]) => m === 'preview.setElementBoxes' && p?.active === true).length, 0, 'hidden Elements H never activates Element Edit Mode');
+
+    // Locking or hiding active Elements H immediately turns Element Edit Mode off.
+    let elState = { visible: true, locked: false };
+    const toggleOff = await probe(['select-layer:elements-h', 'click:lock:elements-h', 'click:lock:elements-h', 'click:eye:elements-h'], {
+      ms: 8500,
+      flags: ['elements'],
+      hostStatus: () => ({ previewEditing: true, previewSelection: sel(0, 0, null, null) }),
+      hostCall: (m, p) => {
+        if (m === 'layers.list' && p?.scene === 'scene-1') return hostList(elState.visible, elState.locked);
+        if (m === 'layers.setLocked' && p?.layer === 'elements-h') { elState.locked = p.locked === true; return { scene: p.scene, layer: p.layer, locked: elState.locked }; }
+        if (m === 'layers.setVisible' && p?.layer === 'elements-h') { elState.visible = p.visible === true; return { ok: true }; }
+        return undefined;
+      },
+    });
+    const seq = toggleOff.calls.filter(([m, p]) => m === 'preview.setElementBoxes' && p?.canvas === 'H').map(([, p]) => p.active);
+    assert.deepEqual(seq, [true, false, true, false], `Element Edit Mode follows live lock/hide transitions: ${JSON.stringify(seq)}`);
+  });
+
+  test('Add layer exposes Screen and Window targets from capture.listTargets and adds both cleanly', async () => {
+    const r = await probe([
+      'click:addLayer', 'click:kind:screen', 'click:choice:0', 'click:addLayerOk',
+      'click:addLayer', 'click:kind:window', 'click:choice:0', 'click:addLayerOk',
+    ], { ms: 12000 });
+    assert.ok(r.done.every(Boolean), JSON.stringify(r.p.actions));
+    const doc = r.doc();
+    const added = doc.scenes[0].layers.slice(3);
+    assert.deepEqual(added.map((l) => l.type), ['screen', 'window']);
+    assert.deepEqual(added[0].source, { display: 'display-1' });
+    assert.deepEqual(added[1].source, { window: 'Example App:ExampleClass:example.exe' });
+    assert.equal(validateProject(doc).ok, true);
+    assert.equal(r.calls.filter(([m]) => m === 'capture.listTargets').length >= 2, true);
+  });
+
+  test('Inspector clamps over-crops to live source width/height minus one while keeping unchanged opposite side', async () => {
+    const camCrop = { left: 1000, top: 0, right: 500, bottom: 100 };
+    const r = await probe([
+      'select-layer:cam', 'inspector-set:left:2500', 'inspector-apply',
+      'inspector-set:top:1500', 'inspector-apply',
+    ], {
+      ms: 7500,
+      hostCall: (m, p) => {
+        if (m === 'layers.list' && p?.scene === 'scene-1') {
+          return {
+            scene: 'scene-1', canvas: 'H',
+            layers: [{ id: 'cam', name: 'Camera', visible: true, width: 1920, height: 1080,
+              placement: { visible: true, x: 1440, y: 40, width: 440, height: 248, crop: { ...camCrop } } }],
+          };
+        }
+        if (m === 'layers.setPlacement' && p?.layer === 'cam') {
+          if (p.placement?.crop) Object.assign(camCrop, p.placement.crop);
+          return { scene: p.scene, layer: p.layer, placement: { visible: true, x: 1440, y: 40, width: 440, height: 248, crop: { ...camCrop } } };
+        }
+        return undefined;
+      },
+    });
+    assert.ok(r.done.every(Boolean), JSON.stringify(r.p.actions));
+    const patches = r.calls.filter(([m]) => m === 'layers.setPlacement').map(([, p]) => p.placement);
+    assert.deepEqual(patches[0], { crop: { left: 1419 } }, 'left + right(500) <= 1919');
+    assert.deepEqual(patches[1], { crop: { top: 979 } }, 'top + bottom(100) <= 1079');
+  });
+
+  test('V preview stays embedded at minimum studio width 1100x680 without collapsing', async () => {
+    const r = await probe([], { ms: 5500, env: { UJWALAM_STUDIO_PROBE_SIZE: '1100x680' } });
+    const pv = r.s.previewViews;
+    assert.equal(pv.h.embedded, true, `H preview embedded at 1100x680: ${JSON.stringify(pv.h)}`);
+    assert.equal(pv.v.embedded, true, `V preview must stay embedded at 1100x680: ${JSON.stringify(pv.v)}`);
+    assert.equal(pv.v.message, '');
+    const openV = r.calls.find(([m, p]) => m === 'preview.open' && p?.canvas === 'v');
+    assert.ok(openV && openV[1].width >= 120 && openV[1].height >= 90, `preview.open V size: ${JSON.stringify(openV)}`);
   });
 });

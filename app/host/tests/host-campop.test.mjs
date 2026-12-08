@@ -233,3 +233,35 @@ test('switches off mid-pop: the camera shows at full size at once', async () => 
   }
   await c.call('campop.set', { on: false, layers: ['cam'] });
 });
+
+test('Track B: Camera Pop layer stays selectable and movable in preview at rest (alwaysVisible: false)', async () => {
+  await setOn();
+  await sleep(100);
+  const s = await status();
+  assert.equal(s.item.visible, false, 'camera sceneitem is hidden at rest');
+  const layer = (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((x) => x.id === 'cam');
+  assert.equal(layer.visible, true, 'eye remains visible');
+
+  await c.call('preview.setEditing', { enabled: true });
+  try {
+    const selRes = await c.call('preview.select', { canvas: 'H', layer: 'cam' });
+    assert.equal(selRes.layer, 'cam');
+    const cx = CAM_H.x + CAM_H.width / 2, cy = CAM_H.y + CAM_H.height / 2;
+    const sim = await c.call('preview.editSim', {
+      canvas: 'H', width: 1984, height: 1144,
+      steps: [
+        { event: 'down', x: cx + 32, y: cy + 32, alt: true },
+        { event: 'move', x: cx + 42, y: cy + 32, alt: true },
+        { event: 'up', x: cx + 42, y: cy + 32, alt: true },
+      ],
+    });
+    assert.equal(sim.steps[0].layer, 'cam');
+    assert.equal(sim.steps[0].mode, 'move');
+    const camAfter = (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((x) => x.id === 'cam').placement;
+    assert.ok(Math.abs(camAfter.x - (CAM_H.x + 10)) <= 1.5, `camera moved at rest: x=${camAfter.x}`);
+    await c.call('layers.setPlacement', { scene: 'main', canvas: 'H', layer: 'cam', placement: { x: CAM_H.x, y: CAM_H.y } });
+  } finally {
+    await c.call('preview.setEditing', { enabled: false });
+    await c.call('campop.set', { on: false, layers: ['cam'] });
+  }
+});

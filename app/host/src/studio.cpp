@@ -2856,6 +2856,8 @@ json::Value Studio::layer_set_locked(const std::string &sid, const std::string &
 // canvas pixels / degrees / source pixels) into the project v1 placement of every item of layer `lid` and applies it.
 // The whole patch is checked before anything changes; width/height stay >= 1 (hide a layer with setVisible instead).
 // Host test-format layers (no project placement) are refused. In memory only, like setVisible/move (dirty).
+// Interactive lock guards live in Preview (preview_items skips l.locked), Inspector, and EditOps nudge so server Undo
+// (Ctrl+Z via layers.setPlacement) still works if a layer is locked after moving it.
 json::Value Studio::layer_set_placement(const std::string &sid, const std::string &cv, const std::string &lid,
 					const json::Value &patch)
 {
@@ -2905,6 +2907,35 @@ json::Value Studio::layer_set_placement(const std::string &sid, const std::strin
 					c = *old;
 			for (auto &ck : kv.second.members())
 				c.set(ck.first, ck.second);
+			auto clamp_pair = [&c](const json::Value &patch_crop, const char *ka, const char *kb, uint32_t lim) {
+				if (lim == 0)
+					return;
+				const double max_sum = (double)(lim - 1);
+				auto side = [&c](const char *k) {
+					const json::Value *v = c.find(k);
+					return v && v->is_number() ? std::max(0.0, v->as_double()) : 0.0;
+				};
+				double a = side(ka), b = side(kb);
+				if (a + b <= max_sum)
+					return;
+				const bool pa = patch_crop.find(ka) != nullptr, pb = patch_crop.find(kb) != nullptr;
+				if (pa && !pb) {
+					b = std::min(b, max_sum);
+					a = std::max(0.0, max_sum - b);
+				} else if (pb && !pa) {
+					a = std::min(a, max_sum);
+					b = std::max(0.0, max_sum - a);
+				} else {
+					a = std::min(a, max_sum);
+					b = std::min(b, std::max(0.0, max_sum - a));
+				}
+				c.set(ka, a);
+				c.set(kb, b);
+			};
+			if (l.src && l.src->src) {
+				clamp_pair(kv.second, "left", "right", obs_source_get_width(l.src->src));
+				clamp_pair(kv.second, "top", "bottom", obs_source_get_height(l.src->src));
+			}
 			merged.set("crop", c);
 		}
 		l.placement = merged;
@@ -3074,7 +3105,8 @@ bool Studio::preview_items(const std::string &cv, std::string &sid, std::vector<
 	sid = s->id;
 	for (auto it = s->layers.rbegin(); it != s->layers.rend(); ++it) {
 		const Layer &l = *it;
-		if (l.locked || l.placement.is_null() || !l.item || !obs_sceneitem_visible(l.item))
+		// Use l.visible (the eye) instead of obs_sceneitem_visible so Camera Pop layers stay selectable at rest (D487).
+		if (l.locked || l.placement.is_null() || !l.item || !l.visible)
 			continue;
 		const json::Value &p = l.placement;
 		auto num = [&p](const char *k) {
@@ -3104,11 +3136,15 @@ bool Studio::preview_items(const std::string &cv, std::string &sid, std::vector<
 		}
 		if (item.r.w <= 0 || item.r.h <= 0)
 			continue;
-		// A browser page covering (nearly) the whole canvas is a transparent effect / atmosphere layer: a click
-		// goes through it to the layers below (D233). It stays editable from the inspector.
+		// A browser page covering (nearly) the whole canvas (or full V width at 16:9 origin fit) is a transparent
+		// effect / atmosphere layer: a click goes through it to the layers below (D233). Editable from inspector.
 		const char *sid_type = l.src && l.src->src ? obs_source_get_id(l.src->src) : nullptr;
-		if (sid_type && strcmp(sid_type, "browser_source") == 0 && c->w > 0 && c->h > 0 &&
-		    item.r.w * item.r.h >= 0.9 * (double)c->w * (double)c->h)
+		const bool full_canvas_browser = c->w > 0 && c->h > 0 &&
+		    (item.r.w * item.r.h >= 0.9 * (double)c->w * (double)c->h ||
+		     (c->h > c->w && item.r.sw > 0 && item.r.sh > 0 && item.r.sw > item.r.sh &&
+		      std::fabs(item.r.x) < 1.0 && std::fabs(item.r.y) < 1.0 && item.r.w >= 0.95 * (double)c->w &&
+		      item.r.h >= 0.9 * ((double)c->w * (double)item.r.sh / (double)item.r.sw)));
+		if (sid_type && strcmp(sid_type, "browser_source") == 0 && full_canvas_browser)
 			continue;
 		top_first.push_back(std::move(item));
 	}

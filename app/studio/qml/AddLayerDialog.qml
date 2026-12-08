@@ -17,12 +17,15 @@ Dialog {
     property string kind: ""
     property string pick: ""
     property string message: ""
+    property var captureTargets: ({ displays: [], windows: [] })
+    property string captureError: ""
+    property int captureGen: 0
     // Hidden test mode (never on screen): drawn inside the never-shown window, not as a window of its own.
     popupType: studioHidden ? Popup.Item : Popup.Window
     modal: true
     anchors.centerIn: parent
     implicitWidth: 660
-    implicitHeight: 440
+    implicitHeight: 480
     title: "Add layer to “" + sceneName + "”"
     closePolicy: Popup.CloseOnEscape
 
@@ -31,13 +34,15 @@ Dialog {
         { label: "Colour", kind: "color", about: "A solid colour fill." },
         { label: "Text", kind: "text", about: "A line of text." },
         { label: "Capture device", kind: "capture", about: "A camera or capture card from the project's devices." },
+        { label: "Screen", kind: "screen", about: "A whole display." },
+        { label: "Window", kind: "window", about: "One app window. Pick from the open windows below." },
         { label: "Overlay", kind: "overlay", about: "A page from the project's overlays (alerts, chat, counters)." },
         { label: "Image", kind: "image", about: "A picture from the stream assets folder." },
         { label: "Video", kind: "media", about: "A video from the stream assets folder." }
     ]
     readonly property bool typed: kind === "color" || kind === "text"
     readonly property var kindObj: kinds.find(k => k.kind === kind) || null
-    readonly property var choices: choicesFor(store.structure, kind)
+    readonly property var choices: choicesFor(store.structure, kind, captureTargets)
     readonly property var shown: {
         const q = search.text.toLowerCase();
         return q === "" ? choices : choices.filter(c => c.label.toLowerCase().includes(q));
@@ -45,8 +50,19 @@ Dialog {
     readonly property bool colourOk: /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(field.text.trim())
 
     // What each kind can be made from (add_dialogs.cpp addChoices).
-    function choicesFor(st, k) {
+    function choicesFor(st, k, targets) {
         const out = [];
+        const t = targets || captureTargets;
+        if (k === "screen") {
+            for (const d of (t && t.displays) || [])
+                out.push({ label: (d.name || d.id) + (d.width && d.height ? "  (" + d.width + " x " + d.height + ")" : ""), id: d.id });
+            return out;
+        }
+        if (k === "window") {
+            for (const w of (t && t.windows) || [])
+                out.push({ label: (w.title ? w.title : w.id) + (w.exe ? "  (" + w.exe + ")" : ""), id: w.id });
+            return out;
+        }
         if (!st) return out;
         if (k === "copy") {
             for (const l of st.layers || []) out.push({ label: (l.sceneName || "") + " / " + (l.name || l.id), id: l.id });
@@ -62,7 +78,25 @@ Dialog {
         }
         return out;
     }
-    function canAdd(k) { return k === "color" || k === "text" || choicesFor(store.structure, k).length > 0 }
+    function canAdd(k, targets) { return k === "color" || k === "text" || choicesFor(store.structure, k, targets).length > 0 }
+
+    function fetchCaptureTargets() {
+        captureError = "";
+        const g = ++captureGen;
+        Api.host("capture.listTargets", {}, (ok, b, err) => {
+            if (g !== captureGen) return;
+            if (!ok) {
+                captureTargets = { displays: [], windows: [] };
+                captureError = b && b.detail ? String(b.detail) : String(err || "");
+                return;
+            }
+            const r = b && b.result ? b.result : b;
+            captureTargets = {
+                displays: Array.isArray(r && r.displays) ? r.displays : [],
+                windows: Array.isArray(r && r.windows) ? r.windows : []
+            };
+        });
+    }
 
     function ask(sceneId, name) {
         scene = sceneId;
@@ -71,11 +105,12 @@ Dialog {
         search.text = "";
         field.text = "";
         kind = "";
-        for (const k of kinds) if (canAdd(k.kind)) { kind = k.kind; break; }
+        fetchCaptureTargets();
+        for (const k of kinds) if (canAdd(k.kind, captureTargets)) { kind = k.kind; break; }
         store.addOpen = true;
         open();
     }
-    onClosed: store.addOpen = false
+    onClosed: { captureGen++; store.addOpen = false; }
 
     // A choice hidden by the search or gone from the project is not sent: the first one shown is picked instead.
     onShownChanged: if (!shown.some(c => c.id === pick)) pick = shown.length ? shown[0].id : ""
@@ -91,7 +126,8 @@ Dialog {
             b[kind] = kind === "color" ? t.trim() : t;
         } else {
             if (!pick) { message = "Nothing to pick for this kind."; return; }
-            b[kind === "copy" ? "of" : kind === "capture" ? "device" : kind === "overlay" ? "overlay" : "file"] = pick;
+            const key = kind === "copy" ? "of" : kind === "capture" ? "device" : kind === "overlay" ? "overlay" : kind === "screen" ? "display" : kind === "window" ? "window" : "file";
+            b[key] = pick;
         }
         close();
         store.structureEdit(b);
@@ -123,12 +159,13 @@ Dialog {
             spacing: 2
             model: dlg.kinds
             boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             Accessible.role: Accessible.List
             Accessible.name: "Kinds of layer"
             delegate: ItemDelegate {
                 id: kd
                 required property var modelData
-                readonly property bool can: dlg.canAdd(modelData.kind)
+                readonly property bool can: dlg.canAdd(modelData.kind, dlg.captureTargets)
                 readonly property bool cur: modelData.kind === dlg.kind
                 objectName: "kind:" + modelData.kind
                 width: ListView.view.width
@@ -137,7 +174,7 @@ Dialog {
                 hoverEnabled: true
                 Accessible.name: modelData.label + (can ? "" : ", nothing to pick")
                 ToolTip.visible: hovered
-                ToolTip.text: modelData.about + (can ? "" : "\nNothing to pick: the project has none.")
+                ToolTip.text: modelData.about + (can ? "" : ((modelData.kind === "screen" || modelData.kind === "window") && dlg.captureError !== "" ? "\n" + dlg.captureError : "\nNothing to pick: the project has none."))
                 ToolTip.delay: 500
                 onClicked: dlg.kind = modelData.kind
                 background: Rectangle {

@@ -669,3 +669,99 @@ test('Element Edit Mode: selects/drags/resizes element boxes only, emits kind "e
   r = await sim([at('down', 900, 500), at('up', 900, 500)]);
   assert.equal(r.steps[0].layer, 'bg', 'normal OBS layer picking restored when Element Edit Mode is off');
 });
+
+test('Track B: small-layer center stays grabbable for Move while corners still Resize', async () => {
+  await loadIntoHost(c, PROJECT);
+  await c.call('preview.setEditing', { enabled: true });
+  await c.call('preview.setSnap', { enabled: false });
+  // At 704x464 over 1280x720, scale is 0.5 -> tol is 16 canvas px (2.5 * tol = 40). For 20x20, ctol shrinks to 5.
+  await c.call('layers.setPlacement', { scene: 'main', canvas: 'H', layer: 'box',
+    placement: { x: 300, y: 300, width: 20, height: 20, rotation: 0, crop: { left: 0, top: 0, right: 0, bottom: 0 } } });
+  await c.call('preview.select', { canvas: 'H', layer: 'box' });
+
+  const hv = await sim([at('hover', 310, 310), at('hover', 300, 300), at('hover', 320, 310)]);
+  assert.deepEqual(hv.steps.map((s) => s.cursor), ['move', 'nwse', 'we']);
+
+  let r = await sim([at('down', 310, 310), at('move', 360, 340, { alt: true }), at('up', 360, 340, { alt: true })]);
+  assert.equal(r.steps[0].mode, 'move', 'center of 20x20 box starts Move');
+  let p = await placement('box');
+  assert.deepEqual([p.x, p.y, p.width, p.height], [350, 330, 20, 20]);
+
+  r = await sim([at('down', 350, 330), at('move', 340, 320, { alt: true }), at('up', 340, 320, { alt: true })]);
+  assert.equal(r.steps[0].mode, 'resize', 'corner of 20x20 box still resizes');
+});
+
+test('Track B: Alt+edge on zero-size source stays a no-op outside the box without falling through to background layers', async () => {
+  await c.call('devices.testSet', { devices: [] });
+  try {
+    const doc = {
+      version: 1, id: 'zero-src', name: 'Zero src', activeScene: 'main',
+      canvases: [{ id: 'h', width: 1280, height: 720, fps: 30 }],
+      devices: [{ id: 'dev-cam', kind: 'camera', name: 'Waiting cam', match: { name: 'WaitingCam' } }],
+      overlays: [], outputs: [],
+      scenes: [{ id: 'main', name: 'Main', layers: [
+        { id: 'bg', type: 'color', name: 'Bg', source: { color: '#202020' }, placements: { h: { visible: true, x: 0, y: 0, width: 1280, height: 720 } } },
+        { id: 'zero-cap', type: 'capture', name: 'Waiting cap', source: { device: 'dev-cam' }, placements: { h: { visible: true, x: 200, y: 200, width: 200, height: 100 } } },
+      ] }],
+      audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
+    };
+    await loadIntoHost(c, doc);
+    await c.call('preview.setEditing', { enabled: true });
+    const zeroInfo = (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === 'zero-cap');
+    assert.equal(zeroInfo.width ?? 0, 0, 'waiting capture layer has zero source width');
+
+    await c.call('preview.select', { canvas: 'H', layer: 'zero-cap' });
+    const seqBefore = (await c.call('host.status')).previewEditSeq;
+    // Outer left edge band (x = 196, outside x >= 200): hover -> arrow; Alt+down/move/up -> keeps zero-cap selected, Mode::None.
+    const hv = await sim([at('hover', 196, 250, { alt: true }), at('hover', 202, 250, { alt: true })]);
+    assert.deepEqual(hv.steps.map((s) => s.cursor), ['arrow', 'move']);
+
+    let r = await sim([at('down', 196, 250, { alt: true }), at('move', 160, 250, { alt: true }), at('up', 160, 250, { alt: true })]);
+    assert.equal(r.steps[0].layer, 'zero-cap', 'did not fall through to bg underneath');
+    assert.equal(r.steps[0].mode, 'none');
+    assert.equal(r.seq, seqBefore);
+    assert.equal((await c.call('host.status')).previewSelection.H?.layer, 'zero-cap');
+
+    // Inner edge band (x = 202, inside box): falls back to Move.
+    r = await sim([at('down', 202, 250, { alt: true }), at('up', 202, 250, { alt: true })]);
+    assert.equal(r.steps[0].layer, 'zero-cap');
+    assert.equal(r.steps[0].mode, 'move');
+  } finally {
+    await c.call('devices.testSet', { devices: null });
+    await loadIntoHost(c, PROJECT);
+  }
+});
+
+test('Track B: rotated resize cursors follow 45-degree sectors and layers.setPlacement clamps over-crops', async () => {
+  await loadIntoHost(c, PROJECT);
+  await c.call('preview.setEditing', { enabled: true });
+
+  const pt = (rotDeg, lx, ly) => {
+    const a = (rotDeg * Math.PI) / 180;
+    const cs = Math.cos(a), sn = Math.sin(a);
+    return [700 + cs * lx - sn * ly, 350 + sn * lx + cs * ly];
+  };
+  for (const [deg, exp] of [
+    [45, ['ns', 'we', 'nwse', 'nesw']],
+    [90, ['nesw', 'nwse', 'ns', 'we']],
+    [-45, ['we', 'ns', 'nesw', 'nwse']],
+  ]) {
+    await c.call('layers.setPlacement', { scene: 'main', canvas: 'H', layer: 'turned', placement: { x: 600, y: 300, width: 200, height: 100, rotation: deg } });
+    await c.call('preview.select', { canvas: 'H', layer: 'turned' });
+    const [c0x, c0y] = pt(deg, -100, -50);
+    const [c1x, c1y] = pt(deg, 100, -50);
+    const [e2x, e2y] = pt(deg, 100, 0);
+    const [e3x, e3y] = pt(deg, 0, 50);
+    const hv = await sim([at('hover', c0x, c0y), at('hover', c1x, c1y), at('hover', e2x, e2y), at('hover', e3x, e3y)]);
+    assert.deepEqual(hv.steps.map((s) => s.cursor), exp, `rotation ${deg} deg cursors`);
+  }
+
+  // Host layers.setPlacement clamps crop sum to <= sw - 1 / sh - 1 against live source size.
+  const boxInfo = (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === 'box');
+  const sw = boxInfo.width, sh = boxInfo.height;
+  assert.ok(sw > 0 && sh > 0);
+  let r = await c.call('layers.setPlacement', { scene: 'main', canvas: 'H', layer: 'box', placement: { crop: { left: sw + 200, top: sh + 100 } } });
+  assert.deepEqual(r.placement.crop, { left: sw - 1, top: sh - 1, right: 0, bottom: 0 });
+  r = await c.call('layers.setPlacement', { scene: 'main', canvas: 'H', layer: 'box', placement: { crop: { right: 50 } } });
+  assert.deepEqual(r.placement.crop, { left: sw - 1, top: sh - 1, right: 0, bottom: 0 });
+});

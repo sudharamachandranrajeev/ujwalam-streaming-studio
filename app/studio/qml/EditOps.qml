@@ -71,6 +71,7 @@ QtObject {
     function nudge(dx, dy) {
         const l = store.selectedLayer;
         if (!store.previewEditing || !l || !l.placement || Object.keys(l.placement).length === 0) return false;
+        if (l.locked === true || store.isOverlayHostLayer(l)) return false;
         if (store.live) { store.say("Live: arrow keys are off. Use the inspector."); return true }
         nudgeDx += dx;
         nudgeDy += dy;
@@ -82,7 +83,7 @@ QtObject {
         if (nudgeBusy || (!nudgeDx && !nudgeDy)) return;
         const l = store.selectedLayer;
         const p = l ? l.placement : null;
-        if (!p || Object.keys(p).length === 0) { nudgeDx = 0; nudgeDy = 0; return; }
+        if (!p || Object.keys(p).length === 0 || l.locked === true || store.isOverlayHostLayer(l)) { nudgeDx = 0; nudgeDy = 0; return; }
         const patch = {};
         if (nudgeDx) patch.x = Math.round(((p.x || 0) + nudgeDx) * 100) / 100;
         if (nudgeDy) patch.y = Math.round(((p.y || 0) + nudgeDy) * 100) / 100;

@@ -720,7 +720,7 @@ void PreviewView::embed()
 	pending_ = false;
 	const qreal dpr = window()->devicePixelRatio();
 	const int w = (int)std::lround(width() * dpr), h = (int)std::lround(height() * dpr);
-	if (w < 160 || h < 90) {
+	if (w < 120 || h < 90) {
 		showSurface(false);
 		return setMessage(QStringLiteral("Make this area larger to show the preview."));
 	}

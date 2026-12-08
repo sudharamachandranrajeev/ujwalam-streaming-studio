@@ -1045,8 +1045,8 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		o.height = (int)q.int_or("height", 0, 0, 8192);
 		if ((o.width == 0) != (o.height == 0))
 			throw Error(rpc::INVALID_PARAMS, "give both width and height, or neither");
-		if (o.width && (o.width < 160 || o.height < 90))
-			throw Error(rpc::INVALID_PARAMS, "preview must be at least 160x90");
+		if (o.width && (o.width < 120 || o.height < 90))
+			throw Error(rpc::INVALID_PARAMS, "preview must be at least 120x90");
 		o.topmost = q.bool_or("topmost", false);
 		return a.previews->open(o);
 	});

@@ -241,6 +241,11 @@ QtObject {
     function setVisible(id, visible) {
         Api.host("layers.setVisible", layerArgs({ layer: id, visible: visible }), (ok, b, err) => {
             if (!ok) say("Show/hide failed: " + err);
+            else {
+                layers = layers.map(l => l.id === id ? Object.assign({}, l, { visible: visible === true }) : l);
+                syncPreviewSelection();
+                syncElementPreviewMode();
+            }
             loadLayers();
             edit.loadEdits(); // it is an undoable edit: Undo is ready at once, not at the next status poll
         });
@@ -249,6 +254,11 @@ QtObject {
     function setLocked(id, locked) {
         Api.host("layers.setLocked", layerArgs({ layer: id, locked: locked }), (ok, b, err) => {
             if (!ok) say("Lock failed: " + err);
+            else {
+                layers = layers.map(l => l.id === id ? Object.assign({}, l, { locked: locked === true }) : l);
+                syncPreviewSelection();
+                syncElementPreviewMode();
+            }
             loadLayers();
         });
     }
@@ -390,13 +400,20 @@ QtObject {
         });
     }
 
-    function isElementsLayer(layer) {
-        if (!layer) return false;
+    function overlayHostKind(layer) {
+        if (!layer) return "";
         const rel = String(layer.overlayRel || "");
         const nm = String(layer.name || "").trim();
         const lid = String(layer.id || "").trim();
-        return rel === "ujwalam-elements/index.html" || /^elements(\s+[hv])?$/i.test(nm) || /^elements[-_]?[hv]?$/i.test(lid);
+        if (rel === "ujwalam-elements/index.html" || /^elements(\s+[hv])?$/i.test(nm) || /^elements[-_]?[hv]?$/i.test(lid)) return "elements";
+        if (rel === "ujwalam-live-fx/index.html" || /^live\s*fx(\s+[hv])?$/i.test(nm) || /^live[-_]?fx([-_][hv])?$/i.test(lid)) return "live-fx";
+        if (rel === "ujwalam-mascot/index.html" || /^mascots?(\s+[hv])?$/i.test(nm) || /^mascots?([-_][hv])?$/i.test(lid)) return "mascot";
+        if (rel === "ujwalam-chat-spotlight/index.html" || /^chat\s*spotlight(\s+[hv])?$/i.test(nm) || /^chat[-_]?spotlight([-_][hv])?$/i.test(lid)) return "chat-spotlight";
+        if (layer.overlayHost === true) return "other";
+        return "";
     }
+    function isOverlayHostLayer(layer) { return overlayHostKind(layer) !== ""; }
+    function isElementsLayer(layer) { return overlayHostKind(layer) === "elements"; }
 
     function focusElement(id, canvases) {
         pElementFocusId = typeof id === "string" ? id : "";
@@ -417,10 +434,13 @@ QtObject {
             return;
         }
         const curCv = canvas.toUpperCase();
-        const layerEl = previewEditing && isElementsLayer(selectedLayer);
+        const elLayer = selectedLayer;
+        const layerEl = previewEditing && !!elLayer && elLayer.visible !== false && elLayer.locked !== true && isElementsLayer(elLayer);
+        const curElLayer = layers.find(x => isElementsLayer(x)) || null;
+        const curElBlocked = !!curElLayer && (curElLayer.visible === false || curElLayer.locked === true);
         for (const cv of ["H", "V"]) {
             const fromLayer = layerEl && curCv === cv;
-            const fromPanel = previewEditing && pElementFocusId !== "" && pElementFocusCanvases.indexOf(cv) >= 0;
+            const fromPanel = previewEditing && pElementFocusId !== "" && pElementFocusCanvases.indexOf(cv) >= 0 && !(cv === curCv && curElBlocked);
             const want = fromLayer || fromPanel;
             const wantSel = fromPanel ? pElementFocusId : (selectedElement !== "" ? selectedElement : "");
             if (!want) {
@@ -447,7 +467,16 @@ QtObject {
         if (!switchCanvas && onlyOrTarget && onlyOrTarget !== canvas) return; // the list shows another canvas now
         const cv = (switchCanvas && onlyOrTarget ? onlyOrTarget : canvas).toLowerCase();
         const cur = sel ? sel[cv.toUpperCase()] : null;
-        if (!cur) return;
+        if (!cur) {
+            if (cv !== canvas) return;
+            pSelSent = activeScene ? (cv + "/" + activeScene + "/") : "";
+            if (selected !== "") selected = "";
+            pElementFocusId = "";
+            pElementFocusCanvases = [];
+            if (selectedElement !== "") selectedElement = "";
+            syncElementPreviewMode();
+            return;
+        }
         if (cur.kind === "element") {
             const eid = typeof cur.elementId === "string" ? cur.elementId : "";
             const switched = cv !== canvas;
@@ -469,7 +498,14 @@ QtObject {
         }
         pSelSent = cv + "/" + activeScene + "/" + layer; // no echo
         if (layer !== selected) selected = layer;
+        const selObj = switched ? null : layers.find(x => x.id === layer);
+        if (!isElementsLayer(selObj)) {
+            pElementFocusId = "";
+            pElementFocusCanvases = [];
+            if (selectedElement !== "") selectedElement = "";
+        }
         if (switched) loadLayers();
+        else syncElementPreviewMode();
     }
 
     // ---- mixer ----

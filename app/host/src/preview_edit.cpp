@@ -94,6 +94,24 @@ bool same(const Rect &a, const Rect &b)
 	       a.cr == b.cr && a.cb == b.cb;
 }
 
+// Shrink corner/edge hit tolerance on tiny boxes so their interior center stays grabbable for Move.
+double handle_tol(const Rect &r, double tol)
+{
+	const double m = std::min(r.w, r.h);
+	if (m <= 0)
+		return tol;
+	return (r.w <= 2.5 * tol || r.h <= 2.5 * tol) ? std::min(tol, m * 0.25) : tol;
+}
+
+// Cursor ring [WE, NWSE, NS, NESW] stepped clockwise in 45 degree sectors by r.rot.
+Cursor rotated_resize_cursor(int base_sector, double rot)
+{
+	static const Cursor kRing[4] = {Cursor::SizeWE, Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW};
+	const long long step = std::llround(std::remainder(rot, 180.0) / 45.0);
+	const int idx = (int)(((base_sector + step) % 4 + 4) % 4);
+	return kRing[idx];
+}
+
 } // namespace
 
 void guides(const std::vector<Item> &items, const std::string &skip, std::vector<double> &gx, std::vector<double> &gy)
@@ -603,7 +621,7 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 			if (was.has && was.is_element) {
 				for (const auto &it : es.boxes)
 					if (it.id == was.layer) {
-						const int k = hit_corner(it.r, cx, cy, tol);
+						const int k = hit_corner(it.r, cx, cy, handle_tol(it.r, tol));
 						if (k >= 0 || contains(it.r, cx, cy)) {
 							next.has = true;
 							next.is_element = true;
@@ -653,20 +671,24 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 	if (cur.has && !cur.is_element && cur.scene == scene) { // the selected layer first: its handles, then its box (even under others)
 		for (auto &it : items)
 			if (it.id == cur.layer) {
+				const double ctol = handle_tol(it.r, tol);
 				bool turn = hit_rotate(it.r, cx, cy, kRotateOff * v.canvas_per_lpx(), tol);
-				int k = turn ? -1 : hit_corner(it.r, cx, cy, tol);
+				int k = turn ? -1 : hit_corner(it.r, cx, cy, ctol);
 				// An edge: Alt crops that side (needs the source size); without Alt the edge handle stretches that
 				// side alone (D330, OBS/Meld edge handles).
-				int edge = !turn && k < 0 ? hit_edge(it.r, cx, cy, tol) : -1;
+				int edge = !turn && k < 0 ? hit_edge(it.r, cx, cy, ctol) : -1;
 				const bool crop = edge >= 0 && m.alt;
-				if (crop && (it.r.sw <= 0 || it.r.sh <= 0))
-					edge = -1; // no crop gesture without the source size: the press is a move
-				if (turn || k >= 0 || edge >= 0 || contains(it.r, cx, cy)) {
+				const bool no_crop = crop && (it.r.sw <= 0 || it.r.sh <= 0);
+				if (no_crop)
+					edge = -1; // no crop gesture without source size: interior presses move, outer edge band is a no-op
+				if (turn || k >= 0 || edge >= 0 || no_crop || contains(it.r, cx, cy)) {
 					next.has = true;
 					next.scene = scene;
 					next.layer = it.id;
 					next.r = it.r;
-					next.mode = turn ? Mode::Rotate : k >= 0 ? Mode::Resize : edge >= 0 ? (crop ? Mode::Crop : Mode::Resize) : Mode::Move;
+					next.mode = turn ? Mode::Rotate : k >= 0 ? Mode::Resize
+						: edge >= 0 ? (crop ? Mode::Crop : Mode::Resize)
+						: contains(it.r, cx, cy) ? Mode::Move : Mode::None;
 					next.corner = k >= 0 ? k : edge >= 0 && !crop ? 4 + edge : edge;
 				}
 				break;
@@ -951,7 +973,7 @@ Cursor Editor::hover(const std::string &canvas, const View &v, double sx, double
 	const double tol = 8 * v.canvas_per_lpx();
 	if (el_on) {
 		if (has_sel && is_element) {
-			const int k = hit_corner(r, cx, cy, tol);
+			const int k = hit_corner(r, cx, cy, handle_tol(r, tol));
 			if (k >= 0)
 				return k == 0 || k == 2 ? Cursor::SizeNWSE : Cursor::SizeNESW;
 			if (contains(r, cx, cy))
@@ -966,13 +988,13 @@ Cursor Editor::hover(const std::string &canvas, const View &v, double sx, double
 		return Cursor::Arrow;
 	if (hit_rotate(r, cx, cy, kRotateOff * v.canvas_per_lpx(), tol))
 		return Cursor::Rotate;
-	// The arrows follow the handle as drawn on an unturned box; a turned box keeps them (close enough to read).
-	const int k = hit_corner(r, cx, cy, tol);
+	const double ctol = handle_tol(r, tol);
+	const int k = hit_corner(r, cx, cy, ctol);
 	if (k >= 0)
-		return k == 0 || k == 2 ? Cursor::SizeNWSE : Cursor::SizeNESW;
-	const int e = hit_edge(r, cx, cy, tol);
+		return rotated_resize_cursor(k == 0 || k == 2 ? 1 : 3, r.rot);
+	const int e = hit_edge(r, cx, cy, ctol);
 	if (e >= 0 && (!m.alt || (r.sw > 0 && r.sh > 0)))
-		return e == 0 || e == 2 ? Cursor::SizeWE : Cursor::SizeNS;
+		return rotated_resize_cursor(e == 0 || e == 2 ? 0 : 2, r.rot);
 	return contains(r, cx, cy) ? Cursor::Move : Cursor::Arrow;
 }
 

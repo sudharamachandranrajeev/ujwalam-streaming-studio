@@ -181,7 +181,15 @@ const digest = (s) => createHash('sha256').update(String(s), 'utf8').digest();
 const sameSecret = (a, b) => timingSafeEqual(digest(a), digest(b));
 const newId = (n = 32) => randomBytes(n).toString('hex');
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
-const pickKeys = (o, ks) => Object.fromEntries(ks.filter((k) => Object.hasOwn(o, k) && Number.isFinite(o[k])).map((k) => [k, o[k]]));
+const pickKeys = (o, ks) => Object.fromEntries(ks.flatMap((k) => {
+  if (!Object.hasOwn(o, k)) return [];
+  if (Number.isFinite(o[k])) return [[k, o[k]]];
+  if (k === 'crop' && isPlain(o[k])) {
+    const cr = pickKeys(o[k], ['left', 'top', 'right', 'bottom']);
+    return Object.keys(cr).length ? [[k, cr]] : [];
+  }
+  return [];
+}));
 
 // Calls the page may make on the host. Everything else the page sends is refused. Schema: see validate(). confirm /
 // liveConfirm mark stream, recording and live layout changes: they run at once on the user's click (D332); the marks
@@ -215,7 +223,7 @@ export const HOST_CALLS = Object.freeze({
   // Flag effect-editor now only shows the Advanced list in the studio window.
   'layers.setEffects': { schema: { scene: SCENE, layer: LAYER, effects: { type: 'effects', required: true } }, liveConfirm: true, summary: 'Change a layer\'s effects while live' },
   // parent/x/y/width/height: the Qt shell embeds the preview in its window (decimal window handle, client pixels).
-  'preview.open': { schema: { canvas: CANVAS, parent: { type: 'string', pattern: /^[1-9][0-9]{0,19}$/ }, x: { type: 'int', min: 0, max: 16384 }, y: { type: 'int', min: 0, max: 16384 }, width: { type: 'int', min: 160, max: 8192 }, height: { type: 'int', min: 90, max: 8192 } } },
+  'preview.open': { schema: { canvas: CANVAS, parent: { type: 'string', pattern: /^[1-9][0-9]{0,19}$/ }, x: { type: 'int', min: 0, max: 16384 }, y: { type: 'int', min: 0, max: 16384 }, width: { type: 'int', min: 120, max: 8192 }, height: { type: 'int', min: 90, max: 8192 } } },
   'preview.focus': { schema: { canvas: CANVAS } },
   // D335 F8: the layer selected in the studio's layer list is the one the mouse edits on the preview (no layer: none).
   // Only changes what the preview's mouse acts on, never the picture: no confirm, allowed while live (the host refuses).
@@ -1399,7 +1407,11 @@ export function createStudioServer(opts) {
           if (!e || typeof e.scene !== 'string' || typeof e.layer !== 'string' || typeof e.canvas !== 'string' || !isPlain(e.placement)) continue;
           const params = { scene: e.scene, canvas: e.canvas.toLowerCase(), layer: e.layer, placement: e.placement };
           if (projectSync) projectSync.record('layers.setPlacement', params);
-          if (isPlain(e.before)) remember('layers.setPlacement', params, { placement: pickKeys(e.before, Object.keys(e.placement)) });
+          if (isPlain(e.before)) {
+            const prev = pickKeys(e.before, Object.keys(e.placement));
+            if (isPlain(e.placement.crop) && !isPlain(prev.crop)) prev.crop = { left: 0, top: 0, right: 0, bottom: 0 };
+            remember('layers.setPlacement', params, { placement: prev });
+          }
           previewLast = { seq: e.seq, scene: e.scene, canvas: params.canvas, layer: e.layer };
           layerCount += 1;
         }

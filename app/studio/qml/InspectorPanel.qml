@@ -14,19 +14,16 @@ UPanel {
     implicitHeight: (editable ? form.implicitHeight : isOverlayHost ? overlayNotice.implicitHeight : empty.implicitHeight) + 56
 
     function overlayHostBanner(layer) {
-        if (!layer) return "";
-        const rel = String(layer.overlayRel || "");
-        const nm = String(layer.name || "").trim();
-        const lid = String(layer.id || "").trim();
-        if (rel === "ujwalam-elements/index.html" || /^elements(\s+[hv])?$/i.test(nm) || /^elements[-_]?[hv]?$/i.test(lid))
+        const k = store.overlayHostKind(layer);
+        if (k === "elements")
             return "Drag or resize any element directly on the preview, or fine-tune its position in the Elements panel. Press Ctrl+Z to undo.";
-        if (rel === "ujwalam-live-fx/index.html" || /^live\s*fx(\s+[hv])?$/i.test(nm) || /^live[-_]?fx([-_][hv])?$/i.test(lid))
+        if (k === "live-fx")
             return "This full-canvas overlay layer holds your Live FX overlays. Use the Live FX controls to trigger or configure them.";
-        if (rel === "ujwalam-mascot/index.html" || /^mascots?(\s+[hv])?$/i.test(nm) || /^mascots?([-_][hv])?$/i.test(lid))
+        if (k === "mascot")
             return "This full-canvas overlay layer holds your stream mascot overlay. Configure it from the Mascot controls.";
-        if (rel === "ujwalam-chat-spotlight/index.html" || /^chat\s*spotlight(\s+[hv])?$/i.test(nm) || /^chat[-_]?spotlight([-_][hv])?$/i.test(lid))
+        if (k === "chat-spotlight")
             return "This full-canvas overlay layer holds your Chat Spotlight overlay. Configure its appearance in Chat Spotlight controls.";
-        if (layer.overlayHost === true)
+        if (k === "other")
             return "This full-canvas overlay layer holds managed overlay widgets.";
         return "";
     }
@@ -35,7 +32,7 @@ UPanel {
     readonly property var place: lyr && lyr.placement && typeof lyr.placement === "object" ? lyr.placement : null
     readonly property string overlayBanner: overlayHostBanner(lyr)
     readonly property bool isOverlayHost: overlayBanner !== ""
-    readonly property bool editable: !!lyr && !!place && !isOverlayHost
+    readonly property bool editable: !!lyr && !!place && !isOverlayHost && !lyr.locked
     // name, lo, hi, decimals; crop boxes are whole numbers from 0
     readonly property var specs: ({ x: [-16384, 16384, 0], y: [-16384, 16384, 0], width: [1, 16384, 0], height: [1, 16384, 0], rotation: [-360, 360, 1],
                                     left: [0, 16384, 0], top: [0, 16384, 0], right: [0, 16384, 0], bottom: [0, 16384, 0] })
@@ -72,15 +69,45 @@ UPanel {
             if (force || !boxes[k].field.activeFocus) boxes[k].text = fmt(k, c[k]);
         }
     }
+    function clampedCrop(c0) {
+        const vals = { left: value("left"), top: value("top"), right: value("right"), bottom: value("bottom") };
+        const sw = Number(lyr && lyr.width) || 0;
+        const sh = Number(lyr && lyr.height) || 0;
+        const clampPair = (aKey, bKey, lim) => {
+            if (!(lim >= 1)) return;
+            const maxSum = lim - 1;
+            const a0 = Math.max(0, Math.round(Number(c0[aKey]) || 0));
+            const b0 = Math.max(0, Math.round(Number(c0[bKey]) || 0));
+            const aChanged = vals[aKey] !== a0;
+            const bChanged = vals[bKey] !== b0;
+            if (vals[aKey] + vals[bKey] <= maxSum) return;
+            if (aChanged && !bChanged) {
+                vals[bKey] = Math.min(vals[bKey], maxSum);
+                vals[aKey] = Math.max(0, maxSum - vals[bKey]);
+            } else if (bChanged && !aChanged) {
+                vals[aKey] = Math.min(vals[aKey], maxSum);
+                vals[bKey] = Math.max(0, maxSum - vals[aKey]);
+            } else {
+                vals[aKey] = Math.min(vals[aKey], maxSum);
+                vals[bKey] = Math.min(vals[bKey], Math.max(0, maxSum - vals[aKey]));
+            }
+            boxes[aKey].text = fmt(aKey, vals[aKey]);
+            boxes[bKey].text = fmt(bKey, vals[bKey]);
+        };
+        clampPair("left", "right", sw);
+        clampPair("top", "bottom", sh);
+        return vals;
+    }
     function apply() {
-        if (!editable) return false;
+        if (!editable || !lyr || lyr.locked === true) return false;
         const p = place, c = p.crop || {}, patch = {}, crop = {};
         for (const k of ["x", "y", "width", "height", "rotation"]) {
             const v = value(k);
             if (Math.abs(v - (Number(p[k]) || 0)) > 1e-6) patch[k] = v;
         }
+        const crops = clampedCrop(c);
         for (const k of ["left", "top", "right", "bottom"]) {
-            const v = value(k);
+            const v = crops[k];
             if (v !== (Number(c[k]) || 0)) crop[k] = v;
         }
         if (Object.keys(crop).length) patch.crop = crop;
@@ -97,7 +124,7 @@ UPanel {
     function probe() {
         const v = {};
         for (const k in boxes) v[k] = boxes[k].text;
-        return { editable: editable, overlayHost: isOverlayHost, banner: overlayBanner, title: editable ? title1.text : overlayTitle.text, sub: sub1.text, empty: editable || isOverlayHost ? "" : empty.text, values: v };
+        return { editable: editable, locked: !!(lyr && lyr.locked), overlayHost: isOverlayHost, banner: overlayBanner, title: editable ? title1.text : overlayTitle.text, sub: sub1.text, empty: editable || isOverlayHost ? "" : empty.text, values: v };
     }
     function probeAction(a) {
         if (a === "inspector-apply") return apply();
@@ -127,7 +154,7 @@ UPanel {
         objectName: "inspectorEmpty"
         visible: !panel.editable && !panel.isOverlayHost
         anchors { left: parent.left; right: parent.right; top: parent.top }
-        text: panel.lyr ? panel.lyr.name + " has no editable placement." : "Select a layer to edit its position, size and crop."
+        text: panel.lyr && panel.lyr.locked ? panel.lyr.name + " is locked. Unlock it in Layers to edit its placement." : panel.lyr ? panel.lyr.name + " has no editable placement." : "Select a layer to edit its position, size and crop."
         wrapMode: Text.Wrap
         color: Theme.c.muted
         font.family: Theme.family

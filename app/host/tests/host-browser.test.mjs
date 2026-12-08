@@ -393,3 +393,32 @@ test('layers.addFromProject r2: relay kept + note for a display page; overlay se
   await waitFor(async () => { const s = await c.call('overlay.status'); return s.state === 'running' && s.pid !== st0.pid; }, 20000, 'child back');
   await loadIntoHost(c, PROJECT);
 });
+
+test('Track B (D233): custom 16:9 browser overlay fitted to top of V canvas (1080x608) is click-through to layers underneath', { skip: !haveRoot && 'no overlay root' }, async () => {
+  const vDoc = {
+    version: 1, id: 'browser-v-check', name: 'Browser V check', activeScene: 'main',
+    canvases: [{ id: 'h', width: 1920, height: 1080, fps: 30 }, { id: 'v', width: 1080, height: 1920, fps: 30 }],
+    devices: [],
+    overlays: [{ id: 'ov-gg', name: 'GG burst', file: { base: 'overlays', rel: 'gg-burst/index.html' } }],
+    outputs: [],
+    scenes: [{
+      id: 'main', name: 'Main', layers: [
+        { id: 'bg', type: 'color', name: 'Bg', source: { color: '#101010' },
+          placements: { h: { visible: true, x: 0, y: 0, width: 1920, height: 1080 }, v: { visible: true, x: 0, y: 0, width: 1080, height: 1920 } } },
+        { id: 'gg', type: 'browser', name: 'GG', source: { overlay: 'ov-gg', width: 1920, height: 1080 },
+          placements: { h: { visible: true, x: 0, y: 0, width: 1920, height: 1080 }, v: { visible: true, x: 0, y: 0, width: 1080, height: 608 } } },
+      ],
+    }],
+    audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
+  };
+  await loadIntoHost(c, vDoc, await overlayParams(c, vDoc));
+  await c.call('preview.setEditing', { enabled: true });
+  try {
+    // View: V 1080x1920 inside 604x1024 (overscan 32 -> 540x960 scale 0.5, canvas at x=32, y=32). Click (540, 300) inside top 608 px band.
+    const r = await c.call('preview.editSim', { canvas: 'V', width: 604, height: 1024, steps: [{ event: 'down', x: 270 + 32, y: 150 + 32 }, { event: 'up', x: 270 + 32, y: 150 + 32 }] });
+    assert.equal(r.steps[0].layer, 'bg', 'click passes through 1080x608 browser overlay on V to bg underneath');
+  } finally {
+    await c.call('preview.setEditing', { enabled: false });
+    await loadIntoHost(c, PROJECT);
+  }
+});
