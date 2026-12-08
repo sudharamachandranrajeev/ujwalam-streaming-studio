@@ -596,11 +596,24 @@ export function createLiveFx(opts) {
       if (stopped || !master() || !isObj(d) || typeof d.event !== 'string') return false;
       const t = now();
       if (d.event === 'kill') {
-        if (t - game.lastKillAt < 400) return 'dedup';
+        if (d.count !== undefined && d.count !== null && !(Number.isInteger(d.count) && d.count >= 1)) return false;
+        if (t - game.lastKillAt < 400 && !Number.isInteger(d.count)) return 'dedup';
         game.lastKillAt = t;
-        session.kills++;
-        session.matchKills++;
-        session.streak++;
+        // D510: a count source (BR HUD kill counter) gives the match's own kills; a count not above the last one is
+        // a new match, so the streak and the match stats start again. Without a count, one event = one kill.
+        let add = 1;
+        if (Number.isInteger(d.count)) {
+          add = d.count - session.matchKills;
+          if (add <= 0) {
+            session.streak = 0; session.matchKills = 0; session.matchDeaths = 0; session.matchBestStreak = 0;
+            resetBounty();
+            add = d.count;
+          }
+          add = Math.max(1, Math.min(add, 3));
+        }
+        session.kills += add;
+        session.matchKills = Number.isInteger(d.count) ? d.count : session.matchKills + 1;
+        session.streak += add;
         if (session.streak > session.bestStreak) session.bestStreak = session.streak;
         if (session.streak > session.matchBestStreak) session.matchBestStreak = session.streak;
         hypeAdd(params('hype').killAdd, true);

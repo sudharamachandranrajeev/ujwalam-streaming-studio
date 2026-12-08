@@ -53,6 +53,7 @@ import g1_scan  # noqa: E402
 import game_pack  # noqa: E402
 import learning_capture as lcap  # noqa: E402
 import live_events as lev  # noqa: E402
+import match_gate  # noqa: E402
 import reel_length as rl  # noqa: E402
 from live_chain import LiveChain  # noqa: E402
 
@@ -272,7 +273,9 @@ class Worker:
             return
         try:
             kills = getattr(getattr(scanner, "kills", None), "feeds", ())
-            for ev in self.events.step(t, rows, kills, at_ms):
+            mode = getattr(scanner, "mode", None)
+            readings = self._readings(getattr(scanner, "boxes", None) or [], mode)
+            for ev in self.events.step(t, rows, kills, at_ms, readings=readings, mode=mode):
                 self.stats["events"] += 1
                 if self.sender is not None:
                     self.sender.send(ev)
@@ -280,6 +283,21 @@ class Worker:
                     self.sent_events.append(ev)
         except Exception as e:  # noqa: BLE001 - an event bug must never stop the live clipper
             self.log(f"live-clips: live events skipped a frame ({type(e).__name__})")
+
+    def _readings(self, boxes, mode):
+        """D510: this frame's BR HUD own kill counter (H1) and BR end screen (S2) for the live events' count
+        source; none in MP. {detector: reading}; pack texts and numbers only."""
+        if mode == "mp" or not boxes:
+            return {}
+        out = {}
+        h1 = match_gate.br_hud_detector(self.pack)
+        r = match_gate.parse_br_hud(boxes, h1) if h1 else None
+        if r and r.get("ownKills") is not None:
+            out["H1"] = {"ownKills": r["ownKills"]}
+        s2 = match_gate.br_end_detector(self.pack)
+        if s2 and match_gate.parse_br_end(boxes, s2):
+            out["S2"] = {"end": True}
+        return out
 
     def set_air(self, state, saves_ok=True):
         """D494: state = air_state() result. While a stream is live and recorded and no live feature needs the saves

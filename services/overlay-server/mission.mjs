@@ -356,11 +356,19 @@ export function createMission(opts = {}) {
     onGame(d) {
       if (!isObj(d) || !flagOn(MISSION_FLAGS.master)) return null;
       settleVotes();
-      const m = s.match;
+      let m = s.match;
       if (d.mode === 'mp' || d.mode === 'br') m.mode = d.mode;
       switch (d.event) {
         case 'kill': {
-          m.kills++; m.streak++; s.kills++;
+          // D510: a count (the BR HUD kill counter) is the match's own kills; a count not above the last is a new
+          // match (BR has no VICTORY/DEFEAT result to end the last one)
+          let add = 1;
+          if (Number.isInteger(d.count) && d.count >= 1) {
+            if (d.count <= m.kills) { s.match = freshMatch(); m = s.match; if (d.mode === 'br') m.mode = 'br'; }
+            add = Math.max(1, Math.min(d.count - m.kills, 3));
+          }
+          m.kills = Number.isInteger(d.count) && d.count >= 1 ? d.count : m.kills + 1;
+          m.streak += add; s.kills += add;
           m.bestStreak = Math.max(m.bestStreak, m.streak);
           s.bestStreak = Math.max(s.bestStreak, m.bestStreak);
           // fallback start (D495): the first own kill of a match that was not briefed starts the briefing

@@ -5162,3 +5162,20 @@ User decisions in chat, 2026-12-08.
   CC0, no samples. The default stinger volume drops from 0.45 to 0.30 (range still 0-0.55). Your own files in
   `data/sounds/kill-sounds/` still replace any of them.
 - **UNVERIFIED:** how they sit in the real stream mix; heard on the next stream after 1.0.18 is installed.
+
+## D510 — BR kills from the game's own kill counter; knocks do not count (user 2026-12-08)
+
+- **Why:** the user saw a 5 streak in BR while the game showed 2 kills. The cause was in the 2026-12-08 evidence: B2
+  sent KNOCKED DOWN and ELIMINATED of one enemy as two kills (about 17 events for 9 kills, 17:07-17:24); the streak
+  never reset between BR matches (BR has no VICTORY/DEFEAT); after a death the HUD shows the spectated teammate's count.
+- **Decision (user: "yes go ahead, knocks don't count"):** BR kill events come only from the H1 HUD own-kill counter
+  (`match_gate.parse_br_hud`), as a data-driven count source in `data/games/codm/live-events.json`: one event per rise,
+  carrying `count`; a rise above 1 or a fall to 0 needs 2 frames in a row; rises over 3 and falls to any other value
+  are ignored. A fall to 0 is a new match. While dead (N1 KILL CAM, N2 "Waiting for Revival Flight") nothing counts
+  until the counter shows the user's own value again, the BR end screen (S2) is read, or 150 s pass. B1 and B2 are no
+  longer kill sources. MP is unchanged (M5 own kill-feed lines).
+- **Plumbing:** `count` (0..1000) added to host `game.event`, the bridge's `gameBusEvent`, live FX (count sets the
+  match kills; a count not above the last one resets streak, match stats and bounty) and the mission theme.
+- **Evidence:** replay of `live-20261208-153854` and `live-20261208-170532` (local learning store, not committed): 7;
+  then 9, 5 and 8 kills per match, the teammate's 1-2 after the 17:45 KILL CAM ignored. Tests: `tests/py/test_live_events.py`
+  (BR sequences, numbers and times only), `tests/live-fx.test.mjs`. Status: unverified until a live BR session.

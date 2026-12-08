@@ -639,7 +639,7 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 			throw Error(rpc::UNAVAILABLE, "the overlay server is off (start the host with --overlay-root)");
 		return a.overlay->stats();
 	});
-	// D494 game.event {event, detector, status, atMs, seq, label?, mode?, tier?}: one live gameplay event from the live
+	// D494 game.event {event, detector, status, atMs, seq, label?, mode?, tier?, count?}: one live gameplay event from the live
 	// clipper (clips role) to the overlay feeds (bus frame type "game"). Names come from the game pack's
 	// live-events.json; every field is checked again here (the feeds reach browser layers). {delivered:false} when the
 	// overlay server is off or busy: a moment, never queued.
@@ -647,7 +647,7 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		rpc::Method x;
 		x.clips = true;
 		x.run = [&a](const json::Value &p, rpc::Role) {
-			Params q(p, {"event", "detector", "status", "atMs", "seq", "label", "mode", "tier"});
+			Params q(p, {"event", "detector", "status", "atMs", "seq", "label", "mode", "tier", "count"});
 			static const std::regex event_re("^[a-z][a-z0-9-]{0,31}$"), det_re("^[A-Z][A-Z0-9]{0,7}$"),
 				label_re("^[A-Za-z0-9 +'.-]{1,40}$");
 			json::Value ev = json::Value::object();
@@ -677,6 +677,8 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 			}
 			if (q.has("tier"))
 				ev.set("tier", q.integer("tier", 0, 1000));
+			if (q.has("count")) // D510: the game's own kill counter (a count source), the overlays' match kills
+				ev.set("count", q.integer("count", 0, 1000));
 			json::Value r = json::Value::object();
 			r.set("delivered", a.overlay ? a.overlay->game_event(ev) : false);
 			return r;

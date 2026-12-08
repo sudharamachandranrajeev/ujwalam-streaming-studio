@@ -111,17 +111,19 @@ export function voiceBusEvent(ev) {
  *  status: the detector's status (unverified|verified); a page may choose to show only verified ones. */
 export function gameBusEvent(ev) {
   if (!ev || typeof ev !== 'object') return null;
-  const { event, detector, status, label, mode, tier, alive, enemies, atMs, seq } = ev;
+  const { event, detector, status, label, mode, tier, count, alive, enemies, atMs, seq } = ev;
   if (typeof event !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(event)) return null;
   if (typeof detector !== 'string' || !/^[A-Z][A-Z0-9]{0,7}$/.test(detector)) return null;
   if (status !== 'unverified' && status !== 'verified') return null;
   if (label !== undefined && label !== null && (typeof label !== 'string' || !/^[A-Za-z0-9 +'.-]{1,40}$/.test(label))) return null;
   if (mode !== undefined && mode !== null && mode !== 'mp' && mode !== 'br' && mode !== 'snd') return null;
   if (tier !== undefined && tier !== null && !(Number.isInteger(tier) && tier >= 0 && tier <= 1000)) return null;
+  if (count !== undefined && count !== null && !(Number.isInteger(count) && count >= 0 && count <= 1000)) return null;
   if (alive !== undefined && alive !== null && !(Number.isInteger(alive) && alive >= 0 && alive <= 100)) return null;
   if (enemies !== undefined && enemies !== null && !(Number.isInteger(enemies) && enemies >= 0 && enemies <= 100)) return null;
   if (!Number.isSafeInteger(atMs) || atMs < 0 || !Number.isSafeInteger(seq) || seq < 0) return null;
   const data = { event, detector, label: label ?? null, status, mode: mode ?? null, tier: tier ?? null, atMs, seq };
+  if (count !== undefined && count !== null) data.count = count; // D510: the game's own kill counter
   if (alive !== undefined && alive !== null) data.alive = alive;
   if (enemies !== undefined && enemies !== null) data.enemies = enemies;
   return { type: 'game', data };

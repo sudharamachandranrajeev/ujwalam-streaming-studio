@@ -39,7 +39,22 @@
         "ownKill": { "type": "boolean" },
         "labels": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9 +'.-]{1,40}$" } },
         "allowWhy": { "type": "array", "items": { "enum": ["negative_role", "reference_medal"] } },
-        "tierFromLabel": { "type": "boolean" }
+        "tierFromLabel": { "type": "boolean" },
+        "count": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$", "description": "D510: the field of this detector's per-frame reading that holds the game's own kill counter; one event per rise (services/clip/live_events.py)." },
+        "maxJump": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "confirmFrames": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "deadMaxSec": { "type": "number", "minimum": 10, "maximum": 900 },
+        "deadWhen": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+        "resetWhen": { "type": "array", "items": { "$ref": "#/$defs/condition" } }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "required": ["detector"],
+      "additionalProperties": false,
+      "properties": {
+        "detector": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{0,7}$" },
+        "labels": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9 +'.-]{1,40}$" } }
       }
     }
   }

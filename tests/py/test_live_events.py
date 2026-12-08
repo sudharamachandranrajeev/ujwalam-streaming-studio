@@ -83,6 +83,74 @@ class LiveEventsTests(unittest.TestCase):
         self.assertEqual(le.step(3, [], ["M5"], at_ms=3000), [])
         self.assertEqual(len(le.step(4, [], ["M5", "M5"], at_ms=4000)), 1)
 
+    def br_run(self, frames):
+        """D510: frames of (t, ownKills or None, death detector or None, end screen) through the shipped BR count
+        source; returns [(t, count)] of the kill events. Values follow the H1 traces of the two 2026-12-08 sessions
+        (numbers and times only)."""
+        doc, p = shipped()
+        le = lev.LiveEvents(doc, p)
+        got = []
+        for t, v, dead, end in frames:
+            rows = [{"detector": dead[0], "label": dead[1], "signal": False, "why": ["negative_role"]}] if dead else []
+            rd = {"H1": {"ownKills": v}} if v is not None else {}
+            if end:
+                rd["S2"] = {"end": True}
+            got += [(t, e["count"]) for e in le.step(t, rows, (), at_ms=t, readings=rd, mode="br") if e["event"] == "kill"]
+        return got
+
+    @staticmethod
+    def hold(t, v, n=2, step=2):
+        return [(t + i * step, v, None, False) for i in range(n)]
+
+    def test_br_counts_the_game_counter_not_knocks(self):
+        """BR: one event per counter rise; B2 KNOCKED DOWN / ELIMINATED rows never count (user 2026-12-08)."""
+        fr = self.hold(0, 0)
+        for k in range(1, 10):
+            fr += [(100 * k, None, None, False)]
+            fr += self.hold(100 * k + 2, k)
+        doc, p = shipped()
+        le = lev.LiveEvents(doc, p)
+        knocks = [{"detector": "B2", "label": x, "signal": True, "why": []} for x in ("KNOCKED DOWN", "ELIMINATED")]
+        sent = [e for t, v, _, _ in fr for e in le.step(t, knocks, (), at_ms=t,
+                                                          readings={"H1": {"ownKills": v}} if v is not None else {},
+                                                          mode="br") if e["event"] == "kill"]
+        self.assertEqual([e["count"] for e in sent], list(range(1, 10)))
+        self.assertTrue(all(e["detector"] == "H1" for e in sent))
+
+    def test_br_new_match_counts_from_one(self):
+        fr = self.hold(0, 0) + self.hold(10, 1) + self.hold(20, 2) + self.hold(30, 3)
+        fr += self.hold(100, 0) + self.hold(200, 1) + self.hold(210, 2)
+        self.assertEqual([c for _, c in self.br_run(fr)], [1, 2, 3, 1, 2])
+
+    def test_br_teammate_counter_after_death_is_ignored(self):
+        """17:43-17:47 on 2026-12-08: own 5, KILL CAM, then the spectated teammate's 1 and 2, then a new match."""
+        fr = self.hold(0, 0) + [x for k in range(1, 6) for x in self.hold(10 * k, k)]
+        fr += [(100, None, ("N1", "KILLCAM"), False)]
+        fr += self.hold(102, 1) + self.hold(110, 2) + self.hold(120, 3)
+        fr += self.hold(300, 0) + self.hold(400, 1)
+        self.assertEqual([c for _, c in self.br_run(fr)], [1, 2, 3, 4, 5, 1])
+
+    def test_br_redeploy_after_revival_flight_counts_again(self):
+        fr = self.hold(0, 0) + self.hold(10, 1) + self.hold(20, 2)
+        fr += [(30, None, ("N2", "Waiting for Revival Flight"), False)] + self.hold(32, 4)
+        fr += self.hold(60, 2) + self.hold(70, 3)
+        self.assertEqual([c for _, c in self.br_run(fr)], [1, 2, 3])
+
+    def test_br_end_screen_ends_the_dead_state(self):
+        fr = self.hold(0, 0) + self.hold(10, 1) + [(20, None, ("N1", "KILLCAM"), False), (40, None, None, True)]
+        fr += self.hold(50, 1)
+        self.assertEqual([c for _, c in self.br_run(fr)], [1, 1])
+
+    def test_br_misreads_never_count(self):
+        """One-frame jumps, falls to another value and jumps over maxJump are not the user's kills."""
+        fr = self.hold(0, 0) + [(10, 7, None, False)] + self.hold(12, 1) + [(20, 0, None, False)] + self.hold(22, 2)
+        fr += self.hold(30, 1) + self.hold(40, 9) + [(50, 4, None, False)] + self.hold(52, 3)
+        self.assertEqual([c for _, c in self.br_run(fr)], [1, 2, 3])
+
+    def test_br_first_reading_is_the_baseline(self):
+        """Started mid-match at 4 kills: no events until the counter rises."""
+        self.assertEqual(self.br_run(self.hold(0, 4) + self.hold(10, 5)), [(10, 5)])
+
     def test_names_come_from_the_pack_file(self):
         doc, p = shipped()
         doc = json.loads(json.dumps(doc))
@@ -189,6 +257,19 @@ class WorkerEventsAndDeferTests(unittest.TestCase):
             w._events(1.0, [{"detector": "M1", "label": "MVP", "signal": True, "why": [], "mode": "mp"}], scanner, 5)
             self.assertEqual([e["event"] for e in w.sent_events], ["kill", "mvp"])
             self.assertEqual(w.stats["events"], 2)
+
+    def test_br_hud_counter_reaches_the_events(self):
+        """D510: the scanner's OCR boxes in the H1 own_kills ROI become the BR count source's reading; none in MP."""
+        with tempfile.TemporaryDirectory() as tmp:
+            w, _ = self.worker(tmp)
+            w.pack = pack()
+            box = lambda v: {"text": str(v), "g": [0.20, 0.02, 0.22, 0.06]}  # noqa: E731 (inside the own_kills ROI)
+            scanner = type("S", (), {"kills": type("K", (), {"feeds": []})(), "mode": "br", "boxes": [box(0)]})()
+            for t, v in ((1, 0), (2, 0), (3, 1), (4, 1)):
+                scanner.boxes = [box(v)]
+                w._events(t, [], scanner, t)
+            self.assertEqual([(e["event"], e["count"], e["mode"]) for e in w.sent_events], [("kill", 1, "br")])
+            self.assertEqual(w._readings([box(3)], "mp"), {})
 
     def test_event_bug_never_stops_the_clipper(self):
         with tempfile.TemporaryDirectory() as tmp:

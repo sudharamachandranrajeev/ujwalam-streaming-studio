@@ -254,6 +254,22 @@ describe('director', () => {
     assert.equal(r.fx.onGame(null), false);
   });
 
+  test('D510: a BR kill counter (count) sets the match kills; a fall is a new match, never a streak', () => {
+    const r = rig();
+    const k = (count) => { r.advance(2600); return r.fx.onGame({ event: 'kill', detector: 'H1', status: 'unverified', mode: 'br', count, atMs: r.now(), seq: 1 }); };
+    k(1); k(2);
+    assert.equal(r.fx.session().streak, 2);
+    assert.equal(r.fx.session().matchKills, 2);
+    k(1); // the next match
+    assert.deepEqual([r.fx.session().streak, r.fx.session().matchKills, r.fx.session().kills], [1, 1, 3]);
+    k(3); // two kills read at once
+    assert.deepEqual([r.fx.session().streak, r.fx.session().matchKills, r.fx.session().kills], [3, 3, 5]);
+    assert.equal(k(0), false, 'count 0 is never a kill');
+    assert.equal(gameBusEvent({ event: 'kill', detector: 'H1', status: 'unverified', count: 4, atMs: 1, seq: 1 }).data.count, 4);
+    assert.equal(gameBusEvent({ event: 'kill', detector: 'H1', status: 'unverified', count: -1, atMs: 1, seq: 1 }), null);
+    assert.equal(gameBusEvent({ event: 'kill', detector: 'H1', status: 'unverified', count: 1.5, atMs: 1, seq: 1 }), null);
+  });
+
   test('D504 wave 3a: kill, streak milestones, multikill, medal mirror, death + chat F, revenge, win/loss, mvp and session reset', () => {
     const cam = { h: [[0.01, 0.56, 0.2, 0.35]], v: [[0.4, 0.01, 0.48, 0.23]] };
     const r = rig({ camera: () => cam });

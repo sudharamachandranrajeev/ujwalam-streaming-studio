@@ -1,5 +1,5 @@
 {
-  "$comment": "D494 fixture: 1 fps frames of a made-up MP match as detector_pass.FrameScanner.scan rows (detector, label, signal, why, mode) plus the scanner kill counter's feed list after each frame (ownKillFeeds). Built by hand for the event rules; labels are pack texts only, no names, no OCR text. Not a recording of real play: the expected events check the rules (hold, merge, allowWhy, labels, tier), not a detector.",
+  "$comment": "D494 fixture: 1 fps frames of a made-up MP match as detector_pass.FrameScanner.scan rows (detector, label, signal, why, mode) plus the scanner kill counter's feed list after each frame (ownKillFeeds). Built by hand for the event rules; labels are pack texts only, no names, no OCR text. Not a recording of real play: the expected events check the rules (hold, merge, allowWhy, labels, tier), not a detector. D510 (2026-12-08): the BR kill feed (B1) and KNOCKED DOWN / ELIMINATED (B2) rows at t 50-51 send no kill: BR kills come from the HUD counter (H1), tested in test_live_events.py.",
   "frames": [
     { "t": 0, "rows": [], "ownKillFeeds": [] },
     { "t": 1, "rows": [{ "detector": "M5", "label": "MP kill feed", "signal": true, "why": [], "mode": "mp" }], "ownKillFeeds": ["M5"] },
@@ -44,7 +44,6 @@
     { "t": 31, "event": "win", "detector": "W1", "label": "VICTORY" },
     { "t": 32, "event": "mvp", "detector": "M1", "label": "MVP" },
     { "t": 40, "event": "loss", "detector": "W1", "label": "DEFEAT" },
-    { "t": 50, "event": "kill", "detector": "B1", "label": null },
     { "t": 60, "event": "death", "detector": "N2", "label": "Waiting for Revival Flight" }
   ]
 }
