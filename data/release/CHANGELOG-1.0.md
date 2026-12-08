@@ -2,6 +2,25 @@
 
 The changes in release 1.0.
 
+## 1.0.13 — 2026-12-08
+
+### Elements live data & platform wiring
+
+- **Live stream uptime & on-air safety:** Wired `system.livestate` (`live.set`) so the `timer` element's uptime mode renders while live and off-air dashed counter/goal placeholders automatically hide the moment you go live.
+- **Now Playing wired:** Bridged `element-now-playing` to scene music (`elements/now-playing.json`) so the active track displays cleanly and hides when stopped.
+- **Direct YouTube stats & richer alerts:** Added direct YouTube Data API subscriber count polling (60 s cache, alongside Streamer.bot), formatted SuperChat tip amounts/currency, resub/membership months, and redemptions in `event-list`, preserved platform colours/icons on `text-label` and `ticker`, updated `element-ticker-social` to pull profile handles, added a Kick follower goal preset, and added Platform/Counter selectors in `Elements`.
+
+### All-layers move, resize, lock & undo fixes
+
+- **Crop Undo & empty-canvas deselect:** Fixed Alt+edge crop Undo to preserve and restore `crop` cleanly on `Ctrl+Z`/`Ctrl+Y`; fixed clicking empty canvas to deselect `Layers` & `Inspector` and exit Element Edit Mode cleanly.
+- **Lock & overlay-host protection:** Blocked arrow-key nudge and `Inspector` edits on locked layers, blocked arrow-key nudge on managed overlay hosts (`Elements H/V`, `Live FX`, `Mascots`, `Chat Spotlight`), and blocked Element Edit Mode when `Elements H/V` is hidden or locked.
+- **All-layer reliability:** Kept Camera Pop layers selectable in preview at rest, made custom top-fitted 16:9 browser overlays click-through on V canvas, clamped Inspector/host over-crops to source size, kept small layers grabbable for Move, added 45°-rotated resize cursors, kept V preview visible at minimum window width, and added `Screen` and `Window` to `Add layer`.
+
+### Custom save folders & "Open folder" everywhere
+
+- **Six configurable output folders in `Settings > Folders`:** Added dedicated custom save folders (each with **Browse**, **Reset**, and **Open folder**) for **Recordings**, **Replays** (`--replay-dir`), **Short clips & Reels**, **BeatDrop videos**, **Long videos / Highlights**, and **Post packages & covers**.
+- **Visible saved paths in Creation Studio:** Added saved path display and **Open folder** buttons directly in **BeatDrop**, **Clip Library**, and **Clips from Recording**.
+
 ## 1.0.12 — 2026-12-08
 
 ### Direct Element drag/resize & instant Ctrl+Z Undo
