@@ -1,10 +1,12 @@
 {
-  "$comment": "Audience counters (D250, flag live-counters). Ujwalam only READS these Streamer.bot global variables (persisted) with GetGlobal; a Streamer.bot action owned by the user keeps them up to date. Live follow alerts add 1 between reads. Variable names are the user's choice in Streamer.bot; these are the suggested defaults.",
+  "$comment": "Audience counters (D250, flag live-counters). D508 (user 2026-12-08): YouTube, Twitch, Instagram and Facebook counts are read directly from each platform first (services/event-core/counters-direct.mjs, each only when signed in); the Streamer.bot global variables below are the fallback (Ujwalam only READS them with GetGlobal; a Streamer.bot action owned by the user keeps them up to date). Kick has no official follower endpoint, so Kick is read from its global only. null = no Streamer.bot global (Instagram and Facebook: direct only). Live follow alerts add 1 between reads. Variable names are the user's choice in Streamer.bot; these are the suggested defaults.",
   "version": 1,
   "pollMs": 60000,
   "variables": {
     "twitch": { "followers": "ujwalam_twitch_followers" },
     "youtube": { "subscribers": "ujwalam_youtube_subscribers" },
-    "kick": { "followers": "ujwalam_kick_followers" }
+    "kick": { "followers": "ujwalam_kick_followers" },
+    "instagram": { "followers": null },
+    "facebook": { "followers": null }
   }
 }

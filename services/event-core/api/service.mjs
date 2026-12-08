@@ -26,7 +26,8 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { chooseLanBind } from '../../common/lan-remote.mjs';
 import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createFlags } from '../../flags/index.mjs';
-import { createAudienceCounters, createYoutubeSubscribersReader } from '../counters.mjs';
+import { createAudienceCounters } from '../counters.mjs';
+import { buildDirectReaders } from '../counters-direct.mjs';
 import { createYoutubeAuth } from '../../posting/oauth.mjs';
 import { createYoutubeControl } from '../../platform-connect/youtube-control.mjs';
 import { buildVoiceCallout } from '../voice-callout.mjs';
@@ -213,8 +214,9 @@ export async function startService(opts = {}) {
   const liveMarkers = startLiveMarkers({ core, dataDir, opts, out });
   const chatExtras = startChatExtras({ core, dataDir, opts, out, readerState: () => sb?.state?.() ?? null });
   speechRef.spoken = chatExtras.spoken;
-  // Audience counters (D250, flag 'live-counters'): direct YouTube API (when signed in on real runs) + read-only
-  // Streamer.bot GetGlobal polls; any failure leaves them off.
+  // Audience counters (D250, flag 'live-counters'): read directly from YouTube, Twitch, Instagram and Facebook on real
+  // runs (D508, counters-direct.mjs; each only when signed in) + read-only Streamer.bot GetGlobal polls as the fallback
+  // (Twitch, Kick); any failure leaves them off.
   let counters = null;
   let ytCountersControl = null;
   if ((sb || opts.counters?.readDirect) && opts.counters !== false) {
@@ -224,8 +226,7 @@ export async function startService(opts = {}) {
       if (!readDirect && opts.chatExtras) {
         const ytAuth = createYoutubeAuth({ browserOpen: async () => { throw new Error('sign-in runs from the studio'); } });
         ytCountersControl = createYoutubeControl({ accessToken: () => ytAuth.accessToken() });
-        const readYtSubs = createYoutubeSubscribersReader({ auth: ytAuth, control: ytCountersControl });
-        readDirect = (platform, counter) => (platform === 'youtube' && counter === 'subscribers' ? readYtSubs() : null);
+        readDirect = buildDirectReaders({ dataDir, log: out, youtube: { auth: ytAuth, control: ytCountersControl } });
       }
       counters = createAudienceCounters({ core, readGlobal: sb ? (n) => sb.readGlobal(n) : undefined, readDirect, flags, config: opts.counters?.config, log: out });
       counters.start();

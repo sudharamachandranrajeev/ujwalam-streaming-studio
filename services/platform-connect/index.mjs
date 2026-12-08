@@ -37,6 +37,7 @@ import { ANALYTICS_SCOPE, createYoutubeAuth, joinScopes, CLIENT_ID_TARGET, CLIEN
 import { createFlags } from '../flags/index.mjs';
 import { GROWTH_FLAG } from '../analytics/index.mjs';
 import { keyFreshness, noteKeySaved } from '../outputs/instagram.mjs';
+import { createFileLock, TWITCH_LOCK_FILE } from './token-lock.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const CONNECT_FLAG = 'platform-connect';
@@ -260,6 +261,10 @@ export function createConnect(opts = {}) {
     chains.set(name, run.catch(() => {}));
     return run;
   };
+  // The Twitch token is also refreshed by the event core's follower counter (another process, D508): every read /
+  // exchange / write of it runs under the in-process chain AND the lock file in the data folder.
+  const twitchFileLock = opts.twitchLock ?? createFileLock(path.join(opts.dataDir, TWITCH_LOCK_FILE));
+  const twitchExclusive = (fn) => exclusive('twitch', () => twitchFileLock(fn));
   // Start gate (opts.gate, the studio-ui server): enter() throws ConnectError('output-starting') while a stream start
   // is on its way, and while the returned leave() is pending every new start is refused there. Without a gate, only
   // the re-check after the write below protects a start that slips in.
@@ -435,7 +440,7 @@ export function createConnect(opts = {}) {
   async function signOut(platform) {
     if (platform === 'youtube') { const local = await ytAuth.signOut(); noteToken('youtube', null); return { local: local === true, remote: 'skipped' }; }
     twitchGen += 1;
-    return exclusive('twitch', async () => {
+    return twitchExclusive(async () => {
       const t = store(TARGETS.twitchRefresh);
       const rt = await t.get().catch(() => null);
       const cid = await store(TARGETS.twitchClientId).get().catch(() => null);
@@ -615,7 +620,7 @@ export function createConnect(opts = {}) {
   function twitchRefresh(clientId) {
     if (twitchRefreshing) return twitchRefreshing;
     const gen = twitchGen;
-    twitchRefreshing = exclusive('twitch', async () => {
+    twitchRefreshing = twitchExclusive(async () => {
       if (gen !== twitchGen) return null;
       const rt = await store(TARGETS.twitchRefresh).get();
       if (!rt) return null;
@@ -630,7 +635,7 @@ export function createConnect(opts = {}) {
     return twitchRefreshing;
   }
   // A new sign-in's refresh token, stored under the account lock, only while the job runs and no sign-out came since.
-  const storeTwitchToken = (j, gen, rt) => exclusive('twitch', async () => {
+  const storeTwitchToken = (j, gen, rt) => twitchExclusive(async () => {
     alive(j);
     if (gen !== twitchGen) throw new ConnectError('cancelled');
     await store(TARGETS.twitchRefresh).set(rt);

@@ -4,7 +4,7 @@
   "category": "layers-graphics",
   "family": "elements",
   "name": "Element: counter row",
-  "description": "One row (or column) of audience counts, one item per platform: \"<label> <count> <noun>\". Counts come from the overlay server counters (D250, Streamer.bot globals, flag live-counters); a missing count shows the plain note \"count not available\" or hides the item (param missing). No viewer counts (D463). Drawn by the shared element page services/overlay-server/pages/ujwalam-elements (one browser layer per canvas). A changed count pulses once (scale only, no flash).",
+  "description": "One row (or column) of audience counts, one item per platform: \"<label> <count> <noun>\". Counts come from the overlay server counters (D250, flag live-counters): read directly from YouTube, Twitch, Instagram and Facebook when signed in, else from Streamer.bot globals (Twitch, Kick); a missing count shows the plain note \"count not available\" or hides the item (param missing). No viewer counts (D463). Drawn by the shared element page services/overlay-server/pages/ujwalam-elements (one browser layer per canvas). A changed count pulses once (scale only, no flash).",
   "params": {
     "schema": {
       "type": "object",
@@ -33,7 +33,9 @@
                 "enum": [
                   "twitch",
                   "youtube",
-                  "kick"
+                  "kick",
+                  "instagram",
+                  "facebook"
                 ]
               },
               "counter": {
@@ -178,7 +180,9 @@
     "--font-body",
     "--platform-twitch",
     "--platform-youtube",
-    "--platform-kick"
+    "--platform-kick",
+    "--platform-instagram",
+    "--platform-facebook"
   ],
   "durationMs": 0,
   "maxConcurrent": 16,

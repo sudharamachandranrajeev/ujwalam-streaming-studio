@@ -10,7 +10,10 @@
 //     overlaps something already placed moves to the nearest free spot (below or above a placed box first, then beside
 //     it, then a coarse scan of the canvas), always fully on the canvas. Anchor and scale never change, only x and y.
 //     An element with no free spot left stays where it is.
+// Copies (services/elements/copies.mjs: the same count or content as a newer element) are left out of both: Tidy spreads
+// only elements that really differ, a copy stays where it is and the panel's Remove copies takes it away.
 import { DEFAULT_CANVAS_SIZE, elementPixelBoxes, placementFromPixelBox } from './index.mjs';
+import { withoutCopies } from './copies.mjs';
 
 const GAP = 8; // canvas px between spread elements
 
@@ -32,7 +35,7 @@ export function boxesOverlap(a, b, margin = 0) {
 }
 
 export function overlapCount(instances, canvas, canvasSizes = DEFAULT_CANVAS_SIZE, catalogue = null) {
-  const boxes = elementPixelBoxes(instances, canvas, canvasSizes, catalogue);
+  const boxes = elementPixelBoxes(withoutCopies(instances, catalogue), canvas, canvasSizes, catalogue);
   let n = 0;
   for (let i = 0; i < boxes.length; i++) {
     if (boxes.some((b, j) => j !== i && boxesOverlap(boxes[i], b))) n += 1;
@@ -68,7 +71,7 @@ function freeSpot(box, placed, cw, ch) {
 export function tidyPlan(instances, canvas, canvasSizes = DEFAULT_CANVAS_SIZE, catalogue = null) {
   const { cv, cw, ch } = dims(canvas, canvasSizes);
   const byId = new Map((instances?.elements ?? []).map((e) => [e.id, e]));
-  const boxes = elementPixelBoxes(instances, cv, canvasSizes, catalogue);
+  const boxes = elementPixelBoxes(withoutCopies(instances, catalogue), cv, canvasSizes, catalogue);
   const placed = [];
   const out = [];
   for (const b of boxes) {

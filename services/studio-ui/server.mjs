@@ -739,6 +739,11 @@ export function createStudioServer(opts) {
       if (history.record({ method: 'elements.setPlacements', label, items })) broadcast('edits', history.state());
       broadcast('elements', { source: 'tidy' });
     },
+    // the Remove copies click: every element it removed is ONE undo step (Ctrl+Z puts them back whole)
+    onElementsRemoved: ({ label, removed }) => {
+      if (history.record({ method: 'elements.removeCopies', label, removed })) broadcast('edits', history.state());
+      broadcast('elements', { source: 'remove-copies' });
+    },
     overlayPorts: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
     ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }),
     ...(opts.elements ?? {}),
@@ -2254,6 +2259,19 @@ export function createStudioServer(opts) {
       const undo = route.endsWith('/undo');
       const e = undo ? history.peekUndo() : history.peekRedo();
       if (!e) return json(res, 409, { error: undo ? 'nothing-to-undo' : 'nothing-to-redo', edits: history.state() });
+      if (e.method === 'elements.removeCopies') {
+        const applied = !elementsRoutes ? { error: 'elements unavailable' }
+          : undo ? await elementsRoutes.restoreElements(e.removed) : await elementsRoutes.removeElements(e.removed.map((x) => x.element.id));
+        if (!applied?.ok) {
+          history.clear();
+          broadcast('edits', history.state());
+          return json(res, 409, { error: 'edit-gone', detail: String(applied?.error ?? 'error').slice(0, 80), edits: history.state() });
+        }
+        if (undo) history.commitUndo(); else history.commitRedo();
+        broadcast('edits', history.state());
+        broadcast('elements', { source: undo ? 'undo' : 'redo', edit: null });
+        return json(res, 200, { ok: true, method: e.method, elements: e.removed.length, edits: history.state() });
+      }
       if (e.method === 'elements.setPlacements') {
         const items = e.items.map((x) => ({ elementId: x.elementId, placements: (undo ? x.before : x.after)?.placements }));
         const applied = elementsRoutes ? await elementsRoutes.applyStoredPlacements(items) : { error: 'elements unavailable' };

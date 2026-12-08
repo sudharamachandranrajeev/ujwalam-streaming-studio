@@ -26,6 +26,7 @@ import path from 'node:path';
 import { createBus } from '../bus.mjs';
 import { ensureSecureDir, resolveDataDir } from '../config.mjs';
 import { createAudienceCounters } from '../counters.mjs';
+import { buildDirectReaders } from '../counters-direct.mjs';
 import { buildVoiceCallout } from '../voice-callout.mjs';
 import { createStallTracer } from '../diag/stall-tracer.mjs';
 import { createEventCore } from '../index.mjs';
@@ -269,7 +270,9 @@ export async function startSwappableService(opts = {}) {
     speechRef.spoken = chatExtras.spoken;
     if (sb && opts.counters !== false) {
       try {
-        counters = createAudienceCounters({ core: c, readGlobal: (n) => sb.readGlobal(n), flags: opts.counters?.flags ?? createFlags({ dataDir }), config: opts.counters?.config, log: out });
+        // D508: direct platform reads on real runs (chat extras on), as in service.mjs (without the YouTube one here)
+        const readDirect = opts.counters?.readDirect ?? (opts.chatExtras ? buildDirectReaders({ dataDir, log: out }) : undefined);
+        counters = createAudienceCounters({ core: c, readGlobal: (n) => sb.readGlobal(n), readDirect, flags: opts.counters?.flags ?? createFlags({ dataDir }), config: opts.counters?.config, log: out });
         counters.start();
       } catch (e) { out(`[serve] warn: audience counters not started (${String(e?.message ?? 'error').slice(0, 80)})`); counters = null; }
     }

@@ -260,8 +260,10 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
 
   test('Tidy: shown with its reason; one click spreads stacked counters; Ctrl+Z puts them all back; nothing overlapping: off with the reason', async () => {
     const spot = { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 };
+    // three counters that differ (another platform each): copies are Remove copies' job, not Tidy's (D508)
+    const pf = [['twitch', 'followers'], ['youtube', 'subscribers'], ['kick', 'followers']];
     const instances = { version: 1, elements: [1, 2, 3].map((i) => ({ id: `el-0000fff${i}`, function: 'element-counter-row', preset: 'element-counter-single-ring',
-      enabled: true, canvases: ['V'], placements: { V: spot } })) };
+      enabled: true, canvases: ['V'], placements: { V: spot }, overrides: { items: [{ platform: pf[i - 1][0], counter: pf[i - 1][1] }] } })) };
     const r = await probe({ instances, actions: ['elements-tidy'] });
     assert.deepEqual(done(r.p), [true], JSON.stringify(r.p.actions));
     const ys = r.inst.elements.map((e) => e.placements.V.y);
@@ -278,6 +280,32 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
     const shown = await probe({ instances, actions: [] });
     assert.equal(shown.ep.tidyEnabled, true);
     assert.deepEqual(shown.ep.overlaps, { H: 0, V: 3 });
-    assert.match(shown.ep.tidyReason, /^Spread out counters and other elements that sit on top of each other \(3 overlap now\)/);
+    assert.equal(shown.ep.tidyReason, 'Spread out elements that differ but sit on top of each other (3 overlap now). Ctrl+Z puts them back.');
+    assert.equal(shown.ep.copiesOffered, false, 'no copies: no Remove copies button');
+    assert.equal(shown.ep.copiesText, 'No copies: every element shows something different.');
+  });
+
+  test('Remove copies (D508): the line says how many; one click removes them, the newest stays; Ctrl+Z puts them back; Tidy leaves copies alone', async () => {
+    const spot = { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 };
+    const instances = { version: 1, elements: [1, 2, 3].map((i) => ({ id: `el-0000ggg${i}`, function: 'element-counter-row', preset: 'element-counter-single-ring',
+      enabled: true, canvases: ['V'], placements: { V: spot } })) };
+    const shown = await probe({ instances, actions: [] });
+    assert.deepEqual(shown.ep.copies, { count: 2, counters: 2, ids: ['el-0000ggg1', 'el-0000ggg2'] });
+    assert.equal(shown.ep.copiesText, '2 counters are copies of another. Remove copies keeps the newest one; Ctrl+Z puts them back.');
+    assert.equal(shown.ep.copiesOffered, true);
+    assert.equal(shown.ep.copiesEnabled, true);
+    assert.equal(shown.ep.tidyEnabled, false, 'stacked copies are not a Tidy job');
+    assert.equal(shown.ep.tidyReason, 'Nothing that differs overlaps, so there is nothing to tidy. Copies are not moved: remove them below.');
+
+    const r = await probe({ instances, actions: ['elements-remove-copies'] });
+    assert.deepEqual(done(r.p), [true], JSON.stringify(r.p.actions));
+    assert.deepEqual(r.inst.elements.map((e) => e.id), ['el-0000ggg3']);
+    assert.equal(r.ep.note, 'Removed 2 copies. Press Ctrl+Z to put them back.');
+    assert.equal(r.ep.copiesOffered, false);
+    assert.equal(r.p.state.edit.undo, 1, 'one undo step');
+
+    const u = await probe({ instances, actions: ['elements-remove-copies', 'key:Ctrl+Z'] });
+    assert.deepEqual(done(u.p), [true, true], JSON.stringify(u.p.actions));
+    assert.deepEqual(u.inst, instances, 'one Ctrl+Z put every copy back whole');
   });
 });

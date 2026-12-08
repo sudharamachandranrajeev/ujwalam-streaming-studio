@@ -408,8 +408,10 @@ test('Elements Tidy (2026-12-08): one click spreads stacked elements; ONE Ctrl+Z
   try {
     await until(() => c.host.st.calls.some(([m]) => m === 'host.status'), 'initial status poll ran');
     const spot = { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 };
+    // five counters that differ (each another platform): copies are not Tidy's job (Remove copies, D508)
+    const pf = [['twitch', 'followers'], ['youtube', 'subscribers'], ['kick', 'followers'], ['instagram', 'followers'], ['facebook', 'followers']];
     const doc = { version: 1, elements: [1, 2, 3, 4, 5].map((i) => ({ id: `el-0000eee${i}`, function: 'element-counter-row', preset: 'element-counter-single-ring',
-      enabled: true, canvases: ['V'], placements: { V: spot } })) };
+      enabled: true, canvases: ['V'], placements: { V: spot }, overrides: { items: [{ platform: pf[i - 1][0], counter: pf[i - 1][1] }] } })) };
     const instFile = path.join(c.dir, 'elements', 'instances.json');
     mkdirSync(path.dirname(instFile), { recursive: true });
     writeFileSync(instFile, JSON.stringify(doc));
@@ -435,5 +437,44 @@ test('Elements Tidy (2026-12-08): one click spreads stacked elements; ONE Ctrl+Z
     const r = await post('/ui/api/edits/redo');
     assert.equal(r.status, 200, r.text);
     assert.deepEqual(ys(), spread, 'redo spreads them again');
+  } finally { await c.srv.close(); }
+});
+test('Elements Remove copies (D508): one click removes the copies, keeps the newest; ONE Ctrl+Z puts them back whole; redo removes them again', async () => {
+  const c = await setup({ withDataDir: true, statusPollMs: 5000 });
+  try {
+    await until(() => c.host.st.calls.some(([m]) => m === 'host.status'), 'initial status poll ran');
+    const spot = { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 };
+    // three YouTube rings (copies of each other) and one Twitch counter
+    const doc = { version: 1, elements: [
+      ...[1, 2, 3].map((i) => ({ id: `el-0000fff${i}`, function: 'element-counter-row', preset: 'element-counter-single-ring', enabled: true, canvases: ['V'], placements: { V: spot } })),
+      { id: 'el-0000fff4', function: 'element-counter-row', preset: 'element-counter-single-plain', enabled: true, canvases: ['V'], placements: { V: spot } },
+    ] };
+    const instFile = path.join(c.dir, 'elements', 'instances.json');
+    mkdirSync(path.dirname(instFile), { recursive: true });
+    writeFileSync(instFile, JSON.stringify(doc));
+    const s = await raw(c.port, { url: '/ui/api/session', headers: { cookie: c.cookie } });
+    const csrf = JSON.parse(s.text).csrf;
+    const post = (route, body = {}) => raw(c.port, { method: 'POST', url: route, body: JSON.stringify(body),
+      headers: { cookie: c.cookie, origin: `http://127.0.0.1:${c.port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+    const ids = () => JSON.parse(readFileSync(instFile, 'utf8')).elements.map((e) => e.id);
+
+    const g = JSON.parse((await raw(c.port, { url: '/ui/api/elements', headers: { cookie: c.cookie } })).text);
+    assert.deepEqual(g.copies, { count: 2, counters: 2, ids: ['el-0000fff1', 'el-0000fff2'] });
+    const r = await post('/ui/api/elements/remove-copies');
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(JSON.parse(r.text), { ok: true, removed: 2, counters: 2 });
+    assert.deepEqual(ids(), ['el-0000fff3', 'el-0000fff4'], 'the newest ring stays');
+    const ed = JSON.parse((await raw(c.port, { url: '/ui/api/edits', headers: { cookie: c.cookie } })).text);
+    assert.equal(ed.undo, 1, 'one undo step for the whole click');
+    assert.equal(ed.nextUndo, 'Remove 2 copies');
+
+    const u = await post('/ui/api/edits/undo');
+    assert.equal(u.status, 200, u.text);
+    assert.equal(JSON.parse(u.text).method, 'elements.removeCopies');
+    assert.deepEqual(JSON.parse(readFileSync(instFile, 'utf8')), doc, 'every element back whole, in its old place');
+    const re = await post('/ui/api/edits/redo');
+    assert.equal(re.status, 200, re.text);
+    assert.deepEqual(ids(), ['el-0000fff3', 'el-0000fff4']);
+    assert.equal((await post('/ui/api/elements/remove-copies')).status, 409, 'nothing left to remove');
   } finally { await c.srv.close(); }
 });

@@ -86,7 +86,7 @@ Agreed during planning (2026-10-26). Treat as settled unless the user reopens th
 
 - **Hardware:** RTX 4050 Laptop (6 GB VRAM) + Intel UHD. Pin the app to the NVIDIA GPU; check this in setup.
 - **GPU (D1):** NVENC + CUDA first; DirectML + x264 fallback.
-- **Kick (D2):** via the Streamer.bot bridge only.
+- **Kick (D2):** via the Streamer.bot bridge only (chat, alerts). Follower counts of every platform are read directly first, Streamer.bot globals as fallback; Kick has no official follower endpoint, so its count stays on the global (D508, user 2026-12-08).
 - **Scope (D3):** personal tool, product-ready architecture. No hardcoded paths; licence headers; no installer work before P17. D3 stays open. Exception (2026-11-03, D133): Alpha 0 ships as a portable zip + `Install-Ujwalam.ps1`.
 - **Never publish:** `legacy/` (private reference, never distributed) and Microsoft fonts (Corbel, Consolas) — not redistributable. Full list in `docs/licence-headers.md`.
 - **Runtimes:** Node ≥22.13 (`"engines": {"node": ">=22.13"}`, first unflagged `node:sqlite`; UNVERIFIED, tested on 26.12.1), developed on 26.12.1. Python 3.14.7; at P2 start check Windows wheels for onnxruntime, faster-whisper/whisper.cpp bindings, PaddleOCR — if missing, report and propose a project-local 3.12 venv. Runtime services are stdlib-first; `ajv` is a pinned dev dependency only.

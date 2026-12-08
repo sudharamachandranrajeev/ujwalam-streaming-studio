@@ -51,15 +51,18 @@
     out.rotateIndex = typeof e.rotateIndex === 'number' && isFinite(e.rotateIndex) && e.rotateIndex >= 0 ? Math.floor(e.rotateIndex) : 0;
   }
   var ANCHOR = { tl: [0, 0], tc: [-50, 0], tr: [-100, 0], cl: [0, -50], c: [-50, -50], cr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100] };
-  var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x'];
-  var ICON = { twitch: 'T', youtube: 'Y', kick: 'K', discord: 'D', instagram: 'I', tiktok: 'TT', x: 'X' };
-  var PLATFORM_LABEL = { twitch: 'Twitch', youtube: 'YouTube', kick: 'Kick', discord: 'Discord', instagram: 'Instagram', tiktok: 'TikTok', x: 'X' };
+  var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x', 'facebook'];
+  var ICON = { twitch: 'T', youtube: 'Y', kick: 'K', discord: 'D', instagram: 'I', tiktok: 'TT', x: 'X', facebook: 'F' };
+  var PLATFORM_LABEL = { twitch: 'Twitch', youtube: 'YouTube', kick: 'Kick', discord: 'Discord', instagram: 'Instagram', tiktok: 'TikTok', x: 'X', facebook: 'Facebook' };
   var PLATFORM_SVG = {
     youtube: 'M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5A2.7 2.7 0 0 0 2.4 7.2 28.5 28.5 0 0 0 2 12a28.5 28.5 0 0 0 .4 4.8 2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.3-1.6.4-3.2.4-4.8s-.1-3.2-.4-4.8zM10 15.2V8.8L15.6 12 10 15.2z',
     twitch: 'M4.3 2L3 5.4V19h4.5v3h2.4l3-3h3.6l4.5-4.5V2H4.3zm15 11.7l-2.6 2.6h-4.5l-2.6 2.6v-2.6H6V3.7h13.3v10zM15.4 7h1.7v4.7h-1.7V7zm-4.5 0h1.7v4.7h-1.7V7z',
     kick: 'M4 3h5.2v6.1L14.5 3H20l-6.4 7.3L20.4 21h-5.8l-5.4-7.1V21H4V3z',
     discord: 'M19.3 5.3A15.8 15.8 0 0 0 15.4 4l-.5 1a14.4 14.4 0 0 0-5.8 0L8.6 4a15.9 15.9 0 0 0-3.9 1.3C2.3 9 1.7 12.6 2 16.1a16 16 0 0 0 4.8 2.4l1-1.6c-.6-.2-1.1-.5-1.6-.8l.4-.3c3.1 1.4 6.5 1.4 9.6 0l.4.3c-.5.3-1 .6-1.6.8l1 1.6a16 16 0 0 0 4.8-2.4c.4-4.1-.7-7.7-2.5-10.8zM8.7 14c-.9 0-1.7-.9-1.7-2s.8-2 1.7-2 1.7.9 1.7 2-.8 2-1.7 2zm6.6 0c-.9 0-1.7-.9-1.7-2s.8-2 1.7-2 1.7.9 1.7 2-.8 2-1.7 2z',
-    x: 'M18.2 3h3l-6.6 7.5L22.3 21h-6.1l-4.8-6.2L6 21H3l7-8L2.6 3h6.2l4.3 5.7L18.2 3zm-1.1 16.2h1.7L7.8 4.7H6l11.1 14.5z'
+    x: 'M18.2 3h3l-6.6 7.5L22.3 21h-6.1l-4.8-6.2L6 21H3l7-8L2.6 3h6.2l4.3 5.7L18.2 3zm-1.1 16.2h1.7L7.8 4.7H6l11.1 14.5z',
+    // plain glyphs drawn here (rounded square + lens + dot; a round badge with an f), not copied brand files
+    instagram: 'M7.5 2h9A5.5 5.5 0 0 1 22 7.5v9a5.5 5.5 0 0 1-5.5 5.5h-9A5.5 5.5 0 0 1 2 16.5v-9A5.5 5.5 0 0 1 7.5 2zm0 2A3.5 3.5 0 0 0 4 7.5v9A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5v-9A3.5 3.5 0 0 0 16.5 4h-9zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm5.3-3.3a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z',
+    facebook: 'M12 2a10 10 0 0 0-1.6 19.9V14.9H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.4 2.9h-2.4v7A10 10 0 0 0 12 2z'
   };
   function platformIcon(doc, platform) {
     var ic = doc.createElement('span');

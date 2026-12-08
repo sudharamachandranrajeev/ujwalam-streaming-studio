@@ -32,14 +32,29 @@ function userDoc() {
     el('el-0000aaa8', 'element-counter-single-ring', ['H', 'V'], { H: { x: 0.5, y: 0.15, anchor: 'tc', scale: 1 }, V: { x: 0.5, y: 0.16, anchor: 'tc', scale: 1 } }),
   ] };
 }
+// The same stacks with elements that really differ (each shows another set of counts), so Tidy spreads them all. The
+// user's real doc above has copies (Remove copies, D508): Tidy leaves those alone (tests/elements-copies.test.mjs).
+const ITEMS = {
+  aaa1: [['youtube', 'subscribers']], aaa2: [['twitch', 'followers']], aaa3: [['kick', 'followers']], aaa4: null,
+  aaa5: [['twitch', 'followers'], ['youtube', 'subscribers']], aaa6: [['instagram', 'followers']], aaa7: [['facebook', 'followers']],
+  aaa8: [['youtube', 'subscribers'], ['kick', 'followers']],
+};
+function differDoc() {
+  const doc = userDoc();
+  for (const e of doc.elements) {
+    const items = ITEMS[e.id.slice(-4)];
+    if (items) e.overrides = { items: items.map(([platform, counter]) => ({ platform, counter })) };
+  }
+  return doc;
+}
 const applyPlan = (doc, cv, plan) => {
   const next = structuredClone(doc);
   for (const m of plan) next.elements.find((e) => e.id === m.id).placements[cv] = m.after;
   return next;
 };
 
-test('tidy: the user\'s stacked counters spread so no two overlap, on H and on V, all on the canvas', () => {
-  const doc = userDoc();
+test('tidy: stacked counters that differ spread so no two overlap, on H and on V, all on the canvas', () => {
+  const doc = differDoc();
   assert.ok(overlapCount(doc, 'V', SIZES, cat) >= 5, 'five counters share one V spot');
   assert.ok(overlapCount(doc, 'H', SIZES, cat) >= 3, 'H has a stack too');
   for (const cv of ['H', 'V']) {
@@ -76,7 +91,9 @@ test('tidy: elements that do not overlap never move; hidden elements and other c
 
 test('tidy: a stack near the bottom spreads upwards and stays on the canvas', () => {
   const low = { x: 0.5, y: 0.99, anchor: 'bc', scale: 1 };
-  const doc = { version: 1, elements: [1, 2, 3, 4].map((i) => el(`el-0000ccc${i}`, 'element-counter-single-ring', ['H'], { H: low })) };
+  const pf = ['twitch', 'youtube', 'kick', 'instagram'];
+  const doc = { version: 1, elements: [1, 2, 3, 4].map((i) => ({ ...el(`el-0000ccc${i}`, 'element-counter-single-ring', ['H'], { H: low }),
+    overrides: { items: [{ platform: pf[i - 1], counter: pf[i - 1] === 'youtube' ? 'subscribers' : 'followers' }] } })) };
   const plan = tidyPlan(doc, 'H', SIZES, cat);
   assert.equal(plan.length, 3);
   const after = applyPlan(doc, 'H', plan);
@@ -103,7 +120,7 @@ function dataDirWith(doc) {
 }
 
 test('routes: GET gives overlaps per canvas; POST tidy moves them in one batch (one undo entry), then refuses with nothing-to-tidy', async () => {
-  const dir = dataDirWith(userDoc());
+  const dir = dataDirWith(differDoc());
   try {
     const batches = [];
     const hostCalls = [];

@@ -34,6 +34,14 @@ UPanel {
     property bool tidying: false        // true while POST ui/api/elements/tidy is in flight
     property var overlaps: ({ H: 0, V: 0 }) // elements that overlap another one, per canvas (GET ui/api/elements): Tidy's state
     readonly property int overlapTotal: (overlaps && overlaps.H ? overlaps.H : 0) + (overlaps && overlaps.V ? overlaps.V : 0)
+    property var copies: ({ count: 0, counters: 0, ids: [] }) // elements that are copies of another (GET ui/api/elements)
+    property bool removingCopies: false // true while POST ui/api/elements/remove-copies is in flight
+    readonly property int copyCount: copies && copies.count ? copies.count : 0
+    readonly property string copiesText: copyCount === 0 ? "No copies: every element shows something different."
+        : (copies.counters === copyCount
+            ? (copyCount === 1 ? "1 counter is a copy of another." : copyCount + " counters are copies of another.")
+            : (copyCount === 1 ? "1 element is a copy of another." : copyCount + " elements are copies of another."))
+          + " Remove copies keeps the newest one; Ctrl+Z puts them back."
     property int gen: 0
     property int reads: 0
 
@@ -43,12 +51,14 @@ UPanel {
     property bool addPfYoutube: true
     property bool addPfTwitch: true
     property bool addPfKick: true
+    property bool addPfInstagram: false
+    property bool addPfFacebook: false
     property string addCounterLabel: ""
     property string addCounterNoun: ""
     property string addCounterColour: "platform"
     property int addCounterSize: 36
     property string addCounterMissing: "dash"
-    readonly property int addPfCount: (addPfYoutube ? 1 : 0) + (addPfTwitch ? 1 : 0) + (addPfKick ? 1 : 0)
+    readonly property int addPfCount: (addPfYoutube ? 1 : 0) + (addPfTwitch ? 1 : 0) + (addPfKick ? 1 : 0) + (addPfInstagram ? 1 : 0) + (addPfFacebook ? 1 : 0)
     readonly property bool canAdd: !adding && addPreset !== "" && (addFn !== "element-counter-row" || addPfCount > 0)
 
     readonly property bool liveCountersOn: panel.store.flags["live-counters"] === true
@@ -119,11 +129,15 @@ UPanel {
             addPfYoutube = items.some((it) => it.platform === "youtube");
             addPfTwitch = items.some((it) => it.platform === "twitch");
             addPfKick = items.some((it) => it.platform === "kick");
-            if (!addPfYoutube && !addPfTwitch && !addPfKick) addPfYoutube = true;
+            addPfInstagram = items.some((it) => it.platform === "instagram");
+            addPfFacebook = items.some((it) => it.platform === "facebook");
+            if (addPfCount === 0) addPfYoutube = true;
         } else {
             addPfYoutube = true;
             addPfTwitch = true;
             addPfKick = true;
+            addPfInstagram = false;
+            addPfFacebook = false;
         }
         addCounterLabel = items.length === 1 && items[0].label ? String(items[0].label) : "";
         addCounterNoun = items.length === 1 && items[0].noun ? String(items[0].noun) : "";
@@ -151,6 +165,8 @@ UPanel {
         if (addPfYoutube) pushItem("youtube", "subscribers", "YouTube", "Subs");
         if (addPfTwitch) pushItem("twitch", "followers", "Twitch", "Followers");
         if (addPfKick) pushItem("kick", "followers", "Kick", "Followers");
+        if (addPfInstagram) pushItem("instagram", "followers", "Instagram", "Followers");
+        if (addPfFacebook) pushItem("facebook", "followers", "Facebook", "Followers");
         return {
             items: items,
             missing: addCounterMissing === "dash" ? "dash" : "hide",
@@ -162,7 +178,7 @@ UPanel {
         const o = el.overrides || {};
         const p = presetOf(el.function, el.preset);
         const items = Array.isArray(o.items) ? o.items : (p && p.params && Array.isArray(p.params.items) ? p.params.items : []);
-        const names = { twitch: "Twitch", youtube: "YouTube", kick: "Kick" };
+        const names = { twitch: "Twitch", youtube: "YouTube", kick: "Kick", instagram: "Instagram", facebook: "Facebook" };
         const seen = [];
         for (const it of items) {
             const label = names[it.platform] || it.platform || "";
@@ -194,6 +210,7 @@ UPanel {
             assetImages = Array.isArray(b.assetImages) ? b.assetImages : [];
             previewUrls = b.previewUrls || null;
             overlaps = b.overlaps && typeof b.overlaps === "object" ? b.overlaps : { H: 0, V: 0 };
+            copies = b.copies && typeof b.copies === "object" ? b.copies : { count: 0, counters: 0, ids: [] };
             if (addFn === "" && readyTypes.length) {
                 addFn = readyTypes[0].id;
                 addPreset = readyTypes[0].presets.length ? readyTypes[0].presets[0].id : "";
@@ -258,6 +275,25 @@ UPanel {
             else {
                 const n = r.moved || 0;
                 note = "Spread out " + n + " element" + (n === 1 ? "" : "s") + " so none overlap. Press Ctrl+Z to put them back.";
+                panel.store.edit.loadEdits();
+            }
+            panel.store.say(note);
+            load();
+        });
+        return true;
+    }
+    // Remove copies (2026-12-08): one click removes every element that is a copy of another (the newest stays), one
+    // Ctrl+Z puts them all back.
+    function removeCopies() {
+        if (removingCopies || copyCount === 0) return false;
+        removingCopies = true;
+        Api.post("ui/api/elements/remove-copies", {}, (ok, r, err) => {
+            removingCopies = false;
+            if (!ok) note = r && r.error === "no-copies" ? "No copies to remove." : errText(err, r);
+            else {
+                const n = r.removed || 0;
+                note = "Removed " + n + " cop" + (n === 1 ? "y" : "ies") + ". Press Ctrl+Z to put " + (n === 1 ? "it" : "them") + " back.";
+                if (editing !== "" && copies.ids.indexOf(editing) >= 0) editing = "";
                 panel.store.edit.loadEdits();
             }
             panel.store.say(note);
@@ -370,7 +406,7 @@ UPanel {
         if (ed.indexOf("label") >= 0) o.label = d.label;
         if (ed.indexOf("goal") >= 0 && /^[0-9]{1,8}$/.test(d.goal) && Number(d.goal) >= 1) o.goal = Number(d.goal);
         if (ed.indexOf("target") >= 0 && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(d.target)) o.target = d.target;
-        if (ed.indexOf("platform") >= 0 && ["twitch", "youtube", "kick"].indexOf(d.platform) >= 0) o.platform = d.platform;
+        if (ed.indexOf("platform") >= 0 && platformChoices.some((c) => c.value === d.platform)) o.platform = d.platform;
         if (ed.indexOf("counter") >= 0 && ["followers", "subscribers"].indexOf(d.counter) >= 0) o.counter = d.counter;
         // a value equal to the style's own is not an override
         const p = presetOf(el.function, d.preset);
@@ -403,15 +439,16 @@ UPanel {
     // ---- probe (tests) ----
     function probe() {
         const els = [];
-        for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, placements: e.placements || {}, cadence: cadenceText(e), fields: (fnOf(e.function) || { editable: [] }).editable });
+        for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, placements: e.placements || {}, cadence: cadenceText(e), copy: Array.isArray(copies.ids) && copies.ids.indexOf(e.id) >= 0, fields: (fnOf(e.function) || { editable: [] }).editable });
         return { shown: visible, adding: adding, clearing: clearing, tidying: tidying, overlaps: overlaps, tidyEnabled: tidyBtn.enabled, tidyReason: tidyReason.text,
-                 addCustom: { youtube: addPfYoutube, twitch: addPfTwitch, kick: addPfKick, label: addCounterLabel, noun: addCounterNoun, colour: addCounterColour, size: addCounterSize, missing: addCounterMissing }, editing: editing, countersNotice: !liveCountersOn && needsCounters, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
+                 copies: copies, copiesText: copiesLine.text, copiesOffered: removeCopiesBtn.visible, copiesEnabled: removeCopiesBtn.enabled,
+                 addCustom: { youtube: addPfYoutube, twitch: addPfTwitch, kick: addPfKick, instagram: addPfInstagram, facebook: addPfFacebook, label: addCounterLabel, noun: addCounterNoun, colour: addCounterColour, size: addCounterSize, missing: addCounterMissing }, editing: editing, countersNotice: !liveCountersOn && needsCounters, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
                  removeLayerOffered: removeLayerBtn.visible, removeAllOffered: removeAllBtn.visible, moveOffered: moveBtn.visible, moveText: movePlan ? movePlan.sentence : "", previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
     }
     // elements-type:<fn>, elements-style:<preset>, elements-add:H|V|both, elements-remove:<i>, elements-clear, elements-enable:<i>:on|off,
     // elements-canvas:<i>:H|V|both, elements-edit:<i>:<key>=<value>, elements-save:<i>, elements-discard:<i>,
     // elements-removelayer, elements-preview:H|V, elements-import:<rel>, elements-open:<i>, elements-enable-counters, elements-tidy,
-    // elements-addopt:<youtube|twitch|kick>=on|off, elements-addopt:<label|noun>=<text>, elements-addopt:colour=<mode>,
+    // elements-remove-copies, elements-addopt:<youtube|twitch|kick|instagram|facebook>=on|off, elements-addopt:<label|noun>=<text>, elements-addopt:colour=<mode>,
     // elements-addopt:size=<px>, elements-addopt:missing=<dash|hide> (the counter customiser, as its toggles, fields and combos do)
     function probeAction(a) {
         if (!visible) return false;
@@ -428,6 +465,7 @@ UPanel {
         case "elements-open": { const e = el(p[1]); if (!e) return false; editing = editing === e.id ? "" : e.id; return true }
         case "elements-enable-counters": return enableLiveCounters();
         case "elements-tidy": { if (!tidyBtn.enabled) return false; tidyBtn.clicked(); return true }
+        case "elements-remove-copies": { if (!removeCopiesBtn.visible || !removeCopiesBtn.enabled) return false; removeCopiesBtn.clicked(); return true }
         case "elements-addopt": {
             if (addFn !== "element-counter-row") return false;
             const kv = p.slice(1).join(":"); const i = kv.indexOf("="); if (i < 1) return false;
@@ -435,6 +473,8 @@ UPanel {
             if (k === "youtube") { addPfYoutube = v === "on"; return true }
             if (k === "twitch") { addPfTwitch = v === "on"; return true }
             if (k === "kick") { addPfKick = v === "on"; return true }
+            if (k === "instagram") { addPfInstagram = v === "on"; return true }
+            if (k === "facebook") { addPfFacebook = v === "on"; return true }
             if (k === "label") { addCounterLabel = v; return true }
             if (k === "noun") { addCounterNoun = v; return true }
             if (k === "colour") { if (colourModeChoices.every((c) => c.value !== v)) return false; addCounterColour = v; addColourCombo.pick(v); return true }
@@ -579,6 +619,8 @@ UPanel {
                 UToggle { objectName: "elementsAddPfYoutube"; checkable: false; text: "YouTube"; checked: panel.addPfYoutube; onClicked: panel.addPfYoutube = !panel.addPfYoutube }
                 UToggle { objectName: "elementsAddPfTwitch"; checkable: false; text: "Twitch"; checked: panel.addPfTwitch; onClicked: panel.addPfTwitch = !panel.addPfTwitch }
                 UToggle { objectName: "elementsAddPfKick"; checkable: false; text: "Kick"; checked: panel.addPfKick; onClicked: panel.addPfKick = !panel.addPfKick }
+                UToggle { objectName: "elementsAddPfInstagram"; checkable: false; text: "Instagram"; checked: panel.addPfInstagram; onClicked: panel.addPfInstagram = !panel.addPfInstagram }
+                UToggle { objectName: "elementsAddPfFacebook"; checkable: false; text: "Facebook"; checked: panel.addPfFacebook; onClicked: panel.addPfFacebook = !panel.addPfFacebook }
             }
             Text {
                 visible: panel.addPfCount === 0
@@ -737,10 +779,38 @@ UPanel {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - tidyBtn.width - Theme.sp.s
                 text: panel.overlapTotal > 0
-                    ? "Spread out counters and other elements that sit on top of each other (" + panel.overlapTotal + " overlap now). Ctrl+Z puts them back."
-                    : "Nothing overlaps now, so there is nothing to tidy."
+                    ? "Spread out elements that differ but sit on top of each other (" + panel.overlapTotal + " overlap now)."
+                        + (panel.copyCount > 0 ? " Copies are not moved: remove them below." : "") + " Ctrl+Z puts them back."
+                    : (panel.copyCount > 0 ? "Nothing that differs overlaps, so there is nothing to tidy. Copies are not moved: remove them below."
+                        : "Nothing overlaps now, so there is nothing to tidy.")
                 wrapMode: Text.Wrap
                 color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.caption
+            }
+        }
+        // ---- Remove copies: elements that show the same count or content as a newer one (one click, one Ctrl+Z) ----
+        Row {
+            width: body.width
+            visible: panel.elements.length > 1
+            spacing: Theme.sp.s
+            UButton {
+                id: removeCopiesBtn
+                objectName: "elementsRemoveCopies"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: panel.copyCount > 0
+                enabled: !panel.removingCopies
+                text: "Remove copies"
+                onClicked: panel.removeCopies()
+            }
+            Text {
+                id: copiesLine
+                objectName: "elementsCopiesText"
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - (removeCopiesBtn.visible ? removeCopiesBtn.width + Theme.sp.s : 0)
+                text: panel.copiesText
+                wrapMode: Text.Wrap
+                color: panel.copyCount > 0 ? Theme.c.text : Theme.c.muted
                 font.family: Theme.family
                 font.pixelSize: Theme.ty.caption
             }
@@ -756,6 +826,7 @@ UPanel {
                 readonly property var fn: panel.fnOf(el.function)
                 readonly property var d: panel.drafts[el.id] !== undefined ? panel.drafts[el.id] : panel.draftOf(el)
                 readonly property bool open: panel.editing === el.id
+                readonly property bool isCopy: panel.copies && Array.isArray(panel.copies.ids) && panel.copies.ids.indexOf(el.id) >= 0
                 objectName: "elementRow:" + index
                 width: body.width
                 spacing: Theme.sp.xs
@@ -769,7 +840,8 @@ UPanel {
                             : panel.typeName(row.el.function) + " - " + panel.presetName(row.el.function, row.el.preset);
                         return head
                             + (row.el.group ? " (takes turns in " + row.el.group + ")" : "")
-                            + (cad !== "" ? " \u2022 " + cad : "");
+                            + (cad !== "" ? " \u2022 " + cad : "")
+                            + (row.isCopy ? " \u2022 Copy of another" : "");
                     }
                     wrapMode: Text.Wrap
                     color: Theme.c.text

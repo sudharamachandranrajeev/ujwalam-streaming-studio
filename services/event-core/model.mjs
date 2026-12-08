@@ -22,7 +22,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 
 export const EVENT_VERSION = 1;
-export const PLATFORMS = ['twitch', 'youtube', 'kick', 'facebook', 'local']; // facebook: Page Live comments (D450)
+export const PLATFORMS = ['twitch', 'youtube', 'kick', 'facebook', 'instagram', 'local']; // facebook: Page Live comments (D450); instagram: follower count only (system.counter, 2026-12-08)
 export const SOURCES = ['streamerbot', 'mock', 'api', 'rule', 'system', 'meta']; // meta: Graph API comment poll (D450)
 // Canonical order; also the order roles are stored in.
 export const ROLES = ['broadcaster', 'moderator', 'vip', 'subscriber', 'member', 'follower', 'viewer'];
@@ -92,7 +92,7 @@ export const KIND_FIELDS = {
   'system.livestate': { live: { t: 'bool', req: true } },
   'system.panic': { reason: { t: 'str', max: CAPS.reason } },
   // Audience counter (D250): the latest follower/subscriber count of one platform (event platform), read from a
-  // Streamer.bot global or raised by a live follow alert. No user: it is a total, not a person.
+  // platform API (counters-direct.mjs), a Streamer.bot global, or raised by a live follow alert. No user: it is a total, not a person.
   'system.counter': {
     counter: { t: 'enum', values: ['followers', 'subscribers'], req: true },
     value: { t: 'int', min: 0, max: 1000000000, req: true },

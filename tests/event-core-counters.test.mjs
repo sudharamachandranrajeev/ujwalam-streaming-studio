@@ -34,7 +34,8 @@ function rig(globals, flags = flagsOn) {
 
 test('config: the committed file loads; the flag exists and is off by default; bad configs are refused', () => {
   const cfg = loadCounterConfig();
-  assert.deepEqual(cfg.entries.map((e) => `${e.platform}.${e.counter}`), ['twitch.followers', 'youtube.subscribers', 'kick.followers']);
+  assert.deepEqual(cfg.entries.map((e) => `${e.platform}.${e.counter}`), ['twitch.followers', 'youtube.subscribers', 'kick.followers', 'instagram.followers', 'facebook.followers']);
+  assert.deepEqual(cfg.entries.filter((e) => e.name === null).map((e) => e.platform), ['instagram', 'facebook'], 'direct only');
   const def = loadDefinitions().find((f) => f.id === COUNTERS_FLAG);
   assert.equal(def.default, false);
   assert.throws(() => checkCounterConfig({ ...CFG, pollMs: 100 }), /pollMs/);

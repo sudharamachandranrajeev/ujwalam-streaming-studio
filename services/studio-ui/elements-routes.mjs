@@ -11,6 +11,11 @@
 //                                  a canvas (services/elements/tidy.mjs), H and V at once; ONE undo step (opts.onPlacementBatch).
 //                                  409 nothing-to-tidy when no two elements overlap. Allowed while live, like the panel's
 //                                  placement Save (elements are the element page's data, not scenes).
+//   POST /ui/api/elements/remove-copies {} -> { ok, removed, counters }: the Remove copies click takes away every element
+//                                  that is a copy of another (services/elements/copies.mjs: same count or content as a
+//                                  newer element that is on the same canvases); the newest of each set stays. ONE undo
+//                                  step (opts.onElementsRemoved: Ctrl+Z puts them back whole, at their old place). 409
+//                                  no-copies when there are none. Allowed while live, like Tidy.
 // Every POST answers 404 { error: 'elements-off' } while flag `elements` is off. Writes to instances.json run one at a
 // time (an in-process queue), so two clicks never lose an element.
 //   POST /ui/api/elements/enable   { id, on } -> { ok, element }
@@ -18,7 +23,8 @@
 //                                  Save; a canvas newly added gets its element layer as on add)
 //   POST /ui/api/elements/remove-layers { canvases } -> { ok, layers }: the click on Remove layer; only canvases with no
 //                                  element left are touched
-//   GET also gives overlaps { H, V } (elements that overlap another on that canvas: Tidy's enabled state), assetImages (image files the assets listing offers, to import) and previewUrls { H, V } (the element
+//   GET also gives copies { count, counters, ids } (elements that are copies of another: the Remove copies line and
+//   button), overlaps { H, V } (elements that overlap another on that canvas: Tidy's enabled state), assetImages (image files the assets listing offers, to import) and previewUrls { H, V } (the element
 //   page with preview=1 on the overlay server, or null when it is not running).
 //   GET  /ui/api/elements/move-plan -> { sentence, scenes, skipped, elements: n, browser: { before, after } } (E6, read only)
 //   POST /ui/api/elements/move-legacy {} -> { ok, sentence, removed, added, elements, backup? }: the click on Move: old social
@@ -34,11 +40,12 @@ import path from 'node:path';
 import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, elementPixelBoxes, elementsQuery, emptyCanvases, ensurePageLayers, importImage, listImages, loadCatalogue, placementFromPixelBox, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
 import { planLegacyMove, moveLegacyLayers } from '../elements/migrate.mjs';
 import { overlapCount, tidyPlan } from '../elements/tidy.mjs';
+import { findCopies } from '../elements/copies.mjs';
 import { listAssets } from './assets.mjs';
 
 const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/clear', '/ui/api/elements/enable', '/ui/api/elements/import-image',
   '/ui/api/elements/update', '/ui/api/elements/remove-layers', '/ui/api/elements/move-plan', '/ui/api/elements/move-legacy',
-  '/ui/api/elements/preview-mode', '/ui/api/elements/tidy']);
+  '/ui/api/elements/preview-mode', '/ui/api/elements/tidy', '/ui/api/elements/remove-copies']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const ID = /^el-[a-z0-9]{4,16}$/;
 
@@ -136,6 +143,30 @@ export function createElementsRoutes(opts) {
     });
   }
 
+  /** Undo of one Remove copies click: the removed elements back whole at their old places. removed: [{ element, index }]. */
+  async function restoreElements(removed) {
+    const r = await serial(() => store.restore(removed));
+    if (r.ok) await syncActiveCanvases();
+    return r;
+  }
+  /** Redo of one Remove copies click: the same elements out again (all must still be there). */
+  async function removeElements(ids) {
+    if (!Array.isArray(ids) || !ids.length || ids.some((x) => !ID.test(String(x ?? '')))) return { error: 'bad-params' };
+    const r = await serial(() => {
+      const have = new Set(store.read().elements.map((e) => e.id));
+      if (ids.some((x) => !have.has(x))) return { error: 'unknown-element' };
+      store.removeMany(ids);
+      return { ok: true };
+    });
+    if (r.ok) await syncActiveCanvases();
+    return r;
+  }
+  const copiesView = (doc) => {
+    const list = findCopies(doc, catalogue);
+    const byId = new Map(doc.elements.map((e) => [e.id, e]));
+    return { count: list.length, counters: list.filter((c) => byId.get(c.id)?.function === 'element-counter-row').length, ids: list.map((c) => c.id) };
+  };
+
   async function handle(method, route, body, res, json) {
     if (!ROUTES.has(route)) return false;
     if (method === 'GET' && route === '/ui/api/elements') {
@@ -146,7 +177,7 @@ export function createElementsRoutes(opts) {
       const doc = store.read();
       const sizes = canvasSizesNow();
       json(res, 200, { on: on(), catalogue: catalogueView(catalogue), elements: doc.elements, handles: Object.keys(handles()), images: [...listImages(opts.dataDir)],
-        assetImages, previewUrls, overlaps: { H: overlapCount(doc, 'H', sizes, catalogue), V: overlapCount(doc, 'V', sizes, catalogue) } });
+        assetImages, previewUrls, overlaps: { H: overlapCount(doc, 'H', sizes, catalogue), V: overlapCount(doc, 'V', sizes, catalogue) }, copies: copiesView(doc) });
       return true;
     }
     if (method === 'GET' && route === '/ui/api/elements/move-plan') {
@@ -226,6 +257,28 @@ export function createElementsRoutes(opts) {
       }
       await syncActiveCanvases();
       json(res, 200, { ok: true, moved: r.items.length, canvases: r.canvases });
+      return true;
+    }
+    if (route === '/ui/api/elements/remove-copies') {
+      if (Object.keys(body).length) { json(res, 400, { error: 'bad-params' }); return true; }
+      const r = await serial(() => {
+        const doc = store.read();
+        const copies = findCopies(doc, catalogue);
+        if (!copies.length) return { error: 'no-copies' };
+        const ids = new Set(copies.map((c) => c.id));
+        const removed = [];
+        doc.elements.forEach((element, index) => { if (ids.has(element.id)) removed.push({ element: structuredClone(element), index }); });
+        store.removeMany([...ids]);
+        return { ok: true, removed };
+      });
+      if (r.error) { json(res, 409, { error: r.error }); return true; }
+      const counters = r.removed.filter((x) => x.element.function === 'element-counter-row').length;
+      if (opts.onElementsRemoved) {
+        const n = r.removed.length;
+        opts.onElementsRemoved({ label: `Remove ${n} cop${n === 1 ? 'y' : 'ies'}`, removed: r.removed });
+      }
+      await syncActiveCanvases();
+      json(res, 200, { ok: true, removed: r.removed.length, counters });
       return true;
     }
     if (route === '/ui/api/elements/import-image') {
@@ -324,7 +377,7 @@ export function createElementsRoutes(opts) {
     json(res, 200, { ok: true, element: r.element });
     return true;
   }
-  return { handle, store, syncPreviewBoxes, clearPreviewMode, applyPreviewPlacement, applyStoredPlacement, applyStoredPlacements, modeState: () => structuredClone(modeState) };
+  return { handle, store, syncPreviewBoxes, clearPreviewMode, applyPreviewPlacement, applyStoredPlacement, applyStoredPlacements, restoreElements, removeElements, modeState: () => structuredClone(modeState) };
 }
 
 /** { H, V } live-preview URLs of the element page (preview=1: plain notes for missing counts) from overlay.status

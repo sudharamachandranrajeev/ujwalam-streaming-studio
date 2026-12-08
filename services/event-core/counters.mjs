@@ -10,6 +10,12 @@
 // event bus whenever a value changes. Between reads a live follow alert (twitch, kick) raises the known follower count
 // by 1, so the overlay moves at once; the next read replaces it with the global's value. A count that is not read yet
 // is never guessed.
+//
+// Direct reads (user 2026-12-08, D508): before the Streamer.bot global, readDirect(platform, counter) asks the platform
+// itself (YouTube, Twitch, Instagram, Facebook: services/event-core/counters-direct.mjs, one cached reader per platform).
+// A direct value wins; when it gives nothing (not signed in, error, backing off) the Streamer.bot global is read instead
+// (Twitch, Kick). A variable name of null in data/counters.json means "direct only" (Instagram, Facebook: Streamer.bot
+// has no globals for them).
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,12 +23,14 @@ import { fileURLToPath } from 'node:url';
 
 export const COUNTERS_FLAG = 'live-counters';
 export const DEFAULT_COUNTERS_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'counters.json');
-const PLATFORMS = ['twitch', 'youtube', 'kick'];
+export const COUNTER_PLATFORMS = Object.freeze(['twitch', 'youtube', 'kick', 'instagram', 'facebook']);
+const PLATFORMS = COUNTER_PLATFORMS;
 const COUNTERS = ['followers', 'subscribers'];
 const VAR_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 export const MAX_VALUE = 1_000_000_000;
 
-/** Validates a counters config ({ pollMs, variables: { platform: { counter: name } } }); throws on a bad one. */
+/** Validates a counters config ({ pollMs, variables: { platform: { counter: name | null } } }); throws on a bad one.
+ *  name null: no Streamer.bot global, the platform's own API only. */
 export function checkCounterConfig(c) {
   if (!c || typeof c !== 'object') throw new Error('counters: config must be an object');
   if (!Number.isInteger(c.pollMs) || c.pollMs < 5000 || c.pollMs > 3_600_000) throw new Error('counters: pollMs must be 5000..3600000');
@@ -31,7 +39,7 @@ export function checkCounterConfig(c) {
     if (!PLATFORMS.includes(platform) || !m || typeof m !== 'object') throw new Error(`counters: bad platform ${platform}`);
     for (const [counter, name] of Object.entries(m)) {
       if (!COUNTERS.includes(counter)) throw new Error(`counters: bad counter ${platform}.${counter}`);
-      if (typeof name !== 'string' || !VAR_RE.test(name)) throw new Error(`counters: bad variable name for ${platform}.${counter}`);
+      if (name !== null && (typeof name !== 'string' || !VAR_RE.test(name))) throw new Error(`counters: bad variable name for ${platform}.${counter}`);
       out.push({ platform, counter, name });
     }
   }
@@ -106,7 +114,7 @@ export function createAudienceCounters(opts) {
           if (!running) return;
           if (v !== null) { from = 'api'; source = 'api'; }
         }
-        if (v === null && typeof readGlobal === 'function') {
+        if (v === null && e.name !== null && typeof readGlobal === 'function') {
           try { v = toCount(await readGlobal(e.name)); } catch { v = null; }
           if (!running) return;
         }
@@ -164,5 +172,14 @@ export function createAudienceCounters(opts) {
     },
     poll,
     state: () => Object.fromEntries([...values].map(([k, v]) => [k, { ...v }])),
+  };
+}
+
+/** One readDirect(platform, counter) from a map { platform: { counter: reader() -> Promise<count|null> } }. A platform or
+ *  counter with no reader gives null (the Streamer.bot global is read then). */
+export function directReaderMap(map) {
+  return async (platform, counter) => {
+    const fn = map?.[platform]?.[counter];
+    return typeof fn === 'function' ? fn() : null;
   };
 }

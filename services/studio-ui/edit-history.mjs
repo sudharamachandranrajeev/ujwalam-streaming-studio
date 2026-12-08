@@ -9,11 +9,13 @@
 //
 // elements.setPlacements (the Elements panel's Tidy, 2026-12-08) is ONE entry for many elements: { method, label, items:
 // [{ elementId, before: { placements }, after: { placements } }] }; undo puts every element back in one step.
+// elements.removeCopies (the Elements panel's Remove copies, 2026-12-08) is ONE entry too: { method, label, removed:
+// [{ element, index }] } with each removed element whole; undo puts them back at their old places, redo removes them again.
 //
 // Reading `before` from a layers.list result: beforeOf(method, params, list) returns the layer's current value for
 // the keys the edit will change, or null when the layer is not in the list (then nothing is recorded).
 
-export const UNDOABLE = Object.freeze(['layers.setPlacement', 'layers.setVisible', 'layers.move', 'layers.setEffects', 'elements.setPlacement', 'elements.setPlacements']);
+export const UNDOABLE = Object.freeze(['layers.setPlacement', 'layers.setVisible', 'layers.move', 'layers.setEffects', 'elements.setPlacement', 'elements.setPlacements', 'elements.removeCopies']);
 const PLACEMENT_DEFAULTS = { rotation: 0 };
 const CROP_KEYS = ['left', 'top', 'right', 'bottom'];
 
@@ -68,6 +70,14 @@ export function createEditHistory({ max = 50 } = {}) {
   return {
     /** Records an applied edit. An edit that changed nothing is not recorded. */
     record(entry) {
+      if (entry?.method === 'elements.removeCopies') {
+        const removed = Array.isArray(entry.removed) ? entry.removed.filter((x) => isObj(x?.element) && typeof x.element.id === 'string' && x.element.id && Number.isInteger(x.index) && x.index >= 0) : [];
+        if (!removed.length) return false;
+        done.push({ method: entry.method, label: typeof entry.label === 'string' && entry.label ? entry.label.slice(0, 60) : 'Remove copies', removed: structuredClone(removed) });
+        if (done.length > max) done = done.slice(-max);
+        undone = [];
+        return true;
+      }
       if (entry?.method === 'elements.setPlacements') {
         const items = Array.isArray(entry.items) ? entry.items.filter((x) => typeof x?.elementId === 'string' && x.elementId && isObj(x.before) && isObj(x.after) && !same(x.before, x.after)) : [];
         if (!items.length) return false;
@@ -103,7 +113,7 @@ export function createEditHistory({ max = 50 } = {}) {
     state() {
       const label = (e) => {
         if (!e) return null;
-        if (e.method === 'elements.setPlacements') return e.label;
+        if (e.method === 'elements.setPlacements' || e.method === 'elements.removeCopies') return e.label;
         if (e.method === 'elements.setPlacement') return `Move/resize ${e.elementName || e.elementId}`;
         return `${e.method === 'layers.setPlacement' ? 'Move/resize' : e.method === 'layers.setVisible' ? (e.after.visible ? 'Show' : 'Hide') : e.method === 'layers.setEffects' ? 'Effects' : 'Reorder'} ${e.layer}`;
       };

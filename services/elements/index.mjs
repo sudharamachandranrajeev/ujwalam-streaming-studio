@@ -35,7 +35,7 @@ export const RENDERABLE = Object.freeze({ 'element-counter-row': 'counter-row', 
 export const IMAGES_DIR = path.join('elements', 'images');
 export const IMAGE_NAME = /^[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
 export const IMAGES_URL = '/_ujwalam/element-images/';
-export const PLATFORMS = Object.freeze(['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x']);
+export const PLATFORMS = Object.freeze(['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x', 'facebook']);
 const ANCHORS = ['tl', 'tc', 'tr', 'cl', 'c', 'cr', 'bl', 'bc', 'br'];
 const ANCHOR_ALIAS = Object.freeze({ ml: 'cl', mc: 'c', mr: 'cr' });
 const MAX_INSTANCES = 64;
@@ -464,6 +464,24 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     write(doc);
     return { ok: true };
   }
+  /** restore([{ element, index }]) -> { ok, restored } | { error }: undo of Remove copies. Each element goes back whole
+   *  (same id, params, placements) at its old place in the list; all or nothing (an id already there, a full list, or
+   *  an element that no longer resolves: nothing is written). */
+  function restore(list) {
+    if (!Array.isArray(list) || !list.length || list.some((x) => !isPlain(x?.element) || !Number.isInteger(x.index) || x.index < 0)) return { error: 'bad-params' };
+    const doc = read();
+    if (doc.elements.length + list.length > MAX_INSTANCES) return { error: 'too-many-elements' };
+    const ids = new Set(doc.elements.map((e) => e.id));
+    for (const x of list) {
+      if (ids.has(x.element.id)) return { error: 'element-exists' };
+      ids.add(x.element.id);
+      if (resolveParams(cat(), x.element).error) return { error: 'bad-params' };
+    }
+    const next = [...doc.elements];
+    for (const x of [...list].sort((a, b) => a.index - b.index)) next.splice(Math.min(x.index, next.length), 0, structuredClone(x.element));
+    write({ ...doc, elements: next });
+    return { ok: true, restored: list.length };
+  }
   function clear() {
     const doc = read();
     const removed = doc.elements.length;
@@ -472,7 +490,7 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     write(doc);
     return { ok: true, removed, emptyCanvases: touched };
   }
-  return { file, read, write, add, addPlaced, removeMany, remove, clear, setEnabled, update };
+  return { file, read, write, add, addPlaced, removeMany, restore, remove, clear, setEnabled, update };
 }
 
 // ---- profile handles ----------------------------------------------------------------------------------------------

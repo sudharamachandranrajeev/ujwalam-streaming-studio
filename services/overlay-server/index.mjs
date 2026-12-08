@@ -47,11 +47,13 @@ export const OVERLAY_FLAGS = Object.freeze(['test-broadcast']);
 /** Audience counters (D250): the latest `system.counter` value per platform and counter, served read-only at
  *  /_ujwalam/counters.json while the flag is on ({ on: false } otherwise, so the counter pages show nothing). */
 export const COUNTERS_FLAG = 'live-counters';
+/** Platforms a count may come from (event-core counters.mjs; instagram and facebook are read from their APIs only). */
+export const COUNTER_PLATFORMS = Object.freeze(['twitch', 'youtube', 'kick', 'instagram', 'facebook']);
 export function createCounterCache() {
   const latest = {};
   return {
     onEvent(ev) {
-      if (!ev || ev.kind !== 'system.counter' || !['twitch', 'youtube', 'kick'].includes(ev.platform)) return;
+      if (!ev || ev.kind !== 'system.counter' || !COUNTER_PLATFORMS.includes(ev.platform)) return;
       if (!['followers', 'subscribers'].includes(ev.counter) || !Number.isInteger(ev.value) || ev.value < 0) return;
       (latest[ev.platform] ??= {})[ev.counter] = ev.value;
     },
