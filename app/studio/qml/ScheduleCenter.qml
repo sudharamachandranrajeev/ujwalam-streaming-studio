@@ -5,7 +5,8 @@
 // task manager's pattern, D442). The list is a virtualised ListView over the ids in order (day headers and posts), each row
 // reads its data from rowById, so a refresh only changes texts that changed (the task panel's rule, 2026-11-25). The
 // schedule is read only while the manager is open: one read on opening, one after each action, and one every 30 s.
-// Actions reuse the posting routes, one click each, no typed confirmation (D332): Move and Remove (auto/queue/move|remove),
+// Actions reuse the posting routes, one click each, no typed confirmation (D332): Move and Remove (auto/queue/move|remove;
+// Instagram rows: posts/schedule/instagram-remove, 2026-12-08),
 // Upload now / Retry (posts/queue/retry), Instagram Post now / Retry (posts/schedule/instagram-now). Bulk: move a day's
 // posts (with Undo) and remove every failed one. Every row carries `channel` and `channelText` (SM5, YM6):
 // with more than one YouTube channel the list shows each row's channel and filters by it (sched:channel:<id|all>).
@@ -268,12 +269,15 @@ Item {
         });
         return true;
     }
+    // 2026-12-08: Instagram rows have their own Remove (posts/schedule/instagram-remove); YouTube rows the upload queue's
+    function removeRoute(r) { return r.platform === "instagram" ? "ui/api/posts/schedule/instagram-remove" : "ui/api/posts/auto/queue/remove" }
     function removeRow(k) {
         if (!canAct(k) || !byKey[k].btn.remove) return false;
         setBusy(k, true);
-        post("ui/api/posts/auto/queue/remove", { id: byKey[k].id }, (ok, b, err) => {
+        const ig = byKey[k].platform === "instagram";
+        post(removeRoute(byKey[k]), { id: byKey[k].id }, (ok, b, err) => {
             setBusy(k, false);
-            message = ok ? "Taken out of the upload queue. The post stays in the Posts window." : "Not removed: " + errText(b, err);
+            message = ok ? (ig ? "Taken off the Instagram list. Nothing was posted; its YouTube state did not change." : "Taken out of the upload queue. The post stays in the Posts window.") : "Not removed: " + errText(b, err);
             load();
         });
         return true;
@@ -357,12 +361,12 @@ Item {
         const step = () => {
             if (i >= rows.length) {
                 bulkBusy = false;
-                message = "Took " + n + (n === 1 ? " failed post" : " failed posts") + " out of the upload queue. They stay in the Posts window." + (failed > 0 ? " " + failed + " could not be removed." : "");
+                message = "Took " + n + (n === 1 ? " failed post" : " failed posts") + " off the list. Nothing was posted or deleted; the posts stay in the Posts window." + (failed > 0 ? " " + failed + " could not be removed." : "");
                 load();
                 return;
             }
             const r = rows[i++];
-            post("ui/api/posts/auto/queue/remove", { id: r.id }, (ok) => { if (ok) n++; else failed++; step() });
+            post(removeRoute(r), { id: r.id }, (ok) => { if (ok) n++; else failed++; step() });
         };
         step();
         return true;

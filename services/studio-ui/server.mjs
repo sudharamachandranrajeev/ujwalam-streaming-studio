@@ -2661,6 +2661,18 @@ export function createStudioServer(opts) {
       const it = q.retryNow(body.id);
       return it ? json(res, 200, { ok: true, state: it.state, queue: readQueueSummary(opts.dataDir, flags) }) : json(res, 409, { error: 'not-retryable' });
     }
+    if (route === '/ui/api/posts/schedule/instagram-remove') {
+      // 2026-12-08 (user): "Remove" for an Instagram job that is waiting or failed: it leaves the Instagram queue (state
+      // dropped, reason dropped-by-user; the queue never adds the same id again). Nothing is posted or deleted; the post
+      // and its YouTube state stay. One click (D332); a job being posted right now is refused.
+      if (typeof body.id !== 'string' || body.id.length > 64 || Object.keys(body).some((k) => k !== 'id') || typeof opts.dataDir !== 'string') return json(res, 400, { error: 'bad-params' });
+      const q = createInstagramQueue(path.join(opts.dataDir, 'posting', IG_QUEUE_NAME));
+      const cur = q.get(body.id);
+      if (!cur) return json(res, 404, { error: 'unknown-queue-item' });
+      if (cur.state !== 'waiting' && cur.state !== 'failed') return json(res, 409, { error: 'not-removable', state: cur.state });
+      q.patch(body.id, { state: 'dropped', reason: 'dropped-by-user', nextAt: null });
+      return json(res, 200, { ok: true, state: 'dropped' });
+    }
     if (route === '/ui/api/posts/schedule/instagram-now') {
       // Scheduling manager: "Post now" / "Retry" for a clip already waiting in the Instagram queue (the same call as the posting
       // CLI's instagram post). One click (D332); refused while a stream is live or when that cannot be read (fail closed).

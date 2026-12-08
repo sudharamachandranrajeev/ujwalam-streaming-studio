@@ -21,6 +21,7 @@ import { schedulePreview } from './auto-settings.mjs';
 import { createStoryPoster } from './stories.mjs';
 import { createInstagramQueue, IG_QUEUE_NAME, igReasonText } from './instagram-queue.mjs';
 import { MAIN, accountOf, channelLabel, readAccounts } from './accounts.mjs';
+import { LEDGER_NAME, createLedger, postId } from './index.mjs';
 
 export const TARGET_TEXT = Object.freeze({ 'youtube-shorts': 'YouTube Shorts', 'youtube-video': 'YouTube video', 'instagram-reels': 'Instagram Reels' });
 const ms = (s) => { const t = typeof s === 'string' ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : null; };
@@ -29,7 +30,18 @@ const clean = (s, n = 140) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f
 const YT_STATE = Object.freeze({ queued: 'waiting', uploading: 'uploading', done: 'scheduled', failed: 'failed' });
 const YT_TEXT = Object.freeze({ waiting: 'Waiting to upload', uploading: 'Uploading to YouTube', scheduled: 'Uploaded, goes public at its time', failed: 'Failed', held: 'Held for Instagram test' });
 const IG_STATE = Object.freeze({ waiting: 'waiting', posting: 'posting', failed: 'failed' });
-const IG_TEXT = Object.freeze({ waiting: 'Waiting to post', posting: 'Posting now', failed: 'Failed' });
+const IG_TEXT = Object.freeze({ waiting: 'Waiting to post', posting: 'Posting now', failed: 'Not posted' });
+// 2026-12-08 (user: "don't know if it's uploaded and posted or don't know if it has problems"): a failed Instagram job
+// whose post copy is gone can never be sent; the row says so in plain words, with where the clip is on YouTube, and
+// offers Remove instead of a Retry that would fail the same way.
+const IG_GONE = new Set(['unknown-post', 'package-missing']);
+const GONE_TEXT = 'Not on Instagram. Its post copy was deleted by an old clean-up bug (fixed in 1.0.8), so it cannot be sent. Click Remove to take it off this list';
+function youtubeText(e) {
+  if (!e) return '';
+  if (e.status === 'uploaded' && typeof e.videoId === 'string') return 'On YouTube: uploaded';
+  if (e.status === 'uploaded') return 'On YouTube: marked uploaded';
+  return 'Not on YouTube';
+}
 
 export function scheduleManagerView(dataDir, { posts = [], nowMs = Date.now(), brief = false, channel = '', winnersPerDay } = {}) {
   const pv = schedulePreview(dataDir, { nowMs, count: 0 });
@@ -57,15 +69,24 @@ export function scheduleManagerView(dataDir, { posts = [], nowMs = Date.now(), b
   }
   let igQueue = null;
   try { igQueue = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME)); } catch { igQueue = null; }
-  for (const i of igQueue ? igQueue.items() : []) {
+  const igItems = igQueue ? igQueue.items() : [];
+  let ledgerById = new Map();
+  if (igItems.some((i) => IG_STATE[i.state] === 'failed')) {
+    try { ledgerById = new Map(createLedger(path.join(dataDir, 'posting', LEDGER_NAME)).list().filter((e) => typeof e?.sha256 === 'string' && typeof e?.target === 'string').map((e) => [postId(e), e])); } catch { ledgerById = new Map(); }
+  }
+  for (const i of igItems) {
     const state = IG_STATE[i.state];
     if (!state) continue; // done or dropped
     const p = byId.get(i.id);
+    const gone = state === 'failed' && !p && IG_GONE.has(i.reason); // a post copy made again (repackage-missing) can be retried
+    const e = state === 'failed' ? ledgerById.get(i.id) : null;
+    const why = gone ? GONE_TEXT : i.reason ? igReasonText(i.reason) : '';
+    const yt = youtubeText(e);
     rows.push({
       key: `ig:${i.id}`, id: i.id, channel: '', channelText: '', platform: 'instagram', target: 'instagram-reels', kind: clean(p?.kind, 40),
-      title: clean(p?.title) || clean(p?.clipId) || 'Clip', state, stateText: IG_TEXT[state],
-      reasonText: i.reason ? clean(igReasonText(i.reason), 200) : '', at: i.dueAt ?? null,
-      movable: false, removable: false, retryable: i.state === 'failed', postable: i.state === 'waiting', postText: 'Post now',
+      title: clean(p?.title) || clean(p?.clipId) || clean(e?.clipId) || 'Clip', state, stateText: IG_TEXT[state],
+      reasonText: clean(why && yt ? `${why}. ${yt}` : why || yt, 260), at: i.dueAt ?? null,
+      movable: false, removable: state === 'waiting' || state === 'failed', retryable: state === 'failed' && !gone, postable: state === 'waiting', postText: 'Post now',
     });
   }
   for (const c of pv.channel) {

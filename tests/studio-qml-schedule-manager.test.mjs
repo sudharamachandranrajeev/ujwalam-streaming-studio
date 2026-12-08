@@ -35,6 +35,7 @@ const MOVE = 'ui/api/posts/auto/queue/move';
 const REMOVE = 'ui/api/posts/auto/queue/remove';
 const RETRY = 'ui/api/posts/queue/retry';
 const IGNOW = 'ui/api/posts/schedule/instagram-now';
+const IGREMOVE = 'ui/api/posts/schedule/instagram-remove';
 
 function makePost(root, name, kind, target = 'youtube-shorts') {
   const video = Buffer.from(`${name}`.repeat(10));
@@ -141,8 +142,8 @@ describe('QML studio: scheduling manager (headless probe)', { skip }, () => {
     assert.deepEqual([by[k.d].stateText, by[k.d].buttons], ['Failed', ['remove', 'retry']]);
     assert.match(by[k.d].reasonText, /Upload failed \(upload-failed\)/);
     assert.deepEqual(by[k.a].buttons, ['move', 'remove', 'now']);
-    assert.deepEqual(by[k.ea].buttons, ['now'], 'an Instagram post has no Move or Remove');
-    assert.deepEqual(by[k.f].buttons, ['retry']);
+    assert.deepEqual(by[k.ea].buttons, ['remove', 'now'], 'an Instagram post has no Move; Remove since 2026-12-08');
+    assert.deepEqual(by[k.f].buttons, ['remove', 'retry']);
     assert.equal(by[k.a].channel, '', 'the row model carries a channel field (SM5)');
     assert.deepEqual([s.summary, s.counts.failed], ['6 scheduled posts, 2 failed', 2]);
   });
@@ -241,9 +242,11 @@ describe('QML studio: scheduling manager (headless probe)', { skip }, () => {
     assert.match(undo.s.message, /^Put 2 posts back/);
     assert.equal(undo.s.undoCount, 0);
     const rf = await probe({ actions: ['sched:open', ...WAIT, 'sched:removefailed', ...WAIT, ...WAIT] });
-    assert.equal(rf.s.sent[REMOVE], 1, 'only the YouTube failure can be removed; the failed Reel stays');
+    assert.equal(rf.s.sent[REMOVE], 1, 'the YouTube failure through the upload queue');
+    assert.equal(rf.s.sent[IGREMOVE], 1, 'the failed Reel through the Instagram queue (2026-12-08)');
     assert.equal(rf.yq().get(P.d.id).state, 'removed');
-    assert.ok(rf.s.shownKeys.includes(k.f) && !rf.s.shownKeys.includes(k.d));
+    assert.ok(!rf.s.shownKeys.includes(k.f) && !rf.s.shownKeys.includes(k.d));
+    assert.match(rf.s.message, /^Took 2 failed posts off the list\. Nothing was posted or deleted/);
     const nothing = await probe({ actions: ['sched:open', ...WAIT, `sched:moveday:${dayKey(2)}:nonsense`] });
     assert.equal(nothing.s.sent[MOVE] ?? 0, 0);
     assert.match(nothing.s.message, /^Not moved: type the new day/);

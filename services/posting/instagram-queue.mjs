@@ -63,6 +63,11 @@ export const IG_REASON_TEXT = Object.freeze({
   'container-gone': 'The Instagram upload expired; uploading it again',
   'daily-count': "Waiting: today's number of Instagram posts is reached; the next one is planned for another time",
   'overflow-story': 'Every Reel slot in the planned days is taken, so this clip goes out as a story',
+  // 2026-12-08: codes the list showed as "Instagram post failed (code)", though the job still waits for its turn
+  'graph-error': 'Not posted yet: Instagram could not process the video last time; it is tried again in its turn',
+  'interrupted': 'Not posted yet: Ujwalam closed while posting it; it is tried again in its turn (never posted twice)',
+  'container-error': 'Not posted yet: Instagram could not process the upload; it is uploaded again in its turn',
+  'container-expired': 'Not posted yet: the Instagram upload expired; it is uploaded again in its turn',
 });
 export const igReasonText = (code) => (code ? IG_REASON_TEXT[code] ?? `Instagram post failed (${String(code).slice(0, 40)})` : null);
 

@@ -95,7 +95,7 @@ describe('scheduling manager list', () => {
       const c = by[`yt:${t.ids.c}`];
       assert.deepEqual([c.target, c.state, c.movable, c.removable], ['youtube-video', 'scheduled', false, false]);
       const i = by[`ig:${t.ids.a}`];
-      assert.deepEqual([i.target, i.state, i.at, i.postable, i.movable, i.removable], ['instagram-reels', 'waiting', '2026-11-14T13:00:00.000Z', true, false, false]);
+      assert.deepEqual([i.target, i.state, i.at, i.postable, i.movable, i.removable], ['instagram-reels', 'waiting', '2026-11-14T13:00:00.000Z', true, false, true]);
       const f = by[`ig:${t.ids.e}`];
       assert.deepEqual([f.state, f.retryable], ['failed', true]);
       assert.match(f.reasonText, /24 hours/);
@@ -110,6 +110,39 @@ describe('scheduling manager list', () => {
       assert.equal(l.rows, undefined); assert.equal(l.counts.total, 5);
       const s = (await t.get('/ui/api/posts/auto/schedule?brief=1&count=0')).json();
       assert.equal(s.queue, undefined); assert.equal(s.queueCount, 2); assert.equal(s.nextAt, '2026-11-14T12:00:00.000Z');
+    } finally { t.srv.close(); }
+  });
+});
+
+describe('Instagram Remove and plain words (2026-12-08)', () => {
+  const GONE = '00000000000000aa.youtube-shorts';
+  test('a failed job whose post copy is gone says so, offers Remove, not Retry', async () => {
+    const t = await boot();
+    try {
+      t.ig().add(GONE, '2026-11-14T09:00:00.000Z');
+      t.ig().patch(GONE, { state: 'failed', reason: 'unknown-post' });
+      const r = (await t.get('/ui/api/posts/schedule/list')).json();
+      const g = r.rows.find((x) => x.key === `ig:${GONE}`);
+      assert.deepEqual([g.state, g.stateText, g.retryable, g.removable], ['failed', 'Not posted', false, true]);
+      assert.match(g.reasonText, /^Not on Instagram\. Its post copy was deleted/);
+      assert.match(g.reasonText, /Click Remove/);
+      const e = r.rows.find((x) => x.key === `ig:${t.ids.e}`);
+      assert.equal(e.retryable, true, 'a failed job whose post still exists keeps Retry');
+    } finally { t.srv.close(); }
+  });
+  test('Remove takes a waiting or failed job off the Instagram list; nothing else changes', async () => {
+    const t = await boot();
+    try {
+      const r = await t.post('/ui/api/posts/schedule/instagram-remove', { id: t.ids.e });
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual([t.ig().get(t.ids.e).state, t.ig().get(t.ids.e).reason], ['dropped', 'dropped-by-user']);
+      assert.equal(t.ig().get(t.ids.a).state, 'waiting', 'the other job stays');
+      const l = (await t.get('/ui/api/posts/schedule/list')).json();
+      assert.equal(l.rows.some((x) => x.key === `ig:${t.ids.e}`), false, 'a removed job is not listed');
+      assert.equal(t.ig().add(t.ids.e, '2026-11-15T00:00:00.000Z'), false, 'the queue never adds it again');
+      assert.equal((await t.post('/ui/api/posts/schedule/instagram-remove', { id: t.ids.e })).status, 409, 'already removed');
+      assert.equal((await t.post('/ui/api/posts/schedule/instagram-remove', { id: 'nope.youtube-shorts' })).status, 404);
+      assert.equal((await t.post('/ui/api/posts/schedule/instagram-remove', { id: t.ids.a, x: 1 })).status, 400);
     } finally { t.srv.close(); }
   });
 });
