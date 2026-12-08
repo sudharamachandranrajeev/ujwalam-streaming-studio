@@ -2,6 +2,14 @@
 
 The changes in release 1.0.
 
+## 1.0.17 — 2026-12-08
+
+### Elements: Tidy, direct counter editing, drag log
+
+- **Tidy button in Elements:** one click spreads counters that sit on top of each other so none overlap and all stay on the canvas. One `Ctrl+Z` puts them all back. The button is greyed out with a reason when nothing overlaps.
+- **Clicking the Elements layer goes straight to moving counters:** the preview no longer refuses the Elements layer ("not a visible layer with a placement"); the counter boxes show at once and a drag moves the counter, not the game capture under it.
+- **Drag log:** the preview now writes one line per counter press and release (which counter, where it landed), so a drag problem can be traced from the logs.
+- **Fixed:** the preview-mode answer now uses the same counter boxes the preview gets.
 ## 1.0.16 — 2026-12-08
 
 ### Per-platform Counter Add customiser & clean counter look
