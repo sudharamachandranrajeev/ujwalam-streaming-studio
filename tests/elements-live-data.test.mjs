@@ -9,8 +9,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  NOW_PLAYING_FILE, catalogueView, elementsDoc, loadCatalogue, profileHandles, readNowPlaying, resolveParams,
-  writeNowPlaying,
+  NOW_PLAYING_FILE, catalogueView, createInstanceStore, elementPixelBox, elementsDoc, loadCatalogue, profileHandles,
+  readNowPlaying, resolveParams, writeNowPlaying,
 } from '../services/elements/index.mjs';
 import { createElementEvents } from '../services/elements/events.mjs';
 import { OWN_OVERLAYS_DIR } from '../services/overlay-server/index.mjs';
@@ -43,6 +43,7 @@ function fakeDom() {
       },
       get className() { return [...classes].join(' '); },
       set className(s) { classes.clear(); for (const x of String(s).split(/\s+/).filter(Boolean)) classes.add(x); },
+      get lastChild() { return children[children.length - 1] ?? null; },
       setAttribute(k, v) { attrs[k] = String(v); },
       appendChild(c) { c.parentNode = node; children.push(c); return c; },
       removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); c.parentNode = null; },
@@ -205,4 +206,40 @@ test('createLiveStateSync: transitions, refreshes before stale, and fails safely
   await new Promise((r) => setTimeout(r, 15));
   assert.deepEqual(calls, ['offline', 'live', 'live', 'offline', 'offline']);
   assert.equal(sync.state().lastState, 'offline');
+});
+
+test('elements polish: tight item-aware counter boxes, auto-stagger on add, SVG icons, platform placeholder label', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ujw-el-stagger-'));
+  try {
+    const store = createInstanceStore({ dataDir: dir, catalogue: cat });
+    const a = store.add({ function: 'element-counter-row', preset: 'element-counter-single-ring', canvases: ['H'] });
+    const b = store.add({ function: 'element-counter-row', preset: 'element-counter-glass-pills', canvases: ['H'] });
+    assert.ok(!a.error && !b.error);
+    assert.notEqual(a.element.placements.H.y, b.element.placements.H.y, 'second added element staggers below first');
+    const singleBox = elementPixelBox(a.element, 'H', undefined, cat);
+    const rowBox = elementPixelBox(b.element, 'H', undefined, cat);
+    assert.ok(singleBox.width < 360, `single counter box stays tight (${singleBox.width}px)`);
+    assert.ok(rowBox.width > singleBox.width && rowBox.width < 900, `row counter box fits 3 items (${rowBox.width}px)`);
+
+    // Off-air single counter with empty label uses platform name ("Twitch —") and SVG platform icon.
+    const { doc } = fakeDom();
+    const root = doc.createElement('div');
+    const r = UE.createRenderer(root, doc, { setTimeout });
+    r.apply({
+      on: true,
+      live: false,
+      elements: [{
+        id: 'el-test01', kind: 'counter-row', placement: { x: 0.5, y: 0.01, anchor: 'tc', scale: 1 },
+        style: { iconStyle: 'badge', colourMode: 'platform' },
+        missing: 'hide',
+        items: [{ platform: 'twitch', counter: 'followers', label: '', noun: '', value: null }],
+      }],
+    });
+    const elNode = root.children[0];
+    const item = elNode.children[0].children[0];
+    assert.equal(item.children[0].children[0].tag, 'svg');
+    assert.equal(item.lastChild.textContent, 'Twitch \u2014');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

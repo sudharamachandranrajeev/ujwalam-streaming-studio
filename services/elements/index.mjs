@@ -57,14 +57,36 @@ function canvasDims(canvas, canvasSizes = DEFAULT_CANVAS_SIZE) {
   return { cv, width, height };
 }
 
-/** Canvas-pixel { id, x, y, width, height } box for one enabled renderable element on `canvas` from APPROX_SIZE. */
-export function elementPixelBox(inst, canvas, canvasSizes = DEFAULT_CANVAS_SIZE) {
+/** Tight, item-aware approximate [wFrac, hFrac] for preview Element Edit Mode boxes. */
+function elementApproxSize(inst, cv, catalogue = null) {
+  const kind = RENDERABLE[inst?.function];
+  const base = APPROX_SIZE[cv]?.[kind] ?? [0.2, 0.06];
+  if (kind === 'counter-row') {
+    let n = 0;
+    if (Array.isArray(inst?.overrides?.items) && inst.overrides.items.length) n = inst.overrides.items.length;
+    else if (catalogue) {
+      const r = resolveParams(catalogue, inst);
+      if (!r.error && Array.isArray(r.params?.items)) n = r.params.items.length;
+    }
+    if (!n && typeof inst?.preset === 'string') {
+      if (inst.preset.includes('single')) n = 1;
+      else n = 3;
+    }
+    if (n <= 1) return cv === 'V' ? [0.34, 0.032] : [0.15, 0.055];
+    if (n === 2) return cv === 'V' ? [0.58, 0.032] : [0.27, 0.055];
+    return cv === 'V' ? [0.86, 0.032] : [Math.min(0.55, round4(0.14 * n)), 0.055];
+  }
+  return base;
+}
+
+/** Canvas-pixel { id, x, y, width, height } box for one enabled renderable element on `canvas`. */
+export function elementPixelBox(inst, canvas, canvasSizes = DEFAULT_CANVAS_SIZE, catalogue = null) {
   const { cv, width: cw, height: ch } = canvasDims(canvas, canvasSizes);
   if (!inst || inst.enabled === false || !inst.canvases?.includes(cv)) return null;
   const pl = inst.placements?.[cv];
   const kind = RENDERABLE[inst.function];
   if (!pl || !kind) return null;
-  const [w0, h0] = APPROX_SIZE[cv]?.[kind] ?? [0.2, 0.06];
+  const [w0, h0] = elementApproxSize(inst, cv, catalogue);
   const scale = Number.isFinite(pl.scale) ? pl.scale : 1;
   const width = Math.max(1, Math.round(w0 * cw * scale));
   const height = Math.max(1, Math.round(h0 * ch * scale));
@@ -75,24 +97,24 @@ export function elementPixelBox(inst, canvas, canvasSizes = DEFAULT_CANVAS_SIZE)
 }
 
 /** Canvas-pixel { id, x, y, width, height } boxes for all enabled renderable elements on `canvas`. */
-export function elementPixelBoxes(instances, canvas, canvasSizes = DEFAULT_CANVAS_SIZE) {
+export function elementPixelBoxes(instances, canvas, canvasSizes = DEFAULT_CANVAS_SIZE, catalogue = null) {
   const out = [];
   for (const inst of instances?.elements ?? []) {
-    const b = elementPixelBox(inst, canvas, canvasSizes);
+    const b = elementPixelBox(inst, canvas, canvasSizes, catalogue);
     if (b) out.push(b);
   }
   return out;
 }
 
 /** Convert a committed canvas-pixel { x, y, width, height } box back into normalized { x, y, anchor, scale }. */
-export function placementFromPixelBox(inst, canvas, box, canvasSizes = DEFAULT_CANVAS_SIZE) {
+export function placementFromPixelBox(inst, canvas, box, canvasSizes = DEFAULT_CANVAS_SIZE, catalogue = null) {
   const { cv, width: cw, height: ch } = canvasDims(canvas, canvasSizes);
   const kind = RENDERABLE[inst?.function];
   if (!inst || !kind || !isPlain(box)) return null;
   const prev = inst.placements?.[cv] ?? DEFAULT_PLACEMENT[inst.function]?.[cv] ?? { x: 0.5, y: 0.5, anchor: 'c', scale: 1 };
   const anchor = Object.hasOwn(ANCHOR_POS, prev.anchor) ? prev.anchor : 'tl';
   const [ax, ay] = ANCHOR_POS[anchor];
-  const [w0, h0] = APPROX_SIZE[cv]?.[kind] ?? [0.2, 0.06];
+  const [w0, h0] = elementApproxSize(inst, cv, catalogue);
   const baseW = w0 * cw;
   const baseH = h0 * ch;
   const prevScale = Number.isFinite(prev.scale) ? prev.scale : 1;
@@ -340,8 +362,19 @@ export function createInstanceStore({ dataDir, catalogue } = {}) {
     const doc = read();
     if (doc.elements.length >= MAX_INSTANCES) return { error: 'too-many-elements' };
     const base = DEFAULT_PLACEMENT[p.function] ?? { H: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 }, V: { x: 0.5, y: 0.5, anchor: 'c', scale: 1 } };
+    const stagger = (cv, def) => {
+      const existing = doc.elements.filter((x) => x.enabled !== false && x.canvases?.includes(cv) && x.placements?.[cv]);
+      const dir = (def.y ?? 0) > 0.75 ? -0.07 : 0.07;
+      let y = def.y ?? 0.5;
+      for (let step = 0; step < 10; step++) {
+        const hit = existing.some((x) => Math.abs((x.placements[cv].x ?? 0) - (def.x ?? 0)) < 0.04 && Math.abs((x.placements[cv].y ?? 0) - y) < 0.04);
+        if (!hit) break;
+        y = clamp(round4(y + dir), 0.04, 0.92);
+      }
+      return { ...def, y };
+    };
     const el = { id: `el-${randomBytes(4).toString('hex')}`, function: p.function, preset: p.preset, enabled: true, canvases,
-      placements: Object.fromEntries(canvases.map((c) => [c, { ...base[c] }])), ...(isPlain(p.overrides) ? { overrides: p.overrides } : {}) };
+      placements: Object.fromEntries(canvases.map((c) => [c, stagger(c, base[c])])), ...(isPlain(p.overrides) ? { overrides: p.overrides } : {}) };
     if (typeof p.name === 'string' && p.name.trim()) el.name = p.name.trim().slice(0, 80);
     if (p.group !== undefined && p.group !== '') { if (typeof p.group !== 'string' || !GROUP.test(p.group)) return { error: 'bad-group' }; el.group = p.group; }
     const r = resolveParams(cat(), el);

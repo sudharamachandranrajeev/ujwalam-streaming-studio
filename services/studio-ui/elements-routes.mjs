@@ -53,7 +53,7 @@ export function createElementsRoutes(opts) {
     const cv = String(canvas ?? '').toUpperCase();
     if (cv !== 'H' && cv !== 'V') return null;
     const active = modeState[cv].active && on();
-    const boxes = active ? elementPixelBoxes(store.read(), cv, canvasSizesNow()) : [];
+    const boxes = active ? elementPixelBoxes(store.read(), cv, canvasSizesNow(), catalogue) : [];
     const params = {
       canvas: cv,
       active,
@@ -90,7 +90,7 @@ export function createElementsRoutes(opts) {
       const cur = store.read().elements.find((e) => e.id === elementId);
       if (!cur || !cur.canvases?.includes(cv)) return { error: 'unknown-element' };
       const beforePlacement = structuredClone(cur.placements?.[cv] ?? {});
-      const nextPl = placementFromPixelBox(cur, cv, box, canvasSizesNow());
+      const nextPl = placementFromPixelBox(cur, cv, box, canvasSizesNow(), catalogue);
       if (!nextPl) return { error: 'bad-placement' };
       const r = store.update(elementId, { placements: { [cv]: nextPl } });
       if (r.error) return r;

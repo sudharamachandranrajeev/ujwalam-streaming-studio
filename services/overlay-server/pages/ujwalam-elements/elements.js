@@ -53,6 +53,32 @@
   var ANCHOR = { tl: [0, 0], tc: [-50, 0], tr: [-100, 0], cl: [0, -50], c: [-50, -50], cr: [-100, -50], bl: [0, -100], bc: [-50, -100], br: [-100, -100] };
   var PLATFORMS = ['twitch', 'youtube', 'kick', 'discord', 'instagram', 'tiktok', 'x'];
   var ICON = { twitch: 'T', youtube: 'Y', kick: 'K', discord: 'D', instagram: 'I', tiktok: 'TT', x: 'X' };
+  var PLATFORM_LABEL = { twitch: 'Twitch', youtube: 'YouTube', kick: 'Kick', discord: 'Discord', instagram: 'Instagram', tiktok: 'TikTok', x: 'X' };
+  var PLATFORM_SVG = {
+    youtube: 'M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5A2.7 2.7 0 0 0 2.4 7.2 28.5 28.5 0 0 0 2 12a28.5 28.5 0 0 0 .4 4.8 2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.3-1.6.4-3.2.4-4.8s-.1-3.2-.4-4.8zM10 15.2V8.8L15.6 12 10 15.2z',
+    twitch: 'M4.3 2L3 5.4V19h4.5v3h2.4l3-3h3.6l4.5-4.5V2H4.3zm15 11.7l-2.6 2.6h-4.5l-2.6 2.6v-2.6H6V3.7h13.3v10zM15.4 7h1.7v4.7h-1.7V7zm-4.5 0h1.7v4.7h-1.7V7z',
+    kick: 'M4 3h5.2v6.1L14.5 3H20l-6.4 7.3L20.4 21h-5.8l-5.4-7.1V21H4V3z',
+    discord: 'M19.3 5.3A15.8 15.8 0 0 0 15.4 4l-.5 1a14.4 14.4 0 0 0-5.8 0L8.6 4a15.9 15.9 0 0 0-3.9 1.3C2.3 9 1.7 12.6 2 16.1a16 16 0 0 0 4.8 2.4l1-1.6c-.6-.2-1.1-.5-1.6-.8l.4-.3c3.1 1.4 6.5 1.4 9.6 0l.4.3c-.5.3-1 .6-1.6.8l1 1.6a16 16 0 0 0 4.8-2.4c.4-4.1-.7-7.7-2.5-10.8zM8.7 14c-.9 0-1.7-.9-1.7-2s.8-2 1.7-2 1.7.9 1.7 2-.8 2-1.7 2zm6.6 0c-.9 0-1.7-.9-1.7-2s.8-2 1.7-2 1.7.9 1.7 2-.8 2-1.7 2z',
+    x: 'M18.2 3h3l-6.6 7.5L22.3 21h-6.1l-4.8-6.2L6 21H3l7-8L2.6 3h6.2l4.3 5.7L18.2 3zm-1.1 16.2h1.7L7.8 4.7H6l11.1 14.5z'
+  };
+  function platformIcon(doc, platform) {
+    var ic = doc.createElement('span');
+    ic.className = 'icon';
+    var d = PLATFORM_SVG[platform];
+    if (d && doc.createElementNS) {
+      var svg = doc.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      var p = doc.createElementNS(SVG_NS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('fill', 'currentColor');
+      svg.appendChild(p);
+      ic.appendChild(svg);
+    } else {
+      ic.textContent = ICON[platform] || '';
+    }
+    return ic;
+  }
   var TEXT_MAX = 160; // label text (120) plus a latest-viewer name (32)
   var POLL_MS = 500;
 
@@ -252,10 +278,7 @@
     n.className = 'item pf-' + it.platform;
     if (el.kind === 'counter-row' || el.kind === 'social-bar') {
       if (el.style.iconStyle !== 'none') {
-        var ic = doc.createElement('span');
-        ic.className = 'icon';
-        ic.textContent = ICON[it.platform] || '';
-        n.appendChild(ic);
+        n.appendChild(platformIcon(doc, it.platform));
       }
     }
     var t = doc.createElement('span');
@@ -438,7 +461,7 @@
       var it0 = el.items[0];
       first.classList.remove('is-hidden');
       first.classList.add('is-missing');
-      first.lastChild.textContent = [it0.label || 'Counter', '\u2014'].filter(function (s) { return s !== ''; }).join(' ');
+      first.lastChild.textContent = [it0.label || PLATFORM_LABEL[it0.platform] || 'Counter', '\u2014'].filter(function (s) { return s !== ''; }).join(' ');
     }
   }
 

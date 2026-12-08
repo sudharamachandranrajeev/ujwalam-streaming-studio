@@ -77,8 +77,9 @@
   .colour-mono .item, .colour-mono.kind-text-label { --el-accent: var(--ink); }
   .colour-platform .item .text, .colour-platform.kind-text-label .text { color: var(--el-accent); }
 
-  /* platform icons: a letter badge in the accent colour (no images: nothing to ship or license) */
+  /* platform icons: bundled inline SVG glyph (or letter fallback) in the accent colour */
   .icon { display: inline-grid; place-items: center; min-width: 1.3em; height: 1.3em; padding: 0 .2em; box-sizing: border-box; font-size: .7em; font-weight: 900; font-style: normal; border-radius: .3em; line-height: 1; }
+  .icon svg { width: .85em; height: .85em; display: block; }
   .icon-brand .icon { background: var(--el-accent); color: var(--ink); }
   .icon-badge .icon { background: var(--el-accent); color: var(--ink); border-radius: 50%; }
   .icon-mono .icon { background: var(--ink); color: var(--stage); }

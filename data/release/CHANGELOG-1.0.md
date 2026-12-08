@@ -2,6 +2,15 @@
 
 The changes in release 1.0.
 
+## 1.0.15 — 2026-12-08
+
+### Clean single-element preview drag & counter visuals
+
+- **Single clean selection box while dragging Elements:** Once an element is selected or dragged in Element Edit Mode, the preview now draws **only that single element's box and corner handles** (hiding unselected boxes so multiple elements no longer look like a cluttered stack of rectangles).
+- **Tight, item-aware counter hitboxes:** Single counters now get a compact ~`288 px` hitbox (and 3-item counter rows ~`806 px`) instead of a 1500 px bar spanning the screen.
+- **Auto-stagger newly added elements:** Adding multiple elements of the same type automatically staggers each new one downward so they never pile invisibly on top of each other.
+- **Crisp SVG platform icons & clearer off-air labels:** Upgraded `T`/`Y`/`K` letter circles to bundled inline SVG icons (YouTube, Twitch, Kick, Discord, X) and replaced generic `Counter —` off-air placeholders with the platform name (e.g. `Twitch —`).
+
 ## 1.0.14 — 2026-12-08
 
 ### Modern theme revamp & 3 new themes

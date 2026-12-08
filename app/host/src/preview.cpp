@@ -158,15 +158,18 @@ void draw_selection(const pedit::Rect &r, double k, bool is_element = false)
 
 void draw_element_outlines(const std::vector<pedit::Item> &boxes, const std::string &selected_id, double k)
 {
+	// Once an element is selected, show ONLY its clean selection box + handles (no stack of unselected boxes).
+	if (!selected_id.empty())
+		return;
 	std::vector<const pedit::Rect *> rest;
 	for (const auto &it : boxes)
-		if (it.id != selected_id && it.r.w > 0 && it.r.h > 0)
+		if (it.r.w > 0 && it.r.h > 0)
 			rest.push_back(&it.r);
 	if (rest.empty())
 		return;
 	vec4 rim, fg;
-	vec4_set(&rim, 0.0f, 0.0f, 0.0f, 0.45f);
-	vec4_set(&fg, 0.36f, 0.75f, 1.0f, 0.55f);
+	vec4_set(&rim, 0.0f, 0.0f, 0.0f, 0.22f);
+	vec4_set(&fg, 0.36f, 0.75f, 1.0f, 0.28f);
 	gs_blend_state_push();
 	gs_enable_blending(true);
 	gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
@@ -181,8 +184,8 @@ void draw_element_outlines(const std::vector<pedit::Item> &boxes, const std::str
 					line(c[j][0], c[j][1], c[(j + 1) % 4][0], c[(j + 1) % 4][1], t);
 			}
 		};
-		solid_pass(rim, [&] { emit(3 * k); });
-		solid_pass(fg, [&] { emit(1.5 * k); });
+		solid_pass(rim, [&] { emit(2 * k); });
+		solid_pass(fg, [&] { emit(1 * k); });
 	}
 	gs_blend_state_pop();
 }
