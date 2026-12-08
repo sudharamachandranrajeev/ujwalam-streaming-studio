@@ -2,6 +2,15 @@
 
 The changes in release 1.0.
 
+## 1.0.19 — 2026-12-08
+
+### Battle royale kills follow the game's own kill counter
+
+- **Right kill count and streak in battle royale:** kills now come from the game's own kill counter at the top of the screen. A knock and the later elimination of the same enemy no longer count as two kills, so the streak can no longer run ahead of the real count.
+- **New match, fresh start:** when the counter goes back to 0 for a new match, the streak, the match kills and the kill target start again.
+- **No teammate kills after you die:** while you watch a teammate, their kills are not counted as yours. Counting starts again once your own count is back on screen.
+- Multiplayer kills work as before.
+
 ## 1.0.18 — 2026-12-08
 
 ### Soft game sounds, Remove copies, direct follower counts
