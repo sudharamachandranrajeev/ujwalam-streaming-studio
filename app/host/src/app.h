@@ -27,7 +27,7 @@ struct App {
 	std::string version = "0.1.0";
 	std::string started_at;
 	uint64_t start_tick = 0; // GetTickCount64 at start
-	std::string data_dir, recordings_dir, discovery_path, log_path;
+	std::string data_dir, recordings_dir, replay_dir, discovery_path, log_path;
 	std::wstring exe_path;
 	bool allow_devices = false, allow_browser = false;
 	bool allow_screen = false; // --allow-screen-capture: win-capture, screen and window layers (D390 proposed)

@@ -14,6 +14,7 @@ Item {
     signal socialsWanted()
     property var posts: []
     property string info: "Loading..."
+    property string folderPath: ""
     property int gen: 0
     property int reads: 0
 
@@ -21,6 +22,9 @@ Item {
     function reload() {
         const g = ++gen;
         reads++;
+        Api.get("ui/api/folders", (fok, fb) => {
+            if (g === gen && fok && fb && typeof fb.clips === "string") folderPath = fb.clips;
+        });
         Api.get("ui/api/posts", (ok, r, err) => {
             if (g !== gen) return;
             if (!ok) {
@@ -33,11 +37,21 @@ Item {
                  : posts.length + (posts.length === 1 ? " finished clip." : " finished clips.");
         });
     }
+    function openClipsFolder() {
+        Api.post("ui/api/folders/open", { kind: "clips" }, (ok, r, err) => {
+            if (!ok) lib.store.say("Could not open the clips folder: " + ((r && r.detail) ? String(r.detail) : err));
+        });
+    }
+    function openPostFolder(id) {
+        Api.post("ui/api/posts/open", { id: id }, (ok, r, err) => {
+            if (!ok) lib.store.say("Could not open the folder: " + ((r && r.detail) ? String(r.detail) : err));
+        });
+    }
     function rowTitle(p) { return String(p.title || p.clipId || p.id || "") }
     function rowMeta(p) {
-        return [p.target || "", p.status || "", p.queueState || ""].filter(x => x !== "").join("  -  ");
+        return [p.target || "", p.status || "", p.queueState || "", p.sourceName ? ("File: " + p.sourceName) : ""].filter(x => x !== "").join("  -  ");
     }
-    function probe() { return { active: active, info: info, reads: reads, rows: posts.map(p => ({ title: rowTitle(p), meta: rowMeta(p) })) } }
+    function probe() { return { active: active, info: info, folder: folderPath, reads: reads, rows: posts.map(p => ({ title: rowTitle(p), meta: rowMeta(p) })) } }
 
     Item {
         id: top
@@ -65,6 +79,14 @@ Item {
                 onClicked: lib.reload()
             }
             UButton {
+                objectName: "libOpenFolder"
+                text: "Open folder"
+                implicitHeight: 26
+                tip: lib.folderPath !== "" ? ("Open " + lib.folderPath) : "Open your finished clips folder."
+                focusPolicy: Qt.NoFocus
+                onClicked: lib.openClipsFolder()
+            }
+            UButton {
                 objectName: "libToSocials"
                 text: "Open in Socials"
                 implicitHeight: 26
@@ -74,10 +96,27 @@ Item {
             }
         }
     }
+    Text {
+        id: folderLine
+        objectName: "libFolderPath"
+        anchors { left: parent.left; right: parent.right; top: top.bottom; topMargin: 2 }
+        visible: lib.folderPath !== ""
+        height: visible ? implicitHeight : 0
+        elide: Text.ElideMiddle
+        textFormat: Text.PlainText
+        text: "Clips folder: " + lib.folderPath
+        color: Theme.c.muted
+        font.family: Theme.family
+        font.pixelSize: Theme.ty.caption
+        HoverHandler { id: fph }
+        ToolTip.visible: fph.hovered && lib.folderPath !== ""
+        ToolTip.text: lib.folderPath
+        ToolTip.delay: 400
+    }
     ListView {
         id: list
         objectName: "libList"
-        anchors { left: parent.left; right: parent.right; top: top.bottom; topMargin: Theme.sp.xs; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: folderLine.bottom; topMargin: Theme.sp.xs; bottom: parent.bottom }
         clip: true
         spacing: Theme.sp.xs
         boundsBehavior: Flickable.StopAtBounds
@@ -93,7 +132,7 @@ Item {
             border.width: 1
             border.color: Theme.c.border
             Column {
-                anchors { left: parent.left; leftMargin: Theme.sp.m; right: parent.right; rightMargin: Theme.sp.m; verticalCenter: parent.verticalCenter }
+                anchors { left: parent.left; leftMargin: Theme.sp.m; right: rowOpen.left; rightMargin: Theme.sp.s; verticalCenter: parent.verticalCenter }
                 Text {
                     width: parent.width
                     elide: Text.ElideRight
@@ -112,6 +151,16 @@ Item {
                     font.family: Theme.family
                     font.pixelSize: Theme.ty.caption
                 }
+            }
+            UButton {
+                id: rowOpen
+                objectName: "libRowOpen:" + row.modelData.id
+                anchors { right: parent.right; rightMargin: Theme.sp.m; verticalCenter: parent.verticalCenter }
+                text: "Open folder"
+                implicitHeight: 26
+                tip: "Open this clip's package folder."
+                focusPolicy: Qt.NoFocus
+                onClicked: lib.openPostFolder(row.modelData.id)
             }
         }
     }

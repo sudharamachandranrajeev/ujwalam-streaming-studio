@@ -104,7 +104,7 @@ const STORAGE_TIDY_EVERY_MS = 60 * 60_000; // the automatic storage tidy's timer
 import { hasExited, killChildTree } from '../common/kill-tree.mjs';
 import { createPostChain } from '../posting/auto-chain.mjs';
 import { createLearningSignals } from '../learning/signals.mjs';
-import { clipsFolder, folderProblem, readSettings, SETTINGS_FILE } from './user-settings.mjs';
+import { clipsFolder, folderProblem, readSettings, replaysFolder, SETTINGS_FILE } from './user-settings.mjs';
 import { hostCleanGameplay } from './clean-gameplay.mjs';
 import { createStatCache } from '../common/stat-cache.mjs';
 import { createWorkerSlot } from './worker-slot.mjs';
@@ -589,6 +589,10 @@ export function openHostLog(logsDir, { keep = HOST_LOGS_KEPT, now = new Date() }
 /** Host argv and extra environment (pure; tested). Tokens only ever go into env, never argv. */
 export function hostLaunchSpec({ hostCfg, hostDiscovery, args, alpha = false, corePort, coreApiToken, hostConfigFile, coreSystemToken, coreDataDir = null, headless = isHeadless(), embedded = false }) {
   const argv = ['--runtime', hostCfg.runtime, '--data-dir', hostCfg.dataDir, '--discovery', hostDiscovery, '--recordings', hostCfg.recordings];
+  const defaultReplayDir = path.join(hostCfg.recordings, 'replay');
+  if (typeof hostCfg.replays === 'string' && hostCfg.replays && path.resolve(hostCfg.replays).toLowerCase() !== path.resolve(defaultReplayDir).toLowerCase()) {
+    argv.push('--replay-dir', hostCfg.replays);
+  }
   const env = {};
   const notes = [];
   // The test card (H + V canvases) also starts the alpha host: --preview opens its windows at start, before the
@@ -1516,9 +1520,12 @@ export async function main(argv = process.argv.slice(2)) {
     const alt = path.join(REPO, 'out', 'host', 'build-c', 'ujwalam-host.exe');
     try { if (existsSync(alt) && (!existsSync(hostCfg.exe) || statSync(alt).mtimeMs > statSync(hostCfg.exe).mtimeMs)) hostCfg.exe = alt; } catch { /* keep the default */ }
   }
-  // Recordings folder from Settings (D284), used from this start on; the default stays <host data>/recordings.
+  // Recordings and replays folders from Settings (D284), used from this start on; defaults stay <host data>/recordings(/replay).
   if (hostCfg) {
-    const rf = readSettings(dataDir).folders.recordings;
+    const oldDefReplay = path.join(hostCfg.recordings, 'replay');
+    const hadExplicitReplay = path.resolve(hostCfg.replays).toLowerCase() !== path.resolve(oldDefReplay).toLowerCase();
+    const folders = readSettings(dataDir).folders;
+    const rf = folders.recordings;
     let corpus = null;
     try { corpus = readProfile(typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json'))?.paths?.clips_corpus ?? null; } catch { corpus = null; }
     const why = rf ? folderProblem(rf, { forbidden: [REPO, corpus] }) : null;
@@ -1526,6 +1533,14 @@ export async function main(argv = process.argv.slice(2)) {
     else if (rf) {
       try { mkdirSync(rf, { recursive: true }); hostCfg.recordings = rf; console.log(`[studio] recordings folder (Settings): ${rf}`); } catch (e) { console.log(`[studio] WARNING: recordings folder from Settings not usable (${e.message}); using ${hostCfg.recordings}`); }
     }
+    const rpf = folders.replays;
+    const defReplay = path.join(hostCfg.recordings, 'replay');
+    const fallbackReplay = hadExplicitReplay ? hostCfg.replays : defReplay;
+    const rpWhy = rpf ? folderProblem(rpf, { forbidden: [REPO, corpus] }) : null;
+    if (rpWhy) { hostCfg.replays = fallbackReplay; console.log(`[studio] WARNING: replays folder from Settings not used: it ${rpWhy}; using ${fallbackReplay}`); }
+    else if (rpf) {
+      try { mkdirSync(rpf, { recursive: true }); hostCfg.replays = rpf; console.log(`[studio] replays folder (Settings): ${rpf}`); } catch (e) { hostCfg.replays = fallbackReplay; console.log(`[studio] WARNING: replays folder from Settings not usable (${e.message}); using ${fallbackReplay}`); }
+    } else if (!hadExplicitReplay) hostCfg.replays = defReplay;
   }
   // LU5 (D343, flag service-swap): a host update staged while live and not applied before the app closed, or applied at
   // an earlier stop, is started from its checked copy (live/releases) until the installed release catches up.
@@ -1895,7 +1910,7 @@ export async function main(argv = process.argv.slice(2)) {
         clipBusy: () => { const s = recordClips?.state?.(); return !!s && (!!s.running || (s.queued?.length ?? 0) > 0 || (s.asks?.length ?? 0) > 0 || (s.waitingForYou ?? 0) > 0); },
         liveNow: () => tidyOnAir, clipState: () => { const s = recordClips?.state?.(); return { running: s?.running ?? null, queued: s?.queued ?? [], asks: s?.asks ?? [] }; },
         clipperWatching: () => recordClips?.state?.()?.liveClipper?.watching === true,
-        recordingsFolder: () => hostCfg?.recordings ?? null, clipsFolder: () => clipsFolder(dataDir), longOn: () => flagIsOn('long-highlights-video'),
+        recordingsFolder: () => hostCfg?.recordings ?? null, replaysFolder: () => replaysFolder(dataDir, readSettings(dataDir), hostCfg?.recordings ?? null), clipsFolder: () => clipsFolder(dataDir), longOn: () => flagIsOn('long-highlights-video'),
         flagOn: () => flagIsOn(STORAGE_FLAG), writeTask: writeTaskFile });
       // User 2026-12-04: copies go as soon as their posts are out, and uploads happen between clip jobs, so the tidy
       // also runs hourly (off air only: autoTidy checks live and recording itself; a clip job keeps run folders).

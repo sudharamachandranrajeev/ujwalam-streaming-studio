@@ -712,9 +712,10 @@ void Outputs::schedule_retry_locked(Sink &s, int64_t now)
 
 // ---- lifecycle -------------------------------------------------------------------------------------------
 
-Outputs::Outputs(Studio &studio, std::string recordings_dir, bool allow_live, bool twitch_bandwidth_test)
-	: studio_(studio), rec_dir_(std::move(recordings_dir)), allow_live_(allow_live),
-	  twitch_bw_test_(twitch_bandwidth_test)
+Outputs::Outputs(Studio &studio, std::string recordings_dir, bool allow_live, bool twitch_bandwidth_test,
+		 std::string replay_dir)
+	: studio_(studio), rec_dir_(std::move(recordings_dir)), replay_dir_(std::move(replay_dir)),
+	  allow_live_(allow_live), twitch_bw_test_(twitch_bandwidth_test)
 {
 	g_allow_live = allow_live;
 	sup_ = std::thread([this] { supervise(); });

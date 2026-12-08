@@ -39,7 +39,11 @@
 //   clips.quality: Settings > Clips video quality (D502 Part 2): standard | high (absent) | best. Migrates older
 //                 clips.taskQuality (fast -> standard, balanced -> high, best -> best) on read.
 //   folders.recordings: where recordings are saved (used from the next start); null = <host data>/recordings
+//   folders.replays: where instant replays are saved (optional); omitted/null = <recordings>/replay
 //   folders.clips: where finished clips are saved; null = <dataDir>/clips
+//   folders.beatdrop: where finished BeatDrop videos are saved (optional); omitted/null = <clips>
+//   folders.longVideos: where finished long highlights videos are saved (optional); omitted/null = <clips>
+//   folders.postPackages: where post packages & covers are saved (optional); omitted/null = <dataDir>/posting/packages
 //   ui.motion (D290), ui.guide (D294 proposed): see the blocks below
 //   ui.workspace (D477): "streaming" | "creation" | "socials": the workspace the studio window opens on (the last one chosen).
 //   ui.snap (D335): true = layers dragged on the preview snap to the canvas edges and centre and to the other layers;
@@ -63,6 +67,9 @@ export const videoQuality = (settings) => migrateQuality(settings?.clips?.qualit
 /** D502 Part 2: a settings patch that changes nothing but clips.speed (allowed while live, saved quietly). */
 export const speedOnly = (patch) => !!patch && typeof patch === 'object' && Object.keys(patch).length === 1 && !!patch.clips && typeof patch.clips === 'object'
   && !Array.isArray(patch.clips) && Object.keys(patch.clips).length === 1 && patch.clips.speed !== undefined;
+
+export const FOLDER_KEYS = Object.freeze(['recordings', 'replays', 'clips', 'beatdrop', 'longVideos', 'postPackages']);
+export const OPTIONAL_FOLDER_KEYS = Object.freeze(['replays', 'beatdrop', 'longVideos', 'postPackages']);
 
 export const DEFAULTS = Object.freeze({
   clips: Object.freeze({ recording: 'ask', live: 'ask', recordLive: true, cleanGameplay: true, cleanGameplayPauseLive: true, matchGate: Object.freeze({ top3: true, minKills: null }) }),
@@ -687,7 +694,11 @@ export function readSettings(dataDir) {
       ...(typeof c.goEasy === 'boolean' ? { goEasy: c.goEasy } : {}), // job pacing (absent = on; superseded by speed, D462)
       ...(migrateSpeed(c.speed) ? { speed: migrateSpeed(c.speed) } : c.speed === undefined && c.goEasy === false ? { speed: 'fast' } : {}), // universal speed (D502 Part 2; absent = Balanced; old stage ids & goEasy:false migrated)
       ...(migrateQuality(c.quality) ?? migrateQuality(c.taskQuality) ? { quality: migrateQuality(c.quality) ?? migrateQuality(c.taskQuality) } : {}) }, // D502 Part 2: video quality (absent = High; migrates old taskQuality)
-    folders: { recordings: dir(f.recordings), clips: dir(f.clips) },
+    folders: {
+      recordings: dir(f.recordings),
+      clips: dir(f.clips),
+      ...Object.fromEntries(OPTIONAL_FOLDER_KEYS.flatMap((k) => (dir(f[k]) ? [[k, dir(f[k])]] : []))),
+    },
     ...uiRead(j), // D290
     ...featuresRead(j), // feature settings (2026-11-26)
   };
@@ -706,7 +717,7 @@ const featuresRead = (j) => {
 // ---- feature settings end
 
 /** Problems with a settings change { clips?: {recording?, live?, recordLive?, matchGate?: {top3?, minKills?}},
- *  folders?: {recordings?, clips?} }; [] when fine. */
+ *  folders?: {recordings?, replays?, clips?, beatdrop?, longVideos?, postPackages?} }; [] when fine. */
 export function settingsProblems(patch, { forbidden = [] } = {}) {
   const out = [];
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return ['settings must be an object'];
@@ -732,7 +743,7 @@ export function settingsProblems(patch, { forbidden = [] } = {}) {
     else if (!CLIP_MODES.includes(v)) out.push(`clips.${k} must be one of ${CLIP_MODES.join(', ')}`);
   }
   for (const [k, v] of Object.entries(patch.folders ?? {})) {
-    if (!['recordings', 'clips'].includes(k)) { out.push(`unknown folder setting ${k}`); continue; }
+    if (!FOLDER_KEYS.includes(k)) { out.push(`unknown folder setting ${k}`); continue; }
     const p = folderProblem(v, { forbidden });
     if (p) out.push(`${k} folder ${p}`);
   }
@@ -765,7 +776,10 @@ export function writeSettings(dataDir, patch) {
   // montage music: part by part (a saved value that no longer passes is dropped, not merged)
   if (patch.clips?.montageMusic) next.clips.montageMusic = { ...(cur.clips.montageMusic ?? {}), ...structuredClone(patch.clips.montageMusic) };
   if (next.clips.montageMusic && montageMusicProblems(next.clips.montageMusic).length) delete next.clips.montageMusic;
-  for (const k of ['recordings', 'clips']) if (typeof next.folders[k] === 'string') mkdirSync(next.folders[k], { recursive: true });
+  for (const k of OPTIONAL_FOLDER_KEYS) {
+    if (typeof next.folders[k] !== 'string' || !next.folders[k]) delete next.folders[k];
+  }
+  for (const k of FOLDER_KEYS) if (typeof next.folders[k] === 'string') mkdirSync(next.folders[k], { recursive: true });
   mkdirSync(dataDir, { recursive: true });
   const f = path.join(dataDir, SETTINGS_FILE);
   writeFileSync(`${f}.tmp`, JSON.stringify({ $comment: 'Ujwalam settings (Settings in the studio window). D284.', ...next }, null, 2));
@@ -773,5 +787,42 @@ export function writeSettings(dataDir, patch) {
   return { exists: true, ...next };
 }
 
+const cleanDir = (v) => (typeof v === 'string' && v ? v : null);
+export const recordingsFolder = (dataDir, s = readSettings(dataDir), baseRecordingsDir = null) =>
+  s.folders.recordings ?? cleanDir(baseRecordingsDir) ?? path.join(dataDir, 'recordings');
+export const replaysFolder = (dataDir, s = readSettings(dataDir), baseRecordingsDir = null) =>
+  s.folders.replays ?? path.join(recordingsFolder(dataDir, s, baseRecordingsDir), 'replay');
 export const clipsFolder = (dataDir, s = readSettings(dataDir)) => s.folders.clips ?? path.join(dataDir, 'clips');
+export const beatdropFolder = (dataDir, s = readSettings(dataDir)) => s.folders.beatdrop ?? clipsFolder(dataDir, s);
+export const longVideosFolder = (dataDir, s = readSettings(dataDir)) => s.folders.longVideos ?? clipsFolder(dataDir, s);
+export const postPackagesFolder = (dataDir, s = readSettings(dataDir)) => s.folders.postPackages ?? path.join(dataDir, 'posting', 'packages');
+
+/** Active default paths per folder kind (with recordings -> replays and clips -> beatdrop/longVideos fallback). */
+export function defaultFolders(dataDir, { settings = readSettings(dataDir), recordingsDir = null } = {}) {
+  const recDefault = cleanDir(recordingsDir) ?? path.join(dataDir, 'recordings');
+  const activeRec = settings.folders.recordings ?? recDefault;
+  const activeClips = clipsFolder(dataDir, settings);
+  return {
+    recordings: recDefault,
+    replays: path.join(activeRec, 'replay'),
+    clips: path.join(dataDir, 'clips'),
+    beatdrop: activeClips,
+    longVideos: activeClips,
+    postPackages: path.join(dataDir, 'posting', 'packages'),
+  };
+}
+
+/** Effective resolved paths per folder kind. */
+export function resolvedFolders(dataDir, { settings = readSettings(dataDir), recordingsDir = null } = {}) {
+  const recordings = recordingsFolder(dataDir, settings, recordingsDir);
+  return {
+    recordings,
+    replays: replaysFolder(dataDir, settings, recordings),
+    clips: clipsFolder(dataDir, settings),
+    beatdrop: beatdropFolder(dataDir, settings),
+    longVideos: longVideosFolder(dataDir, settings),
+    postPackages: postPackagesFolder(dataDir, settings),
+  };
+}
+
 export const settingsExist = (dataDir) => existsSync(path.join(dataDir, SETTINGS_FILE));

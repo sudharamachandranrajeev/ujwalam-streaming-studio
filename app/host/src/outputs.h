@@ -79,7 +79,8 @@ class Studio;
 
 class Outputs {
 public:
-	Outputs(Studio &studio, std::string recordings_dir, bool allow_live = false, bool twitch_bandwidth_test = false);
+	Outputs(Studio &studio, std::string recordings_dir, bool allow_live = false, bool twitch_bandwidth_test = false,
+		std::string replay_dir = "");
 	~Outputs();
 
 	json::Value configure(const json::Value &params); // refused while any sink is active
@@ -194,6 +195,7 @@ private:
 
 	Studio &studio_;
 	std::string rec_dir_;
+	std::string replay_dir_;
 	bool allow_live_ = false; // --allow-live: real targets may be configured and started
 	bool twitch_bw_test_ = false; // --twitch-bandwidth-test: twitch sinks connect with the bandwidth-test suffix
 	bool test_no_nvenc_ = false; // --test-no-nvenc (tests only): NVENC treated as missing in configure

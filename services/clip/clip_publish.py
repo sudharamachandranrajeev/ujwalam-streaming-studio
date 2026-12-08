@@ -462,15 +462,22 @@ def add_uploads(data_dir, rows, superseded=None):
                                                  "[{target, at, id}]). Written by clipper.py publish; read by the studio.",
                               "version": doc.get("version", 1), "files": files})
 
-def is_replay_save(path):
-    return bool(REPLAY_RE.match(os.path.basename(path))) and os.path.basename(os.path.dirname(path)).lower() == "replay"
+def is_replay_save(path, replay_dir=None):
+    if not REPLAY_RE.match(os.path.basename(path)):
+        return False
+    parent = os.path.dirname(path)
+    if os.path.basename(parent).lower() == "replay":
+        return True
+    if replay_dir:
+        return os.path.normcase(os.path.abspath(parent)) == os.path.normcase(os.path.abspath(replay_dir))
+    return False
 
 
-def drop_used_saves(paths):
+def drop_used_saves(paths, replay_dir=None):
     """Deletes the given live-clipper replay saves (host-named, in a replay folder). Returns the deleted paths."""
     gone = []
     for p in sorted(set(paths)):
-        if is_replay_save(p) and os.path.isfile(p):
+        if is_replay_save(p, replay_dir=replay_dir) and os.path.isfile(p):
             try:
                 os.remove(p)
                 gone.append(p)

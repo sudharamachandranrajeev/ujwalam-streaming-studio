@@ -26,7 +26,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,7 +71,7 @@ import { createReelStyles } from './reel-styles.mjs';
 import { createUserLooks } from './user-looks.mjs';
 import { createMontageMusic } from './montage-music.mjs';
 import { createBeatdropReview } from './beatdrop-review.mjs';
-import { clipsFolder, EDIT_TYPES, guideOnly, lookInfo, lookOverrideProblems, montageMusicInfo, readSettings, realismDefault, reelHookInfo, reelLengthInfo, reelTransitionInfo, SETTINGS_FILE, settingsProblems, slowMotionInfo, speedOnly, writeSettings } from './user-settings.mjs';
+import { clipsFolder, defaultFolders, EDIT_TYPES, FOLDER_KEYS, folderProblem, guideOnly, lookInfo, lookOverrideProblems, montageMusicInfo, postPackagesFolder, readSettings, realismDefault, reelHookInfo, reelLengthInfo, reelTransitionInfo, replaysFolder, resolvedFolders, SETTINGS_FILE, settingsProblems, slowMotionInfo, speedOnly, writeSettings } from './user-settings.mjs';
 import { cleanGameplayInfo } from './clean-gameplay.mjs';
 import { readBrakeState } from './stream-brake.mjs'; // D494: Settings > Clips shows the stream brake
 import { speedInfo } from './speed-stages.mjs'; // D462: Settings > Clips Processing speed
@@ -332,6 +332,7 @@ const POST_EDIT_KEYS = ['id', 'title', 'description', 'tags', 'hashtags'];
 
 // "Open folder" for a package (local only, no shell). explorer.exe comes from SystemRoot, never from PATH.
 function defaultOpenFolder(dir) {
+  if (process.env.UJWALAM_HEADLESS === '1') return true;
   let cmd; let args = [dir];
   if (process.platform === 'win32') {
     const root = process.env.SystemRoot;
@@ -341,8 +342,7 @@ function defaultOpenFolder(dir) {
   else { cmd = 'xdg-open'; args = [dir]; }
   try {
     spawn(cmd, args, {
-      detached: true, stdio: 'ignore',
-      windowsHide: false // GUI window: the folder window the user clicked "Open folder" for
+      detached: true, stdio: 'ignore', windowsHide: true,
     }).on('error', () => {}).unref();
     return true;
   } catch { return false; }
@@ -533,6 +533,49 @@ export function createStudioServer(opts) {
   const stallAfter = () => { if (!tasksCfg) return opts.stallAfterMs ?? null; try { return tasksCfg.get().stallAfterMs; } catch { return loadTaskConfig().stallAfterMs; } };
   const tasks = opts.tasks ?? createTasks({ dataDir: typeof opts.dataDir === 'string' ? opts.dataDir : null, now, stallAfterMs: stallAfter });
   const openFolder = opts.openFolder ?? defaultOpenFolder;
+  function safeResolveOpenDir(target, { createDir = true } = {}) {
+    if (typeof target !== 'string' || !target || target.length > 400) return { ok: false, status: 400, error: 'unsafe-path' };
+    if (folderProblem(target, { forbidden: [REPO_ROOT] })) return { ok: false, status: 400, error: 'unsafe-path' };
+    const resolved = path.resolve(target);
+    const badProblem = folderProblem(resolved, { forbidden: [REPO_ROOT] });
+    if (badProblem) return { ok: false, status: 400, error: 'unsafe-path', detail: badProblem };
+    const isSafeDir = (d) => {
+      try {
+        const st = lstatSync(d);
+        if (st.isSymbolicLink() || !st.isDirectory()) return false;
+        return !folderProblem(d, { forbidden: [REPO_ROOT] });
+      } catch { return false; }
+    };
+    let candidate = null;
+    if (existsSync(resolved)) {
+      try {
+        const st = lstatSync(resolved);
+        if (st.isSymbolicLink()) return { ok: false, status: 400, error: 'unsafe-path' };
+        if (st.isFile()) {
+          const parent = path.dirname(resolved);
+          if (isSafeDir(parent)) candidate = parent;
+        } else if (st.isDirectory()) {
+          candidate = resolved;
+        }
+      } catch { candidate = null; }
+    } else {
+      if (createDir) {
+        try { mkdirSync(resolved, { recursive: true }); } catch { /* fall back to nearest valid ancestor */ }
+      }
+      if (isSafeDir(resolved)) candidate = resolved;
+      else {
+        let cur = path.dirname(resolved);
+        while (cur) {
+          if (isSafeDir(cur)) { candidate = cur; break; }
+          const next = path.dirname(cur);
+          if (next === cur) break;
+          cur = next;
+        }
+      }
+    }
+    if (!candidate || !isSafeDir(candidate)) return { ok: false, status: 404, error: 'folder-unavailable' };
+    return { ok: true, dir: candidate };
+  }
   // Bot manager (BM2, flag `bot-manager`): Streamer.bot and Speaker.bot. opts.bots is a test seam (see createFakeBots).
   const bots = opts.bots ?? (typeof opts.dataDir === 'string' ? createBots({ dataDir: opts.dataDir }) : null);
   const botsOn = () => !!bots && !!flags && flags.isOn(BOT_FLAG);
@@ -908,7 +951,16 @@ export function createStudioServer(opts) {
   // RL5: New look from a reference (measured in Python), rename and delete of the user's own looks
   const userLooks = typeof opts.dataDir === 'string' ? createUserLooks({ dataDir: opts.dataDir, clipRoot: opts.clipRoot ?? (process.env.UJWALAM_CLIP_ROOT || REPO_ROOT),
     flagOn: () => !!flags && flags.isOn(REALISM_FLAG) }) : null;
-  const beatdropReview = typeof opts.dataDir === 'string' ? createBeatdropReview({ dataDir: opts.dataDir, flagOn: () => !!flags && flags.isOn('beatdrop'), openFile: (p) => openFolder(p) }) : null;
+  const beatdropReview = typeof opts.dataDir === 'string' ? createBeatdropReview({
+    dataDir: opts.dataDir,
+    flagOn: () => !!flags && flags.isOn('beatdrop'),
+    openFile: (p) => openFolder(p),
+    openDir: (d) => {
+      const r = safeResolveOpenDir(d, { createDir: true });
+      if (!r.ok) return { ok: false, status: r.status, error: r.error, ...(r.detail ? { detail: r.detail } : {}) };
+      return openFolder(r.dir) ? { ok: true, path: r.dir } : { ok: false, status: 502, error: 'open-failed' };
+    },
+  }) : null;
   const renamed = new Map(); // 'layer:<id>' | 'scene:<id>' -> new name, until the host reloads the project (D292)
   let lastImport = null; // { file, project, bases }: server side only, never sent to the page
   let previewSeen = null; // last host preview edit seq handled (null: not read yet)
@@ -1877,7 +1929,7 @@ export function createStudioServer(opts) {
     // the launcher's status file as written (job h/v paths and asks), not the page's trimmed view; unreadable = busy
     clipState: () => { const f = path.join(opts.dataDir, 'clips', 'status.json'); if (!existsSync(f)) return { running: null, queued: [], asks: [] }; try { const s = JSON.parse(readFileSync(f, 'utf8')); return { running: s.running ?? null, queued: Array.isArray(s.queued) ? s.queued : [], asks: Array.isArray(s.asks) ? s.asks : [] }; } catch { return null; } },
     clipperWatching: () => { const f = path.join(opts.dataDir, 'clips', 'status.json'); if (!existsSync(f)) return false; try { return JSON.parse(readFileSync(f, 'utf8'))?.liveClipper?.watching === true; } catch { return true; } },
-    recordingsFolder: () => recordingsDir(), clipsFolder: () => clipsFolder(opts.dataDir),
+    recordingsFolder: () => recordingsDir(), replaysFolder: () => replaysFolder(opts.dataDir, settingsNow(), recordingsDir()), clipsFolder: () => clipsFolder(opts.dataDir),
     longOn: () => !!flags && flags.isOn('long-highlights-video'),
     writeTask: writeTaskFile,
   }) : null;
@@ -1931,7 +1983,17 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/montage-music') return montageMusic ? json(res, 200, await montageMusic.info()) : json(res, 404, { error: 'no-data-dir' }); // D414
     if (req.method === 'GET' && route === '/ui/api/beatdrop') { if (!beatdropReview) return json(res, 404, { error: 'no-data-dir' }); const r = beatdropReview.info(url.searchParams.get('run') ?? ''); return json(res, r.status, r.body); } // BD7b
     if (req.method === 'GET' && route === '/ui/api/reel-styles') return reelStyles ? json(res, 200, await reelStyles.info()) : json(res, 404, { error: 'no-data-dir' }); // RS3
-    if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir), slowMotion: slowMotionInfo(opts.dataDir), speed: speedInfo(opts.dataDir), cleanGameplay: cleanGameplayInfo(), brake: readBrakeState(opts.dataDir) } : { settings: null });
+    const foldersView = () => {
+      const st = readSettings(opts.dataDir);
+      const rec = recordingsDir();
+      return {
+        ...resolvedFolders(opts.dataDir, { settings: st, recordingsDir: rec }),
+        configured: st.folders,
+        defaults: defaultFolders(opts.dataDir, { settings: st, recordingsDir: rec }),
+      };
+    };
+    if (req.method === 'GET' && route === '/ui/api/folders') return typeof opts.dataDir === 'string' ? json(res, 200, foldersView()) : json(res, 404, { error: 'no-data-dir' });
+    if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), folders: foldersView(), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir), slowMotion: slowMotionInfo(opts.dataDir), speed: speedInfo(opts.dataDir), cleanGameplay: cleanGameplayInfo(), brake: readBrakeState(opts.dataDir) } : { settings: null });
     if (req.method === 'GET' && route === '/ui/api/edits') {
       await syncPreviewEdits();
       return json(res, 200, history.state());
@@ -2224,7 +2286,11 @@ export function createStudioServer(opts) {
     if (route === '/ui/api/looks') { if (!userLooks) return json(res, 404, { error: 'no-data-dir' }); const r = await userLooks.run(body); return json(res, r.status, r.body); } // RL5
     if (route === '/ui/api/reel-styles') { if (!reelStyles) return json(res, 404, { error: 'no-data-dir' }); const r = await reelStyles.run(body); return json(res, r.status, r.body); } // RS3
     if (route === '/ui/api/clips/answer') return clipAnswer(res, body);
-    if (route === '/ui/api/beatdrop/retake' || route === '/ui/api/beatdrop/play') { if (!beatdropReview) return json(res, 404, { error: 'no-data-dir' }); const r = route.endsWith('retake') ? beatdropReview.retake(body) : beatdropReview.play(body); return json(res, r.status, r.body); } // BD7b
+    if (route === '/ui/api/beatdrop/retake' || route === '/ui/api/beatdrop/play' || route === '/ui/api/beatdrop/open') {
+      if (!beatdropReview) return json(res, 404, { error: 'no-data-dir' });
+      const r = route.endsWith('retake') ? beatdropReview.retake(body) : route.endsWith('play') ? beatdropReview.play(body) : beatdropReview.open(body);
+      return json(res, r.status, r.body);
+    } // BD7b
     if (route === '/ui/api/clips/again') return clipsAgain(res, body);
     if (route === '/ui/api/clips/make') return clipsMake(res, body);
     if (route === '/ui/api/tasks/stop') return stopTasks(res);
@@ -2255,11 +2321,21 @@ export function createStudioServer(opts) {
     if (route === '/ui/api/quit/begin') return quitBegin(res);
     if (route === '/ui/api/quit/cancel') return quitCancel(res, body);
     if (route === '/ui/api/quit/commit') return quitCommit(res, body);
+    if (route === '/ui/api/folders/open') {
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      if (typeof body.kind !== 'string' || !FOLDER_KEYS.includes(body.kind) || Object.keys(body).some((k) => k !== 'kind')) {
+        return json(res, 400, { error: 'bad-params' });
+      }
+      const target = resolvedFolders(opts.dataDir, { settings: readSettings(opts.dataDir), recordingsDir: recordingsDir() })[body.kind];
+      const r = safeResolveOpenDir(target, { createDir: true });
+      if (!r.ok) return json(res, r.status, { error: r.error, ...(r.detail ? { detail: r.detail } : {}) });
+      return openFolder(r.dir) ? json(res, 200, { ok: true, path: r.dir }) : json(res, 502, { error: 'open-failed' });
+    }
     if (route === '/ui/api/clips/open') {
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
-      const dir = clipsFolder(opts.dataDir);
-      mkdirSync(dir, { recursive: true });
-      return openFolder(dir) ? json(res, 200, { ok: true }) : json(res, 502, { error: 'open-failed' });
+      const r = safeResolveOpenDir(clipsFolder(opts.dataDir), { createDir: true });
+      if (!r.ok) return json(res, r.status, { error: r.error, ...(r.detail ? { detail: r.detail } : {}) });
+      return openFolder(r.dir) ? json(res, 200, { ok: true }) : json(res, 502, { error: 'open-failed' });
     }
     if (route === '/ui/api/project/structure') return structureEdit(res, body);
     if (route === '/ui/api/project/transition') return transitionEdit(res, body);
@@ -2562,14 +2638,24 @@ export function createStudioServer(opts) {
     }
     if (route === '/ui/api/posts/edit' || route === '/ui/api/posts/status' || route === '/ui/api/posts/open') {
       // Local files only: post.json and the ledger. Nothing is uploaded; approving only marks the package.
-      const keys = route.endsWith('/edit') ? POST_EDIT_KEYS : (route.endsWith('/status') ? ['id', 'status'] : ['id']);
-      if (typeof body.id !== 'string' || body.id.length > 64 || Object.keys(body).some((k) => !keys.includes(k))) return json(res, 400, { error: 'bad-params' });
-      let r;
       if (route.endsWith('/open')) {
+        const hasId = Object.hasOwn(body, 'id');
+        if (Object.keys(body).some((k) => k !== 'id') || (hasId && (typeof body.id !== 'string' || body.id.length > 64))) {
+          return json(res, 400, { error: 'bad-params' });
+        }
+        if (!hasId) {
+          if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+          const r = safeResolveOpenDir(postPackagesFolder(opts.dataDir), { createDir: true });
+          if (!r.ok) return json(res, r.status, { error: r.error, ...(r.detail ? { detail: r.detail } : {}) });
+          return openFolder(r.dir) ? json(res, 200, { ok: true, path: r.dir }) : json(res, 502, { error: 'open-failed' });
+        }
         const dir = posting.dir(body.id);
         if (!dir) return json(res, 404, { error: 'unknown-post' });
         return openFolder(dir) ? json(res, 200, { ok: true }) : json(res, 502, { error: 'open-failed' });
       }
+      const keys = route.endsWith('/edit') ? POST_EDIT_KEYS : ['id', 'status'];
+      if (typeof body.id !== 'string' || body.id.length > 64 || Object.keys(body).some((k) => !keys.includes(k))) return json(res, 400, { error: 'bad-params' });
+      let r;
       if (route.endsWith('/edit')) { const { id, ...fields } = body; r = posting.edit(id, fields); } else r = await posting.setStatus(body.id, body.status);
       if (typeof r === 'string') return json(res, POST_ERR[r] ?? 400, { error: r });
       return json(res, 200, { post: r });

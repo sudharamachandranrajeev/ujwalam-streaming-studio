@@ -27,6 +27,7 @@ import { LEDGER_NAME, createPostStore, packageUploads, postId, sha256File } from
 import { legacyContext, legacyFor, legacyMadeHere, musicCredit, musicOf, readProvenanceSince, renderMusic } from './post-text.mjs';
 import { IG_QUEUE_NAME, queueInstagramNow } from './instagram-queue.mjs';
 import { queueEntries } from './queue-entries.mjs';
+import { postPackagesFolder } from '../studio-ui/user-settings.mjs';
 
 const UP_QUEUE = 'upload-queue.json';
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -95,7 +96,7 @@ export async function findMissingPackages({ dataDir }) {
   for (const [id, w] of want) {
     if (!store.missing(id)) continue; // its package is there, or the ledger does not know it
     const e = entries.find((x) => postId(x) === id);
-    const pkgRel = path.relative(path.join(dataDir, 'posting', 'packages'), path.resolve(e.dir)).split(path.sep);
+    const pkgRel = path.relative(postPackagesFolder(dataDir), path.resolve(e.dir)).split(path.sep);
     const run = pkgRel.length >= 3 && pkgRel[0] !== '..' ? pkgRel[0] : null;
     const kind = run ? pkgRel[1].replace(/-[0-9a-f]{16}$/, '') : null;
     const item = { id, ...w, sha256: e.sha256, target: e.target, dir: e.dir, status: e.status, run, ok: false };

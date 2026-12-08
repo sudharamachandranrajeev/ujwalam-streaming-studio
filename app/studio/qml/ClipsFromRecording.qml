@@ -20,16 +20,27 @@ Dialog {
 
     property var items: []
     property string info: "Loading..."
+    property string folderPath: ""
     property var asked: ({})   // names already queued from this window
     function show() {
         info = "Loading...";
+        folderPath = "";
         items = [];
         asked = ({});
         open();
+        Api.get("ui/api/folders", (ok, fb) => {
+            if (ok && fb && typeof fb.recordings === "string") dlg.folderPath = fb.recordings;
+        });
         store.loadClipRecordings((list, err) => {
             items = list;
             info = err !== "" ? "Could not read your recordings: " + err
                 : list.length === 0 ? "Every recent recording already has clips, or there is no recording yet." : "";
+        });
+        return true;
+    }
+    function openFolder() {
+        Api.post("ui/api/folders/open", { kind: "recordings" }, (ok, r, err) => {
+            if (!ok) dlg.store.say("Could not open the recordings folder: " + ((r && r.detail) ? String(r.detail) : err));
         });
         return true;
     }
@@ -41,10 +52,12 @@ Dialog {
         return true;
     }
 
-    // ---- probe (tests): clips-recording-make:<name> ----
-    function probe() { return { open: opened, info: info, names: items.map(x => x.name), asked: Object.keys(asked) } }
+    // ---- probe (tests): clips-recording-make:<name>, clips-recording-open-folder ----
+    function probe() { return { open: opened, info: info, folder: folderPath, names: items.map(x => x.name), asked: Object.keys(asked) } }
     function probeAction(a) {
-        if (!a.startsWith("clips-recording-make:") || !opened) return false;
+        if (!opened) return false;
+        if (a === "clips-recording-open-folder") return openFolder();
+        if (!a.startsWith("clips-recording-make:")) return false;
         return make(a.slice(21));
     }
 
@@ -74,6 +87,22 @@ Dialog {
             font.pixelSize: 13
         }
         Text {
+            id: recFolderLine
+            objectName: "clipsRecordingFolder"
+            visible: dlg.folderPath !== ""
+            width: parent.width
+            elide: Text.ElideMiddle
+            textFormat: Text.PlainText
+            text: "Recordings folder: " + dlg.folderPath
+            color: Theme.c.muted
+            font.family: Theme.family
+            font.pixelSize: 12
+            HoverHandler { id: rfHover }
+            ToolTip.visible: rfHover.hovered && dlg.folderPath !== ""
+            ToolTip.text: dlg.folderPath
+            ToolTip.delay: 400
+        }
+        Text {
             visible: dlg.info !== ""
             width: parent.width
             text: dlg.info
@@ -85,7 +114,7 @@ Dialog {
         ListView {
             id: list
             width: parent.width
-            height: Math.max(0, dlg.implicitHeight - 190)
+            height: Math.max(0, dlg.implicitHeight - 216)
             clip: true
             spacing: 6
             model: dlg.items
@@ -133,6 +162,13 @@ Dialog {
     }
     footer: Item {
         implicitHeight: 60
+        UButton {
+            objectName: "clipsRecordingOpenFolder"
+            anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
+            text: "Open folder"
+            tip: dlg.folderPath !== "" ? ("Open " + dlg.folderPath) : "Open your recordings folder."
+            onClicked: dlg.openFolder()
+        }
         UButton { objectName: "clipsRecordingClose"; anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter } text: "Close"; onClicked: dlg.close() }
     }
 }

@@ -5,9 +5,9 @@
 //
 // Usage:
 //   ujwalam-host --runtime <obs runtime dir> [--data-dir <dir>] [--discovery <file>] [--recordings <dir>]
-//                [--port <n>] [--project <file.json>] [--outputs <configure-params.json>] [--preview h,v]
-//                [--adapter <n>] [--allow-devices] [--allow-browser] [--allow-screen-capture] [--allow-live]
-//                [--twitch-bandwidth-test]
+//                [--replay-dir <dir>] [--port <n>] [--project <file.json>] [--outputs <configure-params.json>]
+//                [--preview h,v] [--adapter <n>] [--allow-devices] [--allow-browser] [--allow-screen-capture]
+//                [--allow-live] [--twitch-bandwidth-test]
 //                [--defer-outputs] [--host-config <file.json>] [--test-hooks] [--headless]
 //                [--overlay-root <dir> --overlay-script <child.mjs> [--node <node.exe>] [--overlay-port <n>]
 //                 [--overlay-feed-port <n>] [--overlay-events-url http://127.0.0.1:<p>/<path>]
@@ -66,6 +66,7 @@
 #include <regex>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -151,7 +152,7 @@ const char *kDefaultProject = R"({"format":"ujwalam-host-test","version":1,"name
 void usage()
 {
 	fprintf(stderr, "usage: ujwalam-host --runtime <obs runtime dir> [--data-dir <dir>] [--discovery <file>]\n"
-			"         [--recordings <dir>] [--port <n>] [--project <file.json>] [--outputs <file.json>] [--defer-outputs]\n"
+			"         [--recordings <dir>] [--replay-dir <dir>] [--port <n>] [--project <file.json>] [--outputs <file.json>] [--defer-outputs]\n"
 			"         [--preview h,v] [--adapter <n>] [--allow-devices] [--allow-browser] [--allow-live]\n"
 			"         [--allow-screen-capture]\n"
 			"         [--twitch-bandwidth-test] [--host-config <file.json>] [--test-hooks [--test-crash <kind>] [--test-no-nvenc]] [--headless]\n"
@@ -203,6 +204,8 @@ int wmain(int argc, wchar_t **wargv)
 			next(app.discovery_path);
 		else if (a == "--recordings")
 			next(app.recordings_dir);
+		else if (a == "--replay-dir")
+			next(app.replay_dir);
 		else if (a == "--port")
 			next(port_s);
 		else if (a == "--project")
@@ -363,9 +366,17 @@ int wmain(int argc, wchar_t **wargv)
 		app.discovery_path = (fs::u8path(app.data_dir) / "host.json").generic_u8string();
 	if (app.recordings_dir.empty())
 		app.recordings_dir = (fs::u8path(app.data_dir) / "recordings").generic_u8string();
+	if (!app.replay_dir.empty()) {
+		std::error_code rec;
+		auto abs = fs::absolute(fs::u8path(app.replay_dir), rec);
+		if (!rec)
+			app.replay_dir = abs.generic_u8string();
+	}
 	if (!ov.root.empty()) { // D493: where replay.save writes (Outputs::replay_dir); absolute, as the child requires
 		std::error_code rec;
-		ov.replay_dir = (fs::absolute(fs::u8path(app.recordings_dir), rec) / "replay").generic_u8string();
+		ov.replay_dir = !app.replay_dir.empty()
+					? app.replay_dir
+					: (fs::absolute(fs::u8path(app.recordings_dir), rec) / "replay").generic_u8string();
 	}
 
 	// Tokens: from the launcher by environment, or generated. Removed from the environment either way.
@@ -421,9 +432,12 @@ int wmain(int argc, wchar_t **wargv)
 	face_key.assign(face_key.size(), '0');
 
 	std::string err;
-	for (const std::string &d : {app.data_dir, app.recordings_dir,
-				     (fs::u8path(app.data_dir) / "logs").generic_u8string(),
-				     (fs::u8path(app.discovery_path).parent_path()).generic_u8string()}) {
+	std::vector<std::string> ensure_dirs = {app.data_dir, app.recordings_dir,
+					      (fs::u8path(app.data_dir) / "logs").generic_u8string(),
+					      (fs::u8path(app.discovery_path).parent_path()).generic_u8string()};
+	if (!app.replay_dir.empty())
+		ensure_dirs.push_back(app.replay_dir);
+	for (const std::string &d : ensure_dirs) {
 		if (!discovery::ensure_dir(d, err)) {
 			fprintf(stderr, "cannot create %s: %s\n", d.c_str(), err.c_str());
 			return 73;
@@ -566,7 +580,7 @@ int wmain(int argc, wchar_t **wargv)
 			app.studio->set_check_scheduler([w](uint32_t ms) { w->check_after(ms); });
 		}
 		app.outputs = std::make_unique<Outputs>(*app.studio, app.recordings_dir, app.allow_live,
-							app.twitch_bandwidth_test);
+							app.twitch_bandwidth_test, app.replay_dir);
 		app.outputs->set_replay_config(app.config.replay);
 		app.outputs->set_clean_config(app.config.clean); // D413: before the boot configure below
 		if (test_no_nvenc) {

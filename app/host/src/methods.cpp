@@ -336,6 +336,10 @@ json::Value host_info(App &a)
 	r.set("encoders", std::move(enc));
 	r.set("sampleRate", obsrt::sample_rate());
 	r.set("recordingsDir", a.recordings_dir);
+	r.set("replayDir", a.outputs ? a.outputs->replay_dir()
+				     : (!a.replay_dir.empty()
+						? a.replay_dir
+						: (std::filesystem::u8path(a.recordings_dir) / "replay").generic_u8string()));
 	r.set("gpuPreference", stats::gpu_preference(a.exe_path));
 	r.set("hags", stats::hags()); // D488 f: Hardware-accelerated GPU scheduling, read only (readiness, preset checks)
 	// Device module proof: these DLLs are mapped only with --allow-devices (obs_runtime.cpp disabled_for).

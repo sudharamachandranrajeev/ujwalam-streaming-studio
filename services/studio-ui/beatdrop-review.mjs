@@ -2,12 +2,13 @@
 // BeatDrop review (BD7b, D420): reads what the clipper wrote for a run and queues one-click retakes.
 //   <dataDir>/clips/runs/<run>/beatdrop/render.json                      clips[0]: files, summary, retakes, music
 //   <dataDir>/clips/runs/<run>/beatdrop/clips/B1/beatdrop-plan.json      pieces: part, outStart, outFrames, anchor
-// Routes (server.mjs): GET /ui/api/beatdrop[?run=NAME], POST /ui/api/beatdrop/retake, POST /ui/api/beatdrop/play.
+// Routes (server.mjs): GET /ui/api/beatdrop[?run=NAME], POST /ui/api/beatdrop/retake, POST /ui/api/beatdrop/play, POST /ui/api/beatdrop/open.
 // The client never sends a path: a run name must equal a run folder that has a BeatDrop render, an op comes from a
 // fixed list, a piece is a whole number inside the saved plan. A retake is queued through <dataDir>/clips/retake.json,
 // which the clip job queue (record-clips.mjs) reads on its next tick.
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { beatdropFolder } from './user-settings.mjs';
 
 export const RETAKE_OPS = Object.freeze(['another-take', 'slower-intro', 'more-third-person', 'swap']);
 export const RETAKE_FILE = 'retake.json';
@@ -83,8 +84,8 @@ export function sourceOf(dataDir, run) {
 /** The run's saved H recording still exists (a retake needs it). */
 export const sourceLive = (dataDir, run) => { const s = sourceOf(dataDir, run); return !!s && existsSync(s.h); };
 
-/** opts: { dataDir, flagOn: () => bool, openFile: (path) => bool } -> { info(run), retake(body), play(body) } each { status, body }. */
-export function createBeatdropReview({ dataDir, flagOn = () => true, openFile = () => false }) {
+/** opts: { dataDir, flagOn: () => bool, openFile: (path) => bool, openDir?: (dir) => bool|object } -> { info(run), retake(body), play(body), open(body) } each { status, body }. */
+export function createBeatdropReview({ dataDir, flagOn = () => true, openFile = () => false, openDir = openFile }) {
   const on = () => { try { return flagOn() === true; } catch { return false; } };
   const busyRun = (run) => {
     const s = readJson(path.join(dataDir, 'clips', 'status.json'));
@@ -100,14 +101,30 @@ export function createBeatdropReview({ dataDir, flagOn = () => true, openFile = 
     const clip = isObj(render) && Array.isArray(render.clips) ? render.clips[0] : null;
     if (!isObj(clip)) return null;
     const files = Array.isArray(clip.files) ? clip.files : [];
+    const entryOf = (layout) => files.find((x) => isObj(x) && x.layout === layout && typeof x.file === 'string' && x.file && path.basename(x.file) === x.file) ?? null;
     const fileOf = (layout) => {
-      const f = files.find((x) => isObj(x) && x.layout === layout && typeof x.file === 'string' && x.file && path.basename(x.file) === x.file);
+      const f = entryOf(layout);
       if (!f) return null;
       const p = path.join(dir, 'clips', 'B1', f.file);
       return existsSync(p) ? p : null;
     };
+    const h = fileOf('beatdrop-h');
+    const v = fileOf('beatdrop-v');
+    const pubDoc = readJson(path.join(dir, 'published.json'));
+    const pubFiles = Array.isArray(pubDoc?.files) ? pubDoc.files.filter((x) => isObj(x) && typeof x.file === 'string' && x.file) : [];
+    const pubOf = (layout) => {
+      const srcName = entryOf(layout)?.file ?? null;
+      const matched = srcName ? [...pubFiles].reverse().find((x) => x.layout === layout && x.source === srcName && existsSync(x.file)) : null;
+      if (matched) return matched.file;
+      const latest = [...pubFiles].reverse().find((x) => x.layout === layout && existsSync(x.file));
+      return latest ? latest.file : null;
+    };
+    const pubH = pubOf('beatdrop-h');
+    const pubV = pubOf('beatdrop-v');
+    const savedPath = pubH ?? pubV ?? h ?? v ?? null;
+    const folder = savedPath ? path.dirname(savedPath) : beatdropFolder(dataDir);
     const plan = readJson(path.join(runsDir(dataDir), run, PLAN));
-    return { clip, plan, h: fileOf('beatdrop-h'), v: fileOf('beatdrop-v') };
+    return { clip, plan, h, v, savedPath, folder };
   };
   return {
     info(run) {
@@ -115,13 +132,14 @@ export function createBeatdropReview({ dataDir, flagOn = () => true, openFile = 
       const runs = knownRuns(dataDir);
       const pick = typeof run === 'string' && run ? (runs.includes(run) ? run : null) : runs[0] ?? null;
       if (run && !pick) return { status: 404, body: { error: 'unknown-run' } };
-      if (!pick) return { status: 200, body: { runs, run: null, made: false, busy: false, summary: [], blocks: [], total: 0, retakes: [], h: null, v: null, source: false } };
+      const defaultDir = beatdropFolder(dataDir);
+      if (!pick) return { status: 200, body: { runs, run: null, made: false, busy: false, summary: [], blocks: [], total: 0, retakes: [], h: null, v: null, folder: defaultDir, savedPath: null, source: false } };
       const r = load(pick);
-      if (!r) return { status: 200, body: { runs, run: pick, made: false, busy: busyRun(pick), summary: [], blocks: [], total: 0, retakes: [], h: null, v: null, source: false } };
+      if (!r) return { status: 200, body: { runs, run: pick, made: false, busy: busyRun(pick), summary: [], blocks: [], total: 0, retakes: [], h: null, v: null, folder: defaultDir, savedPath: null, source: false } };
       const { blocks, total } = pieceBlocks(r.plan);
       const lines = (a) => (Array.isArray(a) ? a.slice(0, 20).map((x) => text(typeof x === 'string' ? x : x?.text, 200)).filter(Boolean) : []);
       // source: the recording is still there, so a retake can be made (Delete clipped recordings may have removed it)
-      return { status: 200, body: { runs, run: pick, made: r.h !== null, busy: busyRun(pick), summary: lines(r.clip.summary), blocks, total, retakes: retakeWords(r.clip.retakes), h: r.h, v: r.v, source: sourceLive(dataDir, pick) } };
+      return { status: 200, body: { runs, run: pick, made: r.h !== null, busy: busyRun(pick), summary: lines(r.clip.summary), blocks, total, retakes: retakeWords(r.clip.retakes), h: r.h, v: r.v, folder: r.folder, savedPath: r.savedPath, source: sourceLive(dataDir, pick) } };
     },
     retake(body) {
       if (!on()) return { status: 404, body: { error: 'beatdrop-off' } };
@@ -149,6 +167,24 @@ export function createBeatdropReview({ dataDir, flagOn = () => true, openFile = 
       const f = load(body.run)?.[body.layout];
       if (!f) return { status: 404, body: { error: 'no-video' } };
       return openFile(f) ? { status: 200, body: { ok: true } } : { status: 502, body: { error: 'open-failed' } };
+    },
+    open(body = {}) {
+      if (!on()) return { status: 404, body: { error: 'beatdrop-off' } };
+      if (!isObj(body) || Object.keys(body).some((k) => k !== 'run') || (body.run !== undefined && body.run !== null && typeof body.run !== 'string')) {
+        return { status: 400, body: { error: 'bad-params' } };
+      }
+      const runs = knownRuns(dataDir);
+      const hasRun = typeof body.run === 'string' && body.run !== '';
+      if (hasRun && !runs.includes(body.run)) return { status: 404, body: { error: 'unknown-run' } };
+      const pick = hasRun ? body.run : runs[0] ?? null;
+      const r = pick ? load(pick) : null;
+      const target = r?.savedPath ? path.dirname(r.savedPath) : (r?.h || r?.v ? path.dirname(r.h ?? r.v) : beatdropFolder(dataDir));
+      const res = openDir(target);
+      if (res && typeof res === 'object') {
+        if (res.ok) return { status: 200, body: { ok: true, path: res.path } };
+        return { status: res.status ?? 400, body: { error: res.error ?? 'open-failed', ...(res.detail ? { detail: res.detail } : {}) } };
+      }
+      return res ? { status: 200, body: { ok: true, path: target } } : { status: 502, body: { error: 'open-failed' } };
     },
   };
 }

@@ -68,6 +68,7 @@ import { fileURLToPath } from 'node:url';
 import { PROGRAM_DIR, layoutOf } from '../common/install-root.mjs';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
 import { KEPT_WORDS, cleanupPlan, keptWords, pendingMarker, readKeepList, recordingSpans, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
+import { postPackagesFolder, readSettings, replaysFolder } from './user-settings.mjs';
 
 export const STORAGE_FLAG = 'storage-auto-tidy';
 export const ROUTE = '/ui/api/storage';
@@ -271,7 +272,7 @@ function postingView(core) {
   const pendingIds = new Set([...up.filter((i) => i.state !== 'done'), ...ig.filter((i) => !igReleased(i))].filter((i) => typeof i.id === 'string').map((i) => i.id));
   const igDone = new Set(ig.filter((i) => igReleased(i) && typeof i.id === 'string').map((i) => i.id));
   const igHasJob = new Set(ig.filter((i) => typeof i.id === 'string').map((i) => i.id));
-  const pkgRoot = path.join(core, 'posting', 'packages');
+  const pkgRoot = postPackagesFolder(core);
   const runOf = (e) => { if (typeof e.dir !== 'string') return null; const rel = path.relative(pkgRoot, path.resolve(e.dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep)[0].toLowerCase() : null; };
   const waitingRuns = new Set();
   for (const e of entries) if ((e.status !== 'uploaded' && e.status !== 'rejected') || pendingIds.has(qId(e))) { const r = runOf(e); if (r) waitingRuns.add(r); }
@@ -419,8 +420,8 @@ export async function planCategory(id, ctx) {
       if (v?.reason && it.reason === v.reason) it.detail = keptWords(v.reason, v.detail); // D503: per recording, on the page
     }
   } else if (id === 'replays') {
-    const dir = roots.recordings ? path.join(roots.recordings, 'replay') : null;
-    if (!dir || !existsSync(dir)) return { items, bytes: 0, files: 0, unavailable: !roots.recordings };
+    const dir = roots.replays ?? (roots.recordings ? path.join(roots.recordings, 'replay') : null);
+    if (!dir || !existsSync(dir)) return { items, bytes: 0, files: 0, unavailable: !dir };
     // Only the host's own names (clip_publish.py REPLAY_RE). Live-clipper saves are clip sources until edited: kept while
     // a clip job or the live clipper runs, and while a live-clips saves.jsonl still names the file (unreadable = all kept).
     const named = savesNamed(roots.core);
@@ -537,8 +538,13 @@ export function createStorage(opts) {
   const baseLimits = opts.limits ?? loadLimits();
   const roots0 = storageRoots(opts);
   const dirOf = (f) => { try { const v = typeof f === 'function' ? f() : f; return typeof v === 'string' && v && path.isAbsolute(v) ? path.resolve(v) : null; } catch { return null; } };
-  /** The folders and limits as they are now (Settings can change the recordings and clips folders, the keep days). */
-  const rootsNow = () => ({ ...roots0, recordings: dirOf(opts.recordingsFolder), clips: dirOf(opts.clipsFolder) });
+  /** The folders and limits as they are now (Settings can change the recordings, replays, and clips folders, the keep days). */
+  const rootsNow = () => {
+    const recordings = dirOf(opts.recordingsFolder);
+    const explicitReplays = dirOf(opts.replaysFolder);
+    const replays = explicitReplays ?? (recordings ? replaysFolder(roots0.core, readSettings(roots0.core), recordings) : null);
+    return { ...roots0, recordings, replays, clips: dirOf(opts.clipsFolder) };
+  };
   const limitsNow = () => withUser(baseLimits, readUserLimits(roots0.core));
   const limits = baseLimits; const roots = roots0; // the stable bits (staleMs, yieldEvery, auto) never change
   const liveNow = () => { try { return opts.liveNow?.() === true; } catch { return true; } };
@@ -655,8 +661,9 @@ export function createStorage(opts) {
         if (r.removed) { removed++; freed += it.bytes; } else { keep(r.reason); if (r.reason === 'live' || r.reason === 'clip-job') break; }
       }
       // empty package folders left behind (<packages>\<run>\<kind-sha>) go too
-      if (id === 'packages') for (const run of dirsIn(path.join(roots.core, 'posting', 'packages'))) {
-        const rd = path.join(roots.core, 'posting', 'packages', run);
+      const pkgBase = postPackagesFolder(roots.core);
+      if (id === 'packages') for (const run of dirsIn(pkgBase)) {
+        const rd = path.join(pkgBase, run);
         for (const k of dirsIn(rd)) { try { rmdirSync(path.join(rd, k)); } catch { /* not empty */ } }
         try { rmdirSync(rd); } catch { /* not empty */ }
       }

@@ -109,6 +109,8 @@ std::string unique_literal_name(const std::string &dir, const std::string &fmt)
 
 std::string Outputs::replay_dir() const
 {
+	if (!replay_dir_.empty())
+		return replay_dir_;
 	return (fs::u8path(rec_dir_) / "replay").generic_u8string();
 }
 
@@ -472,6 +474,8 @@ json::Value Outputs::replay_save(const std::string &canvas, const std::string &d
 				obs_output_release(p.ref);
 			continue;
 		}
+		std::error_code dec;
+		fs::create_directories(fs::u8path(dir), dec);
 		obs_data_t *os = obs_data_create();
 		obs_data_set_string(os, "directory", dir.c_str());
 		obs_data_set_string(os, "format", unique_literal_name(dir, replace_all(name_fmt, "{canvas}", r->canvas)).c_str());

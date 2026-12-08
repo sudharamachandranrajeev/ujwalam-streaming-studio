@@ -156,7 +156,9 @@ test('the review route: the JSON shape from a render and its plan; flag off is 4
     const r = createBeatdropReview({ dataDir: s.dataDir });
     const { status, body } = r.info();
     assert.equal(status, 200);
-    assert.deepEqual(Object.keys(body).sort(), ['blocks', 'busy', 'h', 'made', 'retakes', 'run', 'runs', 'source', 'summary', 'total', 'v']);
+    assert.deepEqual(Object.keys(body).sort(), ['blocks', 'busy', 'folder', 'h', 'made', 'retakes', 'run', 'runs', 'savedPath', 'source', 'summary', 'total', 'v']);
+    assert.equal(path.basename(body.savedPath), 'beatdrop-h.mp4');
+    assert.equal(body.folder, path.dirname(body.savedPath));
     assert.equal(body.run, 'run-a'); assert.equal(body.made, true); assert.equal(body.busy, false);
     assert.deepEqual(body.summary, ['Opened slow, then 3 kills on the beat.', 'The best kill is on the drop.']);
     assert.deepEqual(body.retakes, ['Another take', 'Swapped clip 3'], 'the plan\'s retake objects in plain words; unknown ops left out');
@@ -167,6 +169,35 @@ test('the review route: the JSON shape from a render and its plan; flag off is 4
     assert.equal(r.info('..\\x').status, 404); assert.equal(r.info('nope').status, 404);
     assert.equal(createBeatdropReview({ dataDir: s.dataDir, flagOn: () => false }).info().status, 404);
     assert.deepEqual(createBeatdropReview({ dataDir: path.join(s.d, 'none') }).info().body.runs, []);
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('beatdrop review: savedPath prefers published.json entry over working video and open() opens containing folder or beatdropFolder', () => {
+  const s = setup();
+  try {
+    const empty = createBeatdropReview({ dataDir: s.dataDir });
+    assert.equal(empty.info().body.savedPath, null);
+    assert.equal(empty.info().body.folder, path.join(s.dataDir, 'clips'));
+    fixtureRun(s.dataDir);
+    const customBd = path.join(s.d, 'bd-out');
+    mkdirSync(customBd, { recursive: true });
+    writeSettings(s.dataDir, { folders: { beatdrop: customBd } });
+    const pubFile = path.join(customBd, '2026-12-08', 'beatdrop_h.mp4');
+    mkdirSync(path.dirname(pubFile), { recursive: true });
+    writeFileSync(pubFile, 'pub');
+    const dir = path.join(s.dataDir, 'clips', 'runs', 'run-a', 'beatdrop');
+    writeFileSync(path.join(dir, 'published.json'), JSON.stringify({ files: [{ layout: 'beatdrop-h', source: 'beatdrop-h.mp4', file: pubFile }] }));
+    const opened = [];
+    const r = createBeatdropReview({ dataDir: s.dataDir, openFile: () => true, openDir: (p) => { opened.push(p); return { ok: true, path: p }; } });
+    const inf = r.info();
+    assert.equal(inf.body.savedPath, pubFile);
+    assert.equal(inf.body.folder, path.dirname(pubFile));
+    assert.deepEqual(r.open({ run: 'run-a' }), { status: 200, body: { ok: true, path: path.dirname(pubFile) } });
+    assert.equal(r.open({ run: 'nope' }).status, 404);
+    assert.equal(r.open({ run: 'run-a', extra: 1 }).status, 400);
+    rmSync(pubFile);
+    assert.equal(path.basename(r.info().body.savedPath), 'beatdrop-h.mp4', 'falls back to working video if published file is missing');
+    assert.deepEqual(opened, [path.dirname(pubFile)]);
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 

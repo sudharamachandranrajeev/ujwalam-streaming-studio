@@ -9,6 +9,7 @@
 //   dataDir    UJWALAM_HOST_DATA      "dataDir"    default <repo>/out/host/data (dev; gitignored)
 //   discovery  UJWALAM_HOST_DISCOVERY "discovery"  default <dataDir>/host.json
 //   recordings UJWALAM_HOST_RECORDINGS "recordings" default <dataDir>/recordings
+//   replays    UJWALAM_HOST_REPLAYS    "replays"    default <recordings>/replay
 //   overlayRoot UJWALAM_OVERLAY_ROOT  "overlayRoot" default <repo>/legacy (the overlay folder: overlays/, brand/, kit/;
 //                                                 read-only, gitignored). overlayScript is app/host/overlay/child.mjs
 // Relative paths in host.local.json resolve against the repo root.
@@ -46,7 +47,8 @@ export function resolveConfig(opts = {}) {
   const dataDir = pick(opts.dataDir, 'UJWALAM_HOST_DATA', 'dataDir', path.join('out', 'host', 'data'));
   const discovery = pick(opts.discovery, 'UJWALAM_HOST_DISCOVERY', 'discovery', path.join(dataDir, 'host.json'));
   const recordings = pick(opts.recordings, 'UJWALAM_HOST_RECORDINGS', 'recordings', path.join(dataDir, 'recordings'));
+  const replays = pick(opts.replays, 'UJWALAM_HOST_REPLAYS', 'replays', path.join(recordings, 'replay'));
   const overlayRoot = pick(opts.overlayRoot, 'UJWALAM_OVERLAY_ROOT', 'overlayRoot', 'legacy');
   const overlayScript = path.join(HOST_DIR, 'overlay', 'child.mjs');
-  return { exe, runtime, obsSource, dataDir, discovery, recordings, buildDir, overlayRoot, overlayScript };
+  return { exe, runtime, obsSource, dataDir, discovery, recordings, replays, buildDir, overlayRoot, overlayScript };
 }

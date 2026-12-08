@@ -20,7 +20,7 @@ Dialog {
     closePolicy: Popup.CloseOnEscape
 
     property var review: (  // not "data": Popup already has that property (Codex BD7b)
-        { run: null, made: false, busy: false, summary: [], blocks: [], total: 0, retakes: [], h: null, v: null, source: false })
+        { run: null, made: false, busy: false, folder: "", savedPath: null, summary: [], blocks: [], total: 0, retakes: [], h: null, v: null, source: false })
     property bool loaded: false
     property string note: ""
     property int selected: -1          // the piece picked on the strip (for "Swap this clip")
@@ -28,6 +28,7 @@ Dialog {
     readonly property bool busy: review.busy === true
     readonly property bool made: review.made === true
     readonly property bool canRetake: made && !busy && review.source === true  // the recording it came from is still there
+    readonly property string savedDisplayPath: review.savedPath || review.folder || ""
 
     function show() {
         gen++;
@@ -70,6 +71,13 @@ Dialog {
         });
         return true;
     }
+    function openFolder() {
+        const body = review.run ? { run: review.run } : {};
+        Api.post("ui/api/beatdrop/open", body, (ok, r, err) => {
+            if (!ok) note = "Could not open the folder: " + ((r && r.detail) ? String(r.detail) : err);
+        });
+        return true;
+    }
     function kindText(k) { return k === "kill" ? "Kill on the beat" : k === "move" ? "Move" : "Calm" }
     function kindColor(k) { return k === "kill" ? Theme.c.accent : k === "move" ? Theme.c.accentHi : Theme.c.field }
 
@@ -81,13 +89,14 @@ Dialog {
         onTriggered: dlg.load()
     }
 
-    // ---- probe (tests): beatdrop-open, beatdrop-retake:<op>, beatdrop-swap:<piece>, beatdrop-close ----
+    // ---- probe (tests): beatdrop-open, beatdrop-folder, beatdrop-retake:<op>, beatdrop-swap:<piece>, beatdrop-close ----
     function probe() {
-        return { open: opened, run: review.run, made: made, busy: busy, summary: review.summary, blocks: (review.blocks || []).length, selected: selected, note: note };
+        return { open: opened, run: review.run, made: made, busy: busy, folder: review.folder || "", savedPath: review.savedPath || null, summary: review.summary, blocks: (review.blocks || []).length, selected: selected, note: note };
     }
     function probeAction(a) {
         if (a === "beatdrop-open") return show();
         if (!opened) return false;
+        if (a === "beatdrop-folder") return openFolder();
         if (a.startsWith("beatdrop-retake:")) return retake(a.slice(16), 0);
         if (a.startsWith("beatdrop-swap:")) { const n = parseInt(a.slice(14), 10); return n >= 1 && retake("swap", n) }
         if (a === "beatdrop-close") { close(); return true }
@@ -180,7 +189,7 @@ Dialog {
         ListView {
             id: lines
             objectName: "beatdropSummary"
-            anchors { left: parent.left; right: parent.right; top: key.bottom; topMargin: 8; bottom: parent.bottom }
+            anchors { left: parent.left; right: parent.right; top: key.bottom; topMargin: 8; bottom: savedPathText.top; bottomMargin: 6 }
             clip: true
             model: dlg.made ? dlg.review.summary : [] // the engine's summary already ends with the retakes made
             boundsBehavior: Flickable.StopAtBounds
@@ -196,6 +205,23 @@ Dialog {
                 bottomPadding: 3
             }
         }
+        Text {
+            id: savedPathText
+            objectName: "beatdropSavedPath"
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            visible: dlg.savedDisplayPath !== ""
+            height: visible ? implicitHeight : 0
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            text: (dlg.review.savedPath ? "Saved: " : "Folder: ") + dlg.savedDisplayPath
+            color: Theme.c.muted
+            font.family: Theme.family
+            font.pixelSize: 12
+            HoverHandler { id: spHover }
+            ToolTip.visible: spHover.hovered && dlg.savedDisplayPath !== ""
+            ToolTip.text: dlg.savedDisplayPath
+            ToolTip.delay: 400
+        }
     }
     footer: Item {
         implicitHeight: 112
@@ -204,6 +230,13 @@ Dialog {
             spacing: 8
             UButton { objectName: "beatdropPlayH"; text: "Play H video"; enabled: dlg.made && dlg.review.h !== null; tip: "Open the wide video in your video player."; onClicked: dlg.play("h") }
             UButton { objectName: "beatdropPlayV"; text: "Play V video"; enabled: dlg.made && dlg.review.v !== null; tip: "Open the tall video in your video player."; onClicked: dlg.play("v") }
+            UButton {
+                objectName: "beatdropOpenFolder"
+                text: "Open folder"
+                enabled: dlg.savedDisplayPath !== ""
+                tip: dlg.savedDisplayPath !== "" ? ("Open " + (dlg.review.folder || dlg.savedDisplayPath)) : "Open the BeatDrop videos folder."
+                onClicked: dlg.openFolder()
+            }
         }
         Flow {
             anchors { left: parent.left; right: closeBtn.left; leftMargin: 18; rightMargin: 10; bottom: parent.bottom; bottomMargin: 10 }

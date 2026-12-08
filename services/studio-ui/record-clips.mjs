@@ -35,7 +35,7 @@ import path from 'node:path';
 import { PARENT_PIPE_ENV } from '../common/parent-pipe.mjs';
 import { findBlender, modelsDirFor } from '../common/blender.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
-import { clipsFolder, readSettings, videoQuality, writeSettings } from './user-settings.mjs';
+import { beatdropFolder, clipsFolder, longVideosFolder, readSettings, videoQuality, writeSettings } from './user-settings.mjs';
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, NEXT_START, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
@@ -226,6 +226,13 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
   const t = clipTools({ clipRoot, exists });
   if (!t.py) return { spec: null, reason: t.reason };
   const out = path.join(workRoot, job.name);
+  const st = readSettings(dataDir);
+  const defClips = clipsFolder(dataDir, st);
+  const bdDir = beatdropFolder(dataDir, st);
+  const longDir = longVideosFolder(dataDir, st);
+  const sameDir = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  const customBd = typeof st.folders.beatdrop === 'string' && !sameDir(bdDir, defClips) && !sameDir(bdDir, outRoot) ? bdDir : null;
+  const customLong = typeof st.folders.longVideos === 'string' && !sameDir(longDir, defClips) && !sameDir(longDir, outRoot) ? longDir : null;
   if (job.type === 'train') {
     // LL4 (D342): the game pack check reads the local learning store and writes a candidate; no video, no model.
     const tune = path.join(clipRoot, 'services', 'clip', 'pack_tune.py');
@@ -242,11 +249,12 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
       const mom = path.join(clipRoot, 'services', 'clip', 'moments.py');
       if (!exists(mom)) return { spec: null, reason: 'the moment finder is not in the clip maker folder' };
       const hits = path.join(out, 'detector-hits.jsonl');
-      return { spec: { exe: t.py, argv: ['-I', mom, '--recording', job.h, ...(exists(hits) ? ['--hits', hits] : []), '--out', path.join(out, 'moments.json')], out, folder: outRoot }, reason: null };
+      return { spec: { exe: t.py, argv: ['-I', mom, '--recording', job.h, ...(exists(hits) ? ['--hits', hits] : []), '--out', path.join(out, 'moments.json')], out, folder: customBd ?? outRoot }, reason: null };
     }
     argv.push('beatdrop', '--out', out, '--recording', job.h);
     if (typeof job.v === 'string' && job.v && exists(job.v)) argv.push('--v-recording', job.v);
     argv.push('--encoder', 'h264_nvenc', '--publish', outRoot);
+    if (customBd) argv.push('--publish-beatdrop', customBd);
     if (job.step === 'retake') {
       if (!RETAKE_OPS.includes(job.retake)) return { spec: null, reason: 'that retake is not known' };
       argv.push('--retake', job.retake);
@@ -255,14 +263,14 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
         argv.push('--piece', String(job.piece));
       }
     }
-    return { spec: { exe: t.py, argv, out, folder: outRoot }, reason: null };
+    return { spec: { exe: t.py, argv, out, folder: customBd ?? outRoot }, reason: null };
   }
   if (job.type === 'long') {
     // D406: the long highlights video of the H recording, its own job after the clip job, in the same run folder (the
     // clip job's detector hits are reused). H only; the clipper checks the flag itself and writes <out>/long/long.json.
     if (typeof job.h !== 'string' || !job.h || !exists(job.h)) return { spec: null, reason: 'the stream recording is missing' };
-    argv.push('long', '--threads', speedThreads(dataDir), '--encoder', 'h264_nvenc', '--recording', job.h, ...projOf(), '--publish', outRoot, '--out', out);
-    return { spec: { exe: t.py, argv, out, folder: outRoot }, reason: null };
+    argv.push('long', '--threads', speedThreads(dataDir), '--encoder', 'h264_nvenc', '--recording', job.h, ...projOf(), '--publish', outRoot, ...(customLong ? ['--publish-long', customLong] : []), '--out', out);
+    return { spec: { exe: t.py, argv, out, folder: customLong ?? outRoot }, reason: null };
   }
   // The recording is the H canvas, not clean game footage: the project's game layer tells the detectors where the game
   // is (D235). Without it they scan the full frame and the end-screen boxes (top 3, mode) fall in the wrong place.
@@ -281,14 +289,14 @@ export function clipRunSpec({ clipRoot, dataDir, job, outRoot = clipsFolder(data
       // the short clips. --drop-used-saves still deletes only the live clipper's replay saves, never the recordings.
       if (typeof job.v === 'string' && job.v && exists(job.v)) argv.push('--v-recording', job.v, '--montage');
     }
-    argv.push('--encoder', 'h264_nvenc', '--publish', outRoot, '--drop-used-saves', '--out', out);
+    argv.push('--encoder', 'h264_nvenc', '--publish', outRoot, ...(customLong ? ['--publish-long', customLong] : []), '--drop-used-saves', '--out', out);
   } else {
     if (!job.h) return { spec: null, reason: 'there is no recording to make clips from' };
     argv.push('run', '--detect', '--threads', speedThreads(dataDir), '--encoder', 'h264_nvenc', '--recording', job.h, ...proj);
     if (job.v) argv.push('--v-recording', job.v, '--montage');
     const db = path.join(dataDir, 'event-core.db');
     if (exists(db)) argv.push('--chat-db', db);
-    argv.push('--publish', outRoot, '--out', out);
+    argv.push('--publish', outRoot, ...(customLong ? ['--publish-long', customLong] : []), '--out', out);
   }
   return { spec: { exe: t.py, argv, out, folder: outRoot }, reason: null };
 }

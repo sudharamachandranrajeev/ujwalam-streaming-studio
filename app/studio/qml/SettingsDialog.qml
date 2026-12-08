@@ -51,7 +51,7 @@ Dialog {
         "Preview": "preview snap drag mouse move layers",
         "Clips": "clips reels record live matches top 3 kills length opening teaser transition speed quality",
         "Posting & growth": "posting posts auto-post schedule growth",
-        "Folders": "folders recordings clips where files saved",
+        "Folders": "folders recordings replays clips reels beatdrop long videos highlights post packages covers open where files saved",
         "Storage": "storage disk space free up delete remove old versions cache logs tidy clean",
         "Downloads": "downloads download models speech captions whisper face ai background pause resume cancel",
         "Advanced": "advanced developer"
@@ -211,7 +211,15 @@ Dialog {
             slowMotion: slowStart(), // D459 slow motion per edit type
             montageMusic: info.montageMusic && info.montageMusic.value ? JSON.parse(JSON.stringify(info.montageMusic.value)) : null, // D414 NCS library
             recDir: f.recordings || "",
+            hadReplays: f.replays !== undefined && f.replays !== null && f.replays !== "",
+            replaysDir: f.replays || "",
             clipDir: f.clips || "",
+            hadBeatdrop: f.beatdrop !== undefined && f.beatdrop !== null && f.beatdrop !== "",
+            beatdropDir: f.beatdrop || "",
+            hadLongVideos: f.longVideos !== undefined && f.longVideos !== null && f.longVideos !== "",
+            longVideosDir: f.longVideos || "",
+            hadPostPackages: f.postPackages !== undefined && f.postPackages !== null && f.postPackages !== "",
+            postPackagesDir: f.postPackages || "",
             theme: Theme.id,
             effects: Theme.effects(),
             reduceBefore: Theme.effects() === "reduced",
@@ -328,7 +336,8 @@ Dialog {
         if ((d.killsOn ? d.kills : -1) !== s.killsN) return true;
         if (!same(d.reel, s.reel) || !same(d.hooks, s.hooks) || !same(d.look, s.look) || !same(d.reelStyles, s.reelStyles) || !same(d.montageMusic, s.montageMusic) || !same(d.realismLooks, s.realismLooks) || !same(d.slowMotion, s.slowMotion)) return true;
         if (transMsNow(d) !== (kindRange(d.transKind) ? s.transMs : 0)) return true;
-        if (d.recDir.trim() !== s.recDir.trim() || d.clipDir.trim() !== s.clipDir.trim()) return true;
+        for (const k of ["recDir", "replaysDir", "clipDir", "beatdropDir", "longVideosDir", "postPackagesDir"])
+            if (String(d[k] || "").trim() !== String(s[k] || "").trim()) return true;
         for (const id in flagDraft) if ((flagStart[id] === true) !== flagDraft[id]) return true;
         return streamPg.dirty || transPg.dirty || postPg.dirty || chatPg.dirty;
     }
@@ -372,7 +381,12 @@ Dialog {
             clips.montageMusic = mm;
         }
         out.clips = clips;
-        out.folders = { recordings: d.recDir.trim() || null, clips: d.clipDir.trim() || null };
+        const folders = { recordings: d.recDir.trim() || null, clips: d.clipDir.trim() || null };
+        if (s.hadReplays || d.replaysDir.trim() !== s.replaysDir.trim()) folders.replays = d.replaysDir.trim() || null;
+        if (s.hadBeatdrop || d.beatdropDir.trim() !== s.beatdropDir.trim()) folders.beatdrop = d.beatdropDir.trim() || null;
+        if (s.hadLongVideos || d.longVideosDir.trim() !== s.longVideosDir.trim()) folders.longVideos = d.longVideosDir.trim() || null;
+        if (s.hadPostPackages || d.postPackagesDir.trim() !== s.postPackagesDir.trim()) folders.postPackages = d.postPackagesDir.trim() || null;
+        out.folders = folders;
         const ui = {};
         if (d.motion !== s.motion) ui.motion = d.motion;
         if (d.theme !== s.theme) ui.theme = d.theme;
@@ -850,56 +864,88 @@ Dialog {
                     title: "WHERE FILES ARE SAVED"
                     Repeater {
                         model: [
-                            { key: "recDir", name: "Recordings", label: "Recordings:", hint: "Default (Ujwalam's data folder)" },
-                            { key: "clipDir", name: "Clips", label: "Finished clips:", hint: (dlg.info.clips || {}).folder || "Default" }
+                            { kind: "recordings", key: "recDir", name: "Recordings", label: "Recordings" },
+                            { kind: "replays", key: "replaysDir", name: "Replays", label: "Replays" },
+                            { kind: "clips", key: "clipDir", name: "Clips", label: "Short clips & Reels" },
+                            { kind: "beatdrop", key: "beatdropDir", name: "BeatDrop", label: "BeatDrop videos" },
+                            { kind: "longVideos", key: "longVideosDir", name: "LongVideos", label: "Long videos / Highlights" },
+                            { kind: "postPackages", key: "postPackagesDir", name: "PostPackages", label: "Post packages & covers" }
                         ]
                         delegate: Column {
                             id: fr
                             required property var modelData
+                            readonly property string defaultHint: dlg.folderDefaultHint(fr.modelData.kind)
+                            readonly property string activePath: dlg.folderActivePath(fr.modelData.kind, fr.modelData.key)
                             width: parent.width
                             spacing: Theme.sp.xs
                             Text {
-                                text: fr.modelData.label
+                                text: fr.modelData.label + ":"
                                 color: Theme.c.text
                                 font.family: Theme.family
                                 font.pixelSize: Theme.ty.body
                             }
                             Item {
                                 width: parent.width
-                                height: 34
+                                height: 36
                                 UField {
                                     objectName: "folder" + fr.modelData.name
-                                    anchors { left: parent.left; right: pick.left; rightMargin: Theme.sp.s }
+                                    anchors { left: parent.left; right: pick.left; rightMargin: Theme.sp.s; verticalCenter: parent.verticalCenter }
                                     label: fr.modelData.label
-                                    placeholderText: fr.modelData.hint
+                                    placeholderText: "Default: " + fr.defaultHint
                                     text: dlg.draft[fr.modelData.key] || ""
                                     onTextChanged: if (dlg.ready && text !== dlg.draft[fr.modelData.key]) dlg.set(fr.modelData.key, text)
                                 }
                                 UButton {
                                     id: pick
                                     objectName: "folderPick" + fr.modelData.name
-                                    anchors.right: reset.left
-                                    anchors.rightMargin: Theme.sp.s
-                                    text: "Choose..."
+                                    anchors { right: reset.left; rightMargin: Theme.sp.xs; verticalCenter: parent.verticalCenter }
+                                    text: "Browse"
+                                    tip: "Choose a custom folder."
                                     onClicked: {
-                                        const d = Api.chooseFolder("Choose a folder", dlg.draft[fr.modelData.key] || "");
+                                        const d = Api.chooseFolder("Choose a folder", dlg.draft[fr.modelData.key] || fr.activePath || "");
                                         if (d !== "") dlg.set(fr.modelData.key, d.replace(/\//g, "\\"));
                                     }
                                 }
                                 UButton {
                                     id: reset
                                     objectName: "folderDefault" + fr.modelData.name
-                                    anchors.right: parent.right
-                                    text: "Default"
+                                    anchors { right: openBtn.left; rightMargin: Theme.sp.xs; verticalCenter: parent.verticalCenter }
+                                    enabled: String(dlg.draft[fr.modelData.key] || "").trim() !== ""
+                                    text: "Reset"
+                                    tip: "Use the default folder."
                                     onClicked: dlg.set(fr.modelData.key, "")
                                 }
+                                UButton {
+                                    id: openBtn
+                                    objectName: "folderOpen" + fr.modelData.name
+                                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                                    text: "Open folder"
+                                    tip: "Open this folder in File Explorer."
+                                    onClicked: dlg.openFolder(fr.modelData.kind)
+                                }
+                            }
+                            Text {
+                                objectName: "folderHint" + fr.modelData.name
+                                width: parent.width
+                                elide: Text.ElideMiddle
+                                textFormat: Text.PlainText
+                                text: String(dlg.draft[fr.modelData.key] || "").trim() !== ""
+                                    ? ("Default: " + fr.defaultHint)
+                                    : ("Active default: " + fr.defaultHint)
+                                color: Theme.c.muted
+                                font.family: Theme.family
+                                font.pixelSize: Theme.ty.small
+                                HoverHandler { id: fh }
+                                ToolTip.visible: fh.hovered && fr.defaultHint !== ""
+                                ToolTip.text: fr.defaultHint
+                                ToolTip.delay: 400
                             }
                         }
                     }
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "A new recordings folder is used from the next time you start Ujwalam."
+                        text: "Recordings and replays folders apply from the next time you start Ujwalam. Clip, BeatDrop, long video and post package folders apply to new jobs."
                         color: Theme.c.muted
                         font.family: Theme.family
                         font.pixelSize: Theme.ty.small
@@ -1047,7 +1093,9 @@ Dialog {
             speed: { value: draft.speed, visible: page === "Clips" && ((info.speed || {}).stages || []).length > 0,
                 stages: ((info.speed || {}).stages || []).filter(s => s.pickable).map(s => s.name + (s.estimate ? ": " + s.estimate : "")) }, // D502 Part 2
             quality: { value: draft.quality, visible: page === "Clips" }, // D502 Part 2
-            snap: draft.snap, unsavedOpen: unsaved.opened, guide: guide, streamPage: streamPg.active ? streamPg.probe() : null,
+            snap: draft.snap, unsavedOpen: unsaved.opened, guide: guide,
+            folders: { recordings: draft.recDir, replays: draft.replaysDir, clips: draft.clipDir, beatdrop: draft.beatdropDir, longVideos: draft.longVideosDir, postPackages: draft.postPackagesDir },
+            streamPage: streamPg.active ? streamPg.probe() : null,
             transitionsPage: transPg.active ? transPg.probe() : null,
             postingPage: postPg.active ? postPg.probe() : null,
             integrationsPage: chatPg.active ? chatPg.probe() : null,
@@ -1064,6 +1112,33 @@ Dialog {
         m[k] = v;
         if (k === "mode" && v === "random") m.fixedTrack = null;
         d.montageMusic = m; draft = d;
+    }
+    function joinFolder(base, child) {
+        if (!base) return child;
+        const sep = base.indexOf("\\") >= 0 ? "\\" : "/";
+        return (base.endsWith("\\") || base.endsWith("/")) ? (base + child) : (base + sep + child);
+    }
+    function folderDefaultHint(kind) {
+        const f = dlg.info.folders || {};
+        const defs = f.defaults || {};
+        const recDraft = String(dlg.draft.recDir || "").trim();
+        const clipDraft = String(dlg.draft.clipDir || "").trim();
+        if (kind === "recordings") return defs.recordings || "Default (Ujwalam's data folder)";
+        if (kind === "replays") return recDraft !== "" ? joinFolder(recDraft, "replay") : (defs.replays || "Recordings\\replay");
+        if (kind === "clips") return defs.clips || ((dlg.info.clips || {}).folder || "Default");
+        if (kind === "beatdrop" || kind === "longVideos") return clipDraft !== "" ? clipDraft : (defs.clips || ((dlg.info.clips || {}).folder || "Same as Short clips & Reels"));
+        if (kind === "postPackages") return defs.postPackages || "Default (Ujwalam's data folder)";
+        return "Default";
+    }
+    function folderActivePath(kind, key) {
+        const cur = String(dlg.draft[key] || "").trim();
+        return cur !== "" ? cur : folderDefaultHint(kind);
+    }
+    function openFolder(kind) {
+        Api.post("ui/api/folders/open", { kind: kind }, (ok, b, err) => {
+            if (!ok) dlg.store.say("Could not open folder: " + ((b && b.detail) ? String(b.detail) : err));
+        });
+        return true;
     }
     function pageTitle(pid) { for (const t in pageIds) if (pageIds[t] === pid) return t; return "" }
 
@@ -1181,6 +1256,9 @@ Dialog {
             pickKind(p[1]);
             if (kindRange(p[1])) set("transMs", parseInt(p[2], 10));
             return true;
+        case "settings-folder-open":
+            if (!["recordings", "replays", "clips", "beatdrop", "longVideos", "postPackages"].includes(p[1])) return false;
+            return openFolder(p[1]);
         }
         return false;
     }

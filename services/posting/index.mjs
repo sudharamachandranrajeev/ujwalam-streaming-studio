@@ -33,6 +33,7 @@ import { applyTextPrefs, readPrefs } from './post-prefs.mjs';
 import { keepsParts } from './ai-text-check.mjs';
 import { dropTemplateLead, gameHashtags, gameLines, gamePost, gameTags, gameTitleTags, resolveGame } from './game-text.mjs';
 import { keepsDraftTitle, reachDraft, socialsLine } from './reach-text.mjs';
+import { postPackagesFolder } from '../studio-ui/user-settings.mjs';
 import { makeHookCover } from './ai-cover.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -497,7 +498,8 @@ export async function packageUploads(opts) {
     const sha = await sha256File(file);
     if (ledger.get(sha, target)) { skip('already-packaged'); continue; }
     const runName = SAFE_NAME.test(String(row.run)) ? row.run : 'run';
-    const dir = path.join(opts.dataDir, 'posting', 'packages', runName, `${row.kind}-${sha.slice(0, 16)}`, target);
+    const packagesRoot = opts.packagesRoot ?? postPackagesFolder(opts.dataDir);
+    const dir = path.join(packagesRoot, runName, `${row.kind}-${sha.slice(0, 16)}`, target);
     if (existsSync(dir)) { skip('folder-exists'); continue; }
     ffmpeg ??= findFfmpeg(opts.ffmpeg);
     mkdirSync(dir, { recursive: true });

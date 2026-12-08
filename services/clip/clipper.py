@@ -1062,7 +1062,15 @@ def cmd_live_review(a):
         rc = cmd_validate(a)
         _publish(a, a.out)
     if a.drop_used_saves and failed == 0 and rc == 0:
-        gone = pub.drop_used_saves(window_files)
+        replay_dir = None
+        try:
+            st_doc = load_json(os.path.join(resolve_data_dir(a.data_dir), "settings.json"))
+            rf_val = (st_doc.get("folders") or {}).get("replays")
+            if isinstance(rf_val, str) and os.path.isabs(rf_val):
+                replay_dir = rf_val
+        except (OSError, ValueError, ClipError):
+            replay_dir = None
+        gone = pub.drop_used_saves(window_files, replay_dir=replay_dir)
         print(f"live-review: {len(gone)} used replay save file(s) deleted (live clipper intermediates)")
     if getattr(a, "montage", False):
         status = _live_montage(a)
@@ -1675,8 +1683,9 @@ def _long_video_steps(a, lv, out):
     if not res["ok"]:
         return {"status": "failed", "reason": f"the long video failed its check: {'; '.join(res['issues'])[:160]}"}
     published = 0
-    if getattr(a, "publish", None):
-        sub = argparse.Namespace(**{**vars(a), "out": out})
+    long_pub = getattr(a, "publish_long", None) or getattr(a, "publish", None)
+    if long_pub:
+        sub = argparse.Namespace(**{**vars(a), "out": out, "publish": long_pub})
         published = len(_publish(sub, out, run_name=os.path.basename(a.out), rec_start=rec))
     return {"status": "made", "reason": f"{p['seconds'] / 60:.1f} minutes from {len(p['segments'])} moment(s)",
             "seconds": expected, "segments": len(p["segments"]), "dropped": p["dropped"], "published": published,
@@ -2953,9 +2962,10 @@ def cmd_beatdrop(a):
     progress_line("montage", 1, 1, "BeatDrop montage done")
     # BD7c (D419): validated like every reel (each file against its own frame) and, with --publish, published as a
     # montage (a retake is a new video; the earlier takes are marked superseded so posting never sends them)
-    sub = argparse.Namespace(**{**vars(a), "out": out})
+    bd_pub = getattr(a, "publish_beatdrop", None) or a.publish
+    sub = argparse.Namespace(**{**vars(a), "out": out, "publish": bd_pub})
     rc = cmd_validate(sub)
-    if a.publish:
+    if bd_pub:
         _publish(sub, out, run_name=os.path.basename(os.path.normpath(a.out)), rec_start=a.recording)
     return rc
 
@@ -3105,6 +3115,8 @@ def build_parser():
 
     s = sub.add_parser("run"); common(s); cand_args(s); render_args(s); s.add_argument("--no-decode", action="store_true")
     detect_args(s); s.add_argument("--detect", action="store_true"); publish_arg(s)
+    s.add_argument("--publish-long", type=os.path.abspath,
+                   help="long highlights video publish folder (defaults to --publish)")
     s.add_argument("--montage", action="store_true", help="also make kill montages (needs the V recording)")
 
     s.add_argument("--montage-config")
@@ -3112,6 +3124,8 @@ def build_parser():
     s.set_defaults(fn=cmd_run)
     s = sub.add_parser("long", help="the long highlights video of --recording only (D406; its own job in the studio)")
     common(s); cand_args(s); render_args(s); detect_args(s); publish_arg(s)
+    s.add_argument("--publish-long", type=os.path.abspath,
+                   help="long highlights video publish folder (defaults to --publish)")
     s.add_argument("--no-decode", action="store_true"); s.add_argument("--montage-config")
     s.set_defaults(fn=cmd_long)
 
@@ -3139,6 +3153,8 @@ def build_parser():
                    help="BD7: change the saved plan only where named and render again")
     s.add_argument("--piece", type=int, help="the piece number for --retake swap (1-based)")
     s.add_argument("--record-start"); s.add_argument("--no-decode", action="store_true"); publish_arg(s)
+    s.add_argument("--publish-beatdrop", type=os.path.abspath,
+                   help="BeatDrop publish folder (defaults to --publish)")
     s.set_defaults(fn=cmd_beatdrop)
     s = sub.add_parser("countdown", help="the Top N countdown reel (RR1, D424; flag countdown-reel) from the best clips")
     common(s, recording=False)
@@ -3170,6 +3186,8 @@ def build_parser():
                    help="H recording of the same stream: its matches (detect + gate) drop saves in skipped matches")
     s.add_argument("--record-start"); detect_args(s)
     s.add_argument("--no-decode", action="store_true"); publish_arg(s)
+    s.add_argument("--publish-long", type=os.path.abspath,
+                   help="long highlights video publish folder (defaults to --publish)")
     s.add_argument("--drop-used-saves", action="store_true",
                    help="delete the window's replay saves (live clipper intermediates) once every clip rendered")
     s.add_argument("--montage", action="store_true",
