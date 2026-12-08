@@ -2,6 +2,14 @@
 
 The changes in release 1.0.
 
+## 1.0.14 — 2026-12-08
+
+### Modern theme revamp & 3 new themes
+
+- **Three new Studio themes:** Added **Tactile Forge** (neo-skeuomorphic matte charcoal & burnt copper), **Mint Paper** (soft stone-paper clay with WCAG-compliant mint-jade accents), and **Aurora Glass** (deep cosmic midnight with luminous cyan-to-violet gradient glass rims). `Violet Night` stays the default theme.
+- **All 12 existing themes modernized:** Refined surface separation, subtle native Qt gradients (`window`, `panel`, `accent`, `control`), and 1 px tactile top/edge rims across all 12 shipped themes while preserving every ID, WCAG contrast ratio, and `Molten Stone` textures/ambient gating. All 15 themes stay in sync with the web control page CSS tokens.
+- **Memory & rendering efficiency:** Reduced `ShadowLayers` item count by ~57 % (`14` → `6` steps per stack, zero GPU shaders/blurs/`layer.enabled`), pre-built `Theme.grad` and `Theme.rim` maps once per theme switch (0 rebuilds on effects toggle, automatically flat in `High performance` mode), and cached `theme::available()` in `theme.cpp`.
+
 ## 1.0.13 — 2026-12-08
 
 ### Elements live data & platform wiring
