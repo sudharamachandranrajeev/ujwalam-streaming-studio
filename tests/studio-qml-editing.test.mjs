@@ -473,7 +473,9 @@ describe('QML studio editing (headless probe)', { skip }, () => {
         return undefined;
       },
     });
-    assert.equal(selects(r.calls, 'elements-h').length, 1, 'overlay host rejected with RPC_-32602 is NOT retried in pollStatus');
+    // 2026-12-08: an overlay host page is never sent to preview.select (the host always refused it: full-canvas browser
+    // layers are not in the preview's hit test), so no -32602 error and no HTTP 502 on a click on Elements H
+    for (const o of overlays) assert.equal(selects(r.calls, o.id).length, 0, `${o.id} never sent to preview.select`);
     assert.deepEqual(r.calls.filter(([m]) => m === 'preview.select').at(-1)[1], { canvas: 'h' }, 'stale preview selection box cleared cleanly');
     assert.equal(r.s.selected, 'elements-h', 'selection did NOT bounce back to cam');
     assert.equal(r.s.inspector.editable, false);
@@ -521,6 +523,15 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     const onIdx = boxCalls.findIndex(([cv, act]) => cv === 'H' && act === true);
     const offAfter = boxCalls.slice(onIdx + 1).some(([cv, act]) => cv === 'H' && act === false);
     assert.ok(onIdx >= 0 && offAfter, `expected Element Edit Mode H on then off, got: ${JSON.stringify(boxCalls)}`);
+    // 2026-12-08: the click on Elements H sends no preview.select for it (the host refused it with -32602 every time);
+    // only a clear goes out, which the host applies without leaving Element Edit Mode (preview_edit.cpp select(""))
+    assert.equal(selects(r.calls, 'elements-h').length, 0, 'Elements H is never sent to preview.select');
+    const order = r.calls.filter(([m, p]) => m === 'preview.select' || (m === 'preview.setElementBoxes' && p.canvas === 'H'))
+      .map(([m, p]) => (m === 'preview.select' ? `select:${p.layer ?? ''}` : `boxes:${p.active}`));
+    const on = order.indexOf('boxes:true');
+    const camAt = order.indexOf('select:cam');
+    assert.ok(on >= 0 && camAt > on, `element mode on before the cam click: ${order.join(' ')}`);
+    assert.ok(order.slice(on + 1, camAt).every((x) => x === 'select:' || x.startsWith('boxes:')), `nothing selects a layer while element mode is on: ${order.join(' ')}`);
   });
 
   test('previewEdit updates Undo button at once, ApplicationShortcut Ctrl+Z works across panels, and keeps text box Ctrl+Z intact', async () => {

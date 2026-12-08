@@ -364,12 +364,16 @@ QtObject {
     // D335 F8: the layer selected in the list is the one the mouse edits on that canvas's preview (a hidden or locked
     // layer, or one without a placement, selects none). Sent once per change. The host refuses while live or mid-drag:
     // the selection is kept and sent again from pollStatus once that preview is not dragging (a newer selection replaces
-    // it; a refused retry puts the list back to the host's). Non-editable layers (RPC_-32602, e.g. full-canvas overlay
-    // hosts) keep the studio selection without retrying or bouncing back.
+    // it; a refused retry puts the list back to the host's). Non-editable layers (RPC_-32602) keep the studio selection
+    // without retrying or bouncing back.
+    // Overlay host pages (Elements, Live FX, Mascot, Chat Spotlight: full-canvas browser layers) are never sent: the host
+    // leaves full-canvas browser layers out of the preview's hit test on purpose (studio.cpp preview_items), so it always
+    // refused them (-32602, logged as an error on every click; 2026-12-08). The preview selection is cleared instead, and
+    // the Elements layer turns on Element Edit Mode through syncElementPreviewMode (preview.setElementBoxes).
     function syncPreviewSelection() {
         if (!previewEditing || !activeScene) return;
         const l = selectedLayer;
-        const layer = l && l.placement !== undefined && l.visible && l.locked !== true ? selected : "";
+        const layer = l && l.placement !== undefined && l.visible && l.locked !== true && !isOverlayHostLayer(l) ? selected : "";
         const key = canvas + "/" + activeScene + "/" + layer;
         if (key === pSelSent) return;
         pSelSent = key;
