@@ -4,7 +4,7 @@
 // (preview.edits, announced by host.status previewEditSeq) are saved into the project file by project-sync exactly
 // like inspector layers.setPlacement calls. Stub host (kind 'host'); real flags and project-sync on temp files.
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -401,5 +401,39 @@ test('Alt+edge crop preview edit preserves before.crop in undo history and resto
       after1,
       'redo re-applied geometry and crop',
     );
+  } finally { await c.srv.close(); }
+});
+test('Elements Tidy (2026-12-08): one click spreads stacked elements; ONE Ctrl+Z puts every one back, redo spreads them again', async () => {
+  const c = await setup({ withDataDir: true, statusPollMs: 5000 });
+  try {
+    await until(() => c.host.st.calls.some(([m]) => m === 'host.status'), 'initial status poll ran');
+    const spot = { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 };
+    const doc = { version: 1, elements: [1, 2, 3, 4, 5].map((i) => ({ id: `el-0000eee${i}`, function: 'element-counter-row', preset: 'element-counter-single-ring',
+      enabled: true, canvases: ['V'], placements: { V: spot } })) };
+    const instFile = path.join(c.dir, 'elements', 'instances.json');
+    mkdirSync(path.dirname(instFile), { recursive: true });
+    writeFileSync(instFile, JSON.stringify(doc));
+    const s = await raw(c.port, { url: '/ui/api/session', headers: { cookie: c.cookie } });
+    const csrf = JSON.parse(s.text).csrf;
+    const post = (route, body = {}) => raw(c.port, { method: 'POST', url: route, body: JSON.stringify(body),
+      headers: { cookie: c.cookie, origin: `http://127.0.0.1:${c.port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+    const ys = () => JSON.parse(readFileSync(instFile, 'utf8')).elements.map((e) => e.placements.V.y);
+
+    const t = await post('/ui/api/elements/tidy');
+    assert.equal(t.status, 200, t.text);
+    assert.equal(JSON.parse(t.text).moved, 4, 'the first keeps its spot, four move');
+    const spread = ys();
+    assert.equal(new Set(spread).size, 5, `five different spots: ${spread}`);
+    const ed = JSON.parse((await raw(c.port, { url: '/ui/api/edits', headers: { cookie: c.cookie } })).text);
+    assert.equal(ed.undo, 1, 'one undo step for the whole click');
+    assert.equal(ed.nextUndo, 'Tidy elements');
+
+    const u = await post('/ui/api/edits/undo');
+    assert.equal(u.status, 200, u.text);
+    assert.equal(JSON.parse(u.text).method, 'elements.setPlacements');
+    assert.deepEqual(ys(), [0.09, 0.09, 0.09, 0.09, 0.09], 'every element back where it was');
+    const r = await post('/ui/api/edits/redo');
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(ys(), spread, 'redo spreads them again');
   } finally { await c.srv.close(); }
 });

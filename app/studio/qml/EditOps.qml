@@ -41,9 +41,11 @@ QtObject {
             undoBusy = false;
             if (!ok) store.say((undo ? "Nothing undone: " : "Nothing redone: ") + err);
             else {
+                const batch = b && b.method === "elements.setPlacements"; // the Elements panel's Tidy: one step for many
                 const who = b && b.method === "elements.setPlacement" ? (b.elementId || "") : (b && b.layer ? b.layer : "");
-                store.say((undo ? "Undone: " : "Redone: ") + (b.method || "") + " " + who);
-                if (b && b.method === "elements.setPlacement") store.elementsChanged();
+                store.say(batch ? (undo ? "Undone: Tidy (" : "Redone: Tidy (") + (b.elements || 0) + " elements)"
+                                : (undo ? "Undone: " : "Redone: ") + (b.method || "") + " " + who);
+                if (b && (b.method === "elements.setPlacement" || batch)) store.elementsChanged();
             }
             store.loadLayers();
             loadEdits();

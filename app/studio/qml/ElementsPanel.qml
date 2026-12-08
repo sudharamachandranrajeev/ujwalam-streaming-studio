@@ -31,6 +31,9 @@ UPanel {
     property string editing: ""         // id whose editor is open
     property bool adding: false         // true while POST ui/api/elements/add is in flight (prevents duplicate clicks)
     property bool clearing: false       // true while POST ui/api/elements/clear is in flight
+    property bool tidying: false        // true while POST ui/api/elements/tidy is in flight
+    property var overlaps: ({ H: 0, V: 0 }) // elements that overlap another one, per canvas (GET ui/api/elements): Tidy's state
+    readonly property int overlapTotal: (overlaps && overlaps.H ? overlaps.H : 0) + (overlaps && overlaps.V ? overlaps.V : 0)
     property int gen: 0
     property int reads: 0
 
@@ -190,6 +193,7 @@ UPanel {
             images = Array.isArray(b.images) ? b.images : [];
             assetImages = Array.isArray(b.assetImages) ? b.assetImages : [];
             previewUrls = b.previewUrls || null;
+            overlaps = b.overlaps && typeof b.overlaps === "object" ? b.overlaps : { H: 0, V: 0 };
             if (addFn === "" && readyTypes.length) {
                 addFn = readyTypes[0].id;
                 addPreset = readyTypes[0].presets.length ? readyTypes[0].presets[0].id : "";
@@ -240,6 +244,23 @@ UPanel {
             editing = "";
             panel.store.say(note);
             panel.store.loadLayers();
+            load();
+        });
+        return true;
+    }
+    // Tidy (2026-12-08): one click spreads elements that sit on top of each other (H and V), one Ctrl+Z puts them back.
+    function tidy() {
+        if (tidying || overlapTotal === 0) return false;
+        tidying = true;
+        Api.post("ui/api/elements/tidy", {}, (ok, r, err) => {
+            tidying = false;
+            if (!ok) note = r && r.error === "nothing-to-tidy" ? "Nothing to tidy: no elements overlap." : errText(err, r);
+            else {
+                const n = r.moved || 0;
+                note = "Spread out " + n + " element" + (n === 1 ? "" : "s") + " so none overlap. Press Ctrl+Z to put them back.";
+                panel.store.edit.loadEdits();
+            }
+            panel.store.say(note);
             load();
         });
         return true;
@@ -383,12 +404,15 @@ UPanel {
     function probe() {
         const els = [];
         for (const e of elements) els.push({ id: e.id, function: e.function, preset: e.preset, canvases: e.canvases, enabled: e.enabled !== false, group: e.group || "", dirty: dirty(e), overrides: e.overrides || {}, placements: e.placements || {}, cadence: cadenceText(e), fields: (fnOf(e.function) || { editable: [] }).editable });
-        return { shown: visible, adding: adding, clearing: clearing, editing: editing, countersNotice: !liveCountersOn && needsCounters, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
+        return { shown: visible, adding: adding, clearing: clearing, tidying: tidying, overlaps: overlaps, tidyEnabled: tidyBtn.enabled, tidyReason: tidyReason.text,
+                 addCustom: { youtube: addPfYoutube, twitch: addPfTwitch, kick: addPfKick, label: addCounterLabel, noun: addCounterNoun, colour: addCounterColour, size: addCounterSize, missing: addCounterMissing }, editing: editing, countersNotice: !liveCountersOn && needsCounters, types: readyTypes.map((f) => ({ id: f.id, presets: f.presets.length })), previews: previewRep.count, elements: els, note: note, error: error,
                  removeLayerOffered: removeLayerBtn.visible, removeAllOffered: removeAllBtn.visible, moveOffered: moveBtn.visible, moveText: movePlan ? movePlan.sentence : "", previewUrls: previewUrls, lastPreview: lastPreview, handles: handles, assetImages: assetImages, images: images };
     }
     // elements-type:<fn>, elements-style:<preset>, elements-add:H|V|both, elements-remove:<i>, elements-clear, elements-enable:<i>:on|off,
     // elements-canvas:<i>:H|V|both, elements-edit:<i>:<key>=<value>, elements-save:<i>, elements-discard:<i>,
-    // elements-removelayer, elements-preview:H|V, elements-import:<rel>, elements-open:<i>, elements-enable-counters
+    // elements-removelayer, elements-preview:H|V, elements-import:<rel>, elements-open:<i>, elements-enable-counters, elements-tidy,
+    // elements-addopt:<youtube|twitch|kick>=on|off, elements-addopt:<label|noun>=<text>, elements-addopt:colour=<mode>,
+    // elements-addopt:size=<px>, elements-addopt:missing=<dash|hide> (the counter customiser, as its toggles, fields and combos do)
     function probeAction(a) {
         if (!visible) return false;
         const p = String(a).split(":");
@@ -403,6 +427,21 @@ UPanel {
         case "elements-canvas": { const e = el(p[1]); if (!e) return false; setCanvases(e, p[2] === "both" ? ["H", "V"] : [p[2]]); return true }
         case "elements-open": { const e = el(p[1]); if (!e) return false; editing = editing === e.id ? "" : e.id; return true }
         case "elements-enable-counters": return enableLiveCounters();
+        case "elements-tidy": { if (!tidyBtn.enabled) return false; tidyBtn.clicked(); return true }
+        case "elements-addopt": {
+            if (addFn !== "element-counter-row") return false;
+            const kv = p.slice(1).join(":"); const i = kv.indexOf("="); if (i < 1) return false;
+            const k = kv.slice(0, i), v = kv.slice(i + 1);
+            if (k === "youtube") { addPfYoutube = v === "on"; return true }
+            if (k === "twitch") { addPfTwitch = v === "on"; return true }
+            if (k === "kick") { addPfKick = v === "on"; return true }
+            if (k === "label") { addCounterLabel = v; return true }
+            if (k === "noun") { addCounterNoun = v; return true }
+            if (k === "colour") { if (colourModeChoices.every((c) => c.value !== v)) return false; addCounterColour = v; addColourCombo.pick(v); return true }
+            if (k === "size") { const n = parseInt(v, 10); if (counterSizeChoices.every((c) => c.value !== n)) return false; addCounterSize = n; addSizeCombo.pick(n); return true }
+            if (k === "missing") { if (v !== "dash" && v !== "hide") return false; addCounterMissing = v; addMissingCombo.pick(v); return true }
+            return false;
+        }
         case "elements-edit": {
             const e = el(p[1]); if (!e) return false;
             const kv = p.slice(2).join(":"); const i = kv.indexOf("="); if (i < 1) return false;
@@ -677,6 +716,33 @@ UPanel {
                 kind: "danger"
                 text: "Remove all"
                 onClicked: panel.clearAll()
+            }
+        }
+        // ---- Tidy: spread out elements that sit on top of each other (one click, one Ctrl+Z) ----
+        Row {
+            width: body.width
+            visible: panel.elements.length > 1
+            spacing: Theme.sp.s
+            UButton {
+                id: tidyBtn
+                objectName: "elementsTidy"
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Tidy"
+                enabled: !panel.tidying && panel.overlapTotal > 0
+                onClicked: panel.tidy()
+            }
+            Text {
+                id: tidyReason
+                objectName: "elementsTidyText"
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - tidyBtn.width - Theme.sp.s
+                text: panel.overlapTotal > 0
+                    ? "Spread out counters and other elements that sit on top of each other (" + panel.overlapTotal + " overlap now). Ctrl+Z puts them back."
+                    : "Nothing overlaps now, so there is nothing to tidy."
+                wrapMode: Text.Wrap
+                color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.caption
             }
         }
         Repeater {

@@ -7,7 +7,7 @@
 // the shell is not built.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -42,8 +42,12 @@ function runShell(env) {
 describe('QML studio: Elements box (headless probe)', { skip }, () => {
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
-  async function probe({ off = false, actions = [], ms = Math.max(8000, 3000 + actions.length * 1200), hostStatus = null, hostCall = null, hostDescribe = null } = {}) {
+  async function probe({ off = false, actions = [], ms = Math.max(8000, 3000 + actions.length * 1200), hostStatus = null, hostCall = null, hostDescribe = null, instances = null } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qmlel-')); dirs.push(dataDir);
+    if (instances) {
+      mkdirSync(path.join(dataDir, 'elements'), { recursive: true });
+      writeFileSync(path.join(dataDir, 'elements', 'instances.json'), JSON.stringify(instances));
+    }
     const flags = createFlags({ dataDir });
     if (off) flags.set('elements', false);
     const file = path.join(dataDir, 'p.project.json');
@@ -236,5 +240,44 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
     assert.equal(d.p.state.selectedElement, el2.id);
     assert.equal(d.ep.editing, el2.id, 'element picked on preview opened in ElementsPanel');
     assert.equal(d.p.state.edit.undo, 1, 'Undo enabled immediately after preview element drag');
+  });
+
+  test('counter Add customiser (1.0.16): the platforms, label, noun, colour, size and empty-count choice are saved as overrides', async () => {
+    const r = await probe({ actions: ['elements-type:element-counter-row', 'elements-style:element-counter-glass-pills',
+      'elements-addopt:twitch=off', 'elements-addopt:noun=Fans', 'elements-addopt:colour=mono', 'elements-addopt:size=44', 'elements-addopt:missing=dash',
+      'elements-add:H'] });
+    assert.deepEqual(done(r.p), Array(8).fill(true), JSON.stringify(r.p.actions));
+    const e = r.inst.elements[0];
+    assert.equal(e.preset, 'element-counter-glass-pills');
+    assert.deepEqual(e.overrides, {
+      items: [{ platform: 'youtube', counter: 'subscribers', label: 'YouTube', noun: 'Fans' }, { platform: 'kick', counter: 'followers', label: 'Kick', noun: 'Fans' }],
+      missing: 'dash',
+      style: { colourMode: 'mono', sizePx: 44 },
+    }, 'the customiser choices reached instances.json');
+    const add = r.calls.find(([m]) => m === 'layers.addFromProject');
+    assert.ok(add, 'its Elements H layer was added');
+  });
+
+  test('Tidy: shown with its reason; one click spreads stacked counters; Ctrl+Z puts them all back; nothing overlapping: off with the reason', async () => {
+    const spot = { x: 0.5, y: 0.09, anchor: 'tc', scale: 1 };
+    const instances = { version: 1, elements: [1, 2, 3].map((i) => ({ id: `el-0000fff${i}`, function: 'element-counter-row', preset: 'element-counter-single-ring',
+      enabled: true, canvases: ['V'], placements: { V: spot } })) };
+    const r = await probe({ instances, actions: ['elements-tidy'] });
+    assert.deepEqual(done(r.p), [true], JSON.stringify(r.p.actions));
+    const ys = r.inst.elements.map((e) => e.placements.V.y);
+    assert.equal(new Set(ys).size, 3, `spread out: ${ys}`);
+    assert.match(r.ep.note, /^Spread out 2 elements so none overlap\. Press Ctrl\+Z to put them back\.$/);
+    assert.equal(r.ep.tidyEnabled, false, 'nothing overlaps after the click');
+    assert.equal(r.ep.tidyReason, 'Nothing overlaps now, so there is nothing to tidy.');
+    assert.equal(r.p.state.edit.undo, 1, 'one undo step');
+
+    const u = await probe({ instances, actions: ['elements-tidy', 'key:Ctrl+Z'] });
+    assert.deepEqual(done(u.p), [true, true], JSON.stringify(u.p.actions));
+    assert.deepEqual(u.inst.elements.map((e) => e.placements.V.y), [0.09, 0.09, 0.09], 'one Ctrl+Z put every counter back');
+
+    const shown = await probe({ instances, actions: [] });
+    assert.equal(shown.ep.tidyEnabled, true);
+    assert.deepEqual(shown.ep.overlaps, { H: 0, V: 3 });
+    assert.match(shown.ep.tidyReason, /^Spread out counters and other elements that sit on top of each other \(3 overlap now\)/);
   });
 });

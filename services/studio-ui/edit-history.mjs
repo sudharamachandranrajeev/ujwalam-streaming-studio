@@ -7,10 +7,13 @@
 // A new edit clears the redo list. The list is in memory only (a restarted studio starts empty) and keeps the newest
 // `max` entries.
 //
+// elements.setPlacements (the Elements panel's Tidy, 2026-12-08) is ONE entry for many elements: { method, label, items:
+// [{ elementId, before: { placements }, after: { placements } }] }; undo puts every element back in one step.
+//
 // Reading `before` from a layers.list result: beforeOf(method, params, list) returns the layer's current value for
 // the keys the edit will change, or null when the layer is not in the list (then nothing is recorded).
 
-export const UNDOABLE = Object.freeze(['layers.setPlacement', 'layers.setVisible', 'layers.move', 'layers.setEffects', 'elements.setPlacement']);
+export const UNDOABLE = Object.freeze(['layers.setPlacement', 'layers.setVisible', 'layers.move', 'layers.setEffects', 'elements.setPlacement', 'elements.setPlacements']);
 const PLACEMENT_DEFAULTS = { rotation: 0 };
 const CROP_KEYS = ['left', 'top', 'right', 'bottom'];
 
@@ -65,6 +68,14 @@ export function createEditHistory({ max = 50 } = {}) {
   return {
     /** Records an applied edit. An edit that changed nothing is not recorded. */
     record(entry) {
+      if (entry?.method === 'elements.setPlacements') {
+        const items = Array.isArray(entry.items) ? entry.items.filter((x) => typeof x?.elementId === 'string' && x.elementId && isObj(x.before) && isObj(x.after) && !same(x.before, x.after)) : [];
+        if (!items.length) return false;
+        done.push({ method: entry.method, label: typeof entry.label === 'string' && entry.label ? entry.label.slice(0, 60) : 'Move elements', items: structuredClone(items) });
+        if (done.length > max) done = done.slice(-max);
+        undone = [];
+        return true;
+      }
       if (!UNDOABLE.includes(entry?.method) || !entry.before || !entry.after || same(entry.before, entry.after)) return false;
       if (entry.method === 'elements.setPlacement') {
         if (typeof entry.elementId !== 'string' || !entry.elementId) return false;
@@ -92,6 +103,7 @@ export function createEditHistory({ max = 50 } = {}) {
     state() {
       const label = (e) => {
         if (!e) return null;
+        if (e.method === 'elements.setPlacements') return e.label;
         if (e.method === 'elements.setPlacement') return `Move/resize ${e.elementName || e.elementId}`;
         return `${e.method === 'layers.setPlacement' ? 'Move/resize' : e.method === 'layers.setVisible' ? (e.after.visible ? 'Show' : 'Hide') : e.method === 'layers.setEffects' ? 'Effects' : 'Reorder'} ${e.layer}`;
       };

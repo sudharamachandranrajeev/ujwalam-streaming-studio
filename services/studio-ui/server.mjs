@@ -734,6 +734,11 @@ export function createStudioServer(opts) {
         after: { placements: after },
       })) broadcast('edits', history.state());
     },
+    // the Tidy click: every element it moved is ONE undo step
+    onPlacementBatch: ({ label, items }) => {
+      if (history.record({ method: 'elements.setPlacements', label, items })) broadcast('edits', history.state());
+      broadcast('elements', { source: 'tidy' });
+    },
     overlayPorts: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
     ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }),
     ...(opts.elements ?? {}),
@@ -2249,6 +2254,20 @@ export function createStudioServer(opts) {
       const undo = route.endsWith('/undo');
       const e = undo ? history.peekUndo() : history.peekRedo();
       if (!e) return json(res, 409, { error: undo ? 'nothing-to-undo' : 'nothing-to-redo', edits: history.state() });
+      if (e.method === 'elements.setPlacements') {
+        const items = e.items.map((x) => ({ elementId: x.elementId, placements: (undo ? x.before : x.after)?.placements }));
+        const applied = elementsRoutes ? await elementsRoutes.applyStoredPlacements(items) : { error: 'elements unavailable' };
+        if (!applied?.ok) {
+          history.clear();
+          broadcast('edits', history.state());
+          return json(res, 409, { error: 'edit-gone', detail: String(applied?.error ?? 'error').slice(0, 80), edits: history.state() });
+        }
+        if (undo) history.commitUndo(); else history.commitRedo();
+        for (const cv of new Set(items.flatMap((x) => Object.keys(x.placements ?? {})))) await elementsRoutes.syncPreviewBoxes(cv);
+        broadcast('edits', history.state());
+        broadcast('elements', { source: undo ? 'undo' : 'redo', edit: null });
+        return json(res, 200, { ok: true, method: e.method, elements: items.length, edits: history.state() });
+      }
       if (e.method === 'elements.setPlacement') {
         const target = undo ? e.before : e.after;
         if (!elementsRoutes) {

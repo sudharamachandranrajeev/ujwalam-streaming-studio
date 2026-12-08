@@ -7,6 +7,10 @@
 //   POST /ui/api/elements/remove   { id, removeLayers? } -> { ok, emptyCanvases: ['H'|'V'], layers? }: when the last element of a
 //                                  canvas goes, its empty element layer stays unless the click asked removeLayers: true
 //   POST /ui/api/elements/clear    { removeLayers? } -> { ok, removed, emptyCanvases: ['H'|'V'], layers? }: removes every element in one click
+//   POST /ui/api/elements/tidy     {} -> { ok, moved, canvases: { H: n, V: n } }: the Tidy click spreads elements that overlap on
+//                                  a canvas (services/elements/tidy.mjs), H and V at once; ONE undo step (opts.onPlacementBatch).
+//                                  409 nothing-to-tidy when no two elements overlap. Allowed while live, like the panel's
+//                                  placement Save (elements are the element page's data, not scenes).
 // Every POST answers 404 { error: 'elements-off' } while flag `elements` is off. Writes to instances.json run one at a
 // time (an in-process queue), so two clicks never lose an element.
 //   POST /ui/api/elements/enable   { id, on } -> { ok, element }
@@ -14,7 +18,7 @@
 //                                  Save; a canvas newly added gets its element layer as on add)
 //   POST /ui/api/elements/remove-layers { canvases } -> { ok, layers }: the click on Remove layer; only canvases with no
 //                                  element left are touched
-//   GET also gives assetImages (image files the assets listing offers, to import) and previewUrls { H, V } (the element
+//   GET also gives overlaps { H, V } (elements that overlap another on that canvas: Tidy's enabled state), assetImages (image files the assets listing offers, to import) and previewUrls { H, V } (the element
 //   page with preview=1 on the overlay server, or null when it is not running).
 //   GET  /ui/api/elements/move-plan -> { sentence, scenes, skipped, elements: n, browser: { before, after } } (E6, read only)
 //   POST /ui/api/elements/move-legacy {} -> { ok, sentence, removed, added, elements, backup? }: the click on Move: old social
@@ -29,11 +33,12 @@
 import path from 'node:path';
 import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, elementPixelBoxes, elementsQuery, emptyCanvases, ensurePageLayers, importImage, listImages, loadCatalogue, placementFromPixelBox, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
 import { planLegacyMove, moveLegacyLayers } from '../elements/migrate.mjs';
+import { overlapCount, tidyPlan } from '../elements/tidy.mjs';
 import { listAssets } from './assets.mjs';
 
 const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/clear', '/ui/api/elements/enable', '/ui/api/elements/import-image',
   '/ui/api/elements/update', '/ui/api/elements/remove-layers', '/ui/api/elements/move-plan', '/ui/api/elements/move-legacy',
-  '/ui/api/elements/preview-mode']);
+  '/ui/api/elements/preview-mode', '/ui/api/elements/tidy']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const ID = /^el-[a-z0-9]{4,16}$/;
 
@@ -117,6 +122,20 @@ export function createElementsRoutes(opts) {
     });
   }
 
+  /** Undo / redo of one Tidy click: every element's placements in one serial step. items: [{ elementId, placements }]. */
+  async function applyStoredPlacements(items) {
+    if (!Array.isArray(items) || !items.length || items.some((x) => !ID.test(String(x?.elementId ?? '')) || !isPlain(x?.placements))) return { error: 'bad-params' };
+    return await serial(() => {
+      const ids = new Set(store.read().elements.map((e) => e.id));
+      if (items.some((x) => !ids.has(x.elementId))) return { error: 'unknown-element' };
+      for (const x of items) {
+        const r = store.update(x.elementId, { placements: x.placements });
+        if (r.error) return r;
+      }
+      return { ok: true };
+    });
+  }
+
   async function handle(method, route, body, res, json) {
     if (!ROUTES.has(route)) return false;
     if (method === 'GET' && route === '/ui/api/elements') {
@@ -124,8 +143,10 @@ export function createElementsRoutes(opts) {
       try { assetImages = opts.assetsDir ? (opts.listAssets ?? listAssets)(opts.assetsDir).filter((a) => a.kind === 'image').map((a) => a.rel).slice(0, 500) : []; } catch { assetImages = []; }
       let previewUrls = null;
       try { previewUrls = opts.overlayPorts ? previewUrlsFor(await opts.overlayPorts()) : null; } catch { previewUrls = null; }
-      json(res, 200, { on: on(), catalogue: catalogueView(catalogue), elements: store.read().elements, handles: Object.keys(handles()), images: [...listImages(opts.dataDir)],
-        assetImages, previewUrls });
+      const doc = store.read();
+      const sizes = canvasSizesNow();
+      json(res, 200, { on: on(), catalogue: catalogueView(catalogue), elements: doc.elements, handles: Object.keys(handles()), images: [...listImages(opts.dataDir)],
+        assetImages, previewUrls, overlaps: { H: overlapCount(doc, 'H', sizes, catalogue), V: overlapCount(doc, 'V', sizes, catalogue) } });
       return true;
     }
     if (method === 'GET' && route === '/ui/api/elements/move-plan') {
@@ -147,7 +168,7 @@ export function createElementsRoutes(opts) {
       const nextSelected = body.active ? (body.selected === undefined ? modeState[rawCv].selected : (body.selected || null)) : null;
       modeState[rawCv] = { active: body.active, selected: nextSelected };
       const r = await syncPreviewBoxes(rawCv, { includeSelected: !body.active || body.selected !== undefined });
-      const boxes = body.active ? elementPixelBoxes(store.read(), rawCv, canvasSizesNow()) : [];
+      const boxes = body.active ? elementPixelBoxes(store.read(), rawCv, canvasSizesNow(), catalogue) : [];
       json(res, 200, { ok: true, canvas: rawCv, active: body.active, selected: body.active ? (r?.elementId ?? nextSelected ?? null) : null, boxes });
       return true;
     }
@@ -167,6 +188,44 @@ export function createElementsRoutes(opts) {
       }
       await syncActiveCanvases();
       json(res, 200, { ok: true, element: r.element, layers });
+      return true;
+    }
+    if (route === '/ui/api/elements/tidy') {
+      if (Object.keys(body).length) { json(res, 400, { error: 'bad-params' }); return true; }
+      const r = await serial(() => {
+        const doc = store.read();
+        const sizes = canvasSizesNow();
+        const byId = new Map();
+        const canvases = { H: 0, V: 0 };
+        for (const cv of ['H', 'V']) {
+          for (const m of tidyPlan(doc, cv, sizes, catalogue)) {
+            const e = byId.get(m.id) ?? { elementId: m.id, before: {}, after: {} };
+            e.before[cv] = m.before;
+            e.after[cv] = m.after;
+            byId.set(m.id, e);
+            canvases[cv] += 1;
+          }
+        }
+        if (!byId.size) return { error: 'nothing-to-tidy' };
+        const done = [];
+        for (const e of byId.values()) {
+          const u = store.update(e.elementId, { placements: e.after });
+          if (u.error) {
+            // all or nothing: put back what this click already moved
+            for (const d of done) store.update(d.elementId, { placements: d.before });
+            return { error: u.error };
+          }
+          e.name = u.element.name || u.element.id;
+          done.push(e);
+        }
+        return { ok: true, items: done, canvases };
+      });
+      if (r.error) { json(res, 409, { error: r.error }); return true; }
+      if (opts.onPlacementBatch) {
+        opts.onPlacementBatch({ label: 'Tidy elements', items: r.items.map((e) => ({ elementId: e.elementId, before: { placements: e.before }, after: { placements: e.after } })) });
+      }
+      await syncActiveCanvases();
+      json(res, 200, { ok: true, moved: r.items.length, canvases: r.canvases });
       return true;
     }
     if (route === '/ui/api/elements/import-image') {
@@ -265,7 +324,7 @@ export function createElementsRoutes(opts) {
     json(res, 200, { ok: true, element: r.element });
     return true;
   }
-  return { handle, store, syncPreviewBoxes, clearPreviewMode, applyPreviewPlacement, applyStoredPlacement, modeState: () => structuredClone(modeState) };
+  return { handle, store, syncPreviewBoxes, clearPreviewMode, applyPreviewPlacement, applyStoredPlacement, applyStoredPlacements, modeState: () => structuredClone(modeState) };
 }
 
 /** { H, V } live-preview URLs of the element page (preview=1: plain notes for missing counts) from overlay.status
