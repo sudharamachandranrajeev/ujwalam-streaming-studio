@@ -2,13 +2,39 @@
 // ujwalam-host: mouse editing on the preview. See preview_edit.h.
 #include "preview_edit.h"
 
+#include "log.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 
 namespace pedit {
 
 namespace {
+
+const int kLogBurst = 40;               // drag diagnostic lines per window
+const double kLogWindowMs = 10000;      // the window
+double steady_ms()
+{
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+std::string box_text(const Rect &r)
+{
+	char b[96];
+	std::snprintf(b, sizeof b, "%.0f,%.0f %.0fx%.0f", r.x, r.y, r.w, r.h);
+	return b;
+}
+const char *mode_name(Mode m)
+{
+	switch (m) {
+	case Mode::Move: return "move";
+	case Mode::Resize: return "resize";
+	case Mode::Rotate: return "turn";
+	case Mode::Crop: return "crop";
+	default: return "none";
+	}
+}
 
 const double kPi = 3.14159265358979323846;
 const size_t kKeepEdits = 64;
@@ -479,9 +505,46 @@ std::string Editor::select(const std::string &canvas, const std::string &layer)
 	return "";
 }
 
+void Editor::log_line(const std::string &line)
+{
+	int dropped = 0;
+	{
+		std::lock_guard<std::mutex> l(log_m_);
+		const double t = steady_ms();
+		if (t - log_window_ms_ >= kLogWindowMs) {
+			dropped = log_dropped_;
+			log_window_ms_ = t;
+			log_count_ = 0;
+			log_dropped_ = 0;
+		}
+		if (log_count_ >= kLogBurst) {
+			log_dropped_++;
+			return;
+		}
+		log_count_++;
+	}
+	if (dropped > 0)
+		hlog::info("preview: %d drag log lines left out (more than %d in 10 s)", dropped, kLogBurst);
+	hlog::info("preview: %s", line.c_str());
+}
+
 void Editor::set_element_boxes(const std::string &canvas, bool active, const std::vector<Item> &boxes, bool has_selected,
 			       const std::string &selected)
 {
+	// One line when Element Edit Mode turns on or off on a canvas or its box count changes (the UI server re-sends the
+	// same boxes after every element edit; those are not logged).
+	{
+		const std::string sig = std::string(active ? "on/" : "off/") + std::to_string(active ? boxes.size() : 0);
+		bool changed = false;
+		{
+			std::lock_guard<std::mutex> l(log_m_);
+			std::string &was = el_logged_[canvas];
+			changed = was != sig;
+			was = sig;
+		}
+		if (changed)
+			log_line("element edit mode " + canvas + ": " + (active ? "on, " + std::to_string(boxes.size()) + " box(es)" : std::string("off")));
+	}
 	std::lock_guard<std::mutex> l(m_);
 	ElementState &es = el_[canvas];
 	Sel &s = sel_[canvas];
@@ -598,12 +661,15 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 		el_on = el_[canvas].active;
 	}
 	if (be_.locked && be_.locked()) {
-		std::lock_guard<std::mutex> l(m_);
-		if (sel_[canvas].has) {
-			sel_seq_++;
-			sel_seq_cv_[canvas]++;
+		{
+			std::lock_guard<std::mutex> l(m_);
+			if (sel_[canvas].has) {
+				sel_seq_++;
+				sel_seq_cv_[canvas]++;
+			}
+			sel_[canvas] = Sel(); // live: nothing selected, nothing moves
 		}
-		sel_[canvas] = Sel(); // live: nothing selected, nothing moves
+		log_line("press " + canvas + ": live, the preview moves nothing");
 		return true;
 	}
 	double cx, cy;
@@ -611,52 +677,85 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 	const double tol = 8 * v.canvas_per_lpx();
 	if (el_on) {
 		// Element Edit Mode: hit-test ONLY the canvas element boxes; never fall through to OBS layers underneath.
-		std::lock_guard<std::mutex> l(m_);
-		if (!enabled_)
-			return false;
-		const ElementState &es = el_[canvas];
-		if (es.active) {
-			Sel next;
-			const Sel &was = sel_[canvas];
-			if (was.has && was.is_element) {
-				for (const auto &it : es.boxes)
-					if (it.id == was.layer) {
-						const int k = hit_corner(it.r, cx, cy, handle_tol(it.r, tol));
-						if (k >= 0 || contains(it.r, cx, cy)) {
+		std::string hit_id, hit_box, hit_mode;
+		size_t nboxes = 0;
+		bool handled = false;
+		{
+			std::lock_guard<std::mutex> l(m_);
+			if (!enabled_)
+				return false;
+			const ElementState &es = el_[canvas];
+			nboxes = es.boxes.size();
+			if (es.active) {
+				Sel next;
+				const Sel &was = sel_[canvas];
+				if (was.has && was.is_element) {
+					for (const auto &it : es.boxes)
+						if (it.id == was.layer) {
+							const int k = hit_corner(it.r, cx, cy, handle_tol(it.r, tol));
+							if (k >= 0 || contains(it.r, cx, cy)) {
+								next.has = true;
+								next.is_element = true;
+								next.layer = it.id;
+								next.r = it.r;
+								next.mode = k >= 0 ? Mode::Resize : Mode::Move;
+								next.corner = k;
+							}
+							break;
+						}
+				}
+				if (!next.has) {
+					for (int i = (int)es.boxes.size() - 1; i >= 0; i--) {
+						const auto &it = es.boxes[(size_t)i];
+						if (it.r.w > 0 && it.r.h > 0 && contains(it.r, cx, cy)) {
 							next.has = true;
 							next.is_element = true;
 							next.layer = it.id;
 							next.r = it.r;
-							next.mode = k >= 0 ? Mode::Resize : Mode::Move;
-							next.corner = k;
+							next.mode = Mode::Move;
+							break;
 						}
-						break;
-					}
-			}
-			if (!next.has) {
-				for (int i = (int)es.boxes.size() - 1; i >= 0; i--) {
-					const auto &it = es.boxes[(size_t)i];
-					if (it.r.w > 0 && it.r.h > 0 && contains(it.r, cx, cy)) {
-						next.has = true;
-						next.is_element = true;
-						next.layer = it.id;
-						next.r = it.r;
-						next.mode = Mode::Move;
-						break;
 					}
 				}
+				next.start = next.r;
+				next.sx = cx;
+				next.sy = cy;
+				if (next.has)
+					guides(es.boxes, next.layer, next.gx, next.gy);
+				if (was.has != next.has || was.layer != next.layer || was.is_element != next.is_element ||
+				    was.scene != next.scene) {
+					sel_seq_++;
+					sel_seq_cv_[canvas]++;
+				}
+				if (next.has) {
+					hit_id = next.layer;
+					hit_box = box_text(next.r);
+					hit_mode = mode_name(next.mode);
+				}
+				sel_[canvas] = next;
+				handled = true;
 			}
-			next.start = next.r;
-			next.sx = cx;
-			next.sy = cy;
-			if (next.has)
-				guides(es.boxes, next.layer, next.gx, next.gy);
-			if (was.has != next.has || was.layer != next.layer || was.is_element != next.is_element ||
-			    was.scene != next.scene) {
-				sel_seq_++;
-				sel_seq_cv_[canvas]++;
+		}
+		if (handled) {
+			char at[48];
+			std::snprintf(at, sizeof at, " at %.0f,%.0f", cx, cy);
+			if (!hit_id.empty()) {
+				log_line("press " + canvas + at + ": element mode on (" + std::to_string(nboxes) + " box(es)), hit element " +
+					 hit_id + " box " + hit_box + " (" + hit_mode + ")");
+			} else {
+				// What a press would have hit without Element Edit Mode (diagnostics only; non-blocking on the UI thread).
+				std::string scene, under = "nothing";
+				std::vector<Item> items;
+				if (be_.layers && be_.layers(canvas, scene, items)) {
+					const int i = hit_item(items, cx, cy);
+					if (i >= 0)
+						under = "layer " + items[(size_t)i].id;
+				} else if (scene == "busy") {
+					under = "unknown (busy)";
+				}
+				log_line("press " + canvas + at + ": element mode on (" + std::to_string(nboxes) +
+					 " box(es)), missed every element box; under the cursor: " + under + " (not moved)");
 			}
-			sel_[canvas] = next;
 			return true;
 		}
 	}
@@ -709,15 +808,21 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 	next.sy = cy;
 	if (next.has)
 		guides(items, next.layer, next.gx, next.gy);
-	std::lock_guard<std::mutex> l(m_);
-	if (!enabled_)
-		return false;
-	const Sel &was = sel_[canvas];
-	if (was.has != next.has || was.layer != next.layer || was.scene != next.scene) {
-		sel_seq_++; // the preview picked another layer (or none): the studio's layer list follows
-		sel_seq_cv_[canvas]++; // per canvas: a click on V never moves H's list (Codex review of 23e5289)
+	{
+		std::lock_guard<std::mutex> l(m_);
+		if (!enabled_)
+			return false;
+		const Sel &was = sel_[canvas];
+		if (was.has != next.has || was.layer != next.layer || was.scene != next.scene) {
+			sel_seq_++; // the preview picked another layer (or none): the studio's layer list follows
+			sel_seq_cv_[canvas]++; // per canvas: a click on V never moves H's list (Codex review of 23e5289)
+		}
+		sel_[canvas] = next; // empty canvas: the selection is cleared
 	}
-	sel_[canvas] = next; // empty canvas: the selection is cleared
+	char at[48];
+	std::snprintf(at, sizeof at, " at %.0f,%.0f", cx, cy);
+	log_line("press " + canvas + at + ": element mode off, " +
+		 (next.has ? "layer " + next.layer + " box " + box_text(next.r) + " (" + mode_name(next.mode) + ")" : std::string("nothing hit")));
 	return true;
 }
 
@@ -848,11 +953,27 @@ bool Editor::up(const std::string &canvas, const View &v, double sx, double sy, 
 		return false;
 	bool moved_now = step(canvas, v, sx, sy, m, true); // the release point is the final placement
 	apply_pending(canvas, true); // a rectangle still waiting (the release did not change it) goes out now
+	std::string line;
+	struct LogOnExit {
+		Editor *e;
+		std::string *line;
+		~LogOnExit()
+		{
+			if (!line->empty())
+				e->log_line(*line);
+		}
+	} log_on_exit{this, &line}; // logged after the lock below is released (declared before it, destroyed after it)
 	std::lock_guard<std::mutex> l(m_);
 	auto it = sel_.find(canvas);
-	if (it == sel_.end() || !it->second.has)
+	if (it == sel_.end() || !it->second.has) {
+		line = "release " + canvas + ": the drag was dropped (layer gone or refused), nothing sent";
 		return moved_now;
+	}
 	Sel &s = it->second;
+	line = "release " + canvas + ": " + (s.is_element ? "element " : "layer ") + s.layer + " box " + box_text(s.r) + " (" +
+	       mode_name(s.mode) + "), " +
+	       (s.moved ? "edit seq " + std::to_string(seq_ + 1) + " queued for the studio (preview.edits)"
+			: std::string("click only, nothing sent"));
 	bool moved = s.moved;
 	Mode mode = s.mode;
 	s.mode = Mode::None;
@@ -890,13 +1011,14 @@ void Editor::cancel(const std::string &canvas)
 	std::string scene, layer;
 	Rect start;
 	Mode mode;
+	bool is_element = false, put_back = false;
 	{
 		std::lock_guard<std::mutex> l(m_);
 		auto it = sel_.find(canvas);
 		if (it == sel_.end() || it->second.mode == Mode::None)
 			return;
 		Sel &s = it->second;
-		const bool put_back = s.applied; // libobs got a drag rectangle: put the start back
+		put_back = s.applied; // libobs got a drag rectangle: put the start back
 		mode = s.mode;
 		s.mode = Mode::None;
 		s.moved = false;
@@ -904,20 +1026,22 @@ void Editor::cancel(const std::string &canvas)
 		s.last_apply = -1e9;
 		s.lx = s.ly = NAN;
 		s.r = s.start;
+		is_element = s.is_element;
 		if (s.is_element) {
 			for (auto &b : el_[canvas].boxes)
 				if (b.id == s.layer) {
 					b.r = s.start;
 					break;
 				}
-			return;
 		}
-		if (!put_back)
-			return;
 		scene = s.scene;
 		layer = s.layer;
 		start = s.start;
 	}
+	log_line("cancel " + canvas + ": " + (is_element ? "element " : "layer ") + layer +
+		 " drag cancelled (mouse capture lost), put back, nothing sent");
+	if (is_element || !put_back)
+		return;
 	if (be_.apply)
 		be_.apply(canvas, scene, layer, patch_json(start, mode));
 }

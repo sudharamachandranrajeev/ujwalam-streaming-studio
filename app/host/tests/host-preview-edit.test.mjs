@@ -670,6 +670,41 @@ test('Element Edit Mode: selects/drags/resizes element boxes only, emits kind "e
   assert.equal(r.steps[0].layer, 'bg', 'normal OBS layer picking restored when Element Edit Mode is off');
 });
 
+test('Element Edit Mode diagnostics (2026-12-08): one log line per press, release and mode change, none per move; a clear keeps the mode', async () => {
+  await loadIntoHost(c, PROJECT);
+  await c.call('preview.setEditing', { enabled: true });
+  await c.call('preview.setSnap', { enabled: false });
+  const boxes = [{ id: 'el-log1', x: 100, y: 100, width: 200, height: 100 }, { id: 'el-log2', x: 100, y: 100, width: 200, height: 100 }];
+  await c.call('preview.setElementBoxes', { canvas: 'H', active: false, boxes: [] });
+  // the earlier tests pressed far more than 40 times in this host: wait out the 10 s log window so none of ours is left out
+  await new Promise((r) => setTimeout(r, 10_500));
+  const mark = (await c.call('log.tail', { lines: 1 })).total;
+  const newLines = async () => {
+    const t = await c.call('log.tail', { lines: 1000 });
+    return t.lines.slice(Math.max(0, t.lines.length - (t.total - mark))).filter((l) => l.includes('preview: ') && !l.includes('left out'));
+  };
+  await c.call('preview.setElementBoxes', { canvas: 'H', active: true, boxes });
+  await c.call('preview.setElementBoxes', { canvas: 'H', active: true, boxes }); // the same boxes again: not logged
+  // the studio's clear (what a click on the Elements layer sends now) never leaves Element Edit Mode
+  await c.call('preview.select', { canvas: 'H', layer: null });
+  assert.equal((await c.call('host.status')).previewSelection.H?.kind, 'element', 'still in Element Edit Mode after a clear');
+  // a drag on the top box (el-log2, painted last), five moves, a release; then a press on empty canvas over box and bg
+  await sim([at('down', 150, 150), at('move', 160, 160), at('move', 170, 170), at('move', 180, 180), at('move', 190, 190), at('move', 200, 200), at('up', 200, 200)]);
+  await sim([at('down', 1200, 650), at('up', 1200, 650)]);
+  await c.call('preview.setElementBoxes', { canvas: 'H', active: false, boxes: [] });
+  const lines = await newLines();
+  const want = [
+    /preview: element edit mode H: on, 2 box\(es\)$/,
+    /preview: press H at 150,150: element mode on \(2 box\(es\)\), hit element el-log2 box 100,100 200x100 \(move\)$/,
+    /preview: release H: element el-log2 box 150,150 200x100 \(move\), edit seq \d+ queued for the studio \(preview\.edits\)$/,
+    /preview: press H at 1200,650: element mode on \(2 box\(es\)\), missed every element box; under the cursor: layer bg \(not moved\)$/,
+    /preview: element edit mode H: off$/,
+  ];
+  // the press on empty canvas clears the selection, so its release has no drag and logs nothing; the moves log nothing
+  assert.equal(lines.length, want.length, `one line per press, release and mode change: ${JSON.stringify(lines)}`);
+  for (const [i, re] of want.entries()) assert.match(lines[i], re, JSON.stringify(lines));
+});
+
 test('Track B: small-layer center stays grabbable for Move while corners still Resize', async () => {
   await loadIntoHost(c, PROJECT);
   await c.call('preview.setEditing', { enabled: true });

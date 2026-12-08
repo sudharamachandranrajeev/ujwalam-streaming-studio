@@ -219,6 +219,15 @@ private:
 	};
 	bool step(const std::string &canvas, const View &v, double sx, double sy, Mods m, bool final);
 	bool apply_pending(const std::string &canvas, bool force);
+	// Drag diagnostics (2026-12-08): one info line per press and per release on the preview, one per Element Edit Mode
+	// change; never one per mouse move. At most kLogBurst lines per 10 s, then one line saying how many were left out.
+	// Ids only (layer and element ids), never names or text.
+	void log_line(const std::string &line);
+	std::mutex log_m_;
+	double log_window_ms_ = -1e18;
+	int log_count_ = 0;
+	int log_dropped_ = 0;
+	std::map<std::string, std::string> el_logged_; // canvas -> "active/count" last logged by set_element_boxes
 	Backend be_;
 	mutable std::mutex m_;
 	bool enabled_ = false;
