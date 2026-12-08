@@ -566,3 +566,106 @@ test('preview.placeSim needs its parameters', async () => {
   await assert.rejects(c.call('preview.placeSim', { work: { x: 0, y: 0, w: 10, h: 10 } }));
   await assert.rejects(c.call('preview.placeSim', { work: { x: 0, y: 0, w: 10 }, want: { x: 0, y: 0, w: 1, h: 1 } }));
 });
+
+test('Element Edit Mode: parameter validation on preview.setElementBoxes', async () => {
+  await assert.rejects(c.call('preview.setElementBoxes', { canvas: 'X', active: true, boxes: [] }));
+  await assert.rejects(c.call('preview.setElementBoxes', { canvas: 'H', active: true }));
+  await assert.rejects(c.call('preview.setElementBoxes', { canvas: 'H', active: true, boxes: [{ id: '', x: 0, y: 0, width: 10, height: 10 }] }));
+  await assert.rejects(c.call('preview.setElementBoxes', { canvas: 'H', active: true, boxes: [
+    { id: 'el-dup1', x: 0, y: 0, width: 10, height: 10 },
+    { id: 'el-dup1', x: 20, y: 20, width: 10, height: 10 },
+  ] }));
+  await assert.rejects(c.call('preview.setElementBoxes', { canvas: 'H', active: true, boxes: [{ id: 'el-bad1', x: 0, y: 0, width: 0, height: 10 }] }));
+  await assert.rejects(c.call('preview.setElementBoxes', { canvas: 'H', active: false, extra: true }));
+  const off = await c.call('preview.setElementBoxes', { canvas: 'H', active: false, boxes: [] });
+  assert.equal(off.active, false);
+});
+
+test('Element Edit Mode: selects/drags/resizes element boxes only, emits kind "element" edits, never moves layers underneath', async () => {
+  await loadIntoHost(c, PROJECT);
+  await c.call('preview.setEditing', { enabled: true });
+  await c.call('preview.setSnap', { enabled: true });
+  await c.call('preview.select', { canvas: 'H', layer: 'bg' });
+  const bgBefore = await placement('bg');
+  const boxBefore = await placement('box');
+  let seq0 = (await c.call('host.status')).previewEditSeq;
+
+  const setRes = await c.call('preview.setElementBoxes', {
+    canvas: 'H',
+    active: true,
+    selected: null,
+    boxes: [
+      { id: 'el-cta1', x: 100, y: 100, width: 200, height: 100 },
+      { id: 'el-badge', x: 600, y: 400, width: 120, height: 80 },
+    ],
+  });
+  assert.equal(setRes.kind, 'element');
+  assert.equal(setRes.elementMode, true);
+  assert.equal(setRes.elementId, null);
+  assert.equal(setRes.count, 2);
+
+  // Clicking and dragging empty space over full-canvas bg NEVER selects or moves bg.
+  let r = await sim([at('down', 900, 500), at('move', 950, 550), at('up', 950, 550)]);
+  assert.equal(r.steps[0].used, true);
+  assert.equal(r.steps[0].layer, null);
+  assert.equal(r.steps[0].elementMode, true);
+  assert.equal(r.steps[0].elementId, null);
+  assert.equal(r.steps[0].mode, undefined);
+  assert.equal(r.seq, seq0, 'dragging empty space in Element Edit Mode commits no edit');
+  assert.deepEqual(await placement('bg'), bgBefore, 'bg underneath never moved');
+
+  // Hover before selection: empty space (over bg) shows arrow, unselected element shows move cursor.
+  const preHover = await sim([at('hover', 900, 500), at('hover', 200, 150), at('hover', 300, 200)]);
+  assert.deepEqual(preHover.steps.map((s) => s.cursor), ['arrow', 'move', 'move']);
+  const selSeqBefore = (await c.call('host.status')).previewSelection.seqs.H;
+  r = await sim([at('down', 200, 150), at('up', 200, 150)]);
+  assert.equal(r.steps[0].layer, null, 'underlying OBS box layer is NOT reported/selected');
+  assert.equal(r.steps[0].mode, 'move');
+  let st = await c.call('host.status');
+  assert.deepEqual(st.previewSelection.H, { kind: 'element', elementId: 'el-cta1' });
+  assert.equal(st.previewSelection.seqs.H, selSeqBefore + 1);
+
+  // Hover over selected element box: corners -> nwse/nesw, interior/edge -> move, above top -> arrow (no rotate or edge resize).
+  const hv = await sim([at('hover', 300, 200), at('hover', 300, 100), at('hover', 300, 150), at('hover', 200, 52)]);
+  assert.deepEqual(hv.steps.map((s) => s.cursor), ['nwse', 'nesw', 'move', 'arrow']);
+
+  // Dragging el-cta1 moves it and emits kind: "element" in preview.edits without moving OBS box/bg layers.
+  r = await sim([at('down', 200, 150), at('move', 340, 210, { alt: true }), at('up', 340, 210, { alt: true })]);
+  assert.deepEqual(r.steps[2].placement, { x: 240, y: 160, width: 200, height: 100 });
+  assert.equal(r.seq, seq0 + 1);
+  let edits = (await c.call('preview.edits', { since: seq0 })).edits;
+  assert.deepEqual(edits, [{
+    seq: seq0 + 1,
+    kind: 'element',
+    elementId: 'el-cta1',
+    canvas: 'H',
+    placement: { x: 240, y: 160, width: 200, height: 100 },
+    before: { x: 100, y: 100, width: 200, height: 100 },
+  }]);
+  assert.deepEqual(await placement('box'), boxBefore, 'OBS layer underneath overlapping element untouched');
+  assert.deepEqual(await placement('bg'), bgBefore, 'OBS bg layer underneath untouched');
+
+  // Corner resize: smooth inward shrink (horizontal-only move) preserves 2:1 aspect, then outward scale, then min clamp.
+  seq0 = r.seq;
+  r = await sim([at('down', 440, 260), at('move', 340, 260, { alt: true }), at('up', 340, 260, { alt: true })]);
+  assert.equal(r.steps[0].mode, 'resize');
+  assert.deepEqual(r.steps[2].placement, { x: 240, y: 160, width: 100, height: 50 });
+  r = await sim([at('down', 340, 210), at('move', 540, 260, { alt: true }), at('up', 540, 260, { alt: true })]);
+  assert.deepEqual(r.steps[2].placement, { x: 240, y: 160, width: 300, height: 150 });
+  // Dragging top-left corner far past opposite corner (540,310) clamps cleanly without inverting.
+  r = await sim([at('down', 240, 160), at('move', 700, 700, { alt: true }), at('up', 700, 700, { alt: true })]);
+  const clamped = r.steps[2].placement;
+  assert.ok(clamped.width >= 8 && clamped.height >= 4, `clamped proportionally: ${JSON.stringify(clamped)}`);
+  assert.equal(clamped.x + clamped.width, 540, 'opposite right edge fixed');
+  assert.equal(clamped.y + clamped.height, 310, 'opposite bottom edge fixed');
+  edits = (await c.call('preview.edits', { since: seq0 })).edits;
+  assert.equal(edits.length, 3);
+  assert.ok(edits.every((e) => e.kind === 'element' && e.elementId === 'el-cta1' && e.canvas === 'H'));
+  assert.deepEqual(await placement('box'), boxBefore);
+  assert.deepEqual(await placement('bg'), bgBefore);
+
+  // Turning Element Edit Mode off restores normal OBS layer picking.
+  await c.call('preview.setElementBoxes', { canvas: 'H', active: false, boxes: [] });
+  r = await sim([at('down', 900, 500), at('up', 900, 500)]);
+  assert.equal(r.steps[0].layer, 'bg', 'normal OBS layer picking restored when Element Edit Mode is off');
+});

@@ -445,7 +445,7 @@ describe('QML studio editing (headless probe)', { skip }, () => {
   test('overlay host layers (Elements H, Live FX H, Mascot H, Chat Spotlight H): no retry bounce on RPC_-32602 and plain-English banner in Inspector', async () => {
     const overlays = [
       { id: 'elements-h', name: 'Elements H', rel: 'ujwalam-elements/index.html',
-        expect: 'This full-canvas overlay layer holds your individual elements. To move or resize an element, open the Elements panel and click Edit.' },
+        expect: 'Drag or resize any element directly on the preview, or fine-tune its position in the Elements panel. Press Ctrl+Z to undo.' },
       { id: 'live-fx-h', name: 'Live FX H', rel: 'ujwalam-live-fx/index.html',
         expect: /Live FX/ },
       { id: 'mascot-h', name: 'Mascot H', rel: 'ujwalam-mascot/index.html',
@@ -496,6 +496,79 @@ describe('QML studio editing (headless probe)', { skip }, () => {
       assert.match(k.s.inspector.banner, ov.expect, ov.id);
       assert.deepEqual(k.p.layout?.[0]?.issues ?? [], [], `${ov.id} banner layout has zero issues`);
     }
+  });
+
+  test('Element Edit Mode: selecting Elements H activates preview.setElementBoxes and switching to a normal layer turns it off', async () => {
+    const r = await probe(['select-layer:elements-h', 'select-layer:cam'], { ms: 9000,
+      hostStatus: () => ({ previewEditing: true, previewSelection: sel(0, 0, null, null) }),
+      hostCall: (m, p) => {
+        if (m === 'layers.list' && p?.scene === 'scene-1') {
+          return {
+            scene: 'scene-1', canvas: 'H',
+            layers: [
+              { id: 'game', name: 'Game capture', visible: true, placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } },
+              { id: 'cam', name: 'Camera', visible: true, placement: { visible: true, x: 1440, y: 40, width: 440, height: 248 } },
+              { id: 'elements-h', name: 'Elements H', visible: true, overlayHost: true, overlayRel: 'ujwalam-elements/index.html',
+                placement: { visible: true, x: 0, y: 0, width: 1920, height: 1080 } },
+            ],
+          };
+        }
+        return undefined;
+      },
+    });
+    assert.deepEqual(r.done, [true, true]);
+    const boxCalls = r.calls.filter(([m]) => m === 'preview.setElementBoxes').map(([, p]) => [p.canvas, p.active]);
+    const onIdx = boxCalls.findIndex(([cv, act]) => cv === 'H' && act === true);
+    const offAfter = boxCalls.slice(onIdx + 1).some(([cv, act]) => cv === 'H' && act === false);
+    assert.ok(onIdx >= 0 && offAfter, `expected Element Edit Mode H on then off, got: ${JSON.stringify(boxCalls)}`);
+  });
+
+  test('previewEdit updates Undo button at once, ApplicationShortcut Ctrl+Z works across panels, and keeps text box Ctrl+Z intact', async () => {
+    // Part A: host preview drag increments previewEditSeq -> Store.qml refreshes edit.loadEdits() immediately so undoBtn enables.
+    let editSeq = 0;
+    let fakeRef = null;
+    const edits = [];
+    const startAt = Date.now();
+    let dragged = false;
+    const p1 = await probe(['select-layer:cam'], { ms: 7000,
+      hostDescribe: () => ({ kind: 'host', available: true }),
+      seed: (f) => { fakeRef = f; },
+      hostCall: (m, x) => {
+        if (m === 'preview.setEditing' || m === 'preview.setSnap') return { enabled: x.enabled };
+        if (m === 'preview.edits') return { seq: editSeq, truncated: false, edits: edits.filter((e) => e.seq > x.since) };
+        return undefined;
+      },
+      hostStatus: () => {
+        if (!dragged && Date.now() - startAt > 600) {
+          dragged = true;
+          fakeRef.call('layers.setPlacement', { scene: 'scene-1', layer: 'cam', placement: { x: 100, y: 50, width: 440, height: 248 } }).then(() => {
+            edits.push({
+              seq: 1, canvas: 'H', scene: 'scene-1', layer: 'cam',
+              placement: { x: 100, y: 50, width: 440, height: 248 },
+              before: { x: 1440, y: 40, width: 440, height: 248 },
+            });
+            editSeq = 1;
+          });
+        }
+        return { previewEditing: true, previewEditSeq: editSeq, previewSelection: sel(0, 0, { scene: 'scene-1', layer: 'cam' }, null) };
+      },
+    });
+    assert.equal(p1.s.edit.undo, 1, 'preview drag syncs undo count immediately');
+    assert.equal(p1.s.edit.canUndo, true);
+    assert.equal(node(p1.p, 'undoBtn').enabled, true, 'Undo toolbar button enabled immediately');
+    assert.equal(p1.s.inspector.values.x, '100');
+
+    // Part B: chord Ctrl+Z respects focused text box (inspW), but fires via Qt.ApplicationShortcut when a panel control (layerList) has focus.
+    const inTextBox = await probe(['click:eye:chat', 'select-layer:cam', 'chord:Ctrl+Z::inspW']);
+    assert.deepEqual(inTextBox.done, [true, true, true]);
+    assert.equal((await inTextBox.layersOf()).find((l) => l.id === 'chat').visible, true, 'Ctrl+Z in focused UField did not fire studio layer undo');
+    assert.equal(inTextBox.s.edit.undo, 1);
+
+    const inPanel = await probe(['click:eye:chat', 'select-layer:cam', 'chord:Ctrl+Z::layerList']);
+    assert.deepEqual(inPanel.done, [true, true, true]);
+    assert.equal((await inPanel.layersOf()).find((l) => l.id === 'chat').visible, false, 'ApplicationShortcut Ctrl+Z undid from focused LayersPanel');
+    assert.equal(inPanel.s.edit.undo, 0);
+    assert.equal(inPanel.s.edit.redo, 1);
   });
 
   test('inspector: focused input is protected from background loadLayers overwrites until focus leaves or Undo is clicked', async () => {

@@ -40,7 +40,11 @@ QtObject {
         Api.post(undo ? "ui/api/edits/undo" : "ui/api/edits/redo", {}, (ok, b, err) => {
             undoBusy = false;
             if (!ok) store.say((undo ? "Nothing undone: " : "Nothing redone: ") + err);
-            else store.say((undo ? "Undone: " : "Redone: ") + (b.method || "") + " " + (b.layer || ""));
+            else {
+                const who = b && b.method === "elements.setPlacement" ? (b.elementId || "") : (b && b.layer ? b.layer : "");
+                store.say((undo ? "Undone: " : "Redone: ") + (b.method || "") + " " + who);
+                if (b && b.method === "elements.setPlacement") store.elementsChanged();
+            }
             store.loadLayers();
             loadEdits();
         });

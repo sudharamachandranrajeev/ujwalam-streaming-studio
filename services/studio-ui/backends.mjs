@@ -181,6 +181,7 @@ export function createFakeHost({ outputsReady = false, sinks = ['youtube-h', 'yo
         }
         case 'preview.open': case 'preview.focus': return { ok: true, fake: true, note: 'BLOCKED-ON-HOST: no native preview window exists in the fake backend' };
         case 'preview.select': return { layer: p.layer ?? null, fake: true }; // D335: no preview mouse editing in the fake
+        case 'preview.setElementBoxes': return { kind: 'element', elementMode: p.active === true, elementId: p.selected ?? null, layer: null, active: p.active === true, count: Array.isArray(p.boxes) ? p.boxes.length : 0, fake: true };
         case 'replay.save': return { saved: [], fake: true, note: 'BLOCKED-ON-HOST: the fake backend has no replay buffer' };
         case 'marker.add': return { ok: true, fake: true };
         // D390/D391: the fake has no displays, windows or OBS transitions; it lists none (never invented titles).

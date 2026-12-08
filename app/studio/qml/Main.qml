@@ -597,6 +597,7 @@ ApplicationWindow {
         delegate: Shortcut {
             required property string modelData
             sequence: modelData
+            context: modelData.indexOf("Ctrl+") === 0 ? Qt.ApplicationShortcut : Qt.WindowShortcut
             enabled: modelData.indexOf("Ctrl+") === 0 ? !win.typing : win.arrowsFree
             onActivated: studioStore.edit.windowKey(modelData)
         }

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -1119,6 +1120,55 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 						   : err == "dragging" ? std::string("a drag is running on that preview")
 								       : std::string("busy: try again"));
 		json::Value r = a.previews->editor().selection_json(canvas);
+		return r;
+	});
+	// preview.setElementBoxes {canvas, active, selected?, boxes: [{id, x, y, width, height}]}: Element Edit Mode on
+	// that canvas. While active, clicks and drags on the preview act only on those element boxes and never fall
+	// through to OBS layers underneath.
+	add("preview.setElementBoxes", [&a](const json::Value &p) {
+		Params q(p, {"canvas", "active", "selected", "boxes"});
+		const std::string canvas = canvas_param(q);
+		const bool active = q.boolean("active");
+		bool has_selected = false;
+		std::string selected;
+		if (q.has("selected")) {
+			has_selected = true;
+			const json::Value *sv = p.find("selected");
+			if (sv && !sv->is_null()) {
+				selected = q.str("selected", 64);
+				if (selected.empty())
+					throw Error(rpc::INVALID_PARAMS, "selected must be a non-empty element id or null");
+			}
+		}
+		std::vector<pedit::Item> boxes;
+		if (q.has("boxes")) {
+			const json::Value &arr = q.arr("boxes");
+			if (arr.size() > 64)
+				throw Error(rpc::INVALID_PARAMS, "boxes: at most 64 element boxes");
+			std::set<std::string> seen;
+			for (auto &el : arr.as_array()) {
+				Params b(el, {"id", "x", "y", "width", "height"});
+				std::string id = b.str("id", 64);
+				if (id.empty() || !seen.insert(id).second)
+					throw Error(rpc::INVALID_PARAMS, "boxes[].id must be unique and non-empty");
+				pedit::Item it;
+				it.id = std::move(id);
+				it.r.x = b.num("x", -16384, 16384);
+				it.r.y = b.num("y", -16384, 16384);
+				it.r.w = b.num("width", 1, 16384);
+				it.r.h = b.num("height", 1, 16384);
+				if (!std::isfinite(it.r.x) || !std::isfinite(it.r.y) || !std::isfinite(it.r.w) ||
+				    !std::isfinite(it.r.h))
+					throw Error(rpc::INVALID_PARAMS, "boxes[] numbers must be finite");
+				boxes.push_back(std::move(it));
+			}
+		} else if (active) {
+			throw Error(rpc::INVALID_PARAMS, "boxes is required when active is true");
+		}
+		a.previews->editor().set_element_boxes(canvas, active, boxes, has_selected, selected);
+		json::Value r = a.previews->editor().selection_json(canvas);
+		r.set("active", a.previews->editor().element_mode(canvas));
+		r.set("count", (int64_t)boxes.size());
 		return r;
 	});
 	// audio.status {}: the audio readiness view alone (same object as host.status.audioHealth): {ok, warnings,

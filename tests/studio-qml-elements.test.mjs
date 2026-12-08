@@ -42,7 +42,7 @@ function runShell(env) {
 describe('QML studio: Elements box (headless probe)', { skip }, () => {
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
-  async function probe({ off = false, actions = [], ms = Math.max(8000, 3000 + actions.length * 1200) }) {
+  async function probe({ off = false, actions = [], ms = Math.max(8000, 3000 + actions.length * 1200), hostStatus = null, hostCall = null, hostDescribe = null } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qmlel-')); dirs.push(dataDir);
     const flags = createFlags({ dataDir });
     if (off) flags.set('elements', false);
@@ -51,10 +51,13 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
     const fake = createFakeHost({ outputsReady: true });
     const calls = [];
     const host = {
-      describe: () => fake.describe(),
-      call: (m, p) => {
-        if (m === 'overlay.status') return Promise.resolve({ staticPort: 4321, feedPort: 4322 });
+      describe: () => (hostDescribe ? hostDescribe() : fake.describe()),
+      call: async (m, p) => {
+        if (m === 'overlay.status') return { staticPort: 4321, feedPort: 4322 };
         if (!['host.status', 'outputs.status'].includes(m)) calls.push([m, p]);
+        if (m === 'host.status' && hostStatus) return { ...(await fake.call(m, p)), ...hostStatus() };
+        const own = hostCall ? await hostCall(m, p) : undefined;
+        if (own !== undefined) return own;
         return fake.call(m, p);
       },
     };
@@ -165,5 +168,73 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
     // Live counters turned on -> notice hidden
     assert.equal(r.ep.countersNotice, false);
     assert.equal(r.ep.adding, false);
+  });
+
+  test('Element Edit Mode in QML: Edit opens preview.setElementBoxes, preview drag updates live, Ctrl+Z undoes placement', async () => {
+    const r = await probe({
+      hostStatus: () => ({ previewEditing: true, previewSelection: { seq: 0, seqs: { H: 0, V: 0 }, dragging: { H: false, V: false }, H: null, V: null } }),
+      actions: [
+        'elements-type:element-cta-pill', 'elements-add:H',
+        'elements-open:0',
+        'elements-edit:0:hX=25', 'elements-save:0',
+        'key:Ctrl+Z',
+      ],
+    });
+    assert.deepEqual(done(r.p), Array(6).fill(true), JSON.stringify(r.p.actions));
+    const el = r.inst.elements[0];
+    // Opening Edit activated preview.setElementBoxes on H with the element selected and pixel box set.
+    const boxCall = r.calls.find(([m, p]) => m === 'preview.setElementBoxes' && p.canvas === 'H' && p.active === true && p.selected === el.id);
+    assert.ok(boxCall, `expected preview.setElementBoxes for ${el.id}: ${JSON.stringify(r.calls.filter(([m]) => m === 'preview.setElementBoxes'))}`);
+    assert.equal(boxCall[1].boxes.length, 1);
+    assert.equal(boxCall[1].boxes[0].id, el.id);
+    // Ctrl+Z reverted hX=25 back to the default H placement (x: 0.6).
+    assert.equal(el.placements.H.x, 0.6, 'Ctrl+Z undid element placement edit');
+    assert.equal(r.p.state.edit.undo, 0);
+    assert.equal(r.p.state.edit.redo, 1);
+
+    // Simulated preview drag event from host opens matching element, refreshes X/Y/Scale live, and enables Undo immediately.
+    let addedBoxes = null;
+    let editEmitted = false;
+    let addedAt = 0;
+    const d = await probe({
+      ms: 9500,
+      hostDescribe: () => ({ kind: 'host', available: true }),
+      hostCall: (m, p) => {
+        if (m === 'preview.setEditing' || m === 'preview.setSnap') return { enabled: p.enabled };
+        if (m === 'preview.setElementBoxes' && p.active && p.boxes?.length) {
+          addedBoxes = p.boxes[0];
+          if (!addedAt) addedAt = Date.now();
+        }
+        if (m === 'preview.edits') {
+          if (editEmitted && addedBoxes) {
+            return {
+              seq: 1, truncated: false,
+              edits: [{
+                seq: 1, kind: 'element', elementId: addedBoxes.id, canvas: 'H',
+                placement: { x: 200, y: 120, width: 778, height: 114 },
+                before: { x: addedBoxes.x, y: addedBoxes.y, width: addedBoxes.width, height: addedBoxes.height },
+              }],
+            };
+          }
+          return { seq: 0, truncated: false, edits: [] };
+        }
+        return undefined;
+      },
+      hostStatus: () => {
+        if (addedBoxes && !editEmitted && Date.now() - addedAt > 900) editEmitted = true;
+        return {
+          previewEditing: true,
+          previewEditSeq: editEmitted ? 1 : 0,
+          previewSelection: { seq: 0, seqs: { H: 0, V: 0 }, dragging: { H: false, V: false }, H: null, V: null },
+        };
+      },
+      actions: ['elements-type:element-cta-pill', 'elements-add:H', 'elements-open:0', 'elements-open:0'],
+    });
+    assert.ok(editEmitted, 'preview drag event emitted to QML host poller');
+    const el2 = d.inst.elements[0];
+    assert.ok(el2.placements.H.scale > 1.4, `preview drag scale synced to instances.json: ${el2.placements.H.scale}`);
+    assert.equal(d.p.state.selectedElement, el2.id);
+    assert.equal(d.ep.editing, el2.id, 'element picked on preview opened in ElementsPanel');
+    assert.equal(d.p.state.edit.undo, 1, 'Undo enabled immediately after preview element drag');
   });
 });

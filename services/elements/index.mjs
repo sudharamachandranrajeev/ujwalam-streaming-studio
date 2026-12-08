@@ -11,7 +11,7 @@
 // shows the note or hides the item (param `missing`), never an error.
 
 import { cleanName } from './events.mjs';
-import { approxRect } from './scheduler.mjs';
+import { APPROX_SIZE, approxRect } from './scheduler.mjs';
 import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -43,6 +43,73 @@ const HANDLE_MAX = 60;
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const round4 = (n) => Math.round(n * 1e4) / 1e4;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+export const DEFAULT_CANVAS_SIZE = Object.freeze({ H: { width: 1920, height: 1080 }, V: { width: 1080, height: 1920 } });
+const ANCHOR_POS = Object.freeze({ tl: [0, 0], tc: [0.5, 0], tr: [1, 0], cl: [0, 0.5], c: [0.5, 0.5], cr: [1, 0.5], bl: [0, 1], bc: [0.5, 1], br: [1, 1] });
+
+function canvasDims(canvas, canvasSizes = DEFAULT_CANVAS_SIZE) {
+  const cv = String(canvas ?? '').toUpperCase();
+  const s = canvasSizes?.[cv] ?? DEFAULT_CANVAS_SIZE[cv];
+  const width = Number.isFinite(s?.width) && s.width > 0 ? s.width : (cv === 'V' ? 1080 : 1920);
+  const height = Number.isFinite(s?.height) && s.height > 0 ? s.height : (cv === 'V' ? 1920 : 1080);
+  return { cv, width, height };
+}
+
+/** Canvas-pixel { id, x, y, width, height } box for one enabled renderable element on `canvas` from APPROX_SIZE. */
+export function elementPixelBox(inst, canvas, canvasSizes = DEFAULT_CANVAS_SIZE) {
+  const { cv, width: cw, height: ch } = canvasDims(canvas, canvasSizes);
+  if (!inst || inst.enabled === false || !inst.canvases?.includes(cv)) return null;
+  const pl = inst.placements?.[cv];
+  const kind = RENDERABLE[inst.function];
+  if (!pl || !kind) return null;
+  const [w0, h0] = APPROX_SIZE[cv]?.[kind] ?? [0.2, 0.06];
+  const scale = Number.isFinite(pl.scale) ? pl.scale : 1;
+  const width = Math.max(1, Math.round(w0 * cw * scale));
+  const height = Math.max(1, Math.round(h0 * ch * scale));
+  const [ax, ay] = ANCHOR_POS[pl.anchor ?? 'tl'] ?? [0, 0];
+  const x = Math.round((pl.x ?? 0) * cw - ax * width);
+  const y = Math.round((pl.y ?? 0) * ch - ay * height);
+  return { id: inst.id, x, y, width, height };
+}
+
+/** Canvas-pixel { id, x, y, width, height } boxes for all enabled renderable elements on `canvas`. */
+export function elementPixelBoxes(instances, canvas, canvasSizes = DEFAULT_CANVAS_SIZE) {
+  const out = [];
+  for (const inst of instances?.elements ?? []) {
+    const b = elementPixelBox(inst, canvas, canvasSizes);
+    if (b) out.push(b);
+  }
+  return out;
+}
+
+/** Convert a committed canvas-pixel { x, y, width, height } box back into normalized { x, y, anchor, scale }. */
+export function placementFromPixelBox(inst, canvas, box, canvasSizes = DEFAULT_CANVAS_SIZE) {
+  const { cv, width: cw, height: ch } = canvasDims(canvas, canvasSizes);
+  const kind = RENDERABLE[inst?.function];
+  if (!inst || !kind || !isPlain(box)) return null;
+  const prev = inst.placements?.[cv] ?? DEFAULT_PLACEMENT[inst.function]?.[cv] ?? { x: 0.5, y: 0.5, anchor: 'c', scale: 1 };
+  const anchor = Object.hasOwn(ANCHOR_POS, prev.anchor) ? prev.anchor : 'tl';
+  const [ax, ay] = ANCHOR_POS[anchor];
+  const [w0, h0] = APPROX_SIZE[cv]?.[kind] ?? [0.2, 0.06];
+  const baseW = w0 * cw;
+  const baseH = h0 * ch;
+  const prevScale = Number.isFinite(prev.scale) ? prev.scale : 1;
+  const prevBw = Math.max(1, Math.round(baseW * prevScale));
+  const prevBh = Math.max(1, Math.round(baseH * prevScale));
+  const w = Number.isFinite(box.width) ? Math.max(1, Math.round(box.width)) : prevBw;
+  const h = Number.isFinite(box.height) ? Math.max(1, Math.round(box.height)) : prevBh;
+  let scale = prevScale;
+  if (w !== prevBw || h !== prevBh) {
+    const ratio = baseW >= baseH ? (w / baseW) : (h / baseH);
+    scale = clamp(round4(ratio), 0.25, 3.0);
+  }
+  const bx = Number.isFinite(box.x) ? box.x : 0;
+  const by = Number.isFinite(box.y) ? box.y : 0;
+  const x = clamp(round4((bx + ax * w) / cw), 0, 1);
+  const y = clamp(round4((by + ay * h) / ch), 0, 1);
+  return { x, y, anchor, scale };
+}
 
 /** Normalize and validate one placement update ({ x?, y?, anchor?, scale? }) against a base placement.
  *  x, y in [0, 1]; scale in [0.25, 3.0]; anchor in tl..br (ml/mc/mr accepted as aliases for cl/c/cr). */

@@ -100,6 +100,7 @@ struct DragIn {
 	double sx = 0, sy = 0;     // press point, canvas px
 	double cx = 0, cy = 0;     // current point, canvas px
 	bool free_aspect = false;  // Shift (Rotate: 15 degree steps)
+	bool is_element = false;   // Element Edit Mode: proportional corner scale only, clamped to element size bounds
 	bool snap = true;          // !Alt
 	double snap_tol = 8;       // canvas px (8 screen px)
 	double cw = 0, ch = 0;     // canvas size
@@ -170,8 +171,15 @@ public:
 	// is gone or hidden. UI thread, about 5 times a second while something is selected and no drag runs.
 	void refresh(const std::string &canvas);
 
+	// Element Edit Mode (D463 preview integration): when active on a canvas, mouse clicks/hovers/drags on that preview
+	// act ONLY on these element boxes (never falling through to OBS layers underneath).
+	void set_element_boxes(const std::string &canvas, bool active, const std::vector<Item> &boxes,
+			       bool has_selected = false, const std::string &selected = "");
+	bool element_mode(const std::string &canvas) const;
+	bool element_boxes(const std::string &canvas, std::vector<Item> &boxes, std::string &selected) const;
+
 	// For draw_cb: the selected rectangle on a canvas (false: nothing to draw).
-	bool selection(const std::string &canvas, Rect &r) const;
+	bool selection(const std::string &canvas, Rect &r, bool *is_element = nullptr) const;
 	json::Value selection_json(const std::string &canvas) const;
 	// For draw_cb: the guide lines the running drag snapped to (NAN: none on that axis); false when there are none.
 	bool snap_lines(const std::string &canvas, double &x, double &y) const;
@@ -179,6 +187,7 @@ public:
 	struct Edit {
 		uint64_t seq = 0;
 		std::string canvas, scene, layer;
+		bool is_element = false; // element edit: layer holds elementId, placement/before use rect_json
 		Rect r;
 		Rect before; // the rectangle when the gesture began (UI server undo, D238)
 		Mode mode = Mode::Move; // Rotate: the edit is the rotation alone
@@ -190,6 +199,7 @@ public:
 private:
 	struct Sel {
 		std::string scene, layer;
+		bool is_element = false;
 		Rect r;
 		bool has = false;
 		Mode mode = Mode::None;
@@ -203,6 +213,10 @@ private:
 		bool applied = false;       // this drag applied something (cancel puts the start back)
 		double last_apply = -1e9;   // ms (steady clock) of this drag's last apply
 	};
+	struct ElementState {
+		bool active = false;
+		std::vector<Item> boxes; // canvas px, paint order (bottom to top)
+	};
 	bool step(const std::string &canvas, const View &v, double sx, double sy, Mods m, bool final);
 	bool apply_pending(const std::string &canvas, bool force);
 	Backend be_;
@@ -214,6 +228,7 @@ private:
 	uint64_t sel_seq_ = 0;
 	std::map<std::string, uint64_t> sel_seq_cv_; // per canvas ("H", "V"): the studio follows only its own canvas
 	std::map<std::string, Sel> sel_; // canvas -> selection
+	std::map<std::string, ElementState> el_; // canvas -> Element Edit Mode boxes
 	std::deque<Edit> edits_;
 	uint64_t seq_ = 0;
 };

@@ -24,6 +24,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 // ---- Api ----
 
@@ -552,6 +555,38 @@ void PreviewSurface::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
 	p.fillRect(QRect(QPoint(0, 0), size()), QColor(10, 9, 14)); // the preview surface stays dark in every theme
+}
+
+bool PreviewSurface::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
+{
+#ifdef Q_OS_WIN
+	if (eventType == "windows_generic_MSG") {
+		const MSG *msg = static_cast<const MSG *>(message);
+		const bool click_notify = msg->message == WM_PARENTNOTIFY &&
+					  (LOWORD(msg->wParam) == WM_LBUTTONDOWN || LOWORD(msg->wParam) == WM_RBUTTONDOWN);
+		if (click_notify || msg->message == WM_SETFOCUS || msg->message == WM_LBUTTONDOWN) {
+			// A click or focus inside the embedded child preview must clear any focused QML text input (so
+			// win.typing drops) and return keyboard focus to the parent studio window so Ctrl+Z never gets lost.
+			if (auto *qw = qobject_cast<QQuickWindow *>(parent())) {
+				if (QQuickItem *fi = qw->activeFocusItem())
+					fi->setFocus(false);
+				if (qw->isVisible()) {
+					if (HWND hwnd = reinterpret_cast<HWND>(qw->winId())) {
+						if (GetFocus() == reinterpret_cast<HWND>(winId()))
+							SetFocus(hwnd);
+					}
+					qw->requestActivate();
+				}
+			}
+			if (msg->message == WM_SETFOCUS) {
+				if (result)
+					*result = 0;
+				return true;
+			}
+		}
+	}
+#endif
+	return QRasterWindow::nativeEvent(eventType, message, result);
 }
 
 void PreviewView::setApi(ApiClient *api) { g_api = api; }

@@ -14,6 +14,7 @@ QtObject {
     property string canvas: "h"      // the canvas the layer list shows
     property var layers: []          // host order: bottom first
     property string selected: ""     // layer id
+    property string selectedElement: "" // active element id in preview Element Edit Mode
     property var mixer: []           // mixer.list sources
     property var tracks: []          // project audio tracks (D273)
     property var peaks: ({})         // source id -> peak dB, refreshed every 250 ms
@@ -110,6 +111,8 @@ QtObject {
     signal lookFromReferenceWanted()   // RL5: open "New look from a reference" (scene menu, Settings > Clips)
     signal flagsRead()                 // after each flag read (every status poll)
     signal statusRead(var s)           // each status that came back (the guide's hints follow what changed)
+    signal elementsChanged()           // preview drag or Ctrl+Z updated an element placement
+    signal elementPickedOnPreview(string elementId) // preview click selected/cleared an element in Element Edit Mode
 
     // ---- private ----
     property real pHostUptime: -1
@@ -117,6 +120,10 @@ QtObject {
     property int pDevicesSeq: -1
     property var pSelSeqs: ({})
     property string pSelSent: ""
+    property string pElementFocusId: ""
+    property var pElementFocusCanvases: []
+    property var pElModeSent: ({ H: false, V: false })
+    property var pElFocusSent: ({ H: "", V: "" })
     property var pSelWant: null        // a refused preview.select, sent once more when that preview is not dragging
     property int pSelGen: 0            // only the newest preview.select's answer counts
     property var pSelLast: ({})        // the host's last previewSelection {H, V, seqs, dragging}
@@ -183,6 +190,10 @@ QtObject {
             if (!ok) return say("Scene switch failed: " + err);
             activeScene = id;
             selected = "";
+            pElementFocusId = "";
+            pElementFocusCanvases = [];
+            selectedElement = "";
+            syncElementPreviewMode();
             loadScenes();
         });
     }
@@ -191,6 +202,9 @@ QtObject {
         if (c === canvas) return;
         canvas = c;
         selected = "";
+        pElementFocusId = "";
+        pElementFocusCanvases = [];
+        selectedElement = "";
         loadLayers();
     }
 
@@ -200,7 +214,7 @@ QtObject {
     property int pLayersGen: 0
     function loadLayers() {
         const gen = ++pLayersGen;
-        if (!activeScene) { layers = []; return; }
+        if (!activeScene) { layers = []; syncElementPreviewMode(); return; }
         const want = activeScene + "/" + canvas;
         Api.host("layers.list", layerArgs(), (ok, b, err) => {
             if (gen !== pLayersGen || want !== activeScene + "/" + canvas) return;
@@ -208,12 +222,20 @@ QtObject {
             layers = unwrap(b, "layers");
             if (selected && !layers.some(l => l.id === selected)) selected = "";
             syncPreviewSelection();
+            syncElementPreviewMode();
         });
     }
 
     function select(id) {
         selected = id;
+        const l = layers.find(x => x.id === id);
+        if (!isElementsLayer(l)) {
+            pElementFocusId = "";
+            pElementFocusCanvases = [];
+            selectedElement = "";
+        }
         syncPreviewSelection();
+        syncElementPreviewMode();
     }
 
     function setVisible(id, visible) {
@@ -368,6 +390,55 @@ QtObject {
         });
     }
 
+    function isElementsLayer(layer) {
+        if (!layer) return false;
+        const rel = String(layer.overlayRel || "");
+        const nm = String(layer.name || "").trim();
+        const lid = String(layer.id || "").trim();
+        return rel === "ujwalam-elements/index.html" || /^elements(\s+[hv])?$/i.test(nm) || /^elements[-_]?[hv]?$/i.test(lid);
+    }
+
+    function focusElement(id, canvases) {
+        pElementFocusId = typeof id === "string" ? id : "";
+        pElementFocusCanvases = Array.isArray(canvases) ? canvases.map(c => String(c).toUpperCase()) : [];
+        if (pElementFocusId !== "") selectedElement = pElementFocusId;
+        syncElementPreviewMode();
+    }
+
+    function syncElementPreviewMode() {
+        if (flags["elements"] !== true) {
+            for (const cv of ["H", "V"]) {
+                if (pElModeSent[cv]) {
+                    pElModeSent = Object.assign({}, pElModeSent, { [cv]: false });
+                    pElFocusSent = Object.assign({}, pElFocusSent, { [cv]: "" });
+                    Api.post("ui/api/elements/preview-mode", { canvas: cv, active: false }, () => {});
+                }
+            }
+            return;
+        }
+        const curCv = canvas.toUpperCase();
+        const layerEl = previewEditing && isElementsLayer(selectedLayer);
+        for (const cv of ["H", "V"]) {
+            const fromLayer = layerEl && curCv === cv;
+            const fromPanel = previewEditing && pElementFocusId !== "" && pElementFocusCanvases.indexOf(cv) >= 0;
+            const want = fromLayer || fromPanel;
+            const wantSel = fromPanel ? pElementFocusId : (selectedElement !== "" ? selectedElement : "");
+            if (!want) {
+                if (pElModeSent[cv]) {
+                    pElModeSent = Object.assign({}, pElModeSent, { [cv]: false });
+                    pElFocusSent = Object.assign({}, pElFocusSent, { [cv]: "" });
+                    Api.post("ui/api/elements/preview-mode", { canvas: cv, active: false }, () => {});
+                }
+            } else if (!pElModeSent[cv] || (fromPanel && pElFocusSent[cv] !== wantSel)) {
+                pElModeSent = Object.assign({}, pElModeSent, { [cv]: true });
+                pElFocusSent = Object.assign({}, pElFocusSent, { [cv]: wantSel });
+                const body = { canvas: cv, active: true };
+                if (wantSel !== "") body.selected = wantSel;
+                Api.post("ui/api/elements/preview-mode", body, () => {});
+            }
+        }
+    }
+
     // The list follows the preview's selection (sel: the host's previewSelection; onlyOrTarget: canvas id;
     // switchCanvas: true when the other canvas preview was clicked so the list switches to that canvas).
     function followPreview(sel, onlyOrTarget, switchCanvas) {
@@ -376,7 +447,20 @@ QtObject {
         if (!switchCanvas && onlyOrTarget && onlyOrTarget !== canvas) return; // the list shows another canvas now
         const cv = (switchCanvas && onlyOrTarget ? onlyOrTarget : canvas).toLowerCase();
         const cur = sel ? sel[cv.toUpperCase()] : null;
-        if (!cur || cur.scene !== activeScene) return;
+        if (!cur) return;
+        if (cur.kind === "element") {
+            const eid = typeof cur.elementId === "string" ? cur.elementId : "";
+            const switched = cv !== canvas;
+            if (switched) {
+                if (!eid) return;
+                canvas = cv;
+                loadLayers();
+            }
+            if (eid !== selectedElement) selectedElement = eid;
+            elementPickedOnPreview(eid);
+            return;
+        }
+        if (cur.scene !== activeScene) return;
         const layer = cur.layer || "";
         const switched = cv !== canvas;
         if (switched) {
@@ -771,10 +855,10 @@ QtObject {
             // A restarted host (crash supervisor) lost the previews it drew in our windows: embed them again (D280).
             const up = typeof h.uptimeMs === "number" ? h.uptimeMs : -1;
             // A5 (2026-11-18): the restarted host built its scenes, layers and sounds again: reload all three.
-            if (up >= 0 && pHostUptime >= 0 && up < pHostUptime) { hostRestarted(); loadScenes(); }
+            if (up >= 0 && pHostUptime >= 0 && up < pHostUptime) { pElModeSent = { H: false, V: false }; pElFocusSent = { H: "", V: "" }; hostRestarted(); loadScenes(); }
             if (up >= 0) pHostUptime = up;
             const pe = h.previewEditing === true;
-            if (pe !== previewEditing) { previewEditing = pe; pSelSent = ""; syncPreviewSelection(); }
+            if (pe !== previewEditing) { previewEditing = pe; pSelSent = ""; syncPreviewSelection(); syncElementPreviewMode(); }
             // D335 F8: a click on either preview picked a layer: the list and active H/V canvas follow.
             const ps = h.previewSelection || {};
             const seqs = ps.seqs || {};
@@ -794,18 +878,27 @@ QtObject {
             if (pSelWant && previewEditing && !live && !(ps.dragging || {})[String(pSelWant.canvas).toUpperCase()])
                 sendPreviewSelection(pSelWant, true);
             effectEditing = h.effectEditing === true;
-            // A layer moved or resized with the mouse on the preview (D230): sync canvas, select it and reload the layers.
+            // A layer or element moved or resized with the mouse on the preview (D230): sync canvas, select it, reload lists & edits.
             const ed = h.previewEdit;
             if (pPreviewSeq < 0) {
                 pPreviewSeq = ed && typeof ed.seq === "number" ? ed.seq : 0;
             } else if (ed && typeof ed.seq === "number" && ed.seq !== pPreviewSeq) {
-                if (ed.scene === activeScene) {
+                if (ed.kind === "element") {
+                    const edCv = typeof ed.canvas === "string" && (ed.canvas.toLowerCase() === "h" || ed.canvas.toLowerCase() === "v") ? ed.canvas.toLowerCase() : canvas;
+                    if (edCv !== canvas) canvas = edCv;
+                    if (typeof ed.elementId === "string" && ed.elementId !== "") {
+                        selectedElement = ed.elementId;
+                        elementPickedOnPreview(ed.elementId);
+                    }
+                    elementsChanged();
+                } else if (ed.scene === activeScene) {
                     const edCv = typeof ed.canvas === "string" && (ed.canvas.toLowerCase() === "h" || ed.canvas.toLowerCase() === "v") ? ed.canvas.toLowerCase() : canvas;
                     if (edCv !== canvas) canvas = edCv;
                     selected = ed.layer || selected;
                     pSelSent = canvas + "/" + activeScene + "/" + selected;
                     loadLayers();
                 }
+                edit.loadEdits();
                 pPreviewSeq = ed.seq;
             }
             // A device was plugged in or out (D329): the layer list shows waiting or connected again.
@@ -957,6 +1050,7 @@ QtObject {
             Theme.setComponentsOn(look && f["theme-components"] === true);
             flags = f;
             if (f["realism-look"] === true && looks.length === 0) loadLooks();
+            syncElementPreviewMode();
         }
         // GUI load (2026-11-25): compared field by field in one pass, not by two JSON texts of the whole list on every poll
         // (7 ms a poll, up to 36 ms, in the realistic probe).
@@ -1021,7 +1115,7 @@ QtObject {
     function probeState() {
         return {
             scenes: scenes.map(s => s.name), activeScene: activeScene, canvas: canvas,
-            layers: layers.map(l => ({ id: l.id, name: l.name, visible: !!l.visible, locked: l.locked === true })), selected: selected,
+            layers: layers.map(l => ({ id: l.id, name: l.name, visible: !!l.visible, locked: l.locked === true })), selected: selected, selectedElement: selectedElement,
             mixer: mixer.map(m => ({ id: m.id, name: m.name, volumeDb: m.volumeDb, muted: !!m.muted, cue: !!m.cue, inStream: inStream(m), audioSource: m.audioSource || null, waiting: m.waiting === true, sameAs: m.sameAs || null })),
             connectable: connectable,
             mixerStripsMade: pStripsMade, // B4: strips built so far (a refresh must not build them again)

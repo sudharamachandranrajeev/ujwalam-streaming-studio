@@ -121,26 +121,32 @@ void solid_pass(const vec4 &col, const std::function<void()> &emit)
 
 // Selection box, corner handles and the rotate handle (24 screen px above the top edge, preview_edit.cpp), in canvas coordinates (the caller's ortho), sized in screen px (k = canvas px
 // per screen px) so they look the same at any preview size. A dark rim under a light line reads on any picture.
-void draw_selection(const pedit::Rect &r, double k)
+// Elements (is_element = true) only show the outer border and corner scale handles (no rotation or edge handles).
+void draw_selection(const pedit::Rect &r, double k, bool is_element = false)
 {
 	double c[4][2];
 	pedit::corners(r, c);
-	double tx = (c[0][0] + c[1][0]) / 2, ty = (c[0][1] + c[1][1]) / 2, hx, hy;
-	pedit::rotate_handle(r, 24 * k, hx, hy);
+	double tx = (c[0][0] + c[1][0]) / 2, ty = (c[0][1] + c[1][1]) / 2, hx = tx, hy = ty;
+	if (!is_element)
+		pedit::rotate_handle(r, 24 * k, hx, hy);
 	auto box = [&](double t, double hs) {
 		for (int i = 0; i < 4; i++)
 			line(c[i][0], c[i][1], c[(i + 1) % 4][0], c[(i + 1) % 4][1], t);
-		line(tx, ty, hx, hy, t);
-		quad((float)hx, (float)(hy - hs), (float)(hx + hs), (float)hy, (float)hx, (float)(hy + hs), (float)(hx - hs),
-		     (float)hy); // a diamond: the rotate handle
+		if (!is_element) {
+			line(tx, ty, hx, hy, t);
+			quad((float)hx, (float)(hy - hs), (float)(hx + hs), (float)hy, (float)hx, (float)(hy + hs),
+			     (float)(hx - hs), (float)hy); // a diamond: the rotate handle
+		}
 		for (auto &p : c)
 			quad((float)(p[0] - hs), (float)(p[1] - hs), (float)(p[0] + hs), (float)(p[1] - hs), (float)(p[0] + hs),
 			     (float)(p[1] + hs), (float)(p[0] - hs), (float)(p[1] + hs));
-		const double es = hs * 0.75; // edge handles (D330): smaller squares at the middle of each side
-		for (int i = 0; i < 4; i++) {
-			const double ex = (c[i][0] + c[(i + 1) % 4][0]) / 2, ey = (c[i][1] + c[(i + 1) % 4][1]) / 2;
-			quad((float)(ex - es), (float)(ey - es), (float)(ex + es), (float)(ey - es), (float)(ex + es), (float)(ey + es),
-			     (float)(ex - es), (float)(ey + es));
+		if (!is_element) {
+			const double es = hs * 0.75; // edge handles (D330): smaller squares at the middle of each side
+			for (int i = 0; i < 4; i++) {
+				const double ex = (c[i][0] + c[(i + 1) % 4][0]) / 2, ey = (c[i][1] + c[(i + 1) % 4][1]) / 2;
+				quad((float)(ex - es), (float)(ey - es), (float)(ex + es), (float)(ey - es),
+				     (float)(ex + es), (float)(ey + es), (float)(ex - es), (float)(ey + es));
+			}
 		}
 	};
 	vec4 rim, fg;
@@ -148,6 +154,37 @@ void draw_selection(const pedit::Rect &r, double k)
 	vec4_set(&fg, 0.36f, 0.75f, 1.0f, 1.0f);
 	solid_pass(rim, [&] { box(4 * k, 6 * k); });
 	solid_pass(fg, [&] { box(2 * k, 5 * k); });
+}
+
+void draw_element_outlines(const std::vector<pedit::Item> &boxes, const std::string &selected_id, double k)
+{
+	std::vector<const pedit::Rect *> rest;
+	for (const auto &it : boxes)
+		if (it.id != selected_id && it.r.w > 0 && it.r.h > 0)
+			rest.push_back(&it.r);
+	if (rest.empty())
+		return;
+	vec4 rim, fg;
+	vec4_set(&rim, 0.0f, 0.0f, 0.0f, 0.45f);
+	vec4_set(&fg, 0.36f, 0.75f, 1.0f, 0.55f);
+	gs_blend_state_push();
+	gs_enable_blending(true);
+	gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+	// Up to 16 boxes per pass = 384 vertices (< kImmediateMax 512).
+	for (size_t off = 0; off < rest.size(); off += 16) {
+		const size_t end = std::min(rest.size(), off + 16);
+		auto emit = [&](double t) {
+			for (size_t i = off; i < end; i++) {
+				double c[4][2];
+				pedit::corners(*rest[i], c);
+				for (int j = 0; j < 4; j++)
+					line(c[j][0], c[j][1], c[(j + 1) % 4][0], c[(j + 1) % 4][1], t);
+			}
+		};
+		solid_pass(rim, [&] { emit(3 * k); });
+		solid_pass(fg, [&] { emit(1.5 * k); });
+	}
+	gs_blend_state_pop();
 }
 
 // Snap guide lines (D272) across the whole canvas, sized in screen px like the selection box.
@@ -202,11 +239,15 @@ void draw_cb(void *param, uint32_t cx, uint32_t cy)
 		gs_viewport_pop();
 	}
 	pedit::Rect sel; // copied under the editor's lock; drawn with no lock held
-	const bool has_sel = w->owner && vw > 0 && w->owner->editor().selection(w->canvas, sel);
+	bool sel_is_el = false;
+	const bool has_sel = w->owner && vw > 0 && w->owner->editor().selection(w->canvas, sel, &sel_is_el);
+	std::vector<pedit::Item> el_boxes;
+	std::string el_sel_id;
+	const bool has_el = w->owner && vw > 0 && w->owner->editor().element_boxes(w->canvas, el_boxes, el_sel_id);
 	double gx = NAN, gy = NAN;
 	const bool has_guides = w->owner && vw > 0 && w->owner->editor().snap_lines(w->canvas, gx, gy);
 	const bool draw_frame = vx > 0 || vy > 0;
-	if (vw > 0 && vh > 0 && (draw_frame || has_sel || has_guides)) {
+	if (vw > 0 && vh > 0 && (draw_frame || has_el || has_sel || has_guides)) {
 		// Draw in the full preview viewport (0, 0, cx, cy) mapped onto the canvas coordinate space so the rotate
 		// handle and edge/corner handles in the dark overscan margin are never clipped.
 		const double k = (double)bw / vw * dpi; // canvas px per logical px (D335: DPI-scaled handles)
@@ -229,8 +270,10 @@ void draw_cb(void *param, uint32_t cx, uint32_t cy)
 				line(-0.5 * t, bh + 0.5 * t, -0.5 * t, -0.5 * t, t);
 			});
 		}
+		if (has_el && !el_boxes.empty())
+			draw_element_outlines(el_boxes, el_sel_id, k);
 		if (has_sel) {
-			draw_selection(sel, k);
+			draw_selection(sel, k, sel_is_el);
 			w->selection_draws++;
 		}
 		if (has_guides)
@@ -281,6 +324,22 @@ void update_drawing(Previews::Win *w)
 	obs_display_set_enabled(w->display, want);
 }
 
+// Embedded previews share an attached Win32 input state with the parent studio window; return keyboard focus to
+// the visible top-level studio window so Ctrl+Z and studio shortcuts never get trapped on the preview child HWND.
+void ensure_studio_focus(const Previews::Win *w)
+{
+	if (!w || !w->parent || w->never_show || !w->hwnd)
+		return;
+	HWND root = GetAncestor(w->hwnd, GA_ROOT);
+	if (!root || root == w->hwnd || !IsWindowVisible(root) || IsIconic(root))
+		return;
+	const HWND focused = GetFocus();
+	if (!focused || focused == w->hwnd || focused == w->parent)
+		SetFocus(root);
+	if (GetForegroundWindow() != root)
+		SetForegroundWindow(root);
+}
+
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
 	auto *w = reinterpret_cast<Previews::Win *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -288,6 +347,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	// the drag going outside the window.
 	switch (msg) {
 	case WM_LBUTTONDOWN:
+		if (w && w->parent && !w->never_show)
+			ensure_studio_focus(w);
 		if (w && w->owner && w->owner->editor().down(w->canvas, view_of(w), GET_X_LPARAM(lp), GET_Y_LPARAM(lp), mods_of(wp))) {
 			if (w->owner->editor().dragging(w->canvas)) {
 				SetCapture(hwnd);
@@ -307,10 +368,18 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		KillTimer(hwnd, kDragTimer);
 		if (GetCapture() == hwnd)
 			ReleaseCapture(); // after up(): the WM_CAPTURECHANGED it sends finds no drag to cancel
+		if (w && w->parent && !w->never_show)
+			ensure_studio_focus(w);
 		if (used)
 			return 0;
 		break;
 	}
+	case WM_SETFOCUS:
+		if (w && w->parent && !w->never_show) {
+			ensure_studio_focus(w);
+			return 0;
+		}
+		break;
 	case WM_SETCURSOR: // over the selected layer: move / size / rotate cursors like OBS and Meld (D330)
 		if (w && w->owner && LOWORD(lp) == HTCLIENT) {
 			POINT pt;

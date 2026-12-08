@@ -382,7 +382,7 @@
     if (pe && typeof pe.seq === 'number' && pe.seq !== state.previewSeq) {
       var first = state.previewSeq === undefined;
       state.previewSeq = pe.seq;
-      if (!first && pe.scene === state.activeScene && pe.canvas === state.canvas) { state.selected = pe.layer; loadLayers().catch(function () {}); }
+      if (!first && pe.kind !== 'element' && pe.scene === state.activeScene && pe.canvas === state.canvas) { state.selected = pe.layer; loadLayers().catch(function () {}); }
     }
     // A device was plugged in or out (D329): reload the layer list (waiting / connected) and the add-layer picker.
     var dv = h.devices;

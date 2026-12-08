@@ -26,12 +26,13 @@
 // opts.ensureLayers(canvases) adds it ("Elements H" / "Elements V"); refused while live (the instance is still saved and
 // the note says the layer comes after the stream).
 import path from 'node:path';
-import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, elementsQuery, emptyCanvases, ensurePageLayers, importImage, listImages, loadCatalogue, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
+import { ELEMENTS_FLAG, ELEMENTS_PAGE, catalogueView, createInstanceStore, elementPixelBoxes, elementsQuery, emptyCanvases, ensurePageLayers, importImage, listImages, loadCatalogue, placementFromPixelBox, readProfileHandles, removeElementsLayers } from '../elements/index.mjs';
 import { planLegacyMove, moveLegacyLayers } from '../elements/migrate.mjs';
 import { listAssets } from './assets.mjs';
 
 const ROUTES = new Set(['/ui/api/elements', '/ui/api/elements/add', '/ui/api/elements/remove', '/ui/api/elements/enable', '/ui/api/elements/import-image',
-  '/ui/api/elements/update', '/ui/api/elements/remove-layers', '/ui/api/elements/move-plan', '/ui/api/elements/move-legacy']);
+  '/ui/api/elements/update', '/ui/api/elements/remove-layers', '/ui/api/elements/move-plan', '/ui/api/elements/move-legacy',
+  '/ui/api/elements/preview-mode']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const ID = /^el-[a-z0-9]{4,16}$/;
 
@@ -45,6 +46,75 @@ export function createElementsRoutes(opts) {
 
   let queue = Promise.resolve();
   const serial = (fn) => { const run = queue.then(fn, fn); queue = run.catch(() => {}); return run; };
+  const modeState = { H: { active: false, selected: null }, V: { active: false, selected: null } };
+  const canvasSizesNow = () => { try { return opts.canvasSizes?.(); } catch { return undefined; } };
+
+  async function syncPreviewBoxes(canvas, { includeSelected = false } = {}) {
+    const cv = String(canvas ?? '').toUpperCase();
+    if (cv !== 'H' && cv !== 'V') return null;
+    const active = modeState[cv].active && on();
+    const boxes = active ? elementPixelBoxes(store.read(), cv, canvasSizesNow()) : [];
+    const params = {
+      canvas: cv,
+      active,
+      boxes,
+      ...(active && includeSelected ? { selected: modeState[cv].selected } : {}),
+    };
+    if (!opts.host) return params;
+    try {
+      return await opts.host.call('preview.setElementBoxes', params);
+    } catch {
+      return null;
+    }
+  }
+
+  async function syncActiveCanvases() {
+    for (const cv of ['H', 'V']) {
+      if (modeState[cv].active) await syncPreviewBoxes(cv);
+    }
+  }
+
+  async function clearPreviewMode() {
+    modeState.H = { active: false, selected: null };
+    modeState.V = { active: false, selected: null };
+    if (!opts.host) return;
+    for (const cv of ['H', 'V']) {
+      try { await opts.host.call('preview.setElementBoxes', { canvas: cv, active: false, boxes: [] }); } catch { /* host may be off */ }
+    }
+  }
+
+  async function applyPreviewPlacement(elementId, canvas, box) {
+    const cv = String(canvas ?? '').toUpperCase();
+    if ((cv !== 'H' && cv !== 'V') || !ID.test(String(elementId ?? '')) || !isPlain(box)) return { error: 'bad-params' };
+    return await serial(() => {
+      const cur = store.read().elements.find((e) => e.id === elementId);
+      if (!cur || !cur.canvases?.includes(cv)) return { error: 'unknown-element' };
+      const beforePlacement = structuredClone(cur.placements?.[cv] ?? {});
+      const nextPl = placementFromPixelBox(cur, cv, box, canvasSizesNow());
+      if (!nextPl) return { error: 'bad-placement' };
+      const r = store.update(elementId, { placements: { [cv]: nextPl } });
+      if (r.error) return r;
+      if (modeState[cv].active) modeState[cv].selected = elementId;
+      return {
+        ok: true,
+        element: r.element,
+        canvas: cv,
+        beforePlacement,
+        afterPlacement: structuredClone(r.element.placements[cv]),
+      };
+    });
+  }
+
+  async function applyStoredPlacement(elementId, placements) {
+    if (!ID.test(String(elementId ?? '')) || !isPlain(placements)) return { error: 'bad-params' };
+    return await serial(() => {
+      const cur = store.read().elements.find((e) => e.id === elementId);
+      if (!cur) return { error: 'unknown-element' };
+      const r = store.update(elementId, { placements });
+      if (r.error) return r;
+      return { ok: true, element: r.element };
+    });
+  }
 
   async function handle(method, route, body, res, json) {
     if (!ROUTES.has(route)) return false;
@@ -64,6 +134,22 @@ export function createElementsRoutes(opts) {
       return true;
     }
     if (method !== 'POST' || route === '/ui/api/elements' || route === '/ui/api/elements/move-plan') { json(res, 405, { error: 'method' }); return true; }
+    if (route === '/ui/api/elements/preview-mode') {
+      if (!isPlain(body)) { json(res, 400, { error: 'bad-params' }); return true; }
+      const keys = ['canvas', 'active', 'selected'];
+      const rawCv = typeof body.canvas === 'string' ? body.canvas.toUpperCase() : '';
+      const validSelected = body.selected === undefined || body.selected === null || body.selected === '' || (typeof body.selected === 'string' && ID.test(body.selected));
+      if (Object.keys(body).some((k) => !keys.includes(k)) || (rawCv !== 'H' && rawCv !== 'V') || typeof body.active !== 'boolean' || !validSelected) {
+        json(res, 400, { error: 'bad-params' }); return true;
+      }
+      if (body.active && !on()) { json(res, 404, { error: 'elements-off' }); return true; }
+      const nextSelected = body.active ? (body.selected === undefined ? modeState[rawCv].selected : (body.selected || null)) : null;
+      modeState[rawCv] = { active: body.active, selected: nextSelected };
+      const r = await syncPreviewBoxes(rawCv, { includeSelected: !body.active || body.selected !== undefined });
+      const boxes = body.active ? elementPixelBoxes(store.read(), rawCv, canvasSizesNow()) : [];
+      json(res, 200, { ok: true, canvas: rawCv, active: body.active, selected: body.active ? (r?.elementId ?? nextSelected ?? null) : null, boxes });
+      return true;
+    }
     if (!on()) { json(res, 404, { error: 'elements-off' }); return true; }
     if (!isPlain(body)) { json(res, 400, { error: 'bad-params' }); return true; }
     if (route === '/ui/api/elements/add') {
@@ -78,6 +164,7 @@ export function createElementsRoutes(opts) {
       if (opts.ensureLayers) {
         try { layers = await opts.ensureLayers(r.element.canvases); } catch (e) { layers = { added: 0, note: `The element is saved; its layer could not be added (${String(e?.message ?? e).slice(0, 120)}).` }; }
       }
+      await syncActiveCanvases();
       json(res, 200, { ok: true, element: r.element, layers });
       return true;
     }
@@ -94,6 +181,7 @@ export function createElementsRoutes(opts) {
       if (Object.keys(body).length) { json(res, 400, { error: 'bad-params' }); return true; }
       if (!opts.moveLegacy) { json(res, 404, { error: 'no-project' }); return true; }
       const r = await serial(() => opts.moveLegacy({ instances: store.read(), addInstances: (l) => store.addPlaced(l), undoInstances: (ids) => store.removeMany(ids) }));
+      if (!r.error) await syncActiveCanvases();
       json(res, r.error ? 409 : 200, r);
       return true;
     }
@@ -119,13 +207,21 @@ export function createElementsRoutes(opts) {
       const r = await serial(() => {
         const before = store.read().elements.find((e) => e.id === id);
         const out = store.update(id, change);
-        return out.error ? out : { ...out, added: before ? out.element.canvases.filter((c) => !before.canvases.includes(c)) : [] };
+        return out.error ? out : {
+          ...out,
+          beforePlacements: before ? structuredClone(before.placements) : null,
+          added: before ? out.element.canvases.filter((c) => !before.canvases.includes(c)) : [],
+        };
       });
       if (r.error) { json(res, r.error === 'unknown-element' ? 404 : 409, { error: r.error, ...(r.problems ? { problems: r.problems } : {}) }); return true; }
       let layers;
       if (r.added.length && opts.ensureLayers) {
         try { layers = await opts.ensureLayers(r.added); } catch (e) { layers = { added: 0, note: `Saved; its layer could not be added (${String(e?.message ?? e).slice(0, 120)}).` }; }
       }
+      if (change.placements && r.beforePlacements && opts.onPlacementEdit) {
+        opts.onPlacementEdit({ element: r.element, beforePlacements: r.beforePlacements, changedCanvases: Object.keys(change.placements) });
+      }
+      await syncActiveCanvases();
       json(res, 200, { ok: true, element: r.element, ...(layers ? { layers } : {}) });
       return true;
     }
@@ -143,15 +239,17 @@ export function createElementsRoutes(opts) {
       } else if (r.emptyCanvases.length) {
         layers = { removed: 0, note: `No elements left on ${r.emptyCanvases.join(' and ')}. The empty Elements layer stays in the scene; click Remove layer to take it out.` };
       }
+      await syncActiveCanvases();
       json(res, 200, { ...r, ...(layers ? { layers } : {}) });
       return true;
     }
     const r = await serial(() => store.setEnabled(body.id, body.on === true));
     if (r.error) { json(res, 404, { error: r.error }); return true; }
+    await syncActiveCanvases();
     json(res, 200, { ok: true, element: r.element });
     return true;
   }
-  return { handle, store };
+  return { handle, store, syncPreviewBoxes, clearPreviewMode, applyPreviewPlacement, applyStoredPlacement, modeState: () => structuredClone(modeState) };
 }
 
 /** { H, V } live-preview URLs of the element page (preview=1: plain notes for missing counts) from overlay.status

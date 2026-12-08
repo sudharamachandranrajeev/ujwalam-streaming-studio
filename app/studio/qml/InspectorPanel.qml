@@ -19,7 +19,7 @@ UPanel {
         const nm = String(layer.name || "").trim();
         const lid = String(layer.id || "").trim();
         if (rel === "ujwalam-elements/index.html" || /^elements(\s+[hv])?$/i.test(nm) || /^elements[-_]?[hv]?$/i.test(lid))
-            return "This full-canvas overlay layer holds your individual elements. To move or resize an element, open the Elements panel and click Edit.";
+            return "Drag or resize any element directly on the preview, or fine-tune its position in the Elements panel. Press Ctrl+Z to undo.";
         if (rel === "ujwalam-live-fx/index.html" || /^live\s*fx(\s+[hv])?$/i.test(nm) || /^live[-_]?fx([-_][hv])?$/i.test(lid))
             return "This full-canvas overlay layer holds your Live FX overlays. Use the Live FX controls to trigger or configure them.";
         if (rel === "ujwalam-mascot/index.html" || /^mascots?(\s+[hv])?$/i.test(nm) || /^mascots?([-_][hv])?$/i.test(lid))

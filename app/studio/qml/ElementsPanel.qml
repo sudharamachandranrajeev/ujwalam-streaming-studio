@@ -47,11 +47,22 @@ UPanel {
     ]
 
     onVisibleChanged: reads = 0
+    onEditingChanged: {
+        const el = elements.find((e) => e.id === editing);
+        panel.store.focusElement(el ? el.id : "", el ? el.canvases : []);
+    }
     Connections {
         target: panel.store
         function onFlagsRead() {
             if (!panel.visible) return;
             if (panel.reads++ % 10 === 0 && panel.editing === "") panel.load();
+        }
+        function onElementsChanged() {
+            if (panel.visible) panel.load();
+        }
+        function onElementPickedOnPreview(elementId) {
+            if (!panel.visible) return;
+            if (elementId !== "" && Object.keys(panel.drafts).length === 0) panel.editing = elementId;
         }
     }
 
@@ -226,6 +237,7 @@ UPanel {
             const all = Object.assign({}, drafts); delete all[el.id]; drafts = all;
             note = "Saved " + typeName(el.function) + ".";
             load();
+            panel.store.edit.loadEdits();
         });
         return true;
     }

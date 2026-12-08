@@ -10,7 +10,7 @@
 // Reading `before` from a layers.list result: beforeOf(method, params, list) returns the layer's current value for
 // the keys the edit will change, or null when the layer is not in the list (then nothing is recorded).
 
-export const UNDOABLE = Object.freeze(['layers.setPlacement', 'layers.setVisible', 'layers.move', 'layers.setEffects']);
+export const UNDOABLE = Object.freeze(['layers.setPlacement', 'layers.setVisible', 'layers.move', 'layers.setEffects', 'elements.setPlacement']);
 const PLACEMENT_DEFAULTS = { rotation: 0 };
 const CROP_KEYS = ['left', 'top', 'right', 'bottom'];
 
@@ -51,8 +51,9 @@ export function afterOf(method, params) {
   return null;
 }
 
-/** Host params that set `side` ('before' | 'after') of an entry. */
+/** Host / element-store params that set `side` ('before' | 'after') of an entry. */
 export function paramsOf(entry, side) {
+  if (entry.method === 'elements.setPlacement') return { id: entry.elementId, ...structuredClone(entry[side]) };
   return { scene: entry.scene, ...(entry.canvas ? { canvas: entry.canvas } : {}), layer: entry.layer, ...structuredClone(entry[side]) };
 }
 
@@ -65,7 +66,19 @@ export function createEditHistory({ max = 50 } = {}) {
     /** Records an applied edit. An edit that changed nothing is not recorded. */
     record(entry) {
       if (!UNDOABLE.includes(entry?.method) || !entry.before || !entry.after || same(entry.before, entry.after)) return false;
-      done.push({ method: entry.method, scene: entry.scene, ...(entry.canvas ? { canvas: entry.canvas } : {}), layer: entry.layer, before: entry.before, after: entry.after });
+      if (entry.method === 'elements.setPlacement') {
+        if (typeof entry.elementId !== 'string' || !entry.elementId) return false;
+        done.push({
+          method: entry.method,
+          elementId: entry.elementId,
+          ...(typeof entry.elementName === 'string' && entry.elementName ? { elementName: entry.elementName } : {}),
+          ...(entry.canvas ? { canvas: entry.canvas } : {}),
+          before: entry.before,
+          after: entry.after,
+        });
+      } else {
+        done.push({ method: entry.method, scene: entry.scene, ...(entry.canvas ? { canvas: entry.canvas } : {}), layer: entry.layer, before: entry.before, after: entry.after });
+      }
       if (done.length > max) done = done.slice(-max);
       undone = [];
       return true;
@@ -77,7 +90,11 @@ export function createEditHistory({ max = 50 } = {}) {
     /** Moves the newest undone edit back; call after the host applied its `after`. */
     commitRedo() { const e = undone.pop(); if (e) done.push(e); return e ?? null; },
     state() {
-      const label = (e) => (e ? `${e.method === 'layers.setPlacement' ? 'Move/resize' : e.method === 'layers.setVisible' ? (e.after.visible ? 'Show' : 'Hide') : e.method === 'layers.setEffects' ? 'Effects' : 'Reorder'} ${e.layer}` : null);
+      const label = (e) => {
+        if (!e) return null;
+        if (e.method === 'elements.setPlacement') return `Move/resize ${e.elementName || e.elementId}`;
+        return `${e.method === 'layers.setPlacement' ? 'Move/resize' : e.method === 'layers.setVisible' ? (e.after.visible ? 'Show' : 'Hide') : e.method === 'layers.setEffects' ? 'Effects' : 'Reorder'} ${e.layer}`;
+      };
       return { undo: done.length, redo: undone.length, nextUndo: label(done.at(-1)), nextRedo: label(undone.at(-1)) };
     },
     clear() { done = []; undone = []; },

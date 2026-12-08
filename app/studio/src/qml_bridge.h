@@ -194,6 +194,7 @@ public:
 
 protected:
 	void paintEvent(QPaintEvent *) override;
+	bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 };
 
 // PreviewView: a QML item that holds one host preview (canvas "h" or "v"). It keeps a native child window over its own

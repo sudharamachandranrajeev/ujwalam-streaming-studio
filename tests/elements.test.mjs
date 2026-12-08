@@ -12,8 +12,8 @@ import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { validateRegistry } from '../tools/registry-validate.mjs';
 import {
-  RENDERABLE, catalogueView, checkValue, createInstanceStore, createMtimeCache, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
-  profileHandles, resolveParams, scheduleEntries,
+  RENDERABLE, catalogueView, checkValue, createInstanceStore, createMtimeCache, elementPixelBox, elementPixelBoxes, elementsDoc, ensureElementsLayers, instancesProblems, loadCatalogue,
+  placementFromPixelBox, profileHandles, resolveParams, scheduleEntries,
 } from '../services/elements/index.mjs';
 import { OWN_OVERLAYS_DIR, createCounterCache, createEffectGuards, elementsJsonFn, loadGuardConfig } from '../services/overlay-server/index.mjs';
 import { approxRect, createElementScheduler } from '../services/elements/scheduler.mjs';
@@ -1018,4 +1018,29 @@ test('Phase 2 placements: store.update and /ui/api/elements/update validate x/y 
     }
     assert.equal((await call('POST', '/ui/api/elements/update', { id, placements: 'bad' })).status, 400);
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('elementPixelBoxes & placementFromPixelBox: round-trip position, pure move keeps exact scale, disabled skipped', () => {
+  const el = inst({
+    id: 'el-cta1',
+    function: 'element-cta-pill',
+    preset: 'element-cta-dark-glass',
+    canvases: ['H', 'V'],
+    placements: { H: { x: 0.6, y: 0.1, anchor: 'tc', scale: 1.25 }, V: { x: 0.5, y: 0.2, anchor: 'c', scale: 1 } },
+  });
+  const disabled = inst({ id: 'el-off1', enabled: false, canvases: ['H'] });
+  const boxes = elementPixelBoxes({ elements: [el, disabled] }, 'H');
+  assert.equal(boxes.length, 1, 'disabled element skipped');
+  const box = elementPixelBox(el, 'H');
+  assert.deepEqual(boxes[0], box);
+  // Pure move keeps exact prior scale without drift.
+  const moved = placementFromPixelBox(el, 'H', { x: box.x + 192, y: box.y + 108, width: box.width, height: box.height });
+  assert.equal(moved.scale, 1.25);
+  assert.equal(moved.anchor, 'tc');
+  assert.ok(Math.abs(moved.x - 0.7) < 0.002 && Math.abs(moved.y - 0.2) < 0.002, JSON.stringify(moved));
+  // Resize clamps cleanly to [0.25, 3.0].
+  const tiny = placementFromPixelBox(el, 'H', { x: 0, y: 0, width: 10, height: 10 });
+  assert.equal(tiny.scale, 0.25);
+  const huge = placementFromPixelBox(el, 'H', { x: 0, y: 0, width: 5000, height: 2000 });
+  assert.equal(huge.scale, 3);
 });

@@ -112,6 +112,7 @@ import { connectTargets, missingSizeKeys, readSetup } from './stream-setup.mjs';
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
+import { ELEMENTS_FLAG } from '../elements/index.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
@@ -655,7 +656,33 @@ export function createStudioServer(opts) {
   }) : null;
   // Element library (D463, phase 6f E1): add / remove / enable elements; the first add on a canvas puts the shared
   // element layer for that canvas into the active scene (not while live: the element is saved, its layer comes later).
-  const elementsRoutes = typeof opts.dataDir === 'string' ? createElementsRoutes({ dataDir: opts.dataDir, flags, assetsDir,
+  const elementCanvasSizes = () => {
+    try {
+      const file = projectSync?.status?.().file;
+      if (typeof file !== 'string') return undefined;
+      const doc = loadProject(file).project;
+      const h = doc.canvases?.find((c) => c.id === 'h');
+      const v = doc.canvases?.find((c) => c.id === 'v');
+      return {
+        ...(h ? { H: { width: h.width, height: h.height } } : {}),
+        ...(v ? { V: { width: v.width, height: v.height } } : {}),
+      };
+    } catch { return undefined; }
+  };
+  const elementsRoutes = typeof opts.dataDir === 'string' ? createElementsRoutes({ dataDir: opts.dataDir, flags, assetsDir, host,
+    canvasSizes: elementCanvasSizes,
+    onPlacementEdit: ({ element, beforePlacements, changedCanvases }) => {
+      const before = Object.fromEntries(changedCanvases.filter((c) => beforePlacements[c]).map((c) => [c, beforePlacements[c]]));
+      const after = Object.fromEntries(changedCanvases.filter((c) => element.placements?.[c]).map((c) => [c, element.placements[c]]));
+      if (Object.keys(before).length && Object.keys(after).length && history.record({
+        method: 'elements.setPlacement',
+        elementId: element.id,
+        elementName: element.name || element.id,
+        canvas: changedCanvases.length === 1 ? changedCanvases[0] : undefined,
+        before: { placements: before },
+        after: { placements: after },
+      })) broadcast('edits', history.state());
+    },
     overlayPorts: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
     ...projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }),
     ...(opts.elements ?? {}),
@@ -1189,7 +1216,7 @@ export function createStudioServer(opts) {
     if (hs && typeof hs.live === 'boolean') live = hs.live;
     // D486 review L-a: a Twitch speed test reaches no viewer, so it starts no viewer-feedback collection
     if (hs) feedbackCollect.observe(hs.live && !streamPresets.speedTestRunning());
-    if (hs) await previewSync(hs);
+    if (hs) await syncPreviewEdits(hs);
     if (hs) await transitionSync(hs);
     if (hs) await camPop.sync(hs); // D487
     const dev = hs ? devicesInfo(hs) : null;
@@ -1348,18 +1375,56 @@ export function createStudioServer(opts) {
         if (seq === previewSeen) return;
         const r = await host.call('preview.edits', { since: previewSeen });
         const edits = Array.isArray(r?.edits) ? r.edits : [];
+        let layerCount = 0;
+        let elCount = 0;
+        const elCanvases = new Set();
         for (const e of edits) {
+          if (e?.kind === 'element') {
+            if (typeof e.elementId !== 'string' || typeof e.canvas !== 'string' || !isPlain(e.placement) || !elementsRoutes) continue;
+            const resEl = await elementsRoutes.applyPreviewPlacement(e.elementId, e.canvas, e.placement);
+            if (!resEl?.ok) continue;
+            history.record({
+              method: 'elements.setPlacement',
+              elementId: e.elementId,
+              elementName: resEl.element.name || resEl.element.id,
+              canvas: resEl.canvas,
+              before: { placements: { [resEl.canvas]: resEl.beforePlacement } },
+              after: { placements: { [resEl.canvas]: resEl.afterPlacement } },
+            });
+            elCanvases.add(resEl.canvas);
+            previewLast = { seq: e.seq, kind: 'element', elementId: e.elementId, canvas: resEl.canvas.toLowerCase() };
+            elCount += 1;
+            continue;
+          }
           if (!e || typeof e.scene !== 'string' || typeof e.layer !== 'string' || typeof e.canvas !== 'string' || !isPlain(e.placement)) continue;
           const params = { scene: e.scene, canvas: e.canvas.toLowerCase(), layer: e.layer, placement: e.placement };
           if (projectSync) projectSync.record('layers.setPlacement', params);
           if (isPlain(e.before)) remember('layers.setPlacement', params, { placement: pickKeys(e.before, Object.keys(e.placement)) });
           previewLast = { seq: e.seq, scene: e.scene, canvas: params.canvas, layer: e.layer };
+          layerCount += 1;
         }
-        if (edits.length) broadcast('layers', { source: 'preview', edit: previewLast });
+        if (elCount > 0) {
+          for (const cv of elCanvases) await elementsRoutes.syncPreviewBoxes(cv);
+          broadcast('edits', history.state());
+          broadcast('elements', { source: 'preview', edit: previewLast });
+        }
+        if (layerCount > 0) broadcast('layers', { source: 'preview', edit: previewLast });
         previewSeen = Number.isSafeInteger(r?.seq) ? r.seq : seq;
       } catch { /* host busy or gone: next poll */ }
     })().finally(() => { previewBusy = null; }); // after the assignment, even when the body never awaited
     return previewBusy;
+  }
+
+  // Ensures any committed host preview drag/resize is flushed into history before Undo/Redo/GET edits runs.
+  async function syncPreviewEdits(hs = null) {
+    if (host.describe().kind !== 'host') return;
+    let waited = false;
+    while (previewBusy) { waited = true; await previewBusy; }
+    let status = waited ? null : hs;
+    if (!status) {
+      try { status = await host.call('host.status', {}); } catch { return; }
+    }
+    await previewSync(status);
   }
 
   function broadcast(event, data) {
@@ -1822,6 +1887,7 @@ export function createStudioServer(opts) {
     const out = flagList();
     // Preview mouse editing switches at once (off is instant safety); previewSync re-checks on every poll anyway.
     if (id === PREVIEW_EDIT_FLAG && host.describe().kind === 'host') host.call('preview.setEditing', { enabled: on && !live }).catch(() => {});
+    if (id === ELEMENTS_FLAG && !on && elementsRoutes) elementsRoutes.clearPreviewMode().catch(() => {});
     broadcast('flags', { flags: out });
     return out;
   }
@@ -1854,7 +1920,10 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && route === '/ui/api/beatdrop') { if (!beatdropReview) return json(res, 404, { error: 'no-data-dir' }); const r = beatdropReview.info(url.searchParams.get('run') ?? ''); return json(res, r.status, r.body); } // BD7b
     if (req.method === 'GET' && route === '/ui/api/reel-styles') return reelStyles ? json(res, 200, await reelStyles.info()) : json(res, 404, { error: 'no-data-dir' }); // RS3
     if (req.method === 'GET' && route === '/ui/api/settings') return json(res, 200, typeof opts.dataDir === 'string' ? { settings: readSettings(opts.dataDir), clips: clipStatus(), reelLengths: reelLengthInfo(opts.dataDir), reelHooks: reelHookInfo(opts.dataDir), reelTransition: reelTransitionInfo(opts.dataDir), look: lookInfo(opts.dataDir), montageMusic: montageMusicInfo(opts.dataDir), realismLooks: realismLookInfo(opts.dataDir), slowMotion: slowMotionInfo(opts.dataDir), speed: speedInfo(opts.dataDir), cleanGameplay: cleanGameplayInfo(), brake: readBrakeState(opts.dataDir) } : { settings: null });
-    if (req.method === 'GET' && route === '/ui/api/edits') return json(res, 200, history.state());
+    if (req.method === 'GET' && route === '/ui/api/edits') {
+      await syncPreviewEdits();
+      return json(res, 200, history.state());
+    }
     if (req.method === 'GET' && route === '/ui/api/project/structure') return structureChoices(res);
     // D454: what Merge look copies into one scene would change (read only): the copies, their looks, and every difference
     // from the main scene besides the look, so nothing is dropped without the user seeing it first
@@ -2102,9 +2171,29 @@ export function createStudioServer(opts) {
       let hs = null;
       try { hs = await host.call('host.status', {}); } catch { hs = null; }
       if (!hs || hs.live !== false) return json(res, 409, { error: hs ? 'live-locked' : 'host-unavailable', edits: history.state() });
+      await syncPreviewEdits(hs);
       const undo = route.endsWith('/undo');
       const e = undo ? history.peekUndo() : history.peekRedo();
       if (!e) return json(res, 409, { error: undo ? 'nothing-to-undo' : 'nothing-to-redo', edits: history.state() });
+      if (e.method === 'elements.setPlacement') {
+        const target = undo ? e.before : e.after;
+        if (!elementsRoutes) {
+          history.clear();
+          broadcast('edits', history.state());
+          return json(res, 409, { error: 'edit-gone', detail: 'elements unavailable', edits: history.state() });
+        }
+        const applied = await elementsRoutes.applyStoredPlacement(e.elementId, target?.placements);
+        if (!applied?.ok) {
+          history.clear();
+          broadcast('edits', history.state());
+          return json(res, 409, { error: 'edit-gone', detail: String(applied?.error ?? 'error').slice(0, 80), edits: history.state() });
+        }
+        if (undo) history.commitUndo(); else history.commitRedo();
+        for (const cv of Object.keys(target?.placements ?? {})) await elementsRoutes.syncPreviewBoxes(cv);
+        broadcast('edits', history.state());
+        broadcast('elements', { source: undo ? 'undo' : 'redo', edit: { elementId: e.elementId, canvas: e.canvas ?? null } });
+        return json(res, 200, { ok: true, method: e.method, elementId: e.elementId, ...(e.canvas ? { canvas: e.canvas } : {}), edits: history.state() });
+      }
       const params = paramsOf(e, undo ? 'before' : 'after');
       try { await host.call(e.method, params); } catch (err) {
         // The layer or scene is gone (or the host refused): this edit cannot be undone any more; drop the history.

@@ -314,11 +314,14 @@ Rect drag(const DragIn &d, double *line_x, double *line_y)
 	rot_inv(s.rot, mx - ax, my - ay, lx, ly);
 	const double ux = kSx[k] * lx, uy = kSy[k] * ly;
 	double nw = std::max(1.0, ux), nh = std::max(1.0, uy);
-	if (!d.free_aspect && s.w > 0 && s.h > 0) {
+	if ((!d.free_aspect || d.is_element) && s.w > 0 && s.h > 0) {
 		// Dominant-delta scaling: pick whichever axis moved further from 1.0 so inward drags smoothly shrink.
 		const double rx = ux / s.w, ry = uy / s.h;
-		const double min_f = std::max(1.0 / s.w, 1.0 / s.h);
-		const double f = std::max(min_f, std::fabs(rx - 1.0) >= std::fabs(ry - 1.0) ? rx : ry);
+		const double min_px = std::max(1.0 / s.w, 1.0 / s.h);
+		const double min_f = d.is_element ? std::min(1.0, std::max(min_px, 8.0 / std::max(s.w, s.h))) : min_px;
+		const double max_f = d.is_element ? std::max(min_f, std::min({12.0, 16384.0 / s.w, 16384.0 / s.h})) : 1e9;
+		const double raw = std::fabs(rx - 1.0) >= std::fabs(ry - 1.0) ? rx : ry;
+		const double f = d.is_element ? std::clamp(raw, min_f, max_f) : std::max(min_f, raw);
 		nw = std::max(1.0, s.w * f);
 		nh = std::max(1.0, s.h * f);
 	}
@@ -446,8 +449,82 @@ std::string Editor::select(const std::string &canvas, const std::string &layer)
 	auto it = sel_.find(canvas);
 	if (it != sel_.end() && it->second.has && it->second.mode != Mode::None)
 		return "dragging"; // a press started meanwhile: the mouse wins
+	if (layer.empty()) {
+		// Clearing OBS layer selection must not wipe an active element selection or exit Element Edit Mode.
+		if (it != sel_.end() && !it->second.is_element)
+			sel_[canvas] = Sel();
+		return "";
+	}
+	el_[canvas].active = false;
+	el_[canvas].boxes.clear();
 	sel_[canvas] = next;
 	return "";
+}
+
+void Editor::set_element_boxes(const std::string &canvas, bool active, const std::vector<Item> &boxes, bool has_selected,
+			       const std::string &selected)
+{
+	std::lock_guard<std::mutex> l(m_);
+	ElementState &es = el_[canvas];
+	Sel &s = sel_[canvas];
+	if (!active) {
+		es.active = false;
+		es.boxes.clear();
+		if (s.has && s.is_element)
+			s = Sel();
+		return;
+	}
+	es.active = true;
+	es.boxes = boxes;
+	for (auto &b : es.boxes)
+		b.r.rot = 0;
+	if (s.has && !s.is_element)
+		s = Sel();
+	if (s.has && s.is_element && s.mode != Mode::None)
+		return; // preserve active element drag rectangle until release
+	const std::string want = has_selected ? selected : (s.has && s.is_element ? s.layer : std::string());
+	Sel next;
+	if (!want.empty()) {
+		for (const auto &b : es.boxes)
+			if (b.id == want && b.r.w > 0 && b.r.h > 0) {
+				next.has = true;
+				next.is_element = true;
+				next.layer = b.id;
+				next.r = b.r;
+				next.start = b.r;
+				break;
+			}
+	}
+	s = next;
+}
+
+bool Editor::element_mode(const std::string &canvas) const
+{
+	std::lock_guard<std::mutex> l(m_);
+	if (!enabled_)
+		return false;
+	auto it = el_.find(canvas);
+	return it != el_.end() && it->second.active;
+}
+
+bool Editor::element_boxes(const std::string &canvas, std::vector<Item> &boxes, std::string &selected) const
+{
+	std::lock_guard<std::mutex> l(m_);
+	if (!enabled_) {
+		boxes.clear();
+		selected.clear();
+		return false;
+	}
+	auto it = el_.find(canvas);
+	if (it == el_.end() || !it->second.active) {
+		boxes.clear();
+		selected.clear();
+		return false;
+	}
+	boxes = it->second.boxes;
+	auto sit = sel_.find(canvas);
+	selected = (sit != sel_.end() && sit->second.has && sit->second.is_element) ? sit->second.layer : std::string();
+	return true;
 }
 
 uint64_t Editor::sel_seq() const
@@ -467,7 +544,16 @@ json::Value Editor::selection_status() const
 		seqs.set(cv, (int64_t)(sq == sel_seq_cv_.end() ? 0 : sq->second));
 		auto it = sel_.find(cv);
 		const bool has = enabled_ && it != sel_.end() && it->second.has;
+		auto eit = el_.find(cv);
+		const bool el_on = enabled_ && eit != el_.end() && eit->second.active;
 		dragging.set(cv, has && it->second.mode != Mode::None);
+		if (el_on || (has && it->second.is_element)) {
+			json::Value s = json::Value::object();
+			s.set("kind", "element");
+			s.set("elementId", has && it->second.is_element ? json::Value(it->second.layer) : json::Value());
+			o.set(cv, std::move(s));
+			continue;
+		}
 		if (!has) {
 			o.set(cv, json::Value());
 			continue;
@@ -485,11 +571,13 @@ json::Value Editor::selection_status() const
 bool Editor::down(const std::string &canvas, const View &v, double sx, double sy, Mods m)
 {
 	Sel cur;
+	bool el_on = false;
 	{
 		std::lock_guard<std::mutex> l(m_);
 		if (!enabled_ || v.vw <= 0 || v.vh <= 0)
 			return false;
 		cur = sel_[canvas];
+		el_on = el_[canvas].active;
 	}
 	if (be_.locked && be_.locked()) {
 		std::lock_guard<std::mutex> l(m_);
@@ -500,6 +588,60 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 		sel_[canvas] = Sel(); // live: nothing selected, nothing moves
 		return true;
 	}
+	double cx, cy;
+	to_canvas(v, sx, sy, cx, cy);
+	const double tol = 8 * v.canvas_per_lpx();
+	if (el_on) {
+		// Element Edit Mode: hit-test ONLY the canvas element boxes; never fall through to OBS layers underneath.
+		std::lock_guard<std::mutex> l(m_);
+		if (!enabled_)
+			return false;
+		const ElementState &es = el_[canvas];
+		if (es.active) {
+			Sel next;
+			const Sel &was = sel_[canvas];
+			if (was.has && was.is_element) {
+				for (const auto &it : es.boxes)
+					if (it.id == was.layer) {
+						const int k = hit_corner(it.r, cx, cy, tol);
+						if (k >= 0 || contains(it.r, cx, cy)) {
+							next.has = true;
+							next.is_element = true;
+							next.layer = it.id;
+							next.r = it.r;
+							next.mode = k >= 0 ? Mode::Resize : Mode::Move;
+							next.corner = k;
+						}
+						break;
+					}
+			}
+			if (!next.has) {
+				for (int i = (int)es.boxes.size() - 1; i >= 0; i--) {
+					const auto &it = es.boxes[(size_t)i];
+					if (it.r.w > 0 && it.r.h > 0 && contains(it.r, cx, cy)) {
+						next.has = true;
+						next.is_element = true;
+						next.layer = it.id;
+						next.r = it.r;
+						next.mode = Mode::Move;
+						break;
+					}
+				}
+			}
+			next.start = next.r;
+			next.sx = cx;
+			next.sy = cy;
+			if (next.has)
+				guides(es.boxes, next.layer, next.gx, next.gy);
+			if (was.has != next.has || was.layer != next.layer || was.is_element != next.is_element ||
+			    was.scene != next.scene) {
+				sel_seq_++;
+				sel_seq_cv_[canvas]++;
+			}
+			sel_[canvas] = next;
+			return true;
+		}
+	}
 	std::string scene;
 	std::vector<Item> items;
 	const bool ok = be_.layers && be_.layers(canvas, scene, items);
@@ -507,11 +649,8 @@ bool Editor::down(const std::string &canvas, const View &v, double sx, double sy
 		return false; // model busy (project load / RPC): keep the current selection untouched (mirror Editor::refresh)
 	if (!ok)
 		items.clear();
-	double cx, cy;
-	to_canvas(v, sx, sy, cx, cy);
-	const double tol = 8 * v.canvas_per_lpx();
 	Sel next;
-	if (cur.has && cur.scene == scene) { // the selected layer first: its handles, then its box (even under others)
+	if (cur.has && !cur.is_element && cur.scene == scene) { // the selected layer first: its handles, then its box (even under others)
 		for (auto &it : items)
 			if (it.id == cur.layer) {
 				bool turn = hit_rotate(it.r, cx, cy, kRotateOff * v.canvas_per_lpx(), tol);
@@ -571,6 +710,7 @@ bool Editor::step(const std::string &canvas, const View &v, double sx, double sy
 {
 	DragIn d;
 	bool snap_on = false;
+	bool is_element = false;
 	std::string scene, layer;
 	{
 		std::lock_guard<std::mutex> l(m_);
@@ -585,12 +725,14 @@ bool Editor::step(const std::string &canvas, const View &v, double sx, double sy
 		d.sy = s.sy;
 		d.gx = s.gx;
 		d.gy = s.gy;
+		d.is_element = s.is_element;
 		scene = s.scene;
 		layer = s.layer;
+		is_element = s.is_element;
 		snap_on = snap_;
 	}
 	to_canvas(v, sx, sy, d.cx, d.cy);
-	d.free_aspect = m.shift;
+	d.free_aspect = is_element ? false : m.shift;
 	d.snap = snap_on && !m.alt; // D335 F10: no snapping unless the setting is on; Alt suspends it
 	d.snap_tol = 8 * v.canvas_per_lpx();
 	d.cw = v.cw;
@@ -600,7 +742,8 @@ bool Editor::step(const std::string &canvas, const View &v, double sx, double sy
 	{
 		std::lock_guard<std::mutex> l(m_);
 		auto it = sel_.find(canvas);
-		if (it == sel_.end() || !it->second.has || it->second.layer != layer || it->second.mode == Mode::None)
+		if (it == sel_.end() || !it->second.has || it->second.layer != layer || it->second.is_element != is_element ||
+		    it->second.mode == Mode::None)
 			return false;
 		Sel &s = it->second;
 		// Drag threshold (3 px): a click that wobbles a little, or a release on the press point, never moves or
@@ -647,6 +790,14 @@ bool Editor::apply_pending(const std::string &canvas, bool force)
 		s.pending = false;
 		s.applied = true;
 		s.last_apply = t;
+		if (s.is_element) {
+			for (auto &b : el_[canvas].boxes)
+				if (b.id == s.layer) {
+					b.r = s.r;
+					break;
+				}
+			return true;
+		}
 		scene = s.scene;
 		layer = s.layer;
 		r = s.r;
@@ -694,6 +845,14 @@ bool Editor::up(const std::string &canvas, const View &v, double sx, double sy, 
 		e.canvas = canvas;
 		e.scene = s.scene;
 		e.layer = s.layer;
+		e.is_element = s.is_element;
+		if (s.is_element) {
+			for (auto &b : el_[canvas].boxes)
+				if (b.id == s.layer) {
+					b.r = s.r;
+					break;
+				}
+		}
 		e.r = s.r;
 		e.before = s.start;
 		e.mode = mode;
@@ -723,6 +882,14 @@ void Editor::cancel(const std::string &canvas)
 		s.last_apply = -1e9;
 		s.lx = s.ly = NAN;
 		s.r = s.start;
+		if (s.is_element) {
+			for (auto &b : el_[canvas].boxes)
+				if (b.id == s.layer) {
+					b.r = s.start;
+					break;
+				}
+			return;
+		}
 		if (!put_back)
 			return;
 		scene = s.scene;
@@ -756,18 +923,47 @@ const char *cursor_name(Cursor c)
 Cursor Editor::hover(const std::string &canvas, const View &v, double sx, double sy, Mods m) const
 {
 	Rect r;
+	bool has_sel = false;
+	bool is_element = false;
+	bool el_on = false;
+	std::vector<Item> boxes;
 	{
 		std::lock_guard<std::mutex> l(m_);
-		auto it = sel_.find(canvas);
-		if (!enabled_ || v.vw <= 0 || v.vh <= 0 || it == sel_.end() || !it->second.has)
+		if (!enabled_ || v.vw <= 0 || v.vh <= 0)
 			return Cursor::Arrow;
-		r = it->second.r;
+		auto eit = el_.find(canvas);
+		el_on = eit != el_.end() && eit->second.active;
+		if (el_on)
+			boxes = eit->second.boxes;
+		auto it = sel_.find(canvas);
+		if (it != sel_.end() && it->second.has) {
+			has_sel = true;
+			is_element = it->second.is_element;
+			r = it->second.r;
+		} else if (!el_on) {
+			return Cursor::Arrow;
+		}
 	}
 	if (be_.locked && be_.locked())
 		return Cursor::Arrow;
 	double cx, cy;
 	to_canvas(v, sx, sy, cx, cy);
 	const double tol = 8 * v.canvas_per_lpx();
+	if (el_on) {
+		if (has_sel && is_element) {
+			const int k = hit_corner(r, cx, cy, tol);
+			if (k >= 0)
+				return k == 0 || k == 2 ? Cursor::SizeNWSE : Cursor::SizeNESW;
+			if (contains(r, cx, cy))
+				return Cursor::Move;
+		}
+		for (int i = (int)boxes.size() - 1; i >= 0; i--)
+			if (boxes[(size_t)i].r.w > 0 && boxes[(size_t)i].r.h > 0 && contains(boxes[(size_t)i].r, cx, cy))
+				return Cursor::Move;
+		return Cursor::Arrow;
+	}
+	if (!has_sel)
+		return Cursor::Arrow;
 	if (hit_rotate(r, cx, cy, kRotateOff * v.canvas_per_lpx(), tol))
 		return Cursor::Rotate;
 	// The arrows follow the handle as drawn on an unturned box; a turned box keeps them (close enough to read).
@@ -785,8 +981,11 @@ void Editor::refresh(const std::string &canvas)
 	std::string want_scene, want_layer;
 	{
 		std::lock_guard<std::mutex> l(m_);
+		auto eit = el_.find(canvas);
+		if (eit != el_.end() && eit->second.active)
+			return;
 		auto it = sel_.find(canvas);
-		if (it == sel_.end() || !it->second.has || it->second.mode != Mode::None)
+		if (it == sel_.end() || !it->second.has || it->second.is_element || it->second.mode != Mode::None)
 			return;
 		want_scene = it->second.scene;
 		want_layer = it->second.layer;
@@ -802,8 +1001,12 @@ void Editor::refresh(const std::string &canvas)
 			if (x.id == want_layer)
 				found = &x;
 	std::lock_guard<std::mutex> l(m_);
+	auto eit = el_.find(canvas);
+	if (eit != el_.end() && eit->second.active)
+		return;
 	auto it = sel_.find(canvas);
-	if (it == sel_.end() || !it->second.has || it->second.mode != Mode::None || it->second.layer != want_layer)
+	if (it == sel_.end() || !it->second.has || it->second.is_element || it->second.mode != Mode::None ||
+	    it->second.layer != want_layer)
 		return;
 	if (found)
 		it->second.r = found->r;
@@ -811,13 +1014,15 @@ void Editor::refresh(const std::string &canvas)
 		it->second = Sel(); // layer removed, hidden, or another scene is shown
 }
 
-bool Editor::selection(const std::string &canvas, Rect &r) const
+bool Editor::selection(const std::string &canvas, Rect &r, bool *is_element) const
 {
 	std::lock_guard<std::mutex> l(m_);
 	auto it = sel_.find(canvas);
 	if (!enabled_ || it == sel_.end() || !it->second.has)
 		return false;
 	r = it->second.r;
+	if (is_element)
+		*is_element = it->second.is_element;
 	return true;
 }
 
@@ -825,16 +1030,30 @@ json::Value Editor::selection_json(const std::string &canvas) const
 {
 	std::lock_guard<std::mutex> l(m_);
 	json::Value o = json::Value::object();
+	auto eit = el_.find(canvas);
+	const bool el_on = eit != el_.end() && eit->second.active;
 	auto it = sel_.find(canvas);
 	if (it == sel_.end() || !it->second.has) {
+		if (el_on) {
+			o.set("kind", "element");
+			o.set("elementMode", true);
+			o.set("elementId", json::Value());
+		}
 		o.set("layer", json::Value());
 		return o;
 	}
 	const Sel &s = it->second;
-	o.set("scene", s.scene);
-	o.set("layer", s.layer);
+	if (s.is_element) {
+		o.set("kind", "element");
+		o.set("elementMode", true);
+		o.set("elementId", s.layer);
+		o.set("layer", json::Value());
+	} else {
+		o.set("scene", s.scene);
+		o.set("layer", s.layer);
+		o.set("rotation", s.r.rot);
+	}
 	o.set("placement", rect_json(s.r));
-	o.set("rotation", s.r.rot);
 	o.set("mode", s.mode == Mode::Move     ? "move"
 		      : s.mode == Mode::Resize ? "resize"
 		      : s.mode == Mode::Rotate ? "rotate"
@@ -875,11 +1094,19 @@ json::Value Editor::edits(uint64_t since) const
 			continue;
 		json::Value o = json::Value::object();
 		o.set("seq", (int64_t)e.seq);
-		o.set("canvas", e.canvas);
-		o.set("scene", e.scene);
-		o.set("layer", e.layer);
-		o.set("placement", patch_json(e.r, e.mode));
-		o.set("before", patch_json(e.before, e.mode));
+		if (e.is_element) {
+			o.set("kind", "element");
+			o.set("elementId", e.layer);
+			o.set("canvas", e.canvas);
+			o.set("placement", rect_json(e.r));
+			o.set("before", rect_json(e.before));
+		} else {
+			o.set("canvas", e.canvas);
+			o.set("scene", e.scene);
+			o.set("layer", e.layer);
+			o.set("placement", patch_json(e.r, e.mode));
+			o.set("before", patch_json(e.before, e.mode));
+		}
 		a.push(std::move(o));
 	}
 	uint64_t oldest = edits_.empty() ? seq_ + 1 : edits_.front().seq;

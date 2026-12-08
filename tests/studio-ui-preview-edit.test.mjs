@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { ELEMENTS_FLAG } from '../services/elements/index.mjs';
 import { createFlags } from '../services/flags/index.mjs';
 import { createProjectSync } from '../services/studio-ui/project-sync.mjs';
 import { createStudioServer, PREVIEW_EDIT_FLAG } from '../services/studio-ui/server.mjs';
@@ -42,24 +43,58 @@ async function until(fn, what, ms = 3000) {
 
 // A host that edits like the real one: editing switch, an edit log with a seq, host.status fields.
 function stubHost() {
-  const st = { editing: false, seq: 0, edits: [], calls: [], live: false, snap: false };
+  const st = {
+    editing: false,
+    seq: 0,
+    edits: [],
+    calls: [],
+    live: false,
+    snap: false,
+    elementBoxes: { H: null, V: null },
+    layers: [
+      { id: 'layer-cam', name: 'Cam', visible: true, placement: { visible: true, x: 1440, y: 40, width: 440, height: 248 } },
+      { id: 'layer-logo', name: 'Logo', visible: true, placement: { visible: true, x: 20, y: 20, width: 120, height: 60 } },
+    ],
+  };
   return {
     st,
     describe: () => ({ kind: 'host', available: true }),
     call: async (m, p) => {
       st.calls.push([m, p]);
       if (m === 'host.status') return { live: st.live, recording: false, previewEditing: st.editing, previewEditSeq: st.seq, previewSnap: st.snap, previewSelection: { seq: 0, H: null, V: null } };
+      if (m === 'scenes.list') return { scenes: [{ id: 'scene-main', name: 'Main', canvas: 'H', active: true, layers: st.layers.length }, { id: 'scene-main', name: 'Main', canvas: 'V', active: true, layers: st.layers.length }] };
+      if (m === 'layers.list') return { scene: p.scene ?? 'scene-main', canvas: p.canvas ?? 'H', layers: st.layers.map((l) => structuredClone(l)) };
+      if (m === 'layers.setPlacement') {
+        const l = st.layers.find((x) => x.id === p.layer);
+        if (l) Object.assign(l.placement, p.placement);
+        return { placement: structuredClone(l?.placement ?? p.placement) };
+      }
+      if (m === 'layers.addFromProject') return { ok: true };
       if (m === 'preview.setSnap') { st.snap = p.enabled; return { enabled: p.enabled }; }
       if (m === 'preview.select') return { layer: p.layer ?? null };
       if (m === 'preview.setEditing') { st.editing = p.enabled; return { enabled: p.enabled }; }
+      if (m === 'preview.setElementBoxes') {
+        st.elementBoxes[String(p.canvas || 'H').toUpperCase()] = structuredClone(p);
+        return { kind: 'element', elementMode: p.active === true, elementId: p.selected ?? null, layer: null, active: p.active === true, count: (p.boxes || []).length };
+      }
       if (m === 'preview.edits') return { seq: st.seq, truncated: false, edits: st.edits.filter((e) => e.seq > p.since) };
       return {};
     },
-    drag(layer, placement) { st.seq++; st.edits.push({ seq: st.seq, canvas: 'H', scene: 'scene-main', layer, placement }); },
+    drag(layer, placement, before) {
+      st.seq++;
+      const l = st.layers.find((x) => x.id === layer);
+      const prev = before ?? structuredClone(l ? { x: l.placement.x, y: l.placement.y, width: l.placement.width, height: l.placement.height } : undefined);
+      if (l) Object.assign(l.placement, placement);
+      st.edits.push({ seq: st.seq, canvas: 'H', scene: 'scene-main', layer, placement, ...(prev ? { before: prev } : {}) });
+    },
+    dragElement(elementId, placement, before, canvas = 'H') {
+      st.seq++;
+      st.edits.push({ seq: st.seq, kind: 'element', elementId, canvas, placement, before });
+    },
   };
 }
 
-async function setup({ withDataDir = false } = {}) {
+async function setup({ withDataDir = false, statusPollMs = 20 } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'ujw-pedit-'));
   const file = path.join(dir, 'alpha.project.json');
   copyFileSync(SAMPLE, file);
@@ -67,7 +102,7 @@ async function setup({ withDataDir = false } = {}) {
   const flags = createFlags({ dataDir: dir });
   const projectSync = createProjectSync({ file, delayMs: 5 });
   const core = { describe: () => ({ available: false }), call: async () => { throw new Error('x'); } };
-  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, projectSync, limits: { statusPollMs: 20 }, ...(withDataDir ? { dataDir: dir } : {}) });
+  const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, projectSync, limits: { statusPollMs }, ...(withDataDir ? { dataDir: dir } : {}) });
   const { port } = await srv.listen();
   const login = await raw(port, { url: `/login?k=${KEY}` });
   const cookie = login.headers?.['set-cookie']?.[0]?.split(';')[0];
@@ -232,5 +267,98 @@ test('layers.setLocked: persists locked: true on the layer in project JSON and o
     assert.equal(unlockRes.status, 200, unlockRes.text);
     await until(() => layerOf().locked === undefined, 'locked removed when false');
     assert.equal((await post({ method: 'layers.setLocked', params: { scene: 'scene-main', layer: 'layer-cam', locked: 'yes' } })).status, 400);
+  } finally { await c.srv.close(); }
+});
+
+test('POST /ui/api/edits/undo & redo flush preview.edits immediately before undoing/redoing (no waiting for status poll)', async () => {
+  const c = await setup({ statusPollMs: 5000 });
+  try {
+    await until(() => c.host.st.calls.some(([m]) => m === 'host.status'), 'initial status poll ran');
+    const s = await raw(c.port, { url: '/ui/api/session', headers: { cookie: c.cookie } });
+    const csrf = JSON.parse(s.text).csrf;
+    const post = (route, body = {}) => raw(c.port, { method: 'POST', url: route, body: JSON.stringify(body),
+      headers: { cookie: c.cookie, origin: `http://127.0.0.1:${c.port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+
+    const before = { x: 1440, y: 40, width: 440, height: 248 };
+    const after = { x: 320, y: 180, width: 440, height: 248 };
+    c.host.drag('layer-cam', after, before);
+    // Call POST /ui/api/edits/undo immediately without waiting for statusPollMs.
+    const undoRes = await post('/ui/api/edits/undo');
+    assert.equal(undoRes.status, 200, undoRes.text);
+    const undoBody = JSON.parse(undoRes.text);
+    assert.equal(undoBody.method, 'layers.setPlacement');
+    assert.equal(undoBody.layer, 'layer-cam');
+    assert.equal(undoBody.edits.undo, 0);
+    assert.equal(undoBody.edits.redo, 1);
+    const camAfterUndo = c.host.st.layers.find((l) => l.id === 'layer-cam').placement;
+    assert.deepEqual({ x: camAfterUndo.x, y: camAfterUndo.y }, { x: 1440, y: 40 }, 'undid immediately to before');
+
+    const redoRes = await post('/ui/api/edits/redo');
+    assert.equal(redoRes.status, 200, redoRes.text);
+    const camAfterRedo = c.host.st.layers.find((l) => l.id === 'layer-cam').placement;
+    assert.deepEqual({ x: camAfterRedo.x, y: camAfterRedo.y }, { x: 320, y: 180 }, 'redone to dragged position');
+
+    c.host.drag('layer-logo', { x: 50, y: 60, width: 120, height: 60 }, { x: 20, y: 20, width: 120, height: 60 });
+    const listRes = await raw(c.port, { url: '/ui/api/edits', headers: { cookie: c.cookie } });
+    assert.equal(JSON.parse(listRes.text).undo, 2, 'GET /ui/api/edits also flushes preview.edits');
+  } finally { await c.srv.close(); }
+});
+
+test('Element Edit Mode + element drag/resize undo & redo via preview.edits and elements.setPlacement', async () => {
+  const c = await setup({ withDataDir: true, statusPollMs: 5000 });
+  try {
+    await until(() => c.host.st.calls.some(([m]) => m === 'host.status'), 'initial status poll ran');
+    const s = await raw(c.port, { url: '/ui/api/session', headers: { cookie: c.cookie } });
+    const csrf = JSON.parse(s.text).csrf;
+    const post = (route, body = {}) => raw(c.port, { method: 'POST', url: route, body: JSON.stringify(body),
+      headers: { cookie: c.cookie, origin: `http://127.0.0.1:${c.port}`, 'content-type': 'application/json', 'x-ujwalam-csrf': csrf } });
+
+    const added = JSON.parse((await post('/ui/api/elements/add', { function: 'element-cta-pill', preset: 'element-cta-dark-glass', canvases: ['H'] })).text);
+    assert.equal(added.ok, true);
+    const id = added.element.id;
+    const initialPl = structuredClone(added.element.placements.H);
+
+    // Parameter checks on POST /ui/api/elements/preview-mode.
+    assert.equal((await post('/ui/api/elements/preview-mode', { canvas: 'X', active: true })).status, 400);
+    assert.equal((await post('/ui/api/elements/preview-mode', { canvas: 'H', active: 'yes' })).status, 400);
+    assert.equal((await post('/ui/api/elements/preview-mode', { canvas: 'H', active: true, selected: 'bad!' })).status, 400);
+
+    const modeOn = await post('/ui/api/elements/preview-mode', { canvas: 'H', active: true, selected: id });
+    assert.equal(modeOn.status, 200, modeOn.text);
+    const modeBody = JSON.parse(modeOn.text);
+    assert.equal(modeBody.active, true);
+    assert.equal(modeBody.boxes.length, 1);
+    const box0 = modeBody.boxes[0];
+    assert.equal(box0.id, id);
+    assert.deepEqual(c.host.st.elementBoxes.H.boxes, [box0], 'host received computed pixel box');
+    assert.equal(c.host.st.elementBoxes.H.selected, id);
+
+    // Host reports a preview drag + resize (moved & scaled ~1.5x) via preview.edits.
+    const draggedBox = { x: 200, y: 120, width: 778, height: 114 };
+    c.host.dragElement(id, draggedBox, { x: box0.x, y: box0.y, width: box0.width, height: box0.height }, 'H');
+
+    // Immediately call POST /ui/api/edits/undo (within ms, before any poll) -> flushes drag, converts to placement, pushes & undoes it!
+    const undoRes = await post('/ui/api/edits/undo');
+    assert.equal(undoRes.status, 200, undoRes.text);
+    const undoJson = JSON.parse(undoRes.text);
+    assert.equal(undoJson.method, 'elements.setPlacement');
+    assert.equal(undoJson.elementId, id);
+    assert.equal(undoJson.edits.undo, 0);
+    assert.equal(undoJson.edits.redo, 1);
+    const readInst = () => JSON.parse(readFileSync(path.join(c.dir, 'elements', 'instances.json'), 'utf8')).elements[0];
+    assert.deepEqual(readInst().placements.H, initialPl, 'element placement immediately reverted to initial default');
+    assert.deepEqual(c.host.st.elementBoxes.H.boxes, [box0], 'host element boxes re-synced after undo');
+
+    // Redo re-applies the dragged scale and re-syncs host boxes.
+    const redoRes = await post('/ui/api/edits/redo');
+    assert.equal(redoRes.status, 200, redoRes.text);
+    assert.equal(JSON.parse(redoRes.text).method, 'elements.setPlacement');
+    const afterRedo = readInst().placements.H;
+    assert.ok(afterRedo.scale > 1.4 && afterRedo.scale < 1.6, `redo restored ~1.5x scale: ${afterRedo.scale}`);
+    assert.equal(c.host.st.elementBoxes.H.boxes[0].x, 200, 'host element boxes re-synced after redo');
+
+    // Turning off elements flag clears Element Edit Mode on host.
+    assert.equal((await post('/ui/api/flags/set', { id: ELEMENTS_FLAG, on: false })).status, 200);
+    await until(() => c.host.st.elementBoxes.H?.active === false, 'elements off clears preview mode');
   } finally { await c.srv.close(); }
 });
