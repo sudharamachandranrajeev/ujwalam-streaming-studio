@@ -2,6 +2,15 @@
 
 The changes in release 1.0.
 
+## 1.0.18 — 2026-12-08
+
+### Soft game sounds, Remove copies, direct follower counts
+
+- **Softer game sounds:** the kill, multi-kill, streak, death, win and loss sounds are new: soft bells, marimba taps, a light shimmer and warm chords with gentle starts, about 11 dB quieter than before. The default sound volume is now 0.30 (was 0.45). Your own files in `data/sounds/kill-sounds/` still replace them.
+- **Remove copies in Elements:** the Elements panel says how many counters are copies of another and removes them in one click; the newest stays. One `Ctrl+Z` puts them back. Tidy now leaves copies alone.
+- **Direct follower counts:** Twitch, Instagram and Facebook counts are read straight from each platform once you are signed in; Streamer.bot stays the fallback. Kick has no official way to read followers, so Kick still comes from Streamer.bot.
+- **Missing counts show a dash** instead of disappearing.
+
 ## 1.0.17 — 2026-12-08
 
 ### Elements: Tidy, direct counter editing, drag log
