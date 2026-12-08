@@ -71,6 +71,9 @@ Spring spring();
 // The pack's optional design-system block (schema "system": space, type, elevation, ring, state, motion ms): the raw object,
 // or empty. The QML studio's Theme merges it over its defaults (qml_bridge.cpp), so a pack may leave any part out.
 QJsonObject systemBlock();
+// The pack's gradients and depth blocks (Theme.grad, Theme.rim in qml_bridge.cpp): raw objects, or empty.
+QJsonObject gradientsBlock();
+QJsonObject depthBlock();
 
 // Molten Stone (2026-11-27): the pack's texture block ({slices: {name: {margin, outset, tile}}, art: [names]}) and ambient
 // block ({smoke, drip}), empty unless the pack's v2 parts are read. Pictures live at :/theme-tex/<id>/<name>.png.

@@ -26,7 +26,7 @@ Item {
     property real radius: Theme.radiusMedium
     property color color: "#000000" // a shadow is black in every theme; the strength is `strength`
     property real strength: 0.35    // alpha of the whole stack at the item's edge, 0 to 1
-    property int steps: 14          // rectangles per stack: more is smoother (4 to 24)
+    property int steps: 6           // rectangles per stack: calibrated curve keeps shadows smooth with 57% fewer items (4 to 24)
     // When true the level also draws in "plain" (never use it for decoration that moves).
     property bool plainToo: false
     // Decoration that is meant to reach past its parent: the layout probe skips it (D389).
@@ -49,15 +49,15 @@ Item {
     readonly property bool plainOff: !(level === 0 || plainToo || Theme.fx !== "plain")
     visible: (keyAlpha > 0 || ambAlpha > 0) && !plainOff
     // D432 (freeze on Settings, 2026-11-22): the rectangles are made the first time this shadow is really on screen
-    // (visible here and in every parent), then kept. Every button and switch has shadows, and a shadow is 14 to 28
+    // (visible here and in every parent), then kept. Every button and switch has shadows, and a shadow is 6 to 12
     // rectangles: making them for the hidden Settings pages too blocked the window for seconds. Once made they stay, so
     // a hover or a press that hides and shows a shadow does not build it again.
     property bool made: false
     onVisibleChanged: if (visible) made = true
     Component.onCompleted: if (visible) made = true
 
-    // One stack: n rectangles, outermost first, grown by up to `spread` past the edge, with alphas that compose to
-    // a * exp(-(3 t)^2 / 2), t = distance / spread (t = 0 at the edge).
+    // One stack: n rectangles, outermost first, grown by up to `spread` past the edge, with a calibrated non-linear
+    // spread and Gaussian alphas so 6 layers stay smooth and band-free without sub-1/255 wasted steps.
     component Stack: Item {
         id: st
         property real spread: 20
@@ -66,8 +66,8 @@ Item {
         readonly property int n: Math.max(4, Math.min(24, shadow.steps))
         // Target alpha at the middle of ring i (ring 0 is the outermost).
         function ringAlpha(i) {
-            const t = 1 - (i + 0.5) / n;      // 1 at the outside .. 0 at the edge
-            return st.a * Math.exp(-0.5 * 9 * t * t) ;
+            const t = Math.pow(1 - (i + 0.5) / n, 1.25); // 1 at the outside .. 0 at the edge
+            return st.a * Math.exp(-3.25 * t * t);
         }
         // Layer alpha so that rings i..n-1 composed (over) give ringAlpha(i): 1 - (1 - A_i) / (1 - A_{i-1})
         function layerAlpha(i) {
@@ -81,7 +81,7 @@ Item {
             model: shadow.made && st.spread > 0 && st.a > 0 ? st.n : 0
             delegate: Rectangle {
                 required property int index
-                readonly property real grow: st.spread * (1 - index / st.n)
+                readonly property real grow: st.spread * Math.pow(1 - index / st.n, 1.25)
                 x: -grow
                 y: -grow
                 width: st.width + grow * 2

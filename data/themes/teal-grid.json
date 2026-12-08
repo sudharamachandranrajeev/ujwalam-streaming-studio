@@ -6,14 +6,14 @@
   "version": 1,
   "dark": true,
   "colors": {
-    "bg": "#0b252b",
-    "panel": "#0f323a",
-    "field": "#0c2b32",
-    "border": "#21606b",
-    "text": "#e2f5f6",
-    "muted": "#97c3c7",
+    "bg": "#092127",
+    "panel": "#0e2e36",
+    "field": "#0b262d",
+    "border": "#205c68",
+    "text": "#e4f6f7",
+    "muted": "#97c4c8",
     "accent": "#3fdce6",
-    "accentHi": "#8eeff4",
+    "accentHi": "#91f0f5",
     "danger": "#ff8069",
     "ok": "#5fe0a0",
     "onAccent": "#03262b",
@@ -21,13 +21,23 @@
   },
   "gradients": {
     "window": {
-      "from": "#0e2d34",
-      "to": "#081f24",
+      "from": "#0d2b32",
+      "to": "#071d22",
+      "angle": 90
+    },
+    "panel": {
+      "from": "#11353e",
+      "to": "#0b2830",
       "angle": 90
     },
     "accent": {
-      "from": "#5ce6ee",
-      "to": "#2fc9d4",
+      "from": "#60e8f0",
+      "to": "#2ec8d4",
+      "angle": 90
+    },
+    "control": {
+      "from": "#10323b",
+      "to": "#0a2228",
       "angle": 90
     }
   },
@@ -178,6 +188,76 @@
     "easing": "outExpo",
     "hoverLift": 1,
     "pressSink": 1
+  },
+  "system": {
+    "space": {
+      "xs": 4,
+      "s": 8,
+      "m": 12,
+      "l": 16,
+      "xl": 24,
+      "xxl": 32
+    },
+    "type": {
+      "caption": 12,
+      "small": 13,
+      "body": 14,
+      "subtitle": 16,
+      "title": 20,
+      "display": 28,
+      "displayFamily": "Exo 2"
+    },
+    "elevation": {
+      "e0": {
+        "keyBlur": 0,
+        "keyY": 0,
+        "keyAlpha": 0,
+        "ambBlur": 0,
+        "ambAlpha": 0
+      },
+      "e1": {
+        "keyBlur": 6,
+        "keyY": 2,
+        "keyAlpha": 0.3,
+        "ambBlur": 14,
+        "ambAlpha": 0.14
+      },
+      "e2": {
+        "keyBlur": 12,
+        "keyY": 4,
+        "keyAlpha": 0.36,
+        "ambBlur": 24,
+        "ambAlpha": 0.18
+      },
+      "e3": {
+        "keyBlur": 20,
+        "keyY": 8,
+        "keyAlpha": 0.44,
+        "ambBlur": 36,
+        "ambAlpha": 0.22
+      },
+      "e4": {
+        "keyBlur": 30,
+        "keyY": 14,
+        "keyAlpha": 0.52,
+        "ambBlur": 50,
+        "ambAlpha": 0.26
+      }
+    },
+    "ring": {
+      "width": 2,
+      "offset": 2,
+      "alpha": 0.8
+    },
+    "state": {
+      "hover": 0.08,
+      "pressed": 0.15,
+      "disabled": 0.55
+    },
+    "motion": {
+      "enter": 220,
+      "exit": 160
+    }
   },
   "background": {
     "kind": "pattern",

@@ -377,6 +377,142 @@ QVariantMap buildAmbientSrc()
 				out.insert(QLatin1String(k), src);
 	return out;
 }
+
+QColor gradColor(const QJsonValue &v, const QColor &fallback)
+{
+	const QString s = v.toString();
+	if (s.startsWith(QLatin1Char('#'))) {
+		const QColor c(s);
+		if (c.isValid())
+			return c;
+	}
+	return fallback;
+}
+
+QColor resolveDepthColor(const QString &ref, const QColor &fallback)
+{
+	if (ref.isEmpty())
+		return fallback;
+	if (ref.startsWith(QLatin1Char('#'))) {
+		const QColor c(ref);
+		if (c.isValid())
+			return c;
+	}
+	if (ref == QLatin1String("auto"))
+		return theme::color(QStringLiteral("accent"));
+	const QColor tok = theme::color(ref);
+	return tok.isValid() ? tok : fallback;
+}
+
+QVariantMap buildGrad()
+{
+	const QJsonObject g = theme::gradientsBlock();
+	const auto loadPair = [&](const char *key, const QColor &fallback, QColor &topOut, QColor &botOut, bool &hasOut) {
+		const QJsonObject o = g.value(QLatin1String(key)).toObject();
+		topOut = gradColor(o.value(QStringLiteral("from")), fallback);
+		botOut = gradColor(o.value(QStringLiteral("to")), fallback);
+		hasOut = !o.isEmpty() && topOut.isValid() && botOut.isValid() && topOut != botOut;
+		if (!hasOut) {
+			topOut = fallback;
+			botOut = fallback;
+		}
+	};
+	QColor winTop, winBot, panelTop, panelBot, accentTop, accentBot, ctrlTop, ctrlBot;
+	bool hasWindow = false, hasPanel = false, hasAccent = false, hasControl = false;
+	loadPair("window", theme::color(QStringLiteral("bg")), winTop, winBot, hasWindow);
+	loadPair("panel", theme::color(QStringLiteral("panel")), panelTop, panelBot, hasPanel);
+	loadPair("accent", theme::color(QStringLiteral("accent")), accentTop, accentBot, hasAccent);
+	loadPair("control", theme::color(QStringLiteral("field")), ctrlTop, ctrlBot, hasControl);
+	return {{QStringLiteral("winTop"), winTop},       {QStringLiteral("winBot"), winBot},
+		{QStringLiteral("panelTop"), panelTop},   {QStringLiteral("panelBot"), panelBot},
+		{QStringLiteral("accentTop"), accentTop}, {QStringLiteral("accentBot"), accentBot},
+		{QStringLiteral("ctrlTop"), ctrlTop},     {QStringLiteral("ctrlBot"), ctrlBot},
+		{QStringLiteral("hasWindow"), hasWindow}, {QStringLiteral("hasPanel"), hasPanel},
+		{QStringLiteral("hasAccent"), hasAccent}, {QStringLiteral("hasControl"), hasControl}};
+}
+
+QVariantMap buildGradPlain()
+{
+	const QColor bg = theme::color(QStringLiteral("bg"));
+	const QColor panel = theme::color(QStringLiteral("panel"));
+	const QColor accent = theme::color(QStringLiteral("accent"));
+	const QColor field = theme::color(QStringLiteral("field"));
+	return {{QStringLiteral("winTop"), bg},        {QStringLiteral("winBot"), bg},
+		{QStringLiteral("panelTop"), panel},   {QStringLiteral("panelBot"), panel},
+		{QStringLiteral("accentTop"), accent}, {QStringLiteral("accentBot"), accent},
+		{QStringLiteral("ctrlTop"), field},    {QStringLiteral("ctrlBot"), field},
+		{QStringLiteral("hasWindow"), false},  {QStringLiteral("hasPanel"), false},
+		{QStringLiteral("hasAccent"), false},  {QStringLiteral("hasControl"), false}};
+}
+
+QVariantMap buildRim()
+{
+	const bool dark = theme::currentDark();
+	const QColor white(Qt::white);
+	const QColor black(Qt::black);
+	const QColor accent = theme::color(QStringLiteral("accent"));
+	const QColor accentHi = theme::color(QStringLiteral("accentHi"));
+	const QJsonObject depth = theme::depthBlock();
+	const QJsonObject card = depth.value(QStringLiteral("card")).toObject();
+	const QJsonObject pbtn = depth.value(QStringLiteral("primaryButton")).toObject();
+	const QJsonObject cardRim = card.value(QStringLiteral("rim")).toObject();
+	const QJsonObject cardHi = card.value(QStringLiteral("highlight")).toObject();
+	const QJsonObject cardGlow = card.value(QStringLiteral("glow")).toObject();
+	const QJsonObject taskGlow = depth.value(QStringLiteral("taskPanel")).toObject().value(QStringLiteral("glow")).toObject();
+	const QJsonObject toastGlow = depth.value(QStringLiteral("toast")).toObject().value(QStringLiteral("glow")).toObject();
+	const QJsonObject innerGlow = cardRim.value(QStringLiteral("innerGlow")).toObject();
+
+	QColor top = white;
+	double topAlpha = dark ? 0.07 : 0.60;
+	if (!cardRim.isEmpty()) {
+		top = resolveDepthColor(cardRim.value(QStringLiteral("from")).toString(), white);
+		topAlpha = dark ? 0.28 : 0.65;
+	} else if (!cardHi.isEmpty()) {
+		top = resolveDepthColor(cardHi.value(QStringLiteral("color")).toString(), white);
+		const double hiOp = cardHi.value(QStringLiteral("opacity")).toDouble(dark ? 0.10 : 0.75);
+		topAlpha = dark ? std::clamp(hiOp, 0.04, 0.22) : std::clamp(hiOp * 0.85, 0.25, 0.80);
+	} else if (cardGlow.value(QStringLiteral("when")).toString() == QLatin1String("always")) {
+		top = resolveDepthColor(cardGlow.value(QStringLiteral("color")).toString(), accentHi);
+		topAlpha = dark ? 0.22 : 0.45;
+	}
+
+	const bool hasExtrusion = card.contains(QStringLiteral("extrusion")) || pbtn.contains(QStringLiteral("extrusion"));
+	const QColor bot = black;
+	double botAlpha = dark ? (hasExtrusion ? 0.30 : 0.20) : (!cardHi.isEmpty() ? 0.08 : 0.04);
+	if (!card.contains(QStringLiteral("shadow")) && !hasExtrusion && cardRim.isEmpty() && cardHi.isEmpty())
+		botAlpha = 0.0;
+
+	QColor glow = accentHi.isValid() ? accentHi : accent;
+	double glowAlpha = 0.0;
+	if (cardGlow.value(QStringLiteral("when")).toString() == QLatin1String("always")) {
+		glow = resolveDepthColor(cardGlow.value(QStringLiteral("color")).toString(), glow);
+		glowAlpha = std::clamp(cardGlow.value(QStringLiteral("opacity")).toDouble(0.14) * 1.4, 0.12, 0.34);
+	} else if (!innerGlow.isEmpty()) {
+		glow = resolveDepthColor(innerGlow.value(QStringLiteral("color")).toString(), glow);
+		glowAlpha = std::clamp(innerGlow.value(QStringLiteral("opacity")).toDouble(0.25) * 0.65, 0.10, 0.30);
+	} else if (taskGlow.value(QStringLiteral("when")).toString() == QLatin1String("always")) {
+		glow = resolveDepthColor(taskGlow.value(QStringLiteral("color")).toString(), glow);
+		glowAlpha = std::clamp(taskGlow.value(QStringLiteral("opacity")).toDouble(0.16) * 0.70, 0.08, 0.20);
+	} else if (toastGlow.value(QStringLiteral("when")).toString() == QLatin1String("always")) {
+		glow = resolveDepthColor(toastGlow.value(QStringLiteral("color")).toString(), glow);
+		glowAlpha = std::clamp(toastGlow.value(QStringLiteral("opacity")).toDouble(0.18) * 0.65, 0.08, 0.20);
+	}
+
+	return {{QStringLiteral("top"), top},   {QStringLiteral("topAlpha"), topAlpha},
+		{QStringLiteral("bot"), bot},   {QStringLiteral("botAlpha"), botAlpha},
+		{QStringLiteral("glow"), glow}, {QStringLiteral("glowAlpha"), glowAlpha}};
+}
+
+QVariantMap buildRimPlain()
+{
+	const QColor accentHi = theme::color(QStringLiteral("accentHi"));
+	return {{QStringLiteral("top"), QColor(Qt::white)},
+		{QStringLiteral("topAlpha"), 0.0},
+		{QStringLiteral("bot"), QColor(Qt::black)},
+		{QStringLiteral("botAlpha"), 0.0},
+		{QStringLiteral("glow"), accentHi.isValid() ? accentHi : QColor(Qt::white)},
+		{QStringLiteral("glowAlpha"), 0.0}};
+}
 } // namespace
 
 // D471 (HP3): every map is built here, once per theme load (file reads, JSON walks and resource lookups included);
@@ -396,6 +532,10 @@ void QmlTheme::rebuild()
 	tex_ = buildTex();
 	art_ = buildArt();
 	ambientSrc_ = buildAmbientSrc();
+	grad_ = buildGrad();
+	gradPlain_ = buildGradPlain();
+	rim_ = buildRim();
+	rimPlain_ = buildRimPlain();
 	lastFx_ = fx();
 	lastMotion_ = motion();
 	lastPerf_ = theme::performance();
@@ -405,10 +545,10 @@ void QmlTheme::checkCache()
 {
 	Reads &r = reads();
 	r.checks++;
-	const QVariantMap now[] = {buildColors(), buildSpring(), buildElev(), buildMo(), buildTex(), buildArt()};
-	const QVariantMap *had[] = {&colors_, &spring_, &elev_, &mo_, &tex_, &art_};
-	static const char *names[] = {"c", "spring", "elev", "mo", "tex", "art"};
-	for (int i = 0; i < 6; ++i)
+	const QVariantMap now[] = {buildColors(), buildSpring(), buildElev(), buildMo(), buildTex(), buildArt(), buildGrad(), buildRim()};
+	const QVariantMap *had[] = {&colors_, &spring_, &elev_, &mo_, &tex_, &art_, &grad_, &rim_};
+	static const char *names[] = {"c", "spring", "elev", "mo", "tex", "art", "grad", "rim"};
+	for (int i = 0; i < 8; ++i)
 		if (now[i] != *had[i])
 			r.stale.append(theme::currentId() + QLatin1Char(' ') + QLatin1String(names[i]));
 }
@@ -446,6 +586,8 @@ QVariantMap QmlTheme::elev() const { return elev_; }
 QVariantMap QmlTheme::ring() const { return ring_; }
 QVariantMap QmlTheme::st() const { return st_; }
 QVariantMap QmlTheme::mo() const { return mo_; }
+QVariantMap QmlTheme::grad() const { return fx() == QStringLiteral("plain") ? gradPlain_ : grad_; }
+QVariantMap QmlTheme::rim() const { return fx() == QStringLiteral("plain") ? rimPlain_ : rim_; }
 QVariantMap QmlTheme::tex() const { return fx() == QStringLiteral("plain") ? QVariantMap() : tex_; } // plain: flat fills
 QVariantMap QmlTheme::art() const { return art_; }
 

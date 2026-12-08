@@ -20,6 +20,15 @@ ApplicationWindow {
     minimumHeight: 680
     color: Theme.c.bg
     font.family: Theme.family
+    background: Rectangle {
+        color: Theme.c.bg
+        Gradient {
+            id: winGrad
+            GradientStop { position: 0; color: Theme.grad.winTop }
+            GradientStop { position: 1; color: Theme.grad.winBot }
+        }
+        gradient: Theme.fx !== "plain" && Theme.grad.hasWindow ? winGrad : null
+    }
 
     property bool closeConfirmed: false
 
@@ -43,6 +52,12 @@ ApplicationWindow {
         const cols = {}; // what the QML items paint with
         for (const k in Theme.c) cols[k] = String(Theme.c[k]);
         s.themeColors = cols;
+        const grad = {};
+        for (const k in Theme.grad) grad[k] = typeof Theme.grad[k] === "boolean" ? Theme.grad[k] : String(Theme.grad[k]);
+        s.themeGrad = grad;
+        const rim = {};
+        for (const k in Theme.rim) rim[k] = typeof Theme.rim[k] === "number" ? Theme.rim[k] : String(Theme.rim[k]);
+        s.themeRim = rim;
         s.themeDark = Theme.dark;
         s.themeFont = { family: Theme.family, installed: Qt.fontFamilies().indexOf(Theme.family) >= 0 };
         s.palette = cmdPalette.probe();

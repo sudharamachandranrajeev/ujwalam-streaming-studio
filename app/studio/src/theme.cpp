@@ -55,6 +55,16 @@ Data g_cur;
 QString g_effects = QStringLiteral("full");
 bool g_components = false; // the flag theme-components (D336)
 Notifier *g_notifier = nullptr;
+QList<Info> g_availCache;
+QStringList g_availDirs;
+bool g_availCached = false;
+
+void invalidateAvailableCache()
+{
+	g_availCached = false;
+	g_availCache.clear();
+	g_availDirs.clear();
+}
 
 QStringList searchDirs()
 {
@@ -469,6 +479,7 @@ void reloadCurrent()
 		return;
 	g_fileHash = h;
 	g_cur = d;
+	invalidateAvailableCache();
 	qInfo("theme: %s.json changed on disk; applied", qPrintable(g_cur.id));
 	applyAll(*qobject_cast<QApplication *>(QCoreApplication::instance()));
 }
@@ -481,7 +492,11 @@ void startWatch()
 	g_reloadTimer = new QTimer(qApp);
 	g_reloadTimer->setSingleShot(true);
 	QObject::connect(g_reloadTimer, &QTimer::timeout, qApp, []() { reloadCurrent(); });
-	const auto kick = [](const QString &) { g_reloadTries = 0; g_reloadTimer->start(200); }; // a new event: new tries
+	const auto kick = [](const QString &) {
+		invalidateAvailableCache();
+		g_reloadTries = 0;
+		g_reloadTimer->start(200);
+	}; // a new event: new tries
 	QObject::connect(g_watch, &QFileSystemWatcher::fileChanged, qApp, kick);
 	QObject::connect(g_watch, &QFileSystemWatcher::directoryChanged, qApp, kick);
 	for (const QString &dir : searchDirs())
@@ -500,6 +515,7 @@ Notifier *notifier()
 
 void apply(QApplication &app)
 {
+	invalidateAvailableCache();
 	app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 	QString id = qEnvironmentVariable("UJWALAM_THEME");
 	if (id.isEmpty())
@@ -724,10 +740,13 @@ QString fxLevel(const QString &effectsMode, bool onAir)
 
 QList<Info> available()
 {
+	const QStringList dirs = searchDirs();
+	if (g_availCached && g_availDirs == dirs)
+		return g_availCache;
 	QStringList ids;
 	for (const QString &f : QDir(QStringLiteral(":/themes")).entryList({QStringLiteral("*.json")}))
 		ids << f.left(f.size() - 5);
-	for (const QString &dir : searchDirs())
+	for (const QString &dir : dirs)
 		for (const QString &f : QDir(dir).entryList({QStringLiteral("*.json")}))
 			if (!f.endsWith(QStringLiteral(".schema.json")) && !ids.contains(f.left(f.size() - 5)))
 				ids << f.left(f.size() - 5);
@@ -757,7 +776,10 @@ QList<Info> available()
 		i.accent = d.colors.value(QStringLiteral("accent"));
 		out << i;
 	}
-	return out;
+	g_availDirs = dirs;
+	g_availCache = out;
+	g_availCached = true;
+	return g_availCache;
 }
 
 QColor color(const QString &token)
@@ -809,6 +831,16 @@ Spring spring()
 QJsonObject systemBlock()
 {
 	return g_cur.src.value(QStringLiteral("system")).toObject();
+}
+
+QJsonObject gradientsBlock()
+{
+	return g_cur.src.value(QStringLiteral("gradients")).toObject();
+}
+
+QJsonObject depthBlock()
+{
+	return g_cur.src.value(QStringLiteral("depth")).toObject();
 }
 
 // Read with the other v2 parts (the flag theme-components, or componentsAlways).

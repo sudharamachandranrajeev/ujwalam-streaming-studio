@@ -1,0 +1,312 @@
+{
+  "$schema": "./theme.schema.json",
+  "id": "mint-paper",
+  "name": "Mint Paper",
+  "topic": "Soft tactile mint light: warm off-white stone-paper surfaces, soft clay shadows, cool mint-jade accent and dark forest ink.",
+  "version": 1,
+  "dark": false,
+  "colors": {
+    "bg": "#f1f0ec",
+    "panel": "#fafaf7",
+    "field": "#e7e5df",
+    "border": "#cfcbc2",
+    "text": "#16201c",
+    "muted": "#485650",
+    "accent": "#1b7857",
+    "accentHi": "#12573f",
+    "danger": "#b52a24",
+    "ok": "#197852",
+    "onAccent": "#ffffff",
+    "disabled": "#8d948f",
+    "warn": "#8f5700",
+    "info": "#1b7857"
+  },
+  "gradients": {
+    "window": {
+      "from": "#f4f3ef",
+      "to": "#eae8e2",
+      "angle": 90
+    },
+    "panel": {
+      "from": "#fcfcfa",
+      "to": "#f5f4ef",
+      "angle": 90
+    },
+    "accent": {
+      "from": "#1f825f",
+      "to": "#156347",
+      "angle": 90
+    },
+    "control": {
+      "from": "#eeece7",
+      "to": "#e0ded7",
+      "angle": 90
+    }
+  },
+  "typography": {
+    "family": "Inter",
+    "fallbacks": [
+      "Segoe UI"
+    ],
+    "baseSize": 10,
+    "captionSize": 8.5,
+    "titleSize": 16,
+    "headingWeight": 600,
+    "letterSpacing": 0,
+    "captionLetterSpacing": 0.4,
+    "captionCaps": false,
+    "buttonCaps": false,
+    "tabCaps": false,
+    "headingCaps": false,
+    "hinting": "full",
+    "scale": {
+      "h1": 16,
+      "h2": 12,
+      "subtitle": 10.5,
+      "body": 10,
+      "caption": 8.5,
+      "button": 10
+    }
+  },
+  "geometry": {
+    "radius": {
+      "small": 8,
+      "medium": 14,
+      "large": 20
+    },
+    "spacing": {
+      "small": 6,
+      "medium": 10,
+      "large": 16
+    },
+    "borderWidth": 1,
+    "controlHeight": 20,
+    "roundControl": 54,
+    "controlPadding": {
+      "y": 6,
+      "x": 16
+    }
+  },
+  "depth": {
+    "card": {
+      "shadow": {
+        "blur": 20,
+        "offsetX": 4,
+        "offsetY": 6,
+        "color": "#948e82",
+        "opacity": 0.24
+      },
+      "highlight": {
+        "blur": 12,
+        "offsetX": -3,
+        "offsetY": -3,
+        "color": "#ffffff",
+        "opacity": 0.8
+      }
+    },
+    "button": {},
+    "primaryButton": {
+      "shadow": {
+        "blur": 12,
+        "offsetX": 2,
+        "offsetY": 4,
+        "color": "#12573f",
+        "opacity": 0.28
+      },
+      "highlight": {
+        "blur": 8,
+        "offsetX": -2,
+        "offsetY": -2,
+        "color": "#ffffff",
+        "opacity": 0.65
+      }
+    },
+    "roundControl": {
+      "shadow": {
+        "blur": 12,
+        "offsetX": 3,
+        "offsetY": 4,
+        "color": "#948e82",
+        "opacity": 0.28
+      },
+      "highlight": {
+        "blur": 10,
+        "offsetX": -3,
+        "offsetY": -3,
+        "color": "#ffffff",
+        "opacity": 0.78
+      },
+      "extrusion": {
+        "depth": 2,
+        "color": "#c2bdb2",
+        "color2": "#f5f4ef"
+      }
+    },
+    "toast": {
+      "shadow": {
+        "blur": 22,
+        "offsetX": 4,
+        "offsetY": 6,
+        "color": "#948e82",
+        "opacity": 0.28
+      },
+      "highlight": {
+        "blur": 12,
+        "offsetX": -4,
+        "offsetY": -4,
+        "color": "#ffffff",
+        "opacity": 0.75
+      }
+    },
+    "menu": {
+      "shadow": {
+        "blur": 18,
+        "offsetX": 3,
+        "offsetY": 5,
+        "color": "#948e82",
+        "opacity": 0.26
+      },
+      "highlight": {
+        "blur": 10,
+        "offsetX": -3,
+        "offsetY": -3,
+        "color": "#ffffff",
+        "opacity": 0.7
+      }
+    },
+    "taskPanel": {
+      "shadow": {
+        "blur": 22,
+        "offsetX": 4,
+        "offsetY": 6,
+        "color": "#948e82",
+        "opacity": 0.28
+      },
+      "highlight": {
+        "blur": 12,
+        "offsetX": -4,
+        "offsetY": -4,
+        "color": "#ffffff",
+        "opacity": 0.75
+      }
+    }
+  },
+  "motion": {
+    "fastMs": 120,
+    "normalMs": 180,
+    "slowMs": 260,
+    "easing": "outCubic",
+    "hoverLift": 1,
+    "pressSink": 1,
+    "spring": {
+      "stiffness": 300,
+      "damping": 28,
+      "mass": 1
+    },
+    "enterMs": 260,
+    "exitMs": 180,
+    "loopMs": 0
+  },
+  "system": {
+    "space": {
+      "xs": 4,
+      "s": 8,
+      "m": 12,
+      "l": 16,
+      "xl": 24,
+      "xxl": 32
+    },
+    "type": {
+      "caption": 12,
+      "small": 13,
+      "body": 14,
+      "subtitle": 16,
+      "title": 20,
+      "display": 28,
+      "displayFamily": "Inter"
+    },
+    "elevation": {
+      "e0": {
+        "keyBlur": 0,
+        "keyY": 0,
+        "keyAlpha": 0,
+        "ambBlur": 0,
+        "ambAlpha": 0
+      },
+      "e1": {
+        "keyBlur": 8,
+        "keyY": 2,
+        "keyAlpha": 0.1,
+        "ambBlur": 18,
+        "ambAlpha": 0.05
+      },
+      "e2": {
+        "keyBlur": 14,
+        "keyY": 4,
+        "keyAlpha": 0.13,
+        "ambBlur": 28,
+        "ambAlpha": 0.07
+      },
+      "e3": {
+        "keyBlur": 22,
+        "keyY": 8,
+        "keyAlpha": 0.16,
+        "ambBlur": 40,
+        "ambAlpha": 0.09
+      },
+      "e4": {
+        "keyBlur": 32,
+        "keyY": 14,
+        "keyAlpha": 0.2,
+        "ambBlur": 54,
+        "ambAlpha": 0.11
+      }
+    },
+    "ring": {
+      "width": 2,
+      "offset": 2,
+      "alpha": 0.68
+    },
+    "state": {
+      "hover": 0.06,
+      "pressed": 0.12,
+      "disabled": 0.55
+    },
+    "motion": {
+      "enter": 260,
+      "exit": 180
+    }
+  },
+  "background": {
+    "kind": "gradient",
+    "pattern": "dots",
+    "patternColor": "#1b7857",
+    "patternOpacity": 0.035,
+    "patternSpacing": 20
+  },
+  "icons": {
+    "stroke": 1.8
+  },
+  "components": {
+    "button": {
+      "shape": "pill",
+      "style": "soft",
+      "secondary": "tinted",
+      "caps": false
+    },
+    "tabs": "pill",
+    "input": "filled",
+    "focus": "ring",
+    "switch": "labelled",
+    "slider": {
+      "track": "inset",
+      "handle": "round",
+      "valueBubble": true
+    },
+    "sectionHeader": "plain",
+    "card": "raised",
+    "list": "plates",
+    "chip": "pill",
+    "density": "airy"
+  }
+}

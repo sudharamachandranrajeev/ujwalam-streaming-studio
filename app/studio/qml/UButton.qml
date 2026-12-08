@@ -174,12 +174,48 @@ Button {
             radius: b.rad
             readonly property color tintInk: b.kind === "normal" ? Theme.c.text : Theme.c.onAccent
             readonly property color base: !b.enabled ? Theme.c.field : b.fill
+            readonly property bool useGrad: b.look === "" && !b.bare && !btex.on && b.enabled && !b.hovered && !b.down && Theme.fx !== "plain"
+            Gradient {
+                id: accentGrad
+                GradientStop { position: 0; color: Theme.grad.accentTop }
+                GradientStop { position: 1; color: Theme.grad.accentBot }
+            }
+            Gradient {
+                id: ctrlGrad
+                GradientStop { position: 0; color: Theme.grad.ctrlTop }
+                GradientStop { position: 1; color: Theme.grad.ctrlBot }
+            }
+            gradient: !useGrad ? null : b.kind === "primary" && Theme.grad.hasAccent ? accentGrad : b.kind === "normal" && Theme.grad.hasControl ? ctrlGrad : null
             color: b.look !== "" || b.bare ? "transparent"
                  : b.down ? Qt.tint(base, Qt.rgba(tintInk.r, tintInk.g, tintInk.b, Theme.st.pressed))
                  : b.hovered ? Qt.tint(base, Qt.rgba(tintInk.r, tintInk.g, tintInk.b, Theme.st.hover)) : base
             border.width: b.look !== "" || b.bare ? 0 : (b.kind === "normal" ? 1 : 0)
             border.color: b.hovered && b.enabled ? Theme.c.muted : Theme.c.border
             Behavior on color { enabled: Theme.motion; ColorAnimation { duration: b.colorMs } }
+        }
+        Loader {
+            anchors.fill: face
+            active: b.look === "" && !b.bare && !btex.on && b.enabled && !b.down && Theme.fx !== "plain" && (Theme.rim.topAlpha > 0 || Theme.rim.glowAlpha > 0)
+            sourceComponent: Item {
+                Rectangle {
+                    visible: Theme.rim.glowAlpha > 0 && b.kind === "primary"
+                    anchors { fill: parent; margins: 1 }
+                    radius: Math.max(0, b.rad - 1)
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Qt.rgba(Theme.rim.glow.r, Theme.rim.glow.g, Theme.rim.glow.b, Theme.rim.glowAlpha)
+                }
+                Rectangle {
+                    visible: Theme.rim.topAlpha > 0
+                    readonly property real inset: Math.max(2, b.rad * 0.55)
+                    readonly property int edge: b.kind === "normal" ? 1 : 0
+                    x: inset
+                    y: edge
+                    width: Math.max(0, parent.width - inset * 2)
+                    height: 1
+                    color: Qt.rgba(Theme.rim.top.r, Theme.rim.top.g, Theme.rim.top.b, b.kind === "primary" ? Math.min(0.45, Theme.rim.topAlpha + 0.10) : Theme.rim.topAlpha)
+                }
+            }
         }
         UFocusRing { active: b.visualFocus; radius: b.rad }
     }

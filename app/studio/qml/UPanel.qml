@@ -13,8 +13,46 @@ Rectangle {
     radius: Theme.radiusLarge
     border.width: 1
     border.color: Theme.c.border
+    Gradient {
+        id: panelGrad
+        GradientStop { position: 0; color: Theme.grad.panelTop }
+        GradientStop { position: 1; color: Theme.grad.panelBot }
+    }
+    gradient: Theme.fx !== "plain" && Theme.grad.hasPanel ? panelGrad : null
     // A panel rests on the window at elevation 1 (nothing in "plain").
     ShadowLayers { level: 1; radius: p.radius }
+    Loader {
+        anchors.fill: parent
+        active: Theme.fx !== "plain" && (Theme.rim.topAlpha > 0 || Theme.rim.botAlpha > 0 || Theme.rim.glowAlpha > 0)
+        sourceComponent: Item {
+            Rectangle {
+                visible: Theme.rim.glowAlpha > 0
+                anchors { fill: parent; margins: 1 }
+                radius: Math.max(0, p.radius - 1)
+                color: "transparent"
+                border.width: 1
+                border.color: Qt.rgba(Theme.rim.glow.r, Theme.rim.glow.g, Theme.rim.glow.b, Theme.rim.glowAlpha)
+            }
+            Rectangle {
+                visible: Theme.rim.topAlpha > 0
+                readonly property real inset: Math.max(2, p.radius * 0.55)
+                x: inset
+                y: 1
+                width: Math.max(0, parent.width - inset * 2)
+                height: 1
+                color: Qt.rgba(Theme.rim.top.r, Theme.rim.top.g, Theme.rim.top.b, Theme.rim.topAlpha)
+            }
+            Rectangle {
+                visible: Theme.rim.botAlpha > 0
+                readonly property real inset: Math.max(2, p.radius * 0.55)
+                x: inset
+                y: parent.height - 2
+                width: Math.max(0, parent.width - inset * 2)
+                height: 1
+                color: Qt.rgba(Theme.rim.bot.r, Theme.rim.bot.g, Theme.rim.bot.b, Theme.rim.botAlpha)
+            }
+        }
+    }
 
     Item {
         id: head

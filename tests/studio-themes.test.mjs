@@ -26,6 +26,8 @@ test('at least five themes ship, Violet Night is the default look, ids match fil
   for (const id of ['violet-night', 'neon-arcade', 'studio-light', 'tactical', 'retro-wave']) assert.ok(files.includes(`${id}.json`), id);
   // 2026-11-10: four more from the user's reference sheets (described in words in the evidence, no images in the repo)
   for (const id of ['daylight-blue', 'copper-graphite', 'sand-teal', 'teal-grid']) assert.ok(files.includes(`${id}.json`), id);
+  // 2026-12-08: three new reference themes (Tactile Forge, Mint Paper, Aurora Glass)
+  for (const id of ['tactile-forge', 'mint-paper', 'aurora-glass']) assert.ok(files.includes(`${id}.json`), id);
   for (const { file, t } of themes) assert.equal(`${t.id}.json`, file);
   assert.equal(new Set(themes.map(({ t }) => t.name)).size, themes.length, 'names are unique');
 });

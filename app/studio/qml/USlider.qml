@@ -29,6 +29,19 @@ Slider {
         border.color: Theme.c.border
         opacity: s.enabled ? 1 : Theme.st.disabled
         UTexture { id: trackTex; surface: "track" } // Molten Stone (2026-11-27): a cracked stone groove
+        Loader {
+            anchors.fill: parent
+            active: !trackTex.on && Theme.fx !== "plain" && Theme.rim.botAlpha > 0
+            sourceComponent: Item {
+                Rectangle {
+                    x: 2
+                    y: 1
+                    width: Math.max(0, parent.width - 4)
+                    height: 1
+                    color: Qt.rgba(Theme.rim.bot.r, Theme.rim.bot.g, Theme.rim.bot.b, Theme.rim.botAlpha * 0.7)
+                }
+            }
+        }
         Item { // the molten fill (Molten Stone), from the left to the handle; the flat fill below elsewhere
             visible: s.meter <= 0 && fillTex.on
             width: s.visualPosition * (parent.width - 16) + 8
@@ -41,6 +54,13 @@ Slider {
             height: parent.height
             radius: 3
             color: Theme.c.accent
+            Gradient {
+                id: sliderFillGrad
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Theme.grad.accentTop }
+                GradientStop { position: 1; color: Theme.grad.accentBot }
+            }
+            gradient: Theme.fx !== "plain" && Theme.grad.hasAccent ? sliderFillGrad : null
         }
         Rectangle { // level
             width: Math.max(0, Math.min(1, s.meter)) * parent.width
@@ -80,6 +100,19 @@ Slider {
             color: s.pressed ? Theme.c.accentHi : Theme.c.accent
             border.width: 2
             border.color: Theme.c.panel
+            Loader {
+                anchors.fill: parent
+                active: Theme.fx !== "plain" && Theme.rim.topAlpha > 0
+                sourceComponent: Item {
+                    Rectangle {
+                        x: 5
+                        y: 2
+                        width: Math.max(0, parent.width - 10)
+                        height: 1
+                        color: Qt.rgba(Theme.rim.top.r, Theme.rim.top.g, Theme.rim.top.b, Math.min(0.45, Theme.rim.topAlpha + 0.12))
+                    }
+                }
+            }
             scale: s.pressed && Theme.motion ? 0.92 : 1
             Behavior on scale { enabled: Theme.motion; NumberAnimation { duration: Theme.mo.fast; easing.type: Easing.OutCubic } }
         }

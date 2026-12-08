@@ -6,38 +6,38 @@
   "version": 1,
   "dark": false,
   "colors": {
-    "bg": "#ebe3d7",
-    "panel": "#f2ebe1",
-    "field": "#e4dacb",
-    "border": "#d3c6b3",
-    "text": "#1e2a2a",
-    "muted": "#55524b",
+    "bg": "#eae2d5",
+    "panel": "#f4ede3",
+    "field": "#e2d7c7",
+    "border": "#cfc1ad",
+    "text": "#1d2929",
+    "muted": "#524f48",
     "accent": "#0f5257",
     "accentHi": "#0b4044",
     "danger": "#a8261d",
     "ok": "#25693f",
     "onAccent": "#ffffff",
-    "disabled": "#a0978a"
+    "disabled": "#9e9487"
   },
   "gradients": {
     "window": {
-      "from": "#eee7dc",
-      "to": "#e6ddd0",
+      "from": "#efe8dd",
+      "to": "#e4dacb",
       "angle": 90
     },
     "accent": {
-      "from": "#14646a",
-      "to": "#0d4a4e",
+      "from": "#14666c",
+      "to": "#0c484c",
       "angle": 90
     },
     "panel": {
-      "from": "#f5efe6",
-      "to": "#ece4d8",
+      "from": "#f7f1e8",
+      "to": "#ede5d9",
       "angle": 90
     },
     "control": {
-      "from": "#f4eee5",
-      "to": "#e2d8c9",
+      "from": "#f3ece3",
+      "to": "#e0d5c5",
       "angle": 90
     }
   },
@@ -226,6 +226,76 @@
     "easing": "inOutCubic",
     "hoverLift": 1,
     "pressSink": 2
+  },
+  "system": {
+    "space": {
+      "xs": 4,
+      "s": 8,
+      "m": 12,
+      "l": 16,
+      "xl": 24,
+      "xxl": 32
+    },
+    "type": {
+      "caption": 12,
+      "small": 13,
+      "body": 14,
+      "subtitle": 16,
+      "title": 20,
+      "display": 28,
+      "displayFamily": "Inter"
+    },
+    "elevation": {
+      "e0": {
+        "keyBlur": 0,
+        "keyY": 0,
+        "keyAlpha": 0,
+        "ambBlur": 0,
+        "ambAlpha": 0
+      },
+      "e1": {
+        "keyBlur": 8,
+        "keyY": 2,
+        "keyAlpha": 0.11,
+        "ambBlur": 18,
+        "ambAlpha": 0.05
+      },
+      "e2": {
+        "keyBlur": 14,
+        "keyY": 4,
+        "keyAlpha": 0.14,
+        "ambBlur": 28,
+        "ambAlpha": 0.07
+      },
+      "e3": {
+        "keyBlur": 22,
+        "keyY": 8,
+        "keyAlpha": 0.17,
+        "ambBlur": 40,
+        "ambAlpha": 0.09
+      },
+      "e4": {
+        "keyBlur": 32,
+        "keyY": 14,
+        "keyAlpha": 0.21,
+        "ambBlur": 54,
+        "ambAlpha": 0.11
+      }
+    },
+    "ring": {
+      "width": 2,
+      "offset": 2,
+      "alpha": 0.68
+    },
+    "state": {
+      "hover": 0.06,
+      "pressed": 0.12,
+      "disabled": 0.55
+    },
+    "motion": {
+      "enter": 260,
+      "exit": 180
+    }
   },
   "background": {
     "kind": "gradient",

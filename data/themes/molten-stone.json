@@ -94,7 +94,8 @@
     "space": { "xs": 4, "s": 6, "m": 10, "l": 16, "xl": 24, "xxl": 32 },
     "type": { "caption": 12, "small": 13, "body": 14, "subtitle": 16, "title": 20, "display": 28, "displayFamily": "Barlow" },
     "elevation": {
-      "e1": { "keyBlur": 6, "keyY": 2, "keyAlpha": 0.30, "ambBlur": 12, "ambAlpha": 0.12 },
+      "e0": { "keyBlur": 0, "keyY": 0, "keyAlpha": 0, "ambBlur": 0, "ambAlpha": 0 },
+      "e1": { "keyBlur": 6, "keyY": 2, "keyAlpha": 0.30, "ambBlur": 14, "ambAlpha": 0.14 },
       "e2": { "keyBlur": 10, "keyY": 4, "keyAlpha": 0.36, "ambBlur": 22, "ambAlpha": 0.16 },
       "e3": { "keyBlur": 18, "keyY": 8, "keyAlpha": 0.42, "ambBlur": 34, "ambAlpha": 0.2 },
       "e4": { "keyBlur": 28, "keyY": 14, "keyAlpha": 0.5, "ambBlur": 50, "ambAlpha": 0.24 }

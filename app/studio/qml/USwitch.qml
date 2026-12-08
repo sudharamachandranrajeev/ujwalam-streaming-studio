@@ -24,10 +24,31 @@ Switch {
         implicitHeight: 26
         radius: 13
         color: s.checked ? Theme.c.accent : Theme.c.field
+        Gradient {
+            id: switchAccentGrad
+            GradientStop { position: 0; color: Theme.grad.accentTop }
+            GradientStop { position: 1; color: Theme.grad.accentBot }
+        }
+        gradient: s.checked && Theme.fx !== "plain" && Theme.grad.hasAccent ? switchAccentGrad : null
         border.width: s.checked ? 0 : 1
         border.color: s.hovered ? Theme.c.muted : Theme.c.border
         opacity: s.enabled ? 1 : Theme.st.disabled
         Behavior on color { enabled: Theme.motion; ColorAnimation { duration: Theme.mo.normal } }
+        Loader {
+            anchors.fill: parent
+            active: Theme.fx !== "plain" && (Theme.rim.topAlpha > 0 || Theme.rim.botAlpha > 0)
+            sourceComponent: Item {
+                Rectangle {
+                    x: 8
+                    y: s.checked ? 0 : 1
+                    width: Math.max(0, parent.width - 16)
+                    height: 1
+                    color: s.checked
+                         ? Qt.rgba(Theme.rim.top.r, Theme.rim.top.g, Theme.rim.top.b, Math.min(0.4, Theme.rim.topAlpha + 0.08))
+                         : Qt.rgba(Theme.rim.bot.r, Theme.rim.bot.g, Theme.rim.bot.b, Theme.rim.botAlpha * 0.65)
+                }
+            }
+        }
         UFocusRing { active: s.visualFocus; radius: 13 }
         Text {
             anchors { verticalCenter: parent.verticalCenter; left: s.checked ? parent.left : undefined; right: s.checked ? undefined : parent.right; leftMargin: 8; rightMargin: 7 }
@@ -55,6 +76,19 @@ Switch {
             x: s.checked ? parent.width - width - 3 : 3
             color: s.checked ? Theme.c.onAccent : Theme.c.muted
             ShadowLayers { level: 1; radius: 10 }
+            Loader {
+                anchors.fill: parent
+                active: Theme.fx !== "plain" && Theme.rim.topAlpha > 0 && !s.checked
+                sourceComponent: Item {
+                    Rectangle {
+                        x: 5
+                        y: 1
+                        width: Math.max(0, parent.width - 10)
+                        height: 1
+                        color: Qt.rgba(Theme.rim.top.r, Theme.rim.top.g, Theme.rim.top.b, Math.min(0.45, Theme.rim.topAlpha + 0.12))
+                    }
+                }
+            }
             Behavior on x { enabled: Theme.motion; NumberAnimation { duration: Theme.mo.normal; easing.type: Easing.OutCubic } }
         }
     }

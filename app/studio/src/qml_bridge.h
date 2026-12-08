@@ -104,6 +104,9 @@ class QmlTheme : public QObject {
 	Q_PROPERTY(QVariantMap ring READ ring NOTIFY changed)
 	Q_PROPERTY(QVariantMap st READ st NOTIFY changed)
 	Q_PROPERTY(QVariantMap mo READ mo NOTIFY changed)
+	// Modern GPU-free surface gradients & 1 px rim highlights (cached in rebuild(), flat/zeroed in plain fx).
+	Q_PROPERTY(QVariantMap grad READ grad NOTIFY fxChanged)
+	Q_PROPERTY(QVariantMap rim READ rim NOTIFY fxChanged)
 	// Molten Stone (2026-11-27): painted surfaces. tex = {surface: {src, m, o, tile}} for each 9-slice picture the pack ships
 	// (empty in plain fx: on air and High performance draw flat fills); art = {name: src} for its still pictures (every fx);
 	// ambient = {smoke, drip: src} only in full fx with animations on, never on air. Notifies on fxChanged (a theme switch too).
@@ -134,6 +137,8 @@ public:
 	QVariantMap ring() const;
 	QVariantMap st() const;
 	QVariantMap mo() const;
+	QVariantMap grad() const;
+	QVariantMap rim() const;
 	QVariantMap tex() const;
 	QVariantMap art() const;
 	QVariantMap ambient() const;
@@ -174,7 +179,7 @@ private:
 	QString lastFx_;
 	bool lastMotion_ = true;
 	bool lastPerf_ = false;
-	QVariantMap colors_, sp_, ty_, elev_, ring_, st_, mo_, spring_, tex_, art_, ambientSrc_;
+	QVariantMap colors_, sp_, ty_, elev_, ring_, st_, mo_, spring_, tex_, art_, ambientSrc_, grad_, gradPlain_, rim_, rimPlain_;
 };
 
 // D471 (HP6): how often QML read the big token maps (Theme.c, sp, ty, family): a binding re-evaluation count for the probe.

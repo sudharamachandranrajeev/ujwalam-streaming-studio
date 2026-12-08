@@ -6,14 +6,14 @@
   "version": 1,
   "dark": false,
   "colors": {
-    "bg": "#eef0f5",
+    "bg": "#ebedf4",
     "panel": "#ffffff",
-    "field": "#f2f4f8",
-    "border": "#d4d9e3",
+    "field": "#f1f3f9",
+    "border": "#cfd5e2",
     "text": "#141824",
     "muted": "#4b5368",
-    "accent": "#5a3fe0",
-    "accentHi": "#4429c4",
+    "accent": "#583de0",
+    "accentHi": "#4227c2",
     "danger": "#bf2230",
     "ok": "#12713a",
     "onAccent": "#ffffff",
@@ -21,13 +21,23 @@
   },
   "gradients": {
     "window": {
-      "from": "#f5f7fb",
-      "to": "#e8ebf2",
+      "from": "#f3f5fb",
+      "to": "#e5e9f2",
+      "angle": 90
+    },
+    "panel": {
+      "from": "#ffffff",
+      "to": "#f7f8fc",
       "angle": 90
     },
     "accent": {
-      "from": "#5a3fe0",
-      "to": "#5a3fe0",
+      "from": "#6348eb",
+      "to": "#4d32d4",
+      "angle": 90
+    },
+    "control": {
+      "from": "#f8f9fc",
+      "to": "#eaedf5",
       "angle": 90
     }
   },
@@ -206,7 +216,7 @@
     "ring": {
       "width": 2,
       "offset": 2,
-      "alpha": 0.6
+      "alpha": 0.68
     },
     "state": {
       "hover": 0.06,
