@@ -2,6 +2,13 @@
 
 The changes in release 1.0.
 
+## 1.0.12 — 2026-12-08
+
+### Direct Element drag/resize & instant Ctrl+Z Undo
+
+- **Move and resize individual Elements directly in the preview:** Selecting `Elements H` or `Elements V` in `Layers` (or picking an element in the `Elements` panel) switches that preview into **Element Edit Mode** with native selection boxes and corner resize handles for every element on that canvas. Dragging moves the element, dragging a corner scales it, and clicks **never** pass through to grab Game Capture or any other layer underneath.
+- **Instant `Ctrl+Z` / `Ctrl+Y` Undo everywhere:** Undo now flushes pending preview drags immediately before undoing (no 2-second wait), refreshes the Undo (`↶`) button right after every preview drag, works application-wide across panels (`Qt.ApplicationShortcut`) and immediately after clicking the preview (focus handoff fixed), and supports undoing and redoing both layer moves and element moves/resizes.
+
 ## 1.0.11 — 2026-12-07
 
 ### Elements reliability & placement

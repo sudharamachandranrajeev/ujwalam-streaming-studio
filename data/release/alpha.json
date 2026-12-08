@@ -3,7 +3,7 @@
   "product": "ujwalam",
   "base": "0.1.0",
   "channel": "alpha",
-  "current": 68,
+  "current": 69,
   "nodeMin": "22.13.0",
   "obsRuntime": {
     "version": "32.1.2",
@@ -12,6 +12,7 @@
     "note": "The vendored runtime folder is named for 32.1.2 and the host build links against the obs-studio checkout at that tag; the runtime binaries were not rebuilt from source here."
   },
   "builds": [
+    { "n": 69, "date": "2026-12-08", "version": "1.0.12", "changelog": "CHANGELOG-1.0.md", "title": "Direct preview drag/resize for Elements and instant Ctrl+Z Undo everywhere" },
     { "n": 68, "date": "2026-12-07", "version": "1.0.11", "changelog": "CHANGELOG-1.0.md", "title": "Elements reliability and placement controls, native preview move/resize rework, layer lock" },
     { "n": 67, "date": "2026-12-07", "version": "1.0.10", "changelog": "CHANGELOG-1.0.md", "title": "Chat Spotlight with 6 gaming-inspired styles, one-click pin, YouTube Channels toggle fix" },
     { "n": 66, "date": "2026-12-06", "version": "1.0.9", "changelog": "CHANGELOG-1.0.md", "title": "Storage optimiser, one speed control, job safety, live game effects, mascots, kill sounds" },
