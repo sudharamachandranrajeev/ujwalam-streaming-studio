@@ -147,43 +147,18 @@ test('studioQmlFiles: the listed QML folders, subfolders only where asked, no de
   assert.deepEqual(allowProblems(files), [], 'every file it picks may ship');
 });
 
-test('release info and changelog excerpt for the current build (1.0.20), 1.0.19, 1.0.18, 1.0.17, 1.0.16, 1.0.15, 1.0.14, 1.0.13, 1.0.12, 1.0.11, 1.0.10, 1.0.9, 1.0.8, 1.0.7, 1.0.6, 1.0.5, 1.0.4, 1.0.3, 1.0.2, 1.0.1, 1.0.0, the last alpha and alpha.1; node version check', () => {
+test('release info and changelog excerpt for the current build (1.0.21), every 1.0.x before it, the last alpha and alpha.1; node version check', () => {
   const cur = JSON.parse(readFileSync(path.join(REPO, 'data', 'release', 'alpha.json'), 'utf8')).current;
   const r = releaseInfo(REPO);
-  // 1.0 plan Phase 7: the current build is a release (1.0.20, build 77; Instagram rows in plain words + Remove);
-  // 1.0.19 (76, BR kills from the game's kill counter, D510);
-  // 1.0.18 (75, soft game sounds), 1.0.17 (74, Elements Tidy), 1.0.16 (73, per-platform Counter Add customiser + clean
-  // off-air look + Remove all + immediate counter poll) with its own changelog; 1.0.15 (72, single-element outline),
-  // 1.0.14 (71, theme revamp + 3 new themes), 1.0.13 (70, Elements live data + all-layers fixes + custom save folders),
-  // 1.0.12 (69, Element preview drag + Ctrl+Z), 1.0.11 (68, Elements reliability + preview rework), 1.0.10 (67, Chat
-  // Spotlight D507 + USwitch fix), 1.0.9 (66, D497-D506), 1.0.8 (65, D489-D496), 1.0.7 (64, D486-D488), 1.0.6 (63, D485),
-  // 1.0.5 (62, D483), 1.0.4 (61, D481), 1.0.3 (60), 1.0.2 (59), 1.0.1 (58) and 1.0.0 (57) are in the same changelog file;
-  // older entries stay alphas (last: 56).
-  assert.equal(r.version, '1.0.20');
+  // 1.0 plan Phase 7: the current build is a release (1.0.21, build 78; delay to viewers + Go live event changes + NVENC
+  // self-heal); 1.0.20 (77, Instagram rows in plain words + Remove); 1.0.19 (76, BR kills from the game's kill counter,
+  // D510); 1.0.18 (75) back to 1.0.0 (57) are in the same changelog file, one build each; older entries stay alphas (last: 56).
+  assert.equal(r.version, '1.0.21');
   assert.equal(r.changelog, 'CHANGELOG-1.0.md');
   const log10 = readFileSync(path.join(REPO, 'data', 'release', 'CHANGELOG-1.0.md'), 'utf8');
-  assert.match(changelogExcerpt(log10, r.version), /^# Ujwalam 1\.0\.20\n/);
-  assert.equal(releaseInfo(REPO, cur - 1).version, '1.0.19');
-  assert.doesNotMatch(changelogExcerpt(log10, r.version), /## 1\.0\.19/, 'the 1.0.20 excerpt ends before the 1.0.19 section');
-  assert.equal(releaseInfo(REPO, cur - 2).version, '1.0.18');
-  assert.equal(releaseInfo(REPO, cur - 3).version, '1.0.17');
-  assert.equal(releaseInfo(REPO, cur - 4).version, '1.0.16');
-  assert.equal(releaseInfo(REPO, cur - 5).version, '1.0.15');
-  assert.equal(releaseInfo(REPO, cur - 6).version, '1.0.14');
-  assert.equal(releaseInfo(REPO, cur - 7).version, '1.0.13');
-  assert.equal(releaseInfo(REPO, cur - 8).version, '1.0.12');
-  assert.equal(releaseInfo(REPO, cur - 9).version, '1.0.11');
-  assert.equal(releaseInfo(REPO, cur - 10).version, '1.0.10');
-  assert.equal(releaseInfo(REPO, cur - 11).version, '1.0.9');
-  assert.equal(releaseInfo(REPO, cur - 12).version, '1.0.8');
-  assert.equal(releaseInfo(REPO, cur - 13).version, '1.0.7');
-  assert.equal(releaseInfo(REPO, cur - 14).version, '1.0.6');
-  assert.equal(releaseInfo(REPO, cur - 15).version, '1.0.5');
-  assert.equal(releaseInfo(REPO, cur - 16).version, '1.0.4');
-  assert.equal(releaseInfo(REPO, cur - 17).version, '1.0.3');
-  assert.equal(releaseInfo(REPO, cur - 18).version, '1.0.2');
-  assert.equal(releaseInfo(REPO, cur - 19).version, '1.0.1');
-  assert.equal(releaseInfo(REPO, cur - 20).version, '1.0.0');
+  assert.match(changelogExcerpt(log10, r.version), /^# Ujwalam 1\.0\.21\n/);
+  assert.doesNotMatch(changelogExcerpt(log10, r.version), /## 1\.0\.20/, 'the 1.0.21 excerpt ends before the 1.0.20 section');
+  for (let k = 1; k <= 21; k++) assert.equal(releaseInfo(REPO, cur - k).version, `1.0.${21 - k}`);
   assert.match(changelogExcerpt(log10, '1.0.0'), /^# Ujwalam 1\.0\.0\n/);
   assert.doesNotMatch(changelogExcerpt(log10, r.version), /## 1\.0\.0/, 'no 1.0.0 section in the current excerpt');
   const lastAlpha = 56;

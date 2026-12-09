@@ -2,6 +2,13 @@
 
 The changes in release 1.0.
 
+## 1.0.21 — 2026-12-09
+
+### Faster streams, and the Go live window changes the YouTube event
+
+- **Delay to viewers:** Settings > Stream has "Stream latency (delay to viewers)": Ultra-low (most viewers under 5 s, up to 1080p), Low (under 10 s, not 4K) or Normal. A size YouTube does not allow for a mode gets the next one up, and Go live says so. Ultra-low also sets the video encoder to its low-latency mode with no B-frames, so each frame leaves at once. Twitch and Kick set their delay on their own websites.
+- **Change the event at Go live:** the Go live window now has "Delay to viewers" for every way of going live, and a new title, description and privacy for your own event, a copied past stream or "like the last one". An empty box keeps what the event has.
+- **No more silent processor encoding:** when the NVIDIA encoder did not start with the video engine, Ujwalam restarts the engine once at start, and the Go live check fails instead of streaming on the processor (which froze the picture and could crash the studio).
 ## 1.0.20 — 2026-12-08
 
 ### Scheduled posts: plain words and Remove for Instagram
