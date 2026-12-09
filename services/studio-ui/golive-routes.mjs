@@ -29,7 +29,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_AI_URL, localAiUrl } from '../common/local-ai.mjs';
 import { ERROR_TEXT } from '../platform-connect/index.mjs';
-import { ID_RE, MODES, cleanDescription, cleanFields, cleanTags, cleanTitle, readAutoEvent, readChoices, readMode, writeChoices } from '../platform-connect/youtube-events.mjs';
+import { ID_RE, MODES, cleanDescription, cleanEdit, cleanFields, cleanTags, cleanTitle, readAutoEvent, readChoices, readMode, writeChoices } from '../platform-connect/youtube-events.mjs';
 import { readThumbnailFile } from '../platform-connect/youtube-control.mjs';
 import { OUTPUT_IDS } from './youtube-quality.mjs';
 
@@ -58,7 +58,8 @@ const TEXT = {
   'need-event': 'Pick one of your events for each YouTube output.',
   'need-template': 'Pick a past stream for each YouTube output.',
   'need-fields': 'Give each YouTube output a title (1 to 100 characters, without < or >).',
-  'bad-fields': 'One of the details is not valid: the title is 1 to 100 characters, the description at most 5000, and neither may contain < or >.',
+  'bad-edit': 'One of the changes is not valid: the title is 1 to 100 characters, the description at most 5000, and neither may contain < or >.',
+  'bad-fields':'One of the details is not valid: the title is 1 to 100 characters, the description at most 5000, and neither may contain < or >.',
   'same-event': 'One YouTube event can go live on one output only. Pick a different event for YouTube landscape and YouTube portrait.',
   'setup-unreadable': 'The stream settings file could not be read, so the quality was not changed.',
   'youtube-output-missing': 'Settings > Stream has no YouTube output for this; add it there first.',
@@ -225,7 +226,7 @@ export function createGoLiveRoutes(deps) {
     if (isIn) {
       try { yt = await youtubePart(list, url.searchParams.get('refresh') === '1'); } catch (e) { return failYt(res, e); }
     }
-    return json(res, 200, { signedIn: isIn, outputs, existing: yt.existing, past: yt.past, last: yt.last, choice: isIn ? offerable(savedChoice(), yt.existing) : savedChoice(), setupInUse: inUse, autoEvent: readAutoEvent(dataDir) });
+    return json(res, 200, { signedIn: isIn, outputs, existing: yt.existing, past: yt.past, last: yt.last, choice: isIn ? offerable(savedChoice(), yt.existing) : savedChoice(), setupInUse: inUse, autoEvent: readAutoEvent(dataDir), latencyDefault: ['ultraLow', 'low', 'normal'].includes(setup?.video?.latency) ? setup.video.latency : 'normal' });
   }
 
   async function prepare(res, body) {
@@ -239,7 +240,10 @@ export function createGoLiveRoutes(deps) {
       const o = list.find((x) => x.id === name);
       if (!OUTPUT_RE.test(name) || !o) return fail(res, 404, 'unknown-output');
       const w = body.outputs[name];
-      if (!only(w, ['size', 'broadcastId', 'templateId', 'fields'])) return fail(res, 400, 'bad-params');
+      if (!only(w, ['size', 'broadcastId', 'templateId', 'fields', 'edit'])) return fail(res, 400, 'bad-params');
+      // The window's changes for this go-live (2026-12-09): {} or absent = none; a bad value is refused, never dropped.
+      const edit = w.edit === undefined ? null : cleanEdit(w.edit);
+      if (w.edit !== undefined && !edit && !(isPlain(w.edit) && !Object.keys(w.edit).length)) return fail(res, 400, 'bad-edit');
       if (w.size !== undefined && !(typeof w.size === 'string' && q.sizeOf(o.logical, w.size))) return fail(res, 400, 'bad-size');
       for (const k of ['broadcastId', 'templateId']) if (w[k] !== undefined && !(typeof w[k] === 'string' && ID_RE.test(w[k]))) return fail(res, 400, 'bad-params');
       let fields;
@@ -258,7 +262,7 @@ export function createGoLiveRoutes(deps) {
       }
       if (body.mode === 'copy' && !w.templateId) return fail(res, 400, 'need-template');
       if (body.mode === 'new' && !fields) return fail(res, 400, 'need-fields');
-      picked.push({ o, w, fields });
+      picked.push({ o, w, fields, edit });
     }
     if (body.mode === 'existing' && new Set(picked.map((p) => p.w.broadcastId)).size !== picked.length) return fail(res, 400, 'same-event');
 
@@ -297,6 +301,7 @@ export function createGoLiveRoutes(deps) {
         Object.assign(next, { templateId: p.w.templateId, templateTitle: titleOf(p.w.templateId), title: null });
       }
       if (p.fields) next.fields = p.fields;
+      if (p.w.edit !== undefined) { if (p.edit) next.edit = p.edit; else delete next.edit; }
       choices[p.o.id] = next;
     }
     writeChoices(dataDir, choices, { mode: body.mode, autoEvent: true });

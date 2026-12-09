@@ -4,7 +4,7 @@
 // in for YouTube: nothing reaches a real platform. Keys are made-up mock values.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { createYoutubeEvents } from '../services/platform-connect/youtube-events.mjs';
+import { cleanEdit, createYoutubeEvents } from '../services/platform-connect/youtube-events.mjs';
 import { LATENCY_MODES, readOptions, shapeProblems, toPlan, youtubeLatencyOf } from '../services/studio-ui/stream-setup.mjs';
 import { loadPlatforms } from '../services/outputs/validate.mjs';
 import path from 'node:path';
@@ -113,5 +113,38 @@ describe('latencyPreference on YouTube events', () => {
     const r2 = await evFor(live).bindExisting({ broadcastId: 'mine0001', keyRef: 'Ujwalam/stream/youtube-h', latency: 'ultraLow' });
     assert.equal(put(live), null, 'YouTube refuses a change once live');
     assert.ok(r2.warnings.some((w) => /keeps its Normal latency/.test(w)));
+  });
+});
+
+describe('Go live window changes (title, description, privacy, latency)', () => {
+  test('cleanEdit: strict; empty = null; bad value or unknown key = null', () => {
+    assert.deepEqual(cleanEdit({ title: '  Ranked  ', privacy: 'unlisted', latency: 'low', description: '' }), { title: 'Ranked', privacy: 'unlisted', latency: 'low', description: '' });
+    assert.equal(cleanEdit({}), null);
+    for (const bad of [{ title: 'a<b' }, { title: 'x'.repeat(101) }, { privacy: 'secret' }, { latency: 'instant' }, { tags: ['x'] }, [], null]) assert.equal(cleanEdit(bad), null);
+  });
+
+  test('existing event: one update of snippet and status with the new values; unchanged values send nothing', async () => {
+    const ev = { id: 'mine0001', snippet: { title: 'Mine', description: 'Old', scheduledStartTime: '2026-12-09T18:00:00Z' }, status: { lifeCycleStatus: 'ready', privacyStatus: 'private', selfDeclaredMadeForKids: false }, contentDetails: { enableAutoStart: true, boundStreamId: 'streamH1' } };
+    const yt = fakeYoutube({ existing: ev });
+    const r = await evFor(yt).bindExisting({ broadcastId: 'mine0001', keyRef: 'Ujwalam/stream/youtube-h', title: 'Tonight', privacy: 'public' });
+    const puts = yt.calls.filter((c) => c.method === 'PUT');
+    assert.equal(puts.length, 1);
+    assert.ok(puts[0].url.endsWith('part=snippet,status'));
+    assert.deepEqual(puts[0].json, { id: 'mine0001', snippet: { title: 'Tonight', description: 'Old', scheduledStartTime: '2026-12-09T18:00:00.000Z' }, status: { privacyStatus: 'public', selfDeclaredMadeForKids: false } });
+    assert.equal(r.title, 'Tonight');
+
+    const same = fakeYoutube({ existing: ev });
+    await evFor(same).bindExisting({ broadcastId: 'mine0001', keyRef: 'Ujwalam/stream/youtube-h', title: 'Mine', privacy: 'private' });
+    assert.equal(same.calls.filter((c) => c.method === 'PUT').length, 0);
+    await assert.rejects(evFor(fakeYoutube({ existing: ev })).bindExisting({ broadcastId: 'mine0001', keyRef: 'Ujwalam/stream/youtube-h', privacy: 'secret' }), { code: 'youtube-bad-choice' });
+  });
+
+  test('copied event: the window\'s title and privacy replace the template\'s', async () => {
+    const template = { id: 'tplH0001', snippet: { title: 'Ranked', description: 'Tpl' }, status: { privacyStatus: 'unlisted', lifeCycleStatus: 'complete' }, contentDetails: {} };
+    const yt = fakeYoutube({ template });
+    await evFor(yt).createEvent({ templateId: 'tplH0001', keyRef: 'Ujwalam/stream/youtube-h', title: 'Tonight', privacy: 'public', description: 'New' });
+    assert.equal(inserted(yt).snippet.title, 'Tonight');
+    assert.equal(inserted(yt).snippet.description, 'New');
+    assert.equal(inserted(yt).status.privacyStatus, 'public');
   });
 });

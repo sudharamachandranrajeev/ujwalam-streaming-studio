@@ -154,7 +154,8 @@ describe('options', () => {
     const r = await c.call('GET', OPT, null);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const b = r.body;
-    assert.deepEqual(Object.keys(b).sort(), ['autoEvent', 'choice', 'existing', 'last', 'outputs', 'past', 'setupInUse', 'signedIn']);
+    assert.deepEqual(Object.keys(b).sort(), ['autoEvent', 'choice', 'existing', 'last', 'latencyDefault', 'outputs', 'past', 'setupInUse', 'signedIn']);
+    assert.equal(b.latencyDefault, 'normal', 'no Stream latency setting: Normal');
     assert.equal(b.signedIn, true);
     assert.equal(b.setupInUse, true);
     assert.equal(b.choice, null);

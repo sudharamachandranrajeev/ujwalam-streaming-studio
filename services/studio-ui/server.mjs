@@ -2866,17 +2866,20 @@ export function createStudioServer(opts) {
             // mode, stepped up per output where YouTube does not allow it at that size (1440p, 4K).
             let chosenLatency;
             try { chosenLatency = readSetup(opts.dataDir).setup?.video?.latency; } catch { chosenLatency = undefined; }
-            const latencyOf = (o) => (chosenLatency ? youtubeLatencyOf(chosenLatency, Number.parseInt(o.quality, 10)) : null);
+            // The Go live window's changes (2026-12-09, choice.edit): its latency wins over Settings > Stream; its title,
+            // description and privacy win over the event's / template's, in every go-live type ("new" has its own fields).
+            const latencyOf = (o, want) => (want ? youtubeLatencyOf(want, Number.parseInt(o.quality, 10)) : null);
             const one = async (o) => {
-              const c = choices[o.id];
-              const lat = latencyOf(o);
+              const c = choices[o.id] ?? {}; // mode "last" needs no saved choice
+              const ed = c.edit ?? {};
+              const lat = latencyOf(o, ed.latency ?? chosenLatency);
               const latency = lat?.mode;
               const note = lat?.stepped ? [`${o.label} streams at ${o.quality}, where YouTube does not allow ${LATENCY_LABEL[lat.chosen]} latency, so its event uses ${LATENCY_LABEL[lat.mode]}.`] : [];
               const add = (r) => ({ ...r, warnings: [...note, ...(r.warnings ?? [])] });
-              if (mode === 'existing') return { ...add(await svc.bindExisting({ broadcastId: c.broadcastId, keyRef: o.keyRef, latency })), ours: false };
+              if (mode === 'existing') return { ...add(await svc.bindExisting({ broadcastId: c.broadcastId, keyRef: o.keyRef, latency, title: ed.title, description: ed.description, privacy: ed.privacy })), ours: false };
               if (mode === 'new') return { ...add(await svc.createFromFields({ fields: c.fields, keyRef: o.keyRef, thumbnail: thumb, latency })), ours: true };
-              if (mode === 'last') return { ...add(await svc.createEvent({ templateId: await svc.resolveLast({ keyRef: o.keyRef }), keyRef: o.keyRef, latency })), ours: true };
-              return { ...add(await svc.createEvent({ templateId: c.templateId, title: c.title ?? undefined, keyRef: o.keyRef, description: c.description, privacy: c.privacy, tags: c.tags, categoryId: c.categoryId, latency })), ours: true };
+              if (mode === 'last') return { ...add(await svc.createEvent({ templateId: await svc.resolveLast({ keyRef: o.keyRef }), keyRef: o.keyRef, latency, title: ed.title, description: ed.description, privacy: ed.privacy })), ours: true };
+              return { ...add(await svc.createEvent({ templateId: c.templateId, title: ed.title ?? c.title ?? undefined, keyRef: o.keyRef, description: ed.description ?? c.description, privacy: ed.privacy ?? c.privacy, tags: c.tags, categoryId: c.categoryId, latency })), ours: true };
             };
             // Past the deadline: events that are made later are Ujwalam's own new ones and are deleted again.
             const lateYt = (rs) => { const ids = rs.filter((r) => r.status === 'fulfilled' && r.value?.ours === true).map((r) => r.value.broadcastId); if (ids.length) Promise.all(ids.map((id) => svc.deleteEvent(id))).catch(() => {}); log(`[studio-ui] youtube-events: start past its deadline, ${ids.length} late event(s) deleted again`); };

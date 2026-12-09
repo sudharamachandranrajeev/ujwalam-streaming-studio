@@ -29,6 +29,9 @@ Dialog {
     property string mode: "last"         // existing | copy | last | new
     property var picks: ({})             // output id -> { size, broadcastId, templateId }
     property var fields: ({ title: "", description: "", privacy: "public", categoryId: "", tags: "", thumb: "" })
+    // This go-live's changes (2026-12-09), every go-live type: "" = keep (the event's / template's value; latency: the
+    // Settings > Stream choice). Title/description/privacy apply to existing/copy/last; "new" uses its own form.
+    property var edit: ({ title: "", description: "", privacy: "", latency: "" })
     property string hint: ""
     property bool busy: false
     property bool helping: false
@@ -51,6 +54,13 @@ Dialog {
     readonly property var past: Array.isArray(options.past) ? options.past : []
     readonly property bool sizesUsable: options.setupInUse !== false
     readonly property var sizeWords: ({ "1080p": "1080p", "1440p": "1440p", "2160p": "4K" })
+    readonly property var latencyWords: ({ ultraLow: "Ultra-low", low: "Low", normal: "Normal" })
+    readonly property var latencyModel: [
+        { value: "", text: "As in Settings > Stream (" + (latencyWords[options.latencyDefault] || "Normal") + ")" },
+        { value: "ultraLow", text: "Ultra-low: almost real time (under 5 s, up to 1080p)" },
+        { value: "low", text: "Low: under 10 s (not 4K)" },
+        { value: "normal", text: "Normal: smoothest playback" }
+    ]
 
     // ---- helpers ----
     function safe(s) { return String(s === null || s === undefined ? "" : s).replace(/</g, "‹").replace(/>/g, "›") }
@@ -92,9 +102,11 @@ Dialog {
         mode = m;
         const p = {};
         let f0 = null;
+        let e0 = null;
         for (const out of active) {
             const c = co[out.id] || ({});
             if (!f0 && c.fields && typeof c.fields === "object") f0 = c.fields;
+            if (!e0 && c.edit && typeof c.edit === "object") e0 = c.edit;
             const last = lastOf(out.id);
             p[out.id] = {
                 size: firstSize(out, c.size),
@@ -108,6 +120,12 @@ Dialog {
             title: typeof f.title === "string" ? f.title : "", description: typeof f.description === "string" ? f.description : "",
             privacy: ["public", "unlisted", "private"].includes(f.privacy) ? f.privacy : "public",
             categoryId: f.categoryId ? String(f.categoryId) : "", tags: Array.isArray(f.tags) ? f.tags.join(", ") : "", thumb: ""
+        };
+        const e = e0 || ({});
+        edit = {
+            title: typeof e.title === "string" ? e.title : "", description: typeof e.description === "string" ? e.description : "",
+            privacy: ["public", "unlisted", "private"].includes(e.privacy) ? e.privacy : "",
+            latency: ["ultraLow", "low", "normal"].includes(e.latency) ? e.latency : ""
         };
         loadCategories();
         loadOthers();
@@ -162,6 +180,26 @@ Dialog {
         return setPick(id, { size: size });
     }
     function setField(patch) { fields = Object.assign({}, fields, patch); errorText = ""; return true }
+    function setEdit(patch) { edit = Object.assign({}, edit, patch); errorText = ""; return true }
+    function editProblem() {
+        if (mode === "new") return "";
+        if (String(edit.title).trim().length > 100) return "The new title is longer than 100 characters.";
+        if (/[<>]/.test(edit.title) || /[<>]/.test(edit.description)) return "The new title and description cannot contain < or >.";
+        if (String(edit.description).length > 5000) return "The new description is longer than 5000 characters.";
+        return "";
+    }
+    // The edit sent for each output: only what the user changed ({} = keep everything).
+    function editBody() {
+        const e = {};
+        if (edit.latency !== "") e.latency = edit.latency;
+        if (mode !== "new") {
+            const t = String(edit.title).trim();
+            if (t !== "") e.title = t;
+            if (String(edit.description).trim() !== "") e.description = String(edit.description);
+            if (edit.privacy !== "") e.privacy = edit.privacy;
+        }
+        return e;
+    }
     function addKey(id) {
         if (!outOf(id)) return false;
         close();
@@ -209,7 +247,7 @@ Dialog {
         } else if (mode === "new") {
             return fieldProblem();
         }
-        return "";
+        return editProblem();
     }
     function titleOfEvent(id) { const e = existing.find(x => x.id === id); return e ? safe(e.title) : "" }
     function titleOfPast(id) { const e = past.find(x => x.id === id); return e ? safe(e.title) : "" }
@@ -241,6 +279,7 @@ Dialog {
                 if (fields.thumb !== "") f.thumbnail = fields.thumb;
                 e.fields = f;
             }
+            e.edit = editBody();
             outs[o.id] = e;
         }
         return { mode: mode, outputs: outs };
@@ -293,7 +332,7 @@ Dialog {
             open: opened, mode: mode, busy: busy, helping: helping, error: errorText, problem: problem(), summary: summaryText(),
             goEnabled: goBtn.enabled, active: active.map(o => o.id),
             outputs: active.map(o => ({ id: o.id, size: sizeOf(o.id), sizes: (o.sizes || []).map(s => ({ size: s.size, key: s.key === true })) })),
-            picks: picks, fields: fields, hint: hint, helpSource: helpSource, helpNote: helpNote, categories: categories.length,
+            picks: picks, fields: fields, edit: edit, hint: hint, helpSource: helpSource, helpNote: helpNote, categories: categories.length,
             events: existing.map(e => e.id), past: past.map(e => e.id), others: others, extraLines: extraLines
         };
     }
@@ -313,6 +352,10 @@ Dialog {
         if (p[0] === "gl-category") return setField({ categoryId: p[1] === "none" ? "" : p[1] });
         if (p[0] === "gl-thumb") return setField({ thumb: dec(1) });
         if (p[0] === "gl-hint") { hint = dec(1); return true }
+        if (p[0] === "gl-edit-title") return setEdit({ title: dec(1) });
+        if (p[0] === "gl-edit-desc") return setEdit({ description: dec(1) });
+        if (p[0] === "gl-edit-privacy") return ["", "public", "unlisted", "private"].includes(p[1] === "keep" ? "" : p[1]) && setEdit({ privacy: p[1] === "keep" ? "" : p[1] });
+        if (p[0] === "gl-latency") return ["", "ultraLow", "low", "normal"].includes(p[1] === "default" ? "" : p[1]) && setEdit({ latency: p[1] === "default" ? "" : p[1] });
         if (a === "gl-help") return help();
         if (a === "gl-go") return go();
         if (a === "gl-cancel") { close(); return true }
@@ -598,6 +641,53 @@ Dialog {
                         }
                     }
                 }
+
+                // existing / copy / last: change the title, description and privacy for this go-live (empty = keep)
+                Column {
+                    objectName: "glEditBox"
+                    visible: dlg.mode !== "new"
+                    width: parent.width
+                    spacing: Theme.sp.s
+                    Heading { text: "Change before going live" }
+                    Words { text: "Leave a box empty to keep what the event already has." }
+                    UField {
+                        objectName: "glEditTitle"
+                        width: parent.width
+                        label: "New title"
+                        placeholderText: "New title (empty = keep)"
+                        maximumLength: 100
+                        text: dlg.edit.title
+                        onTextEdited: dlg.setEdit({ title: text })
+                    }
+                    UField {
+                        objectName: "glEditDesc"
+                        width: parent.width
+                        label: "New description"
+                        placeholderText: "New description (empty = keep)"
+                        text: dlg.edit.description
+                        onTextEdited: dlg.setEdit({ description: text })
+                    }
+                    UCombo {
+                        objectName: "glEditPrivacy"
+                        width: Math.floor((body.width - 10) / 2)
+                        label: "Privacy"
+                        model: [{ value: "", text: "Keep as it is" }, { value: "public", text: "Public" }, { value: "unlisted", text: "Unlisted" }, { value: "private", text: "Private" }]
+                        currentIndex: dlg.indexOfValue(model, dlg.edit.privacy)
+                        onChose: (v) => dlg.setEdit({ privacy: v })
+                    }
+                }
+
+                // latency: every go-live type
+                Heading { text: "Delay to viewers" }
+                UCombo {
+                    objectName: "glLatency"
+                    width: body.width
+                    label: "Delay to viewers"
+                    model: dlg.latencyModel
+                    currentIndex: dlg.indexOfValue(model, dlg.edit.latency)
+                    onChose: (v) => dlg.setEdit({ latency: v })
+                }
+                Words { text: "YouTube only. An event that has already started keeps its delay. Twitch and Kick set theirs on their own websites." }
 
                 // quality: one row per YouTube output
                 Heading { text: "Quality" }

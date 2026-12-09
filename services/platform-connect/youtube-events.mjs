@@ -143,6 +143,22 @@ export function cleanFields(v) {
   return f;
 }
 
+const EDIT_KEYS = ['title', 'description', 'privacy', 'latency'];
+/**
+ * The Go live window's changes for this go-live (user 2026-12-09), any go-live type: { title?, description?, privacy?,
+ * latency? }. An absent key keeps the event's / template's value (latency: the Settings > Stream choice). Strict: an
+ * unknown key or one bad value = null; {} = null (nothing to change). '' description = cleared.
+ */
+export function cleanEdit(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.keys(v).every((k) => EDIT_KEYS.includes(k))) return null;
+  const e = {};
+  if (v.title !== undefined && v.title !== null) { const t = cleanTitle(v.title); if (!t) return null; e.title = t; }
+  if (v.description !== undefined && v.description !== null) { if (v.description === '') e.description = ''; else { const d = cleanDescription(v.description); if (d === null) return null; e.description = d; } }
+  if (v.privacy !== undefined && v.privacy !== null) { const p = cleanPrivacy(v.privacy); if (!p) return null; e.privacy = p; }
+  if (v.latency !== undefined && v.latency !== null) { if (!LATENCY.has(v.latency)) return null; e.latency = v.latency; }
+  return Object.keys(e).length ? e : null;
+}
+
 // One output's choice. It may hold a template (copy), an event of the channel (existing), new-event fields (new) and a
 // size at once: the mode in the file decides which is used, the others stay as the chooser's pre-selection.
 function cleanChoice(v) {
@@ -158,6 +174,7 @@ function cleanChoice(v) {
   }
   if (typeof v.broadcastId === 'string' && ID_RE.test(v.broadcastId)) { c.broadcastId = v.broadcastId; c.broadcastTitle = plainText(v.broadcastTitle, 100); }
   const fields = cleanFields(v.fields); if (fields) c.fields = fields;
+  const edit = cleanEdit(v.edit); if (edit) c.edit = edit;
   if (typeof v.size === 'string' && SIZE_RE.test(v.size)) c.size = v.size;
   return Object.keys(c).length ? c : null;
 }
@@ -405,9 +422,11 @@ export function createYoutubeEvents(opts = {}) {
    * + 1 (liveStreams) + 50 (update, only when needed) + 50 (bind, only when not bound to that stream yet).
    * -> { broadcastId, title, warnings[] }
    */
-  async function bindExisting({ broadcastId, keyRef, latency } = {}) {
+  async function bindExisting({ broadcastId, keyRef, latency, title, description, privacy } = {}) {
     if (typeof broadcastId !== 'string' || !ID_RE.test(broadcastId)) throw new ConnectError('youtube-bad-choice');
     if (latency !== undefined && latency !== null && !LATENCY.has(latency)) throw new ConnectError('youtube-bad-choice');
+    const edit = cleanEdit({ title, description, privacy }) ?? {};
+    if ([title, description, privacy].some((x) => x !== undefined && x !== null) && !Object.keys(edit).length) throw new ConnectError('youtube-bad-choice');
     const data = await call(`${ep.youtubeApi}/liveBroadcasts?part=id,snippet,status,contentDetails&id=${encodeURIComponent(broadcastId)}`);
     const b = Array.isArray(data?.items) ? data.items.find((x) => x?.id === broadcastId) : null;
     if (!b) throw new ConnectError('youtube-event-gone');
@@ -429,10 +448,36 @@ export function createYoutubeEvents(opts = {}) {
       if (latencyChange) warnings.push(...applyLatency(rest, latency));
       await call(`${ep.youtubeApi}/liveBroadcasts?part=contentDetails`, { method: 'PUT', json: { id: broadcastId, contentDetails: { ...rest, enableAutoStart: true, enableAutoStop: true } } });
     }
+    // The Go live window's title, description and privacy (2026-12-09): one update of the parts that change. YouTube wants
+    // snippet.title and snippet.scheduledStartTime with any snippet update, privacyStatus with any status update. The event
+    // is the user's own, so a refusal is a warning: it goes live as it was.
+    let name = plainText(b.snippet?.title, 100);
+    const sn = b.snippet ?? {};
+    const snipChange = (edit.title !== undefined && edit.title !== sn.title) || (edit.description !== undefined && edit.description !== (sn.description ?? ''));
+    const statusChange = edit.privacy !== undefined && edit.privacy !== b.status?.privacyStatus;
+    if (snipChange || statusChange) {
+      const parts = [];
+      const json = { id: broadcastId };
+      if (snipChange) {
+        parts.push('snippet');
+        json.snippet = { title: edit.title ?? sn.title, description: edit.description ?? sn.description ?? '', scheduledStartTime: isoOrNull(sn.scheduledStartTime) ?? new Date(now()).toISOString() };
+      }
+      if (statusChange) {
+        parts.push('status');
+        json.status = { privacyStatus: edit.privacy, ...(typeof b.status?.selfDeclaredMadeForKids === 'boolean' ? { selfDeclaredMadeForKids: b.status.selfDeclaredMadeForKids } : {}) };
+      }
+      try {
+        await call(`${ep.youtubeApi}/liveBroadcasts?part=${parts.join(',')}`, { method: 'PUT', json });
+        if (edit.title !== undefined) name = edit.title;
+      } catch (e) {
+        if (e?.code === 'youtube-unauthorized' || e?.code === 'youtube-quota') throw e;
+        warnings.push('YouTube did not take the new title, description or privacy, so the event goes live with its own.');
+      }
+    }
     if (bound !== streamId) {
       await call(`${ep.youtubeApi}/liveBroadcasts/bind?id=${encodeURIComponent(broadcastId)}&streamId=${encodeURIComponent(streamId)}&part=id,contentDetails`, { method: 'POST' });
     }
-    return { broadcastId, title: plainText(b.snippet?.title, 100), warnings };
+    return { broadcastId, title: name, warnings };
   }
 
   /**
