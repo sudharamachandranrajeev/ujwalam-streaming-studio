@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { createFakeBots, createFakeHost } from '../services/studio-ui/backends.mjs';
 import { createFlags } from '../services/flags/index.mjs';
 import { createMemoryStores } from '../services/platform-connect/index.mjs';
-import { cleanFields } from '../services/platform-connect/youtube-events.mjs';
+import { cleanEdit, cleanFields } from '../services/platform-connect/youtube-events.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
 import { createProjectSync } from '../services/studio-ui/project-sync.mjs';
 import { createProject, saveProject } from '../services/project/index.mjs';
@@ -187,24 +187,27 @@ describe('QML studio Go live chooser (headless probe)', { skip }, () => {
 
   test('Go live in each mode posts that mode\'s body to prepare, then stream.start (in that order)', async () => {
     const last = await probe({ actions: ['yt-golive', ...W, 'click:glGo', ...W, ...W] });
-    assert.deepEqual(reqs(last, /prepare$/).map((x) => x.body), [{ mode: 'last', outputs: { 'youtube-h': { size: '1440p' }, 'youtube-v': { size: '1080p' } } }]);
+    assert.deepEqual(reqs(last, /prepare$/).map((x) => x.body), [{ mode: 'last', outputs: { 'youtube-h': { size: '1440p', edit: {} }, 'youtube-v': { size: '1080p', edit: {} } } }]);
     assert.equal(starts(last).length, 1);
     assert.ok(last.seen.findIndex((x) => /prepare$/.test(x.url)) < last.seen.findIndex((x) => /host$/.test(x.url)), 'prepare first');
     assert.equal(last.g.open, false, 'the chooser closed');
 
-    const ex = await probe({ actions: ['yt-golive', ...W, 'click:glMode:existing', 'gl-event:youtube-h:ev-1', 'gl-event:youtube-v:ev-2', 'gl-size:youtube-h:1080p', 'click:glGo', ...W, ...W] });
-    assert.deepEqual(reqs(ex, /prepare$/).map((x) => x.body), [{ mode: 'existing', outputs: { 'youtube-h': { size: '1080p', broadcastId: 'ev-1' }, 'youtube-v': { size: '1080p', broadcastId: 'ev-2' } } }]);
+    const ex = await probe({ actions: ['yt-golive', ...W, 'click:glMode:existing', 'gl-event:youtube-h:ev-1', 'gl-event:youtube-v:ev-2', 'gl-size:youtube-h:1080p',
+      'gl-edit-title:' + enc('  Tonight  '), 'gl-edit-privacy:unlisted', 'gl-latency:ultraLow', 'click:glGo', ...W, ...W] });
+    const ed = { latency: 'ultraLow', title: 'Tonight', privacy: 'unlisted' };
+    assert.deepEqual(cleanEdit(ed), ed, 'the window\'s edit passes the server\'s check');
+    assert.deepEqual(reqs(ex, /prepare$/).map((x) => x.body), [{ mode: 'existing', outputs: { 'youtube-h': { size: '1080p', broadcastId: 'ev-1', edit: ed }, 'youtube-v': { size: '1080p', broadcastId: 'ev-2', edit: ed } } }]);
     assert.equal(starts(ex).length, 1);
 
     const cp = await probe({ actions: ['yt-golive', ...W, 'click:glMode:copy', 'gl-past:youtube-v:pb-2', 'gl-size:youtube-v:1440p', 'click:glGo', ...W, ...W] });
-    assert.deepEqual(reqs(cp, /prepare$/).map((x) => x.body), [{ mode: 'copy', outputs: { 'youtube-h': { size: '1440p', templateId: 'pb-1' }, 'youtube-v': { size: '1440p', templateId: 'pb-2' } } }]);
+    assert.deepEqual(reqs(cp, /prepare$/).map((x) => x.body), [{ mode: 'copy', outputs: { 'youtube-h': { size: '1440p', templateId: 'pb-1', edit: {} }, 'youtube-v': { size: '1440p', templateId: 'pb-2', edit: {} } } }]);
 
     const nw = await probe({ actions: ['yt-golive', ...W, 'click:glMode:new', 'gl-title:' + enc('Tonight at 9'), 'gl-desc:' + enc('About it'), 'gl-privacy:unlisted', 'gl-tags:' + enc('a, b'),
       'gl-category:20', 'gl-thumb:' + enc('C:/pics/t.png'), 'click:glGo', ...W, ...W] });
     const f = { title: 'Tonight at 9', description: 'About it', privacy: 'unlisted', tags: ['a', 'b'], categoryId: '20', thumbnail: 'C:/pics/t.png' };
     // The exact body the window sends passes the server's own field check (track A, cleanFields), not just the fake.
     assert.deepEqual(cleanFields(f), f);
-    assert.deepEqual(reqs(nw, /prepare$/).map((x) => x.body), [{ mode: 'new', outputs: { 'youtube-h': { size: '1440p', fields: f }, 'youtube-v': { size: '1080p', fields: f } } }]);
+    assert.deepEqual(reqs(nw, /prepare$/).map((x) => x.body), [{ mode: 'new', outputs: { 'youtube-h': { size: '1440p', fields: f, edit: {} }, 'youtube-v': { size: '1080p', fields: f, edit: {} } } }]);
     assert.equal(starts(nw).length, 1);
   });
 
@@ -294,7 +297,7 @@ describe('QML studio Go live chooser (headless probe)', { skip }, () => {
     const open = await probe({ options: withOutputs({ setupInUse: false }), actions: ['yt-golive', ...W] });
     assert.equal(node(open.p, 'glQualityOff').visible, true);
     assert.equal(node(open.p, 'glSize:youtube-h:1080p'), undefined, 'no size buttons');
-    assert.deepEqual(reqs(r, /prepare$/).map((x) => x.body), [{ mode: 'last', outputs: { 'youtube-h': {}, 'youtube-v': {} } }]);
+    assert.deepEqual(reqs(r, /prepare$/).map((x) => x.body), [{ mode: 'last', outputs: { 'youtube-h': { edit: {} }, 'youtube-v': { edit: {} } } }]);
     assert.equal(starts(r).length, 1);
     assert.doesNotMatch(r.g.summary, / in (1080p|1440p|4K)/);
   });
@@ -304,6 +307,6 @@ describe('QML studio Go live chooser (headless probe)', { skip }, () => {
     o.outputs[1].on = false;
     const r = await probe({ options: o, actions: ['yt-golive', ...W, 'click:glGo', ...W, ...W] });
     assert.deepEqual(r.g.active, ['youtube-h']);
-    assert.deepEqual(reqs(r, /prepare$/).map((x) => x.body), [{ mode: 'last', outputs: { 'youtube-h': { size: '1440p' } } }]);
+    assert.deepEqual(reqs(r, /prepare$/).map((x) => x.body), [{ mode: 'last', outputs: { 'youtube-h': { size: '1440p', edit: {} } } }]);
   });
 });

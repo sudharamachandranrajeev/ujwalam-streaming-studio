@@ -594,6 +594,9 @@ function rtmpListener(port, file) {
   const ff = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-listen', '1', '-i', `rtmp://127.0.0.1:${port}/live/x`, '-c', 'copy', '-f', 'matroska', '-y', file],
     { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
   ff.stderr.resume();
+  // The listener ends by itself when the stream stops; a 'q' to a gone ffmpeg fails later as an EPIPE 'error' event, not
+  // a throw (full CI 2026-12-09), so the stop below treats it like the "gone" catch.
+  ff.stdin.on('error', () => {});
   const exit = new Promise((r) => ff.on('exit', r));
   return { stop: async () => { try { ff.stdin.write('q'); } catch { /* gone */ } await Promise.race([exit, sleep(8000).then(() => ff.kill())]); } };
 }
