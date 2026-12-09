@@ -113,7 +113,9 @@ class HungChild(unittest.TestCase):
             if not h:
                 return False
             try:
-                return k.WaitForSingleObject(h, 0) == 0x102  # WAIT_TIMEOUT: still running
+                # TerminateJobObject ends a job's members asynchronously (a grandchild, e.g. under a venv launcher, may
+                # still be exiting; full CI 2026-12-09): up to 5 s for the exit; WAIT_TIMEOUT then = still running.
+                return k.WaitForSingleObject(h, 5000) == 0x102
             finally:
                 k.CloseHandle(h)
         try:
