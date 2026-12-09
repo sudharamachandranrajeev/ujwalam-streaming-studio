@@ -391,6 +391,13 @@ describe('runReadiness', () => {
     assert.equal(byId(await runReadiness(deps({ hostOpts: { info: { gpuPreference: { set: false, gpuPreference: null } } } })), 'gpu').status, 'warn');
   });
 
+  test('GPU: NVIDIA without the NVENC encoder loaded fails (2026-12-09 CPU fallback crash); with it, passes', async () => {
+    const miss = byId(await runReadiness(deps({ hostOpts: { info: { encoders: ['obs_x264', 'ffmpeg_aac'] } } })), 'gpu');
+    assert.equal(miss.status, 'fail');
+    assert.match(miss.message, /NVIDIA video encoder did not start/);
+    assert.equal(byId(await runReadiness(deps({ hostOpts: { info: { encoders: ['obs_x264', 'obs_nvenc_h264_tex'] } } })), 'gpu').status, 'pass');
+  });
+
   test('a check that hangs or throws becomes a warning, never a crash', async () => {
     const d = deps({ config: { ...CONFIG, checkTimeoutMs: 100 } });
     d.listProcesses = () => new Promise(() => {});

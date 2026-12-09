@@ -117,6 +117,7 @@ import { createFront } from '../supervisor/front.mjs';
 import { createInstallChannel } from '../supervisor/install-channel.mjs';
 import { createEventCoreSlot, createStudioSlot, createUiSlot } from '../supervisor/slots.mjs';
 import { refuseReason, SERVICES } from '../supervisor/swap.mjs';
+import { loadReadinessConfig, nvencMissing } from './readiness.mjs';
 import { acceptHost, createStartGate, createUpdates, hostArgsFor, hostEntryProblem, outputsBusy, partFor, readRelease, rejectHost, serveUpdates, serviceRootProblem, takeStartupHost } from '../supervisor/updates.mjs';
 import { EXE as STUDIO_EXE, qtDir as studioQtDir } from '../../app/studio/tools/build.mjs';
 import { appendRecoveryEvent, createLiveAuthority, labelsOf, loadRecoveryConfig, recoveryPolicy, RECOVERY_FLAG, serveAuthority, SESSION_ENV, waitStreamsUp, writeAuthorityMirror } from './stream-recovery.mjs';
@@ -959,6 +960,43 @@ export function createLiveStateSync({ setState, refreshMs = 5_000, now = Date.no
     },
     state: () => ({ lastState, lastSentAt }),
   };
+}
+
+/**
+ * NVENC self-heal at startup (2026-12-09). obs-nvenc runs a start test once when the host loads it; when that test
+ * crashes ("NVENC test subprocess crashed") the encoder is never registered, every rung falls back to x264 on the CPU,
+ * and going live with H + V + 2 recordings froze the picture and crashed the host (0xC0000374). The restarted host
+ * loaded NVENC at once. So: right after the first host is ready, when it renders on the NVIDIA GPU but has no NVENC,
+ * it is restarted once (planned restart, Go live held meanwhile), and only while no stream or recording runs (an
+ * unreadable status counts as running). The Go live check (readiness 'gpu') fails while NVENC stays missing.
+ * deps: { info(), outputs(), restart() -> restartPlanned answer, gate: start gate, adapterRe, log }.
+ * Answers 'ok' | 'unchecked' | 'busy' | 'failed' | 'healed' | 'still-missing'.
+ */
+export async function healNvencAtStart({ info, outputs, restart, gate, adapterRe, log }) {
+  let first;
+  try { first = await info(); } catch (e) { log(`NVENC check skipped: host.info failed (${String(e?.message ?? e).slice(0, 120)})`); return 'unchecked'; }
+  if (!nvencMissing(first, adapterRe)) return 'ok';
+  log('WARNING: the NVIDIA encoder did not load with the video engine (its start test failed); restarting the video engine once to load it');
+  if (!(await gate.hold('the video engine restarts to load the NVIDIA encoder'))) {
+    log('WARNING: the video engine was not restarted for the NVIDIA encoder: a start was on its way. Close Ujwalam and open it again before you go live');
+    return 'busy';
+  }
+  try {
+    let st = null;
+    try { st = await outputs(); } catch { st = null; }
+    if (outputsBusy(st)) {
+      log('WARNING: the NVIDIA encoder is missing, but a stream or recording runs (or its state is unknown), so the video engine is not restarted. Close Ujwalam and open it again before you go live');
+      return 'busy';
+    }
+    let r;
+    try { r = await restart(); } catch (e) { r = { result: 'failed', reason: String(e?.message ?? e) }; }
+    if (r?.result !== 'swapped') { log(`WARNING: restarting the video engine for the NVIDIA encoder failed (${String(r?.reason ?? r?.result).slice(0, 160)})`); return 'failed'; }
+  } finally { gate.end(); }
+  let after = null;
+  try { after = await info(); } catch { after = null; }
+  if (after && !nvencMissing(after, adapterRe)) { log('video engine restarted: the NVIDIA encoder is loaded now'); return 'healed'; }
+  log('WARNING: the NVIDIA encoder is still missing after a restart: streams would be encoded by the processor. Restart the PC before you go live');
+  return 'still-missing';
 }
 
 // Crash recovery (see the header). Arms an exit handler on the running host child and on every restarted one.
@@ -2129,6 +2167,17 @@ export async function main(argv = process.argv.slice(2)) {
         onOutputs: liveSync ? (st) => liveSync.observe(st) : null,
         endSession, liveSession, authority,
       });
+      let adapterRe = null;
+      try { adapterRe = loadReadinessConfig().gpu.adapter; } catch (e) { console.log(`[studio] NVENC check skipped: data/live/readiness.json not usable (${e.message})`); }
+      if (adapterRe) {
+        const sup = hostSup;
+        void healNvencAtStart({
+          info: () => sup.client().call('host.info'),
+          outputs: () => sup.client().call('outputs.status'),
+          restart: () => sup.restartPlanned(() => {}, () => {}),
+          gate: startGate, adapterRe, log: (m) => console.log(`[studio] ${m}`),
+        }).catch((e) => console.log(`[studio] NVENC check failed: ${e.message}`));
+      }
     }
   } else {
     console.log('[studio] BLOCKED-ON-HOST: no libobs host executable (build it with node app/host/tools/build.mjs, or set UJWALAM_HOST_EXE / --host-exe); the UI uses its fake backend');

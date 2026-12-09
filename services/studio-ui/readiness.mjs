@@ -403,6 +403,20 @@ export async function defaultAudioCheck(ctx) {
   return item('audio', 'pass', `${sources.length} audio source(s) working.`);
 }
 
+// The libobs id of the NVIDIA H.264 encoder (app/host/src/outputs.cpp nvenc_id); host.info lists the loaded encoder types.
+export const NVENC_H264 = 'obs_nvenc_h264_tex';
+
+/**
+ * True when the host renders on the NVIDIA GPU (adapterRe) but obs-nvenc did not register its encoder: its start test
+ * failed (2026-12-09 16:02: "NVENC test subprocess crashed"), so every rung fell back to x264 on the CPU, the picture
+ * froze 6.7 s after going live with 4 streams and the host crashed (0xC0000374). A host restart loaded NVENC again.
+ * An answer without an encoder list is not judged (false).
+ */
+export function nvencMissing(info, adapterRe) {
+  if (!info || !Array.isArray(info.encoders)) return false;
+  return adapterRe.test(typeof info.adapter === 'string' ? info.adapter : '') && !info.encoders.includes(NVENC_H264);
+}
+
 async function checkGpu(ctx) {
   const info = ctx.hostInfo;
   if (!info) return item('gpu', 'warn', 'The host does not report its GPU.');
@@ -411,6 +425,7 @@ async function checkGpu(ctx) {
   // D488 f: the HAGS state as one more sentence (never changes the status: its effect is UNVERIFIED on this PC)
   const hags = info.hags ? ` ${hagsLine(info.hags).text}` : '';
   if (!ctx.config.gpu.adapter.test(adapter)) return item('gpu', 'fail', `The studio renders on ${adapter || 'an unknown GPU'}, not the NVIDIA GPU. Set Windows graphics settings for the host to High performance and restart the studio.${hags}`);
+  if (nvencMissing(info, ctx.config.gpu.adapter)) return item('gpu', 'fail', 'The NVIDIA video encoder did not start with the video engine, so every stream and recording would be encoded by the processor. That freezes the picture and can crash the studio. Close Ujwalam and open it again.');
   if (pref !== ctx.config.gpu.preference) return item('gpu', 'warn', `Running on the NVIDIA GPU, but Windows has no High performance setting stored for the host; it may move to the other GPU after an update.${hags}`);
   return item('gpu', 'pass', `Running on ${adapter} (Windows setting: High performance).${hags}`);
 }
