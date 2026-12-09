@@ -8,7 +8,8 @@
 // File shape (version 1):
 //   { version: 1, canvasMode: "main" | "multi",
 //     video: { fps, output: <resolution id>, hardware: bool, bitrateKbps, portraitBitrateKbps, quality: <preset id>, audioKbps,
-//              portraitOutput?: <portrait resolution id> (D378; absent = stream-options portrait, 1080x1920) },
+//              portraitOutput?: <portrait resolution id> (D378; absent = stream-options portrait, 1080x1920),
+//              latency?: 'ultraLow' | 'low' | 'normal' (YouTube latency mode of the events made at Go live; absent = normal) },
 //     outputs: [ { id, name, platform, canvas: "H" | "V", enabled: bool, video?: { output, bitrateKbps } } ] }
 // output.video (H only) gives that output its own rung (e.g. Twitch at 6000 kbps); without it the output uses the main
 // rung of its canvas. canvasMode "main": portrait outputs stay in the list but are left out of the plan.
@@ -104,7 +105,8 @@ export function shapeProblems(s, options = readOptions()) {
   const v = s.video;
   if (!isObj(v)) out.push({ field: 'video', message: 'video settings are missing' });
   else {
-    keysOnly(v, ['fps', 'output', 'hardware', 'bitrateKbps', 'portraitBitrateKbps', 'quality', 'audioKbps', 'portraitOutput'], 'video', out);
+    keysOnly(v, ['fps', 'output', 'hardware', 'bitrateKbps', 'portraitBitrateKbps', 'quality', 'audioKbps', 'portraitOutput', 'latency'], 'video', out);
+    if (v.latency !== undefined && !LATENCY_MODES.includes(v.latency)) out.push({ field: 'video.latency', message: `stream latency must be one of ${LATENCY_MODES.join(', ')}` });
     if (!options.frameRates.includes(v.fps)) out.push({ field: 'video.fps', message: `frame rate must be one of ${options.frameRates.join(', ')}` });
     if (!resolutionOf(options, v.output)) out.push({ field: 'video.output', message: `output resolution must be one of ${options.resolutions.map((r) => r.id).join(', ')}` });
     if (!portraitOf(options, v)) out.push({ field: 'video.portraitOutput', message: `portrait resolution must be one of ${(options.portraitResolutions ?? []).map((r) => r.id).join(', ')}` });
@@ -147,6 +149,23 @@ export function shapeProblems(s, options = readOptions()) {
     });
   }
   return out;
+}
+
+/** Stream latency choices (video.latency, user request 2026-12-09), lowest delay first; absent = 'normal' (as before). */
+export const LATENCY_MODES = Object.freeze(['ultraLow', 'low', 'normal']);
+export const LATENCY_LABEL = Object.freeze({ ultraLow: 'Ultra-low', low: 'Low', normal: 'Normal' });
+
+/**
+ * The YouTube latency mode for a stream whose shorter side is shortSide px: the chosen mode when YouTube allows it at
+ * that size, else the next mode with more delay that does (data/platforms/youtube.json latencyModes: maxShortSide,
+ * sourced). -> { mode, chosen, stepped } (stepped: the size did not allow the choice).
+ */
+export function youtubeLatencyOf(chosen, shortSide, platforms = loadPlatforms(PLATFORMS_DIR)) {
+  const want = LATENCY_MODES.includes(chosen) ? chosen : 'normal';
+  const rules = new Map((platforms?.youtube?.latencyModes?.value ?? []).map((m) => [m.id, m]));
+  const fits = (id) => { const max = rules.get(id)?.maxShortSide; return max === null || max === undefined || !(shortSide > max); };
+  const mode = LATENCY_MODES.slice(LATENCY_MODES.indexOf(want)).find(fits) ?? 'normal';
+  return { mode, chosen: want, stepped: mode !== want };
 }
 
 /** The plan's local recording sink ids (H on the main rung; V on the portrait rung, LC1). Never an output id. */
@@ -263,7 +282,11 @@ export function toPlan(setup, { options = readOptions(), canvases, platforms = l
   // NVENC rungs on the laptop GPU (stream of 2026-11-28: 25-33 % of frames skipped for encoding lag).
   // D486: a quality preset may carry more NVENC settings (stream-options qualityPresets nvencOptions: tune, B-frames,
   // lookahead, Psycho Visual Tuning); they go on every NVENC rung of this plan.
-  const encOpts = encoder === 'nvenc' ? { preset: q[encoder], multipass: 'disabled', ...(q.nvencOptions ?? {}) } : { preset: q[encoder] };
+  // Stream latency Ultra-low (2026-12-09): the NVENC low-latency tune and no B-frames (stream-options
+  // latencyModes[].nvencOptions) replace the quality preset's tune and B-frames, so frames leave the encoder without
+  // waiting for later ones. Other modes keep the quality preset as it is.
+  const latOpts = (options.latencyModes ?? []).find((m) => m.id === v.latency)?.nvencOptions ?? {};
+  const encOpts = encoder === 'nvenc' ? { preset: q[encoder], multipass: 'disabled', ...(q.nvencOptions ?? {}), ...latOpts } : { preset: q[encoder] };
   // upscale (D378, always on from D385): every rung may be larger than its canvas; the validator and the host still
   // refuse one that changes the canvas aspect ratio. The launcher plans without the project's canvas sizes, so the
   // mark goes on every rung, not only on those larger than the sizes known here.

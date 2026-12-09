@@ -57,6 +57,7 @@ Column {
     readonly property var resModel: opts(options.resolutions)
     readonly property var portraitModel: opts(options.portraitResolutions)
     readonly property var qualityModel: opts(options.qualityPresets)
+    readonly property var latencyModel: opts(options.latencyModes)
     readonly property var fpsModel: (options.frameRates || []).map(n => ({ value: n, text: n + " fps" }))
     readonly property var audioModel: (options.audioBitratesKbps || []).map(n => ({ value: n, text: n + " kbps" }))
     readonly property string canvasInfo: {
@@ -605,6 +606,19 @@ Column {
                 }
             }
             Field {
+                label: "Stream latency (delay to viewers)"
+                UCombo {
+                    objectName: "streamLatency"
+                    width: parent.width
+                    label: "Stream latency (delay to viewers)"
+                    enabled: sp.latencyModel.length > 0
+                    model: sp.latencyModel
+                    // Not set yet = Normal (what every event got before this setting); written only when chosen.
+                    currentIndex: sp.idx(sp.latencyModel, sp.video.latency || "normal")
+                    onChose: (v) => sp.setVideo("latency", v)
+                }
+            }
+            Field {
                 label: "Main canvas bitrate"
                 USpin {
                     objectName: "streamKbps"
@@ -828,6 +842,7 @@ Column {
         case "stream-fps": if (!fpsModel.some(m => m.value === n)) return false; setVideo("fps", n); return true;
         case "stream-quality": if (!qualityModel.some(m => m.value === p[1])) return false; setVideo("quality", p[1]); return true;
         case "stream-audio": if (!audioModel.some(m => m.value === n)) return false; setVideo("audioKbps", n); return true;
+        case "stream-latency": if (!latencyModel.some(m => m.value === p[1])) return false; setVideo("latency", p[1]); return true;
         case "stream-hardware": setVideo("hardware", p[1] === "on" || p[1] === "1"); return true;
         case "stream-output-delete-now": // Delete (it asks nothing: the draft changes, Save writes it)
             if (n < 0 || n >= (setup.outputs || []).length) return false;

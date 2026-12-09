@@ -108,7 +108,7 @@ import { createVoiceRoutes } from './voice-routes.mjs';
 import { createMusicRoutes } from './music-routes.mjs';
 import { libraryDirOf } from '../project/scene-music.mjs';
 import { createDeviceRoutes } from './device-routes.mjs';
-import { connectTargets, missingSizeKeys, readSetup } from './stream-setup.mjs';
+import { connectTargets, missingSizeKeys, readSetup, youtubeLatencyOf, LATENCY_LABEL } from './stream-setup.mjs';
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
@@ -2862,12 +2862,21 @@ export function createStudioServer(opts) {
             let svc = null;
             try { svc = ytEvents(); } catch { svc = null; }
             const thumb = async (broadcastId, file) => { await ytControl().setThumbnail({ broadcastId, path: file }); };
+            // Stream latency (Settings > Stream, 2026-12-09): absent = the event's own / Normal as before; else the chosen
+            // mode, stepped up per output where YouTube does not allow it at that size (1440p, 4K).
+            let chosenLatency;
+            try { chosenLatency = readSetup(opts.dataDir).setup?.video?.latency; } catch { chosenLatency = undefined; }
+            const latencyOf = (o) => (chosenLatency ? youtubeLatencyOf(chosenLatency, Number.parseInt(o.quality, 10)) : null);
             const one = async (o) => {
               const c = choices[o.id];
-              if (mode === 'existing') return { ...(await svc.bindExisting({ broadcastId: c.broadcastId, keyRef: o.keyRef })), ours: false };
-              if (mode === 'new') return { ...(await svc.createFromFields({ fields: c.fields, keyRef: o.keyRef, thumbnail: thumb })), ours: true };
-              if (mode === 'last') return { ...(await svc.createEvent({ templateId: await svc.resolveLast({ keyRef: o.keyRef }), keyRef: o.keyRef })), ours: true };
-              return { ...(await svc.createEvent({ templateId: c.templateId, title: c.title ?? undefined, keyRef: o.keyRef, description: c.description, privacy: c.privacy, tags: c.tags, categoryId: c.categoryId })), ours: true };
+              const lat = latencyOf(o);
+              const latency = lat?.mode;
+              const note = lat?.stepped ? [`${o.label} streams at ${o.quality}, where YouTube does not allow ${LATENCY_LABEL[lat.chosen]} latency, so its event uses ${LATENCY_LABEL[lat.mode]}.`] : [];
+              const add = (r) => ({ ...r, warnings: [...note, ...(r.warnings ?? [])] });
+              if (mode === 'existing') return { ...add(await svc.bindExisting({ broadcastId: c.broadcastId, keyRef: o.keyRef, latency })), ours: false };
+              if (mode === 'new') return { ...add(await svc.createFromFields({ fields: c.fields, keyRef: o.keyRef, thumbnail: thumb, latency })), ours: true };
+              if (mode === 'last') return { ...add(await svc.createEvent({ templateId: await svc.resolveLast({ keyRef: o.keyRef }), keyRef: o.keyRef, latency })), ours: true };
+              return { ...add(await svc.createEvent({ templateId: c.templateId, title: c.title ?? undefined, keyRef: o.keyRef, description: c.description, privacy: c.privacy, tags: c.tags, categoryId: c.categoryId, latency })), ours: true };
             };
             // Past the deadline: events that are made later are Ujwalam's own new ones and are deleted again.
             const lateYt = (rs) => { const ids = rs.filter((r) => r.status === 'fulfilled' && r.value?.ours === true).map((r) => r.value.broadcastId); if (ids.length) Promise.all(ids.map((id) => svc.deleteEvent(id))).catch(() => {}); log(`[studio-ui] youtube-events: start past its deadline, ${ids.length} late event(s) deleted again`); };

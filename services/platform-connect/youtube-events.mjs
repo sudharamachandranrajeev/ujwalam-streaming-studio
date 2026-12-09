@@ -58,6 +58,29 @@ const PRIVACY = new Set(['public', 'unlisted', 'private']);
 const LATENCY = new Set(['normal', 'low', 'ultraLow']);
 const CAPTIONS = new Set(['closedCaptionsDisabled', 'closedCaptionsHttpPost', 'closedCaptionsEmbedded']);
 const LANG_RE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$/;
+const LATENCY_TEXT = { normal: 'Normal', low: 'Low', ultraLow: 'Ultra-low' };
+
+/**
+ * Stream latency (user request 2026-12-09) on an event's contentDetails, in place: latencyPreference = latency, and what
+ * the YouTube API page (liveBroadcasts, checked 2026-12-09) says that mode does not support is switched off: closed
+ * captions under ultraLow, a nonzero monitor-stream delay under low and ultraLow. No latency (undefined) changes nothing.
+ * -> the warnings to show.
+ */
+function applyLatency(cd, latency) {
+  if (latency === undefined || latency === null) return [];
+  if (!LATENCY.has(latency)) throw new ConnectError('youtube-bad-choice');
+  const warnings = [];
+  cd.latencyPreference = latency;
+  if (latency === 'ultraLow' && CAPTIONS.has(cd.closedCaptionsType) && cd.closedCaptionsType !== 'closedCaptionsDisabled') {
+    cd.closedCaptionsType = 'closedCaptionsDisabled';
+    warnings.push('Live captions are off for this event: YouTube has no captions at Ultra-low latency.');
+  }
+  if (latency !== 'normal' && cd.monitorStream && typeof cd.monitorStream === 'object' && Number(cd.monitorStream.broadcastStreamDelayMs) > 0) {
+    cd.monitorStream = { ...cd.monitorStream, broadcastStreamDelayMs: 0 };
+    warnings.push(`The event's preview delay is set to 0: YouTube allows none at ${LATENCY_TEXT[latency]} latency.`);
+  }
+  return warnings;
+}
 
 /** A title YouTube takes: 1..100 characters, no '<' or '>'. Returns the trimmed title or null. */
 export function cleanTitle(v) {
@@ -382,8 +405,9 @@ export function createYoutubeEvents(opts = {}) {
    * + 1 (liveStreams) + 50 (update, only when needed) + 50 (bind, only when not bound to that stream yet).
    * -> { broadcastId, title, warnings[] }
    */
-  async function bindExisting({ broadcastId, keyRef } = {}) {
+  async function bindExisting({ broadcastId, keyRef, latency } = {}) {
     if (typeof broadcastId !== 'string' || !ID_RE.test(broadcastId)) throw new ConnectError('youtube-bad-choice');
+    if (latency !== undefined && latency !== null && !LATENCY.has(latency)) throw new ConnectError('youtube-bad-choice');
     const data = await call(`${ep.youtubeApi}/liveBroadcasts?part=id,snippet,status,contentDetails&id=${encodeURIComponent(broadcastId)}`);
     const b = Array.isArray(data?.items) ? data.items.find((x) => x?.id === broadcastId) : null;
     if (!b) throw new ConnectError('youtube-event-gone');
@@ -395,10 +419,14 @@ export function createYoutubeEvents(opts = {}) {
     const liveNow = LIVE_NOW.has(life);
     if (liveNow && bound && bound !== streamId) throw new ConnectError('youtube-event-bound-other');
     const warnings = [];
-    if (!liveNow && cd.enableAutoStart !== true) {
+    // Latency (2026-12-09): YouTube refuses a change once testing or live has started; such an event keeps its mode.
+    const latencyChange = latency !== undefined && latency !== null && cd.latencyPreference !== latency;
+    if (latencyChange && liveNow) warnings.push(`This event already started, so it keeps its ${LATENCY_TEXT[cd.latencyPreference] ?? 'current'} latency; the next event gets ${LATENCY_TEXT[latency]}.`);
+    if (!liveNow && (cd.enableAutoStart !== true || latencyChange)) {
       // Sent whole (an omitted contentDetails field would be reset by YouTube); only the read-only binding fields are left
       // out. UNVERIFIED against a real event: the exact field set YouTube wants back.
       const { boundStreamId, boundStreamLastUpdateTimeMs, ...rest } = structuredClone(cd);
+      if (latencyChange) warnings.push(...applyLatency(rest, latency));
       await call(`${ep.youtubeApi}/liveBroadcasts?part=contentDetails`, { method: 'PUT', json: { id: broadcastId, contentDetails: { ...rest, enableAutoStart: true, enableAutoStop: true } } });
     }
     if (bound !== streamId) {
@@ -408,23 +436,25 @@ export function createYoutubeEvents(opts = {}) {
   }
 
   /**
-   * Mode "new" (D389): a live event from the user's fields, no template. Latency normal, DVR on, made-for-kids false,
+   * Mode "new" (D389): a live event from the user's fields, no template. Latency from the Stream latency setting (normal
+   * when none is given), DVR on, made-for-kids false,
    * auto-start and auto-stop on, bound to the stream of keyRef. Category and tags through videos.update; the thumbnail
    * through opts thumbnail(broadcastId) (the D388 thumbnail path; its failure is a warning). A half-made event is deleted.
    * -> { broadcastId, title, warnings[] }
    */
-  async function createFromFields({ fields, keyRef, thumbnail } = {}) {
+  async function createFromFields({ fields, keyRef, thumbnail, latency } = {}) {
     const f = cleanFields(fields);
     if (!f) throw new ConnectError('youtube-bad-choice');
+    const contentDetails = { enableAutoStart: true, enableAutoStop: true, enableDvr: true, latencyPreference: 'normal', monitorStream: { enableMonitorStream: false } };
+    const warnings = applyLatency(contentDetails, latency);
     const streamId = await findStreamId(keyRef); // a key that is not on this channel stops the start with nothing made
-    const warnings = [];
     const description = f.description ?? '';
     const ins = await call(`${ep.youtubeApi}/liveBroadcasts?part=snippet,status,contentDetails`, {
       method: 'POST',
       json: {
         snippet: { title: f.title, description, scheduledStartTime: new Date(now()).toISOString() },
         status: { privacyStatus: f.privacy ?? 'private', selfDeclaredMadeForKids: false },
-        contentDetails: { enableAutoStart: true, enableAutoStop: true, enableDvr: true, latencyPreference: 'normal', monitorStream: { enableMonitorStream: false } },
+        contentDetails,
       },
     });
     const broadcastId = typeof ins?.id === 'string' && ID_RE.test(ins.id) ? ins.id : null;
@@ -492,8 +522,9 @@ export function createYoutubeEvents(opts = {}) {
    * A new live event copied from templateId, bound to the stream whose key is stored under keyRef.
    * Returns { broadcastId, title, warnings[] }. Throws ConnectError (codes only); a half-made event is deleted.
    */
-  async function createEvent({ templateId, title, keyRef, description: ovDescription, privacy: ovPrivacy, tags: ovTags, categoryId: ovCategoryId } = {}) {
+  async function createEvent({ templateId, title, keyRef, description: ovDescription, privacy: ovPrivacy, tags: ovTags, categoryId: ovCategoryId, latency } = {}) {
     if (typeof templateId !== 'string' || !ID_RE.test(templateId)) throw new ConnectError('youtube-template-missing');
+    if (latency !== undefined && latency !== null && !LATENCY.has(latency)) throw new ConnectError('youtube-bad-choice');
     if (title !== undefined && title !== null && !cleanTitle(title)) throw new ConnectError('youtube-bad-title');
     // D388 overrides: a value the user set replaces the template's; a bad one stops the start before anything is made.
     const ov = {};
@@ -524,6 +555,7 @@ export function createYoutubeEvents(opts = {}) {
     for (const k of ['enableDvr', 'enableEmbed', 'recordFromStart']) if (typeof tcd[k] === 'boolean') contentDetails[k] = tcd[k];
     if (LATENCY.has(tcd.latencyPreference)) contentDetails.latencyPreference = tcd.latencyPreference;
     if (CAPTIONS.has(tcd.closedCaptionsType)) contentDetails.closedCaptionsType = tcd.closedCaptionsType;
+    warnings.push(...applyLatency(contentDetails, latency)); // the Stream latency setting wins over the template's
     const description = ov.description ?? (typeof tpl.snippet?.description === 'string' ? tpl.snippet.description.slice(0, 5000) : (typeof video?.snippet?.description === 'string' ? video.snippet.description.slice(0, 5000) : ''));
     const kids = typeof tpl.status?.selfDeclaredMadeForKids === 'boolean' ? tpl.status.selfDeclaredMadeForKids
       : (typeof video?.status?.selfDeclaredMadeForKids === 'boolean' ? video.status.selfDeclaredMadeForKids : (typeof video?.status?.madeForKids === 'boolean' ? video.status.madeForKids : undefined));

@@ -26,6 +26,12 @@
     "platforms": ["twitch", "kick"],
     "nvenc": { "preset": "p4", "multipass": "disabled", "lookahead": false }
   },
+  "latencyModes": [
+    { "id": "ultraLow", "label": "Ultra-low: almost real time (YouTube: under 5 s for most viewers; up to 1080p)", "nvencOptions": { "tune": "ll", "bf": 0 } },
+    { "id": "low", "label": "Low (YouTube: under 10 s for most viewers; up to 1440p)" },
+    { "id": "normal", "label": "Normal: longest delay, smoothest playback (every resolution)" }
+  ],
+  "$latencyComment": "Stream latency (user request 2026-12-09): the YouTube latency mode of the events made at Go live (setup video.latency). Labels only: the per-mode size limits and the quoted delays come from data/platforms/youtube.json latencyModes (sourced, checked 2026-12-09); a mode the stream's size does not allow steps up to the next one there. Twitch and Kick set their delay on their own websites.",
   "audioBitratesKbps": [96, 128, 160, 192, 256, 320],
   "videoBitrateKbps": { "min": 500, "max": 100000, "step": 500 },
   "codec": "h264",

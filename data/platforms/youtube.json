@@ -179,5 +179,16 @@
     "source": "obs-studio 32.1.2 rtmp-services services.json (package version 285), service \"YouTube - RTMPS\"",
     "checked": "2026-11-03",
     "note": "UNVERIFIED against an official page: https://developers.google.com/youtube/v3/live/guides/rtmps-ingestion (checked 2026-11-03) says the RTMPS URL comes from the API (cdn.ingestionInfo.rtmpsIngestionAddress) and prints no literal URL. Compare with YouTube Studio > Go live > Stream settings > Stream URL before the first private test. The backup ingest (b.rtmps.youtube.com, with ?backup=1) is not modelled: the host refuses URLs with a query."
+  },
+  "latencyModes": {
+    "value": [
+      { "id": "ultraLow", "maxShortSide": 1080, "captions": false, "viewerDelay": "under 5 s for most viewers", "tradeOff": "more viewer buffering; network trouble on your side shows sooner" },
+      { "id": "low", "maxShortSide": 1440, "captions": true, "viewerDelay": "under 10 s for most viewers", "tradeOff": "a little more viewer buffering than Normal" },
+      { "id": "normal", "maxShortSide": null, "captions": true, "viewerDelay": "the longest delay", "tradeOff": "the least viewer buffering; every resolution" }
+    ],
+    "severity": "warning",
+    "source": "https://support.google.com/youtube/answer/7444635 and https://developers.google.com/youtube/v3/live/docs/liveBroadcasts (contentDetails.latencyPreference)",
+    "checked": "2026-12-09",
+    "note": "liveBroadcasts.contentDetails.latencyPreference: normal | low | ultraLow; it cannot be changed once testing or live starts, so a choice applies from the next event. Help page: Low and Ultra-low do not support 4K; Low: most viewers under 10 s; Ultra-low: most under 5 s, more buffering. API page: ultraLow does not support closed captions or resolutions above 1080p (1440p, 4K). maxShortSide is the shorter side of the output (1080x1920 portrait counts as 1080p, the same rule as portrait above). Low's 1440p support is not stated on either page (help page names only 4K): allowed here. Neither page gives a keyframe interval per mode."
   }
 }
