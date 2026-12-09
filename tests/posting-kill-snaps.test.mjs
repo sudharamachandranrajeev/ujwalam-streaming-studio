@@ -168,7 +168,7 @@ describe('render (real ffmpeg, CPU, small generated input)', () => {
     const tf = path.join(d, 't.txt'); writeFileSync(tf, 'LIVE NOW');
     for (const mode of ['still', 'clip']) {
       const out = path.join(d, `${mode}.mp4`);
-      assert.equal(await runFfmpeg(FFMPEG, snapArgs({ video: src, out, mode, seconds: 4, back: 2, look, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder }), 60000), true, mode);
+      assert.equal(await runFfmpeg(FFMPEG, snapArgs({ video: src, out, mode, seconds: 4, back: 2, look, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder }), 240000), true, mode); // 60 s ran out under full-CI load (6 files at once, 2026-12-09)
       const pr = spawnSync(FFMPEG.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', out], { windowsHide: true, encoding: 'utf8' });
       const j = JSON.parse(pr.stdout);
       assert.equal(j.streams[0].width, 1080); assert.equal(j.streams[0].height, 1920);

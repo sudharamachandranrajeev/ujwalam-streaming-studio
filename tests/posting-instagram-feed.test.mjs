@@ -91,8 +91,10 @@ describe('new reels reach the Instagram queue', () => {
   test('due slots post, one per pass, never above the day count, never before the slot', async () => {
     const e = setup();
     await e.chain.afterRun(e.runDir, IDLE);
-    assert.equal(published(e.ig), 0, 'nothing is due before the first slot');
     const t = e.igJobs().map((j) => Date.parse(j.dueAt)).sort((a, b) => a - b);
+    // Only a slot at or before "now" may have posted already (a first slot exactly at now is due; full CI 2026-12-09).
+    assert.equal(published(e.ig), t.filter((x) => x <= NOW).length, `nothing before its slot: ${JSON.stringify(e.igJobs().map((j) => [j.dueAt, j.state, j.postedAt]))}`);
+    assert.ok(t[1] > NOW, 'the second slot is later');
     e.clock.t = t[0] + MIN; await e.chain.tick(IDLE);
     assert.equal(published(e.ig), 1);
     await e.chain.tick(IDLE);
@@ -106,8 +108,10 @@ describe('new reels reach the Instagram queue', () => {
     const e = setup();
     await e.chain.afterRun(e.runDir, IDLE);
     const t = e.igJobs().map((j) => Date.parse(j.dueAt)).sort((a, b) => a - b);
-    e.clock.t = t[0] + MIN; await e.chain.tick({ sinks: [{ id: 'yt', kind: 'stream', state: 'live' }] });
-    assert.equal(published(e.ig), 0);
+    // A first slot exactly at "now" is due and posts during afterRun (full CI 2026-12-09); only the live tick is tested here.
+    const before = published(e.ig);
+    e.clock.t = t[1] + MIN; await e.chain.tick({ sinks: [{ id: 'yt', kind: 'stream', state: 'live' }] });
+    assert.equal(published(e.ig), before, `nothing more while live: ${JSON.stringify(e.igJobs().map((j) => [j.dueAt, j.state, j.postedAt]))}`);
   });
 
   test('rules that only approve (autoUpload off, no winners hold) still feed Instagram', async () => {
