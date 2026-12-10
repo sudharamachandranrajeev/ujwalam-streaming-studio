@@ -1,6 +1,6 @@
 {
   "$comment": "Character voices for CODM (R1 phase 6c, D458): a voice effect on the user's own mic per character, processor only. Each chain runs in the host's native voice filter (app/host/src/voice_dsp.h, stage order fixed there). Own design, not a copy of any game voice actor; values are first guesses to tune by ear in the app. Checked by services/voice/voices.mjs.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "game": "codm",
   "source": "own design 2026-11-29",
   "status": "unverified",
@@ -25,8 +25,9 @@
     {
       "id": "manta-ray",
       "name": "Manta Ray",
-      "says": "Through a dive mask: muffled and breathy, with a few bubbles.",
-      "tags": ["mask", "muffled", "breathy", "underwater"],
+      "says": "Through a dive mask: muffled, with a soft ring.",
+      "$note": "2026-12-10 (user report, reel of the 2026-12-10 stream): the breath stage (noise above 2.5 kHz that follows the voice) and the bubble stage (noise blips while speaking) put a 'kish' hiss on every spoken word, on stream, in recordings and in every reel. Both removed; no noise stage in this voice.",
+      "tags": ["mask", "muffled", "underwater"],
       "similar": ["mask", "muffled"],
       "chain": {
         "highpassHz": 120,
@@ -34,8 +35,6 @@
         "pitch": { "semitones": -1, "grainMs": 20 },
         "eq": [ { "hz": 450, "db": 5, "q": 1.2 }, { "hz": 1200, "db": -3, "q": 1 } ],
         "comb": { "ms": 7.5, "feedback": 0.35, "mix": 0.2 },
-        "breath": { "level": 0.04 },
-        "bubble": { "rate": 1.5, "level": 0.05 },
         "compressor": { "thresholdDb": -22, "ratio": 2.5 },
         "gainDb": 4,
         "ceilingDb": -1

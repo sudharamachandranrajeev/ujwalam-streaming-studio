@@ -21,6 +21,13 @@ test('voices.json: three characters, each with tags and a chain inside the range
   for (const c of v.characters) assert.deepEqual(chainProblems(c.chain), [], c.id);
 });
 
+test('no voice adds noise that follows the speech (user 2026-12-10: Manta Ray breath and bubble hissed on every word)', () => {
+  for (const c of loadVoices().characters) {
+    assert.equal(c.chain.breath, undefined, `${c.id}: breath stage`);
+    assert.equal(c.chain.bubble, undefined, `${c.id}: bubble stage`);
+  }
+});
+
 test('chainProblems refuses unknown settings and out-of-range values', () => {
   assert.equal(chainProblems({ pitch: { semitones: 30 } }).length, 1);
   assert.equal(chainProblems({ wobble: 1 }).length, 1);
