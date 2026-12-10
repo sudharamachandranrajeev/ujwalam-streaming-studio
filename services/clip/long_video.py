@@ -14,7 +14,10 @@ recording. Data: data/clip/long-video.json. Flag: long-highlights-video (on by d
 4. Render: the segments in time order, from the H recording, scaled into the H frame; a cross fade between moments
    (reel_transition: the user's choice when its flag is on, else data defaultTransition; a fade, never a flash). The
    segments are rendered in batches of batchPieces with clip_montage.render_argv (one ffmpeg input per piece), then
-   joined without re-encoding (concat demuxer, -c copy), so the audio is encoded once.
+   joined without re-encoding the picture (concat demuxer, -c:v copy); the sound is encoded once, at the join.
+   2026-12-10: the joins between batches get the same transition as the joins inside one (they were a hard cut).
+   Each batch is made frame-exact and saves the frames it shares with its neighbours (head, tail) losslessly; one
+   short render per batch join cross-fades a tail into the next head, and the join list is part, join, part, ...
 
 Status (DIR/long/long.json): {"status": made|skipped|off|failed, "reason", ...}.
 """
@@ -119,19 +122,63 @@ def merge(moms, pad, duration):
     return [dict(g, start=round(g["start"], 3), end=round(g["end"], 3)) for g in segs]
 
 
+def _batch_seconds(chunk, tr):
+    """One batch's own length: its pieces, minus the cross fade of each join inside it."""
+    xd = mont.crossfade_sec(chunk, tr)
+    return sum(g["end"] - g["start"] for g in chunk) - xd * (len(chunk) - 1)
+
+
+FPS = 60
+
+
+def join_frames(prev, nxt, tr):
+    """2026-12-10: the cross fade between two render batches in whole frames (0 = a cut): the same transition as the
+    joins inside a batch (tr's ms, at most half of each touching piece: crossfade_sec), and under half of each touching
+    piece by one frame, so a one-piece batch with a join at both ends keeps frames of its own between them."""
+    if not prev or not nxt or not tr or not tr.get("xfade"):
+        return 0
+    a, b = prev[-1], nxt[0]
+    f = int(round(mont.crossfade_sec([a, b], tr) * FPS))
+    cap = int(min(a["end"] - a["start"], b["end"] - b["start"]) * FPS / 2 + 1e-6) - 1
+    return max(0, min(f, cap))
+
+
+def batch_layout(segs, batch_pieces, tr):
+    """The render batches on the video's timeline: [{"chunk", "seconds" (the batch's own length), "frames" (its exact
+    frame count, or None), "head", "tail" (frames shared with the previous and the next batch by the join's cross
+    fade), "start" (where the batch starts in the video, seconds)}]. 2026-12-10 (was a hard cut at every batch join):
+    with a cross fade between batches, every batch is made exactly frames = round(seconds * 60) long and the next one
+    starts frames - tail later, so the picture, the sound, the music bed and the captions share one frame-exact
+    timeline. With no cross-faded batch join (a cut, or one batch) frames is None and the batches follow end to end,
+    as before."""
+    chunks = batches(segs, len(segs) if batch_pieces is None else batch_pieces) if segs else []
+    joins = [join_frames(chunks[i], chunks[i + 1], tr) for i in range(len(chunks) - 1)]
+    exact = any(joins)
+    out, start = [], 0.0
+    for i, c in enumerate(chunks):
+        s = _batch_seconds(c, tr)
+        frames = int(round(s * FPS)) if exact else None
+        tail = joins[i] if i < len(joins) else 0
+        out.append({"chunk": c, "seconds": s, "frames": frames, "head": joins[i - 1] if i else 0, "tail": tail,
+                    "start": start})
+        start = (round(start * FPS) + frames - tail) / FPS if exact else start + s
+    return out
+
+
 def video_seconds(segs, tr, batch_pieces=None):
-    """Length of the joined video. Inside a render batch each join is cross-faded (it shortens the video); the batch
-    files are joined end to end with no cross fade (Codex D406 P2), so only the joins inside a batch are taken off.
-    batch_pieces None = one batch (all joins cross-faded)."""
-    if not segs:
+    """Length of the joined video. Each join is cross-faded (it shortens the video), the joins inside a render batch
+    and, since 2026-12-10, the joins between batches too (batch_layout: frame-exact batches, each batch join one
+    cross fade of join_frames). batch_pieces None = one batch."""
+    lay = batch_layout(segs, batch_pieces, tr)
+    if not lay:
         return 0.0
-    n = len(segs) if batch_pieces is None else max(1, int(batch_pieces))
-    total = 0.0
-    for i in range(0, len(segs), n):
-        chunk = segs[i:i + n]
-        xd = mont.crossfade_sec(chunk, tr)
-        total += sum(g["end"] - g["start"] for g in chunk) - xd * (len(chunk) - 1)
-    return total
+    last = lay[-1]
+    return last["start"] + (last["frames"] / FPS if last["frames"] is not None else last["seconds"])
+
+
+def batch_starts(segs, batch_pieces, tr):
+    """Where each render batch starts in the video (seconds): its caption lines move there (C1)."""
+    return [x["start"] for x in batch_layout(segs, batch_pieces, tr)]
 
 
 def fit(segs, max_sec, tr, batch_pieces=None, penalty=None):
@@ -252,12 +299,12 @@ def batches(segs, n):
 
 
 def _render_batches(segs, n, tr, music):
-    offset = 0.0
-    for chunk in batches(segs, n):
-        seconds = video_seconds(chunk, tr)
-        bed = dict(music, offsetSec=offset, durationSec=seconds) if music else None
-        yield chunk, seconds, bed
-        offset += seconds
+    """-> (chunk, seconds, music bed, batch_layout entry) per batch. The bed of a batch starts where the batch starts
+    in the video, so across a cross-faded batch join both sides carry the same stretch of the song (one continuous
+    song under the join)."""
+    for lay in batch_layout(segs, n, tr):
+        bed = dict(music, offsetSec=lay["start"], durationSec=lay["seconds"]) if music else None
+        yield lay["chunk"], lay["seconds"], bed, lay
 
 
 # The batch parts carry their sound as PCM in MOV (MP4 takes PCM only from FFmpeg 6.1; Codex); the join encodes it
@@ -270,6 +317,27 @@ PART_CONTAINER = "mov"
 # track that ends a few ms short of the picture leaves a timestamp gap there; hard compensation fills any gap over
 # 1 ms with silence so every track stays on the picture's timeline across all joins.
 JOIN_AUDIO_SYNC = ["-af", "aresample=async=1:min_hard_comp=0.001:first_pts=0"]
+
+
+# 2026-12-10 batch joins: a batch's head and tail frames (the stretches the batch join cross-fades) are saved
+# losslessly (FFV1 picture, PCM sound, Matroska) next to its part, so the join's short render encodes them only once.
+JOIN_LOSSLESS = ["-c:v", "ffv1", *PART_AUDIO, "-f", "matroska"]
+HEAD_SUFFIX = ".head.mkv"
+TAIL_SUFFIX = ".tail.mkv"
+
+
+def _split_of(lay, name):
+    """The render_argv split of one batch (None when it is not made frame-exact: no cross-faded batch join)."""
+    if lay["frames"] is None:
+        return None
+    return {"frames": lay["frames"], "head": lay["head"], "tail": lay["tail"], "lossless": JOIN_LOSSLESS,
+            "headOut": name + HEAD_SUFFIX + ".part", "tailOut": name + TAIL_SUFFIX + ".part"}
+
+
+def _extras_of(lay, name):
+    """The batch's saved head and tail files, besides its part (bound by the part's manifest, D442)."""
+    return ([name + HEAD_SUFFIX] if lay["frames"] is not None and lay["head"] else []) \
+        + ([name + TAIL_SUFFIX] if lay["frames"] is not None and lay["tail"] else [])
 
 
 def concat_argv(ffmpeg, list_name, out_name, audio):
@@ -318,20 +386,23 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
     os.makedirs(adir, exist_ok=True)
     finished = False
     try:
-        parts, expected, first = [], 0.0, 1
+        parts, lays, first = [], [], 1
         n_parts = sum(1 for _ in batches(segs, batch_pieces))
         render_plain = render_job
-        for i, (chunk, seconds, bed) in enumerate(_render_batches(segs, batch_pieces, tr, music)):
+        for i, (chunk, seconds, bed, lay) in enumerate(_render_batches(segs, batch_pieces, tr, music)):
             name = f"part-{i:03d}.{PART_CONTAINER}"
             ov = (overlay(chunk, first, adir) if overlay else None) or {}
             pieces = batch_pieces_of(chunk, captions=bool(ov.get("ass")))
             first += len(chunk)
+            split, extras = _split_of(lay, name), _extras_of(lay, name)
+            edges = (not lay["head"], not lay["tail"])  # a cross-faded batch edge is not faded (as inside a batch)
             key = part_key(pieces, frame, audio_tracks, fade_ms, tr, gain_db, bed, [grade, realism], ov, src=src,
-                           encoder=encoder, base=adir)
+                           encoder=encoder, base=adir,
+                           join=[lay["frames"], lay["head"], lay["tail"], JOIN_LOSSLESS] if split else None)
             # Codex round 3: a degraded overlay is checked first: its batch never reuses a manifest and is no safe point
-            if ov.get("degraded") is not True and part_done(adir, name, key, part_ok):
+            if ov.get("degraded") is not True and part_done(adir, name, key, part_ok, extras):
                 parts.append(name)
-                expected += seconds
+                lays.append(lay)
                 if on_part:
                     on_part(i + 1)
                 continue
@@ -342,11 +413,12 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
             # today's repeated frames (recorded in smooth_out)
             spans, srec = slowmo.smooth_prepare(ffmpeg, src, pieces, frame, adir, tag=f"{i:03d}-")
 
-            def mk(enc, pieces=pieces, name=name, ov=ov, bed=bed, spans=spans):
+            def mk(enc, pieces=pieces, name=name, ov=ov, bed=bed, spans=spans, split=split, edges=edges):
                 return mont.render_argv(ffmpeg, src, pieces, frame, encoders[enc], PART_AUDIO, fade_ms, name + ".part",
                                         audio_tracks=audio_tracks, transition=tr, captions=ov.get("ass"),
                                         fontsdir=ov.get("fontsdir"), fx=ov.get("fx"), gain_db=gain_db, music=bed, grade=grade,
-                                        container=PART_CONTAINER, realism=realism, smooth=spans or None)
+                                        container=PART_CONTAINER, realism=realism, smooth=spans or None,
+                                        edge_fade=edges, split=split)
             if progress_stage:  # D502: seconds of this part made, every 2 s
                 def render_job(*a, _rj=render_plain, _p={"stage": progress_stage, "total": seconds, "note": f"part {i + 1} of {n_parts}"}):
                     return _rj(*a, progress=_p)
@@ -371,21 +443,44 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
             if r.returncode != 0:
                 finished = True
                 return False, 0.0, f"part {i + 1} did not render: {r.stderr.strip()[-200:]}"
-            os.replace(os.path.join(adir, name + ".part"), os.path.join(adir, name))
+            missing = [x for x in extras if not os.path.isfile(os.path.join(adir, x + ".part"))]
+            if missing:
+                finished = True
+                return False, 0.0, f"part {i + 1} did not save its join frames ({', '.join(missing)})"
+            for x in [name] + extras:  # the media, then the head and tail frames its manifest binds with it
+                os.replace(os.path.join(adir, x + ".part"), os.path.join(adir, x))
             parts.append(name)
-            expected += seconds
+            lays.append(lay)
             if not fallback:  # D442: only a committed part is a safe point (a fallback part is made again on resume)
-                commit_part(adir, name, key)
+                commit_part(adir, name, key, extras)
                 if on_part:
                     on_part(i + 1)
+        # 2026-12-10: each cross-faded batch join is one short render, the tail of a part into the head of the next
+        # with the transition of the joins inside a batch; made on every run (under a second of video), never resumed
+        seq = []
+        for i, (name, lay) in enumerate(zip(parts, lays)):
+            seq.append(name)
+            if lay["frames"] is None or not lay["tail"]:
+                continue
+            jname = f"join-{i:03d}.{PART_CONTAINER}"
+
+            def mkj(enc, name=name, nxt=parts[i + 1], jname=jname, t=lay["tail"]):
+                return mont.join_argv(ffmpeg, name + TAIL_SUFFIX, nxt + HEAD_SUFFIX, t, tr["xfade"], encoders[enc],
+                                      PART_AUDIO, audio_tracks, jname + ".part", container=PART_CONTAINER)
+            r, encoder = render_plain(mkj, encoder, adir, jname + ".part", f"long video join {i + 1}")
+            if r.returncode != 0:
+                finished = True
+                return False, 0.0, f"join {i + 1} did not render: {(r.stderr or '').strip()[-200:]}"
+            os.replace(os.path.join(adir, jname + ".part"), os.path.join(adir, jname))
+            seq.append(jname)
         with open(os.path.join(adir, "parts.txt"), "w", encoding="utf-8") as f:
-            f.write("".join(f"file '{p}'\n" for p in parts))
+            f.write("".join(f"file '{p}'\n" for p in seq))
         r = run_tool(concat_argv(ffmpeg, "parts.txt", FILE + ".part", audio), cwd=adir, timeout=1800)
         finished = True
         if r.returncode != 0:
             return False, 0.0, f"the parts did not join: {r.stderr.strip()[-200:]}"
         os.replace(os.path.join(adir, FILE + ".part"), os.path.join(wd, FILE))
-        return True, round(expected, 3), None
+        return True, round(video_seconds(segs, tr, batch_pieces), 3), None
     finally:
         if finished:  # a kill or an error mid-way keeps the saved parts for the next run
             shutil.rmtree(adir, ignore_errors=True)
@@ -440,50 +535,67 @@ def _stable(v, base=None):
     return v
 
 
-def part_key(pieces, frame, audio_tracks, fade_ms, tr, gain_db, bed, grade, ov, src=None, encoder=None, base=None):
+def part_key(pieces, frame, audio_tracks, fade_ms, tr, gain_db, bed, grade, ov, src=None, encoder=None, base=None,
+             join=None):
     """D442: the inputs of one batch, hashed: the recording (content fingerprint), the pieces, the effective render
     configuration (frame, tracks, fade, transition, gain, grade, encoder asked for, part formats), the soundtrack by
-    content, the overlay by its files' contents (new captions make it again)."""
+    content, the overlay by its files' contents (new captions make it again). join (2026-12-10): the batch's exact
+    frame count, head and tail frames and their format, when its batch joins are cross-faded (None: as before)."""
     import hashlib  # noqa: PLC0415
     import json  # noqa: PLC0415
     blob = json.dumps([fingerprint(src, mtime=True) if src else None, pieces, frame, audio_tracks, fade_ms, tr, gain_db,
                        _stable(bed), grade, _stable(ov.get("ass"), base), _stable(ov.get("fontsdir"), base),
-                       _stable(ov.get("fx"), base), encoder, PART_AUDIO, PART_CONTAINER], sort_keys=True, default=str)
+                       _stable(ov.get("fx"), base), encoder, PART_AUDIO, PART_CONTAINER]
+                      + ([join] if join is not None else []), sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def drop_part(adir, name):
-    """Removes a batch's manifest first, then its media (a crash in between leaves media no manifest vouches for)."""
-    for n in (name + MANIFEST_SUFFIX, name):
+    """Removes a batch's manifest first, then its media and its head and tail frames (a crash in between leaves media
+    no manifest vouches for)."""
+    for n in (name + MANIFEST_SUFFIX, name, name + HEAD_SUFFIX, name + TAIL_SUFFIX):
         try:
             os.remove(os.path.join(adir, n))
         except FileNotFoundError:
             pass
 
 
-def commit_part(adir, name, key):
-    """Writes the manifest of a saved batch atomically, after its media: { key, size, mtimeNs }."""
+def _stat_of(p):
+    s = os.stat(p)
+    return {"size": s.st_size, "mtimeNs": s.st_mtime_ns}
+
+
+def commit_part(adir, name, key, extras=()):
+    """Writes the manifest of a saved batch atomically, after its media: { key, size, mtimeNs } and (2026-12-10) the
+    size and mtime of each extra file saved with it (its head and tail frames): {"extras": {name: {size, mtimeNs}}}."""
     import json  # noqa: PLC0415
-    s = os.stat(os.path.join(adir, name))
     m = os.path.join(adir, name + MANIFEST_SUFFIX)
+    rec = dict(_stat_of(os.path.join(adir, name)), key=key)
+    if extras:
+        rec["extras"] = {x: _stat_of(os.path.join(adir, x)) for x in extras}
     with open(m + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"key": key, "size": s.st_size, "mtimeNs": s.st_mtime_ns}, f)
+        json.dump(rec, f)
     os.replace(m + ".tmp", m)
 
 
-def part_done(adir, name, key, part_ok=None):
+def part_done(adir, name, key, part_ok=None, extras=()):
     """D442: a saved batch can be used again: its manifest has this key and the same size and mtime as the media
-    there now (not a file written later), the file is not empty and (part_ok) has a duration."""
+    there now (not a file written later), the file is not empty and (part_ok) has a duration. extras (2026-12-10): the
+    head and tail frames saved with it, each as its manifest recorded it and not empty."""
     import json  # noqa: PLC0415
     p = os.path.join(adir, name)
     try:
         with open(p + MANIFEST_SUFFIX, encoding="utf-8") as f:
             m = json.load(f)
         s = os.stat(p)
+        xs = {x: _stat_of(os.path.join(adir, x)) for x in extras}
     except (OSError, ValueError):
         return False
     if not isinstance(m, dict) or m.get("key") != key or s.st_size <= 0 or m.get("size") != s.st_size \
             or m.get("mtimeNs") != s.st_mtime_ns:
+        return False
+    saved = m.get("extras") or {}
+    if not isinstance(saved, dict) or any(saved.get(x) != v or v["size"] <= 0 for x, v in xs.items()):
         return False
     return part_ok(p) if part_ok else True
 
@@ -491,12 +603,12 @@ def batch_parts(ffmpeg, src, segs, frame, enc_args, audio, fade_ms, tr, batch_pi
     """D440: [(argv builder(gain), seconds)] per batch, as render() cuts them (no overlay: the sound is the same), for
     the loudness pre-pass of the whole video."""
     out = []
-    for chunk, seconds, bed in _render_batches(segs, batch_pieces, tr, music):
+    for chunk, seconds, bed, lay in _render_batches(segs, batch_pieces, tr, music):
         pieces = [{"start": g["start"], "end": g["end"], "kills": g["kills"]} for g in chunk]
 
-        def b(gain, pieces=pieces, bed=bed):
+        def b(gain, pieces=pieces, bed=bed, edges=(not lay["head"], not lay["tail"])):
             return mont.render_argv(ffmpeg, src, pieces, frame, enc_args, audio, fade_ms, "probe.mp4",
-                                    audio_tracks=audio_tracks, transition=tr, gain_db=gain, music=bed)
+                                    audio_tracks=audio_tracks, transition=tr, gain_db=gain, music=bed, edge_fade=edges)
         out.append((b, seconds))
     return out
 

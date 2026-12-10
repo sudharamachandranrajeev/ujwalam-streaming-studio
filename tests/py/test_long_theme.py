@@ -55,7 +55,9 @@ class Theme(unittest.TestCase):
                 argv = builder(encoder)
                 renders.append(argv)
                 cards.append((Path(folder) / "captions.ass").read_text(encoding="utf-8"))
-                (Path(folder) / name).touch()
+                for x in argv:  # every output: the part, and (2026-12-10) its head and tail frames for the batch join
+                    if x.endswith(".part"):
+                        (Path(folder) / x).touch()
                 return subprocess.CompletedProcess(argv, 0, "", ""), encoder
 
             def fake_run(argv, cwd, timeout):
@@ -86,16 +88,18 @@ class Theme(unittest.TestCase):
             self.assertEqual(clip_publish.music_provenance(clip, records=True)["source"], "none")
             self.assertEqual(len(clip["cardStyles"]), 3)
             self.assertTrue(set(clip["cardStyles"]).issubset(theme["cardStyles"]))
-            self.assertEqual(len(renders), 2)
+            self.assertEqual(len(renders), 3)  # two batches, then their join with the theme's slide (2026-12-10)
             self.assertIn("xfade=transition=slideleft", " ".join(renders[0]))
-            for argv, ass in zip(renders, cards):
+            self.assertIn("xfade=transition=slideleft:duration=", " ".join(renders[2]))
+            self.assertEqual(renders[2][-1], "join-000.mov.part")
+            for argv, ass in zip(renders[:2], cards):
                 g = " ".join(argv)
                 # the theme's grade, or the D459 default realism look (clip_realism: its chain ends in yuv420p)
                 self.assertRegex(g, r"(colorbalance=[^\[]*:pl=1|format=yuv444p[^\[]*),format=yuv420p\[",
                                  "graded picture back to 4:2:0")
                 self.assertIn("alimiter=", g)
                 self.assertIn(":latency=1,", g, "no look-ahead delay at the batch joins")
-                self.assertIn("[aout1]", argv)
+                self.assertIn("[acutb1]", argv)  # track 2 kept (the part's body cut of [aout1], 2026-12-10)
                 self.assertIn(long_teaching._colour(theme["palette"]["accent"]), ass)
                 self.assertIn(loud.probe_argv(argv), probes)
             for argv in renders:  # D476: no theme music loop is mixed into any batch
