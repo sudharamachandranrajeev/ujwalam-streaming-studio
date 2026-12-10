@@ -272,10 +272,14 @@ class Chapters(unittest.TestCase):
 
         def render_job(mk, enc, wd, part, what):
             calls.append(mk(enc))
-            open(os.path.join(wd, part), "wb").close()
+            for x in calls[-1]:  # every output (2026-12-10: a part's head and tail frames too)
+                if x.endswith(".part"):
+                    open(os.path.join(wd, x), "wb").close()
             return subprocess.CompletedProcess([], 0, "", ""), enc
 
         def run_tool(argv, cwd=None, timeout=None):
+            if argv[-1].startswith("join-"):  # the batch joins: the parts' encoder, no CPU retry (review HIGH-1)
+                calls.append(argv)
             open(os.path.join(cwd, argv[-1]), "wb").close()
             return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -287,8 +291,11 @@ class Chapters(unittest.TestCase):
                                    render_job, run_tool, {"e": []}, [], overlay=overlay)
             self.assertTrue(ok, err)
         self.assertEqual(seen, [(2, 1), (2, 3), (1, 5)])
-        for argv in calls:
+        self.assertEqual(len(calls), 3 + 2)  # three batches, then their two cross-faded joins (2026-12-10)
+        for argv in calls[:3]:
             self.assertIn("subtitles=captions.ass:fontsdir=fonts", " ".join(argv))
+        for argv in calls[3:]:  # a join blends frames whose captions are already burned in: none burned again
+            self.assertNotIn("subtitles=", " ".join(argv))
 
     def test_a_batch_whose_overlay_fails_is_made_without_it(self):
         # Codex D421: a burn failure (libass, a bad font) renders that batch again with no overlay, and says so

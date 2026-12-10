@@ -535,7 +535,7 @@ def _smooth_splice(i, p, sm, k):
 def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, out_name, threads=4, audio_tracks=1, max_sec=None,
                 captions=None, fontsdir=None, transition=None, thumbnail=None, title=None, music=None, zoom=None, lut=None,
                 fx=None, layout=None, gain_db=None, grade=None, container="mp4", realism=None, smooth=None,
-                sprites=None):
+                sprites=None, edge_fade=(True, True), split=None):
     """One ffmpeg run: each piece is its own input (-ss/-t, exact because it is re-encoded), scaled into the frame,
     audio faded in and out by fade_ms (no pop at a hard cut), then concatenated. Every audio track of the source
     (audio_tracks) is kept as its own track, in source order (track 1 = the studio mix); none is dropped or remixed.
@@ -580,7 +580,16 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     sprites (D479, beatdrop_killfx.prepare): [{"pattern" (wd-relative PNG sequence, straight-alpha RGBA, from 1),
     "from" (output frame), "x", "y" (top-left px), "opacity"}] the kill particles and smoke, each one more input laid
     over the joined picture after the BeatDrop effects and before the title; outside its frames the picture passes
-    untouched. None or [] = as before."""
+    untouched. None or [] = as before.
+    edge_fade (long video batch joins, 2026-12-10): (fade the first piece's sound in, fade the last piece's sound out).
+    A batch whose start or end is cross-faded into the next batch leaves that edge unfaded, as a join inside a batch
+    does (a fade there would dip the sound under the cross fade). (True, True) = as before.
+    split (2026-12-10): {"frames" N, "head" H, "tail" T, "headOut", "tailOut", "lossless" (output args)}: the output
+    is made exactly N frames long (the last frame held or the end cut; the sound padded or cut to N * 800 samples)
+    and cut in three: out_name gets frames [H, N - T) with encoder_args and audio_args, headOut the first H frames and
+    tailOut the last T frames with the lossless args (each only when its count is over 0). The long video cross-fades
+    a batch's tail into the next batch's head in a short separate render, so the picture is still encoded once.
+    None = as before."""
     ow, oh = int(frame["width"]), int(frame["height"])
     smooth_by = {int(s["piece"]): s for s in (smooth or [])}
     vol = f"volume={float(gain_db):.2f}dB," if gain_db is not None else ""
@@ -620,9 +629,9 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         # are the acrossfade)
         af = ["aresample=48000", "asetpts=PTS-STARTPTS"] + _speed_audio(p)
         fades = _game_audio(p)
-        if not xd or i == 0:
+        if (i == 0 and edge_fade[0]) or (i > 0 and not xd):
             fades.append(f"afade=t=in:d={fd:.3f}")
-        if not xd or i == len(pieces) - 1:
+        if (i == len(pieces) - 1 and edge_fade[1]) or (i < len(pieces) - 1 and not xd):
             fades.append(f"afade=t=out:st={max(0.0, d - fd):.3f}:d={fd:.3f}")
         for k in range(audio_tracks):
             if p.get("ramp"):
@@ -776,13 +785,51 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     # video came out yuv444p, which many players and the concat step do not take); the very last step is always 4:2:0
     parts = [p.replace("[vout]", "[vfin]") for p in parts]
     parts.append("[vfin]format=yuv420p[vout]")
-    maps = ["-map", "[vout]"] + [x for k in range(n_audio) for x in ("-map", f"[aout{k}]")]
+    vmap, amap, more = "[vout]", [f"[aout{k}]" for k in range(n_audio)], []
+    if split:  # 2026-12-10: exactly N frames, cut into body (out_name), head and tail (lossless, for the batch joins)
+        n, h, t = int(split["frames"]), int(split["head"]), int(split["tail"])
+        cuts = [("b", h, n - t, None)] + ([("h", 0, h, split["headOut"])] if h else []) \
+            + ([("t", n - t, n, split["tailOut"])] if t else [])
+        parts.append(f"[vout]tpad=stop=-1:stop_mode=clone,trim=end_frame={n},setpts=PTS-STARTPTS,split={len(cuts)}"
+                     + "".join(f"[spl{c}]" for c, *_ in cuts))
+        parts += [f"[spl{c}]trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS[cut{c}]" for c, a, b, _ in cuts]
+        for k in range(n_audio):
+            parts.append(f"[aout{k}]apad,atrim=end_sample={n * SAMPLES_PER_FRAME},asplit={len(cuts)}"
+                         + "".join(f"[aspl{c}{k}]" for c, *_ in cuts))
+            parts += [f"[aspl{c}{k}]atrim=start_sample={a * SAMPLES_PER_FRAME}:end_sample={b * SAMPLES_PER_FRAME},"
+                      f"asetpts=PTS-STARTPTS[acut{c}{k}]" for c, a, b, _ in cuts]
+        vmap, amap = "[cutb]", [f"[acutb{k}]" for k in range(n_audio)]
+        for c, _, _, name in cuts[1:]:
+            more += ["-map", f"[cut{c}]", *[x for k in range(n_audio) for x in ("-map", f"[acut{c}{k}]")],
+                     *split["lossless"], name]
+    maps = ["-map", vmap] + [x for a in amap for x in ("-map", a)]
     # CL1 (D350): nothing here adds time (no pad or hold; a crossfade only shortens: each join overlaps by xd); the fps
     # filter can round a piece by up to one frame, so the output is also cut at the type's maximum.
     cap = ["-t", f"{float(max_sec):.3f}"] if max_sec else []
     argv += ["-filter_complex", ";".join(parts), *maps, *encoder_args, *(audio_args if n_audio else ["-an"]), *cap,
-             "-movflags", "+faststart", "-f", container, out_name]  # container: "mov" for PCM parts (long video)
+             "-movflags", "+faststart", "-f", container, out_name, *more]  # container: "mov" for PCM parts (long video)
     return argv
+
+
+SAMPLES_PER_FRAME = 800  # 48 kHz sound at 60 fps
+
+
+def join_argv(ffmpeg, tail, head, frames, kind, encoder_args, audio_args, audio_tracks, out_name, container="mp4"):
+    """2026-12-10 long video batch joins: one short render of the cross fade between a batch's last `frames` frames
+    (tail, lossless) and the next batch's first `frames` frames (head): picture xfade (kind) and per track the same
+    triangular acrossfade as a join inside a batch, exactly `frames` frames and frames * 800 samples long. Both
+    inputs are put on a 1/60 time base first (the lossless files store milliseconds)."""
+    d = frames / 60.0
+    ns = frames * SAMPLES_PER_FRAME
+    parts = ["[0:v]settb=1/60,setpts=N[jt]", "[1:v]settb=1/60,setpts=N[jh]",
+             f"[jt][jh]xfade=transition={kind}:duration={d:.6f}:offset=0,format=yuv420p,trim=end_frame={int(frames)}[vout]"]
+    for k in range(audio_tracks):
+        parts += [f"[0:a:{k}]aresample=48000,asetpts=N/SR/TB[jta{k}]", f"[1:a:{k}]aresample=48000,asetpts=N/SR/TB[jha{k}]",
+                  f"[jta{k}][jha{k}]acrossfade=ns={ns}:c1=tri:c2=tri,atrim=end_sample={ns}[aout{k}]"]
+    maps = ["-map", "[vout]"] + [x for k in range(audio_tracks) for x in ("-map", f"[aout{k}]")]
+    return [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", tail, "-i", head, "-filter_complex", ";".join(parts), *maps,
+            *encoder_args, *(audio_args if audio_tracks else ["-an"]), "-movflags", "+faststart", "-f", container,
+            out_name]
 
 
 def _round_edges(mt):

@@ -1574,13 +1574,15 @@ def _long_video_steps(a, lv, out):
     ctx = lt.context(data_dir, cfg, getattr(a, "whisper_bin", None), getattr(a, "whisper_model", None),
                      pack=_gate_pack(a), layout=summ.get("layout"), rec_size=(info.get("width"), info.get("height")),
                      game=summ.get("game"), seed=os.path.basename(rec), theme=theme)
-    infos, at = [], [0.0]  # at: where the next batch starts in the video (C1: its caption lines move there)
+    infos = []
 
     def overlay(chunk, first, adir):
         with cc.doing("Writing the teaching notes and captions"):  # D502 review 3: the heartbeat note (speech model)
             ass, fd, inf = lt.batch_overlay(ffmpeg, rec, chunk, first, tr, frame, adir, ctx)
-        inf = dict(inf, cues=[(a0 + at[0], b0 + at[0], t) for a0, b0, t in inf.get("cues") or []])
-        at[0] += lv.video_seconds(chunk, tr)
+        # C1: the batch's caption lines move to where it starts in the video (batch joins are cross-faded since
+        # 2026-12-10, so a batch starts one join earlier than the end of the one before); batches come in order
+        at = lv.batch_starts(segs, cfg["batchPieces"], tr)[len(infos)]
+        inf = dict(inf, cues=[(a0 + at, b0 + at, t) for a0, b0, t in inf.get("cues") or []])
         try:
             fx, nc = lt.batch_callouts(chunk, tr, frame, ctx)
         except (ClipError, KeyError, TypeError, ValueError) as e:  # a bad callout setting: the video without callouts
@@ -1623,7 +1625,9 @@ def _long_video_steps(a, lv, out):
                                   on_part=lambda n: (progress_line("long", n, n_parts, f"part {n} of {n_parts} done", unit="part"),
                                                      safepoint_line("long", n)),
                                   progress_stage="long",
-                                  part_ok=lambda pth: _has_duration(ffprobe, pth))
+                                  part_ok=lambda pth: _has_duration(ffprobe, pth),
+                                  # review HIGH-1: the picture is copied at the join only when all files match
+                                  stream_facts=lambda pth: lv.video_facts(ffprobe, pth))
     if ok:
         lrec = _loud_check(ffmpeg, os.path.join(wd, lv.FILE), lrec, "long video")
         try:  # C1: one caption file for the whole video from every batch's lines (what was said stays, overlay or not)
