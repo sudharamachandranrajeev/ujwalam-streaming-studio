@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { sendCaptions } from '../services/posting/auto-chain.mjs';
+import { CAPTION_RETRY_MS, CAPTION_TRIES, CAPTION_WAITS, captionPatch, captionsDue, sendCaptions } from '../services/posting/auto-chain.mjs';
 import { CAPTION_UPLOAD_KINDS, createPostStore, packageUploads } from '../services/posting/index.mjs';
 import { CAPTIONS_SCOPE } from '../services/posting/oauth.mjs';
 import { createQuotaBudget, loadQuota } from '../services/posting/quota-budget.mjs';
@@ -136,5 +136,35 @@ describe('sendCaptions: after the upload, never instead of it', () => {
 
   test('the shipped quota file knows the captions.insert cost', () => {
     assert.equal(loadQuota(mk()).captionUnits, 400);
+  });
+});
+
+describe('caption retry: a failed track is tried again later, a wait uses no try', () => {
+  const T0 = Date.parse('2026-12-10T12:00:00Z');
+  const done = (o) => ({ id: 'p', state: 'done', videoId: 'v', ...o });
+
+  test('captionPatch: a failure uses a try and waits CAPTION_RETRY_MS; a sign-in or quota wait uses none; null = no-file', () => {
+    const at = new Date(T0 + CAPTION_RETRY_MS).toISOString();
+    assert.deepEqual(captionPatch(done({}), 'captions-failed', T0), { captions: 'captions-failed', captionTries: 1, captionAt: at });
+    assert.deepEqual(captionPatch(done({ captionTries: 1 }), 'captions-not-permitted', T0).captionTries, 2);
+    for (const w of CAPTION_WAITS) assert.equal(captionPatch(done({ captionTries: 1 }), w, T0).captionTries, 1, w);
+    assert.equal(captionPatch(done({}), 'sent', T0).captionTries, 0);
+    assert.equal(captionPatch(done({}), null, T0).captions, 'no-file');
+  });
+
+  test('captionsDue: only uploaded items with a failed track, under CAPTION_TRIES, whose wait has passed', () => {
+    const later = new Date(T0 + 1000).toISOString(); const earlier = new Date(T0 - 1000).toISOString();
+    const items = [
+      done({ id: 'a', captions: 'captions-failed', captionTries: 1, captionAt: earlier }),
+      done({ id: 'b', captions: 'captions-scope-missing' }), // from before the retry: no tries, no wait
+      done({ id: 'c', captions: 'captions-failed', captionAt: later }),
+      done({ id: 'd', captions: 'captions-failed', captionTries: CAPTION_TRIES }),
+      done({ id: 'e', captions: 'sent' }),
+      done({ id: 'f', captions: 'no-file' }),
+      done({ id: 'g' }), // no caption field: never tried
+      { id: 'h', state: 'queued', captions: 'captions-failed' },
+      done({ id: 'i', videoId: null, captions: 'captions-failed' }),
+    ];
+    assert.deepEqual(captionsDue(items, T0).map((i) => i.id), ['a', 'b']);
   });
 });

@@ -122,6 +122,16 @@ describe('chain', () => {
     assert.ok(Number.isFinite(tasks[0].startedAt));
   });
 
+  test('caption retry: a pass tries an uploaded item\'s failed caption track again (here no caption file: no-file, done); never while live', async () => {
+    for (const [st, want] of [[LIVE, 'captions-failed'], [IDLE, 'no-file']]) {
+      const e = env(); const yt = fakeYt(); const { c } = chain(e, { yt });
+      const q = e.queue(); q.add(e.ids.a);
+      q.patch(e.ids.a, { state: 'done', videoId: 'vid0', captions: 'captions-failed', captionTries: 1 });
+      await c.afterRun('x', st);
+      assert.equal(e.queue().get(e.ids.a).captions, want, st === LIVE ? 'live' : 'idle');
+    }
+  });
+
   test('drafts packaged without the profile get its values and upload; a value the profile lacks waits with a task-bar notice (2026-11-20)', async () => {
     const e = env({ clips: ['a', 'b'], description: 'Live on {handles.youtube} | chat {links.discord}' });
     const profileFile = path.join(e.dataDir, 'profile.json');

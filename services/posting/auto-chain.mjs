@@ -354,6 +354,26 @@ export async function sendCaptions({ store, id, videoId, auth, budget, fetchImpl
   try { await uploadCaptions({ videoId, accessToken, srtPath: sub.file, fetchImpl, signal }); return 'sent'; } catch (e) { return String(e?.code ?? 'captions-failed'); }
 }
 
+/** C1 retry (handover open item "no retry for a caption track that failed", 2026-12-10): a long video whose caption
+ *  track was not added is tried again on a later pass, CAPTION_RETRY_MS apart. A wait for sign-in or quota sends
+ *  nothing and uses no try (the user may sign in again any day); a refused or failed send uses one of CAPTION_TRIES. */
+export const CAPTION_TRIES = 3;
+export const CAPTION_RETRY_MS = 6 * 60 * 60 * 1000;
+export const CAPTION_WAITS = new Set(['captions-scope-missing', 'not-signed-in', 'quota-day-used', 'quota-exceeded', 'quota-unreadable', 'quota-busy']);
+const CAPTION_DONE = new Set(['sent', 'no-file']);
+
+/** The queue patch after a caption answer (null = no caption file). Pure. */
+export function captionPatch(item, cap, nowMs) {
+  const tries = (Number.isInteger(item?.captionTries) ? item.captionTries : 0) + (cap === null || cap === 'sent' || CAPTION_WAITS.has(cap) ? 0 : 1);
+  return { captions: cap ?? 'no-file', captionTries: tries, captionAt: new Date(nowMs + CAPTION_RETRY_MS).toISOString() };
+}
+
+/** Uploaded items whose caption track is due another try. Items from before C1 (no captions field) are never tried. */
+export function captionsDue(items, nowMs) {
+  return items.filter((i) => i.state === 'done' && typeof i.videoId === 'string' && i.videoId && typeof i.captions === 'string' && !CAPTION_DONE.has(i.captions)
+    && (Number.isInteger(i.captionTries) ? i.captionTries : 0) < CAPTION_TRIES && (!i.captionAt || Date.parse(i.captionAt) <= nowMs));
+}
+
 /**
  * D409 (second Codex review): the ONE function every upload goes through. It checks and charges today's upload budget
  * (quota-budget.mjs reserveUpload) right before the send, and records YouTube's quotaExceeded answer
@@ -1061,7 +1081,7 @@ export function createPostChain(opts) {
         // C1: the long video's caption track (one try; the video stays uploaded whatever this answers)
         const cap = await sendCaptions({ store, id: item.id, videoId: r.videoId, auth, budget, fetchImpl: opts.fetchImpl, signal: hold.signal });
         if (cap) {
-          queue.patch(item.id, { captions: cap });
+          queue.patch(item.id, captionPatch(item, cap, nowMs()));
           log(cap === 'sent' ? `posting: ${item.id}: captions added` : `posting: ${item.id}: captions not added (${CAPTION_TEXT[cap] ?? cap})`);
         }
       } catch (e) {
@@ -1294,6 +1314,22 @@ export function createPostChain(opts) {
     return names.length;
   }
 
+  /** C1 retry: at most 2 caption tracks per pass, never while a stream is live or starting (unknown = live), each with
+   *  the sign-in of the channel the video went to. The video itself is never touched. -> number sent. */
+  async function captionPass(store) {
+    const due = captionsDue(queue.items(), nowMs()).slice(0, 2);
+    if (!due.length || await liveBlock(outputsStatus)) return 0;
+    let sent = 0;
+    for (const item of due) {
+      if (halted) break;
+      const cap = await sendCaptions({ store, id: item.id, videoId: item.videoId, auth: authFor(accountOf(item) ?? MAIN), budget, fetchImpl: opts.fetchImpl });
+      queue.patch(item.id, captionPatch(item, cap, nowMs()));
+      if (cap === 'sent') sent++;
+      log(cap === 'sent' ? `posting: ${item.id}: captions added (on a later try)` : `posting: ${item.id}: captions not added (${CAPTION_TEXT[cap] ?? cap ?? 'no caption file'})`);
+    }
+    return sent;
+  }
+
   /** Never silent (user 2026-11-20): one task-bar line while auto-post is on but cannot upload; null clears it. */
   // Written again on every pass while it holds (the task bar drops a task not updated for 10 minutes).
   let noticeNow = null; let noticeSince = 0;
@@ -1396,6 +1432,7 @@ export function createPostChain(opts) {
       ig.resetPass();
       try { await ig.sync(igFeed ?? queue.items(), store); await ig.pass(store); if (stories) await stories.pass(store); } catch (e) { log(`posting: Instagram error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
     }
+    try { await captionPass(store); } catch (e) { log(`posting: caption retry error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
     const deleted = await deletePass(store);
     // Last, and only when nothing this pass said more (a sign-in wait outranks it).
     if (blocked.length && !noticeNow) notice('unfilled-placeholders', `${blocked.length} clip(s): ${[...new Set(blocked.flatMap((p) => p.unresolved))].join(', ')}`);
