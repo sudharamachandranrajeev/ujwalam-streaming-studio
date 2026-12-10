@@ -1,6 +1,6 @@
 # Show presets with automatic scenes (proposed 2026-12-06)
 
-Status: PROPOSED, waiting for the user's approval. Decision number when approved: next free D number.
+Status: APPROVED 2026-12-10 as D511 (user: "Build it, auto-switch on": no shadow-mode stream first).
 
 ## What the user asked (2026-12-06)
 

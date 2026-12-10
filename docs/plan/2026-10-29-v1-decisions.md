@@ -5179,3 +5179,16 @@ User decisions in chat, 2026-12-08.
 - **Evidence:** replay of `live-20261208-153854` and `live-20261208-170532` (local learning store, not committed): 7;
   then 9, 5 and 8 kills per match, the teammate's 1-2 after the 17:45 KILL CAM ignored. Tests: `tests/py/test_live_events.py`
   (BR sequences, numbers and times only), `tests/live-fx.test.mjs`. Status: unverified until a live BR session.
+
+## D511 — Show presets with automatic scenes, auto-switch on (user 2026-12-10)
+- **Plan:** `docs/plan/2026-12-06-show-presets-auto-scenes.md` (proposed 2026-12-06).
+- **Decision (user answer 2026-12-10: "Build it, auto-switch on"):** build it; automatic scene switching (Starting soon
+  at go-live, Lobby <-> Gameplay, BRB when away, Ending at stream end) is on as soon as it ships, with no shadow-mode
+  stream first. Scene roles: a preset tags the scenes it makes; the user's own scenes get a role dropdown prefilled by
+  the name guess (plan: both ways). Status: approved, not built.
+
+## D512 — Move plugin bundled in the setup, with 5 demo scenes (user 2026-12-10)
+- **Plan:** `docs/plan/2026-12-06-move-plugin-and-scenes.md` (MV4: bundled in the setup).
+- **Decision (user answer 2026-12-10: "Yes, download and build"):** download Move 3.2.x (GPL-2.0, obsproject.com
+  resource 913, needs OBS >= 31.1; Ujwalam embeds libobs 32.1.2), bundle it with a licence notice and source link, and
+  build the 5 demo scenes. Status: approved, not built.

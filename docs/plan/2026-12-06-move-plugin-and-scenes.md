@@ -1,6 +1,6 @@
 # Move plugin in Ujwalam, with a scene pack that shows it off (plan, 2026-12-06)
 
-Status: **plan only for now** (user 2026-12-06). Packaging decided: **bundled in the setup** (MV4). The download and the
+Status: **APPROVED 2026-12-10 as D512** (user: "Yes, download and build"); was plan only (user 2026-12-06). Packaging decided: **bundled in the setup** (MV4). The download and the
 build wait for the user's word. User request 2026-12-06: "if the ability in
 relation to compatability of Ujwalam to obs plugins is good then add a plan to implement the move plugin
 (https://obsproject.com/forum/resources/move.913/) … add at least 5 different scenes … which can show the potential
