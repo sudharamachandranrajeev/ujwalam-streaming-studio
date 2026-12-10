@@ -2,6 +2,11 @@
 
 The pack version is `version` in `detectors.json`. It covers every file in this folder (`game.json`, `detectors.json`, `events.json`, `screens.json`, `capture-plan.json`, `match-reels.json`). Validate with `npm run validate:games`.
 
+## live-events 0.3.0 — 2026-12-10 (round end is not match end)
+
+- `live-events.json` 0.3.0: the `win` and `loss` live events take only W1 hits of banner kind `match` (new source field `banners`, schema and `services/clip/live_events.py`); a hit without a kind never sends them. User 2026-12-10: Search and Destroy round wins and match wins are separate; a ranked match is won by the first team to 5 rounds. Live check 2026-12-10 19:00-19:24 (learning-store evidence, read only): every SnD round banner (W1 kind `round`, subtitle BOMB DEFUSED / SQUAD ELIMINATED) sent the match-end FX; the one match-end banner (19:18:33) carried kind `match`. Detector unchanged, still unverified. Test: `tests/py/test_live_events.py` (27/27).
+- `screens.json` `mp_gameplay` cues and `g1_scan.MODE_CUES` mp gain SPECIAL FORCES and GUERRILLA SQUAD (the MP team names on round and match banners): the same session classified every banner frame br (GUERRILLA SQUAD holds the br cue SQUAD, ENEMIES/SQUAD ELIMINATED holds ELIMINATED), so the frame of the match-end VICTORY was a br frame. Test: `test_g1_ocr` classify (OCR venv).
+
 ## 0.9.1 — 2026-12-03 (skip Battle Royale on Krai, D476)
 
 Evidence: `docs/evidence/2026-12-03-d476-track-b.md`.

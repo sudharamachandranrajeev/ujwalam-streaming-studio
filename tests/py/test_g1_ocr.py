@@ -76,6 +76,10 @@ class OcrTests(unittest.TestCase):
         self.assertEqual(g1_scan.classify_frame([mk("20POINTS TO WIN"), mk("Normal Kill")]), "mp")
         self.assertEqual(g1_scan.classify_frame([mk("ELIMINATED"), mk("7 KILL(S)")]), "br")
         self.assertIsNone(g1_scan.classify_frame([mk("hello")]))
+        # 2026-12-10 live SnD: round and match-end banners (team names, subtitle) are mp, not br
+        self.assertEqual(g1_scan.classify_frame([mk("ROUND"), mk("VICTORY"), mk(">>ENEMIES ELIMINATED<<"),
+                                                 mk("SPECIAL FORCES"), mk("GUERRILLA SQUAD")]), "mp")
+        self.assertEqual(g1_scan.classify_frame([mk("VICTORY"), mk("SPECIAL FORCES"), mk("GUERRILLA SQUAD")]), "mp")
 
 
 if __name__ == "__main__":

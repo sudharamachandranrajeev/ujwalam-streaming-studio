@@ -17,6 +17,7 @@ Rules per source (live-events.json):
   ownKill        one event per new own kill-feed line (the scanner's kill counter: one per victim, detector_pass).
   default        the hit signals; or its only reasons not to are in allowWhy (negative_role, reference_medal).
   labels         only these hit labels.
+  banners        only hits of these banner kinds (round | match, the W1 word position); a hit without a kind never.
   hold           the same (event, detector, label) seen again within holdSec of its last sighting is the same banner.
   merge          another source of an event already sent within mergeSec is the same moment (the BR kill feed line
                  and the ELIMINATED text of one kill), except ownKill lines, which are distinct kills.
@@ -46,6 +47,7 @@ EVENT_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 DETECTOR_ID = re.compile(r"^[A-Z][A-Z0-9]{0,7}$")
 LABEL = re.compile(r"^[A-Za-z0-9 +'.-]{1,40}$")
 WHY_ALLOWED = {"negative_role", "reference_medal"}
+BANNER_KINDS = {"round", "match"}
 TIER = re.compile(r"(\d{1,3})")
 FILE = "live-events.json"
 
@@ -73,6 +75,9 @@ def check_live_events(doc, pack):
                 raise ValueError(f"live-events: {ev['id']} has a bad label")
             if not set(s.get("allowWhy", [])) <= WHY_ALLOWED:
                 raise ValueError(f"live-events: {ev['id']} has an unknown allowWhy")
+            b = s.get("banners")
+            if b is not None and (not isinstance(b, list) or not b or not set(b) <= BANNER_KINDS):
+                raise ValueError(f"live-events: {ev['id']} has a bad banners list")
             if "count" in s:
                 if not isinstance(s["count"], str) or not re.match(r"^[A-Za-z][A-Za-z0-9]{0,31}$", s["count"]):
                     raise ValueError(f"live-events: {ev['id']} has a bad count")
@@ -207,6 +212,8 @@ class LiveEvents:
                 label = r.get("label")
                 if s.get("labels") and label not in s["labels"]:
                     continue
+                if s.get("banners") and r.get("banner") not in s["banners"]:
+                    continue  # a round-end banner is not a match end (SnD, 2026-12-10)
                 why = set(r.get("why") or [])
                 if not (r.get("signal") is True or (why and why <= set(s.get("allowWhy", [])))):
                     continue

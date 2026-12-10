@@ -73,6 +73,23 @@ class LiveEventsTests(unittest.TestCase):
         _, got = self.run_fixture(off, p)
         self.assertEqual([(t, e["event"], e.get("label")) for t, e in got], [(40, "loss", "DEFEAT")])
 
+    def test_round_banner_is_not_a_match_end(self):
+        """User 2026-12-10: Search and Destroy round wins and match wins are separate. The live check of that day
+        sent win/loss (match-end FX) on every round banner; only a match-end banner may send them."""
+        doc, p = shipped()
+        le = lev.LiveEvents(doc, p)
+        row = {"detector": "W1", "signal": True, "why": [], "mode": "mp"}
+        rnd = [dict(row, label=w, banner="round", subtitle="BOMB DEFUSED") for w in ("VICTORY", "DEFEAT")]
+        self.assertEqual(le.step(10, rnd[:1], [], at_ms=10000), [])
+        self.assertEqual(le.step(70, rnd[1:], [], at_ms=70000), [])
+        self.assertEqual(le.step(130, [dict(row, label="VICTORY")], [], at_ms=130000), [], "no kind: never a match end")
+        got = le.step(190, [dict(row, label="VICTORY", banner="match", subtitle=None)], [], at_ms=190000)
+        self.assertEqual([(e["event"], e["label"]) for e in got], [("win", "VICTORY")])
+        bad = json.loads(json.dumps(doc))
+        next(e for e in bad["events"] if e["id"] == "win")["sources"][0]["banners"] = ["half"]
+        with self.assertRaises(ValueError):
+            lev.check_live_events(bad, p)
+
     def test_kill_counter_restart_counts_new_kills(self):
         """D494 review: a new scanner (size change) or match starts the kill counter again; its kills are not lost."""
         doc, p = shipped()

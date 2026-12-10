@@ -506,7 +506,9 @@ def cmd_scan(a):
 MODE_CUES = {
     "mp": ["POINTS TO WIN", "KILLS TO WIN", "NORMAL KILL", "WINNING", "LOSING", "ROUND", "FIRST BLOOD",
            "KILLCAM", "HARDPOINT", "DOMINATION", "SEARCH AND DESTROY", "TEAM DEATHMATCH", "FREE FOR ALL",
-           "SCORESTREAK", "UAV ONLINE"],
+           "SCORESTREAK", "UAV ONLINE",
+           # MP team names on round/match banners (2026-12-10: GUERRILLA SQUAD and ...ELIMINATED read as br)
+           "SPECIAL FORCES", "GUERRILLA SQUAD"],
     "br": ["KILL(S)", "SAFE ZONE", "ELIMINATED", "KNOCKED DOWN", "ARMOR", "REVIVAL", "AIRDROP", "ALIVE",
            "HELP ME", "DOWNED BY YOU", "ZONE", "SQUAD", "BACKPACK", "LOOT", "PARACHUTE", "REDEPLOY"],
 }

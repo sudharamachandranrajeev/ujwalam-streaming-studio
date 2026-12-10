@@ -27,10 +27,12 @@
             "TEAM DEATHMATCH",
             "FREE FOR ALL",
             "SCORESTREAK",
-            "UAV ONLINE"
+            "UAV ONLINE",
+            "SPECIAL FORCES",
+            "GUERRILLA SQUAD"
           ],
           "status": "unverified",
-          "note": "HUD words of the g1_scan frame classifier (MODE_CUES mp), anywhere on the frame. The word set agreed with the visual mode label on 77/79 MP corpus clips (A5 §4); single words are not measured. KILLCAM is in this set, so BR KILL CAM frames classify as mp (A5c)."
+          "note": "HUD words of the g1_scan frame classifier (MODE_CUES mp), anywhere on the frame. The word set agreed with the visual mode label on 77/79 MP corpus clips (A5 §4); single words are not measured. KILLCAM is in this set, so BR KILL CAM frames classify as mp (A5c). SPECIAL FORCES and GUERRILLA SQUAD (the MP team names on round and match banners) added 2026-12-10: on the live Search and Destroy session of that day every round banner and the match-end banner classified as br, because GUERRILLA SQUAD holds the br cue SQUAD and ENEMIES/SQUAD ELIMINATED holds ELIMINATED (learning-store evidence 19:09-19:24, frame texts read locally); with the team names they read mp."
         }
       ],
       "detectors": [
