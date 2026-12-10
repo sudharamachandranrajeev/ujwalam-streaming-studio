@@ -1625,7 +1625,9 @@ def _long_video_steps(a, lv, out):
                                   on_part=lambda n: (progress_line("long", n, n_parts, f"part {n} of {n_parts} done", unit="part"),
                                                      safepoint_line("long", n)),
                                   progress_stage="long",
-                                  part_ok=lambda pth: _has_duration(ffprobe, pth))
+                                  part_ok=lambda pth: _has_duration(ffprobe, pth),
+                                  # review HIGH-1: the picture is copied at the join only when all files match
+                                  stream_facts=lambda pth: lv.video_facts(ffprobe, pth))
     if ok:
         lrec = _loud_check(ffmpeg, os.path.join(wd, lv.FILE), lrec, "long video")
         try:  # C1: one caption file for the whole video from every batch's lines (what was said stays, overlay or not)

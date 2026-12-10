@@ -188,8 +188,9 @@ class Render(unittest.TestCase):
 
         def run_tool(argv, cwd=None, timeout=None):
             calls.append(argv)
-            with open(os.path.join(cwd, "parts.txt"), encoding="utf-8") as f:
-                lists.append(f.read())
+            if "concat" in argv:  # the final join (the batch joins come here too: the parts' encoder, no CPU retry)
+                with open(os.path.join(cwd, "parts.txt"), encoding="utf-8") as f:
+                    lists.append(f.read())
             open(os.path.join(cwd, argv[-1]), "wb").close()
             return subprocess.CompletedProcess(argv, 0, "", "")
         enc = {"h264_nvenc": ["-c:v", "h264_nvenc"]}
@@ -314,8 +315,9 @@ class Render(unittest.TestCase):
             ok, _, err = lv.render("ffmpeg", "h.mkv", segs, CFG["frame"], "h264_nvenc", wd, 2, 80, FADE, 12, render_job,
                                    run_tool, enc, ["-c:a", "aac"], on_part=told.append, part_ok=lambda p: True)
             self.assertTrue(ok, err)
-            # batch 1 kept with its tail frames; the batch joins (under a second each) are made on every run
-            self.assertEqual(renders, ["part-001.mov.part", "part-002.mov.part", "join-000.mov.part", "join-001.mov.part"])
+            # batch 1 kept with its tail frames; the batch joins (under a second each) are made on every run, with the
+            # parts' encoder straight through run_tool (no CPU retry: review HIGH-1)
+            self.assertEqual(renders, ["part-001.mov.part", "part-002.mov.part"])
             self.assertEqual(told, [1, 2, 3])
             self.assertEqual(os.listdir(wd), [lv.FILE])  # joined: the parts folder goes
         # a saved part that fails the check (part_ok) or whose inputs changed is made again
@@ -330,7 +332,7 @@ class Render(unittest.TestCase):
                 f.write("other inputs")
             lv.render("ffmpeg", "h.mkv", segs, CFG["frame"], "h264_nvenc", wd, 2, 80, FADE, 12, render_job, run_tool,
                       enc, ["-c:a", "aac"], part_ok=lambda p: False)
-            self.assertEqual(len(renders), 3 + 2)  # three parts, two batch joins
+            self.assertEqual(len(renders), 3)  # three parts (the two batch joins go through run_tool)
 
     def test_resume_redoes_a_part_whose_join_frames_changed(self):
         # 2026-12-10: the manifest binds a part's head and tail frames too; one that is gone or rewritten makes it again
@@ -393,6 +395,129 @@ class Render(unittest.TestCase):
     def test_duration_tolerance(self):
         self.assertTrue(lv.duration_ok(900.9, 900))
         self.assertFalse(lv.duration_ok(890, 900))
+
+
+class JoinEncoder(unittest.TestCase):
+    """Review HIGH-1 (2026-12-10): the final join copies the picture only when every part and batch join was made
+    with one encoder (and, when probed, has one stream header); else it encodes the picture again. LOW-6: a failed
+    batch join keeps the saved parts."""
+
+    SEGS = [{"start": i * 40.0, "end": i * 40.0 + 20, "kills": 1} for i in range(6)]
+    ENC = {"h264_nvenc": ["-c:v", "h264_nvenc"], "libopenh264": ["-c:v", "libopenh264"]}
+
+    def _job(self, renders, force=None, fail=()):
+        """A fake clipper._render_job: force = the encoder it switches to (the safe path or a CPU retry)."""
+        def render_job(mk, enc, wd, part, what):
+            used = force or enc
+            argv = mk(used)
+            renders.append((part, used, argv))
+            if any(part.startswith(f) for f in fail):
+                return subprocess.CompletedProcess(argv, 1, "", "boom"), used
+            write_outputs(argv, wd)
+            return subprocess.CompletedProcess(argv, 0, "", ""), used
+        return render_job
+
+    def _tool(self, tools, fail_joins=False, kill_joins=False):
+        def run_tool(argv, cwd=None, timeout=None):
+            tools.append(argv)
+            if argv[-1].startswith("join-"):
+                if kill_joins:
+                    raise RuntimeError("watchdog kill")
+                if fail_joins:
+                    return subprocess.CompletedProcess(argv, 1, "", "nvenc: no session")
+            write_outputs(argv, cwd)
+            open(os.path.join(cwd, argv[-1]), "wb").close()
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return run_tool
+
+    def _render(self, wd, renders, tools, enc="h264_nvenc", **kw):
+        force, fail = kw.pop("force", None), kw.pop("fail", ())
+        fail_joins, kill_joins = kw.pop("fail_joins", False), kw.pop("kill_joins", False)
+        return lv.render("ffmpeg", "h.mkv", self.SEGS, CFG["frame"], enc, wd, 1, 80, FADE, 2,
+                         self._job(renders, force, fail), self._tool(tools, fail_joins, kill_joins), self.ENC,
+                         ["-c:a", "aac"], part_ok=lambda p: True, **kw)
+
+    @staticmethod
+    def _final(tools, renders):
+        last = [a for a in tools if a[-1] == lv.FILE + ".part"] + [a for _, _, a in renders if a[-1] == lv.FILE + ".part"]
+        assert len(last) == 1, last
+        return last[0]
+
+    def test_one_encoder_joins_through_run_tool_and_copies(self):
+        renders, tools = [], []
+        with tempfile.TemporaryDirectory() as wd:
+            ok, _, err = self._render(wd, renders, tools)
+            self.assertTrue(ok, err)
+        joins = [a for a in tools if a[-1].startswith("join-")]
+        self.assertEqual(len(joins), 2)
+        for a in joins:
+            self.assertEqual(a[a.index("-c:v") + 1], "h264_nvenc")  # the parts' encoder, no CPU retry
+        final = self._final(tools, renders)
+        self.assertEqual(final[final.index("-c:v") + 1], "copy")
+
+    def test_safe_path_retry_with_saved_nvenc_parts_encodes_the_picture_again(self):
+        from unittest import mock  # noqa: PLC0415
+        renders, tools = [], []
+        with tempfile.TemporaryDirectory() as wd:
+            with self.assertRaises(RuntimeError):  # run 1: all parts saved with NVENC, killed at the first join
+                self._render(wd, renders, tools, kill_joins=True)
+            adir = os.path.join(wd, lv.PARTS_DIR)
+            self.assertEqual([lv.part_encoder(adir, f"part-{i:03d}.mov") for i in range(3)], ["h264_nvenc"] * 3)
+            renders.clear(); tools.clear()
+            with mock.patch.dict(os.environ, {cc.SAFE_PATH_ENV: "1"}):  # run 2: the watchdog's CPU-only retry
+                ok, _, err = self._render(wd, renders, tools, force="libopenh264")
+            self.assertTrue(ok, err)
+        self.assertFalse([p for p, _, _ in renders if p.startswith("part-")], "the saved parts are used again")
+        self.assertFalse([a for a in tools if "h264_nvenc" in a], "no GPU encode on the safe path")
+        final = self._final(tools, renders)
+        self.assertNotIn("copy", final, "NVENC bodies and CPU joins are never copied into one stream")
+        self.assertEqual(final[final.index("-c:v") + 1], "libopenh264")
+        self.assertIn("concat=n=5:v=1:a=1", final[final.index("-filter_complex") + 1])  # 3 parts + 2 joins, decoded
+
+    def test_a_join_that_fails_on_the_gpu_is_made_on_the_cpu_and_the_picture_encoded_again(self):
+        renders2, tools2 = [], []
+
+        def cpu_job(mk, enc, wd, part, what):  # parts on NVENC, every later call (joins, final) on the CPU
+            used = "h264_nvenc" if part.startswith("part-") else "libopenh264"
+            argv = mk(used)
+            renders2.append((part, used, argv))
+            write_outputs(argv, wd)
+            return subprocess.CompletedProcess(argv, 0, "", ""), used
+        with tempfile.TemporaryDirectory() as wd:
+            ok, _, err = lv.render("ffmpeg", "h.mkv", self.SEGS, CFG["frame"], "h264_nvenc", wd, 1, 80, FADE, 2, cpu_job,
+                                   self._tool(tools2, fail_joins=True), self.ENC, ["-c:a", "aac"])
+            self.assertTrue(ok, err)
+        self.assertEqual(sorted(p for p, _, _ in renders2 if p.startswith("join-")),
+                         ["join-000.mov.part", "join-001.mov.part"])  # made again after the GPU try failed
+        final = self._final(tools2, renders2)
+        self.assertNotIn("copy", final)
+        self.assertEqual(final[final.index("-c:v") + 1], "libopenh264")
+
+    def test_probed_streams_that_differ_are_encoded_again(self):
+        for facts, copied in ((lambda p: ["h264", "High", "yuv420p", 1920, 1080], True),
+                              (lambda p: ["h264", "Constrained Baseline" if "join-" in p else "High", "yuv420p", 1920,
+                                          1080], False),
+                              (lambda p: None, False)):
+            renders, tools = [], []
+            with tempfile.TemporaryDirectory() as wd:
+                ok, _, err = self._render(wd, renders, tools, stream_facts=facts)
+                self.assertTrue(ok, err)
+            final = self._final(tools, renders)
+            self.assertEqual(final[final.index("-c:v") + 1] == "copy", copied)
+
+    def test_a_failed_join_keeps_the_saved_parts(self):
+        renders, tools = [], []
+        with tempfile.TemporaryDirectory() as wd:
+            ok, _, err = self._render(wd, renders, tools, fail_joins=True, fail=("join-",))
+            self.assertFalse(ok)
+            self.assertIn("join 1 did not render", err)
+            adir = os.path.join(wd, lv.PARTS_DIR)
+            self.assertTrue(all(os.path.exists(os.path.join(adir, f"part-{i:03d}.mov" + lv.MANIFEST_SUFFIX))
+                                for i in range(3)), "the parts stay for the next run")
+            renders.clear(); tools.clear()
+            ok, _, err = self._render(wd, renders, tools)  # the next run makes only the joins
+            self.assertTrue(ok, err)
+            self.assertFalse([p for p, _, _ in renders if p.startswith("part-")])
 
 
 HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
@@ -468,7 +593,7 @@ class RealBatchJoin(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def _render(self, src, name, tracks, music=None):
+    def _render(self, src, name, tracks, music=None, stream_facts=None):
         import clip_render as rnd  # noqa: PLC0415
         enc = {"libopenh264": rnd.quality_args("libopenh264", "high")}
         wd = os.path.join(self.tmp.name, name)
@@ -484,9 +609,44 @@ class RealBatchJoin(unittest.TestCase):
             jobs.append(argv)
             return cc.run_tool(argv, cwd=cwd, timeout=600)
         ok, exp, err = lv.render("ffmpeg", os.path.join(self.tmp.name, src), self.SEGS, SIZE, "libopenh264", wd, tracks,
-                                 80, FADE, 2, render_job, run_tool, enc, rnd.AUDIO, music=music)
+                                 80, FADE, 2, render_job, run_tool, enc, rnd.AUDIO, music=music,
+                                 stream_facts=stream_facts)
         self.assertTrue(ok, err)
         return os.path.join(wd, lv.FILE), exp, wd, jobs
+
+    def test_probed_parts_and_join_match_so_the_picture_is_copied(self):
+        facts = []
+
+        def probe(p):
+            facts.append(lv.video_facts("ffprobe", p))
+            return facts[-1]
+        out, exp, wd, jobs = self._render("rec.mkv", "probed", 1, stream_facts=probe)
+        self.assertEqual(len(facts), 3)  # part, join, part
+        self.assertTrue(facts[0] and all(f == facts[0] for f in facts), facts)
+        final = jobs[-1]
+        self.assertEqual(final[final.index("-c:v") + 1], "copy")
+
+    def test_the_picture_encoded_again_keeps_the_length_and_the_blend(self):
+        # review HIGH-1 fallback: files that cannot be copied together are decoded and encoded once more
+        out, exp, wd, jobs = self._render("rec.mkv", "again", 2, stream_facts=lambda p: None)
+        final = jobs[-1]
+        self.assertEqual(final[final.index("-c:v") + 1], "libopenh264")
+        self.assertIn("concat=n=3:v=1:a=2", final[final.index("-filter_complex") + 1])
+        facts = _probe(out, wd)
+        v = [s for s in facts["streams"] if s["codec_type"] == "video"][0]
+        a = [s for s in facts["streams"] if s["codec_type"] == "audio"]
+        self.assertEqual(int(v["nb_read_frames"]), 915)
+        self.assertEqual((v["codec_name"], v["pix_fmt"]), ("h264", "yuv420p"))
+        self.assertEqual(len(a), 2)
+        for s in a:
+            self.assertAlmostEqual(float(s["duration"]), float(v["duration"]), delta=1 / 60)
+        mid = _pixel(out, wd, 457)
+        self.assertTrue(mid[1] > 60 and mid[2] > 60, f"the seam is still a blend: {mid}")
+        x = _pcm(out, wd, 0, "again.f32")
+        self.assertAlmostEqual(len(x) / 48000, exp, delta=1 / 60)
+        med = sorted(_rms(x, i, i + 480) for i in range(4800, len(x) - 4800, 480))
+        seam = [_rms(x, i, i + 480) for i in range(int(7.45 * 48000), int(7.8 * 48000), 480)]
+        self.assertGreater(min(seam), 0.5 * med[len(med) // 2], "no sound gap at the batch join")
 
     def test_batch_join_is_a_cross_fade_with_the_planned_length_and_no_sound_gap(self):
         out, exp, wd, jobs = self._render("rec.mkv", "noise", 2)

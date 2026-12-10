@@ -29,7 +29,7 @@ import shutil
 
 import clip_montage as mont
 import clip_slowmo as slowmo
-from clip_common import CLIP_DATA, flag_on, load_json
+from clip_common import CLIP_DATA, flag_on, load_json, safe_path
 
 CONFIG_FILE = os.path.join(CLIP_DATA, "long-video.json")
 FLAG = "long-highlights-video"
@@ -346,6 +346,36 @@ def concat_argv(ffmpeg, list_name, out_name, audio):
             "-c:v", "copy", *JOIN_AUDIO_SYNC, *audio, "-movflags", "+faststart", "-f", "mp4", out_name]
 
 
+def concat_encode_argv(ffmpeg, files, out_name, enc_args, audio, audio_tracks):
+    """Review HIGH-1, the fallback join: the parts and joins whose pictures cannot be copied together (another
+    encoder or stream header) each decoded on its own (concat filter, one input per file) and the picture encoded
+    once more with enc_args; each PCM track encoded once with audio, as in concat_argv."""
+    argv = [ffmpeg, "-v", "error", "-nostdin", "-y"]
+    for f in files:
+        argv += ["-i", f]
+    ins = "".join(f"[{i}:v]" + "".join(f"[{i}:a:{k}]" for k in range(audio_tracks)) for i in range(len(files)))
+    outs = "[vj]" + "".join(f"[aj{k}]" for k in range(audio_tracks))
+    graph = f"{ins}concat=n={len(files)}:v=1:a={audio_tracks}{outs};[vj]format=yuv420p[vout]"
+    maps = ["-map", "[vout]"] + [x for k in range(audio_tracks) for x in ("-map", f"[aj{k}]")]
+    return argv + ["-filter_complex", graph, *maps, *enc_args, *(audio if audio_tracks else ["-an"]),
+                   "-movflags", "+faststart", "-f", "mp4", out_name]
+
+
+def video_facts(ffprobe, path, run=None):
+    """Review HIGH-1: [codec, profile, pixel format, width, height] of the first picture stream, or None."""
+    import json  # noqa: PLC0415
+    from clip_common import run_tool as _run  # noqa: PLC0415
+    r = (run or _run)([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                       "stream=codec_name,profile,pix_fmt,width,height", "-of", "json", path], timeout=120)
+    if r.returncode != 0:
+        return None
+    try:
+        s = json.loads(r.stdout)["streams"][0]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    return [s.get(k) for k in ("codec_name", "profile", "pix_fmt", "width", "height")]
+
+
 ATTEMPT_PREFIX = "attempt-"
 
 
@@ -363,7 +393,7 @@ def clear_attempts(wd):
 
 def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, batch_pieces, render_job, run_tool, encoders,
            audio, overlay=None, overlay_failed=None, gain_db=None, music=None, grade=None, on_part=None, part_ok=None,
-           realism=None, smooth_out=None, progress_stage=None):
+           realism=None, smooth_out=None, progress_stage=None, stream_facts=None):
     """Renders the segments into wd/long-h.mp4. render_job(mk_argv, encoder, wd, part, what) -> (CompletedProcess,
     encoder) (clipper._render_job: stall watch, CPU retry). The parts and their list live in a per-attempt folder that
     is removed in finally (and by the next start, after a kill). overlay (LV1a/LV1b, D421/D422): overlay(chunk, first
@@ -377,6 +407,9 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
     is rendered unless the batch burns captions. smooth_out (D476): a list told one clip_slowmo smooth record per batch
     with slowed spans (the spans made smooth, or why one kept its repeated frames). progress_stage (D502): render_job
     is given progress={stage, total: the batch's seconds, note: "part i of n"} (seconds of the part made, from ffmpeg).
+    stream_facts (review HIGH-1): path -> the picture stream's facts (video_facts) or None; the parts and joins are
+    joined by copying the picture only when all of them match (and were made with one encoder), else it is encoded
+    again. A join that fails keeps the saved parts for the next run.
     -> (ok, expected seconds, error or None)."""
     clear_attempts(wd)
     # D442 resume: the parts live in a fixed folder (not an attempt folder), each with the key of its inputs, so a run
@@ -386,7 +419,7 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
     os.makedirs(adir, exist_ok=True)
     finished = False
     try:
-        parts, lays, first = [], [], 1
+        parts, lays, encs, first = [], [], [], 1  # encs: the encoder each part was made with (review HIGH-1)
         n_parts = sum(1 for _ in batches(segs, batch_pieces))
         render_plain = render_job
         for i, (chunk, seconds, bed, lay) in enumerate(_render_batches(segs, batch_pieces, tr, music)):
@@ -403,6 +436,7 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
             if ov.get("degraded") is not True and part_done(adir, name, key, part_ok, extras):
                 parts.append(name)
                 lays.append(lay)
+                encs.append(part_encoder(adir, name))  # as saved (a safe-path retry may use another encoder now)
                 if on_part:
                     on_part(i + 1)
                 continue
@@ -451,15 +485,22 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
                 os.replace(os.path.join(adir, x + ".part"), os.path.join(adir, x))
             parts.append(name)
             lays.append(lay)
+            encs.append(encoder)  # the encoder render_job used in the end (its CPU retry included)
             if not fallback:  # D442: only a committed part is a safe point (a fallback part is made again on resume)
-                commit_part(adir, name, key, extras)
+                commit_part(adir, name, key, extras, encoder=encoder)
                 if on_part:
                     on_part(i + 1)
         # 2026-12-10: each cross-faded batch join is one short render, the tail of a part into the head of the next
-        # with the transition of the joins inside a batch; made on every run (under a second of video), never resumed
-        seq = []
+        # with the transition of the joins inside a batch; made on every run (under a second of video), never resumed.
+        # Review HIGH-1: the picture is copied only when every file of the join list has one encoder (the concat keeps
+        # the first file's stream header): the joins use the parts' own encoder with no CPU retry; when that cannot
+        # be (the parts differ, the safe path asks for the CPU, a join fails on it, or the probed streams differ),
+        # the final join encodes the picture again instead of copying it.
+        part_enc = encs[0] if len(set(encs)) == 1 and encs[0] and not safe_path() else None
+        seq, seq_encs = [], []
         for i, (name, lay) in enumerate(zip(parts, lays)):
             seq.append(name)
+            seq_encs.append(encs[i])
             if lay["frames"] is None or not lay["tail"]:
                 continue
             jname = f"join-{i:03d}.{PART_CONTAINER}"
@@ -467,15 +508,28 @@ def render(ffmpeg, src, segs, frame, encoder, wd, audio_tracks, fade_ms, tr, bat
             def mkj(enc, name=name, nxt=parts[i + 1], jname=jname, t=lay["tail"]):
                 return mont.join_argv(ffmpeg, name + TAIL_SUFFIX, nxt + HEAD_SUFFIX, t, tr["xfade"], encoders[enc],
                                       PART_AUDIO, audio_tracks, jname + ".part", container=PART_CONTAINER)
-            r, encoder = render_plain(mkj, encoder, adir, jname + ".part", f"long video join {i + 1}")
-            if r.returncode != 0:
-                finished = True
+            r, jenc = None, part_enc
+            if part_enc:
+                r = run_tool(mkj(part_enc), cwd=adir, timeout=1800)
+            if r is None or r.returncode != 0:  # another encoder: the final join then encodes the picture again
+                r, jenc = render_plain(mkj, encoder, adir, jname + ".part", f"long video join {i + 1}")
+            if r.returncode != 0:  # Review LOW-6: the saved parts stay for the next run (a join is cheap to make)
                 return False, 0.0, f"join {i + 1} did not render: {(r.stderr or '').strip()[-200:]}"
             os.replace(os.path.join(adir, jname + ".part"), os.path.join(adir, jname))
             seq.append(jname)
-        with open(os.path.join(adir, "parts.txt"), "w", encoding="utf-8") as f:
-            f.write("".join(f"file '{p}'\n" for p in seq))
-        r = run_tool(concat_argv(ffmpeg, "parts.txt", FILE + ".part", audio), cwd=adir, timeout=1800)
+            seq_encs.append(jenc)
+        copy = len(set(seq_encs)) == 1 and seq_encs[0] is not None
+        if copy and stream_facts:  # the files as they are: one codec, profile, pixel format and size
+            facts = [stream_facts(os.path.join(adir, p)) for p in seq]
+            copy = facts[0] is not None and all(f == facts[0] for f in facts)
+        if copy:
+            with open(os.path.join(adir, "parts.txt"), "w", encoding="utf-8") as f:
+                f.write("".join(f"file '{p}'\n" for p in seq))
+            r = run_tool(concat_argv(ffmpeg, "parts.txt", FILE + ".part", audio), cwd=adir, timeout=1800)
+        else:
+            r, encoder = render_plain(lambda enc: concat_encode_argv(ffmpeg, seq, FILE + ".part", encoders[enc], audio,
+                                                                     audio_tracks),
+                                      encoder, adir, FILE + ".part", "long video join (picture encoded again)")
         finished = True
         if r.returncode != 0:
             return False, 0.0, f"the parts did not join: {r.stderr.strip()[-200:]}"
@@ -565,17 +619,31 @@ def _stat_of(p):
     return {"size": s.st_size, "mtimeNs": s.st_mtime_ns}
 
 
-def commit_part(adir, name, key, extras=()):
+def commit_part(adir, name, key, extras=(), encoder=None):
     """Writes the manifest of a saved batch atomically, after its media: { key, size, mtimeNs } and (2026-12-10) the
-    size and mtime of each extra file saved with it (its head and tail frames): {"extras": {name: {size, mtimeNs}}}."""
+    size and mtime of each extra file saved with it (its head and tail frames): {"extras": {name: {size, mtimeNs}}},
+    and (review HIGH-1) the encoder it was made with: {"encoder"}."""
     import json  # noqa: PLC0415
     m = os.path.join(adir, name + MANIFEST_SUFFIX)
     rec = dict(_stat_of(os.path.join(adir, name)), key=key)
     if extras:
         rec["extras"] = {x: _stat_of(os.path.join(adir, x)) for x in extras}
+    if encoder:
+        rec["encoder"] = encoder
     with open(m + ".tmp", "w", encoding="utf-8") as f:
         json.dump(rec, f)
     os.replace(m + ".tmp", m)
+
+
+def part_encoder(adir, name):
+    """Review HIGH-1: the encoder a saved batch was made with (its manifest), or None when it is not known."""
+    import json  # noqa: PLC0415
+    try:
+        with open(os.path.join(adir, name + MANIFEST_SUFFIX), encoding="utf-8") as f:
+            v = json.load(f).get("encoder")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return v if isinstance(v, str) and v else None
 
 
 def part_done(adir, name, key, part_ok=None, extras=()):

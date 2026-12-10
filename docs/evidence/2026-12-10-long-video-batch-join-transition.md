@@ -102,10 +102,58 @@ cross fade (now): expected 15.2500 s, frames 915, pixels at join frames 449/457:
 Before: blue straight to lime and a silent 10 ms at the join (the 80 ms fade out and in of each batch edge). Now: a
 blend and no dip.
 
+## Review fix: one encoder per copied join (HIGH-1, LOW-6)
+
+The independent review found that a join could be made with another encoder than the parts. Example: the parts were
+saved with NVENC, then the watchdog's safe-path retry (`UJWALAM_SAFE_PATH=1`) reused them but made the joins on the
+CPU. The concat demuxer keeps only the first file's stream header, so copying such a mix breaks the picture.
+
+- Each part's manifest now records the encoder it was made with (`commit_part(..., encoder=)`, `part_encoder`).
+- The batch joins run with that one encoder through `run_tool`, with no CPU retry. This happens only when every part
+  has the same known encoder and the safe path is off.
+- In any other case the joins go through `render_job` (safe path, CPU retry). The final join then decodes every file
+  and encodes the picture once more (`concat_encode_argv`: concat filter, the same encoder args, audio encoded once).
+  This covers mixed parts, an unknown encoder, the safe path, and a join that failed on the GPU.
+- Before it copies, the studio probes each file (`video_facts`: codec, profile, pixel format, size). Any difference,
+  or a failed probe, also takes the encode-again path.
+- LOW-6: a failed batch join no longer removes the saved parts. The next run makes only the joins.
+
+Tests (fake ffmpeg, `JoinEncoder` in `tests/py/test_long_video.py`):
+
+- one encoder: the joins run on NVENC through `run_tool`, and the final join copies the picture;
+- safe-path retry with saved NVENC parts: the parts are reused, there is no GPU encode, and the final join encodes again
+  with libopenh264 (`concat=n=5`);
+- a GPU join failure leads to a CPU join, then the picture is encoded again;
+- probed facts that differ, or a failed probe, lead to an encode; matching facts lead to a copy;
+- a failed join keeps all three part manifests, and the next run makes no part again.
+
+Real renders (`RealBatchJoin`, libopenh264):
+
+- the probed part, join and part match, so the picture is copied;
+- the encode-again path keeps 915 frames, h264 yuv420p, both tracks the picture's length, the blend at frame 457 and no
+  sound gap at the seam.
+
+Run on 2026-12-10, CPU only, at below-normal priority. `node tools/live-check.mjs` reported LIVE, so no GPU work ran.
+
+| Suite | Result |
+|---|---|
+| `test_long_video.py` | 36 OK (none skipped) |
+| `test_long_teaching.py` | 36 OK |
+| `test_task_resume.py` | 16 OK |
+| `test_long_paths.py` | 16 OK |
+| `test_clip_loudness.py` | 12 OK |
+| `test_long_theme.py` (discover) | 8 OK |
+| `npm run lint` | 0 findings |
+
+`test_clip_montage`, `test_clip_live_montage` and the reel transition suites were not rerun: `clip_montage.py` did not
+change in this fix, and the stream was live.
+
 ## Risks and limits
 
-- UNVERIFIED: NVENC parts with NVENC joins in one concat (same encoder args; the CPU retry of `_render_job` could mix
-  encoders between parts and joins, as it already could between parts).
+- UNVERIFIED: NVENC parts with NVENC joins copied into one file, on real NVENC output (the encoder and probe checks
+  are covered with fakes and CPU renders only; no GPU work while live).
+- The batch joins made through `run_tool` have no stall watch and no progress line (each is under a second of video;
+  the timeout is 1800 s).
 - UNVERIFIED on real footage: the theme slides (`slideleft` etc.) at batch joins; only the fade was rendered here
   (the slide argv is covered by `test_long_theme.py`).
 - Each batch is held or cut at its end to its exact frame count (at most the rounding of its pieces, a few frames).

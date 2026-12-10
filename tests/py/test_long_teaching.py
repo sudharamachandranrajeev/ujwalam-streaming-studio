@@ -278,6 +278,8 @@ class Chapters(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, "", ""), enc
 
         def run_tool(argv, cwd=None, timeout=None):
+            if argv[-1].startswith("join-"):  # the batch joins: the parts' encoder, no CPU retry (review HIGH-1)
+                calls.append(argv)
             open(os.path.join(cwd, argv[-1]), "wb").close()
             return subprocess.CompletedProcess(argv, 0, "", "")
 

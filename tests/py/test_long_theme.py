@@ -48,7 +48,7 @@ class Theme(unittest.TestCase):
             planned = lv.plan(hits, cc.load_config("ranking"), cc.load_config("montage"), 100,
                               matches, dict(cfg, padSec=theme["padSec"]), theme["transition"])
             expected = planned["seconds"]
-            probes, renders, cards = [], [], []
+            probes, renders, cards, tools = [], [], [], []
 
             def fake_job(builder, encoder, folder, name, what, progress=None):  # D502: seconds of the part made
                 assert progress is None or progress["stage"] == "long", progress
@@ -65,6 +65,7 @@ class Theme(unittest.TestCase):
                     probes.append(argv)
                     lufs = -14 if "volume=26.00dB,aresample" in " ".join(argv) else -40
                     return subprocess.CompletedProcess(argv, 0, "", f"Integrated loudness:\n I: {lufs} LUFS\n")
+                tools.append(argv)
                 (Path(cwd) / argv[-1]).touch()
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -75,6 +76,7 @@ class Theme(unittest.TestCase):
                   patch.object(clipper, "media_info", return_value=info), patch.object(clipper, "_render_job", fake_job),
                   patch.object(clipper.rnd, "run_tool", fake_run), patch.object(clipper.val, "validate_file", return_value=check),
                   patch.object(clipper, "_loud_check", side_effect=lambda ffmpeg, path, entry, kind: entry),
+                  patch.object(lv, "video_facts", return_value=["h264", "High", "yuv420p", 1920, 1080]),
                   patch.dict(os.environ, {"UJWALAM_REEL_CAPTIONS": "off"})):
                 self.assertEqual(clipper.cmd_long(a), 0)
             doc = cc.load_json(str(out / lv.SUBDIR / clipper.RENDER))
@@ -88,10 +90,13 @@ class Theme(unittest.TestCase):
             self.assertEqual(clip_publish.music_provenance(clip, records=True)["source"], "none")
             self.assertEqual(len(clip["cardStyles"]), 3)
             self.assertTrue(set(clip["cardStyles"]).issubset(theme["cardStyles"]))
-            self.assertEqual(len(renders), 3)  # two batches, then their join with the theme's slide (2026-12-10)
-            self.assertIn("xfade=transition=slideleft", " ".join(renders[0]))
-            self.assertIn("xfade=transition=slideleft:duration=", " ".join(renders[2]))
-            self.assertEqual(renders[2][-1], "join-000.mov.part")
+            self.assertEqual(len(renders), 2)  # two batches; their join with the theme's slide (2026-12-10) is
+            self.assertIn("xfade=transition=slideleft", " ".join(renders[0]))  # made with the parts' encoder (HIGH-1)
+            joins = [t for t in tools if t[-1] == "join-000.mov.part"]
+            self.assertEqual(len(joins), 1)
+            self.assertIn("xfade=transition=slideleft:duration=", " ".join(joins[0]))
+            final = [t for t in tools if t[-1] == lv.FILE + ".part"]
+            self.assertEqual(final[0][final[0].index("-c:v") + 1], "copy")  # one encoder, one stream header
             for argv, ass in zip(renders[:2], cards):
                 g = " ".join(argv)
                 # the theme's grade, or the D459 default realism look (clip_realism: its chain ends in yuv420p)
