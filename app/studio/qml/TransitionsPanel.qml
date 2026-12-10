@@ -42,7 +42,7 @@ UPanel {
     readonly property var swatches: [{ name: "Black", hex: "#000000" }, { name: "White", hex: "#ffffff" }, { name: "Magenta", hex: "#ff2bd6" }, { name: "Cyan", hex: "#18e0ff" }]
     readonly property var sidesText: ({ left: "Left", right: "Right", up: "Up", down: "Down" })
     readonly property bool isShader: cur.shader === true
-    readonly property bool usesMs: ["fade", "slide", "swipe", "wipe", "fadeColor"].indexOf(kind) >= 0 || isShader
+    readonly property bool usesMs: ["fade", "slide", "swipe", "wipe", "fadeColor", "move"].indexOf(kind) >= 0 || isShader
     readonly property bool usesDir: kind === "slide" || kind === "swipe" || kind === "motionSwipe"
     readonly property bool forScene: String(sceneBox.value || "") !== ""
     readonly property var curves: info.curves || [{ id: "linear", label: "Linear" }]

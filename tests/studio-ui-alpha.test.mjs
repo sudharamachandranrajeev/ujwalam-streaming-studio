@@ -329,6 +329,15 @@ test('launch spec: studio mode keeps the test card and adds nothing', () => {
   assert.deepEqual(s.env, {});
 });
 
+test('launch spec: a plugin root (D512, dev) is passed as --plugin-root; none when unset', () => {
+  const base = { hostDiscovery: 'C:/d/host.json', args: {}, alpha: false, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: HCF, coreSystemToken: SYS };
+  const s = hostLaunchSpec({ ...base, hostCfg: { ...CFG, pluginRoot: 'C:/repo/.vendor/obs-plugins' } });
+  const i = s.argv.indexOf('--plugin-root');
+  assert.ok(i > 0);
+  assert.equal(s.argv[i + 1], 'C:/repo/.vendor/obs-plugins');
+  assert.ok(!hostLaunchSpec({ ...base, hostCfg: CFG }).argv.includes('--plugin-root'));
+});
+
 test('launch spec: headless (UJWALAM_HEADLESS=1) starts the alpha host without previews (D191)', () => {
   const s = hostLaunchSpec({ hostCfg: CFG, hostDiscovery: 'C:/d/host.json', args: {}, alpha: true, corePort: 1234, coreApiToken: TOKEN, hostConfigFile: HCF, coreSystemToken: SYS, headless: true });
   assert.ok(!s.argv.includes('--preview'));

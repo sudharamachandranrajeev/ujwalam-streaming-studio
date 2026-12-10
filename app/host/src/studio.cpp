@@ -341,7 +341,7 @@ static bool test_shader_fail(const std::string &style)
 
 static bool uses_st(const std::string &t)
 {
-	return t == "stinger" || t == "slide" || t == "swipe" || t == "wipe" || t == "fadeColor" || shadertr::is_style(t);
+	return t == "stinger" || t == "slide" || t == "swipe" || t == "wipe" || t == "fadeColor" || t == "move" || shadertr::is_style(t);
 }
 
 // D391: project type -> libobs transition id (nullptr: not a type).
@@ -359,6 +359,8 @@ static const char *obs_transition_id(const std::string &t)
 		return "fade_to_color_transition";
 	if (t == "fade" || t == "cut")
 		return "fade_transition";
+	if (t == "move") // D512: Move plugin by Exeldro (data/plugins/move.json), an in-app download (not in the setup); absent -> runs as a fade
+		return "move_transition";
 	if (shadertr::is_style(t)) // 2026-11-28 shader styles (shader_transition.h)
 		return shadertr::ID;
 	return nullptr;
@@ -444,7 +446,7 @@ json::Value Studio::transition_set(const std::string &cv, const TransitionSpec &
 	const bool audio = t.audio;
 	const std::string &easing = t.easing;
 	if (!obs_transition_id(type))
-		throw Error(rpc::INVALID_PARAMS, "type must be cut, fade, stinger, slide, swipe, wipe, fadeColor, blurZoom, "
+		throw Error(rpc::INVALID_PARAMS, "type must be cut, fade, stinger, slide, swipe, wipe, fadeColor, move, blurZoom, "
 						 "lightLeak, motionSwipe, glitch, heartbeat or pop");
 	if (!ease::known(easing))
 		throw Error(rpc::INVALID_PARAMS, "unknown easing curve");
@@ -487,6 +489,26 @@ json::Value Studio::transition_set(const std::string &cv, const TransitionSpec &
 			// The shader did not compile (or the type is not registered): a fade of the same length and curve on tr,
 			// never a black frame and never a refusal the UI would have to handle.
 			hlog::warn("transition %s: %s shader unavailable; running a fade instead", c->id.c_str(), type.c_str());
+			c->st = nullptr;
+			c->st_kind.clear();
+			fallback = true;
+			info.set("fallback", true);
+		}
+		c->st_ref.clear();
+		c->st_point = 0;
+		c->st_audio = true;
+		c->tr_ms = (uint32_t)t.ms;
+	} else if (type == "move") {
+		// D512: layers that are in both scenes glide to their new place; the rest fade. The plugin's own defaults
+		// (MV1); a fresh object each time, as below. Plugin missing or create failed: a fade of the same length.
+		std::string name = "ujw:transition-move:" + c->id;
+		obs_source_t *cand = create_transition("move_transition", name, nullptr, c->w, c->h);
+		info = json::Value::object();
+		if (cand) {
+			c->st = cand;
+			c->st_kind = "move_transition";
+		} else {
+			hlog::warn("transition %s: move_transition unavailable (Move plugin not loaded); running a fade instead", c->id.c_str());
 			c->st = nullptr;
 			c->st_kind.clear();
 			fallback = true;
@@ -634,6 +656,7 @@ json::Value Studio::transition_types()
 		{"swipe", {"durationMs", "direction", "swipeIn"}},
 		{"wipe", {"durationMs", "pattern", "softness", "invert"}},
 		{"fadeColor", {"durationMs", "color", "pointPct"}},
+		{"move", {"durationMs"}}, // D512: Move plugin; available only when it loaded
 		// 2026-11-28 shader styles (shader_transition.h): eased like a fade
 		{"blurZoom", {"durationMs", "easing"}},
 		{"lightLeak", {"durationMs", "easing"}},

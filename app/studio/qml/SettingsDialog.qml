@@ -29,18 +29,19 @@ Dialog {
     // ---- the pages, in the nav's order; words = more words the search box finds the page by ----
     readonly property var groups: [
         { heading: "GENERAL", pages: ["Appearance", "Help & tips"] },
-        { heading: "LIVE", pages: ["Stream", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495
+        { heading: "LIVE", pages: ["Stream", "Show", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511
         { heading: "STUDIO", pages: ["Editing", "Preview"] },
         { heading: "CLIPS", pages: ["Clips", "Posting & growth", "Folders", "Storage", "Downloads"] },
         { heading: "", pages: ["Advanced"] }
     ]
     readonly property var pageIds: ({ "Appearance": "appearance", "Help & tips": "", "Stream": "stream", "Transitions": "transitions",
-        "Camera": "camera", "Game effects": "livefx", "Mission": "mission", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
+        "Show": "show", "Camera": "camera", "Game effects": "livefx", "Mission": "mission", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
         "Posting & growth": "posting", "Folders": "", "Storage": "", "Downloads": "", "Advanced": "advanced" })
     readonly property var pageWords: ({
         "Appearance": "theme colours colors look dark light effects reduce high performance animations motion",
         "Help & tips": "help tips tour welcome don't show again",
         "Stream": "stream bitrate resolution quality youtube twitch kick output encoder",
+        "Show": "show automatic scenes auto switch starting soon lobby gameplay brb be right back ending roles pause resume",
         "Camera": "camera pops facecam webcam pop in grow zoom punch shake flip swing neon glow frame voice talk always visible",
         "Mission": "mission military theme briefing debrief after action report clock helmet cam compass tango down operator down enlist callsign vote intel prediction tactical",
         "Game effects": "game effects live fx kill chain takeover replay hype meter emote fountain edge arcs voice word looks esports neon fire",
@@ -56,7 +57,7 @@ Dialog {
         "Downloads": "downloads download models speech captions whisper face ai background pause resume cancel",
         "Advanced": "advanced developer"
     })
-    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced"]
+    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced", "show"]
     readonly property var modes: [
         { value: "ask", rec: "Ask me each time I stop recording", live: "Ask me each time a stream ends" },
         { value: "after", rec: "Make clips automatically when I stop recording", live: "Make clips automatically when the stream ends" },
@@ -150,6 +151,7 @@ Dialog {
             chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
             chatPg.loadSpotlight(); // D507: Chat Spotlight live prefs and layer presence
             camPg.loadCamPop(); // D487: Camera pops (own page since D491)
+            showPg.load(); // D511: automatic scenes
             gfxPg.load(); // D493: Game effects
             missionPg.loadRadio(); // D500: the SITREP radio voice name
             if (store.flags["stream-settings"] === true) streamPg.load(); // in step with the settings, not after them
@@ -730,6 +732,15 @@ Dialog {
                 pageId: "stream"
                 lead: !dlg.flagOn("stream-settings") ? "Switch on " + dlg.flagLabel("stream-settings") + " below and click Save to use these settings." : ""
                 SettingsStream { id: streamPg; box: dlg; editor: outDlg }
+            }
+
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
+                title: "Show"
+                pageId: "show"
+                lead: "Automatic scenes: while live, Ujwalam puts your Starting soon, lobby, gameplay, BRB and Ending scenes on air by itself, following your stream and your game."
+                SettingsShow { id: showPg; box: dlg }
             }
 
             SettingsPage {

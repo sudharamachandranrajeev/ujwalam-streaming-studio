@@ -149,7 +149,10 @@ function onMic(m) {
   try { server.rule?.onMicLevel(level); } catch (e) { warn(`mic: ${e?.message ?? e}`); }
 }
 // D494: live gameplay events (counts and the delay from the frame grab to the feed; no labels kept) and the brake.
-const game = { received: 0, sent: 0, refused: 0, delays: [] };
+// D511: the newest checked events (name, status, times only; no label) in stats game.recent, so the studio UI server's
+// automatic scenes can read the game state (services/studio-ui/auto-scenes.mjs).
+const RECENT_MAX = 24;
+const game = { received: 0, sent: 0, refused: 0, delays: [], recent: [] };
 function onGame(m) {
   game.received++;
   const d = server.gameEvent(m);
@@ -157,11 +160,13 @@ function onGame(m) {
   game.sent++;
   game.delays.push(Date.now() - d.atMs);
   if (game.delays.length > 200) game.delays.shift();
+  game.recent.push({ event: d.event, status: d.status, atMs: d.atMs, seq: d.seq });
+  if (game.recent.length > RECENT_MAX) game.recent.shift();
 }
 function gameStats() {
   const s = [...game.delays].sort((a, b) => a - b);
   const q = (p) => (s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : null);
-  return { received: game.received, sent: game.sent, refused: game.refused, delayMs: { p50: q(0.5), p95: q(0.95), max: s.length ? s[s.length - 1] : null } };
+  return { received: game.received, sent: game.sent, refused: game.refused, delayMs: { p50: q(0.5), p95: q(0.95), max: s.length ? s[s.length - 1] : null }, recent: game.recent.map((e) => ({ ...e })) };
 }
 let brake = { level: 0 };
 function onBrake(m) {

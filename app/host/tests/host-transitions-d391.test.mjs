@@ -52,14 +52,25 @@ async function code(params) {
 test('transitions.types: every type with its fields and availability; the wipe ids match data/transitions/luma-wipes.json', async () => {
   const t = await c.call('transitions.types', {});
   const by = Object.fromEntries(t.types.map((x) => [x.type, x]));
-  assert.deepEqual(Object.keys(by), ['cut', 'fade', 'stinger', 'slide', 'swipe', 'wipe', 'fadeColor', 'blurZoom', 'lightLeak', 'motionSwipe', 'glitch', 'heartbeat', 'pop']);
-  for (const x of t.types) assert.equal(x.available, true, `${x.type} available (obs-transitions loaded)`);
+  assert.deepEqual(Object.keys(by), ['cut', 'fade', 'stinger', 'slide', 'swipe', 'wipe', 'fadeColor', 'move', 'blurZoom', 'lightLeak', 'motionSwipe', 'glitch', 'heartbeat', 'pop']);
+  for (const x of t.types) if (x.type !== 'move') assert.equal(x.available, true, `${x.type} available (obs-transitions loaded)`);
+  assert.deepEqual(by.move.fields, ['durationMs']); // D512: available only when the Move plugin loaded (--plugin-root)
   assert.deepEqual(by.slide.fields, ['durationMs', 'direction']);
   assert.deepEqual(by.swipe.fields, ['durationMs', 'direction', 'swipeIn']);
   assert.deepEqual(by.wipe.fields, ['durationMs', 'pattern', 'softness', 'invert']);
   assert.deepEqual(by.fadeColor.fields, ['durationMs', 'color', 'pointPct']);
   assert.deepEqual(t.wipes, WIPES.map((w) => w.id).sort(), 'the data file lists exactly the images the runtime ships');
   assert.equal((await c.call('transitions.get')).H.type, 'cut', 'a project transition is not applied at load');
+});
+
+test('move (D512): set with durationMs only; without the Move plugin it reports fallback (a fade), never a refusal', async () => {
+  const avail = (await c.call('transitions.types', {})).types.find((x) => x.type === 'move').available;
+  const r = await c.call('transitions.set', { canvas: 'V', type: 'move', durationMs: 500 });
+  assert.equal(r.V.type, 'move');
+  assert.equal(r.V.durationMs, 500);
+  assert.equal(r.V.fallback, avail ? undefined : true);
+  assert.equal(await code({ canvas: 'V', type: 'move', durationMs: 500, direction: 'left' }), -32602);
+  await c.call('transitions.set', { canvas: 'V', type: 'cut', durationMs: 0 });
 });
 
 test('set and reported with their own fields; host defaults fill absent ones', async () => {

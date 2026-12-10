@@ -59,7 +59,7 @@
         "transition": {
           "type": "object", "additionalProperties": false, "required": ["type", "durationMs"],
           "properties": {
-            "type": { "enum": ["cut", "fade", "stinger", "slide", "swipe", "wipe", "fadeColor", "blurZoom", "lightLeak", "motionSwipe", "glitch", "heartbeat", "pop"], "$comment": "2026-11-28: blurZoom, lightLeak, motionSwipe, glitch, heartbeat, pop are shader styles (host ujw_shader_transition), eased like a fade" },
+            "type": { "enum": ["cut", "fade", "stinger", "slide", "swipe", "wipe", "fadeColor", "move", "blurZoom", "lightLeak", "motionSwipe", "glitch", "heartbeat", "pop"], "$comment": "2026-11-28: blurZoom, lightLeak, motionSwipe, glitch, heartbeat, pop are shader styles (host ujw_shader_transition), eased like a fade. D512: move = the bundled Move plugin (durationMs only; a fade when the plugin is missing)" },
             "durationMs": { "type": "integer", "minimum": 0, "maximum": 10000 },
             "file": { "$ref": "#/$defs/pathRef", "$comment": "stinger only (D242): the video played over the switch" },
             "pointMs": { "type": "integer", "minimum": 0, "maximum": 10000, "$comment": "stinger only: when the scene changes under it" },
@@ -78,7 +78,7 @@
             { "if": { "properties": { "type": { "const": "stinger" } } },
               "then": { "properties": { "file": true, "pointMs": true, "easing": false }, "required": ["file", "pointMs"] },
               "else": { "properties": { "file": false, "pointMs": false, "audio": false } } },
-            { "if": { "properties": { "type": { "enum": ["slide", "swipe", "wipe", "fadeColor"] } } },
+            { "if": { "properties": { "type": { "enum": ["slide", "swipe", "wipe", "fadeColor", "move"] } } },
               "then": { "properties": { "easing": false } } },
             { "if": { "properties": { "type": { "enum": ["slide", "swipe"] } } },
               "then": { "properties": { "direction": true }, "required": ["direction"] } },

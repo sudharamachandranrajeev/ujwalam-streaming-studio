@@ -776,7 +776,7 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		t.type = q.str("type", 16);
 		static const std::map<std::string, std::set<std::string>> own = {
 			{"slide", {"direction"}}, {"swipe", {"direction", "swipeIn"}},
-			{"wipe", {"pattern", "softness", "invert"}}, {"fadeColor", {"color", "pointPct"}},
+			{"wipe", {"pattern", "softness", "invert"}}, {"fadeColor", {"color", "pointPct"}}, {"move", {}}, // D512
 			// 2026-11-28 shader styles (shader_transition.h); easing is checked in Studio::transition_set
 			{"blurZoom", {}}, {"lightLeak", {}}, {"motionSwipe", {"direction"}}, {"glitch", {}}, {"heartbeat", {}}, {"pop", {}}};
 		for (const char *k : {"direction", "swipeIn", "pattern", "softness", "invert", "color", "pointPct"}) {

@@ -119,6 +119,15 @@ Rectangle {
             text: bar.store.live ? "LIVE  " + bar.clock(bar.oa.liveForMs) : "Offline"
             tip: bar.store.live ? bar.sinkTip : "Not streaming"
         }
+        // D511: Pause / Resume automatic scenes, while live with the feature on
+        UButton {
+            objectName: "autoScenesPauseBtn"
+            visible: bar.store.live && bar.store.flags["auto-scenes"] === true && bar.store.autoScenes !== null
+            text: bar.store.autoScenes && bar.store.autoScenes.paused ? "Resume auto scenes" : "Pause auto scenes"
+            tip: bar.store.autoScenes && bar.store.autoScenes.paused ? "Automatic scenes are paused. Click to let them switch again."
+                : "Stops automatic scene switching until you resume it or the stream ends."
+            onClicked: bar.store.toggleAutoScenesPause()
+        }
         UChip {
             objectName: "chipBitrate"
             minWidth: 88

@@ -1,0 +1,25 @@
+{
+  "$comment": "D512 amended (user 2026-12-10): the Move OBS plugin is NOT in the setup; the app offers it as a download (Settings > Transitions, services/plugins/index.mjs). One click fetches download.url, checks download.sha256, extracts only packageFiles (layout.fromZip) and checks each against files, into <user data>/obs-plugins/<id>/{bin/64bit,data}; the host loads it through --plugin-root at its next start. Files never go in the repo (dev root .vendor/obs-plugins). SHA-256 from the GitHub release digests, re-hashed locally.",
+  "id": "move-transition",
+  "name": "Move",
+  "author": "Exeldro",
+  "version": "3.2.2",
+  "licence": "GPL-2.0",
+  "licenceNote": "2026-12-10: the 3.2.2 source ships the GPL v2 text (LICENSE) and no 'or later' notice in its own files (GitHub: GPL-2.0). Ujwalam's package is GPL-3.0 (FFmpeg GPL-3.0), so Move is not bundled in the setup (user decision 2026-12-10, D512 amended): the user downloads it in the app from the author's official GitHub release, unchanged, with its source link shown next to the download.",
+  "requires": { "obs": ">=31.1", "checkedAgainst": "libobs 32.1.2 (data/release/alpha.json)" },
+  "source": "https://github.com/exeldro/obs-move-transition/releases/tag/3.2.2",
+  "sourceCode": { "file": "move-transition-3.2.2-source.tar.xz", "url": "https://github.com/exeldro/obs-move-transition/releases/download/3.2.2/move-transition-3.2.2-source.tar.xz", "sha256": "fab263d7dc40799c0ab4a621ffe593ca5680deaca63432b19d39591f6e9f3081", "bytes": 125572 },
+  "download": { "file": "move-transition-3.2.2-windows.zip", "url": "https://github.com/exeldro/obs-move-transition/releases/download/3.2.2/move-transition-3.2.2-windows.zip", "sha256": "c17e17d0e47466c6b98a0df229ec6796e3b436324cc95874bb05450515819b99", "bytes": 1709592, "build": "windows (OBS 31/32; the OBS33 zip is for OBS 33)" },
+  "layout": { "module": "move-transition", "dll": "bin/64bit/move-transition.dll", "data": "data", "fromZip": { "obs-plugins/64bit/move-transition.dll": "bin/64bit/move-transition.dll", "data/obs-plugins/move-transition/": "data/" } },
+  "files": {
+    "bin/64bit/move-transition.dll": "03c97629efe19ae3087f043ae45fce301b4747a0ede08b26bcfd1f2e37cb2155",
+    "data/manifest.json": "1e5dfbee825e6b80955529a998dae763c21667ab2e271d29d47102a3ea26d2a6",
+    "data/effects/unorm.effect": "1a8a1c002cbbd1eea49a2ce4b6e69a42f11b574d4d89ce06bf844354f38672b3",
+    "data/locale/en-US.ini": "9de438851067f1bf26e81db8f1a66e540fd6ba415eaef287b30b66b581f48917"
+  },
+  "packageFiles": ["bin/64bit/move-transition.dll", "data/manifest.json", "data/effects/unorm.effect", "data/locale/en-US.ini"],
+  "transitionId": "move_transition",
+  "headless": "grade A (docs/plugins/compat-matrix.md, 3.2.1 on 2026-10-27): move_transition animates between two scenes; frontend-only features (hotkeys, menu, audio move) do nothing",
+  "checked": "2026-12-10",
+  "status": "unverified"
+}

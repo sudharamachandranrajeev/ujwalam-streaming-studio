@@ -5186,9 +5186,22 @@ User decisions in chat, 2026-12-08.
   at go-live, Lobby <-> Gameplay, BRB when away, Ending at stream end) is on as soon as it ships, with no shadow-mode
   stream first. Scene roles: a preset tags the scenes it makes; the user's own scenes get a role dropdown prefilled by
   the name guess (plan: both ways). Status: approved, not built.
+- **Flags (S1+S2 built 2026-12-10, not yet used on a stream):** `auto-scenes` (master) and one per move,
+  `auto-scenes-starting`, `auto-scenes-match`, `auto-scenes-brb`, `auto-scenes-ending`, all ON by default (the user's
+  "auto-switch on"), Settings > Show. Values in `data/live/auto-scenes.json` (unverified).
+- **User answers 2026-12-10:** Starting soon 2 min and Ending 20 s: OK. Gameplay from the first kill/death until the S4
+  detectors: OK. **BRB** needs BOTH: the screen idle for a long time with no action (especially in the lobby) AND no
+  mic activity. **The BRB scene is not a plain "be right back" card:** it plays random gameplay highlights (the
+  user's own clips) to keep viewers engaged and asks them to follow on socials. Pause-after-click (question 4): not
+  understood by the user; kept at 5 min (a manual scene click stops auto-switching for 5 min so it never fights
+  the user), to be explained in Settings in plain words.
 
 ## D512 — Move plugin bundled in the setup, with 5 demo scenes (user 2026-12-10)
 - **Plan:** `docs/plan/2026-12-06-move-plugin-and-scenes.md` (MV4: bundled in the setup).
 - **Decision (user answer 2026-12-10: "Yes, download and build"):** download Move 3.2.x (GPL-2.0, obsproject.com
   resource 913, needs OBS >= 31.1; Ujwalam embeds libobs 32.1.2), bundle it with a licence notice and source link, and
   build the 5 demo scenes. Status: approved, not built.
+- **Amended (user 2026-12-10, licence):** Move ships its GPL v2 text with no "or later" notice; Ujwalam's package is
+  GPL-3.0 (FFmpeg). User: "move out of setup and offer it as download". Move is NOT bundled in the setup; the app
+  offers it as an in-app download (official release URL, pinned SHA-256 from `data/plugins/move.json`, user click),
+  installed into the user's plugin folder and loaded through `--plugin-root`. MV4 bundling is dropped.

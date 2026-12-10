@@ -18,7 +18,8 @@ const LAYER_TYPES = ['capture', 'browser', 'image', 'media', 'text', 'color', 'd
 // Scene transition types (D239, D242 stinger, D391 slide/swipe/wipe/fadeColor) and the fields only that type takes.
 // 2026-11-28: shader styles (host ujw_shader_transition, app/host/src/shader_transition.h), eased like a fade.
 export const SHADER_TRANSITIONS = ['blurZoom', 'lightLeak', 'motionSwipe', 'glitch', 'heartbeat', 'pop'];
-export const TRANSITION_TYPES = ['cut', 'fade', 'stinger', 'slide', 'swipe', 'wipe', 'fadeColor', ...SHADER_TRANSITIONS];
+// move (D512): the bundled Move plugin; durationMs only. Never part of a random pick (D511 pools leave it out).
+export const TRANSITION_TYPES = ['cut', 'fade', 'stinger', 'slide', 'swipe', 'wipe', 'fadeColor', 'move', ...SHADER_TRANSITIONS];
 // The types that take an easing curve (D327 TR1).
 export const EASED_TYPES = ['fade', ...SHADER_TRANSITIONS];
 const TRANSITION_OWN = { slide: ['direction'], swipe: ['direction', 'swipeIn'], wipe: ['pattern', 'softness', 'invert'], fadeColor: ['color', 'pointPct'], motionSwipe: ['direction'] };

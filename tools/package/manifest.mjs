@@ -35,6 +35,7 @@ export const REPO_DIRS = Object.freeze([
   'services/elements', // overlay-server, the host overlay child and studio-ui's Elements routes import it (D463)
   'services/voice', // studio-ui's voice routes import voices.mjs
   'services/local-model', // posting's AI text, cover and rewrite run the local model through runner.mjs (D443 T1-T4)
+  'services/plugins', // D512 amended: the in-app plugin download (studio-ui plugins routes, launch.mjs plugin root); no plugin files
   'ui', 'registry', 'tools/diag',
 ]);
 // Bundled open-licence fonts (D344, 2026-11-11; replaces the blanket font ban). Only these exact files ship, each pinned by
@@ -149,6 +150,8 @@ export const REPO_FILES = Object.freeze([
   'data/scene-builder/build-rules.json', // the scene builder's placement rules (services/scene-builder/build.mjs)
   'data/audio-tools/presets.json', // mixer strip tool presets (D399; services/studio-ui/audio-routes.mjs)
   'data/live/clean-gameplay.json', // clean gameplay recording bitrate and disk use (D413; services/studio-ui/clean-gameplay.mjs)
+  'data/live/auto-scenes.json', // automatic scenes: states, holds, signals, role guesses (D511; services/event-core/auto-scenes.mjs)
+  'data/plugins/move.json', // D512 amended: the Move download spec (URL + pinned SHA-256s) for the in-app download; never the plugin itself
   // local AI model runner (D443 T1): services/local-model/runner.mjs imports the live-check rule and reads its config
   'tools/live-check.mjs', 'data/ai/local-model.json',
 ]);

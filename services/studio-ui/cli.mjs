@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Studio UI server entry. Usage: node services/studio-ui/cli.mjs serve [--port N] [--data-dir DIR] [--fake-host] [--feedback-dir DIR] [--project FILE]
+// Studio UI server entry. Usage: node services/studio-ui/cli.mjs serve [--port N] [--data-dir DIR] [--fake-host] [--feedback-dir DIR] [--project FILE] [--plugin-root DIR]
 // The launch key comes from UJWALAM_UI_LAUNCH_KEY (set by launch.mjs); without it a random one is made and the UI
 // cannot be logged into (useful only for tests). Backend tokens come from the environment or the data dir files; they
 // are never printed and never sent to the page.
@@ -59,7 +59,9 @@ export async function serve(args, env = process.env, out = (s) => console.log(s)
   // readiness checks its targets' keys.
   const livePlanFile = typeof args['live-plan'] === 'string' ? path.resolve(args['live-plan']) : undefined;
   const recordingsFolder = typeof args.recordings === 'string' ? path.resolve(args.recordings) : undefined; // Make clips again: the folder the launcher records into
-  const srv = createStudioServer({ uiRoot: UI_ROOT, core, host, launchKey, dataDir, recordingsFolder, feedbackDir, profileFile, releaseFile, projectSync, assetsDir, remoteToken, livePlanFile, ...(args['fake-host'] === true ? { bots: createFakeBots() } : {}), port: args.port === undefined ? 0 : Number(args.port) });
+  // --plugin-root: the host's --plugin-root (D512 amended), where Settings > Transitions installs the Move plugin
+  const pluginRoot = typeof args['plugin-root'] === 'string' ? path.resolve(args['plugin-root']) : undefined;
+  const srv = createStudioServer({ uiRoot: UI_ROOT, core, host, launchKey, dataDir, recordingsFolder, feedbackDir, profileFile, releaseFile, projectSync, assetsDir, remoteToken, livePlanFile, pluginRoot, ...(args['fake-host'] === true ? { bots: createFakeBots() } : {}), port: args.port === undefined ? 0 : Number(args.port) });
   const { port } = await srv.listen();
   out(`[studio-ui] listening on http://127.0.0.1:${port}/ (no token printed)`);
   if (host.describe().kind === 'fake') out('[studio-ui] BLOCKED-ON-HOST: no libobs host found, using the in-memory fake backend');

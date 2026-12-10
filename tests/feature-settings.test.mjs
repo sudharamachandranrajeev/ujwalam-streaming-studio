@@ -52,7 +52,9 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // Chat Spotlight (Settings > Chat, D507)
   'chat-spotlight', 'chat-spotlight-sound',
   'chat-spotlight-neural', 'chat-spotlight-comms', 'chat-spotlight-esports',
-  'chat-spotlight-comic', 'chat-spotlight-rarity', 'chat-spotlight-spark'];
+  'chat-spotlight-comic', 'chat-spotlight-rarity', 'chat-spotlight-spark',
+  // Automatic scenes (Settings > Show, D511)
+  'auto-scenes', 'auto-scenes-starting', 'auto-scenes-match', 'auto-scenes-brb', 'auto-scenes-ending'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

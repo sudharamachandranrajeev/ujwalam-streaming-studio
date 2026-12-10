@@ -104,6 +104,9 @@ import { addLayerParams, createSceneInHost } from './scene-layers.mjs';
 import { DEFAULT_PRESETS_DIR, createAudioRoutes, sameDeviceRows } from './audio-routes.mjs';
 import { createSpokenChatRoutes } from './spoken-chat-routes.mjs';
 import { createCamPop } from './campop.mjs';
+import { createAutoScenes } from './auto-scenes.mjs'; // D511 automatic scenes
+import { createPluginRoutes } from './plugins-routes.mjs'; // D512 amended: in-app Move plugin download
+import { pluginRootFor } from '../plugins/index.mjs';
 import { createVoiceRoutes } from './voice-routes.mjs';
 import { createMusicRoutes } from './music-routes.mjs';
 import { libraryDirOf } from '../project/scene-music.mjs';
@@ -1289,6 +1292,7 @@ export function createStudioServer(opts) {
     if (hs) await syncPreviewEdits(hs);
     if (hs) await transitionSync(hs);
     if (hs) await camPop.sync(hs); // D487
+    if (hs) void autoScenes.sync(hs); // D511: never holds the snapshot (one sync at a time inside)
     const dev = hs ? devicesInfo(hs) : null;
     if (dev) devicesSync(dev);
     // The on-air bar's timers and bitrate (D355 Q2), read only while something runs.
@@ -1312,6 +1316,7 @@ export function createStudioServer(opts) {
       updates: updatesState(),
       tasks: tasks.list(),
       core: { available: cs !== null, ...(cs ? { liveState: typeof cs.live?.liveState === 'string' ? cs.live.liveState : null, panic: cs.live?.panic === true } : {}) },
+      autoScenes: autoScenes.view(), // D511: state, pause and the Ending scene's stop time (ids and numbers only)
     };
     if (testKitOn()) snap.alerts = liveAlerts(snap, { kit: testKit(), liveSinceMs: feedbackCollect.liveSince(), nowMs: now(), feedback: feedbackCollect.last() });
     return snap;
@@ -1391,7 +1396,9 @@ export function createStudioServer(opts) {
         p = { type: t.type, durationMs: Math.min(10000, Math.max(0, t.durationMs)) };
         for (const k of trOwn(t.type)) if (t[k] !== undefined) p[k] = t[k];
       }
-      const ownKind = p.type === 'stinger' || !!trOwn(p.type) || SHADER_TRANSITIONS.includes(p.type);
+      // D512: Move plugin, durationMs only (the host runs a fade when the plugin is missing)
+      else if (t?.type === 'move' && Number.isInteger(t.durationMs)) p = { type: 'move', durationMs: Math.min(10000, Math.max(0, t.durationMs)) };
+      const ownKind = p.type === 'stinger' || p.type === 'move' || !!trOwn(p.type) || SHADER_TRANSITIONS.includes(p.type);
       if (ownKind && trRefused[hid] === trKey(p)) p = { type: 'cut', durationMs: 0 };
       const same = cur?.type === p.type && cur?.durationMs === p.durationMs && (cur?.easing ?? 'linear') === (p.easing ?? 'linear')
         && (p.type !== 'stinger' || (cur?.file === `${p.file.base}:${p.file.rel}` && cur?.pointMs === p.pointMs && (cur?.audio ?? true) === p.audio))
@@ -1564,7 +1571,8 @@ export function createStudioServer(opts) {
       const h = hostTypes?.types?.find((t) => t?.type === k.id);
       const missing = !!hostTypes && (!h || h.available !== true);
       return { id: k.id, label: k.label, help: k.help, fields: ownFields(k.id), available: !missing, ...(k.shader === true ? { shader: true } : {}),
-        ...(missing ? { reason: `This copy of the studio engine does not include the ${k.label.toLowerCase()} transition.` } : {}) };
+        ...(missing ? { reason: k.id === 'move' ? 'The Move plugin did not load, so layers cannot glide between scenes. Switches run as a fade.'
+          : `This copy of the studio engine does not include the ${k.label.toLowerCase()} transition.` } : {}) };
     });
     const hostWipes = Array.isArray(hostTypes?.wipes) ? new Set(hostTypes.wipes) : null;
     const wipes = lumaWipes().map((w) => ({ ...w, available: !hostWipes || hostWipes.has(w.id) }));
@@ -1596,7 +1604,7 @@ export function createStudioServer(opts) {
     if (body.easing !== undefined && (!EASED_TYPES.includes(body.type) || (body.type === 'fade' && !flags.isOn(STREAM_SETTINGS_FLAG)) || !easingChoices().easing.some((e) => e.id === body.easing))) return json(res, 400, { error: 'bad-params' });
     if (body.mirror !== undefined && (typeof body.mirror !== 'boolean' || body.canvas !== 'v')) return json(res, 400, { error: 'bad-params' });
     const ms = (v) => Number.isInteger(v) && v >= TRANSITION_RANGES.durationMs[0] && v <= TRANSITION_RANGES.durationMs[1];
-    const timed = (type) => type === 'fade' || !!trOwn(type) || SHADER_TRANSITIONS.includes(type);
+    const timed = (type) => type === 'fade' || type === 'move' || !!trOwn(type) || SHADER_TRANSITIONS.includes(type);
     if (timed(body.type) && !ms(body.durationMs)) return json(res, 400, { error: 'bad-params' });
     // a stinger is either a video from the stream assets folder (`file` + `pointMs`) or a built-in preset by id (`preset`, D391; its own pointMs)
     if (body.preset !== undefined && (forScene || body.type !== 'stinger' || typeof body.preset !== 'string' || body.file !== undefined || body.pointMs !== undefined)) return json(res, 400, { error: 'bad-params' });
@@ -1839,6 +1847,31 @@ export function createStudioServer(opts) {
   const spokenChatRoutes = createSpokenChatRoutes({ dataDir: opts.dataDir, json, audio: audioRoutes, log });
   // D487 camera pops: host sync on the status tick, Settings > Camera routes (campop.mjs)
   const camPop = createCamPop({ host, flags, dataDir: opts.dataDir, projectFile: () => projectSync?.status?.().file ?? null, json, guardsFile: opts.campopGuardsFile });
+  // D511 automatic scenes (auto-scenes.mjs): state machine fed on the status tick, switches through autoActivate (the
+  // user click path), Settings > Show routes, the Ending scene before Stop / End all
+  const autoScenes = createAutoScenes({ host, flags, dataDir: opts.dataDir, projectFile: () => projectSync?.status?.().file ?? null, json, activate: (p) => autoActivate(p), log,
+    ...(opts.autoScenes ?? {}) });
+  // D512 amended: Settings > Transitions Move plugin download (plugins-routes.mjs). The root is the host's --plugin-root
+  // (launch.mjs passes the same one as --plugin-root to this server), else <dataDir>/obs-plugins. Refused while live.
+  const pluginRoutes = createPluginRoutes({ root: pluginRootFor({ configured: opts.pluginRoot, dataDir: opts.dataDir }), dataDir: typeof opts.dataDir === 'string' ? opts.dataDir : null,
+    host, isLive: () => live === true, json, log, ...(opts.plugins ?? {}) });
+  // The user click path of scenes.activate (/ui/api/host below), for an automatic switch: the scene's own transition is
+  // set first, then the host switches, the now-playing music follows and the project records the active scene. Not an
+  // undo step, and it does not pause automatic scenes (only a click does).
+  async function autoActivate(params) {
+    if (host.describe().kind === 'host') {
+      try {
+        const hs = await host.call('host.status', {});
+        if (isPlain(hs)) await transitionSync(hs, { h: params.scene, v: params.scene });
+      } catch { /* the status poll applies it later */ }
+    }
+    const result = await host.call('scenes.activate', params) ?? null;
+    void musicRoutes.syncNowPlaying();
+    if (projectSync && host.describe().kind === 'host') projectSync.record('scenes.activate', syncParams('scenes.activate', params, result));
+    return result;
+  }
+  // D511: the answer of a stop that runs after the Ending scene has no page waiting for it (the click was answered).
+  const quietRes = () => ({ setHeader() {}, writeHead() {}, end() {} });
   // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
   let voiceTimer = null;
   const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
@@ -2225,6 +2258,8 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await audioRoutes.handle('GET', route, null, res)) return undefined; // D393 mixer Add audio
     if (req.method === 'GET' && await spokenChatRoutes.handle('GET', route, null, res)) return undefined; // D450 spoken chat
     if (req.method === 'GET' && await camPop.handle('GET', route, null, res)) return undefined; // D487 camera pops
+    if (req.method === 'GET' && await autoScenes.handle('GET', route, null, res)) return undefined; // D511 automatic scenes
+    if (req.method === 'GET' && await pluginRoutes.handle('GET', route, null, res)) return undefined; // D512 plugin download
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
@@ -2243,6 +2278,8 @@ export function createStudioServer(opts) {
     if (await audioRoutes.handle('POST', route, body, res)) return undefined;
     if (await spokenChatRoutes.handle('POST', route, body, res)) return undefined;
     if (await camPop.handle('POST', route, body, res)) return undefined; // D487
+    if (await autoScenes.handle('POST', route, body, res)) return undefined; // D511
+    if (await pluginRoutes.handle('POST', route, body, res)) return undefined; // D512 plugin download
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
@@ -2419,6 +2456,13 @@ export function createStudioServer(opts) {
           if (!id) return json(res, 429, { error: 'too-many-pending' });
           return json(res, 200, { verdict: 'readiness-failed', pending: publicPending(id, pending.get(id)) });
         }
+        // D511 move ending: Stop while live with an Ending scene puts it on air and stops ending.holdSec later (a second
+        // Stop stops at once). null: no Ending scene, the switch is off or paused: the stop runs now as before.
+        // Never while a Go live is on its way or Ujwalam is closing (the stop must win at once there).
+        if (body.method === 'stream.stop' && streamStartsInFlight === 0 && !isClosing()) {
+          const held = await autoScenes.endRequested(() => runAction(rec, quietRes()));
+          if (held) return json(res, 200, held);
+        }
         // Not stored in a pending record: a later "Go live anyway" click is a new decision and takes a fresh one.
         return runAction({ ...rec, ...(startEpoch !== null ? { startEpoch, startGen } : {}) }, res);
       }
@@ -2438,6 +2482,7 @@ export function createStudioServer(opts) {
       result = withRenames(body.method, result);
       if (body.method === 'mixer.list') result = withSameDevice(result);
       if (body.method === 'scenes.activate') void musicRoutes.syncNowPlaying();
+      if (body.method === 'scenes.activate') autoScenes.manual(params.scene); // D511: the user's click pauses automatic scenes
       remember(body.method, params, before);
       // P5b autosave: only after the host accepted the edit; the real host only (the fake has no project file).
       const saved = projectSync && host.describe().kind === 'host' ? projectSync.record(body.method, syncParams(body.method, params, result)) : false;
@@ -2447,7 +2492,10 @@ export function createStudioServer(opts) {
       // End all streams (D299, no flag: it is the host's existing stream.stop, plus a check that every stream sink
       // stopped). A studio write like Stop stream: runs on the click (D332). Recording keeps running.
       if (Object.keys(body).length) return json(res, 400, { error: 'bad-params' });
-      return runAction({ kind: 'end-all', summary: 'End all streams: both YouTube outputs, Twitch and Kick stop and their connections close. A recording you started keeps running (stop it separately); one started with the stream (Record while live) stops with it.' }, res);
+      const endAll = { kind: 'end-all', summary: 'End all streams: both YouTube outputs, Twitch and Kick stop and their connections close. A recording you started keeps running (stop it separately); one started with the stream (Record while live) stops with it.' };
+      const held = streamStartsInFlight === 0 && !isClosing() ? await autoScenes.endRequested(() => runAction(endAll, quietRes())) : null; // D511 move ending (as Stop above)
+      if (held) return json(res, 200, held);
+      return runAction(endAll, res);
     }
     if (route === '/ui/api/bots/start' || route === '/ui/api/bots/stop') {
       // Studio write on the click (D332). Stop only ever ends a copy Ujwalam started (checked in the module).
@@ -3162,6 +3210,7 @@ export function createStudioServer(opts) {
     async close() {
       clearInterval(pollTimer);
       clearInterval(voiceTimer);
+      await autoScenes.close(); // D511: a stop held for the Ending scene runs now (the click asked for it)
       reelStyles?.close(); // RS3: the preview folder in temp is emptied
       ytControlSvc?.close(); // D388: the YouTube chat readers and their timers
       stopDataWatch?.(); stopDataWatch = null;

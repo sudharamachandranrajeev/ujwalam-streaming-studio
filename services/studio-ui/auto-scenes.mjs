@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Automatic scenes (D511, show presets S1+S2): the studio UI server side of services/event-core/auto-scenes.mjs. It
+// reads the signals, feeds the state machine on every status tick and runs the switches it asks for. Nothing here goes
+// live: it only switches scenes while the user's own stream runs.
+//
+// Signals (all existing; nothing guessed):
+//   live           host.status live (the status tick)
+//   game events    D494 live gameplay events, read from the overlay child's stats (host overlay.stats game.recent,
+//                  app/host/overlay/child.mjs) every poll.gameMs while live; each event once (event, status, atMs, seq)
+//   camera pop     host.status campop.up (D487/D491: a pop or takeover moving the camera now)
+//   SITREP         overlay.stats sitrep.up (D500: a briefing/debrief card or a SITREP line on screen)
+//   stream brake   <dataDir>/live/stream-brake.json (D494, readBrakeState)
+//   mic            campop.voiceLevels (the voice trigger's meter, levels only) every poll.micMs, only when the data sets
+//                  brb.mic.quietLevel (null in the committed data: not read)
+//   hooks          lobby-screen, match-start, picture-still: hook(name) for detectors that do not exist yet; refused
+//                  while the data marks them available false
+// Switching: the first scene (project order) with the state's role, through opts.activate = the user click path in
+// server.mjs (the scene's own transition is set first). A scene already on air is not activated again.
+// Roles: per scene, the user's pick in Settings > Show, else the guess from the scene template or the name; picks are
+// saved per project in <dataDir>/auto-scenes.json { version: 1, pauseMinutes?, projects: { <project id>: { roles:
+// { <scene id>: role | null } } } } (null: the user said "no role").
+// End stream (move ending): Stop / End all while live with an Ending scene: the Ending scene goes on air, the stream
+// stops ending.holdSec later (endRequested). A second Stop / End all click in that time stops at once.
+// Log: every decision in memory (GET /ui/api/auto-scenes, last 60) and in <dataDir>/live/auto-scenes/<date>.jsonl
+// (scene ids, roles, reasons and times; never chat text or names).
+//
+// Routes:
+//   GET  /ui/api/auto-scenes          { on, moves, roles, scenes: [{ id, name, role, from, guess }], view, pauseMinutes,
+//                                       pauseRange, hooks, endingHoldSec, config: { version, status }, log, error }
+//   POST /ui/api/auto-scenes/role     { scene, role: <role> | null | 'auto' }   one scene's role ('auto': the guess)
+//   POST /ui/api/auto-scenes/pause    {}   Pause automatic scenes (until Resume, or the stream ends)
+//   POST /ui/api/auto-scenes/resume   {}   Resume (also ends the pause after a scene click)
+//   POST /ui/api/auto-scenes/settings { pauseMinutes }   minutes a scene click pauses switching
+
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { AUTO_HOOKS, AUTO_MOVES, SCENE_ROLES, createAutoMachine, loadAutoScenesConfig, resolveRoles, sceneForRole } from '../event-core/auto-scenes.mjs';
+import { readBrakeState } from './stream-brake.mjs';
+
+export const AUTO_SCENES_FILE = 'auto-scenes.json';
+export const AUTO_SCENES_FLAG = 'auto-scenes';
+export const MOVE_FLAGS = Object.freeze({ starting: 'auto-scenes-starting', match: 'auto-scenes-match', brb: 'auto-scenes-brb', ending: 'auto-scenes-ending' });
+export const AUTO_SCENES_ROUTES = Object.freeze(['/ui/api/auto-scenes', '/ui/api/auto-scenes/role', '/ui/api/auto-scenes/pause', '/ui/api/auto-scenes/resume', '/ui/api/auto-scenes/settings']);
+const SCENE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
+const EVENT_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+export function readAutoScenesFile(dataDir) {
+  try {
+    const j = JSON.parse(readFileSync(path.join(dataDir, AUTO_SCENES_FILE), 'utf8'));
+    return isPlain(j) && isPlain(j.projects) ? j : { version: 1, projects: {} };
+  } catch { return { version: 1, projects: {} }; }
+}
+function writeAutoScenesFile(dataDir, j) {
+  mkdirSync(dataDir, { recursive: true });
+  const file = path.join(dataDir, AUTO_SCENES_FILE);
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(j, null, 2)}\n`);
+  renameSync(`${file}.tmp`, file);
+}
+
+/** New D494 game events in overlay.stats game.recent, oldest first, each once (key seq:atMs kept in seen, at most 256).
+ *  first: the first read after going live only marks what is there (events from before are not replayed). */
+export function newGameEvents(game, seen, { first = false } = {}) {
+  const list = Array.isArray(game?.recent) ? game.recent : [];
+  const out = [];
+  for (const e of list) {
+    if (!isPlain(e) || typeof e.event !== 'string' || !EVENT_RE.test(e.event) || !Number.isFinite(e.seq) || !Number.isFinite(e.atMs)) continue;
+    const k = `${e.seq}:${e.atMs}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (!first) out.push({ event: e.event, status: e.status === 'verified' ? 'verified' : 'unverified', atMs: e.atMs, seq: e.seq });
+  }
+  while (seen.size > 256) seen.delete(seen.values().next().value);
+  return out;
+}
+
+/** opts: { host: { call }, flags?: { isOn }, dataDir?, projectFile: () => string | null, json, activate: async ({ scene })
+ *  => result, log?, now?, cfg?, configFile?, setTimer?, clearTimer? } */
+export function createAutoScenes(opts) {
+  const now = opts.now ?? Date.now;
+  const setTimer = opts.setTimer ?? setTimeout;
+  const clearTimer = opts.clearTimer ?? clearTimeout;
+  const say = opts.log ?? (() => {});
+  const flagOn = (id) => { try { return opts.flags?.isOn(id) === true; } catch { return false; } };
+  let cfg = null; let cfgError = null;
+  try { cfg = opts.cfg ?? loadAutoScenesConfig(opts.configFile); } catch (e) { cfgError = String(e?.message ?? e).slice(0, 200); say(`[studio-ui] auto-scenes: off (${cfgError})`); }
+  const userPauseMinutes = () => (typeof opts.dataDir === 'string' ? readAutoScenesFile(opts.dataDir).pauseMinutes : undefined);
+  const machine = cfg ? createAutoMachine({ cfg, now, pauseMinutes: userPauseMinutes }) : null;
+  let proj = { file: null, mtimeMs: -1, doc: null };
+  let started = false;
+  let lastHs = null;
+  const seen = new Set();
+  let gameFirst = true;
+  let lastGameAt = -Infinity;
+  let sitrepUp = false;
+  let lastMicAt = -Infinity;
+  let micQuietSince = null; let micRead = false;
+  let endTimer = null; let endAtMs = null; let endRun = null;
+  let busy = null; // one sync at a time (a slow host call never stacks ticks)
+
+  function project() {
+    const file = opts.projectFile?.() ?? null;
+    if (typeof file !== 'string') return null;
+    try {
+      const m = statSync(file).mtimeMs;
+      if (file !== proj.file || m !== proj.mtimeMs) proj = { file, mtimeMs: m, doc: JSON.parse(readFileSync(file, 'utf8')) };
+    } catch { /* unreadable: keep the last value */ }
+    return proj.file === file ? proj.doc : null;
+  }
+  const savedRoles = (doc) => {
+    if (typeof opts.dataDir !== 'string' || typeof doc?.id !== 'string') return {};
+    const per = readAutoScenesFile(opts.dataDir).projects[doc.id];
+    return isPlain(per?.roles) ? per.roles : {};
+  };
+  const rows = () => { const doc = project(); return cfg ? resolveRoles(doc?.scenes, savedRoles(doc), cfg) : []; };
+  function context(hs, r = rows()) {
+    const live = hs?.live === true;
+    return {
+      master: flagOn(AUTO_SCENES_FLAG),
+      moves: Object.fromEntries(AUTO_MOVES.map((m) => [m, flagOn(MOVE_FLAGS[m])])),
+      roles: new Set(r.map((x) => x.role).filter(Boolean)),
+      brake: live && typeof opts.dataDir === 'string' ? readBrakeState(opts.dataDir, now()).level : 0,
+      moment: { cameraPop: hs?.campop?.up === true, sitrep: sitrepUp },
+    };
+  }
+  function writeLog(entries) {
+    if (!entries.length || typeof opts.dataDir !== 'string') return;
+    try {
+      const dir = path.join(opts.dataDir, 'live', 'auto-scenes');
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(path.join(dir, `${new Date(now()).toISOString().slice(0, 10)}.jsonl`), entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    } catch { /* the memory log still has them */ }
+  }
+  /** Logs the entries and runs the switches they ask for. -> 'switched' when the last switch ran, 'onair' when its scene
+   *  was on air already, else null. */
+  async function apply(entries) {
+    writeLog(entries);
+    let done = null;
+    for (const e of entries) {
+      if (e.kind !== 'switch') continue;
+      done = null;
+      const id = sceneForRole(rows(), e.role);
+      if (!id) { writeLog(machine.failed(e.role, 'no scene has this role now')); continue; }
+      const on = Array.isArray(lastHs?.canvases) && lastHs.canvases.some((c) => c?.active === id);
+      if (on) { writeLog(machine.record({ kind: 'onair', role: e.role, scene: id, why: 'the scene is on air already' })); done = 'onair'; continue; }
+      try {
+        await opts.activate({ scene: id });
+        writeLog(machine.record({ kind: 'switched', role: e.role, scene: id }));
+        done = 'switched';
+      } catch (err) {
+        writeLog(machine.failed(e.role, err?.code ?? err?.message ?? 'error'));
+      }
+    }
+    return done;
+  }
+
+  async function step(hs) {
+    const live = hs?.live === true;
+    lastHs = hs;
+    if (!started) {
+      started = true;
+      if (live) await apply(machine.live(true, context(hs), { resumed: true }));
+      gameFirst = true;
+      return;
+    }
+    await apply(machine.live(live, context(hs)));
+    if (!live) {
+      if (seen.size || !gameFirst) { seen.clear(); gameFirst = true; }
+      sitrepUp = false; micQuietSince = null; micRead = false;
+      return;
+    }
+    const t = now();
+    // Nothing to switch (automatic scenes off, or no project scenes): no host reads at all; the state is still kept.
+    const acting = flagOn(AUTO_SCENES_FLAG) && rows().length > 0;
+    if (!acting) { sitrepUp = false; micRead = false; }
+    // D494 game events and the SITREP flag (overlay child stats), every poll.gameMs
+    if (acting && t - lastGameAt >= cfg.poll.gameMs) {
+      lastGameAt = t;
+      let st = null;
+      try { st = await opts.host.call('overlay.stats', {}); } catch { st = null; }
+      sitrepUp = st?.sitrep?.up === true;
+      const evs = newGameEvents(st?.game, seen, { first: gameFirst });
+      if (st) gameFirst = false;
+      for (const ev of evs) await apply(machine.game(ev, context(hs)));
+    }
+    // mic (BRB), only with a quiet level set in the data and the BRB switch on
+    let micQuietMs = null;
+    if (acting && typeof cfg.brb.quietLevel === 'number' && flagOn(MOVE_FLAGS.brb)) {
+      if (t - lastMicAt >= cfg.poll.micMs) {
+        lastMicAt = t;
+        let lv = null;
+        try { lv = await opts.host.call('campop.voiceLevels', { ms: cfg.poll.micMs }); } catch { lv = null; }
+        const xs = Array.isArray(lv?.levels) ? lv.levels.filter((x) => typeof x === 'number' && Number.isFinite(x)) : [];
+        if (xs.length) {
+          micRead = true;
+          if (Math.max(...xs) >= cfg.brb.quietLevel) micQuietSince = null; else micQuietSince ??= t;
+        } else micRead = false;
+      }
+      if (micRead) micQuietMs = micQuietSince === null ? 0 : t - micQuietSince;
+    }
+    const ctx = context(hs);
+    await apply(machine.activity({ micQuietMs, pictureStill: null }, ctx)); // picture-still: no measure yet (hook)
+    await apply(machine.tick(ctx));
+  }
+
+  /** Status tick (hs = host.status). Never throws; one at a time. */
+  async function sync(hs) {
+    if (!machine || !isPlain(hs) || busy) return;
+    busy = step(hs).catch((e) => say(`[studio-ui] auto-scenes: ${String(e?.message ?? e).slice(0, 120)}`)).finally(() => { busy = null; });
+    await busy;
+  }
+
+  /** The user clicked a scene (the /ui/api/host scenes.activate route, after the host took it). */
+  function manual(sceneId) {
+    if (!machine || typeof sceneId !== 'string') return;
+    const role = rows().find((r) => r.id === sceneId)?.role ?? null;
+    writeLog(machine.manual(role, null));
+  }
+
+  /** A detector hook (AUTO_HOOKS) for a future detector. Ignored (logged) while the data marks it unavailable. */
+  async function hook(name) {
+    if (!machine || !AUTO_HOOKS.includes(name)) return;
+    await apply(machine.hook(name, context(lastHs)));
+  }
+
+  /** Stop / End all while live. run: the stop itself (the click's own path). -> null (stop now, as before) or the
+   *  answer for the click: the Ending scene is on air and run() follows ending.holdSec later. */
+  async function endRequested(run) {
+    if (!machine || !flagOn(AUTO_SCENES_FLAG) || !flagOn(MOVE_FLAGS.ending)) return null;
+    if (endTimer) {
+      clearTimer(endTimer); endTimer = null; endAtMs = null; endRun = null;
+      writeLog(machine.record({ kind: 'end', why: 'End stream clicked again: the stream stops now' }));
+      return null;
+    }
+    if (lastHs?.live !== true) return null;
+    const r = machine.endRequested(context(lastHs));
+    // only a real switch holds the stop: an Ending scene the user put on air already has been seen, so Stop stops now
+    const switched = r.switched ? (await apply(r.entries)) === 'switched' : (writeLog(r.entries), false);
+    if (!switched) return null;
+    const holdMs = Math.round(cfg.ending.holdSec * 1000);
+    endAtMs = now() + holdMs;
+    endRun = run;
+    endTimer = setTimer(async () => {
+      endTimer = null; endAtMs = null; endRun = null;
+      if (lastHs?.live !== true) { writeLog(machine.record({ kind: 'end', why: 'the stream had already stopped' })); return; }
+      writeLog(machine.record({ kind: 'end', why: `the Ending scene ran ${cfg.ending.holdSec} s: stopping the stream` }));
+      try { await run(); } catch (e) {
+        writeLog(machine.record({ kind: 'failed', why: `the stop after the Ending scene failed (${String(e?.code ?? e?.message ?? 'error').slice(0, 60)})` }));
+        say('[studio-ui] WARNING: auto-scenes: the stop after the Ending scene failed; the stream may still be live');
+      }
+    }, holdMs);
+    const sec = cfg.ending.holdSec;
+    return { verdict: 'allow', ending: { holdMs, stopsAtMs: endAtMs }, warning: `Ending scene on air. The stream stops in ${sec} seconds. Click Stop again to stop now.` };
+  }
+
+  /** For the status snapshot (numbers and ids only). */
+  function view() {
+    if (!machine) return null;
+    const v = machine.view();
+    return { state: v.state, paused: v.paused, userPaused: v.userPaused, pausedUntilMs: v.pausedUntilMs, onAirRole: v.onAirRole, endingStopsAtMs: endAtMs };
+  }
+
+  async function handle(method, route, body, res) {
+    if (!AUTO_SCENES_ROUTES.includes(route)) return false;
+    const { json } = opts;
+    if (!machine) { json(res, 503, { error: 'auto-scenes-unavailable', detail: cfgError }); return true; }
+    if (method === 'GET' && route === '/ui/api/auto-scenes') {
+      const file = typeof opts.dataDir === 'string' ? readAutoScenesFile(opts.dataDir) : {};
+      const pm = typeof file.pauseMinutes === 'number' && file.pauseMinutes >= cfg.pause.minMinutes && file.pauseMinutes <= cfg.pause.maxMinutes ? file.pauseMinutes : cfg.pause.manualMinutes;
+      json(res, 200, {
+        on: flagOn(AUTO_SCENES_FLAG),
+        moves: Object.fromEntries(AUTO_MOVES.map((m) => [m, { on: flagOn(MOVE_FLAGS[m]), flag: MOVE_FLAGS[m] }])),
+        roles: SCENE_ROLES, scenes: rows(), view: view(), pauseMinutes: pm, pauseRange: { min: cfg.pause.minMinutes, max: cfg.pause.maxMinutes },
+        hooks: cfg.signals.hooks, endingHoldSec: cfg.ending.holdSec, config: { version: cfg.version, status: cfg.status }, log: machine.log().slice(-60), error: null,
+      });
+      return true;
+    }
+    if (method !== 'POST') return false;
+    if (route === '/ui/api/auto-scenes/pause' || route === '/ui/api/auto-scenes/resume') {
+      if (!isPlain(body) || Object.keys(body).length) { json(res, 400, { error: 'bad-params' }); return true; }
+      writeLog(route.endsWith('/pause') ? machine.pause() : machine.resume());
+      json(res, 200, { ok: true, view: view() });
+      return true;
+    }
+    if (typeof opts.dataDir !== 'string') { json(res, 409, { error: 'no-data-dir' }); return true; }
+    if (route === '/ui/api/auto-scenes/settings') {
+      const v = body?.pauseMinutes;
+      if (!isPlain(body) || Object.keys(body).some((k) => k !== 'pauseMinutes') || typeof v !== 'number' || !Number.isInteger(v) || v < cfg.pause.minMinutes || v > cfg.pause.maxMinutes) { json(res, 400, { error: 'bad-params' }); return true; }
+      const j = readAutoScenesFile(opts.dataDir);
+      j.pauseMinutes = v;
+      try { writeAutoScenesFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
+      json(res, 200, { ok: true, pauseMinutes: v });
+      return true;
+    }
+    if (route === '/ui/api/auto-scenes/role') {
+      const doc = project();
+      if (typeof doc?.id !== 'string') { json(res, 409, { error: 'no-project' }); return true; }
+      if (!isPlain(body) || Object.keys(body).some((k) => k !== 'scene' && k !== 'role') || typeof body.scene !== 'string' || !SCENE_ID.test(body.scene)
+        || !(body.role === null || body.role === 'auto' || SCENE_ROLES.includes(body.role))) { json(res, 400, { error: 'bad-params' }); return true; }
+      if (!(Array.isArray(doc.scenes) && doc.scenes.some((s) => s?.id === body.scene))) { json(res, 404, { error: 'no-scene' }); return true; }
+      const j = readAutoScenesFile(opts.dataDir);
+      const per = { ...(isPlain(j.projects[doc.id]) ? j.projects[doc.id] : {}) };
+      const roles = { ...(isPlain(per.roles) ? per.roles : {}) };
+      if (body.role === 'auto') delete roles[body.scene]; else roles[body.scene] = body.role;
+      per.roles = roles;
+      j.projects[doc.id] = per;
+      try { writeAutoScenesFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
+      writeLog(machine.record({ kind: 'role', scene: body.scene, role: body.role, why: 'set in Settings > Show' }));
+      json(res, 200, { ok: true, scenes: rows() });
+      return true;
+    }
+    return false;
+  }
+
+  /** Server closing: a stop held for the Ending scene runs now (the user's click asked for it); never throws. */
+  async function close() {
+    if (!endTimer) return;
+    clearTimer(endTimer); endTimer = null; endAtMs = null;
+    const run = endRun; endRun = null;
+    writeLog(machine.record({ kind: 'end', why: 'the studio server is closing: the stream stops now' }));
+    try { await run?.(); } catch { /* the quit flow stops the streams too */ }
+  }
+
+  return { sync, manual, hook, endRequested, view, handle, close, machine: () => machine, rows };
+}

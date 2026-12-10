@@ -4,7 +4,7 @@
 // off unless --allow-devices is given; a device session needs the user's go.
 //
 // Usage:
-//   ujwalam-host --runtime <obs runtime dir> [--data-dir <dir>] [--discovery <file>] [--recordings <dir>]
+//   ujwalam-host --runtime <obs runtime dir> [--plugin-root <dir>]... [--data-dir <dir>] [--discovery <file>] [--recordings <dir>]
 //                [--replay-dir <dir>] [--port <n>] [--project <file.json>] [--outputs <configure-params.json>]
 //                [--preview h,v] [--adapter <n>] [--allow-devices] [--allow-browser] [--allow-screen-capture]
 //                [--allow-live] [--twitch-bandwidth-test]
@@ -151,7 +151,7 @@ const char *kDefaultProject = R"({"format":"ujwalam-host-test","version":1,"name
 
 void usage()
 {
-	fprintf(stderr, "usage: ujwalam-host --runtime <obs runtime dir> [--data-dir <dir>] [--discovery <file>]\n"
+	fprintf(stderr, "usage: ujwalam-host --runtime <obs runtime dir> [--plugin-root <dir>]... [--data-dir <dir>] [--discovery <file>]\n"
 			"         [--recordings <dir>] [--replay-dir <dir>] [--port <n>] [--project <file.json>] [--outputs <file.json>] [--defer-outputs]\n"
 			"         [--preview h,v] [--adapter <n>] [--allow-devices] [--allow-browser] [--allow-live]\n"
 			"         [--allow-screen-capture]\n"
@@ -198,7 +198,11 @@ int wmain(int argc, wchar_t **wargv)
 		};
 		if (a == "--runtime")
 			next(o.runtime);
-		else if (a == "--data-dir")
+		else if (a == "--plugin-root") { // D512: extra module root <dir>/<module>/{bin/64bit,data} (repeatable)
+			std::string r;
+			next(r);
+			o.plugin_roots.push_back(r);
+		} else if (a == "--data-dir")
 			next(app.data_dir);
 		else if (a == "--discovery")
 			next(app.discovery_path);

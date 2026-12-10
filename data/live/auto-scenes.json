@@ -1,0 +1,80 @@
+{
+  "$comment": "Automatic scenes (D511, show presets S1+S2; docs/plan/2026-12-06-show-presets-auto-scenes.md). The pure state machine (services/event-core/auto-scenes.mjs) works out the game state (off-air, starting, lobby, match, post-match, brb, ending) and the studio UI server (services/studio-ui/auto-scenes.mjs) switches to the scene that has the state's role, through the same path as a user click (the scene's transition plays). Every value here is data: hold times, pause minutes, which game events move the state, the role guess words. Signals marked available false are hooks with no detector yet: they never fire until a detector with evidence is added (S4). Each move has its own switch in Settings > Show (flags auto-scenes-*).",
+  "source": "user plan 2026-12-06 approved 2026-12-10 as D511 ('Build it, auto-switch on'); event names from data/games/codm/live-events.json (D494); killChainSec from data/effects/live-fx.json game.chainMs (15000) on 2026-12-10; every hold time is an agent default to be tuned on the user's streams",
+  "status": "unverified",
+  "checked": "2026-12-10",
+  "version": "0.1.0",
+  "stateRole": {
+    "starting": "starting",
+    "lobby": "lobby",
+    "match": "gameplay",
+    "post-match": "gameplay",
+    "brb": "brb",
+    "ending": "ending"
+  },
+  "holds": {
+    "startingSec": 120,
+    "matchStartHoldSec": 3,
+    "matchEndHoldSec": 3,
+    "postMatchToLobbySec": 25,
+    "minDwellSec": 15
+  },
+  "ending": { "holdSec": 20 },
+  "pause": { "manualMinutes": 5, "minMinutes": 1, "maxMinutes": 60 },
+  "signals": {
+    "matchStart": {
+      "gameEvents": ["kill", "death"],
+      "status": "unverified",
+      "note": "Plan table, lobby -> match: 'first HUD/kill-feed detections'. kill = M5 own kill-feed line or H1 HUD kill counter, death = N1/N2 (all CODM detectors unverified). Late by design: the first kill or death of a match, not the match start itself."
+    },
+    "matchEnd": {
+      "gameEvents": ["win", "loss", "mvp"],
+      "status": "unverified",
+      "note": "Plan table, match -> post-match: win, loss or MVP seen (D494 events W1, M1; detectors unverified)."
+    },
+    "hooks": {
+      "lobby-screen": { "available": false, "note": "starting/post-match/match -> lobby: the game shows a lobby or menu screen. No live detector emits this yet (the clipper's end-screen and menu reading runs after the stream only)." },
+      "match-start": { "available": false, "note": "lobby -> match: the loading screen ends or the first HUD frame. NEW detector, needs footage (S4)." },
+      "picture-still": { "available": false, "note": "BRB: the game picture barely changes. NEW measure, needs footage (S4)." }
+    }
+  },
+  "moment": {
+    "cameraPop": true,
+    "sitrep": true,
+    "killChainEvents": ["kill", "multikill"],
+    "killChainSec": 15
+  },
+  "brb": {
+    "quietMinutes": 3,
+    "mic": {
+      "quietLevel": null,
+      "note": "The voice meter level (0..1, campop.voiceLevels) under which the mic counts as quiet. null = not set: the mic part of BRB is not read until a value with evidence is set."
+    },
+    "needStillPicture": true
+  },
+  "brake": {
+    "blockAtLevel": 1,
+    "allowRoles": ["ending"],
+    "note": "While the stream brake holds at blockAtLevel or more, no automatic switch runs except to these roles (the scenes' weight is not measured, so every other switch waits)."
+  },
+  "poll": { "gameMs": 2000, "micMs": 5000 },
+  "log": { "max": 500 },
+  "templateRoles": {
+    "starting-soon": "starting",
+    "lobby": "lobby",
+    "gameplay": "gameplay",
+    "brb": "brb",
+    "ending": "ending",
+    "mission-command": "starting",
+    "mission-board": "lobby",
+    "mission-uplink": "brb",
+    "mission-drone": "ending"
+  },
+  "nameRoles": [
+    { "role": "brb", "words": ["brb", "be right back", "right back", "break", "away", "uplink lost"] },
+    { "role": "starting", "words": ["starting soon", "starting", "start", "intro", "countdown"] },
+    { "role": "ending", "words": ["ending", "end", "outro", "goodbye", "thanks for watching"] },
+    { "role": "lobby", "words": ["lobby", "just chatting", "chatting", "menu"] },
+    { "role": "gameplay", "words": ["gameplay", "game", "in game", "playing", "match"] }
+  ]
+}

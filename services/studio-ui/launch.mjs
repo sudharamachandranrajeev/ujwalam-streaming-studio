@@ -84,6 +84,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { HostClient } from '../../app/host/lib/client.mjs';
 import { overlayRootProblem, resolveConfig as resolveHostConfig } from '../../app/host/lib/config.mjs';
+import { applyPending, listSpecs as listPluginSpecs, pluginRootFor } from '../plugins/index.mjs'; // D512 amended
 import { loadFileIntoHost } from '../../app/host/lib/project.mjs';
 import { SYSTEM_FILE, writeSecretFileAtomic } from '../event-core/api/discovery.mjs';
 import { createBots, loadBotConfig } from '../bots/index.mjs';
@@ -590,6 +591,9 @@ export function openHostLog(logsDir, { keep = HOST_LOGS_KEPT, now = new Date() }
 /** Host argv and extra environment (pure; tested). Tokens only ever go into env, never argv. */
 export function hostLaunchSpec({ hostCfg, hostDiscovery, args, alpha = false, corePort, coreApiToken, hostConfigFile, coreSystemToken, coreDataDir = null, headless = isHeadless(), embedded = false }) {
   const argv = ['--runtime', hostCfg.runtime, '--data-dir', hostCfg.dataDir, '--discovery', hostDiscovery, '--recordings', hostCfg.recordings];
+  // D512 amended: the one plugin root (main() sets it: the configured one, dev .vendor/obs-plugins, else
+  // <dataDir>/obs-plugins, where Settings > Transitions downloads Move). Nothing is bundled in the package.
+  if (typeof hostCfg.pluginRoot === 'string' && hostCfg.pluginRoot) argv.push('--plugin-root', hostCfg.pluginRoot);
   const defaultReplayDir = path.join(hostCfg.recordings, 'replay');
   if (typeof hostCfg.replays === 'string' && hostCfg.replays && path.resolve(hostCfg.replays).toLowerCase() !== path.resolve(defaultReplayDir).toLowerCase()) {
     argv.push('--replay-dir', hostCfg.replays);
@@ -1579,6 +1583,14 @@ export async function main(argv = process.argv.slice(2)) {
     else if (rpf) {
       try { mkdirSync(rpf, { recursive: true }); hostCfg.replays = rpf; console.log(`[studio] replays folder (Settings): ${rpf}`); } catch (e) { hostCfg.replays = fallbackReplay; console.log(`[studio] WARNING: replays folder from Settings not usable (${e.message}); using ${fallbackReplay}`); }
     } else if (!hadExplicitReplay) hostCfg.replays = defReplay;
+    // D512 amended: one plugin root for the host (--plugin-root) and the UI server (its downloads): the configured one
+    // (UJWALAM_PLUGIN_ROOT, host.local.json, dev .vendor/obs-plugins), else <dataDir>/obs-plugins. Made here so a plugin
+    // downloaded later loads at the next engine start without a new launcher.
+    const pr = pluginRootFor({ configured: hostCfg.pluginRoot, dataDir });
+    try { mkdirSync(pr, { recursive: true }); hostCfg.pluginRoot = pr; } catch (e) {
+      hostCfg.pluginRoot = existsSync(pr) ? pr : undefined;
+      console.log(`[studio] WARNING: plugin folder not usable (${String(e?.code ?? 'error').slice(0, 40)}); downloaded plugins do not load`);
+    }
   }
   // LU5 (D343, flag service-swap): a host update staged while live and not applied before the app closed, or applied at
   // an earlier stop, is started from its checked copy (live/releases) until the installed release catches up.
@@ -1666,6 +1678,10 @@ export async function main(argv = process.argv.slice(2)) {
     hostRun = { exe: hostExe, args: hostArgs, script: /\.m?js$/i.test(hostExe), runtime: hostCfg.runtime, root: startupHost?.entry?.root ?? null };
     const spawnHost = () => {
       removeStaleDiscovery(hostDiscovery);
+      // D512 amended: a plugin download or removal that waited for the old host to let go of its files is done now
+      if (hostCfg.pluginRoot) {
+        try { for (const a of applyPending(listPluginSpecs(), hostCfg.pluginRoot)) console.log(`[studio] plugin ${a.id}: ${a.did} before the host start`); } catch { /* the host starts with what is there */ }
+      }
       const hostLog = openHostLog(logsDir);
       hostLogFile = hostLog.file;
       const { exe: runExe, args: runArgs, script } = hostRun;
@@ -2242,6 +2258,7 @@ export async function main(argv = process.argv.slice(2)) {
   const uiArgs =[path.join(REPO, 'services', 'studio-ui', 'cli.mjs'), 'serve', '--data-dir', dataDir, '--feedback-dir', feedbackDir];
   uiArgs.push('--profile', typeof args.profile === 'string' ? path.resolve(args.profile) : path.join(REPO, 'data', 'profile.local.json'), '--release', path.join(REPO, 'release.json'));
   if (hostCfg?.recordings) uiArgs.push('--recordings', hostCfg.recordings);
+  if (hostCfg?.pluginRoot) uiArgs.push('--plugin-root', hostCfg.pluginRoot); // D512 amended: Settings > Transitions downloads here
   if (typeof args['ui-port'] === 'string') uiArgs.push('--port', args['ui-port']);
   if (livePlan) uiArgs.push('--live-plan', livePlan);
   if (args['fake-host'] === true) uiArgs.push('--fake-host');

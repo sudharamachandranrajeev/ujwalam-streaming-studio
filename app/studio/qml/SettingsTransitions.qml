@@ -69,11 +69,50 @@ Column {
         orig = "";
         forced = "";
         status = "";
+        plugin = null;
+        pluginStatus = "";
+    }
+
+    // ---- D512 amended: the Move plugin is a download in the app, not part of the setup (GPL-2.0, by Exeldro). One
+    // click downloads the official release, checks it and installs it; it loads at the next engine start. Not while live.
+    property var plugin: null             // the move-transition row of ui/api/plugins
+    property bool pluginBusy: false
+    property string pluginStatus: ""
+    function loadPlugin() {
+        const g = gen;
+        Api.get("ui/api/plugins", (ok, b, err) => {
+            if (g !== gen) return;
+            if (!ok) { pluginStatus = "Plugin state not available: " + err; return }
+            plugin = (b.plugins || []).find(p => p.id === "move-transition") || null;
+        });
+    }
+    function pluginStateText() {
+        if (!plugin) return "";
+        if (plugin.pending === "install") return "Downloaded; it loads at the next engine start.";
+        if (plugin.pending === "remove") return "Removed; it goes at the next engine start.";
+        if (plugin.state === "installed") return "Installed (version " + plugin.version + "). A new download loads at the next engine start.";
+        if (plugin.state === "changed") return "Its files are not the checked ones. Download it again to repair it.";
+        return "Not installed. Without it, Move runs as a fade.";
+    }
+    function pluginAction(op) {
+        if (!plugin || pluginBusy || live) return false;
+        const g = gen;
+        pluginBusy = true;
+        pluginStatus = op === "install" ? "Downloading and checking..." : "Removing...";
+        Api.post("ui/api/plugins/" + op, { id: plugin.id }, (ok, b, err) => {
+            pluginBusy = false;
+            if (g !== gen) return;
+            if (b && b.plugin) plugin = b.plugin;
+            pluginStatus = ok ? (op === "install" ? "Done. Move loads at the next engine start." : "Removed. Move goes at the next engine start.")
+                              : ((b && b.text) || err);
+        }, 150000);
+        return true;
     }
 
     function load() {
         const g = ++gen;
         started = true;
+        loadPlugin();
         Api.get("ui/api/project/transitions", (ok, b, err) => {
             if (g !== gen) return; // closed, or opened again, before the answer came
             if (!ok || b.available !== true) {
@@ -269,6 +308,24 @@ Column {
     }
 
     CanvasCard { title: "PORTRAIT CANVAS"; canvas: "v" }
+
+    UCard {
+        objectName: "movePluginCard"
+        title: "Move plugin (layers glide between scenes)"
+        visible: tp.plugin !== null
+        Quiet { objectName: "movePluginState"; text: tp.pluginStateText() }
+        UButton {
+            objectName: "movePluginButton"
+            // Remove when it is installed (or waits to load); Download when it is missing, changed or waits to be removed
+            readonly property bool has: tp.plugin !== null && ((tp.plugin.state === "installed" && tp.plugin.pending !== "remove") || tp.plugin.pending === "install")
+            text: tp.pluginBusy ? "Working..." : has ? "Remove" : "Download"
+            tip: has ? "Removes the Move plugin from your plugin folder." : "Downloads Move " + (tp.plugin ? tp.plugin.version : "") + " from its author's GitHub release, checks it and installs it."
+            enabled: !tp.pluginBusy && !tp.live
+            onClicked: tp.pluginAction(has ? "remove" : "install")
+        }
+        Quiet { objectName: "movePluginStatus"; visible: tp.pluginStatus !== ""; text: tp.pluginStatus }
+        Quiet { text: "Move " + (tp.plugin ? tp.plugin.version : "") + " by " + (tp.plugin && tp.plugin.author ? tp.plugin.author : "Exeldro") + ", GPL-2.0. Not part of Ujwalam's setup. Source: " + (tp.plugin && tp.plugin.sourceCode ? tp.plugin.sourceCode : "github.com/exeldro/obs-move-transition") + ". Loads at the next engine start; cannot change while live." }
+    }
 
     Quiet { objectName: "transitionsStatus"; visible: tp.status !== ""; text: tp.status }
     Quiet { text: "A stinger video is chosen in the Transitions panel of the main window. Transitions cannot be changed while live; Force complete works any time." }

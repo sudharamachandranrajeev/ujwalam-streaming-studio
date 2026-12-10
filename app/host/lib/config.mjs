@@ -12,6 +12,7 @@
 //   replays    UJWALAM_HOST_REPLAYS    "replays"    default <recordings>/replay
 //   overlayRoot UJWALAM_OVERLAY_ROOT  "overlayRoot" default <repo>/legacy (the overlay folder: overlays/, brand/, kit/;
 //                                                 read-only, gitignored). overlayScript is app/host/overlay/child.mjs
+//   pluginRoot UJWALAM_PLUGIN_ROOT   "pluginRoot" default <repo>/.vendor/obs-plugins in a git checkout (D512 bundled plugins)
 // Relative paths in host.local.json resolve against the repo root.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -50,5 +51,8 @@ export function resolveConfig(opts = {}) {
   const replays = pick(opts.replays, 'UJWALAM_HOST_REPLAYS', 'replays', path.join(recordings, 'replay'));
   const overlayRoot = pick(opts.overlayRoot, 'UJWALAM_OVERLAY_ROOT', 'overlayRoot', 'legacy');
   const overlayScript = path.join(HOST_DIR, 'overlay', 'child.mjs');
-  return { exe, runtime, obsSource, dataDir, discovery, recordings, replays, buildDir, overlayRoot, overlayScript };
+  // D512: extra OBS module root (<root>/<module>/{bin/64bit,data}); dev default <repo>/.vendor/obs-plugins when present.
+  const pluginRoot = pick(opts.pluginRoot, 'UJWALAM_PLUGIN_ROOT', 'pluginRoot', undefined)
+    ?? (existsSync(path.join(REPO_ROOT, '.vendor', 'obs-plugins')) && existsSync(path.join(REPO_ROOT, '.git')) ? path.join(REPO_ROOT, '.vendor', 'obs-plugins') : undefined);
+  return { exe, runtime, obsSource, dataDir, discovery, recordings, replays, buildDir, overlayRoot, overlayScript, pluginRoot };
 }

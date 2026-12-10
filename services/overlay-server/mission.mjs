@@ -416,7 +416,8 @@ export function createMission(opts = {}) {
       }
     },
     /** D500: SITREP counts (numbers only). */
-    sitrepStats() { return { on: Boolean(sitrep), ...sr }; },
+    // D511: up = a briefing or debrief card or a SITREP line is on screen now (automatic scenes wait for it to pass)
+    sitrepStats() { const t = now(); return { on: Boolean(sitrep), ...sr, up: cardUp(t) || (line !== null && t < line.until) }; },
     /** D494 brake level 0..2: the page lightens its own loops at 2 (the guards already refuse heavy effects). */
     onBrake(level) { if (Number.isInteger(level) && level >= 0 && level <= 2) { s.brake = level; bump(); } },
     /** The guards cut a running mission effect for a higher one (e.g. the debrief over a vote card): the page stops

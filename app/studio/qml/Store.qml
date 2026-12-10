@@ -36,6 +36,16 @@ QtObject {
     property bool canStream: false
     property bool canRecord: false
     property var onAir: ({})         // status host.onAir: liveForMs, recordForMs, kbps, sinks
+    property var autoScenes: null    // D511 status autoScenes: { state, paused, userPaused, pausedUntilMs, onAirRole, endingStopsAtMs }
+    // D511: the top bar's Pause / Resume automatic scenes (one click, works while live)
+    function toggleAutoScenesPause() {
+        const paused = !!autoScenes && autoScenes.paused === true;
+        Api.post(paused ? "ui/api/auto-scenes/resume" : "ui/api/auto-scenes/pause", {}, (ok, b, err) => {
+            if (!ok) return say((paused ? "Automatic scenes not resumed: " : "Automatic scenes not paused: ") + err);
+            if (b && b.view) autoScenes = b.view;
+            say(paused ? "Automatic scenes resumed." : "Automatic scenes paused until you resume them or the stream ends.");
+        });
+    }
     property var tasks: []
     property real statusAt: 0        // the status snapshot's own clock ("at"): task times and toasts use it
     property var alerts: []          // status "alerts" (flag live-test-kit): the alert strip
@@ -886,7 +896,9 @@ QtObject {
             // binding and handler that reads it (the task panel, the tray, the alert strip) each 2 s for nothing.
             const nextOnAir = h.onAir || {};
             if (JSON.stringify(nextOnAir) !== JSON.stringify(onAir)) onAir = nextOnAir;
-            statusAt = typeof s.at === "number" ? s.at : Date.now();
+            const nextAuto = s.autoScenes || null; // D511: automatic scenes state and pause (top bar button)
+            if (JSON.stringify(nextAuto) !== JSON.stringify(autoScenes)) autoScenes = nextAuto;
+            statusAt =typeof s.at === "number" ? s.at : Date.now();
             const nextAlerts = Array.isArray(s.alerts) ? s.alerts : [];
             if (JSON.stringify(nextAlerts) !== JSON.stringify(alerts)) alerts = nextAlerts;
             const nextTasks = Array.isArray(s.tasks) ? s.tasks : [];
