@@ -112,7 +112,7 @@ export function cleanTask(t, id = t?.id) {
 /** D442 fields of a clean task: category, the controls offered, pause (pausable + plain reason when not, paused,
  *  pausing = asked, waits for the next safe point), nextStart (null = not an unfinished job), question (nextStart "ask":
  *  the task waits for the user's answer), parts running (plain names) and a bounded, sanitised log tail. */
-const AGAIN_TEXTS = ['Make clips again', 'Make long video again'];
+const AGAIN_TEXTS = ['Make clips again', 'Make long video again', 'Make BeatDrop again'];
 function controlFields(t) {
   const controls = Array.isArray(t.controls) ? TASK_CONTROLS.filter((c) => t.controls.includes(c)) : [];
   const pausable = t.pausable === true;

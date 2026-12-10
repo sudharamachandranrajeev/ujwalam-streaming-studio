@@ -88,6 +88,8 @@ Item {
         if (r.pausing) return "Pausing at the next safe point…";
         if (r.paused) return "Paused. Press Resume to carry on.";
         if (!r.pausable && r.pauseReason !== "" && (r.state === "running" || r.state === "waiting")) return r.pauseReason;
+        // 2026-12-10 (user: a failed task gave no reason in the list): its why, on the row itself
+        if (r.state === "failed") return r.note !== "" ? r.note : "It did not finish. Click it to see the log.";
         return "";
     }
     function sigOf(r) { return JSON.stringify([r.state, r.paused, r.pausing, r.nextStart, r.controls, r.stage, r.stageText, r.queuePos]) }

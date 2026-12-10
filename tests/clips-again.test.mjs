@@ -72,6 +72,15 @@ test('D503: a long video can be made again (it needs its recording); the button 
   assert.equal(againText({ type: 'full' }), 'Make clips again');
 });
 
+test('2026-12-10: a failed BeatDrop can be made again from its recording; a retake starts again from its moments', () => {
+  const job = { type: 'beatdrop', step: 'retake', retake: 'swap', kind: 'recording', h: 'C:\\r\\alpha-20261209-162003.mkv', name: 'alpha-20261209-162003' };
+  assert.equal(againable(job), true);
+  assert.equal(againable({ ...job, h: undefined }), false);
+  const got = jobFromAgain(againRecord(job, 5), { exists: () => true }).job;
+  assert.deepEqual([got.type, got.h, got.name, got.step, got.retake], ['beatdrop', job.h, job.name, undefined, undefined]);
+  assert.equal(againText(job), 'Make BeatDrop again');
+});
+
 test('launcher: Stop on a running clip task leaves "again"; the request queues the same job, once, and the old row goes', async () => {
   const s = setup();
   try {
