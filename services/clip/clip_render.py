@@ -89,9 +89,26 @@ def _cover(w, h):
     return f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h}"
 
 
+def fill_crop(box, ow, oh, center_y=0.5):
+    """2026-12-10 fix D (user: crop and scale, no blur fill): the part of the picture box [x, y, w, h] (source px, the
+    picture without its black bars) with the ow:oh shape, centred across, at center_y down (0 top, 0.5 middle, 1
+    bottom) -> (cw, ch, x, y) for crop=. A box narrower than ow:oh loses rows (top and bottom), a wider one columns."""
+    bx, by, bw, bh = (int(v) for v in box)
+    if bw * oh >= bh * ow:
+        cw, ch = min(_even(bh * ow / oh), _even(bw)), _even(bh)
+    else:
+        cw, ch = _even(bw), min(_even(bw * oh / ow), _even(bh))
+    x = (bx + (bw - cw) // 2) // 2 * 2
+    y = (by + int(round((bh - ch) * min(1.0, max(0.0, float(center_y)))))) // 2 * 2
+    return cw, ch, x, y
+
+
 def layout_graph(layout, iw, ih, ow, oh):
     """Returns the video filter graph from [0:v] to [vout] (without captions and final format)."""
     kind = layout["kind"]
+    if kind == "fill-crop":  # fix D (2026-12-10): a picture with black bars cropped and scaled to fill the frame
+        cw, ch, x, y = fill_crop(layout["box"], ow, oh, layout.get("centerY", 0.5))
+        return f"[0:v]crop={cw}:{ch}:{x}:{y},scale={ow}:{oh}:flags=lanczos,setsar=1[vout]"
     if kind == "canvas":
         return (f"[0:v]scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos,"
                 f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]")

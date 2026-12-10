@@ -1,6 +1,6 @@
 {
   "$comment": "BeatDrop montages BD3/BD4 (D415, plan docs/plan/2026-11-21-beatdrop-montages.md): the beat-locked edit planner (services/clip/beatdrop.py) and its effects (services/clip/beatdrop_fx.py). Engine numbers only; game numbers (which moments anchor a piece, how long before and after) are in data/games/<game>/beatdrop.json. Target numbers come from the chosen reel style (RS1) when one is set; else from `targets` here. Status proposed: synthetic fixtures only, real footage UNVERIFIED.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "status": "proposed",
   "checked": "2026-11-21",
   "flag": "beatdrop",
@@ -27,6 +27,21 @@
   },
   "outro": { "heroBars": 2, "creditsBars": 2, "heroSpeed": 0.5 },
   "breakdown": { "speed": 0.5, "shotBars": 1 },
+  "cleanFill": {
+    "$comment": "Fix D (user 2026-12-10, D513: 'crop and scale', no blur fill): the clean gameplay recording (alpha-g-*.mkv) holds the game picture unscaled in the middle of a 1920x1080 frame, narrower than 16:9 (measured 2026-12-10 on two clean recordings: black bars 176 px left and right, picture 1568x1080, about 1.45:1), so the H cut showed bars. The bars are found on `samples` small grey frames of the plan's pieces (a column or row dark on every frame: mean at most `dark` of 255; a side from minBarFrac of the size; left and right equal, a centred picture) and the picture is cropped to 16:9 and scaled to fill the frame: for a 1568x1080 picture 1568x882 is kept, 99 px (9.2 %) off the top and the bottom at centerY 0.5 (the action and crosshair stay in the middle; the top HUD edge, about y 0-0.09, and the lowest kill-feed line and buttons, about y 0.91-1, are cut). centerY moves the window: 0 keeps the top, 1 the bottom. Only the H cut from the clean file; the V cut and the H stream recording are not changed. Agent values (proposed); the look is UNVERIFIED until the next real render.",
+    "on": true,
+    "centerY": 0.5,
+    "samples": 5,
+    "dark": 16,
+    "minBarFrac": 0.02
+  },
+  "ownKills": {
+    "$comment": "Fix C (user-approved 2026-12-10, D513: 'ok'): with the recording's verified own kills (match_gate.segment ownKillTimes: own kill-feed lines and, in BR, the HUD kill counter rises; never a medal) every piece is about one own kill, best streak first; each kill piece lasts pieceSec (whole beats: the lead-up, the kill on the beat, one beat after); moves only inside kill pieces; the intro is the build-up to the best streak, the outro a slow replay of its first kill. Fewer than minKills own kills: no BeatDrop, with the reason in the task note. minKills and pieceSec are the user's numbers (about 4; about 1.5-3 s); real footage UNVERIFIED until the next render.",
+    "minKills": 4,
+    "pieceSec": [1.5, 3.0],
+    "$tightComment": "an own kill less than tightSec before the next one is not a piece of its own: it shows in the lead-up of the later kill's piece (the later kill on the beat), so a quick double kill is one piece. Agent value (proposed), real footage UNVERIFIED",
+    "tightSec": 1.0
+  },
   "audio": { "gameGain": 0.2, "calmGain": 0.08, "keepPreSec": 0.03, "keepPostSec": 0.25, "musicLevelDb": -14 },
   "flash": { "maxPerSec": 3, "minGapSec": 0.34, "plannedTransitionsPerSec": 4, "footageDeltaScale": 0.75, "smoothFrames": [3, 4, 5, 6], "$smoothComment": "R1 phase 6b (D455), D464 update: when swaps (tried first, up to 24) leave a 1 s window over the limit, the footage is smoothed (ffmpeg tmix, centre-heavy triangular weights) only around the transitions that break the limit, never on a kill frame, trying each frame count in turn until the plan fits", "$footageComment": "R1 phase 6b (D455): the footage is scanned before the grade; bloom, LUT and contrast widen its brightness swings (a 0.08 swing in the scan measured 0.11 in the 25 Nov V file), so footage changes count from cutDelta x footageDeltaScale", "cutDelta": 0.1, "darkerBelow": 0.8, "softenFrames": 3, "lumaFps": 10, "sample": { "width": 192, "height": 108 }, "$comment": "a cut whose relative luminance jumps by cutDelta or more (darker side below darkerBelow; WCAG 2.3.1 numbers, services/overlay-server/flash-detect.mjs) counts in the same 3/s budget as the impact flash; over budget it gets a softenFrames luma-matched dissolve. The rendered file is measured with tools/fx-test.mjs analyseVideo at `sample`; above maxPerSec the render is failed, never published (D415 review). R1 phase 6b (D455): the plan budgets transitions as the checker counts them (a hit flash = 2, a big-jump cut = 1, in the whole frame or any one-third window) to plannedTransitionsPerSec in any 1 s (the checker fails above 2 x maxPerSec = 6), leaving room for flashes in the footage; a render that still fails is planned again once with one flash per second fewer (2 transitions) and rendered again" },
   "effects": {

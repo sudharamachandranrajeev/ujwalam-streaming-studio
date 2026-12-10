@@ -25,6 +25,12 @@ Music: the NCS library (montage_music.pick, seeded, no repeat of the last N) whe
 with a folder; else (D476) a song from Settings > Clips music (My music folder, the free music pack), picked the way
 normal reels pick it (music_library.match). The made-here synth bed is never used: with no usable song no BeatDrop is
 made (status "skipped: no music"; the beat-locked plan needs a song). The render always writes the music record.
+Own kills (fix C, user-approved 2026-12-10): when the caller gives the recording's verified own kills
+(moments_doc["ownKills"], own_kills_from_matches: kill-feed lines and the BR HUD counter rises, never a medal), every
+piece is about one of them: the best streak first, each kill piece ownKills.pieceSec long (the lead-up, the kill on the
+beat), no gunshot or move as its own piece (moves only inside a kill piece), no calm breakdown shots; the cold open is
+the build-up to the best streak and the outro a slow replay of its first kill. Fewer than ownKills.minKills own kills:
+no BeatDrop (status "skipped: too few kills", a plain reason). Without ownKills (older callers) the plan is as before.
 Real footage UNVERIFIED (synthetic fixtures only: tests/py/test_beatdrop.py).
 """
 
@@ -78,6 +84,19 @@ class _Planner:
         self.rfps = float(moments_doc["fps"])
         self.rec_len = float(rec_seconds or moments_doc["seconds"])
         ms = moments_doc["moments"]
+        # 2026-12-10 (user-approved fix C): with the recording's verified own kills (moments_doc["ownKills"], from
+        # own_kills_from_matches) the kill moments are those kills only, best streak first; no gunshot or move is its
+        # own piece, the intro is the build-up of the best streak and the outro a slow replay of its last kill
+        own = moments_doc.get("ownKills")
+        self.own_mode = isinstance(own, list)
+        self.best = None  # the best streak's first own kill ({"t", "streak", "streakAt", "from"})
+        if self.own_mode:
+            own = sorted(own, key=lambda k: float(k["t"]))
+            ms = [m for m in ms if m["kind"] != "kill"] + \
+                own_kill_moments(own, self.rfps, float((cfg.get("ownKills") or {}).get("tightSec") or 0.0))
+            self.best = min(own, key=lambda k: (-int(k["streak"]), float(k["streakAt"]), float(k["t"])), default=None)
+        self.own_all = sorted(float(k["t"]) for k in own) if self.own_mode else []
+        self.moments = ms
         st = self.st = lambda m: m["frame"] / self.rfps  # noqa: E731 - the moment's source time from its frame
         self.kills = sorted((m for m in ms if m["kind"] == "kill"), key=lambda m: (-m["strength"], m["frame"]))
         margin = float(game["noKillMarginSec"])
@@ -105,6 +124,8 @@ class _Planner:
 
         self.offs = sorted((m for m in ms if m["kind"] in game["offBeatKinds"] and _played(st(m))),
                            key=lambda m: (-m["strength"], m["frame"]))
+        if self.own_mode:  # fix C: pieces only around own kills; moves may show inside a kill piece, never alone
+            self.on_queue, self.offs = list(self.kills), []
         # 6h D2 (D466, footage_ledger.beatdrop_view): never a kill or move from a posted short video; the rest in
         # overlap-penalised order (with no used footage this is the strength order above)
         self.footage = cfg.get("footage") or None
@@ -229,8 +250,11 @@ class _Planner:
         # a gunshot to this kill) inside the piece: it would land off the beat (D415 review). Too short at 0.5x: the
         # next moment is tried.
         eps = 1.5 / self.rfps
-        lo = max([lo] + [t + eps for t in self.kill_ts if t < sa - 1e-6]
-                 + [t + eps for t in self.shot_ts if t < sa - self.margin])
+        if not self.own_mode:
+            lo = max([lo] + [t + eps for t in self.kill_ts if t < sa - 1e-6]
+                     + [t + eps for t in self.shot_ts if t < sa - self.margin])
+        # fix C (2026-12-10): with own kills only kills are anchors, so the lead-up may show the fight (gunshots) and
+        # the streak's earlier kills; a later kill still ends the piece (it would land off the beat)
         hi = min([hi] + [t - eps for t in self.kill_ts if t > sa + 1e-6])
         s = 1.0
         if pre > 0:
@@ -254,6 +278,57 @@ class _Planner:
                     "kind": m["kind"], "frame": m["frame"], "srcT": round(self.st(m), 4), "outFrame": fa,
                     "outT": round(fa / self.fps, 4), "onBeat": beat, "strength": m["strength"]})
         return None
+
+    def kill_piece(self, j, oi, beats):
+        """Fix C: a body piece of about ownKills.pieceSec (1.5-3 s, whole beats from beats[j]) with an own kill on its
+        last beat but one: the lead-up first, the kill on the beat, one beat after it. Longest first, then shorter; the
+        kill queue's order (best streak first) wins over the length. -> (piece, beats used) or (None, 0)."""
+        lo_s, hi_s = (float(x) for x in self.cfg["ownKills"]["pieceSec"])
+        ks = [k for k in range(oi - j, 0, -1) if lo_s - 1e-6 <= beats[j + k] - beats[j] <= hi_s + 1e-6]
+        if not ks and oi > j:  # too close to the outro for a whole piece: the longest that is left
+            ks = [oi - j]
+        for m in self.on_queue:
+            for k in ks:
+                ai = j + k - 1 if k >= 2 else j
+                p = self.anchored("body", [m], self.F(beats[j]), self.F(beats[ai]), self.F(beats[j + k]), True)
+                if p:
+                    return p, k
+        return None, 0
+
+    def buildup(self, merged, end_src):
+        """Fix C: the cold open is the build-up of the best streak, one stretch of the recording before its first kill
+        (from the start of its match), slowed to coldOpen.speed (down to speed.min when the match started later), cut on
+        merged's downbeats and ending at end_src. Intro cuts the stretch cannot fill (the match started too late) are
+        calm shots as before (logged)."""
+        co, sp_min = self.cfg["coldOpen"], float(self.cfg["speed"]["min"])
+        pairs = [(self.F(a), self.F(b)) for a, b in zip(merged, merged[1:]) if self.F(b) > self.F(a)]
+        total = sum(f1 - f0 for f0, f1 in pairs) / self.fps
+        lo = max(0.0, float(self.best.get("from") or 0.0))
+        speed = float(co["speed"])
+        if total and end_src - total * speed < lo:
+            speed = max(sp_min, round((end_src - lo) / total, 4))
+        cur, spans = end_src, []
+        for f0, f1 in reversed(pairs):
+            ln = (f1 - f0) / self.fps * speed
+            if cur - ln < lo - 1e-6:
+                break
+            cur -= ln
+            spans.append((f0, f1, cur))
+        for f0, f1, s0 in reversed(spans):
+            p = self._add("cold-open", f0, f1, s0, speed, gain=self.cfg["audio"]["calmGain"], keep=[])
+            p["near"] = "build-up"
+        rest = pairs[:len(pairs) - len(spans)]
+        if rest:
+            self.log.append(f"the best streak's match started too late for the whole intro: {len(rest)} intro shot(s) "
+                            f"are calm shots")
+        for f0, f1 in rest:
+            self.calm("cold-open", f0, f1, float(co["speed"]))
+
+    def replay(self, part, f0, f1, speed, s0):
+        """Fix C: a slow replay piece of the best kill (the outro, footage used again on purpose) from source s0."""
+        p = self._add(part, f0, f1, s0, speed, gain=self.cfg["audio"]["calmGain"], keep=[])
+        p["near"] = "replay"
+        return p
 
     def fx(self, fn, at, **extra):
         e = {"fn": fn, "at": round(at, 4), "params": bfx.params_for(fn, (self.cfg.get("effectParams") or {}).get(fn),
@@ -319,8 +394,11 @@ class _Planner:
         if cut_drop - merged[-1] < period * 0.99 and len(merged) > 1:
             merged.pop()
         merged.append(cut_drop)
-        for a, b in zip(merged, merged[1:]):
-            self.calm("cold-open", self.F(a), self.F(b), float(co["speed"]))
+        if self.own_mode:  # fix C: the build-up of the best streak, ending where the drop piece's lead-up starts
+            self.buildup(merged, self.st(self.kills[0]) - (self.F(drop) - self.F(cut_drop)) / self.fps)
+        else:
+            for a, b in zip(merged, merged[1:]):
+                self.calm("cold-open", self.F(a), self.F(b), float(co["speed"]))
         title_bars = int(cfg["title"]["bars"])
         slots = {"title": {"start": round(max(0.0, drop - title_bars * bar - self.song0), 4),
                            "end": round(drop - self.song0, 4), "content": None}}
@@ -330,6 +408,9 @@ class _Planner:
         n = max(1, int(round(float(self.tg["shotSec"]) / period)))
         oi = beats.index(outro0) if outro0 in beats else bisect.bisect_left(beats, outro0)
         first_end = min(bi + max(n - lead, 1), oi)
+        if self.own_mode:  # fix C: the drop's kill piece is at least ownKills.pieceSec[0] long too
+            lo_s = float(cfg["ownKills"]["pieceSec"][0])
+            first_end = next((i for i in range(bi + 1, oi + 1) if beats[i] - cut_drop >= lo_s - 1e-6), oi)
         p = self.anchored("drop", self.kills or self.on_queue, self.F(cut_drop), self.F(drop), self.F(beats[first_end]), True)
         if p is None:
             raise ClipError("beatdrop: no kill fits on the first drop")
@@ -341,6 +422,18 @@ class _Planner:
         while j < oi:
             t = beats[j]
             sec = next((s for s in secs if s["start"] - 1e-6 <= t < s["end"] - 1e-6), None)
+            if self.own_mode:  # fix C: only own kills, each 1.5-3 s with its lead-up (no calm breakdown shots)
+                p, k = self.kill_piece(j, oi, beats)
+                if p is None:  # out of kills: the outro (a slow replay of the best kill) starts here
+                    song_end = min(float(sm["duration"]), t + outro_bars * bar)
+                    song_end = max((d for d in downs if t < d <= song_end + 1e-6), default=song_end)
+                    outro0 = t
+                    break
+                kills_on += 1
+                self._on_anchor(p, kill_no=kills_on)
+                n_on += 1
+                j += k
+                continue
             if sec and sec["kind"] == "breakdown":
                 nd = next((d for d in downs if d > t + period / 2), None)
                 stop = min(nd if nd is not None else beats[oi], sec["end"], beats[oi])
@@ -380,14 +473,26 @@ class _Planner:
         # outro: hero slot and credits slot over calm slow pieces
         hero_end = outro0 + int(oc["heroBars"]) * bar
         hero_end = min(downs + [song_end], key=lambda d: abs(d - hero_end))
-        self.calm("outro", self.F(outro0), self.F(hero_end), float(oc["heroSpeed"]))
-        if song_end > hero_end:
-            self.calm("outro", self.F(hero_end), self.F(song_end), float(oc["heroSpeed"]))
+        if self.own_mode:  # fix C: the outro is a slow replay of the drop's kill (the best streak), not calm footage
+            if hero_end <= outro0:
+                hero_end = song_end
+            sp = float(oc["heroSpeed"])
+            kt = next(p["anchor"]["srcT"] for p in self.pieces if p["part"] == "drop")
+            ln = (self.F(song_end) - self.F(outro0)) / self.fps * sp
+            s0 = min(max(0.0, kt - ln / 3.0), max(0.0, self.rec_len - 1.0 / self.rfps - ln))
+            r = self.replay("outro", self.F(outro0), self.F(hero_end), sp, s0)
+            if song_end > hero_end:
+                self.replay("outro", self.F(hero_end), self.F(song_end), sp, r["src"]["end"])
+        else:
+            self.calm("outro", self.F(outro0), self.F(hero_end), float(oc["heroSpeed"]))
+            if song_end > hero_end:
+                self.calm("outro", self.F(hero_end), self.F(song_end), float(oc["heroSpeed"]))
         slots["hero"] = {"start": round(self.F(outro0) / self.fps, 4), "end": round(self.F(hero_end) / self.fps, 4), "content": None}
         slots["credits"] = {"start": round(self.F(hero_end) / self.fps, 4), "end": round(self.F(song_end) / self.fps, 4),
                             "content": None}
         self.fx("letterbox", round(self.F(outro0) / self.fps, 4), end=round(self.F(song_end) / self.fps, 4))
         self.fx("bloom-grade", 0.0)
+        self.pieces.sort(key=lambda p: p["outStart"])  # the build-up's calm fill (if any) is added after its spans
         fl = cfg["flash"]
         cuts = self.cut_jumps()
         self.effects = bfx.space_flashes(self.effects, int(fl["maxPerSec"]), float(fl["minGapSec"]), cuts=cuts,
@@ -408,6 +513,8 @@ class _Planner:
                "cuts": cuts, "log": self.log, "stats": stats(self.pieces, self.fps)}
         if self.missed:
             out["firstDropMissed"] = self.missed
+        if self.own_mode:  # fix C: how many verified own kills the recording had (the pieces use what fits the song)
+            out["ownKills"] = len(self.own_all)
         return out
 
     def cut_jumps(self):
@@ -473,6 +580,62 @@ class _Planner:
                 self.fx("ragdoll-slowmo", t)
 
 
+def own_kills_from_matches(matches, mcfg):
+    """Fix C (2026-12-10): the verified own kills of a recording's matches (match_gate.segment ownKillTimes: the own
+    kill-feed lines and, in BR, the HUD kill counter rises; never a medal) -> [{"t", "streak", "streakAt", "from",
+    "match"}] in time order. A streak: own kills of one match no more than the kill montage's chain gap apart
+    (montage.json chainGapSecByMode for the match's mode, else chainGapSec); streak = its kill count, streakAt = its
+    first kill, from = its match start (the build-up never reaches into an earlier match)."""
+    by_mode = mcfg.get("chainGapSecByMode") or {}
+    out = []
+    for mi, m in enumerate(matches):
+        ts = sorted(float(t) for t in (m.get("ownKillTimes") or []))
+        gap = float(by_mode.get(m.get("mode"), mcfg["chainGapSec"]))
+        run = []
+        for t in ts + [None]:
+            if run and (t is None or t - run[-1] > gap):
+                out += [{"t": round(x, 3), "streak": len(run), "streakAt": round(run[0], 3),
+                         "from": round(float(m.get("start") or 0.0), 3), "match": mi} for x in run]
+                run = []
+            if t is not None:
+                run.append(t)
+    return sorted(out, key=lambda k: k["t"])
+
+
+def own_kill_moments(own, rfps, tight_sec=0.0):
+    """Own kills (own_kills_from_matches) as BD1 kill moments: strength = the streak's kill count over the best
+    streak's (0..1), so the planner's kill queue (strength, then time) puts the best streak first, in kill order. A kill
+    less than tight_sec before the next one of its match is left out: it shows in the lead-up of that kill's piece (one
+    piece for a quick double)."""
+    top = max((int(k["streak"]) for k in own), default=1) or 1
+    out = []
+    for i, k in enumerate(own):
+        nxt = own[i + 1] if i + 1 < len(own) else None
+        if nxt and nxt.get("match") == k.get("match") and float(nxt["t"]) - float(k["t"]) < float(tight_sec):
+            continue
+        out.append({"kind": "kill", "frame": int(round(float(k["t"]) * rfps)), "strength": round(int(k["streak"]) / top, 4),
+                    "source": "own"})
+    return out
+
+
+FEW_KILLS = "skipped: too few kills"  # fix C: nothing written or swept, the previous record and video stay
+
+
+def few_kills(moments_doc, cfg):
+    """Fix C: the plain reason no BeatDrop is made (fewer than ownKills.minKills verified own kills), or None. Only when
+    the caller gave the own kills (moments_doc["ownKills"]; "ownKillsWhy": why they could not be read)."""
+    own = moments_doc.get("ownKills")
+    if not isinstance(own, list):
+        return None
+    need = int((cfg.get("ownKills") or {}).get("minKills") or 0)
+    if len(own) >= need:
+        return None
+    why = moments_doc.get("ownKillsWhy")
+    if why:
+        return f"{why}; a BeatDrop needs at least {need} of your own kills"
+    return f"only {_n(len(own), 'own kill')} found in this recording; a BeatDrop needs at least {need}"
+
+
 def planned_budget(fl):
     """Transitions the plan may place in any 1 s window (flash.plannedTransitionsPerSec, default 2 x maxPerSec, the
     checker's own limit). R1 phase 6b (D455): below the limit, so the footage's own flashes fit in what is left."""
@@ -508,7 +671,7 @@ def _state(pl, moments_doc, cfg, game, luma=None, rec_seconds=None):
     """A planner that knows the saved plan's timeline: no song map needed (a retake never moves a cut or a beat)."""
     P = _Planner(moments_doc, {}, cfg, game, None, pl["total"], rec_seconds, luma)
     P.song0 = float(pl["songStart"])
-    P.by_key = {(m["kind"], m["frame"]): m for m in moments_doc["moments"]}
+    P.by_key = {(m["kind"], m["frame"]): m for m in P.moments}  # fix C: with own kills, those kills
     return P
 
 
@@ -725,6 +888,12 @@ def summary(pl):
     ob = sum(1 for a in anchors if not a["onBeat"])
     if ob:
         out.append(_n(ob, "move") + " between beats (flicks, slides, jumps)")
+    if pl.get("ownKills") is not None:
+        out.append(f"{_n(kb, 'own kill')} used of {pl['ownKills']} in the recording, best streak first")
+    if any(p.get("near") == "build-up" for p in ps):
+        out.append("intro: the build-up to the best streak")
+    if any(p.get("near") == "replay" for p in ps):
+        out.append("outro: a slow replay of the best kill")
     tp = sum(1 for p in ps if p.get("near") == "third-person")
     if tp:
         out.append(_n(tp, "third-person shot"))
@@ -922,6 +1091,86 @@ def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, pa
     return r
 
 
+BARS_FILE = "beatdrop-bars.gray"
+
+
+def bars_box(frames, w, h, iw, ih, dark=16, min_frac=0.02, sym_px=2):
+    """Fix D (2026-12-10): the picture box without its black bars -> [x, y, w, h] in source px (iw x ih), or None when
+    there are none. frames: grey w x h frames (bytes) of the same file; a column or row is a bar only when it is dark
+    (mean <= dark) on every frame, a side counts from min_frac of the size, and opposite bars must match within sym_px
+    (a centred picture: the clean gameplay scene places the game in the middle; a dark wall on one side is no bar)."""
+    if not frames:
+        return None
+    cols = [max(sum(f[y * w + x] for y in range(h)) / h for f in frames) for x in range(w)]
+    rows = [max(sum(f[y * w:(y + 1) * w]) / w for f in frames) for y in range(h)]
+
+    def edge(v):
+        return next((i for i, x in enumerate(v) if x > dark), len(v))
+
+    def pair(v, n):
+        a, b = edge(v), edge(v[::-1])
+        if a + b >= 0.8 * n or abs(a - b) > sym_px or min(a, b) < min_frac * n:
+            return 0, 0
+        return a, b
+    left, right = pair(cols, w)
+    top, bottom = pair(rows, h)
+    if not (left or top):
+        return None
+    ev = lambda v: int(v) // 2 * 2  # noqa: E731
+    x, y = ev(left * iw / w), ev(top * ih / h)
+    return [x, y, ev(iw - x - right * iw / w), ev(ih - y - bottom * ih / h)]
+
+
+def picture_box(ffmpeg, src, times, size, wd, cfg, stop=None):
+    """Fix D: bars_box of src (iw x ih = size) from a small grey frame at each of times (source s, the plan's pieces),
+    through run_tool with the job's stop. -> [x, y, w, h] or None (no bars, or a probe that failed: nothing changes)."""
+    from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
+    cf = cfg.get("cleanFill") or {}
+    w, h = 480, 270
+    out, frames = os.path.join(wd, BARS_FILE), []
+    for t in times:
+        try:
+            r = run_tool([ffmpeg, "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, t):.3f}", "-i", src, "-an", "-sn",
+                          "-frames:v", "1", "-vf", f"scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", out],
+                         timeout=120, stop=stop, poll_sec=0.5)
+            with open(out, "rb") as f:
+                fr = f.read()
+        except OSError:
+            r, fr = None, b""
+        finally:
+            _drop(out)
+        if r is not None and r.returncode == STOPPED_RC:
+            raise OnAir("a stream or recording started during the black bar check")
+        if r is not None:
+            _not_started(r)
+        if r is not None and r.returncode == 0 and len(fr) >= w * h:
+            frames.append(fr[:w * h])
+    return bars_box(frames, w, h, int(size[0]), int(size[1]), dark=float(cf.get("dark", 16)),
+                    min_frac=float(cf.get("minBarFrac", 0.02)))
+
+
+def clean_fill(pl, ffmpeg, src, size, wd, cfg, frame, stop=None):
+    """Fix D (user 2026-12-10: crop and scale to fill, no blur fill): the H cut's framing for the clean gameplay
+    recording when its picture has black bars (the game placed unscaled in the middle, narrower than 16:9): a
+    clip_montage layout {"layout": {"kind": "fill-crop", "box", "centerY"}, "iw", "ih"} and its record for render.json
+    ({"box", "crop": [cw, ch, x, y], "frame"}); (None, None) when there are no bars, cleanFill is off or the size is
+    unknown (then the cut is scaled and padded as before)."""
+    import clip_render as crnd  # noqa: PLC0415
+    cf = cfg.get("cleanFill") or {}
+    if not cf.get("on") or not size or not all(size):
+        return None, None
+    ps = [p for p in pl["pieces"] if p["src"]["end"] > p["src"]["start"]]
+    k = max(1, int(cf.get("samples", 5)))
+    pick = [ps[round(i * (len(ps) - 1) / max(1, k - 1))] for i in range(min(k, len(ps)))] if ps else []
+    box = picture_box(ffmpeg, src, [(p["src"]["start"] + p["src"]["end"]) / 2 for p in pick], size, wd, cfg, stop)
+    if not box:
+        return None, None
+    cy = float(cf.get("centerY", 0.5))
+    crop = list(crnd.fill_crop(box, int(frame["width"]), int(frame["height"]), cy))
+    return ({"layout": {"kind": "fill-crop", "box": box, "centerY": cy}, "iw": int(size[0]), "ih": int(size[1])},
+            {"box": box, "crop": crop, "centerY": cy})
+
+
 def graph_from_file(argv, wd):
     """A montage of many beat-locked pieces has a filter graph longer than a Windows command line (32 767 chars): the
     graph goes to wd/GRAPH and ffmpeg reads it with `-/filter_complex <file>` (ffmpeg 7+). Same graph, same run."""
@@ -1034,7 +1283,7 @@ NOT_STARTED = "not started"  # a child could not be started safely (no process j
 
 def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args, frame=None, style=None,
          seed_parts=(), live=on_air, audio_tracks=1, max_sec=None, lock_dir=None, cfg=None, measure=None, poll_sec=2.0,
-         render_json=None, write_render=None, profile=None, vertical=None, retake=None, render_src=None, src_offset=0.0):
+         render_json=None, write_render=None, profile=None, vertical=None, retake=None, render_src=None, src_offset=0.0, render_size=None):
     """One BeatDrop montage, off air only, one heavy job at a time: the song (NCS library pick, else, D476, the
     Settings > Clips music folder or pack; none: status "skipped: no music", nothing written or swept),
     its song map, the plan (wd/beatdrop-plan.json; cut edges probed for brightness), the bed, the style's LUT and the
@@ -1065,7 +1314,9 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
     D413 review H3: render_src (the clean gameplay recording) is what the H cut shows; `recording` (the H recording) still
     plans (brightness probe, footage scan) and the plan stays in its time. src_offset: seconds added to each piece's
     source times to find the same moment in render_src (clipper.pick_h_source, from the host's sync file).
-    -> {"status" ("done" | "failed" | "stopped: on air" | "not started" | "skipped: no music"), "reason", "plan", "music" (the record for render.json),
+    render_size (fix D, 2026-12-10): (width, height) of render_src; with it, black bars in its picture (the game placed
+    unscaled, narrower than the frame) are cropped and the rest scaled to fill the H frame (clean_fill; res["hFill"]).
+    -> {"status" ("done" | "failed" | "stopped: on air" | "not started" | "skipped: no music" | "skipped: too few kills"), "reason", "plan", "music" (the record for render.json),
         "returncode", "stderr", "file", "argv", "flash", "summary", "v" ({"file", "flash", "reason", "layout"} or None)}."""
     from clip_common import HeavyJobLock  # noqa: PLC0415
     cfg = with_kill_fx(with_slow_motion(cfg or load_config(), data_dir), data_dir)
@@ -1078,6 +1329,10 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
 
     if on():
         return res
+    few = few_kills(moments_doc, cfg)
+    if few:  # fix C (2026-12-10): no BeatDrop from fewer than ownKills.minKills verified own kills; nothing written
+        res.update(status=FEW_KILLS, reason=few)
+        return res
     frame = frame or cfg["frame"]
     os.makedirs(wd, exist_ok=True)
     try:
@@ -1088,7 +1343,8 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                 _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args, frame,
                              style, seed_parts, live, audio_tracks, max_sec, cfg, measure, poll_sec,
                              started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
-                             vertical=vertical, retake=retake, render_src=render_src, src_offset=src_offset)
+                             vertical=vertical, retake=retake, render_src=render_src, src_offset=src_offset,
+                             render_size=render_size)
                 if res["status"] == "failed" and str(res.get("reason") or "").startswith(REPLAN_REASON):
                     # R1 phase 6b (D455): the plan budgets flashes as the checker counts them, so this is a safety
                     # net; when it still fires (flashes in the footage), plan again with one flash per second fewer
@@ -1101,7 +1357,8 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                     _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
                                  frame, style, seed_parts, live, audio_tracks, max_sec, tight, measure, poll_sec,
                                  started=lambda own: sweep_videos(wd, render_json, keep=own), profile=profile,
-                                 vertical=vertical, retake=retake, render_src=render_src, src_offset=src_offset)
+                                 vertical=vertical, retake=retake, render_src=render_src, src_offset=src_offset,
+                             render_size=render_size)
                     res["flashReplan"] = {"first": first,
                                           "budget": tight["flash"]["plannedTransitionsPerSec"]}
             except Exception as e:  # noqa: BLE001 - only the on-air stops are handled, the rest re-raised
@@ -1631,7 +1888,7 @@ def shift_src(pl, sec):
 
 def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args, frame, style,
                  seed_parts, live, audio_tracks, max_sec, cfg, measure, poll_sec, started=None, profile=None,
-                 vertical=None, retake=None, render_src=None, src_offset=0.0):
+                 vertical=None, retake=None, render_src=None, src_offset=0.0, render_size=None):
     import hashlib  # noqa: PLC0415
     import json  # noqa: PLC0415
     import time  # noqa: PLC0415
@@ -1670,6 +1927,15 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         pl.setdefault("log", []).append(why)
         res["cleanDropped"] = why
         render_src, src_offset = None, 0.0
+    hlayout = None
+    if render_src:  # fix D (user 2026-12-10): crop and scale the clean picture's black bars away (no blur fill)
+        hlayout, res["hFill"] = clean_fill(shift_src(pl, src_offset), ffmpeg, render_src, render_size, wd, cfg, frame,
+                                           stop=on)
+        if res["hFill"]:
+            pl.setdefault("log", []).append(
+                "H picture: the clean gameplay recording has black bars (picture {2}x{3} at {0},{1}); cropped "
+                "{4}x{5} and scaled to fill the frame".format(*res["hFill"]["box"], *res["hFill"]["crop"][:2]))
+        check()
     tcfg = cfg.get("titles") or {}
     titles_on = bool(tcfg.get("on"))
     if titles_on:  # BD5 (D416): slots filled from the music record and the local profile, the title tracked
@@ -1682,7 +1948,8 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         if not (retake and any(e.get("fn") == "hero-bw" for e in pl["effects"])):
             brand, player = bt.profile_names(profile or PROFILE_FILE, gid)
             bt.fill(pl, res["music"], brand, player, cfg, game)
-        bt.pin(shift_src(pl, src_offset) if render_src else pl, render_src or recording, ffmpeg, wd, frame, cfg, stop=on)
+        bt.pin(shift_src(pl, src_offset) if render_src else pl, render_src or recording, ffmpeg, wd, frame, cfg, stop=on,
+               crop=res["hFill"]["crop"] if res.get("hFill") else None)
         check()
     res["plan"] = pl
     # D413 review H3: what the H cut reads (the clean gameplay recording at its own times), else the H recording
@@ -1721,10 +1988,11 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         if not on():
             # D476: the slowed pieces (ragdoll ramps first, then the calm slowed pieces) made smooth first
             spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, hsrc, render_pieces(hpl), frame, wd,
-                                                                   stop=on, tag="h-")
+                                                                   layout=hlayout, stop=on, tag="h-")
             r = _render_smooth_run(hpl, ffmpeg, hsrc, frame, encoder_args, audio_args, wav, name + ".part", wd,
                                    spans, res, "smoothSlowMotion", "argv", on, poll_sec, lut=lut,
-                                   audio_tracks=audio_tracks, titles=titles, realism=realism, sprites=sprites)
+                                   audio_tracks=audio_tracks, titles=titles, realism=realism, sprites=sprites,
+                                   layout=hlayout)
             res["returncode"], res["stderr"] = r.returncode, (r.stderr or "")[-400:]
         if vertical and r is not None and r.returncode == 0 and os.path.isfile(part) and not on():
             # BD7: the V cut of the same plan: same bed, LUT and effects; titles laid out for the V frame

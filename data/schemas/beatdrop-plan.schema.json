@@ -96,6 +96,7 @@
     },
     "firstDropMissed": { "type": "object", "additionalProperties": false, "required": ["at", "reason"],
       "properties": { "at": { "type": "number", "minimum": 0 }, "reason": { "type": "string", "maxLength": 300 } } },
+    "ownKills": { "type": "integer", "minimum": 0, "description": "fix C (2026-12-10): the recording's verified own kills when the plan was built from them" },
     "cuts": {
       "type": "array", "maxItems": 2000,
       "items": { "type": "object", "additionalProperties": false, "required": ["at", "from", "to", "softened"],

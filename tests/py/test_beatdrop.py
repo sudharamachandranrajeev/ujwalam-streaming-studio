@@ -72,6 +72,17 @@ def moments_doc():
             "unconfirmedTransients": 0, "analyseSec": 0}
 
 
+def write_detector_pass(out, rec):
+    """Fix C (2026-12-10): BeatDrop pieces come only from verified own kills (clipper reads the run's detector pass):
+    an own MP kill-feed hit (M5, signal true) at each synthetic kill, and the pass summary for this recording."""
+    with open(os.path.join(out, "detector-hits.jsonl"), "w", encoding="utf-8") as f:
+        for k in KILLS:
+            f.write(json.dumps({"t": round(k / FPS, 3), "tEnd": round(k / FPS, 3), "detector": "M5",
+                                "label": "MP kill feed", "signal": True, "role": "positive", "mode": "mp"}) + "\n")
+    with open(os.path.join(out, "detector-pass.json"), "w", encoding="utf-8") as f:
+        json.dump({"recording": os.path.basename(rec), "duration": REC_SEC, "game": "codm"}, f)
+
+
 def write_recording(path):
     rng = np.random.default_rng(5)
     small = rng.uniform(0, 1, (24, 200)).astype(np.float32)
@@ -138,6 +149,18 @@ def write_click_track(path):
         w.setsampwidth(2)
         w.setframerate(SR)
         w.writeframes(pcm.tobytes())
+
+
+def anchored_on_beats(pl, on):
+    """Fix C (2026-12-10): each piece shows one own kill on a beat; with the synthetic kills 1.2 s apart the earlier
+    kills also show, off the beat, in each piece's lead-up. So the check is per piece kill (the plan's anchors): a
+    rendered kill (green onset) within one frame of the anchor, and the anchor within one frame of a true beat.
+    -> (piece kills, how many pass, each anchor's error to the nearest rendered onset in s)."""
+    beats = [b - pl["songStart"] for b in TRUE_BEATS]
+    outs = [p["anchor"]["outT"] for p in pl["pieces"] if p.get("anchor") and p["anchor"]["kind"] == "kill"]
+    err = [min((abs(t - o) for t in on), default=9.0) for o in outs]
+    ok = sum(1 for o, e in zip(outs, err) if e <= 1 / 60 + 1e-3 and min(abs(o - b) for b in beats) <= 1 / 60 + 1e-3)
+    return len(outs), ok, err or [0.0]
 
 
 def green_onsets(path):
@@ -1351,6 +1374,7 @@ class RenderedMontageTests(unittest.TestCase):
         os.makedirs(cls.out)
         with open(os.path.join(cls.out, "moments.json"), "w", encoding="utf-8") as f:
             json.dump(moments_doc(), f)
+        write_detector_pass(cls.out, cls.rec)
         with open(os.path.join(cls.data, "settings.json"), "w", encoding="utf-8") as f:
             json.dump({"clips": {"montageMusic": {"on": True, "folder": music, "mode": "random", "avoidLast": 3}}}, f)
         with open(os.path.join(cls.data, "flags.local.json"), "w", encoding="utf-8") as f:
@@ -1381,16 +1405,15 @@ class RenderedMontageTests(unittest.TestCase):
         with open(os.path.join(self.wd, "beatdrop-plan.json"), encoding="utf-8") as f:
             pl = json.load(f)
         on = green_onsets(self.video)
-        beats = [b - pl["songStart"] for b in TRUE_BEATS]
         drop = TRUE_DROP - pl["songStart"]
-        err = [min(abs(t - b) for b in beats) for t in on]
-        within = sum(1 for e in err if e <= 1 / 60 + 1e-3)
-        share = within / len(on)
+        n, within, err = anchored_on_beats(pl, on)
+        share = within / max(1, n)
         first = on[0]
-        print(f"BD3 measured: {len(on)} kills rendered, {within} within one frame of a beat ({100 * share:.1f} %), "
-              f"max error {1000 * max(err):.1f} ms, first kill at {first:.4f} s, drop at {drop:.4f} s "
-              f"(error {1000 * abs(first - drop):.1f} ms); planned stats {pl['stats']}")
+        print(f"BD3 measured: {len(on)} kills rendered, {n} piece kills, {within} rendered within one frame of a beat "
+              f"({100 * share:.1f} %), max error {1000 * max(err):.1f} ms, first kill at {first:.4f} s, drop at "
+              f"{drop:.4f} s (error {1000 * abs(first - drop):.1f} ms); planned stats {pl['stats']}")
         self.assertGreaterEqual(len(on), 20)
+        self.assertGreaterEqual(n, 12)
         self.assertGreaterEqual(share, 0.80)
         self.assertLessEqual(abs(first - drop), 1 / 60 + 1e-3, "the first kill is on the first drop (none in the cold open)")
 
@@ -1443,7 +1466,8 @@ class RenderedMontageTests(unittest.TestCase):
               f"pin segments {segs}; log {[x for x in pl['log'] if x.startswith(('title', 'hero', 'credits'))]}")
         self.assertLessEqual(abs(title_on - lines[1]["from"]), 1)
         self.assertLessEqual(abs(pres_on - lines[0]["from"]), 1)
-        self.assertEqual(max(cnt[drop_f - 1:drop_f + 1]), 0, "the title is gone by the drop")
+        # the title's last frame is drop_f - 1; frame drop_f carries the drop kill's own effects at the centre
+        self.assertEqual(cnt[drop_f - 1], 0, "the title is gone by the drop")
         self.assertIsNone(pl["slots"]["credits"]["content"], "D476: no credit text in the video")
         self.assertEqual(pl["slots"]["hero"]["content"]["name"], "TestPlayer")
         self.assertTrue(any(e["fn"] == "hero-bw" for e in pl["effects"]))
@@ -1467,6 +1491,7 @@ class RenderedMontageTests(unittest.TestCase):
         out = os.path.join(self.tmp, "replan-run")
         os.makedirs(out)
         shutil.copyfile(os.path.join(self.out, "moments.json"), os.path.join(out, "moments.json"))
+        write_detector_pass(out, self.rec)
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import beatdrop as bd, clipper; real = bd.measure_flash; n = [0]\n"
                 "def m(*a, **k):\n"
                 "    n[0] += 1; r = real(*a, **k)\n"
@@ -1511,11 +1536,12 @@ class RenderedMontageTests(unittest.TestCase):
         self.assertNotIn(os.path.basename(self.rec) + " ", argv + " ")
         pl = res["plan"]
         on = green_onsets(os.path.join(self.tmp, "clean", res["file"]))
-        beats = [b - pl["songStart"] for b in TRUE_BEATS]
-        err = [min(abs(t - b) for b in beats) for t in on]
-        share = sum(1 for e in err if e <= 1 / 60 + 1e-3) / max(1, len(on))
-        print(f"D413 clean source: {len(on)} kills, {100 * share:.1f} % within one frame of a beat at offset {off} s")
+        n, within, _ = anchored_on_beats(pl, on)
+        share = within / max(1, n)
+        print(f"D413 clean source: {len(on)} kills, {n} piece kills, {100 * share:.1f} % rendered within one frame of a "
+              f"beat at offset {off} s")
         self.assertGreaterEqual(len(on), 20)
+        self.assertGreaterEqual(n, 12)
         self.assertGreaterEqual(share, 0.80)
 
     def _make(self, wd, **kw):
