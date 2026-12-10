@@ -9,7 +9,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import { createKillSnaps, loadKillSnapsConfig, lookFilter, newSaveRows, probeCpuEncoder, saveFile, snapArgs, LOOKS_DIR, LUTS_DIR } from '../services/posting/kill-snaps.mjs';
-import { createStoryPoster, loadStoriesConfig, resolveFont, runFfmpeg } from '../services/posting/stories.mjs';
+import { createStoryPoster, loadStoriesConfig, resolveFont } from '../services/posting/stories.mjs';
 import { createPool, mulberry32 } from '../services/overlay-server/guards.mjs';
 
 const root = () => process.env.UJWALAM_DATA_ROOT || tmpdir();
@@ -168,7 +168,11 @@ describe('render (real ffmpeg, CPU, small generated input)', () => {
     const tf = path.join(d, 't.txt'); writeFileSync(tf, 'LIVE NOW');
     for (const mode of ['still', 'clip']) {
       const out = path.join(d, `${mode}.mp4`);
-      assert.equal(await runFfmpeg(FFMPEG, snapArgs({ video: src, out, mode, seconds: 4, back: 2, look, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder }), 240000), true, mode); // 60 s ran out under full-CI load (6 files at once, 2026-12-09)
+      // The args are under test, not the priority: runFfmpeg's below-normal child was starved past 240 s by the other
+      // test files in full CI (2026-12-09/10, 16 s alone; same cause as tools/run-tests.mjs SPARE_CORES), so this
+      // render runs at normal priority.
+      const rr = spawnSync(FFMPEG, snapArgs({ video: src, out, mode, seconds: 4, back: 2, look, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder }), { stdio: 'ignore', windowsHide: true, timeout: 240000 });
+      assert.equal(rr.status, 0, mode);
       const pr = spawnSync(FFMPEG.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', out], { windowsHide: true, encoding: 'utf8' });
       const j = JSON.parse(pr.stdout);
       assert.equal(j.streams[0].width, 1080); assert.equal(j.streams[0].height, 1920);
