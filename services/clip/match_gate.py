@@ -87,6 +87,9 @@ def stats_config(pack):
     # D441: an end-screen hit read on a frame of a family its detector does not run in never closes a match (a W1
     # VICTORY/DEFEAT misread on a BR screen, 2026-11-22)
     st["detectorModes"] = {x["id"]: list(x.get("modes") or []) for x in pack.get("detectors", []) if x.get("id")}
+    # 2026-12-10 (fix B): the live count rules of the BR HUD kill counter (live-events.json), so a BR match's own-kill
+    # times include the counter's rises (segment: hudKillTimes, merged into ownKillTimes)
+    st["hudCount"] = hud_count_source(pack)
     return st
 
 
@@ -619,6 +622,8 @@ def segment(hits, stats, duration, cfg):
         kill_src = "killfeed" if any(h.get("detector") in ("M5", "B1") for h in hits) else None
     sids = set(cfg.get("spectateDetectors") or [])
     spectate = [(float(h["t"]), float(h.get("tEnd", h["t"]))) for h in hits if h.get("detector") in sids]
+    # fix B (2026-12-10): BR own kills from the HUD kill counter's rises (live rules), for the BR matches below
+    hud_rises = hud_kill_rises(readings, hits, cfg.get("hudCount")) if cfg.get("hudCount") else []
     spans = []
     prev = 0.0
     for c in clusters:
@@ -635,7 +640,8 @@ def segment(hits, stats, duration, cfg):
              "endScreenAt": round(c["t0"], 2) if c else None, "resultConfirmed": False, "resultAt": None,
              "resultEnd": None, "gameMode": None, "roundKills": None, "rounds": [], "endBanner": None,
              "modeConfidence": None, "modeEvidence": [], "modeReason": None, "ownKillTimes": None,
-             "roundKillTimes": None, "spectateDropped": 0, "map": None, "teams": None, "placementSource": None}
+             "roundKillTimes": None, "spectateDropped": 0, "map": None, "teams": None, "placementSource": None,
+             "hudKillTimes": None}
         m["rounds"] = [{"t": round(float(h["t"]), 2), "tEnd": round(float(h.get("tEnd", h["t"])), 2),
                         "result": h["label"], "source": kinds[id(h)][1], "subtitle": h.get("subtitle")}
                        for h in round_hits if start <= float(h["t"]) < play_end]
@@ -688,6 +694,13 @@ def segment(hits, stats, duration, cfg):
         # selects and cuts with them, and a rounded time can cross a round edge (Codex review: 99.9996 -> 100.0)
         if kill_src:
             m["ownKillTimes"] = [float(t) for t in kill_times if start <= t < play_end]
+        if hud_kills is not None or (_mode_of(hud) == "br" and hud_rises):
+            # fix B (2026-12-10, user-approved): in a BR match the kill feed reads few own kills (11 HUD kills, 0 feed
+            # kills in the 2026-12-09 BR win), so the counter's rises (hud_kill_rises, the live rules) are own kills
+            # too; a rise within killLineHoldSec of a feed kill is that kill
+            m["hudKillTimes"] = [t for t in hud_rises if start <= t < play_end]
+            m["ownKillTimes"] = merge_kill_times(m["ownKillTimes"] or [], m["hudKillTimes"],
+                                                 float(cfg.get("killLineHoldSec") or 0))
         if m["rounds"] and kill_src:
             edges = [start] + [r["tEnd"] for r in m["rounds"]] + [play_end]
             m["roundKillTimes"] = [[float(t) for t in kill_times if a <= t < b] for a, b in zip(edges, edges[1:])]
@@ -748,6 +761,127 @@ def br_hud_kills(readings, start, end, min_frames=2):
                    and start <= float(r.get("t", -1)) < end)
     good = [k for k, n in seen.items() if n >= min_frames]
     return max(good) if good else None
+
+
+# ---------------------------------------------------------------- the game's own kill counter (D510, 2026-12-10)
+
+def count_state():
+    """Fresh state of one count source (count_step)."""
+    return {"own": None, "dead": None, "cand": None, "n": 0}
+
+
+def count_rows_match(rows, conds):
+    """True when a row of one of conds ({detector, labels?}) is on this frame and signals, or its only reason not to
+    is its negative role (a death detector)."""
+    for c in conds:
+        for r in rows:
+            if r.get("detector") != c["detector"] or (c.get("labels") and r.get("label") not in c["labels"]):
+                continue
+            if r.get("signal") is True or set(r.get("why") or []) <= {"negative_role"}:
+                return True
+    return False
+
+
+def count_step(s, st, t, rows, readings):
+    """One frame of a count source s (live-events.json source with `count`, e.g. H1 ownKills; rules in
+    live_events.py's module text): the new own count when the game's counter rose by 1..maxJump (a rise of 1 at
+    once, a bigger one or a fall to 0 after confirmFrames frames in a row), else None. st: count_state(), updated.
+    rows: the detector rows on this frame (deadWhen); readings: {detector: reading} of this frame (the count and
+    resetWhen). Shared by the live events (live_events.LiveEvents) and the post-stream BR own-kill times
+    (hud_kill_rises), so both count the same kills."""
+    if count_rows_match(rows, s.get("deadWhen", [])):
+        st["dead"] = t
+    if any(d.get("detector") in readings for d in s.get("resetWhen", [])):
+        st.update(own=0, dead=None, cand=None, n=0)  # end screen: the next match counts from 0
+    if st["dead"] is not None and t - st["dead"] > float(s.get("deadMaxSec", 150)):
+        st["dead"] = None
+    v = (readings.get(s["detector"]) or {}).get(s["count"])
+    if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+        return None
+    need = max(1, int(s.get("confirmFrames", 2)))
+    if st["cand"] == v:
+        st["n"] += 1
+    else:
+        st["cand"], st["n"] = v, 1
+    own = st["own"]
+    if st["dead"] is not None:
+        if own and v == own and st["n"] >= need:
+            st["dead"] = None  # back in the match (redeploy): the HUD shows the user's own counter again
+        return None
+    if own is None:  # first reading of this session: the baseline, no event
+        if st["n"] >= need:
+            st["own"] = v
+        return None
+    if v == own:
+        return None
+    if v == 0:
+        if st["n"] >= need:
+            st["own"] = 0  # a new match (lobby, plane): no event; the next rise carries the new count
+        return None
+    if v < own or v - own > int(s.get("maxJump", 3)):
+        return None  # a teammate's counter, an OCR misread: never the user's
+    if v - own > 1 and st["n"] < need:
+        return None
+    st["own"] = v
+    return v
+
+
+def hud_count_source(pack):
+    """The pack's count source on the BR top-HUD detector (live-events.json, a source with `count` whose detector is
+    H1), or None (then no BR own-kill times come from the counter)."""
+    h1 = br_hud_detector(pack)
+    doc = pack.get("liveEvents") or {}
+    if not h1:
+        return None
+    for ev in doc.get("events") or []:
+        for s in ev.get("sources") or []:
+            if s.get("count") and s.get("detector") == h1.get("id"):
+                return dict(s)
+    return None
+
+
+def hud_kill_rises(readings, hits, source):
+    """2026-12-10 (user-approved fix B): own-kill times of BR matches from the game's own HUD kill counter, replayed
+    with the live rules (count_step: confirmFrames, maxJump, dead while a deadWhen row is on screen, reset on a
+    resetWhen reading). readings: match-stats.json readings (kind br_hud with ownKills; kind br_end is the S2 end
+    screen); hits: detector-hits rows (t, tEnd) for deadWhen. -> sorted kill times; a rise of N at once is N kills at
+    that time. Times are the OCR'd frame where the rise was accepted."""
+    if not source:
+        return []
+    det = source["detector"]
+    reset_ids = {d.get("detector") for d in source.get("resetWhen") or []}
+    dead_ids = {d.get("detector") for d in source.get("deadWhen") or []}
+    dead_rows = sorted((h for h in hits or [] if h.get("detector") in dead_ids), key=lambda h: float(h["t"]))
+    kinds = {"br_hud": det}
+    kinds.update({"br_end": r for r in reset_ids if r})
+    frames = {}
+    for r in readings or []:
+        k = kinds.get(r.get("kind"))
+        if k is None or not isinstance(r.get("t"), (int, float)):
+            continue
+        frames.setdefault(float(r["t"]), {})[k] = r
+    st, out = count_state(), []
+    for t in sorted(frames):
+        rows = [h for h in dead_rows if float(h["t"]) <= t <= float(h.get("tEnd", h["t"]))]
+        before = st["own"]
+        v = count_step(source, st, t, rows, frames[t])
+        if v is not None:
+            out += [round(t, 3)] * max(1, v - int(before or 0))
+    return out
+
+
+def merge_kill_times(feed, hud, window):
+    """Own kills of a match from the kill feed and the HUD counter: every feed kill, plus each counter rise with no
+    feed kill left within `window` seconds of it (one feed line and the rise it causes are one kill). Sorted."""
+    left = sorted(float(t) for t in feed)
+    out = list(left)
+    for t in sorted(float(x) for x in hud):
+        near = next((k for k in left if abs(k - t) <= window), None)
+        if near is not None:
+            left.remove(near)
+        else:
+            out.append(t)
+    return sorted(out)
 
 
 def game_mode(tops, hits, rounds, end_banner, cfg, header=(), br_ends=()):

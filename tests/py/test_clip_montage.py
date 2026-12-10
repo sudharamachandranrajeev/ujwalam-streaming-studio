@@ -138,10 +138,20 @@ class MontageTests(unittest.TestCase):
         for m in ms:
             self.assertTrue(CFG["minSec"] <= m["seconds"] <= CFG["maxSec"], m["seconds"])
 
-    def test_medal_without_feed_line_becomes_a_kill(self):
+    def test_medal_alone_is_never_a_kill(self):
+        # 2026-12-10 (user-approved fix A): until then a medal with no own kill-feed line near it became a kill, so a
+        # false Nuclear medal (the map name "Nuclear Plant" read in BR) made montage pieces with no kill in them
         hits = [medal(500, "Fury Kill"), medal(505, "Frenzy Kill"), medal(510, "Mega Kill"), medal(515, "Nuclear")]
-        sts, _ = mont.streaks(hits, RANKING, CFG)
-        self.assertEqual(len(sts[0]["kills"]), 4)
+        gs, _ = mont.groups(hits, RANKING, CFG)
+        self.assertEqual(sum(len(g["kills"]) for g in gs), 0)
+        self.assertEqual(mont.plan_montages(hits, RANKING, CFG, 1000), [])
+
+    def test_br_hud_kill_rises_are_kills(self):
+        # fix B: a HUD counter rise with no kill-feed line is an own kill; one within hudKillMatchSec of a line is it
+        ms = [{"start": 0.0, "end": 900.0, "hudKillTimes": [300.0, 310.0, 420.0]}]
+        self.assertEqual(mont.hud_kills(ms), [300.0, 310.0, 420.0])
+        gs, _ = mont.groups([kill(301.0)], RANKING, CFG, extra_kills=mont.hud_kills(ms))
+        self.assertEqual(sorted(k for g in gs for k in g["kills"]), [301.0, 310.0, 420.0])
 
     def test_br_own_hud_kills_and_knocks_chain_into_one_group(self):
         # CL2 (triage F2): the 2026-11-11 BR short. B1 read no own kill; B2 (own HUD) read the knocks and kills; the
@@ -257,8 +267,35 @@ class MatchReelTests(unittest.TestCase):
         self.assertEqual(reels([kill(100), result(358)]), [], "won-top3 is inert without the top-3 screen")
 
     def test_reel_ends_at_the_recording_end(self):
-        r = reels([kill(355), result(358)], {358: 1}, duration=359.0)[0]
-        self.assertEqual(r["pieces"], [{"start": 352.0, "end": 356.5, "kills": 1}, {"start": 357.5, "end": 359.0, "kills": 0}])
+        r = reels([kill(354), kill(355), result(358)], {358: 1}, duration=359.0)[0]
+        self.assertEqual(r["pieces"], [{"start": 351.0, "end": 356.5, "kills": 2}, {"start": 357.5, "end": 359.0, "kills": 0}])
+
+    def test_fewer_than_two_own_kills_give_no_won_reel(self):
+        # fix B (user 2026-12-10): a match with fewer than minReelKills (2) real own kills gives no won reel
+        self.assertEqual(CFG["minReelKills"], 2)
+        hits = [kill(100), result(358)]
+        readings = [{"t": 358.5, "kind": "top3", "ownRank": 1, "ownScore": 1000, "gameMode": "hardpoint"}]
+        ms = mg.segment(hits, {"readings": readings}, 2000.0, mg.stats_config(PACK))
+        for m in ms:
+            m["reel"] = mg.reel_decide(m, mg.reel_rules(PACK))
+        self.assertEqual(mont.match_reels(hits, RANKING, CFG, ms), [])
+        self.assertEqual(ms[0]["reel"]["noReel"], "only 1 own kill(s) (a reel needs at least 2)")
+
+    def test_end_screens_are_a_short_outro(self):
+        # fix B: the result piece lasts at most resultMaxSec, however long the end screens stay
+        late = result(380)
+        hits = [kill(100), kill(200), result(358), late]
+        r = reels(hits, {358: 1})[0]
+        last = r["pieces"][-1]
+        self.assertEqual(last["kills"], 0)
+        self.assertLessEqual(last["end"] - last["start"], CFG["resultMaxSec"] + 1e-6)
+
+    def test_medals_add_no_piece_to_a_won_reel(self):
+        # fix A: a medal far from any own kill adds no piece (before, it was a kill at medal t - medalLeadSec)
+        hits = [kill(100), kill(200), medal(300, "Nuclear"), result(358)]
+        r = reels(hits, {358: 1})[0]
+        self.assertEqual(r["kills"], 2)
+        self.assertFalse(any(p["start"] <= 300.0 <= p["end"] for p in r["pieces"]))
 
 class LiveRecutTests(unittest.TestCase):
     """CL2 in live-review (clipper._retime_live_clips): the recording's hits re-cut the live clips."""

@@ -1,7 +1,7 @@
 {
   "$schema": "../detector-pack.schema.json",
   "$comment": "CODM detector pack. All ROIs, texts and colours are UNVERIFIED until G1/G2 check them on corpus footage (source: docs/evidence/2026-10-27-g1-live-reference.md). Weights, windows and cooldowns are null: G3 proposes them from labelled data. No private names here; names come from data/profile.local.json at runtime. `version` is the pack version for every file in this folder; version history: CHANGELOG.md.",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "engineVersion": "0.1.0",
   "game": "codm",
   "detectors": [
@@ -140,8 +140,10 @@
       },
       "ignoreTexts": [
         "Normal Kill",
-        "First Blood"
+        "First Blood",
+        "Nuclear Plant"
       ],
+      "textMatch": "whole",
       "nameRequired": false,
       "weight": null,
       "window": {
@@ -150,7 +152,7 @@
       },
       "cooldownSec": null,
       "status": "unverified",
-      "note": "Own HUD, no name match. Medals have a class: positive (clip signal, weight set by G3) or reference (weight 0, never a clip reason; detected and logged with crops into referenceDataset). Class and weight are data: promote a reference medal by changing its class to positive, clipReason to true and weight to a number. Relentless and Brutal are UNVERIFIED (not seen on footage). Bloodthirsty spelling seen on full-screen live capture 2. Normal Kill and First Blood are deliberately not medals. Suppressed while M2 is shown. User decisions 2026-10-27; the move of Revenge, Bloodthirsty, Saboteur, Berserker and Keep it Fresh to reference is an interpretation of the user's positive list (to confirm)."
+      "note": "Own HUD, no name match. Medals have a class: positive (clip signal, weight set by G3) or reference (weight 0, never a clip reason; detected and logged with crops into referenceDataset). Class and weight are data: promote a reference medal by changing its class to positive, clipReason to true and weight to a number. Relentless and Brutal are UNVERIFIED (not seen on footage). Bloodthirsty spelling seen on full-screen live capture 2. Normal Kill and First Blood are deliberately not medals. Suppressed while M2 is shown. 0.10.0 (user-approved 2026-12-10): textMatch whole, the whole OCR box must be the medal name (no partial match), and Nuclear Plant is an ignore text: on BR frames the Nuclear Plant map label read as the Nuclear medal (A5c, screens.json; again ~10 per BR session on 2026-12-09, runs 162003 and 011110, incl. the plane drop), and the detector pass now gates every detector by its modes (M3 is MP only). User decisions 2026-10-27; the move of Revenge, Bloodthirsty, Saboteur, Berserker and Keep it Fresh to reference is an interpretation of the user's positive list (to confirm)."
     },
     {
       "id": "M4",

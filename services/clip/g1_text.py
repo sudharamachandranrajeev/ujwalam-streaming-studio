@@ -99,12 +99,20 @@ def name_score(text: str, names) -> dict:
     return best
 
 
-def match_medal(text: str, medals, ignore=(), min_ratio: float = 0.8) -> dict | None:
+_POINTS_TAIL = re.compile(r"\s*\+\s?\d{1,4}\s*$")
+
+
+def match_medal(text: str, medals, ignore=(), min_ratio: float = 0.8, whole: bool = False) -> dict | None:
     """Medal-list match for one OCR text. Returns {"medal", "exact", "score"} or None.
 
     `ignore` texts (e.g. Normal Kill) return {"medal": None, "ignored": text}. A text must
     be close to the whole medal name: partial matches inside longer text count only when
-    the medal is at least 6 letters long (avoids short false hits)."""
+    the medal is at least 6 letters long (avoids short false hits).
+    whole (pack M3 textMatch "whole", 2026-12-10): no partial match at all; the whole box must be the medal name
+    (a trailing "+N" points suffix is dropped first). "Nuclear Plant" (a BR map label) then never reads as the
+    Nuclear medal."""
+    if whole:
+        text = _POINTS_TAIL.sub("", text or "")
     t = normalise(text)
     if not t:
         return None
@@ -115,7 +123,7 @@ def match_medal(text: str, medals, ignore=(), min_ratio: float = 0.8) -> dict | 
     for m in medals:
         mn = normalise(m)
         s = ratio(mn, t)
-        if len(t) > len(mn) + 2 and len(mn) >= 6:
+        if not whole and len(t) > len(mn) + 2 and len(mn) >= 6:
             s = max(s, partial_ratio(mn, t))
         if s >= min_ratio and (best is None or s > best["score"]):
             best = {"medal": m, "exact": mn == t, "score": round(s, 4)}

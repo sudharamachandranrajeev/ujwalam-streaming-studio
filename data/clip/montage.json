@@ -1,6 +1,6 @@
 {
   "$comment": "F6 kill montages (clip_montage.py, `clipper.py montage`): Shorts built from ALL own kills (kill-feed own-kill lines with signal true plus medal-inferred kills), streaks first (higher tier first), then the remaining single kills until the length target is met; more kills than fit make more montages (user 2026-11-08, D298 proposed; until then streak kills only). Short clips stay streak-only. Dead time between kills cut out, pieces from different matches joined; a streamer death stays a hard negative. Kill weights, minScore, sumKinds and the death rule come from data/clip/ranking.json (approved 2026-11-07). Values below chosen by the user 2026-11-07 (length 30-45 s inside 20-60 s, 3 s before and 1.5 s after each kill, hard cut with an 80 ms audio fade, matches may be joined); joinGapSec, chainGapSec, killDetectors, medalLeadSec and medalMatchSec set by the agent (proposed, unverified).",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "status": "user-approved",
   "approved": "user 2026-11-08: 'combine kills and make a montage. priority given to streaks of course.' (all own kills, streaks first, extra montages instead of dropping kills); user 2026-11-07: '30-45 s (Recommended)', '3 s before, 1.5 s after (Recommended)', 'Hard cut + audio fade (Recommended)', 'clips from different matches can be joined together'; user 2026-11-07 won-match reel: 'Every own kill (Recommended)', canvas 'V (Recommended)'",
   "checked": "2026-11-08",
@@ -32,11 +32,19 @@
   },
   "medalLeadSec": 0.5,
   "medalMatchSec": 3.0,
+  "hudKillMatchSec": 3.0,
+  "minReelKills": 2,
+  "resultMaxSec": 4.0,
+  "fix20261210": {
+    "status": "user-approved",
+    "approved": "user 2026-12-10: 'ok' to the proposed reel content fixes (docs/plan/2026-10-29-v1-decisions.md D513)",
+    "values": "a medal alone is never a kill; BR own kills include the HUD kill counter rises (match_gate.segment hudKillTimes; a rise within hudKillMatchSec of a kill hit is that kill); the result piece of a won reel lasts at most resultMaxSec (a short outro); a match with fewer than minReelKills own kills gives no won reel. hudKillMatchSec and resultMaxSec are agent values (proposed); minReelKills 2 is the user's rule."
+  },
   "notes": {
-    "medalMatchSec": "a medal counts as covered by an own-kill line no more than this before it; otherwise the medal is its own kill",
+    "medalMatchSec": "until 0.3.0 (2026-12-10): a medal counts as covered by an own-kill line no more than this before it; otherwise the medal was its own kill. From 0.3.0 a medal alone is never a kill; medalLeadSec stays for older readers",
     "joinGapSec": "two pieces closer than this stay one piece (the gap is kept, not cut)",
     "chainGapSec": "kills and medals no more than this apart form one streak (same as live-clips quietSec)",
-    "killDetectors": "own-kill kill-feed lines (signal true); a streak medal with no own-kill line near it becomes a kill at medal t - medalLeadSec",
+    "killDetectors": "own-kill kill-feed lines (signal true); from 0.3.0 a streak medal never becomes a kill on its own (2026-12-10)",
     "order": "2026-11-08: streak groups by score (best first), then single-kill groups (most kills first, then time); each group goes into the first montage with room up to targetMaxSec; shorts join inside maxSec; a montage left below minSec gives its groups to the others inside maxSec",
     "resultLeadSec": "won-match reel (D237): the VICTORY screen piece starts this long before the W1 hit and ends resultHoldSec after its last frame (agent values, proposed)"
   },

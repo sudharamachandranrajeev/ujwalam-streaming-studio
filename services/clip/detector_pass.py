@@ -19,8 +19,9 @@ Hit row (one per detector instance; consecutive frames of the same detector and 
   never merge with each other.
   label is a catalogue text, pattern text or a canonical form (e.g. "3X MULTI-KILL", "+254"); never raw OCR
   text, so no player name or IGN is ever written. `signal` true = the pack's rules for a positive clip reason hold
-  (name where required, inside a pack ROI, not suppressed, not a reference medal); `why` lists the rules that
-  failed otherwise.
+  (name where required, inside a pack ROI, not suppressed, not a reference medal, and the frame's mode is one of the
+  detector's pack `modes` or unknown); `why` lists the rules that failed otherwise ("wrong_mode": the frame's mode,
+  the scanner's last classified one, is not in the detector's `modes`; 2026-12-10).
 
 Settings (sample rate, diff gate, name threshold, merge gap, OCR regions) come from data/clip/detector-pass.json per
 game (status proposed). ocrRegions "full" OCRs the whole frame; "rois" OCRs only bands built from the pack ROIs
@@ -189,6 +190,11 @@ def frame_hits(boxes, pack, names, settings, mode=None, kill_keys=None, kill_fee
         clip_reason = True
         if role == "negative":
             why.append("negative_role")
+        if mode is not None and dd.get("modes") and mode not in dd["modes"]:
+            # 2026-12-10 (user-approved fix): a detector signals only on frames of a mode its pack `modes` lists (the
+            # MP-only M3 read the BR "Nuclear Plant" map label as a Nuclear medal, ~10 per BR session). An unknown mode
+            # (no mode cue read yet this recording) keeps the old behaviour: every detector may signal.
+            why.append("wrong_mode")
         if not _in_any_roi(e["box"]["g"], dd, slack if d not in ("M5", "B1") else g1_scan.KILLFEED_SLACK, mode):
             why.append("outside_roi")
         if d in suppressed:

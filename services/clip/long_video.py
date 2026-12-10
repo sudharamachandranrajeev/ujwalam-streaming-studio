@@ -74,7 +74,8 @@ def mode_at(t, matches):
 def moments(hits, ranking, mcfg, duration, matches, cfg):
     """[{start, end, score, kills, kind}] in recording seconds (unpadded): kill groups and won-match result screens."""
     sc = cfg["score"]
-    gs, deaths = mont.groups(mont.drop_end_screens(hits, matches), ranking, mcfg, mont._bounds(matches))
+    gs, deaths = mont.groups(mont.drop_end_screens(hits, matches), ranking, mcfg, mont._bounds(matches),
+                             mont.hud_kills(matches))
     out = []
     for u in mont._units(gs, deaths, ranking, mcfg, float(duration), matches):
         ps = u["pieces"]

@@ -7,7 +7,8 @@ in the shape the G1 tools use:
 
   version, engineVersion, game {id, name}, modes, taggingOnlyModes, gameArea, nameMatch, ocr,
   detectors (a detector with `catalogue` also gets the catalogue's events as `medals`),
-  suppressionRules, endScreenRule, screens, pairingRules, matchReels (match-reels.json, when present)
+  suppressionRules, endScreenRule, screens, pairingRules, matchReels (match-reels.json, when present),
+  liveEvents (live-events.json, when present; checked by live_events.check_live_events where it is used live)
 
 `path` may be the pack folder or its detectors.json. A single-file pack from before 0.3.0
 (detectors.json with a `game` object and inline M3 `medals`) is returned unchanged, so older
@@ -79,6 +80,12 @@ def load_pack(path):
         if doc.get("game") != game["id"]:
             raise ValueError(f"match-reels.json: game {doc.get('game')!r} does not match game.json id {game['id']!r}")
         merged["matchReels"] = doc
+    live = os.path.join(folder, "live-events.json")
+    if os.path.isfile(live):  # 2026-12-10: the count rules of the BR HUD kill counter (match_gate.hud_count_source)
+        doc = _read(live)
+        if doc.get("game") != game["id"]:
+            raise ValueError(f"live-events.json: game {doc.get('game')!r} does not match game.json id {game['id']!r}")
+        merged["liveEvents"] = doc
     return merged
 
 
