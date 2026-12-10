@@ -67,6 +67,11 @@ regular, semibold and bold weights the themes use are shipped. Microsoft fonts (
 | Chakra Petch | BeatDrop HUD-style text (D413) | 1.000 | `https://github.com/google/fonts/` at commit `06bfe0d62a98375cb09c942fa18e68bd32cff057` (downloaded 2026-11-21), `ofl/chakrapetch/ChakraPetch-{SemiBold,Bold}.ttf`, `OFL.txt` | OFL 1.1, Copyright 2018 The Chakra Petch Project Authors |
 | Rajdhani | BeatDrop captions (D413) | 1.201 | `https://github.com/google/fonts/` at commit `06bfe0d62a98375cb09c942fa18e68bd32cff057` (downloaded 2026-11-21), `ofl/rajdhani/Rajdhani-{SemiBold,Bold}.ttf`, `OFL.txt` | OFL 1.1, Copyright (c) 2014 Indian Type Foundry |
 | Baloo Chettan 2 | Malayalam reel captions (C4, user yes 2026-11-24) | variable, wght 400-800 | `https://github.com/google/fonts/` at commit `c13390277dfb1fcc7415d84ef7ef9cfc1e52f8c1` (downloaded 2026-11-24), `ofl/baloochettan2/BalooChettan2[wght].ttf` saved as `BalooChettan2-Variable.ttf`, `OFL.txt` | OFL 1.1, Copyright 2019 The Baloo 2 Project Authors |
+| Russo One | 3D reel name looks (user yes 2026-12-10) | 1.001 | `https://github.com/google/fonts/` at commit `0971bed9ebd93c249db44ee5a31ec097da47fe24` (downloaded 2026-12-10), `ofl/russoone/RussoOne-Regular.ttf`, `OFL.txt` | OFL 1.1, Copyright (c) 2011-2012 Jovanny Lemonad |
+| Black Ops One | 3D reel name looks (user yes 2026-12-10) | 1.004 | `https://github.com/google/fonts/` at commit `0971bed9ebd93c249db44ee5a31ec097da47fe24` (downloaded 2026-12-10), `ofl/blackopsone/BlackOpsOne-Regular.ttf`, `OFL.txt` | OFL 1.1, Copyright 2022 The Black-Ops Project Authors |
+| Orbitron | 3D reel name looks (user yes 2026-12-10) | variable 2.001 | `https://github.com/google/fonts/` at commit `0971bed9ebd93c249db44ee5a31ec097da47fe24` (downloaded 2026-12-10), `ofl/orbitron/Orbitron[wght].ttf` saved as `Orbitron-Variable.ttf`, `OFL.txt` | OFL 1.1, Copyright 2018 The Orbitron Project Authors |
+| Audiowide | 3D reel name looks (user yes 2026-12-10) | 1.003 | `https://github.com/google/fonts/` at commit `0971bed9ebd93c249db44ee5a31ec097da47fe24` (downloaded 2026-12-10), `ofl/audiowide/Audiowide-Regular.ttf`, `OFL.txt` | OFL 1.1, Copyright (c) 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI) |
+| Bungee | 3D reel name looks (user yes 2026-12-10) | 2.000 | `https://github.com/google/fonts/` at commit `0971bed9ebd93c249db44ee5a31ec097da47fe24` (downloaded 2026-12-10), `ofl/bungee/Bungee-Regular.ttf`, `OFL.txt` (CRLF line endings changed to LF for the repo rule; the text is unchanged) | OFL 1.1, Copyright 2023 The Bungee Project Authors |
 
 SHA-256 of every shipped file (data/fonts/):
 
@@ -94,6 +99,16 @@ SHA-256 of every shipped file (data/fonts/):
 | `Rajdhani-OFL.txt` | `f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f` |
 | `BalooChettan2-Variable.ttf` | `8f0de4f81b40d314a129c55a3a9e58411868ca9a452edb57537488853f46db86` |
 | `BalooChettan2-OFL.txt` | `ad09b05dc8bc678c9daf7c4c5f7ef1f55e5726127f4330b2e98e40b9dffcb860` |
+| `RussoOne-Regular.ttf` | `bc0abcc660bd8b7ad3000ecb2898a27c58a29a50f7ec81652fa12e75148d09df` |
+| `RussoOne-OFL.txt` | `3ac1301549523d9861fedca12871f24e575fbd26d520632fc00ba849b471d275` |
+| `BlackOpsOne-Regular.ttf` | `282a825b5f294377387e3969f765408157dbea8da0f5d0aae68c6bc704b145b3` |
+| `BlackOpsOne-OFL.txt` | `f67ca4a200424868ee8fcd5464d7b35ac1cbf7723f6bfdbd19a8524689fab9a8` |
+| `Orbitron-Variable.ttf` | `f42db2dd16e642258e35782916eceb1dcdbea06fb958d77ad71dc5963587e8fd` |
+| `Orbitron-OFL.txt` | `ab609b0e110d622435ff337cdf233288556e011bbf9bd0550be98846c0630819` |
+| `Audiowide-Regular.ttf` | `c7c0f2b0f6fad8c623e31772ce79f94a4edb9321ffce9fce978ea892d20ae730` |
+| `Audiowide-OFL.txt` | `4fe01b13ffb41faa8f030d84843a95dab32792dfeeca7c072abbfd3f4d6896ad` |
+| `Bungee-Regular.ttf` | `c4f5361ce120af3e6b9156d0bf379fa19cda2ea0cd18ac01fd99596c6bf66e3f` |
+| `Bungee-OFL.txt` | `ff43f39d2143afa2ef0a7009629d25f62de23f0614ecdaea6dd07f6c58c5d2b1` |
 
 The OFL "Reserved Font Name" clause: the files are unmodified, so their names are unchanged. Inter and Exo 2 come from
 their own upstream releases (statics); Google Fonts ships those two only as variable fonts, which Qt may not select by

@@ -59,6 +59,12 @@ export const OFL_FONTS = Object.freeze({
   'data/fonts/Rajdhani-SemiBold.ttf': '94bbd25a18ca665999feb05a537de9fd2b860dcfb78bbe9ca00270825bf235da',
   // Malayalam captions (C4, user yes 2026-11-24); google/fonts @ c1339027, the variable font as published
   'data/fonts/BalooChettan2-Variable.ttf': '8f0de4f81b40d314a129c55a3a9e58411868ca9a452edb57537488853f46db86',
+  // 3D reel name looks (user yes 2026-12-10); google/fonts @ 0971bed9, Orbitron as the published variable font
+  'data/fonts/Audiowide-Regular.ttf': 'c7c0f2b0f6fad8c623e31772ce79f94a4edb9321ffce9fce978ea892d20ae730',
+  'data/fonts/BlackOpsOne-Regular.ttf': '282a825b5f294377387e3969f765408157dbea8da0f5d0aae68c6bc704b145b3',
+  'data/fonts/Bungee-Regular.ttf': 'c4f5361ce120af3e6b9156d0bf379fa19cda2ea0cd18ac01fd99596c6bf66e3f',
+  'data/fonts/Orbitron-Variable.ttf': 'f42db2dd16e642258e35782916eceb1dcdbea06fb958d77ad71dc5963587e8fd',
+  'data/fonts/RussoOne-Regular.ttf': 'bc0abcc660bd8b7ad3000ecb2898a27c58a29a50f7ec81652fa12e75148d09df',
 });
 export const OFL_FONT_LICENCE_SHA = Object.freeze({
   'data/fonts/Barlow-OFL.txt': '186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f',
@@ -68,6 +74,11 @@ export const OFL_FONT_LICENCE_SHA = Object.freeze({
   'data/fonts/ChakraPetch-OFL.txt': '13831d02389d917d22fcfa6c79f98f8acbf61d230add0e73a4d4dc5f3bfb9e56',
   'data/fonts/Rajdhani-OFL.txt': 'f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f',
   'data/fonts/BalooChettan2-OFL.txt': 'ad09b05dc8bc678c9daf7c4c5f7ef1f55e5726127f4330b2e98e40b9dffcb860',
+  'data/fonts/Audiowide-OFL.txt': '4fe01b13ffb41faa8f030d84843a95dab32792dfeeca7c072abbfd3f4d6896ad',
+  'data/fonts/BlackOpsOne-OFL.txt': 'f67ca4a200424868ee8fcd5464d7b35ac1cbf7723f6bfdbd19a8524689fab9a8',
+  'data/fonts/Bungee-OFL.txt': 'ff43f39d2143afa2ef0a7009629d25f62de23f0614ecdaea6dd07f6c58c5d2b1',
+  'data/fonts/Orbitron-OFL.txt': 'ab609b0e110d622435ff337cdf233288556e011bbf9bd0550be98846c0630819',
+  'data/fonts/RussoOne-OFL.txt': '3ac1301549523d9861fedca12871f24e575fbd26d520632fc00ba849b471d275',
 });
 export const OFL_FONT_LICENCES = Object.freeze(Object.keys(OFL_FONT_LICENCE_SHA));
 // Bundled CC0 1.0 kill sounds (2026-12-08; made here by tools/sounds/make-kill-sounds.mjs, docs/third-party-notices.md). Only these
