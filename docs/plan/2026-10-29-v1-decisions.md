@@ -5380,3 +5380,19 @@ User decisions in chat, 2026-12-08.
   camera pop target gets a wrapper of its own (D515), so the camera cross-fades while camera pop looks are on
   (UNVERIFIED on a real stream).
 - **Numbering:** D516 was free on this branch; renumber at merge if another branch took it.
+
+## D517 Looks in Settings: every look chosen and customised, with previews (user 2026-12-11)
+
+- **Decision:** the user approved the Looks plan (`docs/plan/2026-12-11-looks-settings.md`): a Settings group with
+  one page per category, controls generated from parameter schemas, overrides stored in user settings, preview loops
+  from the existing renderers, the elements drop folder with green screen removed once offline. Viewer alerts are built
+  in page 5. Previews on air use cached loops only (default; not yet confirmed by the user).
+- **Build order:** L0 shared parts, L1 transitions, L2 game effects and camera, L3 chat, elements and alerts, L4
+  mission, mascots and scene looks, L5 reel looks and music.
+
+## D518 AI assistant in the app (user request 2026-12-11, open)
+
+- **Request:** an AI assistant inside the app to ask for help with design, settings and anything in the app, using a
+  subscription.
+- **Conflict:** AGENTS.md allows local models only, plus Jev for decisions. A subscription model is a rule change; the
+  user's request reopens it. Waiting on the user's choice of model and what may be sent to it.
