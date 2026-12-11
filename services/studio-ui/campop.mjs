@@ -215,13 +215,13 @@ export function createCamPop(opts) {
   let decider = null; // host.status campop.decider: true | false | null (not known yet, or an older host)
   // D517 L2: the user's pop values and choice (Settings > Camera pop looks) over guards.json rules.campop
   const readUserLooks = opts.looks === false ? null : opts.looks ?? (typeof opts.dataDir === 'string' ? createLooksReader(opts.dataDir) : null);
-  let popModel = null;
+  let popModel = null, popRule = null; // the page's model, made again when guards.json's rule changes (rule() re-reads it on a new mtime)
   function withUserLooks(r) {
     if (!readUserLooks || !r) return r;
     try {
       const looks = readUserLooks();
       if (!looks?.['camera-pops']) return r;
-      popModel ??= loadCameraPops({ rule: r });
+      if (!popModel || popRule !== r) { popModel = loadCameraPops({ rule: r }); popRule = r; }
       const { motion, effects } = campopWithLooks(r, looks, popModel);
       return { ...r, motion, effects, userLooks: looks };
     } catch { return r; } // a broken look never stops the pops: the shipped values play
@@ -266,7 +266,7 @@ export function createCamPop(opts) {
     const fx = camPopFx(r?.effects, flagOn, { audioSource: r?.voice?.audioSource?.id, dimLayers: gameLayers(doc, t.layers, per.game) });
     if (r?.userLooks && popModel) { try { fx.enabled = campopEnabled(fx.enabled, r.userLooks, popModel); } catch { /* the switches decide */ } }
     const p = { on: flagOn(FLAG) && decider !== false, alwaysVisible: flagOn(ALWAYS_FLAG), layers: t.layers, motion, fx, info: { spikeLevel, rects: t.rects, canvases: t.canvases } };
-    return { params: p, from: t.from, key: JSON.stringify(p).slice(0, 4096) };
+    return { params: p, from: t.from, key: JSON.stringify(p) }; // the whole state: sync() sends only its short hash
   }
 
   /** Status tick: hs = host.status. Sets the host when its key differs (older host without campop: nothing). */

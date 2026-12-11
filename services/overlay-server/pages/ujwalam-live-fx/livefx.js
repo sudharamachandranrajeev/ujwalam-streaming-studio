@@ -962,6 +962,11 @@
         const j = JSON.parse(atob(PREVIEW.replace(/-/g, '+').replace(/_/g, '/')));
         if (Array.isArray(j)) cues = j.filter((c) => c && typeof c === 'object' && EFFECTS.indexOf(c.effect) >= 0).slice(0, 4);
       }
+      // a flash never goes past the shipped, measured strength here either (the server already holds it there)
+      const FLASH_MAX = { takeover: 0.22, 'hype-level': 0.2 };
+      cues.forEach((c) => {
+        if (c.params && typeof c.params === 'object' && c.params.flashPeak !== undefined) c.params.flashPeak = num(c.params.flashPeak, 0, FLASH_MAX[c.effect] ?? 0, 0);
+      });
     } catch (e) { cues = []; }
     const every = Math.max(1000, Math.min(10000, Number(q.get('previewEvery')) || 3000));
     const play = () => { cues.forEach((c, i) => setTimeout(() => cue(c), i * 150)); };

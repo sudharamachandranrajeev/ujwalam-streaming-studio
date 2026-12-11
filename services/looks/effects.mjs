@@ -208,12 +208,14 @@ export function loadCameraPops({ registry = null, file = POP_LOOKS_FILE, rule = 
     items.push({ id: d.preset, name: String(d.name ?? preset.name ?? d.preset), fx: d.fx ?? null, source: d.source, help: String(d.help ?? ''),
       group: 'pop', fn: { params: { schema: { properties: props } } }, base });
   }
-  return { items };
+  const tokenHex = Object.fromEntries(Object.entries(isPlain(data.tokenHex) ? data.tokenHex : {}).filter(([t, h]) => TOKEN.test(t) && /^#[0-9a-f]{6}$/i.test(h)));
+  return { items, tokenHex };
 }
 
 /** The values a pop plays with -> { values, overridden, controls } (the same rules as resolveEffect). */
 export function resolvePop(item, looks, guards = loadGuards()) {
-  const controls = schemaControls(item.fn);
+  // a colour is a theme token (no free hex: the flash rule was measured with the shipped colour's family of tokens)
+  const controls = schemaControls(item.fn).map((c) => (c.kind === 'enum' && c.options.every((o) => typeof o === 'string' && TOKEN.test(o)) ? { ...c, labels: c.options.map(tokenLabel) } : c));
   const values = { ...item.base };
   const ov = cleanLooks(looks)[POP_CATEGORY]?.[item.id]?.params ?? {};
   const overridden = [];
@@ -228,17 +230,20 @@ export function resolvePop(item, looks, guards = loadGuards()) {
 }
 
 /** rules.campop with the user's pop values on top: { motion, effects } (new objects; guards.json is not changed). */
-export function campopWithLooks(rule, looks, model) {
+export function campopWithLooks(rule, looks, model, guards = loadGuards()) {
   const motion = { ...(rule?.motion ?? {}) };
   const effects = structuredClone(rule?.effects ?? {});
   for (const it of model.items) {
     if (it.source === 'frame') continue;
-    const { values, overridden } = resolvePop(it, looks);
+    const { values, overridden } = resolvePop(it, looks, guards);
     if (!overridden.length) continue;
     const changed = Object.fromEntries(overridden.map((k) => [k, values[k]])); // only the user's keys: the rest stays guards.json's
     if (it.source === 'motion') Object.assign(motion, changed);
     else if (it.source === 'effects' && it.fx) effects[it.fx] = { ...(effects[it.fx] ?? {}), ...changed };
   }
+  // the host draws the neon edge in a hex colour: the chosen token's (tokenHex); an unknown token keeps guards.json's
+  const hex = model.tokenHex?.[effects.neon?.colorToken];
+  if (effects.neon && hex) effects.neon.color = hex;
   return { motion, effects };
 }
 
@@ -278,15 +283,19 @@ export function createEffectLooks(opts = {}) {
   const m = () => (model ??= loadGameEffects());
   const guards = loadGuards();
   const rng = opts.rng ?? mulberry32(opts.seed ?? 20261211);
-  const pools = new Map(); // choice key + ticked -> pool (its no-repeat history stays while the ticked set does not change)
+  const pools = new Map(); // choice key -> { sig: ticked, pool } (its no-repeat history stays while the ticked set does not change)
   const safe = (fn, d) => { try { return fn(); } catch { return d; } };
   function pick(key, ch, noRepeatLast = 1) {
     if (ch.mode === 'fixed') return ch.ticked[0];
-    const k = `${key}:${ch.ticked.join(',')}`;
-    if (!pools.has(k)) pools.set(k, createPool({ items: ch.ticked.map((id) => ({ id, weight: 1 })), noRepeatLast: Math.min(noRepeatLast, ch.ticked.length - 1), rng }));
-    return pools.get(k).pick();
+    const sig = ch.ticked.join(',');
+    if (pools.get(key)?.sig !== sig) pools.set(key, { sig, pool: createPool({ items: ch.ticked.map((id) => ({ id, weight: 1 })), noRepeatLast: Math.min(noRepeatLast, ch.ticked.length - 1), rng }) });
+    return pools.get(key).pool.pick();
   }
   return {
+    /** Builds the model now (at start-up, not on the first live cue). */
+    warm() { safe(() => m(), null); },
+    /** For tests: how many pools are kept (one per choice at most). */
+    poolCount: () => pools.size,
     /** base: the preset's params as loaded; -> the params with the user's values (base when none or on any error). */
     params(presetId, base) {
       return safe(() => {

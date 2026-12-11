@@ -6,7 +6,7 @@
 //   looks.<category>.choice-<scope> = the same, for one scope of a page (L1: choice-h, choice-v, one per canvas)
 // One resolver: preset params, then the override, held to the function's schema ranges and safe ranges and to the
 // flash guard (data/effects/guards.json flash.maxPerSecond). services/clip/looks.py is the Python twin (same rules).
-import { readFileSync, readdirSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from '../overlay-server/guards.mjs';
@@ -33,8 +33,17 @@ export function loadCategories(file = CATEGORIES_FILE) {
   const j = readJson(file);
   return { categories: j.categories, elementCategories: j.elementCategories };
 }
+// read again only when the file changes: the camera pop sync resolves every pop on each status tick
+const guardsSeen = new Map(); // file -> { sig, value }
 export function loadGuards(file = GUARDS_FILE) {
-  try { const j = readJson(file); return { maxFlashPerSecond: Number(j.flash?.maxPerSecond) || 3 }; } catch { return { maxFlashPerSecond: 3 }; }
+  let sig = null;
+  try { const st = statSync(file); sig = `${st.mtimeMs}:${st.size}`; } catch { sig = null; }
+  const seen = guardsSeen.get(file);
+  if (sig !== null && seen?.sig === sig) return seen.value;
+  let value;
+  try { const j = readJson(file); value = Object.freeze({ maxFlashPerSecond: Number(j.flash?.maxPerSecond) || 3 }); } catch { value = Object.freeze({ maxFlashPerSecond: 3 }); }
+  if (sig !== null) guardsSeen.set(file, { sig, value });
+  return value;
 }
 
 /** The registry: { functions: Map id -> fn, presets: Map id -> preset }. */

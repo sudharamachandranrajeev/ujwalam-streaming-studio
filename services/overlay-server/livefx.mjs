@@ -234,6 +234,7 @@ export function createLiveFx(opts) {
   const fxOn = (k) => master() && on(config.effects[k].flag);
   // D517 L2: the user's values (Settings > Game effect looks) over the preset's, held to the schema and flash guard
   const userLooks = opts.looks === false ? null : opts.looks ?? (typeof opts.dataDir === 'string' ? createEffectLooks({ dataDir: opts.dataDir }) : null);
+  userLooks?.warm?.(); // the page's model is read now, not on the first live cue
   const params = (k) => {
     const base = presets.get(config.effects[k].preset).params;
     if (!userLooks) return base;
