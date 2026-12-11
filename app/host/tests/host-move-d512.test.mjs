@@ -326,7 +326,9 @@ test('MV1 settings: values outside the Move plugin\'s lists and ranges are refus
     console.log(`MV1 ${cv} camera, moveEasing none: ${JSON.stringify({ kind: cam.kind, midFrames: cam.midFrames, prog: cam.prog, stepRatio: +ratio.toFixed(2) })}`);
     assert.equal(cam.kind, 'glide', `${cv}: still a glide`);
     assert.ok(ratio < 1.8, `${cv}: steps about equal (largest / median ${ratio.toFixed(2)})`);
-    assert.ok(cam.prog[0] > 0.02, `${cv}: no slow start (first mid frame at ${cam.prog[0]})`);
+    // no slow start: the first step is a full one (linear ~0.033 a frame at 30 fps; eased in-out ~0.01, MV0). The first
+    // mid frame's own value depends on where the switch starts inside a frame (0.02 to 0.04 seen), so it is not checked.
+    assert.ok(cam.prog[1] - cam.prog[0] > 0.02, `${cv}: no slow start (first step ${(cam.prog[1] - cam.prog[0]).toFixed(2)})`);
   }
 });
 

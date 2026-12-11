@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <regex>
 
@@ -29,6 +30,16 @@ namespace {
 int64_t now_ms()
 {
 	return (int64_t)(os_gettime_ns() / 1000000ULL);
+}
+
+// Test seam (host tests only): UJWALAM_TEST_CAMPOP_RESTAGE_FAIL=1 with UJWALAM_HEADLESS=1 acts as if giving camera pop
+// targets a wrapper of their own failed (D515 review), so the "no pop filter on a shared wrapper" guard can be tested.
+// It only ever leaves a pop plainer.
+bool test_campop_restage_fail()
+{
+	const char *h = std::getenv("UJWALAM_HEADLESS");
+	const char *f = std::getenv("UJWALAM_TEST_CAMPOP_RESTAGE_FAIL");
+	return h && f && std::strcmp(h, "1") == 0 && std::strcmp(f, "1") == 0;
 }
 
 double pnum(const json::Value &p, const char *k, double def)
@@ -1086,6 +1097,8 @@ void Studio::campop_neon_sync()
 		}
 	if (!todo.empty()) {
 		try {
+			if (test_campop_restage_fail())
+				throw Error(rpc::INTERNAL, "test: UJWALAM_TEST_CAMPOP_RESTAGE_FAIL");
 			restage_items_locked(todo);
 			hlog::info("campop: %zu item(s) given a wrapper of their own (neon / tilt / spotlight / freeze)", todo.size());
 		} catch (const std::exception &e) {
@@ -1093,6 +1106,9 @@ void Studio::campop_neon_sync()
 		}
 	}
 	// 2. The filters follow the targets.
+	// D515 review fix: a target still on a shareable wrapper (step 1 failed, all or nothing) gets no pop filter: the
+	// filter would reach the other items that show that wrapper (another scene's item, or a later item with the same
+	// key). After a good step 1 every target is on a wrapper of its own (its key is empty).
 	struct Want {
 		obs_source_t *wrap; // no reference
 		char kind;          // 'n' neon, 'd' dim, 't' tilt, 'z' freeze
@@ -1102,6 +1118,13 @@ void Studio::campop_neon_sync()
 		for (auto &l : sc.layers) {
 			if (!l.item || !l.fx)
 				continue;
+			if (!l.fx_key.empty()) {
+				if (campop_neon_target(l, l.effects, w) || campop_tilt_target(l, w) || campop_dim_target(sc, l, w) ||
+				    campop_freeze_target(sc, l, w))
+					hlog::warn("campop: %s/%s/%s shows a wrapper %zu item(s) share; no pop filter on it", sc.canvas.c_str(),
+						   sc.id.c_str(), l.id.c_str(), fx_users_locked(l.fx));
+				continue;
+			}
 			if (campop_neon_target(l, l.effects, w))
 				targets[filt_key("neon", sc.canvas, sc.id, l.id)] = {l.fx, 'n'};
 			if (campop_tilt_target(l, w))

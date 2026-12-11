@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -407,12 +408,27 @@ static void props_walk(obs_properties_t *ps, obs_data_t *defs, json::Value &out)
 	}
 }
 
+// Test seam (host tests only): UJWALAM_TEST_MOVE_CREATE_FAIL=1 with UJWALAM_HEADLESS=1 acts as if the loaded Move plugin
+// could not make its transition (D515 review), so "broken" and the fade fallback can be tested. Only ever plainer.
+static bool test_move_create_fail()
+{
+	const char *h = std::getenv("UJWALAM_HEADLESS");
+	const char *f = std::getenv("UJWALAM_TEST_MOVE_CREATE_FAIL");
+	return h && f && std::strcmp(h, "1") == 0 && std::strcmp(f, "1") == 0;
+}
+
+static obs_source_t *create_move(const std::string &name, obs_data_t *d, uint32_t w, uint32_t h)
+{
+	return test_move_create_fail() ? nullptr : create_transition("move_transition", name, d, w, h);
+}
+
 // Every property the Move transition lists (a private instance made and released for it: the plugin's properties
-// callback reads its own data). Empty array when the plugin is not loaded.
-static json::Value move_props_all()
+// callback reads its own data). made: false when no instance could be made (plugin not loaded, or its create failed).
+static json::Value move_props_all(bool &made)
 {
 	json::Value out = json::Value::array();
-	obs_source_t *t = create_transition("move_transition", "ujw:move-schema", nullptr, 16, 16);
+	obs_source_t *t = create_move("ujw:move-schema", nullptr, 16, 16);
+	made = t != nullptr;
 	if (!t)
 		return out;
 	obs_data_t *defs = obs_get_source_defaults("move_transition");
@@ -507,24 +523,44 @@ static json::Value move_number_field(const json::Value &all, const char *field, 
 }
 
 // {settings: [...]} for transitions.types; computed once per run (the plugin cannot load or go away while it runs).
+// D515 review: only a good read is kept. When no Move instance could be made, the answer is empty and move_made()
+// false; it is tried again at most every 30 s (each try may log the plugin's own error).
+static std::mutex g_move_m;
+static bool g_move_have = false;
+static int64_t g_move_tried_ms = INT64_MIN;
+static json::Value g_move_schema = json::Value::array(); // written once, under g_move_m, before g_move_have
+static const json::Value g_move_none = json::Value::array();
+
 static const json::Value &move_schema()
 {
-	static std::mutex m;
-	static bool have = false;
-	static json::Value cache;
-	std::lock_guard<std::mutex> lk(m);
-	if (have)
-		return cache;
-	const json::Value all = move_props_all();
+	std::lock_guard<std::mutex> lk(g_move_m);
+	if (g_move_have)
+		return g_move_schema;
+	const int64_t now = (int64_t)(os_gettime_ns() / 1000000ULL);
+	if (g_move_tried_ms != INT64_MIN && now - g_move_tried_ms < 30000)
+		return g_move_none; // the last try failed
+	g_move_tried_ms = now;
+	bool made = false;
+	const json::Value all = move_props_all(made);
+	if (!made)
+		return g_move_none;
 	json::Value s = json::Value::array();
 	for (json::Value f : {move_choice_field(all, "moveEasing", "easing_match", kMoveEasing),
 			      move_choice_field(all, "moveFunction", "easing_function_match", kMoveFunction),
 			      move_number_field(all, "curve", {"curve_match"}), move_number_field(all, "zoom", {"zoom_in", "zoom_out"})})
 		if (f.is_object())
 			s.push(std::move(f));
-	cache = std::move(s);
-	have = true;
-	return cache;
+	g_move_schema = std::move(s);
+	g_move_have = true;
+	return g_move_schema;
+}
+
+// true once a Move instance was made (the plugin is loaded and makes its transition)
+static bool move_made()
+{
+	move_schema();
+	std::lock_guard<std::mutex> lk(g_move_m);
+	return g_move_have;
 }
 
 static const json::Value *schema_field(const json::Value &schema, const std::string &field)
@@ -761,17 +797,20 @@ json::Value Studio::transition_set(const std::string &cv, const TransitionSpec &
 			obs_data_release(d);
 			throw;
 		}
-		obs_source_t *cand = loaded ? create_transition("move_transition", name, d, c->w, c->h) : nullptr;
+		obs_source_t *cand = loaded ? create_move(name, d, c->w, c->h) : nullptr;
 		obs_data_release(d);
 		if (cand) {
 			c->st = cand;
 			c->st_kind = "move_transition";
 		} else {
-			hlog::warn("transition %s: move_transition unavailable (Move plugin not loaded); running a fade instead", c->id.c_str());
+			// D515 review: why, as transitions.types says it ("broken": loaded, but it made no transition)
+			hlog::warn("transition %s: move_transition unavailable (%s); running a fade instead", c->id.c_str(),
+				   loaded ? "the Move plugin is loaded but made no transition" : "Move plugin not loaded");
 			c->st = nullptr;
 			c->st_kind.clear();
 			fallback = true;
 			info.set("fallback", true);
+			info.set("why", loaded ? "broken" : "missing");
 		}
 		c->st_ref.clear();
 		c->st_point = 0;
@@ -932,12 +971,17 @@ json::Value Studio::transition_types()
 		for (auto *k : x.fields)
 			f.push(k);
 		// cut needs nothing: without fade_transition the canvas routes the scene directly
-		const bool avail = std::string(x.type) == "cut" || obs_source_get_display_name(obs_transition_id(x.type)) != nullptr;
+		const bool listed = std::string(x.type) == "cut" || obs_source_get_display_name(obs_transition_id(x.type)) != nullptr;
+		bool avail = listed;
 		if (std::string(x.type) == "move") {
 			// MV1: the plugin's own settings Ujwalam wraps (move_schema), and why it cannot run when it cannot:
 			// "disabled" (the per-plugin disable list or the no-plugin safe mode), "failed" (libobs could not load it),
-			// "missing" (not installed in a plugin folder this run looks in)
-			if (avail) {
+			// "missing" (not installed in a plugin folder this run looks in), "broken" (D515 review: loaded, but it
+			// made no transition; a switch to Move would run a fade)
+			avail = listed && move_made();
+			if (listed && !avail) {
+				o.set("why", "broken");
+			} else if (avail) {
 				for (auto &s : move_schema().as_array())
 					f.push(s.find("field")->as_string());
 				o.set("settings", move_schema());
