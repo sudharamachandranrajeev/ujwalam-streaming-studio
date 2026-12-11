@@ -7,7 +7,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { AUTO_HOOKS, DEFAULT_AUTO_SCENES_FILE, createAutoMachine, guessRole, loadAutoScenesConfig, parseAutoScenesConfig, resolveRoles, sceneForRole } from '../services/event-core/auto-scenes.mjs';
+import { AUTO_HOOKS, DEFAULT_AUTO_SCENES_FILE, POOL_EXCLUDED_TRANSITIONS, poolSafeTransitions, createAutoMachine, guessRole, loadAutoScenesConfig, parseAutoScenesConfig, resolveRoles, sceneForRole } from '../services/event-core/auto-scenes.mjs';
 
 const CFG = loadAutoScenesConfig();
 const RAW = JSON.parse(readFileSync(DEFAULT_AUTO_SCENES_FILE, 'utf8'));
@@ -22,12 +22,14 @@ const switches = (es) => es.filter((e) => e.kind === 'switch').map((e) => e.role
 const cfgWith = (patch) => parseAutoScenesConfig({ ...RAW, ...patch });
 
 describe('committed values', () => {
-  test('load, unverified, every hook unavailable, Ending hold 20 s, pause 5 min', () => {
+  test('load, unverified, only the picture-still hook available, Ending hold 20 s, pause 5 min', () => {
     assert.equal(CFG.status, 'unverified');
     assert.equal(CFG.ending.holdSec, 20);
     assert.equal(CFG.pause.manualMinutes, 5);
-    for (const h of AUTO_HOOKS) assert.equal(CFG.signals.hooks[h], false, h);
-    assert.equal(CFG.brb.quietLevel, null);
+    for (const h of AUTO_HOOKS) assert.equal(CFG.signals.hooks[h], h === 'picture-still', h);
+    assert.equal(CFG.brb.quietLevel, null, 'the mic quiet level waits for a live measurement');
+    assert.equal(CFG.brb.measureLog, true, 'the BRB measurement log is on');
+    assert.equal(CFG.brb.pictureStaleSec, 15);
     assert.deepEqual([...CFG.signals.matchEnd], ['win', 'loss', 'mvp']);
   });
   test('the game events named are events the CODM pack sends (D494 live-events.json)', () => {
@@ -191,6 +193,52 @@ describe('state machine', () => {
     assert.deepEqual(switches(m.activity({ micQuietMs: CFG.brb.quietMinutes * 60_000, pictureStill: true }, ctx())), ['brb']);
     adv(CFG.holds.minDwellSec);
     assert.deepEqual(switches(m.activity({ micQuietMs: 0, pictureStill: true }, ctx())), ['lobby'], 'back to the scene before BRB');
+  });
+  test('BRB from the picture-still time: both the mic and the picture must be still for brb.quietMinutes', () => {
+    const need = CFG.brb.quietMinutes * 60_000;
+    const { m, adv } = rig();
+    m.live(true, ctx());
+    adv(CFG.holds.startingSec); m.tick(ctx());
+    adv(CFG.holds.minDwellSec);
+    assert.deepEqual(m.activity({ micQuietMs: need, pictureStillMs: need - 1000 }, ctx()), [], 'picture still, but not long enough');
+    assert.deepEqual(m.activity({ micQuietMs: need - 1000, pictureStillMs: need }, ctx()), [], 'mic quiet, but not long enough');
+    assert.deepEqual(m.activity({ micQuietMs: null, pictureStillMs: 10 * need }, ctx()), [], 'no mic measure: never');
+    assert.deepEqual(m.activity({ micQuietMs: 10 * need, pictureStillMs: null }, ctx()), [], 'no picture measure: never');
+    assert.deepEqual(switches(m.activity({ micQuietMs: need, pictureStillMs: need }, ctx())), ['brb']);
+    adv(CFG.holds.minDwellSec);
+    assert.deepEqual(m.activity({ micQuietMs: need + 5000, pictureStillMs: need + 5000 }, ctx()), [], 'still away: BRB holds');
+    assert.deepEqual(switches(m.activity({ micQuietMs: need + 9000, pictureStillMs: 0 }, ctx())), ['lobby'], 'the picture moves: back');
+  });
+  test('in BRB a still time shorter than the BRB time means the picture moved in between (a missed moving sample): back', () => {
+    const need = CFG.brb.quietMinutes * 60_000;
+    const { m, adv } = rig();
+    m.live(true, ctx());
+    adv(CFG.holds.startingSec); m.tick(ctx());
+    adv(CFG.holds.minDwellSec);
+    m.activity({ micQuietMs: need, pictureStillMs: need }, ctx());
+    adv(CFG.holds.minDwellSec);
+    assert.deepEqual(switches(m.activity({ micQuietMs: need + 9000, pictureStillMs: 3000 }, ctx())), ['lobby']);
+  });
+  test('BRB never holds on a lost measure: the clipper stops or the mic feed goes away -> back', () => {
+    const need = CFG.brb.quietMinutes * 60_000;
+    for (const [lost, why] of [[{ micQuietMs: need, pictureStillMs: null }, /picture is not measured/], [{ micQuietMs: null, pictureStillMs: need }, /mic is not read/]]) {
+      const { m, adv } = rig();
+      m.live(true, ctx());
+      adv(CFG.holds.startingSec); m.tick(ctx());
+      adv(CFG.holds.minDwellSec);
+      m.activity({ micQuietMs: need, pictureStillMs: need }, ctx());
+      assert.equal(m.view().state, 'brb');
+      adv(CFG.holds.minDwellSec);
+      const es = m.activity(lost, ctx());
+      assert.deepEqual(switches(es), ['lobby']);
+      assert.ok(es.some((e) => why.test(String(e.why ?? e.reason ?? ''))), JSON.stringify(es));
+    }
+  });
+  test('D511 transition pools never pick move', () => {
+    assert.deepEqual([...POOL_EXCLUDED_TRANSITIONS], ['move']);
+    assert.deepEqual(poolSafeTransitions(['fade', 'move', { type: 'move', ms: 300 }, { type: 'stinger' }, 'cut', null, 7]), ['fade', { type: 'stinger' }, 'cut']);
+    assert.deepEqual(poolSafeTransitions(undefined), []);
+    assert.ok(!JSON.stringify(RAW).includes('"move"'), 'the committed auto-scenes data names no move transition');
   });
   test('a game event brings the stream back from BRB', () => {
     const { m, adv } = rig();

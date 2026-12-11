@@ -35,7 +35,7 @@
     "hooks": {
       "lobby-screen": { "available": false, "note": "starting/post-match/match -> lobby: the game shows a lobby or menu screen. No live detector emits this yet (the clipper's end-screen and menu reading runs after the stream only)." },
       "match-start": { "available": false, "note": "lobby -> match: the loading screen ends or the first HUD frame. NEW detector, needs footage (S4)." },
-      "picture-still": { "available": false, "note": "BRB: the game picture barely changes. NEW measure, needs footage (S4)." }
+      "picture-still": { "available": true, "note": "BRB: the game picture barely changes. The live clipper's picture-still meter (services/clip/picture_still.py, values in data/live/picture-still.json, measured on lobby and match footage: docs/evidence/2026-12-11-d511-brb-idle.md) writes <data>/live/picture-still.json; it runs only while live clips run (Settings > Clips, while live), else there is no measure and BRB does not fire." }
     }
   },
   "moment": {
@@ -48,9 +48,17 @@
     "quietMinutes": 3,
     "mic": {
       "quietLevel": null,
-      "note": "The voice meter level (0..1, campop.voiceLevels) under which the mic counts as quiet. null = not set: the mic part of BRB is not read until a value with evidence is set."
+      "note": "The voice meter level (0..1, campop.voiceLevels) under which the mic counts as quiet. null = not set: the mic part of BRB is not read, so BRB never fires, until a value with evidence is set. BLOCKED on a live measurement (recordings hold one mixed audio track): brb.measure.log records the meter on the next stream (docs/evidence/2026-12-11-d511-brb-idle.md)."
     },
-    "needStillPicture": true
+    "needStillPicture": true,
+    "picture": {
+      "staleSec": 15,
+      "note": "The live clipper writes <data>/live/picture-still.json on every grab (about 1 s apart, longer while the CPU OCR is slow); a file older than this is 'no measure'. Agent default 2026-12-11, not a detector value (the detector values are in data/live/picture-still.json)."
+    },
+    "measure": {
+      "log": true,
+      "note": "D511 (user 2026-12-10, evidence first): while live with the BRB switch on, the mic meter's levels (n, min, p50, p90, max per poll.micMs) and the picture measure go to <data>/live/brb-measure/<date>.jsonl, numbers only, so the mic quiet level can be measured on a real stream."
+    }
   },
   "brake": {
     "blockAtLevel": 1,
@@ -68,6 +76,7 @@
     "mission-command": "starting",
     "mission-board": "lobby",
     "mission-uplink": "brb",
+    "brb-highlights": "brb",
     "mission-drone": "ending"
   },
   "nameRoles": [

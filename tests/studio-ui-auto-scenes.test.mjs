@@ -6,16 +6,16 @@
 // minutes per project and refuse bad input, a scene click pauses switching, switches off = no hold.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createAutoScenes, newGameEvents } from '../services/studio-ui/auto-scenes.mjs';
-import { loadAutoScenesConfig } from '../services/event-core/auto-scenes.mjs';
+import { createAutoScenes, levelSummary, newGameEvents, readPictureStill } from '../services/studio-ui/auto-scenes.mjs';
+import { DEFAULT_AUTO_SCENES_FILE, loadAutoScenesConfig, parseAutoScenesConfig } from '../services/event-core/auto-scenes.mjs';
 
 const CFG = loadAutoScenesConfig();
 const SCENES = [{ id: 'start', name: 'Starting soon' }, { id: 'lobby', name: 'Lobby' }, { id: 'game', name: 'Gameplay' }, { id: 'brb', name: 'BRB' }, { id: 'end', name: 'Ending' }];
 
-function rig({ off = [], scenes = SCENES } = {}) {
+function rig({ off = [], scenes = SCENES, cfg = CFG, levels = null } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'ujw-auto-scenes-'));
   const projectFile = path.join(dir, 'project.json');
   writeFileSync(projectFile, JSON.stringify({ id: 'p1', scenes }));
@@ -25,9 +25,9 @@ function rig({ off = [], scenes = SCENES } = {}) {
   const timers = [];
   let active = 'lobby';
   const api = createAutoScenes({
-    host: { call: async (m) => (m === 'overlay.stats' ? { sitrep: { up: false }, game: { recent: recent.slice() } } : {}) },
+    host: { call: async (m) => (m === 'overlay.stats' ? { sitrep: { up: false }, game: { recent: recent.slice() } } : m === 'campop.voiceLevels' && levels ? { levels: levels() } : {}) },
     flags: { isOn: (id) => !off.includes(id) },
-    dataDir: dir, projectFile: () => projectFile, cfg: CFG, now: () => t,
+    dataDir: dir, projectFile: () => projectFile, cfg, now: () => t,
     json: (res, code, body) => { res.code = code; res.body = body; },
     activate: async ({ scene }) => { activated.push(scene); active = scene; },
     setTimer: (fn, ms) => { const h = { fn, ms }; timers.push(h); return h; },
@@ -37,7 +37,7 @@ function rig({ off = [], scenes = SCENES } = {}) {
   return {
     api, dir, activated, timers, recent,
     hs: (live = true) => ({ live, canvases: [{ id: 'H', active }, { id: 'V', active }], campop: { up: false } }),
-    adv: (sec) => { t += sec * 1000; },
+    adv: (sec) => { t += sec * 1000; }, at: () => t,
     push: (event) => { seq += 1; recent.push({ event, status: 'unverified', atMs: t, seq }); },
     call: async (method, route, body = null) => { const res = {}; const hit = await api.handle(method, route, body, res); return { hit, ...res }; },
     done: () => rmSync(dir, { recursive: true, force: true }),
@@ -165,6 +165,91 @@ describe('studio UI side', () => {
       assert.equal((await r.call('POST', '/ui/api/auto-scenes/settings', { pauseMinutes: 0 })).code, 400);
       assert.equal((await r.call('POST', '/ui/api/auto-scenes/settings', { pauseMinutes: 2.5 })).code, 400);
       assert.equal((await r.call('GET', '/ui/api/other')).hit, false);
+    } finally { r.done(); }
+  });
+  test('D511 BRB: the picture-still file is read while fresh, refused when stale, junk or missing', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ujw-picture-'));
+    try {
+      const now = 1_765_000_000_000;
+      assert.equal(readPictureStill(dir, now, 15000), null, 'no file');
+      mkdirSync(path.join(dir, 'live'), { recursive: true });
+      const put = (o) => writeFileSync(path.join(dir, 'live', 'picture-still.json'), typeof o === 'string' ? o : JSON.stringify(o));
+      put({ v: 1, atMs: now - 2000, stillMs: 61000, mad: 0.31, moving: false });
+      assert.deepEqual(readPictureStill(dir, now, 15000), { stillMs: 61000, mad: 0.31 });
+      put({ v: 1, atMs: now - 16000, stillMs: 61000, mad: 0.31 });
+      assert.equal(readPictureStill(dir, now, 15000), null, 'stale: the clipper is not scanning');
+      put({ v: 1, atMs: now, stillMs: null, mad: null });
+      assert.deepEqual(readPictureStill(dir, now, 15000), { stillMs: null, mad: null }, 'the meter starts over');
+      put({ v: 1, atMs: now, stillMs: -5, mad: 'x' });
+      assert.deepEqual(readPictureStill(dir, now, 15000), { stillMs: null, mad: null });
+      for (const bad of ['{', '[]', JSON.stringify({ v: 2, atMs: now, stillMs: 1 })]) { put(bad); assert.equal(readPictureStill(dir, now, 15000), null, bad); }
+      assert.equal(readPictureStill(undefined, now, 15000), null);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  test('D511 BRB: mic level summary', () => {
+    assert.equal(levelSummary([]), null);
+    assert.equal(levelSummary(undefined), null);
+    assert.deepEqual(levelSummary([0.5, 0.1, 'x', NaN, 0.2, 0.0001234567]), { n: 4, min: 0.000123, p50: 0.2, p90: 0.5, max: 0.5 });
+  });
+  test('D511 BRB: picture still + mic quiet (a level set in the data) switch to BRB; the picture moving brings the lobby back', async () => {
+    const raw = JSON.parse(readFileSync(DEFAULT_AUTO_SCENES_FILE, 'utf8'));
+    const cfg = parseAutoScenesConfig({ ...raw, brb: { ...raw.brb, mic: { quietLevel: 0.05 } } });
+    let lv = [0.2, 0.3];
+    const r = rig({ cfg, levels: () => lv });
+    const still = (ms) => { mkdirSync(path.join(r.dir, 'live'), { recursive: true }); writeFileSync(path.join(r.dir, 'live', 'picture-still.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: ms, mad: 0.1 })); };
+    try {
+      await r.api.sync(r.hs(false));
+      await r.api.sync(r.hs(true));
+      r.adv(CFG.holds.startingSec);
+      await r.api.sync(r.hs(true));
+      assert.deepEqual(r.activated, ['start', 'lobby']);
+      lv = [0.001, 0.002];
+      still(0);
+      await r.api.sync(r.hs(true)); // the mic goes quiet now (read on the next mic poll)
+      const need = cfg.brb.quietMinutes * 60;
+      for (let s = 0; s <= need; s += cfg.poll.micMs / 1000) { r.adv(cfg.poll.micMs / 1000); still((s + 5) * 1000); await r.api.sync(r.hs(true)); }
+      assert.deepEqual(r.activated.slice(-1), ['brb']);
+      r.adv(CFG.holds.minDwellSec); still(0);
+      await r.api.sync(r.hs(true));
+      assert.deepEqual(r.activated.slice(-1), ['lobby'], 'the picture moved: back');
+      const rows = readFileSync(path.join(r.dir, 'live', 'brb-measure', '2026-12-10.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      assert.ok(rows.length >= need / (cfg.poll.micMs / 1000));
+      for (const row of rows) assert.deepEqual(Object.keys(row).sort(), ['at', 'mic', 'picture', 'state']);
+      assert.ok(rows.some((x) => x.state === 'lobby' && x.mic.max <= 0.002 && x.picture.stillMs >= 170_000), 'quiet and still rows before BRB');
+      assert.ok(rows.some((x) => x.state === 'brb' && x.picture.stillMs === 0), 'the row that saw the picture move while in BRB');
+    } finally { r.done(); }
+  });
+  test('D511 BRB: committed data (no quiet level) never switches, but the measurement log records the mic and the picture while live only', async () => {
+    let lv = [0.001];
+    const r = rig({ levels: () => lv });
+    try {
+      await r.api.sync(r.hs(false));
+      await r.api.sync(r.hs(false));
+      assert.equal(existsSync(path.join(r.dir, 'live', 'brb-measure')), false, 'off air: no log');
+      await r.api.sync(r.hs(true));
+      for (let i = 0; i < 80; i++) {
+        r.adv(5);
+        mkdirSync(path.join(r.dir, 'live'), { recursive: true });
+        writeFileSync(path.join(r.dir, 'live', 'picture-still.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: i * 5000, mad: 0.1 }));
+        await r.api.sync(r.hs(true));
+      }
+      assert.ok(!r.activated.includes('brb'), 'no mic quiet level: BRB never fires');
+      const rows = readFileSync(path.join(r.dir, 'live', 'brb-measure', '2026-12-10.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      assert.ok(rows.length >= 70);
+      assert.deepEqual(rows.at(-1).mic, { n: 1, min: 0.001, p50: 0.001, p90: 0.001, max: 0.001 });
+      assert.equal(rows.at(-1).picture.stillMs, 79 * 5000);
+      lv = null;
+    } finally { r.done(); }
+  });
+  test('D511 BRB: the BRB switch off reads neither the mic nor the picture and writes no log', async () => {
+    let calls = 0;
+    const r = rig({ off: ['auto-scenes-brb'], levels: () => { calls += 1; return [0.001]; } });
+    try {
+      await r.api.sync(r.hs(false));
+      await r.api.sync(r.hs(true));
+      for (let i = 0; i < 5; i++) { r.adv(5); await r.api.sync(r.hs(true)); }
+      assert.equal(calls, 0);
+      assert.equal(existsSync(path.join(r.dir, 'live', 'brb-measure')), false);
     } finally { r.done(); }
   });
 });
