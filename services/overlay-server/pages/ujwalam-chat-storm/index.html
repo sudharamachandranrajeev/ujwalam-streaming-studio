@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Chat Storm (D517 L3b): the repo port of the legacy chat storm page, same behaviour (storm.js).
+     Browser layer, full canvas, transparent, idle between messages.
+     Query: canvas=horizontal|vertical  sb=0  sbHost/sbPort/sbPath (the overlay server's feed)  debug=1  test=1  hello=1
+            cooldown opacity flash rim width bolts color blood drips claw claws ghost face roar shake horde zombies party confetti
+            skipCommands ignoreUsers freeze (each clamped: calmer than shipped only)
+     Looks: /_ujwalam/looks.json?page=storm, read at most once per play, used from the next play.
+     Safe DOM only (no innerHTML), colours from the theme tokens, no CDN. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat Storm</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  #cv { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  #dbg {
+    position: fixed; left: 12px; top: 12px; z-index: 2;
+    font: 12px/1.5 var(--font-hud, monospace), monospace; color: var(--ink);
+    background: var(--ink-shadow); padding: 8px 10px; white-space: pre; display: none;
+  }
+</style>
+<script src="../../brand/brand.config.js"></script>
+<script src="../../kit/rp-kit.js"></script>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="dbg"></div>
+<script src="storm.js"></script>
+</body>
+</html>

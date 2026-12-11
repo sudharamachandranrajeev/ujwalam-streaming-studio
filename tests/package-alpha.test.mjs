@@ -660,6 +660,17 @@ test('bundled OFL fonts (D344): the repo files are the pinned bytes, each family
   assert.deepEqual(allowProblems([...Object.keys(OFL_FONTS), ...OFL_FONT_LICENCES]), []);
 });
 
+test('D517 L3b: the storm, charge and alert box ports ship (pages and scripts), and the feed scopes that route the old pages to them', () => {
+  const all = repoFiles(REPO);
+  const rels = ['ujwalam-chat-storm/index.html', 'ujwalam-chat-storm/storm.js', 'ujwalam-chat-charge/index.html', 'ujwalam-chat-charge/charge.js',
+    'ujwalam-alert-box/index.html', 'ujwalam-alert-box/alerts.js'].map((r) => `services/overlay-server/pages/${r}`);
+  for (const rel of [...rels, 'data/overlays/feed-scopes.json', 'data/look-settings/chat-looks.json', 'data/look-settings/overlay-looks.json']) {
+    assert.ok(all.includes(rel), `${rel} is packaged`);
+    assert.deepEqual(allowProblems([rel]), [], rel);
+    assert.deepEqual(forbiddenProblems([rel], { fontNames: [] }), [], rel);
+  }
+});
+
 test('D391: the generated cyberpunk stingers ship (presets and per-canvas WebM), no other media does', () => {
   const all = repoFiles(REPO);
   for (const id of ['neon-glitch', 'synthwave-sweep', 'cyan-grid']) {

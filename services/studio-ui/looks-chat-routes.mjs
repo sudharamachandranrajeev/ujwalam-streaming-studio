@@ -8,20 +8,22 @@
 //        chat-effects -> { page, spotlight: [card], storms: [card], charge: card|null, variants: [{id, name}],
 //                          choices: { spotlight, storm, charge } ({mode, ticked}|null) }
 //        overlays     -> { page, types: [{ kind, name, graphic: bool, styles: [card], choice, picked: {item, name, place}|null }],
-//                          alerts: card|null, imported: [{ id, name, category, preview }] }
+//                          alerts: card|null, alertGraphics: [{ kind: alert-follow|alert-sub|alert-raid, name, picked }],
+//                          imported: [{ id, name, category, preview }] }
 //        card: { id, name, help?, changed, preview (state only) }
 //   GET  /ui/api/look-settings/chat/item?page=&id= -> { id, name, group, help?, controls, defaults, values, overridden, preview (state only), note? }
 //   POST /ui/api/look-settings/chat/item {op: "save"|"reset", page, id, params?} -> the item as GET (out of range: refused, nothing saved)
 //   POST /ui/api/look-settings/chat/choice {page, group, mode: "fixed"|"random", ticked: [id]} | {page, group, mode: "switches"}
 //        group: chat-effects spotlight|storm|charge; overlays: an element kind (lower-third ...) -> { ok, choice }
 //   POST /ui/api/look-settings/chat/graphic {page: "overlays", kind, item: imported id, place: under|beside} | {page, kind, item: null}
+//        kind: an element kind with a graphic, or alert-follow | alert-sub | alert-raid (L3b: the alert page's graphic per kind)
 //        -> { ok, picked } (the picture is copied into the element pictures folder; the original is never changed)
 //   POST /ui/api/look-settings/chat/preview {page, id} -> the preview state, with its frames once ready (an imported id
 //        shows its own file)
 import { readFileSync } from 'node:fs';
 import { CHOICE_MODES, ID_RE, cleanLooks, loadGuards, paramProblems, readLooks, writeLooks } from '../looks/overrides.mjs';
 import { CHAT_CATEGORY, CHAT_GROUPS, chatChoice, chatItems, chatKnown, legacyQuery, loadChatEffects, resolveChat } from '../looks/chat.mjs';
-import { GRAPHIC_PLACES, OVERLAY_CATEGORY, alertsQuery, choiceKeyOf, graphicKeyOf, loadOverlayLooks, overlayItems, resolveOverlay, typeChoice, typeGraphic } from '../looks/overlays.mjs';
+import { ALERT_GRAPHIC_KINDS, GRAPHIC_PLACES, OVERLAY_CATEGORY, alertGraphicKeyOf, alertGraphics, alertsQuery, choiceKeyOf, graphicKeyOf, loadOverlayLooks, overlayItems, resolveOverlay, typeChoice, typeGraphic } from '../looks/overlays.mjs';
 import { ITEM_ID, itemFile, readLibrary } from '../looks/elements.mjs';
 import { previewKey } from '../looks/previews.mjs';
 import { importImage } from '../elements/index.mjs';
@@ -32,6 +34,7 @@ export const PAGES = Object.freeze([CHAT_CATEGORY, OVERLAY_CATEGORY]);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const MAX_TICKED = 64;
 const KIND_RE = /^[a-z]{1,16}(-[a-z]{1,16})?$/;
+const ALERT_GRAPHIC_NAMES = Object.freeze({ follow: 'Follow alert graphic', sub: 'Sub alert graphic', raid: 'Raid alert graphic' });
 
 export const CHAT_LOOK_TEXT = Object.freeze({
   'bad-params': 'That request was not understood.',
@@ -108,8 +111,8 @@ export function createChatLooks(opts) {
     if (!item) return null;
     const r = resolve(page, item, looks);
     const note = page === CHAT_CATEGORY && (item.group === 'storm' || item.group === 'storm-all' || item.group === 'charge')
-      ? 'Strength and flash can only go calmer than shipped: the 3 flashes a second rule stays kept. The page takes a change when it next loads.'
-      : item.group === 'alerts' ? 'The alert page takes a change when it next loads.' : null;
+      ? 'Strength and flash can only go calmer than shipped: the 3 flashes a second rule stays kept. A change plays from the next storm or charge.'
+      : item.group === 'alerts' ? 'A change shows from the next alert.' : null;
     return { item, values: r.values, view: { page, id, name: item.name, group: item.group, ...(item.help ? { help: item.help } : {}), controls: r.controls,
       defaults: { ...item.base }, values: r.values, overridden: r.overridden, ...(note ? { note } : {}) } };
   }
@@ -130,6 +133,7 @@ export function createChatLooks(opts) {
       return { kind: t.kind, name: t.name, graphic: t.graphic, styles: t.presets.map((p) => card(page, p, changed, looks)), choice: typeChoice(looks, t),
         picked: g ? { item: g.item, name: lib.find((x) => x.id === g.item)?.name ?? g.image, place: g.place } : null };
     }), alerts: m.alerts ? card(page, m.alerts, changed, looks) : null,
+      alertGraphics: m.alerts ? (() => { const ag = alertGraphics(looks); return ALERT_GRAPHIC_KINDS.map((k) => ({ kind: `alert-${k}`, name: ALERT_GRAPHIC_NAMES[k], picked: ag[k] ? { item: ag[k].item, name: lib.find((x) => x.id === ag[k].item)?.name ?? ag[k].image, place: ag[k].place } : null })); })() : [],
       imported: lib.map((x) => ({ id: x.id, name: x.name, category: x.category, preview: importedPreview(x, false).state })) };
   }
 
@@ -149,6 +153,12 @@ export function createChatLooks(opts) {
     return next;
   }
   const typeOf = (kind) => (typeof kind === 'string' && KIND_RE.test(kind) ? om().types.find((t) => t.kind === kind) ?? null : null);
+  // L3b: a graphic target, an element kind (lower-third ...) or an alert kind (alert-follow, alert-sub, alert-raid)
+  const graphicTarget = (kind) => {
+    if (typeof kind === 'string' && /^alert-[a-z]{1,16}$/.test(kind) && ALERT_GRAPHIC_KINDS.includes(kind.slice(6)) && om().alerts) return { key: alertGraphicKeyOf(kind.slice(6)) };
+    const t = typeOf(kind);
+    return t && t.graphic ? { key: graphicKeyOf(t.kind) } : null;
+  };
   function choiceTarget(page, group) {
     if (page === CHAT_CATEGORY) return Object.hasOwn(CHAT_GROUPS, group) ? { key: CHAT_GROUPS[group], known: chatKnown(cm(), group) } : null;
     const t = typeOf(group);
@@ -217,11 +227,11 @@ export function createChatLooks(opts) {
       return true;
     }
     if (route === '/ui/api/look-settings/chat/graphic') {
-      const t = page === OVERLAY_CATEGORY ? typeOf(body.kind) : null;
-      if (!t || !t.graphic || Object.keys(body).some((k) => !['page', 'kind', 'item', 'place'].includes(k))) { err(res, 400, 'bad-params'); return true; }
+      const t = page === OVERLAY_CATEGORY ? graphicTarget(body.kind) : null;
+      if (!t || Object.keys(body).some((k) => !['page', 'kind', 'item', 'place'].includes(k))) { err(res, 400, 'bad-params'); return true; }
       if (body.item === null) {
         if (body.place !== undefined) { err(res, 400, 'bad-params'); return true; }
-        writeLooks(opts.dataDir, withoutKey(looks, page, graphicKeyOf(t.kind)));
+        writeLooks(opts.dataDir, withoutKey(looks, page, t.key));
         json(res, 200, { ok: true, picked: null });
         return true;
       }
@@ -233,7 +243,7 @@ export function createChatLooks(opts) {
       if (!r.image) { err(res, 400, 'copy-failed'); return true; }
       const next = structuredClone(cleanLooks(looks));
       next[page] ??= {};
-      next[page][graphicKeyOf(t.kind)] = { params: { item: it.id, image: r.image, place: body.place ?? 'under' } };
+      next[page][t.key] = { params: { item: it.id, image: r.image, place: body.place ?? 'under' } };
       writeLooks(opts.dataDir, next);
       json(res, 200, { ok: true, picked: { item: it.id, name: it.name, place: body.place ?? 'under' } });
       return true;

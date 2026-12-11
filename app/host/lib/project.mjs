@@ -77,6 +77,7 @@ export function overlayUrls(project, ports, { scopesFile = FEED_SCOPES_FILE } = 
   const scopes = JSON.parse(readFileSync(scopesFile, 'utf8'));
   const display = new Set(scopes.display ?? []);
   const effectPages = scopes.effectPages ?? {}; // folder -> effect name: chat-fired plays pass the guards (D204)
+  const ported = scopes.ported ?? {}; // legacy folder -> repo port (D517 L3b)
   const byId = new Map((project.overlays ?? []).map((o) => [o.id, o]));
   const browserUrls = {};
   let relayScope = '';
@@ -84,6 +85,8 @@ export function overlayUrls(project, ports, { scopesFile = FEED_SCOPES_FILE } = 
     const ov = byId.get(l.source.overlay);
     if (!ov || ov.file?.base !== 'overlays' || typeof ov.file.rel !== 'string') continue; // the host lists it
     const segs = ov.file.rel.split(/[\/]/);
+    // L3b: a legacy page with a repo port is given the port's address (older saved scenes keep working)
+    if (segs.length === 2 && segs[1] === 'index.html' && Object.hasOwn(ported, segs[0])) segs[0] = ported[segs[0]];
     const scope = display.has(segs[0]) ? 'display' : 'effects';
     if (scope === 'display' || !relayScope) relayScope = scope;
     const cleaned = stripBotParams(l.source.query);

@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam viewer alerts (D517 L3b): the repo port of the legacy alert box page, same behaviour (alerts.js).
+     Browser layer, full canvas. Events: follow, sub, gift, raid, member, donation (the kit's event bus).
+     Query: hold=7000  max=3  x=24 y=210 (vertical stays centred, uses y)  types=follow,gift  demo=1
+     Looks: /_ujwalam/looks.json?page=alerts, read at most once per alert, used from the next alert; a picked graphic per
+     kind (follow, sub, raid) shows with the viewer name under or beside it.
+     Safe DOM only (no innerHTML), colours from the theme tokens, entrance 520 ms, exit 360 ms, no CDN. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Viewer alerts</title>
+<link rel="stylesheet" href="../../brand/fonts.css">
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../brand/components.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  .column { position: absolute; left: var(--x, 24px); top: var(--y, 210px); }
+  /* vertical keeps the column centred and honours ?y=, so a scene can drop the stack below its own furniture */
+  html.rp-vertical .column { left: 50%; top: var(--y, 260px); transform: translateX(-50%); }
+  .rp-alert { animation: alert-in 520ms cubic-bezier(.2, .9, .25, 1.15) both; }
+  .rp-alert.is-leaving { animation: alert-out 360ms ease-in both; }
+  @keyframes alert-in { from { opacity: 0; transform: translateX(-48px) scale(.96); } to { opacity: 1; transform: none; } }
+  @keyframes alert-out { to { opacity: 0; transform: translateX(-28px); } }
+  .rp-alert__note { margin: var(--space-1) 0 0; font-style: italic; opacity: .9; }
+  /* a picked graphic: a fixed box (the card never changes size when the picture loads), the live words under or beside */
+  .ujw-alert--graphic { display: flex; gap: var(--space-2, 12px); align-items: center; }
+  .ujw-alert--graphic.ujw-place-under { flex-direction: column; align-items: flex-start; }
+  .ujw-alert__graphic { flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .ujw-place-under .ujw-alert__graphic { width: 320px; height: 180px; }
+  .ujw-place-beside .ujw-alert__graphic { width: 160px; height: 160px; }
+  .ujw-alert__graphic img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .ujw-alert__words { min-width: 0; }
+  .ujw-alert--graphic .rp-alert__line strong { white-space: nowrap; }
+</style>
+<script src="../../brand/brand.config.js"></script>
+<script src="../../kit/rp-kit.js"></script>
+</head>
+<body>
+<div class="column rp-alert-stack" id="column" aria-live="polite"></div>
+<script src="alerts.js"></script>
+</body>
+</html>

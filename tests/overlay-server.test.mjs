@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { createEventCore } from '../services/event-core/index.mjs';
 import { chatEnvelope, createOverlayBridge, createOverlayServer, createRemoteBus, feedQuery, maskChatText } from '../services/overlay-server/index.mjs';
 import { createParser } from '../services/overlay-server/ws.mjs';
+import { PORTED_PAGES } from '../services/overlay-server/static.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = JSON.parse(readFileSync(path.join(HERE, 'fixtures', 'overlays', 'legacy-capture.json'), 'utf8'));
@@ -423,7 +424,13 @@ describe('bridge: unit', () => {
       scenes: [{ layers: [layer('l1', 'o1', 'h=1'), layer('l2', 'o2'), layer('l3', 'o3')] }],
     };
     const { browserUrls, relayScope } = overlayUrls(project, { staticPort: 50101, feedPort: 50102 });
-    assert.equal(browserUrls.l1, 'http://127.0.0.1:50101/overlays/chat-charge/index.html?h=1&streamerbot=1&sbHost=127.0.0.1&sbPort=50102&sbPath=/effects/charge');
+    // L3b: a layer saved with the legacy chat-charge page is given its repo port's address, same feed
+    assert.equal(browserUrls.l1, 'http://127.0.0.1:50101/overlays/ujwalam-chat-charge/index.html?h=1&streamerbot=1&sbHost=127.0.0.1&sbPort=50102&sbPath=/effects/charge');
+    for (const [legacy, port] of Object.entries(scopes.ported)) {
+      assert.ok(existsSync(path.join(HERE, '..', 'services', 'overlay-server', 'pages', port, 'index.html')), port);
+      assert.equal(scopes.display.includes(legacy), scopes.display.includes(port), ` keeps the feed scope of `);
+      assert.equal(scopes.effectPages[legacy], scopes.effectPages[port], ` keeps the guarded effect of `);
+    }
     assert.ok(browserUrls.l2.endsWith('sbPath=/display'));
     assert.ok(browserUrls.l3.endsWith('sbPath=/'));
     assert.equal(relayScope, 'display');
@@ -500,6 +507,7 @@ describe('every legacy overlay is served unchanged (needs the gitignored legacy 
       for (const d of dirs) {
         const file = path.join(LEGACY, 'overlays', d.name, 'index.html');
         const r = await get(s.staticPort, `/overlays/${d.name}/index.html`);
+        if (Object.hasOwn(PORTED_PAGES, d.name)) { assert.equal(r.status, 302, `${d.name} is sent to its port (L3b)`); continue; }
         assert.equal(r.status, 200, d.name);
         assert.ok(r.body.equals(readFileSync(file)), `${d.name} served unchanged`);
         const refs = [...readFileSync(file, 'utf8').matchAll(/(?:href|src)="(\.\.\/\.\.\/[^"?#]+|[a-z][\w-]*\.js)"/g)].map((m) => m[1]);

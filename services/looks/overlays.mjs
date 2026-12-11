@@ -13,8 +13,8 @@
 //     Alerts category). The element's live words (a viewer name too) are drawn under or beside it; text baked into the
 //     picture stays. Picking one copies it into the element pictures folder (services/elements importImage), the page
 //     only loads pictures from there.
-//   Viewer alerts: the alert page (legacy/overlays/alert-box) reads its options from its address when it loads; the
-//     overlay server adds the user's values (legacyQuery).
+//   Viewer alerts: the alert page (pages/ujwalam-alert-box, the L3b port of legacy/overlays/alert-box) reads its options
+//     and its per-kind graphics from /_ujwalam/looks.json?page=alerts at most once per alert (pageLooks).
 //   looks.overlays["<element preset id>"].params        { style_<key>: v, <plain param>: v }
 //   looks.overlays["choice-<kind without dashes>"]       { mode, ticked: [element preset ids of that function] }
 //   looks.overlays["graphic-<kind without dashes>"].params { item: imported id, image: picture file name, place: under|beside }
@@ -22,7 +22,7 @@
 // The elements runtime (services/overlay-server/index.mjs elementsJsonFn) reads it on every page poll, so a click shows
 // from the next poll, also on air (D332).
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { REPO, cleanLooks, loadGuards, loadRegistry, schemaControls } from './overrides.mjs';
 import { createLooksReader } from './effects.mjs';
@@ -196,9 +196,31 @@ export function alertsQuery(looks, model, guards = loadGuards()) {
   return out;
 }
 
-/** The overlay server's view of the looks: legacyQuery(folder) for the pages that read their options from their address
- *  (chat-storm, chat-charge, alert-box), and apply() for the elements page. Read from the store on each call (cached by
- *  settings.json time and size); any error answers "as shipped". opts: { dataDir | readLooks, model?, chatModel? } */
+// L3b: the alert page can show an imported graphic per kind (follow, sub, raid), picked on the Overlay looks page.
+//   looks.overlays["graphic-alert<kind>"].params { item: imported id, image: picture file name, place: under|beside }
+export const ALERT_GRAPHIC_KINDS = Object.freeze(['follow', 'sub', 'raid']);
+export const alertGraphicKeyOf = (kind) => `graphic-alert${kind}`;
+const IMAGE_RE = /^[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
+/** The alert graphics: { follow?: { item, image, place }, sub?, raid? } (a bad or missing entry is left out). */
+export function alertGraphics(looks) {
+  const cat = cleanLooks(looks)[OVERLAY_CATEGORY] ?? {};
+  const out = {};
+  for (const k of ALERT_GRAPHIC_KINDS) {
+    const p = cat[alertGraphicKeyOf(k)]?.params;
+    if (!isPlain(p) || typeof p.image !== 'string' || !IMAGE_RE.test(p.image)) continue;
+    out[k] = { item: String(p.item ?? ''), image: p.image, place: GRAPHIC_PLACES.includes(p.place) ? p.place : 'under' };
+  }
+  return out;
+}
+
+/** The pages /_ujwalam/looks.json serves (?page=): the repo ports of the storm, charge and alert pages. */
+export const LOOK_PAGES = Object.freeze({ storm: 'ujwalam-chat-storm', charge: 'ujwalam-chat-charge', alerts: 'ujwalam-alert-box' });
+
+/** The overlay server's view of the looks: pageLooks(page) for the storm, charge and alert pages (L3b ports; they fetch it
+ *  at most once per play), legacyQuery(folder) (the same options keyed by page folder, for previews), and apply() for the
+ *  elements page. Read from the store on each call (cached by settings.json time and size); any error answers "as
+ *  shipped". opts: { dataDir | readLooks, model?, chatModel?, imagesDir? (element pictures: a graphic is only offered
+ *  when its file is there) } */
 export function createOverlayLooks(opts = {}) {
   const read = opts.readLooks ?? createLooksReader(opts.dataDir);
   let model = opts.model ?? null;
@@ -206,13 +228,37 @@ export function createOverlayLooks(opts = {}) {
   const chat = createChatLooks({ readLooks: read, ...(opts.chatModel ? { model: opts.chatModel } : {}) });
   const guards = loadGuards();
   let applied = { looks: null, catalogue: null, sig: null, out: null };
+  const legacy = (folder) => {
+    try {
+      if (folder === m().alerts?.page) return alertsQuery(read(), m(), guards);
+      return chat.legacyQuery(folder);
+    } catch { return {}; }
+  };
+  const pageCache = new Map(); // page -> { looks, out }: one build per settings.json change
+  const hasImage = (name) => {
+    if (typeof opts.imagesDir !== 'string' || !opts.imagesDir) return true;
+    try { return statSync(path.join(opts.imagesDir, name)).isFile(); } catch { return false; }
+  };
   return {
     warm() { try { m(); chat.warm(); } catch { /* answered as shipped */ } },
-    legacyQuery(folder) {
+    legacyQuery: legacy,
+    /** -> { page, options: { option: text }, graphics?: { kind: { url, place } } }; an unknown page -> null. A failing read
+     *  answers { page, options: {} }: the page then plays its shipped values. */
+    pageLooks(page) {
+      if (typeof page !== 'string' || !Object.hasOwn(LOOK_PAGES, page)) return null;
       try {
-        if (folder === m().alerts?.page) return alertsQuery(read(), m(), guards);
-        return chat.legacyQuery(folder);
-      } catch { return {}; }
+        const looks = read();
+        const c = pageCache.get(page);
+        if (c && c.looks === looks) return c.out;
+        const out = { page, options: { ...legacy(LOOK_PAGES[page]) } };
+        if (page === 'alerts') {
+          const g = {};
+          for (const [k, v] of Object.entries(alertGraphics(looks))) if (hasImage(v.image)) g[k] = { url: `/_ujwalam/element-images/${v.image}`, place: v.place };
+          out.graphics = g;
+        }
+        pageCache.set(page, { looks, out });
+        return out;
+      } catch { return { page, options: {} }; }
     },
     /** -> { catalogue, instances, graphics } (the same objects again while nothing changed: one build per change). */
     apply(catalogue, instances, images = null) {
