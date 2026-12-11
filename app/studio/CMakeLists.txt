@@ -162,6 +162,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/SettingsStorage.qml
 		qml/TrayFlow.qml
 		qml/FeedbackWindow.qml
+		qml/AssistantWindow.qml
 		qml/ReportDialog.qml
 		qml/ImportWindow.qml
 		qml/SceneBuilderWindow.qml

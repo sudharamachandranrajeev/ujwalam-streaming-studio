@@ -64,6 +64,7 @@ ApplicationWindow {
         s.growth = growthDlg.probe();
         s.review = reviewDlg.probe();
         s.feedback = feedbackDlg.probe();
+        s.assistant = assistantDlg.made ? assistantDlg.probe() : { open: false }; // D518 Ask AI (made on first use)
         s.report = reportDlg.probe();
         s["import"] = importDlg.probe();
         s.posts = postsDlg.probe();
@@ -120,6 +121,7 @@ ApplicationWindow {
         if (String(action).startsWith("review-")) return reviewDlg.probeAction(String(action));
         if (String(action).startsWith("beatdrop-")) return beatdropDlg.probeAction(String(action));
         if (String(action).startsWith("feedback-")) return feedbackDlg.probeAction(String(action));
+        if (String(action).startsWith("assistant-")) return assistantDlg.probeAction(String(action)); // D518
         if (String(action).startsWith("report-")) return reportDlg.probeAction(String(action));
         if (String(action).startsWith("import-")) return importDlg.probeAction(String(action));
         if (String(action).startsWith("posts-")) return postsDlg.probeAction(String(action));
@@ -293,7 +295,7 @@ ApplicationWindow {
         taskCenter: taskCenter
         scheduleCenter: scheduleCenter
         guide: guide
-        windows: ({ youtube: ytWin, growth: growthDlg, feedback: feedbackDlg, report: reportDlg, importer: importDlg, posts: postsDlg, review: reviewDlg, beatdrop: beatdropDlg, sceneBuilder: sceneBuilderDlg, fromRecording: fromRecordingDlg })
+        windows: ({ youtube: ytWin, growth: growthDlg, feedback: feedbackDlg, assistant: assistantDlg, report: reportDlg, importer: importDlg, posts: postsDlg, review: reviewDlg, beatdrop: beatdropDlg, sceneBuilder: sceneBuilderDlg, fromRecording: fromRecordingDlg })
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: win.pad }
         height: 56
     }
@@ -512,6 +514,7 @@ ApplicationWindow {
     LazyDialog { id: beatdropDlg; sourceComponent: Component { BeatDropWindow { store: studioStore } } }
     LazyDialog { id: reviewDlg; sourceComponent: Component { ReviewWindow { store: studioStore } } }
     LazyDialog { id: feedbackDlg; sourceComponent: Component { FeedbackWindow { store: studioStore } } }
+    LazyDialog { id: assistantDlg; sourceComponent: Component { AssistantWindow { store: studioStore; shotTarget: win.contentItem } } } // D518 Ask AI
     LazyDialog { id: reportDlg; sourceComponent: Component { ReportDialog { store: studioStore } } }
     LazyDialog { id: importDlg; sourceComponent: Component { ImportWindow { store: studioStore } } }
     LazyDialog { id: sceneBuilderDlg; sourceComponent: Component { SceneBuilderWindow { store: studioStore } } }

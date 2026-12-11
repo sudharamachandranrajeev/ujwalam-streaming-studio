@@ -269,6 +269,9 @@ Rectangle {
                 UMenuItem { objectName: "moreMenu:feedback"; text: "Feedback notes…"
                             tip: "Add a note to each feedback moment (feedback hotkey while streaming)."
                             onTriggered: bar.windows.feedback.show() }
+                UMenuItem { objectName: "moreMenu:assistant"; text: "Ask AI…"
+                            tip: "Ask your own AI (Claude, Codex or Google, signed in on this PC) about settings and looks. It only suggests; you click Apply."
+                            onTriggered: bar.windows.assistant.show() }
                 UMenuItem { objectName: "moreMenu:posts"; text: "Posts…"; visible: moreMenu.f["posting"] === true; height: visible ? implicitHeight : 0
                             tip: "Review clip packages. Nothing is uploaded until you click Upload."
                             onTriggered: bar.windows.posts.show() }
