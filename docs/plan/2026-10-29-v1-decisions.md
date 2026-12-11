@@ -5389,6 +5389,13 @@ User decisions in chat, 2026-12-08.
   in page 5. Previews on air use cached loops only (default; not yet confirmed by the user).
 - **Build order:** L0 shared parts, L1 transitions, L2 game effects and camera, L3 chat, elements and alerts, L4
   mission, mascots and scene looks, L5 reel looks and music.
+- **L0 build notes (2026-12-11):** routes live under `/ui/api/look-settings` (`/ui/api/looks` already belongs to the
+  realism looks); previews are short PNG frame loops cycled in QML, since the studio has no QtMultimedia; page titles
+  carry "looks" ("Transition looks") so they do not clash with the existing LIVE pages; the game-effect preview
+  (`host-fx`) renders the preset as shipped and ignores overrides until L2; imported elements form their own category
+  `imported`; imported music is only listed in the library, L5 wires it into the music picker. Imported files are
+  untrusted: sniffed by magic bytes, demuxer forced, file protocol only, links refused, size, length and picture size
+  capped (security review 2026-12-11).
 
 ## D518 AI assistant in the app (user request 2026-12-11, open)
 
