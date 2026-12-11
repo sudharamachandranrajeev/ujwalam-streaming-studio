@@ -107,7 +107,7 @@ class Import(unittest.TestCase):
         self.assertTrue(vid["file"].endswith(".webm"))
         self.assertTrue(vid["greenRemoved"])
         self.assertEqual(vid["suggested"], "transitions")
-        info = ei.probe(FFPROBE, os.path.join(self.out, vid["file"]))
+        info = ei.probe(FFPROBE, os.path.join(self.out, vid["file"]), "matroska")
         self.assertEqual(info["codec"], "vp9")
         tone = by_src["sub/tone.wav"][0]
         self.assertEqual((tone["kind"], tone["suggested"], tone["file"]), ("audio", "music", None))
@@ -120,6 +120,49 @@ class Import(unittest.TestCase):
         self.assertEqual((r2["added"], r2["failed"]), (0, 0))
         self.assertEqual(len(ei.read_library(self.out)["items"]), len(lib["items"]))
 
+    def test_hostile_files_refused_before_ffmpeg(self):
+        """Security review 2026-12-11: a text playlist named .mp4 (HLS), a concat list and a link out of the folder are
+        refused with a plain reason; ffmpeg and ffprobe are never started for them, so nothing beyond them is read."""
+        secret = os.path.join(self.tmp, "outside.txt")
+        with open(secret, "w", encoding="utf-8") as f:
+            f.write("not for import")
+        with open(os.path.join(self.drop, "clip.mp4"), "w", encoding="utf-8") as f:
+            f.write("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:" + secret.replace("\\", "/") + "\n#EXT-X-ENDLIST\n")
+        with open(os.path.join(self.drop, "sub", "list.mkv"), "w", encoding="utf-8") as f:
+            f.write("ffconcat version 1.0\nfile '" + secret.replace("\\", "/") + "'\n")
+        with open(os.path.join(self.drop, "song.mp3"), "w", encoding="utf-8") as f:
+            f.write("http://127.0.0.1:9/stream.mp3\n")
+        linked = False
+        try:
+            os.symlink(secret, os.path.join(self.drop, "linked.mp4"))
+            linked = True
+        except OSError:
+            pass  # symlinks need developer mode on Windows; the other cases still run
+        calls = []
+        real = ei.subprocess.run
+        ei.subprocess.run = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            assert FFMPEG and FFPROBE
+            r = ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        finally:
+            ei.subprocess.run = real
+        self.assertEqual(calls, [], "no ffmpeg or ffprobe for refused files")
+        src = ei.read_library(self.out)["sources"]
+        self.assertEqual(src["clip.mp4"]["note"], "it is not a real video file")
+        self.assertEqual(src["sub/list.mkv"]["note"], "it is not a real video file")
+        self.assertEqual(src["song.mp3"]["note"], "it is not a real audio file")
+        if linked:
+            self.assertEqual(src["linked.mp4"]["note"], "it is a link to somewhere else, so it is not read")
+        self.assertEqual(r["added"], 0)
+        self.assertEqual(ei.read_library(self.out)["items"], [])
+
+    def test_sniff(self):
+        p = os.path.join(self.tmp, "x.bin")
+        for head, want in ((b"\x00\x00\x00\x18ftypisom" + b"\x00" * 8, "mov"), (b"\x1a\x45\xdf\xa3" + b"\x00" * 12, "matroska"),
+                           (b"RIFF\x00\x00\x00\x00WAVEfmt ", "wav"), (b"#EXTM3U\n#EXT-X-", None), (b"ffconcat version", None)):
+            with open(p, "wb") as f:
+                f.write(head)
+            self.assertEqual(ei.sniff(p), want, head)
 
 if __name__ == "__main__":
     unittest.main()

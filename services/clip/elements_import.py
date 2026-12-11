@@ -65,6 +65,78 @@ def kind_of(path):
     return "video" if ext in VIDEO_EXT else "image" if ext in IMAGE_EXT else "audio" if ext in AUDIO_EXT else None
 
 
+# ---- untrusted input (security review 2026-12-11): files in the drop folder may be crafted. A text file named .mp4
+# can be an HLS or concat playlist that makes ffmpeg read other local files or open network addresses. So: the real
+# container is read from the file's first bytes before ffmpeg sees it; ffmpeg and ffprobe get that demuxer forced
+# (-f) and the file protocol only (-protocol_whitelist file); probe must agree; symlinks, junctions and paths that
+# resolve outside the drop folder are refused; size, duration and picture size are capped. Never "-safe 0".
+PROTO = ["-protocol_whitelist", "file"]
+# demuxer -> ffprobe format_name values that may come back for it
+DEMUXERS = {"mov": {"mov,mp4,m4a,3gp,3g2,mj2"}, "matroska": {"matroska,webm"}, "avi": {"avi"}, "gif": {"gif"},
+            "wav": {"wav"}, "mp3": {"mp3"}, "flac": {"flac"}, "ogg": {"ogg"}, "aac": {"aac"}}
+VIDEO_DEMUXERS = {"mov", "matroska", "avi", "gif"}
+AUDIO_DEMUXERS = {"wav", "mp3", "flac", "ogg", "aac", "mov", "matroska"}
+IMAGE_FORMATS = ["PNG", "JPEG", "WEBP", "BMP"]
+MAX_BYTES = {"video": 2 << 30, "image": 200 << 20, "audio": 500 << 20}
+MAX_SECONDS = {"video": 600.0, "audio": 1800.0}
+MAX_PIXELS = 40_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # larger pictures raise instead of decoding (a decompression bomb)
+
+
+class Refused(Exception):
+    """A file that is not imported, with a plain reason for the user."""
+
+
+def sniff(path):
+    """The demuxer for a file from its first bytes, or None when it is not a known real media container."""
+    with open(path, "rb") as f:
+        head = f.read(16)
+    if len(head) < 12:
+        return None
+    if head[4:8] in (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"):
+        return "mov"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return "matroska"
+    if head[:4] == b"RIFF" and head[8:12] == b"AVI ":
+        return "avi"
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "wav"
+    if head[:4] in (b"GIF8",):
+        return "gif"
+    if head[:4] == b"fLaC":
+        return "flac"
+    if head[:4] == b"OggS":
+        return "ogg"
+    if head[:3] == b"ID3" or (head[0] == 0xFF and head[1] & 0xE0 == 0xE0 and head[1] & 0x06 != 0):
+        return "mp3"
+    if head[0] == 0xFF and head[1] & 0xF6 == 0xF0:
+        return "aac"
+    return None
+
+
+def is_link(path):
+    return os.path.islink(path) or bool(getattr(os.path, "isjunction", lambda _p: False)(path))
+
+
+def inside(path, folder):
+    real, root = os.path.realpath(path), os.path.realpath(folder)
+    return os.path.commonpath([real, root]) == root and real != root
+
+
+def check_file(path, folder, kind):
+    """The demuxer for a media file that may be imported (None for images); raises Refused with a plain reason."""
+    if is_link(path) or not inside(path, folder):
+        raise Refused("it is a link to somewhere else, so it is not read")
+    if os.path.getsize(path) > MAX_BYTES[kind]:
+        raise Refused("the file is too big to import")
+    if kind == "image":
+        return None
+    d = sniff(path)
+    if d is None or d not in (VIDEO_DEMUXERS if kind == "video" else AUDIO_DEMUXERS):
+        raise Refused(f"it is not a real {kind} file")
+    return d
+
+
 def suggest(kind, duration):
     """The suggested category: the user confirms it. Short clips are transitions, a few seconds alerts, longer overlays."""
     if kind == "audio":
@@ -117,7 +189,7 @@ def pieces(rgba):
 
 def process_image(src, out_dir, stem):
     """[(file name, w, h)] of the alpha PNGs made from one image."""
-    with Image.open(src) as im0:
+    with Image.open(src, formats=IMAGE_FORMATS) as im0:  # pictures only: no other reader is tried
         has_alpha = im0.mode in ("RGBA", "LA") or "transparency" in im0.info
         arr = np.array(im0.convert("RGBA"))
     if not has_alpha and on_green(arr[..., :3]):
@@ -138,38 +210,46 @@ def process_image(src, out_dir, stem):
 
 
 # ---- ffmpeg ----
-def probe(ffprobe: str, src: str):
-    r = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,codec_name",
-                        "-of", "json", src], capture_output=True, text=True, timeout=120, creationflags=CHILD_FLAGS)
+def probe(ffprobe: str, src: str, demuxer: str):
+    """Stream facts of a file read with the given demuxer only (file protocol only). None when ffprobe cannot read it
+    as that container."""
+    r = subprocess.run([ffprobe, "-v", "error", *PROTO, "-f", demuxer, "-show_entries",
+                        "format=duration,format_name:stream=codec_type,width,height,codec_name", "-of", "json", "-i", src],
+                       capture_output=True, text=True, timeout=120, creationflags=CHILD_FLAGS)
     if r.returncode != 0:
         return None
     j = json.loads(r.stdout or "{}")
+    if j.get("format", {}).get("format_name") not in DEMUXERS[demuxer]:
+        return None
     v = next((s for s in j.get("streams", []) if s.get("codec_type") == "video"), None)
     try:
         dur = float(j.get("format", {}).get("duration"))
     except (TypeError, ValueError):
         dur = None
-    return {"duration": dur, "width": v and v.get("width"), "height": v and v.get("height"), "codec": v and v.get("codec_name"),
+    return {"demuxer": demuxer, "duration": dur, "width": v and v.get("width"), "height": v and v.get("height"), "codec": v and v.get("codec_name"),
             "audio": any(s.get("codec_type") == "audio" for s in j.get("streams", []))}
 
 
-def decoder_args(src, info):
-    # VP9 alpha is only read by libvpx (the built-in decoder drops it)
-    return ["-c:v", "libvpx-vp9"] if src.lower().endswith(".webm") and info and info.get("codec") == "vp9" else []
+def input_args(src, info):
+    """ffmpeg input options: file protocol only, the checked demuxer forced, and libvpx for VP9 (the built-in decoder
+    drops the alpha)."""
+    return [*PROTO, "-f", info["demuxer"], *(["-c:v", "libvpx-vp9"] if info.get("codec") == "vp9" else [])]
 
 
 def first_frame(ffmpeg, src, info, tmp):
     png = os.path.join(tmp, "frame.png")
     at = "0.1" if (info.get("duration") or 0) > 0.2 else "0"
-    r = subprocess.run([ffmpeg, "-v", "error", "-y", *decoder_args(src, info), "-ss", at, "-i", src, "-frames:v", "1", png],
+    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", at, *input_args(src, info), "-i", src, "-frames:v", "1", png],
                        capture_output=True, timeout=120, creationflags=CHILD_FLAGS)
     return png if r.returncode == 0 and os.path.isfile(png) else None
 
 
-def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads):
-    info = probe(ffprobe, src)
+def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
+    info = probe(ffprobe, src, demuxer)
     if not info or not info.get("width"):
-        raise RuntimeError("the video could not be read")
+        raise Refused("the video could not be read")
+    if info["duration"] is None or info["duration"] > MAX_SECONDS["video"]:
+        raise Refused("the video is too long to import (10 minutes at most)")
     with tempfile.TemporaryDirectory() as tmp:
         fr = first_frame(ffmpeg, src, info, tmp)
         green = False
@@ -179,12 +259,12 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads):
     vf = ("chromakey=0x00FF00:0.16:0.08,despill=type=green," if green else "") + "format=yuva420p"
     name = f"{stem}.webm"
     tmp_out = os.path.join(out_dir, name + ".part.webm")
-    argv = [ffmpeg, "-v", "error", "-y", *decoder_args(src, info), "-i", src, "-vf", vf, "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p",
+    argv = [ffmpeg, "-v", "error", "-y", *input_args(src, info), "-i", src, "-vf", vf, "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p",
             "-b:v", "0", "-crf", "32", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-threads", str(threads),
             "-auto-alt-ref", "0", *(["-c:a", "libopus", "-b:a", "128k"] if info.get("audio") else ["-an"]), tmp_out]
     r = subprocess.run(argv, capture_output=True, timeout=3600, creationflags=CHILD_FLAGS)
     if r.returncode != 0 or not os.path.isfile(tmp_out):
-        raise RuntimeError("ffmpeg could not make the WebM")
+        raise Refused("the WebM could not be made")
     os.replace(tmp_out, os.path.join(out_dir, name))
     return name, info, green
 
@@ -211,7 +291,8 @@ def write_library(out, lib):
 def scan(folder):
     found = []
     for root, dirs, files in os.walk(folder):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        # links and junctions to other folders are not followed (os.walk follows junctions on Windows)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not is_link(os.path.join(root, d)))
         for n in sorted(files):
             p = os.path.join(root, n)
             if kind_of(p) and os.path.isfile(p):
@@ -228,14 +309,22 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
     emit(type="progress", stage="scan", done=0, total=len(files))
     for i, src in enumerate(files, 1):
         rel = os.path.relpath(src, folder).replace("\\", "/")
+        kind = kind_of(src)
         try:
-            st = os.stat(src)
+            st = os.stat(src, follow_symlinks=False)
             known = lib["sources"].get(rel)
             if known and known.get("size") == st.st_size and known.get("mtime") == int(st.st_mtime):
                 skipped += 1
                 emit(type="progress", stage="scan", done=i, total=len(files))
                 continue
+            demuxer = check_file(src, folder, kind)  # before anything reads the file (hash included)
             h = file_hash(src)
+        except Refused as e:
+            lib["sources"][rel] = {"hash": None, "size": st.st_size, "mtime": int(st.st_mtime), "state": "failed", "note": str(e)}
+            failed += 1
+            write_library(out, lib)
+            emit(type="progress", stage="scan", done=i, total=len(files))
+            continue
         except OSError:
             failed += 1
             continue
@@ -244,7 +333,6 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
             skipped += 1
             emit(type="progress", stage="scan", done=i, total=len(files))
             continue
-        kind = kind_of(src)
         stem = "imp-" + h[:12]
         base = {"source": rel, "sourceHash": h, "kind": kind, "sizeBytes": st.st_size, "category": None, "addedAt": int(time.time())}
         try:
@@ -256,21 +344,26 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
                 if len(items) == 1:
                     items[0]["name"] = os.path.splitext(os.path.basename(src))[0]
             elif kind == "video":
-                name, info, green = process_video(ffmpeg, ffprobe, src, os.path.join(out, "items"), stem, threads)
+                name, info, green = process_video(ffmpeg, ffprobe, src, os.path.join(out, "items"), stem, threads, demuxer)
                 items.append({**base, "id": f"{stem}-1", "name": os.path.splitext(os.path.basename(src))[0], "file": "items/" + name,
                               "width": info["width"], "height": info["height"], "durationSec": info["duration"], "greenRemoved": green,
                               "suggested": suggest("video", info["duration"])})
             else:
-                info = probe(ffprobe, src) or {}
+                info = probe(ffprobe, src, demuxer)
+                if not info:
+                    raise Refused("the sound file could not be read")
+                if info["duration"] is not None and info["duration"] > MAX_SECONDS["audio"]:
+                    raise Refused("the sound file is too long to import (30 minutes at most)")
                 items.append({**base, "id": f"{stem}-1", "name": os.path.splitext(os.path.basename(src))[0], "file": None, "original": True,
                               "width": None, "height": None, "durationSec": info.get("duration"), "suggested": "music"})
             if not items:
-                raise RuntimeError("no graphic was found in the picture")
+                raise Refused("no graphic was found in the picture")
             lib["items"] = [x for x in lib["items"] if x.get("sourceHash") != h] + items
             lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "done", "items": len(items)}
             added += len(items)
         except Exception as e:  # noqa: BLE001 - one bad file never stops the others; it is not tried again until it changes
-            lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "failed", "note": str(e)[:160]}
+            note = str(e)[:160] if isinstance(e, Refused) else "the file could not be read"
+            lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "failed", "note": note}
             failed += 1
         write_library(out, lib)  # after each file: a stop keeps the finished ones
         emit(type="progress", stage="scan", done=i, total=len(files))

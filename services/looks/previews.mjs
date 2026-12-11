@@ -52,7 +52,7 @@ export function cachedLoop(dir, key) {
 /** ffmpeg argv that reads up to MAX_FRAMES small PNG frames from a picture or video. */
 export function frameArgs(src, outPattern, { startSec = null, durationSec = null } = {}) {
   const vp9 = /\.webm$/i.test(src) ? ['-c:v', 'libvpx-vp9'] : []; // VP9 alpha is only read by libvpx
-  return ['-v', 'error', '-y', ...(startSec !== null ? ['-ss', String(startSec)] : []), ...vp9, '-i', src,
+  return ['-v', 'error', '-y', ...(startSec !== null ? ['-ss', String(startSec)] : []), '-protocol_whitelist', 'file', ...vp9, '-i', src,
     ...(durationSec !== null ? ['-t', String(durationSec)] : []), '-vf', `fps=${FRAME_FPS},scale=${FRAME_WIDTH}:-2:flags=bicubic`,
     '-frames:v', String(MAX_FRAMES), '-threads', '2', '-an', outPattern];
 }
