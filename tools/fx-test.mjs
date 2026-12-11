@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { createFlashAnalyser, DEFINITION } from '../services/overlay-server/flash-detect.mjs';
 import { loadGuardConfig, saveFlashMeasurement } from '../services/overlay-server/guards.mjs';
 // D517 L1 review: the host render lives in services/looks (the installed app's previews use it too)
-import { GUARDS_FILE, SETTINGS_FILE, fxProject, loadSettings, renderOnHost as renderOnHostIn } from '../services/looks/host-render.mjs';
+import { GUARDS_FILE, SETTINGS_FILE, camPopProject, fxProject, loadSettings, renderCamPopOnHost as renderCamPopOnHostIn, renderOnHost as renderOnHostIn } from '../services/looks/host-render.mjs';
 export { GUARDS_FILE, SETTINGS_FILE, fxProject, loadSettings };
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -131,90 +131,9 @@ function changedShare(a, b, level) {
 // D491 d: freeze (the game layer's frame freezes and zooms on a kill chain; on this still colour game layer the frozen
 // frame equals the live one, so the measurement covers the zoom and the crossfade only, not a moving game).
 export const CAMPOP_FX = Object.freeze(['neon', 'spotlight', 'rim', 'tilt', 'takeover', 'freeze', 'neon-extend', 'spotlight-extend']);
-const BIG_FX = ['spotlight', 'takeover', 'freeze'];
-const CAM_RECT = { h: { x: 20, y: 609, width: 394, height: 374 }, v: { x: 431, y: 21, width: 521, height: 445 } };
-
-/** The camera pop scene: a bright game layer (the worst case for the dim: the largest luminance step), the camera (a
- *  green colour layer, the neon draws around it) and an alert layer that must never change. */
-export function camPopProject(canvas, settings) {
-  const W = { h: [1920, 1080], v: [1080, 1920] };
-  const [w, hgt] = W[canvas];
-  const place = (p) => ({ [canvas]: { visible: true, ...p } });
-  return {
-    version: 1, id: `fxtest-campop-${canvas}`, name: 'fx test camera pop', activeScene: 'fx',
-    // the host needs canvas h (the libobs main canvas) even when V is measured
-    canvases: [{ id: 'h', width: 1920, height: 1080, fps: settings.render.fps }, ...(canvas === 'v' ? [{ id: 'v', width: w, height: hgt, fps: settings.render.fps }] : [])],
-    devices: [], overlays: [], outputs: [],
-    scenes: [{ id: 'fx', name: 'FX', layers: [
-      { id: 'game', type: 'color', name: 'Game', source: { color: '#d8d8d8' }, placements: place({ x: 0, y: 0, width: w, height: hgt }) },
-      { id: 'cam', type: 'color', name: 'Camera', source: { color: '#00ff00' }, placements: place(CAM_RECT[canvas]) },
-    ] }],
-    audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
-  };
-}
-
-/** Render one camera pop on the host and record it. Returns { file, fired, durationMs }. */
-export async function renderCamPopOnHost({ fx, canvas, settings, guards, log = () => {} }) {
-  const { launchHost, stopHost } = await import('../app/host/lib/launch.mjs');
-  const { loadIntoHost } = await import('../app/host/lib/project.mjs');
-  const out = path.join(REPO, 'out', 'fx-test');
-  mkdirSync(out, { recursive: true });
-  const r = settings.render;
-  const E = guards.rules.campop.effects;
-  const m = guards.rules.campop.motion;
-  const durationMs = guards.effects.campop.durationMs;
-  const nums = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => typeof v === 'number'));
-  const h = await launchHost({ dataDir: mkdtempSync(path.join(out, `campop-${fx}-${canvas}-`)), extraArgs: ['--headless', '--test-hooks'], env: { UJWALAM_HEADLESS: '1' } });
-  const c = h.client;
-  const onAbort = () => { try { h.child.kill(); } catch { /* gone */ } };
-  if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
-  const waitFor = async (fn, ms, what) => {
-    const t0 = Date.now();
-    for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(100); }
-  };
-  try {
-    await loadIntoHost(c, camPopProject(canvas, settings));
-    await c.call('campop.testDecider', { alive: true }); // no overlay child here
-    const base = fx.replace(/-extend$/, '');
-    const big = BIG_FX.includes(base);
-    const fxp = { enabled: big ? ['grow', base] : [base], seed: 7,
-      neon: { rimPct: E.neon.rimPct, glowPct: E.neon.glowPct, color: parseInt(E.neon.color.slice(1), 16) },
-      spotlight: { ...nums(E.spotlight), dimLayers: ['game'] }, rim: nums(E.rim), tilt: nums(E.tilt), bounce: nums(E.bounce),
-      takeover: { ...nums(E.takeover), underLayers: ['game'] }, freeze: { ...nums(E.freeze), layers: ['game'] } };
-    await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'], motion: { fromScale: m.fromScale, steps: m.steps, inMs: m.inMs, outMs: m.outMs, anchor: 'centre' }, fx: fxp });
-    await sleep(r.settleMs);
-    const rung = { id: 'r', canvas: canvas.toUpperCase(), codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: r.rung[canvas].w, h: r.rung[canvas].h, fps: r.fps, bitrate: 2500, gopSec: 1 };
-    await c.call('outputs.configure', { rungs: [rung], audio: { bitrate: 128, sampleRate: 48000 }, sinks: [{ id: 'rec', rung: 'r', platform: 'local', proto: 'file', priority: 1, target: { transport: 'file', name: `fx-campop-${fx}-${canvas}.mkv` } }] });
-    await c.call('record.start', {});
-    await waitFor(async () => (await c.call('outputs.status')).sinks[0].state === 'live', 5000, 'recording live');
-    const t0 = Date.now();
-    await sleep(r.leadMs + 1000);
-    const fired = (Date.now() - t0) / 1000;
-    const res = await c.call('campop.testTrigger', { durationMs, source: base === 'freeze' ? 'campop-freeze-kill' : big ? 'campop-spotlight-kill' : 'test' });
-    if (res?.up !== true || (base === 'spotlight' && res.spotlight !== true) || (base === 'takeover' && res.takeover !== true) || (base === 'freeze' && res.freeze !== true) || res.effect !== (big ? 'grow' : base)) throw new Error(`campop.testTrigger: no ${fx} pop`);
-    const tp = Date.now();
-    if (base === 'rim') { // a choppy voice for the whole pop
-      for (let i = 0; Date.now() - tp < durationMs; i++) { await c.call('campop.testVoice', { level: i % 2 ? E.bounce.floor : E.bounce.ceil }); await sleep(150); }
-      await c.call('campop.testVoice', { level: null });
-    }
-    if (fx !== base) { // into the fade-out (the spotlight's last outMs, the neon's shrink), then a plain trigger lengthens the pop
-      const fade = base === 'spotlight' ? E.spotlight.outMs : m.outMs;
-      await sleep(Math.max(0, durationMs - fade / 2 - (Date.now() - tp)));
-      const x = await c.call('campop.testTrigger', { durationMs, source: 'test' });
-      if (x?.phase !== 'extend') throw new Error(`campop.testTrigger: the ${fx} extend came too late (${x?.phase})`);
-      log(`# host: extended ${Date.now() - tp} ms into the pop`);
-    }
-    await sleep(Math.max(0, (fx !== base ? 2 * durationMs - m.outMs / 2 : durationMs) + r.tailMs - (Date.now() - tp)));
-    const st0 = await c.call('campop.status', {});
-    log(`# host: pop drawn over ${st0.ticks} ticks (${st0.busyTicks} busy)`);
-    await c.call('record.stop', {});
-    const st = await waitFor(async () => { const s = await c.call('outputs.status'); return s.sinks[0].state === 'stopped' && s; }, 8000, 'recording stopped');
-    return { file: st.sinks[0].path, fired, durationMs: fx !== base ? 2 * durationMs : durationMs };
-  } finally {
-    const s = await stopHost(h);
-    log(`# host: stopped (exit ${s.code ?? 'killed'})`);
-  }
-}
+// the camera pop scene and its host render moved to services/looks/host-render.mjs (D517 L2: the Looks previews use them)
+export { camPopProject };
+const renderCamPopOnHost = (o) => renderCamPopOnHostIn({ ...o, outDir: path.join(REPO, 'out', 'fx-test') });
 
 /** Run one fx test. opts: { effect, canvas, host?, video?, frames?, fps?, start?, duration?, settings?, guardsFile? }. */
 export async function runFxTest(opts) {

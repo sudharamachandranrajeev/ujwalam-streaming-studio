@@ -3,8 +3,8 @@
   "version": 1,
   "categories": [
     { "id": "transitions", "title": "Transition looks", "part": "L1", "built": true, "families": ["transitions"], "words": "scene transition wipe luma stinger easing length direction shader" },
-    { "id": "game-effects", "title": "Game effect looks", "part": "L2", "built": false, "families": ["live-game-fx", "live-fx-looks"], "words": "kill slam spark streak words colours volume cooldown esports neon fire" },
-    { "id": "camera-pops", "title": "Camera pop looks", "part": "L2", "built": false, "families": ["camera"], "words": "pop effects frames grow punch" },
+    { "id": "game-effects", "title": "Game effect looks", "part": "L2", "built": true, "families": ["live-game-fx", "live-fx-looks"], "words": "kill slam spark streak words colours volume cooldown esports neon fire" },
+    { "id": "camera-pops", "title": "Camera pop looks", "part": "L2", "built": true, "families": ["camera"], "words": "pop effects frames grow punch" },
     { "id": "chat-effects", "title": "Chat effect looks", "part": "L3", "built": false, "families": ["chat-display", "burst-effects"], "words": "chat storm spotlight styles charge" },
     { "id": "overlays", "title": "Overlay and alert looks", "part": "L3", "built": false, "families": ["elements", "alerts", "ticker", "brb"], "words": "overlay elements alerts follow sub raid banner ticker badge card starting ending" },
     { "id": "mission", "title": "Mission and mascot looks", "part": "L4", "built": false, "families": ["mission"], "words": "mascot tone palette sitrep lines" },

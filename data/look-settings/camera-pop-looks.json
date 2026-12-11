@@ -1,0 +1,87 @@
+{
+  "$comment": "Settings > Camera pop looks (D517 L2): the 12 camera pop effects and the camera frame. Each item is a registry preset (cam-pop-*); fx is the host's effect name (services/studio-ui/campop.mjs FX_NAMES). source: where the numbers that play live: 'motion' = data/effects/guards.json rules.campop.motion (the grow), 'effects' = rules.campop.effects.<fx>, 'frame' = nothing to set. schema: the controls the page shows (JSON schema properties, read by services/looks/effects.mjs through schemaControls). Ranges are agent values (2026-12-11), kept inside the overlay rules: every entrance (inMs) under 600 ms, every exit (outMs) under 400 ms, no layout change past the 18 % regionPad, and every brightness change (spotlight dim, neon and rim glow, tilt sheen) far under 3 a second: spotlight fades at least 300 ms each way at most once per pop, the sheen at most one sweep every 2 s, the rim rises in at least 120 ms. The defaults are the guards.json values; the user's values are stored in settings.json looks.camera-pops and never written here.",
+  "version": 1,
+  "items": [
+    { "fx": "grow", "preset": "cam-pop-rule", "name": "Grow in", "source": "motion", "help": "The camera grows in from a little smaller.",
+      "schema": {
+        "fromScale": { "type": "number", "minimum": 0.5, "maximum": 0.95, "title": "Start size (part of full size)" },
+        "steps": { "type": "integer", "minimum": 3, "maximum": 12, "title": "Steps" },
+        "inMs": { "type": "integer", "minimum": 150, "maximum": 590, "title": "Grow in (ms)" },
+        "outMs": { "type": "integer", "minimum": 150, "maximum": 390, "title": "Shrink away (ms)" } } },
+    { "fx": "punch", "preset": "cam-pop-punch", "name": "Zoom punch and shake", "source": "effects", "help": "The camera punches in and settles with a short shake.",
+      "schema": {
+        "inMs": { "type": "integer", "minimum": 150, "maximum": 590, "title": "Punch in (ms)" },
+        "outMs": { "type": "integer", "minimum": 150, "maximum": 390, "title": "Zoom away (ms)" },
+        "overshoot": { "type": "number", "minimum": 1.0, "maximum": 1.15, "title": "Punch size (past full size)" },
+        "shakePct": { "type": "number", "minimum": 0, "maximum": 3, "title": "Shake (% of its width)" },
+        "shakeMs": { "type": "integer", "minimum": 0, "maximum": 800, "title": "Shake length (ms)" },
+        "shakeHz": { "type": "number", "minimum": 4, "maximum": 14, "title": "Shake speed (per second)" } } },
+    { "fx": "flip", "preset": "cam-pop-flip", "name": "Flip in and swing", "source": "effects", "help": "The camera flips in like a card and swings gently.",
+      "schema": {
+        "inMs": { "type": "integer", "minimum": 200, "maximum": 590, "title": "Flip in (ms)" },
+        "outMs": { "type": "integer", "minimum": 150, "maximum": 390, "title": "Flip away (ms)" },
+        "swingDeg": { "type": "number", "minimum": 0, "maximum": 8, "title": "Swing (degrees)" },
+        "swingMs": { "type": "integer", "minimum": 400, "maximum": 1800, "title": "Swing time (ms)" },
+        "decayMs": { "type": "integer", "minimum": 400, "maximum": 2400, "title": "Swing dies out over (ms)" } } },
+    { "fx": "neon", "preset": "cam-pop-neon", "name": "Neon frame and glow", "source": "effects", "help": "The camera grows in with a glowing neon edge.",
+      "schema": {
+        "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "title": "Glow colour" },
+        "rimPct": { "type": "number", "minimum": 0.4, "maximum": 2, "title": "Edge width (%)" },
+        "glowPct": { "type": "number", "minimum": 0, "maximum": 6, "title": "Glow reach (%)" } } },
+    { "fx": "bounce", "preset": "cam-pop-bounce", "name": "Bounce with my voice", "source": "effects", "help": "While it is up, the camera grows a little when you talk.",
+      "schema": {
+        "maxPct": { "type": "number", "minimum": 0, "maximum": 6, "title": "Grows up to (%)" },
+        "liftPct": { "type": "number", "minimum": 0, "maximum": 3, "title": "Lifts up to (%)" },
+        "attackMs": { "type": "integer", "minimum": 40, "maximum": 200, "title": "Rise (ms)" },
+        "releaseMs": { "type": "integer", "minimum": 120, "maximum": 600, "title": "Fall (ms)" } } },
+    { "fx": "squash", "preset": "cam-pop-squash", "name": "Squash and stretch", "source": "effects", "help": "The camera lands with a soft squash and stretch.",
+      "schema": {
+        "inMs": { "type": "integer", "minimum": 250, "maximum": 590, "title": "Land in (ms)" },
+        "outMs": { "type": "integer", "minimum": 150, "maximum": 390, "title": "Shrink away (ms)" },
+        "wobbleMs": { "type": "integer", "minimum": 120, "maximum": 400, "title": "Wobble time (ms)" },
+        "amount": { "type": "number", "minimum": 0, "maximum": 0.25, "title": "Squash amount" } } },
+    { "fx": "slide", "preset": "cam-pop-slide", "name": "Slide in", "source": "effects", "help": "The camera slides in from the nearest edge.",
+      "schema": {
+        "inMs": { "type": "integer", "minimum": 200, "maximum": 590, "title": "Slide in (ms)" },
+        "outMs": { "type": "integer", "minimum": 150, "maximum": 390, "title": "Slide away (ms)" },
+        "maxGapPct": { "type": "number", "minimum": 0, "maximum": 18, "title": "Slides only when this close to an edge (%)" } } },
+    { "fx": "spotlight", "preset": "cam-pop-spotlight", "name": "Spotlight", "source": "effects", "help": "On big moments the game dims while the camera is up.",
+      "schema": {
+        "dim": { "type": "number", "minimum": 0, "maximum": 0.5, "title": "Dim the game by" },
+        "inMs": { "type": "integer", "minimum": 300, "maximum": 590, "title": "Fade down (ms)" },
+        "outMs": { "type": "integer", "minimum": 300, "maximum": 390, "title": "Fade back (ms)" },
+        "cooldownMs": { "type": "integer", "minimum": 60000, "maximum": 600000, "title": "At most once per (ms)" } } },
+    { "fx": "rim", "preset": "cam-pop-rim", "name": "Glow with my voice", "source": "effects", "help": "The neon edge glows brighter when you talk.",
+      "schema": {
+        "min": { "type": "number", "minimum": 0.2, "maximum": 1, "title": "Glow when quiet" },
+        "attackMs": { "type": "integer", "minimum": 120, "maximum": 400, "title": "Rise (ms)" },
+        "releaseMs": { "type": "integer", "minimum": 300, "maximum": 900, "title": "Fall (ms)" } } },
+    { "fx": "tilt", "preset": "cam-pop-tilt", "name": "Card tilt", "source": "effects", "help": "The camera turns in like a trading card with a light sheen.",
+      "schema": {
+        "inMs": { "type": "integer", "minimum": 250, "maximum": 590, "title": "Turn in (ms)" },
+        "outMs": { "type": "integer", "minimum": 150, "maximum": 390, "title": "Shrink away (ms)" },
+        "yawDeg": { "type": "number", "minimum": 0, "maximum": 20, "title": "Turn (degrees)" },
+        "pitchDeg": { "type": "number", "minimum": 0, "maximum": 6, "title": "Tip (degrees)" },
+        "swayDeg": { "type": "number", "minimum": 0, "maximum": 6, "title": "Sway (degrees)" },
+        "swayMs": { "type": "integer", "minimum": 1500, "maximum": 4000, "title": "Sway time (ms)" },
+        "sheen": { "type": "number", "minimum": 0, "maximum": 0.4, "title": "Sheen strength" },
+        "sheenMs": { "type": "integer", "minimum": 500, "maximum": 1000, "title": "Sheen sweep (ms)" },
+        "sheenEveryMs": { "type": "integer", "minimum": 2000, "maximum": 6000, "title": "One sheen every (ms)" } } },
+    { "fx": "takeover", "preset": "cam-pop-takeover", "name": "Portrait takeover", "source": "effects", "help": "On big moments the camera fills the free part of the portrait canvas.",
+      "schema": {
+        "maxPct": { "type": "number", "minimum": 50, "maximum": 90, "title": "At most (% of the canvas)" },
+        "inMs": { "type": "integer", "minimum": 300, "maximum": 590, "title": "Grow (ms)" },
+        "outMs": { "type": "integer", "minimum": 250, "maximum": 390, "title": "Go back (ms)" },
+        "holdMs": { "type": "integer", "minimum": 1000, "maximum": 4000, "title": "Hold (ms)" },
+        "cooldownMs": { "type": "integer", "minimum": 60000, "maximum": 600000, "title": "At most once per (ms)" } } },
+    { "fx": "freeze", "preset": "cam-pop-freeze", "name": "Freeze and zoom", "source": "effects", "help": "On a saved kill chain the game freezes and zooms in while the camera pops.",
+      "schema": {
+        "zoom": { "type": "number", "minimum": 1, "maximum": 1.4, "title": "Zoom" },
+        "inMs": { "type": "integer", "minimum": 200, "maximum": 590, "title": "Zoom in (ms)" },
+        "outMs": { "type": "integer", "minimum": 250, "maximum": 390, "title": "Back to live (ms)" },
+        "holdMs": { "type": "integer", "minimum": 500, "maximum": 2500, "title": "Hold (ms)" },
+        "cooldownMs": { "type": "integer", "minimum": 15000, "maximum": 300000, "title": "At most once per (ms)" } } },
+    { "fx": null, "preset": "cam-pop-frame", "name": "Camera frame", "source": "frame", "help": "The frame drawn around the camera while it is up. It follows the pop and has nothing to set here.",
+      "schema": {} }
+  ]
+}
