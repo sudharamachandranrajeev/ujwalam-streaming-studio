@@ -120,8 +120,16 @@ export function createReelLooks(opts) {
     if (next[page]?.[key]) { delete next[page][key]; if (!Object.keys(next[page]).length) delete next[page]; }
     return next;
   }
-  /** Makes an imported track ready for scene music: <library>/track-<id>.wav (kept once made). -> mood | error id */
-  async function readyTrack(id) {
+  /** Makes an imported track ready for scene music: <library>/track-<id>.wav (kept once made). -> mood | error id
+   *  Two quick clicks on one track share one conversion (review LOW-A1): both would write the same .part file. */
+  const trackJobs = new Map();
+  function readyTrack(id) {
+    if (trackJobs.has(id)) return trackJobs.get(id);
+    const job = makeTrack(id).finally(() => trackJobs.delete(id));
+    trackJobs.set(id, job);
+    return job;
+  }
+  async function makeTrack(id) {
     const it = tracks().find((t) => t.id === id);
     const src = it ? itemFile(opts.dataDir, it) : null;
     if (!src) return { error: 'unknown-item' };

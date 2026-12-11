@@ -25,7 +25,7 @@ function fakeRes() {
   const r = { code: 0, body: null, writeHead(c) { r.code = c; }, end(s) { r.body = s ? JSON.parse(s) : null; } };
   return r;
 }
-function rig({ python = () => 'py.exe', made = [] } = {}) {
+function rig({ python = () => 'py.exe', made = [], slowMs = 0 } = {}) {
   const dataDir = tmp();
   // the L0 library with one imported music track (a tiny file; the conversion is faked)
   const lib = path.join(dataDir, 'looks', 'elements');
@@ -35,7 +35,7 @@ function rig({ python = () => 'py.exe', made = [] } = {}) {
   const asked = [];
   const previews = { request: (j) => { asked.push(j); return { state: 'queued', text: 'The preview is in line to be made.' }; }, status: () => ({ state: 'none' }) };
   const routes = createReelLooks({ dataDir, previews, registry: reg, python,
-    makeTrack: async (src, dest) => { made.push([src, dest]); writeFileSync(dest, Buffer.alloc(100)); return true; } });
+    makeTrack: async (src, dest) => { made.push([src, dest]); if (slowMs) await new Promise((ok) => setTimeout(ok, slowMs)); writeFileSync(dest, Buffer.alloc(100)); return true; } });
   const call = async (method, route, body = null, q = null) => {
     const res = fakeRes();
     const handled = await routes.handle(method, route, body, res, q ? new URLSearchParams(q) : null);
@@ -142,6 +142,15 @@ describe('the routes', () => {
     assert.equal((await r.call('POST', `${B}/choice`, { page: REEL_CATEGORY, group: 'name3d', mode: 'fixed', ticked: ['name-3d-ice', 'name-3d-glitch'] })).code, 400);
     assert.equal((await r.call('POST', `${B}/choice`, { page: REEL_CATEGORY, group: 'name3d', mode: 'switches' })).code, 200);
     assert.equal(readLooks(r.dataDir)[REEL_CATEGORY]['choice-name3d'], undefined);
+  });
+  test('two quick clicks on one track share one conversion (review LOW-A1)', async () => {
+    const made = [];
+    const r = rig({ made, slowMs: 50 }); // the file appears only after the job: a second click must not start its own
+    const [a, b] = await Promise.all([
+      r.call('POST', `${B}/preview`, { page: MUSIC_CATEGORY, id: TRACK }),
+      r.call('POST', `${B}/choice`, { page: MUSIC_CATEGORY, group: 'brb', mode: 'fixed', ticked: [TRACK] })]);
+    assert.deepEqual([a.code, b.code], [200, 200]);
+    assert.equal(made.length, 1, 'one ffmpeg job for both clicks');
   });
   test('music use: one imported track, made ready for scene music once; random refused', async () => {
     const made = [];
