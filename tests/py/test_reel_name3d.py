@@ -212,7 +212,7 @@ class FallbackTests(unittest.TestCase):
     def go(self, **kw):
         rec = rec_for()
         ttl = {"ass": "name.ass", "fontsdir": "title-fonts"}
-        args = dict(safe=SAFE, seed_parts=("t",), frame=FRAME, data_dir=self.d, live=lambda: False,
+        args = dict(safe=SAFE, seed_parts=("t",), frame=FRAME, data_dir=self.d, live=lambda: False, lock_dir=self.d,
                     exe_version=(self.exe, "Blender 9"), keep={"look": "ice", "shift": 0, "palette": {}})
         args.update(kw)
         return rn3.apply(self.d, rec, ttl, **args), rec, ttl
@@ -242,6 +242,106 @@ class FallbackTests(unittest.TestCase):
         out, rec, ttl = self.go(run=slow)
         self.assertIs(out, ttl)
         self.assertIn("longer than", rec["look3d"]["fallback"])
+        calls = []
+        out, rec, ttl = self.go(run=fake_run(calls=calls), keep={"look": "glitch", "shift": 0, "palette": {}})
+        self.assertEqual(calls, [], "after one time-out Blender is skipped for the rest of the run")
+        self.assertIn("rest of the run", rec["look3d"]["fallback"])
+
+    # ---- D514 review H1: no error escapes apply (each one used to stop every later reel of the run)
+    def test_blender_that_cannot_start(self):
+        def popen_fails(argv, **kw):
+            raise OSError(216, "not compatible with the version of Windows")
+        out, rec, ttl = self.go(run=popen_fails)
+        self.assertIs(out, ttl)
+        self.assertIn("Blender could not run", rec["look3d"]["fallback"])
+        calls = []
+        self.go(run=fake_run(calls=calls), keep={"look": "glitch", "shift": 0, "palette": {}})
+        self.assertEqual(calls, [], "skipped for the rest of the run")
+
+    def test_version_of_a_file_that_is_not_a_program(self):
+        import beatdrop_title3d as t3d  # noqa: PLC0415
+        self.assertIsNone(t3d.blender_version(self.exe), "Popen's OSError is 'no version', not an exception")
+        with mock.patch.dict(os.environ, {"UJWALAM_BLENDER": self.exe}):
+            out, rec, ttl = self.go(exe_version=None)
+        self.assertIs(out, ttl)
+        self.assertIn("does not start", rec["look3d"]["fallback"])
+
+    def test_palette_sample_that_times_out(self):
+        calls = []
+
+        def run(argv, cwd=None, timeout=None, **kw):
+            calls.append(timeout)
+            raise subprocess.TimeoutExpired(argv, timeout)
+        out, rec, ttl = self.go(keep=None, ffmpeg="ffmpeg", src="s.mp4", pieces=[{"start": 0.0, "end": 8.0}], run=run,
+                                exe_version=(None, None))
+        self.assertIs(out, ttl)
+        self.assertEqual(rec["look3d"]["fallback"], "Blender not found", "the pick went on without colours")
+        self.assertEqual(len(calls), 1, "the first time-out ends the sampling")
+        self.assertLessEqual(calls[0], rn3.SAMPLE_BUDGET)
+
+    def test_cache_folder_not_writable(self):
+        blocker = os.path.join(self.d, "file")
+        with open(blocker, "w", encoding="utf-8") as f:
+            f.write("x")
+        out, rec, ttl = self.go(data_dir=blocker, run=fake_run())
+        self.assertIs(out, ttl)
+        self.assertIn("could not run", rec["look3d"]["fallback"])
+
+    def test_compose_error_drops_the_cache_entry(self):
+        with mock.patch.object(rn3, "compose", side_effect=cv2.error("bad frame")):
+            out, rec, ttl = self.go(run=fake_run())
+        self.assertIs(out, ttl)
+        self.assertIn("compose failed", rec["look3d"]["fallback"])
+        root = os.path.join(self.d, rn3.CACHE_SUB)
+        self.assertEqual(os.listdir(root), [], "a broken entry does not stick in the cache")
+
+    def test_png_not_written(self):
+        self.go(run=fake_run())  # rendered into the cache first: the stand-in render writes with cv2 too
+        with mock.patch.object(cv2, "imwrite", return_value=False):
+            out, rec, ttl = self.go(run=fake_run())
+        self.assertIs(out, ttl)
+        self.assertIn("could not write", rec["look3d"]["fallback"])
+
+    def test_bad_data_and_any_other_error(self):
+        for target, err in (("job_for", rn3.ClipError("bad look data")), ("box_for", RuntimeError("x")),
+                            ("blender", rn3.ClipError("beatdrop.json not readable"))):
+            rn3._DOWN["reason"] = None
+            with mock.patch.object(rn3, target, side_effect=err):
+                out, rec, ttl = self.go(run=fake_run(), exe_version=None if target == "blender" else (self.exe, "B 9"))
+            self.assertIs(out, ttl, target)
+            self.assertIn("3D name failed", rec["look3d"]["fallback"], target)
+
+    # ---- D514 review M2: a new render takes the heavy-job lock without waiting
+    def test_busy_heavy_job_lock(self):
+        import clip_common as cc  # noqa: PLC0415
+        calls = []
+        with cc.HeavyJobLock(self.d, job="detector-pass"):
+            out, rec, ttl = self.go(run=fake_run(calls=calls))
+        self.assertIs(out, ttl)
+        self.assertTrue(rec["look3d"]["fallback"].startswith("busy"), rec["look3d"])
+        self.assertIn("detector-pass", rec["look3d"]["fallback"])
+        self.assertEqual(calls, [], "Blender never starts while another heavy job runs")
+        self.go(run=fake_run(calls=calls))  # free: rendered (the lock is let go after it)
+        self.assertEqual(len(calls), 1)
+        with cc.HeavyJobLock(self.d, job="detector-pass"):
+            out, rec, _ = self.go(run=fake_run(calls=calls))
+        self.assertTrue(rec["look3d"]["cached"], "a name from the cache needs no lock")
+        with cc.HeavyJobLock(self.d) as lk:
+            self.assertTrue(lk.held, "the render let the lock go")
+
+    def test_cache_without_a_data_folder_is_shared_by_the_run(self):
+        a, b = os.path.join(self.d, "run", "clips", "r1"), os.path.join(self.d, "run", "clips", "r2")
+        for w in (a, b):
+            os.makedirs(w)
+        calls = []
+        for w in (a, b):
+            rec = rec_for()
+            rn3.apply(w, rec, {"ass": "x"}, safe=SAFE, seed_parts=("t",), frame=FRAME, data_dir=None, live=lambda: False,
+                      lock_dir=self.d, exe_version=(self.exe, "B 9"), keep={"look": "ice", "shift": 0, "palette": {}},
+                      run=fake_run(calls=calls))
+        self.assertEqual(len(calls), 1, "the second reel of the run takes the name from the shared cache")
+        self.assertTrue(os.path.isdir(os.path.join(self.d, "run", "clips", rn3.CACHE_DIR)))
+        self.assertFalse(os.path.isdir(os.path.join(a, rn3.CACHE_DIR)))
 
     def test_renders_with_gpu_hidden_then_cache(self):
         calls = []
@@ -386,6 +486,75 @@ class WiringTests(unittest.TestCase):
             clipper._look_remember(ex, pk, title=rec)
             self.assertEqual(look.load_history(d)["name3d"], ["ice", "glitch"])
             rti.cleanup(d)
+            # D514 review H1: even an error out of apply itself leaves the 2D name and the run going
+            ex["look"]["look"]["name"]["looks3d"] = True
+            with mock.patch.object(clipper.rn3, "apply", side_effect=RuntimeError("boom")):
+                ttl3, rec3 = clipper._title(d, ps, 0.0, FRAME, ex, pk, ffmpeg="ffmpeg", src="s.mp4", seed=("r1",))
+            self.assertIn("ass", ttl3)
+            self.assertIn("RuntimeError", rec3["look3d"]["fallback"])
+            rti.cleanup(d)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_recaption_keeps_the_look_switch_and_seed(self):
+        """D514 review M1 + low: recaption obeys the switch, uses the first render's seed, keeps the look after a
+        fallback."""
+        import clipper  # noqa: PLC0415
+        kept = {"look": "glitch", "shift": 30, "glowHue": 0, "palette": {"hue": 120}}
+
+        def row():
+            return {"title": {"text": "PLAYER", "look3d": dict(kept)}, "look": {"seed": 77}}
+        seen = {}
+
+        def ok(wd, rec, ttl, **kw):
+            seen.update(kw)
+            rec["look3d"] = {"look": kw["keep"]["look"], "cached": True}
+            return {"overlay": "x"}
+
+        def falls(wd, rec, ttl, **kw):
+            rec["look3d"] = {"fallback": "on air"}
+            return ttl
+        ttl = {"ass": "name.ass"}
+        with mock.patch.object(clipper, "_looks3d_on", return_value=True):
+            r = row()
+            with mock.patch.object(clipper.rn3, "apply", side_effect=ok):
+                out = clipper._recaption_name3d("wd", {}, ttl, r, "c7", SAFE, FRAME, "dd")
+            self.assertEqual(out, {"overlay": "x"})
+            self.assertEqual(seen["seed_parts"], ("c7", 77), "the first render's seed: (reel id, look seed)")
+            self.assertEqual(r["title"]["look3d"]["look"], "glitch")
+            for fake in (falls, OSError("x")):
+                r = row()
+                with mock.patch.object(clipper.rn3, "apply", side_effect=fake):
+                    out = clipper._recaption_name3d("wd", {}, ttl, r, "c7", SAFE, FRAME, "dd")
+                self.assertIs(out, ttl)
+                lk = r["title"]["look3d"]
+                self.assertEqual((lk["look"], lk["shift"]), ("glitch", 30), "the stored look stays for next time")
+                self.assertTrue(lk["fallback"])
+        with mock.patch.object(clipper, "_looks3d_on", return_value=False), \
+                mock.patch.object(clipper.rn3, "apply") as ap:
+            r = row()
+            out = clipper._recaption_name3d("wd", {}, ttl, r, "c7", SAFE, FRAME, "dd")
+            self.assertIs(out, ttl)
+            ap.assert_not_called()
+            self.assertEqual(r["title"]["look3d"]["look"], "glitch")
+            self.assertIn("switched off", r["title"]["look3d"]["fallback"])
+        r = {"title": {"text": "PLAYER"}}
+        with mock.patch.object(clipper.rn3, "apply") as ap:
+            self.assertIs(clipper._recaption_name3d("wd", {}, ttl, r, "c7", SAFE, FRAME, "dd"), ttl)
+            ap.assert_not_called()
+
+    def test_looks3d_switch_read_from_settings(self):
+        import json  # noqa: PLC0415
+        import clipper  # noqa: PLC0415
+        d = tempfile.mkdtemp(prefix="ujw-n3d-")
+        try:
+            with mock.patch.object(clipper.look, "on", return_value=True):
+                self.assertTrue(clipper._looks3d_on(d), "on by default")
+                with open(os.path.join(d, clipper.look.SETTINGS_FILE), "w", encoding="utf-8") as f:
+                    json.dump({"clips": {"look": {"name": {"looks3d": False}}}}, f)
+                self.assertFalse(clipper._looks3d_on(d))
+            with mock.patch.object(clipper.look, "on", return_value=False):
+                self.assertFalse(clipper._looks3d_on(d), "the clip look off: the flat name")
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -417,7 +586,7 @@ class RealBlenderTests(unittest.TestCase):
                 rec_ttl = {"ass": "name.ass"}
                 out = rn3.apply(d, rec, rec_ttl, safe=SAFE, seed_parts=("real",), frame=small, data_dir=d,
                                 keep={"look": lid, "shift": 0, "palette": {}}, cfg=cfg, live=lambda: False,
-                                exe_version=exe_ver)
+                                exe_version=exe_ver, lock_dir=d)
                 self.assertNotIn("fallback", rec["look3d"], (lid, rec["look3d"]))
                 self.assertEqual(rec["look3d"]["engine"], "cycles-cpu")
                 rest = cv2.imread(os.path.join(d, rti.NAME3D_DIR, rn3.COMP_PATTERN % (

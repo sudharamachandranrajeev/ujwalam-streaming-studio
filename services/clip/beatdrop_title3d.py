@@ -41,6 +41,10 @@ class Fallback(Exception):
     """This line cannot be rendered in 3D now; the reason goes in the plan log and the ASS title draws it."""
 
 
+class TimedOut(Fallback):
+    """Blender ran over its time limit (D514 review: the reel names stop trying Blender for the rest of the run)."""
+
+
 # ------------------------------------------------------------------------------------------------ data
 def settings(cfg, env=None):
     """cfg["titles"] -> {"backend", "exe" (absolute or None), "timeLimitSec", "cacheKeep", "threads"}.
@@ -123,8 +127,9 @@ def cache_key(job, version):
 _VERSIONS = {}
 
 
-def blender_version(exe):
-    """'Blender 5.3.0 (hash ...)' from blender --version (cached per exe, size and mtime); None when it cannot run."""
+def blender_version(exe, timeout=120):
+    """'Blender 5.3.0 (hash ...)' from blender --version (cached per exe, size and mtime); None when it cannot run
+    (D514 review: also when it cannot start at all, e.g. not a valid program)."""
     try:
         st = os.stat(exe)
     except OSError:
@@ -132,8 +137,8 @@ def blender_version(exe):
     k = (exe, st.st_size, st.st_mtime_ns)
     if k not in _VERSIONS:
         try:
-            r = run_tool([exe, "-b", "--factory-startup", "--version"], timeout=120, pacing=False)
-        except subprocess.TimeoutExpired:
+            r = run_tool([exe, "-b", "--factory-startup", "--version"], timeout=timeout, pacing=False)
+        except (OSError, subprocess.SubprocessError):
             return None
         lines = [x.strip() for x in (r.stdout or "").splitlines() if x.strip().startswith("Blender ")]
         _VERSIONS[k] = lines[0] if r.returncode == 0 and lines else None
@@ -175,7 +180,7 @@ def render_line(exe, version, job, wd, set_, stop=None, run=None, script=SCRIPT,
         r = (run or run_tool)(argv, cwd=d, timeout=float(set_["timeLimitSec"]), stop=stop, poll_sec=0.5, **kw)
     except subprocess.TimeoutExpired:
         shutil.rmtree(d, ignore_errors=True)
-        raise Fallback(f"Blender took longer than {set_['timeLimitSec']:g} s") from None
+        raise TimedOut(f"Blender took longer than {set_['timeLimitSec']:g} s") from None
     if r.returncode == STOPPED_RC:
         shutil.rmtree(d, ignore_errors=True)
         raise Fallback("on air: Blender stopped")

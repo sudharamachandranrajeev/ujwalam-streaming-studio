@@ -17,8 +17,10 @@ glow and drop shadow as the BeatDrop 3D title (beatdrop_title3d). clip_montage.r
 2D name's anchor over the same frames the 2D name would show.
 
 Fallback (the reel never fails for its name): no Blender, Blender failing or over render.timeLimitSec, the studio on
-air (or its state unknown), a compose error -> the 2D name, and the record says why (rec["look3d"]["fallback"]). After
-Blender is found missing or does not start, the rest of the run skips it (one reason, logged once).
+air (or its state unknown), another heavy clip job holding the machine-wide lock (busy), a compose error, or any other
+error -> the 2D name, and the record says why (rec["look3d"]["fallback"]). After Blender is found missing, does not
+start or runs over its time, the rest of the run skips it (one reason, logged once). A new render takes the heavy-job
+lock without waiting (clip_common.HeavyJobLock); a name from the cache needs no lock.
 
   load_config(path=None)                       -> data/clip/name-looks.json
   looks(cfg)                                    -> [(look id, weight, params)] from the pool, checked
@@ -32,11 +34,12 @@ from __future__ import annotations
 import colorsys
 import os
 import shutil
+import subprocess
 import time
 
 import beatdrop_title3d as t3d
 import clip_look as look
-from clip_common import CLIP_DATA, REPO_ROOT, ClipError, load_json, on_air, run_tool
+from clip_common import CLIP_DATA, REPO_ROOT, ClipError, HeavyJobLock, load_json, on_air, run_tool
 from reel_title import NAME3D_DIR
 
 CONFIG_FILE = os.path.join(CLIP_DATA, "name-looks.json")
@@ -45,11 +48,14 @@ SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blender", "na
 FONTS_DIR = os.path.join(REPO_ROOT, "data", "fonts")
 REGISTRY = os.path.join(REPO_ROOT, "registry")
 CACHE_SUB = os.path.join("clips", "name3d-cache")
+CACHE_DIR = "name3d-cache"  # with no data folder: next to the run's reel folders (shared by its reels)
+VERSION_TIMEOUT = 30  # s, blender --version (D514 review: a hung Blender never holds a reel for 2 minutes)
+SAMPLE_BUDGET = 30  # s, every palette sample frame of one reel together
 COMP_PATTERN = "n_%05d.png"
 HISTORY = "name3d"
 FPS = 60
 _COLOUR_KEYS = ("baseColour", "sideColour", "emissionColour", "rimColour", "keyColour", "glowColour")
-_DOWN = {"reason": None}  # Blender missing or not starting: skipped for the rest of the run
+_DOWN = {"reason": None}  # Blender missing, not starting or over its time: skipped for the rest of the run
 
 
 def load_config(path=None):
@@ -137,15 +143,22 @@ def sample_palette(ffmpeg, src, pieces, xd, rec, wd, cfg, run=None):
     n = max(1, int(c["sampleFrames"]))
     a, b = float(rec["start"]), min(float(rec["end"]), float(rec["start"]) + 3.0)
     px = []
+    end = time.monotonic() + SAMPLE_BUDGET
     for k in range(n):
         hit = reel_to_source(pieces, xd, a + (k + 0.5) / n * (b - a))
         if hit is None:
             continue
+        left = end - time.monotonic()
+        if left <= 1:
+            break  # over the budget: the frames read so far are the palette
         out = os.path.join(wd, f"name3d-sample-{k}.png")
         argv = [ffmpeg, "-v", "error", "-y", "-ss", f"{hit[1]:.3f}", "-i", src, "-frames:v", "1",
                 "-vf", f"scale={int(c['sampleWidth'])}:-2", out]
         try:
-            r = (run or run_tool)(argv, cwd=wd, timeout=60)
+            try:
+                r = (run or run_tool)(argv, cwd=wd, timeout=left)
+            except subprocess.TimeoutExpired:
+                break
             img = cv2.imread(out, cv2.IMREAD_COLOR) if r.returncode == 0 else None
         finally:
             try:
@@ -301,7 +314,7 @@ def blender():
     exe = t3d.settings(load_json(BEATDROP_FILE))["exe"]
     if not exe or not os.path.isfile(exe):
         return None, None
-    return exe, t3d.blender_version(exe)
+    return exe, t3d.blender_version(exe, timeout=VERSION_TIMEOUT)
 
 
 # ------------------------------------------------------------------------------------------------ compositing
@@ -458,7 +471,9 @@ def compose(wd, d, n_render, rec, p, box, cfg, seed_parts, frame):
             rgb, a = dress(*rest, op=k[2] * (1.0 - q), scale=1.0 + (float(p["exitScale"]) - 1.0) * q)
         else:
             rgb, a = dress(*rest, op=k[1])
-        cv2.imwrite(os.path.join(out, COMP_PATTERN % r), t3d.to_png_rgba(rgb, a), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+        fn = os.path.join(out, COMP_PATTERN % r)
+        if not cv2.imwrite(fn, t3d.to_png_rgba(rgb, a), [cv2.IMWRITE_PNG_COMPRESSION, 1]):
+            raise OSError(f"could not write {os.path.basename(fn)}")
         if n > 1:
             loops.append([r, n - 1])
     # the rest frame's text box lands on the 2D name's anchor (ASS alignment: 1-3 bottom, 7-9 top; 1/4/7 left,
@@ -477,9 +492,10 @@ def compose(wd, d, n_render, rec, p, box, cfg, seed_parts, frame):
 
 # ------------------------------------------------------------------------------------------------ the backend
 def apply(wd, rec, ttl, *, safe, seed_parts, frame, data_dir=None, recent=(), ffmpeg=None, src=None, pieces=None,
-          xd=0.0, keep=None, cfg=None, live=on_air, run=None, exe_version=None, log=None):
+          xd=0.0, keep=None, cfg=None, live=on_air, run=None, exe_version=None, log=None, lock_dir=None):
     """The 3D name of one reel, or the 2D one. rec: reel_title's record (gets rec["look3d"]); ttl: reel_title.prepare's
-    dict (the fallback). keep: a stored rec["look3d"] (recaption: the same look, tint and glow). -> title dict."""
+    dict (the fallback). keep: a stored rec["look3d"] (recaption: the same look, tint and glow). lock_dir: the heavy-job
+    lock's folder (None: the shared one). Never raises (D514 review H1): any error is the 2D name. -> title dict."""
     say = log or (lambda s: None)
 
     def fallback(why):
@@ -487,10 +503,20 @@ def apply(wd, rec, ttl, *, safe, seed_parts, frame, data_dir=None, recent=(), ff
         say(f"name 3D: {why}: the flat name instead")
         return ttl
 
-    if _DOWN["reason"]:
-        return fallback(_DOWN["reason"])
-    if live() is not False:
-        return fallback("on air (or the studio's state is unknown): Blender runs only off air")
+    try:
+        if _DOWN["reason"]:
+            return fallback(_DOWN["reason"])
+        if live() is not False:
+            return fallback("on air (or the studio's state is unknown): Blender runs only off air")
+        return _apply(wd, rec, safe, seed_parts, frame, data_dir, recent, ffmpeg, src, pieces, xd, keep, cfg, live,
+                      run, exe_version, say, lock_dir, fallback)
+    except Exception as e:  # noqa: BLE001 - D514 review H1: a 3D name error never stops the reel or the run
+        shutil.rmtree(os.path.join(wd, NAME3D_DIR), ignore_errors=True)
+        return fallback(f"3D name failed ({type(e).__name__}: {str(e)[-120:]})")
+
+
+def _apply(wd, rec, safe, seed_parts, frame, data_dir, recent, ffmpeg, src, pieces, xd, keep, cfg, live, run,
+           exe_version, say, lock_dir, fallback):
     t0 = time.monotonic()
     try:
         cfg = cfg or load_config()
@@ -506,7 +532,7 @@ def apply(wd, rec, ttl, *, safe, seed_parts, frame, data_dir=None, recent=(), ff
         if ffmpeg and src and pieces:
             try:
                 pal = sample_palette(ffmpeg, src, pieces, xd, rec, wd, cfg, run=run)
-            except (OSError, ClipError, ValueError) as e:
+            except Exception as e:  # noqa: BLE001 - no palette: the pick goes on without colour matching
                 pal = dict(pal, note=f"not read ({str(e)[-80:]})")
         lid, shift = pick(items, pal, seed_parts, recent, n_last, cfg)
         glow = glow_hue_for(by[lid], pal)
@@ -521,22 +547,44 @@ def apply(wd, rec, ttl, *, safe, seed_parts, frame, data_dir=None, recent=(), ff
     box = box_for(rec, cfg, safe)
     job = job_for(rec["text"], p, box, cfg)
     r = cfg["render"]
-    root = os.path.join(data_dir, CACHE_SUB) if data_dir else os.path.join(wd, "name3d-cache")
+    # D514 review: with no data folder the cache sits next to the run's reel folders (shared), not in each reel's own
+    root = os.path.join(data_dir, CACHE_SUB) if data_dir else os.path.join(os.path.dirname(os.path.abspath(wd)), CACHE_DIR)
+    entry = os.path.join(root, t3d.cache_key(job, version))
+    lock = None
+    if not (os.path.isfile(os.path.join(entry, t3d.DONE)) and t3d._frames_ok(entry, int(job["frames"]))):
+        # a new render is a heavy job: the machine-wide lock, taken without waiting; held elsewhere = the flat name.
+        # Never a deadlock: the lock never waits, and no caller holds it while reel names are drawn.
+        lock = HeavyJobLock(lock_dir, job="name 3D")
+        try:
+            lock.__enter__()
+        except ClipError as e:
+            return fallback(f"busy ({str(e)[-160:]})")
     t1 = time.monotonic()
     try:
         d, cached = t3d.render_line(exe, version, job, wd, {"threads": int(r["threads"]), "timeLimitSec": float(r["timeLimitSec"])},
                                     stop=lambda: live() is not False, run=run, script=SCRIPT, cache_root=root,
                                     env=dict(r.get("hideGpu") or {}))
+    except t3d.TimedOut as e:
+        _DOWN["reason"] = f"{e} (Blender skipped for the rest of the run)"
+        return fallback(_DOWN["reason"])
     except t3d.Fallback as e:
         return fallback(str(e))
+    except OSError as e:  # Blender cannot start, or the cache cannot be written: the same for every reel of the run
+        shutil.rmtree(entry, ignore_errors=True)
+        _DOWN["reason"] = f"Blender could not run ({type(e).__name__}: {str(e)[:160]})"
+        return fallback(_DOWN["reason"])
+    finally:
+        if lock is not None:
+            lock.__exit__(None, None, None)
     render_sec = time.monotonic() - t1
     t3d.trim_cache(None, int(r["cacheKeep"]), protect={os.path.basename(d)}, cache_root=root)
     t2 = time.monotonic()
     try:
         ov = compose(wd, d, int(job["frames"]), rec, p, box, cfg, seed_parts, frame)
-    except (OSError, ClipError, ValueError) as e:
+    except Exception as e:  # noqa: BLE001 - incl. cv2.error; the cache entry may be what is broken: gone too
         shutil.rmtree(os.path.join(wd, NAME3D_DIR), ignore_errors=True)
-        return fallback(f"compose failed ({str(e)[-100:]})")
+        shutil.rmtree(d, ignore_errors=True)
+        return fallback(f"compose failed ({type(e).__name__}: {str(e)[-100:]})")
     rec["look3d"] = {"look": lid, "shift": shift, "glowHue": glow, "font": p["font"], "palette": pal, "cached": cached,
                      "renderSec": round(render_sec, 1), "composeSec": round(time.monotonic() - t2, 1),
                      "totalSec": round(time.monotonic() - t0, 1), "box": [box["w"], box["h"]], "pngs": ov["pngs"],

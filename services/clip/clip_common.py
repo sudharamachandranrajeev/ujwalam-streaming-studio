@@ -1200,7 +1200,7 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                 except OSError:
                     pass
             r = run_tool(argv2, cwd=cwd, timeout=timeout, watch=watch, stall_sec=stall_sec, poll_sec=poll_sec,
-                         setup_sec=setup_sec, stop=stop, pacing=dict(pacing, speed=slower, retried=True))
+                         setup_sec=setup_sec, stop=stop, pacing=dict(pacing, speed=slower, retried=True), env=env)
             if r.returncode != MEMORY_RC:
                 return r
             err, msg = r.stderr, ""

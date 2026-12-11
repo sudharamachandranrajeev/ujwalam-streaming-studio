@@ -2032,10 +2032,47 @@ def _title(wd, pieces, xd, frame, ex, pk=None, ffmpeg=None, src=None, seed=()):
         return None, None
     lk = ex.get("look")
     if pk is not None and lk and lk["look"]["name"].get("looks3d", True) is not False:
-        ttl = rn3.apply(wd, rec, ttl, safe=ex["safe"], seed_parts=(*seed, pk.get("seed")), frame=frame,
-                        data_dir=lk.get("dataDir"), recent=(lk.get("history") or {}).get(rn3.HISTORY) or [],
-                        ffmpeg=ffmpeg, src=src, pieces=pieces, xd=xd, log=print)
+        try:  # D514 review H1: apply never raises; this guard keeps it so for every later reel of the run
+            ttl = rn3.apply(wd, rec, ttl, safe=ex["safe"], seed_parts=(*seed, pk.get("seed")), frame=frame,
+                            data_dir=lk.get("dataDir"), recent=(lk.get("history") or {}).get(rn3.HISTORY) or [],
+                            ffmpeg=ffmpeg, src=src, pieces=pieces, xd=xd, log=print)
+        except Exception as e:  # noqa: BLE001 - the 2D name, and the record says why
+            rec["look3d"] = {"fallback": f"3D name failed ({type(e).__name__}: {str(e)[-120:]})"}
+            eprint(f"title: {rec['look3d']['fallback']}; the flat name instead")
     return ttl, rec
+
+
+def _recaption_name3d(wd, rec, ttl, row, rid, safe, frame, data_dir, live=on_air):
+    """D514: a recaption keeps the reel's 3D look, tint and glow (from the cache) -> the title dict (3D, or ttl, the
+    2D name). Review fixes: the "3D name looks" switch is obeyed; the seed is the first render's (reel id, look seed),
+    so the glitch slices stay; after a fallback row["title"]["look3d"] keeps the stored look with the reason, so the
+    next recaption can still draw it. A reel with no stored 3D look keeps its 2D name."""
+    kept = row["title"].get("look3d") if isinstance(row["title"].get("look3d"), dict) else None
+    if not kept or not kept.get("look"):
+        return ttl
+    out, why = ttl, None
+    if _looks3d_on(data_dir):
+        try:
+            out = rn3.apply(wd, rec, ttl, safe=safe, frame=frame, data_dir=data_dir, keep=kept, live=live,
+                            seed_parts=(rid, (row.get("look") or {}).get("seed")), log=print)
+        except Exception as e:  # noqa: BLE001 - the 2D name
+            out, rec["look3d"] = ttl, {"fallback": f"3D name failed ({type(e).__name__})"}
+        got = rec.get("look3d") or {}
+        why = None if got.get("look") else (got.get("fallback") or "3D name not made")
+    else:
+        why = "3D name looks are switched off"
+        print(f"name 3D: {why}: the flat name instead")
+    row["title"] = dict(row["title"], look3d=rec["look3d"] if why is None else dict(kept, fallback=why))
+    return out
+
+
+def _looks3d_on(data_dir):
+    """Settings > Clips > Clip look > "3D name looks" now (the clip look on and its name part's switch not off)."""
+    try:
+        lcfg = look.load_config()
+        return bool(look.on(data_dir)) and look.effective(data_dir, lcfg)["name"].get("looks3d", True) is not False
+    except Exception:  # noqa: BLE001 - settings not readable: the flat name
+        return False
 
 
 def _look_library(data_dir, look_now):
@@ -2679,11 +2716,7 @@ def cmd_recaption(a):
             cfg_t = rti.load_config()
             rec = rti.restyle(dict(row["title"]), cfg_t, rdoc["frame"], safe)
             ttl = rti.prepare(wd, rec, cfg_t)
-            kept3d = row["title"].get("look3d") if isinstance(row["title"].get("look3d"), dict) else None
-            if kept3d and kept3d.get("look"):  # D514: the reel keeps its 3D look, tint and glow (from the cache)
-                ttl = rn3.apply(wd, rec, ttl, safe=safe, seed_parts=(a.id,), frame=rdoc["frame"], data_dir=data_dir,
-                                keep=kept3d, log=print)
-                row["title"] = dict(row["title"], look3d=rec.get("look3d"))
+            ttl = _recaption_name3d(wd, rec, ttl, row, a.id, safe, rdoc["frame"], data_dir)
         except (OSError, ClipError, KeyError, TypeError, ValueError) as e:
             eprint(f"recaption {a.id}: the name is not kept ({str(e)[-100:]})")
     mus = None
