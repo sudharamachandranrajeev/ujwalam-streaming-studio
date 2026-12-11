@@ -244,6 +244,18 @@
   </div>
 </div>
 
+<!-- D520: Start stream opens this list first (the same switches as the studio); nothing starts before its Go live. -->
+<div id="golive" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="golive-title">
+  <div class="modal-card">
+    <h3 id="golive-title">Go live</h3>
+    <p id="golive-text" class="muted" role="status">Switch on where this stream goes. The studio uses the same switches.</p>
+    <ul id="golive-list" class="list" aria-label="Platforms"></ul>
+    <div class="row">
+      <button id="golive-cancel" class="btn" type="button">Cancel</button>
+      <button id="golive-go" class="btn btn-live" type="button">Go live</button>
+    </div>
+  </div>
+</div>
 <div id="feedback" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="feedback-title">
   <div class="modal-card wide">
     <h3 id="feedback-title">Stream feedback</h3>

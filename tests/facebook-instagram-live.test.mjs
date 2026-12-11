@@ -111,7 +111,7 @@ describe('plan: the facebook sink on the H canvas', () => {
     const defs = loadDefinitions();
     for (const id of ['facebook-live', 'instagram-live']) assert.equal(defs.find((x) => x.id === id), undefined, id);
     const ids = readOptions().platforms.map((p) => p.id);
-    assert.deepEqual(ids, ['youtube', 'twitch', 'kick', 'facebook', 'instagram']);
+    assert.deepEqual(ids, ['youtube', 'twitch', 'kick', 'facebook', 'instagram', 'custom']); // custom RTMP/RTMPS: D520
   });
 });
 
@@ -284,6 +284,27 @@ describe('Facebook and Instagram outputs: start hooks and the editor routes', ()
     liveState = 'idle';
     await ex.streamEnded();
     assert.deepEqual([server.peek(), key.peek()], [null, null], 'one-time key deleted at stream end');
+  });
+
+  // D520 review MED-2: a stopped or failed Instagram output takes a new key while the rest is live (its join card). The
+  // host reads the key from Credential Manager by keyRef at every connect (outputs.cpp OBS_SERVICE_CONNECT_INFO_STREAM_KEY),
+  // so the rejoin uses what is stored now: the store holds the new key, not the old one.
+  test('Instagram paste while the stream is live: refused while its sink runs, accepted when stopped or failed; the new key replaces the old', async () => {
+    const d = mk();
+    const server = memStore(); const key = memStore(); let liveState = 'live';
+    const ex = createLiveExtras({ dataDir: d, facebookOn: () => false, instagramOn: () => true, igServerStore: server, igKeyStore: key, browserOpen: async () => {}, outputLive: async () => liveState });
+    const paste = (k) => ({ text: `rtmps://edge.test.example:443/rtmp/ ${k}` });
+    let [r, json] = res();
+    await ex.handle('POST', '/ui/api/golive/instagram/paste', paste('17000000000000001'), null, json);
+    assert.equal(r.status, 409, 'running: refused');
+    for (const st of ['stopped', 'failed']) {
+      liveState = st;
+      [r, json] = res();
+      const k = st === 'stopped' ? '17000000000000002' : '17000000000000003';
+      await ex.handle('POST', '/ui/api/golive/instagram/paste', paste(k), null, json);
+      assert.equal(r.status, 200, st);
+      assert.equal(key.peek(), k, `${st}: the stored key is the new one`);
+    }
   });
 
   test('beforeStart: Instagram without a paste or a failing Facebook is skipped, never blocks; Facebook ticked makes the video, a failed start ends it', async () => {

@@ -45,6 +45,7 @@ UPanel {
     Connections {
         target: panel.store
         function onFlagsRead() { panel.refresh() }
+        function onPlatformsChanged() { panel.refresh() } // D520: switched in the Go live window or Settings
     }
 
     // ---- reading ----
@@ -140,6 +141,7 @@ UPanel {
             }
             else if (/fail|error/.test(st)) { chip = "Problem"; token = "danger"; bad = true; reason = "This one stopped with an error. Switch it off and on again." }
             else if (key.present === false) { chip = "Add the key"; token = "accent"; reason = "No stream key for " + sizeWord(sz.keySize) + " yet. Click Add the key." }
+            else if (isLive && st !== "") { reason = "Not on air. Switch it on to add it to this stream; the others keep going." }
             else if (isLive) { reason = "Not part of this stream. It can be added at the next Go live." }
             else if (o.enabled === true) { chip = "Ready"; reason = "Go live will start this one." }
             else reason = "Left out when you press Go live.";
@@ -165,17 +167,18 @@ UPanel {
 
     // ---- switching ----
     function shown(c) { return pending[c.id] !== undefined ? pending[c.id].on : c.on }
+    // D520: the one write path is store.setPlatformOn (also used by the Go live window and Settings > Stream). Live + on
+    // opens the join card first, so the switch is not held on here; it turns on when the platform joins.
     function toggle(id, on) {
+        if (live && on) { store.setPlatformOn(id, true); return }
         const p = Object.assign({}, pending);
         p[id] = { on: on, settled: -1 };
         pending = p;
-        Api.post("ui/api/outputs/toggle", { id: id, on: on }, (ok, b, err) => {
-            if (!ok) store.say("Output not switched: " + (b && b.detail ? b.detail : err));
-            else if (b.verdict === "confirm") store.confirmNeeded(b.pending);
+        store.setPlatformOn(id, on, () => {
             const q = Object.assign({}, pending);
             if (q[id]) q[id] = { on: on, settled: seq };
             pending = q;
-            refresh(); // the next read decides what the switch shows (a refused or unconfirmed switch goes back once)
+            refresh(); // the next read decides what the switch shows (a refused switch goes back once)
         });
     }
     function addKey(id) { store.connectionsWanted(id); return true }
@@ -192,11 +195,12 @@ UPanel {
                      busy: pending[it.oid] !== undefined, keyMissing: c.keyMissing, flips: flips[it.oid] || [] });
         }
         return { shown: visible, rows: r, live: live, virtualCamera: vcSwitch.enabled, summary: summaryLine, cols: cols, width: width, cardW: cardW,
-                 title: panel.title };
+                 title: panel.title, addMenu: addMenu.opened, addable: addable.map(c => c.id) };
     }
     function probeAction(a) {
         if (!visible) return false;
         if (a === "outputs-add") { addBtn.clicked(); return true }
+        if (a.startsWith("outputs-addpick:")) { const id = a.slice(16); return panel.addable.some(c => c.id === id) && addPlatform(id) }
         const p = a.split(":");
         if (p[0] === "outputs-width" && p.length === 2) { panel.width = parseInt(p[1], 10); return true }
         if (p[0] === "outputs-key" && p.length === 2) { const c = cardById[p[1]]; return !!c && c.keyMissing && addKey(p[1]) }
@@ -213,12 +217,49 @@ UPanel {
         return false;
     }
 
+    // D520: live, the + is "Add platform": a short list of the platforms not on air; picking one opens its join card
+    // (it joins without stopping or restarting the others). Off air it opens Settings > Stream as before.
+    readonly property var addable: outputs.map(o => cardById[o.id]).filter(c => !!c && !c.on && c.canSwitch)
+    function addPlatform(id) { addMenu.close(); store.setPlatformOn(id, true); return true }
     tools: UIconButton {
         id: addBtn
         objectName: "outputsAdd"
         iconName: "plus"
-        tip: "Add a destination (Settings > Stream)"
-        onClicked: panel.store.settingsWanted("Stream")
+        tip: panel.live ? "Add platform: join a platform to this stream" : "Add a destination (Settings > Stream)"
+        onClicked: panel.live ? addMenu.open() : panel.store.settingsWanted("Stream")
+    }
+    Popup {
+        id: addMenu
+        objectName: "outputsAddMenu"
+        parent: addBtn
+        y: addBtn.height + 4
+        x: addBtn.width - width
+        width: 300
+        padding: Theme.sp.m
+        background: Rectangle { color: Theme.c.panel; radius: Theme.radiusMedium; border.width: 1; border.color: Theme.c.border }
+        contentItem: Column {
+            spacing: Theme.sp.s
+            Text {
+                width: parent.width
+                text: panel.addable.length ? "Add platform to this stream" : "Every platform that can join is already on air."
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.body
+                font.weight: Font.DemiBold
+            }
+            Repeater {
+                model: panel.addable
+                delegate: UButton {
+                    required property var modelData
+                    objectName: "outputsAddPick:" + modelData.id
+                    width: parent.width
+                    text: modelData.title
+                    onClicked: panel.addPlatform(modelData.id)
+                }
+            }
+        }
     }
 
     Column {

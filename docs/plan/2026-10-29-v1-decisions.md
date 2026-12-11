@@ -5466,3 +5466,53 @@ User decisions in chat, 2026-12-08.
   - BRB is never delayed by the minimum dwell after a rotation switch. A fixed timer edited live starts its count over.
   - User settings in `<data>/auto-scenes.json`: `rotation { minSec, maxSec }` and per project `rotation { scenes,
     timers, actions, motion }`; POST /ui/api/auto-scenes/rotation; the machine gets them on every tick (live).
+
+
+## D520 Go live: one window, platform choice, Add platform while live, custom servers (user 2026-12-11)
+
+- **Bug (live stream 2026-12-11):** Go live started the stream at once, with no window, when YouTube was switched off,
+  signed out or its options could not be read (`Store.qml` `toggleStream` called `stream.start` directly). Fixed: Go
+  live always opens the Go live window; nothing starts before that window's own Go live button. When the YouTube
+  options cannot be read, the window still opens, the YouTube part is greyed with the reason in plain words, and the
+  other platforms stay usable. Other `stream.start` callers: the command palette, the on-air bar and the YouTube
+  button go through the same window. Paths that stay direct, and why: stream recovery and the launcher restart (they
+  bring back a stream that was already on air), the Twitch bandwidth test (its own click, its own test sink), the live
+  join of one sink (`outputs/toggle`). The web control page's Start opens its own Go live list (review fix below).
+- **User's answers (2026-12-11):** (1) the window starts ticked like the last stream; (2) platforms can be added in the
+  window before the start and while live ("Add platform"; joins without stopping the others; removing one live stops
+  only that one); custom RTMP/RTMPS servers (name, server address, key; key in Windows Credential Manager only, never
+  in a file or log); (3) per platform: title (one shared title, override per platform), quality (size, fps and bitrate
+  inside `data/platforms` limits) and game/category where the platform allows it; where not, greyed with a plain
+  reason (Kick: "Set on Kick's website"; Streamer.bot never writes); Facebook and Instagram keep their output cards;
+  Instagram asks for a fresh key in the window for every stream; (4) the window switch, the side panel switch and the
+  Settings switch are one state, both ways, also live.
+- **Toggle rules (user's answers through the coordinator, 2026-12-11):** live off = that platform stops at once, the
+  others go on, one click, no confirm and no undo delay. Live on = a small card opens first with title, quality and
+  category filled from the last use; it joins on "Go live on this one"; closing the card leaves it off. Off air = the
+  same switch; the next Go live window opens with exactly those ticks; after a stream ends the switches stay as that
+  stream's set. Settings > Stream shows the same switch ("Go live here"); Settings holds the connection. A platform
+  with no connection shows the switch greyed with the reason and "Add the key" / "Connect".
+- **One owner:** `outputs[].enabled` in `stream-setup.json` (off air) and the host's sink state (live), changed only by
+  `POST /ui/api/outputs/toggle`. Settings Save never changes `enabled` of a saved output while the outputs panel flag
+  is on. QML: `Store.platformRows`, `Store.setPlatformOn`, signal `platformsChanged`; rules for the link live in
+  `setPlatformOn` only.
+- **Quality:** through the encoder pool. Identical qualities share one rung (`validate.mjs` dedupe); a distinct quality
+  adds one. The NVENC count is never hardcoded: the host probes at start and refuses as before. When the room is
+  known, the window says in words how many fit and offers the nearest quality another platform already sends (feeding
+  the host's refusal back into the window is not wired yet). Quality changes off air only;
+  live, a joining platform uses its saved quality (changes apply from the next Go live).
+- **Twitch title and category:** greyed. Ujwalam's Twitch connection is read-only (followers). Setting them needs the
+  Twitch scope `channel:manage:broadcast` (Modify Channel Information). That needs a new Twitch sign-in, which this
+  branch does not add. The user decides later.
+- **Limits (UNVERIFIED on a real stream):** a custom server added while live joins from the next Go live (the host plan
+  is fixed at start); YouTube category only in "Set up a new stream" mode; Instagram key paste through the existing
+  Instagram route. Ships ON (requested feature). Evidence: `docs/evidence/2026-12-11-golive-platforms.md`.
+- **Review fixes (independent review, 2026-12-11):** a custom server added while live is saved switched off (a saved
+  setup is applied live, D387; it joins only through the join card or `outputs/toggle`). The custom, quality and details
+  writes run one at a time and read the setup inside the lock (two parallel adds get two ids; neither deletes the
+  other's Credential Manager entries). The quality route takes only `id`, `output` and an integer `bitrateKbps`. A
+  server address path allows plain URL characters only. No probe action carries a stream key. A second "Go live on
+  this one" click while a join is on its way is ignored. A stopped or failed Instagram output takes a new key while the
+  rest is live; the host reads the key by `keyRef` at every connect (`outputs.cpp`, stream-key connect info), so the
+  rejoin uses the new key. The web control page's Start stream now opens a Go live list with the same switches and a
+  Go live button (no per-platform details there); Stop stays one click.

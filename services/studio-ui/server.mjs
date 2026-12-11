@@ -116,6 +116,7 @@ import { connectTargets, missingSizeKeys, readSetup, youtubeLatencyOf, LATENCY_L
 import { integrationsInEffect } from './integrations.mjs';
 import { isHostError } from './backends.mjs';
 import { createLiveExtras } from './live-extras-routes.mjs';
+import { createGoLivePlatforms, readDetails as readGlDetails, titleFor as glTitleFor } from './golive-platforms.mjs';
 import { ELEMENTS_FLAG } from '../elements/index.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
@@ -723,7 +724,10 @@ export function createStudioServer(opts) {
     outputLive: (id) => outputLive(id),
     // Title and description of the Facebook live video: the YouTube Go live choice's fields when there are any.
     templateText: () => {
+      // D520: Facebook's own title from the Go live window (or the shared title) first.
+      const own = glTitleFor(readGlDetails(opts.dataDir), 'facebook');
       const c = Object.values(readYtChoices(opts.dataDir) ?? {}).find((x) => x && (x.fields?.title || x.title));
+      if (own) return { title: own, description: c ? (c.fields?.description ?? c.description) : undefined };
       return c ? { title: c.fields?.title ?? c.title, description: c.fields?.description ?? c.description } : {};
     },
   }) : null;
@@ -2072,6 +2076,14 @@ export function createStudioServer(opts) {
     },
   });
 
+  // D520: the Go live window's platform rows (titles, categories, quality per platform, custom RTMP servers). The on/off
+  // state is not here: it stays the stream setup's nabled (offline) / the host's sink state (live), written only by
+  // POST /ui/api/outputs/toggle. opts.goLivePlatforms: test seams (storeFor).
+  const goLivePlatforms = createGoLivePlatforms({
+    dataDir: opts.dataDir, host, json, log, saveSetup: (s) => settingsRoutes.saveSetup(s),
+    extrasView: async () => { if (!liveExtras) return null; let v = null; await liveExtras.handle('GET', '/ui/api/golive/extras', {}, null, (_r, _c, b) => { v = b; }); return v; },
+    storeFor: opts.goLivePlatforms?.storeFor ?? opts.connect?.storeFor ?? ((ref) => createCredentialStore(ref)),
+  });
   // D486: stream presets (Settings > Stream > Preset) and their checks. opts.presetChecks = { deps, loopback } are test
   // seams; the real checks read key presence only, contact the ingest servers (no key, no video) and ask YouTube read-only.
   const streamPresets = createStreamPresetRoutes({
@@ -2422,6 +2434,7 @@ export function createStudioServer(opts) {
       try { const st = await youtubeAuth().status(); return json(res, 200, { signedIn: st.signedIn === true, hasClient: st.hasClient === true }); } catch { return json(res, 502, { error: 'youtube-status-failed' }); }
     }
     if (req.method === 'GET' && await settingsRoutes.handle('GET', route, null, res)) return undefined; // D327 pages
+    if (req.method === 'GET' && await goLivePlatforms.handle('GET', route, null, res)) return undefined; // D520 Go live platforms
     if (req.method === 'GET' && await streamPresets.handle('GET', route, null, res)) return undefined; // D486 stream presets
     if (req.method === 'GET' && await sceneBuilderRoutes.handle('GET', route, null, res)) return undefined; // Q4 G
     if (req.method === 'GET' && await audioRoutes.handle('GET', route, null, res)) return undefined; // D393 mixer Add audio
@@ -2450,6 +2463,7 @@ export function createStudioServer(opts) {
     const body = await readBody(req, res);
     if (body === null) return undefined;
     if (await settingsRoutes.handle('POST', route, body, res)) return undefined;
+    if (await goLivePlatforms.handle('POST', route, body, res)) return undefined; // D520
     if (await streamPresets.handle('POST', route, body, res)) return undefined; // D486
     if (await sceneBuilderRoutes.handle('POST', route, body, res)) return undefined;
     if (await audioRoutes.handle('POST', route, body, res)) return undefined;

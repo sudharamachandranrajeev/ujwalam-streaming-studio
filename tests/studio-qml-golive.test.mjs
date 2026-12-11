@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Go live chooser in the QML studio (D389, track B). Checks: Go live opens the chooser only with a YouTube output
-// switched on and YouTube signed in (no YouTube output, not signed in, or an options read that fails: straight to
-// stream.start as before); the last choice is pre-selected; each of the four modes posts its own body to
+// The Go live chooser in the QML studio (D389, track B; D520). Checks: Go live always opens the window (no YouTube output,
+// not signed in, or an options read that fails: the YouTube part is greyed with its reason; nothing starts before the
+// window's own Go live); the platform switches are the shared switch; the last choice is pre-selected; each of the four modes posts its own body to
 // golive/prepare and only then hands over to stream.start; a size without a stored key is greyed with "Add the key"
 // (which opens Settings > Connections on that output); Cancel sends nothing; "Help me write it" fills the boxes and says
 // where the words came from; a refused prepare says why and starts nothing; with Settings > Stream off no size is sent.
@@ -130,6 +130,8 @@ describe('QML studio Go live chooser (headless probe)', { skip }, () => {
       assert.ok(m, `no probe line: ${r.out} ${r.err}`);
       assert.doesNotMatch(r.err, /\.qml:\d+.*(Error|TypeError|ReferenceError|Unable to assign|binding loop)/i, 'no QML errors');
       const p = JSON.parse(m[1]);
+      assert.ok(p.state, `no probe state`);
+      assert.ok(p.state.goLive, `go live probe: ${p.state.goLiveError}`);
       return { p, s: p.state, g: p.state.goLive, seen };
     } finally { await new Promise((r) => proxy.close(r)); await srv.close(); }
   }
@@ -157,21 +159,34 @@ describe('QML studio Go live chooser (headless probe)', { skip }, () => {
     assert.equal(r.g.problem, '');
   });
 
-  test('no chooser without a YouTube output on, when not signed in, or when the options cannot be read: straight to stream.start', async () => {
+  // D520 (live-stream bug 2026-12-11): Go live started the stream at once, with no window, when YouTube was off, signed
+  // out or the options read failed. Go live now always opens the window; nothing starts before its own Go live button.
+  test('Go live always opens the window (no YouTube output on, signed out, options read fails); nothing starts before its Go live', async () => {
     const off = withOutputs({ outputs: baseOptions().outputs.map((o) => ({ ...o, on: false })) });
     const a = await probe({ options: off, actions: ['yt-golive', ...W] });
-    assert.equal(a.g.open, false, 'no YouTube output on');
-    assert.equal(starts(a).length, 1);
-    assert.equal(starts(a)[0].body.method, 'stream.start');
+    assert.equal(a.g.open, true, 'no YouTube output on');
+    assert.equal(starts(a).length, 0);
     const b = await probe({ options: withOutputs({ signedIn: false }), actions: ['yt-golive', ...W] });
-    assert.equal(b.g.open, false, 'not signed in');
-    assert.equal(starts(b).length, 1);
+    assert.equal(b.g.open, true, 'not signed in');
+    assert.equal(b.g.ytUsable, false);
+    assert.notEqual(b.g.ytReason, '');
+    assert.equal(starts(b).length, 0);
     const c = await probe({ options: null, actions: ['yt-golive', ...W] });
-    assert.equal(c.g.open, false, 'the route is not there');
-    assert.equal(starts(c).length, 1);
+    assert.equal(c.g.open, true, 'the options read failed');
+    assert.equal(c.g.ytUsable, false);
+    assert.notEqual(c.g.ytReason, '', 'the YouTube part says why it is greyed');
+    assert.ok(c.g.platforms.length > 0, 'the other platforms stay usable');
+    assert.equal(starts(c).length, 0);
     assert.equal(reqs(c, /prepare$/).length, 0);
   });
 
+  test('a platform switch in the window is the shared switch: it posts outputs/toggle and the rows follow', async () => {
+    const r = await probe({ actions: ['yt-golive', ...W, 'gl-on:kick:off', ...W] });
+    const k = r.g.platforms.find((x) => x.id === 'kick');
+    assert.ok(k, JSON.stringify(r.g.platforms));
+    assert.equal(k.on, false, 'the switch reads back the saved state');
+    assert.equal(starts(r).length, 0, 'a switch off air never starts anything');
+  });
   test('the last choice is pre-selected: its mode, its sizes, its event', async () => {
     const choice = { mode: 'existing', outputs: { 'youtube-h': { size: '1080p', broadcastId: 'ev-2' }, 'youtube-v': { size: '1440p', broadcastId: 'ev-1' } } };
     const r = await probe({ options: withOutputs({ choice }), actions: ['yt-golive', ...W] });
@@ -302,10 +317,9 @@ describe('QML studio Go live chooser (headless probe)', { skip }, () => {
     assert.doesNotMatch(r.g.summary, / in (1080p|1440p|4K)/);
   });
 
+  // D520: the shared switch (stream-setup enabled) decides; YouTube portrait is switched off in the window itself.
   test('only the outputs switched on are in the chooser: one YouTube output on', async () => {
-    const o = baseOptions();
-    o.outputs[1].on = false;
-    const r = await probe({ options: o, actions: ['yt-golive', ...W, 'click:glGo', ...W, ...W] });
+    const r = await probe({ actions: ['yt-golive', ...W, 'gl-on:youtube-v:off', ...W, 'click:glGo', ...W, ...W] });
     assert.deepEqual(r.g.active, ['youtube-h']);
     assert.deepEqual(reqs(r, /prepare$/).map((x) => x.body), [{ mode: 'last', outputs: { 'youtube-h': { size: '1440p', edit: {} } } }]);
   });

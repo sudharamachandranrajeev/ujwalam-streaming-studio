@@ -179,6 +179,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/SocialsPage.qml
 		qml/ClipLibrary.qml
 		qml/GoLiveDialog.qml
+		qml/JoinPlatformCard.qml
 		qml/EditOps.qml
 		qml/UMenu.qml
 		qml/UMenuItem.qml
