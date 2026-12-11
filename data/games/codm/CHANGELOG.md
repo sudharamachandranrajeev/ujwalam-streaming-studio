@@ -2,6 +2,15 @@
 
 The pack version is `version` in `detectors.json`. It covers every file in this folder (`game.json`, `detectors.json`, `events.json`, `screens.json`, `capture-plan.json`, `match-reels.json`). Validate with `npm run validate:games`.
 
+## 0.10.0 — 2026-12-10 (no medal kills, mode-gated detectors, BR HUD kills, D513)
+
+Evidence: `docs/evidence/2026-12-10-reel-content-fixes.md`. User approval 2026-12-10: "ok".
+
+- Detectors signal only on frames of their own `modes` (`services/clip/detector_pass.py`): a hit read on a frame of another mode keeps its row with `signal` false and `wrong_mode` in `why`; a frame of unknown mode keeps the old behaviour. On two real runs this removes 8 of 10 M3 "Nuclear" signals each (all read on BR frames).
+- M3 gains `textMatch` "whole" (schema `detector-pack.schema.json`): the medal name must be the whole OCR box (a trailing "+N" score is allowed), never part of a longer text. "Nuclear Plant" (a BR map place name) joins M3 `ignoreTexts`.
+- `game_pack.load_pack` now also loads `live-events.json`, so the clipper counts the H1 own-kills counter with the same rules as the live path (`match_gate.count_step`). This changes the detector-pass checkpoint key: runs are detected again on the next pass.
+- Clipper (code, `data/clip/montage.json` 0.3.0): a medal alone is never a kill or a montage piece; a BR match's own kills include each H1 counter rise; a won reel needs at least 2 own kills and its end-screen footage is a short outro (at most 4 s).
+
 ## live-events 0.3.0 — 2026-12-10 (round end is not match end)
 
 - `live-events.json` 0.3.0: the `win` and `loss` live events take only W1 hits of banner kind `match` (new source field `banners`, schema and `services/clip/live_events.py`); a hit without a kind never sends them. User 2026-12-10: Search and Destroy round wins and match wins are separate; a ranked match is won by the first team to 5 rounds. Live check 2026-12-10 19:00-19:24 (learning-store evidence, read only): every SnD round banner (W1 kind `round`, subtitle BOMB DEFUSED / SQUAD ELIMINATED) sent the match-end FX; the one match-end banner (19:18:33) carried kind `match`. Detector unchanged, still unverified. Test: `tests/py/test_live_events.py` (27/27).

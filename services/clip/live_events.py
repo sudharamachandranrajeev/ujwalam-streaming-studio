@@ -42,6 +42,7 @@ import threading
 import time
 
 import clip_common as cc
+import match_gate as mg
 
 EVENT_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 DETECTOR_ID = re.compile(r"^[A-Z][A-Z0-9]{0,7}$")
@@ -108,7 +109,7 @@ class LiveEvents:
         self.rules = [(ev["id"], s) for ev in doc["events"] if ev["enabled"] for s in ev["sources"]]
         self.own = {s["detector"]: ev for ev, s in self.rules if s.get("ownKill")}
         # D510 count sources: [(event, source, state)]
-        self.counts = [(ev, s, {"own": None, "dead": None, "cand": None, "n": 0}) for ev, s in self.rules if s.get("count")]
+        self.counts = [(ev, s, mg.count_state()) for ev, s in self.rules if s.get("count")]
         self.seen = {}       # (event, detector, label) -> last t it was on screen
         self.last_sent = {}  # event -> (t, detector) of the last one sent
         self.kills_at = 0    # how many own kills of the scanner's counter were turned into events
@@ -129,54 +130,14 @@ class LiveEvents:
             e["count"] = count
         return e
 
-    @staticmethod
-    def _row_matches(rows, conds):
-        """True when a row of one of conds ({detector, labels?}) is on this frame and signals, or its only reason not
-        to is its negative role (a death detector)."""
-        for c in conds:
-            for r in rows:
-                if r.get("detector") != c["detector"] or (c.get("labels") and r.get("label") not in c["labels"]):
-                    continue
-                if r.get("signal") is True or set(r.get("why") or []) <= {"negative_role"}:
-                    return True
-        return False
+    _row_matches = staticmethod(mg.count_rows_match)
 
     def _count_step(self, name, s, st, t, rows, readings, mode, at_ms):
-        """One frame of a count source (see the module text). Returns an event or None."""
-        if self._row_matches(rows, s.get("deadWhen", [])):
-            st["dead"] = t
-        if any(d.get("detector") in readings for d in s.get("resetWhen", [])):
-            st.update(own=0, dead=None, cand=None, n=0)  # end screen: the next match counts from 0
-        if st["dead"] is not None and t - st["dead"] > float(s.get("deadMaxSec", 150)):
-            st["dead"] = None
-        v = (readings.get(s["detector"]) or {}).get(s["count"])
-        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+        """One frame of a count source (see the module text; the rules live in match_gate.count_step, shared with
+        the post-stream own-kill times of BR matches). Returns an event or None."""
+        v = mg.count_step(s, st, t, rows, readings)
+        if v is None:
             return None
-        need = max(1, int(s.get("confirmFrames", 2)))
-        if st["cand"] == v:
-            st["n"] += 1
-        else:
-            st["cand"], st["n"] = v, 1
-        own = st["own"]
-        if st["dead"] is not None:
-            if own and v == own and st["n"] >= need:
-                st["dead"] = None  # back in the match (redeploy): the HUD shows the user's own counter again
-            return None
-        if own is None:  # first reading of this session: the baseline, no event
-            if st["n"] >= need:
-                st["own"] = v
-            return None
-        if v == own:
-            return None
-        if v == 0:
-            if st["n"] >= need:
-                st["own"] = 0  # a new match (lobby, plane): no event; the next rise carries the new count
-            return None
-        if v < own or v - own > int(s.get("maxJump", 3)):
-            return None  # a teammate's counter, an OCR misread: never the user's
-        if v - own > 1 and st["n"] < need:
-            return None
-        st["own"] = v
         return self._event(name, s["detector"], None, mode, at_ms, count=v)
 
     def step(self, t, rows, kill_feeds=(), at_ms=None, readings=None, mode=None):

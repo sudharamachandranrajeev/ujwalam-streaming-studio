@@ -2323,7 +2323,7 @@ def cmd_montage(a):
     encoder = rnd.pick_encoder(a.encoder)
     out = os.path.join(a.out, "montage")
     os.makedirs(out, exist_ok=True)
-    gs, _ = mont.groups(mont.drop_end_screens(hits, matches), ranking, cfg, mont._bounds(matches))
+    gs, _ = mont.groups(mont.drop_end_screens(hits, matches), ranking, cfg, mont._bounds(matches), mont.hud_kills(matches))
     sk = sum(len(g["kills"]) for g in gs if g["streak"])
     nk = sum(len(g["kills"]) for g in gs)
     print(f"montage: {nk} own kill(s): {sk} in {sum(1 for g in gs if g['streak'])} streak(s), {nk - sk} single; "
@@ -2810,6 +2810,23 @@ def cmd_run(a):
     return rc
 
 
+def _beatdrop_own_kills(a):
+    """Fix C (2026-12-10): the recording's verified own kills for BeatDrop (beatdrop.own_kills_from_matches over the
+    matches of match_gate.segment: own kill-feed lines and the BR HUD counter rises) -> (kills, None), or ([], plain
+    reason) when they cannot be read (no detector pass on this recording, or an unreadable one)."""
+    import beatdrop as bd  # noqa: PLC0415
+    import detector_pass as dp  # noqa: PLC0415
+    try:
+        hits_path = _own_hits(a)
+        if not hits_path:
+            return [], "your kills could not be read (no detector pass on this recording)"
+        duration = float(load_json(os.path.join(a.out, dp.SUMMARY)).get("duration") or 0.0)
+        matches = mg.segment(mg.read_hits(hits_path), _match_stats(a), duration, mg.stats_config(_gate_pack(a) or {}))
+        return bd.own_kills_from_matches(matches, load_config("montage", getattr(a, "montage_config", None))), None
+    except (ClipError, OSError, ValueError, KeyError, TypeError) as e:
+        return [], f"your kills could not be read ({str(e)[:120]})"
+
+
 def cmd_beatdrop(a):
     """BD3/BD4 (D415): one BeatDrop montage of --recording (H canvas) from its BD1 moments (--moments, default
     DIR/moments.json) and a song (Settings > Clips > Montage music: the NCS library pick; else, D476, the Settings > Clips music folder or the
@@ -2836,6 +2853,10 @@ def cmd_beatdrop(a):
     if not os.path.isfile(mpath):
         raise ClipError("no moments: run the moment finder (moments.py) on this recording first (or give --moments)")
     mdoc = load_json(mpath)
+    # fix C (2026-12-10): pieces only around verified own kills; fewer than ownKills.minKills: no BeatDrop (make())
+    own, own_why = _beatdrop_own_kills(a)
+    mdoc = dict(mdoc, ownKills=own, **({"ownKillsWhy": own_why} if own_why else {}))
+    eprint(f"beatdrop B1: {len(own)} verified own kill(s) in this recording" + (f" ({own_why})" if own_why else ""))
     try:
         info = media_info(ffprobe, a.recording)
     except bd.NotStarted as e:  # nothing written or swept: the previous record and video stay; runs again later
@@ -2922,6 +2943,8 @@ def cmd_beatdrop(a):
                # and each smoothing pass over the rendered file's failing windows (beatdrop.smooth_rendered)
                "flashSmooth": {"h": res.get("flashSmooth") or [], "v": (res.get("v") or {}).get("flashSmooth") or []},
                "realism": res.get("realism"),  # D459: the realism look (or why none)
+               # fix D (2026-12-10): the clean picture's black bars cropped and scaled away (box, crop) or None
+               "hFill": res.get("hFill"),
                "errors": [] if res["file"] else [{"layout": "beatdrop-h", "error": (res["reason"] or "")[:300],
                                                   "stderr": (res["stderr"] or "")[-300:]}],
                "fileStamp": _file_stamp(done) if res["file"] else None,
@@ -2961,14 +2984,17 @@ def cmd_beatdrop(a):
                   seed_parts=(os.path.basename(a.recording), "beatdrop"), audio_tracks=1 if info["has_audio"] else 0,
                   max_sec=a.max_sec, render_json=render_path, write_render=write_render, profile=a.profile,
                   vertical=vertical, retake=retake, cfg=cfg if bview is not None else None,
-                  render_src=hsrc if hsource["h"] == "clean" else None, src_offset=hsource.get("offsetSec") or 0.0)
+                  render_src=hsrc if hsource["h"] == "clean" else None, src_offset=hsource.get("offsetSec") or 0.0,
+                  # fix D (2026-12-10): the clean file's size, so black bars in its picture are cropped and scaled away
+                  render_size=(ginfo.get("width"), ginfo.get("height")) if hsource["h"] == "clean" else None)
     if res["status"] == bd.STOPPED_ON_AIR:  # nothing written to render.json: the job runs again once off air
         eprint(f"beatdrop B1: {bd.STOPPED_ON_AIR} ({res['reason']})")
         return EXIT_ON_AIR
     if res["status"] == bd.NOT_STARTED:  # nothing written either: the previous record and video stay; runs again later
         eprint(f"beatdrop B1: {bd.NOT_STARTED} ({res['reason']})")
         return EXIT_NOT_STARTED
-    if res["status"] == bd.NO_MUSIC:  # D476: no song, no BeatDrop (never the made-here bed); nothing written or swept
+    if res["status"] in (bd.NO_MUSIC, bd.FEW_KILLS):  # D476: no song / fix C: too few own kills: no BeatDrop;
+        # nothing written or swept. The studio's task note reads this line (record-clips notMadeNote)
         eprint(f"beatdrop B1: not made: {res['reason']}")
         return 1
     pl = res["plan"]

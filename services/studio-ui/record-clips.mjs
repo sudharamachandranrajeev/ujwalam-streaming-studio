@@ -371,6 +371,16 @@ export function failureNote(code, text) {
   if (line) return `Not finished: ${line.replace(/^(?:ClipError:|clipper: error:?|error:)\s*/i, '').slice(0, 140)}`;
   return `The clip maker ended with exit code ${code}; the details are in the log.`;
 }
+/** 2026-12-10 fix C: a BeatDrop that was not made on purpose (too few own kills, no song) says why in its task note:
+ *  the clip maker's "beatdrop B1: not made: <reason>" line, or null when the log has none. */
+export function notMadeNote(text) {
+  const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim());
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /^beatdrop B1: not made: (.+)$/.exec(lines[i]);
+    if (m) return `Not made: ${m[1].slice(0, 150)}`;
+  }
+  return null;
+}
 /** The clip maker's version: names, sizes and times of services/clip/*.py (a new install or update changes it). */
 export function clipMakerVersion(clipRoot, { list = readdirSync, stat = statSync } = {}) {
   const d = path.join(clipRoot, 'services', 'clip');
@@ -1192,7 +1202,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         }
         const what = done.step === 'retake' ? 'retake' : 'montage';
         log(code === 0 ? `clips: BeatDrop ${what} of ${done.name} done` : `clips: BeatDrop ${what} of ${done.name} not made (exit ${code}); see ${logFile}`);
-        finishTask(done, code === 0, code === 0 ? 'Saved to your clips folder' : failNote);
+        finishTask(done, code === 0, code === 0 ? 'Saved to your clips folder' : (notMadeNote(tail) ?? failNote));
         write(); dispatch(); cleanupSoon('the BeatDrop montage finished'); return;
       }
       if (done.type === 'long') {

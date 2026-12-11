@@ -207,15 +207,17 @@ def transform_at(hm, x, y):
     return cx, cy, s, math.degrees(math.atan2(j10, j00))
 
 
-def decode_piece(ffmpeg, recording, piece, n_frames, size, wd, stop=None):
+def decode_piece(ffmpeg, recording, piece, n_frames, size, wd, stop=None, crop=None):
     """The piece's first n_frames output frames at the tracking size (grey), exactly as the render makes them (seek,
-    scale + pad, speed, 60 fps). -> list of 2-D uint8 arrays."""
+    scale + pad, speed, 60 fps). crop (fix D, 2026-12-10): (cw, ch, x, y) of the render's fill crop, applied first, as
+    the render does. -> list of 2-D uint8 arrays."""
     import numpy as np  # noqa: PLC0415
     from beatdrop import OnAir, _not_started  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool  # noqa: PLC0415
     tw, th = size
     sp = float(piece.get("speed") or 1.0)
-    vf = (f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=area,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,"
+    vf = ("crop={}:{}:{}:{},".format(*crop) if crop else "") + \
+        (f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=area,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,"
           f"setsar=1,setpts=PTS-STARTPTS" + ("" if sp == 1.0 else f",setpts=PTS/{sp:.6f}") + ",fps=60,format=gray")
     src = piece["src"]
     out = os.path.join(wd, TRACK_FILE)
@@ -238,10 +240,11 @@ def decode_piece(ffmpeg, recording, piece, n_frames, size, wd, stop=None):
     return [a[i * tw * th:(i + 1) * tw * th].reshape(th, tw) for i in range(k)]
 
 
-def pin(pl, recording, ffmpeg, wd, frame, cfg, stop=None, decode=None):
+def pin(pl, recording, ffmpeg, wd, frame, cfg, stop=None, decode=None, crop=None):
     """Tracks each title line over the pieces it covers -> line["segments"] = [{"from", "to", "place": "pin" | "screen",
     "xform": [[x, y, scale, roll], ...] (output px, one per frame; pin only)}]. Screen-space fallback per piece with a
-    plan log line. decode(piece, n, size) -> frames (default decode_piece; tests inject frames)."""
+    plan log line. decode(piece, n, size) -> frames (default decode_piece; tests inject frames). crop: the render's
+    fill crop (fix D, decode_piece crop=), so the track sees the picture the render shows."""
     import numpy as np  # noqa: PLC0415
     c = (pl["slots"]["title"] or {}).get("content")
     if not c:
@@ -255,7 +258,7 @@ def pin(pl, recording, ffmpeg, wd, frame, cfg, stop=None, decode=None):
     budget = int(pp["maxFrames"])
     log = []
     cache = {}
-    decode = decode or (lambda p, n, size: decode_piece(ffmpeg, recording, p, n, size, wd, stop=stop))
+    decode = decode or (lambda p, n, size: decode_piece(ffmpeg, recording, p, n, size, wd, stop=stop, crop=crop))
     fps = int(pl["fps"])
     moving = bfx.moving_windows(pl.get("effects") or [], fps)
     for ln in c["lines"]:

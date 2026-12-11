@@ -19,8 +19,9 @@ Hit row (one per detector instance; consecutive frames of the same detector and 
   never merge with each other.
   label is a catalogue text, pattern text or a canonical form (e.g. "3X MULTI-KILL", "+254"); never raw OCR
   text, so no player name or IGN is ever written. `signal` true = the pack's rules for a positive clip reason hold
-  (name where required, inside a pack ROI, not suppressed, not a reference medal); `why` lists the rules that
-  failed otherwise.
+  (name where required, inside a pack ROI, not suppressed, not a reference medal, and the frame's mode is one of the
+  detector's pack `modes` or unknown); `why` lists the rules that failed otherwise ("wrong_mode": the frame's mode,
+  the scanner's last classified one, is not in the detector's `modes`; 2026-12-10).
 
 Settings (sample rate, diff gate, name threshold, merge gap, OCR regions) come from data/clip/detector-pass.json per
 game (status proposed). ocrRegions "full" OCRs the whole frame; "rois" OCRs only bands built from the pack ROIs
@@ -189,6 +190,11 @@ def frame_hits(boxes, pack, names, settings, mode=None, kill_keys=None, kill_fee
         clip_reason = True
         if role == "negative":
             why.append("negative_role")
+        if mode is not None and dd.get("modes") and mode not in dd["modes"]:
+            # 2026-12-10 (user-approved fix): a detector signals only on frames of a mode its pack `modes` lists (the
+            # MP-only M3 read the BR "Nuclear Plant" map label as a Nuclear medal, ~10 per BR session). An unknown mode
+            # (no mode cue read yet this recording) keeps the old behaviour: every detector may signal.
+            why.append("wrong_mode")
         if not _in_any_roi(e["box"]["g"], dd, slack if d not in ("M5", "B1") else g1_scan.KILLFEED_SLACK, mode):
             why.append("outside_roi")
         if d in suppressed:
@@ -639,9 +645,12 @@ def _sha(obj):
 def checkpoint_key(recording, crop, settings, pack, names, layout, start, duration):
     """What a checkpoint is valid for: the recording (path, size, mtime), the crop, the sample rate and every other
     detector setting, the pack's whole content (an in-place rule or ROI edit counts, not only its version), the
-    profile names (a hash only) and the segment. Any change: a fresh scan."""
+    profile names (a hash only) and the segment. Any change: a fresh scan. The pack's liveEvents are left out: the
+    pass never reads them (match_gate replays the HUD counter afterwards), so a live-event edit keeps the checkpoints
+    (review LOW-10, 2026-12-11)."""
     sst = os.stat(recording)
     sett = {k: v for k, v in settings.items() if k != "decode"}  # the decoder gives the same frames (evidence)
+    pack = {k: v for k, v in pack.items() if k != "liveEvents"}
     return {"v": CHECKPOINT_VERSION, "tool": TOOL_VERSION, "recording": os.path.normcase(os.path.abspath(recording)),
             "size": sst.st_size, "mtimeNs": sst.st_mtime_ns, "crop": list(crop), "fps": float(settings["fps"]),
             "settings": _sha(sett), "pack": _sha(pack), "names": _sha(list(names)), "layout": layout,

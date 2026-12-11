@@ -571,7 +571,8 @@ def find_events(boxes, pack, names, name_min):
             ev.append({"det": "M1", "box": b, "nameOnFrame": has_name})
         if gt.partial_ratio("IMPACTPLAY", t) >= 0.8:
             ev.append({"det": "M2", "box": b, "nameOnFrame": has_name})
-        m = gt.match_medal(b["text"], [x["text"] for x in det["M3"]["medals"]], det["M3"].get("ignoreTexts", []))
+        m = gt.match_medal(b["text"], [x["text"] for x in det["M3"]["medals"]], det["M3"].get("ignoreTexts", []),
+                           whole=det["M3"].get("textMatch") == "whole")
         if m and m.get("medal"):  # ignored texts (Normal Kill) come back with medal None
             ev.append({"det": "M3", "box": b, "medal": m, "medalClass": classes.get(m["medal"], "positive")})
         p = gt.parse_points(b["text"])

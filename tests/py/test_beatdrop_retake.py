@@ -314,6 +314,7 @@ class RenderedRetakeTests(unittest.TestCase):
         os.makedirs(cls.out)
         with open(os.path.join(cls.out, "moments.json"), "w", encoding="utf-8") as f:
             json.dump(tb.moments_doc(), f)
+        tb.write_detector_pass(cls.out, cls.rec)  # fix C: the verified own kills
         with open(os.path.join(cls.data, "settings.json"), "w", encoding="utf-8") as f:
             json.dump({"clips": {"montageMusic": {"on": True, "folder": music, "mode": "random", "avoidLast": 3}}}, f)
         with open(os.path.join(cls.data, "flags.local.json"), "w", encoding="utf-8") as f:

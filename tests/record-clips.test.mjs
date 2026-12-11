@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE, readLongRetries } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, notMadeNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE, readLongRetries } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { appendJobRecord, cleanupPlan, fileIdentity } from '../services/studio-ui/recording-cleanup.mjs';
 
@@ -1307,6 +1307,14 @@ test('D502 failureNote: argparse errors and Python crashes are named in plain wo
   assert.equal(failureNote(1, 'clipper: error: the recording has no sound\n'), 'Not finished: the recording has no sound');
   assert.equal(failureNote(1, ''), 'The clip maker ended with exit code 1; the details are in the log.');
   assert.doesNotMatch(failureNote(1, ''), /Something went wrong/);
+});
+
+test('fix C 2026-12-10 notMadeNote: a BeatDrop not made on purpose says why in its task note', () => {
+  const log = 'beatdrop B1: 2 verified own kill(s) in this recording\nbeatdrop B1: not made: only 2 own kills found in this recording; a BeatDrop needs at least 4\n';
+  assert.equal(notMadeNote(log), 'Not made: only 2 own kills found in this recording; a BeatDrop needs at least 4');
+  assert.equal(notMadeNote('clipper: error: the recording has no sound\n'), null);
+  assert.equal(notMadeNote(''), null);
+  assert.ok(notMadeNote(`beatdrop B1: not made: ${'x'.repeat(400)}`).length <= 160);
 });
 
 test('D502 jobAction: the launcher log names what each job does', () => {

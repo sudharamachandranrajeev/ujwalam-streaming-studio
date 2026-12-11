@@ -90,6 +90,10 @@
         "catalogue": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Id of the event catalogue in events.json that this detector matches (M3: medals)." },
         "referenceDataset": { "$ref": "#/$defs/referenceDataset" },
         "ignoreTexts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "textMatch": {
+          "enum": ["whole", "partial"],
+          "description": "Catalogue (M3 medal) text match: whole = the whole OCR box must be the catalogue text (a trailing +N is dropped first); partial (default) also matches a catalogue text of 6+ letters inside a longer box."
+        },
         "colour": {
           "type": "object",
           "required": ["name", "status"],

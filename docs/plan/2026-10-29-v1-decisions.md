@@ -5205,3 +5205,19 @@ User decisions in chat, 2026-12-08.
   GPL-3.0 (FFmpeg). User: "move out of setup and offer it as download". Move is NOT bundled in the setup; the app
   offers it as an in-app download (official release URL, pinned SHA-256 from `data/plugins/move.json`, user click),
   installed into the user's plugin folder and loaded through `--plugin-root`. MV4 bundling is dropped.
+
+## D513 — Reel content fixes: no medal kills, BR HUD kills, own-kill BeatDrop, clean H crop (user 2026-12-10)
+- **Problem (user 2026-12-10):** a BR reel showed a "Nuclear" medal that was a map place name; won reels and the
+  BeatDrop showed calm footage, end screens and medals instead of the user's kills; the BeatDrop H cut had black bars.
+- **Decision (user answer 2026-12-10: "ok"):** (A) detectors signal only on frames of their own modes; the medal
+  name must be the whole OCR box; "Nuclear Plant" is ignored; a medal alone is never a kill or a piece. (B) BR own
+  kills include the H1 counter rises (the live rules); a won reel's end screen is a short outro (at most 4 s); fewer
+  than 2 own kills gives no won reel. (C) BeatDrop pieces come only from verified own kills, best streaks first,
+  about 1.5-3 s each with the lead-up, cut on beats; the intro is the build-up to the best streak; moves are accents
+  only; fewer than 4 own kills gives no BeatDrop and the task window says why.
+- **Decision (user answer 2026-12-10: "crop and scale"):** (D) the clean gameplay recording's picture is narrower
+  than 16:9 (bars 176 px left and right of 1920); the BeatDrop H cut crops it to 16:9 and scales it to fill the
+  frame, no blur fill (`data/clip/beatdrop.json` `cleanFill`, centred: about 99 px off the top and bottom).
+- **Values:** pack 0.10.0, `montage.json` 0.3.0, `beatdrop.json` 1.1.0 (agent values, proposed). Evidence:
+  `docs/evidence/2026-12-10-reel-content-fixes.md`. Status: built and unit-tested; real renders UNVERIFIED (they wait
+  for the studio to close).

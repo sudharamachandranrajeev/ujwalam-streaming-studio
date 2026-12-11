@@ -8,10 +8,14 @@ plan_montages(hits, ranking, cfg, duration) -> [montage], each {pieces: [{start,
 labels, kills, streakKills, singleKills, streaks}. Times are seconds into the recording the hits came from (the H
 recording; the V recording of the same session has the same timeline).
 
-1. Kills: own-kill kill-feed lines (cfg.killDetectors, signal true) plus streak medals (detector weight > 0 under
-   the approved ranking, clip_rank.detector_weight). A medal with no own kill within medalMatchSec before it
-   (a missed feed line) becomes a kill at t - medalLeadSec. A spec "DET:Label" takes one label of a detector (BR:
-   B2 "ELIMINATED", the own HUD text). Actions (cfg.actionDetectors, e.g. a BR knock) get a piece but count no kill.
+1. Kills: own-kill kill-feed lines (cfg.killDetectors, signal true) plus, in BR, the HUD kill counter's rises
+   (match_gate.segment hudKillTimes; a rise within the match's hudKillPairSec of a kill hit is that kill). Streak
+   medals
+   (detector weight > 0 under the approved ranking, clip_rank.detector_weight) score the group they sit in; a medal
+   alone is never a kill (2026-12-10, user-approved; until then a medal with no own kill within medalMatchSec before
+   it became a kill at t - medalLeadSec, and false BR medals made pieces). A spec "DET:Label" takes one label of a
+   detector (BR: B2 "ELIMINATED", the own HUD text). Actions (cfg.actionDetectors, e.g. a BR knock) get a piece but
+   count no kill.
 2. Groups: kills, actions and medals no more than chainGapSec apart (chainGapSecByMode for the hit's game mode, e.g.
    BR chains are slower), never across a streamer death (hard negative); a group needs a kill. A group
    whose score (medal weights, sumKinds summed) reaches ranking.minScore is a streak ("Triple Kill and up");
@@ -47,9 +51,26 @@ def _is(h, specs):
     return (h["detector"], None) in specs or (h["detector"], str(h.get("label") or "").strip().upper()) in specs
 
 
-def _events(hits, ranking, cfg):
+class HudKills(list):
+    """Sorted HUD kill times with `window`: the seconds a rise and a kill-feed line may be apart and still be one kill."""
+    window = 0.0
+
+
+def hud_kills(matches):
+    """Fix B (2026-12-10): the BR HUD kill counter's rises of every match (match_gate.segment `hudKillTimes`), sorted,
+    with the pairing window segment used for its own kill times (`hudKillPairSec`, the pack's killLineHoldSec), so a
+    montage, a won reel and a BeatDrop pair a rise with a feed line the same way (review LOW-6, 2026-12-11)."""
+    out = HudKills(sorted(float(t) for m in matches or [] for t in m.get("hudKillTimes") or []))
+    out.window = max((float(m.get("hudKillPairSec") or 0) for m in matches or [] if m.get("hudKillTimes")), default=0.0)
+    return out
+
+
+def _events(hits, ranking, cfg, extra_kills=()):
     """Own kills (cfg.killDetectors), actions (cfg.actionDetectors: moments worth showing that are no kill, e.g. a BR
-    knock) and medals (detector weight > 0), each with signal true, in time order: [{t, kind, mode, medal?}]."""
+    knock) and medals (detector weight > 0), each with signal true, in time order: [{t, kind, mode, medal?}].
+    extra_kills: own-kill times from the BR HUD kill counter (hud_kills); one with a kill-detector hit no more than
+    its window away (hud_kills: the match's hudKillPairSec) is that hit's kill (each hit pairs with one rise), the
+    others are kills of their own."""
     approved = ranking.get("detectorWeightsStatus") == "approved"
     dw = ranking.get("detectorWeights") or {}
     kd, ad = _specs(cfg.get("killDetectors")), _specs(cfg.get("actionDetectors"))
@@ -65,6 +86,12 @@ def _events(hits, ranking, cfg):
             out.append({"t": t, "kind": "medal", "mode": mode,
                         "medal": {"t": t, "w": w, "strength": 1.0, "kind": f"detector.{h['detector']}",
                                   "label": h.get("label") or h["detector"]}})
+    if extra_kills:
+        from match_gate import unpaired_rises  # noqa: PLC0415 - one pairing rule for montages and own kills
+        window = float(getattr(extra_kills, "window", 0.0) or 0.0)
+        lines = [e["t"] for e in out if e["kind"] == "kill"]
+        for t in unpaired_rises(lines, extra_kills, window):
+            out.append({"t": t, "kind": "kill", "mode": "br", "source": "hud"})
     return sorted(out, key=lambda e: e["t"])
 
 
@@ -73,15 +100,16 @@ def _kill_events(hits, ranking, cfg):
     return [e["t"] for e in evs if e["kind"] == "kill"], [e["medal"] for e in evs if e["kind"] == "medal"]
 
 
-def groups(hits, ranking, cfg, bounds=()):
+def groups(hits, ranking, cfg, bounds=(), extra_kills=()):
     """([{kills: [t], actions: [t], medals: [...], score, streak}], deaths): every kill group in time order. Kills,
     actions and medals no more than the chain gap apart (chainGapSecByMode for the event's game mode, else
-    chainGapSec) form one group, never across a death; a group with actions only (a knock nobody finished) is no kill
-    group. bounds: times no group spans (match starts and end screens, _bounds). streak = the group's score reaches
+    chainGapSec) form one group, never across a death; a group with actions only (a knock nobody finished) or medals
+    only (2026-12-10: a medal alone is never a kill) is no kill group. bounds: times no group spans (match starts and
+    end screens, _bounds). extra_kills: BR HUD counter kills (hud_kills, _events). streak = the group's score reaches
     ranking.minScore."""
-    evs = _events(hits, ranking, cfg)
+    evs = _events(hits, ranking, cfg, extra_kills)
     deaths = rank.death_spans(hits, ranking)
-    gap0, lead, near = float(cfg["chainGapSec"]), float(cfg["medalLeadSec"]), float(cfg["medalMatchSec"])
+    gap0 = float(cfg["chainGapSec"])
     by_mode = cfg.get("chainGapSecByMode") or {}
     out, cur, last = [], None, None
     for e in evs:
@@ -99,9 +127,9 @@ def groups(hits, ranking, cfg, bounds=()):
     sum_kinds = set(ranking.get("sumKinds") or [])
     min_score = float(ranking.get("minScore") or 0)
     for g in out:
-        for m in g["medals"]:  # a medal with no own-kill line before it (missed feed line) is its own kill
-            if not any(m["t"] - near <= k <= m["t"] for k in g["kills"]):
-                g["kills"].append(m["t"] - lead)
+        # 2026-12-10 (user-approved fix): a medal alone is never a kill. Before, a medal with no own-kill line before it
+        # became a kill at t - medalLeadSec; false BR medals (the Nuclear Plant map label) then made montage pieces and
+        # kill counts of riding and the plane drop. A medal only scores the group of counted own kills it sits in.
         g["kills"].sort()
         g["score"] = rank._score(g["medals"], sum_kinds) if g["medals"] else 0.0
         g["streak"] = bool(g["medals"]) and g["score"] >= min_score
@@ -239,8 +267,9 @@ def _new_montage():
 
 
 def plan_montages(hits, ranking, cfg, duration, matches=None):
-    """matches (match_gate.segment): hits on their end screens are dropped and pieces end before them (triage F1)."""
-    gs, deaths = groups(drop_end_screens(hits, matches), ranking, cfg, _bounds(matches))
+    """matches (match_gate.segment): hits on their end screens are dropped and pieces end before them (triage F1); BR
+    own kills include the HUD counter's rises (hud_kills, fix B 2026-12-10)."""
+    gs, deaths = groups(drop_end_screens(hits, matches), ranking, cfg, _bounds(matches), hud_kills(matches))
     cap = float(cfg["maxSec"])  # CL1 (D350): the user's maximum for kill montages (reel_length.py); longer ones split
     hi, lo, tmin = min(float(cfg["targetMaxSec"]), cap), min(float(cfg["minSec"]), cap), min(float(cfg["targetMinSec"]), cap)
     units = _units(gs, deaths, ranking, cfg, duration, matches)
@@ -298,6 +327,8 @@ def _result_piece(mt, cfg, duration):
     end = float(mt.get("resultEnd") or t) + float(cfg["resultHoldSec"])
     end = min(end, float(mt["end"]), float(duration))
     s = max(0.0, float(mt["start"]), t - float(cfg["resultLeadSec"]))
+    if cfg.get("resultMaxSec") is not None:  # 2026-12-10: the end screens are a short outro, never the bulk
+        end = min(end, s + float(cfg["resultMaxSec"]))
     return {"start": round(s, 3), "end": round(end, 3), "kills": 0, "result": True} if end > s else None
 
 
@@ -314,7 +345,7 @@ def plan_story_montages(hits, ranking, cfg, duration, matches, avoid=()):
     session (the live clips); a kill group inside one is used only when the montage cannot be made without it. Each
     kill group is used by one montage only."""
     st = cfg["story"]
-    gs, deaths = groups(drop_end_screens(hits, matches), ranking, cfg, _bounds(matches))
+    gs, deaths = groups(drop_end_screens(hits, matches), ranking, cfg, _bounds(matches), hud_kills(matches))
     pool = sorted(_units(gs, deaths, ranking, cfg, duration, matches), key=lambda u: u["start"])
     for u in pool:
         u["elsewhere"] = any(p["start"] < b and a < p["end"] for p in u["pieces"] for a, b in avoid)
@@ -847,11 +878,11 @@ def match_reels(hits, ranking, cfg, matches, duration=None):
     count from the match start to its result screen (the signalled W1 box, else the first end-screen hit). A
     qualifying match with no own kill gives no reel (m["reel"]["noReel"] says so). Pieces end at `duration` (the
     shorter of the H and V recordings) when it is given. D326: the kills are the match's counted own kills
-    (m["ownKillTimes"], or only the rounds in m["reel"]["pieceRounds"], each piece clipped to its round), plus streak
-    medals with no counted kill of the match before them; the death detectors of ranking.json (KILLCAM, spectating)
-    cut every piece."""
+    (m["ownKillTimes"]: the kill feed, and in BR the HUD counter's rises, match_gate.segment; or only the rounds in
+    m["reel"]["pieceRounds"], each piece clipped to its round); the death detectors of ranking.json (KILLCAM,
+    spectating) cut every piece. 2026-12-10 (user-approved): a medal alone is never a kill; the result piece lasts at
+    most cfg resultMaxSec; a match with fewer than cfg minReelKills own kills gives no reel."""
     hit_kills, medals = _kill_events(hits, ranking, cfg)
-    near, lead = float(cfg["medalMatchSec"]), float(cfg["medalLeadSec"])
     deaths = rank.death_spans(hits, ranking)
     out = []
     for mt in matches:
@@ -867,22 +898,20 @@ def match_reels(hits, ranking, cfg, matches, duration=None):
         # showed loadout swaps, round intros and a spectated teammate. Runs without counted times use the hits.
         own = mt.get("ownKillTimes")
         kills = [float(k) for k in own] if isinstance(own, list) else list(hit_kills)
-        # a medal with no own-kill line before it is its own kill (as in streaks); matched against every counted kill
-        # of the match, before any round selection (Codex review: a medal right after a qualifying round's end
-        # matched only that round's kills and made a piece inside it)
-        extra = [m["t"] for m in medals if not any(m["t"] - near <= k <= m["t"] for k in kills)]
+        # 2026-12-10 (user-approved fix): a medal alone is never a kill (it was its own kill when no counted kill came
+        # before it; false BR medals then made the pieces of the 2026-12-09 BR win). Only counted own kills make pieces.
         rounds = dec.get("pieceRounds")
         result_start = t - float(cfg["resultLeadSec"])
         if isinstance(rounds, list) and isinstance(mt.get("roundKillTimes"), list):
             # only the qualifying rounds; each piece stays inside its round (a kill near a round's end shows neither
-            # the next round's intro nor the previous round). A medal's fallback kill belongs to the medal's round.
+            # the next round's intro nor the previous round)
             edges, rkt = _round_edges(mt), mt["roundKillTimes"]
             ps, found = [], False
             for i in sorted(set(rounds)):
                 if i >= len(rkt) or i + 1 >= len(edges):
                     continue
                 a, b = edges[i], edges[i + 1]
-                ks = sorted([float(k) for k in rkt[i]] + [m - lead for m in extra if a <= m < b])
+                ks = sorted(float(k) for k in rkt[i])
                 found = found or bool(ks)
                 for p in _pieces(ks, deaths, ranking, cfg):
                     s, e = max(p["start"], a), min(p["end"], b)
@@ -894,7 +923,7 @@ def match_reels(hits, ranking, cfg, matches, duration=None):
                 dec["noReel"] = "no own kill in the match"
                 continue
         else:
-            ks = sorted(k for k in kills + [m - lead for m in extra] if start < k <= t)
+            ks = sorted(k for k in kills if start < k <= t)
             if not ks:
                 dec["noReel"] = "no own kill in the match"
                 continue
@@ -902,6 +931,10 @@ def match_reels(hits, ranking, cfg, matches, duration=None):
         if duration is not None:
             ps = [dict(p, end=min(p["end"], float(duration))) for p in ps]
         end = float(mt.get("resultEnd") or t) + float(cfg["resultHoldSec"])
+        # 2026-12-10 (user-approved fix B): the end screens are a short outro, never the bulk of the reel (the BR win
+        # of 2026-12-09 showed 27 s of end screens and lobby after 2 short kills): at most resultMaxSec
+        if cfg.get("resultMaxSec") is not None:
+            end = min(end, result_start + float(cfg["resultMaxSec"]))
         if duration is not None:
             end = min(end, float(duration))
         ps.append({"start": round(result_start, 3), "end": round(end, 3), "kills": 0})
@@ -916,6 +949,10 @@ def match_reels(hits, ranking, cfg, matches, duration=None):
         n = sum(p["kills"] for p in merged)  # kills whose piece survived the death cuts
         if not n:
             dec["noReel"] = "no own kill outside a death or spectating span"
+            continue
+        need = int(cfg.get("minReelKills") or 1)
+        if n < need:  # 2026-12-10 (user-approved fix B): fewer than 2 real own kills is no won reel
+            dec["noReel"] = f"only {n} own kill(s) (a reel needs at least {need})"
             continue
         rules = [r["id"] for r in dec.get("rules", []) if r.get("outcome") == "pass"]
         out.append({"pieces": merged, "seconds": round(_length(merged), 3), "score": float(n),
