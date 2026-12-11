@@ -18,6 +18,8 @@ import { createStaticServer } from './static.mjs';
 import { createMission, loadMissionTheme, missionCentre } from './mission.mjs';
 import { createMascotDirector } from './mascots.mjs';
 import { createChatSpotlight } from './chat-spotlight.mjs';
+import { createBrbReel } from './brb-reel.mjs';
+import { clipsFolder } from '../studio-ui/user-settings.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
@@ -303,6 +305,13 @@ export function createOverlayServer(opts) {
       });
     } catch (e) { mascots = null; opts.log?.(`mascots off: ${e?.message ?? e}`); }
   }
+  // D511 BRB highlights: the BRB page's clip, text and socials (brb-reel.mjs; the user's own reels in the clips folder,
+  // the handles from the local profile). Off without a data dir (no clips folder to read).
+  let brbReel = null;
+  if (opts.brbReel !== false && typeof opts.dataDir === 'string') {
+    brbReel = createBrbReel({ ...(typeof opts.brbReel === 'object' ? opts.brbReel : {}), flagOn: (id) => opts.flags?.isOn(id) === true,
+      clipsFolder: () => clipsFolder(opts.dataDir), handles: () => opts.elements?.handles?.() ?? {}, now: opts.now, log: opts.log });
+  }
   if (opts.chatSpotlight !== false) {
     try {
       chatSpotlight = createChatSpotlight({
@@ -324,7 +333,7 @@ export function createOverlayServer(opts) {
   // opts.liveSince: when the stream went live, if it already was at start (ms or null); keeps uptime over a restart
   const elementEvents = createElementEvents({ now: opts.now, liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() : opts.liveSince ?? null });
   const onAlert = (e) => { const t = elementEvents.onEvent(e); if (t) elementScheduler.trigger(t); };
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
+  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;

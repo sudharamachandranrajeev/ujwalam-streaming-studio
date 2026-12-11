@@ -113,7 +113,12 @@ Column {
         FeatureSwitch {
             box: show.box; fid: "auto-scenes-brb"
             text: "Be right back when you step away"
-            hint: "Your BRB scene while you are away, back when you return. It waits for a still-picture check that is not built yet, so it does not switch for now."
+            hint: "Your BRB scene when the game picture stays still and your mic stays quiet for a few minutes, back when you return. The quiet mic level is measured on your next stream first, so it does not switch for now."
+        }
+        FeatureSwitch {
+            box: show.box; fid: "brb-highlights"
+            text: "Highlights on the BRB scene"
+            hint: "The BRB highlights scene plays your own highlight reels one after another, with a follow ask and your socials. Add the scene from the scene templates."
         }
         FeatureSwitch {
             box: show.box; fid: "auto-scenes-ending"

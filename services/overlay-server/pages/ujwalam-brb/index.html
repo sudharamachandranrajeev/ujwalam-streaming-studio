@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam BRB highlights (D511, user 2026-12-10). The BRB scene's page (scene template brb-highlights): the user's own
+     highlight reels from the clips folder play one after another, muted, beside a follow ask with the handles from the
+     local profile. The overlay server picks the clip (/_ujwalam/brb.json, data/live/brb-reel.json); this page decides
+     nothing itself. Shows nothing while flag brb-highlights is off.
+     Query:  canvas=h|v
+     Layout follows the page's own box: wide box = clip left, text right; tall box = clip on top, text below. A reel of
+     the other shape sits letterboxed in the clip frame (object-fit: contain).
+     Colours and fonts are brand tokens. Opacity fades only: entrance 500 ms, exit 300 ms; nothing flashes. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BRB highlights</title>
+<link rel="stylesheet" href="../../brand/fonts.css">
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  .brb { position: absolute; inset: 0; display: flex; gap: 3vw; padding: 4vh 3vw; box-sizing: border-box; opacity: 0;
+    color: var(--ink); font-family: var(--font-display); overflow: hidden; }
+  .stage { position: relative; flex: 0 0 56%; opacity: 0; border-radius: 1.2vh; overflow: hidden; }
+  .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .text { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 2vh; min-width: 0; text-shadow: var(--text-outline); }
+  .title { font-size: 9vh; font-weight: 900; line-height: 1.02; letter-spacing: .02em; }
+  .subtitle { font-size: 3.6vh; color: var(--dust); }
+  .ask { margin-top: 3vh; font-size: 4.4vh; font-weight: 800; color: var(--flare); letter-spacing: .04em; }
+  .social { display: flex; flex-direction: column; gap: .6vh; padding: 1.6vh 2vh; background: var(--glass); border-left: .6vh solid var(--ember); }
+  .social .sname { font-size: 2.8vh; letter-spacing: .2em; color: var(--dust); text-transform: uppercase; }
+  .social .shandle { font-size: 5vh; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .social[data-platform="youtube"] { border-left-color: var(--platform-youtube); }
+  .social[data-platform="twitch"] { border-left-color: var(--platform-twitch); }
+  .social[data-platform="kick"] { border-left-color: var(--platform-kick); }
+  .social[data-platform="discord"] { border-left-color: var(--platform-discord); }
+  @media (orientation: portrait) {
+    .brb { flex-direction: column; gap: 2vh; padding: 2vh 3vw; }
+    .stage { flex: 0 0 66%; }
+    .text { gap: 1vh; align-items: center; text-align: center; }
+    .title { font-size: 5vh; }
+    .subtitle { font-size: 2.2vh; }
+    .ask { margin-top: .6vh; font-size: 2.8vh; }
+    .social { align-items: center; padding: .8vh 2vh; border-left: 0; border-bottom: .5vh solid var(--ember); }
+    .social[data-platform] { border-left: 0; }
+    .social .sname { font-size: 1.8vh; }
+    .social .shandle { font-size: 3vh; }
+  }
+</style>
+</head>
+<body>
+<div class="brb" id="brb">
+  <div class="stage v" id="stage"><video id="clip" muted playsinline preload="auto"></video></div>
+  <div class="text">
+    <div class="title" id="title"></div>
+    <div class="subtitle" id="subtitle"></div>
+    <div class="ask" id="ask"></div>
+    <div class="social" id="social"><span class="sname" id="sname"></span><span class="shandle" id="shandle"></span></div>
+  </div>
+</div>
+<script src="brb.js"></script>
+<script>
+  (function () {
+    'use strict';
+    var p = UjwBrb.parseParams(location.search);
+    if (!p) return;
+    UjwBrb.run(p, document, window);
+  })();
+</script>
+</body>
+</html>

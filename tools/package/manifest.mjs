@@ -162,6 +162,7 @@ export const REPO_FILES = Object.freeze([
   'data/audio-tools/presets.json', // mixer strip tool presets (D399; services/studio-ui/audio-routes.mjs)
   'data/live/clean-gameplay.json', // clean gameplay recording bitrate and disk use (D413; services/studio-ui/clean-gameplay.mjs)
   'data/live/auto-scenes.json', // automatic scenes: states, holds, signals, role guesses (D511; services/event-core/auto-scenes.mjs)
+  'data/live/brb-reel.json', // BRB highlights page: clip kinds, pool, text, fades (D511; services/overlay-server/brb-reel.mjs)
   'data/plugins/move.json', // D512 amended: the Move download spec (URL + pinned SHA-256s) for the in-app download; never the plugin itself
   // local AI model runner (D443 T1): services/local-model/runner.mjs imports the live-check rule and reads its config
   'tools/live-check.mjs', 'data/ai/local-model.json',
