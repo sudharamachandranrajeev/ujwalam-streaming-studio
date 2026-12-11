@@ -51,16 +51,16 @@ Rectangle {
     // D431: compact now only shortens two labels and turns More/Settings into their icons; nothing else goes icon-only.
     readonly property bool compact: width < Math.max(1280, fullNeed)
     readonly property real nameEnd: brand.x + brand.implicitWidth + Theme.sp.l
-    // Narrower still (1100 px while live: the Tasks and LIVE chips ran off the left edge and over the workspace button): the
-    // labelled buttons of the bar show their icon alone (the words stay as the tooltip and the accessible name), and the
-    // LIVE chip keeps a smaller fixed width. It follows the width only, never the live state, so nothing jumps when a
-    // stream starts. tightNeed grows only while the chips still reach the workspace button at the smallest it folds to.
+    // Narrower still (1100 px while live: the Tasks and LIVE chips ran off the left edge and over the workspace button).
+    // D431 keeps every action's label, so the bar saves room another way: shorter plain words (Tasks as a count, LIVE as the
+    // clock, Pause auto), less padding and gaps. It follows the window width only, never the live state, so nothing jumps
+    // when a stream starts or a value changes. tightNeed grows only while the chips still reach the folded workspace button.
     property real tightNeed: 1200
     readonly property bool tight: width < tightNeed
     function fitCheck() {
         if (!compact && chips.x < nameEnd) fullNeed = width + (nameEnd - chips.x) + 1;
-        const room = workspaceTabs.foldedWidth;
-        if (tight && chips.x < Theme.sp.l + room + Theme.sp.l) tightNeed = width + (Theme.sp.l + room + Theme.sp.l - chips.x) + 1;
+        const lim = Theme.sp.l + workspaceTabs.foldedWidth + Theme.sp.l;
+        if (tight && chips.x < lim) tightNeed = width + (lim - chips.x) + 1;
     }
     onWidthChanged: Qt.callLater(fitCheck)
     readonly property bool reviewShown: store.flags["learning-review"] === true && store.reviewCount > 0
@@ -108,7 +108,7 @@ Rectangle {
     Row {
         id: chips
         anchors { right: controls.left; rightMargin: Theme.sp.l; verticalCenter: parent.verticalCenter }
-        spacing: Theme.sp.s
+        spacing: bar.tight ? 4 : Theme.sp.s
         onXChanged: Qt.callLater(bar.fitCheck)
         // Update available (setup installer, 2026-11-18): only when the build folder has a newer verified package.
         UpdateButton {
@@ -118,20 +118,22 @@ Rectangle {
         TaskChip {
             objectName: "taskChip"
             visible: bar.taskCenter !== null && bar.taskCenter.listed > 0
+            countOnly: bar.tight
             center: bar.taskCenter
         }
         UChip {
             objectName: "chipLive"
-            minWidth: bar.tight ? 108 : 124
+            minWidth: bar.tight ? 80 : 124
             on: bar.store.live
-            text: bar.store.live ? "LIVE  " + bar.clock(bar.oa.liveForMs) : "Offline"
+            text: bar.store.live ? (bar.tight ? "" : "LIVE  ") + bar.clock(bar.oa.liveForMs) : "Offline"
             tip: bar.store.live ? bar.sinkTip : "Not streaming"
         }
         // D511: Pause / Resume automatic scenes, while live with the feature on
         UButton {
             objectName: "autoScenesPauseBtn"
             visible: bar.store.live && bar.store.flags["auto-scenes"] === true && bar.store.autoScenes !== null
-            text: bar.store.autoScenes && bar.store.autoScenes.paused ? "Resume auto scenes" : "Pause auto scenes"
+            hpad: bar.tight ? 8 : Theme.sp.l
+            text: bar.store.autoScenes && bar.store.autoScenes.paused ? (bar.tight ? "Resume auto" : "Resume auto scenes") : (bar.tight ? "Pause auto" : "Pause auto scenes")
             tip: bar.store.autoScenes && bar.store.autoScenes.paused ? "Automatic scenes are paused. Click to let them switch again."
                 : "Stops automatic scene switching until you resume it or the stream ends."
             onClicked: bar.store.toggleAutoScenesPause()
@@ -165,8 +167,8 @@ Rectangle {
         UButton {
             id: clipsBtn
             objectName: "clipsFolderBtn"
+            hpad: bar.tight ? 8 : Theme.sp.l
             text: bar.reviewShown ? "Clips (" + bar.store.reviewCount + ")" : "Clips"
-            iconOnly: bar.tight
             iconName: "folder"
             tip: "Your finished clips" + (bar.reviewShown ? ", reads to review" : "") + (bar.store.flags["beatdrop"] === true ? " and the BeatDrop montage" : "") + "."
             onClicked: clipsMenu.popup(clipsBtn, 0, clipsBtn.height + 4)
@@ -195,7 +197,7 @@ Rectangle {
     Row {
         id: controls
         anchors { right: parent.right; rightMargin: Theme.sp.m; verticalCenter: parent.verticalCenter }
-        spacing: Theme.sp.s
+        spacing: bar.tight ? 4 : Theme.sp.s
         // RareUI slice 2 (D384, Floating Navigation; design after RareUI, MIT, Swapnil Kalambe): More, ? and Settings (the
         // bar's navigation; it has no mode switches, the rest are actions) sit in a pill dock when the pack's components.tabs
         // is "dock". A disc follows the hovered button (a spring in "full", a jump in "calm"). "plain" (on air, High
@@ -312,16 +314,16 @@ Rectangle {
         // Clipping (D281): save the replay buffer now; mark a moment for the post-stream clipper. One click each (D332).
         UButton {
             objectName: "clipBtn"
+            hpad: bar.tight ? 8 : Theme.sp.l
             text: bar.compact ? "Clip" : "Save clip"
-            iconOnly: bar.tight
             iconName: "clip"
             tip: "Save the last 60 seconds of H and V as clip files (replay buffer)."
             onClicked: bar.store.saveClip()
         }
         UButton {
             objectName: "markBtn"
+            hpad: bar.tight ? 8 : Theme.sp.l
             text: bar.compact ? "Mark" : "Mark moment"
-            iconOnly: bar.tight
             iconName: "flag"
             tip: "Mark this moment for the clipper (same as the marker hotkey, Ctrl+Alt+Shift+M by default)."
             onClicked: bar.store.markMoment()
@@ -338,8 +340,8 @@ Rectangle {
         }
         UButton {
             objectName: "recordBtn"
+            hpad: bar.tight ? 8 : Theme.sp.l
             text: bar.store.recording ? "Stop recording" : "Record"
-            iconOnly: bar.tight
             iconName: bar.store.recording ? "stop" : "record"
             kind: bar.store.recording ? "danger" : "normal"
             enabled: bar.store.canRecord && !bar.store.actionBusy
@@ -349,14 +351,15 @@ Rectangle {
         // D388: the YouTube window (presets, event, live status, chat, past streams). Always there, also while live.
         UButton {
             objectName: "youtubeEventsBtn"
+            hpad: bar.tight ? 8 : Theme.sp.l
             text: "YouTube"
-            iconOnly: bar.tight
             iconName: "play"
             tip: "YouTube presets, the event for each output, live status and chat, and your past streams."
             onClicked: if (bar.windows.youtube) bar.windows.youtube.show()
         }
         UButton {
             objectName: "streamBtn"
+            hpad: bar.tight ? 8 : Theme.sp.l
             text: bar.store.live ? "End stream" : "Go live"
             iconName: bar.store.live ? "stop" : "play"
             kind: bar.store.live ? "danger" : "primary"
