@@ -11,12 +11,15 @@
 //           anything that would ask is refused; --strict-mcp-config with no --mcp-config = no MCP server. Restricted.
 //   codex   exec --sandbox read-only --skip-git-repo-check --ephemeral --color never -C <empty folder> [--image <png>] -
 //           read-only sandbox: no file writes and no network for the commands the model runs. The model may still run
-//           read-only commands that read files on this PC, so it is offered but marked partly restricted (UNVERIFIED).
+//           read-only commands that read files on this PC, so it is not restricted: never the default, and no chat or
+//           log text goes to it (security review 2026-12-11).
 //   agy     --print --mode plan --sandbox --disable-slash-commands --output-format text <prompt>
 //           plan mode + sandbox; whether plan mode blocks every file read is not documented: UNVERIFIED, never the
 //           default, the user has to pick it.
-//   gemini  --approval-mode default (prompt on stdin): non-interactive runs refuse tools that need approval. UNVERIFIED,
-//           never the default.
+//   gemini  --approval-mode default (prompt on stdin). Not installed here, so its --help could not be checked for a mode
+//           that blocks every tool: not restricted, UNVERIFIED, never the default.
+// Only a restricted provider (and the local model, which has no tools) gets chat text or log lines: viewer chat is
+// written by strangers and could talk a tool-using AI into reading files (security review 2026-12-11).
 //
 // Only a real .exe is started: a .cmd or .bat shim would need a shell, so it is listed as found but not usable.
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,17 +27,20 @@ import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** The provider table. restricted: true = every tool of the CLI is off (checked from its --help); 'partial' / false = UNVERIFIED. */
+/** The provider table. restricted: true = every tool of the CLI is off (no file read, shell, write or web fetch; from its --help); false = not proven. */
 export const PROVIDERS = Object.freeze([
   Object.freeze({ id: 'claude', name: 'Claude (Claude Code)', exe: 'claude', restricted: true, images: false, promptVia: 'stdin',
     sees: 'Your question and the parts you tick, as text. No picture: Claude Code gets no file access here.' }),
-  Object.freeze({ id: 'codex', name: 'OpenAI (Codex)', exe: 'codex', restricted: 'partial', images: true, promptVia: 'stdin',
-    sees: 'Your question, the parts you tick and the studio picture if ticked. Runs read-only, but it can still read files on this PC (not fully tested).' }),
+  Object.freeze({ id: 'codex', name: 'OpenAI (Codex)', exe: 'codex', restricted: false, images: true, promptVia: 'stdin',
+    sees: 'Your question, the parts you tick and the studio picture if ticked. Runs read-only, but it can still read files on this PC, so it never gets chat text or logs.' }),
   Object.freeze({ id: 'agy', name: 'Google (agy)', exe: 'agy', restricted: false, images: false, promptVia: 'arg',
-    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off.' }),
+    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off, so it never gets chat text or logs.' }),
   Object.freeze({ id: 'gemini', name: 'Google (Gemini CLI)', exe: 'gemini', restricted: false, images: false, promptVia: 'stdin',
-    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off.' }),
+    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off, so it never gets chat text or logs.' }),
 ]);
+
+/** True when this provider may see untrusted text (chat, logs): its tools are proven off, or it is the local model. */
+export function maySeeUntrusted(id) { return id === 'local' || PROVIDERS.find((p) => p.id === id)?.restricted === true; }
 
 export const MAX_ARG_PROMPT = 24000; // a Windows command line holds 32767 characters
 export const DEFAULT_TIMEOUT_MS = 120000;

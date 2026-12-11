@@ -5,7 +5,8 @@
 //   GET  /ui/api/assistant          -> { providers, default, local, shotFile, job }
 //   POST /ui/api/assistant/preview  {question, provider, include: {settings, state, logs, chat, screenshot}, chat}
 //        -> { text, parts, picture: "sent"|"not-sent"|"none" }: exactly what would be sent
-//   POST /ui/api/assistant/ask      (same body) -> { ok, job } | { error: busy|bad-params|bad-provider }
+//   POST /ui/api/assistant/ask      (same body) -> { ok, job } | { error: busy|bad-params|bad-provider|needs-restricted }
+// Chat text and logs only go to a provider whose tools are proven off (Claude) or the local model.
 //   GET  /ui/api/assistant/job      -> { job }
 //   POST /ui/api/assistant/cancel   -> { ok }
 // The picture: the window saves a grab of the studio to shotFile (in the user's data folder) only when "A picture of
@@ -14,7 +15,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs
 import path from 'node:path';
 import { createAssistant } from '../assistant/assistant.mjs';
 import { buildPrompt, scrubberFor } from '../assistant/context.mjs';
-import { PROVIDERS, defaultProvider } from '../assistant/providers.mjs';
+import { PROVIDERS, defaultProvider, maySeeUntrusted } from '../assistant/providers.mjs';
 
 export const ASSISTANT_ROUTES = Object.freeze(['/ui/api/assistant', '/ui/api/assistant/preview', '/ui/api/assistant/ask', '/ui/api/assistant/job', '/ui/api/assistant/cancel']);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -25,6 +26,7 @@ export const ASSISTANT_ERROR_TEXT = Object.freeze({
   busy: 'A question is still being answered. Wait for it or click Stop.',
   'bad-provider': 'That AI is not known.',
   'no-question': 'Type a question first.',
+  'needs-restricted': 'Chat text and log lines only go to an AI that cannot run tools: Claude or the local model. Untick them or pick one of those.',
 });
 
 export const LOCAL_SEES = 'Your question, the parts you tick and the studio picture if ticked. Runs on this PC, after the stream only.';
@@ -95,6 +97,8 @@ export function createAssistantRoutes(opts) {
     if (!q) { err(res, 400, 'bad-params'); return true; }
     if (!q.question.trim()) { err(res, 400, 'no-question'); return true; }
     if (q.provider !== 'local' && !PROVIDERS.some((p) => p.id === q.provider)) { err(res, 400, 'bad-provider'); return true; }
+    // viewer chat and logs are untrusted text: never to an AI whose tools are not proven off (security review 2026-12-11)
+    if ((q.chat !== null || q.logs) && !maySeeUntrusted(q.provider)) { err(res, 400, 'needs-restricted'); return true; }
     const p = promptOf(q);
     const picture = !q.screenshot ? 'none' : p.parts.includes('screenshot') ? 'sent' : 'not-sent';
     if (route === '/ui/api/assistant/preview') { json(res, 200, { text: p.text, parts: p.parts, picture }); return true; }

@@ -181,6 +181,20 @@ describe('assistant queue and fallback', () => {
 });
 
 describe('routes', () => {
+  test('chat text and logs go only to a provider with every tool off (Claude) or the local model', async () => {
+    const all = PROVIDERS.map((p) => ({ id: p.id, name: p.name, installed: true, exe: 'x.exe', restricted: p.restricted, images: p.images, sees: '', note: null }));
+    assert.deepEqual(PROVIDERS.filter((p) => p.restricted === true).map((p) => p.id), ['claude'], 'only Claude Code is proven tool-free');
+    const r = createAssistantRoutes({ dataDir: tmp(), detect: () => all, run: async () => ({ ok: true, code: 0, out: 'ok', reason: null }) });
+    for (const id of [...PROVIDERS.map((p) => p.id), 'local']) {
+      for (const include of [{ chat: true }, { logs: true }]) {
+        const res = fakeRes(); await r.handle('POST', '/ui/api/assistant/preview', { question: 'q', provider: id, include, chat: 'hi' }, res);
+        if (id === 'claude' || id === 'local') assert.equal(res.code, 200, `${id} ${JSON.stringify(include)}`);
+        else { assert.equal(res.body.error, 'needs-restricted', `${id} ${JSON.stringify(include)}`); assert.match(res.body.text, /cannot run tools/); }
+      }
+      const res = fakeRes(); await r.handle('POST', '/ui/api/assistant/preview', { question: 'q', provider: id, include: { settings: true } }, res);
+      assert.equal(res.code, 200, `${id}: settings alone pass`);
+    }
+  });
   test('preview shows exactly what is sent; the picture only when ticked and the AI can see it; exe paths hidden', async () => {
     const dataDir = tmp(); const sent = [];
     const profileFile = path.join(dataDir, 'profile.json'); writeFileSync(profileFile, JSON.stringify({ streamer: { name: 'Zorblax Q' } }));
