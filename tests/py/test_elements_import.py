@@ -197,6 +197,51 @@ class Import(unittest.TestCase):
             ei.subprocess.run = real
         self.assertIn("too big", ei.read_library(self.out)["sources"]["wide.mkv"]["note"])
         self.assertEqual([c for c in calls if c.startswith("ffmpeg")], [], "only ffprobe ran")
+    def test_two_videos_refused_and_one_stream_mapped(self):
+        """Security review 2026-12-11: a file with two video streams is refused after ffprobe (ffmpeg could decode the other
+        one); a normal video is encoded with only its first video and audio mapped, the decoder capped at 40 MP, every
+        frame held to 8192 px a side and the length capped."""
+        self.ff("-f", "lavfi", "-i", "color=c=red:s=64x36:d=0.4:r=5", "-f", "lavfi", "-i", "color=c=blue:s=64x36:d=0.4:r=5",
+                "-map", "0:v", "-map", "1:v", "-c:v", "ffv1", os.path.join(self.drop, "two.mkv"))
+        self.ff("-f", "lavfi", "-i", "color=c=red:s=64x36:d=0.4:r=5", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4",
+                "-c:v", "ffv1", "-c:a", "pcm_s16le", "-shortest", os.path.join(self.drop, "one.mkv"))
+        calls = []
+        real = ei.subprocess.run
+        ei.subprocess.run = lambda *a, **k: calls.append(list(a[0])) or real(*a, **k)
+        try:
+            assert FFMPEG and FFPROBE
+            ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        finally:
+            ei.subprocess.run = real
+        src = ei.read_library(self.out)["sources"]
+        self.assertEqual(src["two.mkv"]["note"], "the file holds more than one video, so it is not imported")
+        self.assertEqual(src["one.mkv"]["state"], "done")
+        enc = [c for c in calls if os.path.basename(c[0]).lower().startswith("ffmpeg") and c[-1].endswith(".part.webm")]
+        self.assertEqual(len(enc), 1)
+        a = enc[0]
+        for want in (["-map", "0:v:0"], ["-map", "0:a:0?"], ["-max_pixels", "40000000"], ["-t", str(ei.MAX_SECONDS["video"])], ["-protocol_whitelist", "file"]):
+            self.assertTrue(any(a[i:i + 2] == want for i in range(len(a) - 1)), want)
+        self.assertTrue(a[a.index("-vf") + 1].startswith(ei.SIDE_CAP))
+        self.assertEqual([f for f in os.listdir(os.path.join(self.out, "items")) if f.endswith(".part.webm")], [])
+
+    def test_failed_encode_leaves_no_half_file(self):
+        self.ff("-f", "lavfi", "-i", "color=c=red:s=64x36:d=0.4:r=5", "-c:v", "ffv1", os.path.join(self.drop, "v.mkv"))
+        real = ei.subprocess.run
+
+        def broken(argv, *a, **k):
+            if str(argv[-1]).endswith(".part.webm"):
+                with open(argv[-1], "wb") as f:
+                    f.write(b"half")
+                return subprocess.CompletedProcess(argv, 1, b"", b"")
+            return real(argv, *a, **k)
+        ei.subprocess.run = broken
+        try:
+            assert FFMPEG and FFPROBE
+            ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        finally:
+            ei.subprocess.run = real
+        self.assertEqual(ei.read_library(self.out)["sources"]["v.mkv"]["note"], "the WebM could not be made")
+        self.assertEqual(os.listdir(os.path.join(self.out, "items")), [])
 
 if __name__ == "__main__":
     unittest.main()

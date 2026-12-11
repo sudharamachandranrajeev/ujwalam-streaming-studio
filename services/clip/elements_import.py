@@ -245,7 +245,12 @@ def probe(ffprobe: str, src: str, demuxer: str):
     j = json.loads(r.stdout or "{}")
     if j.get("format", {}).get("format_name") not in DEMUXERS[demuxer]:
         return None
-    v = next((s for s in j.get("streams", []) if s.get("codec_type") == "video"), None)
+    vs = [s for s in j.get("streams", []) if s.get("codec_type") == "video"]
+    if len(vs) > 1:  # ffmpeg could pick another picture than the one checked here: refused (security review 2026-12-11)
+        raise Refused("the file holds more than one video, so it is not imported")
+    for s in vs:
+        too_big(s.get("width"), s.get("height"), "video")
+    v = vs[0] if vs else None
     try:
         dur = float(j.get("format", {}).get("duration"))
     except (TypeError, ValueError):
@@ -255,15 +260,20 @@ def probe(ffprobe: str, src: str, demuxer: str):
 
 
 def input_args(src, info):
-    """ffmpeg input options: file protocol only, the checked demuxer forced, and libvpx for VP9 (the built-in decoder
-    drops the alpha)."""
-    return [*PROTO, "-f", info["demuxer"], *(["-c:v", "libvpx-vp9"] if info.get("codec") == "vp9" else [])]
+    """ffmpeg input options: file protocol only, the checked demuxer forced, the decoder refuses frames past MAX_PIXELS
+    (a size change mid-stream is not seen by ffprobe), and libvpx for VP9 (the built-in decoder drops the alpha)."""
+    return [*PROTO, "-f", info["demuxer"], "-max_pixels", str(MAX_PIXELS),
+            *(["-c:v", "libvpx-vp9"] if info.get("codec") == "vp9" else [])]
+
+
+# every frame held to MAX_SIDE a side before keying, whatever size it turns up at mid-stream
+SIDE_CAP = f"scale=w='min(iw,{MAX_SIDE})':h='min(ih,{MAX_SIDE})':force_original_aspect_ratio=decrease"
 
 
 def first_frame(ffmpeg, src, info, tmp):
     png = os.path.join(tmp, "frame.png")
     at = "0.1" if (info.get("duration") or 0) > 0.2 else "0"
-    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", at, *input_args(src, info), "-i", src, "-frames:v", "1", png],
+    r = subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", at, *input_args(src, info), "-i", src, "-map", "0:v:0", "-vf", SIDE_CAP, "-frames:v", "1", png],
                        capture_output=True, timeout=120, creationflags=CHILD_FLAGS)
     return png if r.returncode == 0 and os.path.isfile(png) else None
 
@@ -281,16 +291,21 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
         if fr:
             with Image.open(fr) as im0:
                 green = on_green(np.array(im0.convert("RGB")))
-    vf = ("chromakey=0x00FF00:0.16:0.08,despill=type=green," if green else "") + "format=yuva420p"
+    vf = SIDE_CAP + "," + ("chromakey=0x00FF00:0.16:0.08,despill=type=green," if green else "") + "format=yuva420p"
     name = f"{stem}.webm"
     tmp_out = os.path.join(out_dir, name + ".part.webm")
-    argv = [ffmpeg, "-v", "error", "-y", *input_args(src, info), "-i", src, "-vf", vf, "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p",
+    argv = [ffmpeg, "-v", "error", "-y", *input_args(src, info), "-i", src, "-map", "0:v:0", *(["-map", "0:a:0?"] if info.get("audio") else []),
+            "-t", str(MAX_SECONDS["video"]), "-vf", vf, "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p",
             "-b:v", "0", "-crf", "32", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-threads", str(threads),
             "-auto-alt-ref", "0", *(["-c:a", "libopus", "-b:a", "128k"] if info.get("audio") else ["-an"]), tmp_out]
-    r = subprocess.run(argv, capture_output=True, timeout=3600, creationflags=CHILD_FLAGS)
-    if r.returncode != 0 or not os.path.isfile(tmp_out):
-        raise Refused("the WebM could not be made")
-    os.replace(tmp_out, os.path.join(out_dir, name))
+    try:
+        r = subprocess.run(argv, capture_output=True, timeout=3600, creationflags=CHILD_FLAGS)
+        if r.returncode != 0 or not os.path.isfile(tmp_out):
+            raise Refused("the WebM could not be made")
+        os.replace(tmp_out, os.path.join(out_dir, name))
+    finally:
+        if os.path.exists(tmp_out):  # a failed or stopped encode leaves no half file
+            os.remove(tmp_out)
     return name, info, green
 
 
@@ -344,6 +359,7 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
                 continue
             demuxer = check_file(src, folder, kind)  # before anything reads the file (hash included)
             h = file_hash(src)
+            check_file(src, folder, kind)  # again: the file could have been swapped for a link while it was hashed
         except Refused as e:
             lib["sources"][rel] = {"hash": None, "size": st.st_size, "mtime": int(st.st_mtime), "state": "failed", "note": str(e)}
             failed += 1
