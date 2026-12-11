@@ -57,6 +57,13 @@ class Resolve(unittest.TestCase):
             self.assertEqual(r["params"], {"showMs": 2000, "caption": "WOW"})
             self.assertEqual(looks.read_looks(os.path.join(d, "missing")), {})
 
+    def test_parity_with_node(self):
+        """The shared cases of tests/fixtures/looks-parity.json, as overrides.mjs clampValue treats them."""
+        with open(os.path.join(os.path.dirname(__file__), "..", "fixtures", "looks-parity.json"), encoding="utf-8") as f:
+            fx = json.load(f)
+        for ctl, v, want in fx["cases"]:
+            got = looks.clamp_value(fx["controls"][ctl], v, GUARDS)
+            self.assertEqual((got, type(got) is bool), (want, type(want) is bool), f"{ctl} {v!r}")
 
 if __name__ == "__main__":
     unittest.main()

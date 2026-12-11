@@ -107,7 +107,8 @@ export function paramProblems(controls, params, guards = loadGuards()) {
     else if (c.kind === 'colour') { if (typeof v !== 'string' || !HEX_RE.test(v)) out.push(`${k} must be a colour like #33aaff`); }
     else if (c.kind === 'string') {
       if (typeof v !== 'string') out.push(`${k} must be text`);
-      else if (v.length > c.maxLength || v.length < c.minLength) out.push(`${k} must be ${c.minLength} to ${c.maxLength} characters`);
+      // length in code points, as looks.py len()
+      else if ([...v].length > c.maxLength || [...v].length < c.minLength) out.push(`${k} must be ${c.minLength} to ${c.maxLength} characters`);
       else if (/[\u0000-\u001f]/.test(v)) out.push(`${k} may not hold control characters`);
       else if (c.pattern && !new RegExp(c.pattern).test(v)) out.push(`${k} is not in the right form`);
     }

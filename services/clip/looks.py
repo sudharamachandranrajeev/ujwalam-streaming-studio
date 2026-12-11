@@ -4,6 +4,7 @@
 function schema ranges, the safe ranges and the flash guard (data/effects/guards.json flash.maxPerSecond). Read only:
 presets and data files are never changed; the studio writes the overrides."""
 import json
+import math
 import os
 import re
 
@@ -92,14 +93,15 @@ def clamp_value(c, v, guards):
         hi = c["max"]
         if FLASH_RATE_KEY.match(c["key"]):
             hi = min(hi, guards["maxFlashPerSecond"])
-        x = round(v) if c["int"] else v
+        x = math.floor(v + 0.5) if c["int"] else v  # as JS Math.round (Python round() rounds half to even)
         return min(hi, max(c["min"], x))
     if c["kind"] == "boolean":
         return v if isinstance(v, bool) else None
     if c["kind"] == "enum":
-        return v if v in c["options"] else None
+        return v if not isinstance(v, bool) and v in c["options"] else None  # True == 1 in Python; JS keeps them apart
     if c["kind"] == "colour":
         return v if isinstance(v, str) and HEX_RE.match(v) else None
+    # len(): code points, as overrides.mjs [...v].length
     if not isinstance(v, str) or not (c["minLength"] <= len(v) <= c["maxLength"]) or re.search(r"[\x00-\x1f]", v):
         return None
     if c.get("pattern") and not re.search(c["pattern"], v):

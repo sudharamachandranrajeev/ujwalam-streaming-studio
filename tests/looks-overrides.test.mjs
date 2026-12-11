@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { choiceProblems, cleanLooks, itemOf, itemsOf, labelOf, loadCategories, loadRegistry, paramProblems, pickItem, readLooks,
+import { choiceProblems, clampValue, cleanLooks, itemOf, itemsOf, labelOf, loadCategories, loadRegistry, paramProblems, pickItem, readLooks,
   resolveLook, schemaControls, withChoice, withOverride, withoutOverride, writeLooks } from '../services/looks/overrides.mjs';
 import { readSettings, writeSettings } from '../services/studio-ui/user-settings.mjs';
 
@@ -118,4 +118,12 @@ test('store: written into settings.json beside the other settings, kept by a nor
   assert.equal(readSettings(d).clips.live, 'off');
   writeFileSync(path.join(d, 'settings.json'), '{"looks": {"bad id!": {}, "ok": {"choice": {"mode": "random", "ticked": ["x", 3]}, "y": {"params": {"k": {}}}}}}');
   assert.deepEqual(cleanLooks(JSON.parse(readFileSync(path.join(d, 'settings.json'), 'utf8')).looks), { ok: { choice: { mode: 'random', ticked: ['x'] } } });
+});
+
+test('parity with looks.py: the shared cases in tests/fixtures/looks-parity.json (round half up, no bool in a list, length in code points)', () => {
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/looks-parity.json', import.meta.url), 'utf8'));
+  for (const [ctl, v, want] of fx.cases) {
+    const got = clampValue(fx.controls[ctl], v, { maxFlashPerSecond: 3 });
+    assert.deepEqual(got === undefined ? null : got, want, `${ctl} ${JSON.stringify(v)}`);
+  }
 });
