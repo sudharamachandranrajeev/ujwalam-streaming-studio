@@ -40,6 +40,40 @@ Branch `looks-l2` (from 83957e5a). Commits 591af166 (model, routes, runtime, hos
 
 Full CI was not run (per the brief).
 
+## Review fixes (independent review: 0 HIGH, 3 MED, 5 LOW)
+
+All 8 findings were fixed in two commits after e0924fe1.
+
+- **MED 1, flash safety on camera pops** (`data/look-settings/camera-pop-looks.json`). Brightness was measured only at the shipped values (flash-measurements campop-neon, -neon-extend, -spotlight, -rim and -tilt, 0 flashes/s each). Each brightness control can now only go calmer than that value:
+  - Neon: `glowPct` at most 4. The colour is a theme-token list (`colorToken`, no free hex). `tokenHex` maps each token to the hex the host draws.
+  - Rim: `min` at least 0.35, `attackMs` at least 120, `releaseMs` at least 400.
+  - Spotlight: `dim` at most 0.4, fades at least 450 ms down and 350 ms back.
+  - Tilt: `sheen` at most 0.35, `sheenMs` at least 700, `sheenEveryMs` at least 2600.
+  - The server refuses values outside these ranges and the runtime clamps them. The `$comment` now says that the motion ranges are unmeasured agent values.
+- **MED 2, guards file read on every pop.** `loadGuards` now caches by file mtime and size. `campopWithLooks` passes the guards in.
+- **MED 3, preview cost.**
+  - Previews render only when the user clicks "Show preview". A cached preview is shown at once without a new render.
+  - Effect previews are always drawn in the shipped Esports look, so a colour or look change no longer invalidates them.
+  - A newer request for the same card drops the older job that is still waiting (queue `slot`).
+  - Frames are sent only in the answer to a preview request. The page list and item answers carry the preview state only.
+- **LOW 4:** the live effects model is built when `createLiveFx` starts (`warm()`).
+- **LOW 5:** the random pick keeps one pool per choice.
+- **LOW 6:** the camera pop model is rebuilt when the guards rule changes, in both `campop.mjs` and the routes.
+- **LOW 7:** the live-fx page's preview mode holds `flashPeak` at its shipped value (takeover 0.22, hype-level 0.2).
+- **LOW 8:** measured with `scratch/l2/measure-key.mjs` (every pop on, every param at its maximum): the wanted state is 1335 characters. The 4096 cut-off was removed: the change key is now the whole state, and only its short hash (9 characters) goes to the host, whose limit is 128.
+
+After the fixes:
+
+| Command | Result |
+|---|---|
+| node suites (live-fx, live-fx-feed, campop, looks-routes, looks-overrides, looks-transitions, looks-effects, fx-test) | 118 pass, 0 fail |
+| `node tools/lint.mjs` | 0 findings |
+| `node tools/live-check.mjs` | `live-check: off air` |
+| `npm run build:studio` | built |
+| looks QML tests (studio-qml-settings, pattern `looks`) | 6 pass, 0 fail |
+| `tests/package-alpha.test.mjs` | 22 pass, 0 fail |
+| commit hook | 9/9 passed, on both commits |
+
 ## UNVERIFIED
 
 - Real host renders of the `host-livefx` and `host-campop` previews. In the tests the renderers are fakes, or the engine counts as busy.
