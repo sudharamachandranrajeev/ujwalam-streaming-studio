@@ -18,7 +18,7 @@ Other `stream.start` callers checked:
 | Outputs panel / Settings switch while live | `outputs/toggle`: one sink joins or leaves (join card first) |
 | Stream recovery, launcher restart | direct: bring back a stream already on air |
 | Twitch bandwidth test | direct: its own click and test sink |
-| Web control page Start (`ui/js/app.js`) | direct: cannot open the studio window (follow-up) |
+| Web control page Start (`ui/js/app.js`) | its own Go live list (same switches), then Go live |
 
 ## What changed
 
@@ -57,6 +57,30 @@ window's ticks; Settings Save keeps the switch; live leave/join touches only tha
 title over the shared one, Kick refused in words; custom server key only in the credential store (not in any file in
 the data folder, not in a log line, not in an answer); a bad address refused and nothing stored.
 
+## Review fixes (2026-12-11)
+
+A custom server added while live is saved switched off (a saved
+  setup is applied live, D387; it joins only through the join card or `outputs/toggle`). The custom, quality and details
+  writes run one at a time and read the setup inside the lock (two parallel adds get two ids; neither deletes the
+  other's Credential Manager entries). The quality route takes only `id`, `output` and an integer `bitrateKbps`. A
+  server address path allows plain URL characters only. No probe action carries a stream key. A second "Go live on
+  this one" click while a join is on its way is ignored. A stopped or failed Instagram output takes a new key while the
+  rest is live; the host reads the key by `keyRef` at every connect (`outputs.cpp`, stream-key connect info), so the
+  rejoin uses the new key. The web control page's Start stream now opens a Go live list with the same switches and a
+  Go live button (no per-platform details there); Stop stays one click.
+
+```
+node --test tests/golive-platforms.test.mjs tests/facebook-instagram-live.test.mjs
+ℹ pass 32  ℹ fail 0
+node --test tests/studio-ui-golive-list.test.mjs tests/studio-ui-nudge.test.mjs tests/studio-ui-server.test.mjs
+ℹ pass 45  ℹ fail 0
+```
+
+New tests: custom added while live is saved off and nothing joins; two parallel adds keep two ids and both keys;
+quality route params; server path characters; Instagram paste refused while its sink runs, accepted when stopped or
+failed with the new key stored; the control page's list (opens first, switch posts `outputs/toggle`, Go live starts,
+Cancel sends nothing, an unreadable list still opens and allows Go live).
+
 Screenshots (headless, placeholder names, local only): `C:\AI\Claude\_data\Ujwalam\scratch\golive-shots\`.
 
 ## UNVERIFIED / limits
@@ -67,4 +91,3 @@ Screenshots (headless, placeholder names, local only): `C:\AI\Claude\_data\Ujwal
 - The NVENC room is not probed from the window; the host still probes and refuses at start as before
   (`noteHostRefusal` exists but is not wired).
 - YouTube category is offered only in "Set up a new stream".
-- The web control page's Start button still starts directly.

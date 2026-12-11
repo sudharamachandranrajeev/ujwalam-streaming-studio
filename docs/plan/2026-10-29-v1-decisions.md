@@ -5468,8 +5468,7 @@ User decisions in chat, 2026-12-08.
   other platforms stay usable. Other `stream.start` callers: the command palette, the on-air bar and the YouTube
   button go through the same window. Paths that stay direct, and why: stream recovery and the launcher restart (they
   bring back a stream that was already on air), the Twitch bandwidth test (its own click, its own test sink), the live
-  join of one sink (`outputs/toggle`), and the web control page's Start button (it cannot open the studio window;
-  follow-up).
+  join of one sink (`outputs/toggle`). The web control page's Start opens its own Go live list (review fix below).
 - **User's answers (2026-12-11):** (1) the window starts ticked like the last stream; (2) platforms can be added in the
   window before the start and while live ("Add platform"; joins without stopping the others; removing one live stops
   only that one); custom RTMP/RTMPS servers (name, server address, key; key in Windows Credential Manager only, never
@@ -5499,3 +5498,12 @@ User decisions in chat, 2026-12-08.
 - **Limits (UNVERIFIED on a real stream):** a custom server added while live joins from the next Go live (the host plan
   is fixed at start); YouTube category only in "Set up a new stream" mode; Instagram key paste through the existing
   Instagram route. Ships ON (requested feature). Evidence: `docs/evidence/2026-12-11-golive-platforms.md`.
+- **Review fixes (independent review, 2026-12-11):** a custom server added while live is saved switched off (a saved
+  setup is applied live, D387; it joins only through the join card or `outputs/toggle`). The custom, quality and details
+  writes run one at a time and read the setup inside the lock (two parallel adds get two ids; neither deletes the
+  other's Credential Manager entries). The quality route takes only `id`, `output` and an integer `bitrateKbps`. A
+  server address path allows plain URL characters only. No probe action carries a stream key. A second "Go live on
+  this one" click while a join is on its way is ignored. A stopped or failed Instagram output takes a new key while the
+  rest is live; the host reads the key by `keyRef` at every connect (`outputs.cpp`, stream-key connect info), so the
+  rejoin uses the new key. The web control page's Start stream now opens a Go live list with the same switches and a
+  Go live button (no per-platform details there); Stop stays one click.
