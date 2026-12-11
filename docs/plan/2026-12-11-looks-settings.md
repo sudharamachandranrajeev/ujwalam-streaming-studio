@@ -73,5 +73,5 @@ Routing: host and render parts on Opus; pages on Sonnet; each part gets an indep
 
 ## Open
 
-- AI assistant in the app (user request, same day): which subscription or model to use. Waiting on the user; see D518.
+- AI assistant in the app: decided (D518): the user's Claude, Google and OpenAI subscriptions through their signed-in tools, suggest-then-Apply; built after the first Looks pages.
 - Previews on air: cached only (default above) unless the user says otherwise.

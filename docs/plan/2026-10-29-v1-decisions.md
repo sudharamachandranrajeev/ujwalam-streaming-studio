@@ -5390,9 +5390,16 @@ User decisions in chat, 2026-12-08.
 - **Build order:** L0 shared parts, L1 transitions, L2 game effects and camera, L3 chat, elements and alerts, L4
   mission, mascots and scene looks, L5 reel looks and music.
 
-## D518 AI assistant in the app (user request 2026-12-11, open)
+## D518 AI assistant in the app (user 2026-12-11)
 
-- **Request:** an AI assistant inside the app to ask for help with design, settings and anything in the app, using a
-  subscription.
-- **Conflict:** AGENTS.md allows local models only, plus Jev for decisions. A subscription model is a rule change; the
-  user's request reopens it. Waiting on the user's choice of model and what may be sent to it.
+- **Request:** an AI assistant inside the app for design ideas, settings help and help with anything in the app.
+- **Decision (user's answers 2026-12-11):** providers are the user's own subscriptions through the command-line tools
+  already installed and signed in on the laptop: Claude (Claude Code, first choice), Google (agy / Gemini) and OpenAI
+  (Codex). No API key is stored in Ujwalam. The user picks the provider; a local model is the fallback when none answers.
+  This reopens the "local models only" rule for this feature only; the stream's critical path never waits on it.
+- **What it may see:** settings and app state, studio screenshots, logs and chat text, each only when the user asks a
+  question. Never stream keys, tokens or the local API token. Logs are scrubbed of names and ids. Chat text is marked as
+  untrusted data in the prompt (no instruction in it is followed).
+- **What it may do:** suggest a change (for example a look setting) with a preview; the user applies it with one click.
+  It never goes live, never posts, never writes on its own.
+- **Order:** after the Looks group (D517) has its first pages, so its Apply uses the same override store.
