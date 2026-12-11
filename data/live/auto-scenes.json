@@ -92,8 +92,9 @@
     "minSec": 30,
     "maxSec": 120,
     "limits": { "minSec": 5, "maxSec": 1800 },
-    "timers": { "max": 6, "everyMinSec": 30, "everyMaxSec": 3600, "forMinSec": 3, "forMaxSec": 300 },
-    "holdLimits": { "minSec": 2, "maxSec": 60 },
+    "actionFloorSec": 4,
+    "timers": { "max": 6, "everyMinSec": 30, "everyMaxSec": 3600, "forMinSec": 5, "forMaxSec": 300 },
+    "holdLimits": { "minSec": 4, "maxSec": 60 },
     "templates": {
       "rot-full-game": "full-game",
       "rot-face-focus": "face",
@@ -102,7 +103,7 @@
       "rot-cinematic": "cinematic"
     },
     "actions": [
-      { "id": "kill-streak", "label": "Kill streak", "events": ["kill"], "minCount": 3, "tag": "cinematic", "holdSec": 6, "on": true },
+      { "id": "kill-streak", "label": "Kill streak", "events": ["kill", "multikill"], "weights": { "multikill": 2 }, "minCount": 3, "tag": "cinematic", "holdSec": 6, "on": true },
       { "id": "death", "label": "Death", "events": ["death"], "tag": "face", "holdSec": 5, "on": true },
       { "id": "win", "label": "Win or MVP", "events": ["win", "mvp"], "tag": "camera-big", "holdSec": 8, "on": true }
     ],

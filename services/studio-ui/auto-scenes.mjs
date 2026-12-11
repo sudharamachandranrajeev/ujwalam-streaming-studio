@@ -170,7 +170,16 @@ export function createAutoScenes(opts) {
 
   // ---- D519 gameplay rotation: the user's picks resolved against the project's scenes ----
   /** -> { minSec, maxSec, scenes, timers, actions, motion, list } (list: every scene with its tag and tick, for Settings). */
+  let rotMemo = { doc: undefined, mtimeMs: undefined, val: null };
+  /** rotation(doc, mad) cached per project document and settings file change (the poll runs every 2 s). */
   function rotation(doc, mad = null) {
+    let mtimeMs = null;
+    try { if (typeof opts.dataDir === 'string') mtimeMs = statSync(path.join(opts.dataDir, AUTO_SCENES_FILE)).mtimeMs; } catch { /* no file yet */ }
+    if (rotMemo.doc !== doc || rotMemo.mtimeMs !== mtimeMs || !rotMemo.val) rotMemo = { doc, mtimeMs, val: rotationNow(doc) };
+    const v = rotMemo.val;
+    return { ...v, motion: { ...v.motion, mad } };
+  }
+  function rotationNow(doc, mad = null) {
     const R = cfg?.rotation;
     if (!R) return { scenes: [], timers: [], actions: {}, motion: { on: false, scene: null, mad: null }, list: [] };
     const file = typeof opts.dataDir === 'string' ? readAutoScenesFile(opts.dataDir) : { projects: {} };
@@ -392,7 +401,7 @@ export function createAutoScenes(opts) {
       if (!isPlain(body) || Object.keys(body).some((k) => k !== 'pauseMinutes') || typeof v !== 'number' || !Number.isInteger(v) || v < cfg.pause.minMinutes || v > cfg.pause.maxMinutes) { json(res, 400, { error: 'bad-params' }); return true; }
       const j = readAutoScenesFile(opts.dataDir);
       j.pauseMinutes = v;
-      try { writeAutoScenesFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
+      try { writeAutoScenesFile(opts.dataDir, j); rotMemo.val = null; } catch { json(res, 500, { error: 'not-saved' }); return true; }
       json(res, 200, { ok: true, pauseMinutes: v });
       return true;
     }
@@ -409,7 +418,7 @@ export function createAutoScenes(opts) {
       if (body.role === 'auto') delete roles[body.scene]; else roles[body.scene] = body.role;
       per.roles = roles;
       j.projects[doc.id] = per;
-      try { writeAutoScenesFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
+      try { writeAutoScenesFile(opts.dataDir, j); rotMemo.val = null; } catch { json(res, 500, { error: 'not-saved' }); return true; }
       writeLog(machine.record({ kind: 'role', scene: body.scene, role: body.role, why: 'set in Settings > Show' }));
       json(res, 200, { ok: true, scenes: rows() });
       return true;
@@ -494,7 +503,7 @@ export function createAutoScenes(opts) {
       j.projects[doc.id] = { ...p0, rotation: per };
     }
     if ('minSec' in body || 'maxSec' in body) j.rotation = g;
-    try { writeAutoScenesFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
+    try { writeAutoScenesFile(opts.dataDir, j); rotMemo.val = null; } catch { json(res, 500, { error: 'not-saved' }); return true; }
     writeLog(machine.record({ kind: 'rotation', why: `set in Settings > Show: ${Object.keys(body).join(', ')}` }));
     json(res, 200, { ok: true, rotation: rotationView() });
     return true;

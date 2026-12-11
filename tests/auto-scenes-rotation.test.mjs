@@ -149,7 +149,7 @@ describe('D519 rotation: actions', () => {
     assert.equal(r.switches(r.game('kill')).length, 0, 'a fourth kill does not fire again');
   });
 
-  test('death: its scene for the hold, then rotation goes on (after the minimum dwell)', () => {
+  test('death: its scene for the hold, then rotation goes on (the hold, not the minimum dwell)', () => {
     const r = rig({ rot: { minSec: 1800, maxSec: 1800, scenes: ['a', 'c', 'd'] } });
     r.toMatch();
     r.run(DWELL);
@@ -160,7 +160,7 @@ describe('D519 rotation: actions', () => {
     const back = r.switches(es)[0];
     assert.ok(back && back.by === 'random' && back.scene !== 'b', JSON.stringify(back));
     const after = (Date.parse(back.at) - Date.parse(sw[0].at)) / 1000;
-    assert.equal(after, Math.max(5, DWELL), 'the hold, or the dwell time when longer');
+    assert.equal(after, Math.max(5, CFG.rotation.actionFloorSec), 'the hold (the short floor when longer), not the 15 s dwell');
   });
 
   test('win / MVP: the camera-big scene before post-match takes over; post-match keeps it, the lobby follows', () => {
@@ -192,6 +192,89 @@ describe('D519 rotation: actions', () => {
     assert.match(es.find((e) => e.kind === 'skip').why, /Death switch is off/);
     r.ctx.rotation.actions.death = { on: true, scene: null, holdSec: 5 };
     assert.match(r.game('death').find((e) => e.kind === 'skip').why, /no scene for Death/);
+  });
+});
+
+describe('D519 rotation: review fixes (actions floor, chain reset, multikill, motion off, busy hold end)', () => {
+  test('kill, kill, death, kill does not fire the kill streak (a death resets the count)', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800 } });
+    r.ctx.rotation.actions.death.on = false;
+    r.toMatch(); r.run(DWELL);
+    r.game('kill'); r.adv(2); r.game('kill'); r.adv(2); r.game('death'); r.adv(2);
+    assert.equal(r.switches(r.game('kill')).length, 0);
+    r.adv(2); r.game('kill'); r.adv(2);
+    assert.equal(r.switches(r.game('kill'))[0]?.by, 'kill-streak', 'three kills after the death fire it');
+  });
+
+  test('a match end resets the streak count', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800 } });
+    r.toMatch(); r.run(DWELL);
+    r.game('kill'); r.adv(1); r.game('kill');
+    const end = CFG.signals.matchEnd.find((x) => !CFG.rotation.actions.some((a) => a.events.includes(x)));
+    if (!end) return;
+    r.game(end); r.adv(1);
+    assert.equal(r.switches(r.game('kill')).length, 0, 'the count started over');
+  });
+
+  test('a multikill counts as two kills: kill + multikill fires the streak once', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800 } });
+    r.toMatch(); r.run(DWELL);
+    r.game('kill'); r.adv(2);
+    const sw = r.switches(r.game('multikill'));
+    assert.equal(sw[0]?.by, 'kill-streak');
+    r.adv(2);
+    assert.equal(r.switches(r.game('multikill')).length, 0, 'once per streak');
+  });
+
+  test('an action runs 5 s after a random switch (short floor, not the 15 s dwell); inside the floor it is dropped', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800 } });
+    r.toMatch();
+    r.adv(CFG.rotation.actionFloorSec - 1);
+    const drop = r.game('death');
+    assert.equal(r.switches(drop).length, 0);
+    assert.match(drop.find((e) => e.kind === 'skip').why, /under 4 s ago \(an action is not run late\)/);
+    r.adv(2);
+    assert.equal(r.switches(r.game('death'))[0]?.by, 'death');
+  });
+
+  test('a fixed timer "for 5 s" lasts 5 s (the switch after it uses the short floor)', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800, timers: [{ scene: 'd', everySec: 60, forSec: 5 }] } });
+    r.toMatch();
+    const sw = r.switches(r.run(130));
+    const i = sw.findIndex((e) => e.by === 'timer');
+    assert.ok(i >= 0 && sw[i + 1], JSON.stringify(sw));
+    assert.equal((Date.parse(sw[i + 1].at) - Date.parse(sw[i].at)) / 1000, 5);
+  });
+
+  test('the motion rule off never freezes the timers', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800, timers: [{ scene: 'd', everySec: 30, forSec: 10 }] } });
+    r.ctx.rotation.motion = { on: false, scene: 'a', mad: 200 };
+    r.toMatch();
+    const es = r.run(120);
+    assert.ok(r.switches(es).some((e) => e.by === 'timer'), JSON.stringify(r.switches(es)));
+    assert.ok(!r.switches(es).some((e) => e.by === 'motion'));
+    assert.equal(r.m.view().rotation.busy, false);
+  });
+
+  test('busy play: when an action hold ends, back to the full game scene', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800, scenes: ['a', 'c', 'd'] } });
+    r.toMatch();
+    r.ctx.rotation.motion.mad = 200;
+    r.run(DWELL + 1);
+    assert.equal(r.m.view().onAirScene, 'a');
+    assert.equal(r.switches(r.game('death'))[0]?.scene, 'b', 'the action still runs in busy play');
+    const sw = r.switches(r.run(10));
+    assert.equal(sw[0]?.by, 'motion');
+    assert.equal(sw[0]?.scene, 'a');
+  });
+
+  test('BRB is never delayed by the minimum dwell after a rotation switch', () => {
+    const r = rig({ rot: { minSec: 1800, maxSec: 1800 } });
+    r.toMatch(); r.run(DWELL);
+    r.game('death'); r.adv(1);
+    const q = CFG.brb.quietMinutes * 60_000;
+    const away = r.m.activity({ micQuietMs: q, pictureStillMs: q }, r.ctx);
+    assert.equal(r.switches(away)[0]?.role, 'brb');
   });
 });
 
@@ -269,7 +352,9 @@ describe('D519 rotation: D511 gates', () => {
     assert.equal(r.switches(r.run(1)).length, 1);
     r.run(DWELL);
     r.game('kill'); // a kill chain starts
-    assert.equal(r.switches(r.game('death')).length, 0, 'death waits on the running kill chain (D511 moment)');
+    assert.equal(r.switches(r.run(10)).length, 0, 'a running kill chain holds the random switch');
+    r.game('kill'); r.adv(1);
+    assert.equal(r.switches(r.game('death')).length, 1, 'a death ends the kill-chain moment: its switch runs');
   });
 
   test('minimum dwell: no rotation switch within minDwellSec of the last automatic switch', () => {

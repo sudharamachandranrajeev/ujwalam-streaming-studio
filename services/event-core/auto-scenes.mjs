@@ -149,7 +149,13 @@ function parseRotation(r, num, events, bad) {
   const actions = r.actions.map((a, i) => {
     if (!isPlain(a) || !ROTATION_ACTIONS.includes(a.id) || typeof a.label !== 'string' || !a.label.trim() || typeof a.tag !== 'string' || !TAG_RE.test(a.tag)) bad(`rotation.actions[${i}]`);
     const minCount = a.minCount === undefined ? 1 : num(a, 'minCount', 1, 20, `rotation.actions[${i}]`);
-    return Object.freeze({ id: a.id, label: a.label, events: events(a.events, `rotation.actions[${i}].events`), minCount, tag: a.tag,
+    const evs = events(a.events, `rotation.actions[${i}].events`);
+    if (a.weights !== undefined && !isPlain(a.weights)) bad(`rotation.actions[${i}].weights`);
+    const weights = Object.fromEntries(Object.keys(a.weights ?? {}).map((k) => {
+      if (!evs.includes(k)) bad(`rotation.actions[${i}].weights.${k}: not one of its events`);
+      return [k, num(a.weights, k, 1, 20, `rotation.actions[${i}].weights`)];
+    }));
+    return Object.freeze({ id: a.id, label: a.label, events: evs, weights: Object.freeze(weights), minCount, tag: a.tag,
       holdSec: num(a, 'holdSec', holdLimits.minSec, holdLimits.maxSec, `rotation.actions[${i}]`), on: a.on !== false });
   });
   if (new Set(actions.map((a) => a.id)).size !== actions.length) bad('rotation.actions: one rule per id');
@@ -158,7 +164,8 @@ function parseRotation(r, num, events, bad) {
   const busyMad = m.busyMad;
   if (!(busyMad === null || (typeof busyMad === 'number' && busyMad > 0 && busyMad <= 255))) bad('rotation.motion.busyMad must be null or 0..255');
   const motion = { on: m.on !== false, tag: m.tag, busyMad, holdSec: num(m, 'holdSec', 0, 120, 'rotation.motion') };
-  return Object.freeze({ minSec, maxSec, limits: Object.freeze(limits), timers: Object.freeze(timers), holdLimits: Object.freeze(holdLimits), templates: Object.freeze(templates),
+  const actionFloorSec = r.actionFloorSec === undefined ? 4 : num(r, 'actionFloorSec', 1, 60, 'rotation');
+  return Object.freeze({ minSec, maxSec, actionFloorSec, limits: Object.freeze(limits), timers: Object.freeze(timers), holdLimits: Object.freeze(holdLimits), templates: Object.freeze(templates),
     actions: Object.freeze(actions), motion: Object.freeze(motion) });
 }
 
@@ -250,7 +257,7 @@ export function createAutoMachine(opts) {
     onAirScene: null, // the scene id on air when known (rotation switches, the runner's record, a scene click)
   };
   const rng = typeof opts.rng === 'function' ? opts.rng : seededRandom(now());
-  const freshRot = () => ({ startedAt: now(), nextAt: null, hold: null, timerDue: {}, lastScene: null, lastWhy: null, chainKills: 0, chainLastAt: -Infinity, busyUntil: -Infinity });
+  const freshRot = () => ({ startedAt: now(), nextAt: null, hold: null, timerDue: {}, lastScene: null, lastWhy: null, back: false, chainKills: 0, chainLastAt: -Infinity, busyUntil: -Infinity });
   s.rot = freshRot();
   const log = [];
   let out = [];
@@ -294,7 +301,7 @@ export function createAutoMachine(opts) {
     if (!back && brake >= cfg.brake.blockAtLevel && !cfg.brake.allowRoles.includes(role)) { note({ kind: 'skip', role, move, reason, why: `the stream brake holds (level ${brake})` }); return false; }
     if (!urgent && !user && !back) {
       const m = momentOf(ctx);
-      const dwell = now() - s.lastSwitchAt < cfg.holds.minDwellSec * 1000 ? `the last automatic switch was under ${cfg.holds.minDwellSec} s ago` : null;
+      const dwell = role !== 'brb' && now() - s.lastSwitchAt < cfg.holds.minDwellSec * 1000 ? `the last automatic switch was under ${cfg.holds.minDwellSec} s ago` : null;
       if (m || dwell) { s.waiting = { role, move, reason, why: m ?? dwell, scene }; note({ kind: 'wait', role, move, reason, why: m ?? dwell, ...(scene ? { scene } : {}) }); return false; }
     }
     if (role === 'brb') s.brbUp = true;
@@ -330,7 +337,7 @@ export function createAutoMachine(opts) {
   }
   /** The D511 gates for a rotation, timer or action switch: null when it may run, else { why, wait } (wait: it may run
    *  later, a moment or the dwell time). */
-  function rotGate(ctx, { passChain = false } = {}) {
+  function rotGate(ctx, { passChain = false, floor = false } = {}) {
     if (ctx?.master !== true) return { why: 'automatic scenes are off', wait: false };
     if (ctx?.moves?.rotation !== true) return { why: 'the rotation switch is off', wait: false };
     if (s.userPaused) return { why: 'paused (Pause automatic scenes)', wait: false };
@@ -340,7 +347,8 @@ export function createAutoMachine(opts) {
     if (cfg.moment.cameraPop && ctx?.moment?.cameraPop === true) return { why: 'a camera pop is on screen', wait: true };
     if (cfg.moment.sitrep && ctx?.moment?.sitrep === true) return { why: 'a SITREP card is on screen', wait: true };
     if (!passChain && chainOn()) return { why: 'a kill chain is running', wait: true };
-    if (now() - s.lastSwitchAt < cfg.holds.minDwellSec * 1000) return { why: `the last automatic switch was under ${cfg.holds.minDwellSec} s ago`, wait: true };
+    const dwellSec = floor ? R().actionFloorSec : cfg.holds.minDwellSec;
+    if (now() - s.lastSwitchAt < dwellSec * 1000) return { why: `the last automatic switch was under ${dwellSec} s ago`, wait: true };
     return null;
   }
   /** One rotation, timer or action switch through the gates. by: random | timer | motion | <action id>. A held switch
@@ -356,6 +364,7 @@ export function createAutoMachine(opts) {
       return null;
     }
     s.rot.lastWhy = null;
+    s.rot.back = false;
     if (s.brbUp) { s.brbUp = false; s.leftBrbTo = 'gameplay'; } else s.leftBrbTo = null;
     s.onAirRole = 'gameplay'; s.onAirScene = scene; s.rot.lastScene = scene; s.lastSwitchAt = now();
     note({ kind: 'switch', role: 'gameplay', move: 'rotation', by, scene, reason });
@@ -365,13 +374,18 @@ export function createAutoMachine(opts) {
   function rotGame(name, why, ctx) {
     if (!R() || s.state !== 'match') return;
     const t = now();
+    // a death or a match end ends the streak and the kill-chain moment (kill, kill, death, kill is no streak)
+    if (R().actions.some((a) => a.id === 'death' && a.events.includes(name)) || cfg.signals.matchEnd.includes(name)) {
+      s.rot.chainKills = 0; s.rot.chainLastAt = -Infinity; s.lastChainAt = -Infinity;
+    }
     let fire = null;
     for (const a of R().actions) {
       if (!a.events.includes(name)) continue;
       if (a.minCount > 1) {
-        s.rot.chainKills = t - s.rot.chainLastAt < cfg.moment.killChainSec * 1000 ? s.rot.chainKills + 1 : 1;
+        const was = t - s.rot.chainLastAt < cfg.moment.killChainSec * 1000 ? s.rot.chainKills : 0;
+        s.rot.chainKills = was + (a.weights[name] ?? 1); // a multikill counts as two kills
         s.rot.chainLastAt = t;
-        if (s.rot.chainKills !== a.minCount) continue; // once per streak
+        if (!(was < a.minCount && s.rot.chainKills >= a.minCount)) continue; // once per streak
       }
       fire = a; break;
     }
@@ -383,7 +397,7 @@ export function createAutoMachine(opts) {
     const L = R().holdLimits;
     const holdSec = typeof rule.holdSec === 'number' && rule.holdSec >= L.minSec && rule.holdSec <= L.maxSec ? rule.holdSec : fire.holdSec;
     const label = fire.minCount > 1 ? `${fire.label}: ${fire.minCount} kills within ${cfg.moment.killChainSec} s` : `${fire.label}: ${why}`;
-    const r = rotSwitch(scene, fire.id, label, ctx, { passChain: fire.minCount > 1 });
+    const r = rotSwitch(scene, fire.id, label, ctx, { passChain: fire.minCount > 1, floor: true });
     if (r) s.rot.hold = { what: fire.id, label: fire.label, until: t + holdSec * 1000 };
   }
   /** Timers, motion and the random switch, on every tick in the match state. */
@@ -392,7 +406,9 @@ export function createAutoMachine(opts) {
     if (ctx?.master !== true) return; // nothing to decide while automatic scenes are off
     const t = now();
     const mot = R().motion; const m = rotOf(ctx).motion ?? {};
-    if (mot.busyMad !== null && typeof m.mad === 'number' && m.mad >= mot.busyMad) {
+    const motionOn = mot.on && m.on !== false;
+    if (!motionOn) s.rot.busyUntil = -Infinity; // the motion rule is off: never busy
+    else if (mot.busyMad !== null && typeof m.mad === 'number' && m.mad >= mot.busyMad) {
       if (t >= s.rot.busyUntil) note({ kind: 'rotation', why: `lots of motion on screen (picture difference ${m.mad} at or over ${mot.busyMad}): the timers wait` });
       s.rot.busyUntil = t + mot.holdSec * 1000;
     }
@@ -401,17 +417,21 @@ export function createAutoMachine(opts) {
       if (t < s.rot.hold.until) return;
       note({ kind: 'rotation', by: s.rot.hold.what, why: `the ${s.rot.hold.label} hold ended: rotation goes on` });
       s.rot.hold = null;
-      s.rot.nextAt = t; // the next rotation switch is due now
+      s.rot.back = true; // the switch after a hold uses the short floor, not the minimum dwell (a "for N s" stays N s)
+      if (!busy) s.rot.nextAt = t; // the next rotation switch is due now; busy: back to the full game below
     }
     const { hi } = rangeOf(ctx);
     if (s.rot.nextAt === null) s.rot.nextAt = t + randMs(ctx);
     else if (s.rot.nextAt > t + hi * 1000) s.rot.nextAt = t + randMs(ctx); // the range was made shorter: a new time in it
     if (busy) {
-      const scene = m.on !== false && typeof m.scene === 'string' ? m.scene : null;
-      if (scene && scene !== s.onAirScene) rotSwitch(scene, 'motion', 'lots of motion on screen: the full game', ctx);
+      const scene = typeof m.scene === 'string' ? m.scene : null;
+      if (scene && scene !== s.onAirScene) rotSwitch(scene, 'motion', 'lots of motion on screen: the full game', ctx, { floor: s.rot.back });
+      else if (scene) s.rot.back = false;
       return; // busy play: no switch away, the timers wait
     }
     const timers = Array.isArray(rotOf(ctx).timers) ? rotOf(ctx).timers : [];
+    const keys = new Set(timers.map((x, i) => `${i}:${x?.scene}:${x?.everySec}:${x?.forSec}`));
+    for (const k of Object.keys(s.rot.timerDue)) if (!keys.has(k)) delete s.rot.timerDue[k]; // a timer edited live starts over
     for (let i = 0; i < timers.length; i++) {
       const x = timers[i];
       if (!isPlain(x) || typeof x.scene !== 'string' || !(x.everySec > 0) || !(x.forSec > 0)) continue;
@@ -432,7 +452,7 @@ export function createAutoMachine(opts) {
       return;
     }
     const { lo } = rangeOf(ctx);
-    if (rotSwitch(scene, 'random', `random time (${lo}-${hi} s)`, ctx)) s.rot.nextAt = t + randMs(ctx);
+    if (rotSwitch(scene, 'random', `random time (${lo}-${hi} s)`, ctx, { floor: s.rot.back })) s.rot.nextAt = t + randMs(ctx);
   }
 
   /** The role to leave an on-air BRB scene for: the state's role, else lobby, else gameplay (the first with a scene). */
