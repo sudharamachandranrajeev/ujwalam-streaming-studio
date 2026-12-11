@@ -1,0 +1,31 @@
+{
+  "_note": "Look values that Node (services/looks/overrides.mjs clampValue) and Python (services/clip/looks.py clamp_value) must treat the same. want null = refused.",
+  "controls": {
+    "int": { "key": "count", "kind": "number", "int": true, "min": 0, "max": 10 },
+    "num": { "key": "scale", "kind": "number", "int": false, "min": 0.5, "max": 2 },
+    "flash": { "key": "flashRate", "kind": "number", "int": false, "min": 0, "max": 10 },
+    "enum": { "key": "side", "kind": "enum", "options": [0, 1, "left"] },
+    "bool": { "key": "on", "kind": "boolean" },
+    "text": { "key": "label", "kind": "string", "minLength": 1, "maxLength": 3 }
+  },
+  "cases": [
+    ["int", 2.5, 3],
+    ["int", 0.5, 1],
+    ["int", -0.5, 0],
+    ["int", 4.5, 5],
+    ["int", 99, 10],
+    ["int", true, null],
+    ["num", 3, 2],
+    ["flash", 9, 3],
+    ["enum", true, null],
+    ["enum", false, null],
+    ["enum", 1, 1],
+    ["enum", "left", "left"],
+    ["bool", 1, null],
+    ["bool", true, true],
+    ["text", "abc", "abc"],
+    ["text", "abcd", null],
+    ["text", "😀😀😀", "😀😀😀"],
+    ["text", "", null]
+  ]
+}

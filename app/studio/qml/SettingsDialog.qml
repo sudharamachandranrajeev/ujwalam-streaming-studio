@@ -32,6 +32,7 @@ Dialog {
         { heading: "LIVE", pages: ["Stream", "Show", "Scenes", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511, Scenes: MV1 (D515)
         { heading: "STUDIO", pages: ["Editing", "Preview"] },
         { heading: "CLIPS", pages: ["Clips", "Posting & growth", "Folders", "Storage", "Downloads"] },
+        { heading: "LOOKS", pages: dlg.looksPages }, // D517: one page per category (data/looks/categories.json); App themes stay in Appearance
         { heading: "", pages: ["Advanced"] }
     ]
     readonly property var pageIds: ({ "Appearance": "appearance", "Help & tips": "", "Stream": "stream", "Transitions": "transitions",
@@ -57,6 +58,22 @@ Dialog {
         "Storage": "storage disk space free up delete remove old versions cache logs tidy clean",
         "Downloads": "downloads download models speech captions whisper face ai background pause resume cancel",
         "Advanced": "advanced developer"
+    })
+    // Looks (D517): titles and search words as in data/looks/categories.json; the pages not built yet say so plainly
+    readonly property var looksPages: ["Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks",
+        "Mission and mascot looks", "Scene looks", "Reel looks", "Music", "Imported elements"]
+    readonly property var looksSoon: looksPages.filter(t => t !== "Imported elements")
+    readonly property var looksWords: ({
+        "Transition looks": "looks scene transition wipe luma stinger easing length direction shader",
+        "Game effect looks": "looks kill slam spark streak words colours volume cooldown esports neon fire",
+        "Camera pop looks": "looks pop effects frames grow punch",
+        "Chat effect looks": "looks chat storm spotlight styles charge",
+        "Overlay and alert looks": "looks overlay elements alerts follow sub raid banner ticker badge card starting ending",
+        "Mission and mascot looks": "looks mascot tone palette sitrep lines",
+        "Scene looks": "looks grade realism filter colour grade",
+        "Reel looks": "looks reel sfx name 3d ko card captions thumbnail beatdrop long video theme",
+        "Music": "looks music tracks songs bed brb start end clip music",
+        "Imported elements": "looks imported import drop folder green screen assets graphics stinger webm png library"
     })
     readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced", "show", "scenes"]
     readonly property var modes: [
@@ -115,7 +132,7 @@ Dialog {
 
     // ---- search: a page shows when its title, its words or one of its feature rows matches every typed word ----
     function pageText(t) {
-        let s = t + " " + (pageWords[t] || "");
+        let s = t + " " + (pageWords[t] || looksWords[t] || "");
         const pid = pageIds[t];
         if (pid) for (const r of flagRows(pid).concat(settingRows(pid))) s += " " + r.label + " " + r.summary;
         return s.toLowerCase();
@@ -669,6 +686,27 @@ Dialog {
             anchors { left: navBox.right; right: parent.right; top: parent.top; bottom: parent.bottom; leftMargin: Theme.sp.l; rightMargin: Theme.sp.l; topMargin: Theme.sp.l }
             visible: dlg.ready && dlg.shownPages.length > 0
 
+            // Looks (D517): the pages of the later parts (L1-L5) say so; no controls until they are real
+            Repeater {
+                model: dlg.looksSoon
+                delegate: SettingsPage {
+                    required property string modelData
+                    box: dlg
+                    width: pages.width
+                    height: pages.height
+                    title: modelData
+                    pageId: ""
+                    lead: "Coming in a later update."
+                }
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
+                title: "Imported elements"
+                pageId: ""
+                lead: "Graphics, clips and music you drop in your elements folder. Ujwalam removes green screens once, offline, and never changes your files. Pick what each one is for."
+                SettingsLooks { id: looksPg; box: dlg }
+            }
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
@@ -1125,6 +1163,7 @@ Dialog {
             cameraPage: camPg.probe(), // D491: Settings > Camera (camera pops)
             gameFxPage: gfxPg.probe(), // D493: Settings > Game effects
             scenesPage: scenesPg.probe(), // MV1 (D515): Settings > Scenes
+            looksPage: looksPg.probe(), // D517: Settings > Imported elements
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
         };
@@ -1190,6 +1229,7 @@ Dialog {
             return true;
         }
         if (!opened) return false;
+        if (p[0].startsWith("looks-")) return looksPg.probeAction(a); // D517
         if (p[0].startsWith("stream-")) return streamPg.active && streamPg.probeAction(p);
         if (p[0].startsWith("tr-")) return transPg.active && transPg.probeAction(p);
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);

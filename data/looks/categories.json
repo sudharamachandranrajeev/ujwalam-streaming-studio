@@ -1,0 +1,22 @@
+{
+  "$comment": "Settings > Looks (D517, plan docs/plan/2026-12-11-looks-settings.md): one page per category. families: the registry preset families whose presets are the items of the page (read by services/looks/overrides.mjs). built: the page has its controls (false = 'Coming in a later update'). part: the build step that makes the page (L1-L5). words: more words the Settings search finds the page by.",
+  "version": 1,
+  "categories": [
+    { "id": "transitions", "title": "Transition looks", "part": "L1", "built": false, "families": ["transitions"], "words": "scene transition wipe luma stinger easing length direction shader" },
+    { "id": "game-effects", "title": "Game effect looks", "part": "L2", "built": false, "families": ["live-game-fx", "live-fx-looks"], "words": "kill slam spark streak words colours volume cooldown esports neon fire" },
+    { "id": "camera-pops", "title": "Camera pop looks", "part": "L2", "built": false, "families": ["camera"], "words": "pop effects frames grow punch" },
+    { "id": "chat-effects", "title": "Chat effect looks", "part": "L3", "built": false, "families": ["chat-display", "burst-effects"], "words": "chat storm spotlight styles charge" },
+    { "id": "overlays", "title": "Overlay and alert looks", "part": "L3", "built": false, "families": ["elements", "alerts", "ticker", "brb"], "words": "overlay elements alerts follow sub raid banner ticker badge card starting ending" },
+    { "id": "mission", "title": "Mission and mascot looks", "part": "L4", "built": false, "families": ["mission"], "words": "mascot tone palette sitrep lines" },
+    { "id": "scene-looks", "title": "Scene looks", "part": "L4", "built": false, "families": ["layer-filters", "frame-effects"], "words": "grade realism filter colour grade" },
+    { "id": "reel-looks", "title": "Reel looks", "part": "L5", "built": false, "families": ["clipping", "text-effects"], "words": "reel sfx name 3d ko card captions thumbnail beatdrop long video theme" },
+    { "id": "music", "title": "Music", "part": "L5", "built": false, "families": ["audio"], "words": "music tracks songs bed brb start end clip music" },
+    { "id": "imported", "title": "Imported elements", "part": "L0", "built": true, "families": [], "words": "imported import drop folder green screen assets graphics stinger webm png library" }
+  ],
+  "elementCategories": [
+    { "id": "transitions", "label": "Transitions" },
+    { "id": "alerts", "label": "Alerts" },
+    { "id": "overlays", "label": "Overlay elements" },
+    { "id": "music", "label": "Music" }
+  ]
+}

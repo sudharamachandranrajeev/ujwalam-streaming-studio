@@ -54,6 +54,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateSpeed, pickableIds } from './speed-stages.mjs';
+import { cleanLooks } from '../looks/overrides.mjs';
 
 export const SETTINGS_FILE = 'settings.json';
 export const CLIP_MODES = Object.freeze(['ask', 'after', 'while', 'off']);
@@ -701,8 +702,13 @@ export function readSettings(dataDir) {
     },
     ...uiRead(j), // D290
     ...featuresRead(j), // feature settings (2026-11-26)
+    ...looksRead(j), // Looks (D517): written by services/looks only
   };
 }
+
+// Looks (D517, L0): looks = the user's own values per look and the choice per category (services/looks/overrides.mjs
+// writes it through ui/api/looks). Kept as it is on every other save; not accepted in a settings patch.
+const looksRead = (j) => { const l = cleanLooks(j?.looks); return Object.keys(l).length ? { looks: l } : {}; };
 
 // ---- feature settings (2026-11-26) begin: features = { <flag id>: true|false } for the finished features whose switch
 // is a Settings toggle (data/flags.json "setting": true). Written only by services/flags set() (ui/api/flags/set, which
@@ -759,6 +765,7 @@ export function writeSettings(dataDir, patch) {
     folders: { ...cur.folders, ...(patch.folders ?? {}) },
     ...(cur.ui || patch.ui ? { ui: mergeUi(cur.ui, patch.ui) } : {}), // D290, guide
     ...(cur.features ? { features: cur.features } : {}), // feature settings: kept (written by services/flags only)
+    ...(cur.looks ? { looks: cur.looks } : {}), // Looks (D517): kept (written by services/looks only)
   };
   // reel length: per type merge, so changing one type keeps the others; a value equal to its default is not stored
   const rls = mergeReelLengths(cur.clips.reelLengths, patch.clips?.reelLengths);
