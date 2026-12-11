@@ -159,7 +159,7 @@ whole GPU, all processes included, so it moves with whatever else runs.
 
 ## 7. Existing tests (re-run)
 
-Headless, live-check: off air before each host file, one file at a time:
+Headless, `live-check: off air` before each host file, one file at a time:
 
 ```
 app/host/tests/host-move-d512.test.mjs: tests 8, pass 8, fail 0 (first run 7 of 8: the camera pop case used
@@ -177,14 +177,62 @@ tests/studio-qml-transitions.test.mjs + studio-qml-settings.test.mjs + studio-qm
 
 The four failures:
 
-- studio-qml-settings: the page list and the page count (2 tests). The list already missed the Show page (D511)
+- `studio-qml-settings`: the page list and the page count (2 tests). The list already missed the Show page (D511)
   before MV1. Both now name Show and Scenes (19 pages), and the two tests pass when run again (2 of 2).
-- studio-qml-layout "main window, live ... at 1100x680" (light and night): the Tasks and LIVE chips of the on-air bar
-  are drawn outside the window and over the workspace tabs. MV1 does not change the main window or the on-air bar. So
-  this failure is most likely older than MV1. UNVERIFIED: the test was not run on a build without MV1.
+- `studio-qml-layout` "main window, live ... at 1100x680" (light and night): the Tasks and LIVE chips of the on-air bar
+  are drawn outside the window and over the workspace tabs. MV1 does not change the main window or the on-air bar.
+  This failure is older than MV1: the independent review reproduced it on the merge base `13811e5c`.
 
-	ests/shader-transitions.test.mjs "form: a scene's own transition ..." turns move-layers off. Its fake host lists
+`tests/shader-transitions.test.mjs` "form: a scene's own transition ..." turns `move-layers` off. Its fake host lists
 every type as available, Move included, so Move layers between scenes would replace its fade.
+
+## 8. Review fixes (independent Opus review, 2026-12-11)
+
+```
+node tools/live-check.mjs
+UJWALAM_HEADLESS=1 node --test app/host/tests/host-mv1-review.test.mjs
+```
+
+The new host test uses two test seams. Each works only with `UJWALAM_HEADLESS=1`, and each only makes things plainer:
+
+- `UJWALAM_TEST_CAMPOP_RESTAGE_FAIL=1` makes the step that gives camera pop targets a wrapper of their own fail.
+- `UJWALAM_TEST_MOVE_CREATE_FAIL=1` makes the loaded Move plugin make no transition.
+
+| Finding | Fix | Check |
+|---|---|---|
+| MED 1: if the own-wrapper step failed, a pop filter went on a wrapper another scene's item shares | A target that still shows a shared wrapper gets no pop filter, and the host logs why | `host-mv1-review` MED 1: mark (scene A) and sign (scene B) still share one wrapper (`fxShare` 2). There is no tilt filter, and the filter count stays at its value from before. Both log lines are there. With the guard taken out (a local build, not committed) the test fails: "no tilt filter for the target on a shared wrapper" |
+| LOW 2: the Settings > Scenes state line followed the unsaved switch | It shows the applied state (`view.on`). An unsaved change adds "Click Save to switch Move off/on." | `studio-qml-scenes-move`: unsaved off shows `Running: ... Click Save to switch Move off.`; stored off shows `Off: your scene transition runs. ...` |
+| LOW 3: one refusal per canvas, so a refused Move and a refused canvas transition overwrote each other, and every poll asked for both again | Refusals are kept per canvas and type | `move-layers.test.mjs`: Move refused and stinger refused give H calls `move, stinger`, then nothing more over about ten polls |
+| LOW 4: the plugin loaded but made no transition, the host faded silently, and Settings said Running | `transitions.types` move: `available: false, why: "broken"`. `transitions.set` move: `fallback: true, why: "broken"`. The UI server treats a faded Move as refused (the canvas's own transition runs). Settings shows the `broken` reason until the studio restarts. A failed Move settings read is not kept, and is tried again at most every 30 s | `host-mv1-review` LOW 4 (plugin loaded, seam on): `available false`, `why broken`, no settings, the same on a second read; `set` gives `fallback true, why broken`, plus the log line. `move-layers.test.mjs`: a faded Move gives one Move call, then the project fade; the reason shows and settings are refused (409). `studio-qml-scenes-move`: the `broken` reason, settings hidden |
+| LOW 5: the grain seed of a shared wrapper depends on which item made it | Not changed. The wrapper is named after the first item in project order, so the seed is the same for the same project on every run. A seed from the share key would change every run, because the key holds the source's address in memory. Grain is a new pattern every frame anyway | none |
+| LOW 9: a TAB in this file | Fixed | none |
+
+Notes:
+
+- `transitions.types` does not use `obs_enum_transition_types` (the plan's wording). It keeps its own list of the types
+  Ujwalam wraps. Each type is checked with `obs_source_get_display_name` (registered or not). Move also needs a test
+  instance (`move_schema`).
+- The `studio-qml-layout` on-air bar failure (section 7) is older than MV1. The review reproduced it on the merge base
+  `13811e5c`.
+- `host-move-d512` "moveEasing none" checked the first mid frame > 0.02. That value depends on where the switch starts
+  inside a frame (0.02 to 0.04 seen), so one run failed at 0.02 while every step was linear (step ratio 1.33). The check
+  is now that the first step is a full one (> 0.02; eased in-out gives about 0.01).
+
+Re-runs after the fixes (`live-check: off air` before each):
+
+```
+app/host/tests/host-mv1-review.test.mjs: tests 2, pass 2, fail 0
+app/host/tests/host-move-d512.test.mjs: tests 8, pass 8, fail 0 (perf: 0 lagged, 0 skipped; frameMs mean fade
+  1.403 / 1.342, move 1.333 / 1.429, max 1.648)
+app/host/tests/host-transitions-d391.test.mjs: tests 10, pass 10, fail 0
+app/host/tests/host-transitions.test.mjs: tests 4, pass 4, fail 0
+app/host/tests/host-campop.test.mjs: tests 9, pass 9, fail 0
+app/host/tests/host-campop-fx.test.mjs: tests 25, pass 25, fail 0
+tests/flags, studio-ui-transitions, auto-scenes, plugins-download, shader-transitions, transitions-stinger-defaults,
+  rareui-slice0, move-layers: tests 111, pass 110, fail 0, skipped 1 (the real Move zip install)
+tests/studio-qml-scenes-move.test.mjs: tests 5, pass 5, fail 0
+tests/studio-qml-transitions.test.mjs: tests 14, pass 14, fail 0
+```
 
 ## Not checked / UNVERIFIED
 
@@ -198,14 +246,16 @@ every type as available, Move included, so Move layers between scenes would repl
   stays private until the next project load.
 - `zoom` unit: the plugin's property is 0..200 with no unit shown. The page shows a plain number.
 - The `disabled` and `failed` reasons were tested with a stubbed host answer; the real host path (`failedModules`,
-  the per-plugin disable list) was not exercised with a broken or blocked plugin.
+  the per-plugin disable list) was not exercised with a broken or blocked plugin. `broken` was tested on the real host
+  through a test seam, not with a plugin that fails on its own.
 - The host log line `error: Failed to get nvARPose.dll version info size` when Move loads is still there (MV0 note).
 
 Commits: `97316796` (host: D515 shared wrappers, Move settings, why Move cannot run), `b401126c` (Settings >
-Scenes, the UI server, the flag, tests).
+Scenes, the UI server, the flag, tests), `991dbd7d` (this file), `eb8d0b77` (host review fixes), then the UI review
+fixes and this update.
 
 Files: `app/host/src/{obs_runtime.h,obs_runtime.cpp,methods.cpp,studio.h,studio.cpp,studio_campop.cpp}`,
-`app/host/tests/host-move-d512.test.mjs`, `app/studio/qml/{SettingsScenes.qml (new),SettingsDialog.qml}`,
+`app/host/tests/{host-move-d512.test.mjs,host-mv1-review.test.mjs (new)}`, `app/studio/qml/{SettingsScenes.qml (new),SettingsDialog.qml}`,
 `app/studio/CMakeLists.txt`, `services/studio-ui/{move-layers.mjs (new),server.mjs}`, `services/flags/index.mjs`,
 `data/flags.json`, `docs/plan/2026-10-29-v1-decisions.md`, `tests/{move-layers.test.mjs (new),
 studio-qml-scenes-move.test.mjs (new),shader-transitions.test.mjs,studio-qml-settings.test.mjs}`, this file.
