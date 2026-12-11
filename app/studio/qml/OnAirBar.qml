@@ -51,8 +51,16 @@ Rectangle {
     // D431: compact now only shortens two labels and turns More/Settings into their icons; nothing else goes icon-only.
     readonly property bool compact: width < Math.max(1280, fullNeed)
     readonly property real nameEnd: brand.x + brand.implicitWidth + Theme.sp.l
+    // Narrower still (1100 px while live: the Tasks and LIVE chips ran off the left edge and over the workspace button): the
+    // labelled buttons of the bar show their icon alone (the words stay as the tooltip and the accessible name), and the
+    // LIVE chip keeps a smaller fixed width. It follows the width only, never the live state, so nothing jumps when a
+    // stream starts. tightNeed grows only while the chips still reach the workspace button at the smallest it folds to.
+    property real tightNeed: 1200
+    readonly property bool tight: width < tightNeed
     function fitCheck() {
         if (!compact && chips.x < nameEnd) fullNeed = width + (nameEnd - chips.x) + 1;
+        const room = workspaceTabs.foldedWidth;
+        if (tight && chips.x < Theme.sp.l + room + Theme.sp.l) tightNeed = width + (Theme.sp.l + room + Theme.sp.l - chips.x) + 1;
     }
     onWidthChanged: Qt.callLater(fitCheck)
     readonly property bool reviewShown: store.flags["learning-review"] === true && store.reviewCount > 0
@@ -114,7 +122,7 @@ Rectangle {
         }
         UChip {
             objectName: "chipLive"
-            minWidth: 124
+            minWidth: bar.tight ? 108 : 124
             on: bar.store.live
             text: bar.store.live ? "LIVE  " + bar.clock(bar.oa.liveForMs) : "Offline"
             tip: bar.store.live ? bar.sinkTip : "Not streaming"
@@ -158,6 +166,7 @@ Rectangle {
             id: clipsBtn
             objectName: "clipsFolderBtn"
             text: bar.reviewShown ? "Clips (" + bar.store.reviewCount + ")" : "Clips"
+            iconOnly: bar.tight
             iconName: "folder"
             tip: "Your finished clips" + (bar.reviewShown ? ", reads to review" : "") + (bar.store.flags["beatdrop"] === true ? " and the BeatDrop montage" : "") + "."
             onClicked: clipsMenu.popup(clipsBtn, 0, clipsBtn.height + 4)
@@ -304,6 +313,7 @@ Rectangle {
         UButton {
             objectName: "clipBtn"
             text: bar.compact ? "Clip" : "Save clip"
+            iconOnly: bar.tight
             iconName: "clip"
             tip: "Save the last 60 seconds of H and V as clip files (replay buffer)."
             onClicked: bar.store.saveClip()
@@ -311,6 +321,7 @@ Rectangle {
         UButton {
             objectName: "markBtn"
             text: bar.compact ? "Mark" : "Mark moment"
+            iconOnly: bar.tight
             iconName: "flag"
             tip: "Mark this moment for the clipper (same as the marker hotkey, Ctrl+Alt+Shift+M by default)."
             onClicked: bar.store.markMoment()
@@ -328,6 +339,7 @@ Rectangle {
         UButton {
             objectName: "recordBtn"
             text: bar.store.recording ? "Stop recording" : "Record"
+            iconOnly: bar.tight
             iconName: bar.store.recording ? "stop" : "record"
             kind: bar.store.recording ? "danger" : "normal"
             enabled: bar.store.canRecord && !bar.store.actionBusy
@@ -338,6 +350,7 @@ Rectangle {
         UButton {
             objectName: "youtubeEventsBtn"
             text: "YouTube"
+            iconOnly: bar.tight
             iconName: "play"
             tip: "YouTube presets, the event for each output, live status and chat, and your past streams."
             onClicked: if (bar.windows.youtube) bar.windows.youtube.show()
