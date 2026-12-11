@@ -764,7 +764,15 @@ export function createStudioServer(opts) {
     if (!hs || hs.live !== false) return true;
     try { const lc = await import('../../tools/live-check.mjs'); return lc.decide(lc.installedHosts(), lc.readHostLog).code !== 0; } catch { return true; }
   });
-  const looksRoutes = typeof opts.dataDir === 'string' ? createLooksRoutes({ dataDir: opts.dataDir, profileFile: opts.profileFile, isOnAir: looksOnAir, tasks,
+  // A game-effect preview starts a headless host of its own: never beside a running host (the studio's, or an installed
+  // one), as a headless NVENC host next to the studio's reset the GPU on 2026-11-12. Unknown = busy. Rendering through
+  // the studio's own host comes in L2.
+  const looksEngineBusy = opts.looksEngineBusy ?? (async () => {
+    try { await host.call('host.status', {}); return true; } catch { /* the studio's host is not answering */ }
+    try { const lc = await import('../../tools/live-check.mjs'); const hs = lc.installedHosts(); return hs === null || hs.length > 0; } catch { return true; }
+  });
+  const looksRoutes = typeof opts.dataDir === 'string' ? createLooksRoutes({ dataDir: opts.dataDir, profileFile: opts.profileFile, isOnAir: looksOnAir,
+    engineBusy: looksEngineBusy, tasks,
     python: () => pythonIn(REPO_ROOT)?.exe ?? null, ...(opts.looks ?? {}) }) : null;
   // Stream mascots (2026-12-06): live mascot selection, rotation mode, and adding Mascot H/V layers
   const mascotRoutes = createMascotRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject,

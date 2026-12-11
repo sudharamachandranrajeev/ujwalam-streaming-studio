@@ -148,8 +148,9 @@ export function fxProject({ effect, canvas, page, settings, guards }) {
   };
 }
 
-/** Render on the host: load the project, record, fire the effect once, stop. Returns { file, fired, durationMs }. */
-export async function renderOnHost({ effect, canvas, settings, guards, log = () => {} }) {
+/** Render on the host: load the project, record, fire the effect once, stop. Returns { file, fired, durationMs }.
+ *  signal (optional AbortSignal): kills the host at once (a stuck preview, D517); the render then fails. */
+export async function renderOnHost({ effect, canvas, settings, guards, log = () => {}, signal = null }) {
   const page = settings.pages[effect];
   if (!page) throw new Error(`no page for ${effect} in data/effects/fx-test.json`);
   const { launchHost, stopHost } = await import('../app/host/lib/launch.mjs');
@@ -162,6 +163,8 @@ export async function renderOnHost({ effect, canvas, settings, guards, log = () 
   const h = await launchHost({ dataDir: mkdtempSync(path.join(out, `${effect}-${canvas}-`)), overlay: true, env: { UJWALAM_HEADLESS: '1' },
     project: path.join(HOST_DIR, 'projects', 'test-card.project.json') });
   const c = h.client;
+  const onAbort = () => { try { h.child.kill(); } catch { /* gone */ } };
+  if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
   const waitFor = async (fn, ms, what) => {
     const t0 = Date.now();
     for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(100); }
@@ -238,6 +241,8 @@ export async function renderCamPopOnHost({ fx, canvas, settings, guards, log = (
   const nums = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => typeof v === 'number'));
   const h = await launchHost({ dataDir: mkdtempSync(path.join(out, `campop-${fx}-${canvas}-`)), extraArgs: ['--headless', '--test-hooks'], env: { UJWALAM_HEADLESS: '1' } });
   const c = h.client;
+  const onAbort = () => { try { h.child.kill(); } catch { /* gone */ } };
+  if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
   const waitFor = async (fn, ms, what) => {
     const t0 = Date.now();
     for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(100); }
