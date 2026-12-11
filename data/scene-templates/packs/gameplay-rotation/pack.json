@@ -1,0 +1,25 @@
+{
+  "id": "gameplay-rotation",
+  "version": "0.1.0",
+  "status": "unverified",
+  "label": "Gameplay scenes",
+  "description": "Five gameplay scenes for the rotation (D519): Full game, Face focus, Camera big, Picture in picture, Cinematic. They share their layers, so Move glides each one on a switch.",
+  "plugin": "move",
+  "scenes": [
+    "rot-full-game",
+    "rot-face-focus",
+    "rot-camera-big",
+    "rot-pip",
+    "rot-cinematic"
+  ],
+  "shared": [
+    "game",
+    "camera",
+    "chat",
+    "alerts",
+    "brand",
+    "bar-top",
+    "bar-bottom"
+  ],
+  "source": "D519 (user 2026-12-11). Full game, Face focus and Cinematic reuse the Move showcase layouts (D516); Camera big and Picture in picture are agent layouts, unverified until used on a real stream."
+}

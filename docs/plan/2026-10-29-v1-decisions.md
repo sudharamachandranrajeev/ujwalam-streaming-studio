@@ -5423,3 +5423,29 @@ User decisions in chat, 2026-12-08.
 - **Rules:** builds on D511 automatic scenes (same gates: master switch, brake, moments, minimum dwell, a user click
   pauses, Pause stops); random pick seeded, never the same scene twice in a row; Move stays the canvas transition;
   the 5 default scenes are added next to the user's own (never modify existing scenes), H and V.
+- **Build (agent, 2026-12-11, branch d519-rotation):**
+  - Roles: no new role. The five pack scenes get the gameplay role through `templateRoles` (pack scenes now read their
+    template from origin `scene-pack <pack>/<template>`); a rotation list (`ctx.rotation.scenes`, the ticked scenes)
+    picks among them. lobby -> match with the rotation on puts a random ticked scene on air; off: the D511 first
+    gameplay scene. post-match keeps the scene on air (its role is gameplay already).
+  - Data: `data/live/auto-scenes.json` `rotation` (range 30-120 s, limits, timer limits, hold limits, template tags,
+    action rules, motion). Pack `data/scene-templates/packs/gameplay-rotation` (Full game, Face focus, Cinematic reuse the
+    Move showcase layouts; Camera big and Picture in picture are new). Flag `auto-scenes-rotation` (default on).
+  - Actions use D494 names only: kill streak = 3 kills (`kill` counts 1, `multikill` counts 2), each within
+    `moment.killChainSec` of the last (fires once per streak, passes its own kill-chain moment); death = `death`;
+    win / MVP = `win`, `mvp`. No new event names. A death or a match-end event resets the streak count and ends the
+    kill-chain moment (kill, kill, death, kill is no streak).
+  - Motion: busy when the picture-still state's `mad` is 25 or more (match-play p75 on the one measured session,
+    docs/evidence/2026-12-11-d511-brb-idle.md), held 5 s. UNVERIFIED live. No measure (live clips off) = never busy.
+  - Gates (after the independent review, defaults proposed to the user): every rotation, timer and action switch passes
+    the D511 gates. Random switches and the start of a fixed timer keep the minimum dwell (15 s). Action switches and
+    the switch that ends a hold (an action hold or a timer's "for N s") use a short floor instead
+    (`rotation.actionFloorSec`, 4 s), so two actions cannot flap and "for N s" stays N s; `holdLimits.minSec` and
+    `timers.forMinSec` were raised to 4 and 5 s to stay over the floor. An action held by a gate is dropped, not run
+    late (logged); a timer or random switch runs on a later tick. A gate that keeps holding is logged once until it
+    changes. A random time that passed during busy play or a pause fires at once when it ends.
+  - Busy play: actions still switch; when a hold ends while busy, the full-game scene goes back on (not a random
+    pick). The motion rule off (default or the user's switch) never marks play busy, so it never freezes the timers.
+  - BRB is never delayed by the minimum dwell after a rotation switch. A fixed timer edited live starts its count over.
+  - User settings in `<data>/auto-scenes.json`: `rotation { minSec, maxSec }` and per project `rotation { scenes,
+    timers, actions, motion }`; POST /ui/api/auto-scenes/rotation; the machine gets them on every tick (live).

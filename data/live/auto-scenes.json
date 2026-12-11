@@ -78,7 +78,43 @@
     "mission-board": "lobby",
     "mission-uplink": "brb",
     "brb-highlights": "brb",
-    "mission-drone": "ending"
+    "mission-drone": "ending",
+    "rot-full-game": "gameplay",
+    "rot-face-focus": "gameplay",
+    "rot-camera-big": "gameplay",
+    "rot-pip": "gameplay",
+    "rot-cinematic": "gameplay"
+  },
+  "rotation": {
+    "$comment": "Gameplay rotation (D519, user 2026-12-11). In a match the scene switches at a random time between minSec and maxSec to a random ticked scene (never the same one twice in a row), plus the user's fixed timers and these action rules. The user changes the range, ticks, timers and rules in Settings > Show (saved in <data>/auto-scenes.json); these are the defaults. templates: the rotation tag of each gameplay-rotation pack template (data/scene-templates/packs/gameplay-rotation); a scene with a tag is ticked by default and an action rule picks the scene with its tag unless the user picked one. Event names are D494 live events (data/games/codm/live-events.json), no new names.",
+    "source": "user 2026-12-11 (D519: range 30-120 s, no fixed timer by default, kill streak 3+ kills, death, win / MVP, lots of motion); hold times are agent defaults to be tuned on the user's streams",
+    "status": "unverified",
+    "minSec": 30,
+    "maxSec": 120,
+    "limits": { "minSec": 5, "maxSec": 1800 },
+    "actionFloorSec": 4,
+    "timers": { "max": 6, "everyMinSec": 30, "everyMaxSec": 3600, "forMinSec": 5, "forMaxSec": 300 },
+    "holdLimits": { "minSec": 4, "maxSec": 60 },
+    "templates": {
+      "rot-full-game": "full-game",
+      "rot-face-focus": "face",
+      "rot-camera-big": "camera-big",
+      "rot-pip": "pip",
+      "rot-cinematic": "cinematic"
+    },
+    "actions": [
+      { "id": "kill-streak", "label": "Kill streak", "events": ["kill", "multikill"], "weights": { "multikill": 2 }, "minCount": 3, "tag": "cinematic", "holdSec": 6, "on": true },
+      { "id": "death", "label": "Death", "events": ["death"], "tag": "face", "holdSec": 5, "on": true },
+      { "id": "win", "label": "Win or MVP", "events": ["win", "mvp"], "tag": "camera-big", "holdSec": 8, "on": true }
+    ],
+    "motion": {
+      "on": true,
+      "tag": "full-game",
+      "busyMad": 25,
+      "holdSec": 5,
+      "status": "unverified",
+      "note": "Lots of motion = the live clipper's picture difference (picture-still state mad, 0..255, the same meter as BRB) at busyMad or more. 25 is the match-play p75 on the one measured session (docs/evidence/2026-12-11-d511-brb-idle.md: match p50 19.1, p75 24.9, p90 30.9), so about the busiest quarter of play. UNVERIFIED on a live stream (the game layer grab live may differ from the recording). holdSec: busy holds this long after the last busy sample. No measure (live clips off): never busy."
+    }
   },
   "nameRoles": [
     { "role": "brb", "words": ["brb", "be right back", "right back", "break", "away", "uplink lost"] },
