@@ -71,7 +71,8 @@ ApplicationWindow {
         s.scenarios = scenarioDlg.probe();
         s.more = bar.moreProbe();
         s.youtube = ytWin.probe();
-        s.goLive = goLiveDlg.probe();
+        try { s.goLive = goLiveDlg.probe() } catch (e) { s.goLiveError = String(e) + ' ' + e.stack }
+        try { s.join = joinDlg.probe() } catch (e) { s.joinError = String(e) }
         s.clips = { text: studioStore.clipsText, tip: studioStore.clipsTip, asks: (studioStore.clips.asks || []).length, ask: clipsAskDlg.probe(),
                     reviewShown: studioStore.flags["learning-review"] === true && studioStore.reviewCount > 0, reviewCount: studioStore.reviewCount };
         s.alerts = alerts.probe();
@@ -115,6 +116,7 @@ ApplicationWindow {
         if (action === "yt-golive") { studioStore.toggleStream(); return true } // Go live as the button does (the button needs the LIVE start)
         if (String(action).startsWith("yt-")) return ytWin.probeAction(String(action));
         if (String(action).startsWith("gl-")) return goLiveDlg.probeAction(String(action));
+        if (String(action).startsWith("join-")) return joinDlg.probeAction(String(action));
         if (String(action).startsWith("palette-")) return cmdPalette.probeAction(String(action));
         if (String(action).startsWith("growth-")) return growthDlg.probeAction(String(action));
         if (String(action).startsWith("review-")) return reviewDlg.probeAction(String(action));
@@ -212,6 +214,7 @@ ApplicationWindow {
         onSettingsWanted: (page) => settingsDlg.openAt(page)
         onYoutubeEventsWanted: ytWin.show("presets")
         onGoLiveWanted: (options) => goLiveDlg.ask(options)
+        onJoinWanted: (row) => joinDlg.ask(row)
         onConnectionsWanted: (output) => settingsDlg.openConnections(output)
         onLookFromReferenceWanted: lookRefDlg.show()
     }
@@ -517,6 +520,7 @@ ApplicationWindow {
     LazyDialog { id: sceneBuilderDlg; sourceComponent: Component { SceneBuilderWindow { store: studioStore } } }
     LazyDialog { id: ytWin; sourceComponent: Component { YoutubeWindow { store: studioStore } } }
     LazyDialog { id: goLiveDlg; sourceComponent: Component { GoLiveDialog { store: studioStore } } }
+    LazyDialog { id: joinDlg; sourceComponent: Component { JoinPlatformCard { store: studioStore } } } // D520 live join card
     LazyDialog { id: postsDlg; sourceComponent: Component { PostsWindow { store: studioStore } } }
     LazyDialog { id: fromRecordingDlg; sourceComponent: Component { ClipsFromRecording { store: studioStore } } }
     LazyDialog { id: clipsAskDlg; sourceComponent: Component { ClipsAsk { store: studioStore } } }

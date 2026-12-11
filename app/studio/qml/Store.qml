@@ -114,7 +114,9 @@ QtObject {
     signal sceneMusicReady(var info, string scene, string mood) // MU2: a scene's Music window (moods, its music, what plays)
     signal settingsWanted(string page) // open Settings, on this page ("" = Clips)
     signal scheduleWanted()            // open the scheduling manager (the Settings > Posting button; SM1)
-    signal goLiveWanted(var options)   // Go live with a YouTube output on and signed in: the chooser opens first (D389)
+    signal goLiveWanted(var options)   // Go live: the Go live window always opens first (D389, D520); options = golive/options or { failed, reason }
+    signal platformsChanged()          // D520: a platform was switched on or off (panel, window or Settings): every view reads again
+    signal joinWanted(var row)         // D520: live, a platform switched on: its join card opens first (the switch stays off until "Go live on this one")
     signal connectionsWanted(string output) // open Settings > Connections with only this output (the chooser's "Add the key")
     signal youtubeEventsWanted()       // open the YouTube window on its Presets tab (a Go live was refused for a missing event, D386, D388)
     signal clipsAsk(var ask)           // "Make clips?" after a recording or stream (setting: Ask me each time)
@@ -749,17 +751,62 @@ QtObject {
     }
 
     // ---- stream and recording (the widget's hostAction / confirm, D332: one click) ----
-    // D389: Go live asks YouTube-ready outputs first. With a YouTube output switched on and YouTube signed in the chooser opens
-    // (GoLiveDialog, which then calls startPrepared); with no YouTube output, not signed in, or the options not readable,
-    // Go live is the plain stream.start as before. Stop is never asked about.
+    // D389 -> D520 (bug, user's last stream 2026-12-11: Go live started at once, with no window): Go live ALWAYS opens the Go
+    // live window; nothing starts until that window's own Go live button (startPrepared). When the YouTube options cannot be
+    // read, or YouTube is signed out or switched off, the window still opens: its YouTube part is greyed with the reason in
+    // plain words and every other platform stays usable. Stop is never asked about.
     function toggleStream() {
         if (live) return hostAction("stream.stop");
         if (actionBusy) return;
         actionBusy = true; // a second click while the options are read does nothing
         Api.get("ui/api/youtube/golive/options", (ok, b) => {
             actionBusy = false;
-            const yt = ok && !!b && b.signedIn === true && Array.isArray(b.outputs) && b.outputs.some(o => o.on === true);
-            if (yt) goLiveWanted(b); else hostAction("stream.start");
+            goLiveWanted(ok && !!b && typeof b === "object" ? b : ({ failed: true, reason: ok ? "" : String(b && b.error ? b.error : "not-answered") }));
+        });
+    }
+
+    // ---- D520: one state for "is this platform on" (Outputs panel, Go live window, Settings > Stream rows) ----
+    // The server keeps it (stream setup `enabled` off air, the host's sink state live); every view reads it from
+    // ui/api/golive/platforms (or ui/api/outputs/panel) and writes it only here, through ui/api/outputs/toggle.
+    // Rules (user, 2026-12-11): live + off = that platform stops at once, the others keep going (one click, no confirm);
+    // live + on = its join card opens first and it joins on "Go live on this one" (closing the card leaves it off);
+    // off air = the switch is what the next Go live window ticks (after a stream the switches stay as that stream's set).
+    property var platformRows: []
+    property bool platformsLive: false
+    property string sharedTitle: ""
+    function loadPlatforms(then) {
+        Api.get("ui/api/golive/platforms", (ok, b) => {
+            if (ok && b && Array.isArray(b.rows)) { platformRows = b.rows; platformsLive = b.live === true; sharedTitle = String(b.sharedTitle || "") }
+            if (then) then(ok, b);
+        });
+    }
+    function platformRow(id) { return platformRows.find(r => r.id === id) || null }
+    function setPlatformOn(id, on, then) {
+        if (live && on) {
+            loadPlatforms(() => { const r = platformRow(id); if (r) joinWanted(r); if (then) then(false, "join-card") });
+            return;
+        }
+        Api.post("ui/api/outputs/toggle", { id: id, on: on }, (ok, b, err) => {
+            const why = !ok ? ((b && b.detail) ? b.detail : err) : (b && b.verdict === "refuse" ? (b.detail || "Not switched.") : "");
+            if (why !== "") say((on ? "Not switched on: " : "Not switched off: ") + why);
+            loadPlatforms(() => { platformsChanged(); if (then) then(why === "", why) });
+        });
+    }
+    // The join card's "Go live on this one": its title and category first (where the platform takes them), then the join.
+    function joinPlatform(id, d, then) {
+        const r = platformRow(id);
+        const body = { id: id };
+        if (r && r.title.can && typeof d.title === "string") body.title = d.title;
+        if (r && r.category.can && typeof d.categoryId === "string") body.categoryId = d.categoryId;
+        const go = () => Api.post("ui/api/outputs/toggle", { id: id, on: true }, (ok, b, err) => {
+            const why = !ok ? ((b && b.detail) ? b.detail : err) : (b && b.verdict === "refuse" ? (b.detail || "Not joined.") : "");
+            say(why === "" ? (r ? r.name : id) + " joined the stream. The others kept going." : "Not joined: " + why);
+            loadPlatforms(() => { platformsChanged(); if (then) then(why === "", why) });
+        });
+        if (Object.keys(body).length === 1) return go();
+        Api.post("ui/api/golive/platforms/details", body, (ok, b, err) => {
+            if (!ok) { const why = (b && b.text) ? b.text : err; if (then) then(false, why); return }
+            go();
         });
     }
     function startPrepared() { hostAction("stream.start") } // the chooser's Go live, after golive/prepare

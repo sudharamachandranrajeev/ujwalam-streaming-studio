@@ -139,7 +139,22 @@ Column {
             problemsLine = problemsText(b.problems);
             refreshConnect();
             loadPresets();
+            box.store.loadPlatforms();
         });
+    }
+    // D520: a switch flipped anywhere (panel, Go live window, this page): the draft takes the saved value, so it is not a
+    // change to Save and can never be saved back over the switch.
+    Connections {
+        target: sp.box.store
+        function onPlatformsChanged() {
+            if (!sp.loaded) return;
+            const on = {};
+            for (const r of sp.box.store.platformRows) on[r.id] = r.enabled === true;
+            const fix = (s) => Object.assign({}, s, { outputs: (s.outputs || []).map(o => on[o.id] !== undefined ? Object.assign({}, o, { enabled: on[o.id] }) : o) });
+            const o = JSON.parse(sp.orig);
+            sp.orig = JSON.stringify(fix(o));
+            sp.setup = fix(sp.setup);
+        }
     }
 
     // ---- D486 stream presets ----
@@ -759,7 +774,7 @@ Column {
                         }
                     }
                     Column {
-                        width: parent.width - 40
+                        width: parent.width - 40 - rowSwitch.width - Theme.sp.m
                         anchors.verticalCenter: parent.verticalCenter
                         Text {
                             width: parent.width
@@ -781,6 +796,24 @@ Column {
                             font.pixelSize: Theme.ty.small
                         }
                     }
+                }
+                // D520: the same "Go live here" switch as the Outputs panel and the Go live window (one state,
+                // store.setPlatformOn, saved at once; Save never changes it). A destination with no connection is greyed
+                // with the reason and its Add the key / Connect button.
+                readonly property var prow: sp.box.store.platformRow(modelData.id)
+                USwitch {
+                    id: rowSwitch
+                    objectName: "streamOn:" + orow.modelData.id
+                    anchors { right: parent.right; rightMargin: Theme.sp.s; verticalCenter: parent.verticalCenter }
+                    wrap: false
+                    text: "Go live here"
+                    visible: !!orow.prow
+                    checked: !!orow.prow && orow.prow.on === true
+                    enabled: !!orow.prow && (orow.prow.connect.ok === true || orow.prow.on === true)
+                    hoverEnabled: true
+                    ToolTip.visible: hovered && !!orow.prow && orow.prow.connect.ok !== true
+                    ToolTip.text: orow.prow ? orow.prow.connect.reason + (orow.prow.connect.action === "key" ? " (Settings > Connections: Add the key)" : orow.prow.connect.action === "connect" ? " (Edit output: Connect)" : "") : ""
+                    onToggled: { sp.box.store.setPlatformOn(orow.modelData.id, checked); checked = Qt.binding(() => !!orow.prow && orow.prow.on === true) }
                 }
             }
         }

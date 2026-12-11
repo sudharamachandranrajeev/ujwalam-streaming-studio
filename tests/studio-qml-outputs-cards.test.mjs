@@ -68,7 +68,8 @@ describe('QML studio Outputs cards (headless probe)', { skip }, () => {
     const file = path.join(dataDir, 'p.project.json');
     saveProject(file, createProject({ name: 'T', fps: 30 }));
     const fake = createFakeHost({ outputsReady: true });
-    const host = { describe: () => fake.describe(), call: (m, p) => fake.call(m, p) };
+    // live: the host says it is on air too (the studio's own live state), so a switch-on opens the join card (D520)
+    const host = { describe: () => fake.describe(), call: (m, p) => (live && m === 'host.status' ? Promise.resolve(fake.call(m, p)).then((s) => ({ ...s, live: true })) : fake.call(m, p)) };
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const key = 'c'.repeat(40);
     const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: key, dataDir, flags, bots: createFakeBots(), projectSync: createProjectSync({ file }),
@@ -181,6 +182,22 @@ describe('QML studio Outputs cards (headless probe)', { skip }, () => {
     assert.deepEqual(r.op.rows.map((x) => x.on), [true, true, true, false]);
     assert.equal(r.op.summary, 'On air now: YouTube landscape (1440p), YouTube portrait (1920p), Twitch.');
     assert.equal(card(r.op, 'kick').enabled, false, 'live: an output the host does not have cannot be switched');
+  });
+
+  // D520: Add platform while live: the + button lists the platforms that are off and can join; picking one opens its
+  // join card first (nothing is sent); "Go live on this one" switches only that one on; Close leaves it off.
+  test('live: Add platform lists the ones that can join; the join card opens first; only Go live on this one switches it on', async () => {
+    const list = outs();
+    list[0].state = 'live'; list[1].state = 'live'; list[2].state = 'live'; list[3].state = 'stopped'; list[3].enabled = false;
+    const r = await probe({ list, live: true, actions: [...W, 'outputs-add', 'o-wait', 'outputs-addpick:kick', ...W] });
+    assert.equal(r.op.addMenu === true || done(r.p)['outputs-add'] === true, true);
+    assert.deepEqual(r.op.addable, ['kick']);
+    assert.equal(r.s.join.open, true, 'the join card opened');
+    assert.equal(r.toggles.length, 0, 'nothing switched before Go live on this one');
+    const go = await probe({ list: structuredClone(list), live: true, actions: [...W, 'outputs-add', 'o-wait', 'outputs-addpick:kick', ...W, 'join-go', ...W] });
+    assert.deepEqual(go.toggles, [{ id: 'kick', on: true }], 'only that one joins');
+    const close = await probe({ list: structuredClone(list), live: true, actions: [...W, 'outputs-add', 'o-wait', 'outputs-addpick:kick', ...W, 'join-close', ...W] });
+    assert.equal(close.toggles.length, 0, 'closing the card leaves it off');
   });
 
   test('an output outside the plan is a Problem with its reason and a switch that is off', async () => {
