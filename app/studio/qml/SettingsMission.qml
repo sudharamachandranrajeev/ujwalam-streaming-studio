@@ -44,6 +44,11 @@ Column {
         return true;
     }
 
+    UButton { // L4 (D517): tone, palette, SITREP lines and mascot looks
+        objectName: "missionLooksLink"
+        text: "Customise look"
+        onClicked: mp.box.page = "Mission and mascot looks"
+    }
     UCard {
         title: "MISSION THEME"
         objectName: "missionCard"

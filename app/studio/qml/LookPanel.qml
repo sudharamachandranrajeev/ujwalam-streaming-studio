@@ -58,6 +58,9 @@ UPanel {
         if (other) { applyEnabled = false; debounce.stop(); }
     }
     onLiveChanged: if (!live) applyEnabled = false
+    // D517 L4: the starting values a filter takes when switched on (Settings > Scene looks), read each time the panel shows
+    property var starts: ({})
+    onShownChanged: if (shown) Api.get("ui/api/look-settings/mission-scenes/filter-starts", (ok, b) => { if (ok && b && b.starts) starts = b.starts })
 
     Timer { id: debounce; interval: 250; onTriggered: panel.apply() } // a slider drag sends once
 
@@ -87,7 +90,8 @@ UPanel {
         if (on && i < 0) {
             if (effects.length >= max) { store.say("A layer has at most " + max + " effects. Switch one off first."); return false; }
             const e = { type: t.type };
-            for (const p of t.params) e[p.key] = p.colour ? p.cdef : p.def;
+            const st = starts[t.type] || {};
+            for (const p of t.params) e[p.key] = p.colour ? p.cdef : (typeof st[p.key] === "number" ? st[p.key] : p.def);
             effects = effects.concat([e]);
         } else if (!on && i >= 0) {
             effects = effects.filter((x, j) => j !== i);

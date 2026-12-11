@@ -62,7 +62,7 @@ Dialog {
     // Looks (D517): titles and search words as in data/look-settings/categories.json; the pages not built yet say so plainly
     readonly property var looksPages: ["Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks",
         "Mission and mascot looks", "Scene looks", "Reel looks", "Music", "Imported elements"]
-    readonly property var looksSoon: looksPages.filter(t => ["Imported elements", "Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks"].indexOf(t) < 0)
+    readonly property var looksSoon: looksPages.filter(t => ["Imported elements", "Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks", "Mission and mascot looks", "Scene looks"].indexOf(t) < 0)
     readonly property var looksWords: ({
         "Transition looks": "looks scene transition wipe luma stinger easing length direction shader",
         "Game effect looks": "looks kill slam spark streak words colours volume cooldown esports neon fire",
@@ -744,6 +744,22 @@ Dialog {
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
+                title: "Mission and mascot looks"
+                pageId: ""
+                lead: "How the Mission page and the mascots look: tone, colours, the SITREP lines per game moment and which mascot shows. Changes save at once and show from the next update or game moment, also while live."
+                SettingsMissionLooks { id: missionLooksPg; box: dlg } // L4 (D517)
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
+                title: "Scene looks"
+                pageId: ""
+                lead: "The colour grades for the game picture of a scene and the starting values of the layer filters. Changes save at once and are used the next time a grade is applied or a filter is switched on."
+                SettingsSceneLooks { id: sceneLooksPg; box: dlg } // L4 (D517)
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
                 title: "Imported elements"
                 pageId: ""
                 lead: "Graphics, clips and music you drop in your elements folder. Ujwalam removes green screens once, offline, and never changes your files. Pick what each one is for."
@@ -908,6 +924,8 @@ Dialog {
                         text: "Realism looks"
                         hint: "Adds \"Look\" to the scene menu: it puts a realism look (colour grade and light effects) on that scene's game capture. Pick \"No look\" to take it off again."
                     }
+                    UButton { objectName: "sceneLooksLink"; text: "Customise look"; onClicked: dlg.page = "Scene looks" } // L4 (D517): grade strengths, layer filters
+
                     FeatureSwitch {
                         box: dlg; fid: "face-ai"
                         text: "Face AI on the camera"
@@ -1210,6 +1228,8 @@ Dialog {
             gameFxLooks: gfxLooksPg.probe(), // D517 L2: Settings > Game effect looks
             cameraPopLooks: popLooksPg.probe(), // D517 L2: Settings > Camera pop looks
             chatLooks: chatLooksPg.probe(), // D517 L3: Settings > Chat effect looks
+            missionLooks: missionLooksPg.probe(), // D517 L4: Settings > Mission and mascot looks
+            sceneLooks: sceneLooksPg.probe(), // D517 L4: Settings > Scene looks
             overlayLooks: ovLooksPg.probe(), // D517 L3: Settings > Overlay and alert looks
             showPage: showPg.probe(), // D519: Settings > Show, gameplay rotation
             connectionsPage: connPg.active ? connPg.probe() : null,
@@ -1284,6 +1304,8 @@ Dialog {
         if (p[0].startsWith("settings-poplook-")) return popLooksPg.probeAction(a); // D517 L2
         if (p[0].startsWith("settings-chatlook-")) return chatLooksPg.probeAction(a); // D517 L3
         if (p[0].startsWith("settings-ovlook-")) return ovLooksPg.probeAction(a); // D517 L3
+        if (p[0].startsWith("settings-missionlook-")) return missionLooksPg.probeAction(a); // D517 L4
+        if (p[0].startsWith("settings-scenelook-")) return sceneLooksPg.probeAction(a); // D517 L4
         if (p[0].startsWith("stream-")) return streamPg.active && streamPg.probeAction(p);
         if (p[0].startsWith("tr-")) return transPg.active && transPg.probeAction(p);
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);
