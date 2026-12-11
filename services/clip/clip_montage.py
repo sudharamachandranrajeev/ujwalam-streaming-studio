@@ -563,6 +563,26 @@ def _smooth_splice(i, p, sm, k):
     return lines
 
 
+def overlay_input_filter(title):
+    """The filter chain of a 3D title's PNG sequence input (60 fps) -> on the output timeline from overlayFrom.
+    D514 (reel 3D names): overlayLoops [[index, extra], ...] repeats sequence frame `index` `extra` more times (a held
+    name is one PNG, not hundreds); applied from the highest index down, so each index still names the sequence's own
+    frame. The frames are then stamped one output frame apart (N), from overlayFrom."""
+    f0 = int(title["overlayFrom"])
+    loops = sorted(((int(i), int(n)) for i, n in title.get("overlayLoops") or [] if int(n) > 0), reverse=True)
+    if not loops:
+        return f"format=rgba,setpts=PTS-STARTPTS+{f0}/(60*TB)"
+    held = ",".join(f"loop=loop={n}:size=1:start={i}" for i, n in loops)
+    return f"format=rgba,{held},setpts=N/(60*TB)+{f0}/(60*TB)"
+
+
+def overlay_at(title):
+    """'x=..:y=..:' of a 3D title overlay drawn in a box smaller than the frame (D514 overlayX/overlayY), else ''."""
+    if title.get("overlayX") is None and title.get("overlayY") is None:
+        return ""
+    return f"x={int(title.get('overlayX') or 0)}:y={int(title.get('overlayY') or 0)}:"
+
+
 def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, out_name, threads=4, audio_tracks=1, max_sec=None,
                 captions=None, fontsdir=None, transition=None, thumbnail=None, title=None, music=None, zoom=None, lut=None,
                 fx=None, layout=None, gain_db=None, grade=None, container="mp4", realism=None, smooth=None,
@@ -580,7 +600,8 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     burned over the joined picture with libass (the picture itself is never blurred or darkened; sound untouched).
     D476 track D: title may also carry "overlay" (a wd-relative PNG sequence pattern, straight-alpha RGBA, from
     beatdrop_title3d.compose) and "overlayFrom" (its first output frame): laid over the joined picture before the ASS
-    burn; "ass" may then be absent (nothing left for libass).
+    burn; "ass" may then be absent (nothing left for libass). D514 (reel 3D names, reel_name3d): "overlayX"/"overlayY"
+    place a sequence smaller than the frame; "overlayLoops" holds frames (overlay_input_filter).
     music (RP3/FX4): {"file"?, "duck"?, "sfx"?}; the bed WAV "file" (as long as the reel, level and fades applied) is
     mixed under audio track 1 (the studio mix) with a sidechain duck keyed by that track; the FX3 join sound effects
     WAV "sfx" is mixed into track 1 as it is; the other tracks are untouched. All in this one run: audio is encoded
@@ -735,7 +756,7 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
         # the thumbnail and music inputs, below) laid over the joined picture from output frame overlayFrom; before
         # and after it the picture passes untouched (eof_action=pass); then the ASS file (the hero name), if any
         tout = "[vt3d]" if title.get("ass") else vfinal
-        parts.append(f"[vjoin][t3d]overlay=eof_action=pass:format=auto{tout}")
+        parts.append(f"[vjoin][t3d]overlay={overlay_at(title)}eof_action=pass:format=auto{tout}")
         if title.get("ass"):
             parts.append(f"[vt3d]subtitles={title['ass']}:fontsdir={title['fontsdir']}{vfinal}")
     elif title:  # FX2 (D411): the name display, an ASS file burned by libass over the joined picture (never blurred)
@@ -802,7 +823,7 @@ def render_argv(ffmpeg, src, pieces, frame, encoder_args, audio_args, fade_ms, o
     if title and title.get("overlay"):  # D476 track D: the 3D title's PNG sequence input
         k = sum(1 for x in argv if x == "-i")
         argv += ["-framerate", "60", "-start_number", "0", "-i", title["overlay"]]
-        parts.append(f"[{k}:v]format=rgba,setpts=PTS-STARTPTS+{int(title['overlayFrom'])}/(60*TB)[t3d]")
+        parts.append(f"[{k}:v]{overlay_input_filter(title)}[t3d]")
     for j, sp in enumerate(sprites):  # D479: each kill effect sequence is one more input
         k = sum(1 for x in argv if x == "-i")
         argv += ["-framerate", "60", "-start_number", "1", "-i", sp["pattern"]]
