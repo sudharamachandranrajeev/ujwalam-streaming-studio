@@ -63,7 +63,8 @@ Column {
                 visible: row.c.kind === "enum"
                 label: row.c.label
                 width: Math.min(320, parent.width)
-                model: row.c.kind === "enum" ? row.c.options.map(o => ({ value: o, text: String(o).charAt(0).toUpperCase() + String(o).slice(1).replace(/[-_]/g, " ") })) : []
+                // the server's own words when it sends them (labels, same order as options), else the option made readable
+                model: row.c.kind === "enum" ? row.c.options.map((o, i) => ({ value: o, text: row.c.labels && row.c.labels[i] ? row.c.labels[i] : String(o).charAt(0).toUpperCase() + String(o).slice(1).replace(/[-_]/g, " ") })) : []
                 Component.onCompleted: if (row.c.kind === "enum") pick(lc.valueOf(row.c.key))
                 onChose: (v) => lc.changed(row.c.key, v)
             }

@@ -5,7 +5,7 @@
 // one job (one heavy job at a time), below-normal priority, about 4 ffmpeg threads, no console window, reported in the
 // task manager. Originals are never changed.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { REPO } from './overrides.mjs';
@@ -60,6 +60,21 @@ export function setCategory(dataDir, id, category) {
   writeFileSync(`${f}.tmp`, JSON.stringify({ ...readCategories(dataDir), [id]: category }, null, 1));
   renameSync(`${f}.tmp`, f);
   return true;
+}
+
+/** D517 L1: the imported clips the user put in the Transitions category that have an output file (stinger choices).
+ *  Cached per data folder by the times of library.json and categories.json: the live status poll asks for it. */
+const clipCache = new Map();
+export function importedTransitionClips(dataDir) {
+  if (typeof dataDir !== 'string') return [];
+  const t = (f) => { try { return statSync(path.join(libraryDir(dataDir), f)).mtimeMs; } catch { return -1; } };
+  const key = `${t('library.json')}:${t('categories.json')}`;
+  const hit = clipCache.get(dataDir);
+  if (hit && hit.key === key) return hit.items;
+  let items = [];
+  try { items = readLibrary(dataDir).items.filter((x) => x.category === 'transitions' && x.kind === 'video' && x.file && itemFile(dataDir, x)); } catch { items = []; }
+  clipCache.set(dataDir, { key, items });
+  return items;
 }
 
 /** The absolute file of an item's output (inside the library folder only), or null. */

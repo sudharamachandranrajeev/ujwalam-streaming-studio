@@ -57,6 +57,15 @@ class Resolve(unittest.TestCase):
             self.assertEqual(r["params"], {"showMs": 2000, "caption": "WOW"})
             self.assertEqual(looks.read_looks(os.path.join(d, "missing")), {})
 
+    def test_choice_per_canvas(self):  # L1: choice-h / choice-v, as overrides.mjs CHOICE_KEY_RE
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"looks": {"transitions": {"choice-h": {"mode": "random", "ticked": ["fade", "fade"]},
+                                                     "choice-toolongscopename12345": {"mode": "fixed", "ticked": []},
+                                                     "choicex": {"mode": "fixed", "ticked": []},
+                                                     "choice-v\n": {"mode": "fixed", "ticked": []}}}}, f)
+            self.assertEqual(looks.read_looks(d), {"transitions": {"choice-h": {"mode": "random", "ticked": ["fade"]}}})
+
     def test_parity_with_node(self):
         """The shared cases of tests/fixtures/looks-parity.json, as overrides.mjs clampValue treats them."""
         with open(os.path.join(os.path.dirname(__file__), "..", "fixtures", "looks-parity.json"), encoding="utf-8") as f:

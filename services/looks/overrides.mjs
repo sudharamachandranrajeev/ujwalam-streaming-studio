@@ -3,6 +3,7 @@
 // updates). Presets (registry/presets) and data files are never changed. Shape:
 //   looks.<category>.<itemId>.params = { <param>: value }   only the params the user changed
 //   looks.<category>.choice = { mode: "fixed" | "random", ticked: [itemId, ...] }
+//   looks.<category>.choice-<scope> = the same, for one scope of a page (L1: choice-h, choice-v, one per canvas)
 // One resolver: preset params, then the override, held to the function's schema ranges and safe ranges and to the
 // flash guard (data/effects/guards.json flash.maxPerSecond). services/clip/looks.py is the Python twin (same rules).
 import { readFileSync, readdirSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from '../overlay-server/guards.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const CATEGORIES_FILE = path.join(REPO, 'data', 'looks', 'categories.json');
+export const CATEGORIES_FILE = path.join(REPO, 'data', 'look-settings', 'categories.json');
 export const GUARDS_FILE = path.join(REPO, 'data', 'effects', 'guards.json');
 export const SETTINGS_FILE = 'settings.json';
 export const LOOKS_KEY = 'looks';
@@ -22,6 +23,8 @@ const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 // A param that sets how often something flashes may not pass the flash guard (at most N flashes per second).
 export const FLASH_RATE_KEY = /^flash(es)?(PerSec|Rate|Hz)$/i;
 const MAX_TICKED = 200;
+/** "choice" or "choice-<scope>" (L1: one choice per canvas). */
+export const CHOICE_KEY_RE = /^choice(-[a-z0-9]{1,16})?$/;
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const readJson = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -154,8 +157,8 @@ export function cleanLooks(v) {
     if (!ID_RE.test(cat) || !isPlain(c)) continue;
     const o = {};
     for (const [k, x] of Object.entries(c)) {
-      if (k === 'choice') {
-        if (isPlain(x) && CHOICE_MODES.includes(x.mode) && Array.isArray(x.ticked)) o.choice = { mode: x.mode, ticked: [...new Set(x.ticked.filter((t) => typeof t === 'string' && ID_RE.test(t)))].slice(0, MAX_TICKED) };
+      if (CHOICE_KEY_RE.test(k)) {
+        if (isPlain(x) && CHOICE_MODES.includes(x.mode) && Array.isArray(x.ticked)) o[k] = { mode: x.mode, ticked: [...new Set(x.ticked.filter((t) => typeof t === 'string' && ID_RE.test(t)))].slice(0, MAX_TICKED) };
       } else if (ID_RE.test(k) && isPlain(x) && isPlain(x.params)) {
         const p = Object.fromEntries(Object.entries(x.params).filter(([pk, pv]) => KEY_RE.test(pk) && ['number', 'string', 'boolean'].includes(typeof pv)));
         if (Object.keys(p).length) o[k] = { params: p };
@@ -218,10 +221,11 @@ export function choiceProblems(choice, known) {
   }
   return out;
 }
-export function withChoice(looks, category, choice) {
+export function withChoice(looks, category, choice, key = 'choice') {
+  if (!CHOICE_KEY_RE.test(key)) throw new RangeError('bad choice key');
   const next = structuredClone(cleanLooks(looks));
   next[category] ??= {};
-  next[category].choice = { mode: choice.mode, ticked: [...new Set(choice.ticked)] };
+  next[category][key] = { mode: choice.mode, ticked: [...new Set(choice.ticked)] };
   return next;
 }
 

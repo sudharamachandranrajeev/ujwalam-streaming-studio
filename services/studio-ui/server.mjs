@@ -120,6 +120,8 @@ import { ELEMENTS_FLAG } from '../elements/index.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
 import { createLooksRoutes } from './looks-routes.mjs';
+import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L1
+import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
@@ -774,6 +776,15 @@ export function createStudioServer(opts) {
   const looksRoutes = typeof opts.dataDir === 'string' ? createLooksRoutes({ dataDir: opts.dataDir, profileFile: opts.profileFile, isOnAir: looksOnAir,
     engineBusy: looksEngineBusy, tasks,
     python: () => pythonIn(REPO_ROOT)?.exe ?? null, ...(opts.looks ?? {}) }) : null;
+  // Settings > Transition looks (D517 L1): writes the canvas transition through transitionApply (the Transitions panel's
+  // route) and picks the random mix in transitionSync. Wipe previews read the engine's own luma pictures.
+  const trLooks = looksRoutes ? createTransitionLooks({ dataDir: opts.dataDir, info: () => transitionInfo(), kinds: () => transitionKinds(), apply: (b) => transitionApply(b), previews: looksRoutes.previews,
+    moveLayersOn: async () => !!(await moveLayers.want()),
+    lumaDir: opts.lumaDir ?? (async () => {
+      const { resolveConfig } = await import('../../app/host/lib/config.mjs');
+      const rt = resolveConfig().runtime;
+      return typeof rt === 'string' ? path.join(rt, 'data', 'obs-plugins', 'obs-transitions', 'luma_wipes') : null;
+    }) }) : null;
   // Stream mascots (2026-12-06): live mascot selection, rotation mode, and adding Mascot H/V layers
   const mascotRoutes = createMascotRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
@@ -1382,6 +1393,7 @@ export function createStudioServer(opts) {
   const refuse = (hid, t) => { (trRefused[hid] ??= {})[t.type] = trKey(t); };
   // target (optional): { <canvas id lower case>: scene id } about to be activated (scenes.activate goes through here first,
   // so the switch runs with that scene's own transition). Otherwise each canvas's active scene from host.status counts.
+  let trLooksWarned = false;
   async function transitionSync(hs, target = null) {
     if (!isPlain(hs.transitions)) return; // older host or fake: nothing to sync
     const on = !!flags && flags.isOn(TRANSITIONS_FLAG);
@@ -1404,7 +1416,17 @@ export function createStudioServer(opts) {
       if (tr1 && hid.toLowerCase() === 'v' && t?.mirror === true) t = want.h;
       if (mv && !refused(hid, mv)) t = mv;
       const sid = activeOf(hid);
+      // D517 L1: "Random from the ones ticked" (Settings > Transition looks): the pick plays instead of the canvas's own
+      // and Move's (the user chose the mix). A pick the engine refuses plays a 500 ms fade at once and is left out of the
+      // mix; it never enters the refused list of the project's own transitions. A failing pick: the project's own plays.
+      let rnd = null;
+      if (on && trLooks) {
+        try { rnd = trLooks.want(hid.toLowerCase(), sid, !!target && Object.hasOwn(target, hid.toLowerCase())); }
+        catch (e) { if (!trLooksWarned) { trLooksWarned = true; log(`[studio] transition looks: the random pick failed, the canvas's own transition plays: ${e?.message ?? e}`); } }
+      }
+      if (rnd) t = rnd;
       if (sid && Object.hasOwn(sceneTr, sid)) t = sceneTr[sid]; // the scene's own transition wins over the canvas's
+      const fromRnd = !!rnd && t === rnd;
       let p = { type: 'cut', durationMs: 0 };
       if (t?.type === 'fade' && Number.isInteger(t.durationMs)) {
         p = { type: 'fade', durationMs: Math.min(10000, Math.max(0, t.durationMs)) };
@@ -1431,7 +1453,7 @@ export function createStudioServer(opts) {
         if (t === mv) for (const k of MOVE_FIELDS) if (t[k] !== undefined) p[k] = t[k];
       }
       const ownKind = p.type === 'stinger' || p.type === 'move' || !!trOwn(p.type) || SHADER_TRANSITIONS.includes(p.type);
-      if (ownKind && refused(hid, p)) p = { type: 'cut', durationMs: 0 };
+      if (ownKind && !fromRnd && refused(hid, p)) p = { type: 'cut', durationMs: 0 };
       const same = cur?.type === p.type && cur?.durationMs === p.durationMs && (cur?.easing ?? 'linear') === (p.easing ?? 'linear')
         && (p.type !== 'stinger' || (cur?.file === `${p.file.base}:${p.file.rel}` && cur?.pointMs === p.pointMs && (cur?.audio ?? true) === p.audio))
         && (!trOwn(p.type) || trOwn(p.type).every((k) => p[k] === undefined || trSame(cur?.[k], p[k])))
@@ -1446,7 +1468,11 @@ export function createStudioServer(opts) {
       try {
         const r = await host.call('transitions.set', { canvas: hid, ...p });
         if (moveFaded(r?.[hid])) { refuse(hid, p); moveLayers.noteFallback(r[hid].why); }
-      } catch { if (ownKind || p.easing) refuse(hid, p); }
+      } catch {
+        if (!fromRnd) { if (ownKind || p.easing) refuse(hid, p); continue; }
+        trLooks.refused(hid.toLowerCase()); // the next poll sets the new pick
+        try { await host.call('transitions.set', { canvas: hid, type: 'fade', durationMs: 500 }); } catch { /* the next poll tries again */ }
+      }
     }
   }
   // Device hot-plug (D329). The host has no push channel: its device watcher bumps host.status devices.seq after each
@@ -1597,12 +1623,9 @@ export function createStudioServer(opts) {
   // is cleared: its entries may name a layer or scene that is gone.
   // Transitions form (D242, flag transitions): each canvas's project transition, and the videos a stinger may use (the
   // stream assets folder, base "media").
-  async function transitionChoices(res) {
-    const on = !!flags && flags.isOn(TRANSITIONS_FLAG);
-    const file = projectSync?.status?.().file;
-    if (!on || typeof file !== 'string') return json(res, 200, { on, available: false });
-    let doc;
-    try { projectSync.flush(); doc = loadProject(file).project; } catch { return json(res, 200, { on, available: false }); }
+  // What this host can run (kinds and wipe pictures), read only: no project read or write. The Transition looks random
+  // pick asks for it from the status poll (D517 L1 review).
+  async function transitionKinds() {
     // D394 (proposed): what this host can run (transitions.types, read only). A host that does not answer leaves every
     // type offered; the click then gives the host's own refusal. A type the host lists as unavailable is shown off, with the reason.
     let hostTypes = null;
@@ -1616,76 +1639,98 @@ export function createStudioServer(opts) {
     });
     const hostWipes = Array.isArray(hostTypes?.wipes) ? new Set(hostTypes.wipes) : null;
     const wipes = lumaWipes().map((w) => ({ ...w, available: !hostWipes || hostWipes.has(w.id) }));
-    return json(res, 200, { on, available: true, kinds, wipes, ranges: TRANSITION_RANGES, directions: ['left', 'right', 'up', 'down'], canvases: doc.canvases.map((c) => ({ id: c.id, transition: c.transition ?? { type: 'cut', durationMs: 0 } })),
+    return { available: true, kinds, wipes, stingers: listStingerPresets().map((p) => ({ id: p.id, label: p.label, description: p.description, pointMs: p.pointMs, default: p.default })),
+      ...(flags?.isOn(STREAM_SETTINGS_FLAG) ? { easing: easingChoices() } : {}) };
+  }
+  async function transitionInfo() {
+    const on = !!flags && flags.isOn(TRANSITIONS_FLAG);
+    const file = projectSync?.status?.().file;
+    if (!on || typeof file !== 'string') return { on, available: false };
+    let doc;
+    try { projectSync.flush(); doc = loadProject(file).project; } catch { return { on, available: false }; }
+    const { kinds, wipes } = await transitionKinds();
+    return { on, available: true, kinds, wipes, ranges: TRANSITION_RANGES, directions: ['left', 'right', 'up', 'down'], canvases: doc.canvases.map((c) => ({ id: c.id, transition: c.transition ?? { type: 'cut', durationMs: 0 } })),
       // 2026-11-28: each scene's own transition (null: the canvas's), and the curves a shader style takes (no flag needed)
       scenes: doc.scenes.map((sc) => ({ id: sc.id, name: sc.name, transition: sc.transition ?? null })), curves: easingChoices().easing,
       videos: listAssets(assetsDir).filter((a) => a.kind === 'media').map((a) => a.rel),
       // D391: the built-in cyberpunk stingers, picked by id (`preset`), never by path
       stingers: listStingerPresets().map((p) => ({ id: p.id, label: p.label, description: p.description, pointMs: p.pointMs, default: p.default })),
-      ...(flags.isOn(STREAM_SETTINGS_FLAG) ? { easing: easingChoices() } : {}) });
+      // D517 L1: clips the user imported into the Transitions category (Imported elements), picked by id
+      elements: importedTransitions().map((x) => ({ id: x.id, name: x.name, durationSec: x.durationSec, rel: `elements/${x.file}` })),
+      ...(flags.isOn(STREAM_SETTINGS_FLAG) ? { easing: easingChoices() } : {}) };
   }
-  // Sets one canvas's project transition (refused while live); the status poll then applies it to the host.
+  async function transitionChoices(res) { return json(res, 200, await transitionInfo()); }
+  // D517 L1: the imported clips in the Transitions category that have an output file (alpha WebM), as library items
+  function importedTransitions() { return importedTransitionClips(opts.dataDir); }
+  // Sets one canvas's project transition, also while live (D332/D394: a click acts on air); the status poll then applies it to the host.
   async function transitionEdit(res, body) {
     const t = tasks.start({ title: 'Applying the scene transition', kind: 'transition' });
     try { return await transitionEditRun(res, body); } finally { if (res.statusCode < 400) t.done(); else t.fail('Not applied'); }
   }
-  async function transitionEditRun(res, body) {
-    if (!flags || !flags.isOn(TRANSITIONS_FLAG)) return json(res, 404, { error: 'transitions-off' });
+  async function transitionEditRun(res, body) { const [code, out] = await transitionApply(body); return json(res, code, out); }
+  // -> [http code, answer]; Settings > Transition looks (D517 L1) applies through it too, so both write the project the same way
+  async function transitionApply(body) {
+    if (!flags || !flags.isOn(TRANSITIONS_FLAG)) return [404, { error: 'transitions-off' }];
     const file = projectSync?.status?.().file;
-    if (typeof file !== 'string') return json(res, 409, { error: 'no-project-file' });
+    if (typeof file !== 'string') return [409, { error: 'no-project-file' }];
     // easing / mirror (D327 TR1) only with flag stream-settings.
     // easing / mirror (D327 TR1) with flag stream-settings; a shader style's easing needs no flag (2026-11-28).
     // scene (2026-11-28): set that scene's own transition instead of a canvas's; type 'inherit' takes it off again.
-    const keys = ['canvas', 'scene', 'type', 'durationMs', 'file', 'pointMs', 'audio', 'preset', 'easing', ...TR_OWN_KEYS, ...(flags.isOn(STREAM_SETTINGS_FLAG) ? ['mirror'] : [])];
+    const keys = ['canvas', 'scene', 'type', 'durationMs', 'file', 'pointMs', 'audio', 'preset', 'element', 'easing', ...TR_OWN_KEYS, ...(flags.isOn(STREAM_SETTINGS_FLAG) ? ['mirror'] : [])];
     const forScene = isPlain(body) && body.scene !== undefined;
-    if (!isPlain(body) || Object.keys(body).some((k) => !keys.includes(k))) return json(res, 400, { error: 'bad-params' });
+    if (!isPlain(body) || Object.keys(body).some((k) => !keys.includes(k))) return [400, { error: 'bad-params' }];
     if (forScene ? (typeof body.scene !== 'string' || body.canvas !== undefined || body.mirror !== undefined || (body.type !== 'inherit' && !TRANSITION_TYPES.includes(body.type)))
-      : (!['h', 'v'].includes(body.canvas) || !TRANSITION_TYPES.includes(body.type))) return json(res, 400, { error: 'bad-params' });
-    if (body.easing !== undefined && (!EASED_TYPES.includes(body.type) || (body.type === 'fade' && !flags.isOn(STREAM_SETTINGS_FLAG)) || !easingChoices().easing.some((e) => e.id === body.easing))) return json(res, 400, { error: 'bad-params' });
-    if (body.mirror !== undefined && (typeof body.mirror !== 'boolean' || body.canvas !== 'v')) return json(res, 400, { error: 'bad-params' });
+      : (!['h', 'v'].includes(body.canvas) || !TRANSITION_TYPES.includes(body.type))) return [400, { error: 'bad-params' }];
+    if (body.easing !== undefined && (!EASED_TYPES.includes(body.type) || (body.type === 'fade' && !flags.isOn(STREAM_SETTINGS_FLAG)) || !easingChoices().easing.some((e) => e.id === body.easing))) return [400, { error: 'bad-params' }];
+    if (body.mirror !== undefined && (typeof body.mirror !== 'boolean' || body.canvas !== 'v')) return [400, { error: 'bad-params' }];
     const ms = (v) => Number.isInteger(v) && v >= TRANSITION_RANGES.durationMs[0] && v <= TRANSITION_RANGES.durationMs[1];
     const timed = (type) => type === 'fade' || type === 'move' || !!trOwn(type) || SHADER_TRANSITIONS.includes(type);
-    if (timed(body.type) && !ms(body.durationMs)) return json(res, 400, { error: 'bad-params' });
+    if (timed(body.type) && !ms(body.durationMs)) return [400, { error: 'bad-params' }];
     // a stinger is either a video from the stream assets folder (`file` + `pointMs`) or a built-in preset by id (`preset`, D391; its own pointMs)
-    if (body.preset !== undefined && (forScene || body.type !== 'stinger' || typeof body.preset !== 'string' || body.file !== undefined || body.pointMs !== undefined)) return json(res, 400, { error: 'bad-params' });
-    if (body.type === 'stinger' && ((body.preset === undefined && (!ms(body.pointMs) || typeof body.file !== 'string')) || (body.audio !== undefined && typeof body.audio !== 'boolean'))) return json(res, 400, { error: 'bad-params' });
-    if (body.type !== 'stinger' && body.audio !== undefined) return json(res, 400, { error: 'bad-params' });
-    if (body.preset !== undefined && !listStingerPresets().some((p) => p.id === body.preset)) return json(res, 409, { error: 'unknown-stinger' });
-    if (body.type === 'stinger' && body.preset === undefined && !listAssets(assetsDir).some((a) => a.kind === 'media' && a.rel === body.file)) return json(res, 409, { error: 'unknown-asset' });
-    if (body.type === 'wipe' && body.pattern !== undefined && !lumaWipes().some((w) => w.id === body.pattern)) return json(res, 409, { error: 'unknown-pattern' });
+    if (body.preset !== undefined && (forScene || body.type !== 'stinger' || typeof body.preset !== 'string' || body.file !== undefined || body.pointMs !== undefined)) return [400, { error: 'bad-params' }];
+    // D517 L1: or a clip the user imported (Imported elements, category Transitions) by its id (`element` + `pointMs`), never by path
+    if (body.element !== undefined && (forScene || body.type !== 'stinger' || typeof body.element !== 'string' || body.file !== undefined || body.preset !== undefined || !ms(body.pointMs))) return [400, { error: 'bad-params' }];
+    const element = body.element !== undefined ? importedTransitions().find((x) => x.id === body.element) ?? null : null;
+    if (body.element !== undefined && !element) return [409, { error: 'unknown-element' }];
+    if (body.type === 'stinger' && ((body.preset === undefined && !element && (!ms(body.pointMs) || typeof body.file !== 'string')) || (body.audio !== undefined && typeof body.audio !== 'boolean'))) return [400, { error: 'bad-params' }];
+    if (body.type !== 'stinger' && body.audio !== undefined) return [400, { error: 'bad-params' }];
+    if (body.preset !== undefined && !listStingerPresets().some((p) => p.id === body.preset)) return [409, { error: 'unknown-stinger' }];
+    if (body.type === 'stinger' && body.preset === undefined && !element && !listAssets(assetsDir).some((a) => a.kind === 'media' && a.rel === body.file)) return [409, { error: 'unknown-asset' }];
+    if (body.type === 'wipe' && body.pattern !== undefined && !lumaWipes().some((w) => w.id === body.pattern)) return [409, { error: 'unknown-pattern' }];
     let hs = null;
     try { hs = await host.call('host.status', {}); } catch { hs = null; }
     // D394 (proposed): a click acts on air as well (D332); only a host that does not answer refuses.
-    if (!hs) return json(res, 409, { error: 'host-unavailable' });
+    if (!hs) return [409, { error: 'host-unavailable' }];
     // A type or wipe image this host lists as unavailable is refused with its name (an older host that cannot list them is asked directly later).
     try {
       const ht = await host.call('transitions.types', {});
       const t = Array.isArray(ht?.types) ? ht.types.find((x) => x?.type === body.type) : null;
-      if (Array.isArray(ht?.types) && body.type !== 'cut' && body.type !== 'inherit' && (!t || t.available !== true)) return json(res, 409, { error: 'type-unavailable' });
-      if (body.type === 'wipe' && body.pattern !== undefined && Array.isArray(ht?.wipes) && !ht.wipes.includes(body.pattern)) return json(res, 409, { error: 'unknown-pattern' });
+      if (Array.isArray(ht?.types) && body.type !== 'cut' && body.type !== 'inherit' && (!t || t.available !== true)) return [409, { error: 'type-unavailable' }];
+      if (body.type === 'wipe' && body.pattern !== undefined && Array.isArray(ht?.wipes) && !ht.wipes.includes(body.pattern)) return [409, { error: 'unknown-pattern' }];
     } catch { /* no list: the host's own refusal comes from the status poll */ }
     projectSync.reload();
     let doc;
-    try { doc = loadProject(file).project; } catch { return json(res, 409, { error: 'project-unreadable' }); }
+    try { doc = loadProject(file).project; } catch { return [409, { error: 'project-unreadable' }]; }
     const c = forScene ? doc.scenes.find((x) => x.id === body.scene) : doc.canvases.find((x) => x.id === body.canvas);
-    if (!c) return json(res, 409, { error: forScene ? 'unknown-scene' : 'unknown-canvas' });
+    if (!c) return [409, { error: forScene ? 'unknown-scene' : 'unknown-canvas' }];
     if (forScene && body.type === 'inherit') {
       delete c.transition;
-      try { saveProject(file, doc); } catch { return json(res, 409, { error: 'not-saved' }); }
+      try { saveProject(file, doc); } catch { return [409, { error: 'not-saved' }]; }
       projectSync.reload();
-      return json(res, 200, { ok: true, scene: c.id, transition: null });
+      return [200, { ok: true, scene: c.id, transition: null }];
     }
     c.transition = body.type === 'stinger' && body.preset !== undefined ? { ...stingerTransition(body.preset, c.id), ...(body.audio === false ? { audio: false } : {}) }
+      : element ? { type: 'stinger', durationMs: 0, file: { base: 'userluts', rel: `elements/${element.file}` }, pointMs: body.pointMs, ...(body.audio === false ? { audio: false } : {}) }
       : body.type === 'stinger' ? { type: 'stinger', durationMs: 0, file: { base: 'media', rel: body.file }, pointMs: body.pointMs, ...(body.audio === false ? { audio: false } : {}) }
       : { type: body.type, durationMs: timed(body.type) ? body.durationMs : 0, ...(body.easing && body.easing !== 'linear' ? { easing: body.easing } : {}),
         ...Object.fromEntries(TR_OWN_KEYS.filter((k) => body[k] !== undefined).map((k) => [k, body[k]])) };
     if (body.mirror === true) c.transition.mirror = true;
     // The project validator is the one rule set (services/project/validate.mjs): every problem it finds on this transition is a bad request.
     const bad = validateProject(doc).errors.filter((e) => e.path.includes('.transition'));
-    if (bad.length > 0) return json(res, 400, { error: 'bad-params', problems: bad.slice(0, 5).map((e) => `${e.path}: ${e.message}`) });
-    try { saveProject(file, doc); } catch { return json(res, 409, { error: 'not-saved' }); }
+    if (bad.length > 0) return [400, { error: 'bad-params', problems: bad.slice(0, 5).map((e) => `${e.path}: ${e.message}`) }];
+    try { saveProject(file, doc); } catch { return [409, { error: 'not-saved' }]; }
     projectSync.reload();
-    return json(res, 200, { ok: true, ...(forScene ? { scene: c.id } : { canvas: c.id }), transition: c.transition });
+    return [200, { ok: true, ...(forScene ? { scene: c.id } : { canvas: c.id }), transition: c.transition }];
   }
   // What the add-layer form can offer (D240): ids and names from the project file only (shown on this local page).
   // Each device carries `connected` (true / false) when the host's device watcher has listed devices (D329); absent
@@ -2305,6 +2350,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await pluginRoutes.handle('GET', route, null, res)) return undefined; // D512 plugin download
     if (req.method === 'GET' && await moveLayers.handle('GET', route, null, res)) return undefined; // MV1 Move layers
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
+    if (req.method === 'GET' && trLooks && await trLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L1
     if (req.method === 'GET' && looksRoutes && await looksRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 Looks
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
@@ -2327,6 +2373,7 @@ export function createStudioServer(opts) {
     if (await pluginRoutes.handle('POST', route, body, res)) return undefined; // D512 plugin download
     if (await moveLayers.handle('POST', route, body, res)) return undefined; // MV1 Move layers
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493
+    if (trLooks && await trLooks.handle('POST', route, body, res)) return undefined; // D517 L1
     if (looksRoutes && await looksRoutes.handle('POST', route, body, res)) return undefined; // D517 Looks
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight

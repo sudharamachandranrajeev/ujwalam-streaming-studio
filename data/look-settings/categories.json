@@ -2,7 +2,7 @@
   "$comment": "Settings > Looks (D517, plan docs/plan/2026-12-11-looks-settings.md): one page per category. families: the registry preset families whose presets are the items of the page (read by services/looks/overrides.mjs). built: the page has its controls (false = 'Coming in a later update'). part: the build step that makes the page (L1-L5). words: more words the Settings search finds the page by.",
   "version": 1,
   "categories": [
-    { "id": "transitions", "title": "Transition looks", "part": "L1", "built": false, "families": ["transitions"], "words": "scene transition wipe luma stinger easing length direction shader" },
+    { "id": "transitions", "title": "Transition looks", "part": "L1", "built": true, "families": ["transitions"], "words": "scene transition wipe luma stinger easing length direction shader" },
     { "id": "game-effects", "title": "Game effect looks", "part": "L2", "built": false, "families": ["live-game-fx", "live-fx-looks"], "words": "kill slam spark streak words colours volume cooldown esports neon fire" },
     { "id": "camera-pops", "title": "Camera pop looks", "part": "L2", "built": false, "families": ["camera"], "words": "pop effects frames grow punch" },
     { "id": "chat-effects", "title": "Chat effect looks", "part": "L3", "built": false, "families": ["chat-display", "burst-effects"], "words": "chat storm spotlight styles charge" },

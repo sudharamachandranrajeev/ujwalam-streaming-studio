@@ -32,7 +32,7 @@ Dialog {
         { heading: "LIVE", pages: ["Stream", "Show", "Scenes", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511, Scenes: MV1 (D515)
         { heading: "STUDIO", pages: ["Editing", "Preview"] },
         { heading: "CLIPS", pages: ["Clips", "Posting & growth", "Folders", "Storage", "Downloads"] },
-        { heading: "LOOKS", pages: dlg.looksPages }, // D517: one page per category (data/looks/categories.json); App themes stay in Appearance
+        { heading: "LOOKS", pages: dlg.looksPages }, // D517: one page per category (data/look-settings/categories.json); App themes stay in Appearance
         { heading: "", pages: ["Advanced"] }
     ]
     readonly property var pageIds: ({ "Appearance": "appearance", "Help & tips": "", "Stream": "stream", "Transitions": "transitions",
@@ -59,10 +59,10 @@ Dialog {
         "Downloads": "downloads download models speech captions whisper face ai background pause resume cancel",
         "Advanced": "advanced developer"
     })
-    // Looks (D517): titles and search words as in data/looks/categories.json; the pages not built yet say so plainly
+    // Looks (D517): titles and search words as in data/look-settings/categories.json; the pages not built yet say so plainly
     readonly property var looksPages: ["Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks",
         "Mission and mascot looks", "Scene looks", "Reel looks", "Music", "Imported elements"]
-    readonly property var looksSoon: looksPages.filter(t => t !== "Imported elements")
+    readonly property var looksSoon: looksPages.filter(t => t !== "Imported elements" && t !== "Transition looks")
     readonly property var looksWords: ({
         "Transition looks": "looks scene transition wipe luma stinger easing length direction shader",
         "Game effect looks": "looks kill slam spark streak words colours volume cooldown esports neon fire",
@@ -94,6 +94,8 @@ Dialog {
     property var flagStart: ({})
     property var flagDraft: ({})
     property var guide: ({ tips: true, dismissed: 0, tourDone: false })
+    // Transition looks (L1) changed the project transition: Settings > Transitions shows it again unless it has its own change
+    function transitionsChanged() { if (transPg.active && !transPg.dirty) transPg.load() }
     property string page: "Clips"
     property string query: ""
     property bool saving: false      // closed by Save: no revert
@@ -702,6 +704,14 @@ Dialog {
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
+                title: "Transition looks"
+                pageId: ""
+                lead: "How each scene transition looks, per canvas: one that always plays, or a random one from those you tick. Changes save at once."
+                SettingsTransitionLooks { id: trLooksPg; box: dlg } // L1 (D517)
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
                 title: "Imported elements"
                 pageId: ""
                 lead: "Graphics, clips and music you drop in your elements folder. Ujwalam removes green screens once, offline, and never changes your files. Pick what each one is for."
@@ -1164,6 +1174,7 @@ Dialog {
             gameFxPage: gfxPg.probe(), // D493: Settings > Game effects
             scenesPage: scenesPg.probe(), // MV1 (D515): Settings > Scenes
             looksPage: looksPg.probe(), // D517: Settings > Imported elements
+            transitionLooks: trLooksPg.probe(), // D517 L1: Settings > Transition looks
             showPage: showPg.probe(), // D519: Settings > Show, gameplay rotation
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
@@ -1231,6 +1242,8 @@ Dialog {
         }
         if (!opened) return false;
         if (p[0].startsWith("looks-")) return looksPg.probeAction(a); // D517
+        if (p[0] === "settings-trlook-open") { page = "Transition looks"; return true } // the link on Settings > Transitions
+        if (p[0].startsWith("settings-trlook-")) return trLooksPg.probeAction(a); // D517 L1
         if (p[0].startsWith("stream-")) return streamPg.active && streamPg.probeAction(p);
         if (p[0].startsWith("tr-")) return transPg.active && transPg.probeAction(p);
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);

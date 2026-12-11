@@ -1,0 +1,34 @@
+{
+  "$comment": "Settings > Transition looks (D517 L1). The fields each transition type takes and their limits come from data/schemas/project.schema.json (canvas transition) and services/project/validate.mjs; this file only adds what a schema cannot say: the plain label of each field, a slider step, the range offered on the page (inside the schema's), and the starting value of each type before the user changes it. Types and their words: data/transitions/easing.json. Wipe images: data/transitions/luma-wipes.json. Built-in stingers: data/transitions/stingers/<id>.json (they keep their own cut point: the video is fully covered there). Imported clips (Imported elements, category Transitions) start with the cut point in the middle of the clip.",
+  "version": 1,
+  "fields": {
+    "durationMs": { "label": "Length", "unit": "ms", "step": 50, "range": [100, 3000] },
+    "easing": { "label": "Easing" },
+    "direction": { "label": "Direction" },
+    "swipeIn": { "label": "Swipe in: the new scene comes in over the old one" },
+    "pattern": { "label": "Wipe pattern" },
+    "softness": { "label": "Edge softness", "step": 0.01 },
+    "invert": { "label": "Invert the pattern" },
+    "color": { "label": "Colour" },
+    "pointPct": { "label": "Full colour at (% of the length)", "step": 1 },
+    "pointMs": { "label": "Cut point (ms into the clip)", "step": 10 },
+    "audio": { "label": "Play the clip's sound" }
+  },
+  "directionLabels": { "left": "Moves left", "right": "Moves right", "up": "Moves up", "down": "Moves down" },
+  "defaults": {
+    "cut": {},
+    "fade": { "durationMs": 500, "easing": "in-out-sine" },
+    "slide": { "durationMs": 600, "direction": "left" },
+    "swipe": { "durationMs": 600, "direction": "left", "swipeIn": false },
+    "wipe": { "durationMs": 800, "pattern": "clock", "softness": 0.03, "invert": false },
+    "fadeColor": { "durationMs": 800, "color": "#000000", "pointPct": 50 },
+    "move": { "durationMs": 600 },
+    "blurZoom": { "durationMs": 500, "easing": "in-out-sine" },
+    "lightLeak": { "durationMs": 600, "easing": "in-out-sine" },
+    "motionSwipe": { "durationMs": 450, "easing": "in-out-cubic", "direction": "left" },
+    "glitch": { "durationMs": 400, "easing": "linear" },
+    "heartbeat": { "durationMs": 700, "easing": "linear" },
+    "pop": { "durationMs": 450, "easing": "out-cubic" },
+    "imported": { "audio": true }
+  }
+}

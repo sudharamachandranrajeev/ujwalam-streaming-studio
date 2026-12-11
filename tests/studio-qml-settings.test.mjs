@@ -14,6 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { createFakeHost } from '../services/studio-ui/backends.mjs';
 import { createFlags } from '../services/flags/index.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
+import { createProjectSync } from '../services/studio-ui/project-sync.mjs';
+import { createProject, saveProject } from '../services/project/index.mjs';
 import { EXE, qtDir } from '../app/studio/tools/build.mjs';
 
 const UI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
@@ -204,6 +206,34 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(soon.p.tree.some((n) => n.visible && n.name.startsWith('lookControl:')), false, 'no fake controls');
     const q = await probe(['click:settingsBtn', 'settings-search:green screen'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Imported elements']);
+  });
+
+  test('Settings > Transition looks (D517 L1): every transition as a card; Random from the ones ticked saves the ticks per canvas (never Move); a look opens its own controls and a change saves at once; Settings > Transitions links here', async () => {
+    const acts = ['settings-open', 'settings-page:Transition%20looks', 'settings-trlook-mode:random', 'settings-trlook-tick:fade:on', 'settings-trlook-tick:slide:on',
+      'settings-trlook-tick:move:on', 'settings-trlook-edit:slide', 'settings-trlook-set:durationMs:900', 'settings-trlook-edit:wipe'];
+    const pdir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-trl-')); dirs.push(pdir);
+    const file = path.join(pdir, 'p.project.json');
+    saveProject(file, createProject({ name: 'T', fps: 30 }));
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, projectSync: createProjectSync({ file }) });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Transition looks');
+    const tl = s.settings.transitionLooks;
+    assert.equal(tl.loaded, true);
+    assert.equal(tl.canvas, 'h');
+    assert.equal(tl.mode, 'random');
+    for (const id of ['cut', 'fade', 'slide', 'swipe', 'wipe', 'fade-color', 'move', 'blur-zoom', 'light-leak', 'motion-swipe', 'glitch', 'heartbeat', 'pop', 'stinger.neon-glitch'])
+      assert.ok(tl.items.some((i) => i.id === id), id);
+    assert.equal(tl.items.find((i) => i.id === 'move').randomOk, false);
+    assert.deepEqual(saved.looks.transitions['choice-h'], { mode: 'random', ticked: ['fade', 'slide'] }, 'Move refused, the two ticks kept');
+    assert.deepEqual(saved.looks.transitions.slide.params, { durationMs: 900 });
+    assert.equal(tl.edit.id, 'wipe');
+    assert.deepEqual(tl.edit.keys, ['durationMs', 'pattern', 'softness', 'invert'], 'only the controls a wipe takes');
+    for (const n of ['trlookChoiceCard', 'trlookItemsCard', 'trlookEditCard', 'trlookMode:fixed', 'trlookMode:random', 'trlookCanvas:v', 'trlookTick:fade', 'lookControl:pattern'])
+      assert.equal(node(p, n)?.visible, true, n);
+    assert.equal(node(p, 'trlookTick:move')?.visible, false, 'Move has no tick');
+    assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Transition looks' && n.text === 'Coming in a later update.'), false);
+    const t = await probe(['settings-open', 'settings-page:Transitions', 'settings-trlook-open'], 6000, {}, null, null, {});
+    assert.equal(t.s.settings.page, 'Transition looks', 'the link opens the page');
   });
 
   test('the Settings button opens the window on Clips; the search box narrows the list and picks a shown page', async () => {
