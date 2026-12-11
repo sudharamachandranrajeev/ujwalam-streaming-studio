@@ -1036,6 +1036,11 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		Params q(p, {"scene", "layer", "effects"});
 		return a.studio->layer_set_effects(q.str("scene", 64), q.str("layer", 64), q.arr("effects"));
 	});
+	// D517 L4b: several layers of one scene in one call, all on the same frame (a scene look); refused whole or done whole
+	add("layers.setEffectsMany", [&a](const json::Value &p) {
+		Params q(p, {"scene", "items"});
+		return a.studio->layers_set_effects_many(q.str("scene", 64), q.arr("items"));
+	});
 	add("layers.move", [&a](const json::Value &p) {
 		Params q(p, {"scene", "canvas", "layer", "index", "direction"});
 		bool hi = q.has("index"), hd = q.has("direction");

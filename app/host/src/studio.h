@@ -153,6 +153,10 @@ public:
 	json::Value layer_set_locked(const std::string &scene, const std::string &canvas, const std::string &layer, bool locked);
 	// Effect editor (D260): replaces a layer's effects on every canvas (project v1 layers only).
 	json::Value layer_set_effects(const std::string &scene, const std::string &layer, const json::Value &effects);
+	// D517 L4b: items = [{layer, effects}] (1..kMaxEffectsMany, each layer once) of one scene; all change on the same
+	// frame or none does (studio.cpp).
+	static constexpr size_t kMaxEffectsMany = 64;
+	json::Value layers_set_effects_many(const std::string &scene, const json::Value &items);
 	json::Value layer_set_placement(const std::string &scene, const std::string &canvas, const std::string &layer,
 					const json::Value &patch);
 	json::Value layer_move(const std::string &scene, const std::string &canvas, const std::string &layer, int64_t index,
@@ -483,7 +487,9 @@ private:
 		bool wrap;
 		bool share = true; // D515: may show a wrapper another item of the canvas shows (false: a wrapper of its own)
 	};
-	void restage_items_locked(std::vector<Restage> &todo);
+	void restage_items_locked(std::vector<Restage> &todo); // the entries name distinct layers
+	void effects_todo_locked(const std::string &sid, const std::string &lid, const std::vector<model::Effect> &fxs,
+				 std::vector<Restage> &todo);
 	// D515 (m_ held). fx_share_key: the state a wrapper for layer l on canvas cv with effects fxs is shared by (source,
 	// effects, crop, box when a shadow or glow uses it); "" without effects. fx_wrapper_locked: a new reference to the
 	// wrapper an item with that state shows: an existing one of another item on the canvas when `share` and one matches,

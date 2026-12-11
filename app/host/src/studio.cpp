@@ -3388,8 +3388,8 @@ json::Value Studio::layer_set_placement(const std::string &sid, const std::strin
 // (Codex review D260):
 //   stage:  per entry a new wrapper chain (or none) and a new scene item over it, added hidden and placed. A failure
 //           on any entry removes every staged item: nothing visible has changed.
-//   commit: per entry, inside obs_scene_atomic_update (the renderer waits on the scene's lock): the new item takes the
-//           old one's place in the order and its visibility, the old one is hidden. Then the hidden old items are
+//   commit: per scene, inside one obs_scene_atomic_update (the renderer waits on the scene's lock): each new item takes
+//           its old one's place in the order and its visibility, the old one is hidden. Then the hidden old items are
 //           removed and their wrappers released. Nothing in the commit can fail.
 void Studio::restage_items_locked(std::vector<Restage> &todo)
 {
@@ -3438,39 +3438,63 @@ void Studio::restage_items_locked(std::vector<Restage> &todo)
 		}
 		throw;
 	}
+	// D517 L4b: one scene update per scene for all its entries, so every layer of a scene swaps on the same frame (a
+	// scene look on several layers never shows half the layers graded).
 	struct Swap {
-		obs_sceneitem_t *old_item, *new_item;
-		bool visible;
-		std::vector<obs_sceneitem_t *> order; // bottom to top, the old item just under the new one
+		std::vector<std::pair<obs_sceneitem_t *, obs_sceneitem_t *>> items; // old, new
+		std::vector<bool> visible;                                          // per new item
+		std::vector<obs_sceneitem_t *> order; // bottom to top, each old item just under its new one
 	};
 	std::vector<obs_sceneitem_t *> old_items;
 	std::vector<obs_source_t *> old_fx;
+	std::vector<bool> done(todo.size(), false);
 	for (size_t i = 0; i < todo.size(); i++) {
-		Restage &t = todo[i];
-		Layer &l = *t.l;
-		const bool model_visible = staged[i].visible && l.visible;
-		Swap sw{l.item, staged[i].item, model_visible && !campop_hides(l.id), {}}; // D487: a camera pop may hide it
-		for (auto &x : t.s->layers) {
-			if (&x == &l)
-				sw.order.push_back(l.item);
-			sw.order.push_back(&x == &l ? staged[i].item : x.item);
+		if (done[i])
+			continue;
+		Scene *sc = todo[i].s;
+		std::map<const Layer *, size_t> here; // the entries of this scene
+		for (size_t j = i; j < todo.size(); j++)
+			if (todo[j].s == sc && !done[j]) {
+				here[todo[j].l] = j;
+				done[j] = true;
+			}
+		Swap sw;
+		std::vector<bool> model_visible(todo.size(), false);
+		for (auto &[l, j] : here) {
+			model_visible[j] = staged[j].visible && l->visible;
+			sw.items.push_back({l->item, staged[j].item});
+			sw.visible.push_back(model_visible[j] && !campop_hides(l->id)); // D487: a camera pop may hide it
+		}
+		for (auto &x : sc->layers) {
+			auto it = here.find(&x);
+			if (it == here.end()) {
+				sw.order.push_back(x.item);
+				continue;
+			}
+			sw.order.push_back(x.item);
+			sw.order.push_back(staged[it->second].item);
 		}
 		obs_scene_atomic_update(
-			t.s->scene,
+			sc->scene,
 			[](void *p, obs_scene_t *scene) {
 				auto *w = static_cast<Swap *>(p);
 				obs_scene_reorder_items(scene, w->order.data(), w->order.size());
-				obs_sceneitem_set_visible(w->old_item, false);
-				obs_sceneitem_set_visible(w->new_item, w->visible);
+				for (size_t k = 0; k < w->items.size(); k++) {
+					obs_sceneitem_set_visible(w->items[k].first, false);
+					obs_sceneitem_set_visible(w->items[k].second, w->visible[k]);
+				}
 			},
 			&sw);
-		old_items.push_back(l.item);
-		old_fx.push_back(l.fx);
-		l.item = staged[i].item;
-		l.fx = staged[i].fx;
-		l.fx_key = staged[i].fx_key;
-		l.effects = t.effects;
-		l.visible = model_visible;
+		for (auto &[lc, j] : here) {
+			Layer &l = *todo[j].l;
+			old_items.push_back(l.item);
+			old_fx.push_back(l.fx);
+			l.item = staged[j].item;
+			l.fx = staged[j].fx;
+			l.fx_key = staged[j].fx_key;
+			l.effects = todo[j].effects;
+			l.visible = model_visible[j];
+		}
 	}
 	for (obs_sceneitem_t *it : old_items)
 		obs_sceneitem_remove(it);
@@ -3488,13 +3512,13 @@ void Studio::restage_items_locked(std::vector<Restage> &todo)
 //           removed and their wrappers released. Nothing in the commit can fail.
 // The list is checked first (model.cpp). Project v1 layers only. In memory only (dirty), like setPlacement: the studio
 // UI server saves it into the project file.
-json::Value Studio::layer_set_effects(const std::string &sid, const std::string &lid, const json::Value &effects)
+// m_ held. Adds the restage entries for layer `lid` of scene `sid` (one per canvas) with effects fxs; throws (nothing
+// changed) for an unknown layer or one without a project placement.
+void Studio::effects_todo_locked(const std::string &sid, const std::string &lid, const std::vector<model::Effect> &fxs,
+				 std::vector<Restage> &todo)
 {
-	std::lock_guard<std::recursive_mutex> lk(m_);
-	// lut / imageMask files (D291) resolve against the bases of the last load; a missing file refuses the list
-	const std::vector<model::Effect> fxs = model::parse_effects(&effects, "layer " + lid, &last_opts_.bases);
 	const CamPopWant cw = campop_want();
-	std::vector<Restage> todo;
+	const size_t before = todo.size();
 	for (Scene *s : scenes_named(sid, ""))
 		for (auto &l : s->layers)
 			if (l.id == lid) {
@@ -3506,8 +3530,17 @@ json::Value Studio::layer_set_effects(const std::string &sid, const std::string 
 						 campop_tilt_target(l, cw) || campop_freeze_target(*s, l, cw);
 				todo.push_back({s, &l, fxs, !fxs.empty() || campop_neon_target(l, fxs, cw) || campop_dim_target(*s, l, cw), !pop});
 			}
-	if (todo.empty())
+	if (todo.size() == before)
 		throw Error(rpc::INVALID_PARAMS, "no such layer");
+}
+
+json::Value Studio::layer_set_effects(const std::string &sid, const std::string &lid, const json::Value &effects)
+{
+	std::lock_guard<std::recursive_mutex> lk(m_);
+	// lut / imageMask files (D291) resolve against the bases of the last load; a missing file refuses the list
+	const std::vector<model::Effect> fxs = model::parse_effects(&effects, "layer " + lid, &last_opts_.bases);
+	std::vector<Restage> todo;
+	effects_todo_locked(sid, lid, fxs, todo);
 	restage_items_locked(todo);
 	json::Value done = json::Value::array();
 	for (auto &t : todo)
@@ -3519,6 +3552,65 @@ json::Value Studio::layer_set_effects(const std::string &sid, const std::string 
 	r.set("layer", lid);
 	r.set("effects", model::effects_json(fxs));
 	r.set("canvases", std::move(done));
+	return r;
+}
+
+// D517 L4b: layer_set_effects for several layers of one scene in one step (a scene look). Every list is checked and
+// every layer found before anything is built; then one stage for all of them and one commit per canvas, so all the
+// layers change on the same frame, or (any refusal, any failed build) none does and the error is returned.
+json::Value Studio::layers_set_effects_many(const std::string &sid, const json::Value &items)
+{
+	if (!items.is_array() || items.size() == 0 || items.size() > kMaxEffectsMany)
+		throw Error(rpc::INVALID_PARAMS, "items must be a list of 1 to " + std::to_string(kMaxEffectsMany) + " layers");
+	std::lock_guard<std::recursive_mutex> lk(m_);
+	std::vector<std::string> ids;
+	std::vector<std::vector<model::Effect>> lists;
+	for (size_t i = 0; i < items.size(); i++) {
+		const json::Value &it = items.as_array()[i];
+		const std::string w = "items[" + std::to_string(i) + "]";
+		if (!it.is_object())
+			throw Error(rpc::INVALID_PARAMS, w + " must be {layer, effects}");
+		for (auto &[k, v] : it.members())
+			if (k != "layer" && k != "effects")
+				throw Error(rpc::INVALID_PARAMS, w + ": unknown key");
+		const json::Value *lv = it.find("layer"), *ev = it.find("effects");
+		if (!lv || !lv->is_string() || lv->as_string().empty() || lv->as_string().size() > 64)
+			throw Error(rpc::INVALID_PARAMS, w + ".layer must be a layer id");
+		if (!ev || !ev->is_array())
+			throw Error(rpc::INVALID_PARAMS, w + ".effects must be a list");
+		const std::string &lid = lv->as_string();
+		if (std::find(ids.begin(), ids.end(), lid) != ids.end())
+			throw Error(rpc::INVALID_PARAMS, w + ": layer " + lid + " is listed twice");
+		ids.push_back(lid);
+		// lut / imageMask files (D291) resolve against the bases of the last load; a missing file refuses the call
+		lists.push_back(model::parse_effects(ev, "layer " + lid, &last_opts_.bases));
+	}
+	std::vector<Restage> todo;
+	for (size_t i = 0; i < ids.size(); i++) {
+		try {
+			effects_todo_locked(sid, ids[i], lists[i], todo);
+		} catch (const Error &e) {
+			throw Error(e.code, std::string(e.what()) + ": " + ids[i], e.http);
+		}
+	}
+	restage_items_locked(todo);
+	campop_neon_sync(); // D491: the new wrappers are the items' sources now; the camera pop glow moves to them
+	dirty_ = true;
+	json::Value layers = json::Value::array();
+	for (size_t i = 0; i < ids.size(); i++) {
+		json::Value l = json::Value::object();
+		l.set("layer", ids[i]);
+		l.set("effects", model::effects_json(lists[i]));
+		json::Value cv = json::Value::array();
+		for (auto &t : todo)
+			if (t.l->id == ids[i])
+				cv.push(t.s->canvas);
+		l.set("canvases", std::move(cv));
+		layers.push(std::move(l));
+	}
+	json::Value r = json::Value::object();
+	r.set("scene", sid);
+	r.set("layers", std::move(layers));
 	return r;
 }
 

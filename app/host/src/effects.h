@@ -28,7 +28,8 @@
 //   ujw_local            filter (D445 realism looks): bloom (half-size bright pass, blurred, added back) or clarity
 //                        (local contrast against a blurred copy, mid tones only), picked by `kind`. The blurs use the
 //                        Gaussian above. ujw_pass also has kind chromatic (D445): the colour fringe of a lens.
-//   sharpen and lut use OBS's own sharpness_filter_v2 and clut_filter (obs-filters; .cube or 512 x 512 PNG).
+//   sharpen uses OBS's own sharpness_filter_v2 (obs-filters). lut uses ujw_lut (D517 L4b): OBS clut_filter's shader
+//   and maths (.cube or 512 x 512 PNG), with the file read off the render thread and parsed once per file version.
 //   The blend effects also set the scene item's blending mode (blending(), applied with the placement).
 // Shaders: app/host/data/effects/*.effect, embedded into the exe by CMakeLists.txt (no runtime file lookup).
 #pragma once

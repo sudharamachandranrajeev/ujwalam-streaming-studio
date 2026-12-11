@@ -1845,10 +1845,28 @@ export function createStudioServer(opts) {
         if (made.notes.length) note = made.notes[0];
       } else if (op === 'scene.look') {
         // a layer the host has not built (its device is off: "no such layer") takes the saved effects when it is built.
-        // Review MED 2: any other host refusal puts the layers already changed back to their effects before and saves
-        // nothing (no host batch call exists, so the layers go one call each).
+        // D517 L4b: one layers.setEffectsMany call, so every layer of the scene changes on the same frame and the host
+        // builds the new chains once; it refuses whole (nothing changed on screen, nothing saved). A layer it has not
+        // built is left for later and the rest is sent again. A host without the call (older build) takes the layers
+        // one call each, as before (review MED 2: a refusal there puts the layers already changed back).
+        const isUnbuilt = (e) => /no such layer|unknown-layer/i.test(`${e?.code ?? ''} ${e?.message ?? ''}`);
+        let pending = r.layers.slice();
+        let many = true;
+        while (many && pending.length) {
+          try {
+            await host.call('layers.setEffectsMany', { scene: body.scene, items: pending.map((l) => ({ layer: l.id, effects: l.effects ?? [] })) });
+            pending = [];
+          } catch (e) {
+            const msg = `${e?.code ?? ''} ${e?.message ?? ''}`;
+            if (/method-not-found|unknown-method|METHOD_NOT_FOUND/i.test(msg)) { many = false; break; }
+            const miss = isUnbuilt(e) ? pending.find((l) => msg.endsWith(`: ${l.id}`)) : null;
+            if (!miss) return json(res, 502, { error: 'look-partly-applied', restored: true, detail: String(e?.message ?? e?.code ?? 'error').slice(0, 160) });
+            later.push(miss.id);
+            pending = pending.filter((l) => l !== miss);
+          }
+        }
         const done = [];
-        for (const l of r.layers) {
+        for (const l of many ? [] : pending) {
           try {
             await host.call('layers.setEffects', { scene: body.scene, layer: l.id, effects: l.effects ?? [] });
             done.push(l.id);

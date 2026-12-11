@@ -855,6 +855,61 @@ test('layers.setEffects replaces the effects live, keeps place, order and visibi
   await c.call('outputs.clear');
 });
 
+// D517 L4b: layers.setEffectsMany sets several layers of a scene in one step (a scene look): every list and layer is
+// checked first; any refusal changes no layer; a good call changes all of them (one commit per canvas).
+test('layers.setEffectsMany: all layers or none; refusals name the problem and change nothing (D517 L4b)', async () => {
+  const r = await loadIntoHost(c, PIN, { bases: { media } });
+  assert.deepEqual(r.unavailable, []);
+  const list = async () => Object.fromEntries((await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.map((l) => [l.id, l]));
+  const before = await list();
+  const toner = { type: 'toner', shadows: '#00ff00', darktones: '#00ff00', midtones: '#00ff00', brights: '#00ff00', highlights: '#00ff00', amount: 1 };
+  const many = (items, extra = {}) => c.call('layers.setEffectsMany', { scene: 'main', items, ...extra });
+  await assert.rejects(many([]), /items must be a list of 1 to 64/);
+  await assert.rejects(many({ layer: 'trap' }), /items/);
+  await assert.rejects(many(Array.from({ length: 65 }, () => ({ layer: 'trap', effects: [] }))), /items must be a list of 1 to 64/);
+  await assert.rejects(many([{ layer: 'trap', effects: [], canvas: 'H' }]), /unknown key/);
+  await assert.rejects(many([{ layer: '', effects: [] }]), /layer must be a layer id/);
+  await assert.rejects(many([{ layer: 'x'.repeat(65), effects: [] }]), /layer must be a layer id/);
+  await assert.rejects(many([{ layer: 'trap', effects: {} }]), /effects must be a list/);
+  await assert.rejects(many([{ layer: 'trap', effects: [] }, { layer: 'trap', effects: [] }]), /listed twice/);
+  await assert.rejects(many([{ layer: 'trap', effects: [] }], { canvas: 'H' }), 'unknown parameter');
+  // a bad list or an unknown layer late in the call: the layers before it are untouched
+  await assert.rejects(many([{ layer: 'half', effects: [toner] }, { layer: 'trap', effects: [{ type: 'blur', strength: 500 }] }]), /strength/);
+  await assert.rejects(many([{ layer: 'half', effects: [toner] }, { layer: 'trap', effects: [{ type: 'nope' }] }]));
+  await assert.rejects(many([{ layer: 'half', effects: [toner] }, { layer: 'nope', effects: [] }]), /no such layer: nope/);
+  await assert.rejects(c.call('layers.setEffectsMany', { scene: 'none', items: [{ layer: 'half', effects: [] }] }));
+  const mid = await list();
+  assert.deepEqual(mid.half.effects, before.half.effects, 'refused: half unchanged');
+  assert.deepEqual(mid.trap.effects, before.trap.effects, 'refused: trap unchanged');
+  const set = await many([{ layer: 'trap', effects: [] }, { layer: 'half', effects: [toner] }]);
+  assert.deepEqual(set.layers.map((l) => [l.layer, l.canvases]), [['trap', ['H']], ['half', ['H']]]);
+  const after = await list();
+  assert.equal(after.trap.effects, undefined, 'an empty list removes the effects');
+  assert.deepEqual(after.half.effects, [toner]);
+  assert.deepEqual(Object.keys(after), Object.keys(before), 'order kept');
+  assert.deepEqual(after.half.placement, before.half.placement);
+  assert.equal(after.half.visible, true);
+  await c.call('outputs.configure', {
+    rungs: [{ id: 'rh', canvas: 'H', codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: 1280, h: 720, fps: 30, bitrate: 8000, gopSec: 1 }],
+    audio: { bitrate: 128, sampleRate: 48000 },
+    sinks: [{ id: 'fh', rung: 'rh', platform: 'local', proto: 'file', priority: 1, target: { transport: 'file', name: 'seteffectsmany-h.mkv' } }]
+  });
+  await c.call('record.start', {});
+  await new Promise((res) => setTimeout(res, 2000));
+  await c.call('record.stop', {});
+  let st;
+  for (let i = 0; i < 60; i++) {
+    st = await c.call('outputs.status');
+    if (st.sinks.every((s) => s.state === 'stopped')) break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  const px = frameRgb(st.sinks.find((s) => s.id === 'fh').path, 1280, 720);
+  near(px(120, 110), [255, 0, 0], 'pin removed: the whole box is the layer');
+  near(px(800, 300), [0, 255, 0], 'toner on the other layer in the same call');
+  near(px(50, 50), [255, 255, 255], 'background');
+  await c.call('outputs.clear');
+});
+
 
 // Blinds (D262): completion 0 shows the whole layer, 1 hides it, 0.5 shows about half of every column in slats.
 const BLINDS = {

@@ -6,13 +6,20 @@
 #include "rpc_server.h"
 #include "ujw_effects.h" // generated: ujw_gaussian_blur_effect, ujw_rounded_corners_effect, ujw_shadow_effect, ujw_toner_effect, ujw_corner_pin_effect, ujw_blinds_effect
 
+#include <graphics/half.h>
 #include <graphics/image-file.h>
+#include <graphics/srgb.h>
+#include <util/dstr.h>
 #include <util/platform.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -31,6 +38,7 @@ const char *BLINDS_ID = "ujw_blinds";
 const char *PASS_ID = "ujw_pass";             // D291
 const char *IMAGE_MASK_ID = "ujw_image_mask"; // D291
 const char *LOCAL_ID = "ujw_local";           // D445: bloom, clarity
+const char *LUT_ID = "ujw_lut";               // D517 L4b: clut_filter's LUT, file read off the render thread
 
 // Canvas px a shadow or glow reaches past the layer's box on every side: its offset plus its blur (size = 3 sigma).
 double outset_of(const model::Effect &e)
@@ -42,8 +50,19 @@ double outset_of(const model::Effect &e)
 	return 0;
 }
 
+// D517 L4b: every shader compiles once per process and is shared by every filter of its kind. A compile holds the
+// graphics lock for milliseconds (the render thread waits on it), so compiling one per filter made each effects swap on
+// air (a scene look: four layers, bloom + blur each) cost lagged frames. The filters set every parameter they use before
+// each draw (graphics thread only), so a shared effect carries nothing from one filter to the next. Never destroyed by a
+// filter: freed with the graphics device at obs_shutdown (gs_destroy frees every effect). A failed compile is not kept
+// (the filter draws its source unchanged; the next filter of that kind tries again).
 gs_effect_t *make_effect(const char *src, const char *file)
 {
+	static std::mutex lock;
+	static std::map<std::string, gs_effect_t *> cache;
+	std::lock_guard<std::mutex> g(lock);
+	if (auto it = cache.find(file); it != cache.end())
+		return it->second;
 	char *err = nullptr;
 	obs_enter_graphics();
 	gs_effect_t *e = gs_effect_create(src, file, &err);
@@ -51,6 +70,8 @@ gs_effect_t *make_effect(const char *src, const char *file)
 	if (!e)
 		hlog::error("effect %s did not compile: %s", file, err ? err : "(no message)");
 	bfree(err);
+	if (e)
+		cache[file] = e;
 	return e;
 }
 
@@ -189,7 +210,6 @@ void gauss_destroy(Gauss &g)
 		gs_texrender_destroy(t);
 	gs_texrender_destroy(g.ping);
 	gs_texrender_destroy(g.pong);
-	gs_effect_destroy(g.effect);
 	obs_leave_graphics();
 }
 
@@ -395,7 +415,6 @@ void local_destroy(void *data)
 	obs_enter_graphics();
 	gs_texrender_destroy(t->base);
 	gs_texrender_destroy(t->bright);
-	gs_effect_destroy(t->effect);
 	obs_leave_graphics();
 	delete t;
 }
@@ -502,9 +521,7 @@ void *round_create(obs_data_t *s, obs_source_t *src)
 void round_destroy(void *data)
 {
 	auto *r = static_cast<Round *>(data);
-	obs_enter_graphics();
-	gs_effect_destroy(r->effect);
-	obs_leave_graphics();
+	// the effect is shared (make_effect)
 	delete r;
 }
 
@@ -600,7 +617,6 @@ void shadow_destroy(void *data)
 	gs_texrender_destroy(sh->base);
 	gs_texrender_destroy(sh->moved);
 	gs_texrender_destroy(sh->out);
-	gs_effect_destroy(sh->effect);
 	obs_leave_graphics();
 	delete sh;
 }
@@ -753,9 +769,7 @@ void *toner_create(obs_data_t *s, obs_source_t *src)
 void toner_destroy(void *data)
 {
 	auto *t = static_cast<Toner *>(data);
-	obs_enter_graphics();
-	gs_effect_destroy(t->effect);
-	obs_leave_graphics();
+	// the effect is shared (make_effect)
 	delete t;
 }
 
@@ -869,9 +883,7 @@ void *pin_create(obs_data_t *s, obs_source_t *src)
 void pin_destroy(void *data)
 {
 	auto *t = static_cast<Pin *>(data);
-	obs_enter_graphics();
-	gs_effect_destroy(t->effect);
-	obs_leave_graphics();
+	// the effect is shared (make_effect)
 	delete t;
 }
 
@@ -945,9 +957,7 @@ void *blinds_create(obs_data_t *s, obs_source_t *src)
 void blinds_destroy(void *data)
 {
 	auto *t = static_cast<Blinds *>(data);
-	obs_enter_graphics();
-	gs_effect_destroy(t->effect);
-	obs_leave_graphics();
+	// the effect is shared (make_effect)
 	delete t;
 }
 
@@ -1253,6 +1263,280 @@ void pass_params(const model::Effect &e, double *p)
 	}
 }
 
+// --- ujw_lut (D517 L4b) ----------------------------------------------------------------------------------------------
+// OBS's LUT filter (clut_filter, obs-filters color-grade-filter.c) with the same shader (ujw_lut.effect) and the same
+// maths, but the file is read off the render thread. clut_filter reads its file in its update, which libobs defers to
+// the video thread's next tick for every video source: a .cube of 33^3 entries is ~1 MB of text, so each new clut_filter
+// stalled the render thread for ~10 ms, and a scene look swap (four layers, four new filters in one tick) for ~50 ms,
+// i.e. 2-3 lagged frames per swap on air (measured, docs/evidence/2026-12-11-looks-l4b-grade-swap.md).
+// Here the file is read in create (the caller's thread: the RPC thread under the studio lock, never the render
+// thread), parsed once per file version (path, size, write time) into a small cache, and the texture is made with the
+// graphics context held only for the upload. Settings: image_path (a .cube, or a 512 x 512 PNG as clut_filter reads
+// it), clut_amount 0..1. An unreadable file draws the layer unchanged, as clut_filter does.
+
+constexpr uint32_t LUT_PNG_WIDTH = 64;
+
+struct LutData {
+	bool one_d = false;
+	bool png = false;
+	uint32_t width = 0; // entries per side (cube) or LUT_PNG_WIDTH (png)
+	gs_color_format format = GS_RGBA16F;
+	std::vector<uint8_t> bytes; // the texture's data, as clut_filter uploads it
+	vec3 domain_min{}, domain_max{};
+};
+
+bool lut_cube_entry(FILE *f, float *r, float *g, float *b)
+{
+	char line[256];
+	while (std::fgets(line, sizeof(line), f))
+		if (std::sscanf(line, "%f %f %f", r, g, b) == 3)
+			return true;
+	return false;
+}
+
+// load_cube_file of color-grade-filter.c: the same parse, the same half-float sRGB-to-linear values.
+std::shared_ptr<LutData> lut_parse_cube(const std::string &path)
+{
+	FILE *f = os_fopen(path.c_str(), "rb");
+	if (!f)
+		return nullptr;
+	auto d = std::make_shared<LutData>();
+	vec3_set(&d->domain_min, 0.0f, 0.0f, 0.0f);
+	vec3_set(&d->domain_max, 1.0f, 1.0f, 1.0f);
+	float r = 0, g = 0, b = 0, v[3];
+	unsigned u = 0, w1 = 0, w3 = 0;
+	bool found = false;
+	char line[256];
+	while (std::fgets(line, sizeof(line), f)) {
+		if (std::sscanf(line, "%f %f %f", &r, &g, &b) == 3) {
+			found = true;
+			break;
+		} else if (std::sscanf(line, "DOMAIN_MIN %f %f %f", &v[0], &v[1], &v[2]) == 3) {
+			vec3_set(&d->domain_min, v[0], v[1], v[2]);
+		} else if (std::sscanf(line, "DOMAIN_MAX %f %f %f", &v[0], &v[1], &v[2]) == 3) {
+			vec3_set(&d->domain_max, v[0], v[1], v[2]);
+		} else if (std::sscanf(line, "LUT_1D_SIZE %u", &u) == 1) {
+			w1 = u;
+		} else if (std::sscanf(line, "LUT_3D_SIZE %u", &u) == 1) {
+			w3 = u;
+		}
+	}
+	const bool domain_ok = d->domain_min.x < d->domain_max.x && d->domain_min.y < d->domain_max.y &&
+			       d->domain_min.z < d->domain_max.z;
+	// a 3D LUT past 256 per side (256^3 half RGBA = 128 MB) or a 1D LUT past 65536 is not one anyone ships; refused
+	// like a broken file
+	const uint32_t width = w1 > 0 ? w1 : w3;
+	if (!domain_ok || !found || width == 0 || width > (w1 > 0 ? 65536u : 256u)) {
+		std::fclose(f);
+		if (!domain_ok)
+			hlog::warn("lut %s: invalid domain", path.c_str());
+		return nullptr;
+	}
+	d->one_d = w1 > 0;
+	d->width = width;
+	const size_t n = d->one_d ? width : (size_t)width * width * width;
+	// a 1D LUT is a width x 1 texture (clut_filter allocates width^3 entries for it but uploads only the first row)
+	d->bytes.assign(n * 4 * sizeof(half), 0);
+	auto *out = reinterpret_cast<half *>(d->bytes.data());
+	bool ok = true;
+	for (size_t i = 0; i < n; i++) {
+		if (!ok) {
+			d.reset();
+			break;
+		}
+		*out++ = half_from_float(gs_srgb_nonlinear_to_linear(r));
+		*out++ = half_from_float(gs_srgb_nonlinear_to_linear(g));
+		*out++ = half_from_float(gs_srgb_nonlinear_to_linear(b));
+		*out++ = half_from_bits(0x3c00); // 1.0
+		ok = lut_cube_entry(f, &r, &g, &b);
+	}
+	std::fclose(f);
+	return d;
+}
+
+// make_clut_texture_png of color-grade-filter.c: the 512 x 512 image's 8 x 8 tiles become the 64^3 volume.
+std::shared_ptr<LutData> lut_parse_png(const std::string &path)
+{
+	gs_image_file_t img = {};
+	gs_image_file_init(&img, path.c_str()); // decodes on this thread; no texture is made
+	std::shared_ptr<LutData> d;
+	const uint32_t bpp = img.loaded ? gs_get_format_bpp(img.format) : 0;
+	if (img.loaded && img.texture_data && img.cx % LUT_PNG_WIDTH == 0 && img.cy % LUT_PNG_WIDTH == 0 &&
+	    img.cx * img.cy == LUT_PNG_WIDTH * LUT_PNG_WIDTH * LUT_PNG_WIDTH && bpp % 8 == 0 && bpp) {
+		d = std::make_shared<LutData>();
+		vec3_set(&d->domain_min, 0.0f, 0.0f, 0.0f);
+		vec3_set(&d->domain_max, 1.0f, 1.0f, 1.0f);
+		d->png = true;
+		d->width = LUT_PNG_WIDTH;
+		d->format = img.format;
+		const uint32_t px = bpp / 8, mw = img.cx / LUT_PNG_WIDTH, mh = img.cy / LUT_PNG_WIDTH;
+		d->bytes.resize((size_t)px * LUT_PNG_WIDTH * LUT_PNG_WIDTH * LUT_PNG_WIDTH);
+		uint8_t *cur = d->bytes.data();
+		for (uint32_t z = 0; z < LUT_PNG_WIDTH; ++z) {
+			const uint32_t zx = (z % mw) * LUT_PNG_WIDTH, zy = (z / mh) * LUT_PNG_WIDTH;
+			for (uint32_t y = 0; y < LUT_PNG_WIDTH; ++y)
+				for (uint32_t x = 0; x < LUT_PNG_WIDTH; ++x) {
+					std::memcpy(cur, &img.texture_data[(size_t)px * (img.cx * (zy + y) + zx + x)], px);
+					cur += px;
+				}
+		}
+	}
+	obs_enter_graphics(); // gs_image_file_free destroys a texture (none here) and wants the context
+	gs_image_file_free(&img);
+	obs_leave_graphics();
+	return d;
+}
+
+// One parse per file version, shared by every filter that shows it (a look swap reuses the looks' files).
+std::shared_ptr<const LutData> lut_load(const std::string &path)
+{
+	static std::mutex lock;
+	static std::map<std::string, std::shared_ptr<const LutData>> cache;
+	std::error_code ec;
+	const auto fp = std::filesystem::u8path(path);
+	const auto size = std::filesystem::file_size(fp, ec);
+	if (ec)
+		return nullptr;
+	const auto mtime = std::filesystem::last_write_time(fp, ec).time_since_epoch().count();
+	if (ec)
+		return nullptr;
+	const std::string key = path + "|" + std::to_string(size) + "|" + std::to_string((long long)mtime);
+	{
+		std::lock_guard<std::mutex> g(lock);
+		if (auto it = cache.find(key); it != cache.end())
+			return it->second;
+	}
+	const char *ext = os_get_path_extension(path.c_str());
+	std::shared_ptr<const LutData> d = ext && astrcmpi(ext, ".cube") == 0 ? lut_parse_cube(path) : lut_parse_png(path);
+	if (!d) {
+		hlog::warn("lut %s could not be read; the layer shows ungraded", path.c_str());
+		return nullptr;
+	}
+	std::lock_guard<std::mutex> g(lock);
+	if (cache.size() >= 16) // a few MB at most; an edited or replaced file gets a new key
+		cache.clear();
+	cache[key] = d;
+	return d;
+}
+
+struct Lut {
+	obs_source_t *ctx = nullptr;
+	gs_effect_t *effect = nullptr;
+	gs_texture_t *tex = nullptr; // made in create, freed in destroy
+	bool one_d = false;
+	vec3 scale{}, offset{}, domain_min{}, domain_max{};
+	std::atomic<float> amount{1};
+	std::atomic<const char *> tech{"DrawAlpha3D"};
+};
+
+// The technique clut_filter picks (passthrough_alpha is never set here, its default false).
+void lut_pick_tech(Lut *t)
+{
+	const bool domain = t->domain_min.x > 0.f || t->domain_min.y > 0.f || t->domain_min.z > 0.f || t->domain_max.x < 1.f ||
+			    t->domain_max.y < 1.f || t->domain_max.z < 1.f;
+	t->tech = t->one_d ? "Draw1D" : domain ? "DrawDomain3D" : t->amount < 1.0f ? "DrawAmount3D" : "DrawAlpha3D";
+}
+
+// Only the amount: a new file means a new filter (the chain is rebuilt, D260), so no file is ever read here (this runs
+// on the video thread when libobs defers it).
+void lut_update(void *data, obs_data_t *s)
+{
+	auto *t = static_cast<Lut *>(data);
+	t->amount = (float)std::clamp(obs_data_get_double(s, "clut_amount"), 0.0, 1.0);
+	lut_pick_tech(t);
+}
+
+void *lut_create(obs_data_t *s, obs_source_t *src)
+{
+	auto *t = new Lut();
+	t->ctx = src;
+	t->effect = make_effect(ujw_lut_effect, "ujw_lut.effect");
+	t->amount = (float)std::clamp(obs_data_get_double(s, "clut_amount"), 0.0, 1.0);
+	const char *path = obs_data_get_string(s, "image_path");
+	std::shared_ptr<const LutData> d = path && *path ? lut_load(path) : nullptr;
+	if (d) {
+		t->one_d = d->one_d;
+		t->domain_min = d->domain_min;
+		t->domain_max = d->domain_max;
+		const uint8_t *bytes = d->bytes.data();
+		obs_enter_graphics();
+		t->tex = d->one_d ? gs_texture_create(d->width, 1, d->format, 1, &bytes, 0)
+				  : gs_voltexture_create(d->width, d->width, d->width, d->format, 1, &bytes, 0);
+		obs_leave_graphics();
+		if (d->png) { // clut_filter's scale and offset for the 64-wide volume of a png
+			const float wi = 1.0f / (float)LUT_PNG_WIDTH;
+			vec3_set(&t->scale, 1.0f - wi, 1.0f - wi, 1.0f - wi);
+			vec3_set(&t->offset, 0.5f * wi, 0.5f * wi, 0.5f * wi);
+		} else {
+			struct vec3 dscale;
+			vec3_sub(&dscale, &t->domain_max, &t->domain_min);
+			const float wm1 = (float)(d->width - 1);
+			vec3_set(&t->scale, wm1, wm1, wm1);
+			vec3_div(&t->scale, &t->scale, &dscale);
+			vec3_neg(&t->offset, &t->domain_min);
+			vec3_mul(&t->offset, &t->offset, &t->scale);
+			vec3_divf(&t->scale, &t->scale, (float)d->width); // normalised UVW
+			vec3_addf(&t->offset, &t->offset, 0.5f);
+			vec3_divf(&t->offset, &t->offset, (float)d->width);
+		}
+	}
+	lut_pick_tech(t);
+	return t;
+}
+
+void lut_destroy(void *data)
+{
+	auto *t = static_cast<Lut *>(data);
+	if (t->tex) {
+		obs_enter_graphics();
+		gs_texture_destroy(t->tex);
+		obs_leave_graphics();
+	}
+	delete t; // the effect is shared (make_effect)
+}
+
+const enum gs_color_space LUT_SPACES[] = {GS_CS_SRGB, GS_CS_SRGB_16F, GS_CS_709_EXTENDED};
+
+void lut_render(void *data, gs_effect_t *)
+{
+	auto *t = static_cast<Lut *>(data);
+	obs_source_t *target = obs_filter_get_target(t->ctx);
+	if (!target || !t->tex || !t->effect) {
+		obs_source_skip_video_filter(t->ctx);
+		return;
+	}
+	const enum gs_color_space space = obs_source_get_color_space(target, OBS_COUNTOF(LUT_SPACES), LUT_SPACES);
+	if (space == GS_CS_709_EXTENDED) {
+		obs_source_skip_video_filter(t->ctx);
+		return;
+	}
+	if (!obs_source_process_filter_begin_with_color_space(t->ctx, gs_get_format_from_space(space), space,
+							       OBS_ALLOW_DIRECT_RENDERING))
+		return;
+	// every parameter set each draw: the effect is shared by every LUT filter (make_effect)
+	gs_effect_set_texture_srgb(gs_effect_get_param_by_name(t->effect, t->one_d ? "clut_1d" : "clut_3d"), t->tex);
+	gs_effect_set_float(gs_effect_get_param_by_name(t->effect, "clut_amount"), t->amount);
+	gs_effect_set_vec3(gs_effect_get_param_by_name(t->effect, "clut_scale"), &t->scale);
+	gs_effect_set_vec3(gs_effect_get_param_by_name(t->effect, "clut_offset"), &t->offset);
+	gs_effect_set_vec3(gs_effect_get_param_by_name(t->effect, "domain_min"), &t->domain_min);
+	gs_effect_set_vec3(gs_effect_get_param_by_name(t->effect, "domain_max"), &t->domain_max);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+	obs_source_process_filter_tech_end(t->ctx, t->effect, 0, 0, t->tech);
+	gs_blend_state_pop();
+}
+
+enum gs_color_space lut_color_space(void *data, size_t, const enum gs_color_space *)
+{
+	auto *t = static_cast<Lut *>(data);
+	return obs_source_get_color_space(obs_filter_get_target(t->ctx), OBS_COUNTOF(LUT_SPACES), LUT_SPACES);
+}
+
+const char *lut_name(void *)
+{
+	return "Ujwalam LUT";
+}
+
 // --- ujw_image_mask (D291) -------------------------------------------------------------------------------------------
 // Alpha from an image file, stretched over the layer. The file is decoded when the filter is created (gs_image_file);
 // feather blurs the mask once (the blur's Gaussian, sigma = feather / 2 mask px) on the first frame and keeps it.
@@ -1299,7 +1583,6 @@ void imask_destroy(void *data)
 		gauss_destroy(t->g);
 	obs_enter_graphics();
 	gs_image_file_free(&t->image);
-	gs_effect_destroy(t->effect);
 	obs_leave_graphics();
 	delete t;
 }
@@ -1426,7 +1709,6 @@ void person_destroy(void *data)
 	obs_enter_graphics();
 	gs_image_file_free(&t->image);
 	gs_texrender_destroy(t->base);
-	gs_effect_destroy(t->effect);
 	obs_leave_graphics();
 	delete t;
 }
@@ -1522,9 +1804,7 @@ void *frame_create(obs_data_t *s, obs_source_t *src)
 void frame_destroy(void *data)
 {
 	auto *t = static_cast<Frame *>(data);
-	obs_enter_graphics();
-	gs_effect_destroy(t->effect);
-	obs_leave_graphics();
+	// the effect is shared (make_effect)
 	delete t;
 }
 
@@ -1866,7 +2146,18 @@ void register_types()
 	lo.video_tick = local_tick;
 	lo.video_render = local_render;
 	obs_register_source(&lo);
-	hlog::info("effect source types registered: %s, %s, %s", PASS_ID, IMAGE_MASK_ID, LOCAL_ID);
+	struct obs_source_info lu = {}; // D517 L4b: as clut_filter's info (color-grade-filter.c)
+	lu.id = LUT_ID;
+	lu.type = OBS_SOURCE_TYPE_FILTER;
+	lu.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_SRGB;
+	lu.get_name = lut_name;
+	lu.create = lut_create;
+	lu.destroy = lut_destroy;
+	lu.update = lut_update;
+	lu.video_render = lut_render;
+	lu.video_get_color_space = lut_color_space;
+	obs_register_source(&lu);
+	hlog::info("effect source types registered: %s, %s, %s, %s", PASS_ID, IMAGE_MASK_ID, LOCAL_ID, LUT_ID);
 
 	struct obs_source_info pm = {};
 	pm.id = PERSON_ID;
@@ -1900,6 +2191,24 @@ void register_types()
 	st.video_render = sticker_render;
 	obs_register_source(&st);
 	hlog::info("effect source types registered: %s, %s, %s", PERSON_ID, FRAME_ID, STICKER_ID);
+
+	// D517 L4b: every shader compiles here, at start (no output runs yet), so no effects change on air ever waits on
+	// a first compile (make_effect, shared_effect).
+	const uint64_t t0 = os_gettime_ns();
+	make_effect(ujw_gaussian_blur_effect, "ujw_gaussian_blur.effect");
+	make_effect(ujw_local_effect, "ujw_local.effect");
+	make_effect(ujw_rounded_corners_effect, "ujw_rounded_corners.effect");
+	make_effect(ujw_shadow_effect, "ujw_shadow.effect");
+	make_effect(ujw_toner_effect, "ujw_toner.effect");
+	make_effect(ujw_corner_pin_effect, "ujw_corner_pin.effect");
+	make_effect(ujw_blinds_effect, "ujw_blinds.effect");
+	make_effect(ujw_image_mask_effect, "ujw_image_mask.effect");
+	make_effect(ujw_person_mask_effect, "ujw_person_mask.effect");
+	make_effect(ujw_face_frame_effect, "ujw_face_frame.effect");
+	make_effect(ujw_lut_effect, "ujw_lut.effect");
+	for (int k = 0; k < K_COUNT; k++)
+		shared_effect(k);
+	hlog::info("effect shaders compiled in %.1f ms", (double)(os_gettime_ns() - t0) / 1e6);
 }
 
 obs_source_t *create_chain(obs_source_t *target, const std::string &name, const std::vector<model::Effect> &effects,
@@ -1974,13 +2283,13 @@ obs_source_t *create_chain(obs_source_t *target, const std::string &name, const 
 		} else if (e.type == "sharpen") { // D291: OBS's own sharpness filter (obs-filters), 0..1
 			id = "sharpness_filter_v2";
 			obs_data_set_double(s, "sharpness", e.amount);
-		} else if (e.type == "lut") { // D291: OBS's own LUT filter (obs-filters): .cube, or a 512 x 512 PNG
+		} else if (e.type == "lut") { // D291: .cube, or a 512 x 512 PNG; D517 L4b: ujw_lut (OBS's LUT maths and shader)
 			if (e.path.empty()) {
 				obs_data_release(s);
 				obs_source_release(wrap);
 				throw rpc::Error(rpc::UNAVAILABLE, "lut file not resolved for " + name);
 			}
-			id = "clut_filter";
+			id = LUT_ID;
 			obs_data_set_string(s, "image_path", e.path.c_str());
 			obs_data_set_double(s, "clut_amount", e.amount);
 		} else if (e.type == "imageMask") { // D291
