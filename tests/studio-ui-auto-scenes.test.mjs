@@ -6,7 +6,7 @@
 // minutes per project and refuse bad input, a scene click pauses switching, switches off = no hold.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAutoScenes, levelSummary, newGameEvents, readPictureStill } from '../services/studio-ui/auto-scenes.mjs';
@@ -240,6 +240,58 @@ describe('studio UI side', () => {
       assert.equal(rows.at(-1).picture.stillMs, 79 * 5000);
       lv = null;
     } finally { r.done(); }
+  });
+  test('D511 BRB: mic quiet time never carries across an empty read, a gap in the polls or the switches going off', async () => {
+    const raw = JSON.parse(readFileSync(DEFAULT_AUTO_SCENES_FILE, 'utf8'));
+    const cfg = parseAutoScenesConfig({ ...raw, brb: { ...raw.brb, mic: { quietLevel: 0.05 } } });
+    const step = cfg.poll.micMs / 1000;
+    const need = cfg.brb.quietMinutes * 60;
+    for (const [label, breakIt] of [
+      ['an empty read', async (r, set) => { set(null); r.adv(step); await r.sync(); set([0.001]); }],
+      ['a gap of three polls', async (r) => { r.adv(3 * step); }],
+      ['the BRB switch off for one poll', async (r, set, flags) => { flags.push('auto-scenes-brb'); r.adv(step); await r.sync(); flags.pop(); }],
+      ['automatic scenes off for one poll', async (r, set, flags) => { flags.push('auto-scenes'); r.adv(step); await r.sync(); flags.pop(); }],
+    ]) {
+      let lv = [0.001];
+      const off = [];
+      const r = rig({ cfg, levels: () => lv, off });
+      r.sync = async () => {
+        mkdirSync(path.join(r.dir, 'live'), { recursive: true });
+        writeFileSync(path.join(r.dir, 'live', 'picture-still.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: 3_600_000, mad: 0.1 }));
+        await r.api.sync(r.hs(true));
+      };
+      try {
+        await r.api.sync(r.hs(false));
+        await r.sync();
+        r.adv(CFG.holds.startingSec); await r.sync();
+        for (let s = 0; s < need - 30; s += step) { r.adv(step); await r.sync(); }
+        await breakIt(r, (v) => { lv = v; }, off);
+        for (let s = 0; s < 60; s += step) { r.adv(step); await r.sync(); }
+        assert.ok(!r.activated.includes('brb'), `${label}: the quiet time started over`);
+        for (let s = 0; s <= need; s += step) { r.adv(step); await r.sync(); }
+        assert.deepEqual(r.activated.slice(-1), ['brb'], `${label}: BRB after a full quiet time`);
+      } finally { r.done(); }
+    }
+  });
+  test('D511 BRB: the measurement log is off while automatic scenes are off; files older than keepDays are deleted', async () => {
+    const r = rig({ off: ['auto-scenes'], levels: () => [0.001] });
+    try {
+      await r.api.sync(r.hs(false));
+      await r.api.sync(r.hs(true));
+      for (let i = 0; i < 3; i++) { r.adv(5); await r.api.sync(r.hs(true)); }
+      assert.equal(existsSync(path.join(r.dir, 'live', 'brb-measure')), false, 'master off: no log');
+    } finally { r.done(); }
+    const r2 = rig({ levels: () => [0.001] });
+    try {
+      const dir = path.join(r2.dir, 'live', 'brb-measure');
+      mkdirSync(dir, { recursive: true });
+      for (const f of ['2026-11-01.jsonl', '2026-11-26.jsonl', '2026-11-25.jsonl', 'notes.txt']) writeFileSync(path.join(dir, f), '{}\n');
+      await r2.api.sync(r2.hs(false));
+      await r2.api.sync(r2.hs(true));
+      r2.adv(5); await r2.api.sync(r2.hs(true));
+      assert.equal(CFG.brb.measureKeepDays, 14);
+      assert.deepEqual(readdirSync(dir).sort(), ['2026-11-26.jsonl', '2026-12-10.jsonl', 'notes.txt'], 'older than 14 days (2026-11-26) go');
+    } finally { r2.done(); }
   });
   test('D511 BRB: the BRB switch off reads neither the mic nor the picture and writes no log', async () => {
     let calls = 0;

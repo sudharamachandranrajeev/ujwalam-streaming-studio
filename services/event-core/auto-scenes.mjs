@@ -84,7 +84,8 @@ export function parseAutoScenesConfig(j) {
   const q = j.brb?.mic?.quietLevel;
   if (!(q === null || (typeof q === 'number' && q >= 0 && q <= 1))) bad('brb.mic.quietLevel must be null or 0..1');
   const brb = { quietMinutes: num(j.brb, 'quietMinutes', 0.5, 120, 'brb'), quietLevel: q, needStillPicture: j.brb?.needStillPicture !== false,
-    pictureStaleSec: num(j.brb?.picture, 'staleSec', 2, 120, 'brb.picture'), measureLog: j.brb?.measure?.log === true };
+    pictureStaleSec: num(j.brb?.picture, 'staleSec', 2, 120, 'brb.picture'), measureLog: j.brb?.measure?.log === true,
+    measureKeepDays: num(j.brb?.measure, 'keepDays', 1, 365, 'brb.measure') };
   const allowRoles = j.brake?.allowRoles;
   if (!Array.isArray(allowRoles) || allowRoles.some((r) => !SCENE_ROLES.includes(r))) bad('brake.allowRoles must be roles');
   const brake = { blockAtLevel: num(j.brake, 'blockAtLevel', 1, 3, 'brake'), allowRoles: Object.freeze([...allowRoles]) };

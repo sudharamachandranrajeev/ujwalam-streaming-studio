@@ -57,7 +57,8 @@
     },
     "measure": {
       "log": true,
-      "note": "D511 (user 2026-12-10, evidence first): while live with the BRB switch on, the mic meter's levels (n, min, p50, p90, max per poll.micMs) and the picture measure go to <data>/live/brb-measure/<date>.jsonl, numbers only, so the mic quiet level can be measured on a real stream."
+      "keepDays": 14,
+      "note": "D511 (user 2026-12-10, evidence first): while live with automatic scenes and the BRB switch on, the mic meter's levels (n, min, p50, p90, max per poll.micMs) and the picture measure go to <data>/live/brb-measure/<date>.jsonl, numbers only, so the mic quiet level can be measured on a real stream. Files older than keepDays are deleted. Set log to false once quietLevel is set from the measurement."
     }
   },
   "brake": {
