@@ -73,8 +73,8 @@ python -I out/reelfix/run.py test_clip_detector_pass test_clip_match_gate test_g
   BD5 title: onset frame 375 vs last downbeat 375; title gone by frame 494 (drop 495)  PASS
   D413 clean source with a 0.5 s offset: FAIL (21 of 48 piece kills within one frame; the kills render 1-2 frames
       late). Old (non own-kill) plan, so fixes C and D do not run on this path (no render_size: clean_fill returns
-      before probing). The same plan from the H file: 44 of 48 within one frame. Cause not found; the run of the base
-      commit for comparison was stopped (the laptop ran low on memory). OPEN.
+      before probing). The same plan from the H file: 44 of 48 within one frame. Superseded 2026-12-11, see
+      "D413 resolved" below: PASS once Blender is present.
 node --test tests/game-validate.test.mjs tests/g0-schemas.test.mjs tests/record-clips.test.mjs tests/beatdrop-review.test.mjs
   tests 114  pass 114  fail 0
 ```
@@ -88,6 +88,49 @@ plan's piece kills (a rendered kill within one frame of each anchor, the anchor 
 rendered kill. BD5 checks the title's last frame (drop - 1): the drop frame carries the drop kill's centre effects.
 `out/reelfix/run.py` is a local runner (gitignored): the named modules with `tests/py` on the path, as
 `python -I -m unittest` from that folder.
+
+## Review fixes (independent review, 2026-12-11)
+
+- Own-kill streaks use the match's mode family (`family`, "br"/"mp") for `chainGapSecByMode`: `mode` is the game mode
+  read first ("battle royale" from S2), so BR streaks got the 12 s MP gap. Test: mode "battle royale" gives 30 s.
+- `hud_kill_rises`: a deadWhen row (N1 killcam) counts when it is on screen at any time since the previous H1 reading,
+  as on the live path (the HUD is hidden in the killcam, so no reading falls inside it). Test: a spectated teammate's
+  counter after a killcam is not 2 own kills. The count before a rise is read after an end-screen reset.
+- Retakes are never refused for too few kills; another-take keeps the build-up and replay pieces as they are; a swap
+  of one of them is refused (it would become calm footage). Tests in `test_beatdrop_own_kills.py`.
+- The cold open is built after the drop is anchored, ending at the drop piece's real source start.
+- One pairing window for a HUD rise and a kill-feed line: the pack's `killLineHoldSec` (6 s), recorded on the match
+  as `hudKillPairSec` and used by the montages (`clip_montage.hud_kills`); `montage.json` `hudKillMatchSec` (3 s) is
+  gone.
+- The detector-pass checkpoint key leaves `liveEvents` out (the pass never reads them). `hud_count_source` documents
+  that the live event's `enabled` is ignored on purpose (switching a live overlay event off never removes kills).
+- M3 `textMatch` "whole" is noted UNVERIFIED for MP medal recall (measure on the labelled MP corpus later). It was
+  not measured now: that needs OCR over footage.
+- Tests: D413 is back to its old assertion (every rendered kill to the nearest true beat; it runs the legacy
+  planner). BD3 measures the rendered kill nearest each piece anchor to the nearest true beat. BD5 masks the centre
+  kill effects and checks the drop frame again.
+
+Unit tests after the review fixes: 248 passed, 19 skipped (system Python: own kills, HUD, montage, match gate,
+detector pass, live events, long video, game pack, planner); 111 passed, 1 skipped (project venv: BeatDrop planner,
+retake plans, vertical graph, stop guard, music, flash, clean fill, own kills, titles).
+
+## D413 resolved (2026-12-11)
+
+The D413 render depends on Blender (the BeatDrop 3D title, `beatdrop_title3d.py`, finds it in the repo's `.vendor`,
+which a git worktree does not have). Same test, same venv, same ffmpeg 8.1.3, `-m unittest discover -k
+test_clean_source_with_its_time_offset`, libopenh264 on CPU:
+
+```
+base 01c9770b, worktree without .vendor     48 kills, 43.8 % within one frame   FAIL
+branch 7b5078c5, worktree without .vendor   48 kills, 43.8 % within one frame   FAIL
+main checkout (base + later commits)        48 kills, 100.0 % within one frame  OK (309 s)
+branch 7b5078c5, worktree with .vendor      48 kills, 100.0 % within one frame  OK (265 s)
+```
+
+So the branch does not change D413; it passes. Final rendered results on the branch: D413 PASS, BD3 PASS (88.9 %,
+first kill on the drop, 0.0 ms), BD5 PASS (title on the last downbeat, 0 frames). Open, separate from D513: without
+Blender (the 2D title fallback) the same reel scores 43.8 %; whether the fallback title is counted as kill flashes by
+the test or really shifts kills is not yet known (follow-up).
 
 ## Replay on real runs (read-only, numbers only)
 
