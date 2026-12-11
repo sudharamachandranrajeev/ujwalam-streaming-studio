@@ -147,7 +147,7 @@ export function buildPackage(read, project, { rules = loadBuildRules(), bind = {
   const refCanvas = read.canvas === 'V' ? 'v' : 'h';
   const sizes = Object.fromEntries(project.canvases.map((c) => [c.id, { width: c.width, height: c.height }]));
   const refSize = { width: read.reference.width, height: read.reference.height };
-  const sources = findSources(project, { bind, rules, screen: read.slots.some((s) => s.role === 'screen') });
+  const sources = findSources(project, { bind, rules, screen: read.slots.some((s) => s.role === 'screen'), brand: read.slots.some((s) => s.role === 'brand') });
   const { best, graphics, dropped } = pickSlots(read.slots, rules);
   const roles = new Set(Object.keys(best));
   const placeholders = [], notCarried = [], warnings = [], links = {}, deviceRoles = {};
@@ -203,6 +203,15 @@ export function buildPackage(read, project, { rules = loadBuildRules(), bind = {
         const out = { name: 'Screen', rect: f.box, fit: f.fit };
         if (src.layer) { links.screen = src.layer; return { ...out, type: 'link', role: 'screen', link: { layer: src.layer, name: src.name } }; }
         return { ...out, type: src.create.type, target: src.create.source, link: { capture: src.create.type, name: src.name } };
+      });
+    }
+    if (roles.has('brand') && boxes.brand) { // MV2 (D516): only scenario templates give a brand slot (both canvases)
+      add('brand', 'brand', best.brand, boxes.brand, () => {
+        const src = sources.brand;
+        if (src.missing) return src;
+        const f = fitBox(boxes.brand, cv, contentOf(src, rules), rules.brand.fit, 0);
+        links.brand = src.layer;
+        return { type: 'link', role: 'brand', name: 'Wordmark', rect: f.box, fit: f.fit, ...(src.crop ? { crop: { ...src.crop } } : {}), link: { layer: src.layer, name: src.name } };
       });
     }
     for (const role of ['chat', 'alerts']) {

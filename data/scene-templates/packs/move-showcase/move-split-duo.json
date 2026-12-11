@@ -1,0 +1,170 @@
+{
+  "id": "move-split-duo",
+  "version": "0.1.0",
+  "status": "unverified",
+  "pack": "move-showcase",
+  "label": "Move: Split duo",
+  "description": "The game on the left two thirds, camera and chat as a column on the right.",
+  "sceneName": "Move: Split duo",
+  "order": 3,
+  "slots": {
+    "h": [
+      {
+        "role": "game",
+        "box": {
+          "x": 0.0125,
+          "y": 0.1389,
+          "w": 0.65,
+          "h": 0.6499
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-top",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 0.1111
+        },
+        "park": "top",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-bottom",
+        "box": {
+          "x": 0,
+          "y": 0.8889,
+          "w": 1,
+          "h": 0.1111
+        },
+        "park": "bottom",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.675,
+          "y": 0.0556,
+          "w": 0.3125,
+          "h": 0.4166
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.7286,
+          "y": 0.4908,
+          "w": 0.2053,
+          "h": 0.4869
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.15,
+          "y": 0.8056,
+          "w": 0.375,
+          "h": 0.1666
+        }
+      },
+      {
+        "role": "brand",
+        "box": {
+          "x": 0.0125,
+          "y": 0.0223,
+          "w": 0.25,
+          "h": 0.111
+        }
+      }
+    ],
+    "v": [
+      {
+        "role": "game",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.2577
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-top",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.052
+        },
+        "park": "top",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-bottom",
+        "box": {
+          "x": 0.0556,
+          "y": 0.4099,
+          "w": 0.8147,
+          "h": 0.052
+        },
+        "park": "bottom",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.0556,
+          "y": 0.3495,
+          "w": 0.3999,
+          "h": 0.1687
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.4704,
+          "y": 0.3495,
+          "w": 0.3999,
+          "h": 0.1406
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.0556,
+          "y": 0.5266,
+          "w": 0.3999,
+          "h": 0.0562
+        }
+      },
+      {
+        "role": "brand",
+        "box": {
+          "x": 0.4704,
+          "y": 0.5266,
+          "w": 0.3999,
+          "h": 0.0562
+        }
+      }
+    ]
+  }
+}

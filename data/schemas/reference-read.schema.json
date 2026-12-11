@@ -31,7 +31,7 @@
       "additionalProperties": false,
       "required": ["role", "box", "confidence", "evidence", "source"],
       "properties": {
-        "role": { "enum": ["game", "camera", "chat", "alerts", "graphics", "screen"], "description": "screen: never emitted by the detector; only the scenario templates (D390) use it." },
+        "role": { "enum": ["game", "camera", "chat", "alerts", "graphics", "screen", "brand"], "description": "screen and brand: never emitted by the detector; only the scenario templates (D390, MV2 brand) use them." },
         "text": { "type": "string", "minLength": 1, "maxLength": 80, "description": "graphics only, scenario templates: the message on the panel." },
         "page": {
           "type": "object", "additionalProperties": false, "required": ["overlay"],
