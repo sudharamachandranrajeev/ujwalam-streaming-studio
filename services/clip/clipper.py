@@ -997,7 +997,8 @@ def cmd_live_review(a):
         mus, murec = (_music(wd, m["pieces"], xd, tirec, ex, c["id"], os.path.basename(c["file"]), pk=pk, mplan=mplan,
                              ffmpeg=ffmpeg, src=c["file"])
                       if pieces_path and sinfo.get("has_audio") else (None, None))
-        mus, sfxrec = (_with_sfx(wd, ex, tr, m["pieces"], xd, pk, mus) if pieces_path and sinfo.get("has_audio")
+        mus, sfxrec = (_with_sfx(wd, ex, tr, m["pieces"], xd, pk, mus, ffmpeg=ffmpeg, src=c["file"], mplan=mplan)
+                       if pieces_path and sinfo.get("has_audio")
                        else (mus, None))  # FX3
         style_skips = []
         for lid in wanted:
@@ -1966,17 +1967,34 @@ def _look_transition(exr, pk, pieces, legacy):
     return rt.plan_set(pieces, pk["transitions"], pk["seed"])
 
 
-def _with_sfx(wd, exr, tr, pieces, xd, pk, mus):
-    """FX3: the join sound effects of this reel added to the music dict render_argv takes -> (music dict, record)."""
+def _with_sfx(wd, exr, tr, pieces, xd, pk, mus, ffmpeg=None, src=None, mplan=None):
+    """FX3: the join sound effects of this reel added to the music dict render_argv takes -> (music dict, record).
+    2026-12-11 (user: too loud, not synced): the level of each join's effect follows the game sound around it (the
+    pieces' sound read from src) and the hits land on the music bed's beats (mplan, when the bed plays at those
+    joins); see reel_sfx."""
     if not (pk and tr and tr.get("sfx") and exr["look"]["look"]["transitions"].get("sfx", True)):
         return mus, None
+    timed = not any(p.get("speed") not in (None, 1, 1.0) or p.get("ramp") for p in pieces)
+    beats = bed = None
+    if mus is not None and mplan and timed:  # a bed that renders, on the same timeline the beats were read for
+        beats = [float(b) for b in mplan["rec"].get("beats") or []]
+        bed = [(float(s["at"]), float(s["at"]) + float(s["len"])) for s in mplan["rec"].get("segments") or []]
+    game = None
+    if ffmpeg and src and timed:
+        import music_voice as mvo  # noqa: PLC0415
+        try:
+            game = mvo.game_audio(ffmpeg, src, pieces, wd)
+        except OSError as e:
+            eprint(f"sound effects: game sound not read ({str(e)[-80:]}); the effects keep the set's level")
+    info = {}
     try:
-        f = rsfx.prepare(wd, tr, pieces, xd, pk["seed"])
+        f = rsfx.prepare(wd, tr, pieces, xd, pk["seed"], game=game, beats=beats, bed=bed,
+                         level=rt.load_defaults().get("sfxLevel"), info=info)
     except (OSError, ValueError) as e:
         eprint(f"sound effects: not made ({str(e)[-120:]}); the reel renders without them")
         rsfx.cleanup(wd)
         return mus, None
-    return (dict(mus or {}, sfx=f), {"kinds": tr["sfx"], "peakDb": tr["sfxDb"]}) if f else (mus, None)
+    return (dict(mus or {}, sfx=f), dict({"kinds": tr["sfx"], "peakDb": tr["sfxDb"]}, **info)) if f else (mus, None)
 
 
 def _name_part(ex, pk):
@@ -2427,7 +2445,7 @@ def cmd_montage(a):
         ttl, tirec = _title(wd, m["pieces"], xd, frame, exr, pk)  # FX2
         mus, murec = _music(wd, m["pieces"], xd, tirec, exr, cid, os.path.basename(vrec), pk=pk, mplan=mplan,
                             ffmpeg=ffmpeg, src=vrec)  # RP3/FX4, D437
-        mus, sfxrec = _with_sfx(wd, exr, tr, m["pieces"], xd, pk, mus)  # FX3
+        mus, sfxrec = _with_sfx(wd, exr, tr, m["pieces"], xd, pk, mus, ffmpeg=ffmpeg, src=vrec, mplan=mplan)  # FX3
         def mk(enc, m=m, ass=ass, fdir=fdir, tr=tr, thumb=thumb, ttl=ttl, mus=mus, typ=typ, gain=None, lut=lut, realism=realism,
                smooth=None):
             return mont.render_argv(ffmpeg, vrec, m["pieces"], frame, rnd.ENCODERS[enc], rnd.AUDIO,
@@ -2662,7 +2680,8 @@ def cmd_recaption(a):
                                     if was_synth else NO_SONG_NOTE)
     if tr_now and isinstance(row.get("sfx"), dict) and sinfo.get("has_audio"):  # FX3: the join sounds again
         try:
-            f = rsfx.prepare(wd, tr_now, pieces, xd, int((row.get("look") or {}).get("seed") or 0))
+            f = rsfx.prepare(wd, tr_now, pieces, xd, int((row.get("look") or {}).get("seed") or 0),
+                             keep=row["sfx"])  # the same hits and levels as the first render
             if f:
                 mus = dict(mus or {}, sfx=f)
         except (OSError, ValueError) as e:

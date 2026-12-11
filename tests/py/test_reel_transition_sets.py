@@ -217,6 +217,51 @@ class SfxTests(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_hits_on_the_beat_or_none(self):
+        """User 2026-12-11 ('not synced'): every kind hits at one moment; with a music bed, on the beat inside the
+        join; a join with no beat inside it gets no effect; joins outside the bed keep their centre."""
+        import reel_sfx as sfx  # noqa: PLC0415
+        joins = [(1.0, 1.4), (3.0, 3.4), (6.0, 6.4)]
+        self.assertEqual(sfx.hit_times(joins), [1.2, 3.2, 6.2])
+        self.assertEqual(sfx.hit_times(joins, beats=[1.1, 1.35, 5.0], bed=[(0.0, 5.5)]), [1.1, None, 6.2])
+        self.assertEqual(sfx.hit_times(joins, beats=[1.1], bed=[(0.0, 5.5)], beat_only=False), [1.1, 3.2, 6.2])
+        for k in ("whoosh", "soft-whoosh", "impact", "riser", "boom"):
+            self.assertAlmostEqual(sfx._placement(k, 2.0) + sfx._HIT[k], 2.0)
+
+    def test_level_follows_the_game_around_each_join(self):
+        """User 2026-12-11 ('very high compared to the other audio'): each join's effect sits underLocalDb under
+        the game sound around it, so a quiet passage gets a quiet effect; the set's peak stays the ceiling."""
+        import reel_sfx as sfx  # noqa: PLC0415
+        sr = sfx.SR
+        ps = [{"start": 0.0, "end": 3.0}, {"start": 10.0, "end": 13.0}, {"start": 20.0, "end": 23.0}]
+        xd = 0.4
+        rng = np.random.default_rng(3)
+        loud, quiet = 0.3, 0.003  # piece 0+1 loud (about -16 dBFS RMS), piece 2 quiet (about -56 dBFS)
+        game = np.concatenate([rng.uniform(-1, 1, 3 * sr) * loud * np.sqrt(3), rng.uniform(-1, 1, 3 * sr) * loud * np.sqrt(3),
+                               rng.uniform(-1, 1, 3 * sr) * quiet * np.sqrt(3)])
+        game = np.stack([game, game], axis=1)
+        tr = {"sfx": ["whoosh", "impact"], "sfxDb": -14.0}
+        lv = {"underLocalDb": 10, "localSec": 1.0, "floorDb": -50, "beatOnly": True}
+        d = tempfile.mkdtemp(prefix="fx3-")
+        try:
+            info = {}
+            f = sfx.prepare(d, tr, ps, xd, 1, game=game, level=lv, info=info)
+            self.assertEqual(f, sfx.WAV)
+            self.assertAlmostEqual(info["localDb"][0], -10.5, delta=1.0)  # 0.3 RMS
+            self.assertLess(info["targetDb"][1], info["targetDb"][0] - 15, "the quiet passage gets a quiet effect")
+            with wave.open(os.path.join(d, f)) as w:
+                x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float).reshape(-1, 2)[:, 0] / 32767
+            for (a, b), t in zip(rt.join_times(ps, xd), info["targetDb"]):
+                seg = x[int((a - 0.6) * sr):int((b + 0.6) * sr)]
+                act = seg[np.abs(seg) > 1e-4]
+                rms = 20 * np.log10(np.sqrt(np.mean(act * act)))
+                self.assertLessEqual(20 * np.log10(np.max(np.abs(seg))), -14.0 + 0.1)
+                self.assertLess(rms, t + 3.0)
+            keep = sfx.prepare(d, tr, ps, xd, 1, keep=info)  # a recaption reuses the stored hits and levels
+            self.assertEqual(keep, sfx.WAV)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
 
 @unittest.skipUnless(HAVE_FFMPEG and np is not None, "ffmpeg or numpy missing")
 class RenderTests(unittest.TestCase):
