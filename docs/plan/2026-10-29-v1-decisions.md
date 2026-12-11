@@ -5314,4 +5314,13 @@ User decisions in chat, 2026-12-08.
   (zoom_in and zoom_out, one value); length = the transition length. Values outside them are refused. Move stays out
   of every random pick and pool (`POOL_EXCLUDED_TRANSITIONS`). `transitions.types` gives `why` when Move cannot run:
   `disabled`, `failed` (libobs load failure, new `host.info.failedModules`) or `missing`.
+- **Settings > Scenes (MV1 plan: "ON once the plugin is present"):** new Settings page Scenes with the switch
+  "Move layers between scenes", flag `move-layers`, a Settings feature, ON by default (D515, from the user's MV1
+  plan). While it is on and the host runs Move, every switch on H and V uses Move with the length and settings from
+  that page (`<data>/move-layers.json`, checked against the host's list; a value the plugin no longer offers falls back
+  to its default). Agent choices: a scene's own transition (set on that scene) still wins over Move; the canvas's
+  transition (a stinger too) is replaced while the switch is on; a Move the host refuses is not asked again and the
+  canvas's own transition runs. Length 1 s by default (MV0 measured value), 0.1 to 5 s offered (agent values).
+  Not running: the page says why (not installed, did not load, switched off, engine not running) and the canvas's own
+  transition runs. The Move settings save on their own click, also while live (D332): the next switch uses them.
 - **Numbering:** D515 was free on this branch; renumber at merge if another branch took it.

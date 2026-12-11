@@ -93,7 +93,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['settings-open', 'settings-section:Advanced']);
     assert.deepEqual(done(p), [['settings-open', true], ['settings-section:Advanced', true]]);
     assert.deepEqual(s.settings.navGroups, ['GENERAL', 'LIVE', 'STUDIO', 'CLIPS'], 'headings are not pages');
-    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Camera', 'Game effects', 'Mission', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469
+    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Show', 'Scenes', 'Camera', 'Game effects', 'Mission', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469; Show: D511; Scenes: MV1 (D515)
     assert.equal(s.settings.motionChoices, 3, 'Follow Windows / Always on / Off');
     assert.equal(s.settings.motion, 'system');
     assert.equal(s.flagsInSettings, true);
@@ -177,7 +177,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);
     assert.equal(s.settings.query, '');
-    assert.equal(s.settings.shownPages.length, 17, 'an empty search shows every page (17 with Camera, Game effects and Mission, D491, D493, D495)');
+    assert.equal(s.settings.shownPages.length, 19, 'an empty search shows every page (19 with Camera, Game effects, Mission, Show and Scenes, D491, D493, D495, D511, D515)');
     const q = await probe(['click:settingsBtn', 'settings-search:snap'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Preview']);
     assert.equal(q.s.settings.page, 'Preview', 'the page follows the search');

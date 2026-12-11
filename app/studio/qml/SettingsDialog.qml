@@ -29,19 +29,20 @@ Dialog {
     // ---- the pages, in the nav's order; words = more words the search box finds the page by ----
     readonly property var groups: [
         { heading: "GENERAL", pages: ["Appearance", "Help & tips"] },
-        { heading: "LIVE", pages: ["Stream", "Show", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511
+        { heading: "LIVE", pages: ["Stream", "Show", "Scenes", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511, Scenes: MV1 (D515)
         { heading: "STUDIO", pages: ["Editing", "Preview"] },
         { heading: "CLIPS", pages: ["Clips", "Posting & growth", "Folders", "Storage", "Downloads"] },
         { heading: "", pages: ["Advanced"] }
     ]
     readonly property var pageIds: ({ "Appearance": "appearance", "Help & tips": "", "Stream": "stream", "Transitions": "transitions",
-        "Show": "show", "Camera": "camera", "Game effects": "livefx", "Mission": "mission", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
+        "Show": "show", "Scenes": "scenes", "Camera": "camera", "Game effects": "livefx", "Mission": "mission", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
         "Posting & growth": "posting", "Folders": "", "Storage": "", "Downloads": "", "Advanced": "advanced" })
     readonly property var pageWords: ({
         "Appearance": "theme colours colors look dark light effects reduce high performance animations motion",
         "Help & tips": "help tips tour welcome don't show again",
         "Stream": "stream bitrate resolution quality youtube twitch kick output encoder",
         "Show": "show automatic scenes auto switch starting soon lobby gameplay brb be right back ending roles pause resume",
+        "Scenes": "scenes move layers glide slide switch move plugin transition easing curve zoom",
         "Camera": "camera pops facecam webcam pop in grow zoom punch shake flip swing neon glow frame voice talk always visible",
         "Mission": "mission military theme briefing debrief after action report clock helmet cam compass tango down operator down enlist callsign vote intel prediction tactical",
         "Game effects": "game effects live fx kill chain takeover replay hype meter emote fountain edge arcs voice word looks esports neon fire",
@@ -57,7 +58,7 @@ Dialog {
         "Downloads": "downloads download models speech captions whisper face ai background pause resume cancel",
         "Advanced": "advanced developer"
     })
-    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced", "show"]
+    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced", "show", "scenes"]
     readonly property var modes: [
         { value: "ask", rec: "Ask me each time I stop recording", live: "Ask me each time a stream ends" },
         { value: "after", rec: "Make clips automatically when I stop recording", live: "Make clips automatically when the stream ends" },
@@ -152,6 +153,7 @@ Dialog {
             chatPg.loadSpotlight(); // D507: Chat Spotlight live prefs and layer presence
             camPg.loadCamPop(); // D487: Camera pops (own page since D491)
             showPg.load(); // D511: automatic scenes
+            scenesPg.load(); // MV1 (D515): Move layers between scenes
             gfxPg.load(); // D493: Game effects
             missionPg.loadRadio(); // D500: the SITREP radio voice name
             if (store.flags["stream-settings"] === true) streamPg.load(); // in step with the settings, not after them
@@ -746,6 +748,15 @@ Dialog {
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
+                title: "Scenes"
+                pageId: "scenes"
+                lead: "How scene switches look. With Move, the layers two scenes share glide to their new place."
+                SettingsScenes { id: scenesPg; box: dlg }
+            }
+
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
                 title: "Camera"
                 pageId: "camera"
                 lead: "Your camera can stay hidden and pop in when you talk, when chat is busy or now and then. Pick how it comes in under Pop effects."
@@ -1113,6 +1124,7 @@ Dialog {
             spokenChat: chatPg.probe(), // D450: the Spoken chat card (always shown)
             cameraPage: camPg.probe(), // D491: Settings > Camera (camera pops)
             gameFxPage: gfxPg.probe(), // D493: Settings > Game effects
+            scenesPage: scenesPg.probe(), // MV1 (D515): Settings > Scenes
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
         };
@@ -1183,6 +1195,7 @@ Dialog {
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);
         if (p[0].startsWith("campop-")) return camPg.probeAction(p); // D491: Settings > Camera
         if (p[0].startsWith("livefx-")) return gfxPg.probeAction(p); // D493: Settings > Game effects
+        if (p[0].startsWith("settings-move-")) return scenesPg.probeAction(p); // MV1 (D515): Settings > Scenes
         if (p[0].startsWith("int-spoken")) return chatPg.probeAction(p); // D450: not behind the integrations flag
         if (p[0].startsWith("int-")) return chatPg.active && chatPg.probeAction(p);
         if (p[0].startsWith("conn-")) return connPg.active && connPg.probeAction(p);
