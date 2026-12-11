@@ -50,7 +50,15 @@ _BAD = re.compile(r"[\x00-\x1f\x7f]")
 
 def params(cfg):
     """{fn: params} from the presets named in cfg["titles"]["presets"] (manifest defaults, preset, safe ranges)."""
-    pr = cfg["titles"]["presets"]
+    pr = dict(cfg["titles"]["presets"])
+    import reel_looks as rl  # noqa: PLC0415 - D517 L5: the 3D and extruded title chosen on Settings > Reel looks
+    store = rl.read()
+    for group, fn in (("title3d", TITLE_3D), ("extrude", "title-extrude")):
+        if pr.get(fn):
+            known = [k for k in rl.preset_ids(group) if k]
+            got = rl.pick(rl.preset_choice(store, group, known), ("beatdrop-title", fn))
+            if got:
+                pr[fn] = got
     out = {fn: bfx.params_for(fn, preset_id=pr[fn]) for fn in FUNCTIONS}
     if pr.get(TITLE_3D):
         out[TITLE_3D] = bfx.params_for(TITLE_3D, preset_id=pr[TITLE_3D])

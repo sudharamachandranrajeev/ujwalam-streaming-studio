@@ -124,6 +124,7 @@ import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L
 import { createEffectLooks } from './looks-effect-routes.mjs'; // D517 L2
 import { createChatLooks } from './looks-chat-routes.mjs'; // D517 L3
 import { createMissionLooks } from './looks-mission-routes.mjs'; // D517 L4
+import { createReelLooks } from './looks-reel-routes.mjs'; // D517 L5
 import { gradesWithLooks } from '../looks/scenes.mjs'; // D517 L4
 import { loadRegistry as loadLooksRegistry, readLooks as readLookStore } from '../looks/overrides.mjs'; // D517 L4
 import { importedTransitionClips } from '../looks/elements.mjs';
@@ -807,6 +808,10 @@ export function createStudioServer(opts) {
   // Settings > Mission and mascot looks and Scene looks (D517 L4): the Mission page, the mascot, the SITREP and the scene
   // look op read the same store, so a click shows from the next poll, moment or apply, also on air
   const missionLooks = looksRoutes ? createMissionLooks({ dataDir: opts.dataDir, previews: looksRoutes.previews, grades: () => allLooks(opts.dataDir) }) : null;
+  // Settings > Reel looks and Music (D517 L5): the clip renderer reads the same store from its next reel; reel previews
+  // are drawn by the clip renderer (L0 queue: on a click only, never on air); imported tracks become scene music moods
+  const reelLooks = looksRoutes ? createReelLooks({ dataDir: opts.dataDir, previews: looksRoutes.previews, python: () => pythonIn(REPO_ROOT)?.exe ?? null,
+    ...(opts.musicDir ? { libraryDir: opts.musicDir } : {}), ...(opts.reelLooks ?? {}) }) : null;
   // Stream mascots (2026-12-06): live mascot selection, rotation mode, and adding Mascot H/V layers
   const mascotRoutes = createMascotRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
@@ -2405,6 +2410,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && fxLooks && await fxLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L2
     if (req.method === 'GET' && chatLooks && await chatLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L3
     if (req.method === 'GET' && missionLooks && await missionLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L4
+    if (req.method === 'GET' && reelLooks && await reelLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L5
     if (req.method === 'GET' && looksRoutes && await looksRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 Looks
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
@@ -2431,6 +2437,7 @@ export function createStudioServer(opts) {
     if (fxLooks && await fxLooks.handle('POST', route, body, res)) return undefined; // D517 L2
     if (chatLooks && await chatLooks.handle('POST', route, body, res)) return undefined; // D517 L3
     if (missionLooks && await missionLooks.handle('POST', route, body, res)) return undefined; // D517 L4
+    if (reelLooks && await reelLooks.handle('POST', route, body, res)) return undefined; // D517 L5
     if (looksRoutes && await looksRoutes.handle('POST', route, body, res)) return undefined; // D517 Looks
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight

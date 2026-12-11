@@ -83,6 +83,12 @@ def looks(cfg, registry=REGISTRY):
         if not os.path.isfile(os.path.join(FONTS_DIR, p["font"])):
             raise ClipError(f"{pid}: font {p['font']} is not in data/fonts")
         out.append((pid.removeprefix("name-3d-"), float(it["weight"]), p))
+    # D517 L5: the 3D name looks chosen on Settings > Reel looks ("Always this one" keeps one, "Random" the ticked)
+    import reel_looks as rl  # noqa: PLC0415
+    ch = rl.preset_choice(rl.read(), "name3d", ["name-3d-" + lid for lid, _, _ in out])
+    if ch:
+        keep = [x for x in out if "name-3d-" + x[0] in ch["ids"]]
+        out = keep[:1] if ch["mode"] == "fixed" else keep
     return out, int(pool.get("noRepeatLastN") or 0)
 
 

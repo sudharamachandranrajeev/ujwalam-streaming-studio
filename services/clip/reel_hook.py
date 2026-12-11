@@ -96,7 +96,24 @@ def effective_hooks(data_dir=None, defaults=None):
         for k, v in r.items():
             if k in out and not hooks_problems({k: v}, d):
                 out[k] = {"on": v["on"], "teaserSec": float(v["teaserSec"])}
-    return out
+    return _with_looks(out, data_dir, d)
+
+
+def _with_looks(out, data_dir, d):
+    """D517 L5: the hook chosen on Settings > Reel looks sets every type's teaser length (its own min..max), over the
+    Clips page lengths; each type's on/off stays the Clips page's. Any failure: out as it is."""
+    try:
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        import reel_looks as rl  # noqa: PLC0415
+        pid = rl.pick(rl.preset_choice(rl.read(data_dir), "hook", rl.preset_ids("hook")), ("hook", data_dir))
+        if not pid:
+            return out
+        sec = float(bfx.params_for("reel-hook", preset_id=pid)["teaserSec"])
+        r = d["teaserSec"]
+        sec = min(float(r["max"]), max(float(r["min"]), sec))
+        return {k: dict(v, teaserSec=sec) for k, v in out.items()}
+    except Exception:  # noqa: BLE001 - the shipped hooks
+        return out
 
 
 def active(data_dir, defaults=None):

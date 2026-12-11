@@ -166,7 +166,8 @@ def png_argv(ffmpeg, src, t, frame, lines, cfg, safe, out_name, text_files):
     text_files: bare names of UTF-8 files (one per line, written by make()) in the working folder; drawtext reads
     them with expansion off, so no text is ever parsed as a filter option."""
     ow, oh = int(frame["width"]), int(frame["height"])
-    pic = cfg["picture"]
+    import reel_looks as rl  # noqa: PLC0415 - D517 L5: Settings > Reel looks thumbnail picture (calmer only)
+    pic = rl.thumb_picture(cfg["picture"], rl.read())
     vf = [f"scale={ow}:{oh}:force_original_aspect_ratio=decrease:flags=lanczos", f"pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2",
           "setsar=1", f"hue=s={float(pic['saturation']):g}:b={float(pic['brightness']):g}"]
     if pic.get("sharpen"):

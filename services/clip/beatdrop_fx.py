@@ -46,6 +46,8 @@ def params_for(fn, over=None, preset_id=None, registry=REGISTRY):
         if pr["function"] != fn:
             raise ValueError(f"preset {preset_id} is not a {fn} preset")
         p.update(pr["params"])
+        import reel_looks as rl  # noqa: PLC0415 - D517 L5: the user's Reel looks values for this preset
+        p = rl.override(preset_id, m, p)
     p.update(over or {})
     for k, (lo, hi) in (m["params"].get("safeRanges") or {}).items():
         if isinstance(p.get(k), (int, float)) and not isinstance(p.get(k), bool):

@@ -129,7 +129,9 @@ def plan_set(pieces, set_id, seed, d=None, ms=None):
         if pick.get("flash"):
             last_flash = a
         prev = pick["xfade"]
-    return dict(tr, joins=joins, flash=flash, sfx=list(s["sfx"]), sfxDb=float(s["sfxDb"]))
+    import reel_looks as rl  # noqa: PLC0415 - D517 L5: the join sounds and their volume from Settings > Reel looks
+    store = rl.read()
+    return dict(tr, joins=joins, flash=flash, sfx=rl.sfx_kinds(list(s["sfx"]), store), sfxDb=float(s["sfxDb"]) + rl.sfx_gain_db(store))
 
 
 def flash_rate_ok(pieces, tr, d=None):
