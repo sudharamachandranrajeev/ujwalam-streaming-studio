@@ -293,10 +293,12 @@ describe('the routes', () => {
       assert.ok(seen.includes('fadeColor:800'), seen.join());
       assert.ok(seen.filter((x) => x.startsWith('slide')).length <= 1, `slide is asked for once at most: ${seen.join()}`);
       // the project's own slide (Always this one): asked for again, not in the shared refused list
+      // the mark is taken before the POST: the 20 ms poll can ask for the slide before the POST's answer arrives
+      const mark = s.sets.length;
       assert.equal((await s.post(`${B}/choice`, { canvas: 'h', mode: 'fixed', use: 'slide' })).status, 200);
-      s.sets.length = 0;
-      for (let i = 0; i < 100 && !s.sets.some((x) => x.type === 'slide'); i += 1) await new Promise((ok) => setTimeout(ok, 20));
-      assert.ok(s.sets.some((x) => x.canvas === 'H' && x.type === 'slide'), JSON.stringify(s.sets));
+      const after = () => s.sets.slice(mark);
+      for (let i = 0; i < 100 && !after().some((x) => x.type === 'slide'); i += 1) await new Promise((ok) => setTimeout(ok, 20));
+      assert.ok(after().some((x) => x.canvas === 'H' && x.type === 'slide'), JSON.stringify(after()));
     } finally { await s.srv.close(); }
   });
 
