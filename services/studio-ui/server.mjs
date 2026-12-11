@@ -121,7 +121,7 @@ import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
 import { createLooksRoutes } from './looks-routes.mjs';
 import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L1
-import { itemFile, readLibrary } from '../looks/elements.mjs';
+import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
@@ -778,7 +778,7 @@ export function createStudioServer(opts) {
     python: () => pythonIn(REPO_ROOT)?.exe ?? null, ...(opts.looks ?? {}) }) : null;
   // Settings > Transition looks (D517 L1): writes the canvas transition through transitionApply (the Transitions panel's
   // route) and picks the random mix in transitionSync. Wipe previews read the engine's own luma pictures.
-  const trLooks = looksRoutes ? createTransitionLooks({ dataDir: opts.dataDir, info: () => transitionInfo(), apply: (b) => transitionApply(b), previews: looksRoutes.previews,
+  const trLooks = looksRoutes ? createTransitionLooks({ dataDir: opts.dataDir, info: () => transitionInfo(), kinds: () => transitionKinds(), apply: (b) => transitionApply(b), previews: looksRoutes.previews,
     moveLayersOn: async () => !!(await moveLayers.want()),
     lumaDir: opts.lumaDir ?? (async () => {
       const { resolveConfig } = await import('../../app/host/lib/config.mjs');
@@ -1393,6 +1393,7 @@ export function createStudioServer(opts) {
   const refuse = (hid, t) => { (trRefused[hid] ??= {})[t.type] = trKey(t); };
   // target (optional): { <canvas id lower case>: scene id } about to be activated (scenes.activate goes through here first,
   // so the switch runs with that scene's own transition). Otherwise each canvas's active scene from host.status counts.
+  let trLooksWarned = false;
   async function transitionSync(hs, target = null) {
     if (!isPlain(hs.transitions)) return; // older host or fake: nothing to sync
     const on = !!flags && flags.isOn(TRANSITIONS_FLAG);
@@ -1415,11 +1416,17 @@ export function createStudioServer(opts) {
       if (tr1 && hid.toLowerCase() === 'v' && t?.mirror === true) t = want.h;
       if (mv && !refused(hid, mv)) t = mv;
       const sid = activeOf(hid);
-      // D517 L1: "Random from the ones ticked" (Settings > Transition looks): the next pick plays instead of the canvas's
-      // own and Move's (the user chose the mix); a refused pick cuts once and the next switch picks again.
-      const rnd = on && trLooks ? trLooks.want(hid.toLowerCase(), sid, !!target && Object.hasOwn(target, hid.toLowerCase())) : null;
+      // D517 L1: "Random from the ones ticked" (Settings > Transition looks): the pick plays instead of the canvas's own
+      // and Move's (the user chose the mix). A pick the engine refuses plays a 500 ms fade at once and is left out of the
+      // mix; it never enters the refused list of the project's own transitions. A failing pick: the project's own plays.
+      let rnd = null;
+      if (on && trLooks) {
+        try { rnd = trLooks.want(hid.toLowerCase(), sid, !!target && Object.hasOwn(target, hid.toLowerCase())); }
+        catch (e) { if (!trLooksWarned) { trLooksWarned = true; log(`[studio] transition looks: the random pick failed, the canvas's own transition plays: ${e?.message ?? e}`); } }
+      }
       if (rnd) t = rnd;
       if (sid && Object.hasOwn(sceneTr, sid)) t = sceneTr[sid]; // the scene's own transition wins over the canvas's
+      const fromRnd = !!rnd && t === rnd;
       let p = { type: 'cut', durationMs: 0 };
       if (t?.type === 'fade' && Number.isInteger(t.durationMs)) {
         p = { type: 'fade', durationMs: Math.min(10000, Math.max(0, t.durationMs)) };
@@ -1446,7 +1453,7 @@ export function createStudioServer(opts) {
         if (t === mv) for (const k of MOVE_FIELDS) if (t[k] !== undefined) p[k] = t[k];
       }
       const ownKind = p.type === 'stinger' || p.type === 'move' || !!trOwn(p.type) || SHADER_TRANSITIONS.includes(p.type);
-      if (ownKind && refused(hid, p)) p = { type: 'cut', durationMs: 0 };
+      if (ownKind && !fromRnd && refused(hid, p)) p = { type: 'cut', durationMs: 0 };
       const same = cur?.type === p.type && cur?.durationMs === p.durationMs && (cur?.easing ?? 'linear') === (p.easing ?? 'linear')
         && (p.type !== 'stinger' || (cur?.file === `${p.file.base}:${p.file.rel}` && cur?.pointMs === p.pointMs && (cur?.audio ?? true) === p.audio))
         && (!trOwn(p.type) || trOwn(p.type).every((k) => p[k] === undefined || trSame(cur?.[k], p[k])))
@@ -1461,7 +1468,11 @@ export function createStudioServer(opts) {
       try {
         const r = await host.call('transitions.set', { canvas: hid, ...p });
         if (moveFaded(r?.[hid])) { refuse(hid, p); moveLayers.noteFallback(r[hid].why); }
-      } catch { if (ownKind || p.easing) refuse(hid, p); }
+      } catch {
+        if (!fromRnd) { if (ownKind || p.easing) refuse(hid, p); continue; }
+        trLooks.refused(hid.toLowerCase()); // the next poll sets the new pick
+        try { await host.call('transitions.set', { canvas: hid, type: 'fade', durationMs: 500 }); } catch { /* the next poll tries again */ }
+      }
     }
   }
   // Device hot-plug (D329). The host has no push channel: its device watcher bumps host.status devices.seq after each
@@ -1612,12 +1623,9 @@ export function createStudioServer(opts) {
   // is cleared: its entries may name a layer or scene that is gone.
   // Transitions form (D242, flag transitions): each canvas's project transition, and the videos a stinger may use (the
   // stream assets folder, base "media").
-  async function transitionInfo() {
-    const on = !!flags && flags.isOn(TRANSITIONS_FLAG);
-    const file = projectSync?.status?.().file;
-    if (!on || typeof file !== 'string') return { on, available: false };
-    let doc;
-    try { projectSync.flush(); doc = loadProject(file).project; } catch { return { on, available: false }; }
+  // What this host can run (kinds and wipe pictures), read only: no project read or write. The Transition looks random
+  // pick asks for it from the status poll (D517 L1 review).
+  async function transitionKinds() {
     // D394 (proposed): what this host can run (transitions.types, read only). A host that does not answer leaves every
     // type offered; the click then gives the host's own refusal. A type the host lists as unavailable is shown off, with the reason.
     let hostTypes = null;
@@ -1631,6 +1639,16 @@ export function createStudioServer(opts) {
     });
     const hostWipes = Array.isArray(hostTypes?.wipes) ? new Set(hostTypes.wipes) : null;
     const wipes = lumaWipes().map((w) => ({ ...w, available: !hostWipes || hostWipes.has(w.id) }));
+    return { available: true, kinds, wipes, stingers: listStingerPresets().map((p) => ({ id: p.id, label: p.label, description: p.description, pointMs: p.pointMs, default: p.default })),
+      ...(flags?.isOn(STREAM_SETTINGS_FLAG) ? { easing: easingChoices() } : {}) };
+  }
+  async function transitionInfo() {
+    const on = !!flags && flags.isOn(TRANSITIONS_FLAG);
+    const file = projectSync?.status?.().file;
+    if (!on || typeof file !== 'string') return { on, available: false };
+    let doc;
+    try { projectSync.flush(); doc = loadProject(file).project; } catch { return { on, available: false }; }
+    const { kinds, wipes } = await transitionKinds();
     return { on, available: true, kinds, wipes, ranges: TRANSITION_RANGES, directions: ['left', 'right', 'up', 'down'], canvases: doc.canvases.map((c) => ({ id: c.id, transition: c.transition ?? { type: 'cut', durationMs: 0 } })),
       // 2026-11-28: each scene's own transition (null: the canvas's), and the curves a shader style takes (no flag needed)
       scenes: doc.scenes.map((sc) => ({ id: sc.id, name: sc.name, transition: sc.transition ?? null })), curves: easingChoices().easing,
@@ -1638,15 +1656,12 @@ export function createStudioServer(opts) {
       // D391: the built-in cyberpunk stingers, picked by id (`preset`), never by path
       stingers: listStingerPresets().map((p) => ({ id: p.id, label: p.label, description: p.description, pointMs: p.pointMs, default: p.default })),
       // D517 L1: clips the user imported into the Transitions category (Imported elements), picked by id
-      elements: importedTransitions().map((x) => ({ id: x.id, name: x.name, durationSec: x.durationSec })),
+      elements: importedTransitions().map((x) => ({ id: x.id, name: x.name, durationSec: x.durationSec, rel: `elements/${x.file}` })),
       ...(flags.isOn(STREAM_SETTINGS_FLAG) ? { easing: easingChoices() } : {}) };
   }
   async function transitionChoices(res) { return json(res, 200, await transitionInfo()); }
   // D517 L1: the imported clips in the Transitions category that have an output file (alpha WebM), as library items
-  function importedTransitions() {
-    if (typeof opts.dataDir !== 'string') return [];
-    try { return readLibrary(opts.dataDir).items.filter((x) => x.category === 'transitions' && x.kind === 'video' && x.file && itemFile(opts.dataDir, x)); } catch { return []; }
-  }
+  function importedTransitions() { return importedTransitionClips(opts.dataDir); }
   // Sets one canvas's project transition (refused while live); the status poll then applies it to the host.
   async function transitionEdit(res, body) {
     const t = tasks.start({ title: 'Applying the scene transition', kind: 'transition' });

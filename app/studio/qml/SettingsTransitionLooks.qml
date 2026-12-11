@@ -194,7 +194,7 @@ Column {
                             objectName: "trlookUse:" + card.modelData.id
                             visible: !tl.random
                             text: card.inUse ? "In use" : "Use this one"
-                            enabled: card.modelData.available && !card.inUse && !tl.box.store.live
+                            enabled: card.modelData.available && !card.inUse
                             onClicked: tl.use(card.modelData.id)
                         }
                         UCheckbox {

@@ -15,13 +15,11 @@
 // of the last, never move) and transitionSync plays it; a scene's own transition still wins.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { ID_RE, SETTINGS_FILE, cleanLooks, paramProblems, readLooks, writeLooks } from '../looks/overrides.mjs';
-import { itemFile, readLibrary } from '../looks/elements.mjs';
+import { ID_RE, REPO, SETTINGS_FILE, cleanLooks, paramProblems, readLooks, writeLooks } from '../looks/overrides.mjs';
+import { importedTransitionClips, itemFile } from '../looks/elements.mjs';
 import { previewKey } from '../looks/previews.mjs';
-import { CANVASES, CATEGORY, choiceKey, choiceOf, controlsOf, defaultsOf, editBodyOf, itemOfTransition, itemsOf, pickRandom, resolveItem,
+import { CANVASES, CATEGORY, choiceKey, choiceOf, defaultsOf, editBodyOf, itemOfTransition, itemsOf, loadData, pickRandom, resolveItem,
   tickedProblems, transitionOf } from '../looks/transitions.mjs';
-import { REPO } from '../looks/overrides.mjs';
-import { loadData } from '../looks/transitions.mjs';
 import { listStingerPresets } from '../project/stinger-presets.mjs';
 
 export const TRANSITION_LOOK_ROUTES = Object.freeze(['/ui/api/look-settings/transitions', '/ui/api/look-settings/transitions/item',
@@ -30,6 +28,7 @@ const STINGERS = path.join(REPO, 'data', 'transitions', 'stingers');
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const safe = async (fn, d) => { try { return fn ? await fn() : d; } catch { return d; } };
 const TYPES_TTL_MS = 60_000;
+const KINDS_STALE_MS = 5 * 60_000;
 
 export const TRANSITION_LOOK_TEXT = Object.freeze({
   'bad-params': 'That request was not understood.',
@@ -40,12 +39,12 @@ export const TRANSITION_LOOK_TEXT = Object.freeze({
   'not-applied': 'The transition could not be applied.',
 });
 
-/** opts: { dataDir, info: async () => transitionInfo(), apply: async (body) => [code, answer], previews (L0 queue),
+/** opts: { dataDir, info: async () => transitionInfo(), kinds: async () => the engine's kinds only (read only), apply: async (body) => [code, answer], previews (L0 queue),
  *  moveLayersOn: async () => bool, lumaDir: async () => dir|null, now? } */
 export function createTransitionLooks(opts) {
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   const err = (res, code, e, extra = {}) => json(res, code, { error: e, text: TRANSITION_LOOK_TEXT[e] ?? TRANSITION_LOOK_TEXT['bad-params'], ...extra });
-  const imported = () => { try { return readLibrary(opts.dataDir).items.filter((x) => x.category === 'transitions' && x.kind === 'video' && x.file && itemFile(opts.dataDir, x)); } catch { return []; } };
+  const imported = () => importedTransitionClips(opts.dataDir); // cached by the library files' times
   const envOf = (info) => ({ kinds: info.kinds ?? [], stingers: info.stingers ?? [], imported: imported(), wipes: info.wipes ?? [], fadeEasing: !!info.easing });
   const itemList = (env) => itemsOf(env);
   const canvasOf = (v) => (CANVASES.includes(v) ? v : null);
@@ -218,40 +217,67 @@ export function createTransitionLooks(opts) {
   // ---- the random pick (transitionSync asks on every status poll; reading is cached by the settings file's time) ----
   const runtime = (() => {
     let seen = { mtimeMs: -1, looks: {} };
-    let kinds = null, kindsAt = -Infinity, kindsBusy = false;
-    const state = {}; // canvas -> { pick: { id, transition }, active, history }
+    let kinds = null, kindsAt = -Infinity, kindsOkAt = -Infinity, kindsBusy = false;
+    const state = {}; // canvas -> { pick: { id, transition }, active, history, refused: Set of item ids }
     const nowOf = opts.now ?? Date.now;
     const looksNow = () => {
       try { const m = statSync(path.join(opts.dataDir, SETTINGS_FILE)).mtimeMs; if (m !== seen.mtimeMs) seen = { mtimeMs: m, looks: readLooks(opts.dataDir) }; }
       catch { seen = { mtimeMs: -1, looks: {} }; }
       return seen.looks;
     };
-    const refreshKinds = () => { // the engine's list, at most once a minute, never waited for
+    // the engine's list (read only: opts.kinds, no project read), at most once a minute, never waited for. A list that
+    // could not be read again for KINDS_STALE_MS (an engine restart) is dropped: every type counts again until it is in.
+    const refreshKinds = () => {
       if (kindsBusy || nowOf() - kindsAt < TYPES_TTL_MS) return;
       kindsBusy = true;
-      Promise.resolve().then(() => opts.info()).then((i) => { if (i?.available) kinds = i; }, () => {}).finally(() => { kindsBusy = false; kindsAt = nowOf(); });
+      Promise.resolve().then(() => (opts.kinds ?? opts.info)())
+        .then((i) => { if (i?.available) { kinds = i; kindsOkAt = nowOf(); } else throw new Error('none'); })
+        .catch(() => { if (nowOf() - kindsOkAt > KINDS_STALE_MS) kinds = null; })
+        .finally(() => { kindsBusy = false; kindsAt = nowOf(); });
+    };
+    const pickFor = (canvas, st, looks, env) => {
+      const ch = choiceOf(looks, canvas);
+      const ticked = ch.ticked.filter((id) => !st.refused.has(id));
+      if (!ticked.length) return null;
+      const l = { ...looks, [CATEGORY]: { ...(looks[CATEGORY] ?? {}), [choiceKey(canvas)]: { mode: 'random', ticked } } };
+      return pickRandom({ looks: l, canvas, items: itemsOf(env), env, seed: nowOf() ^ (canvas === 'v' ? 0x9e3779b9 : 0), history: st.history });
+    };
+    let lastEnv = null;
+    const envNow = () => {
+      refreshKinds();
+      // before the engine's list is in: every type and built-in stinger counts as available (a refused one is dropped)
+      const info = kinds ?? { kinds: loadData().easing.kinds.map((k) => ({ ...k, available: true })), stingers: listStingerPresets(), wipes: [] };
+      return (lastEnv = { kinds: info.kinds ?? [], stingers: info.stingers ?? [], imported: imported(), wipes: info.wipes ?? [], fadeEasing: !!info.easing });
     };
     return {
       forget(canvas) { delete state[canvas]; },
       /** The transition a random canvas plays now, or null (fixed: the project's). switching: a switch of this canvas is
-       *  about to run (a new pick); a changed active scene (a switch made elsewhere) also picks the next one. */
+       *  about to run; a changed active scene (a switch made elsewhere) also picks: the pick made now plays at the next switch. */
       want(canvas, active, switching) {
         const looks = looksNow();
         if (choiceOf(looks, canvas).mode !== 'random') { delete state[canvas]; return null; }
-        refreshKinds();
-        // before the engine's list is in: every type and built-in stinger counts as available (a refused one cuts once)
-        const info = kinds ?? { kinds: loadData().easing.kinds.map((k) => ({ ...k, available: true })), stingers: listStingerPresets(), wipes: [] };
-        const env = { kinds: info.kinds ?? [], stingers: info.stingers ?? [], imported: imported(), wipes: info.wipes ?? [], fadeEasing: !!info.easing };
-        const st = state[canvas] ??= { pick: null, active, history: [] };
+        const env = envNow();
+        const st = state[canvas] ??= { pick: null, active, history: [], refused: new Set() };
         if (!st.pick || switching || st.active !== active) {
-          const p = pickRandom({ looks, canvas, items: itemsOf(env), env, seed: nowOf() ^ (canvas === 'v' ? 0x9e3779b9 : 0), history: st.history });
+          const p = pickFor(canvas, st, looks, env);
           if (p) { st.pick = p; st.history = [...st.history, p.id].slice(-4); }
         }
         st.active = active;
         return st.pick?.transition ?? null;
       },
+      /** The engine refused the canvas's random pick: that item is left out of this canvas's mix (until the mix is
+       *  saved again) and another one is picked now. -> the new transition, or null (none left). */
+      refused(canvas) {
+        const st = state[canvas];
+        if (!st?.pick) return null;
+        st.refused.add(st.pick.id);
+        st.pick = null;
+        const p = pickFor(canvas, st, looksNow(), lastEnv ?? envNow());
+        if (p) { st.pick = p; st.history = [...st.history, p.id].slice(-4); }
+        return st.pick?.transition ?? null;
+      },
     };
   })();
 
-  return { handle, want: runtime.want, forget: runtime.forget };
+  return { handle, want: runtime.want, refused: runtime.refused, forget: runtime.forget };
 }

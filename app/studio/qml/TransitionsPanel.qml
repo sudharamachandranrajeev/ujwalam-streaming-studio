@@ -77,6 +77,8 @@ UPanel {
     function stingerChoices() {
         const m = presets.map(p => ({ value: "preset:" + p.id, text: p.label + (p.default ? " (default)" : "") }));
         for (const v of (info.videos || [])) m.push({ value: "file:" + v, text: "Your video: " + v });
+        // D517 L1: clips imported into the Transitions category (Settings > Imported elements), by library id
+        for (const e of (info.elements || [])) m.push({ value: "element:" + e.id, text: "Imported: " + e.name });
         return m;
     }
     // Shows the chosen canvas's saved transition in the form (every field, so a type picked next starts from what was saved or a plain default).
@@ -90,7 +92,8 @@ UPanel {
         const f = t.file && typeof t.file.rel === "string" ? t.file : null;
         if (f) {
             const m = /^transitions\/stingers\/([a-z0-9-]+)-[hv]\.webm$/.exec(f.rel);
-            stingerBox.pick(f.base === "data" && m ? "preset:" + m[1] : "file:" + f.rel);
+            const el = f.base === "userluts" ? (info.elements || []).find(e => e.rel === f.rel) : null;
+            stingerBox.pick(f.base === "data" && m ? "preset:" + m[1] : el ? "element:" + el.id : "file:" + f.rel);
         } else {
             const d = presets.find(p => p.default === true) || presets[0];
             if (d) stingerBox.pick("preset:" + d.id);
@@ -117,7 +120,7 @@ UPanel {
         if (usesMs) b.durationMs = msBox.value;
         if (usesDir) b.direction = dirBox.value;
         if (isShader && easeBox.value && easeBox.value !== "linear") b.easing = easeBox.value;
-        if (isStinger && forScene && String(stingerBox.value || "").indexOf("preset:") === 0) { store.say("A scene uses a video from the stream assets folder; built-in stingers are for the whole canvas."); return null }
+        if (isStinger && forScene && /^(preset|element):/.test(String(stingerBox.value || ""))) { store.say("A scene uses a video from the stream assets folder; built-in and imported stingers are for the whole canvas."); return null }
         if (kind === "swipe") b.swipeIn = swipeInBox.checked;
         if (kind === "wipe") { b.pattern = wipeBox.value; b.softness = softBox.value; b.invert = invertBox.checked }
         if (kind === "fadeColor") {
@@ -130,6 +133,12 @@ UPanel {
             const v = String(stingerBox.value || "");
             if (v === "") { store.say("Pick a stinger: a built-in one or a video from the stream assets folder."); return null }
             if (v.indexOf("preset:") === 0) b.preset = v.slice(7);
+            else if (v.indexOf("element:") === 0) {
+                b.element = v.slice(8);
+                const e = (info.elements || []).find(x => x.id === b.element);
+                // a new pick switches in the middle of the clip (Settings > Transition looks can change it)
+                b.pointMs = pointBox.value > 0 ? pointBox.value : (e && e.durationSec ? Math.round(e.durationSec * 500) : 0);
+            }
             else { b.file = v.slice(5); b.pointMs = pointBox.value }
             if (!audioBox.checked) b.audio = false;
         }

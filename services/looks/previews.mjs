@@ -94,7 +94,8 @@ export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', rend
     // job.spec: the transition as it plays; job.canvas 'h' | 'v'; job.lumaFile: the wipe picture (absolute) or null
     transition: (job, tmp, { signal = null } = {}) => new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(new Error('stopped')); return; }
-      const w = new Worker(new URL('./transition-render-worker.mjs', import.meta.url), { workerData: { spec: job.spec, canvas: job.canvas, lumaFile: job.lumaFile ?? null, outDir: tmp } });
+      const w = new Worker(new URL('./transition-render-worker.mjs', import.meta.url), { workerData: { spec: job.spec, canvas: job.canvas, lumaFile: job.lumaFile ?? null, outDir: tmp },
+        resourceLimits: { maxOldGenerationSizeMb: 128 } }); // small test cards: a runaway render stops, never the studio
       const stop = () => { void w.terminate(); };
       signal?.addEventListener('abort', stop, { once: true });
       const end = (fn) => { signal?.removeEventListener('abort', stop); fn(); };

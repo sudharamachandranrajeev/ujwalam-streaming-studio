@@ -62,7 +62,8 @@ class Resolve(unittest.TestCase):
             with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
                 json.dump({"looks": {"transitions": {"choice-h": {"mode": "random", "ticked": ["fade", "fade"]},
                                                      "choice-toolongscopename12345": {"mode": "fixed", "ticked": []},
-                                                     "choicex": {"mode": "fixed", "ticked": []}}}}, f)
+                                                     "choicex": {"mode": "fixed", "ticked": []},
+                                                     "choice-v\n": {"mode": "fixed", "ticked": []}}}}, f)
             self.assertEqual(looks.read_looks(d), {"transitions": {"choice-h": {"mode": "random", "ticked": ["fade"]}}})
 
     def test_parity_with_node(self):

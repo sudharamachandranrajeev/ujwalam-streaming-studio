@@ -36,11 +36,32 @@ Branch `looks-l1`. Status: built and tested headless; not yet used in the real s
 - Move is shown as a fade (it needs two real scenes); the card says so.
 - Previews are made one at a time and never while live (L0 queue).
 
+## Review fixes (2026-12-11, independent review: 1 high, 5 medium, 5 low)
+
+- High: the package now ships `data/look-settings/*.json` and `services/looks/` (both were missing from
+  `tools/package/manifest.mjs`; the installed app would have failed on every Looks page). `tests/package-alpha.test.mjs`
+  asserts both, the two L0 Python files and the D519 gameplay pack.
+- A failing random pick no longer stops transition sync: the canvas's own transition plays, logged once.
+- A random pick the engine refuses plays a 500 ms fade at once, leaves that canvas's mix (until the mix is saved
+  again) and the next pick is set at the next poll. It never enters the shared refused list of the project's own
+  transitions.
+- The random pick reads the engine's kinds read-only (`transitionKinds`: no project flush or load from the live poll).
+  The list is dropped after 5 minutes without a successful read (engine restart).
+- Imported clips are read once per change of `library.json` / `categories.json` (`importedTransitionClips`, shared by
+  the routes and the Transitions panel route).
+- Python `CHOICE_KEY_RE` uses `fullmatch` (Node parity; a key ending in a newline is dropped).
+- Preview worker capped at 128 MB.
+- The main-window Transitions panel lists imported clips ("Imported: <name>"), sent by library id; a new pick
+  switches in the middle of the clip.
+- On air: by D332/D394 a transition change acts while live (the Transitions panel route says "a click acts on air
+  as well"). The page's "Use this one" is no longer disabled while live; a test checks that the look routes and the
+  panel route act on air.
+
 ## Tests (2026-12-11, headless, live-check "off air")
 
 | Command | Result |
 |---|---|
-| `node --test tests/looks-transitions.test.mjs` | 11/11 pass (renderer, model, routes on a real UI server with a fake host) |
+| `node --test tests/looks-transitions.test.mjs` | 13/13 pass (renderer, model, routes on a real UI server with a fake host, refused random pick, on air) |
 | `node --test` looks-routes, looks-overrides, studio-ui-transitions, studio-ui-transitions-d394, transitions-stingers, transitions-stinger-defaults, shader-transitions, realism-looks, user-looks | all pass |
 | `python -m unittest tests/py/test_looks.py` | OK (new: per-canvas choice key parity with Node) |
 | `npm run build:studio` | built |
@@ -52,4 +73,4 @@ Branch `looks-l1`. Status: built and tested headless; not yet used in the real s
 - The real host: a random pick switching on a live scene change, and an imported clip playing from base `userluts`.
 - Previews against real engine renders (see above).
 - Light and night themes of the new page (built from theme tokens only; not looked at).
-- The page while live (Use this one is disabled while live; the route refuses project changes while live as before).
+- The page while live on a real stream.

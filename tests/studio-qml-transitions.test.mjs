@@ -43,7 +43,7 @@ function runShell(env) {
 describe('QML studio Settings > Transitions (headless probe)', { skip }, () => {
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
-  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), flagsOn = ['stream-settings', 'transitions'], live = false, videos = [] } = {}) {
+  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), flagsOn = ['stream-settings', 'transitions'], live = false, videos = [], element = false } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-tr-')); dirs.push(dataDir);
     const flags = createFlags({ dataDir });
     for (const id of flagsOn) flags.set(id, true);
@@ -52,6 +52,13 @@ describe('QML studio Settings > Transitions (headless probe)', { skip }, () => {
     const assetsDir = path.join(dataDir, 'assets'); mkdirSync(assetsDir);
     for (const v of videos) writeFileSync(path.join(assetsDir, v), '');
     saveProject(file, createProject({ name: 'T', fps: 30 }));
+    if (element) { // D517 L1: one clip imported into the Transitions category
+      const L = path.join(dataDir, 'looks', 'elements');
+      mkdirSync(path.join(L, 'items'), { recursive: true });
+      writeFileSync(path.join(L, 'items', 'burst.webm'), 'x');
+      writeFileSync(path.join(L, 'library.json'), JSON.stringify({ items: [{ id: 'imp-aaaaaaaaaaaa-1', name: 'Burst', kind: 'video', file: 'items/burst.webm', durationSec: 1.2, suggested: 'transitions' }] }));
+      writeFileSync(path.join(L, 'categories.json'), JSON.stringify({ 'imp-aaaaaaaaaaaa-1': 'transitions' }));
+    }
     const fake = createFakeHost({ outputsReady: true });
     if (live) await fake.call('stream.start', {});
     const calls = [];
@@ -216,6 +223,13 @@ describe('QML studio Settings > Transitions (headless probe)', { skip }, () => {
     const b = r.s.transitionsBox;
     assert.deepEqual([b.shown, b.type, b.file, b.point, b.audio, b.stingerOn, b.msOn, b.videos], [true, 'stinger', 'file:sting.webm', 400, false, true, false, 1]);
     assert.equal(r.s.note, 'Transition saved; the host follows within a few seconds.');
+  });
+
+  test('box: an imported clip (Transitions category, D517 L1) is a stinger choice; it switches in the middle; the box shows it again', async () => {
+    const r = await probe({ element: true, actions: [BOX, 'trbox-type:stinger', 'trbox-stinger:element:imp-aaaaaaaaaaaa-1', 'trbox-apply', BOX], ms: 12000 });
+    assert.deepEqual(r.p.actions.map((a) => a.done), [true, true, true, true, true], JSON.stringify(r.p.actions));
+    assert.deepEqual(canvasOf(r.doc(), 'h'), { type: 'stinger', durationMs: 0, file: { base: 'userluts', rel: 'elements/items/burst.webm' }, pointMs: 600 });
+    assert.equal(r.s.transitionsBox.file, 'element:imp-aaaaaaaaaaaa-1');
   });
 
   test('box: a fade on the portrait canvas with its length; Duration is off for a cut; a stinger with no video says why', async () => {

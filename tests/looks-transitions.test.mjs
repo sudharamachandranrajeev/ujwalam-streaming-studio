@@ -143,7 +143,7 @@ describe('the transition look items', () => {
 });
 
 describe('the routes', () => {
-  async function server({ lib = true } = {}) {
+  async function server({ lib = true, refuse = new Set(), live = false } = {}) {
     const dataDir = tmp('ujw-trlooks-');
     const file = path.join(dataDir, 'p.project.json');
     saveProject(file, createProject({ name: 'T', fps: 30 }));
@@ -162,9 +162,9 @@ describe('the routes', () => {
     const host = {
       describe: () => ({ kind: 'host', available: true }),
       call: async (m, p) => {
-        if (m === 'host.status') return { live: false, recording: false, transitions: tr, canvases: [{ id: 'H', active: active.h }, { id: 'V', active: active.v }] };
+        if (m === 'host.status') return { live, recording: false, transitions: tr, canvases: [{ id: 'H', active: active.h }, { id: 'V', active: active.v }] };
         if (m === 'transitions.types') return { types: EASING.kinds.map((k) => ({ type: k.id, available: k.id !== 'swipe' })), wipes: ['clock', 'iris'] };
-        if (m === 'transitions.set') { sets.push(p); tr[p.canvas] = { type: p.type, durationMs: p.durationMs }; return tr; }
+        if (m === 'transitions.set') { sets.push(p); if (refuse.has(p.type)) throw new Error('refused'); tr[p.canvas] = { type: p.type, durationMs: p.durationMs }; return tr; }
         return {};
       },
     };
@@ -174,7 +174,7 @@ describe('the routes', () => {
     const KEY = 'k'.repeat(48);
     const core = { describe: () => ({ available: false }), call: async () => { throw new Error('x'); } };
     const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, dataDir, projectSync: createProjectSync({ file }), limits: { statusPollMs: 20 },
-      looksOnAir: async () => false, looksEngineBusy: async () => true, lumaDir: async () => lumaDir, log: () => {} });
+      looksOnAir: async () => false, looksEngineBusy: async () => true, lumaDir: async () => lumaDir, log: (m) => { if (process.env.TLDBG) console.log(m); } });
     const { port } = await srv.listen();
     const req = (method, url, headers, body) => new Promise((resolve, reject) => {
       const h = { host: `127.0.0.1:${port}`, ...headers };
@@ -273,6 +273,41 @@ describe('the routes', () => {
       // back to "Always this one" without a pick: the project's own plays again
       assert.equal((await s.post(`${B}/choice`, { canvas: 'h', mode: 'fixed' })).status, 200);
       assert.deepEqual(s.settings().transitions['choice-h'], { mode: 'fixed', ticked: ['slide', 'fade-color'] }, 'the ticks are kept');
+    } finally { await s.srv.close(); }
+  });
+
+  test('a random pick the engine refuses plays a 500 ms fade at once and leaves the mix; the project\'s own is not marked refused', async () => {
+    const s = await server({ refuse: new Set(['slide']) });
+    try {
+      assert.equal((await s.post(`${B}/choice`, { canvas: 'h', mode: 'random', ticked: ['slide', 'fade-color'] })).status, 200);
+      const seen = [];
+      for (const scene of ['a', 'b', 'c', 'd', 'e']) {
+        s.setActive({ h: scene, v: 'main' });
+        const n = s.sets.length;
+        for (let i = 0; i < 100 && s.sets.length === n; i += 1) await new Promise((ok) => setTimeout(ok, 20)); // a pick was set
+        await new Promise((ok) => setTimeout(ok, 100)); // and a refusal's next pick
+      }
+      seen.push(...s.sets.filter((x) => x.canvas === 'H').map((x) => `${x.type}:${x.durationMs}`));
+      const slideAt = seen.indexOf('slide:600');
+      if (slideAt >= 0) assert.equal(seen[slideAt + 1], 'fade:500', `a fade right after the refusal: ${seen.join()}`);
+      assert.ok(seen.includes('fadeColor:800'), seen.join());
+      assert.ok(seen.filter((x) => x.startsWith('slide')).length <= 1, `slide is asked for once at most: ${seen.join()}`);
+      // the project's own slide (Always this one): asked for again, not in the shared refused list
+      assert.equal((await s.post(`${B}/choice`, { canvas: 'h', mode: 'fixed', use: 'slide' })).status, 200);
+      s.sets.length = 0;
+      for (let i = 0; i < 100 && !s.sets.some((x) => x.type === 'slide'); i += 1) await new Promise((ok) => setTimeout(ok, 20));
+      assert.ok(s.sets.some((x) => x.canvas === 'H' && x.type === 'slide'), JSON.stringify(s.sets));
+    } finally { await s.srv.close(); }
+  });
+
+  test('on air the page acts as the Transitions panel does (D332/D394: a click acts while live)', async () => {
+    const s = await server({ live: true });
+    try {
+      assert.equal((await s.post(`${B}/choice`, { canvas: 'h', mode: 'fixed', use: 'fade' })).status, 200);
+      assert.equal(s.saved(0).type, 'fade');
+      assert.equal((await s.post(`${B}/item`, { op: 'save', canvas: 'h', id: 'fade', params: { durationMs: 700 } })).status, 200);
+      assert.equal(s.saved(0).durationMs, 700);
+      assert.equal((await s.post('/ui/api/project/transition', { canvas: 'h', type: 'cut' })).status, 200);
     } finally { await s.srv.close(); }
   });
 
