@@ -54,6 +54,8 @@ CASES = [
       "clips.look.cards.styles must be a list of slam, slash, glitch, zoom-punch, stamp (each once)"]),
     ({"music": {"loudnessLufs": -6}}, ["clips.look.music.loudnessLufs must be from -24 to -9"]),
     ({"music": {"loudnessLufs": "-14"}}, ["clips.look.music.loudnessLufs must be from -24 to -9"]),
+    ({"name": {"looks3d": False}}, []),  # D514: the 3D name looks switch
+    ({"name": {"looks3d": "on"}}, ["clips.look.name.looks3d must be true or false"]),
 ]
 
 

@@ -32,6 +32,7 @@ FLAG = "reel-title"  # retired with the RP4 centre card; still read so an old fl
 LOOK_FLAG = "clip-look"
 FONT_SUBDIR = "title-fonts"
 ASS_FILE = "name.ass"
+NAME3D_DIR = "name3d-comp"  # D514: reel_name3d's composited PNG sequence for one render (removed by cleanup)
 STYLES = ("lower-third", "corner-tag", "kinetic")
 ENTRANCE_MAX_MS, EXIT_MAX_MS = 600, 400
 _BAD = re.compile(r"[\x00-\x1f\x7f]")
@@ -236,6 +237,7 @@ def prepare(wd, rec, cfg):
 
 def cleanup(wd):
     shutil.rmtree(os.path.join(wd, FONT_SUBDIR), ignore_errors=True)
+    shutil.rmtree(os.path.join(wd, NAME3D_DIR), ignore_errors=True)  # D514: the 3D name's composited frames
     try:
         os.remove(os.path.join(wd, ASS_FILE))
     except OSError:

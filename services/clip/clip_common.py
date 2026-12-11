@@ -932,8 +932,11 @@ def with_progress(argv, path):
 
 
 def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=2.0, setup_sec=300.0, stop=None,
-             pacing=None, progress=None, heartbeat_sec=None):
+             pacing=None, progress=None, heartbeat_sec=None, env=None):
     """Runs a child at below-normal priority; returns CompletedProcess (text, utf-8, errors replaced).
+
+    env (D514): extra environment variables for this child only, over this process's own (e.g. the GPU hidden from a
+    Blender render while the studio is open); this process's environment is never changed.
 
     watch + stall_sec (2026-11-12, a render hung for 30 min after a GPU driver reset): the child is stopped when the
     file `watch` (its output; relative to cwd) has not grown for stall_sec seconds; before its first byte the child
@@ -985,6 +988,7 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         # Windows: no console, below-normal, suspended until the job holds it; elsewhere: its own session (group kill)
         try:
             p = subprocess.Popen(argv, cwd=cwd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, start_new_session=not nt,
+                                 env=None if not env else {**os.environ, **{str(k): str(v) for k, v in env.items()}},
                                  **child_kwargs(creationflags=NO_WINDOW.get("creationflags", 0) | (_CREATE_SUSPENDED if nt else 0)))
         except OSError:
             if prog is not None:  # D502 review 11: no progress file is left behind by a child that never started
@@ -1196,7 +1200,7 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                 except OSError:
                     pass
             r = run_tool(argv2, cwd=cwd, timeout=timeout, watch=watch, stall_sec=stall_sec, poll_sec=poll_sec,
-                         setup_sec=setup_sec, stop=stop, pacing=dict(pacing, speed=slower, retried=True))
+                         setup_sec=setup_sec, stop=stop, pacing=dict(pacing, speed=slower, retried=True), env=env)
             if r.returncode != MEMORY_RC:
                 return r
             err, msg = r.stderr, ""

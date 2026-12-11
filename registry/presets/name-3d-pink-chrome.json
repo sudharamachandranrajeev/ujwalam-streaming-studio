@@ -1,0 +1,98 @@
+{
+  "id": "name-3d-pink-chrome",
+  "version": "1.0.0",
+  "function": "name-3d",
+  "functionVersion": "^1.0.0",
+  "name": "3D name: pink chrome",
+  "params": {
+    "font": "Bungee-Regular.ttf",
+    "extrude": 0.2,
+    "bevel": 0.03,
+    "bevelResolution": 3,
+    "spacing": 1.06,
+    "baseColour": "#FF7AC2",
+    "sideColour": "#5A0F3A",
+    "metallic": 1,
+    "roughness": 0.07,
+    "coat": 0.6,
+    "layers": [
+      {
+        "input": "facing",
+        "to": "base",
+        "blend": 0.45,
+        "stops": [
+          [
+            0,
+            "#FFD6EE"
+          ],
+          [
+            0.45,
+            "#FF6EB8"
+          ],
+          [
+            1,
+            "#9A1F6A"
+          ]
+        ]
+      }
+    ],
+    "worldStops": [
+      [
+        0,
+        "#2A0A22"
+      ],
+      [
+        0.42,
+        "#7A1450"
+      ],
+      [
+        0.5,
+        "#FFE6F4"
+      ],
+      [
+        0.58,
+        "#FF8CC8"
+      ],
+      [
+        1,
+        "#FFD0EA"
+      ]
+    ],
+    "worldStrength": 1.4,
+    "keyLight": 300,
+    "rimLight": 650,
+    "rimColour": "#FFB3E0",
+    "viewTransform": "Standard",
+    "inMs": 450,
+    "pop": 1.25,
+    "overshoot": 1.6,
+    "yawDeg": -70,
+    "glowColour": "#FF3DA8",
+    "glowAlpha": 0.34,
+    "hue": 325,
+    "tintBody": false
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "party",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "name-3d-ice",
+    "name-3d-green-glass",
+    "name-3d-steel-blue",
+    "name-3d-holographic",
+    "name-3d-molten-orange",
+    "name-3d-glitch"
+  ]
+}

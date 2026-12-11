@@ -1,0 +1,36 @@
+{
+  "id": "name-3d",
+  "version": "1.0.0",
+  "name": "3D name looks (one per reel)",
+  "presets": [
+    {
+      "preset": "name-3d-ice",
+      "weight": 1
+    },
+    {
+      "preset": "name-3d-pink-chrome",
+      "weight": 1
+    },
+    {
+      "preset": "name-3d-green-glass",
+      "weight": 1
+    },
+    {
+      "preset": "name-3d-steel-blue",
+      "weight": 1
+    },
+    {
+      "preset": "name-3d-holographic",
+      "weight": 1
+    },
+    {
+      "preset": "name-3d-molten-orange",
+      "weight": 1
+    },
+    {
+      "preset": "name-3d-glitch",
+      "weight": 1
+    }
+  ],
+  "noRepeatLastN": 2
+}

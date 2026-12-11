@@ -41,6 +41,10 @@ class Fallback(Exception):
     """This line cannot be rendered in 3D now; the reason goes in the plan log and the ASS title draws it."""
 
 
+class TimedOut(Fallback):
+    """Blender ran over its time limit (D514 review: the reel names stop trying Blender for the rest of the run)."""
+
+
 # ------------------------------------------------------------------------------------------------ data
 def settings(cfg, env=None):
     """cfg["titles"] -> {"backend", "exe" (absolute or None), "timeLimitSec", "cacheKeep", "threads"}.
@@ -123,8 +127,9 @@ def cache_key(job, version):
 _VERSIONS = {}
 
 
-def blender_version(exe):
-    """'Blender 5.3.0 (hash ...)' from blender --version (cached per exe, size and mtime); None when it cannot run."""
+def blender_version(exe, timeout=120):
+    """'Blender 5.3.0 (hash ...)' from blender --version (cached per exe, size and mtime); None when it cannot run
+    (D514 review: also when it cannot start at all, e.g. not a valid program)."""
     try:
         st = os.stat(exe)
     except OSError:
@@ -132,8 +137,8 @@ def blender_version(exe):
     k = (exe, st.st_size, st.st_mtime_ns)
     if k not in _VERSIONS:
         try:
-            r = run_tool([exe, "-b", "--factory-startup", "--version"], timeout=120, pacing=False)
-        except subprocess.TimeoutExpired:
+            r = run_tool([exe, "-b", "--factory-startup", "--version"], timeout=timeout, pacing=False)
+        except (OSError, subprocess.SubprocessError):
             return None
         lines = [x.strip() for x in (r.stdout or "").splitlines() if x.strip().startswith("Blender ")]
         _VERSIONS[k] = lines[0] if r.returncode == 0 and lines else None
@@ -145,15 +150,17 @@ def _frames_ok(d, n):
     return all(os.path.isfile(os.path.join(d, f"f_{i:04d}.png")) for i in range(1, n + 1))
 
 
-def render_line(exe, version, job, wd, set_, stop=None, run=None):
+def render_line(exe, version, job, wd, set_, stop=None, run=None, script=SCRIPT, cache_root=None, env=None):
     """Renders one line (or finds it in the cache) -> the folder holding f_0001.png ... f_<frames>.png.
-    Raises Fallback (missing Blender, on air, failure, time limit). run: run_tool stand-in (tests)."""
+    Raises Fallback (missing Blender, on air, failure, time limit). run: run_tool stand-in (tests).
+    D514 (reel 3D names): script = the Blender script, cache_root = the cache folder (default wd/beatdrop-title3d),
+    env = extra environment for the Blender child only."""
     if not exe or not os.path.isfile(exe):
         raise Fallback("Blender not found")
     if not version:
         raise Fallback("Blender does not start (no version)")
     key = cache_key(job, version)
-    root = os.path.join(wd, CACHE_DIR)
+    root = cache_root or os.path.join(wd, CACHE_DIR)
     d = os.path.join(root, key)
     n = int(job["frames"])
     if os.path.isfile(os.path.join(d, DONE)) and _frames_ok(d, n):
@@ -167,12 +174,13 @@ def render_line(exe, version, job, wd, set_, stop=None, run=None):
     with open(jf, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(dict(job, out=d), fh, indent=1)
     argv = [exe, "-b", "--factory-startup", "-noaudio", "-t", str(int(set_["threads"])), "--python-exit-code", "1",
-            "-P", SCRIPT, "--", jf]
+            "-P", script, "--", jf]
+    kw = {"env": env} if env else {}
     try:
-        r = (run or run_tool)(argv, cwd=d, timeout=float(set_["timeLimitSec"]), stop=stop, poll_sec=0.5)
+        r = (run or run_tool)(argv, cwd=d, timeout=float(set_["timeLimitSec"]), stop=stop, poll_sec=0.5, **kw)
     except subprocess.TimeoutExpired:
         shutil.rmtree(d, ignore_errors=True)
-        raise Fallback(f"Blender took longer than {set_['timeLimitSec']:g} s") from None
+        raise TimedOut(f"Blender took longer than {set_['timeLimitSec']:g} s") from None
     if r.returncode == STOPPED_RC:
         shutil.rmtree(d, ignore_errors=True)
         raise Fallback("on air: Blender stopped")
@@ -186,9 +194,9 @@ def render_line(exe, version, job, wd, set_, stop=None, run=None):
     return d, False
 
 
-def trim_cache(wd, keep, protect=()):
-    """Keeps the `keep` most recently used renders in wd/beatdrop-title3d (and every one in protect)."""
-    root = os.path.join(wd, CACHE_DIR)
+def trim_cache(wd, keep, protect=(), cache_root=None):
+    """Keeps the `keep` most recently used renders in wd/beatdrop-title3d or cache_root (and every one in protect)."""
+    root = cache_root or os.path.join(wd, CACHE_DIR)
     try:
         ds = [os.path.join(root, x) for x in os.listdir(root)]
     except OSError:

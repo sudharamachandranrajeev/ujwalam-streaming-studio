@@ -293,6 +293,17 @@ class JobObjectTests(unittest.TestCase):
         self.assertEqual(r.returncode, cc.MEMORY_RC)
         with open(os.path.join(d, "out.part"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "4;", "first partial output removed; retry stepped down from Fast to Balanced (4 threads)")
+        # D514 review: the retry keeps the child's own environment (Blender's hidden GPU)
+        os.remove(os.path.join(d, "out.part"))
+        body = ("import os, sys\nopen('out.part','ab').write((sys.argv[2] + ':' + os.environ.get('UJW_RETRY_ENV', '-'))"
+                ".encode()+b';')\nb = []\nfor i in range(40): b.append(bytearray(32 * 1024 * 1024))")
+        r = cc.run_tool([PY, "-I", "-c", body, "--threads", "4"], cwd=d, timeout=60, poll_sec=0.2, watch="out.part",
+                        stall_sec=30, env={"UJW_RETRY_ENV": "kept"},
+                        pacing={"cfg": CFG, "speed": "balanced", "gaming": "gentle", "data_dir": d,
+                                "read": lambda: sig(idle=1, battery=False), "memLimit": 300 * 1024 ** 2})
+        self.assertEqual(r.returncode, cc.MEMORY_RC)
+        with open(os.path.join(d, "out.part"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "4:kept;", "the retried child (4 threads) got the same extra environment")
         # Regression: memory-limit retry PaceGate never speeds back up above its stepped-down cap, but still honors Paused
         g = cc.PaceGate({"cfg": CFG, "speed": "gentle", "gaming": "gentle", "data_dir": d, "retried": True,
                          "read": lambda: sig(idle=1, battery=False)}, t0=0.0, cores=16)

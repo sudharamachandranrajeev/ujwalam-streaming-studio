@@ -1,0 +1,85 @@
+{
+  "id": "name-3d-glitch",
+  "version": "1.0.0",
+  "function": "name-3d",
+  "functionVersion": "^1.0.0",
+  "name": "3D name: glitch",
+  "params": {
+    "font": "Audiowide-Regular.ttf",
+    "extrude": 0.12,
+    "bevel": 0.015,
+    "bevelResolution": 2,
+    "spacing": 1.1,
+    "baseColour": "#EAF8FF",
+    "sideColour": "#123048",
+    "metallic": 0,
+    "roughness": 0.35,
+    "coat": 0.4,
+    "emissionColour": "#3DF2FF",
+    "emissionStrength": 1.4,
+    "rimColour": "#FF3DC8",
+    "worldStops": [
+      [
+        0,
+        "#04060C"
+      ],
+      [
+        0.5,
+        "#1C2A44"
+      ],
+      [
+        1,
+        "#9FD8FF"
+      ]
+    ],
+    "worldStrength": 0.9,
+    "keyLight": 350,
+    "rimLight": 650,
+    "viewTransform": "Standard",
+    "inMs": 400,
+    "pop": 1.08,
+    "overshoot": 0.6,
+    "yawDeg": -25,
+    "glowColour": "#00E5FF",
+    "glowAlpha": 0.36,
+    "hue": 188,
+    "tintBody": true,
+    "tintKeys": [
+      "emissionColour",
+      "rimColour"
+    ],
+    "maxShiftDeg": 90,
+    "glitch": {
+      "burstsPerSec": 1.5,
+      "burstMs": 100,
+      "holdSec": 2,
+      "slices": 7,
+      "shiftOfWidth": 0.05,
+      "splitOfHeight": 0.06,
+      "inEntrance": true
+    }
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "multi",
+    "flashes": "low"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "name-3d-ice",
+    "name-3d-pink-chrome",
+    "name-3d-green-glass",
+    "name-3d-steel-blue",
+    "name-3d-holographic",
+    "name-3d-molten-orange"
+  ]
+}

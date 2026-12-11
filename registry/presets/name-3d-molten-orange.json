@@ -1,0 +1,105 @@
+{
+  "id": "name-3d-molten-orange",
+  "version": "1.0.0",
+  "function": "name-3d",
+  "functionVersion": "^1.0.0",
+  "name": "3D name: molten orange",
+  "params": {
+    "font": "RussoOne-Regular.ttf",
+    "extrude": 0.22,
+    "bevel": 0.02,
+    "bevelResolution": 2,
+    "spacing": 1.08,
+    "baseColour": "#3A1A0C",
+    "sideColour": "#1A0904",
+    "metallic": 0.2,
+    "roughness": 0.55,
+    "coat": 0,
+    "emissionStrength": 5,
+    "layers": [
+      {
+        "input": "noise",
+        "to": "emission",
+        "scale": 5.5,
+        "detail": 8,
+        "roughness": 0.62,
+        "distortion": 1.5,
+        "stops": [
+          [
+            0.38,
+            "#140301"
+          ],
+          [
+            0.5,
+            "#C42A00"
+          ],
+          [
+            0.6,
+            "#FF7A00"
+          ],
+          [
+            0.72,
+            "#FFD34A"
+          ]
+        ]
+      }
+    ],
+    "bump": {
+      "strength": 0.4,
+      "scale": 14,
+      "detail": 6,
+      "distance": 0.02
+    },
+    "worldStops": [
+      [
+        0,
+        "#0A0300"
+      ],
+      [
+        0.5,
+        "#4A1A06"
+      ],
+      [
+        1,
+        "#FFB070"
+      ]
+    ],
+    "worldStrength": 0.8,
+    "keyLight": 250,
+    "rimLight": 700,
+    "rimColour": "#FF7A2A",
+    "viewTransform": "AgX",
+    "inMs": 420,
+    "pop": 1.3,
+    "overshoot": 1.8,
+    "pitchDeg": 40,
+    "rise": 0.25,
+    "glowColour": "#FF5A00",
+    "glowAlpha": 0.45,
+    "hue": 25,
+    "tintBody": false
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "name-3d-ice",
+    "name-3d-pink-chrome",
+    "name-3d-green-glass",
+    "name-3d-steel-blue",
+    "name-3d-holographic",
+    "name-3d-glitch"
+  ]
+}

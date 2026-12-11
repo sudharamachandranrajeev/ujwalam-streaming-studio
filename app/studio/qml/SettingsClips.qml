@@ -678,6 +678,15 @@ Column {
             onToggled: cp.box.setLook("transitions", "beatSync", checked)
         }
         Words { text: "Name settings"; font.weight: Font.DemiBold }
+        // D514 (user 2026-12-11): the name as a 3D title (Blender, CPU); on by default, the flat name when off
+        USwitch {
+            objectName: "lookName3d"
+            width: parent.width
+            text: "3D name looks"
+            hint: "Your name in each reel as real 3D text: ice, pink chrome, green glass, steel blue, holographic, molten orange or glitch, one per reel, coloured to stand out from the game. Off: the flat name. Without Blender or while you are live, the flat name is used."
+            checked: !cp.d.look || cp.d.look.name.looks3d !== false
+            onToggled: cp.box.setLook("name", "looks3d", checked)
+        }
         Row {
             spacing: Theme.sp.s
             Words { text: "Size"; anchors.verticalCenter: parent.verticalCenter }

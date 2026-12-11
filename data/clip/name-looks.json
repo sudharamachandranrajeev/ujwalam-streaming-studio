@@ -1,0 +1,41 @@
+{
+  "$comment": "D514 (user 2026-12-11: the reel name display is 'too basic, very dated'; build 3D name looks): the reel's FX2 name rendered as real 3D text by Blender (services/clip/reel_name3d.py, Blender script services/clip/blender/name3d.py). The looks are registry presets of the core function name-3d (registry/functions/name-3d.json, presets name-3d-*, pool name-3d); this file holds only how they are rendered, sized, timed and coloured. One look per reel: a weighted pick from the pool, seeded by the reel, never one of the last pool.noRepeatLastN (history group name3d in <data>/clips/look-history.json), weights raised for looks whose hue stands far from the reel's dominant hue. Switch: Settings > Clips > Clip look > 3D name looks (clips.look.name.looks3d, on by default). Fallback to the 2D name (reel_title ASS) when Blender is missing, fails, runs over render.timeLimitSec, or the studio is on air; the record (render.json title.look3d) says why.",
+  "version": "1.0.0",
+  "status": "proposed",
+  "checked": "2026-12-11",
+  "function": "name-3d",
+  "pool": "name-3d",
+  "render": {
+    "$comment": "Cycles on the CPU (Eevee and Workbench draw through the GPU the studio uses). hideGpu goes into the Blender child's environment only: no CUDA device is visible to it and Open Image Denoise uses its CPU device; this process's own environment and the later NVENC encode are untouched. renderFps: the entrance frames are rendered at this rate and each is shown for 60 / renderFps output frames (the reel is 60 fps). Measured 2026-12-11 on the laptop (4 threads, BelowNormal, 15 frames at about 460x130): 17 s for one name, then cached.",
+    "renderFps": 30,
+    "timeLimitSec": 90,
+    "threads": 4,
+    "cacheKeep": 40,
+    "noiseThreshold": 0.05,
+    "shutter": 0.5,
+    "denoise": true,
+    "bounces": { "max": 6, "diffuse": 2, "glossy": 3, "transmission": 6, "transparent": 8 },
+    "hideGpu": { "CUDA_VISIBLE_DEVICES": "-1", "OIDN_DEVICE_CUDA": "0", "OIDN_DEVICE_HIP": "0", "OIDN_DEVICE_SYCL": "0", "OIDN_DEVICE_METAL": "0" }
+  },
+  "styles": {
+    "$comment": "The text's height at rest as a share of the 2D name's font size (reel_title size), and its widest width as a share of the safe area's width. The render's frame is the text box times margin (room for the entrance's pop and turn).",
+    "lower-third": { "heightOfSize": 1.0, "maxWidthOfSafe": 0.62 },
+    "corner-tag": { "heightOfSize": 0.95, "maxWidthOfSafe": 0.5, "dimAfterMs": 2000, "dimMs": 300, "dimTo": 0.7 },
+    "kinetic": { "heightOfSize": 0.78, "maxWidthOfSafe": 0.68 }
+  },
+  "glyphWidthOfHeight": 0.8,
+  "margin": { "width": 1.45, "height": 2.4 },
+  "entranceFadeFrames": 3,
+  "colour": {
+    "$comment": "The reel's colours: sampleFrames frames from the name's time window, scaled to sampleWidth px wide, HSV. Pixels with saturation under minSat or value under minValue do not vote for a hue; under minShare of voting pixels the reel counts as grey (no hue: every look weighs the same, no tint). Hues in steps of hueStepDeg so renders stay cached. Pick weight of a look = contrastFloor + (1 - contrastFloor) x its hue distance from the dominant hue / 180 (a look with no hue: neutralWeight).",
+    "sampleFrames": 3,
+    "sampleWidth": 64,
+    "minSat": 0.25,
+    "minValue": 0.2,
+    "minShare": 0.08,
+    "hueStepDeg": 30,
+    "contrastFloor": 0.35,
+    "neutralWeight": 0.8
+  },
+  "limits": { "entranceMs": 600, "exitMs": 400, "flashesPerSec": 3 }
+}

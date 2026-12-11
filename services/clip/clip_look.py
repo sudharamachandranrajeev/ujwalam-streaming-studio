@@ -92,7 +92,7 @@ def look_problems(v, cfg=None):
     keys = {"music": ("modes", "sources", "folder", "levelDb", "lock", "packOffered", "aiOffered", "aiRuntime",
                       "underGameDb", "voiceDuckDb", "fadeInSec", "fadeOutSec", "fadeCurve", "loudnessLufs"),
             "transitions": ("styles", "sfx", "beatSync", "lock"),
-            "name": ("styles", "position", "colour", "sizePct", "durationSec", "logo", "lock"),
+            "name": ("styles", "position", "colour", "sizePct", "durationSec", "logo", "looks3d", "lock"),
             CARDS: ("styles",)}
     for g in ALL_GROUPS:
         if g not in v:
@@ -107,7 +107,7 @@ def look_problems(v, cfg=None):
             out += _ticks(gv[tk], _ids(cfg, g), f"{w}.{tk}")
         if "lock" in gv and gv["lock"] is not None and gv["lock"] not in _ids(cfg, g):
             out.append(f"{w}.lock must be empty or one of {', '.join(_ids(cfg, g))}")
-        for b in ("sfx", "beatSync", "logo"):
+        for b in ("sfx", "beatSync", "logo", "looks3d"):  # looks3d: D514 3D name looks
             if b in gv and not isinstance(gv[b], bool):
                 out.append(f"{w}.{b} must be true or false")
     m = v.get("music") if isinstance(v.get("music"), dict) else {}
@@ -272,8 +272,9 @@ def load_history(data_dir):
     return {k: [x for x in v if isinstance(x, str)] for k, v in j.items() if isinstance(v, list)} if isinstance(j, dict) else {}
 
 
-def remember(data_dir, picked, cfg=None, track=None, history=None):
-    """Adds this reel's picks to the history (kept to historyKeep per group) and saves it. -> the new history."""
+def remember(data_dir, picked, cfg=None, track=None, history=None, name3d=None):
+    """Adds this reel's picks to the history (kept to historyKeep per group) and saves it. -> the new history.
+    name3d (D514): the reel's 3D name look id (reel_name3d), kept under "name3d" for its no-repeat."""
     cfg = cfg or load_config()
     h = dict(history if history is not None else load_history(data_dir))
     keep = int(cfg["historyKeep"])
@@ -282,6 +283,8 @@ def remember(data_dir, picked, cfg=None, track=None, history=None):
             h[g] = (h.get(g) or [])[-(keep - 1):] + [picked[g]]
     if track:
         h["track"] = (h.get("track") or [])[-(keep - 1):] + [track]
+    if name3d:
+        h["name3d"] = (h.get("name3d") or [])[-(keep - 1):] + [name3d]
     if data_dir:
         try:
             os.makedirs(os.path.join(data_dir, "clips"), exist_ok=True)

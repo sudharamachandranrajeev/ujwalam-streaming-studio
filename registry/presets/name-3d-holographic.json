@@ -1,0 +1,109 @@
+{
+  "id": "name-3d-holographic",
+  "version": "1.0.0",
+  "function": "name-3d",
+  "functionVersion": "^1.0.0",
+  "name": "3D name: holographic",
+  "params": {
+    "font": "Orbitron-Variable.ttf",
+    "offset": 0.014,
+    "extrude": 0.14,
+    "bevel": 0.02,
+    "bevelResolution": 3,
+    "spacing": 1.1,
+    "baseColour": "#E8E8F0",
+    "sideColour": "#2A2440",
+    "metallic": 0.9,
+    "roughness": 0.12,
+    "coat": 0.8,
+    "thinFilm": 650,
+    "thinFilmIor": 1.4,
+    "layers": [
+      {
+        "input": "facing",
+        "to": "base",
+        "blend": 0.6,
+        "stops": [
+          [
+            0,
+            "#7DF9FF"
+          ],
+          [
+            0.25,
+            "#B388FF"
+          ],
+          [
+            0.5,
+            "#FF8AD8"
+          ],
+          [
+            0.75,
+            "#FFE27A"
+          ],
+          [
+            1,
+            "#8CFFB0"
+          ]
+        ]
+      }
+    ],
+    "worldStops": [
+      [
+        0,
+        "#2A1850"
+      ],
+      [
+        0.42,
+        "#8A6CD0"
+      ],
+      [
+        0.5,
+        "#FFFFFF"
+      ],
+      [
+        0.58,
+        "#9FE8FF"
+      ],
+      [
+        1,
+        "#FFB3EC"
+      ]
+    ],
+    "worldStrength": 1.4,
+    "keyLight": 350,
+    "rimLight": 600,
+    "rimColour": "#E0C8FF",
+    "viewTransform": "Standard",
+    "inMs": 520,
+    "pop": 1,
+    "overshoot": 0.8,
+    "yawDeg": 85,
+    "glowColour": "#C38BFF",
+    "glowAlpha": 0.32,
+    "hue": null,
+    "tintBody": false
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "party",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "name-3d-ice",
+    "name-3d-pink-chrome",
+    "name-3d-green-glass",
+    "name-3d-steel-blue",
+    "name-3d-molten-orange",
+    "name-3d-glitch"
+  ]
+}

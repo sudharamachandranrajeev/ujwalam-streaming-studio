@@ -1,0 +1,103 @@
+{
+  "id": "name-3d-steel-blue",
+  "version": "1.0.0",
+  "function": "name-3d",
+  "functionVersion": "^1.0.0",
+  "name": "3D name: steel blue",
+  "params": {
+    "font": "BlackOpsOne-Regular.ttf",
+    "extrude": 0.24,
+    "bevel": 0.018,
+    "bevelResolution": 2,
+    "spacing": 1.08,
+    "baseColour": "#8DB4E8",
+    "sideColour": "#1B2A40",
+    "metallic": 1,
+    "roughness": 0.22,
+    "coat": 0.3,
+    "layers": [
+      {
+        "input": "height",
+        "to": "base",
+        "stops": [
+          [
+            0,
+            "#3E6EA8"
+          ],
+          [
+            0.55,
+            "#A9CBF2"
+          ],
+          [
+            1,
+            "#E6F2FF"
+          ]
+        ]
+      }
+    ],
+    "bump": {
+      "strength": 0.25,
+      "scale": 90,
+      "detail": 2,
+      "distance": 0.006
+    },
+    "worldStops": [
+      [
+        0,
+        "#0A1018"
+      ],
+      [
+        0.42,
+        "#2C4A70"
+      ],
+      [
+        0.5,
+        "#E8F2FF"
+      ],
+      [
+        0.58,
+        "#7FA4D0"
+      ],
+      [
+        1,
+        "#C8DCF4"
+      ]
+    ],
+    "worldStrength": 1.4,
+    "keyLight": 450,
+    "rimLight": 600,
+    "rimColour": "#A6CCFF",
+    "viewTransform": "AgX",
+    "inMs": 380,
+    "pop": 1.38,
+    "overshoot": 2,
+    "yawDeg": 0,
+    "glowColour": "#4AA3FF",
+    "glowAlpha": 0.3,
+    "hue": 215,
+    "tintBody": false
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "aggressive",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "name-3d-ice",
+    "name-3d-pink-chrome",
+    "name-3d-green-glass",
+    "name-3d-holographic",
+    "name-3d-molten-orange",
+    "name-3d-glitch"
+  ]
+}
