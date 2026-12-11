@@ -28,16 +28,18 @@ Rectangle {
         onTriggered: chip.step = (chip.step + 1) % 576 // 72 s: whole rounds of the ring and bars (1 s), the dots (0.9 s) and the breath (1.6 s)
         onRunningChanged: if (!running) chip.step = 0
     }
-    readonly property string text: center.chipText
+    // A narrow bar (OnAirBar.tight) shows the count alone; the words stay as the accessible name and the tip.
+    property bool countOnly: false
+    readonly property string text: countOnly ? String(active ? center.running + center.waiting : center.listed) : center.chipText
     visible: center.listed > 0
-    implicitWidth: label.implicitWidth + 36
+    implicitWidth: label.implicitWidth + (countOnly ? 30 : 36)
     implicitHeight: 26
     radius: height / 2
     color: hov.hovered ? Theme.c.border : Theme.c.field
     border.width: 1
     border.color: center.stalled > 0 ? Theme.c.danger : active ? Theme.c.accent : Theme.c.border
     Accessible.role: Accessible.Button
-    Accessible.name: text
+    Accessible.name: center.chipText
 
     // The RareUI spinner (item 14): present only while a task runs and the flag is on; 1 s a turn, linear.
     Loader {

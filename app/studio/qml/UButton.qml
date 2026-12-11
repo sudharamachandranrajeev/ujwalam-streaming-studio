@@ -25,6 +25,8 @@ Button {
     property bool bare: false
     // A compact bar shows the icon alone (the words stay as the accessible name and the tooltip).
     property bool iconOnly: false
+    // Side padding of a labelled button; a narrow bar lowers it (OnAirBar) so every label can stay.
+    property real hpad: Theme.sp.l
     // The style drawn now ("" = the plain look).
     readonly property string look: {
         if (bare || !Theme.rareui || Theme.fx === "plain") return "";
@@ -58,8 +60,8 @@ Button {
 
     implicitHeight: 36
     implicitWidth: iconOnly ? implicitHeight : Math.max(implicitBackgroundWidth + leftInset + rightInset, implicitContentWidth + leftPadding + rightPadding)
-    leftPadding: iconOnly ? 0 : look === "pixel" ? Theme.sp.l + blockRest : Theme.sp.l
-    rightPadding: iconOnly ? 0 : Theme.sp.l
+    leftPadding: iconOnly ? 0 : look === "pixel" ? hpad + blockRest : hpad
+    rightPadding: iconOnly ? 0 : hpad
     font.family: look === "pixel" ? Theme.ty.displayFamily : Theme.family // bundled OFL only (D384 Q7)
     font.pixelSize: Theme.ty.body
     font.weight: kind === "normal" ? Font.Normal : Font.DemiBold
