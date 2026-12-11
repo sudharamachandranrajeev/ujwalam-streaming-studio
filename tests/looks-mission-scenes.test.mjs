@@ -5,14 +5,15 @@
 // read the store: the mission's look and SITREP (next poll, next moment), the mascot director (next poll), the scene look
 // op (next apply) and the Look panel starting values, also on air.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MISSION_CATEGORY, createMissionLooks as createRuntime, loadMissionLooks, sitrepListProblems } from '../services/looks/mission.mjs';
 import { SCENE_CATEGORY, filterStarts, gradeWithLooks, loadSceneLooks, pickGrade, resolveScene } from '../services/looks/scenes.mjs';
 import { loadGuards, loadRegistry, readLooks, writeLooks } from '../services/looks/overrides.mjs';
-import { createMissionLooks } from '../services/studio-ui/looks-mission-routes.mjs';
+import { MASCOT_LOOP_MAX_BYTES, createMissionLooks, probeMascotLoop } from '../services/studio-ui/looks-mission-routes.mjs';
 import { createMission, loadMissionTheme } from '../services/overlay-server/mission.mjs';
 import { createMascotDirector } from '../services/overlay-server/mascots.mjs';
 import { createSitrep, loadSitrep } from '../services/overlay-server/sitrep.mjs';
@@ -35,11 +36,11 @@ function fakeRes() {
   const r = { code: 0, body: null, writeHead(c) { r.code = c; }, end(s) { r.body = s ? JSON.parse(s) : null; } };
   return r;
 }
-function rig() {
+function rig(probeLoop = async () => true) {
   const dataDir = tmp();
   const asked = [];
   const previews = { request: (j) => { asked.push(j); return { state: 'waiting' }; }, status: () => ({ state: 'none' }) };
-  const routes = createMissionLooks({ dataDir, previews, registry: reg, grades: () => grades, seed: 7 });
+  const routes = createMissionLooks({ dataDir, previews, registry: reg, grades: () => grades, seed: 7, probeLoop });
   const call = async (method, route, body = null, q = null) => {
     const res = fakeRes();
     const handled = await routes.handle(method, route, body, res, q ? new URLSearchParams(q) : null);
@@ -166,6 +167,27 @@ describe('the routes', () => {
     assert.equal(readLooks(r.dataDir)[MISSION_CATEGORY].vein.params.loop, 'imp-0123456789ab-1.webm');
     await r.call('POST', `${B}/loop`, { page: MISSION_CATEGORY, kind: 'vein', item: null });
     assert.deepEqual(readLooks(r.dataDir), {});
+  });
+  test('review LOW 5: a loop over the size cap or that is not an alpha webm is refused and nothing is copied; the ffprobe check', async () => {
+    const r = rig(async () => false);
+    const lib = path.join(r.dataDir, 'looks', 'elements');
+    mkdirSync(path.join(lib, 'items'), { recursive: true });
+    writeFileSync(path.join(lib, 'items', 'm.webm'), 'webm-bytes');
+    writeFileSync(path.join(lib, 'library.json'), JSON.stringify({ items: [{ id: 'imp-0123456789ab-1', name: 'Loop', kind: 'video', file: 'items/m.webm', category: 'mascots' }] }));
+    const body = { page: MISSION_CATEGORY, kind: 'vein', item: 'imp-0123456789ab-1' };
+    assert.equal((await r.call('POST', `${B}/loop`, body)).code, 415);
+    truncateSync(path.join(lib, 'items', 'm.webm'), MASCOT_LOOP_MAX_BYTES + 1);
+    assert.equal((await r.call('POST', `${B}/loop`, body)).code, 413);
+    assert.equal(existsSync(path.join(r.dataDir, 'mascots', 'vein', 'imp-0123456789ab-1.webm')), false);
+    assert.deepEqual(readLooks(r.dataDir), {});
+    // the real check (ffmpeg/ffprobe on PATH): a VP9 webm with alpha passes, one without alpha and a non-video fail
+    const d = tmp();
+    const mk = (name, src, extra) => spawnSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', src, '-c:v', 'libvpx-vp9', ...extra, path.join(d, name)], { windowsHide: true });
+    if (mk('a.webm', 'color=c=red@0.5:s=32x32:d=0.4,format=yuva420p', ['-pix_fmt', 'yuva420p']).status !== 0) return; // no ffmpeg with libvpx here
+    mk('n.webm', 'color=c=red:s=32x32:d=0.4', []);
+    assert.equal(await probeMascotLoop(path.join(d, 'a.webm')), true);
+    assert.equal(await probeMascotLoop(path.join(d, 'n.webm')), false);
+    assert.equal(await probeMascotLoop(path.join(lib, 'library.json')), false);
   });
   test('previews only on a click; an imported loop asks the queue, the rest say where they show', async () => {
     const r = rig();

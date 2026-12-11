@@ -113,7 +113,7 @@ Column {
                 applying = false;
                 if (!ok) {
                     const e = b && b.error ? b.error : err;
-                    info = e === "realism-look-off" ? "Not applied: Realism looks are switched off in Settings > Clips." : e === "no-game-capture" ? "Not applied: this scene has no game capture layer." : "Not applied: " + e;
+                    info = e === "look-partly-applied" ? "Not applied: the studio engine refused a layer, so the scene was put back as it was. Nothing was saved." : e === "realism-look-off" ? "Not applied: Realism looks are switched off in Settings > Clips." : e === "no-game-capture" ? "Not applied: this scene has no game capture layer." : "Not applied: " + e;
                     return;
                 }
                 info = id === "none" ? "Applied: the scene has no look now." : "Applied: " + nameOf(id) + ".";

@@ -18,7 +18,10 @@
 //        (the loop is copied into <data>/mascots/<pack>/<item id>.webm; an existing file is never replaced)
 //   POST /ui/api/look-settings/mission-scenes/pick {page: "scene-looks"} -> { look: <look id>|null }
 //   POST /ui/api/look-settings/mission-scenes/preview {page, id} -> the preview state (an imported loop shows its own file)
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { constants, createReadStream, existsSync, readFileSync } from 'node:fs';
+import { copyFile, mkdir, stat } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { CHOICE_MODES, ID_RE, cleanLooks, loadGuards, loadRegistry, paramProblems, readLooks, writeLooks } from '../looks/overrides.mjs';
 import { MISSION_CATEGORY, MISSION_GROUPS, linesOf, loadMissionLooks, mascotLoop, missionChoice, missionItems, missionKnown, resolveMission, sitrepListProblems } from '../looks/mission.mjs';
@@ -31,6 +34,28 @@ const BASE = '/ui/api/look-settings/mission-scenes';
 export const MISSION_LOOK_ROUTES = Object.freeze([BASE, `${BASE}/item`, `${BASE}/choice`, `${BASE}/loop`, `${BASE}/pick`, `${BASE}/preview`, `${BASE}/filter-starts`]);
 export const PAGES = Object.freeze([MISSION_CATEGORY, SCENE_CATEGORY]);
 export const MASCOT_IMPORT_CATEGORY = 'mascots';
+/** Review LOW 5: the largest imported mascot loop copied (a few seconds of alpha video is far below this). */
+export const MASCOT_LOOP_MAX_BYTES = 64 * 1024 * 1024;
+
+/** ffprobe (FFPROBE or PATH, hidden, async): true only for a webm with a VP8 or VP9 video stream that carries alpha. */
+export function probeMascotLoop(file) {
+  const args = ['-v', 'error', '-f', 'matroska', '-show_entries', 'format=format_name:stream=codec_type,codec_name,pix_fmt:stream_tags=alpha_mode', '-of', 'json', file];
+  return new Promise((resolve) => {
+    execFile(process.env.FFPROBE || 'ffprobe', args, { windowsHide: true, timeout: 20000, maxBuffer: 1 << 20 }, (e, out) => {
+      if (e) return resolve(false);
+      try {
+        const j = JSON.parse(out);
+        const v = (j.streams ?? []).find((s) => s.codec_type === 'video');
+        const alpha = v && (String(v.tags?.alpha_mode ?? v.tags?.ALPHA_MODE ?? '') === '1' || /^yuva/.test(v.pix_fmt ?? ''));
+        resolve(/webm/.test(j.format?.format_name ?? '') && ['vp8', 'vp9'].includes(v?.codec_name) && !!alpha);
+      } catch { resolve(false); }
+    });
+  });
+}
+const sha256Of = (file) => new Promise((resolve, reject) => {
+  const h = createHash('sha256');
+  createReadStream(file).on('error', reject).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex')));
+});
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const MAX_TICKED = 64;
 
@@ -215,10 +240,14 @@ export function createMissionLooks(opts) {
         if (!root || !isSafeMascotFile(name)) { err(res, 400, 'copy-failed'); return true; }
         const dest = path.join(root, pack.id, name);
         try {
-          mkdirSync(path.dirname(dest), { recursive: true });
-          // the item id names the file; one already there is the same import (kept, never replaced)
-          if (!existsSync(dest)) copyFileSync(src, dest, constants.COPYFILE_EXCL);
-          else if (statSync(dest).size !== statSync(src).size) { err(res, 409, 'copy-failed'); return true; }
+          // review LOW 5: async (the server never waits on a big file), a size cap, and only a webm VP8/VP9 with alpha
+          const st = await stat(src);
+          if (!st.isFile() || st.size > MASCOT_LOOP_MAX_BYTES) { err(res, 413, 'loop-too-big'); return true; }
+          if (!(await (opts.probeLoop ?? probeMascotLoop)(src))) { err(res, 415, 'not-an-alpha-webm'); return true; }
+          await mkdir(path.dirname(dest), { recursive: true });
+          // the item id names the file; one already there is kept only when it is the same import (same content)
+          if (!existsSync(dest)) await copyFile(src, dest, constants.COPYFILE_EXCL);
+          else if (await sha256Of(dest) !== await sha256Of(src)) { err(res, 409, 'copy-failed'); return true; }
         } catch { err(res, 400, 'copy-failed'); return true; }
         params.loop = name;
       }

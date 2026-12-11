@@ -108,7 +108,11 @@ Column {
     function setLoop(pack, item) {
         info = "";
         Api.post(api + "/loop", { page: pageId, kind: pack, item: item }, (ok, b, err) => {
-            if (!ok) { info = "Not saved: " + errText(b, err); return }
+            if (!ok) {
+                const e = b && b.error ? b.error : "";
+                info = e === "loop-too-big" ? "Not saved: that loop is bigger than 64 MB." : e === "not-an-alpha-webm" ? "Not saved: a mascot loop must be a WebM video (VP8 or VP9) with a see-through background." : "Not saved: " + errText(b, err);
+                return
+            }
             info = item ? "Saved. The mascot shows the imported loop from its next update." : "Saved. The mascot uses its own loops again.";
             load();
         });
