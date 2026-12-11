@@ -246,7 +246,7 @@ export const LOOK_GROUPS = Object.freeze(['music', 'transitions', 'name']);
 const LOOK_ALL = Object.freeze([...LOOK_GROUPS, 'cards']);
 const LOOK_KEYS = Object.freeze({ music: ['modes', 'sources', 'folder', 'levelDb', 'lock', 'packOffered', 'aiOffered', 'aiRuntime',
   'underGameDb', 'voiceDuckDb', 'fadeInSec', 'fadeOutSec', 'fadeCurve', 'loudnessLufs'], transitions: ['styles', 'sfx', 'beatSync', 'lock'],
-  name: ['styles', 'position', 'colour', 'sizePct', 'durationSec', 'logo', 'lock'], cards: ['styles'] });
+  name: ['styles', 'position', 'colour', 'sizePct', 'durationSec', 'logo', 'looks3d', 'lock'], cards: ['styles'] });
 let lookCache = null;
 /** data/clip/look.json, or null when unreadable. */
 export function lookDefaults(file = CLIP_LOOK_FILE) {
@@ -282,7 +282,7 @@ export function lookProblems(v, d = lookDefaults()) {
     const tk = d.groups[g].ticks;
     if (tk in gv) out.push(...lookTicks(gv[tk], lookIds(d, g), `${w}.${tk}`));
     if ('lock' in gv && gv.lock !== null && !lookIds(d, g).includes(gv.lock)) out.push(`${w}.lock must be empty or one of ${lookIds(d, g).join(', ')}`);
-    for (const b of ['sfx', 'beatSync', 'logo']) if (b in gv && typeof gv[b] !== 'boolean') out.push(`${w}.${b} must be true or false`);
+    for (const b of ['sfx', 'beatSync', 'logo', 'looks3d']) if (b in gv && typeof gv[b] !== 'boolean') out.push(`${w}.${b} must be true or false`);
   }
   const m = plainObj(v.music) ? v.music : {};
   if ('sources' in m) out.push(...lookTicks(m.sources, d.sources.map((s) => s.id), 'clips.look.music.sources'));

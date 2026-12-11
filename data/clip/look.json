@@ -73,7 +73,7 @@
                "underGameDb": 8, "voiceDuckDb": 8, "fadeInSec": 1.5, "fadeOutSec": 1.5, "fadeCurve": "s-curve", "loudnessLufs": -14, "lock": null },
     "transitions": { "styles": ["punchy", "cinematic", "clean"], "sfx": true, "beatSync": true, "lock": null },
     "name": { "styles": ["lower-third", "corner-tag", "kinetic"], "position": "auto", "colour": "theme", "sizePct": 100,
-              "durationSec": 2.0, "logo": true, "lock": null },
+              "durationSec": 2.0, "logo": true, "looks3d": true, "lock": null },
     "cards": { "styles": ["slam", "slash", "glitch", "zoom-punch", "stamp"] }
   }
 }
