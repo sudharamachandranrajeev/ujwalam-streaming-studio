@@ -36,6 +36,7 @@ export const REPO_DIRS = Object.freeze([
   'services/looks', // studio-ui's Looks settings routes import it (D517 L0 overrides, elements, previews; L1 transitions and the preview worker)
   'services/voice', // studio-ui's voice routes import voices.mjs
   'services/local-model', // posting's AI text, cover and rewrite run the local model through runner.mjs (D443 T1-T4)
+  'services/assistant', // D518 Ask AI: studio-ui's assistant routes import providers, context, suggestions and the queue
   'services/plugins', // D512 amended: the in-app plugin download (studio-ui plugins routes, launch.mjs plugin root); no plugin files
   'ui', 'registry', 'tools/diag',
 ]);

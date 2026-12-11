@@ -80,6 +80,8 @@ test('repo file set: no tests, docs or local files, Python only the clip and fac
   for (const f of ['services/looks/overrides.mjs', 'services/looks/elements.mjs', 'services/looks/previews.mjs', 'services/looks/transitions.mjs',
     'services/looks/transition-render.mjs', 'services/looks/transition-render-worker.mjs', 'services/clip/looks.py', 'services/clip/elements_import.py',
     'data/scene-templates/packs/gameplay-rotation/pack.json', 'data/scene-templates/packs/gameplay-rotation/rot-pip.json']) assert.ok(files.includes(f), `${f} ships (D517, D519)`);
+  for (const f of ['services/assistant/providers.mjs', 'services/assistant/context.mjs', 'services/assistant/suggest.mjs', 'services/assistant/assistant.mjs',
+    'services/studio-ui/assistant-routes.mjs']) assert.ok(files.includes(f), `${f} ships (D518 Ask AI)`);
   assert.ok(files.includes('data/scene-templates/gameplay.json'), 'the scenario templates (Add a scene for a scenario; missing up to alpha.53)');
   for (const f of ['data/clip/themes/cyberpunk.json', 'data/clip/themes/romance-pink.json', 'data/clip/themes/moods/romance-glow.json', 'data/music/moods/starting-soon.json', 'data/schemas/music-mood.schema.json']) {
     assert.ok(files.includes(f), f);
