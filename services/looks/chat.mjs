@@ -7,8 +7,9 @@
 //     style's values on every card, so a click plays from the next card, also on air (D332).
 //   Chat Storm: the 8 storms (presets chat-storm-*) and the settings every storm shares (preset chat-storm-pool), Chat
 //     Charge (preset chat-charge) and its 4 variants. Their controls are data/look-settings/chat-looks.json (the
-//     registry functions have no schema yet). Both are pages that read their options from the page address when they
-//     load: the overlay server adds the user's values to that address (legacyQuery, services/overlay-server/static.mjs).
+//     registry functions have no schema yet). Both are L3b ports (pages/ujwalam-chat-storm, ujwalam-chat-charge) that
+//     read these options from /_ujwalam/looks.json at most once per play (legacyQuery, services/looks/overlays.mjs
+//     pageLooks) and clamp every value again on the page.
 //   looks["chat-effects"]["<preset id>"].params        an item's changed values
 //   looks["chat-effects"]["choice-spotlight"]          { mode, ticked: [cs-* ids] }
 //   looks["chat-effects"]["choice-storm"]              { mode, ticked: [chat-storm-* ids] }
@@ -65,7 +66,7 @@ export function loadChatEffects({ registry = null, file = CHAT_LOOKS_FILE } = {}
   for (const k of data.storm?.kinds ?? []) if (reg.presets.has(k.preset) && /^[a-z]{1,16}$/.test(k.color)) storms.push(fromData(k, 'storm', { color: k.color }));
   const charge = data.charge && reg.presets.has(data.charge.preset) ? { ...fromData(data.charge, 'charge'), name: String(data.charge.name) } : null;
   const variants = (data.charge?.variants ?? []).filter((v) => /^charge-[a-z]{1,16}$/.test(v.id) && /^[a-z]{1,16}$/.test(v.variant)).map((v) => ({ id: v.id, variant: v.variant, name: String(v.name) }));
-  return { spotlight, storms, charge, variants, pages: { storm: data.storm?.page ?? 'chat-storm', charge: data.charge?.page ?? 'chat-charge' } };
+  return { spotlight, storms, charge, variants, pages: { storm: data.storm?.page ?? 'ujwalam-chat-storm', charge: data.charge?.page ?? 'ujwalam-chat-charge' } };
 }
 
 /** Every item of the page (spotlight, storms, charge). */

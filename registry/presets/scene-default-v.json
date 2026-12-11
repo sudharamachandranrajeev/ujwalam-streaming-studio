@@ -271,7 +271,7 @@
         "z": 9,
         "name": "Effects (full canvas)",
         "type": "browser",
-        "overlay": "chat-charge/index.html",
+        "overlay": "ujwalam-chat-charge/index.html",
         "query": "canvas=vertical",
         "rect": {
           "x": 0,
@@ -319,7 +319,7 @@
         "z": 12,
         "name": "Chat Storm",
         "type": "browser",
-        "overlay": "chat-storm/index.html",
+        "overlay": "ujwalam-chat-storm/index.html",
         "query": "canvas=vertical&color=red,blue,bloodlust,claw,ghost,roar,horde,party",
         "rect": {
           "x": 0,

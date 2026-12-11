@@ -3,8 +3,8 @@
   "version": 1,
   "pages": {
     "gg": { "rel": "gg-burst/index.html", "query": "", "trigger": "effect.fire", "status": "verified", "source": "app/host/tests/host-browser.test.mjs draws gg-burst on effect.fire" },
-    "storm": { "rel": "chat-storm/index.html", "query": "", "trigger": "chat", "status": "unverified", "source": "legacy chat-storm fires itself on chat (data/overlays/feed-scopes.json effectPages); effect.fire alone may draw nothing, then fx test reports no-render" },
-    "charge": { "rel": "chat-charge/index.html", "query": "", "trigger": "chat", "status": "unverified", "source": "legacy chat-charge fires itself on chat (data/overlays/feed-scopes.json effectPages); effect.fire alone may draw nothing, then fx test reports no-render" },
+    "storm": { "rel": "ujwalam-chat-storm/index.html", "query": "", "trigger": "chat", "status": "unverified", "source": "legacy chat-storm fires itself on chat (data/overlays/feed-scopes.json effectPages); effect.fire alone may draw nothing, then fx test reports no-render" },
+    "charge": { "rel": "ujwalam-chat-charge/index.html", "query": "", "trigger": "chat", "status": "unverified", "source": "legacy chat-charge fires itself on chat (data/overlays/feed-scopes.json effectPages); effect.fire alone may draw nothing, then fx test reports no-render" },
     "campop": {
       "rel": "ujwalam-campop-frame/index.html", "query": "canvas=h", "trigger": "effect.fire", "status": "verified",
       "hostSetup": [{ "method": "campop.set", "params": { "on": true, "layers": [], "info": { "rects": { "h": [20, 609, 394, 374], "v": [431, 21, 521, 445] }, "canvases": { "h": [1920, 1080], "v": [1080, 1920] } } } }],

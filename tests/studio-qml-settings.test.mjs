@@ -331,6 +331,29 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Overlay and alert looks' && n.text === 'Coming in a later update.'), false);
   });
 
+  test('Settings > Overlay and alert looks (D517 L3b): an imported graphic per alert kind, name under or beside; cleared with No graphic; an unknown kind does nothing', async () => {
+    const lib = (d) => {
+      const dir = path.join(d, 'looks', 'elements');
+      mkdirSync(path.join(dir, 'items'), { recursive: true });
+      writeFileSync(path.join(dir, 'items', 'banner.png'), Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c00000000049454e44ae426082', 'hex'));
+      writeFileSync(path.join(dir, 'library.json'), JSON.stringify({ items: [{ id: 'imp-0123456789ab-1', name: 'Banner', kind: 'image', file: 'items/banner.png', category: 'alerts' }] }));
+    };
+    const acts = ['settings-open', 'settings-page:Overlay%20and%20alert%20looks', 'settings-ovlook-alertgraphic:alert-raid:imp-0123456789ab-1:beside',
+      'settings-ovlook-alertgraphic:alert-sub:imp-0123456789ab-1:under', 'settings-ovlook-alertgraphic:alert-sub:none', 'settings-ovlook-alertgraphic:alert-gift:imp-0123456789ab-1:under'];
+    const { p, s, dataDir } = await probe(acts, 12000, {}, lib, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a, i) => [a, i < acts.length - 1]), 'gift takes no graphic');
+    const o = s.settings.overlayLooks;
+    assert.deepEqual(o.alertGraphics.map((g) => g.kind), ['alert-follow', 'alert-sub', 'alert-raid']);
+    assert.equal(o.alertKind, 'alert-sub');
+    const st = JSON.parse(readFileSync(path.join(dataDir, 'settings.json'), 'utf8')).looks.overlays;
+    assert.equal(st['graphic-alertraid'].params.item, 'imp-0123456789ab-1');
+    assert.equal(st['graphic-alertraid'].params.place, 'beside');
+    assert.equal(st['graphic-alertsub'], undefined, 'No graphic clears it');
+    assert.deepEqual(o.alertGraphics.find((g) => g.kind === 'alert-raid').picked, { item: 'imp-0123456789ab-1', name: 'Banner', place: 'beside' });
+    for (const n of ['ovlookAlertGraphicCard', 'ovlookAlertKind:alert-follow', 'ovlookAlertKind:alert-raid', 'ovlookAlertUnder:imp-0123456789ab-1', 'ovlookAlertBeside:imp-0123456789ab-1'])
+      assert.equal(node(p, n)?.visible, true, n);
+  });
+
   test('the Settings button opens the window on Clips; the search box narrows the list and picks a shown page', async () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);

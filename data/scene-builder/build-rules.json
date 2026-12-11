@@ -14,8 +14,8 @@
   "screen": { "fit": "contain", "layerTypes": ["window", "screen"], "cursor": true, "source": "D390 scenarios: a shared window or screen is never cropped (contain), the cursor is shown so viewers can follow; window layers first, then screen layers, when the project already has one" },
   "overlays": {
     "chat": ["chat-list/"],
-    "alerts": ["alert-box/"],
-    "source": "overlay folders the existing project's chat and alert layers use (legacy layer map; registry/presets/scene-default-h.json events layer)"
+    "alerts": ["alert-box/", "ujwalam-alert-box/"],
+    "source": "overlay folders the existing project's chat and alert layers use (legacy layer map; registry/presets/scene-default-h.json events layer). ujwalam-alert-box/ is the repo port of alert-box/ (D517 L3b)"
   },
   "dropQuery": ["x", "y", "width", "height", "canvas", "theme", "demo", "debug", "bg"],
   "panel": {

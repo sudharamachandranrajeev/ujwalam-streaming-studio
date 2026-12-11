@@ -1,8 +1,8 @@
 {
-  "$comment": "Settings > Chat effect looks (D517 L3, services/looks/chat.mjs). Chat Storm and Chat Charge are pages that read their options from the page address once, when the page loads (legacy/overlays/chat-storm, chat-charge: the URL options at the top of each page). Their registry functions have no schema yet, so the controls live here. Flash rule: every control that changes brightness or how often a strike can play may only go calmer than the shipped value (flash 0.22, opacity 0.95 and rim 0.35 for the storm, measured under the 3 flashes a second limit with the storm guard of data/effects/guards.json; opacity 0.7 for the charge). The strike length is not a control: the effect guard books the region for the shipped length. query: the page option each control writes; bool: written as 1 or 0. The other ranges are agent values, UNVERIFIED on a real stream.",
+  "$comment": "Settings > Chat effect looks (D517 L3, services/looks/chat.mjs). Chat Storm and Chat Charge are the repo ports services/overlay-server/pages/ujwalam-chat-storm and ujwalam-chat-charge (L3b, from legacy/overlays/chat-storm, chat-charge): each reads these options from /_ujwalam/looks.json at most once per play and applies them at the next play. Their registry functions have no schema yet, so the controls live here. Flash rule: every control that changes brightness or how often a strike can play may only go calmer than the shipped value (flash 0.22, opacity 0.95 and rim 0.35 for the storm, measured under the 3 flashes a second limit with the storm guard of data/effects/guards.json; opacity 0.7 for the charge). The strike length is not a control: the effect guard books the region for the shipped length. query: the page option each control writes; bool: written as 1 or 0. The other ranges are agent values, UNVERIFIED on a real stream.",
   "version": 1,
   "storm": {
-    "page": "chat-storm",
+    "page": "ujwalam-chat-storm",
     "all": {
       "preset": "chat-storm-pool",
       "name": "Every chat storm",
@@ -35,7 +35,7 @@
     ]
   },
   "charge": {
-    "page": "chat-charge",
+    "page": "ujwalam-chat-charge",
     "preset": "chat-charge",
     "name": "Chat Charge",
     "help": "A short electric charge along the screen edge on a chat message.",

@@ -19,6 +19,9 @@
 //   /_ujwalam/brb.json?canvas=h|v[&after=<token>]   D511 BRB highlights page state (opts.brbJson(canvas, { after }))
 //   /_ujwalam/brb-clip/<token>                  D511: one of the user's own reels for the BRB page, by a random token only
 //                                               (opts.brbClip(token) -> path | null; .mp4 only); byte ranges for seeking
+//   /_ujwalam/looks.json?page=storm|charge|alerts   D517 L3b: the user's looks for the storm, charge and alert ports
+//                                               (opts.looksJson(page)); any other query is 404
+//   /overlays/chat-storm|chat-charge|alert-box/  L3b: redirected (302) to the repo port, same options
 //   /_ujwalam/kill-sounds/manifest.json        bundled CC0 kill sounds + optional user overrides (<dataDir>/sounds/kill-sounds/)
 //   /_ujwalam/kill-sounds/<name>                one kill sound (.ogg/.wav/.mp3), preferring user override over bundled pack
 // Only the top-level folders in `allowDirs` are served; nothing else under <root> is reachable.
@@ -29,7 +32,6 @@
 // A directory is never listed: "/overlays/name/" serves its index.html, any other directory is 404.
 // No CORS headers (a page on another origin cannot read these files in a script).
 
-import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -69,6 +71,10 @@ export const MISSION_PATH = '/_ujwalam/mission.json';
 export const LIVEFX_REPLAY_PATH = '/_ujwalam/livefx-replay/';
 export const BRB_PATH = '/_ujwalam/brb.json';
 export const BRB_CLIP_PATH = '/_ujwalam/brb-clip/';
+export const LOOKS_PATH = '/_ujwalam/looks.json';
+export const LOOK_PAGE_NAMES = Object.freeze(['storm', 'charge', 'alerts']);
+/** L3b: legacy page folder -> its repo port (old addresses are redirected, D517). */
+export const PORTED_PAGES = Object.freeze({ 'chat-storm': 'ujwalam-chat-storm', 'chat-charge': 'ujwalam-chat-charge', 'alert-box': 'ujwalam-alert-box' });
 export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH };
 const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4' });
 
@@ -86,7 +92,7 @@ export function byteRange(header, size) {
 
 /** opts: { root, allowDirs?: string[], extraMounts?: { '/_ujwalam': absDir }, ownOverlays?: absDir, flagsJson?: () => object, countersJson?: () => object,
  *  elementsJson?: (canvas: string) => object, campopJson?: (canvas: string) => object, missionJson?: (canvas: string) => object, elementImagesDir?: absDir (imported element images, served flat),
- *  livefxReplay?: (token: string) => string | null (D493: the replay file path for a token),
+ *  livefxReplay?: (token: string) => string | null (D493: the replay file path for a token), looksJson?: (page) => object | null (L3b),
  *  brbJson?: (canvas: string, { after }) => object, brbClip?: (token: string) => string | null (D511 BRB highlights),
  *  killSounds?: boolean, killSoundsDir?: absDir, killSoundsOverrideDir?: absDir, dataDir?: absDir,
  *  port, csp?: string|false }. root is the folder that holds overlays/, brand/ and kit/. Returns { server, port, listen(), close() }. */
@@ -228,26 +234,29 @@ export function createStaticServer(opts) {
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
       return res.end(req.method === 'HEAD' ? undefined : body);
     }
-    // D517 L3: a page that reads its options from its address (chat-storm, chat-charge, alert-box) gets the user's looks
-    // (Settings > Chat effect looks, Overlay and alert looks) by one redirect to the same page with those options set and
-    // lk=<their hash>, so a page that already has them is served at once. Values are the routes' checked controls only.
-    const lookRe = parts.length >= 2 && parts[0] === 'overlays' && !/^ujwalam-/.test(parts[1]) && (parts.length === 2 ? decoded.endsWith('/') : parts.length === 3 && parts[2] === 'index.html');
-    if (lookRe && typeof opts.lookQuery === 'function' && req.method === 'GET') {
-      let want = {};
-      try { want = opts.lookQuery(parts[1]) ?? {}; } catch { want = {}; }
-      const keys = Object.keys(want).filter((k) => /^[A-Za-z]{1,24}$/.test(k) && typeof want[k] === 'string' && want[k].length <= 200);
-      if (keys.length) {
-        const sig = createHash('sha256').update(JSON.stringify(keys.sort().map((k) => [k, want[k]]))).digest('hex').slice(0, 10);
-        const q = new URLSearchParams(String(req.url).includes('?') ? String(req.url).slice(String(req.url).indexOf('?') + 1).split('#', 1)[0] : '');
-        // every wanted option is checked against the address itself (lk alone proves nothing): one the address brings with
-        // another value (flash=1, cooldown=0) is replaced by the held value; after one redirect they all match, so no loop
-        if (q.get('lk') !== sig || keys.some((k) => q.getAll(k).length !== 1 || q.get(k) !== want[k])) {
-          for (const k of keys) q.set(k, want[k]); // set() also drops a repeated option
-          q.set('lk', sig);
-          res.writeHead(302, { Location: `${rawPath}?${q.toString()}`, 'Cache-Control': 'no-store', 'Content-Length': 0 });
-          return res.end();
-        }
-      }
+    // D517 L3b: the user's looks for the storm, charge and alert ports (Settings > Chat effect looks, Overlay and alert
+    // looks). Only ?page=storm|charge|alerts, nothing else in the query; the answer is the routes' checked values.
+    if (decoded === LOOKS_PATH) {
+      if (typeof opts.looksJson !== 'function') return send(res, 404);
+      const lq = new URLSearchParams(String(req.url).split('?')[1]?.split('#', 1)[0] ?? '');
+      const keys = [...lq.keys()];
+      const page = lq.get('page');
+      if (keys.length !== 1 || keys[0] !== 'page' || !LOOK_PAGE_NAMES.includes(page)) return send(res, 404);
+      let body;
+      try { const v = opts.looksJson(page); body = v ? JSON.stringify(v) : null; } catch { body = JSON.stringify({ page, options: {} }); }
+      if (!body) return send(res, 404);
+      res.writeHead(200, { 'Content-Type': MIME['.json'], 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    }
+    // L3b: the legacy storm, charge and alert pages moved to their repo ports. An address saved in a user's scene (or a
+    // bookmark) still works: it is sent to the port with the same options (the port clamps every value itself).
+    // case-insensitive: the Windows file system would serve /overlays/Chat-Storm/ from the legacy folder otherwise
+    const portOf = parts.length >= 2 && String(parts[0]).toLowerCase() === 'overlays' ? PORTED_PAGES[String(parts[1]).toLowerCase()] : undefined;
+    if (typeof portOf === 'string' && Object.hasOwn(PORTED_PAGES, String(parts[1]).toLowerCase()) && own && existsSync(path.join(own, portOf)) && (parts.length === 2 ? decoded.endsWith('/') : parts.length === 3 && String(parts[2]).toLowerCase() === 'index.html')) {
+      // re-encoded, so the Location header only ever carries plain ASCII
+      const qs = new URLSearchParams(String(req.url).includes('?') ? String(req.url).slice(String(req.url).indexOf('?') + 1).split('#', 1)[0] : '').toString();
+      res.writeHead(302, { Location: `/overlays/${portOf}/index.html${qs ? `?${qs}` : ''}`, 'Cache-Control': 'no-store', 'Content-Length': 0 });
+      return res.end();
     }
     const s = scopeOf(parts);
     if (!s) return send(res, 404);

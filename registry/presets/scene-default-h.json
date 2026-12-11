@@ -240,7 +240,7 @@
         "z": 11,
         "name": "Effects (full canvas)",
         "type": "browser",
-        "overlay": "chat-charge/index.html",
+        "overlay": "ujwalam-chat-charge/index.html",
         "query": "",
         "rect": {
           "x": 0,
