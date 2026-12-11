@@ -133,6 +133,8 @@ qt_add_qml_module(ujwalam-studio
 		qml/SettingsTransitionLooks.qml
 		qml/SettingsGameFxLooks.qml
 		qml/SettingsCameraPopLooks.qml
+		qml/SettingsChatLooks.qml
+		qml/SettingsOverlayLooks.qml
 		qml/LookControls.qml
 		qml/LookPreviewCard.qml
 		qml/SettingsConnections.qml

@@ -62,7 +62,7 @@ Dialog {
     // Looks (D517): titles and search words as in data/look-settings/categories.json; the pages not built yet say so plainly
     readonly property var looksPages: ["Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks",
         "Mission and mascot looks", "Scene looks", "Reel looks", "Music", "Imported elements"]
-    readonly property var looksSoon: looksPages.filter(t => ["Imported elements", "Transition looks", "Game effect looks", "Camera pop looks"].indexOf(t) < 0)
+    readonly property var looksSoon: looksPages.filter(t => ["Imported elements", "Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks"].indexOf(t) < 0)
     readonly property var looksWords: ({
         "Transition looks": "looks scene transition wipe luma stinger easing length direction shader",
         "Game effect looks": "looks kill slam spark streak words colours volume cooldown esports neon fire",
@@ -728,6 +728,22 @@ Dialog {
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
+                title: "Chat effect looks"
+                pageId: ""
+                lead: "How each chat effect looks: the spotlight styles, the chat storms and Chat Charge, and which one plays. Changes save at once: the spotlight uses them from its next card, storms and the charge when their page next loads, also while live."
+                SettingsChatLooks { id: chatLooksPg; box: dlg } // L3 (D517)
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
+                title: "Overlay and alert looks"
+                pageId: ""
+                lead: "How your overlay elements and viewer alerts look: the style of each element type, a graphic from your imports with the live words under or beside it, and the alerts. Changes save at once and show from the next update, also while live."
+                SettingsOverlayLooks { id: ovLooksPg; box: dlg } // L3 (D517)
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
                 title: "Imported elements"
                 pageId: ""
                 lead: "Graphics, clips and music you drop in your elements folder. Ujwalam removes green screens once, offline, and never changes your files. Pick what each one is for."
@@ -1193,6 +1209,8 @@ Dialog {
             transitionLooks: trLooksPg.probe(), // D517 L1: Settings > Transition looks
             gameFxLooks: gfxLooksPg.probe(), // D517 L2: Settings > Game effect looks
             cameraPopLooks: popLooksPg.probe(), // D517 L2: Settings > Camera pop looks
+            chatLooks: chatLooksPg.probe(), // D517 L3: Settings > Chat effect looks
+            overlayLooks: ovLooksPg.probe(), // D517 L3: Settings > Overlay and alert looks
             showPage: showPg.probe(), // D519: Settings > Show, gameplay rotation
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
@@ -1264,6 +1282,8 @@ Dialog {
         if (p[0].startsWith("settings-trlook-")) return trLooksPg.probeAction(a); // D517 L1
         if (p[0].startsWith("settings-gfxlook-")) return gfxLooksPg.probeAction(a); // D517 L2
         if (p[0].startsWith("settings-poplook-")) return popLooksPg.probeAction(a); // D517 L2
+        if (p[0].startsWith("settings-chatlook-")) return chatLooksPg.probeAction(a); // D517 L3
+        if (p[0].startsWith("settings-ovlook-")) return ovLooksPg.probeAction(a); // D517 L3
         if (p[0].startsWith("stream-")) return streamPg.active && streamPg.probeAction(p);
         if (p[0].startsWith("tr-")) return transPg.active && transPg.probeAction(p);
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);
