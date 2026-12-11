@@ -55,6 +55,8 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   'chat-spotlight-comic', 'chat-spotlight-rarity', 'chat-spotlight-spark',
   // Automatic scenes (Settings > Show, D511)
   'auto-scenes', 'auto-scenes-starting', 'auto-scenes-match', 'auto-scenes-brb', 'auto-scenes-ending',
+  // Gameplay rotation (Settings > Show, D519)
+  'auto-scenes-rotation',
   // BRB highlights page (Settings > Show, D511 BRB rework)
   'brb-highlights',
   // Move layers between scenes (Settings > Scenes, D515)

@@ -41,16 +41,24 @@
 //   POST /ui/api/auto-scenes/pause    {}   Pause automatic scenes (until Resume, or the stream ends)
 //   POST /ui/api/auto-scenes/resume   {}   Resume (also ends the pause after a scene click)
 //   POST /ui/api/auto-scenes/settings { pauseMinutes }   minutes a scene click pauses switching
+//   POST /ui/api/auto-scenes/rotation { minSec?, maxSec?, scenes?, timers?, actions?, motion? }   D519 gameplay rotation:
+//        the random range (all projects), and per project the ticked scenes, the fixed timers [{ scene, everySec,
+//        forSec }], the action rules { <kill-streak|death|win>: { on?, scene?: id | null (the tag's scene), holdSec? } }
+//        and the motion rule { on?, scene? }. Saved in <dataDir>/auto-scenes.json; the next tick uses them (no restart).
+// Gameplay rotation (D519): every tick the machine gets ctx.rotation { scenes, minSec, maxSec, timers, actions, motion }
+// resolved here: ticked scenes (default: the scenes added from the gameplay-rotation pack, by their tag), each action's
+// scene (the user's pick, else the first scene with the rule's tag), and motion.mad from the picture-still state (read
+// while the rotation switch is on and the data marks picture-still available). A switch with a scene id runs that scene.
 
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { AUTO_HOOKS, AUTO_MOVES, SCENE_ROLES, createAutoMachine, loadAutoScenesConfig, resolveRoles, sceneForRole } from '../event-core/auto-scenes.mjs';
+import { AUTO_HOOKS, AUTO_MOVES, ROTATION_ACTIONS, SCENE_ROLES, createAutoMachine, loadAutoScenesConfig, resolveRoles, rotationTag, sceneForRole } from '../event-core/auto-scenes.mjs';
 import { readBrakeState } from './stream-brake.mjs';
 
 export const AUTO_SCENES_FILE = 'auto-scenes.json';
 export const AUTO_SCENES_FLAG = 'auto-scenes';
-export const MOVE_FLAGS = Object.freeze({ starting: 'auto-scenes-starting', match: 'auto-scenes-match', brb: 'auto-scenes-brb', ending: 'auto-scenes-ending' });
-export const AUTO_SCENES_ROUTES = Object.freeze(['/ui/api/auto-scenes', '/ui/api/auto-scenes/role', '/ui/api/auto-scenes/pause', '/ui/api/auto-scenes/resume', '/ui/api/auto-scenes/settings']);
+export const MOVE_FLAGS = Object.freeze({ starting: 'auto-scenes-starting', match: 'auto-scenes-match', brb: 'auto-scenes-brb', ending: 'auto-scenes-ending', rotation: 'auto-scenes-rotation' });
+export const AUTO_SCENES_ROUTES = Object.freeze(['/ui/api/auto-scenes', '/ui/api/auto-scenes/role', '/ui/api/auto-scenes/pause', '/ui/api/auto-scenes/resume', '/ui/api/auto-scenes/settings', '/ui/api/auto-scenes/rotation']);
 const SCENE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const EVENT_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -126,6 +134,7 @@ export function createAutoScenes(opts) {
   let gameFirst = true;
   let lastGameAt = -Infinity;
   let sitrepUp = false;
+  let lastMad = null; // D519: the picture difference of the last read (motion), null = no measure
   let lastMicAt = -Infinity;
   let micQuietSince = null; let micRead = false;
   let measurePrunedDay = null;
@@ -155,7 +164,33 @@ export function createAutoScenes(opts) {
       roles: new Set(r.map((x) => x.role).filter(Boolean)),
       brake: live && typeof opts.dataDir === 'string' ? readBrakeState(opts.dataDir, now()).level : 0,
       moment: { cameraPop: hs?.campop?.up === true, sitrep: sitrepUp },
+      rotation: rotation(project(), lastMad),
     };
+  }
+
+  // ---- D519 gameplay rotation: the user's picks resolved against the project's scenes ----
+  /** -> { minSec, maxSec, scenes, timers, actions, motion, list } (list: every scene with its tag and tick, for Settings). */
+  function rotation(doc, mad = null) {
+    const R = cfg?.rotation;
+    if (!R) return { scenes: [], timers: [], actions: {}, motion: { on: false, scene: null, mad: null }, list: [] };
+    const file = typeof opts.dataDir === 'string' ? readAutoScenesFile(opts.dataDir) : { projects: {} };
+    const per = isPlain(file.projects?.[doc?.id]?.rotation) ? file.projects[doc.id].rotation : {};
+    const all = (Array.isArray(doc?.scenes) ? doc.scenes : []).filter((x) => typeof x?.id === 'string')
+      .map((x) => ({ id: x.id, name: String(x.name ?? x.id), tag: rotationTag(x, cfg) }));
+    const has = (id) => typeof id === 'string' && all.some((x) => x.id === id);
+    const ofTag = (tag) => all.find((x) => x.tag === tag)?.id ?? null;
+    const ticked = Array.isArray(per.scenes) ? per.scenes.filter(has) : all.filter((x) => x.tag).map((x) => x.id);
+    const g = isPlain(file.rotation) ? file.rotation : {};
+    const actions = {};
+    for (const a of R.actions) {
+      const u = isPlain(per.actions?.[a.id]) ? per.actions[a.id] : {};
+      actions[a.id] = { on: typeof u.on === 'boolean' ? u.on : a.on, scene: has(u.scene) ? u.scene : ofTag(a.tag), picked: has(u.scene), holdSec: typeof u.holdSec === 'number' ? u.holdSec : a.holdSec };
+    }
+    const um = isPlain(per.motion) ? per.motion : {};
+    const motion = { on: typeof um.on === 'boolean' ? um.on : R.motion.on, scene: has(um.scene) ? um.scene : ofTag(R.motion.tag), picked: has(um.scene), mad };
+    const timers = (Array.isArray(per.timers) ? per.timers : []).filter((x) => isPlain(x) && has(x.scene)).map((x) => ({ scene: x.scene, everySec: x.everySec, forSec: x.forSec }));
+    return { minSec: typeof g.minSec === 'number' ? g.minSec : R.minSec, maxSec: typeof g.maxSec === 'number' ? g.maxSec : R.maxSec, scenes: ticked, timers, actions, motion,
+      list: all.map((x) => ({ ...x, on: ticked.includes(x.id) })) };
   }
   function writeLog(entries) {
     if (!entries.length || typeof opts.dataDir !== 'string') return;
@@ -173,7 +208,7 @@ export function createAutoScenes(opts) {
     for (const e of entries) {
       if (e.kind !== 'switch') continue;
       done = null;
-      const id = sceneForRole(rows(), e.role);
+      const id = typeof e.scene === 'string' ? (project()?.scenes ?? []).find((x) => x?.id === e.scene)?.id ?? null : sceneForRole(rows(), e.role);
       if (!id) { writeLog(machine.failed(e.role, 'no scene has this role now')); continue; }
       const on = Array.isArray(lastHs?.canvases) && lastHs.canvases.some((c) => c?.active === id);
       if (on) { writeLog(machine.record({ kind: 'onair', role: e.role, scene: id, why: 'the scene is on air already' })); done = 'onair'; continue; }
@@ -222,7 +257,9 @@ export function createAutoScenes(opts) {
     const brbOn = flagOn(MOVE_FLAGS.brb);
     const micWanted = acting && typeof cfg.brb.quietLevel === 'number' && brbOn;
     const logWanted = acting && cfg.brb.measureLog && brbOn;
-    const picture = brbOn && cfg.signals.hooks['picture-still'] ? readPictureStill(opts.dataDir, t, cfg.brb.pictureStaleSec * 1000) : null;
+    const rotOn = acting && flagOn(MOVE_FLAGS.rotation) && cfg.rotation?.motion.busyMad != null; // D519 motion reads the same meter
+    const picture = (brbOn || rotOn) && cfg.signals.hooks['picture-still'] ? readPictureStill(opts.dataDir, t, cfg.brb.pictureStaleSec * 1000) : null;
+    lastMad = rotOn && typeof picture?.mad === 'number' ? picture.mad : null;
     let micQuietMs = null;
     // quiet time only counts across measured polls: not wanted, a missed or empty read, or a gap starts it over
     if (!micWanted) { micQuietSince = null; micRead = false; }
@@ -243,7 +280,7 @@ export function createAutoScenes(opts) {
     }
     if (micWanted && micRead) micQuietMs = micQuietSince === null ? 0 : t - micQuietSince;
     const ctx = context(hs);
-    await apply(machine.activity({ micQuietMs, pictureStillMs: picture?.stillMs ?? null }, ctx));
+    await apply(machine.activity({ micQuietMs, pictureStillMs: brbOn ? picture?.stillMs ?? null : null }, ctx));
     await apply(machine.tick(ctx));
   }
 
@@ -280,7 +317,7 @@ export function createAutoScenes(opts) {
   function manual(sceneId) {
     if (!machine || typeof sceneId !== 'string') return;
     const role = rows().find((r) => r.id === sceneId)?.role ?? null;
-    writeLog(machine.manual(role, null));
+    writeLog(machine.manual(role, null, sceneId));
   }
 
   /** A detector hook (AUTO_HOOKS) for a future detector. Ignored (logged) while the data marks it unavailable. */
@@ -338,6 +375,7 @@ export function createAutoScenes(opts) {
         moves: Object.fromEntries(AUTO_MOVES.map((m) => [m, { on: flagOn(MOVE_FLAGS[m]), flag: MOVE_FLAGS[m] }])),
         roles: SCENE_ROLES, scenes: rows(), view: view(), pauseMinutes: pm, pauseRange: { min: cfg.pause.minMinutes, max: cfg.pause.maxMinutes },
         hooks: cfg.signals.hooks, endingHoldSec: cfg.ending.holdSec, config: { version: cfg.version, status: cfg.status }, log: machine.log().slice(-60), error: null,
+        rotation: rotationView(),
       });
       return true;
     }
@@ -358,6 +396,7 @@ export function createAutoScenes(opts) {
       json(res, 200, { ok: true, pauseMinutes: v });
       return true;
     }
+    if (route === '/ui/api/auto-scenes/rotation') return rotationRoute(body, res);
     if (route === '/ui/api/auto-scenes/role') {
       const doc = project();
       if (typeof doc?.id !== 'string') { json(res, 409, { error: 'no-project' }); return true; }
@@ -376,6 +415,89 @@ export function createAutoScenes(opts) {
       return true;
     }
     return false;
+  }
+
+  /** D519: the rotation settings and their limits for Settings > Show. */
+  function rotationView() {
+    const R = cfg.rotation;
+    if (!R) return null;
+    const r = rotation(project(), lastMad);
+    return { on: flagOn(MOVE_FLAGS.rotation), flag: MOVE_FLAGS.rotation, minSec: r.minSec, maxSec: r.maxSec, limits: R.limits, timerLimits: R.timers, holdLimits: R.holdLimits,
+      scenes: r.list, timers: r.timers,
+      actions: R.actions.map((a) => ({ id: a.id, label: a.label, events: a.events, minCount: a.minCount, tag: a.tag, ...r.actions[a.id] })),
+      motion: { tag: R.motion.tag, busyMad: R.motion.busyMad, ...r.motion }, view: machine.view().rotation };
+  }
+
+  /** POST /ui/api/auto-scenes/rotation: validates every part before saving any (400 bad-params, 404 no-scene). */
+  function rotationRoute(body, res) {
+    const { json } = opts;
+    const R = cfg.rotation;
+    if (!R) { json(res, 409, { error: 'no-rotation-data' }); return true; }
+    const KEYS = ['minSec', 'maxSec', 'scenes', 'timers', 'actions', 'motion'];
+    const bad = () => { json(res, 400, { error: 'bad-params' }); return true; };
+    if (!isPlain(body) || !Object.keys(body).length || Object.keys(body).some((k) => !KEYS.includes(k))) return bad();
+    const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+    const j = readAutoScenesFile(opts.dataDir);
+    const g = { ...(isPlain(j.rotation) ? j.rotation : {}) };
+    for (const k of ['minSec', 'maxSec']) if (k in body) { if (!int(body[k], R.limits.minSec, R.limits.maxSec)) return bad(); g[k] = body[k]; }
+    if ((g.minSec ?? R.minSec) > (g.maxSec ?? R.maxSec)) { json(res, 400, { error: 'bad-range', text: 'The shortest time must not be longer than the longest time.' }); return true; }
+    const perKeys = ['scenes', 'timers', 'actions', 'motion'].filter((k) => k in body);
+    let doc = null; let per = null;
+    if (perKeys.length) {
+      doc = project();
+      if (typeof doc?.id !== 'string') { json(res, 409, { error: 'no-project' }); return true; }
+      const ids = new Set((Array.isArray(doc.scenes) ? doc.scenes : []).map((x) => x?.id));
+      const sceneOk = (v) => typeof v === 'string' && SCENE_ID.test(v);
+      const p0 = isPlain(j.projects[doc.id]) ? j.projects[doc.id] : {};
+      per = { ...(isPlain(p0.rotation) ? p0.rotation : {}) };
+      if ('scenes' in body) {
+        const v = body.scenes;
+        if (!Array.isArray(v) || v.length > 64 || !v.every(sceneOk) || new Set(v).size !== v.length) return bad();
+        if (v.some((x) => !ids.has(x))) { json(res, 404, { error: 'no-scene' }); return true; }
+        per.scenes = [...v];
+      }
+      if ('timers' in body) {
+        const v = body.timers; const T = R.timers;
+        if (!Array.isArray(v) || v.length > T.max) return bad();
+        for (const x of v) {
+          if (!isPlain(x) || Object.keys(x).some((k) => !['scene', 'everySec', 'forSec'].includes(k)) || !sceneOk(x.scene)
+            || !int(x.everySec, T.everyMinSec, T.everyMaxSec) || !int(x.forSec, T.forMinSec, T.forMaxSec)) return bad();
+          if (x.forSec >= x.everySec) { json(res, 400, { error: 'bad-timer', text: 'A timer must show its scene for less time than it waits between showings.' }); return true; }
+          if (!ids.has(x.scene)) { json(res, 404, { error: 'no-scene' }); return true; }
+        }
+        per.timers = v.map((x) => ({ scene: x.scene, everySec: x.everySec, forSec: x.forSec }));
+      }
+      if ('actions' in body) {
+        const v = body.actions;
+        if (!isPlain(v) || Object.keys(v).some((k) => !ROTATION_ACTIONS.includes(k) || !R.actions.some((a) => a.id === k))) return bad();
+        const acts = { ...(isPlain(per.actions) ? per.actions : {}) };
+        for (const [id, a] of Object.entries(v)) {
+          if (!isPlain(a) || Object.keys(a).some((k) => !['on', 'scene', 'holdSec'].includes(k))) return bad();
+          if ('on' in a && typeof a.on !== 'boolean') return bad();
+          if ('holdSec' in a && !int(a.holdSec, R.holdLimits.minSec, R.holdLimits.maxSec)) return bad();
+          if ('scene' in a && !(a.scene === null || sceneOk(a.scene))) return bad();
+          if (typeof a.scene === 'string' && !ids.has(a.scene)) { json(res, 404, { error: 'no-scene' }); return true; }
+          const next = { ...(isPlain(acts[id]) ? acts[id] : {}), ...a };
+          if (next.scene === null) delete next.scene; // null: the scene with the rule's tag
+          acts[id] = next;
+        }
+        per.actions = acts;
+      }
+      if ('motion' in body) {
+        const a = body.motion;
+        if (!isPlain(a) || Object.keys(a).some((k) => !['on', 'scene'].includes(k)) || ('on' in a && typeof a.on !== 'boolean') || ('scene' in a && !(a.scene === null || sceneOk(a.scene)))) return bad();
+        if (typeof a.scene === 'string' && !ids.has(a.scene)) { json(res, 404, { error: 'no-scene' }); return true; }
+        const next = { ...(isPlain(per.motion) ? per.motion : {}), ...a };
+        if (next.scene === null) delete next.scene;
+        per.motion = next;
+      }
+      j.projects[doc.id] = { ...p0, rotation: per };
+    }
+    if ('minSec' in body || 'maxSec' in body) j.rotation = g;
+    try { writeAutoScenesFile(opts.dataDir, j); } catch { json(res, 500, { error: 'not-saved' }); return true; }
+    writeLog(machine.record({ kind: 'rotation', why: `set in Settings > Show: ${Object.keys(body).join(', ')}` }));
+    json(res, 200, { ok: true, rotation: rotationView() });
+    return true;
   }
 
   /** Server closing: a stop held for the Ending scene runs now (the user's click asked for it); never throws. */
