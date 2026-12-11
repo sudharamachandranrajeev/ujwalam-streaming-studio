@@ -56,7 +56,9 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // Automatic scenes (Settings > Show, D511)
   'auto-scenes', 'auto-scenes-starting', 'auto-scenes-match', 'auto-scenes-brb', 'auto-scenes-ending',
   // BRB highlights page (Settings > Show, D511 BRB rework)
-  'brb-highlights'];
+  'brb-highlights',
+  // Move layers between scenes (Settings > Scenes, D515)
+  'move-layers'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

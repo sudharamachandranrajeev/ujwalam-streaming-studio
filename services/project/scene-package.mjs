@@ -170,6 +170,98 @@ export function planScenePackage(project, pkg, { idFn = newId, flags = {} } = {}
   };
 }
 
+// ---- MV2 (D516): scene packs ----
+export const PACK_IMPORTER = 'scene-pack';
+const isPlaceholder = (l) => l?.type === 'color' && /00$/i.test(l.source?.color ?? '');
+
+/** The scenes of a pack already in the project (origin scene-pack <pack id>/<template id>), in project order. */
+export function packScenes(project, packId) {
+  return (project?.scenes ?? []).filter((s) => s.origin?.importer === PACK_IMPORTER && typeof s.origin.id === 'string' && s.origin.id.startsWith(`${packId}/`))
+    .map((s) => ({ id: s.id, name: s.name }));
+}
+
+/**
+ * MV2 dry run of a scene pack (services/scene-builder/scenarios.mjs buildPack): every scene of the pack is added as a
+ * NEW scene (planScenePackage, one by one); then, in every scene after the first, each shared layer becomes a
+ * duplicate of the first scene's layer with the same share name on the same canvas (a layer that already shows a
+ * project layer points at that layer: never a duplicate of a duplicate). So all the pack's scenes show ONE source per
+ * shared layer and canvas, and the Move plugin (which matches items by source) glides each one on a switch.
+ * Existing scenes, layers, devices and settings never change: one hash check over the whole input.
+ * A pack that is in the project already is refused (code pack-present, D516): a second click adds nothing.
+ * -> { project, diff: { pack, adds: { scenes, overlays }, shared, placeholders, warnings, existingState, ... } }
+ */
+export function planScenePack(project, built, { idFn = newId, flags = {} } = {}) {
+  if (!built || typeof built.id !== 'string' || !Array.isArray(built.scenes) || built.scenes.length < 2) throw new ScenePackageError('not a scene pack build');
+  const present = packScenes(project, built.id);
+  if (present.length) { const e = new ScenePackageError(`the ${built.id} scenes are in the project already`, present); e.code = 'pack-present'; throw e; }
+  const before = stateHash(project);
+  let out = project;
+  const added = [], overlays = [], placeholders = new Map(), warnings = new Set();
+  for (const s of built.scenes) {
+    const r = planScenePackage(out, s.pkg, { idFn, flags });
+    out = r.project;
+    const sc = r.diff.adds.scenes[0];
+    added.push({ id: sc.id, name: sc.name, template: s.template, rows: r.diff.adds.layers, share: s.share });
+    overlays.push(...r.diff.adds.overlays.map((o) => o.id));
+    for (const p of r.diff.placeholders) placeholders.set(`${p.canvas ?? ''}:${p.role}:${p.reason}`, { ...(p.canvas ? { canvas: p.canvas } : {}), role: p.role, reason: p.reason });
+    for (const w of r.diff.warnings) warnings.add(w);
+  }
+  out = structuredClone(out);
+  const byId = new Map(out.scenes.map((s) => [s.id, s]));
+  const shareName = (a, row) => a.share?.[`${row.canvas}:${row.key}`] ?? null;
+  const anchors = new Map();
+  const first = byId.get(added[0].id);
+  for (const row of added[0].rows) {
+    const sh = shareName(added[0], row);
+    if (sh) anchors.set(`${row.canvas}:${sh}`, first.layers.find((l) => l.id === row.id));
+  }
+  for (const a of added.slice(1)) {
+    const scene = byId.get(a.id);
+    for (const row of a.rows) {
+      const sh = shareName(a, row);
+      const anchor = sh ? anchors.get(`${row.canvas}:${sh}`) : null;
+      if (!anchor) throw new ScenePackageError(`scene "${a.name}": its ${sh ?? row.key} layer on ${row.canvas.toUpperCase()} has no layer in the first scene to share`);
+      const i = scene.layers.findIndex((l) => l.id === row.id);
+      const l = scene.layers[i];
+      // the first scene's crop on every scene: a pack keeps one shape per shared layer and canvas (tests), so the crops
+      // differ only by box rounding (under a pixel); one crop keeps the items matching for the Move plugin and for a
+      // shared effects wrapper (D515 keys it by crop)
+      const pl = { ...l.placements[row.canvas] };
+      const ac = anchor.placements[row.canvas]?.crop;
+      if (ac) pl.crop = { ...ac }; else delete pl.crop;
+      const next = { id: l.id, type: 'duplicate', name: l.name, source: { layer: anchor.type === 'duplicate' ? anchor.source.layer : anchor.id }, placements: { ...l.placements, [row.canvas]: pl } };
+      if (l.origin) next.origin = l.origin;
+      if (l.effects) next.effects = l.effects;
+      scene.layers[i] = next;
+    }
+  }
+  for (const a of added) byId.get(a.id).origin = { importer: PACK_IMPORTER, id: `${built.id}/${a.template}` };
+
+  const v = validateProject(out);
+  if (!v.ok) throw new ScenePackageError('the result does not validate; nothing was imported', v.errors.slice(0, 10));
+  const sceneIds = added.map((a) => a.id);
+  const after = stateHash(withoutAdded(out, { scenes: sceneIds, overlays }));
+  if (after !== before || stateHash(project) !== before) throw new ScenePackageError('the import would change existing state; nothing was imported');
+  const shared = [...anchors].map(([k, l]) => {
+    const [canvas, share] = k.split(':');
+    return { canvas, share, layer: l.id, shows: l.type === 'duplicate' ? { layer: l.source.layer } : { type: l.type }, ...(isPlaceholder(l) ? { placeholder: true } : {}), scenes: added.length };
+  });
+  return {
+    project: out,
+    diff: {
+      pack: { id: built.id, version: built.version ?? null },
+      adds: { scenes: added.map((a) => ({ id: a.id, name: a.name, template: a.template, canvases: ['h', 'v'], layers: byId.get(a.id).layers.length })), overlays: out.overlays.filter((o) => overlays.includes(o.id)).map((o) => ({ id: o.id, rel: o.file.rel })) },
+      shared,
+      changes: [],
+      removes: [],
+      devicesCreated: 0,
+      placeholders: [...placeholders.values()],
+      warnings: [...warnings],
+      existingState: { before, after, unchanged: after === before },
+    },
+  };
+}
+
 /** Plain-text diff for a terminal. */
 export function diffText(diff, { dryRun = true } = {}) {
   const lines = [];

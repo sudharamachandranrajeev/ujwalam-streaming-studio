@@ -171,12 +171,13 @@ export const REPO_FILES = Object.freeze([
 // data/luts: the app's own .cube LUTs, base "luts" of the alpha load (D381; services/studio-ui/alpha.mjs LUTS_DIR)
 // data/looks: the realism looks (D445; services/project/looks.mjs), read by the UI server for Make realism scene
 // data/scene-templates: the "Add a scene for a scenario" templates (services/scene-builder/scenarios.mjs); missing from
-// every build up to alpha.53, so that window showed "HTTP 500: templates-unreadable".
+// every build up to alpha.53, so that window showed "HTTP 500: templates-unreadable". MV2 (D516): the scene packs in
+// data/scene-templates/packs/<id>/ (pack.json + its templates) ship too: the "Add Move scenes" button reads them.
 // Single-file setup (2026-11-19): the clip maker and face worker ship with the bundled Python, so their data ships too:
 // every data/clip/*.json, the committed game packs (data/games/<id>/*.json and the pack schemas; never local/), the
 // face-model list and the download manager's list (data/downloads).
 export const REPO_GLOB_DIRS = Object.freeze([['data/platforms', /\.json$/], ['data/outputs/presets', /\.json$/], ['data/luts', /\.cube$/], ['data/looks', /^[a-z0-9-]+\.json$/], ['data/transitions', /\.(json|webm)$/],
-  ['data/scene-templates', /^[a-z0-9-]+\.json$/], ['data/chat', /^[a-z0-9-]+\.json$/], ['data/clip', /^[a-z0-9-]+\.json$/], ['data/games', /^([a-z0-9-]+\/)?[a-z0-9-]+(\.schema)?\.json$/], ['data/models', /^[a-z0-9-]+\.json$/], ['data/downloads', /^[a-z0-9-]+\.json$/]]);
+  ['data/scene-templates', /^(packs\/[a-z0-9-]+\/)?[a-z0-9-]+\.json$/], ['data/chat', /^[a-z0-9-]+\.json$/], ['data/clip', /^[a-z0-9-]+\.json$/], ['data/games', /^([a-z0-9-]+\/)?[a-z0-9-]+(\.schema)?\.json$/], ['data/models', /^[a-z0-9-]+\.json$/], ['data/downloads', /^[a-z0-9-]+\.json$/]]);
 // Python sources of the clip maker and the face worker (run by runtime/python): .py only, no tests.
 // D492: the Blender scripts of the 3D kill snaps (run by a Blender the user has; none ships) live in services/posting/snap3d.
 export const PY_DIRS = Object.freeze(['services/clip', 'services/face', 'services/posting/snap3d']);

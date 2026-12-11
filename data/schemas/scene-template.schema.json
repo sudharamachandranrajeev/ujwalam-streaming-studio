@@ -15,8 +15,10 @@
     "slot": {
       "type": "object", "additionalProperties": false, "required": ["role", "box"],
       "properties": {
-        "role": { "enum": ["game", "camera", "chat", "alerts", "screen", "graphics"] },
+        "role": { "enum": ["game", "camera", "chat", "alerts", "screen", "graphics", "brand"], "description": "brand (MV2): the project's own wordmark layer (shown as a duplicate, its true shape inside the box)." },
         "box": { "$ref": "#/$defs/box" },
+        "park": { "enum": ["left", "right", "top", "bottom"], "description": "MV2 scene packs: the layer waits just outside the canvas on this side (the box gives its size and lane), so the Move plugin slides it in or out on a switch. A parked slot is never seen; it is left out of the V safe-zone and overlap checks." },
+        "share": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,23}$", "description": "graphics only, MV2 scene packs: the name that ties this graphics slot to the same slot in the pack's other scenes (one shared layer)." },
         "text": { "type": "string", "minLength": 1, "maxLength": 80, "description": "graphics only: the message shown on the panel (ujwalam-panel ?text=)." },
         "page": { "$ref": "#/$defs/page" }
       }
@@ -41,6 +43,7 @@
     "sceneName": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Name of the new scene (the importer adds (2), (3) ... when it exists)." },
     "order": { "type": "integer", "minimum": 1, "maximum": 99 },
     "needsScreen": { "type": "boolean", "description": "true: the card asks for a window or screen to show." },
+    "pack": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$", "description": "MV2: the scene pack this template belongs to (data/scene-templates/packs/<pack>/). Pack templates are added together by the pack's button, never as single cards." },
     "slots": {
       "type": "object", "additionalProperties": false, "required": ["h", "v"],
       "properties": { "h": { "$ref": "#/$defs/slots" }, "v": { "$ref": "#/$defs/slots" } }

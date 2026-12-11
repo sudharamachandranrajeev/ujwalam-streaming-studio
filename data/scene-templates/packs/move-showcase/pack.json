@@ -1,0 +1,11 @@
+{
+  "id": "move-showcase",
+  "version": "0.1.0",
+  "status": "unverified",
+  "label": "Move showcase",
+  "description": "Six scenes that share the same game, camera, chat, alerts and wordmark layers, so the Move plugin glides each layer to its new place when you switch.",
+  "plugin": "move",
+  "scenes": ["move-gameplay", "move-face-focus", "move-split-duo", "move-highlight", "move-lobby-grid", "move-cinematic"],
+  "shared": ["game", "camera", "chat", "alerts", "brand", "bar-top", "bar-bottom"],
+  "source": "docs/plan/2026-12-06-move-plugin-and-scenes.md MV2 (six scenes of the table; the optional BRB scene is not in the pack). Layouts are agent values (D516), unverified until used on a real stream."
+}

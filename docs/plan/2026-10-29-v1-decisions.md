@@ -5337,3 +5337,46 @@ User decisions in chat, 2026-12-08.
     layer id, so the seed is the same for the same project on every run. A seed from the share key would change every
     run, because the key holds the source's address in memory. The grain is a new pattern every frame anyway.
 - **Numbering:** D515 was free on this branch; renumber at merge if another branch took it.
+
+## D516 — Move showcase scene pack and the "Add Move scenes" button (MV2, 2026-12-11)
+- **Task (MV2 in the Move plan):** a "Move showcase" pack of six scenes on H and V (Gameplay, Face focus, Split duo,
+  Highlight, Lobby grid, Cinematic) that share the same layers, so the Move plugin glides each layer between them. Built
+  on the scenario templates (D390), not a new system. Status `unverified` until used on a real stream.
+- **Data (agent choices, logged):**
+  - A pack is a folder `data/scene-templates/packs/<id>/`: `pack.json` (schema `scene-pack.schema.json`: label,
+    scenes, shared slot names, `plugin: move`) plus one scenario template per scene with `pack: <id>`. Pack templates are
+    never listed as single cards (the scenario list reads only the top folder). The package manifest ships the folder.
+  - Shared slots: game, camera, chat, alerts, brand, and two graphics slots named by a new `share` field (`bar-top`,
+    `bar-bottom`). Every scene holds every shared slot once on H and on V (loader and test).
+  - New role `brand`: the project's own wordmark layer (a built-in scene's Wordmark, or `--bind brand=<layer>`), shown
+    as a duplicate at its own shape. No wordmark: a placeholder in the first scene that the other scenes share.
+  - New slot field `park` (left, right, top, bottom): the slot's layer waits just outside that canvas edge (gap 1 % of
+    the canvas, build rules `park.gap`), so Move slides it in or out. The bars are parked top and bottom in scenes 1 to 5
+    and slide in for Cinematic; chat slides out to the right in Highlight and Cinematic.
+  - One shape per shared layer and canvas in every scene (test: within 1 %). The host draws an item stretched to its
+    box, so a different shape would stretch the picture during and after a glide; the same shape also keeps the
+    camera's cover crop and the game's crop the same in every scene. H shapes: game 16:9, camera 4:3, chat 3:4, alerts
+    4:1, brand 4:1, bars 16:1. V: game 16:9, camera 4:3, chat 1.6:1, alerts 4:1, brand 4:1, bars 8.8:1.
+  - V: every shown box lies inside the youtube-shorts safe zone and no two shown boxes overlap (test). H: only the game
+    may sit under other layers.
+- **Sharing (how):** `planScenePack` (services/project/scene-package.mjs) adds each scene with `planScenePackage` (one
+  hash check each), then turns every shared layer of scenes 2 to 6 into a duplicate of scene 1's layer with the same
+  share name on the same canvas (a layer that already shows a project layer points at that layer; never a duplicate of
+  a duplicate), with scene 1's crop. So one source per shared layer and canvas: Move matches every item. Then one hash
+  check over the whole result: the user's scenes, layers, devices and settings are unchanged.
+- **Second click (choice asked for in the task):** no duplicate. A pack already in the project (scenes with origin
+  `scene-pack` `<pack>/<template>`) is refused with `pack-present` and the scene names; the button is off and its tip
+  says to delete those scenes to add a fresh set. Reason: a numbered second set would add six more scenes the user did
+  not ask for, and a fresh set after a delete gives the same result on purpose.
+- **Button:** "Add Move scenes" in the footer of Add scene > "From a scenario..." (where scenario scenes are added),
+  one click, no plan step (the scenes are fixed and the user's own never change), off air only. The answer says in
+  plain words what was added and, when the Move plugin is missing, to download it in Settings > Transitions for the glide
+  (the scenes are added anyway), or, when the switch is off, to switch on Settings > Scenes > "Move layers between
+  scenes". A host refusal halfway removes the scenes that click made and saves nothing.
+- **Deviations from the plan's table:** Face focus puts chat in a left column, not a bottom strip (chat keeps one
+  shape); Highlight keeps the game at its Gameplay size (no zoom: boxes stay inside the canvas); the bars are the
+  theme's panel page (`ujwalam-panel`, no corner radius), not plain black; the optional BRB scene 7 is not in the pack.
+- **Known limits:** links show sources without the user's own effects on that layer (as every scenario scene). A
+  camera pop target gets a wrapper of its own (D515), so the camera cross-fades while camera pop looks are on
+  (UNVERIFIED on a real stream).
+- **Numbering:** D516 was free on this branch; renumber at merge if another branch took it.

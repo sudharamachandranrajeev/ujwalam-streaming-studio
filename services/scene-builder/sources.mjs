@@ -141,9 +141,45 @@ function screenFor(project, bind, rules) {
   return { missing: 'no window or screen to show chosen yet' };
 }
 
-export function findSources(project, { bind = {}, rules, screen = false }) {
+// MV2 (D516) role "brand": the project's own wordmark, shown as a duplicate of its layer (never a new copy of the file).
+//     brand: { layer, name, content: { width, height, crop }, why } | { missing: reason }
+//   content is the layer's own placement (the shape it is shown at, after its own fit), so the builder keeps that shape.
+//   bind.brand: a layer id (an image or media layer, or a duplicate of one). Without it: the built-in presets' wordmark
+//   layers (origin preset/<preset>/wordmark), when they all show the same file.
+const BRAND_KEY = 'wordmark';
+const BRAND_TYPES = ['image', 'media'];
+function brandFor(project, bind) {
+  const layers = allLayers(project).map((x) => x.layer);
+  const realOf = (l) => {
+    let real = l;
+    const seen = new Set();
+    while (real?.type === 'duplicate' && !seen.has(real.id)) { seen.add(real.id); real = layers.find((x) => x.id === real.source?.layer); }
+    return real;
+  };
+  const answer = (shown, real, why) => {
+    const pl = shown.placements.h ?? shown.placements.v;
+    const c = pl?.crop;
+    // content: the shape the layer is shown at (its crop already applied); crop: that crop, carried to the duplicate
+    return { layer: real.id, name: real.name, content: { width: pl?.width || 400, height: pl?.height || 100, crop: null, sized: Boolean(pl?.width && pl?.height) },
+      crop: c ? { left: c.left ?? 0, top: c.top ?? 0, right: c.right ?? 0, bottom: c.bottom ?? 0 } : null, why };
+  };
+  if (bind.brand !== undefined) {
+    const l = layers.find((x) => x.id === bind.brand);
+    const real = l && realOf(l);
+    if (!real || !BRAND_TYPES.includes(real.type)) return { missing: `--bind brand=${bind.brand}: that layer does not show a picture or a video` };
+    return answer(l, real, `bound by the user (layer ${bind.brand})`);
+  }
+  const hits = layers.filter((l) => l.origin?.importer === 'preset' && l.origin.id.endsWith(`/${BRAND_KEY}`) && BRAND_TYPES.includes(realOf(l)?.type));
+  if (!hits.length) return { missing: 'no wordmark layer in the project (a built-in scene\'s Wordmark)' };
+  const files = new Set(hits.map((l) => JSON.stringify(realOf(l).source?.file ?? null)));
+  if (files.size > 1) return { missing: `${files.size} different wordmark files; choose one with --bind brand=<layer id>` };
+  return answer(hits[0], realOf(hits[0]), 'the Wordmark layer of a built-in scene');
+}
+
+export function findSources(project, { bind = {}, rules, screen = false, brand = false }) {
   return {
     ...(screen ? { screen: screenFor(project, bind, rules) } : {}),
+    ...(brand ? { brand: brandFor(project, bind) } : {}),
     game: captureFor(project, 'game', bind, rules),
     camera: captureFor(project, 'camera', bind, rules),
     chat: overlayFor(project, 'chat', bind, rules),

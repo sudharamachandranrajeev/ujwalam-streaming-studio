@@ -1855,6 +1855,7 @@ export function createStudioServer(opts) {
   const sceneBuilderRoutes = createSceneBuilderRoutes({
     flags, host, json, projectSync, assetsDir, tasks,
     ...(opts.sceneBuilder ?? {}), // test seams: read, build
+    moveView: () => moveLayers.view(true), // MV2 (D516): what "Add Move scenes" says about the glide (moveLayers is made below)
     afterEdit: (scene) => {
       history.clear();
       broadcast('edits', history.state());
