@@ -1354,9 +1354,13 @@ export function createStudioServer(opts) {
   // Keeps host.status.transitions equal to what flag + project want; a mismatch is set again on the next poll.
   // A stinger the host refused (file missing, module absent) is not asked for again until the project changes it; the
   // canvas cuts meanwhile (D242).
+  // MV1 review: the refusals of each canvas are kept per type (a refused Move and a refused canvas transition no longer
+  // overwrite each other, which made every poll ask for both again).
   const trRefused = {};
   const trKey = (t) => JSON.stringify([t.type, t.durationMs, t.file ?? null, t.pointMs ?? null, t.audio ?? null, t.easing ?? null,
     ...TR_OWN_KEYS.map((k) => t[k] ?? null), ...MOVE_FIELDS.map((k) => t[k] ?? null)]);
+  const refused = (hid, t) => trRefused[hid]?.[t.type] === trKey(t);
+  const refuse = (hid, t) => { (trRefused[hid] ??= {})[t.type] = trKey(t); };
   // target (optional): { <canvas id lower case>: scene id } about to be activated (scenes.activate goes through here first,
   // so the switch runs with that scene's own transition). Otherwise each canvas's active scene from host.status counts.
   async function transitionSync(hs, target = null) {
@@ -1379,13 +1383,13 @@ export function createStudioServer(opts) {
     for (const [hid, cur] of Object.entries(hs.transitions)) {
       let t = want[hid.toLowerCase()];
       if (tr1 && hid.toLowerCase() === 'v' && t?.mirror === true) t = want.h;
-      if (mv && trRefused[hid] !== trKey(mv)) t = mv;
+      if (mv && !refused(hid, mv)) t = mv;
       const sid = activeOf(hid);
       if (sid && Object.hasOwn(sceneTr, sid)) t = sceneTr[sid]; // the scene's own transition wins over the canvas's
       let p = { type: 'cut', durationMs: 0 };
       if (t?.type === 'fade' && Number.isInteger(t.durationMs)) {
         p = { type: 'fade', durationMs: Math.min(10000, Math.max(0, t.durationMs)) };
-        if (tr1 && typeof t.easing === 'string' && t.easing !== 'linear' && trRefused[hid] !== trKey({ ...p, easing: t.easing })) p.easing = t.easing;
+        if (tr1 && typeof t.easing === 'string' && t.easing !== 'linear' && !refused(hid, { ...p, easing: t.easing })) p.easing = t.easing;
       }
       else if (t?.type === 'stinger' && isPlain(t.file) && typeof t.file.base === 'string' && typeof t.file.rel === 'string' && Number.isInteger(t.pointMs)) {
         p = { type: 'stinger', durationMs: 0, file: { base: t.file.base, rel: t.file.rel }, pointMs: Math.min(10000, Math.max(0, t.pointMs)), audio: t.audio !== false };
@@ -1408,15 +1412,22 @@ export function createStudioServer(opts) {
         if (t === mv) for (const k of MOVE_FIELDS) if (t[k] !== undefined) p[k] = t[k];
       }
       const ownKind = p.type === 'stinger' || p.type === 'move' || !!trOwn(p.type) || SHADER_TRANSITIONS.includes(p.type);
-      if (ownKind && trRefused[hid] === trKey(p)) p = { type: 'cut', durationMs: 0 };
+      if (ownKind && refused(hid, p)) p = { type: 'cut', durationMs: 0 };
       const same = cur?.type === p.type && cur?.durationMs === p.durationMs && (cur?.easing ?? 'linear') === (p.easing ?? 'linear')
         && (p.type !== 'stinger' || (cur?.file === `${p.file.base}:${p.file.rel}` && cur?.pointMs === p.pointMs && (cur?.audio ?? true) === p.audio))
         && (!trOwn(p.type) || trOwn(p.type).every((k) => p[k] === undefined || trSame(cur?.[k], p[k])))
         && (p.type !== 'move' || MOVE_FIELDS.every((k) => (cur?.[k] ?? null) === (p[k] ?? null)));
+      // MV1 review: Move layers between scenes that the host runs as a fade (the plugin made no transition) counts as
+      // refused: the canvas's own transition runs instead, and Settings > Scenes says why.
+      const moveFaded = (x) => t === mv && x?.type === 'move' && x?.fallback === true;
+      if (same && moveFaded(cur)) { refuse(hid, p); moveLayers.noteFallback(cur.why); continue; }
       if (same) continue;
       // A refused stinger, D391 type or easing (older host, unknown curve or wipe) is not asked for again until the
       // project changes it; the canvas cuts meanwhile.
-      try { await host.call('transitions.set', { canvas: hid, ...p }); } catch { if (ownKind || p.easing) trRefused[hid] = trKey(p); }
+      try {
+        const r = await host.call('transitions.set', { canvas: hid, ...p });
+        if (moveFaded(r?.[hid])) { refuse(hid, p); moveLayers.noteFallback(r[hid].why); }
+      } catch { if (ownKind || p.easing) refuse(hid, p); }
     }
   }
   // Device hot-plug (D329). The host has no push channel: its device watcher bumps host.status devices.seq after each

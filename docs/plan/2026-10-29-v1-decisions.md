@@ -5323,4 +5323,17 @@ User decisions in chat, 2026-12-08.
   canvas's own transition runs. Length 1 s by default (MV0 measured value), 0.1 to 5 s offered (agent values).
   Not running: the page says why (not installed, did not load, switched off, engine not running) and the canvas's own
   transition runs. The Move settings save on their own click, also while live (D332): the next switch uses them.
+- **Review fixes (independent Opus review, 2026-12-11):**
+  - If giving camera pop targets a wrapper of their own fails, a target still on a shared wrapper gets no pop filter.
+    The host logs why. The filter would otherwise reach the other scene's item.
+  - The Move plugin can load but make no transition. Then `transitions.types` says move is not available, with
+    `why: "broken"`. A switch to Move runs a fade and reports `fallback` and `why`. The UI server treats such a faded
+    Move as refused: the canvas's own transition runs, and Settings > Scenes says why until the studio restarts.
+    The Move settings are kept only after a good read. A failed read is tried again at most every 30 s.
+  - The UI server keeps refusals per canvas and type. A refused Move and a refused canvas transition no longer
+    overwrite each other, which made every poll ask for both again.
+  - The state line on Settings > Scenes shows the applied state, never the unsaved switch.
+  - Not changed: the grain seed of a shared wrapper still comes from the wrapper's name. That name is the first item's
+    layer id, so the seed is the same for the same project on every run. A seed from the share key would change every
+    run, because the key holds the source's address in memory. The grain is a new pattern every frame anyway.
 - **Numbering:** D515 was free on this branch; renumber at merge if another branch took it.

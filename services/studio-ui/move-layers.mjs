@@ -3,7 +3,8 @@
 // Settings feature, on by default). While it is on and the host runs the Move plugin, every scene switch on both
 // canvases uses Move: a layer the two scenes share glides from its old place to its new one, the rest fades. A scene's
 // own transition (set on that scene) still wins. The plugin missing, failed or disabled: the project's transition runs
-// as before, and the page says why (transitions.types move.why).
+// as before, and the page says why (transitions.types move.why). Loaded but it makes no transition ("broken", from
+// transitions.types or from a switch the host ran as a fade, noteFallback): the same, with its own reason.
 //
 // The Move settings offered are the host's (transitions.types move.settings: each wrapped from the plugin's own
 // obs_properties, its list or its range); the length is the transition's. Stored in <dataDir>/move-layers.json:
@@ -33,6 +34,7 @@ export const MOVE_WHY = Object.freeze({
   missing: 'The Move plugin is not installed. Download it in Settings > Transitions; it loads the next time the studio starts. Until then your scene transition runs.',
   failed: 'The Move plugin is installed but did not load (it may not fit this studio version). Your scene transition runs instead.',
   disabled: 'The Move plugin is switched off (it is on the plugin block list, or the studio started without plugins). Your scene transition runs instead.',
+  broken: 'The Move plugin is installed but could not start its transition. Your scene transition runs instead. Restart the studio; if this stays, download the plugin again in Settings > Transitions.',
   'no-host': 'The studio engine is not running, so Move cannot be checked.',
 });
 
@@ -73,12 +75,15 @@ export function moveValueProblems(patch, settings) {
  * opts: { host: { call }, flags, dataDir, json, log?, now? }
  * want(): the transitions.set params every canvas switch should use ({ type: 'move', durationMs, ...fields }), or null
  * (flag off, or the host does not run Move). Reads transitions.types at most every 15 s.
+ * noteFallback(why): the host ran a Move switch as a fade (server.mjs transitionSync, which then runs the canvas's
+ * own transition); the page says why, and want() is null, until the studio restarts.
  */
 export function createMoveLayers(opts) {
   const now = opts.now ?? Date.now;
   const log = typeof opts.log === 'function' ? opts.log : () => {};
   let cache = { at: -Infinity, move: null, ok: false };
   let pending = null;
+  let faded = null; // MV1 review: why the host last ran Move as a fade ('broken' / 'missing'), or null
 
   async function types(fresh = false) {
     if (!fresh && now() - cache.at < TYPES_TTL_MS) return cache;
@@ -107,13 +112,19 @@ export function createMoveLayers(opts) {
   async function want() {
     if (!on()) return null;
     const c = await types();
-    return c.move?.available === true ? params(c.move) : null;
+    return c.move?.available === true && !faded ? params(c.move) : null;
+  }
+
+  function noteFallback(why) {
+    const w = MOVE_WHY[why] ? why : 'broken';
+    if (faded !== w) log(`move layers: the host ran Move as a fade (${w}); the scene transition runs`);
+    faded = w;
   }
 
   async function view(fresh = false) {
     const c = await types(fresh);
-    const available = c.move?.available === true;
-    const why = available ? null : !c.ok ? 'no-host' : MOVE_WHY[c.move?.why] ? c.move.why : 'missing';
+    const available = c.move?.available === true && !faded;
+    const why = available ? null : !c.ok ? 'no-host' : c.move?.available === true ? faded : MOVE_WHY[c.move?.why] ? c.move.why : 'missing';
     const p = params(c.move);
     return {
       on: on(), available, why, reason: why ? MOVE_WHY[why] : '', active: on() && available,
@@ -139,7 +150,7 @@ export function createMoveLayers(opts) {
     if (typeof opts.dataDir !== 'string' || !opts.dataDir) { opts.json(res, 409, { error: 'no-data-dir' }); return true; }
     if (!isPlain(body) || Object.keys(body).some((k) => k !== 'durationMs' && !MOVE_FIELDS.includes(k))) { opts.json(res, 400, { error: 'bad-params' }); return true; }
     const c = await types(true);
-    if (c.move?.available !== true) { opts.json(res, 409, { error: 'move-unavailable', text: MOVE_WHY[c.move?.why] ?? MOVE_WHY[c.ok ? 'missing' : 'no-host'] }); return true; }
+    if (c.move?.available !== true || faded) { opts.json(res, 409, { error: 'move-unavailable', text: MOVE_WHY[faded ?? c.move?.why] ?? MOVE_WHY[c.ok ? 'missing' : 'no-host'] }); return true; }
     const problems = moveValueProblems(body, c.move.settings);
     if (problems.length) { opts.json(res, 400, { error: 'bad-params', problems }); return true; }
     try { save(body); } catch { opts.json(res, 500, { error: 'not-saved' }); return true; }
@@ -147,5 +158,5 @@ export function createMoveLayers(opts) {
     return true;
   }
 
-  return { want, view, handle };
+  return { want, view, handle, noteFallback };
 }

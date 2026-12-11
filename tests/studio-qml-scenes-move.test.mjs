@@ -51,9 +51,11 @@ describe('QML studio Settings > Scenes, Move layers between scenes (headless pro
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
   // move: the transitions.types move entry the host gives (null: none listed)
-  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), move = { type: 'move', fields: ['durationMs'], settings: SETTINGS, available: true } } = {}) {
+  // flagOff: the switch is stored off before the window opens
+  async function probe({ actions = [], ms = Math.max(9000, 4000 + actions.length * 700), move = { type: 'move', fields: ['durationMs'], settings: SETTINGS, available: true }, flagOff = false } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-mv-')); dirs.push(dataDir);
     const flags = createFlags({ dataDir });
+    if (flagOff) flags.set('move-layers', false);
     const file = path.join(dataDir, 'p.project.json');
     saveProject(file, createProject({ name: 'T', fps: 30 }));
     const fake = createFakeHost({ outputsReady: true });
@@ -105,15 +107,21 @@ describe('QML studio Settings > Scenes, Move layers between scenes (headless pro
     assert.doesNotMatch(words, /\bD\d{2,}\b|[\\/][\w.-]+\.(json|mjs|cpp|md)\b/, 'no decision numbers or file paths in the words');
   });
 
-  test('switch off and Save: stored; the state line says the scene transition runs', async () => {
+  test('switch off and Save: stored; the state line shows the applied state, never the unsaved switch', async () => {
     const r = await probe({ actions: [...open, ...WAIT, 'settings-flag:move-layers:off', ...WAIT, 'settings-save'], ms: 11000 });
     assert.equal(done(r.p)['settings-flag:move-layers:off'], true);
     assert.equal(r.flags.isOn('move-layers'), false, 'Save stored the switch');
+    // switched off but not saved: Move still runs, and the line says Save applies the change (MV1 review)
     const o = await probe({ actions: [...open, ...WAIT, 'settings-flag:move-layers:off', ...WAIT] });
-    assert.match(node(o.p, 'moveLayersState').text, /^Off: your scene transition runs/);
+    assert.deepEqual([o.sp.on, o.sp.applied], [false, true]);
+    assert.match(node(o.p, 'moveLayersState').text, /^Running: .* Click Save to switch Move off\.$/);
+    // stored off: the line says the scene transition runs
+    const f = await probe({ flagOff: true, actions: [...open, ...WAIT, ...WAIT] });
+    assert.deepEqual([f.sp.on, f.sp.applied], [false, false]);
+    assert.match(node(f.p, 'moveLayersState').text, /^Off: your scene transition runs\. Switch it on and click Save to use Move\.$/);
   });
 
-  for (const [why, move] of [['missing', null], ['failed', { type: 'move', fields: ['durationMs'], available: false, why: 'failed' }]]) {
+  for (const [why, move] of [['missing', null], ['failed', { type: 'move', fields: ['durationMs'], available: false, why: 'failed' }], ['broken', { type: 'move', fields: ['durationMs'], available: false, why: 'broken' }]]) {
     test(`plugin ${why}: the page says why in plain words, hides the Move settings and refuses them`, async () => {
       const r = await probe({ move, actions: [...open, ...WAIT, 'settings-move-ms:1500', ...WAIT] });
       assert.deepEqual([r.sp.loaded, r.sp.available, r.sp.why], [true, false, why]);

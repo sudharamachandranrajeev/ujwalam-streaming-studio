@@ -34,7 +34,7 @@ const SETTINGS = [
 ];
 const MOVE_OK = { type: 'move', fields: ['durationMs', 'moveEasing', 'moveFunction', 'curve', 'zoom'], settings: SETTINGS, available: true };
 
-function server({ move = MOVE_OK, flagOn = true, transitions = { h: { type: 'fade', durationMs: 500 }, v: { type: 'cut', durationMs: 0 } }, active = null, refuseMove = false, dataDir = tmp() } = {}) {
+function server({ move = MOVE_OK, flagOn = true, transitions = { h: { type: 'fade', durationMs: 500 }, v: { type: 'cut', durationMs: 0 } }, active = null, refuseMove = false, refuse = [], fadeMove = false, dataDir = tmp() } = {}) {
   const tr = { H: { type: 'cut', durationMs: 0, available: true }, V: { type: 'cut', durationMs: 0, available: true } };
   const calls = [];
   let typesCalls = 0;
@@ -45,9 +45,10 @@ function server({ move = MOVE_OK, flagOn = true, transitions = { h: { type: 'fad
       if (m === 'transitions.types') { typesCalls++; return { types: [{ type: 'cut', fields: [], available: true }, { type: 'fade', fields: ['durationMs'], available: true }, ...(move ? [move] : [])] }; }
       if (m === 'transitions.set') {
         calls.push(p);
-        if (p.type === 'move' && refuseMove) throw new Error('refused');
+        if ((p.type === 'move' && refuseMove) || refuse.includes(p.type)) throw new Error('refused');
         const { canvas, ...rest } = p;
-        tr[canvas] = { ...rest, available: true };
+        // fadeMove: the plugin is loaded but made no transition; the host runs a fade and says so
+        tr[canvas] = { ...rest, ...(p.type === 'move' && fadeMove ? { fallback: true, why: 'broken' } : {}), available: true };
         return tr;
       }
       return {};
@@ -182,4 +183,55 @@ test('routes: GET gives the host\'s settings and the values; POST checks them ag
   flags.set('move-layers', false);
   assert.equal(await ml.want(), null, 'flag off: no Move');
   assert.equal(await ml.handle('GET', '/ui/api/other', null, {}), false);
+});
+
+test('MV1 review: a refused Move and a refused canvas transition are kept apart: each is asked for once, then the canvas cuts', async () => {
+  const transitions = { h: { type: 'stinger', durationMs: 0, file: { base: 'media', rel: 's.webm' }, pointMs: 300 }, v: { type: 'cut', durationMs: 0 } };
+  const s = server({ transitions, refuseMove: true, refuse: ['stinger'] });
+  await s.srv.listen();
+  try {
+    await until(() => s.calls.some((c) => c.canvas === 'H' && c.type === 'stinger'), 'the stinger asked for after the refused Move');
+    await sleep(200); // about ten polls
+    const h = s.calls.filter((c) => c.canvas === 'H');
+    assert.deepEqual(h.map((c) => c.type), ['move', 'stinger'], 'Move once, the stinger once (the host was on a cut already: nothing more to set)');
+    assert.equal(s.tr.H.type, 'cut');
+  } finally { await s.srv.close(); }
+});
+
+test('MV1 review: the host runs Move as a fade (plugin loaded, no transition made): the canvas transition runs instead; the page says why', async () => {
+  const s = server({ fadeMove: true });
+  await s.srv.listen();
+  try {
+    await until(() => s.tr.H.type === 'fade' && s.calls.some((c) => c.canvas === 'H' && c.type === 'move'), 'the project fade after the faded Move');
+    await sleep(150);
+    assert.equal(s.calls.filter((c) => c.type === 'move' && c.canvas === 'H').length, 1, 'Move asked for once');
+    assert.equal(s.tr.H.type, 'fade');
+    assert.equal(s.tr.V.type, 'cut', 'V: its own transition (a cut) too');
+  } finally { await s.srv.close(); }
+  const { createMoveLayers } = await import('../services/studio-ui/move-layers.mjs');
+  const out = [];
+  const ml = createMoveLayers({ host: { call: async () => ({ types: [MOVE_OK] }) }, flags: createFlags({ dataDir: tmp() }), dataDir: tmp(), json: (res, code, body) => out.push([code, body]) });
+  assert.ok(await ml.want());
+  ml.noteFallback('broken');
+  assert.equal(await ml.want(), null, 'no Move after the host faded it');
+  await ml.handle('GET', '/ui/api/move-layers', null, {});
+  assert.deepEqual([out[0][1].available, out[0][1].why, out[0][1].reason, out[0][1].active], [false, 'broken', MOVE_WHY.broken, false]);
+  await ml.handle('POST', '/ui/api/move-layers/settings', { durationMs: 800 }, {});
+  assert.deepEqual([out[1][0], out[1][1].text], [409, MOVE_WHY.broken]);
+});
+
+test('MV1 review: transitions.types says broken (plugin loaded, no transition made): no Move; the reason is shown', async () => {
+  const broken = { type: 'move', fields: ['durationMs'], available: false, why: 'broken' };
+  const s = server({ move: broken });
+  await s.srv.listen();
+  try {
+    await until(() => s.tr.H.type === 'fade', 'project fade');
+    await sleep(80);
+    assert.ok(!s.calls.some((c) => c.type === 'move'));
+  } finally { await s.srv.close(); }
+  const { createMoveLayers } = await import('../services/studio-ui/move-layers.mjs');
+  const out = [];
+  const ml = createMoveLayers({ host: { call: async () => ({ types: [broken] }) }, flags: createFlags({ dataDir: tmp() }), dataDir: tmp(), json: (res, code, body) => out.push([code, body]) });
+  await ml.handle('GET', '/ui/api/move-layers', null, {});
+  assert.deepEqual([out[0][1].why, out[0][1].reason], ['broken', MOVE_WHY.broken]);
 });

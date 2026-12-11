@@ -18,6 +18,8 @@ Column {
     property int gen: 0
     property var view: null          // GET ui/api/move-layers
     property string info: ""
+    // the switch as applied (the server's answer, read when the window opens), and as drawn (applies on Save)
+    readonly property bool appliedOn: !!view && view.on === true
     readonly property bool switchOn: box.flagDraft["move-layers"] === true
     readonly property bool available: !!view && view.available === true
     readonly property var settings: view && Array.isArray(view.settings) ? view.settings : []
@@ -61,8 +63,11 @@ Column {
     readonly property string stateText: {
         if (!view) return "";
         if (!available) return view.reason || "";
-        return switchOn ? "Running: when you switch scenes, the layers both scenes have glide to their new place; the rest fades."
-                        : "Off: your scene transition runs. Switch it on and click Save to use Move.";
+        // MV1 review: the state as applied, never the unsaved switch
+        const now = appliedOn ? "Running: when you switch scenes, the layers both scenes have glide to their new place; the rest fades."
+                              : "Off: your scene transition runs.";
+        if (switchOn === appliedOn) return appliedOn ? now : now + " Switch it on and click Save to use Move.";
+        return now + (switchOn ? " Click Save to switch Move on." : " Click Save to switch Move off.");
     }
 
     component Quiet: Text {
@@ -177,7 +182,7 @@ Column {
 
     // ---- probe (tests): settings-move-<field>:<value> sets one value as a click does
     function probe() {
-        return { loaded: loaded, available: available, why: view ? view.why : null, on: switchOn, state: stateText, info: info,
+        return { loaded: loaded, available: available, why: view ? view.why : null, on: switchOn, applied: appliedOn, state: stateText, info: info,
                  values: view ? view.values : null, durationMs: view ? view.durationMs : null, fields: settings.map(s => s.field) };
     }
     function probeAction(p) {
