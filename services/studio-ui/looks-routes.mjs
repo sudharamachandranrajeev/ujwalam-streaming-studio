@@ -9,7 +9,7 @@
 //        are refused, nothing saved)
 //   POST /ui/api/look-settings/choice {category, mode: "fixed"|"random", ticked: [id]} -> { ok, choice }
 //   GET  /ui/api/look-settings/preview?category=&id= / POST /ui/api/look-settings/preview {category, id}
-//        -> { state: ready|queued|rendering|after-stream|failed|none, text?, fps?, frames?: [data URLs] }
+//        -> { state: ready|queued|rendering|after-stream|engine-busy|failed|none, text?, note?, fps?, frames?: [data URLs] }
 //   POST /ui/api/look-settings/elements {op: "scan"} | {op: "category", id, category} -> { ok, note?, library }
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -34,7 +34,7 @@ export const LOOKS_ERROR_TEXT = Object.freeze({
   'no-python': 'The clip maker is missing, so elements cannot be imported. Run Ujwalam setup and choose Repair.',
 });
 
-/** opts: { dataDir, profileFile?, isOnAir: async () => bool, tasks?, python?: () => exe|null, previews?, registry?, scan? } */
+/** opts: { dataDir, profileFile?, isOnAir: async () => bool, engineBusy?: async () => bool, scanLivePollMs?, tasks?, python?: () => exe|null, previews?, registry?, scan? } */
 export function createLooksRoutes(opts) {
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   const err = (res, code, e, extra = {}) => json(res, code, { error: e, text: LOOKS_ERROR_TEXT[e] ?? LOOKS_ERROR_TEXT['bad-params'], ...extra });
@@ -44,7 +44,7 @@ export function createLooksRoutes(opts) {
   const registry = () => (reg ??= loadRegistry());
   let fxPages = null;
   const hostFxPages = () => { try { fxPages ??= new Set(Object.keys(JSON.parse(readFileSync(FX_TEST_FILE, 'utf8')).pages ?? {})); } catch { fxPages = new Set(); } return fxPages; };
-  const previews = opts.previews ?? createPreviewQueue({ dataDir: opts.dataDir, isOnAir: opts.isOnAir, tasks: opts.tasks ?? null });
+  const previews = opts.previews ?? createPreviewQueue({ dataDir: opts.dataDir, isOnAir: opts.isOnAir, engineBusy: opts.engineBusy, tasks: opts.tasks ?? null });
   const profile = () => { try { return opts.profileFile && existsSync(opts.profileFile) ? JSON.parse(readFileSync(opts.profileFile, 'utf8')) : null; } catch { return null; } };
   const scanState = { state: 'idle', note: null };
 
@@ -66,7 +66,8 @@ export function createLooksRoutes(opts) {
     if (typeof sid === 'string' && ID.test(sid) && existsSync(path.join(STINGERS, `${sid}-h.webm`))) {
       return { key: previewKey({ category, id, kind: 'file', source: `${sid}-h.webm`, params }), kind: 'file', name: item.name, source: path.join(STINGERS, `${sid}-h.webm`) };
     }
-    if (hostFxPages().has(id)) return { key: previewKey({ category, id, kind: 'host-fx', effect: id, params }), kind: 'host-fx', name: item.name, effect: id };
+    // the host draws the look as it ships (L2 passes the user's changes in), so the key holds no params and the card says so
+    if (hostFxPages().has(id)) return { key: previewKey({ category, id, kind: 'host-fx', effect: id }), kind: 'host-fx', name: item.name, effect: id, shipped: true };
     return { none: 'The preview for this look comes in a later update.' };
   }
   function previewOut(st) {
@@ -80,11 +81,13 @@ export function createLooksRoutes(opts) {
   function previewOf(category, id, ask) {
     const looks = readLooks(opts.dataDir);
     const item = category === 'imported' ? null : itemOf(registry(), cats, category, id);
-    const params = item ? resolveLook({ item, looks, guards }).params : {};
-    const j = jobOf(category, id, params);
+    const r = item ? resolveLook({ item, looks, guards }) : { params: {}, overridden: [] };
+    const j = jobOf(category, id, r.params);
     if (!j) return null;
     if (j.none) return { state: 'none', text: j.none };
-    return previewOut(ask ? previews.request(j) : previews.status(j.key));
+    const out = previewOut(ask ? previews.request(j) : previews.status(j.key));
+    if (j.shipped && r.overridden.length) out.note = 'The preview shows the look as it ships. Your changes show when it plays.';
+    return out;
   }
 
   function itemView(category, id) {
@@ -97,23 +100,31 @@ export function createLooksRoutes(opts) {
       choice: looks[category]?.choice ?? null, preview: previewOf(category, id, false) };
   }
 
+  const onAir = async () => { try { return (await opts.isOnAir()) !== false; } catch { return true; } }; // unknown = on air
+  /** One import at a time, off air only. The state is "running" before the on-air check is awaited, so two quick
+   *  clicks start one importer. While it runs, on air is asked every scanLivePollMs: a stream or recording that starts
+   *  stops the importer at once (the next import resumes from library.json). runScan also stops it when no progress
+   *  comes for a long time or the whole import runs too long. */
   async function startScan() {
     if (scanState.state === 'running') return { ok: false, error: 'busy' };
-    let live = true;
-    try { live = (await opts.isOnAir()) !== false; } catch { live = true; }
-    if (live) return { ok: false, error: 'on-air' };
-    const py = opts.python?.() ?? null;
-    if (!py && !opts.scan) return { ok: false, error: 'no-python' };
     scanState.state = 'running'; scanState.note = null;
+    const refuse = (error) => { scanState.state = 'idle'; return { ok: false, error }; };
+    if (await onAir()) return refuse('on-air');
+    const py = opts.python?.() ?? null;
+    if (!py && !opts.scan) return refuse('no-python');
     const task = opts.tasks?.start({ title: 'Importing elements', kind: 'import', total: null, stage: null });
     const folder = dropFolder(profile(), opts.dataDir);
     const run = opts.scan ?? runScan;
-    Promise.resolve(run({ dataDir: opts.dataDir, folder, python: py, onProgress: (p) => task?.update({ done: p.done, total: p.total }) }))
-      .then((r) => {
-        scanState.state = 'idle';
-        scanState.note = r.ok ? `${r.added} new, ${r.failed} could not be read.` : r.code === 'no-folder' ? 'The elements folder does not exist yet.' : 'The import stopped with an error.';
-        if (r.ok) task?.done(scanState.note); else task?.fail(scanState.note);
-      }, () => { scanState.state = 'idle'; scanState.note = 'The import stopped with an error.'; task?.fail(scanState.note); });
+    const stop = new AbortController();
+    let wentLive = false;
+    const poll = setInterval(async () => { if (!stop.signal.aborted && await onAir()) { wentLive = true; stop.abort(); } }, opts.scanLivePollMs ?? 5000);
+    const end = (note, ok) => { clearInterval(poll); scanState.state = 'idle'; scanState.note = note; if (ok) task?.done(note); else task?.fail(note); };
+    Promise.resolve(run({ dataDir: opts.dataDir, folder, python: py, signal: stop.signal, onProgress: (p) => task?.update({ done: p.done, total: p.total }) }))
+      .then((r) => end(r.ok ? `${r.added} new, ${r.failed} could not be read.`
+        : wentLive || r.code === 'stopped' ? 'The import paused for the stream. Click Import new files after it to go on.'
+          : r.code === 'timeout' ? 'The import took too long and was stopped. Click Import new files to go on.'
+            : r.code === 'no-folder' ? 'The elements folder does not exist yet.' : 'The import stopped with an error.', r.ok),
+      () => end('The import stopped with an error.', false));
     return { ok: true, note: `Importing from ${folder}` };
   }
 
@@ -134,6 +145,7 @@ export function createLooksRoutes(opts) {
       return true;
     }
     if (method === 'GET' && route === '/ui/api/look-settings/preview') {
+      if (!catOf(q('category'))) { err(res, 404, 'unknown-category'); return true; }
       const p = previewOf(q('category'), q('id'), false);
       if (!p) { err(res, 404, 'unknown-item'); return true; }
       json(res, 200, p);
@@ -145,6 +157,7 @@ export function createLooksRoutes(opts) {
       const { op, category, id } = body;
       if (!['save', 'reset'].includes(op) || typeof category !== 'string' || typeof id !== 'string') { err(res, 400, 'bad-params'); return true; }
       if (Object.keys(body).some((k) => !['op', 'category', 'id', 'params'].includes(k))) { err(res, 400, 'bad-params'); return true; }
+      if (!catOf(category)) { err(res, 404, 'unknown-category'); return true; }
       const item = itemOf(registry(), cats, category, id);
       if (!item) { err(res, 404, 'unknown-item'); return true; }
       const looks = readLooks(opts.dataDir);
@@ -169,6 +182,7 @@ export function createLooksRoutes(opts) {
     }
     if (route === '/ui/api/look-settings/preview') {
       if (typeof body.category !== 'string' || typeof body.id !== 'string') { err(res, 400, 'bad-params'); return true; }
+      if (!catOf(body.category)) { err(res, 404, 'unknown-category'); return true; }
       const p = previewOf(body.category, body.id, true);
       if (!p) { err(res, 404, 'unknown-item'); return true; }
       json(res, 200, p);

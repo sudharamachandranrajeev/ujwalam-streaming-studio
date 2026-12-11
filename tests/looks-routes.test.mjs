@@ -14,6 +14,7 @@ import { createFakeHost } from '../services/studio-ui/backends.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
 import { createTasks } from '../services/studio-ui/tasks.mjs';
 import { createPreviewQueue, defaultRenderers, previewKey } from '../services/looks/previews.mjs';
+import { runScan } from '../services/looks/elements.mjs';
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 
@@ -54,15 +55,15 @@ describe('Looks routes (D517 L0)', () => {
 
   async function env({ live = false, renderers = null, scan = null } = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-looks-r-')); dirs.push(dataDir);
-    const state = { live, calls: 0 };
+    const state = { live, calls: 0, engine: false };
     const tasks = createTasks({ dataDir: null });
     const isOnAir = async () => state.live;
-    const previews = createPreviewQueue({ dataDir, isOnAir, tasks, livePollMs: 20, stuckMs: 500,
+    const previews = createPreviewQueue({ dataDir, isOnAir, engineBusy: async () => state.engine, tasks, livePollMs: 20, stuckMs: 500, graceMs: 300,
       renderers: renderers ?? { file: async (job, tmp) => { state.calls += 1; writeFileSync(path.join(tmp, 'frame-01.png'), PNG1); }, 'host-fx': async (job, tmp) => { state.calls += 1; writeFileSync(path.join(tmp, 'frame-01.png'), PNG1); } } });
     const key = 's'.repeat(40);
     const srv = createStudioServer({ uiRoot: UI, core: { describe: () => ({ available: false }), call: async () => null, confirm: async () => null },
       host: createFakeHost({ outputsReady: true }), launchKey: key, dataDir, flags: createFlags({ dataDir }), tasks, limits: { statusPollMs: 5000 },
-      looksOnAir: isOnAir, looks: { previews, ...(scan ? { scan, python: () => 'python' } : {}) } });
+      looksOnAir: isOnAir, looks: { previews, scanLivePollMs: 20, ...(scan ? { scan, python: () => 'python' } : {}) } });
     const { port } = await srv.listen(); servers.push(srv);
     return { api: await login(port, key), dataDir, state, tasks };
   }
@@ -134,10 +135,12 @@ describe('Looks routes (D517 L0)', () => {
     assert.equal(tasks.list().filter((t) => t.kind === 'preview').length, 2);
   });
 
-  test('preview: a stuck render counts as failed', async () => {
-    const { api } = await env({ renderers: { file: () => new Promise(() => {}) } });
+  test('preview: a render that ignores the stop counts as failed and is not tried again (it may still hold the GPU)', async () => {
+    let n = 0;
+    const { api } = await env({ renderers: { file: () => { n += 1; return new Promise(() => {}); } } });
     await api.post('/ui/api/look-settings/preview', { category: 'transitions', id: 'stinger-synthwave-sweep' });
     assert.ok(await until(async () => (await api.get('/ui/api/look-settings/preview?category=transitions&id=stinger-synthwave-sweep')).json.state === 'failed', 4000));
+    assert.equal(n, 1);
   });
 
   test('elements: library listed, category confirmed, scan refused on air and run off air as one task', async () => {
@@ -172,6 +175,80 @@ describe('Looks routes (D517 L0)', () => {
     assert.equal((await api.post('/ui/api/look-settings/preview', { category: 'imported', id: 'imp-bbbbbbbbbbbb-1' })).json.text, 'Music has no picture.');
   });
 
+  test('preview: a stuck render is stopped and waited for before the retry: one render at a time, then failed', async () => {
+    let active = 0, most = 0, aborts = 0;
+    const file = async (job, tmp, { signal }) => {
+      active += 1; most = Math.max(most, active);
+      await new Promise((r) => signal.addEventListener('abort', () => { aborts += 1; setTimeout(r, 60); }, { once: true })); // the child takes a moment to end
+      active -= 1;
+    };
+    const { api } = await env({ renderers: { file } });
+    await api.post('/ui/api/look-settings/preview', { category: 'transitions', id: 'stinger-synthwave-sweep' });
+    assert.ok(await until(async () => (await api.get('/ui/api/look-settings/preview?category=transitions&id=stinger-synthwave-sweep')).json.state === 'failed', 5000));
+    assert.equal(aborts, 2, 'each stuck try is told to stop');
+    assert.equal(most, 1, 'the retry starts only after the stuck render ended');
+  });
+
+  test('preview: a game-effect preview waits while the studio engine runs (other previews go on); it says it shows the look as it ships', async () => {
+    const { api, state } = await env();
+    state.engine = true;
+    await api.post('/ui/api/look-settings/preview', { category: 'game-effects', id: 'lfx-kill-slam' });
+    const w = await until(async () => { const x = await api.get('/ui/api/look-settings/preview?category=game-effects&id=lfx-kill-slam'); return x.json.state === 'engine-busy' && x.json; });
+    assert.equal(w.text, "The preview is made when the studio's engine is free.");
+    await api.post('/ui/api/look-settings/preview', { category: 'transitions', id: 'stinger-cyan-grid' });
+    assert.ok(await until(async () => (await api.get('/ui/api/look-settings/preview?category=transitions&id=stinger-cyan-grid')).json.state === 'ready'));
+    assert.equal(state.calls, 1, 'only the file preview ran');
+    state.engine = false;
+    assert.ok(await until(async () => (await api.get('/ui/api/look-settings/preview?category=game-effects&id=lfx-kill-slam')).json.state === 'ready'));
+    await api.post('/ui/api/look-settings/item', { op: 'save', category: 'game-effects', id: 'lfx-kill-slam', params: { showMs: 2000 } });
+    const after = (await api.post('/ui/api/look-settings/preview', { category: 'game-effects', id: 'lfx-kill-slam' })).json;
+    assert.equal(after.state, 'ready', 'the shipped look is drawn: a saved change does not make a new one');
+    assert.equal(after.note, 'The preview shows the look as it ships. Your changes show when it plays.');
+    assert.equal(state.calls, 2);
+    assert.equal((await api.post('/ui/api/look-settings/preview', { category: 'nope', id: 'lfx-kill-slam' })).json.error, 'unknown-category');
+  });
+
+  test('elements: two quick imports start one importer; a stream that starts stops it; a pick survives the importer rewriting the library', async () => {
+    let ran = 0, stopped = false;
+    const scan = async ({ dataDir, signal }) => {
+      ran += 1;
+      mkdirSync(path.join(dataDir, 'looks', 'elements'), { recursive: true });
+      writeFileSync(path.join(dataDir, 'looks', 'elements', 'library.json'), JSON.stringify({ version: 1, sources: {}, items: [
+        { id: 'imp-aaaaaaaaaaaa-1', name: 'Badge', kind: 'image', file: null, suggested: 'overlays', category: null }] }));
+      await new Promise((r) => signal.addEventListener('abort', r, { once: true }));
+      stopped = true;
+      return { ok: false, code: 'stopped' };
+    };
+    const { api, state, dataDir } = await env({ scan });
+    const [a, b] = await Promise.all([api.post('/ui/api/look-settings/elements', { op: 'scan' }), api.post('/ui/api/look-settings/elements', { op: 'scan' })]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+    assert.equal([a, b].find((x) => x.status === 409).json.error, 'busy');
+    await until(async () => ran === 1);
+    assert.equal(ran, 1);
+    assert.equal((await api.post('/ui/api/look-settings/elements', { op: 'category', id: 'imp-aaaaaaaaaaaa-1', category: 'alerts' })).status, 200);
+    writeFileSync(path.join(dataDir, 'looks', 'elements', 'library.json'), JSON.stringify({ version: 1, sources: {}, items: [
+      { id: 'imp-aaaaaaaaaaaa-1', name: 'Badge', kind: 'image', file: null, suggested: 'overlays', category: null }] })); // the importer's next write
+    assert.equal((await api.get('/ui/api/look-settings')).json.library.items[0].category, 'alerts');
+    state.live = true;
+    assert.ok(await until(async () => stopped));
+    const v = await until(async () => { const x = (await api.get('/ui/api/look-settings')).json; return x.scan.state === 'idle' && x; });
+    assert.equal(v.scan.note, 'The import paused for the stream. Click Import new files after it to go on.');
+  });
+
+  test('runScan: no progress for too long, or a stop, kills the importer', async () => {
+    const { EventEmitter } = await import('node:events');
+    const fake = () => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.pid = undefined; c.kill = () => { c.killed = true; setImmediate(() => c.emit('close', null)); }; return c; };
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-looks-s-')); dirs.push(dataDir);
+    let child;
+    const t = await runScan({ dataDir, folder: dataDir, python: 'py', idleMs: 50, spawnFn: () => (child = fake()) });
+    assert.deepEqual(t, { ok: false, code: 'timeout' });
+    assert.equal(child.killed, true);
+    const stop = new AbortController();
+    stop.abort();
+    const p2 = runScan({ dataDir, folder: dataDir, python: 'py', signal: stop.signal, spawnFn: () => (child = fake()) });
+    assert.deepEqual(await p2, { ok: false, code: 'stopped' });
+    assert.equal(child.killed, true);
+  });
   test('preview key: same look and params, same key; other params, other key', () => {
     const a = previewKey({ category: 'c', id: 'i', kind: 'file', params: { a: 1, b: 2 } });
     assert.equal(a, previewKey({ category: 'c', id: 'i', kind: 'file', params: { b: 2, a: 1 } }));

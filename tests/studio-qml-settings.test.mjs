@@ -196,8 +196,8 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(lp.failed, 1);
     assert.equal(lp.folderShown, true);
     for (const n of ['looksElementsCard', 'looksScan', 'looksItems', 'looksFailed', 'lookCard:Badge', 'lookCard:Song']) assert.equal(node(p, n)?.visible, true, n);
-    const lib = JSON.parse(readFileSync(path.join(dataDir, 'looks', 'elements', 'library.json'), 'utf8'));
-    assert.equal(lib.items[0].category, 'alerts', 'the pick saved at once');
+    const picks = JSON.parse(readFileSync(path.join(dataDir, 'looks', 'elements', 'categories.json'), 'utf8'));
+    assert.equal(picks['imp-aaaaaaaaaaaa-1'], 'alerts', 'the pick saved at once (beside the library, which the importer rewrites)');
     const soon = await probe(['settings-open', 'settings-page:Reel%20looks'], 6000);
     assert.equal(soon.s.settings.page, 'Reel looks');
     assert.equal(node(soon.p, 'settingsLead:Reel looks')?.text, 'Coming in a later update.');
