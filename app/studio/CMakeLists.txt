@@ -129,6 +129,9 @@ qt_add_qml_module(ujwalam-studio
 		qml/SettingsScenes.qml
 		qml/SettingsMission.qml
 		qml/SettingsGameFx.qml
+		qml/SettingsLooks.qml
+		qml/LookControls.qml
+		qml/LookPreviewCard.qml
 		qml/SettingsConnections.qml
 		qml/OutputDialog.qml
 		qml/SettingsDialog.qml

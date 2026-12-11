@@ -42,14 +42,14 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
   const dirs = [];
   after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
   // refuse(method, url, body) → true: a server in front answers 400 bad-settings (an older server), else passes it on.
-  async function probe(actions = [], ms = 6000, env = {}, prepare = null, refuse = null) {
+  async function probe(actions = [], ms = 6000, env = {}, prepare = null, refuse = null, srvOpts = {}) {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-set-')); dirs.push(dataDir);
     if (prepare) prepare(dataDir);
     const flags = createFlags({ dataDir });
     const fake = createFakeHost({ outputsReady: true });
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const key = 's'.repeat(40);
-    const srv = createStudioServer({ uiRoot: UI, core, host: fake, launchKey: key, dataDir, flags, authority: null, limits: { statusPollMs: 50 }, log: () => {} });
+    const srv = createStudioServer({ uiRoot: UI, core, host: fake, launchKey: key, dataDir, flags, authority: null, limits: { statusPollMs: 50 }, log: () => {}, ...srvOpts });
     let { port } = await srv.listen();
     const front = refuse ? await frontOf(port, refuse) : null;
     if (front) port = front.address().port;
@@ -92,8 +92,10 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
   test('nav groups General / Live / Studio / Clips, the pages in them, Advanced last; each flag on its own page, A-Z, plain words only', async () => {
     const { p, s } = await probe(['settings-open', 'settings-section:Advanced']);
     assert.deepEqual(done(p), [['settings-open', true], ['settings-section:Advanced', true]]);
-    assert.deepEqual(s.settings.navGroups, ['GENERAL', 'LIVE', 'STUDIO', 'CLIPS'], 'headings are not pages');
-    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Show', 'Scenes', 'Camera', 'Game effects', 'Mission', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads', 'Advanced']); // Downloads: D404 download manager; Storage: D469; Show: D511; Scenes: MV1 (D515)
+    assert.deepEqual(s.settings.navGroups, ['GENERAL', 'LIVE', 'STUDIO', 'CLIPS', 'LOOKS'], 'headings are not pages');
+    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Show', 'Scenes', 'Camera', 'Game effects', 'Mission', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads',
+      'Transition looks', 'Game effect looks', 'Camera pop looks', 'Chat effect looks', 'Overlay and alert looks', 'Mission and mascot looks', 'Scene looks', 'Reel looks', 'Music', 'Imported elements', // D517 Looks
+      'Advanced']); // Downloads: D404 download manager; Storage: D469; Show: D511; Scenes: MV1 (D515)
     assert.equal(s.settings.motionChoices, 3, 'Follow Windows / Always on / Off');
     assert.equal(s.settings.motion, 'system');
     assert.equal(s.flagsInSettings, true);
@@ -173,11 +175,42 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.deepEqual(q.s.settings.shownPages, ['Mission']);
   });
 
+  test('Settings > Looks (D517 L0): a LOOKS group; pages not built yet say so with no controls; Imported elements lists the library with preview cards and a category list; a pick saves', async () => {
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const prepare = (dataDir) => {
+      const lib = path.join(dataDir, 'looks', 'elements');
+      mkdirSync(path.join(lib, 'items'), { recursive: true });
+      writeFileSync(path.join(lib, 'items', 'imp-aaaaaaaaaaaa-1.png'), PNG);
+      writeFileSync(path.join(lib, 'library.json'), JSON.stringify({ version: 1, sources: { 'x.mp3': { state: 'failed', note: 'it is not a real audio file' } }, items: [
+        { id: 'imp-aaaaaaaaaaaa-1', name: 'Badge', kind: 'image', file: 'items/imp-aaaaaaaaaaaa-1.png', width: 1, height: 1, suggested: 'overlays', category: null },
+        { id: 'imp-bbbbbbbbbbbb-1', name: 'Song', kind: 'audio', file: null, durationSec: 2, suggested: 'music', category: null }] }));
+    };
+    const srvOpts = { looksOnAir: async () => false };
+    const { p, s, dataDir } = await probe(['settings-open', 'settings-page:Imported%20elements', 'looks-category:imp-aaaaaaaaaaaa-1:alerts'], 9000, {}, prepare, null, srvOpts);
+    assert.deepEqual(done(p), [['settings-open', true], ['settings-page:Imported%20elements', true], ['looks-category:imp-aaaaaaaaaaaa-1:alerts', true]]);
+    const lp = s.settings.looksPage;
+    assert.equal(lp.loaded, true);
+    assert.deepEqual(lp.items.map((i) => [i.id, i.kind, i.suggested]), [['imp-aaaaaaaaaaaa-1', 'image', 'overlays'], ['imp-bbbbbbbbbbbb-1', 'audio', 'music']]);
+    assert.equal(lp.items[1].preview, 'none', 'music has no picture');
+    assert.ok(['queued', 'rendering', 'ready'].includes(lp.items[0].preview), lp.items[0].preview);
+    assert.equal(lp.failed, 1);
+    assert.equal(lp.folderShown, true);
+    for (const n of ['looksElementsCard', 'looksScan', 'looksItems', 'looksFailed', 'lookCard:Badge', 'lookCard:Song']) assert.equal(node(p, n)?.visible, true, n);
+    const lib = JSON.parse(readFileSync(path.join(dataDir, 'looks', 'elements', 'library.json'), 'utf8'));
+    assert.equal(lib.items[0].category, 'alerts', 'the pick saved at once');
+    const soon = await probe(['settings-open', 'settings-page:Reel%20looks'], 6000);
+    assert.equal(soon.s.settings.page, 'Reel looks');
+    assert.equal(node(soon.p, 'settingsLead:Reel looks')?.text, 'Coming in a later update.');
+    assert.equal(soon.p.tree.some((n) => n.visible && n.name.startsWith('lookControl:')), false, 'no fake controls');
+    const q = await probe(['click:settingsBtn', 'settings-search:green screen'], 6000);
+    assert.deepEqual(q.s.settings.shownPages, ['Imported elements']);
+  });
+
   test('the Settings button opens the window on Clips; the search box narrows the list and picks a shown page', async () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);
     assert.equal(s.settings.query, '');
-    assert.equal(s.settings.shownPages.length, 19, 'an empty search shows every page (19 with Camera, Game effects, Mission, Show and Scenes, D491, D493, D495, D511, D515)');
+    assert.equal(s.settings.shownPages.length, 29, 'an empty search shows every page (19 with Camera, Game effects, Mission, Show and Scenes, D491, D493, D495, D511, D515; 10 Looks pages, D517)');
     const q = await probe(['click:settingsBtn', 'settings-search:snap'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Preview']);
     assert.equal(q.s.settings.page, 'Preview', 'the page follows the search');
