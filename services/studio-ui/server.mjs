@@ -1773,7 +1773,15 @@ export function createStudioServer(opts) {
       overlays: (doc.overlays ?? []).map((o) => ({ id: o.id, name: o.name })),
       assets: listAssets(assetsDir) });
   }
-  async function structureEdit(res, body) {
+  // review MED 2: one structure edit at a time (two quick clicks, or the control page and the studio): each reads the
+  // project file, changes it and saves it, so a second one waits for the first
+  let structureChain = Promise.resolve();
+  function structureEdit(res, body) {
+    const run = structureChain.then(() => structureEditNow(res, body));
+    structureChain = run.catch(() => {});
+    return run;
+  }
+  async function structureEditNow(res, body) {
     if (!isPlain(body) || !STRUCTURE_OPS.includes(body.op)) return json(res, 400, { error: 'bad-params' });
     if (!FREE_STRUCTURE_OPS.includes(body.op) && (!flags || !flags.isOn(SCENE_EDIT_FLAG))) return json(res, 404, { error: 'scene-edit-off' });
     if ((body.op === 'scene.realism' || body.op === 'scene.look') && (!flags || !flags.isOn(REALISM_FLAG))) return json(res, 404, { error: 'realism-look-off' });
@@ -1798,6 +1806,8 @@ export function createStudioServer(opts) {
     let doc;
     try { doc = loadProject(file).project; } catch { return json(res, 409, { error: 'project-unreadable' }); }
     const { op } = body;
+    // review MED 3: the effects each game layer had before a scene look, for its undo step (and MED 2's restore)
+    const lookBefore = new Map(op === 'scene.look' ? (doc.scenes.find((x) => x.id === body.scene)?.layers ?? []).map((l) => [l.id, structuredClone(l.effects ?? [])]) : []);
     const r = op === 'scene.add' ? addScene(doc, body) : op === 'scene.remove' ? removeScene(doc, body)
       : op === 'layer.add' ? addLayer(doc, body) : op === 'layer.move' ? moveLayer(doc, body)
       : op === 'layer.duplicate' ? duplicateLayer(doc, body) : op === 'layer.rename' ? renameLayer(doc, body)
@@ -1834,8 +1844,21 @@ export function createStudioServer(opts) {
         later = made.later;
         if (made.notes.length) note = made.notes[0];
       } else if (op === 'scene.look') {
-        // a layer the host has not built (its device is off) takes the saved effects when it is built: not an error
-        for (const l of r.layers) await host.call('layers.setEffects', { scene: body.scene, layer: l.id, effects: l.effects ?? [] }).catch(() => later.push(l.id));
+        // a layer the host has not built (its device is off: "no such layer") takes the saved effects when it is built.
+        // Review MED 2: any other host refusal puts the layers already changed back to their effects before and saves
+        // nothing (no host batch call exists, so the layers go one call each).
+        const done = [];
+        for (const l of r.layers) {
+          try {
+            await host.call('layers.setEffects', { scene: body.scene, layer: l.id, effects: l.effects ?? [] });
+            done.push(l.id);
+          } catch (e) {
+            if (/no such layer/i.test(String(e?.message ?? ''))) { later.push(l.id); continue; }
+            const undone = [];
+            for (const id of done) await host.call('layers.setEffects', { scene: body.scene, layer: id, effects: lookBefore.get(id) ?? [] }).then(() => undone.push(id), () => {});
+            return json(res, 502, { error: 'look-partly-applied', restored: undone.length === done.length, detail: String(e?.message ?? e?.code ?? 'error').slice(0, 160) });
+          }
+        }
       } else if (op === 'scenes.mergeLooks') {
         if (r.look) {
           for (const l of r.look.layers) await host.call('layers.setEffects', { scene: r.look.scene, layer: l.id, effects: l.effects }).catch(() => later.push(l.id));
@@ -1862,7 +1885,11 @@ export function createStudioServer(opts) {
     let saved = true;
     try { saveProject(file, r.project); } catch { saved = false; }
     projectSync.reload(); // its cached document is older than the file now
-    history.clear();
+    if (op === 'scene.look') {
+      // review MED 3: a scene look is one undo step (every changed layer back to its effects before), also on air
+      history.record({ method: 'scene.look', label: r.look ? 'Scene look' : 'No look', scene: body.scene,
+        items: r.layers.filter((l) => !later.includes(l.id)).map((l) => ({ layer: l.id, before: { effects: lookBefore.get(l.id) ?? [] }, after: { effects: structuredClone(l.effects ?? []) } })) });
+    } else history.clear();
     broadcast('edits', history.state());
     broadcast('layers', { source: 'structure', edit: { op, scene: r.scene?.id ?? body.scene, layer: r.layer?.id ?? body.layer ?? null } });
     return json(res, 200, { ok: true, op, ...(r.scene ? { scene: { id: r.scene.id, name: r.scene.name } } : {}), ...(r.layer ? { layer: { id: r.layer.id, name: r.layer.name, type: r.layer.type } } : {}), ...(waiting ? { waiting } : {}), ...(note ? { note } : {}), ...(r.graded ? { graded: r.graded.length } : {}), ...(r.look !== undefined ? { look: op === 'scenes.mergeLooks' ? (r.look?.look ?? null) : r.look } : {}), ...(r.removed ? { removed: r.removed.length } : {}), ...(backup ? { backup: path.basename(backup) } : {}), ...(r.dropped?.length ? { dropped: r.dropped } : {}), ...(later.length ? { later: later.length } : {}), saved });
@@ -2415,11 +2442,31 @@ export function createStudioServer(opts) {
       // Not while live (D238): undo there is the inspector's job. Fresh host.status, fail closed.
       let hs = null;
       try { hs = await host.call('host.status', {}); } catch { hs = null; }
-      if (!hs || hs.live !== false) return json(res, 409, { error: hs ? 'live-locked' : 'host-unavailable', edits: history.state() });
-      await syncPreviewEdits(hs);
       const undo = route.endsWith('/undo');
+      // D517 L4 (review MED 3): a scene look step undoes and redoes on air, as the scene look itself does (D332)
+      const onAir = (undo ? history.peekUndo() : history.peekRedo())?.method === 'scene.look';
+      if (!hs || (hs.live !== false && !onAir)) return json(res, 409, { error: hs ? 'live-locked' : 'host-unavailable', edits: history.state() });
+      await syncPreviewEdits(hs);
       const e = undo ? history.peekUndo() : history.peekRedo();
       if (!e) return json(res, 409, { error: undo ? 'nothing-to-undo' : 'nothing-to-redo', edits: history.state() });
+      if (e.method === 'scene.look') {
+        const side = undo ? 'before' : 'after';
+        const set = [];
+        for (const it of e.items) {
+          try { await host.call('layers.setEffects', { scene: e.scene, layer: it.layer, effects: it[side].effects }); set.push(it); } catch (err) {
+            for (const d of set) await host.call('layers.setEffects', { scene: e.scene, layer: d.layer, effects: d[undo ? 'after' : 'before'].effects }).catch(() => {});
+            history.clear();
+            broadcast('edits', history.state());
+            return json(res, 409, { error: 'edit-gone', detail: String(err?.code ?? err?.message ?? 'error').slice(0, 80), edits: history.state() });
+          }
+        }
+        if (undo) history.commitUndo(); else history.commitRedo();
+        let saved = false;
+        if (projectSync && host.describe().kind === 'host') for (const it of e.items) saved = projectSync.record('layers.setEffects', { scene: e.scene, layer: it.layer, effects: it[side].effects }) || saved;
+        broadcast('edits', history.state());
+        broadcast('layers', { source: undo ? 'undo' : 'redo', edit: { scene: e.scene, canvas: null, layer: e.items[0]?.layer ?? null } });
+        return json(res, 200, { ok: true, method: e.method, scene: e.scene, layers: e.items.length, edits: history.state(), ...(saved ? { saved: 'pending' } : {}) });
+      }
       if (e.method === 'elements.removeCopies') {
         const applied = !elementsRoutes ? { error: 'elements unavailable' }
           : undo ? await elementsRoutes.restoreElements(e.removed) : await elementsRoutes.removeElements(e.removed.map((x) => x.element.id));

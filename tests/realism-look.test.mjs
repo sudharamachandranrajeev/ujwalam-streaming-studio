@@ -237,11 +237,13 @@ test('server: scene.realism needs flag realism-look (not scene-edit), refused wh
   saveProject(file, doc);
   const sid = doc.scenes[0].id;
   const calls = [];
-  const state = { live: false, fail: false };
+  const state = { live: false, fail: false, failLayer: null, failMsg: 'host says no', effects: new Map() };
   const host = { describe: () => ({ kind: 'host', available: true }), call: async (m, p) => {
     if (m === 'host.status') return { live: state.live };
     if (m === 'outputs.status') return {}; // the server's own status poll can land at any time under load: not a write
     if (state.fail) throw new Error('host says no');
+    if (m === 'layers.setEffects' && p.layer === state.failLayer) throw new Error(state.failMsg);
+    if (m === 'layers.setEffects') state.effects.set(p.layer, p.effects);
     calls.push([m, p.scene?.id ?? p.scene, p.layer, p.scene?.canvas]);
     return {};
   } };
@@ -274,9 +276,40 @@ test('server: scene.realism needs flag realism-look (not scene-edit), refused wh
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(calls.some((c) => c[0] === 'layers.setEffects'), 'the effects went to the host while live');
     assert.ok(disk().scenes[0].layers.some((l) => (l.effects ?? []).some((e) => e.type === 'lut')), 'saved');
+    // review MED 3: one undo step, also on air: every graded layer back to its effects before; redo puts the look back
+    const undoPost = (which) => raw(port, { method: 'POST', url: `/ui/api/edits/${which}`, body: '{}', headers: hdr });
+    let u = await undoPost('undo');
+    assert.equal(u.status, 200, JSON.stringify(u.body));
+    assert.equal(u.body.method, 'scene.look');
+    assert.deepEqual(state.effects.get('game'), [{ type: 'rounded', radius: 64 }], 'the game layer has its own effect only again');
+    assert.deepEqual(state.effects.get('game-backdrop'), [{ type: 'blur', strength: 71 }]);
+    u = await undoPost('redo');
+    assert.equal(u.status, 200, JSON.stringify(u.body));
+    assert.ok(state.effects.get('game').some((e) => e.type === 'lut'), 'redo puts the look back');
     r = await post({ op: 'scene.look', scene: sid, look: 'none' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(!disk().scenes[0].layers.some((l) => (l.effects ?? []).some((e) => e.type === 'lut')), 'taken off, never two stacked');
+    // review MED 2: a layer the host has not built takes the look later (not an error); any other refusal puts the layers
+    // already changed back and saves nothing
+    state.failLayer = 'game'; state.failMsg = 'no such layer';
+    r = await post({ op: 'scene.look', scene: sid, look: 'filmic' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.later, 1);
+    r = await post({ op: 'scene.look', scene: sid, look: 'none' });
+    assert.equal(r.status, 200);
+    const beforeFail = JSON.stringify(disk());
+    state.failMsg = 'host says no';
+    r = await post({ op: 'scene.look', scene: sid, look: 'night-neon' });
+    assert.deepEqual([r.status, r.body.error, r.body.restored], [502, 'look-partly-applied', true], JSON.stringify(r.body));
+    assert.equal(JSON.stringify(disk()), beforeFail, 'nothing saved');
+    assert.ok(![...state.effects.values()].some((fx) => (fx ?? []).some((e) => e.type === 'lut')), 'the layers changed first are back');
+    state.failLayer = null;
+    // review MED 2: two quick clicks run one after the other: both apply, the file ends with the second one, one LUT
+    const [a, b] = await Promise.all([post({ op: 'scene.look', scene: sid, look: 'filmic' }), post({ op: 'scene.look', scene: sid, look: 'night-neon' })]);
+    assert.deepEqual([a.status, b.status], [200, 200]);
+    const luts = disk().scenes[0].layers.find((l) => l.id === 'game').effects.filter((e) => e.type === 'lut');
+    assert.equal(luts.length, 1);
+    assert.match(luts[0].file.rel, /night-neon/);
     saveProject(file, doc);
     calls.length = 0;
     state.live = false;
