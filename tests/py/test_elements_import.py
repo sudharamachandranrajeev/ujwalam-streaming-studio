@@ -62,6 +62,14 @@ class Pure(unittest.TestCase):
         self.assertEqual(rgba[30, 30, 3], 255, "the graphic stays solid")
         self.assertEqual(len(ei.pieces(rgba)), 2)
 
+    def test_key_colour_is_the_measured_screen_green(self):
+        a = np.zeros((60, 80, 3), np.uint8)
+        a[...] = (25, 215, 35)  # a real screen green (pack 2 frames), not 0x00FF00
+        a[20:40, 20:60] = (200, 30, 30)
+        self.assertEqual(ei.key_colour(a), "0x19D723")
+        self.assertIn("chromakey=0x19D723:0.17:0.03,despill=type=green", ei.key_filter(ei.key_colour(a)))
+        self.assertEqual(ei.key_colour(np.full((10, 10, 3), 128, np.uint8)), "0x00FF00", "no screen green: the old default")
+
     def test_not_green(self):
         a = np.full((50, 50, 3), 128, np.uint8)
         self.assertFalse(ei.on_green(a))
@@ -119,6 +127,16 @@ class Import(unittest.TestCase):
         r2 = ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
         self.assertEqual((r2["added"], r2["failed"]), (0, 0))
         self.assertEqual(len(ei.read_library(self.out)["items"]), len(lib["items"]))
+        # a video keyed with the old values (key 1) is keyed again once, under the same id; the rest stays skipped
+        old = ei.read_library(self.out)
+        old["sources"]["swoosh.mp4"].pop("key")
+        ei.write_library(self.out, old)
+        r3 = ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        self.assertEqual((r3["added"], r3["failed"]), (1, 0))
+        lib3 = ei.read_library(self.out)
+        self.assertEqual(lib3["sources"]["swoosh.mp4"]["key"], ei.KEY_VERSION)
+        self.assertEqual([x["id"] for x in lib3["items"] if x["source"] == "swoosh.mp4"], [vid["id"]])
+        self.assertEqual(ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)["added"], 0)
 
     def test_hostile_files_refused_before_ffmpeg(self):
         """Security review 2026-12-11: a text playlist named .mp4 (HLS), a concat list and a link out of the folder are

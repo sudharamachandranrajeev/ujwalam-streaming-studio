@@ -161,6 +161,29 @@ def on_green(rgb):
     return bool(green_mask(border[None, ...]).mean() > 0.6)
 
 
+# Video key (elements pack 2, measured 2026-12-11 on 34 green-screen clips): the screens are not pure 0x00FF00 but
+# about (15-60, 180-237, 25-52), so the key colour is the median screen green of the first frame's border. With it,
+# similarity 0.17 / blend 0.03 left <= 2.3 % of the screen visible and <= 3 % holes in the graphic on every checked
+# frame (pure green at 0.16 / 0.08 left 17-100 % of the screen as grey). Evidence: docs/evidence/2026-12-11-elements-pack-2.md
+KEY_SIMILARITY = 0.17
+KEY_BLEND = 0.03
+KEY_VERSION = 2  # 1: pure green 0.16/0.08 (before 2026-12-11)
+
+
+def key_colour(rgb):
+    """The screen green as ffmpeg hex (0xRRGGBB): the median of the border pixels that are screen green."""
+    border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+    g = green_mask(border[None, ...])[0]
+    if not g.any():
+        return "0x00FF00"
+    r, gg, b = (int(v) for v in np.median(border[g], axis=0))
+    return f"0x{r:02X}{gg:02X}{b:02X}"
+
+
+def key_filter(colour):
+    return f"chromakey={colour}:{KEY_SIMILARITY}:{KEY_BLEND},despill=type=green,"
+
+
 def key_green(rgb):
     """RGBA with the green screen removed: alpha from how far a pixel is from green, green spill pulled down."""
     f = rgb.astype(np.float32)
@@ -288,10 +311,13 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
     with tempfile.TemporaryDirectory() as tmp:
         fr = first_frame(ffmpeg, src, info, tmp)
         green = False
+        colour = None
         if fr:
             with Image.open(fr) as im0:
-                green = on_green(np.array(im0.convert("RGB")))
-    vf = SIDE_CAP + "," + ("chromakey=0x00FF00:0.16:0.08,despill=type=green," if green else "") + "format=yuva420p"
+                rgb = np.array(im0.convert("RGB"))
+                green = on_green(rgb)
+                colour = key_colour(rgb) if green else None
+    vf = SIDE_CAP + "," + (key_filter(colour) if green else "") + "format=yuva420p"
     name = f"{stem}.webm"
     tmp_out = os.path.join(out_dir, name + ".part.webm")
     argv = [ffmpeg, "-v", "error", "-y", *input_args(src, info), "-i", src, "-map", "0:v:0", *(["-map", "0:a:0?"] if info.get("audio") else []),
@@ -353,7 +379,8 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
         try:
             st = os.stat(src, follow_symlinks=False)
             known = lib["sources"].get(rel)
-            if known and known.get("size") == st.st_size and known.get("mtime") == int(st.st_mtime):
+            if known and known.get("size") == st.st_size and known.get("mtime") == int(st.st_mtime) \
+                    and (kind != "video" or known.get("state") != "done" or known.get("key", 1) >= KEY_VERSION):  # videos keyed with the old values are keyed again
                 skipped += 1
                 emit(type="progress", stage="scan", done=i, total=len(files))
                 continue
@@ -369,7 +396,7 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
         except OSError:
             failed += 1
             continue
-        if any(s.get("hash") == h for s in lib["sources"].values()):  # the same file again (copied or renamed): done once
+        if any(k != rel and s.get("hash") == h for k, s in lib["sources"].items()):  # the same file again (copied or renamed): done once
             lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "same-as-other"}
             skipped += 1
             emit(type="progress", stage="scan", done=i, total=len(files))
@@ -400,7 +427,7 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
             if not items:
                 raise Refused("no graphic was found in the picture")
             lib["items"] = [x for x in lib["items"] if x.get("sourceHash") != h] + items
-            lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "done", "items": len(items)}
+            lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "done", "items": len(items), "key": KEY_VERSION}
             added += len(items)
         except Exception as e:  # noqa: BLE001 - one bad file never stops the others; it is not tried again until it changes
             note = str(e)[:160] if isinstance(e, Refused) else "the file could not be read"
