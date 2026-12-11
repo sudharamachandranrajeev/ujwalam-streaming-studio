@@ -117,6 +117,9 @@
     var scale = typeof e.scale === 'number' && e.scale >= 0.25 && e.scale <= 4 ? e.scale : 1;
     var out = { id: e.id, kind: e.kind, anchor: ANCHOR[e.anchor] ? e.anchor : 'tl', x: x, y: y, scale: scale, style: cleanStyle(e.style), items: [], text: '' };
     sched(e, out);
+    // D517 L3: an imported graphic chosen for the element type (Settings > Overlay and alert looks); the element's live
+    // words are drawn under or beside it as text. Element pictures folder only.
+    if (e.kind !== 'image-badge' && typeof e.graphic === 'string' && IMG_SRC.test(e.graphic)) { out.graphic = e.graphic; out.graphicPlace = e.graphicPlace === 'beside' ? 'beside' : 'under'; }
     if (e.kind === 'text-label') {
       out.text = str(e.text, TEXT_MAX);
       if (!out.text) return null;
@@ -236,7 +239,7 @@
   // Everything that changes the element's shape (not its counts): a change rebuilds it.
   function shapeKey(el) {
     return JSON.stringify([el.kind, el.anchor, el.x, el.y, el.scale, el.style, el.text, el.missing, el.noteText, el.subtext, el.bellText, el.icons, el.platform,
-      el.arrow, el.sparkles, el.src, el.heightPx, el.goal, el.bar, el.segments, el.mode, el.speed, el.title, el.artist, el.subtitle, el.disc, el.frame, el.widthPx, el.heightPx, el.thicknessPx,
+      el.arrow, el.sparkles, el.src, el.heightPx, el.goal, el.bar, el.segments, el.mode, el.speed, el.title, el.artist, el.subtitle, el.disc, el.frame, el.widthPx, el.heightPx, el.thicknessPx, el.graphic, el.graphicPlace,
       el.kind === 'timer' ? null : el.label,
       el.items.map(function (it) { return [it.platform, it.label, it.noun, it.handle, it.text, it.user, it.verb, it.detail]; })]);
   }
@@ -314,9 +317,19 @@
     var node = doc.createElement('div');
     node.setAttribute('data-id', el.id);
     applyStyle(node, el);
+    var gimg = null;
+    if (el.graphic) {
+      node.classList.add('has-graphic', 'graphic-' + el.graphicPlace);
+      gimg = doc.createElement('img');
+      gimg.className = 'graphic';
+      gimg.setAttribute('alt', '');
+      gimg.setAttribute('src', el.graphic);
+    }
     var box = doc.createElement('div');
     box.className = 'box';
     node.appendChild(box);
+    // the graphic sits inside the box: the same entrance and exit motion as the words, no shift when it appears
+    if (gimg) box.appendChild(gimg);
     if (el.kind === 'text-label') {
       if (el.platform) node.classList.add('pf-' + el.platform);
       var t = doc.createElement('span');

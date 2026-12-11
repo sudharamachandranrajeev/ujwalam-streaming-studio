@@ -14,6 +14,7 @@
 //   kind "host-livefx" (L2): a live game effect with the user's values and look: the page ujwalam-live-fx plays the cues
 //                   in a loop (host-render.mjs renderLiveFxOnHost); kind "host-campop" (L2): one camera pop with the user's
 //                   values on a test camera (renderCamPopOnHost). Both start a host of their own: the same rules as host-fx.
+//   kind "host-page" (L3): an overlay page that loops itself from its query (renderPageOnHost): the same rules.
 // Never on air: before each job isOnAir() is asked (fail closed: unknown = on air); while on air the job waits and the
 // card says the preview is made after the stream. Self-healing: a failed or stuck job (no result within stuckMs) is
 // stopped (its renderer gets an AbortSignal and kills its child; the queue waits for it to end, so only one heavy job
@@ -140,10 +141,21 @@ export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', rend
       try { await frames(r.file, tmp, { startSec: Math.max(0, r.fired - 0.2), durationSec: Math.min(3, r.durationMs / 1000 + 0.4) }, signal); }
       finally { try { rmSync(outDir, { recursive: true, force: true }); } catch { /* removed with the job's folder */ } }
     },
+    // D517 L3: an overlay page that loops itself from its query (job.rel, job.query, job.loopMs): chat storms and charge,
+    // the alert box, the chat spotlight
+    'host-page': async (job, tmp, { signal = null } = {}) => {
+      const fx = await import('./host-render.mjs');
+      const settings = fx.loadSettings();
+      const guards = JSON.parse(readFileSync(fx.GUARDS_FILE, 'utf8'));
+      const outDir = path.join(tmp, 'host');
+      const r = await (renderers?.page ?? fx.renderPageOnHost)({ rel: job.rel, query: job.query, loopMs: job.loopMs, canvas: 'h', settings, guards, signal, outDir });
+      try { await frames(r.file, tmp, { startSec: r.fired, durationSec: Math.min(3, r.durationMs / 1000) }, signal); }
+      finally { try { rmSync(outDir, { recursive: true, force: true }); } catch { /* removed with the job's folder */ } }
+    },
   };
 }
 /** Renderers that start a host of their own (and so wait while the studio's engine runs). */
-export const ENGINE_RENDERERS = Object.freeze(['host-fx', 'host-livefx', 'host-campop']);
+export const ENGINE_RENDERERS = Object.freeze(['host-fx', 'host-livefx', 'host-campop', 'host-page']);
 
 /** opts: { dataDir, isOnAir: async () => bool, engineBusy: async () => bool (a host-fx job waits while true; unknown =
  *  busy), tasks (createTasks), renderers, stuckMs, livePollMs, sleep } */

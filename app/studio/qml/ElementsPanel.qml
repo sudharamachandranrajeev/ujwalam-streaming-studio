@@ -16,6 +16,8 @@ UPanel {
     visible: store.flags["elements"] === true
     implicitHeight: visible ? body.implicitHeight + 56 : 0
 
+    // D517 L3: "Customise look" opens Settings > Overlay and alert looks
+    signal looksWanted()
     property var catalogue: []
     property var elements: []
     property var handles: []
@@ -734,6 +736,7 @@ UPanel {
             spacing: Theme.sp.s
             UButton { objectName: "elementsPreviewH"; text: "Preview H"; enabled: panel.previewUrls !== null; onClicked: panel.openPreview("H") }
             UButton { objectName: "elementsPreviewV"; text: "Preview V"; enabled: panel.previewUrls !== null; onClicked: panel.openPreview("V") }
+            UButton { objectName: "elementsLooksLink"; text: "Customise look"; onClicked: panel.looksWanted() } // D517 L3: styles, graphics, alerts
         }
 
         // ---- on the canvases ----

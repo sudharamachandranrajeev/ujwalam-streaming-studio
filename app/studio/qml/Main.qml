@@ -347,7 +347,7 @@ ApplicationWindow {
             OutputsPanel { id: outputsPanel; store: studioStore; width: parent.width; height: implicitHeight }
             TransitionsPanel { id: transitionsPanel; store: studioStore; width: parent.width; height: implicitHeight }
             BotsPanel { id: botsPanel; store: studioStore; width: parent.width; height: implicitHeight }
-            ElementsPanel { id: elementsPanel; store: studioStore; width: parent.width; height: implicitHeight }
+            ElementsPanel { id: elementsPanel; store: studioStore; width: parent.width; height: implicitHeight; onLooksWanted: settingsDlg.openAt("Overlay and alert looks") }
         }
     }
 

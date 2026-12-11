@@ -1,0 +1,39 @@
+{
+  "$comment": "Settings > Overlay and alert looks (D517 L3, services/looks/overlays.mjs). Element looks come from the element functions' own schemas (registry/functions/element-*.json and registry/schema/element-style.schema.json: no colours there, colourMode picks theme tokens). styleKeys: the style settings offered per element (timing kept under the overlay rules: entrance under 600 ms, exit under 400 ms, no flashing loops). graphicKinds: the element kinds that can show an imported graphic (picked on the page from the imported elements library, Overlay elements or Alerts category); the element's own words (a viewer name too) stay as live text under or beside the graphic, text baked into the picture stays as it is. alerts: the viewer alert page (legacy/overlays/alert-box) reads its options from the page address when it loads; it draws text cards only, so it takes no graphic.",
+  "version": 1,
+  "styleKeys": ["colourMode", "font", "weight", "italic", "upper", "sizePx", "outlinePx", "glowPx", "shape", "background", "radiusPx", "padX", "padY", "enter", "enterMs", "exit", "exitMs", "loop", "loopMs"],
+  "typeNames": {
+    "element-counter-row": "Follower and sub counts",
+    "element-cta-pill": "Call to action",
+    "element-event-list": "Recent viewer events",
+    "element-goal-bar": "Goal bars",
+    "element-image-badge": "Badges and pictures",
+    "element-lower-third": "Start, BRB and end cards, lower thirds",
+    "element-now-playing": "Now playing",
+    "element-social-bar": "Social handles",
+    "element-sticker": "Stickers",
+    "element-text-label": "Labels and latest viewer",
+    "element-ticker": "Ticker",
+    "element-timer": "Timers",
+    "element-webcam-frame": "Camera frames"
+  },
+  "graphicKinds": ["text-label", "lower-third", "sticker", "event-list", "cta-pill", "image-badge"],
+  "graphicCategories": ["overlays", "alerts"],
+  "alerts": {
+    "page": "alert-box",
+    "preset": "alert-box",
+    "name": "Viewer alerts",
+    "help": "Cards for follows, subs, gifts, raids, members and tips.",
+    "schema": {
+      "hold": { "type": "integer", "title": "Time each card stays (ms)", "minimum": 3000, "maximum": 12000, "query": "hold" },
+      "max": { "type": "integer", "title": "Cards on screen at once", "minimum": 1, "maximum": 3, "query": "max" },
+      "follow": { "type": "boolean", "title": "Show follows", "types": "follow" },
+      "sub": { "type": "boolean", "title": "Show subs", "types": "sub" },
+      "gift": { "type": "boolean", "title": "Show gifted subs", "types": "gift" },
+      "raid": { "type": "boolean", "title": "Show raids", "types": "raid" },
+      "member": { "type": "boolean", "title": "Show members", "types": "member" },
+      "donation": { "type": "boolean", "title": "Show tips", "types": "donation" }
+    },
+    "defaults": { "hold": 7000, "max": 3, "follow": true, "sub": true, "gift": true, "raid": true, "member": true, "donation": true }
+  }
+}

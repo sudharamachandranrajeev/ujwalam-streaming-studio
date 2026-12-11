@@ -1,0 +1,57 @@
+{
+  "$comment": "Settings > Chat effect looks (D517 L3, services/looks/chat.mjs). Chat Storm and Chat Charge are pages that read their options from the page address once, when the page loads (legacy/overlays/chat-storm, chat-charge: the URL options at the top of each page). Their registry functions have no schema yet, so the controls live here. Flash rule: every control that changes brightness or how often a strike can play may only go calmer than the shipped value (flash 0.22, opacity 0.95 and rim 0.35 for the storm, measured under the 3 flashes a second limit with the storm guard of data/effects/guards.json; opacity 0.7 for the charge). The strike length is not a control: the effect guard books the region for the shipped length. query: the page option each control writes; bool: written as 1 or 0. The other ranges are agent values, UNVERIFIED on a real stream.",
+  "version": 1,
+  "storm": {
+    "page": "chat-storm",
+    "all": {
+      "preset": "chat-storm-pool",
+      "name": "Every chat storm",
+      "help": "Settings every storm shares.",
+      "schema": {
+        "flash": { "type": "number", "title": "Red flash over the screen", "minimum": 0, "maximum": 0.22, "query": "flash" },
+        "opacity": { "type": "number", "title": "Strength", "minimum": 0.3, "maximum": 0.95, "query": "opacity" },
+        "rim": { "type": "number", "title": "Dark edge", "minimum": 0, "maximum": 0.35, "query": "rim" },
+        "width": { "type": "number", "title": "Bolt thickness", "minimum": 2, "maximum": 6, "query": "width" },
+        "cooldown": { "type": "integer", "title": "Rest after a storm (ms)", "minimum": 250, "maximum": 5000, "query": "cooldown" },
+        "skipCommands": { "type": "boolean", "title": "Skip chat commands (messages starting with !)", "query": "skipCommands" }
+      },
+      "defaults": { "flash": 0.22, "opacity": 0.95, "rim": 0.35, "width": 6, "cooldown": 250, "skipCommands": false }
+    },
+    "kinds": [
+      { "preset": "chat-storm-red-lightning", "color": "red", "help": "Red lightning bolts.", "schema": {}, "defaults": {} },
+      { "preset": "chat-storm-blue-lightning", "color": "blue", "help": "Blue lightning bolts.", "schema": {}, "defaults": {} },
+      { "preset": "chat-storm-vampire-bloodlust", "color": "bloodlust", "help": "Blood drips from the top.",
+        "schema": { "drips": { "type": "integer", "title": "Drips", "minimum": 4, "maximum": 14, "query": "drips" } }, "defaults": { "drips": 11 } },
+      { "preset": "chat-storm-werewolf-claw", "color": "claw", "help": "A claw slash across the screen.",
+        "schema": { "claws": { "type": "integer", "title": "Claws per slash", "minimum": 3, "maximum": 5, "query": "claws" } }, "defaults": { "claws": 4 } },
+      { "preset": "chat-storm-ghost-possession", "color": "ghost", "help": "A cold ghost wash.",
+        "schema": { "face": { "type": "boolean", "title": "Show the ghost face", "query": "face" } }, "defaults": { "face": true } },
+      { "preset": "chat-storm-kaiju-roar", "color": "roar", "help": "A kaiju roar beam.",
+        "schema": { "shake": { "type": "boolean", "title": "Shake the drawing", "query": "shake" } }, "defaults": { "shake": true } },
+      { "preset": "chat-storm-zombie-horde", "color": "horde", "help": "A zombie horde walks across.",
+        "schema": { "zombies": { "type": "integer", "title": "Zombies (0 = fit the screen)", "minimum": 0, "maximum": 45, "query": "zombies" } }, "defaults": { "zombies": 0 } },
+      { "preset": "chat-storm-sparkling-party", "color": "party", "help": "Confetti and sparkles.",
+        "schema": { "confetti": { "type": "integer", "title": "Confetti pieces", "minimum": 40, "maximum": 200, "query": "confetti" } }, "defaults": { "confetti": 200 } }
+    ]
+  },
+  "charge": {
+    "page": "chat-charge",
+    "preset": "chat-charge",
+    "name": "Chat Charge",
+    "help": "A short electric charge along the screen edge on a chat message.",
+    "schema": {
+      "color": { "enum": ["auto", "red", "blue"], "title": "Colour", "labels": ["Red or blue, by message", "Always red", "Always blue"], "query": "color" },
+      "opacity": { "type": "number", "title": "Strength", "minimum": 0.3, "maximum": 0.7, "query": "opacity" },
+      "width": { "type": "number", "title": "Arc thickness", "minimum": 1, "maximum": 2.5, "query": "width" },
+      "cooldown": { "type": "integer", "title": "Rest after a charge (ms)", "minimum": 900, "maximum": 5000, "query": "cooldown" },
+      "skipCommands": { "type": "boolean", "title": "Skip chat commands (messages starting with !)", "query": "skipCommands" }
+    },
+    "defaults": { "color": "auto", "opacity": 0.7, "width": 2.5, "cooldown": 900, "skipCommands": false },
+    "variants": [
+      { "id": "charge-edge", "variant": "edge", "name": "Along an edge" },
+      { "id": "charge-corner", "variant": "corner", "name": "From a corner" },
+      { "id": "charge-crackle", "variant": "crackle", "name": "Crackle" },
+      { "id": "charge-surge", "variant": "surge", "name": "Surge" }
+    ]
+  }
+}

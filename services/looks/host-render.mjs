@@ -103,14 +103,22 @@ export function liveFxPreviewQuery(cues, canvas = 'h', everyMs = 3000) {
 /** Render live game effect cues on the host: the page ujwalam-live-fx plays them in a loop (query preview), the host
  *  records lead + two loops. Returns { file, fired (s: where a whole loop starts), durationMs (one loop) }. */
 export async function renderLiveFxOnHost({ cues, canvas = 'h', everyMs = 3000, settings, guards, outDir, log = () => {}, signal = null, effectName = 'lfx-preview' }) {
-  if (typeof outDir !== 'string') throw new Error('renderLiveFxOnHost: outDir is required');
+  return renderPageOnHost({ rel: LIVEFX_PAGE, query: liveFxPreviewQuery(cues, canvas, everyMs), canvas, loopMs: everyMs, settings, guards, outDir, log, signal, name: effectName });
+}
+
+/** D517 L3: any overlay page that plays itself in a loop from its query (a chat storm with test=1, the alert box with
+ *  demo=1, the chat spotlight with preview=): the host loads it on one canvas, records lead + two loops. rel: the page
+ *  under the overlay root. Returns { file, fired, durationMs (one loop) }. */
+export async function renderPageOnHost({ rel, query = '', canvas = 'h', loopMs = 3000, settings, guards, outDir, log = () => {}, signal = null, name = 'page-preview' }) {
+  if (typeof outDir !== 'string') throw new Error('renderPageOnHost: outDir is required');
+  if (typeof rel !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}\/index\.html$/.test(rel)) throw new Error('renderPageOnHost: bad page');
   const { launchHost, stopHost } = await import('../../app/host/lib/launch.mjs');
   const { loadIntoHost } = await import('../../app/host/lib/project.mjs');
   const { HOST_DIR } = await import('../../app/host/lib/config.mjs');
   mkdirSync(outDir, { recursive: true });
   const r = settings.render;
-  const page = { rel: LIVEFX_PAGE, query: liveFxPreviewQuery(cues, canvas, everyMs) };
-  const h = await launchHost({ dataDir: mkdtempSync(path.join(outDir, `livefx-${canvas}-`)), overlay: true, env: { UJWALAM_HEADLESS: '1' },
+  const page = { rel, query };
+  const h = await launchHost({ dataDir: mkdtempSync(path.join(outDir, `page-${canvas}-`)), overlay: true, env: { UJWALAM_HEADLESS: '1' },
     project: path.join(HOST_DIR, 'projects', 'test-card.project.json') });
   const c = h.client;
   const onAbort = () => { try { h.child.kill(); } catch { /* gone */ } };
@@ -120,23 +128,22 @@ export async function renderLiveFxOnHost({ cues, canvas = 'h', everyMs = 3000, s
     for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(100); }
   };
   try {
-    const built = await loadIntoHost(c, fxProject({ effect: effectName, canvas, page, settings, guards }));
+    const built = await loadIntoHost(c, fxProject({ effect: name, canvas, page, settings, guards }));
     if (!built?.built?.overlayLayers) throw new Error('the host did not build the overlay layer');
     await sleep(r.settleMs);
     const rung = { id: 'r', canvas: canvas.toUpperCase(), codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: r.rung[canvas].w, h: r.rung[canvas].h, fps: r.fps, bitrate: 2500, gopSec: 1 };
-    await c.call('outputs.configure', { rungs: [rung], audio: { bitrate: 128, sampleRate: 48000 }, sinks: [{ id: 'rec', rung: 'r', platform: 'local', proto: 'file', priority: 1, target: { transport: 'file', name: `lfx-preview-${canvas}.mkv` } }] });
+    await c.call('outputs.configure', { rungs: [rung], audio: { bitrate: 128, sampleRate: 48000 }, sinks: [{ id: 'rec', rung: 'r', platform: 'local', proto: 'file', priority: 1, target: { transport: 'file', name: `${name}-${canvas}.mkv` } }] });
     await c.call('record.start', {});
     await waitFor(async () => (await c.call('outputs.status')).sinks[0].state === 'live', 5000, 'recording live');
-    await sleep(r.leadMs + 2 * everyMs);
+    await sleep(r.leadMs + 2 * loopMs);
     await c.call('record.stop', {});
     const st = await waitFor(async () => { const s = await c.call('outputs.status'); return s.sinks[0].state === 'stopped' && s; }, 8000, 'recording stopped');
-    return { file: st.sinks[0].path, fired: r.leadMs / 1000, durationMs: everyMs };
+    return { file: st.sinks[0].path, fired: r.leadMs / 1000, durationMs: loopMs };
   } finally {
     const s = await stopHost(h);
     log(`# host: stopped (exit ${s.code ?? 'killed'})`);
   }
 }
-
 // The camera pop scene and render (moved from tools/fx-test.mjs, D517 L2). fx: a pop name or <name>-extend.
 const BIG_POPS = ['spotlight', 'takeover', 'freeze'];
 const CAM_RECT = { h: { x: 20, y: 609, width: 394, height: 374 }, v: { x: 431, y: 21, width: 521, height: 445 } };

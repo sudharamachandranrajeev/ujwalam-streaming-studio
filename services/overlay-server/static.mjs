@@ -29,6 +29,7 @@
 // A directory is never listed: "/overlays/name/" serves its index.html, any other directory is 404.
 // No CORS headers (a page on another origin cannot read these files in a script).
 
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -226,6 +227,27 @@ export function createStaticServer(opts) {
       try { body = JSON.stringify(jsonFn()); } catch { body = '{}'; } // a failed read reads as "all off"
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
       return res.end(req.method === 'HEAD' ? undefined : body);
+    }
+    // D517 L3: a page that reads its options from its address (chat-storm, chat-charge, alert-box) gets the user's looks
+    // (Settings > Chat effect looks, Overlay and alert looks) by one redirect to the same page with those options set and
+    // lk=<their hash>, so a page that already has them is served at once. Values are the routes' checked controls only.
+    const lookRe = parts.length >= 2 && parts[0] === 'overlays' && !/^ujwalam-/.test(parts[1]) && (parts.length === 2 ? decoded.endsWith('/') : parts.length === 3 && parts[2] === 'index.html');
+    if (lookRe && typeof opts.lookQuery === 'function' && req.method === 'GET') {
+      let want = {};
+      try { want = opts.lookQuery(parts[1]) ?? {}; } catch { want = {}; }
+      const keys = Object.keys(want).filter((k) => /^[A-Za-z]{1,24}$/.test(k) && typeof want[k] === 'string' && want[k].length <= 200);
+      if (keys.length) {
+        const sig = createHash('sha256').update(JSON.stringify(keys.sort().map((k) => [k, want[k]]))).digest('hex').slice(0, 10);
+        const q = new URLSearchParams(String(req.url).includes('?') ? String(req.url).slice(String(req.url).indexOf('?') + 1).split('#', 1)[0] : '');
+        // every wanted option is checked against the address itself (lk alone proves nothing): one the address brings with
+        // another value (flash=1, cooldown=0) is replaced by the held value; after one redirect they all match, so no loop
+        if (q.get('lk') !== sig || keys.some((k) => q.getAll(k).length !== 1 || q.get(k) !== want[k])) {
+          for (const k of keys) q.set(k, want[k]); // set() also drops a repeated option
+          q.set('lk', sig);
+          res.writeHead(302, { Location: `${rawPath}?${q.toString()}`, 'Cache-Control': 'no-store', 'Content-Length': 0 });
+          return res.end();
+        }
+      }
     }
     const s = scopeOf(parts);
     if (!s) return send(res, 404);

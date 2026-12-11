@@ -285,6 +285,52 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Camera pop looks', 'Customise look opens the page');
   });
 
+  test('Settings > Chat effect looks (D517 L3): spotlight styles, storms and the charge as cards; a change saves at once; a long exit is refused; Always this one; Random charge parts; Chat links here', async () => {
+    const acts = ['settings-open', 'settings-page:Chat%20effect%20looks', 'settings-chatlook-edit:cs-neural-shard', 'settings-chatlook-set:holdMs:4000',
+      'settings-chatlook-set:exitMs:450', 'settings-chatlook-use:spotlight:cs-esports-vector', 'settings-chatlook-mode:charge:random',
+      'settings-chatlook-tick:charge:charge-edge:on', 'settings-chatlook-edit:chat-storm-pool', 'settings-chatlook-show:chat-storm-red-lightning'];
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Chat effect looks');
+    const c = s.settings.chatLooks;
+    assert.equal(c.loaded, true);
+    assert.equal(c.spotlight.length, 6);
+    assert.equal(c.storms.length, 9);
+    assert.deepEqual(c.charge, ['chat-charge']);
+    assert.ok(c.spotlight.every((e) => e.preview === 'none'), 'previews only on a click: nothing asked on page open');
+    assert.equal(c.modes.spotlight, 'fixed');
+    assert.deepEqual(saved.looks['chat-effects']['choice-spotlight'], { mode: 'fixed', ticked: ['cs-esports-vector'] });
+    assert.deepEqual(saved.looks['chat-effects']['choice-charge'], { mode: 'random', ticked: ['charge-edge'] });
+    assert.deepEqual(saved.looks['chat-effects']['cs-neural-shard'].params, { holdMs: 4000 }, 'the long exit was refused');
+    assert.equal(c.edit.id, 'chat-storm-pool');
+    assert.ok(c.edit.keys.includes('flash'));
+    for (const n of ['chatlookSpotlightCard', 'chatlookStormCard', 'chatlookChargeCard', 'chatlookEditCard', 'chatlookMode:spotlight:fixed', 'chatlookChargeTick:charge-edge', 'lookControl:flash'])
+      assert.equal(node(p, n)?.visible, true, n);
+    assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Chat effect looks' && n.text === 'Coming in a later update.'), false);
+    const t = await probe(['settings-open', 'settings-page:Chat%20%26%20bots', 'click:chatLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(t.s.settings.page, 'Chat effect looks', 'Customise look opens the page');
+  });
+
+  test('Settings > Overlay and alert looks (D517 L3): element types with their styles; Always this one; the alerts change at once; a hold past the limit is refused', async () => {
+    const acts = ['settings-open', 'settings-page:Overlay%20and%20alert%20looks', 'settings-ovlook-type:text-label', 'settings-ovlook-use:element-latest-follower-tag',
+      'settings-ovlook-edit:alert-box', 'settings-ovlook-set:hold:5000', 'settings-ovlook-set:hold:60000'];
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Overlay and alert looks');
+    const o = s.settings.overlayLooks;
+    assert.equal(o.loaded, true);
+    assert.equal(o.types.length, 13);
+    assert.equal(o.kind, 'text-label');
+    assert.deepEqual(o.alerts, ['alert-box']);
+    assert.deepEqual(saved.looks.overlays['choice-textlabel'], { mode: 'fixed', ticked: ['element-latest-follower-tag'] });
+    assert.equal(o.mode, 'fixed');
+    assert.deepEqual(saved.looks.overlays['alert-box'].params, { hold: 5000 }, 'the long hold was refused');
+    assert.equal(o.edit.id, 'alert-box');
+    for (const n of ['ovlookTypeCard', 'ovlookStyleCard', 'ovlookAlertsCard', 'ovlookEditCard', 'ovlookType:lower-third', 'ovlookMode:random', 'lookControl:hold'])
+      assert.equal(node(p, n)?.visible, true, n);
+    assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Overlay and alert looks' && n.text === 'Coming in a later update.'), false);
+  });
+
   test('the Settings button opens the window on Clips; the search box narrows the list and picks a shown page', async () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);

@@ -23,6 +23,7 @@ import { clipsFolder } from '../studio-ui/user-settings.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
+import { createOverlayLooks } from '../looks/overlays.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
@@ -70,7 +71,9 @@ export function createCounterCache() {
  *  doc, handles(): { <platform>: handle }, catalogue? }; read on every request, so an add in the studio shows on the next
  *  poll. Flag `elements` off, no elements source, or any failure: { on: false } (the page shows nothing).
  *  scheduler (E3): one for both canvases, so timed shows, rotation groups and item rotation stay in step on H and V. */
-export function elementsJsonFn(elements, flags, counters, scheduler = createElementScheduler(), events = null, now = Date.now) {
+// D517 L3: looks (Settings > Overlay and alert looks) - { apply(catalogue, instances, images) -> { catalogue, instances, graphics } };
+// read on every poll, so a click shows from the next poll, also on air. null: as shipped.
+export function elementsJsonFn(elements, flags, counters, scheduler = createElementScheduler(), events = null, now = Date.now, looks = null) {
   let catalogue = elements?.catalogue ?? null;
   return (canvas) => {
     let on = false;
@@ -78,14 +81,19 @@ export function elementsJsonFn(elements, flags, counters, scheduler = createElem
     if (!elements || !on) { scheduler.reset(); return { on: false, canvas: null, elements: [] }; }
     try {
       catalogue ??= loadCatalogue();
-      const instances = elements.instances();
-      const handles = elements.handles?.() ?? {};
       const images = elements.images?.() ?? new Set();
+      let lk = null;
+      if (looks) { try { lk = looks.apply(catalogue, elements.instances(), images); } catch { lk = null; } } // a failing look: as shipped
+      const cat = lk ? lk.catalogue : catalogue;
+      const instances = lk ? lk.instances : elements.instances();
+      const handles = elements.handles?.() ?? {};
       const nowPlaying = elements.nowPlaying ?? null;
       const cjson = counters.json(flags);
       const live = events ? events.liveSince?.() != null : undefined;
-      scheduler.tick(scheduleEntries({ catalogue, instances, handles, images, events, nowPlaying, now, counters: cjson }));
-      return elementsDoc({ catalogue, instances, canvas, handles, counters: cjson, on, images, schedule: scheduler, events, nowPlaying, now, ...(live !== undefined ? { live } : {}) });
+      scheduler.tick(scheduleEntries({ catalogue: cat, instances, handles, images, events, nowPlaying, now, counters: cjson }));
+      const doc = elementsDoc({ catalogue: cat, instances, canvas, handles, counters: cjson, on, images, schedule: scheduler, events, nowPlaying, now, ...(live !== undefined ? { live } : {}) });
+      if (lk && Object.keys(lk.graphics).length) for (const el of doc.elements ?? []) { const g = lk.graphics[el.id]; if (g && el.kind !== 'image-badge') { el.graphic = g.url; el.graphicPlace = g.place; } }
+      return doc;
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }
@@ -333,7 +341,10 @@ export function createOverlayServer(opts) {
   // opts.liveSince: when the stream went live, if it already was at start (ms or null); keeps uptime over a restart
   const elementEvents = createElementEvents({ now: opts.now, liveSince: typeof opts.liveSince === 'function' ? opts.liveSince() : opts.liveSince ?? null });
   const onAlert = (e) => { const t = elementEvents.onEvent(e); if (t) elementScheduler.trigger(t); };
-  const stat = createStaticServer({ root: opts.root, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
+  // D517 L3: the user's chat and overlay looks (Settings > Chat effect looks, Overlay and alert looks)
+  const overlayLooks = opts.overlayLooks === false ? null : (opts.overlayLooks ?? (typeof opts.dataDir === 'string' && opts.dataDir ? createOverlayLooks({ dataDir: opts.dataDir }) : null));
+  overlayLooks?.warm?.();
+  const stat = createStaticServer({ root: opts.root, lookQuery: overlayLooks ? (folder) => overlayLooks.legacyQuery(folder) : null, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now, overlayLooks), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;

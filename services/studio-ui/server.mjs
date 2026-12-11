@@ -122,6 +122,7 @@ import { createLiveFxRoutes } from './livefx-routes.mjs';
 import { createLooksRoutes } from './looks-routes.mjs';
 import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L1
 import { createEffectLooks } from './looks-effect-routes.mjs'; // D517 L2
+import { createChatLooks } from './looks-chat-routes.mjs'; // D517 L3
 import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
@@ -789,6 +790,9 @@ export function createStudioServer(opts) {
   // Settings > Game effect looks and Camera pop looks (D517 L2): the overlay child's live effects and the camera pop sync
   // read the same store, so a click plays from the next cue or pop, also on air
   const fxLooks = looksRoutes ? createEffectLooks({ dataDir: opts.dataDir, previews: looksRoutes.previews }) : null;
+  // Settings > Chat effect looks and Overlay and alert looks (D517 L3): the spotlight, the elements page and the overlay
+  // server's page addresses read the same store, so a click plays from the next card, poll or page load, also on air
+  const chatLooks = looksRoutes ? createChatLooks({ dataDir: opts.dataDir, previews: looksRoutes.previews }) : null;
   // Stream mascots (2026-12-06): live mascot selection, rotation mode, and adding Mascot H/V layers
   const mascotRoutes = createMascotRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
@@ -2356,6 +2360,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
     if (req.method === 'GET' && trLooks && await trLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L1
     if (req.method === 'GET' && fxLooks && await fxLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L2
+    if (req.method === 'GET' && chatLooks && await chatLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L3
     if (req.method === 'GET' && looksRoutes && await looksRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 Looks
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
@@ -2380,6 +2385,7 @@ export function createStudioServer(opts) {
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493
     if (trLooks && await trLooks.handle('POST', route, body, res)) return undefined; // D517 L1
     if (fxLooks && await fxLooks.handle('POST', route, body, res)) return undefined; // D517 L2
+    if (chatLooks && await chatLooks.handle('POST', route, body, res)) return undefined; // D517 L3
     if (looksRoutes && await looksRoutes.handle('POST', route, body, res)) return undefined; // D517 Looks
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight

@@ -419,6 +419,11 @@ Column {
             text: "Chat spotlight"
             hint: "Automatically highlights the most relevant live chat message on stream with gaming-inspired animated cards. Works while live."
         }
+        UButton { // L3 (D517): spotlight styles, chat storms and Chat Charge: timing, strength, which one plays
+            objectName: "chatLooksLink"
+            text: "Customise look"
+            onClicked: ch.box.page = "Chat effect looks"
+        }
         Flow {
             width: parent.width
             spacing: Theme.sp.m
