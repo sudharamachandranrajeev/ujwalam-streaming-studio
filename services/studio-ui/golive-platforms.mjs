@@ -161,7 +161,8 @@ export function availableFromHostError(msg) {
 }
 
 // ---- custom RTMP / RTMPS servers ----
-const SERVER_RE = /^rtmps?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[^\s]*)?$/i;
+// Host, optional port, optional path of plain URL characters only (no spaces, control characters, quotes, ? or #).
+const SERVER_RE = /^rtmps?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/i;
 /** The first problem with a custom server, in plain words, or ''. Never echoes the key. */
 export function customProblem(b) {
   const name = typeof b?.name === 'string' ? b.name.trim() : '';
@@ -229,9 +230,18 @@ export function createGoLivePlatforms(opts) {
   }
   async function hostLive() { try { return (await host.call('host.status', {}))?.live === true; } catch { return false; } }
 
+  // One write at a time (custom, quality, details): each reads the setup inside the lock, so two parallel adds never
+  // pick the same custom id or delete each other's Credential Manager entries (review MED-3).
+  let chain = Promise.resolve();
+  const serial = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+
   async function handle(method, route, body, res) {
     if (!ROUTES.has(route)) return false;
     if (!dataDir) { json(res, 409, { error: 'no-data-dir' }); return true; }
+    if (method === 'POST') return serial(() => handleInner(method, route, body, res));
+    return handleInner(method, route, body, res);
+  }
+  async function handleInner(method, route, body, res) {
     let setup;
     try { setup = readSetup(dataDir).setup; } catch { json(res, 409, { error: 'setup-unreadable' }); return true; }
     if (method === 'GET' && route === '/ui/api/golive/platforms') {
@@ -274,6 +284,8 @@ export function createGoLivePlatforms(opts) {
       return true;
     }
     if (route === '/ui/api/golive/platforms/quality') {
+      if (Object.keys(body).some((k) => !['id', 'output', 'bitrateKbps'].includes(k)) || typeof body.id !== 'string' || typeof body.output !== 'string'
+        || !Number.isInteger(body.bitrateKbps) || body.bitrateKbps <= 0) { json(res, 400, { error: 'bad-params' }); return true; }
       const o = setup.outputs.find((x) => x.id === body.id);
       if (!o) { json(res, 404, { error: 'unknown-output' }); return true; }
       const ab = abilitiesOf(o.platform);
@@ -293,7 +305,10 @@ export function createGoLivePlatforms(opts) {
       if (problem) { json(res, 422, { error: 'refused', text: problem }); return true; }
       if (setup.outputs.length >= 12) { json(res, 422, { error: 'refused', text: 'There are already 12 destinations. Delete one in Settings > Stream first.' }); return true; }
       const id = newCustomId(setup);
-      const next = { ...setup, outputs: [...setup.outputs, { id, name: body.name.trim(), platform: 'custom', canvas: 'H', enabled: true }] };
+      // While live it is saved switched off: a saved setup is applied live (D387), and a platform joins a running stream
+      // only through its join card / outputs/toggle (review MED-1).
+      const live = await hostLive();
+      const next = { ...setup, outputs: [...setup.outputs, { id, name: body.name.trim(), platform: 'custom', canvas: 'H', enabled: !live }] };
       const problems = setupProblems(next, { upscale: true });
       if (problems.length) { json(res, 422, { error: 'refused', text: problems[0].message }); return true; }
       // The secrets go to Credential Manager first; the output is saved only when both are stored.
@@ -312,7 +327,7 @@ export function createGoLivePlatforms(opts) {
         return true;
       }
       log('[studio-ui] golive: custom server added (address and key in Credential Manager)');
-      json(res, 200, { ok: true, id, appliesAt: w.appliesAt });
+      json(res, 200, { ok: true, id, enabled: !live, appliesAt: w.appliesAt });
       return true;
     }
     json(res, 404, { error: 'not-found' });

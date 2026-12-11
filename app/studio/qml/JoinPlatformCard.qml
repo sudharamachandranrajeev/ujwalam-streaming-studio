@@ -76,7 +76,6 @@ Dialog {
         if (!opened) return false;
         if (a === "join-go") return join();
         if (a === "join-close") { close(); return true }
-        if (a.startsWith("join-igkey:")) { igPaste = decodeURIComponent(a.slice(11)); return pasteKey() }
         if (a.startsWith("join-title:")) { titleText = decodeURIComponent(a.slice(11)); return true }
         return false;
     }

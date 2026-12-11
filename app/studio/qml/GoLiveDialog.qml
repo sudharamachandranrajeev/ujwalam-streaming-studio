@@ -469,7 +469,7 @@ Dialog {
         if (a === "gl-custom") { custom = Object.assign({}, custom, { shown: true }); return true }
         if (p[0] === "gl-custom-name") { custom = Object.assign({}, custom, { name: dec(1) }); return true }
         if (p[0] === "gl-custom-server") { custom = Object.assign({}, custom, { server: dec(1) }); return true }
-        if (p[0] === "gl-custom-key") { custom = Object.assign({}, custom, { key: dec(1) }); return true }
+        // No key action: a stream key is typed only into the password field, never into a probe action string (review LOW-3).
         if (a === "gl-custom-add") return addCustom();
         if (a === "gl-help") return help();
         if (a === "gl-go") return go();

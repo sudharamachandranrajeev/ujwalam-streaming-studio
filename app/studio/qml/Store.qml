@@ -793,7 +793,13 @@ QtObject {
         });
     }
     // The join card's "Go live on this one": its title and category first (where the platform takes them), then the join.
+    // Platforms joining now (review LOW-6): a second click while one join is on its way is ignored.
+    property var joining: ({})
     function joinPlatform(id, d, then) {
+        if (joining[id] === true) { if (then) then(false, "busy"); return }
+        joining = Object.assign({}, joining, { [id]: true });
+        const done = then;
+        then = (ok, why) => { const j = Object.assign({}, joining); delete j[id]; joining = j; if (done) done(ok, why) };
         const r = platformRow(id);
         const body = { id: id };
         if (r && r.title.can && typeof d.title === "string") body.title = d.title;

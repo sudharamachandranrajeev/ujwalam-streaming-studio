@@ -176,6 +176,49 @@ describe('custom RTMP/RTMPS server', () => {
     assert.equal(b.rows.find((x) => x.id === id).platform, 'custom');
   });
 
+  test('added while live: saved switched off, nothing joins (only the join card / outputs/toggle joins it)', async () => {
+    const c = await boot();
+    await c.fake.call('stream.start', {});
+    await settle();
+    const r = await c.post('/ui/api/golive/custom', { name: 'Backup', server: 'rtmps://live.example.invalid/app', key: SECRET });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json().enabled, false);
+    await settle();
+    assert.ok(!c.calls.some(([m, p]) => m === 'stream.start' && JSON.stringify(p).includes(r.json().id)), JSON.stringify(c.calls));
+    const row = (await rowsOf(c)).rows.find((x) => x.id === r.json().id);
+    assert.equal(row.on, false);
+  });
+
+  test('two adds at the same time: two ids, both keys intact', async () => {
+    const c = await boot();
+    const [a, b] = await Promise.all([
+      c.post('/ui/api/golive/custom', { name: 'A', server: 'rtmps://a.example.invalid/app', key: 'keyA' }),
+      c.post('/ui/api/golive/custom', { name: 'B', server: 'rtmps://b.example.invalid/app', key: 'keyB' }),
+    ]);
+    assert.equal(a.status, 200, a.text);
+    assert.equal(b.status, 200, b.text);
+    assert.notEqual(a.json().id, b.json().id);
+    assert.equal(c.mem.map.get(`Ujwalam/stream/${a.json().id}`), 'keyA');
+    assert.equal(c.mem.map.get(`Ujwalam/stream/${b.json().id}`), 'keyB');
+    const ids = (await rowsOf(c)).rows.map((x) => x.id);
+    assert.ok(ids.includes(a.json().id) && ids.includes(b.json().id));
+  });
+
+  test('quality route takes only id, output and an integer bitrate', async () => {
+    const c = await boot();
+    for (const b of [{ id: 'twitch', output: '720p', bitrateKbps: '6000' }, { id: 'twitch', output: '720p', bitrateKbps: 6000, x: 1 }, { id: 'twitch', bitrateKbps: 6000 }]) {
+      assert.equal((await c.post('/ui/api/golive/platforms/quality', b)).status, 400, JSON.stringify(b));
+    }
+    assert.equal((await c.post('/ui/api/golive/platforms/quality', { id: 'twitch', output: '720p', bitrateKbps: 4500 })).status, 200);
+  });
+
+  test('server address path: plain URL characters only', () => {
+    for (const s of ['rtmps://a.example/app?x=1', 'rtmps://a.example/a\u0007b', 'rtmps://a.example/a"b', 'rtmps://a.example/a#b']) {
+      assert.match(customProblem({ name: 'x', server: s, key: 'k' }), /rtmp:\/\//, s);
+    }
+    assert.equal(customProblem({ name: 'x', server: 'rtmps://a.example:443/live-2/app_x.y~z', key: 'k' }), '');
+  });
+
   test('a bad address is refused in words and nothing is stored', async () => {
     const c = await boot();
     const r = await c.post('/ui/api/golive/custom', { name: 'Backup', server: 'http://x', key: SECRET });
