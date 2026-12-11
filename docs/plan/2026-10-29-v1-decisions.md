@@ -5416,3 +5416,20 @@ User decisions in chat, 2026-12-08.
 - **Rules:** builds on D511 automatic scenes (same gates: master switch, brake, moments, minimum dwell, a user click
   pauses, Pause stops); random pick seeded, never the same scene twice in a row; Move stays the canvas transition;
   the 5 default scenes are added next to the user's own (never modify existing scenes), H and V.
+- **Build (agent, 2026-12-11, branch d519-rotation):**
+  - Roles: no new role. The five pack scenes get the gameplay role through `templateRoles` (pack scenes now read their
+    template from origin `scene-pack <pack>/<template>`); a rotation list (`ctx.rotation.scenes`, the ticked scenes)
+    picks among them. lobby -> match with the rotation on puts a random ticked scene on air; off: the D511 first
+    gameplay scene. post-match keeps the scene on air (its role is gameplay already).
+  - Data: `data/live/auto-scenes.json` `rotation` (range 30-120 s, limits, timer limits, hold limits, template tags,
+    action rules, motion). Pack `data/scene-templates/packs/gameplay-rotation` (Full game, Face focus, Cinematic reuse the
+    Move showcase layouts; Camera big and Picture in picture are new). Flag `auto-scenes-rotation` (default on).
+  - Actions use D494 names only: kill streak = 3 `kill` events, each within `moment.killChainSec` of the last (fires
+    once per streak, passes its own kill-chain moment); death = `death`; win / MVP = `win`, `mvp`. No new event names.
+  - Motion: busy when the picture-still state's `mad` is 25 or more (match-play p75 on the one measured session,
+    docs/evidence/2026-12-11-d511-brb-idle.md), held 5 s. UNVERIFIED live. No measure (live clips off) = never busy.
+  - Gates: every rotation, timer and action switch passes the D511 gates including the minimum dwell (15 s), so an
+    action's hold lasts at least the dwell time; an action held by a gate is dropped (logged), a timer or random switch
+    runs on a later tick. A gate that keeps holding is logged once until it changes.
+  - User settings in `<data>/auto-scenes.json`: `rotation { minSec, maxSec }` and per project `rotation { scenes,
+    timers, actions, motion }`; POST /ui/api/auto-scenes/rotation; the machine gets them on every tick (live).

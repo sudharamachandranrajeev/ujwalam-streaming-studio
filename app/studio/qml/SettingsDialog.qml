@@ -1125,6 +1125,7 @@ Dialog {
             cameraPage: camPg.probe(), // D491: Settings > Camera (camera pops)
             gameFxPage: gfxPg.probe(), // D493: Settings > Game effects
             scenesPage: scenesPg.probe(), // MV1 (D515): Settings > Scenes
+            showPage: showPg.probe(), // D519: Settings > Show, gameplay rotation
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
         };
@@ -1196,6 +1197,7 @@ Dialog {
         if (p[0].startsWith("campop-")) return camPg.probeAction(p); // D491: Settings > Camera
         if (p[0].startsWith("livefx-")) return gfxPg.probeAction(p); // D493: Settings > Game effects
         if (p[0].startsWith("settings-move-")) return scenesPg.probeAction(p); // MV1 (D515): Settings > Scenes
+        if (p[0].startsWith("settings-rot-")) return showPg.probeAction(p); // D519: Settings > Show, gameplay rotation
         if (p[0].startsWith("int-spoken")) return chatPg.probeAction(p); // D450: not behind the integrations flag
         if (p[0].startsWith("int-")) return chatPg.active && chatPg.probeAction(p);
         if (p[0].startsWith("conn-")) return connPg.active && connPg.probeAction(p);
