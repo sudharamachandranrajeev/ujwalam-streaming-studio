@@ -22,6 +22,8 @@ def pick(cfg, recording_name):
     ids = cfg["theme"] if isinstance(cfg["theme"], list) else [cfg["theme"]]
     if not ids or not all(isinstance(i, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,47}", i) for i in ids):
         raise ClipError("invalid long video theme id")
+    import reel_looks as rl  # noqa: PLC0415 - D517 L5: the themes chosen on Settings > Reel looks
+    ids = rl.theme_ids(ids, rl.read())
     return ids[seed_for("long-video-theme", recording_name) % len(ids)]
 
 

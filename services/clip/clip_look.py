@@ -175,7 +175,11 @@ def effective(data_dir=None, cfg=None):
             v = None
     if isinstance(v, dict) and look_problems(v, cfg):  # validated first, as Node readLook: a bad value is the defaults
         v = None
-    return merge(cfg, migrate_ai(migrate_pack(v, cfg), cfg))
+    out = merge(cfg, migrate_ai(migrate_pack(v, cfg), cfg))
+    # D517 L5: Settings > Reel looks and Music choices over the Clips page ticks (a part switched off there stays off)
+    import reel_looks as rl  # noqa: PLC0415
+    rl.bind(data_dir)
+    return rl.apply_clip_look(out, rl.read(data_dir)) if data_dir else out
 
 
 def _migrate_source(v, cfg, sid, mark):

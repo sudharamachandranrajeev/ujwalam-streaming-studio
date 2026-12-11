@@ -30,6 +30,7 @@ import os
 import shutil
 import struct
 import tempfile
+import time
 
 import clip_captions as caps
 from clip_common import CLIP_DATA, ClipError, flag_on, load_json, on_air, run_tool, write_json_atomic
@@ -53,10 +54,18 @@ def load_config(path=None):
 
 def load_style(cfg, presets_dir=PRESETS_DIR):
     """The preset's params (registry/presets/<cfg.preset>.json); its function must be reel-captions."""
-    p = load_json(os.path.join(presets_dir, cfg["preset"] + ".json"))
+    import reel_looks as rl  # noqa: PLC0415 - D517 L5: the caption look chosen on Settings > Reel looks
+    store = rl.read()
+    pid = cfg["preset"]
+    if presets_dir == PRESETS_DIR:
+        pid = rl.pick(rl.preset_choice(store, "captions", rl.preset_ids("captions")), ("captions", os.getpid(), time.time_ns())) or pid
+    p = load_json(os.path.join(presets_dir, pid + ".json"))
     if p.get("function") != "reel-captions":
-        raise ClipError(f"reel-captions: preset {cfg['preset']} is not a reel-captions preset")
+        raise ClipError(f"reel-captions: preset {pid} is not a reel-captions preset")
     st = dict(p["params"])
+    if presets_dir == PRESETS_DIR:
+        import beatdrop_fx as bfx  # noqa: PLC0415
+        st = rl.override(pid, bfx.manifest("reel-captions"), st)
     for f in [st["fontFile"]] + [x["fontFile"] for x in st.get("scriptFonts") or []]:
         if os.path.basename(f) != f or not os.path.isfile(os.path.join(FONTS_DIR, f)):
             raise ClipError(f"reel-captions: font {f} is not in data/fonts")
