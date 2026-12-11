@@ -5403,3 +5403,4 @@ User decisions in chat, 2026-12-08.
 - **What it may do:** suggest a change (for example a look setting) with a preview; the user applies it with one click.
   It never goes live, never posts, never writes on its own.
 - **Order:** after the Looks group (D517) has its first pages, so its Apply uses the same override store.
+- **D515 default (user 2026-12-11):** Move layers between scenes stays ON by default, replacing the canvas transition (neon stinger included).
