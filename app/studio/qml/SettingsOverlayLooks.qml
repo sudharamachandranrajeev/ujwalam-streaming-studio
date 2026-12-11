@@ -4,7 +4,8 @@
 // (services/looks/overlays.mjs through ui/api/look-settings/chat?page=overlays). Which style an element type gets: as set
 // on each element, "Always this one", or "Random from the ticked". An imported graphic picked for a type is drawn with the
 // element's live words (a viewer name) under or beside it; words inside the picture stay. A change saves at once (D332):
-// the elements page shows it from its next poll, the alert page when it next loads, also on air.
+// the elements page shows it from its next poll, the alert page from its next alert, also on air. L3b: an imported graphic per
+// alert kind (follow, sub, raid) with the viewer name under or beside it (the alert box port reads it per alert).
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -30,6 +31,9 @@ Column {
     readonly property var types: view && view.types ? view.types : []
     readonly property var imported: view && view.imported ? view.imported : []
     readonly property var alerts: view && view.alerts ? [view.alerts] : []
+    readonly property var alertGraphics: view && view.alertGraphics ? view.alertGraphics : []
+    property string alertKind: "alert-follow"   // the alert kind whose graphic is shown
+    readonly property var alertCur: { for (const g of alertGraphics) if (g.kind === alertKind) return g; return alertGraphics.length ? alertGraphics[0] : null }
     readonly property var cur: { for (const t of types) if (t.kind === kind) return t; return types.length ? types[0] : null }
     readonly property var styles: cur ? cur.styles : []
     readonly property bool shown: box.page === "Overlay and alert looks" && box.opened
@@ -111,7 +115,8 @@ Column {
         const body = item === null ? { page: pageId, kind: k, item: null } : { page: pageId, kind: k, item: item, place: place };
         Api.post(api + "/graphic", body, (ok, b, err) => {
             if (!ok) { info = "Not saved: " + errText(b, err); return }
-            info = item === null ? "Saved. No graphic for this type." : "Saved. The graphic shows with the live words from the next update.";
+            info = k.indexOf("alert-") === 0 ? (item === null ? "Saved. No graphic for this alert." : "Saved. The graphic shows with the viewer name from the next alert.")
+                : item === null ? "Saved. No graphic for this type." : "Saved. The graphic shows with the live words from the next update.";
             load();
         });
     }
@@ -281,7 +286,7 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
-            Quiet { text: "Follow, sub, raid and the other alerts: how long each shows, how many at once, which kinds show. The alert page takes a change when it next loads." }
+            Quiet { text: "Follow, sub, raid and the other alerts: how long each shows, how many at once, which kinds show. A change shows from the next alert." }
             Flow {
                 width: parent.width
                 spacing: Theme.sp.m
@@ -302,6 +307,57 @@ Column {
                             onClicked: ol.askPreview(ac.modelData.id)
                         }
                         UButton { objectName: "ovlookEdit:" + ac.modelData.id; text: ol.sel === ac.modelData.id ? "Changing below" : "Change"; onClicked: ol.open(ac.modelData.id) }
+                    }
+                }
+            }
+        }
+    }
+
+    UCard {
+        objectName: "ovlookAlertGraphicCard"
+        visible: ol.alertGraphics.length > 0
+        title: "ALERT GRAPHICS FROM YOUR IMPORTS"
+        Column {
+            width: parent.width
+            spacing: Theme.sp.s
+            Quiet { text: "A follow, sub or raid alert can show one of your imported banners or graphics, with the viewer name under or beside it. Words inside the picture stay." }
+            Flow {
+                objectName: "ovlookAlertKinds"
+                width: parent.width
+                spacing: Theme.sp.s
+                Repeater {
+                    model: ol.alertGraphics
+                    delegate: UToggle {
+                        required property var modelData
+                        objectName: "ovlookAlertKind:" + modelData.kind
+                        text: modelData.name
+                        checked: !!ol.alertCur && ol.alertCur.kind === modelData.kind
+                        onClicked: { ol.alertKind = modelData.kind; checked = Qt.binding(() => !!ol.alertCur && ol.alertCur.kind === modelData.kind) }
+                    }
+                }
+            }
+            Quiet {
+                objectName: "ovlookAlertPicked"
+                text: !ol.alertCur ? "" : ol.alertCur.picked ? "In use: " + ol.alertCur.picked.name + ", viewer name " + (ol.alertCur.picked.place === "beside" ? "beside it." : "under it.")
+                    : (ol.imported.length ? "No graphic: the alert shows as text. Pick one of your imports below." : "Nothing imported yet. Import banners and graphics on Settings > Looks first.")
+            }
+            UButton { objectName: "ovlookAlertGraphicNone"; visible: !!ol.alertCur && !!ol.alertCur.picked; text: "No graphic"; onClicked: ol.pickGraphic(ol.alertCur.kind, null, "") }
+            Flow {
+                objectName: "ovlookAlertImported"
+                width: parent.width
+                spacing: Theme.sp.m
+                Repeater {
+                    model: ol.alertCur ? ol.imported : []
+                    delegate: LookPreviewCard {
+                        id: agc
+                        required property var modelData
+                        readonly property bool inUse: !!ol.alertCur && !!ol.alertCur.picked && ol.alertCur.picked.item === modelData.id
+                        name: modelData.name
+                        preview: ol.previews[modelData.id] || null
+                        selected: inUse
+                        Quiet { text: agc.inUse ? "In use" : "Imported" }
+                        UButton { objectName: "ovlookAlertUnder:" + agc.modelData.id; text: "Use, name under"; onClicked: ol.pickGraphic(ol.alertCur.kind, agc.modelData.id, "under") }
+                        UButton { objectName: "ovlookAlertBeside:" + agc.modelData.id; text: "Use, name beside"; onClicked: ol.pickGraphic(ol.alertCur.kind, agc.modelData.id, "beside") }
                     }
                 }
             }
@@ -334,10 +390,12 @@ Column {
     function probe() {
         return { loaded: loaded, info: info, kind: cur ? cur.kind : "", types: types.map(t => t.kind), mode: cur ? modeOf(cur.kind) : "", ticked: cur ? tickedOf(cur.kind) : [],
             styles: styles.map(s => s.id), picked: cur && cur.picked ? cur.picked : null, imported: imported.map(x => x.id), alerts: alerts.map(a => a.id),
+            alertKind: alertCur ? alertCur.kind : "", alertGraphics: alertGraphics.map(g => ({ kind: g.kind, picked: g.picked || null })),
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
     // settings-ovlook-type:<kind> | -mode:<switches|fixed|random> | -use:<id> | -tick:<id>:on|off | -edit:<id> | -show:<id>
     // | -graphic:<item|none>:<under|beside> | -set:<key>:<json> | -reset   (mode/use/tick/graphic act on the type shown)
+    // | -alertgraphic:<alert-follow|alert-sub|alert-raid>:<item|none>:<under|beside>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
@@ -351,6 +409,11 @@ Column {
         case "settings-ovlook-edit": open(arg); return true;
         case "settings-ovlook-show": askPreview(arg); return true;
         case "settings-ovlook-graphic": if (!k) return false; pickGraphic(k, parts[0] === "none" ? null : parts[0], parts[1] || "under"); return true;
+        case "settings-ovlook-alertgraphic": {
+            let g = null; for (const x of alertGraphics) if (x.kind === parts[0]) g = x;
+            if (!g) return false;
+            alertKind = g.kind; pickGraphic(g.kind, parts[1] === "none" ? null : parts[1], parts[2] || "under"); return true
+        }
         case "settings-ovlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-ovlook-reset": save({ op: "reset" }); return true;
         }
