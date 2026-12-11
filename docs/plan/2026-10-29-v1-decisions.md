@@ -5274,6 +5274,15 @@ User decisions in chat, 2026-12-08.
     asked for it.
   - Fonts from the OFL set in `data/fonts`.
   - Numbering: D514 was free on this branch; renumber at merge if another branch took it.
+- **Review fixes (independent Opus review 2026-12-11, "do not merge yet"):**
+  - No 3D-name error leaves `reel_name3d.apply` or `clipper._title`; the reel gets the flat name with the reason.
+  - A new Blender render takes the machine-wide heavy-job lock without waiting; busy means the flat name.
+  - After one Blender time-out, the rest of the run skips Blender.
+  - Shorter waits: version check 30 s, palette sampling 30 s per reel.
+  - A cache entry that fails to compose is deleted.
+  - A recaption obeys the switch, reuses the first render's seed, and keeps the stored look after a fallback.
+  - `run_tool`'s memory-limit retry keeps the child's environment.
+  - With no data folder, the cache is shared by the run's reels.
 - **Values:** `data/clip/name-looks.json` 1.0.0 and `registry/functions/name-3d.json` 1.0.0 (agent values, proposed).
   Evidence: `docs/evidence/2026-12-11-reel-name-3d.md`. Status: built, unit-tested, each look rendered for real with
   placeholder text. A real reel is UNVERIFIED: it waits for the studio to close.
