@@ -259,8 +259,9 @@
       'cs-rarity-ping': 280,
       'cs-spark-legacy': 340,
     };
-    const enterMs = Math.min(enterMap[style] || 380, ENTER_MAX);
-    const exitMs = Math.min(exitMap[style] || 300, EXIT_MAX);
+    // D517 L3: a style's timing from Settings > Chat effect looks rides on the cue; held to the overlay limits here too
+    const enterMs = num(d.enterMs, 150, ENTER_MAX, Math.min(enterMap[style] || 380, ENTER_MAX));
+    const exitMs = num(d.exitMs, 150, EXIT_MAX, Math.min(exitMap[style] || 300, EXIT_MAX));
     const stayMs = Math.max(400, Math.min(holdMs, maxMs - exitMs - 40));
 
     if (active) dismissActive(true);
@@ -339,7 +340,8 @@
         ], enterMs);
       }
 
-      if (built.barFill) {
+      if (built.barFill && d.showHoldBar === false) built.barFill.parentNode.style.display = 'none';
+      else if (built.barFill) {
         anim(built.barFill, [
           { transform: 'scaleX(1)' },
           { transform: 'scaleX(0)' },
@@ -404,8 +406,21 @@
     requestAnimationFrame(loop);
   }
 
+  // ---------- D517 L3: Looks preview (query preview=<base64url JSON cue>&previewEvery=ms): the one test card in a loop ----------
+  const PREVIEW = q.get('preview');
+  if (!MANUAL && PREVIEW && /^[A-Za-z0-9_-]{1,4096}$/.test(PREVIEW)) {
+    let cue = null;
+    try { cue = JSON.parse(atob(PREVIEW.replace(/-/g, '+').replace(/_/g, '/'))); } catch (_e) { cue = null; }
+    const every = num(Number(q.get('previewEvery')), 2000, 15000, 7000);
+    if (cue && typeof cue === 'object' && !Array.isArray(cue)) {
+      const play = () => showCue(Object.assign({}, cue, { seq: Date.now() }));
+      setTimeout(play, 300);
+      setInterval(play, every);
+    }
+  }
+
   // ---------- bridge WebSocket (loopback only, read-only, respects sbPath or '/') ----------
-  if (!MANUAL) {
+  if (!MANUAL && !PREVIEW) {
     const host = q.get('sbHost') || '127.0.0.1';
     const port = Number(q.get('sbPort'));
     const rawPath = q.get('sbPath') || '/';

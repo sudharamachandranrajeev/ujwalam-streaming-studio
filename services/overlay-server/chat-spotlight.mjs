@@ -20,6 +20,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSyn
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from './guards.mjs';
+import { createChatLooks } from '../looks/chat.mjs';
 import { cleanName, compileBlocklist, loadBlocklistJson, normalise } from '../event-core/moderation/index.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -494,6 +495,10 @@ export function createChatSpotlight(opts = {}) {
   const ctlFile = dataDir ? path.join(dataDir, SPOTLIGHT_CTL_FILE) : null;
   const settingsFile = dataDir ? path.join(dataDir, 'settings.json') : null;
   const pollMs = Number.isInteger(opts.pollMs) && opts.pollMs >= 0 ? opts.pollMs : 500;
+  // D517 L3: Settings > Chat effect looks (which style, and each style's timing), read on every card: a click plays from
+  // the next card, also on air. Any error there answers "as shipped" (null).
+  const looks = opts.looks === false ? null : (opts.looks ?? (dataDir ? createChatLooks({ dataDir }) : null));
+  looks?.warm?.();
 
   let mode = 'auto';             // 'auto' | 'manual' | 'paused'
   let styleMode = 'random';      // 'random' | 'theme' | 'fixed'
@@ -587,6 +592,8 @@ export function createChatSpotlight(opts = {}) {
       return overrideStyle;
     }
     const enabled = enabledStyles();
+    const chosen0 = looks ? looks.spotlightStyle(enabled.map((s) => s.id)) : null;
+    if (chosen0 && allIds.has(chosen0)) { lastStyleId = chosen0; return chosen0; }
     if (styleMode === 'fixed') {
       const found = enabled.find((s) => s.id === fixedStyle) ?? cfg.styles.find((s) => s.id === fixedStyle);
       if (found) { lastStyleId = found.id; return found.id; }
@@ -643,8 +650,9 @@ export function createChatSpotlight(opts = {}) {
 
   function buildFrame(cand, { pinned, styleOverride } = {}) {
     const t = now();
-    const holdMs = pinned ? cfg.holdMs.pin : cfg.holdMs.auto;
     const style = pickStyle(styleOverride);
+    const lk = looks ? looks.spotlightParams(style) : null;
+    const holdMs = pinned ? cfg.holdMs.pin : (Number.isInteger(lk?.holdMs) ? lk.holdMs : cfg.holdMs.auto);
     const scored = scoreCandidate(cand, { nowMs: t, lastGameAt, recentUsers, cfg });
     const rarity = classifyRarity({
       roles: cand.roles,
@@ -669,6 +677,12 @@ export function createChatSpotlight(opts = {}) {
       holdMs,
       maxMs: holdMs + 500,
     };
+    if (lk) {
+      if (Number.isInteger(lk.enterMs)) frame.enterMs = lk.enterMs;
+      if (Number.isInteger(lk.exitMs)) frame.exitMs = lk.exitMs;
+      if (lk.keywordSlam === false) frame.keyword = '';
+      if (lk.showHoldBar === false) frame.showHoldBar = false;
+    }
     if (soundOn() && cfg.sound) {
       frame.sound = { url: cfg.sound.url, volume: Math.min(0.35, cfg.sound.volume) };
     }
