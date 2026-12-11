@@ -65,12 +65,13 @@ test('transitions.types: every type with its fields and availability; the wipe i
 
 test('move (D512): set with durationMs only; without the Move plugin it reports fallback (a fade), never a refusal', async () => {
   const avail = (await c.call('transitions.types', {})).types.find((x) => x.type === 'move').available;
-  const r = await c.call('transitions.set', { canvas: 'V', type: 'move', durationMs: 500 });
-  assert.equal(r.V.type, 'move');
-  assert.equal(r.V.durationMs, 500);
-  assert.equal(r.V.fallback, avail ? undefined : true);
-  assert.equal(await code({ canvas: 'V', type: 'move', durationMs: 500, direction: 'left' }), -32602);
-  await c.call('transitions.set', { canvas: 'V', type: 'cut', durationMs: 0 });
+  // the test project has only the H canvas (V would be refused as an unknown canvas)
+  const r = await c.call('transitions.set', { canvas: 'H', type: 'move', durationMs: 500 });
+  assert.equal(r.H.type, 'move');
+  assert.equal(r.H.durationMs, 500);
+  assert.equal(r.H.fallback, avail ? undefined : true);
+  assert.equal(await code({ canvas: 'H', type: 'move', durationMs: 500, direction: 'left' }), -32602);
+  await c.call('transitions.set', { canvas: 'H', type: 'cut', durationMs: 0 });
 });
 
 test('set and reported with their own fields; host defaults fill absent ones', async () => {
