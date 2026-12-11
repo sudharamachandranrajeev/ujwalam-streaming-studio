@@ -1662,7 +1662,7 @@ export function createStudioServer(opts) {
   async function transitionChoices(res) { return json(res, 200, await transitionInfo()); }
   // D517 L1: the imported clips in the Transitions category that have an output file (alpha WebM), as library items
   function importedTransitions() { return importedTransitionClips(opts.dataDir); }
-  // Sets one canvas's project transition (refused while live); the status poll then applies it to the host.
+  // Sets one canvas's project transition, also while live (D332/D394: a click acts on air); the status poll then applies it to the host.
   async function transitionEdit(res, body) {
     const t = tasks.start({ title: 'Applying the scene transition', kind: 'transition' });
     try { return await transitionEditRun(res, body); } finally { if (res.statusCode < 400) t.done(); else t.fail('Not applied'); }

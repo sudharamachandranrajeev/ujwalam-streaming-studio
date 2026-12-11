@@ -6,7 +6,7 @@
 //   kind "file":   a stinger .webm, an imported element or any picture/video: frames read with ffmpeg
 //   kind "transition": a scene transition (L1) drawn on the CPU from two test cards with the engine's formulas
 //                   (transition-render.mjs) in a worker thread; never starts a host, so it is not an engine renderer.
-//   kind "host-fx": a live game effect drawn by the host (tools/fx-test.mjs renderOnHost: headless libobs + the
+//   kind "host-fx": a live game effect drawn by the host (services/looks/host-render.mjs renderOnHost: headless libobs + the
 //                   effect page, fired once, recorded), then frames read from the recording. It draws the look as it
 //                   ships (the user's changes are not passed in yet, so its key holds no params; L2). A second host is
 //                   never started while the studio's engine runs (a headless NVENC host beside the studio's reset the GPU
@@ -84,7 +84,7 @@ export function runFfmpeg(ffmpeg, args, { spawnFn = spawn, timeoutMs = 120_000, 
 }
 
 /** The renderers: async (job, tmp, { signal }) that write frame-NN.png into tmp and stop their child when signal aborts.
- *  ffmpeg: the exe (FFMPEG env, else on PATH). renderOnHost: tools/fx-test.mjs's (loaded when used). */
+ *  ffmpeg: the exe (FFMPEG env, else on PATH). renderOnHost: services/looks/host-render.mjs's (loaded when used). */
 export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', renderOnHost = null } = {}) {
   const frames = async (src, tmp, opts, signal) => {
     const code = await runFfmpeg(ffmpeg, frameArgs(src, path.join(tmp, 'frame-%02d.png'), opts), { signal });
@@ -108,12 +108,14 @@ export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', rend
       await frames(job.source, tmp, { durationSec: 3 }, signal);
     },
     'host-fx': async (job, tmp, { signal = null } = {}) => {
-      const fx = await import('../../tools/fx-test.mjs');
+      const fx = await import('./host-render.mjs');
       const settings = fx.loadSettings();
       const guards = JSON.parse(readFileSync(fx.GUARDS_FILE, 'utf8'));
-      const r = await (renderOnHost ?? fx.renderOnHost)({ effect: job.effect, canvas: 'h', settings, guards, signal });
+      // the host's own data and recording go under the job's temporary folder (in the user's data folder)
+      const outDir = path.join(tmp, 'host');
+      const r = await (renderOnHost ?? fx.renderOnHost)({ effect: job.effect, canvas: 'h', settings, guards, signal, outDir });
       try { await frames(r.file, tmp, { startSec: Math.max(0, r.fired - 0.2), durationSec: Math.min(3, r.durationMs / 1000 + 0.4) }, signal); }
-      finally { try { rmSync(r.file, { force: true }); } catch { /* left in out/ (gitignored) */ } }
+      finally { try { rmSync(outDir, { recursive: true, force: true }); } catch { /* removed with the job's folder */ } }
     },
   };
 }

@@ -51,6 +51,10 @@ Branch `looks-l1`. Status: built and tested headless; not yet used in the real s
   the routes and the Transitions panel route).
 - Python `CHOICE_KEY_RE` uses `fullmatch` (Node parity; a key ending in a newline is dropped).
 - Preview worker capped at 128 MB.
+- The host render of game effect previews moved from `tools/fx-test.mjs` to `services/looks/host-render.mjs` (the
+  installed app ships it, with `data/effects/fx-test.json`). Previews write the host data and recording in the job's
+  folder in the user's data folder, never `<install>/out`; fx-test keeps `out/fx-test`. Package test 22 pass, 1 skipped
+  (the full-build run, gated by UJWALAM_PACKAGE_E2E).
 - The main-window Transitions panel lists imported clips ("Imported: <name>"), sent by library id; a new pick
   switches in the middle of the clip.
 - On air: by D332/D394 a transition change acts while live (the Transitions panel route says "a click acts on air

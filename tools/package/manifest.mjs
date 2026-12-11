@@ -118,6 +118,7 @@ export const REPO_FILES = Object.freeze([
   'data/clip/themes/romance-pink.json', 'data/clip/themes/moods/wasteland-drone.json', 'data/clip/themes/moods/underground-dread.json',
   'data/clip/themes/moods/romance-glow.json', 'data/music/moods/starting-soon.json', 'data/schemas/music-mood.schema.json',
   'data/actions/catalogue.json', 'data/actions/catalogue.schema.json',
+  'data/effects/fx-test.json', // the host render settings of the Looks game effect previews (services/looks/host-render.mjs, D517)
   'data/effects/guards.json', 'data/effects/flash-measurements.json', 'data/effects/live-fx.json', 'data/effects/chat-spotlight.json', // D493 live FX + D507 Chat Spotlight
   'data/mascots/packs.json', 'data/mascots/mascot-pack.schema.json', // Mascots product feature (services/overlay-server/mascots.mjs)
   'data/moderation/blocklist.json', 'data/moderation/blocklist.schema.json',

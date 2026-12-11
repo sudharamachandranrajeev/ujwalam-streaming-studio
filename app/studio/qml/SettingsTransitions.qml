@@ -328,7 +328,7 @@ Column {
     }
 
     Quiet { objectName: "transitionsStatus"; visible: tp.status !== ""; text: tp.status }
-    Quiet { text: "A stinger video is chosen in the Transitions panel of the main window. Transitions cannot be changed while live; Force complete works any time." }
+    Quiet { text: "A stinger video is chosen in the Transitions panel of the main window. This page is off while live; the Transitions panel and Transition looks still change them on air (D394). Force complete works any time." }
     // L1 (D517): the looks of every transition (direction, wipe picture, colour, stingers, a random mix) live on their own page
     Quiet { text: "Transition looks sets how each transition looks (direction, wipe picture, colour, imported stingers) and can play a random one from those you tick at each scene switch. Its choice of transition is the same one as here." }
     UButton {
