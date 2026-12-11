@@ -1853,7 +1853,7 @@ export function createStudioServer(opts) {
             await host.call('layers.setEffects', { scene: body.scene, layer: l.id, effects: l.effects ?? [] });
             done.push(l.id);
           } catch (e) {
-            if (/no such layer/i.test(String(e?.message ?? ''))) { later.push(l.id); continue; }
+            if (/no such layer|unknown-layer/i.test(`${e?.code ?? ''} ${e?.message ?? ''}`)) { later.push(l.id); continue; } // host / fake host
             const undone = [];
             for (const id of done) await host.call('layers.setEffects', { scene: body.scene, layer: id, effects: lookBefore.get(id) ?? [] }).then(() => undone.push(id), () => {});
             return json(res, 502, { error: 'look-partly-applied', restored: undone.length === done.length, detail: String(e?.message ?? e?.code ?? 'error').slice(0, 160) });

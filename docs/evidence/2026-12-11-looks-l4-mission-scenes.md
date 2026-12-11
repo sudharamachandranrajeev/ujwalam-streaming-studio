@@ -53,10 +53,66 @@ commit hook quick checks (first commit)            ci: 9/9 passed
 SITREP moment, mascot poll and grade apply without a restart; an unchanged file returns the same cached object; a broken
 file gives the shipped values.
 
+## Independent review fixes (2026-12-11): 0 HIGH, 3 MED, 4 LOW
+
+- MED 1 (`services/project/structure.mjs`, `services/looks/scenes.mjs`): a look's effects are recognised only exactly
+  as shipped or at the user's current Scene looks strengths (`look.shipped` carries the shipped list when changed). An
+  own effect of a look type at another amount (own Sharpen 0.6) and an own LUT at another strength stay the user's, and
+  scene look detection no longer reports such a LUT as the look. No schema change was needed. Test:
+  `review MED 1` in `tests/looks-mission-scenes.test.mjs`.
+- MED 2 (`services/studio-ui/server.mjs`): in the scene look apply, "no such layer" (layer not built) is applied later;
+  any other host refusal puts the layers already changed back to their effects before, saves nothing and answers
+  `502 look-partly-applied` with `restored`; the page says so in plain words. Structure edits now run one at a time
+  (one queue for the studio server, which has one project file). Tests in `tests/realism-look.test.mjs`.
+- MED 3: a scene look is one undo step (every changed layer back to its effects before; redo puts the look back), and
+  that step undoes and redoes on air; other structure edits still clear the history. `services/studio-ui/edit-history.mjs`
+  entry `scene.look`. Test in `tests/realism-look.test.mjs`.
+- LOW 4: measured (below).
+- LOW 5 (`services/studio-ui/looks-mission-routes.mjs`): the imported mascot loop is copied async, capped at 64 MB
+  (`MASCOT_LOOP_MAX_BYTES`, 413), accepted only as a webm with a VP8/VP9 video stream with alpha (ffprobe, FFPROBE or
+  PATH, hidden, 415), and a file already there is kept only when its SHA-256 matches. Tests include a real ffprobe check
+  on ffmpeg-made VP9 files with and without alpha.
+- LOW 6: test that `createLooksReader` returns the same object while settings.json is unchanged and that a random
+  mission pick stays the same.
+
+### LOW 4: frame time of a scene look swap
+
+live-check said "live-check: off air" (studio not open). Command:
+`UJWALAM_FX_BENCH=1 UJWALAM_HEADLESS=1 node --test --test-timeout=600000 --test-name-pattern="scene look swap" app/host/tests/host-fx-bench.test.mjs`
+(new test in `app/host/tests/host-fx-bench.test.mjs`: the D445 game + backdrop scene at 1080p60, no output running,
+20 swaps through the 7 looks, one every 500 ms, `layers.setEffects` per layer). Second run:
+
+| run | frames | render lagged | encode skipped | frame ms avg / max | swap calls ms avg / max |
+|---|---|---|---|---|---|
+| no swap (baseline, same 10 s) | 605 | 0 | 0 | | |
+| 20 swaps | 617 | 34 | 0 | 2.217 / 2.409 | 10.5 / 14.2 |
+
+First run: 621 frames, 33 lagged, 0 skipped, 2.356 / 2.547 ms, calls 12.9 / 33.6 ms. Average frame time stays far
+inside a 60 fps frame, and no encoder frame was skipped, but **each swap costs about 1.7 lagged render frames** (the
+render thread misses its tick while the layers are restaged; viewers would see a repeated frame, not a black one).
+Not fixed here (no native host work in this task); a host-side batch or restage off the render tick would be the fix.
+
+### Test runs after the review fixes
+
+`
+node --test <68 files: edit-history, studio-ui-* (not quit-lock), project-*, realism*, r1-phase1-*, looks-*, mascot*,
+  mission*, elements*, overlay-server, package-alpha>          pass 953, fail 0, skipped 1
+node --test tests/studio-ui-quit-lock.test.mjs                  pass 2, fail 3 (also fails with this branch's server
+  and edit-history changes taken out: not caused by L4; not investigated)
+npm run lint                                                    0 finding(s)
+node tools/live-check.mjs                                       live-check: off air
+npm run build:studio                                            built
+UJWALAM_HEADLESS=1 node --test tests/studio-qml-editing.test.mjs tests/studio-qml-settings.test.mjs   pass 102, fail 0
+`
+
+The first QML run found one failure (editing "scene menu: Look": the fake host answers `unknown-layer` for a layer it
+has not built, the real host "no such layer"); both now count as a layer to apply later.
+
 ## UNVERIFIED
 
 - No run in the real studio or on a real stream. Mission, mascot and grade changes on air are tested only in unit tests.
-- Applying a grade while live is now allowed (decision below) and tested against a fake host only. The host has no
+- Applying a grade while live is now allowed (decision below); on air with a real stream not tried. The bench above
+  shows about 1.7 lagged render frames per swap. The host has no
   batch RPC (`batch-not-supported`), so the grade goes as one `layers.setEffects` call per game layer of the scene,
   not one host batch. Frame cost on a real stream not measured again (D445 measured 0.03-0.10 ms/frame).
 - The Look panel starting values from Scene looks have no QML test of their own.
