@@ -53,7 +53,7 @@ const sinkIds = (params) => params.sinks.map((s) => s.id);
 describe('Add output: Facebook and Instagram next to YouTube, Twitch and Kick', () => {
   test('listed in the platform choices, one each, Facebook landscape and Instagram portrait', () => {
     const p = readOptions().platforms;
-    assert.deepEqual(p.map((x) => x.label), ['YouTube', 'Twitch', 'Kick', 'Facebook', 'Instagram']);
+    assert.deepEqual(p.map((x) => x.label), ['YouTube', 'Twitch', 'Kick', 'Facebook', 'Instagram', 'Custom server']); // D520
     assert.deepEqual(p.find((x) => x.id === 'facebook').canvases, ['H']);
     assert.deepEqual(p.find((x) => x.id === 'instagram').canvases, ['V']);
     const s = multi();

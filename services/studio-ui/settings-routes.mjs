@@ -108,6 +108,19 @@ export function createSettingsRoutes(opts) {
     return { ok: true, setup: w.setup, appliesAt, applied: a.applied === true, outputs: a.sinks, reason: a.error, detail: a.detail };
   }
 
+  /** D520: one owner of "is this platform on". A Settings > Stream Save never changes `enabled` of an output that is
+   *  already saved (the Go live window, the Outputs panel and the switch on each Settings row change it through
+   *  POST /ui/api/outputs/toggle, at once). A new output keeps the value it was added with. Pure apart from the read.
+   *  With the outputs panel flag off there is no shared switch, so Save stays the only way to change it. */
+  function keepEnabled(next) {
+    if (!isPlain(next) || !Array.isArray(next.outputs)) return next;
+    let stored = null;
+    try { const r = readSetup(dataDir); stored = r.exists ? r.setup : null; } catch { stored = null; }
+    if (!stored) return next;
+    const was = new Map(stored.outputs.map((o) => [o.id, o.enabled]));
+    return { ...next, outputs: next.outputs.map((o) => (isPlain(o) && was.has(o.id) ? { ...o, enabled: was.get(o.id) } : o)) };
+  }
+
   async function handle(method, route, body, res) {
     // ---- Stream settings ----
     if (route === '/ui/api/stream/setup' || route === '/ui/api/stream/check') {
@@ -122,7 +135,7 @@ export function createSettingsRoutes(opts) {
       }
       if (method !== 'POST' || !isPlain(body) || Object.keys(body).some((k) => k !== 'setup')) return json(res, 400, { error: 'bad-params' }), true;
       if (route === '/ui/api/stream/check') return json(res, 200, { problems: setupProblems(body.setup, planOpts()) }), true;
-      const w = await saveSetup(body.setup);
+      const w = await saveSetup(on(OUTPUTS_PANEL_FLAG) ? keepEnabled(body.setup) : body.setup);
       if (!w.ok) return json(res, 422, { error: 'refused', problems: w.problems }), true;
       return json(res, 200, { ok: true, setup: w.setup, appliesAt: w.appliesAt, applied: w.applied,
         ...(w.applied ? { outputs: w.outputs } : { reason: w.reason, detail: w.detail }),

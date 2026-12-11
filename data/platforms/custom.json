@@ -1,0 +1,106 @@
+{
+  "id": "custom",
+  "name": "Custom server",
+  "maxWidth": {
+    "value": null,
+    "severity": "warning",
+    "unverified": true,
+    "note": "A custom RTMP/RTMPS server the user adds (D520). Its limits are not known to Ujwalam; the server's owner sets them. Ujwalam's own ranges (data/stream/stream-options.json) still apply."
+  },
+  "maxHeight": {
+    "value": null,
+    "severity": "warning",
+    "unverified": true,
+    "note": "Not known for a custom server (see maxWidth)."
+  },
+  "portrait": {
+    "value": false,
+    "severity": "warning",
+    "unverified": true,
+    "note": "A custom server is offered on the main (landscape) canvas only (stream-options platforms canvases H)."
+  },
+  "maxFps": {
+    "value": null,
+    "severity": "warning",
+    "unverified": true,
+    "note": "Not known for a custom server (see maxWidth)."
+  },
+  "videoCodecs": {
+    "value": [
+      "h264"
+    ],
+    "severity": "warning",
+    "unverified": true,
+    "note": "Ujwalam sends H.264 to every stream server (stream-options codec). Whether a custom server takes it is up to that server."
+  },
+  "videoBitrateKbps": {
+    "min": {
+      "value": null,
+      "severity": "warning",
+      "unverified": true,
+      "note": "Not known for a custom server; the stream-options videoBitrateKbps range applies."
+    },
+    "max": {
+      "value": null,
+      "severity": "warning",
+      "unverified": true,
+      "note": "Not known for a custom server; the stream-options videoBitrateKbps range applies."
+    }
+  },
+  "keyframeIntervalSec": {
+    "max": {
+      "value": null,
+      "severity": "warning",
+      "unverified": true,
+      "note": "Not known for a custom server."
+    }
+  },
+  "protocols": {
+    "value": [
+      "rtmp",
+      "rtmps"
+    ],
+    "severity": "warning",
+    "unverified": true,
+    "note": "The user names the server address; rtmp:// or rtmps:// follows that address (transport auto, D309)."
+  },
+  "multitrackVideo": {
+    "value": false,
+    "severity": "warning",
+    "unverified": true,
+    "note": "One video track is sent."
+  },
+  "audioCodecs": {
+    "value": [
+      "aac"
+    ],
+    "severity": "warning",
+    "unverified": true,
+    "note": "Ujwalam sends AAC audio to every stream server."
+  },
+  "audioBitrateKbps": {
+    "max": {
+      "value": null,
+      "severity": "warning",
+      "unverified": true,
+      "note": "Not known for a custom server."
+    }
+  },
+  "audioTracksMax": {
+    "value": null,
+    "severity": "warning",
+    "unverified": true,
+    "note": "Not known for a custom server."
+  },
+  "notes": "A destination the user adds by hand (name, server address, stream key). No title, category or chat: nothing is set on the server from the app. The server address and key are kept in Windows Credential Manager only.",
+  "ingest": {
+    "value": {
+      "serverFrom": "keychain",
+      "servers": [],
+      "urlFormat": "rtmp://<host>[:port]/<app> or rtmps://<host>[:port]/<app>"
+    },
+    "severity": "warning",
+    "unverified": true,
+    "note": "Typed by the user in the Go live window (Add a custom server). Stored in Credential Manager (serverRef) like the key; never in git, files, logs or RPC."
+  }
+}

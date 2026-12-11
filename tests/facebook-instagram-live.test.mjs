@@ -111,7 +111,7 @@ describe('plan: the facebook sink on the H canvas', () => {
     const defs = loadDefinitions();
     for (const id of ['facebook-live', 'instagram-live']) assert.equal(defs.find((x) => x.id === id), undefined, id);
     const ids = readOptions().platforms.map((p) => p.id);
-    assert.deepEqual(ids, ['youtube', 'twitch', 'kick', 'facebook', 'instagram']);
+    assert.deepEqual(ids, ['youtube', 'twitch', 'kick', 'facebook', 'instagram', 'custom']); // custom RTMP/RTMPS: D520
   });
 });
 

@@ -48,6 +48,7 @@
     { "id": "twitch", "label": "Twitch", "badge": "TW", "canvases": ["H"] },
     { "id": "kick", "label": "Kick", "badge": "K", "canvases": ["H"] },
     { "id": "facebook", "label": "Facebook", "badge": "FB", "canvases": ["H"], "single": true, "sharedStream": true },
-    { "id": "instagram", "label": "Instagram", "badge": "IG", "canvases": ["V"], "single": true, "sharedStream": true }
+    { "id": "instagram", "label": "Instagram", "badge": "IG", "canvases": ["V"], "single": true, "sharedStream": true },
+    { "id": "custom", "label": "Custom server", "badge": "RTMP", "canvases": ["H"], "custom": true }
   ]
 }

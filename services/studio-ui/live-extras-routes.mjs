@@ -161,7 +161,8 @@ export function createLiveExtras(opts) {
       try { v = parseInstagramPaste(typeof b.text === 'string' ? b.text : { server: b.server, key: b.key }); } catch (e) {
         json(res, 400, { error: e instanceof PasteError ? e.code : 'bad-paste', text: e instanceof PasteError ? e.message : 'That paste could not be read.' }); return true;
       }
-      if ((await live()) !== 'idle') { v = null; json(res, 409, { error: 'output-live', text: 'Instagram is live now. Stop it before pasting a new stream key.' }); return true; }
+      // D520: a stopped or failed Instagram output may take a new key while the rest of the stream is live (its join card).
+      if (!['idle', 'stopped', 'failed'].includes(await live())) { v = null; json(res, 409, { error: 'output-live', text: 'Instagram is live now. Stop it before pasting a new stream key.' }); return true; }
       try {
         const old = await igKey.get().catch(() => null);
         const sameKey = old !== null && old === v.key;
