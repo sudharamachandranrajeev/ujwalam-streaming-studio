@@ -1,0 +1,171 @@
+{
+  "id": "rot-camera-big",
+  "version": "0.1.0",
+  "status": "unverified",
+  "pack": "gameplay-rotation",
+  "label": "Rotation: Camera big",
+  "description": "Your camera takes most of the screen for a reaction; the game stays as a small card in the corner.",
+  "sceneName": "Rotation: Camera big",
+  "order": 3,
+  "slots": {
+    "h": [
+      {
+        "role": "game",
+        "box": {
+          "x": 0.7375,
+          "y": 0.0223,
+          "w": 0.25,
+          "h": 0.25
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-top",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 0.1111
+        },
+        "park": "top",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-bottom",
+        "box": {
+          "x": 0,
+          "y": 0.8889,
+          "w": 1,
+          "h": 0.1111
+        },
+        "park": "bottom",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.0125,
+          "y": 0.1389,
+          "w": 0.625,
+          "h": 0.8333
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.7766,
+          "y": 0.2945,
+          "w": 0.2109,
+          "h": 0.4999
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.2,
+          "y": 0.0223,
+          "w": 0.2082,
+          "h": 0.0925
+        }
+      },
+      {
+        "role": "brand",
+        "box": {
+          "x": 0.7766,
+          "y": 0.8112,
+          "w": 0.2,
+          "h": 0.0888
+        }
+      }
+    ],
+    "v": [
+      {
+        "role": "game",
+        "box": {
+          "x": 0.0556,
+          "y": 0.4355,
+          "w": 0.2665,
+          "h": 0.0843
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-top",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.052
+        },
+        "park": "top",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "graphics",
+        "share": "bar-bottom",
+        "box": {
+          "x": 0.0556,
+          "y": 0.4099,
+          "w": 0.8147,
+          "h": 0.052
+        },
+        "park": "bottom",
+        "page": {
+          "overlay": "ujwalam-panel/index.html",
+          "query": "radius=none",
+          "over": true
+        }
+      },
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.3436
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.4704,
+          "y": 0.3474,
+          "w": 0.3999,
+          "h": 0.1406
+        },
+        "park": "right"
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.3384,
+          "y": 0.4355,
+          "w": 0.3703,
+          "h": 0.052
+        }
+      },
+      {
+        "role": "brand",
+        "box": {
+          "x": 0.3384,
+          "y": 0.4955,
+          "w": 0.3703,
+          "h": 0.052
+        }
+      }
+    ]
+  }
+}
