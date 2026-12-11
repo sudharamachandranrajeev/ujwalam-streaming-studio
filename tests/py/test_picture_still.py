@@ -44,6 +44,24 @@ class ThumbTests(unittest.TestCase):
     def test_mad(self):
         self.assertAlmostEqual(ps.mad(ps.thumb(frame(10)), ps.thumb(frame(13))), 3.0, places=4)
 
+    def test_big_frames_are_thinned_first_and_stay_close_to_the_full_mean(self):
+        rng = np.random.default_rng(3)
+        img = rng.integers(0, 256, (1080, 1920, 3), dtype=np.uint8)
+        img[:540] //= 4  # a darker top half: cells differ
+        f = img.astype(np.float32)
+        full = (f[..., 0] * 0.114 + f[..., 1] * 0.587 + f[..., 2] * 0.299).reshape(36, 30, 64, 30).mean(axis=(1, 3))
+        th = ps.thumb(img)
+        self.assertLess(float(np.abs(th - full).mean()), 12.0, "sampled cells are near the full cell means")
+        self.assertLess(ps.mad(th, ps.thumb(img.copy())), 1e-6, "the same picture: no difference")
+        small = rng.integers(0, 256, (180, 320, 3), dtype=np.uint8)
+        g = small.astype(np.float32)
+        exact = (g[..., 0] * 0.114 + g[..., 1] * 0.587 + g[..., 2] * 0.299).reshape(36, 5, 64, 5).mean(axis=(1, 3))
+        np.testing.assert_allclose(ps.thumb(small), exact, atol=1e-3, err_msg="the measurement size reads every pixel")
+
+    def test_state_file_is_never_the_committed_config(self):
+        self.assertNotEqual(os.path.basename(ps.STATE_FILE), os.path.basename(ps.CONFIG_FILE))
+        self.assertEqual(ps.STATE_FILE, os.path.join("live", "picture-still.state.json"))
+
 
 @unittest.skipUnless(HAVE_NP, "numpy (OCR venv) not installed")
 class MeterTests(unittest.TestCase):
@@ -110,11 +128,11 @@ class ConfigAndStateTests(unittest.TestCase):
 
     def test_state_file_numbers_only_atomic(self):
         self.assertTrue(ps.write_state(self.tmp.name, {"mad": 0.4, "moving": False, "stillSec": 12.3456}, 1_700_000_000_123, "Game"))
-        with open(os.path.join(self.tmp.name, "live", "picture-still.json"), encoding="utf-8") as f:
+        with open(os.path.join(self.tmp.name, "live", "picture-still.state.json"), encoding="utf-8") as f:
             j = json.load(f)
         self.assertEqual(j, {"v": 1, "atMs": 1_700_000_000_123, "stillMs": 12346, "mad": 0.4, "moving": False, "layer": "Game"})
         ps.write_state(self.tmp.name, {"mad": None, "moving": None, "stillSec": None}, 5)
-        with open(os.path.join(self.tmp.name, "live", "picture-still.json"), encoding="utf-8") as f:
+        with open(os.path.join(self.tmp.name, "live", "picture-still.state.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["stillMs"], None)
         self.assertEqual([n for n in os.listdir(os.path.join(self.tmp.name, "live")) if n.endswith(".tmp")], [])
         self.assertFalse(ps.write_state(None, {"stillSec": 1}, 5))
@@ -133,11 +151,34 @@ class WorkerHookTests(unittest.TestCase):
             w._still(0.0, frame(50), 1000)
             st = w._still(1.0, frame(50), 2000)
             self.assertEqual(st["stillSec"], 1.0)
-            with open(os.path.join(d, "live", "picture-still.json"), encoding="utf-8") as f:
+            with open(os.path.join(d, "live", "picture-still.state.json"), encoding="utf-8") as f:
                 self.assertEqual(json.load(f)["stillMs"], 1000)
             self.assertIsNone(w._still(2.0, np.zeros((4, 4, 3), np.uint8), 3000), "a bad frame is skipped, no raise")
             w.still = None
             self.assertIsNone(w._still(3.0, frame(50), 4000), "meter off: nothing happens")
+
+    def test_a_failing_state_write_is_logged_once_and_its_return_once(self):
+        import live_worker as lw
+        with tempfile.TemporaryDirectory() as d:
+            logs = []
+            w = object.__new__(lw.Worker)
+            w.a = SimpleNamespace(data_dir=d, layer="Game")
+            w.log = logs.append
+            w.still = ps.StillMeter(CFG)
+            w.still_state = None
+            real = ps.write_state
+            try:
+                ps.write_state = lambda *a, **k: False
+                for t in range(3):
+                    w._still(float(t), frame(50), 1000 * t)
+                ps.write_state = real
+                for t in range(3, 5):
+                    w._still(float(t), frame(50), 1000 * t)
+            finally:
+                ps.write_state = real
+            self.assertEqual(len(logs), 2, logs)
+            self.assertIn("not written", logs[0])
+            self.assertIn("written again", logs[1])
 
 
 if __name__ == "__main__":

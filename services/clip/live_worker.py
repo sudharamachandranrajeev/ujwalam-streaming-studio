@@ -30,7 +30,7 @@ says a live feature needs the saves ("saves": true: the "Process clips while liv
 are then cut from the recording after the stream.
 
 D511 BRB: each grab also feeds the picture-still meter (picture_still.py: a 64 x 36 grey thumbnail compared with the
-previous grab, CPU only, no new grab); its state goes to <data>/live/picture-still.json (numbers only) for the studio
+previous grab, CPU only, no new grab); its state goes to <data>/live/picture-still.state.json (numbers only) for the studio
 UI server's automatic scenes.
 
   live_worker.py --layer <game layer id> [--data-dir DIR] [--game codm] [--once FILE.bmp]
@@ -282,13 +282,17 @@ class Worker:
         return self._save(act) if act else None
 
     def _still(self, t, img, at_ms):
-        """D511 BRB: this grab into the picture-still meter, its state to <data>/live/picture-still.json for the studio
+        """D511 BRB: this grab into the picture-still meter, its state to <data>/live/picture-still.state.json for the studio
         UI server (numbers only). Never raises: a meter bug must never stop the live clipper."""
         if getattr(self, "still", None) is None:
             return None
         try:
             self.still_state = self.still.feed(t, ps.thumb(img))
-            ps.write_state(self.a.data_dir, self.still_state, at_ms, getattr(self.a, "layer", None))
+            ok = ps.write_state(self.a.data_dir, self.still_state, at_ms, getattr(self.a, "layer", None))
+            if ok != getattr(self, "still_write_ok", True):  # one line when writing starts failing, one when it works again
+                self.still_write_ok = ok
+                self.log("live-clips: picture-still state " + ("written again" if ok else
+                         "not written (BRB sees no picture measure until it works)"))
         except Exception as e:  # noqa: BLE001
             self.still_state = None
             self.log(f"live-clips: picture-still skipped a frame ({type(e).__name__})")

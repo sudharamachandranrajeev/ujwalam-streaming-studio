@@ -173,7 +173,7 @@ describe('studio UI side', () => {
       const now = 1_765_000_000_000;
       assert.equal(readPictureStill(dir, now, 15000), null, 'no file');
       mkdirSync(path.join(dir, 'live'), { recursive: true });
-      const put = (o) => writeFileSync(path.join(dir, 'live', 'picture-still.json'), typeof o === 'string' ? o : JSON.stringify(o));
+      const put = (o) => writeFileSync(path.join(dir, 'live', 'picture-still.state.json'), typeof o === 'string' ? o : JSON.stringify(o));
       put({ v: 1, atMs: now - 2000, stillMs: 61000, mad: 0.31, moving: false });
       assert.deepEqual(readPictureStill(dir, now, 15000), { stillMs: 61000, mad: 0.31 });
       put({ v: 1, atMs: now - 16000, stillMs: 61000, mad: 0.31 });
@@ -196,7 +196,7 @@ describe('studio UI side', () => {
     const cfg = parseAutoScenesConfig({ ...raw, brb: { ...raw.brb, mic: { quietLevel: 0.05 } } });
     let lv = [0.2, 0.3];
     const r = rig({ cfg, levels: () => lv });
-    const still = (ms) => { mkdirSync(path.join(r.dir, 'live'), { recursive: true }); writeFileSync(path.join(r.dir, 'live', 'picture-still.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: ms, mad: 0.1 })); };
+    const still = (ms) => { mkdirSync(path.join(r.dir, 'live'), { recursive: true }); writeFileSync(path.join(r.dir, 'live', 'picture-still.state.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: ms, mad: 0.1 })); };
     try {
       await r.api.sync(r.hs(false));
       await r.api.sync(r.hs(true));
@@ -230,7 +230,7 @@ describe('studio UI side', () => {
       for (let i = 0; i < 80; i++) {
         r.adv(5);
         mkdirSync(path.join(r.dir, 'live'), { recursive: true });
-        writeFileSync(path.join(r.dir, 'live', 'picture-still.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: i * 5000, mad: 0.1 }));
+        writeFileSync(path.join(r.dir, 'live', 'picture-still.state.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: i * 5000, mad: 0.1 }));
         await r.api.sync(r.hs(true));
       }
       assert.ok(!r.activated.includes('brb'), 'no mic quiet level: BRB never fires');
@@ -257,7 +257,7 @@ describe('studio UI side', () => {
       const r = rig({ cfg, levels: () => lv, off });
       r.sync = async () => {
         mkdirSync(path.join(r.dir, 'live'), { recursive: true });
-        writeFileSync(path.join(r.dir, 'live', 'picture-still.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: 3_600_000, mad: 0.1 }));
+        writeFileSync(path.join(r.dir, 'live', 'picture-still.state.json'), JSON.stringify({ v: 1, atMs: r.at(), stillMs: 3_600_000, mad: 0.1 }));
         await r.api.sync(r.hs(true));
       };
       try {

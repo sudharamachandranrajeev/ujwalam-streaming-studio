@@ -3,14 +3,15 @@
 
 The live clipper (live_worker.py) already grabs the game layer's own picture about once a second (frames.grab: the
 shared capture source, never the composed canvas). This module turns each grab into a tiny grey thumbnail (block means
-on a GRID grid, CPU, numpy only, well under a millisecond) and compares it with the previous one: the mean absolute
+on a GRID grid from about 5 x 5 pixels per cell, CPU, numpy only, about 1 ms) and compares it with the previous one:
+the mean absolute
 difference of the cells, 0..255 (mad). No new GPU work, no new grab.
 
   thumb(img_bgr)          -> float32 [GRID_H, GRID_W] luma block means (BT.601 weights on the 0..255 BGR values)
   mad(a, b)               -> mean |a - b| over the cells
   StillMeter(cfg)         .feed(t_sec, thumb) -> {"mad", "moving", "stillSec"}: stillSec = seconds since the last
                           moving sample (0 while moving; None until two samples exist or after a gap)
-  write_state(data_dir, state, now_ms)   <data>/live/picture-still.json for the studio UI server (auto-scenes.mjs)
+  write_state(data_dir, state, now_ms)   <data>/live/picture-still.state.json for the studio UI server (auto-scenes.mjs)
 
 Rule (values in data/live/picture-still.json, from the measurement, never in code): a sample is moving when its mad is
 diffMax or more; stillness is broken only when at least movingMin of the samples within movingWindowSec are moving
@@ -40,21 +41,29 @@ import clip_common as cc  # noqa: E402
 
 GRID_W, GRID_H = 64, 36
 CONFIG_FILE = os.path.join(cc.REPO_ROOT, "data", "live", "picture-still.json")
-STATE_FILE = os.path.join("live", "picture-still.json")
+STATE_FILE = os.path.join("live", "picture-still.state.json")  # never the committed data/live/picture-still.json
 MEASURE_W, MEASURE_H = 320, 180  # the measurement's ffmpeg size: 5 x 5 pixels per cell, same cells as the live grab
+
+
+CELL_SAMPLES = 5  # rows and columns read per cell: the measurement's 5 x 5 pixels per cell (MEASURE_W x MEASURE_H)
 
 
 def thumb(img):
     """BGR uint8 [h, w, 3] -> float32 [GRID_H, GRID_W] cell means of the luma. The frame is cut to a whole number of
-    cells (at most GRID-1 pixels lost on the right and bottom edges); a frame smaller than the grid is refused."""
+    cells (at most GRID-1 pixels lost on the right and bottom edges); a frame smaller than the grid is refused.
+    A big frame is thinned first: each cell reads about CELL_SAMPLES x CELL_SAMPLES evenly spaced pixels (a strided
+    view, no copy), so only those pixels are converted (about 1 ms for 1080p or 4K instead of 30-100 ms for every
+    pixel). At the measurement size (5 x 5 pixels per cell) every pixel is read."""
     import numpy as np
     h, w = img.shape[:2]
     ch, cw = h // GRID_H, w // GRID_W
     if ch < 1 or cw < 1:
         raise ValueError("frame smaller than the grid")
-    f = img[: ch * GRID_H, : cw * GRID_W, :3].astype(np.float32)
-    y = f[:, :, 0] * 0.114 + f[:, :, 1] * 0.587 + f[:, :, 2] * 0.299
-    return y.reshape(GRID_H, ch, GRID_W, cw).mean(axis=(1, 3))
+    sy, sx = max(1, ch // CELL_SAMPLES), max(1, cw // CELL_SAMPLES)
+    cells = img[: ch * GRID_H, : cw * GRID_W, :3].reshape(GRID_H, ch, GRID_W, cw, 3)[:, ::sy, :, ::sx, :]
+    f = cells.astype(np.float32)
+    y = f[..., 0] * 0.114 + f[..., 1] * 0.587 + f[..., 2] * 0.299
+    return y.mean(axis=(1, 3))
 
 
 def mad(a, b):
@@ -112,7 +121,7 @@ class StillMeter:
 
 
 def write_state(data_dir, state, now_ms, layer=None):
-    """<data>/live/picture-still.json {v, atMs, stillMs, mad, moving, layer?}: numbers only (no picture). The UI server
+    """<data>/live/picture-still.state.json {v, atMs, stillMs, mad, moving, layer?}: numbers only (no picture). The UI server
     reads it on its status tick and treats a file older than its own limit as "no measure". Atomic replace; a failed
     write returns False (the next sample tries again)."""
     if not data_dir:

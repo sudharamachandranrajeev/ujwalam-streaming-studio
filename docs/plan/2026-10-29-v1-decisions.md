@@ -5199,7 +5199,7 @@ User decisions in chat, 2026-12-08.
 ### D511 amendment — BRB rework, part 1 (agent, 2026-12-11)
 - **Picture still:** the live clipper's existing game-layer grab (about 1 per second, `frames.grab`) also feeds a
   picture-still meter (`services/clip/picture_still.py`: a 64 x 36 grey thumbnail compared with the previous grab, CPU
-  only, no new grab, no GPU work). It writes `<data>/live/picture-still.json` (numbers only); the studio UI server
+  only, no new grab, no GPU work). It writes `<data>/live/picture-still.state.json` (numbers only); the studio UI server
   reads it on its tick and a file older than `brb.picture.staleSec` counts as no measure. Values in
   `data/live/picture-still.json`, measured on clean gameplay recordings: `docs/evidence/2026-12-11-d511-brb-idle.md`
   (status unverified). The meter runs only while live clips run.

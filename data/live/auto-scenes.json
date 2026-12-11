@@ -35,7 +35,7 @@
     "hooks": {
       "lobby-screen": { "available": false, "note": "starting/post-match/match -> lobby: the game shows a lobby or menu screen. No live detector emits this yet (the clipper's end-screen and menu reading runs after the stream only)." },
       "match-start": { "available": false, "note": "lobby -> match: the loading screen ends or the first HUD frame. NEW detector, needs footage (S4)." },
-      "picture-still": { "available": true, "note": "BRB: the game picture barely changes. The live clipper's picture-still meter (services/clip/picture_still.py, values in data/live/picture-still.json, measured on lobby and match footage: docs/evidence/2026-12-11-d511-brb-idle.md) writes <data>/live/picture-still.json; it runs only while live clips run (Settings > Clips, while live), else there is no measure and BRB does not fire." }
+      "picture-still": { "available": true, "note": "BRB: the game picture barely changes. The live clipper's picture-still meter (services/clip/picture_still.py, values in data/live/picture-still.json, measured on lobby and match footage: docs/evidence/2026-12-11-d511-brb-idle.md) writes <data>/live/picture-still.state.json; it runs only while live clips run (Settings > Clips, while live), else there is no measure and BRB does not fire." }
     }
   },
   "moment": {
@@ -53,7 +53,7 @@
     "needStillPicture": true,
     "picture": {
       "staleSec": 15,
-      "note": "The live clipper writes <data>/live/picture-still.json on every grab (about 1 s apart, longer while the CPU OCR is slow); a file older than this is 'no measure'. Agent default 2026-12-11, not a detector value (the detector values are in data/live/picture-still.json)."
+      "note": "The live clipper writes <data>/live/picture-still.state.json on every grab (about 1 s apart, longer while the CPU OCR is slow); a file older than this is 'no measure'. Agent default 2026-12-11, not a detector value (the detector values are in data/live/picture-still.json)."
     },
     "measure": {
       "log": true,

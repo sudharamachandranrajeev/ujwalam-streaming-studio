@@ -12,7 +12,7 @@
 //   stream brake   <dataDir>/live/stream-brake.json (D494, readBrakeState)
 //   mic            campop.voiceLevels (the voice trigger's meter, levels only) every poll.micMs, only when the data sets
 //                  brb.mic.quietLevel (null in the committed data: BRB does not fire on the mic yet)
-//   picture        <dataDir>/live/picture-still.json (D511 BRB, written by the live clipper's picture-still meter,
+//   picture        <dataDir>/live/picture-still.state.json (D511 BRB, written by the live clipper's picture-still meter,
 //                  services/clip/picture_still.py: stillMs, numbers only), read every tick while the data marks the
 //                  picture-still hook available and the BRB switch is on; a file older than brb.picture.staleSec is
 //                  "no measure" (the clipper is not scanning)
@@ -84,9 +84,9 @@ export function newGameEvents(game, seen, { first = false } = {}) {
   return out;
 }
 
-export const PICTURE_STILL_FILE = path.join('live', 'picture-still.json');
+export const PICTURE_STILL_FILE = path.join('live', 'picture-still.state.json'); // the live state, not the data/live config
 
-/** The live clipper's picture-still state (<dataDir>/live/picture-still.json) -> { stillMs, mad } while it is at most
+/** The live clipper's picture-still state (<dataDir>/live/picture-still.state.json) -> { stillMs, mad } while it is at most
  *  staleMs old, else null. stillMs: a whole number of ms (0 = the picture moves) or null (the meter is starting over). */
 export function readPictureStill(dataDir, nowMs, staleMs) {
   if (typeof dataDir !== 'string') return null;
