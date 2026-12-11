@@ -326,6 +326,10 @@ json::Value host_info(App &a)
 	for (auto &m : obsrt::disabled_modules())
 		dis.push(m);
 	r.set("disabledModules", std::move(dis));
+	json::Value failed = json::Value::array();
+	for (auto &m : obsrt::failed_modules())
+		failed.push(m);
+	r.set("failedModules", std::move(failed));
 	json::Value mods = json::Value::array();
 	for (auto &m : obsrt::loaded_modules())
 		mods.push(m);
@@ -771,15 +775,17 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 	add("transitions.set", [&a](const json::Value &p) {
 		// easing (D327 TR1): a fade's curve id (transition_ease.h); absent = linear.
 		Params q(p, {"canvas", "type", "durationMs", "file", "pointMs", "audio", "easing", "direction", "swipeIn", "pattern",
-			     "softness", "invert", "color", "pointPct"});
+			     "softness", "invert", "color", "pointPct", "moveEasing", "moveFunction", "curve", "zoom"});
 		Studio::TransitionSpec t;
 		t.type = q.str("type", 16);
 		static const std::map<std::string, std::set<std::string>> own = {
 			{"slide", {"direction"}}, {"swipe", {"direction", "swipeIn"}},
-			{"wipe", {"pattern", "softness", "invert"}}, {"fadeColor", {"color", "pointPct"}}, {"move", {}}, // D512
+			{"wipe", {"pattern", "softness", "invert"}}, {"fadeColor", {"color", "pointPct"}},
+			{"move", {"moveEasing", "moveFunction", "curve", "zoom"}}, // D512; MV1: checked against the plugin's own properties
 			// 2026-11-28 shader styles (shader_transition.h); easing is checked in Studio::transition_set
 			{"blurZoom", {}}, {"lightLeak", {}}, {"motionSwipe", {"direction"}}, {"glitch", {}}, {"heartbeat", {}}, {"pop", {}}};
-		for (const char *k : {"direction", "swipeIn", "pattern", "softness", "invert", "color", "pointPct"}) {
+		for (const char *k : {"direction", "swipeIn", "pattern", "softness", "invert", "color", "pointPct", "moveEasing",
+				      "moveFunction", "curve", "zoom"}) {
 			auto it = own.find(t.type);
 			if (q.has(k) && (it == own.end() || !it->second.count(k)))
 				throw Error(rpc::INVALID_PARAMS, std::string(k) + " is not a field of a " + t.type + " transition");
@@ -800,6 +806,13 @@ std::map<std::string, rpc::Method> make_methods(App &a)
 		t.invert = q.bool_or("invert", false);
 		t.color = q.str_or("color", "", 8);
 		t.point_pct = q.int_or("pointPct", 50, 1, 99); // 0 and 100 give NaN audio in OBS (studio.cpp)
+		if (q.has("moveEasing"))
+			t.move.set("moveEasing", q.str("moveEasing", 16));
+		if (q.has("moveFunction"))
+			t.move.set("moveFunction", q.str("moveFunction", 16));
+		for (const char *k : {"curve", "zoom"}) // ranges: the plugin's own (Studio::transition_set)
+			if (q.has(k))
+				t.move.set(k, q.num_or(k, 0, -1e6, 1e6));
 		return a.studio->transition_set(q.str("canvas", 8), t);
 	});
 	add("transitions.get", [&a](const json::Value &) { return a.studio->transitions(); });

@@ -135,6 +135,9 @@ test('form: a scene\'s own transition is saved and taken off again; switching to
   };
   const flags = createFlags({ dataDir: dir });
   flags.set(TRANSITIONS_FLAG, true);
+  // this host lists every type as available, Move too: Move layers between scenes (MV1, on by default) would then
+  // replace the canvas's fade; this test is about the project's own transitions (move-layers.test.mjs covers Move)
+  flags.set('move-layers', false);
   const KEY = 'k'.repeat(48);
   const core = { describe: () => ({ available: false }), call: async () => { throw new Error('x'); } };
   const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: KEY, flags, projectSync: createProjectSync({ file }), limits: { statusPollMs: 60000 } });

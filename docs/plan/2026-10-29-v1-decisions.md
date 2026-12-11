@@ -5286,3 +5286,54 @@ User decisions in chat, 2026-12-08.
 - **Values:** `data/clip/name-looks.json` 1.0.0 and `registry/functions/name-3d.json` 1.0.0 (agent values, proposed).
   Evidence: `docs/evidence/2026-12-11-reel-name-3d.md`. Status: built, unit-tested, each look rendered for real with
   placeholder text. A real reel is UNVERIFIED: it waits for the studio to close.
+## D515 — One effects wrapper per canvas for matching items, so Move glides layers with effects (MV1, 2026-12-11)
+- **Problem (MV0 finding, 2026-12-11):** every scene item with effects showed its own private wrapper source
+  (`ujw:fx:<canvas>:<layer>`), so the two scenes of a switch held different sources. The Move plugin matches items by
+  source, so it paired effects layers by its own rule: in the MV0 swap case the green card and the yellow mark swapped
+  places on H.
+- **Decision (chosen in the MV0 handover):** the host reuses ONE effects wrapper per canvas for items with the same
+  underlying source and the same effects chain (same ids and settings). Move then matches them like plain layers.
+- **How (agent choices, logged):**
+  - Share key (`Studio::fx_share_key`): canvas, the source, the item's crop (wrapper state), the item's box only when
+    a shadow or glow effect uses it, the effects JSON and the resolved effect file paths. No effects: no wrapper.
+  - Lifetime by libobs references only: each item holds its own reference on the wrapper it shows; the last item's
+    release frees it. No registry; the lookup runs when an item is built (load, layer add, effects edit), never on a
+    scene switch, so a switch does no new work.
+  - An effects edit restages only the edited scene's items (D260 stage-and-commit) onto a wrapper for the new chain:
+    a matching wrapper if one exists, else a new one. The other scene's item keeps its wrapper and look.
+  - A crop edit (or a box change of a shadow or glow layer) on a shared wrapper restages that item onto a wrapper of
+    its own. A wrapper only one item shows just takes the new key (no merge until the next load).
+  - A camera pop target (neon, tilt, spotlight dim, freeze) always gets a wrapper of its own, as in D491: its per-item
+    filters never reach another item. It stays private until the next load.
+  - `layers.list` reports `fxWrap` (wrapper name) and `fxShare` (how many items show it), for tests and support.
+- **Known limits:** an effects layer whose crop differs between the scenes, a shadow or glow layer whose size differs,
+  and a camera pop target do not share, so Move cross-fades them (as before). A camera with camera pop looks on is
+  therefore not matched by Move while those looks are on (MV2 to decide).
+- **MV1 rest (same task):** Move settings wrapped from the plugin's own `obs_properties` (lists and ranges read at
+  run time): `moveEasing` (easing_match), `moveFunction` (easing_function_match), `curve` (curve_match), `zoom`
+  (zoom_in and zoom_out, one value); length = the transition length. Values outside them are refused. Move stays out
+  of every random pick and pool (`POOL_EXCLUDED_TRANSITIONS`). `transitions.types` gives `why` when Move cannot run:
+  `disabled`, `failed` (libobs load failure, new `host.info.failedModules`) or `missing`.
+- **Settings > Scenes (MV1 plan: "ON once the plugin is present"):** new Settings page Scenes with the switch
+  "Move layers between scenes", flag `move-layers`, a Settings feature, ON by default (D515, from the user's MV1
+  plan). While it is on and the host runs Move, every switch on H and V uses Move with the length and settings from
+  that page (`<data>/move-layers.json`, checked against the host's list; a value the plugin no longer offers falls back
+  to its default). Agent choices: a scene's own transition (set on that scene) still wins over Move; the canvas's
+  transition (a stinger too) is replaced while the switch is on; a Move the host refuses is not asked again and the
+  canvas's own transition runs. Length 1 s by default (MV0 measured value), 0.1 to 5 s offered (agent values).
+  Not running: the page says why (not installed, did not load, switched off, engine not running) and the canvas's own
+  transition runs. The Move settings save on their own click, also while live (D332): the next switch uses them.
+- **Review fixes (independent Opus review, 2026-12-11):**
+  - If giving camera pop targets a wrapper of their own fails, a target still on a shared wrapper gets no pop filter.
+    The host logs why. The filter would otherwise reach the other scene's item.
+  - The Move plugin can load but make no transition. Then `transitions.types` says move is not available, with
+    `why: "broken"`. A switch to Move runs a fade and reports `fallback` and `why`. The UI server treats such a faded
+    Move as refused: the canvas's own transition runs, and Settings > Scenes says why until the studio restarts.
+    The Move settings are kept only after a good read. A failed read is tried again at most every 30 s.
+  - The UI server keeps refusals per canvas and type. A refused Move and a refused canvas transition no longer
+    overwrite each other, which made every poll ask for both again.
+  - The state line on Settings > Scenes shows the applied state, never the unsaved switch.
+  - Not changed: the grain seed of a shared wrapper still comes from the wrapper's name. That name is the first item's
+    layer id, so the seed is the same for the same project on every run. A seed from the share key would change every
+    run, because the key holds the source's address in memory. The grain is a new pattern every frame anyway.
+- **Numbering:** D515 was free on this branch; renumber at merge if another branch took it.
