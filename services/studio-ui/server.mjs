@@ -78,7 +78,7 @@ import { speedInfo } from './speed-stages.mjs'; // D462: Settings > Clips Proces
 import { NEXT_START, TASKS_CONFIG, TASK_CONTROLS, createTasks, currentClipTaskIds, loadTaskConfig, parseTaskConfig, readTaskFiles, writeTaskControl, writeTaskFile } from './tasks.mjs';
 import { createDataNotifier, createDataSource, parseJsonText } from '../common/data-reload.mjs';
 import { READINESS_FLAG, createReadiness, diskFreeBytes, lastCiPass, listProcessNames, loadReadinessConfig, logOverride, planTargets, readinessSummary } from './readiness.mjs';
-import { STOP_TASKS_FILE, clipTools } from './record-clips.mjs';
+import { STOP_TASKS_FILE, clipTools, pythonIn } from './record-clips.mjs';
 import { createRecordLive } from './record-live.mjs';
 import { authorityClient, readRecoveryStatus, recoveryStatusFile, SESSION_ENV, SESSION_RE } from './stream-recovery.mjs';
 import { createStatCache } from '../common/stat-cache.mjs';
@@ -119,6 +119,7 @@ import { createLiveExtras } from './live-extras-routes.mjs';
 import { ELEMENTS_FLAG } from '../elements/index.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
+import { createLooksRoutes } from './looks-routes.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
@@ -755,6 +756,16 @@ export function createStudioServer(opts) {
   // Live game effects (D493): Settings > Game effects' "Add game effects to this scene" (the element layer flow)
   const liveFxRoutes = createLiveFxRoutes({ projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // Settings > Looks (D517, L0): overrides per look, previews (never on air) and the imported elements library.
+  // On air = the host says live, or tools/live-check.mjs does not say off air (unknown counts as on air).
+  const looksOnAir = opts.looksOnAir ?? (async () => {
+    let hs = null;
+    try { hs = await host.call('host.status', {}); } catch { hs = null; }
+    if (!hs || hs.live !== false) return true;
+    try { const lc = await import('../../tools/live-check.mjs'); return lc.decide(lc.installedHosts(), lc.readHostLog).code !== 0; } catch { return true; }
+  });
+  const looksRoutes = typeof opts.dataDir === 'string' ? createLooksRoutes({ dataDir: opts.dataDir, profileFile: opts.profileFile, isOnAir: looksOnAir, tasks,
+    python: () => pythonIn(REPO_ROOT)?.exe ?? null, ...(opts.looks ?? {}) }) : null;
   // Stream mascots (2026-12-06): live mascot selection, rotation mode, and adding Mascot H/V layers
   const mascotRoutes = createMascotRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
@@ -2286,6 +2297,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await pluginRoutes.handle('GET', route, null, res)) return undefined; // D512 plugin download
     if (req.method === 'GET' && await moveLayers.handle('GET', route, null, res)) return undefined; // MV1 Move layers
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
+    if (req.method === 'GET' && looksRoutes && await looksRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 Looks
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
     if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
@@ -2307,6 +2319,7 @@ export function createStudioServer(opts) {
     if (await pluginRoutes.handle('POST', route, body, res)) return undefined; // D512 plugin download
     if (await moveLayers.handle('POST', route, body, res)) return undefined; // MV1 Move layers
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493
+    if (looksRoutes && await looksRoutes.handle('POST', route, body, res)) return undefined; // D517 Looks
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
     if (await voiceRoutes.handle('POST', route, body, res)) return undefined;

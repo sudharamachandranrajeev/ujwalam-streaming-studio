@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Imported elements (D517, L0): synthetic green-screen fixtures made here (no real assets). A sheet of three graphics
+on green becomes three alpha PNGs, a single graphic one PNG, a green video an alpha WebM, a tone an audio item; each
+file is processed once (hash), originals are never changed, the suggested category follows kind and length."""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
+
+try:  # numpy, Pillow and OpenCV: the project venv (services/clip/requirements-*.lock.txt); a plain Python skips
+    import cv2  # noqa: F401
+    import numpy as np
+    from PIL import Image
+
+    import elements_import as ei
+    HAVE_LIBS = True
+except ImportError:
+    HAVE_LIBS = False
+
+FFMPEG = shutil.which("ffmpeg")
+FFPROBE = shutil.which("ffprobe")
+NO_WINDOW_FLAG = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+GREEN = (0, 255, 0)
+
+
+def sheet(path, boxes, size=(400, 200)):
+    a = np.zeros((size[1], size[0], 3), np.uint8)
+    a[...] = GREEN
+    for (x0, y0, x1, y1), col in boxes:
+        a[y0:y1, x0:x1] = col
+    Image.fromarray(a).save(path)
+
+
+def digest(p):
+    with open(p, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+@unittest.skipUnless(HAVE_LIBS, "numpy, Pillow or OpenCV missing (use the project venv)")
+class Pure(unittest.TestCase):
+    def test_suggest(self):
+        self.assertEqual(ei.suggest("video", 1.5), "transitions")
+        self.assertEqual(ei.suggest("video", 6), "alerts")
+        self.assertEqual(ei.suggest("video", 30), "overlays")
+        self.assertEqual(ei.suggest("image", None), "overlays")
+        self.assertEqual(ei.suggest("audio", 100), "music")
+
+    def test_key_and_pieces(self):
+        a = np.zeros((100, 300, 3), np.uint8)
+        a[...] = GREEN
+        a[10:60, 10:80] = (200, 30, 30)
+        a[20:90, 150:260] = (30, 30, 220)
+        self.assertTrue(ei.on_green(a))
+        rgba = ei.key_green(a)
+        self.assertEqual(rgba[0, 0, 3], 0, "green becomes clear")
+        self.assertEqual(rgba[30, 30, 3], 255, "the graphic stays solid")
+        self.assertEqual(len(ei.pieces(rgba)), 2)
+
+    def test_not_green(self):
+        a = np.full((50, 50, 3), 128, np.uint8)
+        self.assertFalse(ei.on_green(a))
+
+
+@unittest.skipUnless(HAVE_LIBS and FFMPEG and FFPROBE, "the project venv and ffmpeg/ffprobe on PATH")
+class Import(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ujw-elem-")
+        self.drop = os.path.join(self.tmp, "drop")
+        self.out = os.path.join(self.tmp, "lib")
+        os.makedirs(os.path.join(self.drop, "sub"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def ff(self, *args):
+        assert FFMPEG
+        r = subprocess.run([FFMPEG, "-v", "error", "-y", *args], capture_output=True, timeout=120, creationflags=NO_WINDOW_FLAG)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_import_all_kinds_once(self):
+        sheet(os.path.join(self.drop, "badges.png"), [((10, 10, 110, 110), (220, 40, 40)), ((150, 20, 250, 120), (40, 40, 220)), ((290, 60, 380, 180), (240, 200, 40))])
+        sheet(os.path.join(self.drop, "sub", "logo.png"), [((100, 50, 300, 150), (250, 250, 250))])
+        self.ff("-f", "lavfi", "-i", "color=c=0x00FF00:s=160x90:d=1.5:r=15", "-vf", "drawbox=x=40:y=20:w=60:h=40:c=red:t=fill",
+                "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", os.path.join(self.drop, "swoosh.mp4"))
+        self.ff("-f", "lavfi", "-i", "sine=frequency=440:duration=2", os.path.join(self.drop, "sub", "tone.wav"))
+        before = {p: digest(os.path.join(self.drop, p)) for p in ("badges.png", "sub/logo.png", "swoosh.mp4", "sub/tone.wav")}
+        assert FFMPEG and FFPROBE
+        r = ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        self.assertEqual(r["failed"], 0, json.dumps(ei.read_library(self.out)["sources"]))
+        lib = ei.read_library(self.out)
+        by_src = {}
+        for it in lib["items"]:
+            by_src.setdefault(it["source"], []).append(it)
+        self.assertEqual(len(by_src["badges.png"]), 3, "a sheet of three graphics: three PNGs")
+        self.assertEqual(len(by_src["sub/logo.png"]), 1)
+        logo = by_src["sub/logo.png"][0]
+        with Image.open(os.path.join(self.out, logo["file"])) as im:
+            self.assertEqual(im.mode, "RGBA")
+            self.assertLess(abs(im.size[0] - 200), 12, "cropped to the graphic")
+        vid = by_src["swoosh.mp4"][0]
+        self.assertTrue(vid["file"].endswith(".webm"))
+        self.assertTrue(vid["greenRemoved"])
+        self.assertEqual(vid["suggested"], "transitions")
+        info = ei.probe(FFPROBE, os.path.join(self.out, vid["file"]))
+        self.assertEqual(info["codec"], "vp9")
+        tone = by_src["sub/tone.wav"][0]
+        self.assertEqual((tone["kind"], tone["suggested"], tone["file"]), ("audio", "music", None))
+        self.assertTrue(all(it["category"] is None for it in lib["items"]), "the category waits for the user")
+        for p, h in before.items():
+            self.assertEqual(digest(os.path.join(self.drop, p)), h, f"{p} unchanged")
+        # second run: nothing again; a copy of a known file is not processed twice
+        shutil.copy(os.path.join(self.drop, "badges.png"), os.path.join(self.drop, "copy.png"))
+        r2 = ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        self.assertEqual((r2["added"], r2["failed"]), (0, 0))
+        self.assertEqual(len(ei.read_library(self.out)["items"]), len(lib["items"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
