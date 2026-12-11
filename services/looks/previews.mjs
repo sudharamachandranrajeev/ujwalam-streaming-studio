@@ -4,6 +4,8 @@
 // repo), keyed by item + its params (the override hash), so Settings opens instantly and only a changed card renders.
 // A loop is a few small PNG frames the card cycles (the studio has no video player module; frames also keep alpha).
 //   kind "file":   a stinger .webm, an imported element or any picture/video: frames read with ffmpeg
+//   kind "transition": a scene transition (L1) drawn on the CPU from two test cards with the engine's formulas
+//                   (transition-render.mjs) in a worker thread; never starts a host, so it is not an engine renderer.
 //   kind "host-fx": a live game effect drawn by the host (tools/fx-test.mjs renderOnHost: headless libobs + the
 //                   effect page, fired once, recorded), then frames read from the recording. It draws the look as it
 //                   ships (the user's changes are not passed in yet, so its key holds no params; L2). A second host is
@@ -14,12 +16,14 @@
 // stopped (its renderer gets an AbortSignal and kills its child; the queue waits for it to end, so only one heavy job
 // ever runs), tried once more, then the card shows a plain message. Each job is a task in the task manager (kind "preview").
 import { spawn } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 export const FRAME_FPS = 5;
+export const TRANSITION_FPS = 10; // transition-render.mjs PREVIEW_FPS
 export const MAX_FRAMES = 15;
 export const FRAME_WIDTH = 240;
 export const STUCK_MS = 4 * 60_000;
@@ -87,6 +91,17 @@ export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', rend
     if (code !== 0) throw new Error('ffmpeg could not read the file');
   };
   return {
+    // job.spec: the transition as it plays; job.canvas 'h' | 'v'; job.lumaFile: the wipe picture (absolute) or null
+    transition: (job, tmp, { signal = null } = {}) => new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(new Error('stopped')); return; }
+      const w = new Worker(new URL('./transition-render-worker.mjs', import.meta.url), { workerData: { spec: job.spec, canvas: job.canvas, lumaFile: job.lumaFile ?? null, outDir: tmp } });
+      const stop = () => { void w.terminate(); };
+      signal?.addEventListener('abort', stop, { once: true });
+      const end = (fn) => { signal?.removeEventListener('abort', stop); fn(); };
+      w.once('message', (m) => end(() => (m?.ok ? resolve({ fps: TRANSITION_FPS }) : reject(new Error(m?.error ?? 'not drawn')))));
+      w.once('error', (e) => end(() => reject(e)));
+      w.once('exit', (code) => end(() => (code === 0 ? resolve({ fps: TRANSITION_FPS }) : reject(new Error('stopped')))));
+    }),
     file: async (job, tmp, { signal = null } = {}) => {
       if (!job.source || !existsSync(job.source)) throw new Error('the file is missing');
       await frames(job.source, tmp, { durationSec: 3 }, signal);
@@ -141,7 +156,8 @@ export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => 
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), stuckMs);
     try {
-      const work = Promise.resolve().then(() => renderers[rec.job.kind](rec.job, tmp, { signal: stop.signal }));
+      let made = null; // a renderer may answer { fps } (its own frame rate)
+      const work = Promise.resolve().then(() => renderers[rec.job.kind](rec.job, tmp, { signal: stop.signal })).then((r) => { made = r; });
       const stopped = new Promise((r) => stop.signal.addEventListener('abort', r, { once: true }));
       const first = await Promise.race([work.then(() => 'done', () => 'done'), stopped.then(() => 'stopped')]);
       if (first === 'stopped') {
@@ -152,7 +168,7 @@ export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => 
       }
       await work;
       if (!readdirSync(tmp).some((f) => /^frame-\d{2}\.png$/.test(f))) throw new Error('no frames');
-      writeFileSync(path.join(tmp, 'meta.json'), JSON.stringify({ fps: FRAME_FPS, kind: rec.job.kind, made: new Date().toISOString() }));
+      writeFileSync(path.join(tmp, 'meta.json'), JSON.stringify({ fps: Number(made?.fps) > 0 ? Number(made.fps) : FRAME_FPS, kind: rec.job.kind, made: new Date().toISOString() }));
       const final = path.join(dir, rec.job.key);
       rmSync(final, { recursive: true, force: true });
       renameSync(tmp, final);

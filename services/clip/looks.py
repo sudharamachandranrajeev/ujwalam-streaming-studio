@@ -9,11 +9,13 @@ import os
 import re
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-CATEGORIES_FILE = os.path.join(REPO, "data", "looks", "categories.json")
+CATEGORIES_FILE = os.path.join(REPO, "data", "look-settings", "categories.json")
 GUARDS_FILE = os.path.join(REPO, "data", "effects", "guards.json")
 SETTINGS_FILE = "settings.json"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,79}$")
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+# "choice" or "choice-<scope>" (L1: one choice per canvas), as overrides.mjs CHOICE_KEY_RE
+CHOICE_KEY_RE = re.compile(r"^choice(-[a-z0-9]{1,16})?$")
 HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 FLASH_RATE_KEY = re.compile(r"^flash(es)?(PerSec|Rate|Hz)$", re.I)
 
@@ -123,13 +125,13 @@ def read_looks(data_dir):
             continue
         o = {}
         for k, x in c.items():
-            if k == "choice":
+            if isinstance(k, str) and CHOICE_KEY_RE.match(k):
                 if isinstance(x, dict) and x.get("mode") in ("fixed", "random") and isinstance(x.get("ticked"), list):
                     seen = []
                     for t in x["ticked"]:
                         if isinstance(t, str) and ID_RE.match(t) and t not in seen:
                             seen.append(t)
-                    o["choice"] = {"mode": x["mode"], "ticked": seen[:200]}
+                    o[k] = {"mode": x["mode"], "ticked": seen[:200]}
             elif isinstance(k, str) and ID_RE.match(k) and isinstance(x, dict) and isinstance(x.get("params"), dict):
                 p = {pk: pv for pk, pv in x["params"].items() if isinstance(pk, str) and KEY_RE.match(pk) and isinstance(pv, (int, float, str, bool))}
                 if p:
