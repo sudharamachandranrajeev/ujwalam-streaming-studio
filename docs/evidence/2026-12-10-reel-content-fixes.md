@@ -130,7 +130,94 @@ branch 7b5078c5, worktree with .vendor      48 kills, 100.0 % within one frame  
 So the branch does not change D413; it passes. Final rendered results on the branch: D413 PASS, BD3 PASS (88.9 %,
 first kill on the drop, 0.0 ms), BD5 PASS (title on the last downbeat, 0 frames). Open, separate from D513: without
 Blender (the 2D title fallback) the same reel scores 43.8 %; whether the fallback title is counted as kill flashes by
-the test or really shifts kills is not yet known (follow-up).
+the test or really shifts kills is not yet known (follow-up). Resolved in the next section.
+
+## Review follow-ups (2026-12-11, second pass)
+
+### Weak tests made strict
+
+- `test_a_retake_is_never_refused_for_few_kills` (`tests/py/test_beatdrop_own_kills.py`) passed on any `OSError` or
+  `ClipError`. It now stubs `beatdrop._make_locked` (the render step: no music, probe or render runs), checks that the
+  doc alone is too few kills, and asserts the status is the stub's and the stub ran once with the given retake.
+- BD3 `anchored_on_beats` (`tests/py/test_beatdrop.py`) took the rendered kill nearest each anchor and measured it to
+  any beat. Now each own-kill piece's anchor beat is the true beat nearest its planned time (asserted within half a
+  frame: the planner puts the anchor on that beat's frame), and the piece counts only when a rendered kill lands
+  within one frame (1/fps + 1 ms, the tolerance of every on-beat check in the file) of that beat. A lead-up kill near
+  the anchor never stands in for it.
+
+### Build-up bounded by the drop kill's own match, never in posted footage
+
+`services/clip/beatdrop.py`: `buildup_floor(drop)` gives the earliest second the build-up may show: the `from` (match
+start) of the drop kill's own record (`own_by_frame`, keyed by the moment frame with the same rounding as
+`own_kill_moments`), not `self.best["from"]` (the drop is not the best streak's kill when that kill is in posted
+footage or does not fit), then past the end of any posted span (`cfg["footage"]["posted"]`, the hard ledger rule of
+every other piece) that starts before the drop piece. `buildup(merged, end_src, lo)` slows to fit or leaves the rest
+of the intro to calm shots (which skip posted footage already), with a plain log line.
+
+New tests (both fail on the old code: build-up from 88.69 s):
+
+- `test_build_up_stays_in_the_drop_kills_own_match`: best streak (match 0, from 5 s) posted; the drop is match 1's
+  95 s kill; match 1 starts at 90 s; the build-up starts at or after 90 s, ends at the drop piece's start, slowed.
+- `test_build_up_skips_posted_footage`: match 1 from 80 s with posted footage 88-90.5 s: the build-up starts at or
+  after 90.5 s and no piece but the outro replay touches posted footage.
+
+### D413 without Blender: cause found, timing is the same
+
+Measured on the D413 render (a local scratch probe, not committed: the test's fixture, `beatdrop.make` with and without Blender, the
+plans, the rendered frames and the filter graph kept):
+
+1. The 43.8 % was not the 2D title. Per anchor, the first frame with the green kill square is the same in both
+   renders (48 of 48 anchors at +2 frames, Blender and 2D alike). The test's clean fixture was one frame late:
+   `tpad=start_duration=0.5` left a gap in the clone timestamps (0.400 s, then 0.433 s on Matroska's 1 ms clock), so
+   the kill at H 55.800 s was at clean 56.317 s, not 56.300 s, and with `src_offset` 0.5 every kill rendered one frame
+   after its beat. That frame is under the 2-frame impact flash (desaturated); its green onset value was about +14
+   with Blender's sparks and +7 to +9 with the 2D ones against the test's threshold of 8, so Blender passed at +1 and
+   the fallback failed at +2.
+2. A/B on the kept graph (first 10.5 s, one stage replaced by `null`): the subtitles (2D title) stage changes nothing
+   (anchor, +1, +2: 9.3, 6.7, 111.6 both with and without it); without the kill sprites the same frames read 9.3,
+   11.7, 146.0. So the 2D kill sparks over the crosshair dim the flashed kill frames; they do not move them.
+3. Fixes (test only; the render path was right): the clean fixture is made with `tpad=start=30:start_mode=clone,
+   setpts=N/(60*TB)` and the test asserts the first kill shows exactly 0.5 s later in it (`first_green_at`);
+   `green_onsets` counts one onset per kill (a rise within 3 frames of the last green frame continues the same
+   4-frame square, instead of reading on, off, on under the 2D sparks).
+
+Rendered results after the fixes (same venv, ffmpeg 8.1.3, libopenh264 on CPU, `-k test_clean_source_with_its_time_offset
+-k test_kills_on_beats_and_first_on_the_drop`; Blender hidden by removing the worktree's `.vendor` junction, which is
+where `beatdrop_title3d.settings` finds it):
+
+```
+                          D413 (48 kills)            BD3 (18 own-kill pieces)
+before, without Blender   43.8 %  FAIL               -
+fixture fixed, no Blender 72.1 %  FAIL (61 onsets)   88.9 %
++ one onset per kill,     91.7 %  OK                 88.9 %  OK, first kill on the drop (0.0 ms)
+  without Blender
++ one onset per kill,     100.0 % OK                 94.4 %  OK, first kill on the drop (0.0 ms)
+  with Blender
+```
+
+The 4 D413 kills without Blender that stay outside one frame are kills whose two flashed frames both read under the
+threshold with the 2D sparks on top; their picture is on time (first unflashed green frame +2, as with Blender).
+
+### Test runs (2026-12-11, branch d513-review-fixes)
+
+```
+.venv\Scripts\python.exe -I -m unittest discover -s tests/py -t tests/py -p test_beatdrop.py
+  Ran 69 tests  OK (skipped=1)   with Blender; D413 100.0 %, BD3 94.4 %, BD5 title onset 0 frames
+.venv\Scripts\python.exe -I -m unittest discover -s tests/py -t tests/py -p <file>
+  test_beatdrop_own_kills.py   18 OK
+  test_beatdrop_retake.py      19 OK
+  test_beatdrop_clean_fill.py  11 OK
+  test_beatdrop_titles.py      17 OK
+  test_reel_content_fixes.py   17 OK
+```
+
+Open:
+
+- The 2D kill sparks (no Blender) are about three times brighter in the flash-window measure than Blender's (window
+  swing 0.006-0.009 against 0.002) and sit over the crosshair; on a real reel they may hide the kill's first frames
+  more than the Blender look does. A look question, not timing; UNVERIFIED on real footage.
+- The outro replay of the drop kill (`replay`) does not check posted footage; it reuses footage on purpose, but its
+  window around the kill may reach into a posted span. Not changed here.
 
 ## Replay on real runs (read-only, numbers only)
 
