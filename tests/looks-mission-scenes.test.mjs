@@ -253,6 +253,26 @@ describe('the looks are read where they run', () => {
     assert.equal(fx.find((e) => e.type === 'lut').amount, 0.5);
     assert.equal(fx.length, filmic.effects.length);
   });
+  test('review MED 1: own effects of a look type at another amount stay the user\'s; an own LUT at another strength is not the look', () => {
+    const filmic = grades.find((g) => g.id === 'filmic');
+    const changed = gradeWithLooks(reg, filmic, { [SCENE_CATEGORY]: { filmic: { params: { lut_amount: 0.5 } } } }, guards);
+    const list = grades.map((g) => (g.id === 'filmic' ? changed : g));
+    const ownSharpen = { type: 'sharpen', amount: 0.6 };
+    assert.ok(filmic.effects.some((e) => e.type === 'sharpen' && e.amount !== 0.6), 'filmic carries a sharpen at another amount');
+    // a layer with the shipped filmic plus the user's own Sharpen 0.6: taking the look off keeps the own Sharpen
+    assert.deepEqual(ownEffects({ effects: [...filmic.effects.map((e) => structuredClone(e)), ownSharpen] }, list), [ownSharpen]);
+    assert.deepEqual(ownEffects({ effects: [...changed.effects.map((e) => structuredClone(e)), ownSharpen] }, list), [ownSharpen]);
+    // the filmic LUT at a strength that is neither shipped nor the user's current one: the user's own, not the look
+    const lut = { ...structuredClone(filmic.effects[0]), amount: 0.33 };
+    assert.deepEqual(ownEffects({ effects: [lut] }, list), [lut]);
+    const doc = createProject({ name: 'T', fps: 30 });
+    doc.devices = [{ id: 'dev-game', kind: 'capture-card', name: 'Card', match: { name: 'Card' } }];
+    const pl = { visible: true, x: 0, y: 0, width: 1920, height: 1080 };
+    doc.scenes[0].layers.push({ id: 'game', type: 'capture', name: 'Game', source: { device: 'dev-game' }, placements: { h: pl, v: pl }, effects: [lut] });
+    assert.equal(sceneLook(doc, doc.scenes[0].id, list), null);
+    const off = setSceneLook(doc, { scene: doc.scenes[0].id, look: 'none' }, list);
+    assert.deepEqual(off.layers[0].effects, [lut], 'No look keeps an own LUT');
+  });
   test('resolve and pick: a stored value out of range is clamped; Look panel starts only for a changed one-of-its-type filter', () => {
     const vig = sm.filters.find((f) => f.type === 'vignette');
     const r = resolveScene(vig, { [SCENE_CATEGORY]: { [vig.id]: { params: { amount: 9 } } } }, guards);

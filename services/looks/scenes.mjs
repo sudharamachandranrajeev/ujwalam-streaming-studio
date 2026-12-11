@@ -106,7 +106,7 @@ export function gradeWithLooks(reg, look, looks, guards = loadGuards()) {
       seen.add(key);
       return { ...e, amount: r.values[key] };
     });
-    return { ...look, effects };
+    return { ...look, effects, shipped: look.effects }; // shipped: what an older apply may still carry (exact match only)
   } catch { return look; }
 }
 /** The looks list with the user's strengths (what the studio's scene look ops use). */
