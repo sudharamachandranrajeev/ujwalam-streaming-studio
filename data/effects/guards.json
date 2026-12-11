@@ -26,6 +26,7 @@
     "full": { "rects": [[0, 0, 1, 1]], "source": "chat-storm crosses the whole canvas (legacy/overlays/chat-storm/index.html:30-37)", "status": "legacy" },
     "edge": {
       "rects": [[0, 0, 1, 0.204], [0, 0.796, 1, 0.204], [0, 0, 0.115, 1], [0.885, 0, 0.115, 1]],
+      "bandPx": { "h": 220, "v": 260, "source": "the strip width in px the charge page stays inside (legacy/overlays/chat-charge/index.html:41,164-168); the Ujwalam charge port holds a wider ?band= to it (D517 L3b, sent through /_ujwalam/looks.json limits.band)" },
       "source": "chat-charge stays inside an edge strip, band default 220 px horizontal (legacy/overlays/chat-charge/index.html:41); normalised on the horizontal canvas, vertical (260 px) is wider",
       "status": "unverified"
     },

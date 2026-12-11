@@ -80,12 +80,14 @@ describe('the pure option models', () => {
     assert.deepEqual([a.hold, a.max, a.only.length], [7000, 3, 0]);
   });
 
-  test('hostile values (address or looks answer) are clamped: flash and strength only calmer, rest never shorter, length fixed', () => {
+  test('hostile values (address or looks answer) are clamped: flash and strength only calmer, rest never shorter, length never longer', () => {
     const bad = 'flash=1&opacity=5&rim=1&width=99&cooldown=0&duration=50&bolts=1-99&drips=0-999&claws=40&zombies=999&confetti=1e9&blood=0.1&party=0&color=red,evil';
     const s = storm.resolveOptions(new URLSearchParams(bad), null);
     assert.ok(s.flash <= 0.22 && s.opacity <= 0.95 && s.rim <= 0.35 && s.width <= 6, JSON.stringify(s));
     assert.equal(s.cooldown, 250);
-    assert.equal(s.duration, 750, 'the strike length is fixed (the guard books it)');
+    assert.equal(s.duration, 50, 'a shorter strike is fine');
+    assert.equal(storm.resolveOptions(new URLSearchParams('duration=9000'), null).duration, 750, 'a longer strike is held to the shipped length (the guard books it)');
+    assert.equal(storm.resolveOptions(new URLSearchParams('duration=400'), null).duration, 400, 'a shorter saved duration is honoured');
     assert.deepEqual([...s.bolts], [1, 3]);
     assert.ok(s.drips[1] <= 14 && s.claws <= 5 && s.zombies <= 45 && s.confetti <= 200);
     assert.ok(s.blood >= 1.6 && s.party >= 2, 'the longer effects never play faster');
@@ -95,10 +97,15 @@ describe('the pure option models', () => {
     assert.equal(viaLook.opacity, 0.95);
     assert.equal(viaLook.cooldown, 250);
     const c = charge.resolveOptions(new URLSearchParams('opacity=1&width=9&cooldown=10&duration=1&variants=nope&color=green'), null);
-    assert.deepEqual([c.opacity, c.width, c.cooldown, c.duration, c.color], [0.7, 2.5, 900, 620, 'auto']);
+    assert.deepEqual([c.opacity, c.width, c.cooldown, c.duration, c.color], [0.7, 2.5, 900, 50, 'auto']);
+    assert.equal(charge.resolveOptions(new URLSearchParams('duration=9000'), null).duration, 620);
+    assert.deepEqual([...charge.resolveOptions(new URLSearchParams('variants=edge,nope'), null).variants], ['edge', 'crackle'], 'as legacy: an unknown name draws as crackle');
     assert.deepEqual([...c.variants], ['crackle'], 'no known variant: the calmest one');
     const a = alerts.resolveOptions(new URLSearchParams('hold=1&max=99'), null);
-    assert.deepEqual([a.hold, a.max], [1000, 5]);
+    assert.deepEqual([a.hold, a.max], [1, 99], 'no limits, as the legacy page');
+    assert.deepEqual([alerts.resolveOptions(new URLSearchParams('hold=x&max=Infinity'), null).hold, alerts.resolveOptions(new URLSearchParams('max=Infinity'), null).max], [7000, 3]);
+    assert.deepEqual([...storm.clampedKeys(new URLSearchParams('flash=1&cooldown=300&drips=0-99&freeze=-1&duration=9000'))], ['flash', 'duration', 'drips']);
+    assert.deepEqual([...charge.clampedKeys(new URLSearchParams('opacity=0.5'))], []);
   });
 
   test('a look value replaces the address value; a calmer value is kept', () => {
@@ -106,6 +113,16 @@ describe('the pure option models', () => {
     assert.equal(s.flash, 0.05);
     assert.equal(s.cooldown, 400);
     assert.deepEqual([...s.kinds], ['party']);
+  });
+
+  test('charge band: as shipped 220 H / 260 V; a wider band is held to the guard edge region the server sends', () => {
+    const o = (b) => charge.resolveOptions(new URLSearchParams('band=' + b), null);
+    assert.equal(charge.bandFor(o(0), null, false), 220);
+    assert.equal(charge.bandFor(o(0), null, true), 260);
+    assert.equal(charge.bandFor(o(500), null, false), 220, 'no answer: held to the shipped strip');
+    assert.equal(charge.bandFor(o(500), { limits: { band: { h: 200, v: 240 } } }, true), 240);
+    assert.equal(charge.bandFor(o(100), { limits: { band: { h: 200, v: 240 } } }, false), 100, 'narrower is fine');
+    assert.equal(charge.bandFor(o(500), { limits: { band: { h: 'x', v: 1e9 } } }, false), 220, 'a bad limit is ignored');
   });
 
   test('alert graphic and name safety', () => {

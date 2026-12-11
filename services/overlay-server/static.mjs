@@ -19,7 +19,10 @@
 //   /_ujwalam/brb.json?canvas=h|v[&after=<token>]   D511 BRB highlights page state (opts.brbJson(canvas, { after }))
 //   /_ujwalam/brb-clip/<token>                  D511: one of the user's own reels for the BRB page, by a random token only
 //                                               (opts.brbClip(token) -> path | null; .mp4 only); byte ranges for seeking
-//   /_ujwalam/looks.json?page=storm|charge|alerts   D517 L3b: the user's looks for the storm, charge and alert ports\n//                                               (opts.looksJson(page)); any other query is 404\n//   /overlays/chat-storm|chat-charge|alert-box/  L3b: redirected (302) to the repo port, same options\n//   /_ujwalam/kill-sounds/manifest.json        bundled CC0 kill sounds + optional user overrides (<dataDir>/sounds/kill-sounds/)
+//   /_ujwalam/looks.json?page=storm|charge|alerts   D517 L3b: the user's looks for the storm, charge and alert ports
+//                                               (opts.looksJson(page)); any other query is 404
+//   /overlays/chat-storm|chat-charge|alert-box/  L3b: redirected (302) to the repo port, same options
+//   /_ujwalam/kill-sounds/manifest.json        bundled CC0 kill sounds + optional user overrides (<dataDir>/sounds/kill-sounds/)
 //   /_ujwalam/kill-sounds/<name>                one kill sound (.ogg/.wav/.mp3), preferring user override over bundled pack
 // Only the top-level folders in `allowDirs` are served; nothing else under <root> is reachable.
 //
@@ -247,10 +250,12 @@ export function createStaticServer(opts) {
     }
     // L3b: the legacy storm, charge and alert pages moved to their repo ports. An address saved in a user's scene (or a
     // bookmark) still works: it is sent to the port with the same options (the port clamps every value itself).
-    if (parts.length >= 2 && parts[0] === 'overlays' && Object.hasOwn(PORTED_PAGES, parts[1]) && own && existsSync(path.join(own, PORTED_PAGES[parts[1]])) && (parts.length === 2 ? decoded.endsWith('/') : parts.length === 3 && parts[2] === 'index.html')) {
+    // case-insensitive: the Windows file system would serve /overlays/Chat-Storm/ from the legacy folder otherwise
+    const portOf = parts.length >= 2 && String(parts[0]).toLowerCase() === 'overlays' ? PORTED_PAGES[String(parts[1]).toLowerCase()] : undefined;
+    if (typeof portOf === 'string' && Object.hasOwn(PORTED_PAGES, String(parts[1]).toLowerCase()) && own && existsSync(path.join(own, portOf)) && (parts.length === 2 ? decoded.endsWith('/') : parts.length === 3 && String(parts[2]).toLowerCase() === 'index.html')) {
       // re-encoded, so the Location header only ever carries plain ASCII
       const qs = new URLSearchParams(String(req.url).includes('?') ? String(req.url).slice(String(req.url).indexOf('?') + 1).split('#', 1)[0] : '').toString();
-      res.writeHead(302, { Location: `/overlays/${PORTED_PAGES[parts[1]]}/index.html${qs ? `?${qs}` : ''}`, 'Cache-Control': 'no-store', 'Content-Length': 0 });
+      res.writeHead(302, { Location: `/overlays/${portOf}/index.html${qs ? `?${qs}` : ''}`, 'Cache-Control': 'no-store', 'Content-Length': 0 });
       return res.end();
     }
     const s = scopeOf(parts);

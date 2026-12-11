@@ -216,6 +216,15 @@ export function alertGraphics(looks) {
 /** The pages /_ujwalam/looks.json serves (?page=): the repo ports of the storm, charge and alert pages. */
 export const LOOK_PAGES = Object.freeze({ storm: 'ujwalam-chat-storm', charge: 'ujwalam-chat-charge', alerts: 'ujwalam-alert-box' });
 
+/** The charge page's edge strip in px per canvas ({ h, v }) from data/effects/guards.json regions.edge.bandPx, or null. */
+export function edgeBandPx(file = path.join(REPO, 'data', 'effects', 'guards.json')) {
+  try {
+    const b = JSON.parse(readFileSync(file, 'utf8'))?.regions?.edge?.bandPx;
+    const ok = (n) => Number.isFinite(n) && n > 0 && n <= 600;
+    return ok(b?.h) && ok(b?.v) ? { h: b.h, v: b.v } : null;
+  } catch { return null; }
+}
+
 /** The overlay server's view of the looks: pageLooks(page) for the storm, charge and alert pages (L3b ports; they fetch it
  *  at most once per play), legacyQuery(folder) (the same options keyed by page folder, for previews), and apply() for the
  *  elements page. Read from the store on each call (cached by settings.json time and size); any error answers "as
@@ -251,6 +260,7 @@ export function createOverlayLooks(opts = {}) {
         const c = pageCache.get(page);
         if (c && c.looks === looks) return c.out;
         const out = { page, options: { ...legacy(LOOK_PAGES[page]) } };
+        if (page === 'charge') { const b = edgeBandPx(); if (b) out.limits = { band: b }; }
         if (page === 'alerts') {
           const g = {};
           for (const [k, v] of Object.entries(alertGraphics(looks))) if (hasImage(v.image)) g[k] = { url: `/_ujwalam/element-images/${v.image}`, place: v.place };

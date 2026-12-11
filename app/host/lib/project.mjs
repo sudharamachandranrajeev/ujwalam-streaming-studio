@@ -84,13 +84,24 @@ export function overlayUrls(project, ports, { scopesFile = FEED_SCOPES_FILE } = 
   for (const l of overlayLayers(project)) {
     const ov = byId.get(l.source.overlay);
     if (!ov || ov.file?.base !== 'overlays' || typeof ov.file.rel !== 'string') continue; // the host lists it
-    const segs = ov.file.rel.split(/[\/]/);
-    // L3b: a legacy page with a repo port is given the port's address (older saved scenes keep working)
-    if (segs.length === 2 && segs[1] === 'index.html' && Object.hasOwn(ported, segs[0])) segs[0] = ported[segs[0]];
+    let segs = ov.file.rel.split(/[\/]/);
+    let relQuery = '';
+    // L3b: a legacy page with a repo port is given the port's address (older saved scenes keep working). Matched without
+    // case, as <folder>, <folder>/ or <folder>/index.html, also with a ?query on the rel (kept, before the layer's query)
+    {
+      const qi = ov.file.rel.indexOf('?');
+      const relPath = qi < 0 ? ov.file.rel : ov.file.rel.slice(0, qi);
+      const p = relPath.split(/[\/]/);
+      const port = Object.hasOwn(ported, String(p[0]).toLowerCase()) ? ported[String(p[0]).toLowerCase()] : null;
+      if (port && (p.length === 1 || (p.length === 2 && (p[1] === '' || p[1].toLowerCase() === 'index.html')))) {
+        segs = [port, 'index.html'];
+        relQuery = qi < 0 ? '' : stripBotParams(ov.file.rel.slice(qi + 1));
+      }
+    }
     const scope = display.has(segs[0]) ? 'display' : 'effects';
     if (scope === 'display' || !relayScope) relayScope = scope;
     const cleaned = stripBotParams(l.source.query);
-    const q = cleaned ? cleaned + '&' : '';
+    const q = [relQuery, cleaned].filter(Boolean).map((s) => s + '&').join('');
     browserUrls[l.id] = `http://127.0.0.1:${staticPort}/overlays/${segs.map(encodeURIComponent).join('/')}?${q}${feedQuery(feedPort, scope, scope === 'effects' && Object.hasOwn(effectPages, segs[0]) ? effectPages[segs[0]] : '')}`;
   }
   return { browserUrls, relayScope };

@@ -13,7 +13,7 @@
 
   var SHIPPED = { cooldown: 900, duration: 620, opacity: 0.7, color: 'auto', variants: 'edge,corner,crackle,surge', band: 0, width: 2.5, skipCommands: false, ignoreUsers: '' };
   // [min, max]: the top of strength and thickness is the shipped value (calmer only); the rest only gets longer
-  var LIMITS = { opacity: [0, 0.7], width: [0.5, 2.5], cooldown: [900, 60000], band: [0, 600] };
+  var LIMITS = { opacity: [0, 0.7], width: [0.5, 2.5], cooldown: [900, 60000], duration: [50, 620], band: [0, 600] };
   var VARIANTS = ['edge', 'corner', 'crackle', 'surge'];
   var COLORS = ['auto', 'red', 'blue'];
   var LOOK_MAX_AGE = 2000;
@@ -25,19 +25,44 @@
   function optionsFrom(get) {
     var o = {};
     o.cooldown = clampNum(get('cooldown'), LIMITS.cooldown, SHIPPED.cooldown);
-    o.duration = SHIPPED.duration;
+    // a saved ?duration= is honoured up to the shipped length (shorter is fine); longer is clamped, because the effect
+    // guard books the screen region for the shipped length (data/effects/guards.json durationMs)
+    o.duration = clampNum(get('duration'), LIMITS.duration, SHIPPED.duration);
     o.opacity = clampNum(get('opacity'), LIMITS.opacity, SHIPPED.opacity);
     o.width = clampNum(get('width'), LIMITS.width, SHIPPED.width);
     o.band = clampNum(get('band'), LIMITS.band, SHIPPED.band);
     var c = get('color');
     o.color = COLORS.indexOf(c) !== -1 ? c : SHIPPED.color;
     var pool = String(get('variants') === null || get('variants') === undefined ? SHIPPED.variants : get('variants')).split(',')
-      .map(function (s) { return s.trim(); }).filter(function (s) { return VARIANTS.indexOf(s) !== -1; });
+      .map(function (s) { return s.trim(); }).filter(Boolean)
+      // as the legacy page: a name it does not know draws as crackle (its last branch); an empty list is crackle only
+      .map(function (s) { return VARIANTS.indexOf(s) !== -1 ? s : 'crackle'; });
     o.variants = pool.length ? pool : ['crackle'];
     o.skipCommands = boolOf(get('skipCommands'), SHIPPED.skipCommands);
     var ig = get('ignoreUsers');
     o.ignoreUsers = String(ig === null || ig === undefined ? '' : ig).toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 50);
     return o;
+  }
+  /** The address keys whose number was outside its limit (clamped). The page logs them once per load. */
+  function clampedKeys(params) {
+    var out = [];
+    Object.keys(LIMITS).forEach(function (k) {
+      var raw = params.get(k);
+      if (raw === null || raw === undefined) return;
+      var parts = k === 'bolts' || k === 'drips' ? String(raw).split('-') : [raw]; // count ranges: lo-hi
+      parts.forEach(function (s) {
+        var n = parseFloat(s);
+        if (isFinite(n) && (n < LIMITS[k][0] || n > LIMITS[k][1]) && out.indexOf(k) === -1) out.push(k);
+      });
+    });
+    return out;
+  }
+  /** The strip the arcs stay in, px: 220 H, 260 V as shipped. A wider band is held to the effect guard's edge region,
+   *  which the server sends from data/effects/guards.json (regions.edge.bandPx) in the looks answer (limits.band). */
+  function bandFor(o, look, vertical) {
+    var b = look && look.limits && look.limits.band, v = b && b[vertical ? 'v' : 'h'];
+    var max = typeof v === 'number' && isFinite(v) && v > 0 && v <= 600 ? v : (vertical ? 260 : 220);
+    return o.band > 0 ? Math.min(o.band, max) : (vertical ? 260 : 220);
   }
   /** address (URLSearchParams) + look ({ options } | null) -> options. A look value replaces the address value. */
   function resolveOptions(params, look) {
@@ -78,6 +103,8 @@
     function now() { return perf && perf.now ? perf.now() : Date.now(); }
     var looks = createLookClient('charge', win.fetch ? win.fetch.bind(win) : null, now);
     var O = resolveOptions(Q, null);
+    var clamped = clampedKeys(Q);
+    if (clamped.length && win.console && win.console.info) win.console.info('chat-charge: address values held to their limits: ' + clamped.join(', '));
     var DEBUG = bool('debug', false);
 
     var cv = doc.getElementById('cv');
@@ -131,7 +158,9 @@
     function H() { return S.h; }
     function vertical() { return S.h > S.w; }
     function scale() { return Math.max(S.w, S.h) / 1920 || 1; }
-    function band() { return O.band > 0 ? O.band : (vertical() ? 260 : 220); }
+    // the strip the arcs stay in: 220 px H, 260 px V as shipped; a wider ?band= is held to the effect guard's edge region,
+    // which the server sends from data/effects/guards.json (regions.edge.bandPx) in the looks answer (limits.band)
+    function band() { return bandFor(O, looks.current(), vertical()); }
 
     function rand(a, b) { return a + Math.random() * (b - a); }
     function choice(list) { return list[Math.floor(Math.random() * list.length)]; }
@@ -318,6 +347,6 @@
     win.RPCharge = { fire: fire, state: S };
   }
 
-  root.UjwCharge = { SHIPPED: SHIPPED, LIMITS: LIMITS, VARIANTS: VARIANTS, LOOK_MAX_AGE: LOOK_MAX_AGE, optionsFrom: optionsFrom, resolveOptions: resolveOptions, createLookClient: createLookClient, start: start };
+  root.UjwCharge = { clampedKeys: clampedKeys, bandFor: bandFor, SHIPPED: SHIPPED, LIMITS: LIMITS, VARIANTS: VARIANTS, LOOK_MAX_AGE: LOOK_MAX_AGE, optionsFrom: optionsFrom, resolveOptions: resolveOptions, createLookClient: createLookClient, start: start };
   if (root.document && root.document.getElementById && root.document.getElementById('cv')) start(root);
 })(this);

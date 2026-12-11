@@ -14,19 +14,20 @@
   var TYPES = ['follow', 'sub', 'gift', 'raid', 'member', 'donation'];
   var GRAPHIC_TYPES = ['follow', 'sub', 'raid'];
   var SHIPPED = { hold: 7000, max: 3 };
-  var LIMITS = { hold: [1000, 60000], max: [1, 5] };
+  // no limits on hold and max: the legacy page has none and no guard or rule needs one (any finite number, as legacy)
+  var LIMITS = {};
   var NAME_MAX = 22;
   var IMAGE_URL_RE = /^\/_ujwalam\/element-images\/[a-z0-9][a-z0-9._-]{0,80}\.(png|jpg|jpeg|gif|webp)$/;
   var PLACES = ['under', 'beside'];
   var LOOK_MAX_AGE = 2000;
 
-  function clampInt(v, lim, d) { var n = parseFloat(v); if (!isFinite(n)) return d; return Math.round(Math.min(lim[1], Math.max(lim[0], n))); }
+  function finiteOr(v, d) { var n = parseFloat(v); return isFinite(n) ? n : d; }
 
   /** The options of one alert from a getter (k -> text or null): the page address, with the looks answer on top. */
   function optionsFrom(get) {
     var t = get('types');
     var only = String(t === null || t === undefined ? '' : t).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-    return { hold: clampInt(get('hold'), LIMITS.hold, SHIPPED.hold), max: clampInt(get('max'), LIMITS.max, SHIPPED.max), only: only.slice(0, 20) };
+    return { hold: finiteOr(get('hold'), SHIPPED.hold), max: finiteOr(get('max'), SHIPPED.max), only: only.slice(0, 20) };
   }
   function resolveOptions(params, look) {
     var lo = look && look.options && typeof look.options === 'object' ? look.options : {};

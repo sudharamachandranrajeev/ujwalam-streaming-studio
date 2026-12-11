@@ -4,7 +4,7 @@
 // click only, strict input), and the proof that the places where the effects run read the store: the Chat Spotlight
 // runtime (next card), the elements doc (next poll) and the storm, charge and alert ports (/_ujwalam/looks.json, next play,\n// L3b), also on air.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -198,6 +198,8 @@ describe('the runtimes read the store (also on air)', () => {
       assert.equal(b.options.color, 'blue');
       const c = JSON.parse((await get('/_ujwalam/looks.json?page=charge')).body);
       assert.ok(Number(c.options.opacity) <= 0.7);
+      const g = JSON.parse(readFileSync(path.join(REPO, 'data', 'effects', 'guards.json'), 'utf8')).regions.edge.bandPx;
+      assert.deepEqual(c.limits, { band: { h: g.h, v: g.v } }, 'the guard edge strip, read from guards.json');
     } finally { await srv.close(); }
   });
 
@@ -254,6 +256,11 @@ describe('the runtimes read the store (also on air)', () => {
           assert.equal(b.statusCode, 200);
           assert.match(b.body, /SPDX-License-Identifier/);
         }
+      }
+      for (const p of ['/overlays/Chat-Storm/', '/Overlays/CHAT-CHARGE/INDEX.HTML', '/overlays/Alert-Box/index.html?x=1']) {
+        const r = await get(p);
+        assert.equal(r.statusCode, 302, p);
+        assert.match(r.headers.location, /^\/overlays\/ujwalam-(chat-storm|chat-charge|alert-box)\/index\.html/, p);
       }
       const weird = await get('/overlays/chat-storm/?x=%E2%9C%93%0D%0ASet-Cookie:a');
       assert.equal(weird.statusCode, 302);

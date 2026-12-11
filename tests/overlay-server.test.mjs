@@ -426,6 +426,15 @@ describe('bridge: unit', () => {
     const { browserUrls, relayScope } = overlayUrls(project, { staticPort: 50101, feedPort: 50102 });
     // L3b: a layer saved with the legacy chat-charge page is given its repo port's address, same feed
     assert.equal(browserUrls.l1, 'http://127.0.0.1:50101/overlays/ujwalam-chat-charge/index.html?h=1&streamerbot=1&sbHost=127.0.0.1&sbPort=50102&sbPath=/effects/charge');
+    // the remap also takes <folder>, <folder>/, any case, and a ?query on the rel (kept before the layer query)
+    const forms = { a: 'Chat-Storm/', b: 'chat-storm', c: 'CHAT-CHARGE/INDEX.HTML', d: 'alert-box/index.html?hold=5000&streamerbot=1', e: 'chat-storm/other.html' };
+    const p2 = { overlays: Object.entries(forms).map(([id, rel]) => ov(id, rel)), scenes: [{ layers: Object.keys(forms).map((id) => layer('l' + id, id, 'h=1')) }] };
+    const u = overlayUrls(p2, { staticPort: 50101, feedPort: 50102 }).browserUrls;
+    assert.match(u.la, /\/overlays\/ujwalam-chat-storm\/index\.html\?h=1&.*sbPath=\/effects\/storm$/);
+    assert.match(u.lb, /\/overlays\/ujwalam-chat-storm\/index\.html\?h=1&/);
+    assert.match(u.lc, /\/overlays\/ujwalam-chat-charge\/index\.html\?h=1&.*sbPath=\/effects\/charge$/);
+    assert.match(u.ld, /\/overlays\/ujwalam-alert-box\/index\.html\?hold=5000&h=1&streamerbot=1.*sbPath=\/display$/);
+    assert.match(u.le, /\/overlays\/chat-storm\/other\.html\?/, 'another file in the folder is not remapped');
     for (const [legacy, port] of Object.entries(scopes.ported)) {
       assert.ok(existsSync(path.join(HERE, '..', 'services', 'overlay-server', 'pages', port, 'index.html')), port);
       assert.equal(scopes.display.includes(legacy), scopes.display.includes(port), ` keeps the feed scope of `);

@@ -18,7 +18,7 @@
     blood: 1.6, drips: [8, 14], claw: 1.3, claws: 4, ghost: 1.8, face: true, roar: 2, shake: true, horde: 2, zombies: 0, party: 2, confetti: 200,
     skipCommands: false };
   // [min, max]: the top of every brightness, strength or count is the shipped value (calmer only)
-  var LIMITS = { opacity: [0, 0.95], flash: [0, 0.22], rim: [0, 0.35], width: [1, 6], cooldown: [250, 60000],
+  var LIMITS = { opacity: [0, 0.95], flash: [0, 0.22], rim: [0, 0.35], width: [1, 6], cooldown: [250, 60000], duration: [50, 750],
     blood: [1.6, 3], claw: [1.3, 3], ghost: [1.8, 3], roar: [2, 3], horde: [2, 3], party: [2, 3],
     bolts: [1, 3], drips: [1, 14], claws: [1, 5], zombies: [0, 45], confetti: [0, 200], freeze: [-1, 1] };
   var LOOK_MAX_AGE = 2000;
@@ -39,7 +39,9 @@
   function optionsFrom(get) {
     var o = {};
     o.cooldown = clampNum(get('cooldown'), LIMITS.cooldown, SHIPPED.cooldown);
-    o.duration = SHIPPED.duration;
+    // a saved ?duration= is honoured up to the shipped length (shorter is fine); longer is clamped, because the effect
+    // guard books the screen region for the shipped length (data/effects/guards.json durationMs)
+    o.duration = clampNum(get('duration'), LIMITS.duration, SHIPPED.duration);
     ['opacity', 'flash', 'rim', 'width', 'blood', 'claw', 'ghost', 'roar', 'horde', 'party'].forEach(function (k) { o[k] = clampNum(get(k), LIMITS[k], SHIPPED[k]); });
     o.freeze = clampNum(get('freeze'), LIMITS.freeze, -1);
     o.bolts = rangeOf(get('bolts'), LIMITS.bolts, SHIPPED.bolts);
@@ -58,6 +60,20 @@
     var ig = get('ignoreUsers');
     o.ignoreUsers = String(ig === null || ig === undefined ? '' : ig).toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 50);
     return o;
+  }
+  /** The address keys whose number was outside its limit (clamped). The page logs them once per load. */
+  function clampedKeys(params) {
+    var out = [];
+    Object.keys(LIMITS).forEach(function (k) {
+      var raw = params.get(k);
+      if (raw === null || raw === undefined) return;
+      var parts = k === 'bolts' || k === 'drips' ? String(raw).split('-') : [raw]; // count ranges: lo-hi
+      parts.forEach(function (s) {
+        var n = parseFloat(s);
+        if (isFinite(n) && (n < LIMITS[k][0] || n > LIMITS[k][1]) && out.indexOf(k) === -1) out.push(k);
+      });
+    });
+    return out;
   }
   /** address (URLSearchParams) + look ({ options } | null) -> options. A look value replaces the address value. */
   function resolveOptions(params, look) {
@@ -98,6 +114,8 @@
     function now() { return perf && perf.now ? perf.now() : Date.now(); }
     var looks = createLookClient('storm', win.fetch ? win.fetch.bind(win) : null, now);
     var O = resolveOptions(Q, null);
+    var clamped = clampedKeys(Q);
+    if (clamped.length && win.console && win.console.info) win.console.info('chat-storm: address values held to their limits: ' + clamped.join(', '));
     var DEBUG = bool('debug', false);
     var CANVAS = str('canvas', '');
 
@@ -116,6 +134,9 @@
     }
 
     // ---------- colours: the theme tokens; the fallbacks only when tokens.css did not load (debug says so) ----------
+    // The fallback hex values are the same values as the tokens in brand/tokens.css (checked 2026-12-11, L3b review):
+    // --ember #d54c30, --flare #f6937d, --ink #e9dada, --threat #a74837, --stage #130406, --hud-cyan #83a1dc, --steel #414f5f,
+    // --ember-deep #923e2e, --soot #220f11, --dust-deep #7b6a6b, --plate-bone-deep #867676, --bus-yellow #e87400, --goal-fill #f2664a.
     var PALS = {
       red: { bolt: '#d54c30', glow: '#f6937d', core: '#e9dada', flash: '#a74837', rim: '#130406' },
       blue: { bolt: '#83a1dc', glow: '#83a1dc', core: '#e9dada', flash: '#414f5f', rim: '#130406' },
@@ -868,6 +889,6 @@
     win.RPStorm = { fire: fire, state: S };
   }
 
-  root.UjwStorm = { ALL_KINDS: ALL_KINDS, SHIPPED: SHIPPED, LIMITS: LIMITS, LOOK_MAX_AGE: LOOK_MAX_AGE, optionsFrom: optionsFrom, resolveOptions: resolveOptions, createLookClient: createLookClient, start: start };
+  root.UjwStorm = { clampedKeys: clampedKeys, ALL_KINDS: ALL_KINDS, SHIPPED: SHIPPED, LIMITS: LIMITS, LOOK_MAX_AGE: LOOK_MAX_AGE, optionsFrom: optionsFrom, resolveOptions: resolveOptions, createLookClient: createLookClient, start: start };
   if (root.document && root.document.getElementById && root.document.getElementById('cv')) start(root);
 })(this);
