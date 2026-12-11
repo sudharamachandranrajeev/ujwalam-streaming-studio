@@ -198,6 +198,11 @@ Column {
         title: "POP EFFECTS"
         objectName: "campopFxCard"
         Quiet { text: "How your camera comes in. Each pop uses one of the effects that are on, picked at random. With all off, it grows in." }
+        UButton { // L2 (D517): speed, size and strength of each pop, and which pop plays
+            objectName: "popLooksLink"
+            text: "Customise look"
+            onClicked: cam.box.page = "Camera pop looks"
+        }
         FeatureSwitch {
             box: cam.box; fid: "campop-fx-grow"
             text: "Grow in"

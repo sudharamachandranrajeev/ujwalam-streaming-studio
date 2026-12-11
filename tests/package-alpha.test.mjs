@@ -71,6 +71,8 @@ test('repo file set: no tests, docs or local files, Python only the clip and fac
   assert.ok(files.includes('data/luts/realism-filmic.cube'), 'the shipped LUTs (base luts, D381)');
   assert.ok(files.includes('data/looks/dark-cinematic.json') && files.includes('data/luts/look-dark-cinematic.cube'), 'the realism looks and their LUTs (D445)');
   assert.ok(files.includes('data/look-settings/categories.json') && files.includes('data/look-settings/transition-looks.json'), 'the Looks settings data (D517)');
+  for (const f of ['data/look-settings/camera-pop-looks.json', 'services/looks/effects.mjs', 'services/looks/host-render.mjs', 'services/studio-ui/looks-effect-routes.mjs',
+    'data/effects/guards.json', 'data/effects/live-fx.json']) assert.ok(files.includes(f), `${f} ships (D517 L2: game effect and camera pop looks)`);
   for (const f of ['services/looks/overrides.mjs', 'services/looks/elements.mjs', 'services/looks/previews.mjs', 'services/looks/transitions.mjs',
     'services/looks/transition-render.mjs', 'services/looks/transition-render-worker.mjs', 'services/clip/looks.py', 'services/clip/elements_import.py',
     'data/scene-templates/packs/gameplay-rotation/pack.json', 'data/scene-templates/packs/gameplay-rotation/rot-pip.json']) assert.ok(files.includes(f), `${f} ships (D517, D519)`);

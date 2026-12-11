@@ -148,7 +148,8 @@ export const ENGINE_RENDERERS = Object.freeze(['host-fx', 'host-livefx', 'host-c
 /** opts: { dataDir, isOnAir: async () => bool, engineBusy: async () => bool (a host-fx job waits while true; unknown =
  *  busy), tasks (createTasks), renderers, stuckMs, livePollMs, sleep } */
 export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => true, tasks = null, renderers = defaultRenderers(), stuckMs = STUCK_MS,
-  graceMs = GRACE_MS, livePollMs = LIVE_POLL_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  // the wait poll never keeps the process alive on its own (a job waiting for the engine or for the stream to end)
+  graceMs = GRACE_MS, livePollMs = LIVE_POLL_MS, sleep = (ms) => new Promise((r) => { setTimeout(r, ms).unref?.(); }) }) {
   const dir = previewsDir(dataDir);
   const jobs = new Map(); // key -> { job, state, attempts }
   const line = [];
