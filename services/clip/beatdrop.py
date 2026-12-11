@@ -95,6 +95,9 @@ class _Planner:
             ms = [m for m in ms if m["kind"] != "kill"] + \
                 own_kill_moments(own, self.rfps, float((cfg.get("ownKills") or {}).get("tightSec") or 0.0))
             self.best = min(own, key=lambda k: (-int(k["streak"]), float(k["streakAt"]), float(k["t"])), default=None)
+            # D513 review: each own kill by its moment frame (own_kill_moments' rounding), so the drop's kill finds its
+            # own match start (the drop may not be the best streak's kill: posted footage or a kill that does not fit)
+            self.own_by_frame = {int(round(float(k["t"]) * self.rfps)): k for k in own}
         self.own_all = sorted(float(k["t"]) for k in own) if self.own_mode else []
         self.moments = ms
         st = self.st = lambda m: m["frame"] / self.rfps  # noqa: E731 - the moment's source time from its frame
@@ -295,15 +298,30 @@ class _Planner:
                     return p, k
         return None, 0
 
-    def buildup(self, merged, end_src):
-        """Fix C: the cold open is the build-up of the best streak, one stretch of the recording before its first kill
-        (from the start of its match), slowed to coldOpen.speed (down to speed.min when the match started later), cut on
-        merged's downbeats and ending at end_src. Intro cuts the stretch cannot fill (the match started too late) are
-        calm shots as before (logged)."""
+    def buildup_floor(self, drop):
+        """D513 review: the earliest source second the build-up may show: the start of the drop kill's own match (not
+        the best streak's: the drop may be another kill), and after the end of any posted footage (footage ledger, the
+        same hard rule as every other piece) between it and the drop piece's start."""
+        end_src = float(drop["src"]["start"])
+        a = drop["anchor"]
+        k = self.own_by_frame.get(int(a["frame"]))
+        if k is None:  # not one of the own kills (cannot happen in own-kill mode): the match of the last kill before it
+            k = max((x for x in self.own_by_frame.values() if float(x["t"]) <= float(a["srcT"]) + 1e-6),
+                    key=lambda x: float(x["t"]), default=self.best or {})
+        lo = max(0.0, float(k.get("from") or 0.0))
+        for p0, p1 in (self.footage or {}).get("posted") or []:
+            if float(p0) < end_src:
+                lo = max(lo, min(float(p1), end_src))
+        return lo
+
+    def buildup(self, merged, end_src, lo):
+        """Fix C: the cold open is the build-up of the drop's kill (the best streak's first kill when it fits), one
+        stretch of the recording before it, never earlier than lo (buildup_floor: its match start, posted footage),
+        slowed to coldOpen.speed (down to speed.min when the stretch is shorter), cut on merged's downbeats and ending
+        at end_src. Intro cuts the stretch cannot fill are calm shots as before (logged)."""
         co, sp_min = self.cfg["coldOpen"], float(self.cfg["speed"]["min"])
         pairs = [(self.F(a), self.F(b)) for a, b in zip(merged, merged[1:]) if self.F(b) > self.F(a)]
         total = sum(f1 - f0 for f0, f1 in pairs) / self.fps
-        lo = max(0.0, float(self.best.get("from") or 0.0))
         speed = float(co["speed"])
         if total and end_src - total * speed < lo:
             speed = max(sp_min, round((end_src - lo) / total, 4))
@@ -319,8 +337,8 @@ class _Planner:
             p["near"] = "build-up"
         rest = pairs[:len(pairs) - len(spans)]
         if rest:
-            self.log.append(f"the best streak's match started too late for the whole intro: {len(rest)} intro shot(s) "
-                            f"are calm shots")
+            self.log.append(f"the build-up before the drop's kill is too short for the whole intro (its match start or "
+                            f"posted footage): {len(rest)} intro shot(s) are calm shots")
         for f0, f1 in rest:
             self.calm("cold-open", f0, f1, float(co["speed"]))
 
@@ -413,8 +431,8 @@ class _Planner:
         if p is None:
             raise ClipError("beatdrop: no kill fits on the first drop")
         self._on_anchor(p, first=True)
-        if self.own_mode:  # fix C: the build-up of the best streak, ending where the drop piece's footage starts
-            self.buildup(merged, p["src"]["start"])
+        if self.own_mode:  # fix C: the build-up of the drop's kill, ending where the drop piece's footage starts
+            self.buildup(merged, p["src"]["start"], self.buildup_floor(p))
         j = first_end
         n_on, n_off, kills_on = 1, 0, 1
         offs_share = 1.0 - float(self.tg["beatShare"])
