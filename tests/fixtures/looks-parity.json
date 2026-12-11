@@ -1,31 +1,564 @@
 {
   "_note": "Look values that Node (services/looks/overrides.mjs clampValue) and Python (services/clip/looks.py clamp_value) must treat the same. want null = refused.",
   "controls": {
-    "int": { "key": "count", "kind": "number", "int": true, "min": 0, "max": 10 },
-    "num": { "key": "scale", "kind": "number", "int": false, "min": 0.5, "max": 2 },
-    "flash": { "key": "flashRate", "kind": "number", "int": false, "min": 0, "max": 10 },
-    "enum": { "key": "side", "kind": "enum", "options": [0, 1, "left"] },
-    "bool": { "key": "on", "kind": "boolean" },
-    "text": { "key": "label", "kind": "string", "minLength": 1, "maxLength": 3 }
+    "int": {
+      "key": "count",
+      "kind": "number",
+      "int": true,
+      "min": 0,
+      "max": 10
+    },
+    "num": {
+      "key": "scale",
+      "kind": "number",
+      "int": false,
+      "min": 0.5,
+      "max": 2
+    },
+    "flash": {
+      "key": "flashRate",
+      "kind": "number",
+      "int": false,
+      "min": 0,
+      "max": 10
+    },
+    "enum": {
+      "key": "side",
+      "kind": "enum",
+      "options": [
+        0,
+        1,
+        "left"
+      ]
+    },
+    "bool": {
+      "key": "on",
+      "kind": "boolean"
+    },
+    "text": {
+      "key": "label",
+      "kind": "string",
+      "minLength": 1,
+      "maxLength": 3
+    }
   },
   "cases": [
-    ["int", 2.5, 3],
-    ["int", 0.5, 1],
-    ["int", -0.5, 0],
-    ["int", 4.5, 5],
-    ["int", 99, 10],
-    ["int", true, null],
-    ["num", 3, 2],
-    ["flash", 9, 3],
-    ["enum", true, null],
-    ["enum", false, null],
-    ["enum", 1, 1],
-    ["enum", "left", "left"],
-    ["bool", 1, null],
-    ["bool", true, true],
-    ["text", "abc", "abc"],
-    ["text", "abcd", null],
-    ["text", "😀😀😀", "😀😀😀"],
-    ["text", "", null]
-  ]
+    [
+      "int",
+      2.5,
+      3
+    ],
+    [
+      "int",
+      0.5,
+      1
+    ],
+    [
+      "int",
+      -0.5,
+      0
+    ],
+    [
+      "int",
+      4.5,
+      5
+    ],
+    [
+      "int",
+      99,
+      10
+    ],
+    [
+      "int",
+      true,
+      null
+    ],
+    [
+      "num",
+      3,
+      2
+    ],
+    [
+      "flash",
+      9,
+      3
+    ],
+    [
+      "enum",
+      true,
+      null
+    ],
+    [
+      "enum",
+      false,
+      null
+    ],
+    [
+      "enum",
+      1,
+      1
+    ],
+    [
+      "enum",
+      "left",
+      "left"
+    ],
+    [
+      "bool",
+      1,
+      null
+    ],
+    [
+      "bool",
+      true,
+      true
+    ],
+    [
+      "text",
+      "abc",
+      "abc"
+    ],
+    [
+      "text",
+      "abcd",
+      null
+    ],
+    [
+      "text",
+      "😀😀😀",
+      "😀😀😀"
+    ],
+    [
+      "text",
+      "",
+      null
+    ]
+  ],
+  "reels": {
+    "_note": "D517 L5: services/looks/reels.mjs and services/clip/reel_looks.py must give the same answers (applyClipLook/apply_clip_look, sfxKinds/sfx_kinds, reelControls/reel_controls).",
+    "look": {
+      "music": {
+        "modes": [
+          "intro-outro",
+          "drop",
+          "full-bed"
+        ],
+        "sources": [
+          "folder",
+          "pack"
+        ],
+        "lock": null
+      },
+      "transitions": {
+        "styles": [
+          "punchy",
+          "cinematic",
+          "clean"
+        ],
+        "sfx": true,
+        "lock": null
+      },
+      "name": {
+        "styles": [
+          "lower-third",
+          "corner-tag",
+          "kinetic"
+        ],
+        "lock": null
+      },
+      "cards": {
+        "styles": [
+          "slam",
+          "slash",
+          "glitch",
+          "zoom-punch",
+          "stamp"
+        ]
+      }
+    },
+    "cases": [
+      {
+        "name": "no choice",
+        "store": {},
+        "set": [
+          "whoosh",
+          "impact"
+        ],
+        "want": {
+          "look": {
+            "music": {
+              "modes": [
+                "intro-outro",
+                "drop",
+                "full-bed"
+              ],
+              "sources": [
+                "folder",
+                "pack"
+              ],
+              "lock": null
+            },
+            "transitions": {
+              "styles": [
+                "punchy",
+                "cinematic",
+                "clean"
+              ],
+              "sfx": true,
+              "lock": null
+            },
+            "name": {
+              "styles": [
+                "lower-third",
+                "corner-tag",
+                "kinetic"
+              ],
+              "lock": null
+            },
+            "cards": {
+              "styles": [
+                "slam",
+                "slash",
+                "glitch",
+                "zoom-punch",
+                "stamp"
+              ]
+            }
+          },
+          "sfx": [
+            "whoosh",
+            "impact"
+          ]
+        }
+      },
+      {
+        "name": "fixed set, random names, ko, mode, source, sfx",
+        "store": {
+          "reel-looks": {
+            "choice-transitions": {
+              "mode": "fixed",
+              "ticked": [
+                "tr-clean"
+              ]
+            },
+            "choice-name": {
+              "mode": "random",
+              "ticked": [
+                "name-kinetic",
+                "name-corner-tag",
+                "name-gone"
+              ]
+            },
+            "choice-ko": {
+              "mode": "random",
+              "ticked": [
+                "ko-card-slam",
+                "ko-card-stamp"
+              ]
+            },
+            "choice-sfx": {
+              "mode": "random",
+              "ticked": [
+                "sfx-impact"
+              ]
+            }
+          },
+          "music": {
+            "choice-mode": {
+              "mode": "fixed",
+              "ticked": [
+                "mode-drop"
+              ]
+            },
+            "choice-source": {
+              "mode": "random",
+              "ticked": [
+                "src-pack",
+                "src-zzz"
+              ]
+            }
+          }
+        },
+        "set": [
+          "whoosh",
+          "impact"
+        ],
+        "want": {
+          "look": {
+            "music": {
+              "modes": [
+                "drop"
+              ],
+              "sources": [
+                "pack"
+              ],
+              "lock": "drop"
+            },
+            "transitions": {
+              "styles": [
+                "clean"
+              ],
+              "sfx": true,
+              "lock": "clean"
+            },
+            "name": {
+              "styles": [
+                "kinetic",
+                "corner-tag"
+              ],
+              "lock": null
+            },
+            "cards": {
+              "styles": [
+                "slam",
+                "stamp"
+              ]
+            }
+          },
+          "sfx": [
+            "impact"
+          ]
+        }
+      },
+      {
+        "name": "a part switched off on the Clips page stays off; fixed sfx not in the set plays on each join",
+        "store": {
+          "reel-looks": {
+            "choice-transitions": {
+              "mode": "fixed",
+              "ticked": [
+                "tr-clean"
+              ]
+            },
+            "choice-sfx": {
+              "mode": "fixed",
+              "ticked": [
+                "sfx-boom"
+              ]
+            }
+          }
+        },
+        "lookOverride": {
+          "music": {
+            "modes": [
+              "intro-outro",
+              "drop",
+              "full-bed"
+            ],
+            "sources": [
+              "folder",
+              "pack"
+            ],
+            "lock": null
+          },
+          "transitions": {
+            "styles": [],
+            "sfx": true,
+            "lock": null
+          },
+          "name": {
+            "styles": [
+              "lower-third",
+              "corner-tag",
+              "kinetic"
+            ],
+            "lock": null
+          },
+          "cards": {
+            "styles": [
+              "slam",
+              "slash",
+              "glitch",
+              "zoom-punch",
+              "stamp"
+            ]
+          }
+        },
+        "set": [
+          "whoosh",
+          "impact"
+        ],
+        "want": {
+          "look": {
+            "music": {
+              "modes": [
+                "intro-outro",
+                "drop",
+                "full-bed"
+              ],
+              "sources": [
+                "folder",
+                "pack"
+              ],
+              "lock": null
+            },
+            "transitions": {
+              "styles": [],
+              "sfx": true,
+              "lock": null
+            },
+            "name": {
+              "styles": [
+                "lower-third",
+                "corner-tag",
+                "kinetic"
+              ],
+              "lock": null
+            },
+            "cards": {
+              "styles": [
+                "slam",
+                "slash",
+                "glitch",
+                "zoom-punch",
+                "stamp"
+              ]
+            }
+          },
+          "sfx": [
+            "boom",
+            "boom"
+          ]
+        }
+      },
+      {
+        "name": "only unknown ids: no change",
+        "store": {
+          "reel-looks": {
+            "choice-name": {
+              "mode": "fixed",
+              "ticked": [
+                "name-nope"
+              ]
+            },
+            "choice-sfx": {
+              "mode": "random",
+              "ticked": [
+                "sfx-nope"
+              ]
+            }
+          }
+        },
+        "set": [
+          "riser"
+        ],
+        "want": {
+          "look": {
+            "music": {
+              "modes": [
+                "intro-outro",
+                "drop",
+                "full-bed"
+              ],
+              "sources": [
+                "folder",
+                "pack"
+              ],
+              "lock": null
+            },
+            "transitions": {
+              "styles": [
+                "punchy",
+                "cinematic",
+                "clean"
+              ],
+              "sfx": true,
+              "lock": null
+            },
+            "name": {
+              "styles": [
+                "lower-third",
+                "corner-tag",
+                "kinetic"
+              ],
+              "lock": null
+            },
+            "cards": {
+              "styles": [
+                "slam",
+                "slash",
+                "glitch",
+                "zoom-punch",
+                "stamp"
+              ]
+            }
+          },
+          "sfx": [
+            "riser"
+          ]
+        }
+      }
+    ],
+    "controls": {
+      "fn": {
+        "params": {
+          "schema": {
+            "properties": {
+              "inMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 900
+              },
+              "outMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 800
+              },
+              "glowAlpha": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "pop": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 2
+              },
+              "font": {
+                "type": "string"
+              },
+              "baseColour": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "anim": {
+                "enum": [
+                  "a",
+                  "b"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "base": {
+        "inMs": 400,
+        "outMs": 300,
+        "glowAlpha": 0.4,
+        "pop": 1.2
+      },
+      "want": [
+        [
+          "inMs",
+          599
+        ],
+        [
+          "outMs",
+          399
+        ],
+        [
+          "glowAlpha",
+          0.4
+        ],
+        [
+          "pop",
+          2
+        ],
+        [
+          "anim",
+          null
+        ]
+      ]
+    }
+  }
 }

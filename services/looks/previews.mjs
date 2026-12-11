@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const FRAME_FPS = 5;
 export const TRANSITION_FPS = 10; // transition-render.mjs PREVIEW_FPS
@@ -151,6 +152,18 @@ export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', rend
       const r = await (renderers?.page ?? fx.renderPageOnHost)({ rel: job.rel, query: job.query, loopMs: job.loopMs, canvas: 'h', settings, guards, signal, outDir });
       try { await frames(r.file, tmp, { startSec: r.fired, durationSec: Math.min(3, r.durationMs / 1000) }, signal); }
       finally { try { rmSync(outDir, { recursive: true, force: true }); } catch { /* removed with the job's folder */ } }
+    },
+    // D517 L5: a reel look drawn by the clip renderer (services/clip/looks_preview.py: the reel's own ASS name and
+    // caption code and its transition sets on two test cards, ffmpeg on the CPU). job.python: the clip worker's Python;
+    // job.look: { kind, id, params }. Never starts a host, so it is not an engine renderer.
+    clip: async (job, tmp, { signal = null } = {}) => {
+      if (!job.python) throw new Error('the clip maker is missing');
+      const script = fileURLToPath(new URL('../clip/looks_preview.py', import.meta.url));
+      const args = ['-I', script, '--kind', job.look.kind, '--id', job.look.id, '--params', JSON.stringify(job.look.params ?? {}), '--out', tmp, '--ffmpeg', ffmpeg,
+        '--fps', String(FRAME_FPS * 2), '--frames', String(MAX_FRAMES), '--width', String(FRAME_WIDTH)];
+      const code = await (renderers?.run ?? runFfmpeg)(job.python, args, { signal, timeoutMs: 90_000 });
+      if (code !== 0) throw new Error('the clip renderer could not draw it');
+      return { fps: FRAME_FPS * 2 };
     },
   };
 }

@@ -19,6 +19,8 @@ import { isHostError } from './backends.mjs';
 import { writeNowPlaying } from '../elements/index.mjs';
 import { loadProject, saveProject } from '../project/store.mjs';
 import { validateProject } from '../project/index.mjs';
+import { readdirSync } from 'node:fs';
+import { readLibrary } from '../looks/elements.mjs';
 import { MOOD_RE, VOLUME_DB, libraryExists, libraryState, listMoods, musicStrip, newMusicStrip, sceneMusicProblems } from '../project/scene-music.mjs';
 
 export const MUSIC_ROUTES = Object.freeze(['/ui/api/music']);
@@ -88,8 +90,19 @@ export function createMusicRoutes(opts) {
   const { host, json } = opts;
   const log = opts.log ?? (() => {});
   const libraryDir = opts.libraryDir;
-  const moods = () => listMoods(opts.moodsDir);
   const dataDir = typeof opts.dataDir === 'string' ? opts.dataDir : null;
+  // D517 L5: an imported track (Settings > Music, the L0 library's music category) made ready as
+  // <library>/track-<item id>.wav plays like a mood: it can be a scene's music (BRB, start, end) and be listened to.
+  const trackMoods = () => {
+    if (!libraryDir || !dataDir) return [];
+    let names = [];
+    try { names = readdirSync(libraryDir).filter((n) => /^track-imp-[0-9a-f]{12}-\d{1,3}\.wav$/.test(n)); } catch { return []; }
+    let lib = [];
+    try { lib = readLibrary(dataDir).items; } catch { lib = []; }
+    return names.map((n) => n.slice(0, -4)).filter((id) => MOOD_RE.test(id)).sort()
+      .map((id) => ({ id, title: String(lib.find((x) => `track-${x.id}` === id)?.name ?? 'Imported track').slice(0, 80), status: 'accepted', imported: true }));
+  };
+  const moods = () => [...listMoods(opts.moodsDir), ...trackMoods()];
   let busy = false;
   const refuse = (res, code, status = 409, detail) => json(res, status, { error: code, text: MUSIC_ERROR_TEXT[code] ?? code, ...(detail ? { detail } : {}) });
 
