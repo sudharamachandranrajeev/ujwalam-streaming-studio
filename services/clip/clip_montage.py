@@ -9,7 +9,8 @@ labels, kills, streakKills, singleKills, streaks}. Times are seconds into the re
 recording; the V recording of the same session has the same timeline).
 
 1. Kills: own-kill kill-feed lines (cfg.killDetectors, signal true) plus, in BR, the HUD kill counter's rises
-   (match_gate.segment hudKillTimes; a rise within hudKillMatchSec of a kill hit is that kill). Streak medals
+   (match_gate.segment hudKillTimes; a rise within the match's hudKillPairSec of a kill hit is that kill). Streak
+   medals
    (detector weight > 0 under the approved ranking, clip_rank.detector_weight) score the group they sit in; a medal
    alone is never a kill (2026-12-10, user-approved; until then a medal with no own kill within medalMatchSec before
    it became a kill at t - medalLeadSec, and false BR medals made pieces). A spec "DET:Label" takes one label of a
@@ -50,16 +51,26 @@ def _is(h, specs):
     return (h["detector"], None) in specs or (h["detector"], str(h.get("label") or "").strip().upper()) in specs
 
 
+class HudKills(list):
+    """Sorted HUD kill times with `window`: the seconds a rise and a kill-feed line may be apart and still be one kill."""
+    window = 0.0
+
+
 def hud_kills(matches):
-    """Fix B (2026-12-10): the BR HUD kill counter's rises of every match (match_gate.segment `hudKillTimes`), sorted."""
-    return sorted(float(t) for m in matches or [] for t in m.get("hudKillTimes") or [])
+    """Fix B (2026-12-10): the BR HUD kill counter's rises of every match (match_gate.segment `hudKillTimes`), sorted,
+    with the pairing window segment used for its own kill times (`hudKillPairSec`, the pack's killLineHoldSec), so a
+    montage, a won reel and a BeatDrop pair a rise with a feed line the same way (review LOW-6, 2026-12-11)."""
+    out = HudKills(sorted(float(t) for m in matches or [] for t in m.get("hudKillTimes") or []))
+    out.window = max((float(m.get("hudKillPairSec") or 0) for m in matches or [] if m.get("hudKillTimes")), default=0.0)
+    return out
 
 
 def _events(hits, ranking, cfg, extra_kills=()):
     """Own kills (cfg.killDetectors), actions (cfg.actionDetectors: moments worth showing that are no kill, e.g. a BR
     knock) and medals (detector weight > 0), each with signal true, in time order: [{t, kind, mode, medal?}].
     extra_kills: own-kill times from the BR HUD kill counter (hud_kills); one with a kill-detector hit no more than
-    cfg hudKillMatchSec away is that hit's kill (each hit pairs with one rise), the others are kills of their own."""
+    its window away (hud_kills: the match's hudKillPairSec) is that hit's kill (each hit pairs with one rise), the
+    others are kills of their own."""
     approved = ranking.get("detectorWeightsStatus") == "approved"
     dw = ranking.get("detectorWeights") or {}
     kd, ad = _specs(cfg.get("killDetectors")), _specs(cfg.get("actionDetectors"))
@@ -76,7 +87,7 @@ def _events(hits, ranking, cfg, extra_kills=()):
                         "medal": {"t": t, "w": w, "strength": 1.0, "kind": f"detector.{h['detector']}",
                                   "label": h.get("label") or h["detector"]}})
     if extra_kills:
-        window = float(cfg.get("hudKillMatchSec") or 0.0)
+        window = float(getattr(extra_kills, "window", 0.0) or 0.0)
         free = sorted(e["t"] for e in out if e["kind"] == "kill")
         for t in sorted(float(x) for x in extra_kills):
             near = next((k for k in free if abs(k - t) <= window), None)

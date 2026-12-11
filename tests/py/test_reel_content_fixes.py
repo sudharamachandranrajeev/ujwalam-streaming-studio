@@ -114,6 +114,22 @@ class HudKillTests(unittest.TestCase):
         r = [hud(10, 2), hud(12, 2), hud(20, 9), hud(22, 9)]
         self.assertEqual(mg.hud_kill_rises(r, [], self.cfg["hudCount"]), [], "above maxJump: never the user's")
 
+    def test_a_killcam_between_two_readings_makes_the_user_dead(self):
+        # review MED-2: the HUD is hidden in the killcam, so no reading falls inside the N1 row (23-26 s); the next
+        # readings show a spectated teammate's counter (3), which must not count as 2 own kills
+        kc = [{"detector": "N1", "label": "killcam", "t": 23.0, "tEnd": 26.0, "signal": True, "mode": "br"}]
+        r = [hud(10, 0), hud(12, 0), hud(20, 1), hud(22, 1), hud(30, 3), hud(32, 3)]
+        self.assertEqual(mg.hud_kill_rises(r, kc, self.cfg["hudCount"]), [20.0])
+        self.assertEqual(mg.hud_kill_rises(r, [], self.cfg["hudCount"]), [20.0, 32.0, 32.0], "without it: 2 kills")
+
+    def test_a_rise_on_the_reset_frame_counts_from_zero(self):
+        # review LOW-7: an end-screen reading and a new counter value on one frame: the rise counts from 0, not from
+        # the last match's count
+        r = [hud(10, 0), hud(12, 0), hud(20, 2), hud(22, 2), {"t": 40.0, "kind": "br_end", "ownRank": 3}, hud(40, 1)]
+        out = mg.hud_kill_rises(r, [], self.cfg["hudCount"])
+        self.assertEqual(out[:2], [22.0, 22.0])
+        self.assertEqual(out[2:], [40.0], "1 kill after the reset, never max(1, 1 - 2)")
+
     def test_merge_pairs_one_feed_line_with_one_rise(self):
         self.assertEqual(mg.merge_kill_times([100.0, 200.0], [100.5, 150.0], 6.0), [100.0, 150.0, 200.0])
         self.assertEqual(mg.merge_kill_times([100.0], [100.5, 101.0], 6.0), [100.0, 101.0])
@@ -131,6 +147,20 @@ class HudKillTests(unittest.TestCase):
         ms = mg.segment(hits, None, 300.0, self.cfg)
         self.assertIsNone(ms[0]["hudKillTimes"])
         self.assertEqual(ms[0]["ownKillTimes"], [100.0])
+
+
+class CheckpointKeyTests(unittest.TestCase):
+    def test_live_event_edits_keep_the_detector_checkpoint(self):
+        # review LOW-10: the pass never reads liveEvents, so editing them must not throw away a resumable pass
+        import tempfile  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as td:
+            rec = os.path.join(td, "r.mkv")
+            open(rec, "wb").close()
+            key = lambda p: dp.checkpoint_key(rec, (0, 0, 1, 1), SETTINGS, p, NAMES, None, None, None)  # noqa: E731
+            self.assertIn("liveEvents", PACK)
+            edited = dict(PACK, liveEvents=dict(PACK["liveEvents"], version="9.9.9"))
+            self.assertEqual(key(PACK), key(edited))
+            self.assertNotEqual(key(PACK), key(dict(PACK, version="9.9.9")), "any other pack edit still counts")
 
 
 if __name__ == "__main__":

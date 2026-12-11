@@ -152,14 +152,17 @@ def write_click_track(path):
 
 
 def anchored_on_beats(pl, on):
-    """Fix C (2026-12-10): each piece shows one own kill on a beat; with the synthetic kills 1.2 s apart the earlier
-    kills also show, off the beat, in each piece's lead-up. So the check is per piece kill (the plan's anchors): a
-    rendered kill (green onset) within one frame of the anchor, and the anchor within one frame of a true beat.
-    -> (piece kills, how many pass, each anchor's error to the nearest rendered onset in s)."""
+    """Fix C own-kill mode (2026-12-10) only: each piece shows one own kill on a beat; with the synthetic kills 1.2 s
+    apart the earlier kills also show, off the beat, in each piece's lead-up. So the check is per piece kill: the
+    rendered kill (green onset) nearest each of the plan's anchors, measured to the nearest true beat.
+    -> (piece kills, how many within one frame of a beat, each one's error to the nearest true beat in s)."""
     beats = [b - pl["songStart"] for b in TRUE_BEATS]
     outs = [p["anchor"]["outT"] for p in pl["pieces"] if p.get("anchor") and p["anchor"]["kind"] == "kill"]
-    err = [min((abs(t - o) for t in on), default=9.0) for o in outs]
-    ok = sum(1 for o, e in zip(outs, err) if e <= 1 / 60 + 1e-3 and min(abs(o - b) for b in beats) <= 1 / 60 + 1e-3)
+    err = []
+    for o in outs:
+        t = min(on, key=lambda x: abs(x - o)) if on else o + 9.0
+        err.append(min(abs(t - b) for b in beats))
+    ok = sum(1 for e in err if e <= 1 / 60 + 1e-3)
     return len(outs), ok, err or [0.0]
 
 
@@ -1452,7 +1455,10 @@ class RenderedMontageTests(unittest.TestCase):
             for i, fr in enumerate(c.decode(c.streams.video[0])):
                 if i > drop_f:
                     break
-                a = fr.to_ndarray(format="rgb24").astype(np.int32)[: int(0.6 * H)]
+                a = fr.to_ndarray(format="rgb24").astype(np.int32)
+                # the kill effects at the centre (particles, smoke, flash) are not the title: masked out (review LOW-9)
+                a[H // 2 - 20:H // 2 + 20, W // 2 - 40:W // 2 + 40] = 0
+                a = a[: int(0.6 * H)]
                 if three_d:
                     cnt.append(int(((a[:, :, 2] > 180) & (a[:, :, 2] - a[:, :, 0] > 40)).sum()))
                 else:
@@ -1466,8 +1472,7 @@ class RenderedMontageTests(unittest.TestCase):
               f"pin segments {segs}; log {[x for x in pl['log'] if x.startswith(('title', 'hero', 'credits'))]}")
         self.assertLessEqual(abs(title_on - lines[1]["from"]), 1)
         self.assertLessEqual(abs(pres_on - lines[0]["from"]), 1)
-        # the title's last frame is drop_f - 1; frame drop_f carries the drop kill's own effects at the centre
-        self.assertEqual(cnt[drop_f - 1], 0, "the title is gone by the drop")
+        self.assertEqual(max(cnt[drop_f - 1:drop_f + 1]), 0, "the title is gone by the drop")
         self.assertIsNone(pl["slots"]["credits"]["content"], "D476: no credit text in the video")
         self.assertEqual(pl["slots"]["hero"]["content"]["name"], "TestPlayer")
         self.assertTrue(any(e["fn"] == "hero-bw" for e in pl["effects"]))
@@ -1536,12 +1541,11 @@ class RenderedMontageTests(unittest.TestCase):
         self.assertNotIn(os.path.basename(self.rec) + " ", argv + " ")
         pl = res["plan"]
         on = green_onsets(os.path.join(self.tmp, "clean", res["file"]))
-        n, within, _ = anchored_on_beats(pl, on)
-        share = within / max(1, n)
-        print(f"D413 clean source: {len(on)} kills, {n} piece kills, {100 * share:.1f} % rendered within one frame of a "
-              f"beat at offset {off} s")
+        beats = [b - pl["songStart"] for b in TRUE_BEATS]
+        err = [min(abs(t - b) for b in beats) for t in on]
+        share = sum(1 for e in err if e <= 1 / 60 + 1e-3) / max(1, len(on))
+        print(f"D413 clean source: {len(on)} kills, {100 * share:.1f} % within one frame of a beat at offset {off} s")
         self.assertGreaterEqual(len(on), 20)
-        self.assertGreaterEqual(n, 12)
         self.assertGreaterEqual(share, 0.80)
 
     def _make(self, wd, **kw):

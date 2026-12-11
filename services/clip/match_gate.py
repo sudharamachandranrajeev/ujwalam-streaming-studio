@@ -699,8 +699,9 @@ def segment(hits, stats, duration, cfg):
             # kills in the 2026-12-09 BR win), so the counter's rises (hud_kill_rises, the live rules) are own kills
             # too; a rise within killLineHoldSec of a feed kill is that kill
             m["hudKillTimes"] = [t for t in hud_rises if start <= t < play_end]
-            m["ownKillTimes"] = merge_kill_times(m["ownKillTimes"] or [], m["hudKillTimes"],
-                                                 float(cfg.get("killLineHoldSec") or 0))
+            # the one pairing window (review LOW-6): the montages pair with it too (clip_montage.hud_kills)
+            m["hudKillPairSec"] = float(cfg.get("killLineHoldSec") or 0)
+            m["ownKillTimes"] = merge_kill_times(m["ownKillTimes"] or [], m["hudKillTimes"], m["hudKillPairSec"])
         if m["rounds"] and kill_src:
             edges = [start] + [r["tEnd"] for r in m["rounds"]] + [play_end]
             m["roundKillTimes"] = [[float(t) for t in kill_times if a <= t < b] for a, b in zip(edges, edges[1:])]
@@ -828,7 +829,9 @@ def count_step(s, st, t, rows, readings):
 
 def hud_count_source(pack):
     """The pack's count source on the BR top-HUD detector (live-events.json, a source with `count` whose detector is
-    H1), or None (then no BR own-kill times come from the counter)."""
+    H1), or None (then no BR own-kill times come from the counter). The event's `enabled` is ignored on purpose:
+    it switches the live overlay event on or off; the counter rules (how a kill is read from the HUD) are the same
+    either way, so a live event switched off never removes kills from the reels (review LOW-5, 2026-12-11)."""
     h1 = br_hud_detector(pack)
     doc = pack.get("liveEvents") or {}
     if not h1:
@@ -845,7 +848,9 @@ def hud_kill_rises(readings, hits, source):
     with the live rules (count_step: confirmFrames, maxJump, dead while a deadWhen row is on screen, reset on a
     resetWhen reading). readings: match-stats.json readings (kind br_hud with ownKills; kind br_end is the S2 end
     screen); hits: detector-hits rows (t, tEnd) for deadWhen. -> sorted kill times; a rise of N at once is N kills at
-    that time. Times are the OCR'd frame where the rise was accepted."""
+    that time. Times are the OCR'd frame where the rise was accepted. The readings are sparse (the HUD is read about
+    once a second and is hidden in the killcam), so a deadWhen row counts when it is on screen at any time since the
+    previous reading ((previous t, t]), as the live path sees it on its own frame (review MED-2, 2026-12-11)."""
     if not source:
         return []
     det = source["detector"]
@@ -860,10 +865,13 @@ def hud_kill_rises(readings, hits, source):
         if k is None or not isinstance(r.get("t"), (int, float)):
             continue
         frames.setdefault(float(r["t"]), {})[k] = r
-    st, out = count_state(), []
+    st, out, prev = count_state(), [], None
     for t in sorted(frames):
-        rows = [h for h in dead_rows if float(h["t"]) <= t <= float(h.get("tEnd", h["t"]))]
-        before = st["own"]
+        rows = [h for h in dead_rows if float(h["t"]) <= t and float(h.get("tEnd", h["t"])) >= t
+                or prev is not None and prev < float(h.get("tEnd", h["t"])) and float(h["t"]) <= t]
+        prev = t
+        # the count before this frame's rise, after an end-screen reset on this frame (count_step resets first)
+        before = 0 if any(k in frames[t] for k in reset_ids if k) else st["own"]
         v = count_step(source, st, t, rows, frames[t])
         if v is not None:
             out += [round(t, 3)] * max(1, v - int(before or 0))

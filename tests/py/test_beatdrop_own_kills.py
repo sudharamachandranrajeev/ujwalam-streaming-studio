@@ -76,6 +76,13 @@ class OwnKillTests(unittest.TestCase):
         self.assertEqual([k["from"] for k in own], [5.0] * 5 + [80.0] * 2)
         self.assertEqual(bd.own_kills_from_matches([{"start": 0, "ownKillTimes": None}], MCFG), [])
 
+    def test_br_chain_gap_by_family_when_the_game_mode_was_read(self):
+        # review MED-1: a BR match whose S2 end screen named the game mode has mode "battle royale", family "br"
+        m = {"start": 5.0, "mode": "battle royale", "family": "br", "ownKillTimes": [40.0, 60.0, 85.0]}
+        self.assertEqual([k["streak"] for k in bd.own_kills_from_matches([m], MCFG)], [3, 3, 3], "BR gap 30 s")
+        m = dict(m, family="mp", mode="team deathmatch")
+        self.assertEqual([k["streak"] for k in bd.own_kills_from_matches([m], MCFG)], [1, 1, 1], "MP gap 12 s")
+
     def test_every_anchor_is_an_own_kill_best_streak_first(self):
         anchors = [p["anchor"] for p in self.pl["pieces"] if p.get("anchor")]
         self.assertGreaterEqual(len(anchors), 4)
@@ -153,6 +160,29 @@ class OwnKillTests(unittest.TestCase):
         for p in out["pieces"]:
             if p.get("anchor"):
                 self.assertTrue(any(abs(p["anchor"]["srcT"] - t) < 1.0 / FPS for t in self.own_ts), p)
+        # review MED-3: the build-up and the replay stay exactly as they were (never turned into calm footage)
+        keep = [(i, p) for i, p in enumerate(self.pl["pieces"]) if p.get("near") in ("build-up", "replay")]
+        self.assertTrue(keep)
+        for i, p in keep:
+            self.assertEqual(out["pieces"][i], p)
+        self.assertFalse(any(p.get("near") not in ("build-up", "replay") and not p.get("anchor") for p in out["pieces"]),
+                         "no unanchored calm piece")
+
+    def test_swap_of_the_build_up_is_refused(self):
+        i = next(i for i, p in enumerate(self.pl["pieces"]) if p.get("near") == "build-up")
+        with self.assertRaisesRegex(bd.ClipError, "build-up of the best streak"):
+            bd.retake(self.pl, "swap", self.doc, piece=i + 1)
+
+    def test_a_retake_is_never_refused_for_few_kills(self):
+        with tempfile.TemporaryDirectory() as td:
+            doc = own_doc([{"start": 0.0, "mode": "mp", "ownKillTimes": [10.0, 30.0]}])
+            try:  # past the kill check it stops at the missing recording (no render runs)
+                res = bd.make(os.path.join(td, "none.mkv"), doc, os.path.join(td, "B1"), td, "ffmpeg-not-run", [], [],
+                              live=lambda: False, lock_dir=td,
+                              retake={"plan": self.pl, "op": "another-take", "music": None})
+            except (OSError, bd.ClipError):
+                return
+            self.assertNotEqual(res["status"], bd.FEW_KILLS, res["reason"])
 
     def test_without_own_kills_the_plan_is_as_before(self):
         pl = bd.plan(moments_doc(), smap(), max_sec=60)

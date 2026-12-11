@@ -147,9 +147,11 @@ class MontageTests(unittest.TestCase):
         self.assertEqual(mont.plan_montages(hits, RANKING, CFG, 1000), [])
 
     def test_br_hud_kill_rises_are_kills(self):
-        # fix B: a HUD counter rise with no kill-feed line is an own kill; one within hudKillMatchSec of a line is it
-        ms = [{"start": 0.0, "end": 900.0, "hudKillTimes": [300.0, 310.0, 420.0]}]
+        # fix B: a HUD counter rise with no kill-feed line is an own kill; one within the match's hudKillPairSec (the
+        # window match_gate.segment paired with, review LOW-6) of a line is it
+        ms = [{"start": 0.0, "end": 900.0, "hudKillTimes": [300.0, 310.0, 420.0], "hudKillPairSec": 6.0}]
         self.assertEqual(mont.hud_kills(ms), [300.0, 310.0, 420.0])
+        self.assertEqual(mont.hud_kills(ms).window, 6.0)
         gs, _ = mont.groups([kill(301.0)], RANKING, CFG, extra_kills=mont.hud_kills(ms))
         self.assertEqual(sorted(k for g in gs for k in g["kills"]), [301.0, 310.0, 420.0])
 

@@ -645,9 +645,12 @@ def _sha(obj):
 def checkpoint_key(recording, crop, settings, pack, names, layout, start, duration):
     """What a checkpoint is valid for: the recording (path, size, mtime), the crop, the sample rate and every other
     detector setting, the pack's whole content (an in-place rule or ROI edit counts, not only its version), the
-    profile names (a hash only) and the segment. Any change: a fresh scan."""
+    profile names (a hash only) and the segment. Any change: a fresh scan. The pack's liveEvents are left out: the
+    pass never reads them (match_gate replays the HUD counter afterwards), so a live-event edit keeps the checkpoints
+    (review LOW-10, 2026-12-11)."""
     sst = os.stat(recording)
     sett = {k: v for k, v in settings.items() if k != "decode"}  # the decoder gives the same frames (evidence)
+    pack = {k: v for k, v in pack.items() if k != "liveEvents"}
     return {"v": CHECKPOINT_VERSION, "tool": TOOL_VERSION, "recording": os.path.normcase(os.path.abspath(recording)),
             "size": sst.st_size, "mtimeNs": sst.st_mtime_ns, "crop": list(crop), "fps": float(settings["fps"]),
             "settings": _sha(sett), "pack": _sha(pack), "names": _sha(list(names)), "layout": layout,

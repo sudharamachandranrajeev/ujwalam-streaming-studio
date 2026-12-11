@@ -394,9 +394,7 @@ class _Planner:
         if cut_drop - merged[-1] < period * 0.99 and len(merged) > 1:
             merged.pop()
         merged.append(cut_drop)
-        if self.own_mode:  # fix C: the build-up of the best streak, ending where the drop piece's lead-up starts
-            self.buildup(merged, self.st(self.kills[0]) - (self.F(drop) - self.F(cut_drop)) / self.fps)
-        else:
+        if not self.own_mode:  # own kills: the build-up is made once the drop's piece is known (below)
             for a, b in zip(merged, merged[1:]):
                 self.calm("cold-open", self.F(a), self.F(b), float(co["speed"]))
         title_bars = int(cfg["title"]["bars"])
@@ -415,6 +413,8 @@ class _Planner:
         if p is None:
             raise ClipError("beatdrop: no kill fits on the first drop")
         self._on_anchor(p, first=True)
+        if self.own_mode:  # fix C: the build-up of the best streak, ending where the drop piece's footage starts
+            self.buildup(merged, p["src"]["start"])
         j = first_end
         n_on, n_off, kills_on = 1, 0, 1
         offs_share = 1.0 - float(self.tg["beatShare"])
@@ -584,13 +584,15 @@ def own_kills_from_matches(matches, mcfg):
     """Fix C (2026-12-10): the verified own kills of a recording's matches (match_gate.segment ownKillTimes: the own
     kill-feed lines and, in BR, the HUD kill counter rises; never a medal) -> [{"t", "streak", "streakAt", "from",
     "match"}] in time order. A streak: own kills of one match no more than the kill montage's chain gap apart
-    (montage.json chainGapSecByMode for the match's mode, else chainGapSec); streak = its kill count, streakAt = its
+    (montage.json chainGapSecByMode for the match's mode family, else chainGapSec); streak = its kill count, streakAt = its
     first kill, from = its match start (the build-up never reaches into an earlier match)."""
     by_mode = mcfg.get("chainGapSecByMode") or {}
     out = []
     for mi, m in enumerate(matches):
         ts = sorted(float(t) for t in (m.get("ownKillTimes") or []))
-        gap = float(by_mode.get(m.get("mode"), mcfg["chainGapSec"]))
+        # the mode family ("br", "mp") keys chainGapSecByMode; mode is the game mode read first ("battle royale")
+        fam = m.get("family") or m.get("mode")
+        gap = float(by_mode.get(fam, by_mode.get(m.get("mode"), mcfg["chainGapSec"])))
         run = []
         for t in ts + [None]:
             if run and (t is None or t - run[-1] > gap):
@@ -691,6 +693,9 @@ def _queue_of(P, p):
     return P.on_queue if p["anchor"]["onBeat"] else P.offs
 
 
+OWN_STRETCHES = ("build-up", "replay")  # fix C: own-kill plan pieces with no anchor that a retake keeps as they are
+
+
 def _redo(P, p, queue, speed=None):
     """A new piece on exactly p's frames: anchored from queue (same anchor frame, beat or off-beat) or calm."""
     P.pieces = []
@@ -735,7 +740,8 @@ def retake(pl, op, moments_doc, cfg=None, game=None, piece=None, luma=None, rec_
     every piece op does not name stay as they are; the retake is appended to plan["retakes"] (with its seed, step or
     pieces) so base plan + retakes reproduce the result. Numbers from cfg["retakes"].
       another-take       every piece but the drop re-chosen with a seeded shuffle (same frames, same beats); the
-                         drop keeps the strongest kill that fits (the first-drop rule)
+                         drop keeps the strongest kill that fits (the first-drop rule); an own-kill plan's build-up and
+                         replay pieces stay as they are (fix C)
       slower-intro       cold-open pieces slowed by slowerIntro.speedStep, never below speed.min (same frames, same
                          source start: a shorter span inside the old one)
       more-third-person  up to moreThirdPerson.convert body pieces of moreThirdPerson.kinds (never a kill, never the
@@ -763,6 +769,8 @@ def retake(pl, op, moments_doc, cfg=None, game=None, piece=None, luma=None, rec_
             raise ClipError(f"beatdrop: swap needs a piece number 1..{len(pieces)}")
         i = piece - 1
         old = pieces[i]
+        if old.get("near") in OWN_STRETCHES:  # fix C: it would become calm footage
+            raise ClipError(f"beatdrop: piece {piece} is the {old['near']} of the best streak; it has no other candidate")
         _occupy(P, pieces, skip={i})
         if old.get("anchor"):
             cur = P.by_key.get((old["anchor"]["kind"], old["anchor"]["frame"]))
@@ -829,6 +837,9 @@ def retake(pl, op, moments_doc, cfg=None, game=None, piece=None, luma=None, rec_
         qs = {}
         for i, old in enumerate(pieces):
             if i == di:
+                continue
+            if old.get("near") in OWN_STRETCHES:  # fix C: the build-up and the replay stay (never calm footage)
+                P.used.append((old["src"]["start"], old["src"]["end"]))
                 continue
             if old.get("anchor"):
                 base = _queue_of(P, old)
@@ -1329,7 +1340,8 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
 
     if on():
         return res
-    few = few_kills(moments_doc, cfg)
+    # fix C: a retake re-makes a saved plan (already made from enough kills), so it never waits on the kill count
+    few = None if retake else few_kills(moments_doc, cfg)
     if few:  # fix C (2026-12-10): no BeatDrop from fewer than ownKills.minKills verified own kills; nothing written
         res.update(status=FEW_KILLS, reason=few)
         return res

@@ -32,13 +32,12 @@
   },
   "medalLeadSec": 0.5,
   "medalMatchSec": 3.0,
-  "hudKillMatchSec": 3.0,
   "minReelKills": 2,
   "resultMaxSec": 4.0,
   "fix20261210": {
     "status": "user-approved",
     "approved": "user 2026-12-10: 'ok' to the proposed reel content fixes (docs/plan/2026-10-29-v1-decisions.md D513)",
-    "values": "a medal alone is never a kill; BR own kills include the HUD kill counter rises (match_gate.segment hudKillTimes; a rise within hudKillMatchSec of a kill hit is that kill); the result piece of a won reel lasts at most resultMaxSec (a short outro); a match with fewer than minReelKills own kills gives no won reel. hudKillMatchSec and resultMaxSec are agent values (proposed); minReelKills 2 is the user's rule."
+    "values": "a medal alone is never a kill; BR own kills include the HUD kill counter rises (match_gate.segment hudKillTimes; a rise within the pack's S1 stats.killLineHoldSec of a kill hit is that kill, the same window for montages, won reels and BeatDrop: review 2026-12-11); the result piece of a won reel lasts at most resultMaxSec (a short outro); a match with fewer than minReelKills own kills gives no won reel. resultMaxSec is an agent value (proposed); minReelKills 2 is the user's rule."
   },
   "notes": {
     "medalMatchSec": "until 0.3.0 (2026-12-10): a medal counts as covered by an own-kill line no more than this before it; otherwise the medal was its own kill. From 0.3.0 a medal alone is never a kill; medalLeadSec stays for older readers",
