@@ -172,6 +172,16 @@ export function createFakeHost({ outputsReady = false, sinks = ['youtube-h', 'yo
           if (p.effects.length) l.effects = structuredClone(p.effects); else delete l.effects;
           return { ok: true };
         }
+        case 'layers.setEffectsMany': { // D517 L4b: every layer found first, then all changed (all or none, as the host)
+          const arr = need(layers[p.scene], 'scene');
+          const found = p.items.map((it) => {
+            const l = arr.find((x) => x.id === it.layer);
+            if (!l) throw Object.assign(new Error(`unknown-layer: ${it.layer}`), { code: 'UNKNOWN' });
+            return l;
+          });
+          p.items.forEach((it, i) => { if (it.effects.length) found[i].effects = structuredClone(it.effects); else delete found[i].effects; });
+          return { ok: true };
+        }
         case 'layers.move': {
           const arr = need(layers[p.scene], 'scene');
           const i = arr.findIndex((l) => l.id === p.layer);

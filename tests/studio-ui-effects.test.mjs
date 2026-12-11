@@ -132,3 +132,21 @@ test('effect editor: while live it acts on the click (D332); malformed lists are
     await until(() => layerOf(c.file, 'layer-cam').effects?.length === 1, 'saved after the live click');
   } finally { await c.srv.close(); }
 });
+
+// D517 L4b: the fake host's layers.setEffectsMany is all or none, like the real one: an unknown layer anywhere in the
+// list changes no layer and names the layer; a good list changes every layer.
+test('fake host: layers.setEffectsMany changes every layer or none (D517 L4b)', async () => {
+  const { createFakeHost } = await import('../services/studio-ui/backends.mjs');
+  const f = createFakeHost();
+  await f.call('scenes.create', { scene: { id: 's', canvas: 'H', name: 'S' } });
+  const project = { scenes: [{ id: 's', layers: ['a', 'b'].map((id) => ({ id, name: id, placements: { h: { visible: true, x: 0, y: 0, width: 10, height: 10 } } })) }] };
+  for (const layer of ['a', 'b']) await f.call('layers.addFromProject', { project, scene: 's', layer });
+  const fx = (r) => [{ type: 'rounded', radius: r }];
+  await assert.rejects(f.call('layers.setEffectsMany', { scene: 's', items: [{ layer: 'a', effects: fx(4) }, { layer: 'nope', effects: fx(5) }] }), /unknown-layer: nope/);
+  const list = async () => Object.fromEntries((await f.call('layers.list', { scene: 's', canvas: 'H' })).layers.map((l) => [l.id, l.effects ?? null]));
+  assert.deepEqual(await list(), { a: null, b: null }, 'nothing changed');
+  await f.call('layers.setEffectsMany', { scene: 's', items: [{ layer: 'a', effects: fx(4) }, { layer: 'b', effects: fx(6) }] });
+  assert.deepEqual(await list(), { a: fx(4), b: fx(6) });
+  await f.call('layers.setEffectsMany', { scene: 's', items: [{ layer: 'a', effects: [] }] });
+  assert.deepEqual(await list(), { a: null, b: fx(6) }, 'an empty list removes the effects');
+});

@@ -237,11 +237,20 @@ test('server: scene.realism needs flag realism-look (not scene-edit), refused wh
   saveProject(file, doc);
   const sid = doc.scenes[0].id;
   const calls = [];
-  const state = { live: false, fail: false, failLayer: null, failMsg: 'host says no', effects: new Map() };
+  const state = { live: false, fail: false, failLayer: null, failMsg: 'host says no', effects: new Map(), many: true };
   const host = { describe: () => ({ kind: 'host', available: true }), call: async (m, p) => {
     if (m === 'host.status') return { live: state.live };
     if (m === 'outputs.status') return {}; // the server's own status poll can land at any time under load: not a write
     if (state.fail) throw new Error('host says no');
+    // D517 L4b: like the host: every layer checked first, then all changed in one step, or none (error names the layer)
+    if (m === 'layers.setEffectsMany') {
+      if (!state.many) throw Object.assign(new Error('method-not-found'), { code: -32601 });
+      const bad = p.items.find((it) => it.layer === state.failLayer);
+      if (bad) throw new Error(`${state.failMsg}: ${bad.layer}`);
+      for (const it of p.items) state.effects.set(it.layer, it.effects);
+      calls.push([m, p.scene, p.items.map((it) => it.layer).join(','), undefined]);
+      return {};
+    }
     if (m === 'layers.setEffects' && p.layer === state.failLayer) throw new Error(state.failMsg);
     if (m === 'layers.setEffects') state.effects.set(p.layer, p.effects);
     calls.push([m, p.scene?.id ?? p.scene, p.layer, p.scene?.canvas]);
@@ -274,7 +283,10 @@ test('server: scene.realism needs flag realism-look (not scene-edit), refused wh
     // D517 L4: a grade put on a scene in place acts on air (D332): applied, not refused; No look takes it off live too
     r = await post({ op: 'scene.look', scene: sid, look: 'filmic' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.ok(calls.some((c) => c[0] === 'layers.setEffects'), 'the effects went to the host while live');
+    // D517 L4b: one host call for every layer of the scene (they swap on the same frame), never one call per layer
+    assert.equal(calls.filter((c) => c[0] === 'layers.setEffectsMany').length, 1, 'the effects went to the host while live, in one call');
+    assert.ok(!calls.some((c) => c[0] === 'layers.setEffects'), 'no per-layer calls');
+    assert.ok(calls.find((c) => c[0] === 'layers.setEffectsMany')[2].split(',').length >= 2, 'all graded layers in it');
     assert.ok(disk().scenes[0].layers.some((l) => (l.effects ?? []).some((e) => e.type === 'lut')), 'saved');
     // review MED 3: one undo step, also on air: every graded layer back to its effects before; redo puts the look back
     const undoPost = (which) => raw(port, { method: 'POST', url: `/ui/api/edits/${which}`, body: '{}', headers: hdr });
@@ -300,10 +312,22 @@ test('server: scene.realism needs flag realism-look (not scene-edit), refused wh
     const beforeFail = JSON.stringify(disk());
     state.failMsg = 'host says no';
     r = await post({ op: 'scene.look', scene: sid, look: 'night-neon' });
-    assert.deepEqual([r.status, r.body.error, r.body.restored], [502, 'look-partly-applied', true], JSON.stringify(r.body));
+    assert.deepEqual([r.status, r.body.error, r.body.restored], [502, 'look-refused', true], JSON.stringify(r.body)); // batch: nothing was applied
     assert.equal(JSON.stringify(disk()), beforeFail, 'nothing saved');
-    assert.ok(![...state.effects.values()].some((fx) => (fx ?? []).some((e) => e.type === 'lut')), 'the layers changed first are back');
+    assert.ok(![...state.effects.values()].some((fx) => (fx ?? []).some((e) => e.type === 'lut')), 'no layer changed on the host');
+    // a host without layers.setEffectsMany (an older build): one call per layer; a refusal puts the layers changed first back
+    state.many = false;
+    r = await post({ op: 'scene.look', scene: sid, look: 'night-neon' });
+    assert.deepEqual([r.status, r.body.error, r.body.restored], [502, 'look-partly-applied', true], JSON.stringify(r.body));
+    assert.equal(JSON.stringify(disk()), beforeFail, 'nothing saved (older host)');
+    assert.ok(![...state.effects.values()].some((fx) => (fx ?? []).some((e) => e.type === 'lut')), 'the layers changed first are back (older host)');
     state.failLayer = null;
+    r = await post({ op: 'scene.look', scene: sid, look: 'filmic' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(state.effects.get('game').some((e) => e.type === 'lut'), 'an older host takes the look one layer at a time');
+    r = await post({ op: 'scene.look', scene: sid, look: 'none' });
+    assert.equal(r.status, 200);
+    state.many = true;
     // review MED 2: two quick clicks run one after the other: both apply, the file ends with the second one, one LUT
     const [a, b] = await Promise.all([post({ op: 'scene.look', scene: sid, look: 'filmic' }), post({ op: 'scene.look', scene: sid, look: 'night-neon' })]);
     assert.deepEqual([a.status, b.status], [200, 200]);
