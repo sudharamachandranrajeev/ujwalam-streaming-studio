@@ -149,7 +149,9 @@ class WiringTests(unittest.TestCase):
             ttl, rec = clipper._title(d, ps, 0.0, FRAME, {"title": CFG, "tbrand": "Brand", "safe": SAFE})
             self.assertEqual((rec["start"], rec["style"], ttl["ass"]), (3.0, "kinetic", rt.ASS_FILE))
             self.assertTrue(os.path.isfile(os.path.join(d, ttl["fontsdir"], CFG["fontFile"])))
-            lk = {"look": {"name": {"position": "auto", "colour": "theme", "sizePct": 100, "durationSec": 2.0}}}
+            # looks3d off: the 2D name's wiring (the 3D name: tests/py/test_reel_name3d.py)
+            lk = {"look": {"name": {"position": "auto", "colour": "theme", "sizePct": 100, "durationSec": 2.0,
+                                    "looks3d": False}}}
             ex = {"title": CFG, "tbrand": "Brand", "safe": SAFE, "look": lk}
             _, rec = clipper._title(d, ps, 0.0, FRAME, ex, {"name": "corner-tag", "variant": "slice-in"})
             self.assertEqual(rec["style"], "corner-tag")

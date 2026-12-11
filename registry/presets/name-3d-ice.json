@@ -1,0 +1,112 @@
+{
+  "id": "name-3d-ice",
+  "version": "1.0.0",
+  "function": "name-3d",
+  "functionVersion": "^1.0.0",
+  "name": "3D name: ice",
+  "params": {
+    "font": "Audiowide-Regular.ttf",
+    "extrude": 0.14,
+    "bevel": 0.03,
+    "bevelResolution": 3,
+    "spacing": 1.1,
+    "baseColour": "#EAFBFF",
+    "sideColour": "#2C7C92",
+    "metallic": 0.15,
+    "roughness": 0.18,
+    "coat": 1,
+    "transmission": 0.35,
+    "ior": 1.31,
+    "emissionColour": "#9EEBFF",
+    "emissionStrength": 0.35,
+    "layers": [
+      {
+        "input": "noise",
+        "to": "base",
+        "scale": 9,
+        "detail": 6,
+        "roughness": 0.6,
+        "stops": [
+          [
+            0.35,
+            "#BDEFFF"
+          ],
+          [
+            0.55,
+            "#F4FEFF"
+          ],
+          [
+            0.75,
+            "#FFFFFF"
+          ]
+        ]
+      }
+    ],
+    "bump": {
+      "strength": 0.35,
+      "scale": 26,
+      "detail": 6,
+      "distance": 0.015
+    },
+    "worldStops": [
+      [
+        0,
+        "#0B2733"
+      ],
+      [
+        0.44,
+        "#3E9199"
+      ],
+      [
+        0.5,
+        "#F2FFFF"
+      ],
+      [
+        0.6,
+        "#BFEFFF"
+      ],
+      [
+        1,
+        "#E8FBFF"
+      ]
+    ],
+    "worldStrength": 1.2,
+    "keyLight": 380,
+    "rimLight": 700,
+    "rimColour": "#7FE8FF",
+    "viewTransform": "AgX",
+    "inMs": 480,
+    "pop": 0.6,
+    "overshoot": 1.2,
+    "yawDeg": 0,
+    "pitchDeg": -65,
+    "rise": -0.35,
+    "glowColour": "#2EE6FF",
+    "glowAlpha": 0.38,
+    "hue": 190,
+    "tintBody": false
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "calm",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "name-3d-pink-chrome",
+    "name-3d-green-glass",
+    "name-3d-steel-blue",
+    "name-3d-holographic",
+    "name-3d-molten-orange",
+    "name-3d-glitch"
+  ]
+}

@@ -88,6 +88,7 @@ import reel_captions as rcap  # noqa: E402
 import reel_hook as rh  # noqa: E402
 import reel_length as rl  # noqa: E402
 import reel_thumbnail as rth  # noqa: E402
+import reel_name3d as rn3  # noqa: E402
 import reel_title as rti  # noqa: E402
 import reel_music as rmu  # noqa: E402
 import reel_sfx as rsfx  # noqa: E402
@@ -993,7 +994,8 @@ def cmd_live_review(a):
         lut = None if realism else lut  # RL4: the realism look replaces the style's colour, never both
         ass, fdir, cinfo = _caption_ass(tdoc, cinfo, src_pieces, m["pieces"], xd, frame, wd, ex)
         thumb, trec = _thumbnail(ffmpeg, c["file"], m, "live-clip", frame, wd, ex) if pieces_path else (None, None)
-        ttl, tirec = _title(wd, m["pieces"], xd, frame, ex, pk) if pieces_path else (None, None)
+        ttl, tirec = (_title(wd, m["pieces"], xd, frame, ex, pk, ffmpeg=ffmpeg, src=c["file"], seed=(c["id"],))
+                      if pieces_path else (None, None))
         mus, murec = (_music(wd, m["pieces"], xd, tirec, ex, c["id"], os.path.basename(c["file"]), pk=pk, mplan=mplan,
                              ffmpeg=ffmpeg, src=c["file"])
                       if pieces_path and sinfo.get("has_audio") else (None, None))
@@ -1044,7 +1046,7 @@ def cmd_live_review(a):
                          "title": tirec, "music": murec, "musicNote": _music_note(ex, pk, murec), "look": pk, "sfx": sfxrec, "style": strec, "realism": rlrec, "slowMotion": m.get("slowMotion"),
                          **({"styleNotApplied": style_skips} if style_skips else {}), "captions": cinfo, "hook": hook, "files": files,
                          "errors": errors})
-        _look_remember(ex, pk if files else None, track=(mplan or {}).get("track", {}).get("id"))
+        _look_remember(ex, pk if files else None, track=(mplan or {}).get("track", {}).get("id"), title=tirec)
         saved = not errors and _save_done_row(wd, rkey, out_rows[-1])
         progress_line("review", n, len(clips), f"clip {c['id']} {'failed' if errors else 'done'}")
         if saved:
@@ -1949,11 +1951,13 @@ def _file_stamp(path):
     return {"size": st.st_size, "mtimeNs": st.st_mtime_ns}
 
 
-def _look_remember(ex, pk, track=None):
-    """Adds a rendered reel's picks to <data>/clips/look-history.json (no repeat of the last picks)."""
+def _look_remember(ex, pk, track=None, title=None):
+    """Adds a rendered reel's picks to <data>/clips/look-history.json (no repeat of the last picks); D514: the 3D name
+    look the reel got (title record look3d.look) too."""
     lk = ex.get("look")
     if lk and pk:
-        lk["history"] = look.remember(lk["dataDir"], pk, lk["cfg"], track=track, history=lk["history"])
+        n3 = ((title or {}).get("look3d") or {}).get("look")
+        lk["history"] = look.remember(lk["dataDir"], pk, lk["cfg"], track=track, history=lk["history"], name3d=n3)
 
 
 def _look_transition(exr, pk, pieces, legacy):
@@ -2008,9 +2012,11 @@ def _name_part(ex, pk):
             "sizePct": nv["sizePct"], "durationSec": nv["durationSec"]}
 
 
-def _title(wd, pieces, xd, frame, ex, pk=None):
+def _title(wd, pieces, xd, frame, ex, pk=None, ffmpeg=None, src=None, seed=()):
     """FX2: the name display of a reel -> (dict for render_argv(title=) or None, record for render.json or None). The
-    record holds the brand, so like the thumbnail it stays in local app data."""
+    record holds the brand, so like the thumbnail it stays in local app data. D514: with the clip look's "3D name
+    looks" on, the name is drawn in 3D (reel_name3d; same times and place), else or on any failure the 2D name; the
+    record's look3d says which look or why not."""
     if not ex.get("title"):
         return None, None
     name = _name_part(ex, pk)
@@ -2020,10 +2026,16 @@ def _title(wd, pieces, xd, frame, ex, pk=None):
     if rec is None:
         return None, None
     try:
-        return rti.prepare(wd, rec, ex["title"]), rec
+        ttl = rti.prepare(wd, rec, ex["title"])
     except OSError as e:
         eprint(f"title: not made ({str(e)[-120:]}); the reel renders without it")
         return None, None
+    lk = ex.get("look")
+    if pk is not None and lk and lk["look"]["name"].get("looks3d", True) is not False:
+        ttl = rn3.apply(wd, rec, ttl, safe=ex["safe"], seed_parts=(*seed, pk.get("seed")), frame=frame,
+                        data_dir=lk.get("dataDir"), recent=(lk.get("history") or {}).get(rn3.HISTORY) or [],
+                        ffmpeg=ffmpeg, src=src, pieces=pieces, xd=xd, log=print)
+    return ttl, rec
 
 
 def _look_library(data_dir, look_now):
@@ -2442,7 +2454,7 @@ def cmd_montage(a):
         lut = None if realism else lut  # the realism look replaces the style's colour, never both
         ass, fdir, cinfo = _caption_ass(tdoc, cinfo, src_pieces, m["pieces"], xd, frame, wd, ex)
         thumb, trec = _thumbnail(ffmpeg, vrec, m, typ, frame, wd, ex, matches)  # RP6
-        ttl, tirec = _title(wd, m["pieces"], xd, frame, exr, pk)  # FX2
+        ttl, tirec = _title(wd, m["pieces"], xd, frame, exr, pk, ffmpeg=ffmpeg, src=vrec, seed=(cid,))  # FX2, D514
         mus, murec = _music(wd, m["pieces"], xd, tirec, exr, cid, os.path.basename(vrec), pk=pk, mplan=mplan,
                             ffmpeg=ffmpeg, src=vrec)  # RP3/FX4, D437
         mus, sfxrec = _with_sfx(wd, exr, tr, m["pieces"], xd, pk, mus, ffmpeg=ffmpeg, src=vrec, mplan=mplan)  # FX3
@@ -2516,7 +2528,7 @@ def cmd_montage(a):
                      **({"story": m["story"]} if m.get("story") else {}),
                      **({"learning": exr["learning"]} if exr.get("learning") else {}),
                      "files": files, "errors": errors, "fileStamp": _file_stamp(done) if files else None})
-        _look_remember(exr, pk if files else None, track=(mplan or {}).get("track", {}).get("id"))
+        _look_remember(exr, pk if files else None, track=(mplan or {}).get("track", {}).get("id"), title=tirec)
         # Codex verify (D411): each reel's row is saved (temp + rename) as soon as the reel is done, with the stored rows
         # of the reels not reached yet, so a stopped run never leaves a finished reel without its decisions
         _write_render(rows + [x for x in old_rows if x.get("id") not in {y["id"] for y in rows}])
@@ -2667,6 +2679,11 @@ def cmd_recaption(a):
             cfg_t = rti.load_config()
             rec = rti.restyle(dict(row["title"]), cfg_t, rdoc["frame"], safe)
             ttl = rti.prepare(wd, rec, cfg_t)
+            kept3d = row["title"].get("look3d") if isinstance(row["title"].get("look3d"), dict) else None
+            if kept3d and kept3d.get("look"):  # D514: the reel keeps its 3D look, tint and glow (from the cache)
+                ttl = rn3.apply(wd, rec, ttl, safe=safe, seed_parts=(a.id,), frame=rdoc["frame"], data_dir=data_dir,
+                                keep=kept3d, log=print)
+                row["title"] = dict(row["title"], look3d=rec.get("look3d"))
         except (OSError, ClipError, KeyError, TypeError, ValueError) as e:
             eprint(f"recaption {a.id}: the name is not kept ({str(e)[-100:]})")
     mus = None

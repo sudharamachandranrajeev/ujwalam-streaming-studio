@@ -1,0 +1,85 @@
+{
+  "id": "name-3d-green-glass",
+  "version": "1.0.0",
+  "function": "name-3d",
+  "functionVersion": "^1.0.0",
+  "name": "3D name: green glass",
+  "params": {
+    "font": "RussoOne-Regular.ttf",
+    "extrude": 0.22,
+    "bevel": 0.03,
+    "bevelResolution": 3,
+    "spacing": 1.09,
+    "baseColour": "#5BFF9C",
+    "sideColour": "#0B5A2C",
+    "metallic": 0,
+    "roughness": 0.04,
+    "coat": 1,
+    "transmission": 0.88,
+    "ior": 1.5,
+    "emissionColour": "#38FF84",
+    "emissionStrength": 0.6,
+    "worldStops": [
+      [
+        0,
+        "#021A0C"
+      ],
+      [
+        0.46,
+        "#0F6E3A"
+      ],
+      [
+        0.53,
+        "#E8FFF0"
+      ],
+      [
+        1,
+        "#7DFFB4"
+      ]
+    ],
+    "worldStrength": 1.2,
+    "keyLight": 450,
+    "rimLight": 800,
+    "rimColour": "#9CFFC8",
+    "viewTransform": "Standard",
+    "inMs": 500,
+    "pop": 0.7,
+    "overshoot": 1.3,
+    "rollDeg": -14,
+    "yawDeg": 25,
+    "glowColour": "#24FF7A",
+    "glowAlpha": 0.42,
+    "hue": 145,
+    "tintBody": true,
+    "tintKeys": [
+      "baseColour",
+      "sideColour",
+      "emissionColour",
+      "rimColour"
+    ],
+    "maxShiftDeg": 60
+  },
+  "themeOverrides": {},
+  "family": "clipping",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "multi",
+    "flashes": "none"
+  },
+  "canvases": [
+    "V",
+    "H"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "name-3d-ice",
+    "name-3d-pink-chrome",
+    "name-3d-steel-blue",
+    "name-3d-holographic",
+    "name-3d-molten-orange",
+    "name-3d-glitch"
+  ]
+}
