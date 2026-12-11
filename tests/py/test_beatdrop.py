@@ -153,22 +153,29 @@ def write_click_track(path):
 
 def anchored_on_beats(pl, on):
     """Fix C own-kill mode (2026-12-10) only: each piece shows one own kill on a beat; with the synthetic kills 1.2 s
-    apart the earlier kills also show, off the beat, in each piece's lead-up. So the check is per piece kill: the
-    rendered kill (green onset) nearest each of the plan's anchors, measured to the nearest true beat.
-    -> (piece kills, how many within one frame of a beat, each one's error to the nearest true beat in s)."""
+    apart the earlier kills also show, off the beat, in each piece's lead-up. So the check is per piece kill, tied to
+    its own anchor (D513 review): the anchor's beat is the true beat nearest its planned output time (the planner puts
+    it on that beat's frame, so within half a frame); the piece's kill is on the beat when a rendered kill (green
+    onset) lands within one frame of that beat (the tolerance of every on-beat check here). A lead-up kill near the
+    anchor never stands in for it: its error is measured to the anchor's beat, not to any beat.
+    -> (piece kills, how many within one frame of their anchor beat, each one's error to its anchor beat in s)."""
     beats = [b - pl["songStart"] for b in TRUE_BEATS]
-    outs = [p["anchor"]["outT"] for p in pl["pieces"] if p.get("anchor") and p["anchor"]["kind"] == "kill"]
+    fps = float(pl["fps"])
     err = []
-    for o in outs:
-        t = min(on, key=lambda x: abs(x - o)) if on else o + 9.0
-        err.append(min(abs(t - b) for b in beats))
-    ok = sum(1 for e in err if e <= 1 / 60 + 1e-3)
-    return len(outs), ok, err or [0.0]
+    for p in pl["pieces"]:
+        a = p.get("anchor")
+        if not (a and a["kind"] == "kill"):
+            continue
+        beat = min(beats, key=lambda b: abs(b - a["outT"]))
+        assert abs(a["outFrame"] / fps - beat) <= 0.5 / fps + 1e-6, f"anchor {a} is not on a beat's frame ({beat})"
+        err.append(min((abs(t - beat) for t in on), default=9.0))
+    ok = sum(1 for e in err if e <= 1 / fps + 1e-3)
+    return len(err), ok, err or [0.0]
 
 
 def green_onsets(path):
     """Output times (s) where the centre turns green (a kill's first frame), from the rendered frames."""
-    onsets, prev = [], False
+    onsets, prev, last_on = [], False, None
     with av.open(path) as c:
         st = c.streams.video[0]
         for i, fr in enumerate(c.decode(st)):
@@ -182,10 +189,31 @@ def green_onsets(path):
             # blend; measured about +15 under a 0.5 flash against about 0 for the grey ring), so a kill under a flash is still seen on its first frame
             g = float(np.mean(roi) - np.mean(ring))
             on = g > 8
-            if on and not prev:
+            # D513 follow-up: one kill is one onset. The square shows for 4 frames; under the 2-frame impact flash the
+            # 2D kill sparks (no Blender) over the crosshair can dip its first frames to about +7, so it read on, off,
+            # on (measured: 9.3, 6.7, 111.6 at the anchor, +1, +2; 9.3, 11.7, 146 with the sprites left out). A rise
+            # within 3 frames of the last green frame continues that kill.
+            if on and not prev and (last_on is None or i - last_on > 3):
                 onsets.append(i / FPS)
+            if on:
+                last_on = i
             prev = on
     return onsets
+
+
+def first_green_at(path, t0):
+    """Source time (s, 1 ms) of the first frame at or after t0 that shows the green kill square (a fixture check)."""
+    with av.open(path) as c:
+        st = c.streams.video[0]
+        c.seek(int(max(0.0, t0 - 1.0) / st.time_base), stream=st)
+        for fr in c.decode(st):
+            t = float(fr.pts * st.time_base)
+            if t < t0 - 1e-6:
+                continue
+            a = fr.to_ndarray(format="rgb24").astype(np.int32)
+            if int(((a[:, :, 1] > a[:, :, 0] + 60) & (a[:, :, 1] > a[:, :, 2] + 60)).sum()) > 50:
+                return round(t, 3)
+    return None
 
 
 def flash_measure(path, w=192, h=108):
@@ -1530,10 +1558,17 @@ class RenderedMontageTests(unittest.TestCase):
         clean file at H time + 0.5 s, and the kills still land on the beats within one frame."""
         off = 0.5
         clean = os.path.join(self.tmp, "rec-g.mkv")
+        # D513 follow-up (2026-12-11): tpad=start_duration left a 1-frame gap in the clone timestamps (Matroska's 1 ms
+        # clock), so the clean file ran 0.5 s + 1 frame late and every kill rendered one frame after its beat (under the
+        # impact flash, so the score hung on the green onset threshold: 100 % with Blender's sparks, 43.8 % with the 2D
+        # ones). Whole frames cloned and restamped on the 60 fps grid give exactly `off`; checked below.
         r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", self.rec, "-vf",
-                            f"tpad=start_duration={off}:start_mode=clone", "-af", f"adelay={int(off * 1000)}:all=1",
+                            f"tpad=start={int(round(off * FPS))}:start_mode=clone,setpts=N/({FPS}*TB)",
+                            "-af", f"adelay={int(off * 1000)}:all=1",
                             "-c:v", "ffv1", "-c:a", "pcm_s16le", clean], capture_output=True, text=True, creationflags=NOWIN)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        self.assertEqual(first_green_at(clean, KILLS[10] / FPS + off - 0.05), round(KILLS[10] / FPS + off, 3),
+                         "the clean file shows each kill exactly `off` later than the H recording")
         res = self._make(os.path.join(self.tmp, "clean"), live=lambda: False, render_src=clean, src_offset=off)
         self.assertEqual(res["status"], "done", res["reason"])
         argv = " ".join(map(str, res["argv"] or []))
