@@ -1069,13 +1069,21 @@ void Studio::campop_neon_sync()
 	// 1. A target with no wrapper of its own gets one (the D260 stage-and-commit swap: no frame shows a half-done change).
 	// The filter then never reaches the shared source, so the other items of that source (the other canvas, another
 	// scene, a duplicate) never glow or dim. D491 review fix: before, the filter went on the shared source.
+	// D515: a target that shows a wrapper other items share (same source and effects in another scene) gets one of its
+	// own too, so its pop filters never reach the other items; a shared-able wrapper only it shows is made its own.
 	std::vector<Restage> todo;
 	for (auto &sc : scenes_)
-		for (auto &l : sc.layers)
-			if (l.item && !l.fx && l.src && l.src->src &&
-			    (campop_neon_target(l, l.effects, w) || campop_tilt_target(l, w) || campop_dim_target(sc, l, w) ||
-			     campop_freeze_target(sc, l, w)))
-				todo.push_back({&sc, &l, l.effects, true});
+		for (auto &l : sc.layers) {
+			if (!l.item || !l.src || !l.src->src || (l.fx && l.fx_key.empty()))
+				continue;
+			if (!(campop_neon_target(l, l.effects, w) || campop_tilt_target(l, w) || campop_dim_target(sc, l, w) ||
+			      campop_freeze_target(sc, l, w)))
+				continue;
+			if (!l.fx || fx_users_locked(l.fx) > 1)
+				todo.push_back({&sc, &l, l.effects, true, false});
+			else
+				l.fx_key.clear();
+		}
 	if (!todo.empty()) {
 		try {
 			restage_items_locked(todo);

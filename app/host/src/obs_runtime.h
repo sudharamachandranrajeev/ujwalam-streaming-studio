@@ -49,6 +49,8 @@ void main_video_info(uint32_t &w, uint32_t &h, uint32_t &fps_num, uint32_t &fps_
 
 std::string adapter_name();
 const std::vector<std::string> &disabled_modules();
+// Modules obs_load_all_modules2 reported as failed this run (file names without extension, as libobs gives them).
+const std::vector<std::string> &failed_modules();
 std::vector<std::string> loaded_modules();
 std::vector<std::string> encoder_types();
 bool has_encoder(const char *id);

@@ -101,6 +101,9 @@ public:
 		bool invert = false;               // wipe
 		std::string color;                 // fadeColor
 		int64_t point_pct = 50;            // fadeColor (OBS default)
+		// move (MV1): any of moveEasing, moveFunction (choice ids), curve, zoom (numbers), checked against the Move
+		// plugin's own properties (transitions.types move.settings); absent = the plugin's default
+		json::Value move = json::Value::object();
 	};
 	json::Value transition_set(const std::string &canvas, const TransitionSpec &t);
 	json::Value transitions() const;
@@ -350,10 +353,15 @@ private:
 		bool visible = true;
 		bool locked = false;
 		std::shared_ptr<Src> src;
-		// project v1 layer.effects: the item shows `fx` (a private ujw_effects_wrap over src->src, owned by this
-		// layer, effects.h) instead of the shared source; the placement crop is applied by the wrapper.
+		// project v1 layer.effects: the item shows `fx` (a private ujw_effects_wrap over src->src, effects.h) instead
+		// of the shared source; the placement crop is applied by the wrapper. `fx` is this layer's own strong reference.
+		// D515: items of one canvas with the same source and the same wrapper state (effects, crop, and the box when a
+		// shadow or glow needs it) show ONE wrapper (each item holds its own reference; libobs frees it with the last),
+		// so the Move transition matches them across scenes like plain layers. fx_key is that state ("" = never shared:
+		// a camera pop target, whose wrapper carries per-item filters).
 		std::vector<model::Effect> effects;
 		obs_source_t *fx = nullptr;
+		std::string fx_key;
 		obs_sceneitem_t *item = nullptr;
 	};
 	struct Scene {
@@ -473,8 +481,17 @@ private:
 		Layer *l;
 		std::vector<model::Effect> effects;
 		bool wrap;
+		bool share = true; // D515: may show a wrapper another item of the canvas shows (false: a wrapper of its own)
 	};
 	void restage_items_locked(std::vector<Restage> &todo);
+	// D515 (m_ held). fx_share_key: the state a wrapper for layer l on canvas cv with effects fxs is shared by (source,
+	// effects, crop, box when a shadow or glow uses it); "" without effects. fx_wrapper_locked: a new reference to the
+	// wrapper an item with that state shows: an existing one of another item on the canvas when `share` and one matches,
+	// else a new chain named `name`. key gets the share key ("" when not shared). fx_users_locked: how many items show w.
+	std::string fx_share_key(const std::string &cv, const Layer &l, const std::vector<model::Effect> &fxs) const;
+	obs_source_t *fx_wrapper_locked(const std::string &cv, const Layer &l, const std::vector<model::Effect> &fxs,
+					const std::string &name, bool share, std::string &key);
+	size_t fx_users_locked(const obs_source_t *w) const;
 	mutable std::mutex cp_dm_; // the decider fn only; a leaf (the fn reads an atomic)
 	std::function<bool()> cp_decider_;
 	std::atomic<int> cp_test_alive_{-1};

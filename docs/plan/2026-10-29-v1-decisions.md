@@ -5286,3 +5286,32 @@ User decisions in chat, 2026-12-08.
 - **Values:** `data/clip/name-looks.json` 1.0.0 and `registry/functions/name-3d.json` 1.0.0 (agent values, proposed).
   Evidence: `docs/evidence/2026-12-11-reel-name-3d.md`. Status: built, unit-tested, each look rendered for real with
   placeholder text. A real reel is UNVERIFIED: it waits for the studio to close.
+## D515 — One effects wrapper per canvas for matching items, so Move glides layers with effects (MV1, 2026-12-11)
+- **Problem (MV0 finding, 2026-12-11):** every scene item with effects showed its own private wrapper source
+  (`ujw:fx:<canvas>:<layer>`), so the two scenes of a switch held different sources. The Move plugin matches items by
+  source, so it paired effects layers by its own rule: in the MV0 swap case the green card and the yellow mark swapped
+  places on H.
+- **Decision (chosen in the MV0 handover):** the host reuses ONE effects wrapper per canvas for items with the same
+  underlying source and the same effects chain (same ids and settings). Move then matches them like plain layers.
+- **How (agent choices, logged):**
+  - Share key (`Studio::fx_share_key`): canvas, the source, the item's crop (wrapper state), the item's box only when
+    a shadow or glow effect uses it, the effects JSON and the resolved effect file paths. No effects: no wrapper.
+  - Lifetime by libobs references only: each item holds its own reference on the wrapper it shows; the last item's
+    release frees it. No registry; the lookup runs when an item is built (load, layer add, effects edit), never on a
+    scene switch, so a switch does no new work.
+  - An effects edit restages only the edited scene's items (D260 stage-and-commit) onto a wrapper for the new chain:
+    a matching wrapper if one exists, else a new one. The other scene's item keeps its wrapper and look.
+  - A crop edit (or a box change of a shadow or glow layer) on a shared wrapper restages that item onto a wrapper of
+    its own. A wrapper only one item shows just takes the new key (no merge until the next load).
+  - A camera pop target (neon, tilt, spotlight dim, freeze) always gets a wrapper of its own, as in D491: its per-item
+    filters never reach another item. It stays private until the next load.
+  - `layers.list` reports `fxWrap` (wrapper name) and `fxShare` (how many items show it), for tests and support.
+- **Known limits:** an effects layer whose crop differs between the scenes, a shadow or glow layer whose size differs,
+  and a camera pop target do not share, so Move cross-fades them (as before). A camera with camera pop looks on is
+  therefore not matched by Move while those looks are on (MV2 to decide).
+- **MV1 rest (same task):** Move settings wrapped from the plugin's own `obs_properties` (lists and ranges read at
+  run time): `moveEasing` (easing_match), `moveFunction` (easing_function_match), `curve` (curve_match), `zoom`
+  (zoom_in and zoom_out, one value); length = the transition length. Values outside them are refused. Move stays out
+  of every random pick and pool (`POOL_EXCLUDED_TRANSITIONS`). `transitions.types` gives `why` when Move cannot run:
+  `disabled`, `failed` (libobs load failure, new `host.info.failedModules`) or `missing`.
+- **Numbering:** D515 was free on this branch; renumber at merge if another branch took it.

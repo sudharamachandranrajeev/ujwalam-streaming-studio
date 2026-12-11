@@ -21,6 +21,7 @@ namespace fs = std::filesystem;
 namespace obsrt {
 
 static std::vector<std::string> g_disabled;
+static std::vector<std::string> g_failed; // MV1: module load failures of this run (host.info, transitions.types why)
 static uint32_t g_adapter = 0;
 static HMODULE g_rtwq = nullptr; // RTWorkQ.dll while the RtwqStartup reference is held
 
@@ -168,8 +169,11 @@ bool start(const Options &o, std::string &err)
 	startupclock::mark("audio");
 	struct obs_module_failure_info mfi = {};
 	obs_load_all_modules2(&mfi);
-	for (size_t i = 0; i < mfi.count; i++)
+	g_failed.clear();
+	for (size_t i = 0; i < mfi.count; i++) {
 		hlog::warn("MODULE LOAD FAILURE: %s", mfi.failed_modules[i]);
+		g_failed.push_back(mfi.failed_modules[i]);
+	}
 	obs_module_failure_info_free(&mfi);
 	obs_post_load_modules();
 	obs_log_loaded_modules();
@@ -264,6 +268,11 @@ std::string adapter_name()
 const std::vector<std::string> &disabled_modules()
 {
 	return g_disabled;
+}
+
+const std::vector<std::string> &failed_modules()
+{
+	return g_failed;
 }
 
 std::vector<std::string> loaded_modules()

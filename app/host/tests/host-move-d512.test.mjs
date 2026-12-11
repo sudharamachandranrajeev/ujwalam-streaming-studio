@@ -4,12 +4,16 @@
 // switch under the "move" transition glides a layer both scenes share from its old box to its new one on H and V.
 // Recorded frames are read back (ffmpeg rgb24): the shared red "camera" box has one box at every frame of the switch,
 // its centre moves in small steps from the start place to the end place (no jump, no cross-fade of two boxes).
-// Layers with effects are the finding (MV0 FINDING): each item with effects shows its own private wrapper source
-// (ujw:fx:<canvas>:<layer id>), so the two scenes hold different sources. Move still moves them, but pairs them with
-// each other by its own rule, not by layer: measured 2026-12-11, with three effects layers per scene (green ids fx /
-// fx-b, blue with studio-style ids, yellow two separate sources) green and yellow swapped partners on H. The test logs
-// what each did and does not hold it (the pairing rule is UNVERIFIED). Then frame time / lag during Move against a
-// fade of the same length (MV0 PERF).
+// Layers with effects were the MV0 finding: each item with effects showed its own private wrapper source
+// (ujw:fx:<canvas>:<layer id>), so the two scenes held different sources and Move paired them by its own rule (green and
+// yellow swapped places, 2026-12-11). MV1 (D515): items of a canvas with the same source and the same effects show ONE
+// wrapper, so the three effects layers (green ids fx / fx-b, blue with studio-style ids, yellow Mark / Sign) each glide
+// on their own line on H and V, like the camera. MV1 lifetime: a shared wrapper stays for the other scene when one
+// item goes (removed mid-switch), a reload mid-switch, an effects edit or a crop on one scene's item moves that item to
+// a wrapper of its own (the other scene's look never changes), a camera pop target gets its own wrapper. MV1 settings:
+// transitions.types lists the Move settings wrapped from the plugin's own properties (ranges, choices); a value
+// outside them is refused; moveEasing none reaches the plugin (the glide's progress is linear). Then frame time / lag
+// during Move against a fade of the same length (MV0 PERF; MV1: two of the moving layers carry effects).
 //   node --test app/host/tests/host-move-d512.test.mjs   (needs the built host, the OBS runtime, NVENC, ffmpeg and the
 //   plugin in .vendor/obs-plugins/move-transition; without the plugin every test skips with the reason)
 //   MV0_PNG_DIR=<dir>: also writes sample frames of each recorded switch as PNG there (evidence; never in the repo)
@@ -61,8 +65,9 @@ const PROJECT = {
       { id: 'cam-b', type: 'duplicate', name: 'Camera', source: { layer: 'cam' }, placements: both('cam', 'b') },
       { id: 'fx-b', type: 'duplicate', name: 'Card', source: { layer: 'fx' }, effects: ROUND, placements: both('fx', 'b') },
       { id: 'copy-8b2d4e7a', type: 'duplicate', name: 'Tile', source: { layer: 'tile-5e3a9c1f' }, effects: ROUND, placements: both('tile', 'b') },
-      // not a duplicate: its own colour source (same colour) under effects, so nothing but Move's guesswork links it to Mark
-      { id: 'sign-7c4e0d5b', type: 'color', name: 'Sign', source: { color: '#ffff00' }, effects: ROUND, placements: both('deco', 'b') },
+      // D515 (MV1): a duplicate of Mark with the same effects, so scene B shows Mark's effects wrapper too (MV0 had a
+      // separate colour source here: Move then paired it by its own rule and it swapped places with the green card)
+      { id: 'sign-7c4e0d5b', type: 'duplicate', name: 'Sign', source: { layer: 'mark-3f9a1b2c' }, effects: ROUND, placements: both('deco', 'b') },
     ] },
   ],
   audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
@@ -84,7 +89,20 @@ after(async () => { if (h) await stopHost(h); });
 test('MV0 load: transitions.types reports move available; the host log shows move-transition loaded, no module failure', { skip: SKIP }, async () => {
   const t = await c.call('transitions.types', {});
   const move = t.types.find((x) => x.type === 'move');
-  assert.deepEqual(move, { type: 'move', fields: ['durationMs'], available: true });
+  console.log(`MV1 SETTINGS: ${JSON.stringify(move.settings)}`);
+  assert.equal(move.available, true);
+  assert.equal(move.why, undefined, 'no reason when it runs');
+  // MV1: the settings Ujwalam wraps, each read from the plugin's own obs_properties (list values, ranges, defaults)
+  assert.deepEqual(move.fields, ['durationMs', 'moveEasing', 'moveFunction', 'curve', 'zoom']);
+  const by = Object.fromEntries(move.settings.map((s) => [s.field, s]));
+  assert.deepEqual(by.moveEasing.choices.map((c) => c.id), ['none', 'in', 'out', 'inOut']);
+  assert.equal(by.moveEasing.key, 'easing_match');
+  assert.equal(by.moveEasing.default, 'inOut', 'the plugin default (3, ease in and out)');
+  assert.equal(by.moveFunction.choices.length, 10);
+  assert.equal(by.moveFunction.default, 'cubic', 'the plugin default (2)');
+  assert.deepEqual([by.curve.key, by.curve.min, by.curve.max, by.curve.default], ['curve_match', -2, 2, 0]);
+  assert.deepEqual([by.zoom.key, by.zoom.min, by.zoom.max, by.zoom.default], [['zoom_in', 'zoom_out'], 0, 200, 0]);
+  assert.ok(!(await c.call('host.info', {})).failedModules.length, 'no module failed');
   const info = await c.call('host.info', {});
   assert.ok(info.loadedModules.includes('move-transition.dll'), `loaded modules: ${info.loadedModules.join(', ')}`);
   const lines = (await c.call('log.tail', { lines: 1000 })).lines;
@@ -217,8 +235,23 @@ async function recordSwitch(name, t) {
 
 const DIM = { H: [640, 360], V: [360, 640] };
 
-test('MV0 glide: under Move (1000 ms) the shared camera box glides from its scene-A box to its scene-B box on H and V', { skip: SKIP }, async () => {
+// D515: the items of each effects layer pair show one wrapper per canvas (fxShare 2, the same fxWrap in both scenes).
+async function wrapOf(scene, canvas, layer) {
+  const l = (await c.call('layers.list', { scene, canvas })).layers.find((x) => x.id === layer);
+  return l ? { wrap: l.fxWrap ?? null, share: l.fxShare ?? 0, effects: l.effects ?? null, placement: l.placement } : null;
+}
+const PAIRS = [['fx', 'fx-b'], ['tile-5e3a9c1f', 'copy-8b2d4e7a'], ['mark-3f9a1b2c', 'sign-7c4e0d5b']];
+
+test('MV0 glide + MV1 (D515): under Move (1000 ms) the camera and the three effects layers each glide from their scene-A box to their scene-B box on H and V', { skip: SKIP }, async () => {
   await loadIntoHost(c, PROJECT);
+  for (const cv of ['h', 'v']) {
+    for (const [la, lb] of PAIRS) {
+      const a = await wrapOf('a', cv, la), b = await wrapOf('b', cv, lb);
+      assert.equal(a.wrap, b.wrap, `${cv} ${la}/${lb}: one wrapper in both scenes`);
+      assert.equal(a.share, 2, `${cv} ${la}: two items show it`);
+      assert.equal(a.wrap, `ujw:fx:${cv.toUpperCase()}:${la}`, 'named after the first item that made it');
+    }
+  }
   const r = await c.call('transitions.set', { canvas: 'H', type: 'move', durationMs: 1000 });
   assert.equal(r.H.fallback, undefined, 'a real Move transition, not the fade fallback');
   const files = await recordSwitch('mv0-move', { type: 'move', durationMs: 1000 });
@@ -231,9 +264,9 @@ test('MV0 glide: under Move (1000 ms) the shared camera box glides from its scen
     const tile = track(fr, w, hh, BLUE, BOX.tile.a[k], BOX.tile.b[k]);
     const deco = track(fr, w, hh, YELLOW, BOX.deco.a[k], BOX.deco.b[k]);
     console.log(`MV0 ${cv} camera (shared, no effects): ${JSON.stringify({ ...cam, mid: undefined })}`);
-    console.log(`MV0 FINDING ${cv} card (effects, ids fx / fx-b): ${JSON.stringify({ ...fx, mid: undefined })}`);
-    console.log(`MV0 FINDING ${cv} tile (effects, studio-style ids): ${JSON.stringify({ ...tile, mid: undefined })}`);
-    console.log(`MV0 FINDING ${cv} decoy (effects, two separate sources): ${JSON.stringify({ ...deco, mid: undefined })}`);
+    console.log(`MV1 ${cv} card (effects, ids fx / fx-b): ${JSON.stringify({ ...fx, mid: undefined })}`);
+    console.log(`MV1 ${cv} tile (effects, studio-style ids): ${JSON.stringify({ ...tile, mid: undefined })}`);
+    console.log(`MV1 ${cv} mark (effects, Mark / Sign duplicate): ${JSON.stringify({ ...deco, mid: undefined })}`);
     const m = cam.mid;
     if (m.length) {
       savePngs(files[cv], `mv0-move-${k}`, [['start', 0], ['q1', m[Math.floor(m.length / 4)]], ['half', m[Math.floor(m.length / 2)]],
@@ -244,8 +277,12 @@ test('MV0 glide: under Move (1000 ms) the shared camera box glides from its scen
     assert.equal(cam.kind, 'glide', `${cv}: one box, moving in small steps, start to end`);
     assert.ok(cam.midFrames >= 20 && cam.midFrames <= 34, `${cv}: ${cam.midFrames} frames in between (1 s at 30 fps; eased ends within 3 px)`);
     assert.ok(cam.prog.some((p) => p > 0.35 && p < 0.65), `${cv}: a frame near half way`);
-    // the finding, held so a plugin or host change that alters it shows up here
-    for (const x of [fx, tile, deco]) assert.ok(x.start && x.end, `${cv}: shown before and after the switch`);
+    // MV1 (D515): the MV0 swap is gone: each effects layer glides on its own start-end line like the camera
+    for (const [name, x] of [['card', fx], ['tile', tile], ['mark', deco]]) {
+      assert.ok(x.start && Math.hypot(x.start[0] - x.expected[0][0], x.start[1] - x.expected[0][1]) <= 4, `${cv} ${name} starts at its scene-A box`);
+      assert.ok(x.end && Math.hypot(x.end[0] - x.expected[1][0], x.end[1] - x.expected[1][1]) <= 4, `${cv} ${name} ends at its scene-B box`);
+      assert.equal(x.kind, 'glide', `${cv} ${name}: one box, small steps, on its own line (maxDev ${x.maxDev} px, maxStep ${x.maxStep} of ${x.dist})`);
+    }
   }
 });
 
@@ -261,6 +298,128 @@ test('MV0 control: under a fade (1000 ms) the same switch cross-fades the camera
     if (cam.mid.length) savePngs(files[cv], `mv0-fade-${k}`, [['half', cam.mid[Math.floor(cam.mid.length / 2)]]]);
     assert.notEqual(cam.kind, 'glide', `${cv}: a fade is not a glide`);
   }
+});
+
+// ---- MV1 settings: wrapped from the plugin's own properties, refused outside them, and they reach the plugin
+test('MV1 settings: values outside the Move plugin\'s lists and ranges are refused; moveEasing none makes the glide linear on H and V', { skip: SKIP }, async () => {
+  await loadIntoHost(c, PROJECT);
+  const refused = async (p, re) => {
+    await assert.rejects(c.call('transitions.set', { canvas: 'H', type: 'move', durationMs: 1000, ...p }), re, JSON.stringify(p));
+  };
+  await refused({ curve: 2.5 }, /curve must be -2\.\.2/);
+  await refused({ zoom: -1 }, /zoom must be 0\.\.200/);
+  await refused({ moveEasing: 'wobble' }, /moveEasing must be one of/);
+  await refused({ moveFunction: 'linear' }, /moveFunction must be one of/);
+  await assert.rejects(c.call('transitions.set', { canvas: 'H', type: 'fade', durationMs: 500, zoom: 10 }), /not a field of a fade/);
+  const set = await c.call('transitions.set', { canvas: 'H', type: 'move', durationMs: 1000, moveEasing: 'none', moveFunction: 'sine', curve: 0.5, zoom: 20 });
+  assert.deepEqual([set.H.type, set.H.moveEasing, set.H.moveFunction, set.H.curve, set.H.zoom], ['move', 'none', 'sine', 0.5, 20]);
+  assert.equal(set.H.fallback, undefined);
+  const files = await recordSwitch('mv1-move-linear', { type: 'move', durationMs: 1000, moveEasing: 'none' });
+  for (const cv of ['H', 'V']) {
+    const [w, hh] = DIM[cv];
+    const k = cv.toLowerCase();
+    const cam = track(rgbFrames(files[cv], w, hh), w, hh, RED, BOX.cam.a[k], BOX.cam.b[k]);
+    // linear: the steps between mid frames are about equal (eased in-out: the middle step is ~10x the first, MV0)
+    const steps = cam.prog.slice(1).map((p, i) => p - cam.prog[i]).slice(1, -1);
+    const sorted = [...steps].sort((x, y) => x - y);
+    const ratio = Math.max(...steps) / sorted[Math.floor(sorted.length / 2)];
+    console.log(`MV1 ${cv} camera, moveEasing none: ${JSON.stringify({ kind: cam.kind, midFrames: cam.midFrames, prog: cam.prog, stepRatio: +ratio.toFixed(2) })}`);
+    assert.equal(cam.kind, 'glide', `${cv}: still a glide`);
+    assert.ok(ratio < 1.8, `${cv}: steps about equal (largest / median ${ratio.toFixed(2)})`);
+    assert.ok(cam.prog[0] > 0.02, `${cv}: no slow start (first mid frame at ${cam.prog[0]})`);
+  }
+});
+
+// ---- MV1 lifetime (D515): one wrapper, several items; no use-after-free, no change to the other scene's item
+async function hostAlive(tag) {
+  const s0 = await c.call('host.status');
+  await sleep(500);
+  const s1 = await c.call('host.status');
+  const n = s1.render.renderTotal - s0.render.renderTotal;
+  console.log(`MV1 LIFETIME ${tag}: ${n} frames rendered in 0.5 s, lagged ${s1.render.renderLagged - s0.render.renderLagged}`);
+  assert.ok(n >= 10, `${tag}: the host still renders (${n} frames in 0.5 s at 30 fps)`);
+}
+const moveBoth = async (ms) => { for (const cv of ['H', 'V']) await c.call('transitions.set', { canvas: cv, type: 'move', durationMs: ms }); };
+
+test('MV1 lifetime: an item removed while Move draws both scenes leaves the shared wrapper to the other scene; removing that one too mid-switch is safe', { skip: SKIP }, async () => {
+  await loadIntoHost(c, PROJECT);
+  await c.call('scenes.activate', { scene: 'a' });
+  await moveBoth(1500);
+  await c.call('scenes.activate', { scene: 'b' });
+  await sleep(300); // mid-switch: Move draws scene a and scene b
+  await c.call('layers.remove', { scene: 'a', layer: 'fx' });
+  for (const cv of ['h', 'v']) {
+    const b = await wrapOf('b', cv, 'fx-b');
+    assert.deepEqual([b.wrap, b.share], [`ujw:fx:${cv.toUpperCase()}:fx`, 1], `${cv}: scene b keeps the wrapper, now its own`);
+    assert.equal(await wrapOf('a', cv, 'fx'), null);
+  }
+  await hostAlive('after removing a/fx mid-switch');
+  await sleep(1300);
+  await c.call('scenes.activate', { scene: 'a' });
+  await sleep(300);
+  await c.call('layers.remove', { scene: 'b', layer: 'fx-b' }); // the wrapper's last item, while it is drawn
+  await hostAlive('after removing b/fx-b (last user) mid-switch');
+  await sleep(1300);
+  await c.call('scenes.activate', { scene: 'b' });
+  await sleep(1700);
+  await hostAlive('a full switch after both removals');
+  for (const cv of ['h', 'v']) for (const [la, lb] of PAIRS.slice(1)) assert.equal((await wrapOf('b', cv, lb)).share, 2, `${cv} ${la}/${lb} still shared`);
+  for (const cv of ['H', 'V']) await c.call('transitions.set', { canvas: cv, type: 'cut' });
+});
+
+test('MV1 lifetime: a project reload while Move draws both scenes frees the old wrappers and shares the new ones', { skip: SKIP }, async () => {
+  await loadIntoHost(c, PROJECT);
+  await c.call('scenes.activate', { scene: 'a' });
+  await moveBoth(1500);
+  await c.call('scenes.activate', { scene: 'b' });
+  await sleep(300);
+  await loadIntoHost(c, PROJECT);
+  await hostAlive('after a reload mid-switch');
+  for (const cv of ['h', 'v']) for (const [la, lb] of PAIRS) {
+    const a = await wrapOf('a', cv, la), b = await wrapOf('b', cv, lb);
+    assert.ok(a.wrap && a.wrap === b.wrap && a.share === 2, `${cv} ${la}/${lb} shared again after the reload`);
+  }
+  await moveBoth(500);
+  await c.call('scenes.activate', { scene: 'b' });
+  await sleep(800);
+  await hostAlive('a switch after the reload');
+  for (const cv of ['H', 'V']) await c.call('transitions.set', { canvas: cv, type: 'cut' });
+});
+
+test('MV1 lifetime: an effects edit or a crop on one scene\'s item gives that item its own wrapper; the other scene\'s item keeps its wrapper and look; the same chain again shares again', { skip: SKIP }, async () => {
+  await loadIntoHost(c, PROJECT);
+  // effects edit on scene b's card, on both canvases
+  await c.call('layers.setEffects', { scene: 'b', layer: 'fx-b', effects: [{ type: 'rounded', radius: 14 }] });
+  for (const cv of ['h', 'v']) {
+    const a = await wrapOf('a', cv, 'fx'), b = await wrapOf('b', cv, 'fx-b');
+    const C = cv.toUpperCase();
+    assert.deepEqual([a.wrap, a.share], [`ujw:fx:${C}:fx`, 1], `${cv}: scene a keeps its wrapper`);
+    assert.deepEqual(a.effects, [{ type: 'rounded', radius: 6 }], `${cv}: scene a's effects are unchanged`);
+    assert.deepEqual([b.wrap, b.share], [`ujw:fx:${C}:fx-b`, 1], `${cv}: scene b has a wrapper of its own`);
+  }
+  await c.call('layers.setEffects', { scene: 'b', layer: 'fx-b', effects: ROUND });
+  for (const cv of ['h', 'v']) {
+    const a = await wrapOf('a', cv, 'fx'), b = await wrapOf('b', cv, 'fx-b');
+    assert.ok(a.wrap === b.wrap && a.share === 2, `${cv}: the same chain again: one wrapper again`);
+  }
+  // a crop on scene b's tile, H only: H splits, V stays shared, scene a's crop is unchanged
+  await c.call('layers.setPlacement', { scene: 'b', canvas: 'h', layer: 'copy-8b2d4e7a', placement: { crop: { left: 1 } } });
+  const ah = await wrapOf('a', 'h', 'tile-5e3a9c1f'), bh = await wrapOf('b', 'h', 'copy-8b2d4e7a');
+  assert.deepEqual([ah.share, bh.share], [1, 1], 'H: the cropped item has its own wrapper');
+  assert.notEqual(ah.wrap, bh.wrap);
+  assert.equal(ah.placement.crop, undefined, 'scene a has no crop');
+  assert.equal((await wrapOf('b', 'v', 'copy-8b2d4e7a')).share, 2, 'V: still one wrapper');
+  // a move of scene b's mark (no crop, no shadow): the wrapper stays shared
+  await c.call('layers.setPlacement', { scene: 'b', canvas: 'h', layer: 'sign-7c4e0d5b', placement: { x: 30, width: 120 } });
+  assert.equal((await wrapOf('b', 'h', 'sign-7c4e0d5b')).share, 2, 'a place or size change keeps the wrapper shared');
+  // a camera pop target (tilt adds a per-item filter): its own wrapper, the other scene's item keeps the shared one
+  // (pop mode: "always visible" draws no pop filter)
+  await c.call('campop.set', { on: true, layers: ['mark-3f9a1b2c'], fx: { enabled: ['tilt'] } });
+  const pa = await wrapOf('a', 'h', 'mark-3f9a1b2c'), pb = await wrapOf('b', 'h', 'sign-7c4e0d5b');
+  // (both are named after Mark: the share counts tell them apart)
+  assert.deepEqual([pa.share, pb.share], [1, 1], 'camera pop target: a wrapper of its own');
+  await c.call('campop.set', { on: false });
+  await hostAlive('after the edits');
 });
 
 // ---- perf: 1080p60 H + 1080x1920 V, six shared layers (the Move showcase size), both canvases recorded (NVENC) as when
@@ -283,9 +442,13 @@ const PERF = {
       si === 0
         ? { id: 'pbg', type: 'color', name: 'bg', source: { color: '#181818' }, placements: { h: pl([0, 0, PW, PH]), v: pl([0, 0, PH, PW]) } }
         : { id: 'pbg-b', type: 'duplicate', name: 'bg', source: { layer: 'pbg' }, placements: { h: pl([0, 0, PW, PH]), v: pl([0, 0, PH, PW]) } },
-      ...PLAYERS.map(([id, col, ha, hb, va, vb]) => (si === 0
-        ? { id, type: 'color', name: id, source: { color: col }, placements: { h: pl(ha), v: pl(va) } }
-        : { id: `${id}-b`, type: 'duplicate', name: id, source: { layer: id }, placements: { h: pl(hb), v: pl(vb) } })),
+      // MV1: the camera and the chat carry effects in both scenes (one shared wrapper each, D515)
+      ...PLAYERS.map(([id, col, ha, hb, va, vb]) => ({
+        ...(si === 0
+          ? { id, type: 'color', name: id, source: { color: col }, placements: { h: pl(ha), v: pl(va) } }
+          : { id: `${id}-b`, type: 'duplicate', name: id, source: { layer: id }, placements: { h: pl(hb), v: pl(vb) } }),
+        ...(id === 'cam' || id === 'chat' ? { effects: [{ type: 'rounded', radius: 24 }] } : {}),
+      })),
     ],
   })),
   audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },

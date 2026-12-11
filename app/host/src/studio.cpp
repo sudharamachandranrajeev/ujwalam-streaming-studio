@@ -330,6 +330,253 @@ static obs_source_t *create_transition(const char *kind, const std::string &name
 	return cand;
 }
 
+// MV1 (D512): one property of a plugin's own obs_properties as JSON {key, label, kind, min, max, step, items, default}.
+static json::Value prop_json(obs_property_t *p, obs_data_t *defs)
+{
+	json::Value o = json::Value::object();
+	const char *key = obs_property_name(p);
+	o.set("key", key ? key : "");
+	const char *desc = obs_property_description(p);
+	o.set("label", desc ? desc : "");
+	switch (obs_property_get_type(p)) {
+	case OBS_PROPERTY_BOOL:
+		o.set("kind", "bool");
+		o.set("default", obs_data_get_default_bool(defs, key));
+		break;
+	case OBS_PROPERTY_INT:
+		o.set("kind", "int");
+		o.set("min", (int64_t)obs_property_int_min(p));
+		o.set("max", (int64_t)obs_property_int_max(p));
+		o.set("step", (int64_t)obs_property_int_step(p));
+		o.set("default", (int64_t)obs_data_get_default_int(defs, key));
+		break;
+	case OBS_PROPERTY_FLOAT:
+		o.set("kind", "float");
+		o.set("min", obs_property_float_min(p));
+		o.set("max", obs_property_float_max(p));
+		o.set("step", obs_property_float_step(p));
+		o.set("default", obs_data_get_default_double(defs, key));
+		break;
+	case OBS_PROPERTY_LIST: {
+		const enum obs_combo_format f = obs_property_list_format(p);
+		o.set("kind", f == OBS_COMBO_FORMAT_INT ? "listInt" : f == OBS_COMBO_FORMAT_FLOAT ? "listFloat" : "listString");
+		json::Value items = json::Value::array();
+		const size_t n = obs_property_list_item_count(p);
+		for (size_t i = 0; i < n; i++) {
+			json::Value it = json::Value::object();
+			const char *nm = obs_property_list_item_name(p, i);
+			it.set("label", nm ? nm : "");
+			if (f == OBS_COMBO_FORMAT_INT)
+				it.set("value", (int64_t)obs_property_list_item_int(p, i));
+			else if (f == OBS_COMBO_FORMAT_FLOAT)
+				it.set("value", obs_property_list_item_float(p, i));
+			else {
+				const char *sv = obs_property_list_item_string(p, i);
+				it.set("value", sv ? sv : "");
+			}
+			items.push(std::move(it));
+		}
+		o.set("items", std::move(items));
+		if (f == OBS_COMBO_FORMAT_INT)
+			o.set("default", (int64_t)obs_data_get_default_int(defs, key));
+		else if (f == OBS_COMBO_FORMAT_FLOAT)
+			o.set("default", obs_data_get_default_double(defs, key));
+		else {
+			const char *dv = obs_data_get_default_string(defs, key);
+			o.set("default", dv ? dv : "");
+		}
+		break;
+	}
+	case OBS_PROPERTY_GROUP:
+		o.set("kind", "group");
+		break;
+	default:
+		o.set("kind", "other");
+		break;
+	}
+	return o;
+}
+
+static void props_walk(obs_properties_t *ps, obs_data_t *defs, json::Value &out)
+{
+	for (obs_property_t *p = obs_properties_first(ps); p; obs_property_next(&p)) {
+		out.push(prop_json(p, defs));
+		if (obs_property_get_type(p) == OBS_PROPERTY_GROUP)
+			if (obs_properties_t *g = obs_property_group_content(p))
+				props_walk(g, defs, out);
+	}
+}
+
+// Every property the Move transition lists (a private instance made and released for it: the plugin's properties
+// callback reads its own data). Empty array when the plugin is not loaded.
+static json::Value move_props_all()
+{
+	json::Value out = json::Value::array();
+	obs_source_t *t = create_transition("move_transition", "ujw:move-schema", nullptr, 16, 16);
+	if (!t)
+		return out;
+	obs_data_t *defs = obs_get_source_defaults("move_transition");
+	if (obs_properties_t *ps = obs_source_properties(t)) {
+		props_walk(ps, defs, out);
+		obs_properties_destroy(ps);
+	}
+	obs_data_release(defs);
+	obs_source_release(t);
+	return out;
+}
+
+// MV1 (D512): the Move settings Ujwalam offers, each wrapped from the plugin's own property (its list or its range, read
+// at run time, never hardcoded): the easing and easing function of layers that are in both scenes (easing_match,
+// easing_function_match), the bend of their path (curve_match), and the zoom of layers that appear or go (zoom_in and
+// zoom_out, one value). Every other Move setting keeps the plugin's default. A field whose property the loaded plugin
+// does not list is not offered (and refused).
+static const std::vector<std::pair<const char *, int64_t>> kMoveEasing = {{"none", 0}, {"in", 1}, {"out", 2}, {"inOut", 3}};
+static const std::vector<std::pair<const char *, int64_t>> kMoveFunction = {
+	{"quadratic", 1}, {"cubic", 2}, {"quartic", 3}, {"quintic", 4}, {"sine", 5}, {"circular", 6},
+	{"exponential", 7}, {"elastic", 8}, {"bounce", 9}, {"back", 10}};
+
+static const json::Value *prop_by_key(const json::Value &all, const char *key)
+{
+	for (auto &p : all.as_array())
+		if (const json::Value *k = p.find("key"); k && k->is_string() && k->as_string() == key)
+			return &p;
+	return nullptr;
+}
+
+static json::Value move_choice_field(const json::Value &all, const char *field, const char *key,
+				     const std::vector<std::pair<const char *, int64_t>> &ids)
+{
+	const json::Value *p = prop_by_key(all, key);
+	if (!p || p->find("kind")->as_string() != "listInt")
+		return json::Value();
+	json::Value choices = json::Value::array();
+	std::string def;
+	const int64_t dv = p->find("default")->as_int();
+	for (auto &id : ids)
+		for (auto &it : p->find("items")->as_array())
+			if (it.find("value")->as_int() == id.second) {
+				json::Value c = json::Value::object();
+				c.set("id", id.first);
+				c.set("label", it.find("label")->as_string());
+				choices.push(std::move(c));
+				if (id.second == dv)
+					def = id.first;
+			}
+	if (choices.size() == 0)
+		return json::Value();
+	json::Value o = json::Value::object();
+	o.set("field", field);
+	o.set("key", key);
+	o.set("label", p->find("label")->as_string());
+	o.set("kind", "choice");
+	o.set("choices", std::move(choices));
+	o.set("default", def.empty() ? json::Value() : json::Value(def));
+	return o;
+}
+
+static json::Value move_number_field(const json::Value &all, const char *field, std::vector<const char *> keys)
+{
+	double lo = -1e300, hi = 1e300, step = 0, def = 0;
+	std::string label;
+	json::Value ks = json::Value::array();
+	for (const char *key : keys) {
+		const json::Value *p = prop_by_key(all, key);
+		if (!p || (p->find("kind")->as_string() != "float" && p->find("kind")->as_string() != "int"))
+			return json::Value();
+		lo = std::max(lo, p->find("min")->as_double());
+		hi = std::min(hi, p->find("max")->as_double());
+		step = std::max(step, p->find("step")->as_double());
+		if (label.empty()) {
+			label = p->find("label")->as_string();
+			def = p->find("default")->as_double();
+		}
+		ks.push(key);
+	}
+	if (!(lo <= hi))
+		return json::Value();
+	json::Value o = json::Value::object();
+	o.set("field", field);
+	o.set("key", ks.size() == 1 ? ks.as_array().front() : ks);
+	o.set("label", label);
+	o.set("kind", "number");
+	o.set("min", lo);
+	o.set("max", hi);
+	o.set("step", step);
+	o.set("default", std::clamp(def, lo, hi));
+	return o;
+}
+
+// {settings: [...]} for transitions.types; computed once per run (the plugin cannot load or go away while it runs).
+static const json::Value &move_schema()
+{
+	static std::mutex m;
+	static bool have = false;
+	static json::Value cache;
+	std::lock_guard<std::mutex> lk(m);
+	if (have)
+		return cache;
+	const json::Value all = move_props_all();
+	json::Value s = json::Value::array();
+	for (json::Value f : {move_choice_field(all, "moveEasing", "easing_match", kMoveEasing),
+			      move_choice_field(all, "moveFunction", "easing_function_match", kMoveFunction),
+			      move_number_field(all, "curve", {"curve_match"}), move_number_field(all, "zoom", {"zoom_in", "zoom_out"})})
+		if (f.is_object())
+			s.push(std::move(f));
+	cache = std::move(s);
+	have = true;
+	return cache;
+}
+
+static const json::Value *schema_field(const json::Value &schema, const std::string &field)
+{
+	for (auto &f : schema.as_array())
+		if (f.find("field")->as_string() == field)
+			return &f;
+	return nullptr;
+}
+
+// Checks the given Move fields against the plugin's own schema and writes them into d (the plugin's keys); info gets
+// what was set (transitions() reports it). Throws INVALID_PARAMS for a value outside the plugin's list or range, or a
+// field the loaded plugin does not offer.
+static void move_apply_fields(const json::Value &given, obs_data_t *d, json::Value &info)
+{
+	if (!given.is_object() || given.size() == 0)
+		return;
+	const json::Value &schema = move_schema();
+	for (auto &kv : given.members()) {
+		const json::Value *f = schema_field(schema, kv.first);
+		if (!f)
+			throw Error(rpc::INVALID_PARAMS, kv.first + " is not a setting of the loaded Move plugin");
+		if (f->find("kind")->as_string() == "choice") {
+			const auto &ids = kv.first == "moveEasing" ? kMoveEasing : kMoveFunction;
+			const std::string want = kv.second.is_string() ? kv.second.as_string() : "";
+			bool offered = false;
+			for (auto &c : f->find("choices")->as_array())
+				offered = offered || c.find("id")->as_string() == want;
+			auto id = std::find_if(ids.begin(), ids.end(), [&](const auto &x) { return want == x.first; });
+			if (!offered || id == ids.end())
+				throw Error(rpc::INVALID_PARAMS, kv.first + " must be one of the Move plugin's choices");
+			obs_data_set_int(d, f->find("key")->as_string().c_str(), id->second);
+			info.set(kv.first, want);
+		} else {
+			const double lo = f->find("min")->as_double(), hi = f->find("max")->as_double();
+			if (!kv.second.is_number() || !(kv.second.as_double() >= lo && kv.second.as_double() <= hi)) {
+				char b[96];
+				std::snprintf(b, sizeof b, " must be %g..%g (the Move plugin's range)", lo, hi);
+				throw Error(rpc::INVALID_PARAMS, kv.first + b);
+			}
+			const double v = kv.second.as_double();
+			const json::Value &key = *f->find("key");
+			if (key.is_string())
+				obs_data_set_double(d, key.as_string().c_str(), v);
+			else
+				for (auto &k : key.as_array())
+					obs_data_set_double(d, k.as_string().c_str(), v);
+			info.set(kv.first, v);
+		}
+	}
+}
+
 // Test seam (host tests only): UJWALAM_TEST_SHADER_FAIL=<style> with UJWALAM_HEADLESS=1 acts as if that style's shader
 // did not compile, so the fade fallback can be tested. It only ever makes a transition plainer.
 static bool test_shader_fail(const std::string &style)
@@ -499,11 +746,23 @@ json::Value Studio::transition_set(const std::string &cv, const TransitionSpec &
 		c->st_audio = true;
 		c->tr_ms = (uint32_t)t.ms;
 	} else if (type == "move") {
-		// D512: layers that are in both scenes glide to their new place; the rest fade. The plugin's own defaults
-		// (MV1); a fresh object each time, as below. Plugin missing or create failed: a fade of the same length.
+		// D512: layers that are in both scenes glide to their new place; the rest fade. MV1: the offered settings
+		// (move_apply_fields, checked against the plugin's own properties), the plugin's defaults for the rest; a fresh
+		// object each time, as below. Plugin missing or create failed: a fade of the same length (the fields are
+		// then ignored: the canvas must never refuse the switch).
 		std::string name = "ujw:transition-move:" + c->id;
-		obs_source_t *cand = create_transition("move_transition", name, nullptr, c->w, c->h);
 		info = json::Value::object();
+		obs_data_t *d = obs_data_create();
+		const bool loaded = obs_source_get_display_name("move_transition") != nullptr;
+		try {
+			if (loaded)
+				move_apply_fields(t.move, d, info);
+		} catch (...) {
+			obs_data_release(d);
+			throw;
+		}
+		obs_source_t *cand = loaded ? create_transition("move_transition", name, d, c->w, c->h) : nullptr;
+		obs_data_release(d);
 		if (cand) {
 			c->st = cand;
 			c->st_kind = "move_transition";
@@ -672,9 +931,25 @@ json::Value Studio::transition_types()
 		json::Value f = json::Value::array();
 		for (auto *k : x.fields)
 			f.push(k);
-		o.set("fields", std::move(f));
 		// cut needs nothing: without fade_transition the canvas routes the scene directly
-		o.set("available", std::string(x.type) == "cut" || obs_source_get_display_name(obs_transition_id(x.type)) != nullptr);
+		const bool avail = std::string(x.type) == "cut" || obs_source_get_display_name(obs_transition_id(x.type)) != nullptr;
+		if (std::string(x.type) == "move") {
+			// MV1: the plugin's own settings Ujwalam wraps (move_schema), and why it cannot run when it cannot:
+			// "disabled" (the per-plugin disable list or the no-plugin safe mode), "failed" (libobs could not load it),
+			// "missing" (not installed in a plugin folder this run looks in)
+			if (avail) {
+				for (auto &s : move_schema().as_array())
+					f.push(s.find("field")->as_string());
+				o.set("settings", move_schema());
+			} else {
+				auto has = [](const std::vector<std::string> &v) {
+					return std::any_of(v.begin(), v.end(), [](const std::string &m) { return m == "move-transition"; });
+				};
+				o.set("why", has(obsrt::disabled_modules()) ? "disabled" : has(obsrt::failed_modules()) ? "failed" : "missing");
+			}
+		}
+		o.set("fields", std::move(f));
+		o.set("available", avail);
 		types.push(std::move(o));
 	}
 	json::Value r = json::Value::object();
@@ -760,8 +1035,9 @@ void Studio::destroy_layer(Layer &l)
 		l.item = nullptr;
 	}
 	if (l.fx) { // the wrapper (and its filters) first: it holds a reference on the shared source
-		obs_source_release(l.fx);
+		obs_source_release(l.fx); // D515: this item's own reference; a wrapper other items show stays for them
 		l.fx = nullptr;
+		l.fx_key.clear();
 	}
 	l.src.reset(); // the source goes with its last item
 }
@@ -1085,6 +1361,66 @@ void Studio::apply_placement(Layer &l)
 	obs_sceneitem_set_blending_mode(l.item, fx::blending(l.effects));
 	if (w <= 0 || h <= 0)
 		l.visible = false; // a zero-size rectangle shows nothing
+}
+
+// D515: see studio.h Layer::fx_key. The wrapper's own state is its effect chain, its crop (wrap_update) and, for a
+// shadow or glow, the box the filter converts canvas px with (set_box). Everything else (place, size, rotation,
+// visibility, blending) is the scene item's, so two items with the same key can show one wrapper.
+std::string Studio::fx_share_key(const std::string &cv, const Layer &l, const std::vector<model::Effect> &fxs) const
+{
+	if (fxs.empty() || !l.src || !l.src->src)
+		return "";
+	char buf[64];
+	std::snprintf(buf, sizeof buf, "%p", (const void *)l.src->src);
+	std::string k = cv + "|" + buf;
+	const json::Value &p = l.placement;
+	if (const json::Value *c = p.is_object() ? p.find("crop") : nullptr; c && c->is_object()) {
+		for (const char *side : {"left", "top", "right", "bottom"}) {
+			const json::Value *v = c->find(side);
+			k += "|" + std::to_string(v && v->is_number() ? std::lround(v->as_double()) : 0L);
+		}
+	} else {
+		k += "|0|0|0|0";
+	}
+	const bool boxed = std::any_of(fxs.begin(), fxs.end(), [](const model::Effect &e) { return e.type == "shadow" || e.type == "glow"; });
+	if (boxed && p.is_object()) {
+		const json::Value *w = p.find("width"), *h = p.find("height");
+		std::snprintf(buf, sizeof buf, "|box %.3fx%.3f", w && w->is_number() ? std::max(w->as_double(), 1.0) : 1.0,
+			      h && h->is_number() ? std::max(h->as_double(), 1.0) : 1.0);
+		k += buf;
+	}
+	k += "|" + model::effects_json(fxs).dump();
+	for (auto &e : fxs) // resolved files (lut, image mask, face AI images): the pathRef is in the JSON, its file here
+		if (!e.path.empty())
+			k += "|" + e.path;
+	return k;
+}
+
+size_t Studio::fx_users_locked(const obs_source_t *w) const
+{
+	size_t n = 0;
+	if (w)
+		for (auto &sc : scenes_)
+			for (auto &x : sc.layers)
+				if (x.fx == w)
+					n++;
+	return n;
+}
+
+obs_source_t *Studio::fx_wrapper_locked(const std::string &cv, const Layer &l, const std::vector<model::Effect> &fxs,
+					const std::string &name, bool share, std::string &key)
+{
+	key = share ? fx_share_key(cv, l, fxs) : "";
+	if (!key.empty())
+		for (auto &sc : scenes_) {
+			if (sc.canvas != cv)
+				continue;
+			for (auto &x : sc.layers)
+				if (x.fx && x.fx_key == key)
+					if (obs_source_t *r = obs_source_get_ref(x.fx)) // this item's own reference on the shared wrapper
+						return r;
+		}
+	return fx::create_chain(l.src->src, name, fxs, {});
 }
 
 void Studio::apply_order(Scene &s)
@@ -1844,8 +2180,10 @@ json::Value Studio::load_model(const json::Value &doc, const LoadOptions &o)
 					l.src = get_src(pi.source_layer);
 					l.effects = pi.effects;
 					try {
-						if (!l.effects.empty()) // one wrapper per item: effects never reach the shared source
-							l.fx = fx::create_chain(l.src->src, "ujw:fx:" + pc.id + ":" + pi.layer, l.effects, {});
+						// effects never reach the shared source; D515: items with the same source and the same
+						// effects on this canvas show one wrapper, so Move matches them across scenes
+						if (!l.effects.empty())
+							l.fx = fx_wrapper_locked(pc.id, l, l.effects, "ujw:fx:" + pc.id + ":" + pi.layer, true, l.fx_key);
 						add_item(s, l);
 						apply_placement(l);
 					} catch (...) {
@@ -2092,8 +2430,8 @@ json::Value Studio::layer_add_model(const json::Value &doc, const std::string &s
 		overlay = overlay || spec->second.overlay;
 		l.effects = pi.effects;
 		try {
-			if (!l.effects.empty())
-				l.fx = fx::create_chain(l.src->src, "ujw:fx:" + t.s->canvas + ":" + pi.layer, l.effects, {});
+			if (!l.effects.empty()) // D515: shares a matching wrapper of the canvas
+				l.fx = fx_wrapper_locked(t.s->canvas, l, l.effects, "ujw:fx:" + t.s->canvas + ":" + pi.layer, true, l.fx_key);
 			add_item(*t.s, l);
 			apply_placement(l);
 		} catch (...) {
@@ -2572,6 +2910,11 @@ json::Value Studio::layer_json(const Scene &s, const Layer &l) const
 		o.set("duplicateOf", l.dup_of);
 	if (!l.effects.empty())
 		o.set("effects", model::effects_json(l.effects));
+	if (l.fx) { // D515: the effects wrapper the item shows, and how many items of the project show it (1 = its own)
+		const char *wn = obs_source_get_name(l.fx);
+		o.set("fxWrap", wn ? wn : "");
+		o.set("fxShare", (uint64_t)fx_users_locked(l.fx));
+	}
 	obs_source_t *src = l.src ? l.src->src : nullptr;
 	o.set("width", src ? obs_source_get_width(src) : 0u);
 	o.set("height", src ? obs_source_get_height(src) : 0u);
@@ -2903,6 +3246,7 @@ json::Value Studio::layer_set_placement(const std::string &sid, const std::strin
 	}
 	std::lock_guard<std::recursive_mutex> lk(m_);
 	std::vector<Layer *> targets;
+	std::vector<Scene *> tscenes;
 	std::vector<std::string> cvs;
 	for (Scene *s : scenes_named(sid, cv))
 		for (auto &l : s->layers)
@@ -2910,6 +3254,7 @@ json::Value Studio::layer_set_placement(const std::string &sid, const std::strin
 				if (l.placement.is_null())
 					throw Error(rpc::INVALID_PARAMS, "layer has no project placement");
 				targets.push_back(&l);
+				tscenes.push_back(s);
 				cvs.push_back(s->canvas);
 			}
 	if (targets.empty())
@@ -2961,7 +3306,27 @@ json::Value Studio::layer_set_placement(const std::string &sid, const std::strin
 			}
 			merged.set("crop", c);
 		}
+		const json::Value before = l.placement;
 		l.placement = merged;
+		// D515: a crop (or, with a shadow or glow, a size) change is the wrapper's own state. A wrapper other items show
+		// is never changed for them: this item moves to a wrapper of its own first (the stage-and-commit swap, so no
+		// frame shows a half-done change). A wrapper only this item shows just takes the new key.
+		if (l.fx && !l.fx_key.empty()) {
+			const std::string nk = fx_share_key(cvs[i], l, l.effects);
+			if (nk != l.fx_key) {
+				if (fx_users_locked(l.fx) > 1) {
+					std::vector<Restage> todo{{tscenes[i], &l, l.effects, true}};
+					try {
+						restage_items_locked(todo);
+					} catch (...) {
+						l.placement = before;
+						throw;
+					}
+				} else {
+					l.fx_key = nk;
+				}
+			}
+		}
 		apply_placement(l);
 		done.push(cvs[i]);
 		last = merged;
@@ -2992,9 +3357,14 @@ void Studio::restage_items_locked(std::vector<Restage> &todo)
 			st = *t.l;
 			st.item = nullptr;
 			st.fx = nullptr;
+			st.fx_key.clear();
 			st.effects = t.effects;
+			// D515: a wrapper made only for the camera pop (no effects) or asked private (share false) is never shared;
+			// an edited chain gets a wrapper of its own or the one of another item with the same chain, never the old
+			// shared one changed in place (the other scene's item keeps its look)
 			if (t.wrap || !t.effects.empty())
-				st.fx = fx::create_chain(t.l->src->src, "ujw:fx:" + t.s->canvas + ":" + t.l->id, t.effects, {});
+				st.fx = fx_wrapper_locked(t.s->canvas, st, t.effects, "ujw:fx:" + t.s->canvas + ":" + t.l->id,
+							  t.share && !t.effects.empty(), st.fx_key);
 			// Added and hidden in one scene update: obs_scene_add makes a visible item, and a frame drawn between the add
 			// and the hide would show the replacement at its default size over the old layer (Codex audit 2026-11-11).
 			struct Add {
@@ -3054,6 +3424,7 @@ void Studio::restage_items_locked(std::vector<Restage> &todo)
 		old_fx.push_back(l.fx);
 		l.item = staged[i].item;
 		l.fx = staged[i].fx;
+		l.fx_key = staged[i].fx_key;
 		l.effects = t.effects;
 		l.visible = model_visible;
 	}
@@ -3085,8 +3456,11 @@ json::Value Studio::layer_set_effects(const std::string &sid, const std::string 
 			if (l.id == lid) {
 				if (l.placement.is_null())
 					throw Error(rpc::INVALID_PARAMS, "layer has no project placement");
-				// D491: a camera pop neon or spotlight dim target keeps a wrapper of its own with no effects too
-				todo.push_back({s, &l, fxs, !fxs.empty() || campop_neon_target(l, fxs, cw) || campop_dim_target(*s, l, cw)});
+				// D491: a camera pop neon or spotlight dim target keeps a wrapper of its own with no effects too.
+				// D515: a camera pop target never shares its wrapper (the pop filters are per item).
+				const bool pop = campop_neon_target(l, fxs, cw) || campop_dim_target(*s, l, cw) ||
+						 campop_tilt_target(l, cw) || campop_freeze_target(*s, l, cw);
+				todo.push_back({s, &l, fxs, !fxs.empty() || campop_neon_target(l, fxs, cw) || campop_dim_target(*s, l, cw), !pop});
 			}
 	if (todo.empty())
 		throw Error(rpc::INVALID_PARAMS, "no such layer");
