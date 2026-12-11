@@ -5,6 +5,10 @@
 // scene, layer, device and setting unchanged. Screen share asks for a window (default) or a whole screen to show; with
 // none picked the scene gets a place to fill in. Off air only. Server: scene-builder-routes.mjs (/ui/api/scene-templates).
 // Its own window (Popup.Window).
+// MV2 (D516): "Add Move scenes" in the footer adds the Move showcase pack with one click: six NEW scenes that share the
+// game, camera, chat, alerts, wordmark and two bars, so the Move plugin glides each layer between them. Off once the
+// scenes are in the project (the server refuses a second set: pack-present); without the Move plugin the scenes are
+// still added and the window says to download it (Settings > Transitions) for the glide.
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -31,6 +35,9 @@ Dialog {
     property string built: ""      // the planned scene's name ("" = nothing to add)
     property bool busy: false
     property int gen: 0
+    property var packs: []         // MV2: [{ id, label, description, plugin, scenes, present: [{ id, name }] }]
+    readonly property var movePack: { for (let i = 0; i < packs.length; i++) if (packs[i].id === "move-showcase") return packs[i]; return null }
+    readonly property bool movePresent: movePack !== null && movePack.present.length > 0
 
     readonly property var selectedCard: { for (let i = 0; i < templates.length; i++) if (templates[i].id === selected) return templates[i]; return null }
     readonly property bool needsScreen: selectedCard !== null && selectedCard.needsScreen === true
@@ -47,7 +54,10 @@ Dialog {
         "nothing-built": "Pick a scenario first.",
         "busy": "Still working on the last one.",
         "build-failed": "Could not plan that scene",
-        "host-error": "The host did not take the scene"
+        "host-error": "The host did not take the scene",
+        "unknown-pack": "Those scenes are not available any more.",
+        "plan-failed": "Could not plan the Move scenes",
+        "project-unreadable": "The project file could not be read."
     })
     function said(b, err) {
         const code = b && b.error ? String(b.error) : "";
@@ -70,6 +80,7 @@ Dialog {
             if (g !== gen) return;
             if (!ok) { info = said(r, err); return; }
             templates = r.templates || [];
+            packs = r.packs || [];
             info = "Pick a scenario. Nothing changes until you press Add scene.";
         });
         Api.get("ui/api/scene-templates/targets", (ok, r) => {
@@ -142,10 +153,41 @@ Dialog {
         return true;
     }
 
-    // ---- probe (tests): scn-open, scn-pick:<id>, scn-kind:<window|screen>, scn-target:<id>, scn-add, scn-close ----
+    // MV2 (D516): one click, the whole pack (no plan step: the scenes are fixed and the user's own never change)
+    function addMove() {
+        if (busy || movePack === null || movePresent) return false;
+        if (store.live) { info = errorWords["live-locked"]; return false; }
+        busy = true;
+        built = "";
+        selected = "";
+        words = [];
+        info = "Adding the Move scenes...";
+        const g = gen;
+        Api.post("ui/api/scene-templates/pack", { pack: movePack.id }, (ok, r, err) => {
+            busy = false;
+            store.loadScenes();
+            store.edit.loadEdits(); // a structure edit clears the undo history
+            if (!ok) {
+                if (g !== gen) return;
+                if (r && r.error === "pack-present") { info = "Nothing was added."; words = r.words || []; packs = packs.map(p => p.id === movePack.id ? Object.assign({}, p, { present: r.scenes || [] }) : p); return; }
+                info = said(r, err);
+                return;
+            }
+            const n = r.scenes ? r.scenes.length : 0;
+            store.say("Move scenes added: " + n + " new scenes." + (r.move && !r.move.available ? " Download the Move plugin in Settings > Transitions for the glide." : "") + (r.saved ? "" : " Not saved to the project file: the change is live only."));
+            if (g !== gen) return;
+            info = "Added " + n + " Move scenes.";
+            words = r.words || [];
+            packs = packs.map(p => p.id === r.pack ? Object.assign({}, p, { present: r.scenes || [] }) : p);
+        });
+        return true;
+    }
+
+    // ---- probe (tests): scn-open, scn-pick:<id>, scn-kind:<window|screen>, scn-target:<id>, scn-add, scn-add-move, scn-close ----
     function probe() { return { open: opened, info: info, cards: templates.map(t => t.id), labels: templates.map(t => t.label), selected: selected,
                                 needsScreen: needsScreen, kind: kind, targetsAvailable: targets.available, targetList: targetList.map(t => t.text), targetId: targetId,
-                                words: words, built: built, busy: busy, canAdd: addBtn.enabled } }
+                                words: words, built: built, busy: busy, canAdd: addBtn.enabled,
+                                packs: packs.map(p => p.id), movePresent: movePresent, canAddMove: moveBtn.enabled, moveText: moveBtn.text, moveVisible: moveBtn.visible } }
     function probeAction(a) {
         if (a === "scn-open") return show();
         if (!opened) return false;
@@ -153,6 +195,7 @@ Dialog {
         if (a.startsWith("scn-kind:")) return setKind(a.slice(9));
         if (a.startsWith("scn-target:")) return setTarget(a.slice(11));
         if (a === "scn-add") { if (!addBtn.enabled) return false; addBtn.clicked(); return true }
+        if (a === "scn-add-move") { if (!moveBtn.enabled) return false; moveBtn.clicked(); return true }
         if (a === "scn-close") { close(); return true }
         return false;
     }
@@ -365,6 +408,17 @@ Dialog {
         Row {
             anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter }
             spacing: 10
+            UButton {
+                id: moveBtn
+                objectName: "scenarioAddMove"
+                visible: dlg.movePack !== null
+                text: "Add Move scenes"
+                tip: dlg.movePresent
+                    ? "The Move scenes are in this project already. Delete them first to add a fresh set."
+                    : "Adds six new scenes (Gameplay, Face focus, Split duo, Highlight, Lobby grid, Cinematic) that share your game, camera, chat, alerts and wordmark, so they glide from place to place when you switch scenes. Needs the Move plugin for the glide (Settings > Transitions). Your other scenes, layers, devices and settings stay as they are."
+                enabled: !dlg.busy && !dlg.store.live && dlg.movePack !== null && !dlg.movePresent
+                onClicked: dlg.addMove()
+            }
             UButton {
                 objectName: "scenarioClose"
                 text: "Close"

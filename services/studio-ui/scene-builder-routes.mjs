@@ -38,7 +38,8 @@
 //       project already is refused (409 pack-present, with the scene names). The host gets the scenes in order (the first
 //       scene's layers before the scenes that show them); a host refusal removes the scenes this click made, and nothing is
 //       saved. { ok, scenes: [{ id, name }], saved, move: { available, on, why }, text } (text: what happened in plain words,
-//       and, when the Move plugin is missing or its switch is off, what to do for the glide; moveView() comes from server.mjs).
+//       and, when the Move plugin is missing or its switch is off, what to do for the glide; words: the same, a line each;
+//       moveView() comes from server.mjs).
 
 import path from 'node:path';
 import { listAssets } from './assets.mjs';
@@ -253,7 +254,7 @@ export function createSceneBuilderRoutes(opts) {
     else if (!move.available) lines.push(`For the glide between them the Move plugin must run. ${mv.reason}`);
     else if (!move.on) lines.push('For the glide between them, switch on Settings > Scenes > "Move layers between scenes" and click Save.');
     else lines.push('Switch between them: every layer glides from its old place to its new one.');
-    return { move, text: lines.join(' ') };
+    return { move, words: lines, text: lines.join(' ') };
   }
   async function packRoute(res, body) {
     if (!isPlain(body) || Object.keys(body).join() !== 'pack' || typeof body.pack !== 'string' || body.pack.length > 40) return json(res, 400, { error: 'bad-params' });
@@ -271,8 +272,8 @@ export function createSceneBuilderRoutes(opts) {
       try { doc = loadProject(projectFile()).project; } catch { return json(res, 409, { error: 'project-unreadable' }); }
       const present = packScenes(doc, pk.id);
       if (present.length) {
-        return json(res, 409, { error: 'pack-present', scenes: present,
-          text: `The ${pk.label} scenes are in this project already (${present.map((s) => s.name).join(', ')}). Nothing was added. To add a fresh set, delete those scenes first.` });
+        const words = [`The ${pk.label} scenes are in this project already (${present.map((s) => s.name).join(', ')}).`, 'Nothing was added. To add a fresh set, delete those scenes first.'];
+        return json(res, 409, { error: 'pack-present', scenes: present, words, text: words.join(' ') });
       }
       let plan;
       try { plan = planScenePack(doc, packBuild(pk, doc), { flags: flagMap() }); } catch (e) { return json(res, 409, { error: 'plan-failed', detail: String(e?.message ?? 'error').slice(0, 200) }); }
