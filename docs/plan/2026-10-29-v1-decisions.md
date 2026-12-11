@@ -5424,6 +5424,9 @@ User decisions in chat, 2026-12-08.
   as not fully tested and never get chat text or logs (security review). The user sees the exact text before Send.
   Suggestions are Looks save / reset / choice only; Apply posts to that Looks route. Evidence:
   `docs/evidence/2026-12-11-d518-ai-assistant.md`.
+- **Review fixes (2026-12-11):** tools not proven off get settings and state as numbers and on/off only, no picture;
+  Send sends the previewed text kept under a one-use id. Coordinator decision (LOW-6): pasted chat may go to the
+  restricted Claude provider as D518 allows; the window says it goes to the picked AI; profile terms are scrubbed.
 - **D515 default (user 2026-12-11):** Move layers between scenes stays ON by default, replacing the canvas transition (neon stinger included).
 
 ## D519 Gameplay rotation: 5 gameplay scenes, random and fixed timers, action switches (user 2026-12-11)

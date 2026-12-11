@@ -56,6 +56,39 @@ Manual smoke call (one harmless prompt, the shipped Claude flags, the user's sig
 `{"ok":true,"code":0,"out":"ready\n\nNone. No tools are available to me in this session.\n"}`.
 Codex, agy and Gemini were not called.
 
+## Independent review fixes (2026-12-11)
+
+- MED-1: a provider whose tools are not proven off (Codex, agy, Gemini) gets settings and state as numbers and on/off
+  values only, under plain keys (`numbersOnly` in `assistant-routes.mjs`): no task or clip title, alert words, theme
+  names or any other text. The studio picture can show chat and names, so it goes only to the local model now (Claude
+  takes no picture; Codex no longer gets `--image` from the window). Claude Code (tools off) and the local model still get
+  the scrubbed text.
+- MED-2: the tree kill runs `taskkill /PID <pid> /T /F` first with an async spawn (no console window), then
+  `child.kill()` when it ends or fails; the server never blocks on it.
+- LOW-1: the newest log is found with one stat per file and only its last 64 KiB is read (`fs.promises` open + read).
+- LOW-2: `/preview` keeps the exact text (and picture) under a one-use `previewId` (10 min); `/ask {previewId}` sends
+  that text; an ask without a preview, a used or an expired one is refused.
+- LOW-3: `/preview` reads the picture into memory and deletes the file at once (also when the AI cannot take it or the
+  request is refused); `POST /ui/api/assistant/close` (window closed) drops previews and any picture file; previews
+  expire after 10 min.
+- LOW-4: the local model run gets the Stop signal (stops the runner) and a 120 s time limit.
+- LOW-5: the chat block uses a random tag per prompt (`untrusted-chat-<12 hex>`); any `untrusted-chat` marker in the
+  chat is removed in any case and with any spacing.
+- LOW-6 (coordinator decision, logged under D518): pasted chat may go to the restricted Claude provider; the tick says
+  it goes to the AI the user picked, marked untrusted, names removed.
+- LOW-7 not done: `GET /ui/api/assistant` still returns the absolute picture path, because the window must save the
+  grab there (QML `saveToFile` needs a path and the window does not know the data folder). It goes only to the studio
+  window over the local signed-in session and never into a prompt (user folder names are scrubbed from prompts).
+
+| Command | Result |
+|---|---|
+| `node --test tests/assistant.test.mjs` | 20 pass (adds: numbers-only for Codex/agy/Gemini, no picture to them, preview expiry and close, one-use preview, random chat tag, grandchild killed by the time limit while the event loop kept running) |
+| `node --test tests/package-alpha.test.mjs` | 23 pass |
+| `npm run build:studio` | built |
+| `node --test tests/studio-qml-assistant.test.mjs` (headless) | 2 pass. A first run happened while a studio from the main checkout was running (my mistake); rerun after it ended, live-check off air, no studio running: 2 pass |
+
+No smoke call to Codex, agy or Gemini (coordinator: Codex plan expired, Gemini not installed); they stay "not fully
+tested", never the default.
 ## UNVERIFIED
 
 - Codex, agy and Gemini CLI were never run with these flags (no smoke call); agy prompt as a positional argument and
