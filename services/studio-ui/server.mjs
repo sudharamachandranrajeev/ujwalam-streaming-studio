@@ -120,6 +120,7 @@ import { ELEMENTS_FLAG } from '../elements/index.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
 import { createLooksRoutes } from './looks-routes.mjs';
+import { createAssistantRoutes, localAskVia } from './assistant-routes.mjs';
 import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L1
 import { createEffectLooks } from './looks-effect-routes.mjs'; // D517 L2
 import { createChatLooks } from './looks-chat-routes.mjs'; // D517 L3
@@ -2017,6 +2018,12 @@ export function createStudioServer(opts) {
     host, isLive: () => live === true, json, log, ...(opts.plugins ?? {}) });
   // MV1 (D515): Settings > Scenes Move layers between scenes (move-layers.mjs); transitionSync asks it what to run
   const moveLayers = createMoveLayers({ host, flags, dataDir: opts.dataDir, json, log });
+  // D518 Ask AI: the user's own signed-in AI tools, local model fallback; suggestions only, Apply is the user's click
+  const assistantRoutes = typeof opts.dataDir === 'string' ? createAssistantRoutes({ dataDir: opts.dataDir, profileFile: opts.profileFile, log,
+    apiTokens: () => [launchKey, ...sessions.keys(), ...[...sessions.values()].map((v) => v.csrf)],
+    settings: () => readSettings(opts.dataDir), state: () => lastSnapshot,
+    localAsk: localAskVia(async () => { const { createModelRunner, FLAG } = await import('../local-model/runner.mjs'); return createModelRunner({ isOn: () => !!flags && flags.isOn(FLAG), log }); }),
+    ...(opts.assistant ?? {}) }) : null;
   // The user click path of scenes.activate (/ui/api/host below), for an automatic switch: the scene's own transition is
   // set first, then the host switches, the now-playing music follows and the project records the active scene. Not an
   // undo step, and it does not pause automatic scenes (only a click does).
@@ -2430,6 +2437,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && missionLooks && await missionLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L4
     if (req.method === 'GET' && reelLooks && await reelLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L5
     if (req.method === 'GET' && looksRoutes && await looksRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 Looks
+    if (req.method === 'GET' && assistantRoutes && await assistantRoutes.handle('GET', route, null, res)) return undefined; // D518 Ask AI
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
     if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
@@ -2457,6 +2465,7 @@ export function createStudioServer(opts) {
     if (missionLooks && await missionLooks.handle('POST', route, body, res)) return undefined; // D517 L4
     if (reelLooks && await reelLooks.handle('POST', route, body, res)) return undefined; // D517 L5
     if (looksRoutes && await looksRoutes.handle('POST', route, body, res)) return undefined; // D517 Looks
+    if (assistantRoutes && await assistantRoutes.handle('POST', route, body, res)) return undefined; // D518 Ask AI
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
     if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
