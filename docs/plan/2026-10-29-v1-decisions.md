@@ -5206,9 +5206,16 @@ User decisions in chat, 2026-12-08.
 - **BRB rule:** the mic quiet AND the picture still, each for `brb.quietMinutes`. In BRB, a moving mic or picture, a
   game event, or a lost measure (clipper stopped, mic feed gone) brings the stream back: BRB never holds on a missing
   measure.
+- **Way out of BRB (review fix 2026-12-11):** leaving an automatic BRB scene is urgent. It does not wait for a camera
+  pop, a SITREP card, a kill chain or the dwell time, and the stream brake and the master and BRB switches do not hold it
+  (BRB must never stay on air after the streamer is back). A refused or failed switch is tried on every tick until BRB
+  is off air. Only the user's Pause or own scene click holds it. Mic quiet time counts only across measured polls.
 - **Mic quiet level:** stays null (BRB does not fire yet). BLOCKED on a live measurement: the recordings hold one mixed
   audio track, not the mic meter. `brb.measure.log` (on) writes the mic meter levels (n, min, p50, p90, max every 5 s)
-  next to the picture measure to `<data>/live/brb-measure/<date>.jsonl` while live with the BRB switch on (numbers only).
+  next to the picture measure to `<data>/live/brb-measure/<date>.jsonl` while live with automatic scenes and the BRB
+  switch on (numbers only, kept 14 days); it goes off once the level is set.
+- **BRB page off air:** inside OBS the page plays only while its scene is on program (`obsSourceActiveChanged`), so an
+  off-air BRB layer decodes no video. UNVERIFIED that the host sends that event on both canvases.
 - **BRB highlights:** new scene template `brb-highlights` (role brb) with the page `ujwalam-brb`: the user's own
   finished reels from the clips folder, muted, picked by the overlay server with the seeded weighted pool (no repeat of
   the last 5), beside a follow ask with the handles from the local profile. Flag `brb-highlights`, ON by default (the
