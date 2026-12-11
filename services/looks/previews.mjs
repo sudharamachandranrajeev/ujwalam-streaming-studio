@@ -10,7 +10,10 @@
 //                   effect page, fired once, recorded), then frames read from the recording. It draws the look as it
 //                   ships (the user's changes are not passed in yet, so its key holds no params; L2). A second host is
 //                   never started while the studio's engine runs (a headless NVENC host beside the studio's reset the GPU
-//                   on 2026-11-12): the job waits and the card says so; rendering through the studio's own host is L2.
+//                   on 2026-11-12): the job waits and the card says so.
+//   kind "host-livefx" (L2): a live game effect with the user's values and look: the page ujwalam-live-fx plays the cues
+//                   in a loop (host-render.mjs renderLiveFxOnHost); kind "host-campop" (L2): one camera pop with the user's
+//                   values on a test camera (renderCamPopOnHost). Both start a host of their own: the same rules as host-fx.
 // Never on air: before each job isOnAir() is asked (fail closed: unknown = on air); while on air the job waits and the
 // card says the preview is made after the stream. Self-healing: a failed or stuck job (no result within stuckMs) is
 // stopped (its renderer gets an AbortSignal and kills its child; the queue waits for it to end, so only one heavy job
@@ -85,7 +88,7 @@ export function runFfmpeg(ffmpeg, args, { spawnFn = spawn, timeoutMs = 120_000, 
 
 /** The renderers: async (job, tmp, { signal }) that write frame-NN.png into tmp and stop their child when signal aborts.
  *  ffmpeg: the exe (FFMPEG env, else on PATH). renderOnHost: services/looks/host-render.mjs's (loaded when used). */
-export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', renderOnHost = null } = {}) {
+export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', renderOnHost = null, renderers = null } = {}) {
   const frames = async (src, tmp, opts, signal) => {
     const code = await runFfmpeg(ffmpeg, frameArgs(src, path.join(tmp, 'frame-%02d.png'), opts), { signal });
     if (code !== 0) throw new Error('ffmpeg could not read the file');
@@ -117,15 +120,36 @@ export function defaultRenderers({ ffmpeg = process.env.FFMPEG || 'ffmpeg', rend
       try { await frames(r.file, tmp, { startSec: Math.max(0, r.fired - 0.2), durationSec: Math.min(3, r.durationMs / 1000 + 0.4) }, signal); }
       finally { try { rmSync(outDir, { recursive: true, force: true }); } catch { /* removed with the job's folder */ } }
     },
+    // D517 L2: a live game effect with the user's values and look (job.cues: the page's cues), played in a loop by the page
+    'host-livefx': async (job, tmp, { signal = null } = {}) => {
+      const fx = await import('./host-render.mjs');
+      const settings = fx.loadSettings();
+      const guards = JSON.parse(readFileSync(fx.GUARDS_FILE, 'utf8'));
+      const outDir = path.join(tmp, 'host');
+      const r = await (renderers?.liveFx ?? fx.renderLiveFxOnHost)({ cues: job.cues, everyMs: job.everyMs, canvas: 'h', settings, guards, signal, outDir });
+      try { await frames(r.file, tmp, { startSec: r.fired, durationSec: Math.min(3, r.durationMs / 1000) }, signal); }
+      finally { try { rmSync(outDir, { recursive: true, force: true }); } catch { /* removed with the job's folder */ } }
+    },
+    // D517 L2: one camera pop with the user's values (job.fx, job.effects, job.motion) on a test camera
+    'host-campop': async (job, tmp, { signal = null } = {}) => {
+      const fx = await import('./host-render.mjs');
+      const settings = fx.loadSettings();
+      const guards = JSON.parse(readFileSync(fx.GUARDS_FILE, 'utf8'));
+      const outDir = path.join(tmp, 'host');
+      const r = await (renderers?.camPop ?? fx.renderCamPopOnHost)({ fx: job.fx, canvas: job.canvas ?? 'h', effects: job.effects, motion: job.motion, settings, guards, signal, outDir });
+      try { await frames(r.file, tmp, { startSec: Math.max(0, r.fired - 0.2), durationSec: Math.min(3, r.durationMs / 1000 + 0.4) }, signal); }
+      finally { try { rmSync(outDir, { recursive: true, force: true }); } catch { /* removed with the job's folder */ } }
+    },
   };
 }
 /** Renderers that start a host of their own (and so wait while the studio's engine runs). */
-export const ENGINE_RENDERERS = Object.freeze(['host-fx']);
+export const ENGINE_RENDERERS = Object.freeze(['host-fx', 'host-livefx', 'host-campop']);
 
 /** opts: { dataDir, isOnAir: async () => bool, engineBusy: async () => bool (a host-fx job waits while true; unknown =
  *  busy), tasks (createTasks), renderers, stuckMs, livePollMs, sleep } */
 export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => true, tasks = null, renderers = defaultRenderers(), stuckMs = STUCK_MS,
-  graceMs = GRACE_MS, livePollMs = LIVE_POLL_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  // the wait poll never keeps the process alive on its own (a job waiting for the engine or for the stream to end)
+  graceMs = GRACE_MS, livePollMs = LIVE_POLL_MS, sleep = (ms) => new Promise((r) => { setTimeout(r, ms).unref?.(); }) }) {
   const dir = previewsDir(dataDir);
   const jobs = new Map(); // key -> { job, state, attempts }
   const line = [];
@@ -138,9 +162,16 @@ export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => 
     return loop ? { state: 'ready', loop } : { state: 'none', text: PREVIEW_TEXT.none };
   }
 
-  /** Asks for a preview. job: { key, kind, name, source?, effect? }. -> status. */
+  /** Asks for a preview. job: { key, kind, name, slot?, source?, effect? }. slot: the card it is for (a page item); a
+   *  newer ask for the same slot drops the older one that still waits (its values are no longer current). -> status. */
   function request(job) {
     if (!KEY.test(job?.key) || !renderers[job.kind]) return { state: 'failed', text: PREVIEW_TEXT.failed };
+    if (typeof job.slot === 'string') {
+      for (let i = line.length - 1; i >= 0; i -= 1) {
+        const old = jobs.get(line[i]);
+        if (line[i] !== job.key && old?.job.slot === job.slot && old.state !== 'rendering') { jobs.delete(line[i]); line.splice(i, 1); }
+      }
+    }
     if (cachedLoop(dir, job.key)) return status(job.key);
     const cur = jobs.get(job.key);
     if (cur && cur.state !== 'failed') return status(job.key);
@@ -216,5 +247,5 @@ export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => 
     } finally { running = false; }
   }
 
-  return { request, status, idle: () => !running && !line.length, dir };
+  return { request, status, idle: () => !running && !line.length, waiting: () => line.length, dir };
 }

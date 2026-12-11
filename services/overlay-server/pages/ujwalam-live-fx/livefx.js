@@ -950,8 +950,31 @@
     requestAnimationFrame(frame);
   }
 
+  // ---------- Looks preview (D517 L2) ----------
+  // preview=<base64url of a JSON list of cues> plays those cues again and again (each one through cue(), so every rule
+  // above holds), every previewEvery ms. Used only by the headless preview host (services/looks/host-render.mjs); the
+  // page then never opens the bridge feed.
+  const PREVIEW = q.get('preview');
+  if (PREVIEW && !MANUAL) {
+    let cues = [];
+    try {
+      if (PREVIEW.length <= 8192 && /^[A-Za-z0-9_-]+$/.test(PREVIEW)) {
+        const j = JSON.parse(atob(PREVIEW.replace(/-/g, '+').replace(/_/g, '/')));
+        if (Array.isArray(j)) cues = j.filter((c) => c && typeof c === 'object' && EFFECTS.indexOf(c.effect) >= 0).slice(0, 4);
+      }
+      // a flash never goes past the shipped, measured strength here either (the server already holds it there)
+      const FLASH_MAX = { takeover: 0.22, 'hype-level': 0.2 };
+      cues.forEach((c) => {
+        if (c.params && typeof c.params === 'object' && c.params.flashPeak !== undefined) c.params.flashPeak = num(c.params.flashPeak, 0, FLASH_MAX[c.effect] ?? 0, 0);
+      });
+    } catch (e) { cues = []; }
+    const every = Math.max(1000, Math.min(10000, Number(q.get('previewEvery')) || 3000));
+    const play = () => { cues.forEach((c, i) => setTimeout(() => cue(c), i * 150)); };
+    if (cues.length) { setTimeout(play, 300); setInterval(play, every); }
+  }
+
   // ---------- the bridge feed (loopback only, read only) ----------
-  if (!MANUAL) {
+  if (!MANUAL && !PREVIEW) {
     const host = q.get('sbHost') || '127.0.0.1';
     const port = Number(q.get('sbPort'));
     const okHost = host === '127.0.0.1' || host === 'localhost';

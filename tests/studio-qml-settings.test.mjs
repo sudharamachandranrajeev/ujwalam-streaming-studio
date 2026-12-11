@@ -236,6 +236,55 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Transition looks', 'the link opens the page');
   });
 
+  test('Settings > Game effect looks (D517 L2): effects and looks as cards; a change saves at once; a flash past the guard is refused; Random from the ticked; a colour set; Game effects links here', async () => {
+    const acts = ['settings-open', 'settings-page:Game%20effect%20looks', 'settings-gfxlook-edit:lfx-kill-stinger', 'settings-gfxlook-set:volume:0.2',
+      'settings-gfxlook-edit:lfx-takeover', 'settings-gfxlook-set:flashPeak:0.5', 'settings-gfxlook-mode:looks:random', 'settings-gfxlook-tick:looks:lfx-look-neon:on',
+      'settings-gfxlook-tick:looks:lfx-look-fire:on', 'settings-gfxlook-edit:lfx-look-fire', 'settings-gfxlook-setsave:My%20fire'];
+    // previews would start a headless host: the engine counts as busy here, so they only queue
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Game effect looks');
+    const g = s.settings.gameFxLooks;
+    assert.equal(g.loaded, true);
+    assert.equal(g.effects.length, 27);
+    assert.ok(g.effects.every((e) => e.preview === 'none'), 'previews only on a click: nothing asked on page open');
+    assert.ok(g.looks.some((l) => l.id === 'set-my-fire' && l.group === 'set'), JSON.stringify(g.looks));
+    assert.equal(g.looksMode, 'random');
+    assert.deepEqual(saved.looks['game-effects']['choice-looks'], { mode: 'random', ticked: ['lfx-look-neon', 'lfx-look-fire'] });
+    assert.deepEqual(saved.looks['game-effects']['lfx-kill-stinger'].params, { volume: 0.2 });
+    assert.equal(saved.looks['game-effects']['lfx-takeover'], undefined, 'the flash past the guard was refused');
+    assert.equal(g.edit.id, 'lfx-look-fire');
+    assert.equal(g.edit.keys.length, 7);
+    for (const n of ['gfxlookChoiceCard', 'gfxlookLooksCard', 'gfxlookMomentCard', 'gfxlookEffectsCard', 'gfxlookEditCard', 'gfxlookTick:lfx-look-neon', 'gfxlookSetRow', 'lookControl:palette_a'])
+      assert.equal(node(p, n)?.visible, true, n);
+    assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Game effect looks' && n.text === 'Coming in a later update.'), false);
+    const t = await probe(['settings-open', 'settings-page:Game%20effects', 'click:gfxLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(t.s.settings.page, 'Game effect looks', 'Customise look opens the page');
+  });
+
+  test('Settings > Camera pop looks (D517 L2): the pops and the frame as cards; a change saves at once; an exit of 400 ms is refused; Always this one; Camera links here', async () => {
+    const acts = ['settings-open', 'settings-page:Camera%20pop%20looks', 'settings-poplook-edit:cam-pop-punch', 'settings-poplook-set:inMs:250',
+      'settings-poplook-set:outMs:450', 'settings-poplook-use:cam-pop-flip', 'settings-poplook-edit:cam-pop-neon', 'settings-poplook-show:cam-pop-tilt'];
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    const c = s.settings.cameraPopLooks;
+    assert.equal(c.loaded, true);
+    assert.equal(c.items.length, 13);
+    assert.equal(c.items.find((i) => i.id === 'cam-pop-spotlight').pickable, false);
+    assert.equal(c.items.find((i) => i.id === 'cam-pop-flip').preview, 'none', 'previews only on a click: nothing asked on page open');
+    assert.ok(['queued', 'engine-busy'].includes(c.items.find((i) => i.id === 'cam-pop-tilt').preview), 'Show preview asks for one');
+    assert.equal(c.mode, 'fixed');
+    assert.deepEqual(saved.looks['camera-pops'].choice, { mode: 'fixed', ticked: ['cam-pop-flip'] });
+    assert.deepEqual(saved.looks['camera-pops']['cam-pop-punch'].params, { inMs: 250 }, 'the long exit was refused');
+    assert.equal(c.edit.id, 'cam-pop-neon');
+    assert.ok(c.edit.keys.includes('colorToken'));
+    for (const n of ['poplookChoiceCard', 'poplookItemsCard', 'poplookEditCard', 'poplookMode:random', 'poplookUse:cam-pop-rule', 'lookControl:colorToken', 'poplookShow:cam-pop-flip'])
+      assert.equal(node(p, n)?.visible, true, n);
+    assert.equal(node(p, 'poplookUse:cam-pop-spotlight')?.visible, false, 'a big-moment pop is never picked');
+    const t = await probe(['settings-open', 'settings-page:Camera', 'click:popLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(t.s.settings.page, 'Camera pop looks', 'Customise look opens the page');
+  });
+
   test('the Settings button opens the window on Clips; the search box narrows the list and picks a shown page', async () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);

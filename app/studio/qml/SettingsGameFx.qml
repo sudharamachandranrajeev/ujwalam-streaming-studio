@@ -226,6 +226,11 @@ Column {
         title: "LOOKS"
         objectName: "livefxLookCard"
         Quiet { text: "Matched colours for all game effects, from your theme. One on: that look. More on: one is picked at random. All off: Esports." }
+        UButton { // L2 (D517): colours, lengths, words and volume of each effect, and colour sets of your own
+            objectName: "gfxLooksLink"
+            text: "Customise look"
+            onClicked: gfx.box.page = "Game effect looks"
+        }
         FeatureSwitch {
             box: gfx.box; fid: "live-fx-look-esports"
             text: "Esports"

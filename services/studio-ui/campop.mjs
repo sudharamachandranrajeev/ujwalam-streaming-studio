@@ -36,6 +36,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_GUARDS_FILE, loadGuardConfig } from '../overlay-server/index.mjs';
+import { campopEnabled, campopWithLooks, createLooksReader, loadCameraPops } from '../looks/effects.mjs';
 
 export const CAMPOP_FILE = 'campop.json';
 export const CAMPOP_ROUTES = Object.freeze(['/ui/api/campop', '/ui/api/campop/voice', '/ui/api/campop/layer', '/ui/api/campop/game']);
@@ -198,7 +199,8 @@ function writeCamPopFile(dataDir, j) {
 }
 
 /** opts: { host: { call(method, params) }, flags?: { isOn(id) }, dataDir?, projectFile: () => string|null, json,
- *  guardsFile?, presetsDir?, sleep?, now? } */
+ *  guardsFile?, presetsDir?, sleep?, now?, looks?: false | () => looks (D517 L2: Settings > Camera pop looks; default the
+ *  data folder's settings.json, read when it changes; the next status tick sends the new values, also on air) } */
 export function createCamPop(opts) {
   const { json } = opts;
   const keysOf = presetCamPopKeys(opts.presetsDir);
@@ -211,6 +213,19 @@ export function createCamPop(opts) {
   let calibrating = false;
   let lastSet = { key: null, error: null };
   let decider = null; // host.status campop.decider: true | false | null (not known yet, or an older host)
+  // D517 L2: the user's pop values and choice (Settings > Camera pop looks) over guards.json rules.campop
+  const readUserLooks = opts.looks === false ? null : opts.looks ?? (typeof opts.dataDir === 'string' ? createLooksReader(opts.dataDir) : null);
+  let popModel = null, popRule = null; // the page's model, made again when guards.json's rule changes (rule() re-reads it on a new mtime)
+  function withUserLooks(r) {
+    if (!readUserLooks || !r) return r;
+    try {
+      const looks = readUserLooks();
+      if (!looks?.['camera-pops']) return r;
+      if (!popModel || popRule !== r) { popModel = loadCameraPops({ rule: r }); popRule = r; }
+      const { motion, effects } = campopWithLooks(r, looks, popModel);
+      return { ...r, motion, effects, userLooks: looks };
+    } catch { return r; } // a broken look never stops the pops: the shipped values play
+  }
 
   function rule() {
     const file = opts.guardsFile ?? DEFAULT_GUARDS_FILE;
@@ -241,7 +256,7 @@ export function createCamPop(opts) {
   const mine = (doc) => (typeof doc?.id === 'string' && isPlain(sidecar().projects[doc.id]) ? sidecar().projects[doc.id] : {});
 
   function want() {
-    const r = rule();
+    const r = withUserLooks(rule());
     const doc = project();
     const per = mine(doc);
     const t = camPopTargets(doc, keysOf, per.layers);
@@ -249,8 +264,9 @@ export function createCamPop(opts) {
     const motion = { fromScale: m.fromScale ?? 0.72, steps: m.steps ?? 6, inMs: m.inMs ?? 360, outMs: m.outMs ?? 300, anchor: 'centre' };
     const spikeLevel = typeof per.spikeLevel === 'number' && per.spikeLevel > 0 && per.spikeLevel <= 1 ? per.spikeLevel : null;
     const fx = camPopFx(r?.effects, flagOn, { audioSource: r?.voice?.audioSource?.id, dimLayers: gameLayers(doc, t.layers, per.game) });
+    if (r?.userLooks && popModel) { try { fx.enabled = campopEnabled(fx.enabled, r.userLooks, popModel); } catch { /* the switches decide */ } }
     const p = { on: flagOn(FLAG) && decider !== false, alwaysVisible: flagOn(ALWAYS_FLAG), layers: t.layers, motion, fx, info: { spikeLevel, rects: t.rects, canvases: t.canvases } };
-    return { params: p, from: t.from, key: JSON.stringify(p).slice(0, 4096) };
+    return { params: p, from: t.from, key: JSON.stringify(p) }; // the whole state: sync() sends only its short hash
   }
 
   /** Status tick: hs = host.status. Sets the host when its key differs (older host without campop: nothing). */

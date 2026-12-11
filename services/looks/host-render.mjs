@@ -88,3 +88,139 @@ export async function renderOnHost({ effect, canvas, settings, guards, outDir, l
     log(`# host: stopped (exit ${s.code ?? 'killed'})`);
   }
 }
+
+// ---- D517 L2: live game effects and camera pops for the Looks previews ----
+const enc64url = (s) => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const LIVEFX_PAGE = 'ujwalam-live-fx/index.html';
+
+/** The live effects page's preview query: the cues (with the user's values and look) played again every everyMs. */
+export function liveFxPreviewQuery(cues, canvas = 'h', everyMs = 3000) {
+  const q = enc64url(JSON.stringify(cues));
+  if (q.length > 8192) throw new RangeError('preview cues too long');
+  return `canvas=${canvas}&preview=${q}&previewEvery=${Math.round(everyMs)}`;
+}
+
+/** Render live game effect cues on the host: the page ujwalam-live-fx plays them in a loop (query preview), the host
+ *  records lead + two loops. Returns { file, fired (s: where a whole loop starts), durationMs (one loop) }. */
+export async function renderLiveFxOnHost({ cues, canvas = 'h', everyMs = 3000, settings, guards, outDir, log = () => {}, signal = null, effectName = 'lfx-preview' }) {
+  if (typeof outDir !== 'string') throw new Error('renderLiveFxOnHost: outDir is required');
+  const { launchHost, stopHost } = await import('../../app/host/lib/launch.mjs');
+  const { loadIntoHost } = await import('../../app/host/lib/project.mjs');
+  const { HOST_DIR } = await import('../../app/host/lib/config.mjs');
+  mkdirSync(outDir, { recursive: true });
+  const r = settings.render;
+  const page = { rel: LIVEFX_PAGE, query: liveFxPreviewQuery(cues, canvas, everyMs) };
+  const h = await launchHost({ dataDir: mkdtempSync(path.join(outDir, `livefx-${canvas}-`)), overlay: true, env: { UJWALAM_HEADLESS: '1' },
+    project: path.join(HOST_DIR, 'projects', 'test-card.project.json') });
+  const c = h.client;
+  const onAbort = () => { try { h.child.kill(); } catch { /* gone */ } };
+  if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
+  const waitFor = async (fn, ms, what) => {
+    const t0 = Date.now();
+    for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(100); }
+  };
+  try {
+    const built = await loadIntoHost(c, fxProject({ effect: effectName, canvas, page, settings, guards }));
+    if (!built?.built?.overlayLayers) throw new Error('the host did not build the overlay layer');
+    await sleep(r.settleMs);
+    const rung = { id: 'r', canvas: canvas.toUpperCase(), codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: r.rung[canvas].w, h: r.rung[canvas].h, fps: r.fps, bitrate: 2500, gopSec: 1 };
+    await c.call('outputs.configure', { rungs: [rung], audio: { bitrate: 128, sampleRate: 48000 }, sinks: [{ id: 'rec', rung: 'r', platform: 'local', proto: 'file', priority: 1, target: { transport: 'file', name: `lfx-preview-${canvas}.mkv` } }] });
+    await c.call('record.start', {});
+    await waitFor(async () => (await c.call('outputs.status')).sinks[0].state === 'live', 5000, 'recording live');
+    await sleep(r.leadMs + 2 * everyMs);
+    await c.call('record.stop', {});
+    const st = await waitFor(async () => { const s = await c.call('outputs.status'); return s.sinks[0].state === 'stopped' && s; }, 8000, 'recording stopped');
+    return { file: st.sinks[0].path, fired: r.leadMs / 1000, durationMs: everyMs };
+  } finally {
+    const s = await stopHost(h);
+    log(`# host: stopped (exit ${s.code ?? 'killed'})`);
+  }
+}
+
+// The camera pop scene and render (moved from tools/fx-test.mjs, D517 L2). fx: a pop name or <name>-extend.
+const BIG_POPS = ['spotlight', 'takeover', 'freeze'];
+const CAM_RECT = { h: { x: 20, y: 609, width: 394, height: 374 }, v: { x: 431, y: 21, width: 521, height: 445 } };
+
+/** The camera pop scene: a bright game layer (the worst case for the dim: the largest luminance step), the camera (a
+ *  green colour layer, the neon draws around it) and an alert layer that must never change. */
+export function camPopProject(canvas, settings) {
+  const W = { h: [1920, 1080], v: [1080, 1920] };
+  const [w, hgt] = W[canvas];
+  const place = (p) => ({ [canvas]: { visible: true, ...p } });
+  return {
+    version: 1, id: `fxtest-campop-${canvas}`, name: 'fx test camera pop', activeScene: 'fx',
+    // the host needs canvas h (the libobs main canvas) even when V is measured
+    canvases: [{ id: 'h', width: 1920, height: 1080, fps: settings.render.fps }, ...(canvas === 'v' ? [{ id: 'v', width: w, height: hgt, fps: settings.render.fps }] : [])],
+    devices: [], overlays: [], outputs: [],
+    scenes: [{ id: 'fx', name: 'FX', layers: [
+      { id: 'game', type: 'color', name: 'Game', source: { color: '#d8d8d8' }, placements: place({ x: 0, y: 0, width: w, height: hgt }) },
+      { id: 'cam', type: 'color', name: 'Camera', source: { color: '#00ff00' }, placements: place(CAM_RECT[canvas]) },
+    ] }],
+    audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] },
+  };
+}
+
+/** Render one camera pop on the host and record it. Returns { file, fired, durationMs }. effects / motion: the values to
+ *  pop with (default guards.json rules.campop; the Looks previews pass the user's). signal: kills the host at once. */
+export async function renderCamPopOnHost({ fx, canvas, settings, guards, outDir, effects = null, motion = null, log = () => {}, signal = null }) {
+  if (typeof outDir !== 'string') throw new Error('renderCamPopOnHost: outDir is required');
+  const { launchHost, stopHost } = await import('../../app/host/lib/launch.mjs');
+  const { loadIntoHost } = await import('../../app/host/lib/project.mjs');
+  mkdirSync(outDir, { recursive: true });
+  const r = settings.render;
+  const E = effects ?? guards.rules.campop.effects;
+  const m = motion ?? guards.rules.campop.motion;
+  const durationMs = guards.effects.campop.durationMs;
+  const nums = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => typeof v === 'number'));
+  const h = await launchHost({ dataDir: mkdtempSync(path.join(outDir, `campop-${fx}-${canvas}-`)), extraArgs: ['--headless', '--test-hooks'], env: { UJWALAM_HEADLESS: '1' } });
+  const c = h.client;
+  const onAbort = () => { try { h.child.kill(); } catch { /* gone */ } };
+  if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
+  const waitFor = async (fn, ms, what) => {
+    const t0 = Date.now();
+    for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timed out: ${what}`); await sleep(100); }
+  };
+  try {
+    await loadIntoHost(c, camPopProject(canvas, settings));
+    await c.call('campop.testDecider', { alive: true }); // no overlay child here
+    const base = fx.replace(/-extend$/, '');
+    const big = BIG_POPS.includes(base);
+    const fxp = { enabled: big ? ['grow', base] : [base], seed: 7,
+      neon: { rimPct: E.neon.rimPct, glowPct: E.neon.glowPct, color: parseInt(String(E.neon.color).slice(1), 16) },
+      spotlight: { ...nums(E.spotlight), dimLayers: ['game'] }, rim: nums(E.rim), tilt: nums(E.tilt), bounce: nums(E.bounce),
+      punch: nums(E.punch), flip: nums(E.flip), squash: nums(E.squash), slide: nums(E.slide),
+      takeover: { ...nums(E.takeover), underLayers: ['game'] }, freeze: { ...nums(E.freeze), layers: ['game'] } };
+    await c.call('campop.set', { on: true, alwaysVisible: false, layers: ['cam'], motion: { fromScale: m.fromScale, steps: m.steps, inMs: m.inMs, outMs: m.outMs, anchor: 'centre' }, fx: fxp });
+    await sleep(r.settleMs);
+    const rung = { id: 'r', canvas: canvas.toUpperCase(), codec: 'h264', encoder: 'nvenc', rc: 'cbr', w: r.rung[canvas].w, h: r.rung[canvas].h, fps: r.fps, bitrate: 2500, gopSec: 1 };
+    await c.call('outputs.configure', { rungs: [rung], audio: { bitrate: 128, sampleRate: 48000 }, sinks: [{ id: 'rec', rung: 'r', platform: 'local', proto: 'file', priority: 1, target: { transport: 'file', name: `fx-campop-${fx}-${canvas}.mkv` } }] });
+    await c.call('record.start', {});
+    await waitFor(async () => (await c.call('outputs.status')).sinks[0].state === 'live', 5000, 'recording live');
+    const t0 = Date.now();
+    await sleep(r.leadMs + 1000);
+    const fired = (Date.now() - t0) / 1000;
+    const res = await c.call('campop.testTrigger', { durationMs, source: base === 'freeze' ? 'campop-freeze-kill' : big ? 'campop-spotlight-kill' : 'test' });
+    if (res?.up !== true || (base === 'spotlight' && res.spotlight !== true) || (base === 'takeover' && res.takeover !== true) || (base === 'freeze' && res.freeze !== true) || res.effect !== (big ? 'grow' : base)) throw new Error(`campop.testTrigger: no ${fx} pop`);
+    const tp = Date.now();
+    if (base === 'rim' || base === 'bounce') { // a choppy voice for the whole pop
+      for (let i = 0; Date.now() - tp < durationMs; i++) { await c.call('campop.testVoice', { level: i % 2 ? E.bounce.floor : E.bounce.ceil }); await sleep(150); }
+      await c.call('campop.testVoice', { level: null });
+    }
+    if (fx !== base) { // into the fade-out (the spotlight's last outMs, the neon's shrink), then a plain trigger lengthens the pop
+      const fade = base === 'spotlight' ? E.spotlight.outMs : m.outMs;
+      await sleep(Math.max(0, durationMs - fade / 2 - (Date.now() - tp)));
+      const x = await c.call('campop.testTrigger', { durationMs, source: 'test' });
+      if (x?.phase !== 'extend') throw new Error(`campop.testTrigger: the ${fx} extend came too late (${x?.phase})`);
+      log(`# host: extended ${Date.now() - tp} ms into the pop`);
+    }
+    await sleep(Math.max(0, (fx !== base ? 2 * durationMs - m.outMs / 2 : durationMs) + r.tailMs - (Date.now() - tp)));
+    const st0 = await c.call('campop.status', {});
+    log(`# host: pop drawn over ${st0.ticks} ticks (${st0.busyTicks} busy)`);
+    await c.call('record.stop', {});
+    const st = await waitFor(async () => { const s = await c.call('outputs.status'); return s.sinks[0].state === 'stopped' && s; }, 8000, 'recording stopped');
+    return { file: st.sinks[0].path, fired, durationMs: fx !== base ? 2 * durationMs : durationMs };
+  } finally {
+    const s = await stopHost(h);
+    log(`# host: stopped (exit ${s.code ?? 'killed'})`);
+  }
+}

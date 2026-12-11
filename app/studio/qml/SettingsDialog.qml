@@ -62,7 +62,7 @@ Dialog {
     // Looks (D517): titles and search words as in data/look-settings/categories.json; the pages not built yet say so plainly
     readonly property var looksPages: ["Transition looks", "Game effect looks", "Camera pop looks", "Chat effect looks", "Overlay and alert looks",
         "Mission and mascot looks", "Scene looks", "Reel looks", "Music", "Imported elements"]
-    readonly property var looksSoon: looksPages.filter(t => t !== "Imported elements" && t !== "Transition looks")
+    readonly property var looksSoon: looksPages.filter(t => ["Imported elements", "Transition looks", "Game effect looks", "Camera pop looks"].indexOf(t) < 0)
     readonly property var looksWords: ({
         "Transition looks": "looks scene transition wipe luma stinger easing length direction shader",
         "Game effect looks": "looks kill slam spark streak words colours volume cooldown esports neon fire",
@@ -712,6 +712,22 @@ Dialog {
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
+                title: "Game effect looks"
+                pageId: ""
+                lead: "How each game effect looks: its colours, length, words and volume, and which look or burst plays. Changes save at once and play from the next effect, also while live."
+                SettingsGameFxLooks { id: gfxLooksPg; box: dlg } // L2 (D517)
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
+                title: "Camera pop looks"
+                pageId: ""
+                lead: "How each camera pop looks: its speed, size and strength, and which pop plays. Changes save at once and the next pop uses them, also while live."
+                SettingsCameraPopLooks { id: popLooksPg; box: dlg } // L2 (D517)
+            }
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
                 title: "Imported elements"
                 pageId: ""
                 lead: "Graphics, clips and music you drop in your elements folder. Ujwalam removes green screens once, offline, and never changes your files. Pick what each one is for."
@@ -1175,6 +1191,8 @@ Dialog {
             scenesPage: scenesPg.probe(), // MV1 (D515): Settings > Scenes
             looksPage: looksPg.probe(), // D517: Settings > Imported elements
             transitionLooks: trLooksPg.probe(), // D517 L1: Settings > Transition looks
+            gameFxLooks: gfxLooksPg.probe(), // D517 L2: Settings > Game effect looks
+            cameraPopLooks: popLooksPg.probe(), // D517 L2: Settings > Camera pop looks
             showPage: showPg.probe(), // D519: Settings > Show, gameplay rotation
             connectionsPage: connPg.active ? connPg.probe() : null,
             size: [width, height]
@@ -1244,6 +1262,8 @@ Dialog {
         if (p[0].startsWith("looks-")) return looksPg.probeAction(a); // D517
         if (p[0] === "settings-trlook-open") { page = "Transition looks"; return true } // the link on Settings > Transitions
         if (p[0].startsWith("settings-trlook-")) return trLooksPg.probeAction(a); // D517 L1
+        if (p[0].startsWith("settings-gfxlook-")) return gfxLooksPg.probeAction(a); // D517 L2
+        if (p[0].startsWith("settings-poplook-")) return popLooksPg.probeAction(a); // D517 L2
         if (p[0].startsWith("stream-")) return streamPg.active && streamPg.probeAction(p);
         if (p[0].startsWith("tr-")) return transPg.active && transPg.probeAction(p);
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);

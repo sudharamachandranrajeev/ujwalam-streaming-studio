@@ -32,6 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, mulberry32 } from './guards.mjs';
 import { KILL_SOUNDS_PATH, listKillSounds } from './kill-sounds.mjs';
+import { createEffectLooks } from '../looks/effects.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const DEFAULT_LIVEFX_FILE = path.join(REPO, 'data', 'effects', 'live-fx.json');
@@ -213,7 +214,10 @@ export function replayPath(row, pattern, replayDir) {
  * opts: { bundle (loadLiveFx()), flagOn(id) -> bool, gate(effect) -> { allow, reason }, publish(frame), dataDir?,
  *         replayDir? (absolute: the host's <recordings>/replay), guardMs?(guardName) -> the guard's durationMs,
  *         now?, setTimer?, clearTimer?, seed?, readRows?(dataDir) (test seam), log?,
- *         camera?() -> { h: [[x, y, w, h]], v: [...] } | null (the camera box per canvas, 0..1; the takeover leaves it clear) }
+ *         camera?() -> { h: [[x, y, w, h]], v: [...] } | null (the camera box per canvas, 0..1; the takeover leaves it clear),
+ *         looks?: false | { params(presetId, base), palette(lookId, palette), pickLook(), momentOrder() } (D517 L2, Settings >
+ *           Game effect looks: default createEffectLooks({ dataDir }); read on every cue, so a change plays from the next
+ *           one, also on air; false = the shipped values only) }
  * Returns { onHype(kind), onGame(gameData), onBrake(level), onEvent(busEvent), onVoice(word), onChat(), onLiveState(live),
  *           deliver(guardName) -> bool, owns(guardName), replayFile(token), hype(), stop(), stats() }.
  */
@@ -228,7 +232,14 @@ export function createLiveFx(opts) {
   const on = (id) => { try { return opts.flagOn(id) === true; } catch { return false; } };
   const master = () => on(config.flags.master);
   const fxOn = (k) => master() && on(config.effects[k].flag);
-  const params = (k) => presets.get(config.effects[k].preset).params;
+  // D517 L2: the user's values (Settings > Game effect looks) over the preset's, held to the schema and flash guard
+  const userLooks = opts.looks === false ? null : opts.looks ?? (typeof opts.dataDir === 'string' ? createEffectLooks({ dataDir: opts.dataDir }) : null);
+  userLooks?.warm?.(); // the page's model is read now, not on the first live cue
+  const params = (k) => {
+    const base = presets.get(config.effects[k].preset).params;
+    if (!userLooks) return base;
+    try { return userLooks.params(config.effects[k].preset, base) ?? base; } catch { return base; }
+  };
   const guardNames = new Map(LIVEFX_KEYS.map((k) => [config.effects[k].guard, k]));
   const pending = new Map();      // guard name -> frame waiting for the guards to release it
   const replays = new Map();      // token -> { file (real path), at } (newest config.replayFile.keep, each tokenMs)
@@ -451,20 +462,38 @@ export function createLiveFx(opts) {
   // ---- looks ----
   const lookPools = new Map(); // switched-on set -> pool (its no-repeat history stays while the set does not change)
   function pickLook() {
+    // D517 L2: the page's choice ("Always this one" or "Random from the ticked", looks and colour sets) wins; none: the switches
+    let chosen = null;
+    try { chosen = userLooks?.pickLook() ?? null; } catch { chosen = null; }
+    if (chosen) return { id: chosen.id, params: { palette: chosen.palette } };
     const enabled = looks.items.filter((i) => on(config.looks.flags[i.id]));
     const items = enabled.length ? enabled : [looks.items[0]];
     const key = items.map((i) => i.id).join(',');
     if (!lookPools.has(key)) lookPools.set(key, createPool({ items, noRepeatLast: looks.noRepeatLastN, rng }));
     return presets.get(lookPools.get(key).pick());
   }
+  // a built-in look with the user's colour changes; a colour set carries its own palette
+  const lookOut = (l) => {
+    let palette = { ...l.params.palette };
+    if (userLooks && /^lfx-look-/.test(l.id)) { try { palette = { ...(userLooks.palette(l.id, palette) ?? palette) }; } catch { /* the shipped colours */ } }
+    return { id: l.id.replace(/^lfx-look-/, ''), palette };
+  };
+  let lookSig = '';
+  // a changed look choice on the page applies from the next cue, also mid-stream
+  function lookChoiceChanged() {
+    let sig = '';
+    try { sig = userLooks?.lookKey?.() ?? ''; } catch { sig = ''; }
+    if (sig !== lookSig) { lookSig = sig; streamLook = null; lastLook = null; }
+  }
   function look() {
+    lookChoiceChanged();
     let l;
     if (on(config.flags.perMoment)) l = pickLook();
     else l = streamLook ??= pickLook();
     lastLook = l;
-    return { id: l.id.replace(/^lfx-look-/, ''), palette: { ...l.params.palette } };
+    return lookOut(l);
   }
-  const currentLook = () => { const l = lastLook ?? streamLook ?? (streamLook = pickLook()); return { id: l.id.replace(/^lfx-look-/, ''), palette: { ...l.params.palette } }; };
+  const currentLook = () => { lookChoiceChanged(); return lookOut(lastLook ?? streamLook ?? (streamLook = pickLook())); };
 
   // ---- one effect through the guards ----
   function cue(key, extra, lk) {
@@ -531,8 +560,13 @@ export function createLiveFx(opts) {
   }
   function playBurst(lk) {
     // one burst from the moment pool; the other one when the guards refuse it (busy region), never both at once
-    const order = [momentPool.pick()];
-    for (const it of moment.items) if (!order.includes(it.id)) order.push(it.id);
+    // D517 L2: the page's choice of burst ("Always this one": only it; random: the ticked ones) when there is one
+    let order = null;
+    try { order = userLooks?.momentOrder() ?? null; } catch { order = null; }
+    if (!order) {
+      order = [momentPool.pick()];
+      for (const it of moment.items) if (!order.includes(it.id)) order.push(it.id);
+    }
     for (const pid of order) {
       const key = config.effects.fountain.preset === pid ? 'fountain' : 'arcs';
       if (!fxOn(key)) continue;
