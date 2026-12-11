@@ -22,7 +22,7 @@
 // written by strangers and could talk a tool-using AI into reading files (security review 2026-12-11).
 //
 // Only a real .exe is started: a .cmd or .bat shim would need a shell, so it is listed as found but not usable.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,11 +32,11 @@ export const PROVIDERS = Object.freeze([
   Object.freeze({ id: 'claude', name: 'Claude (Claude Code)', exe: 'claude', restricted: true, images: false, promptVia: 'stdin',
     sees: 'Your question and the parts you tick, as text. No picture: Claude Code gets no file access here.' }),
   Object.freeze({ id: 'codex', name: 'OpenAI (Codex)', exe: 'codex', restricted: false, images: true, promptVia: 'stdin',
-    sees: 'Your question, the parts you tick and the studio picture if ticked. Runs read-only, but it can still read files on this PC, so it never gets chat text or logs.' }),
+    sees: 'Your question and settings and state as numbers only. Runs read-only, but it can still read files on this PC, so it never gets text, chat, logs or the picture.' }),
   Object.freeze({ id: 'agy', name: 'Google (agy)', exe: 'agy', restricted: false, images: false, promptVia: 'arg',
-    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off, so it never gets chat text or logs.' }),
+    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off, so it gets settings and state as numbers only, never text, chat or logs.' }),
   Object.freeze({ id: 'gemini', name: 'Google (Gemini CLI)', exe: 'gemini', restricted: false, images: false, promptVia: 'stdin',
-    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off, so it never gets chat text or logs.' }),
+    sees: 'Your question and the parts you tick, as text. Not fully tested: its tools may not all be off, so it gets settings and state as numbers only, never text, chat or logs.' }),
 ]);
 
 /** True when this provider may see untrusted text (chat, logs): its tools are proven off, or it is the local model. */
@@ -91,12 +91,16 @@ export function detectProviders(opts = {}) {
 /** The default pick: the first installed provider whose tools are all off (Claude first). */
 export function defaultProvider(list) { return list.find((p) => p.installed && p.restricted === true)?.id ?? null; }
 
-function killTree(child) {
+/** Kill the tool and every process it started. Windows: taskkill /T first (while the parent still exists, so the tree
+ *  is found), then child.kill() when taskkill ends or fails. Never blocks the server (async spawn). */
+export function killTree(child, { spawnImpl = spawn } = {}) {
   if (!child || child.exitCode !== null) return;
-  try { child.kill(); } catch { /* gone */ }
-  if (process.platform === 'win32' && child.pid) {
-    try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 10000 }); } catch { /* gone */ }
-  }
+  const plain = () => { try { if (child.exitCode === null) child.kill(); } catch { /* gone */ } };
+  if (process.platform !== 'win32' || !child.pid) { plain(); return; }
+  let tk;
+  try { tk = spawnImpl('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch { plain(); return; }
+  tk.on('error', plain);
+  tk.on('exit', plain);
 }
 
 /**

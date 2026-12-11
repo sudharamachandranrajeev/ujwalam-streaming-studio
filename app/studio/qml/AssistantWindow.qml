@@ -24,7 +24,8 @@ Dialog {
 
     property var info: null                  // GET ui/api/assistant
     property string provider: ""
-    property string sendText: ""             // the exact text the preview returned; Send sends this question
+    property string sendText: ""             // the exact text the preview returned
+    property string previewId: ""            // Send sends the text kept under this id on the server, byte for byte
     property string picture: "none"
     property string note: ""
     property var job: null
@@ -60,13 +61,13 @@ Dialog {
         });
         return true;
     }
-    onClosed: gen++
+    onClosed: { gen++; previewId = ""; Api.post("ui/api/assistant/close", {}, () => {}) } // drops kept previews and any picture
 
     function body() {
         return { question: question.text, provider: provider, chat: chatText.text,
                  include: { settings: tSettings.checked, state: tState.checked, logs: tLogs.checked, chat: tChat.checked, screenshot: tShot.checked } };
     }
-    function resetCheck() { sendText = ""; picture = "none" }
+    function resetCheck() { sendText = ""; previewId = ""; picture = "none" }
     // Check what is sent: grab the picture first when ticked (saved in the user's data folder; the server deletes it).
     function check() {
         if (checking || question.text.trim() === "") { if (question.text.trim() === "") note = "Type a question first."; return false }
@@ -76,7 +77,7 @@ Dialog {
             checking = false;
             if (g !== gen) return;
             if (!ok) { note = (r && r.text) || ("Could not check: " + err); return; }
-            sendText = r.text; picture = r.picture;
+            sendText = r.text; previewId = r.previewId; picture = r.picture;
         });
         if (tShot.checked && shotTarget && info && info.shotFile) {
             const grabbed = shotTarget.grabToImage((res) => { res.saveToFile(info.shotFile); go() });
@@ -85,13 +86,13 @@ Dialog {
         return true;
     }
     function send() {
-        if (sendText === "" || running) return false;
+        if (sendText === "" || previewId === "" || running) return false;
         const g = gen;
         applied = "";
-        Api.post("ui/api/assistant/ask", body(), (ok, r, err) => {
+        Api.post("ui/api/assistant/ask", { previewId: previewId }, (ok, r, err) => {
             if (g !== gen) return;
             if (!ok) { note = (r && r.text) || ("Could not ask: " + err); return; }
-            job = r.job; sendText = ""; poll.start();
+            job = r.job; sendText = ""; previewId = ""; poll.start();
         });
         return true;
     }
@@ -194,7 +195,7 @@ Dialog {
             UCheckbox { id: tSettings; objectName: "assistantTickSettings"; text: "My settings (keys, tokens and names removed)"; onCheckedChanged: dlg.resetCheck() }
             UCheckbox { id: tState; objectName: "assistantTickState"; text: "What the studio is doing now (numbers only)"; onCheckedChanged: dlg.resetCheck() }
             UCheckbox { id: tLogs; objectName: "assistantTickLogs"; text: "The newest log lines (names and ids removed)"; onCheckedChanged: dlg.resetCheck() }
-            UCheckbox { id: tChat; objectName: "assistantTickChat"; text: "Chat text I paste below (marked as untrusted)"; onCheckedChanged: dlg.resetCheck() }
+            UCheckbox { id: tChat; objectName: "assistantTickChat"; text: "Chat text I paste below (goes to the AI you picked, marked as untrusted, names removed)"; onCheckedChanged: dlg.resetCheck() }
             TextArea {
                 id: chatText
                 objectName: "assistantChat"
