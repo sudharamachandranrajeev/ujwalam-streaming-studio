@@ -758,6 +758,35 @@
     $('fb-sev').value = (m.note && m.note.severity) || 'medium';
     $('fb-form').hidden = false;
   }
+  // ---- Go live list (D520): one row per platform with the shared switch (POST outputs/toggle); greyed with its reason
+  // when it has no connection. No per-platform details here (the studio window has them).
+  function renderGoLive(rows) {
+    var ul = $('golive-list');
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    rows.forEach(function (r) {
+      var li = document.createElement('li');
+      var label = document.createElement('label');
+      var box = document.createElement('input');
+      box.type = 'checkbox'; box.checked = r.on === true; box.id = 'golive-on-' + r.id;
+      box.disabled = !(r.connect && r.connect.ok === true) && r.on !== true;
+      box.addEventListener('change', function () {
+        box.disabled = true;
+        Api.toggleOutput(r.id, box.checked).then(loadGoLive).catch(function (x) { setText($('golive-text'), 'Not saved: ' + (x.detail || x.message || 'error')); loadGoLive(); });
+      });
+      label.appendChild(box);
+      label.appendChild(document.createTextNode(' Go live here: ' + r.name));
+      li.appendChild(label);
+      if (r.connect && r.connect.ok !== true) { var why = document.createElement('div'); why.className = 'muted'; why.textContent = r.connect.reason; li.appendChild(why); }
+      ul.appendChild(li);
+    });
+    $('golive-go').disabled = !rows.some(function (r) { return r.on === true; });
+  }
+  function loadGoLive() {
+    return Api.platforms().then(function (b) { renderGoLive(b.rows || []); })
+      .catch(function () { renderGoLive([]); $('golive-go').disabled = false; setText($('golive-text'), 'The platform list could not be read. Go live starts the platforms switched on in the studio.'); });
+  }
+  function openGoLive() { $('golive').hidden = false; setText($('golive-text'), 'Switch on where this stream goes. The studio uses the same switches.'); loadGoLive(); }
+
   function openFeedback() {
     $('feedback').hidden = false; fb.sel = null; $('fb-form').hidden = true;
     guard(Api.feedback().then(function (r) { fb.moments = r.moments || []; renderFeedback(); }));
@@ -932,7 +961,10 @@
     $('btn-feedback').addEventListener('click', openFeedback);
     $('feedback-close').addEventListener('click', function () { $('feedback').hidden = true; });
     $('fb-form').addEventListener('submit', saveFeedback);
-    $('btn-stream').addEventListener('click', function () { hostAction(state.status && state.status.host.live ? 'stream.stop' : 'stream.start'); });
+    // D520: Start opens the Go live list first; Stop stays one click.
+    $('btn-stream').addEventListener('click', function () { if (state.status && state.status.host.live) hostAction('stream.stop'); else openGoLive(); });
+    $('golive-cancel').addEventListener('click', function () { $('golive').hidden = true; });
+    $('golive-go').addEventListener('click', function () { $('golive').hidden = true; hostAction('stream.start'); });
     $('btn-end-all').addEventListener('click', function () { guard(Api.endAll().then(showResult)); });
     $('btn-ready').addEventListener('click', function () { loadReady(); });
     $('btn-record').addEventListener('click', function () { hostAction(state.status && state.status.host.recording ? 'record.stop' : 'record.start'); });
