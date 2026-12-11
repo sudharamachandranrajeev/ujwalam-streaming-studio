@@ -184,6 +184,17 @@ class OwnKillTests(unittest.TestCase):
                 return
             self.assertNotEqual(res["status"], bd.FEW_KILLS, res["reason"])
 
+    def test_a_retake_of_a_plan_from_before_own_kills_gets_the_kill_check(self):
+        """Review 2026-12-11: a plan saved before fix C (no ownKills, maybe built on false medals) is never
+        re-published from fewer than minKills verified own kills."""
+        old = {k: v for k, v in self.pl.items() if k != "ownKills"}
+        with tempfile.TemporaryDirectory() as td:
+            doc = own_doc([{"start": 0.0, "mode": "mp", "ownKillTimes": [10.0, 30.0]}])
+            res = bd.make(os.path.join(td, "none.mkv"), doc, os.path.join(td, "B1"), td, "ffmpeg-not-run", [], [],
+                          live=lambda: False, lock_dir=td, retake={"plan": old, "op": "slower-intro", "music": None})
+            self.assertEqual(res["status"], bd.FEW_KILLS)
+            self.assertFalse(os.path.exists(os.path.join(td, "B1")), "nothing written")
+
     def test_without_own_kills_the_plan_is_as_before(self):
         pl = bd.plan(moments_doc(), smap(), max_sec=60)
         self.assertNotIn("ownKills", pl)

@@ -1340,8 +1340,11 @@ def make(recording, moments_doc, wd, data_dir, ffmpeg, encoder_args, audio_args,
 
     if on():
         return res
-    # fix C: a retake re-makes a saved plan (already made from enough kills), so it never waits on the kill count
-    few = None if retake else few_kills(moments_doc, cfg)
+    # fix C: a retake of a plan made from verified own kills (its "ownKills" count, only written once the kill check
+    # passed) never waits on the kill count; a plan saved before fix C (no "ownKills", maybe built on medals) gets the
+    # same check as a new BeatDrop (review 2026-12-11: else an old medal-built reel could be re-published)
+    own_plan = isinstance(retake, dict) and (retake.get("plan") or {}).get("ownKills") is not None
+    few = None if own_plan else few_kills(moments_doc, cfg)
     if few:  # fix C (2026-12-10): no BeatDrop from fewer than ownKills.minKills verified own kills; nothing written
         res.update(status=FEW_KILLS, reason=few)
         return res

@@ -87,14 +87,11 @@ def _events(hits, ranking, cfg, extra_kills=()):
                         "medal": {"t": t, "w": w, "strength": 1.0, "kind": f"detector.{h['detector']}",
                                   "label": h.get("label") or h["detector"]}})
     if extra_kills:
+        from match_gate import unpaired_rises  # noqa: PLC0415 - one pairing rule for montages and own kills
         window = float(getattr(extra_kills, "window", 0.0) or 0.0)
-        free = sorted(e["t"] for e in out if e["kind"] == "kill")
-        for t in sorted(float(x) for x in extra_kills):
-            near = next((k for k in free if abs(k - t) <= window), None)
-            if near is not None:
-                free.remove(near)
-            else:
-                out.append({"t": t, "kind": "kill", "mode": "br", "source": "hud"})
+        lines = [e["t"] for e in out if e["kind"] == "kill"]
+        for t in unpaired_rises(lines, extra_kills, window):
+            out.append({"t": t, "kind": "kill", "mode": "br", "source": "hud"})
     return sorted(out, key=lambda e: e["t"])
 
 

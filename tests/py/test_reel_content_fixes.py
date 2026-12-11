@@ -134,6 +134,9 @@ class HudKillTests(unittest.TestCase):
         self.assertEqual(mg.merge_kill_times([100.0, 200.0], [100.5, 150.0], 6.0), [100.0, 150.0, 200.0])
         self.assertEqual(mg.merge_kill_times([100.0], [100.5, 101.0], 6.0), [100.0, 101.0])
         self.assertEqual(mg.merge_kill_times([], [], 6.0), [])
+        # review 2026-12-11: a rise with no line of its own (100 s) never takes the next kill's line (104 s)
+        self.assertEqual(mg.merge_kill_times([104.0], [100.0, 104.0], 6.0), [100.0, 104.0])
+        self.assertEqual(mg.unpaired_rises([104.0], [100.0, 104.0], 6.0), [100.0])
 
     def test_segment_gives_br_matches_hud_kill_times(self):
         ms = mg.segment(DEAD, {"readings": READINGS}, 300.0, self.cfg)

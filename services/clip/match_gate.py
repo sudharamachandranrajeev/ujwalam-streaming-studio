@@ -881,15 +881,21 @@ def hud_kill_rises(readings, hits, source):
 def merge_kill_times(feed, hud, window):
     """Own kills of a match from the kill feed and the HUD counter: every feed kill, plus each counter rise with no
     feed kill left within `window` seconds of it (one feed line and the rise it causes are one kill). Sorted."""
-    left = sorted(float(t) for t in feed)
-    out = list(left)
-    for t in sorted(float(x) for x in hud):
-        near = next((k for k in left if abs(k - t) <= window), None)
-        if near is not None:
-            left.remove(near)
-        else:
-            out.append(t)
-    return sorted(out)
+    return sorted([float(t) for t in feed] + unpaired_rises(feed, hud, window))
+
+
+def unpaired_rises(lines, rises, window):
+    """The counter rises that no kill-feed line explains: pairs within `window` seconds are taken closest first, each
+    line and each rise used once (review 2026-12-11: taking the first free line in time order let a rise with no line
+    of its own take the next kill's line, moving that kill to the wrong time). Sorted."""
+    ls, rs = [float(t) for t in lines], [float(t) for t in rises]
+    pairs = sorted((abs(a - b), i, j) for i, a in enumerate(ls) for j, b in enumerate(rs) if abs(a - b) <= window)
+    used_l, used_r = set(), set()
+    for _, i, j in pairs:
+        if i not in used_l and j not in used_r:
+            used_l.add(i)
+            used_r.add(j)
+    return sorted(r for j, r in enumerate(rs) if j not in used_r)
 
 
 def game_mode(tops, hits, rounds, end_banner, cfg, header=(), br_ends=()):
