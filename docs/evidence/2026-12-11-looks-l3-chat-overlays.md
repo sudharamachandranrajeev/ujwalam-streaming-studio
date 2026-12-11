@@ -51,7 +51,33 @@ UJWALAM_HEADLESS=1 node --test --test-name-pattern="looks|Settings button" tests
 commit hook quick CI: 9/9 passed (both commits)
 ```
 
+## Review fixes (independent review: 0 HIGH, 1 MED, 6 LOW)
+
+- **MED 1:** the legacy-page redirect now always writes every number of the shared storm item and of the charge:
+  flash, strength, edge, thickness and rest. Each value is held to its calmer-only limit, and any value the address
+  brings is replaced. For example, `flash=1&cooldown=0&flash=0.9` becomes the single shipped flash and the shipped rest.
+- **LOW 2:** the server checks each wanted option against the address itself, not only `lk`. A forged `lk` with
+  `flash=1` is redirected. An address that already matches is served at once, so there is no loop.
+- **LOW 3:** a fixed spotlight style clicked on the control page wins over the stored look choice. This is recorded
+  under D517 in docs/plan/2026-10-29-v1-decisions.md.
+- **LOW 4:** the elements looks cache uses a cheap signature (instances JSON and image names), not object identity.
+  The random-style hash is memoised per element and choice. A test checks that two fresh objects give one build.
+- **LOW 5:** `importImage` already reuses a copy by content hash. A test checks that two clicks leave one file.
+- **LOW 6:** the graphic now sits inside `.box`, so it gets the same entrance and exit motion as the words.
+- **LOW 7:** a test checks that no alert kind ticked gives `types=none`, and that one kind gives only that kind.
+
+```
+node --test tests/looks-chat-overlays.test.mjs tests/chat-spotlight*.test.mjs tests/elements*.test.mjs tests/looks-*.test.mjs
+ℹ pass 146  ℹ fail 0
+node tools/live-check.mjs        -> live-check: off air
+npm run build:studio             -> built out/studio/build/ujwalam-studio.exe
+node --test tests/package-alpha.test.mjs  -> ℹ pass 22  ℹ fail 0
+UJWALAM_HEADLESS=1 node --test --test-name-pattern="looks|Settings button" tests/studio-qml-settings.test.mjs  -> ℹ pass 9  ℹ fail 0
+```
+
 ## UNVERIFIED
+
+- Each picture can still change the box size when it loads: it is capped at 240 px high and 640 px wide, with no fixed size.
 
 - **Legacy pages:** storm, charge and alerts take a change at their next page load, not at the next play. The host has
   no browser-source refresh method, and the legacy pages read their options only once. While live, a change shows only
