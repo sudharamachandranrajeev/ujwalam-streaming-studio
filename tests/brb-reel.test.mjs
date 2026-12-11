@@ -124,6 +124,22 @@ describe('the pick', () => {
       assert.equal(new Set(seen).size, 4, 'every clip plays');
     } finally { r.done(); }
   });
+  test('a clip list change (a new or deleted clip) keeps the no-repeat history', () => {
+    const r = rig();
+    try {
+      const extra = path.join(r.root, '2026-12-10', name('montage', '20261210-210000', 'v'));
+      const ids = [];
+      let cur = r.reel.json('v');
+      for (let i = 0; i < 40; i++) {
+        ids.push(path.basename(r.reel.file(cur.clip.token) ?? 'gone'));
+        if (i % 2) rmSync(extra, { force: true }); else writeFileSync(extra, 'clip');
+        r.adv(CFG.listCacheSec);
+        cur = r.reel.json('v', { after: cur.clip.token });
+      }
+      const n = Math.min(CFG.noRepeatLast, 3);
+      for (let i = n; i < ids.length; i++) assert.ok(!ids.slice(i - n, i).includes(ids[i]), `pick ${i} (${ids[i]}) repeats one of the last ${n} across a list change`);
+    } finally { r.done(); }
+  });
   test('the token serves only its own .mp4 inside the clips folder, and only while the flag is on', () => {
     const r = rig();
     try {
@@ -222,6 +238,69 @@ describe('the page', () => {
     assert.equal(B.jsonUrl('h', '../x'), '/_ujwalam/brb.json?canvas=h');
     assert.equal(B.nextIndex(2, 3), 0);
     assert.equal(B.nextIndex(0, 0), 0);
+  });
+  /** run() on a fake page: timers by hand, fetch answers from a queue. */
+  function page({ obs = true } = {}) {
+    const timers = new Map(); let nextId = 1;
+    const winL = {}; const docL = {};
+    const el = () => ({ style: {}, className: '', textContent: '', setAttribute() {} });
+    const video = { ...el(), calls: [], src: '', play() { this.calls.push('play'); return Promise.resolve(); }, pause() { this.calls.push('pause'); },
+      load() { this.calls.push('load'); }, removeAttribute(k) { if (k === 'src') this.src = ''; }, addEventListener() {} };
+    const els = { stage: el(), clip: video, brb: el(), title: el(), subtitle: el(), ask: el(), sname: el(), shandle: el(), social: el() };
+    const answers = [];
+    const doc = { hidden: false, getElementById: (id) => els[id], addEventListener: (k, f) => { docL[k] = f; } };
+    const win = {
+      ...(obs ? { obsstudio: {} } : {}),
+      fetch: async () => { const j = answers.shift() ?? null; return { ok: true, json: async () => j }; },
+      setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; },
+      clearTimeout: (id) => { timers.delete(id); },
+      setInterval: () => 0,
+      addEventListener: (k, f) => { winL[k] = f; },
+    };
+    const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+    const fire = (ms) => { for (const [id, t] of [...timers]) if (t.ms === ms) { timers.delete(id); t.fn(); } };
+    return { video, answers, timers, flush, fire, win, doc, emit: (k, detail) => winL[k]({ detail }), run: () => B.run({ canvas: 'v' }, doc, win) };
+  }
+  const DOC = { on: true, clip: { token: TOK, src: `/_ujwalam/brb-clip/${TOK}`, shape: 'v' }, text: { title: 'T', subtitle: 'S', ask: 'A' }, socials: [],
+    page: { pollMs: 2000, fadeInMs: 500, fadeOutMs: 300, socialRotateSec: 6, maxClipSec: 120 } };
+  const has = (timers, ms) => [...timers.values()].some((t) => t.ms === ms);
+  test('in OBS the page starts paused and plays only while its scene is on program; the clip limit runs only while it plays', async () => {
+    const p = page();
+    p.answers.push(DOC);
+    p.run();
+    await p.flush();
+    p.fire(300); // the swap after the fade out
+    assert.equal(p.video.src, DOC.clip.src);
+    assert.deepEqual(p.video.calls, [], 'off program: no play');
+    assert.ok(!has(p.timers, 120_000), 'no clip limit while paused');
+    p.emit('obsSourceActiveChanged', { active: true });
+    assert.deepEqual(p.video.calls, ['play']);
+    assert.ok(has(p.timers, 120_000));
+    p.emit('obsSourceActiveChanged', { active: false });
+    assert.deepEqual(p.video.calls, ['play', 'pause']);
+    assert.ok(!has(p.timers, 120_000), 'the limit stops with the pause');
+  });
+  test('the flag going off clears the swap and clip timers and unloads the clip', async () => {
+    const p = page();
+    p.answers.push(DOC);
+    p.run();
+    await p.flush();
+    assert.ok(has(p.timers, 300), 'a swap is waiting');
+    p.answers.push({ on: false });
+    p.fire(2000); // the next poll
+    await p.flush();
+    assert.ok(!has(p.timers, 300) && !has(p.timers, 120_000), 'no swap or clip timer left');
+    const q = page({ obs: false });
+    q.answers.push(DOC);
+    q.run();
+    await q.flush();
+    q.fire(300);
+    assert.deepEqual(q.video.calls, ['play'], 'outside OBS (a plain browser preview) it plays while shown');
+    q.answers.push({ on: false });
+    q.fire(2000);
+    await q.flush();
+    assert.equal(q.video.src, '');
+    assert.ok(!has(q.timers, 120_000));
   });
   test('overlay rules: plain script, no CDN, no innerHTML, muted video, tokens for colours', () => {
     const html = readFileSync(path.join(PAGE_DIR, 'index.html'), 'utf8');

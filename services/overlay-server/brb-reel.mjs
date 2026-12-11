@@ -112,7 +112,7 @@ export function createBrbReel(opts) {
   const rng = mulberry32(Number.isInteger(opts.seed) ? opts.seed : (now() >>> 0));
   const list = opts.list ?? ((folder) => listOwnClips(folder, cfg, now()));
   let cache = { at: -Infinity, folder: null, clips: [] };
-  const canvases = { h: { key: '', pool: null, byId: new Map(), cur: null }, v: { key: '', pool: null, byId: new Map(), cur: null } };
+  const canvases = { h: { key: '', pool: null, history: [], byId: new Map(), cur: null }, v: { key: '', pool: null, history: [], byId: new Map(), cur: null } };
   const tokens = new Map(); // token -> file, the last TOKENS_KEPT handed out
   const flagOn = () => { try { return opts.flagOn?.(BRB_FLAG) === true; } catch { return false; } };
 
@@ -129,7 +129,9 @@ export function createBrbReel(opts) {
     if (key !== st.key) {
       st.key = key;
       st.byId = new Map(items.map((c) => [c.id, c]));
-      st.pool = items.length ? createPool({ items: items.map((c) => ({ id: c.id, weight: cfg.kinds[c.kind] })), noRepeatLast: Math.min(cfg.noRepeatLast, Math.max(0, items.length - 1)), rng }) : null;
+      // the no-repeat history carries over a list change (a new clip or a deleted one must not reset it)
+      if (st.pool) st.history = st.pool.history();
+      st.pool = items.length ? createPool({ items: items.map((c) => ({ id: c.id, weight: cfg.kinds[c.kind] })), noRepeatLast: Math.min(cfg.noRepeatLast, Math.max(0, items.length - 1)), rng, history: st.history }) : null;
       if (st.cur && !st.byId.has(st.cur.id)) st.cur = null;
     }
     if (!st.pool) { st.cur = null; return null; }
