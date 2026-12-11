@@ -5404,3 +5404,15 @@ User decisions in chat, 2026-12-08.
   It never goes live, never posts, never writes on its own.
 - **Order:** after the Looks group (D517) has its first pages, so its Apply uses the same override store.
 - **D515 default (user 2026-12-11):** Move layers between scenes stays ON by default, replacing the canvas transition (neon stinger included).
+
+## D519 Gameplay rotation: 5 gameplay scenes, random and fixed timers, action switches (user 2026-12-11)
+
+- **Request (user):** by default 5 gameplay scenes that switch at random times inside a set range (example 30-120 s:
+  each switch at a random time between 30 and 120 s), plus fixed timers, plus switches on live game action.
+- **Decision (user's answers):** default range 30-120 s, no fixed timer by default (the user adds them). Action
+  switches: kill streak (3+ kills), death, win / MVP, and lots of motion on screen (picture-activity meter: busy play
+  holds the full-game scene, the random timer waits). Each action goes to a set scene for a few seconds, then rotation
+  goes on. On by default, changes apply live, Settings > Show.
+- **Rules:** builds on D511 automatic scenes (same gates: master switch, brake, moments, minimum dwell, a user click
+  pauses, Pause stops); random pick seeded, never the same scene twice in a row; Move stays the canvas transition;
+  the 5 default scenes are added next to the user's own (never modify existing scenes), H and V.
