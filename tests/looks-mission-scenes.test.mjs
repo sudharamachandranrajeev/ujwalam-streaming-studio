@@ -20,6 +20,7 @@ import { loadLooks } from '../services/project/looks.mjs';
 import { createProject } from '../services/project/index.mjs';
 import { ownEffects, sceneLook, setSceneLook } from '../services/project/structure.mjs';
 import { mulberry32 } from '../services/overlay-server/guards.mjs';
+import { createLooksReader } from '../services/looks/effects.mjs';
 
 const dirs = [];
 const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-l4-')); dirs.push(d); return d; };
@@ -177,6 +178,20 @@ describe('the routes', () => {
 });
 
 describe('the looks are read where they run', () => {
+  test('review LOW 6: the reader and the mission pick return the same object while settings.json keeps its mtime and size', () => {
+    const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-l4-reader-'));
+    try {
+      writeLooks(d, { [MISSION_CATEGORY]: { 'choice-tone': { mode: 'random', ticked: ['mission-tone-arcade', 'mission-tone-cinematic'] } } });
+      const read = createLooksReader(d);
+      const a = read();
+      assert.equal(read(), a, 'unchanged file: same object, no re-read');
+      const rt = createRuntime({ dataDir: d, seed: 1 });
+      const l1 = rt.look({ tone: 'realistic', palette: 'olive' });
+      for (let i = 0; i < 20; i++) assert.deepEqual(rt.look({ tone: 'realistic', palette: 'olive' }), l1, 'a random pick is kept while the file is unchanged (memoised on the same looks)');
+      writeLooks(d, { [MISSION_CATEGORY]: { 'choice-tone': { mode: 'fixed', ticked: ['mission-tone-cinematic'] } } });
+      assert.notEqual(read(), a, 'a saved change is read again');
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
   test('the mission: a tone and palette choice shows on the next page read; random keeps a ticked pick; a broken store is as shipped', () => {
     const dataDir = tmp();
     const looks = createRuntime({ dataDir });
