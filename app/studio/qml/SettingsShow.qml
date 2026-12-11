@@ -348,7 +348,8 @@ Column {
         Quiet { text: "Show a scene for a while every so often, then the rotation goes on. For example your camera scene for 20 seconds every 5 minutes." }
         Repeater {
             model: show.rot ? show.rot.timers : []
-            delegate: Row {
+            delegate: Flow {
+                width: parent ? parent.width : 0
                 required property var modelData
                 required property int index
                 spacing: Theme.sp.s
@@ -360,6 +361,7 @@ Column {
                     want: Math.max(0, model.findIndex(x => x.value === modelData.scene))
                     onChose: (v) => show.setTimer(index, "scene", v)
                 }
+                Row { spacing: Theme.sp.s
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "every"; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.body }
                 NumBox {
                     objectName: "rotationTimerEvery:" + index
@@ -369,6 +371,8 @@ Column {
                     want: modelData.everySec
                     onValueModified: show.setTimer(index, "everySec", value)
                 }
+                }
+                Row { spacing: Theme.sp.s
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "for"; color: Theme.c.muted; font.family: Theme.family; font.pixelSize: Theme.ty.body }
                 NumBox {
                     objectName: "rotationTimerFor:" + index
@@ -377,6 +381,7 @@ Column {
                     from: show.rot.timerLimits.forMinSec; to: show.rot.timerLimits.forMaxSec
                     want: modelData.forSec
                     onValueModified: show.setTimer(index, "forSec", value)
+                }
                 }
                 UButton {
                     objectName: "rotationTimerRemove:" + index
@@ -395,16 +400,16 @@ Column {
         }
 
         Text { text: "Switches on game action"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body; font.bold: true }
-        Quiet { text: "When this happens in the game, its scene goes on for the set seconds, then the rotation goes on. A switch never comes sooner than the shortest time allowed between automatic switches, so a short hold can last longer." }
+        Quiet { text: "When this happens in the game, its scene goes on for the set seconds, then the rotation goes on. A game action can switch a few seconds after another switch; the random switches wait longer between scenes. An action that cannot switch at once (paused, brake, a card on screen) is skipped, not shown late." }
         Repeater {
             model: show.rot ? show.rot.actions : []
-            delegate: Row {
+            delegate: Flow {
+                width: parent ? parent.width : 0
                 required property var modelData
                 spacing: Theme.sp.s
                 UCheckbox {
                     objectName: "rotationAction:" + modelData.id
-                    width: 220
-                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(Math.max(220, implicitWidth), parent.width)
                     text: modelData.id === "kill-streak" ? "Kill streak (" + modelData.minCount + " kills in a row)" : modelData.label
                     checked: modelData.on === true
                     enabled: show.loaded
@@ -428,12 +433,12 @@ Column {
                 }
             }
         }
-        Row {
+        Flow {
+            width: parent.width
             spacing: Theme.sp.s
             UCheckbox {
                 objectName: "rotationMotion"
-                width: 220
-                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(Math.max(220, implicitWidth), parent.width)
                 text: "Lots of motion keeps this scene"
                 checked: !!show.rot && show.rot.motion.on === true
                 enabled: show.loaded && !!show.rot
