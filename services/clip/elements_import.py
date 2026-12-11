@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 
 import numpy as np
 from PIL import Image
@@ -80,6 +81,7 @@ IMAGE_FORMATS = ["PNG", "JPEG", "WEBP", "BMP"]
 MAX_BYTES = {"video": 2 << 30, "image": 200 << 20, "audio": 500 << 20}
 MAX_SECONDS = {"video": 600.0, "audio": 1800.0}
 MAX_PIXELS = 40_000_000
+MAX_SIDE = 8192
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # larger pictures raise instead of decoding (a decompression bomb)
 
 
@@ -189,9 +191,31 @@ def pieces(rgba):
 
 def process_image(src, out_dir, stem):
     """[(file name, w, h)] of the alpha PNGs made from one image."""
-    with Image.open(src, formats=IMAGE_FORMATS) as im0:  # pictures only: no other reader is tried
-        has_alpha = im0.mode in ("RGBA", "LA") or "transparency" in im0.info
-        arr = np.array(im0.convert("RGBA"))
+    with warnings.catch_warnings():
+        # Pillow only warns between MAX_IMAGE_PIXELS and twice it: a warning is an error here (decompression bomb)
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        try:
+            im0 = Image.open(src, formats=IMAGE_FORMATS)  # pictures only: no other reader is tried
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise Refused("the picture is too big to import") from None
+        with im0:
+            too_big(im0.size[0], im0.size[1], "picture")  # from the header, before any pixel is decoded
+            arr, has_alpha = _rgba(im0)
+    return _cut(arr, has_alpha, out_dir, stem)
+
+
+def too_big(w, h, what):
+    if not w or not h or w * h > MAX_PIXELS or w > MAX_SIDE or h > MAX_SIDE:
+        raise Refused(f"the {what} is too big to import ({MAX_SIDE} pixels a side, 40 megapixels at most)")
+
+
+def _rgba(im0):
+    has_alpha = im0.mode in ("RGBA", "LA") or "transparency" in im0.info
+    return np.array(im0.convert("RGBA")), has_alpha
+
+
+def _cut(arr, has_alpha, out_dir, stem):
+    """Keys a green sheet and cuts it into graphics (or crops a single one); writes the PNGs."""
     if not has_alpha and on_green(arr[..., :3]):
         arr = key_green(arr[..., :3])
         boxes = pieces(arr)
@@ -248,6 +272,7 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
     info = probe(ffprobe, src, demuxer)
     if not info or not info.get("width"):
         raise Refused("the video could not be read")
+    too_big(info["width"], info["height"], "video")  # before any ffmpeg run decodes a frame
     if info["duration"] is None or info["duration"] > MAX_SECONDS["video"]:
         raise Refused("the video is too long to import (10 minutes at most)")
     with tempfile.TemporaryDirectory() as tmp:

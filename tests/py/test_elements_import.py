@@ -163,6 +163,40 @@ class Import(unittest.TestCase):
             with open(p, "wb") as f:
                 f.write(head)
             self.assertEqual(ei.sniff(p), want, head)
+    def test_oversized_pictures_refused_from_the_header(self):
+        """Security review 2026-12-11: a picture past 8192 px a side or past 40 MP is refused from its header, before any
+        pixel is decoded (Pillow's warning band between 40 and 80 MP counts as refused). Header-only PNGs, no big buffers."""
+        import struct
+        import zlib
+
+        def png_header(path, w, h):
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)  # noqa: E731
+            with open(path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b""))
+
+        png_header(os.path.join(self.drop, "wide.png"), 9000, 10)
+        png_header(os.path.join(self.drop, "bomb.png"), 8000, 6250)  # 50 MP: inside Pillow's warning-only band
+        assert FFMPEG and FFPROBE
+        r = ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        src = ei.read_library(self.out)["sources"]
+        self.assertEqual(r["added"], 0)
+        self.assertIn("too big", src["wide.png"]["note"])
+        self.assertIn("too big", src["bomb.png"]["note"])
+
+    def test_oversized_video_refused_before_ffmpeg(self):
+        """Security review 2026-12-11: a video past 8192 px a side is refused after ffprobe, before ffmpeg decodes it."""
+        self.ff("-f", "lavfi", "-i", "color=c=red:s=8200x16:d=0.2:r=5", "-c:v", "ffv1", os.path.join(self.drop, "wide.mkv"))
+        calls = []
+        real = ei.subprocess.run
+        ei.subprocess.run = lambda *a, **k: calls.append(os.path.basename(a[0][0]).lower()) or real(*a, **k)
+        try:
+            assert FFMPEG and FFPROBE
+            ei.run(self.drop, self.out, FFMPEG, FFPROBE, threads=2)
+        finally:
+            ei.subprocess.run = real
+        self.assertIn("too big", ei.read_library(self.out)["sources"]["wide.mkv"]["note"])
+        self.assertEqual([c for c in calls if c.startswith("ffmpeg")], [], "only ffprobe ran")
 
 if __name__ == "__main__":
     unittest.main()
