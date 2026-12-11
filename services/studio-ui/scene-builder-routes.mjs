@@ -29,15 +29,25 @@
 //                                           template that needs a screen. text: the message of a holding screen.
 //   POST /ui/api/scene-templates/apply {}   the same one-click apply as the builder's (one new H + V scene)
 // Both POSTs are refused while live (live-locked) or without the host (host-unavailable).
+//
+// Scene packs (MV2, D516): several scenes added together by one click (the "Add Move scenes" button).
+//   GET answers packs: [{ id, label, description, plugin, scenes: [{ id, label, sceneName, ... }], present: [{ id, name }] }]
+//   as well (present: the pack's scenes already in the project; then the button adds nothing).
+//   POST /ui/api/scene-templates/pack {pack}  build, plan and add every scene of the pack at once (off air only): NEW
+//       scenes only, the user's own scenes, layers, devices and settings unchanged (one hash check). A pack that is in the
+//       project already is refused (409 pack-present, with the scene names). The host gets the scenes in order (the first
+//       scene's layers before the scenes that show them); a host refusal removes the scenes this click made, and nothing is
+//       saved. { ok, scenes: [{ id, name }], saved, move: { available, on, why }, text } (text: what happened in plain words,
+//       and, when the Move plugin is missing or its switch is off, what to do for the glide; moveView() comes from server.mjs).
 
 import path from 'node:path';
 import { listAssets } from './assets.mjs';
 import { loadProject, saveProject } from '../project/store.mjs';
 import { createSceneInHost } from './scene-layers.mjs';
-import { planScenePackage } from '../project/scene-package.mjs';
+import { packScenes, planScenePack, planScenePackage } from '../project/scene-package.mjs';
 import { readReference as realRead } from '../scene-builder/read.mjs';
 import { buildPackage as realBuild } from '../scene-builder/build.mjs';
-import { buildScenario as realScenario, listTemplates, templatePreview } from '../scene-builder/scenarios.mjs';
+import { buildPack as realPack, buildScenario as realScenario, listPacks, listTemplates, packPreview, templatePreview } from '../scene-builder/scenarios.mjs';
 import { DEFAULT_VISION_MODEL, visionAdapter } from '../scene-builder/vision.mjs';
 import { DEFAULT_AI_URL, localAiUrl } from '../common/local-ai.mjs';
 
@@ -64,7 +74,7 @@ export function planWords(diff) {
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
 /**
- * opts: { flags, host, json, projectSync, assetsDir, tasks, afterEdit(sceneId), read?, build? }
+ * opts: { flags, host, json, projectSync, assetsDir, tasks, afterEdit(sceneId), moveView?(), read?, build? }
  * read(file) and build(read, project) are test seams (default: readReference, buildPackage); templates() and
  * scenario(template, project, { bind, text }) likewise (default: listTemplates, buildScenario).
  */
@@ -74,6 +84,8 @@ export function createSceneBuilderRoutes(opts) {
   const build = opts.build ?? ((r, project) => realBuild(r, project));
   const templates = opts.templates ?? (() => listTemplates());
   const scenario = opts.scenario ?? ((t, project, o) => realScenario(t, project, o));
+  const packs = opts.packs ?? (() => listPacks());
+  const packBuild = opts.packBuild ?? ((pk, project) => realPack(pk, project));
   const on = () => !!flags && flags.isOn(SCENE_BUILDER_FLAG);
   const flagMap = () => Object.fromEntries((flags?.list?.() ?? []).map((f) => [f.id, f.on === true]));
   const projectFile = () => opts.projectSync?.status?.().file;
@@ -225,15 +237,77 @@ export function createSceneBuilderRoutes(opts) {
       return json(res, 422, { error: 'build-failed', detail: String(e?.message ?? 'error').slice(0, 200) });
     } finally { busy = false; }
   }
+  // ---- scene packs (MV2, D516) ----
+  function packList() {
+    let doc = null;
+    try { if (typeof projectFile() === 'string') { opts.projectSync.flush?.(); doc = loadProject(projectFile()).project; } } catch { doc = null; }
+    return packs().map((pk) => ({ ...packPreview(pk), present: doc ? packScenes(doc, pk.id) : [] }));
+  }
+  /** What the click did, in plain words, plus what the glide needs (Move plugin, Settings > Scenes switch). */
+  async function moveWords(names) {
+    let mv = null;
+    try { mv = (await opts.moveView?.()) ?? null; } catch { mv = null; }
+    const move = { available: mv?.available === true, on: mv?.on === true, why: mv?.why ?? (mv ? null : 'no-host') };
+    const lines = [`Added ${names.length} new scenes: ${names.join(', ')}. Your own scenes, layers, devices and settings stay as they are.`];
+    if (!move.available && (move.why === 'missing' || !mv?.reason)) lines.push('For the glide between them, download the Move plugin: Settings > Transitions > Move plugin > Download. It loads the next time the studio starts; until then your scene transition runs.');
+    else if (!move.available) lines.push(`For the glide between them the Move plugin must run. ${mv.reason}`);
+    else if (!move.on) lines.push('For the glide between them, switch on Settings > Scenes > "Move layers between scenes" and click Save.');
+    else lines.push('Switch between them: every layer glides from its old place to its new one.');
+    return { move, text: lines.join(' ') };
+  }
+  async function packRoute(res, body) {
+    if (!isPlain(body) || Object.keys(body).join() !== 'pack' || typeof body.pack !== 'string' || body.pack.length > 40) return json(res, 400, { error: 'bad-params' });
+    let pk;
+    try { pk = packs().find((x) => x.id === body.pack); } catch { return json(res, 500, { error: 'templates-unreadable' }); }
+    if (!pk) return json(res, 409, { error: 'unknown-pack' });
+    if (busy) return json(res, 409, { error: 'busy' });
+    if (!(await offAir(res))) return undefined;
+    busy = true;
+    const made = [];
+    try {
+      opts.projectSync.flush?.();
+      opts.projectSync.reload?.();
+      let doc;
+      try { doc = loadProject(projectFile()).project; } catch { return json(res, 409, { error: 'project-unreadable' }); }
+      const present = packScenes(doc, pk.id);
+      if (present.length) {
+        return json(res, 409, { error: 'pack-present', scenes: present,
+          text: `The ${pk.label} scenes are in this project already (${present.map((s) => s.name).join(', ')}). Nothing was added. To add a fresh set, delete those scenes first.` });
+      }
+      let plan;
+      try { plan = planScenePack(doc, packBuild(pk, doc), { flags: flagMap() }); } catch (e) { return json(res, 409, { error: 'plan-failed', detail: String(e?.message ?? 'error').slice(0, 200) }); }
+      const canvases = plan.project.canvases.map((c) => c.id.toUpperCase());
+      let later = 0;
+      try {
+        for (const a of plan.diff.adds.scenes) { // in order: the first scene's layers exist before the scenes that show them
+          const scene = plan.project.scenes.find((s) => s.id === a.id);
+          later += (await createSceneInHost(host, { project: plan.project, scene, canvases })).later.length;
+          made.push(a.id);
+        }
+      } catch (e) {
+        for (const id of made.reverse()) { try { await host.call('scenes.remove', { scene: id }); } catch { /* the error below is what the user sees */ } }
+        return json(res, 502, { error: 'host-error', detail: String(e?.message ?? e?.code ?? 'error').slice(0, 160) });
+      }
+      let saved = true;
+      try { saveProject(projectFile(), plan.project); } catch { saved = false; }
+      opts.projectSync.reload?.();
+      opts.afterEdit?.(plan.diff.adds.scenes[0].id);
+      const scenes = plan.diff.adds.scenes.map((s) => ({ id: s.id, name: s.name }));
+      const words = await moveWords(scenes.map((s) => s.name));
+      return json(res, 200, { ok: true, pack: pk.id, scenes, ...(later ? { later } : {}), saved, placeholders: plan.diff.placeholders, ...words });
+    } finally { busy = false; }
+  }
+
   async function scenarioHandle(method, route, body, res) {
     if (method === 'GET' && route === TEMPLATES_ROUTE) {
-      try { return json(res, 200, { templates: templates().map(templatePreview) }); } catch { return json(res, 500, { error: 'templates-unreadable' }); }
+      try { return json(res, 200, { templates: templates().map(templatePreview), packs: packList() }); } catch { return json(res, 500, { error: 'templates-unreadable' }); }
     }
     if (method === 'GET' && route === `${TEMPLATES_ROUTE}/targets`) return json(res, 200, await targets());
     if (method !== 'POST') return json(res, 404, { error: 'not-found' });
     if (typeof projectFile() !== 'string') return json(res, 409, { error: 'no-project-file' });
     if (route === `${TEMPLATES_ROUTE}/build`) return scenarioBuild(res, body);
     if (route === `${TEMPLATES_ROUTE}/apply`) return applyRoute(res, body);
+    if (route === `${TEMPLATES_ROUTE}/pack`) return packRoute(res, body);
     return json(res, 404, { error: 'not-found' });
   }
 
