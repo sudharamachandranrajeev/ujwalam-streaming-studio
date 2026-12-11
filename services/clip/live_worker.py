@@ -29,6 +29,10 @@ chain is only marked (marker.add, spotted.jsonl) and the replay is not saved, un
 says a live feature needs the saves ("saves": true: the "Process clips while live" switch, or kill snaps). The clips
 are then cut from the recording after the stream.
 
+D511 BRB: each grab also feeds the picture-still meter (picture_still.py: a 64 x 36 grey thumbnail compared with the
+previous grab, CPU only, no new grab); its state goes to <data>/live/picture-still.state.json (numbers only) for the studio
+UI server's automatic scenes.
+
   live_worker.py --layer <game layer id> [--data-dir DIR] [--game codm] [--once FILE.bmp]
 """
 
@@ -54,6 +58,7 @@ import game_pack  # noqa: E402
 import learning_capture as lcap  # noqa: E402
 import live_events as lev  # noqa: E402
 import match_gate  # noqa: E402
+import picture_still as ps  # noqa: E402
 import reel_length as rl  # noqa: E402
 from live_chain import LiveChain  # noqa: E402
 
@@ -210,6 +215,14 @@ class Worker:
         self.sender = None  # EventSender (main); events then go to self.sent_events (tests, --once)
         self.sent_events = []
         self.defer_saves = False  # D494: streaming + recording + no live feature needs the saves
+        # D511 BRB: picture-still meter on the same grab (picture_still.py; values data/live/picture-still.json). A
+        # missing or broken file only turns the meter off; clipping goes on.
+        try:
+            self.still = ps.StillMeter(ps.load_config(getattr(a, "still_config", None)))
+        except (OSError, ValueError) as e:
+            self.still = None
+            log(f"live-clips: picture-still off ({type(e).__name__}: {str(e)[:120]})")
+        self.still_state = None
 
     def start_capture(self):
         """Evidence and review items of this session into the local learning store (<data>/learning-store/
@@ -258,6 +271,7 @@ class Worker:
         if img is None:
             r = self.host.call("frames.grab", {"layer": self.a.layer})
             img = read_bmp(r["path"])
+        self._still(t, img, at_ms)
         scanner = self._scanner_for(img)
         rows = scanner.scan(t, img)
         self.stats["frames"] += 1
@@ -266,6 +280,23 @@ class Worker:
             self.capture.frame(t, img, rows, scanner.boxes, scanner.mode, scanner.fresh)
         act = self.chain.step(t, rows)
         return self._save(act) if act else None
+
+    def _still(self, t, img, at_ms):
+        """D511 BRB: this grab into the picture-still meter, its state to <data>/live/picture-still.state.json for the studio
+        UI server (numbers only). Never raises: a meter bug must never stop the live clipper."""
+        if getattr(self, "still", None) is None:
+            return None
+        try:
+            self.still_state = self.still.feed(t, ps.thumb(img))
+            ok = ps.write_state(self.a.data_dir, self.still_state, at_ms, getattr(self.a, "layer", None))
+            if ok != getattr(self, "still_write_ok", True):  # one line when writing starts failing, one when it works again
+                self.still_write_ok = ok
+                self.log("live-clips: picture-still state " + ("written again" if ok else
+                         "not written (BRB sees no picture measure until it works)"))
+        except Exception as e:  # noqa: BLE001
+            self.still_state = None
+            self.log(f"live-clips: picture-still skipped a frame ({type(e).__name__})")
+        return self.still_state
 
     def _events(self, t, rows, scanner, at_ms):
         """D494: this frame's hits as overlay events (sender thread; never waits, never stops the clipping)."""

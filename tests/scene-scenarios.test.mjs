@@ -32,7 +32,9 @@ const TEMPLATES = listTemplates();
 const SCENARIOS = ['gameplay', 'lobby', 'screen-share', 'starting-soon', 'brb', 'ending'];
 // D495: the Mission scenes (a page backdrop of the ujwalam-mission overlay; drone and night ops draw over the game)
 const MISSION = ['mission-command', 'mission-uplink', 'mission-drone', 'mission-board', 'mission-nvg', 'mission-radar'];
-const IDS = [...SCENARIOS, ...MISSION];
+// D511 BRB rework: the BRB highlights page (own reels + socials) beside chat
+const EXTRA = ['brb-highlights'];
+const IDS = [...SCENARIOS, ...MISSION, ...EXTRA];
 const WINDOW_LAYERS = JSON.stringify(rd('data/schemas/project.schema.json')).includes('"window"');
 const gate = WINDOW_LAYERS ? false : 'needs the capture branch: project schema without layer types window / screen';
 const EDGE_TOL = 0.03;
@@ -75,7 +77,7 @@ const presetOf = (pkg, canvas) => pkg.presets.find((p) => p.params.canvas === ca
 const layerOf = (pkg, canvas, key) => presetOf(pkg, canvas).params.layers.find((l) => l.key === key);
 
 describe('scenario templates (data)', () => {
-  test('six scenarios and six Mission scenes, each valid against the schema and the loader; ids and order are unique', () => {
+  test('six scenarios, six Mission scenes and BRB highlights, each valid against the schema and the loader; ids and order are unique', () => {
     assert.deepEqual(TEMPLATES.map((t) => t.id).sort(), [...IDS].sort());
     assert.deepEqual(TEMPLATES.map((t) => t.id), IDS);
     assert.equal(new Set(TEMPLATES.map((t) => t.order)).size, TEMPLATES.length);

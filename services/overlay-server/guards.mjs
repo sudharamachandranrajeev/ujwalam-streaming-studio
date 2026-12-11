@@ -62,12 +62,13 @@ export function mulberry32(seed) {
 
 /** Weighted pick that does not repeat any of the last `noRepeatLast` picks while another choice exists.
  *  items: [{ id, weight > 0 }]. rng: () => [0,1). If every item was used recently the oldest-used rule relaxes:
- *  the most recent pick is still excluded when there are at least two items. */
-export function createPool({ items, noRepeatLast = 1, rng }) {
+ *  the most recent pick is still excluded when there are at least two items. history: the picks of an earlier pool over
+ *  the same kind of items (oldest first), so a rebuilt pool keeps the no-repeat rule. */
+export function createPool({ items, noRepeatLast = 1, rng, history: before = [] }) {
   if (!Array.isArray(items) || !items.length) throw new RangeError('pool needs items');
   for (const it of items) if (typeof it.id !== 'string' || !(it.weight > 0) || !Number.isFinite(it.weight)) throw new RangeError('pool item needs id and weight > 0');
   if (!Number.isInteger(noRepeatLast) || noRepeatLast < 0) throw new RangeError('noRepeatLast must be an integer >= 0');
-  const history = [];
+  const history = (Array.isArray(before) ? before : []).filter((id) => typeof id === 'string').slice(-Math.max(noRepeatLast, 1) * 4);
   return {
     history: () => [...history],
     pick() {

@@ -16,7 +16,10 @@
 //   /_fonts/<file>                              the bundled open-licence fonts (data/fonts), when opts.extraMounts names it (D495)
 //   /_ujwalam/livefx-replay/<token>             D493: the saved replay file a live game effect plays, by a random token
 //                                               only (opts.livefxReplay(token) -> path | null); byte ranges for seeking
-//   /_ujwalam/kill-sounds/manifest.json         bundled CC0 kill sounds + optional user overrides (<dataDir>/sounds/kill-sounds/)
+//   /_ujwalam/brb.json?canvas=h|v[&after=<token>]   D511 BRB highlights page state (opts.brbJson(canvas, { after }))
+//   /_ujwalam/brb-clip/<token>                  D511: one of the user's own reels for the BRB page, by a random token only
+//                                               (opts.brbClip(token) -> path | null; .mp4 only); byte ranges for seeking
+//   /_ujwalam/kill-sounds/manifest.json        bundled CC0 kill sounds + optional user overrides (<dataDir>/sounds/kill-sounds/)
 //   /_ujwalam/kill-sounds/<name>                one kill sound (.ogg/.wav/.mp3), preferring user override over bundled pack
 // Only the top-level folders in `allowDirs` are served; nothing else under <root> is reachable.
 //
@@ -63,6 +66,8 @@ export const ELEMENT_IMAGES_PATH = '/_ujwalam/element-images/';
 export const CAMPOP_PATH = '/_ujwalam/campop.json';
 export const MISSION_PATH = '/_ujwalam/mission.json';
 export const LIVEFX_REPLAY_PATH = '/_ujwalam/livefx-replay/';
+export const BRB_PATH = '/_ujwalam/brb.json';
+export const BRB_CLIP_PATH = '/_ujwalam/brb-clip/';
 export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH };
 const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4' });
 
@@ -81,6 +86,7 @@ export function byteRange(header, size) {
 /** opts: { root, allowDirs?: string[], extraMounts?: { '/_ujwalam': absDir }, ownOverlays?: absDir, flagsJson?: () => object, countersJson?: () => object,
  *  elementsJson?: (canvas: string) => object, campopJson?: (canvas: string) => object, missionJson?: (canvas: string) => object, elementImagesDir?: absDir (imported element images, served flat),
  *  livefxReplay?: (token: string) => string | null (D493: the replay file path for a token),
+ *  brbJson?: (canvas: string, { after }) => object, brbClip?: (token: string) => string | null (D511 BRB highlights),
  *  killSounds?: boolean, killSoundsDir?: absDir, killSoundsOverrideDir?: absDir, dataDir?: absDir,
  *  port, csp?: string|false }. root is the folder that holds overlays/, brand/ and kit/. Returns { server, port, listen(), close() }. */
 export function createStaticServer(opts) {
@@ -140,13 +146,17 @@ export function createStaticServer(opts) {
         return stream.pipe(res);
       } catch { return send(res, 404); }
     }
-    // D493 live game effects: a saved replay file, only by a token the live-fx module handed out for it
-    if (decoded.startsWith(LIVEFX_REPLAY_PATH) && typeof opts.livefxReplay === 'function') {
-      const token = decoded.slice(LIVEFX_REPLAY_PATH.length);
+    // D493 live game effects: a saved replay file, only by a token the live-fx module handed out for it. D511 BRB
+    // highlights: one of the user's own reels, only by a token the BRB reel handed out for it (.mp4 only).
+    const tokenRoute = decoded.startsWith(LIVEFX_REPLAY_PATH) && typeof opts.livefxReplay === 'function' ? { prefix: LIVEFX_REPLAY_PATH, fn: opts.livefxReplay, exts: ['.mkv', '.mp4'] }
+      : decoded.startsWith(BRB_CLIP_PATH) && typeof opts.brbClip === 'function' ? { prefix: BRB_CLIP_PATH, fn: opts.brbClip, exts: ['.mp4'] } : null;
+    if (tokenRoute) {
+      const token = decoded.slice(tokenRoute.prefix.length);
       if (!/^[a-f0-9]{16}$/.test(token)) return send(res, 404);
       let real = null;
-      try { real = opts.livefxReplay(token); } catch { real = null; }
-      const type = typeof real === 'string' ? REPLAY_MIME[path.extname(real).toLowerCase()] : null;
+      try { real = tokenRoute.fn(token); } catch { real = null; }
+      const ext = typeof real === 'string' ? path.extname(real).toLowerCase() : '';
+      const type = tokenRoute.exts.includes(ext) ? REPLAY_MIME[ext] : null;
       if (!type) return send(res, 404);
       let st;
       try { st = statSync(real); } catch { return send(res, 404); }
@@ -203,13 +213,14 @@ export function createStaticServer(opts) {
       stream.on('error', () => res.destroy());
       return stream.pipe(res);
     }
-    const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH || decoded === MASCOTS_JSON_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
+    const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH || decoded === MASCOTS_JSON_PATH || decoded === BRB_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
     const canvasQ = query ? (query.get('canvas') ?? '').slice(0, 4) : '';
     const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson
       : decoded === ELEMENTS_PATH && typeof opts.elementsJson === 'function' ? () => opts.elementsJson(canvasQ)
         : decoded === CAMPOP_PATH && typeof opts.campopJson === 'function' ? () => opts.campopJson(canvasQ)
           : decoded === MISSION_PATH && typeof opts.missionJson === 'function' ? () => opts.missionJson(canvasQ, { fx: query.get('fx') === '1' })
-            : decoded === MASCOTS_JSON_PATH && typeof opts.mascotsJson === 'function' ? () => opts.mascotsJson(canvasQ) : null;
+            : decoded === MASCOTS_JSON_PATH && typeof opts.mascotsJson === 'function' ? () => opts.mascotsJson(canvasQ)
+              : decoded === BRB_PATH && typeof opts.brbJson === 'function' ? () => opts.brbJson(canvasQ, { after: (query.get('after') ?? '').slice(0, 16) || null }) : null;
     if (typeof jsonFn === 'function') {
       let body;
       try { body = JSON.stringify(jsonFn()); } catch { body = '{}'; } // a failed read reads as "all off"

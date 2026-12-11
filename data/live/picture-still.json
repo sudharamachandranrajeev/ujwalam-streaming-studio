@@ -1,0 +1,11 @@
+{
+  "$comment": "BRB picture-still meter (D511). A 1 s sample is 'moving' when the 64x36 luma thumbnail differs from the last one by diffMax or more (mean abs diff, 0..255). The picture stops being still when movingMin moving samples fall inside movingWindowSec. A gap over maxGapSec starts over. Values from one real session; see the evidence file.",
+  "status": "unverified",
+  "source": "measured on one recorded session (game layer only), 4557 samples at 1 fps",
+  "checked": "2026-12-11",
+  "evidence": "docs/evidence/2026-12-11-d511-brb-idle.md",
+  "diffMax": 2.0,
+  "movingMin": 3,
+  "movingWindowSec": 10,
+  "maxGapSec": 10
+}

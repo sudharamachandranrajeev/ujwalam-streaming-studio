@@ -1,0 +1,33 @@
+{
+  "$comment": "D511 BRB highlights (user 2026-12-10: 'the BRB scene plays random gameplay highlights (own clips) and asks viewers to follow on socials, not a plain card'). The BRB page (services/overlay-server/pages/ujwalam-brb) plays the user's own finished reels from the clips folder (Settings > Clips folder; names from clip_names.py), one after another, picked with the seeded weighted pool (services/overlay-server/guards.mjs createPool: no repeat of the last noRepeatLast while another clip is free), muted (a browser layer's sound does not reach the stream; the BRB scene's music plays instead), next to a 'follow' ask with the handles from the local profile (data/profile.local.json handles; never committed). Flag brb-highlights (Settings > Show). Every value is data.",
+  "source": "user request 2026-12-10 (D511 BRB rework); kinds, weights and times are agent defaults 2026-12-11, to be tuned on the user's streams",
+  "status": "unverified",
+  "checked": "2026-12-11",
+  "version": "0.1.0",
+  "kinds": {
+    "short": 1,
+    "won-reel": 1,
+    "impact-play": 1,
+    "montage": 1
+  },
+  "kindsNote": "Clip kinds the BRB reel plays, with their pool weight (equal: no kind is preferred until the user says so). long-highlights is left out (a long video is not a BRB highlight).",
+  "maxAgeDays": 60,
+  "maxClips": 200,
+  "noRepeatLast": 5,
+  "listCacheSec": 60,
+  "text": {
+    "title": "Be right back",
+    "subtitle": "Highlights from my streams",
+    "ask": "Follow for more"
+  },
+  "platforms": ["youtube", "twitch", "kick", "instagram", "tiktok", "x", "facebook", "discord"],
+  "platformsNote": "The order the handles are shown in; a platform without a handle in the profile is left out.",
+  "page": {
+    "pollMs": 2000,
+    "fadeInMs": 500,
+    "fadeOutMs": 300,
+    "socialRotateSec": 6,
+    "maxClipSec": 120,
+    "note": "Entrances 500 ms and exits 300 ms (AGENTS.md overlay rule: entrances < 600 ms, exits < 400 ms); opacity fades only, no flashes. A clip that has not ended after maxClipSec is skipped."
+  }
+}

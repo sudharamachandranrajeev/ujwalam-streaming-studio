@@ -11,9 +11,19 @@
 //   SITREP         overlay.stats sitrep.up (D500: a briefing/debrief card or a SITREP line on screen)
 //   stream brake   <dataDir>/live/stream-brake.json (D494, readBrakeState)
 //   mic            campop.voiceLevels (the voice trigger's meter, levels only) every poll.micMs, only when the data sets
-//                  brb.mic.quietLevel (null in the committed data: not read)
-//   hooks          lobby-screen, match-start, picture-still: hook(name) for detectors that do not exist yet; refused
-//                  while the data marks them available false
+//                  brb.mic.quietLevel (null in the committed data: BRB does not fire on the mic yet)
+//   picture        <dataDir>/live/picture-still.state.json (D511 BRB, written by the live clipper's picture-still meter,
+//                  services/clip/picture_still.py: stillMs, numbers only), read every tick while the data marks the
+//                  picture-still hook available and the BRB switch is on; a file older than brb.picture.staleSec is
+//                  "no measure" (the clipper is not scanning)
+//   hooks          lobby-screen, match-start: hook(name) for detectors that do not exist yet; refused while the data
+//                  marks them available false
+// BRB measurement log (D511, brb.measure.log): while live with automatic scenes and the BRB switch on, every poll.micMs
+// one line in <dataDir>/live/brb-measure/<date>.jsonl { at, state, mic: { n, min, p50, p90, max } | null, picture:
+// { stillMs, mad } | null }: the mic meter's levels over time next to the picture measure, so the mic quiet level can be
+// measured on the next stream (numbers only; no audio, no chat, no names). Files older than brb.measure.keepDays go.
+// Mic quiet time counts only across measured polls: the mic not wanted, a missed or empty read, or a gap over two polls
+// starts it over.
 // Switching: the first scene (project order) with the state's role, through opts.activate = the user click path in
 // server.mjs (the scene's own transition is set first). A scene already on air is not activated again.
 // Roles: per scene, the user's pick in Settings > Show, else the guess from the scene template or the name; picks are
@@ -32,7 +42,7 @@
 //   POST /ui/api/auto-scenes/resume   {}   Resume (also ends the pause after a scene click)
 //   POST /ui/api/auto-scenes/settings { pauseMinutes }   minutes a scene click pauses switching
 
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AUTO_HOOKS, AUTO_MOVES, SCENE_ROLES, createAutoMachine, loadAutoScenesConfig, resolveRoles, sceneForRole } from '../event-core/auto-scenes.mjs';
 import { readBrakeState } from './stream-brake.mjs';
@@ -74,6 +84,29 @@ export function newGameEvents(game, seen, { first = false } = {}) {
   return out;
 }
 
+export const PICTURE_STILL_FILE = path.join('live', 'picture-still.state.json'); // the live state, not the data/live config
+
+/** The live clipper's picture-still state (<dataDir>/live/picture-still.state.json) -> { stillMs, mad } while it is at most
+ *  staleMs old, else null. stillMs: a whole number of ms (0 = the picture moves) or null (the meter is starting over). */
+export function readPictureStill(dataDir, nowMs, staleMs) {
+  if (typeof dataDir !== 'string') return null;
+  try {
+    const j = JSON.parse(readFileSync(path.join(dataDir, PICTURE_STILL_FILE), 'utf8'));
+    if (!isPlain(j) || j.v !== 1 || !Number.isFinite(j.atMs) || nowMs - j.atMs > staleMs || j.atMs - nowMs > staleMs) return null;
+    const stillMs = Number.isSafeInteger(j.stillMs) && j.stillMs >= 0 ? j.stillMs : null;
+    return { stillMs, mad: typeof j.mad === 'number' && Number.isFinite(j.mad) ? j.mad : null };
+  } catch { return null; }
+}
+
+/** Mic meter levels -> { n, min, p50, p90, max } (6 decimals), or null for none. */
+export function levelSummary(levels) {
+  const xs = (Array.isArray(levels) ? levels : []).filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b);
+  if (!xs.length) return null;
+  const q = (p) => xs[Math.min(xs.length - 1, Math.floor(p * xs.length))];
+  const r = (v) => Math.round(v * 1e6) / 1e6;
+  return { n: xs.length, min: r(xs[0]), p50: r(q(0.5)), p90: r(q(0.9)), max: r(xs[xs.length - 1]) };
+}
+
 /** opts: { host: { call }, flags?: { isOn }, dataDir?, projectFile: () => string | null, json, activate: async ({ scene })
  *  => result, log?, now?, cfg?, configFile?, setTimer?, clearTimer? } */
 export function createAutoScenes(opts) {
@@ -95,6 +128,7 @@ export function createAutoScenes(opts) {
   let sitrepUp = false;
   let lastMicAt = -Infinity;
   let micQuietSince = null; let micRead = false;
+  let measurePrunedDay = null;
   let endTimer = null; let endAtMs = null; let endRun = null;
   let busy = null; // one sync at a time (a slow host call never stacks ticks)
 
@@ -183,24 +217,56 @@ export function createAutoScenes(opts) {
       if (st) gameFirst = false;
       for (const ev of evs) await apply(machine.game(ev, context(hs)));
     }
-    // mic (BRB), only with a quiet level set in the data and the BRB switch on
+    // BRB: the mic (only with a quiet level set in the data) and the measurement log, both from one meter read every
+    // poll.micMs while the BRB switch is on
+    const brbOn = flagOn(MOVE_FLAGS.brb);
+    const micWanted = acting && typeof cfg.brb.quietLevel === 'number' && brbOn;
+    const logWanted = acting && cfg.brb.measureLog && brbOn;
+    const picture = brbOn && cfg.signals.hooks['picture-still'] ? readPictureStill(opts.dataDir, t, cfg.brb.pictureStaleSec * 1000) : null;
     let micQuietMs = null;
-    if (acting && typeof cfg.brb.quietLevel === 'number' && flagOn(MOVE_FLAGS.brb)) {
-      if (t - lastMicAt >= cfg.poll.micMs) {
-        lastMicAt = t;
-        let lv = null;
-        try { lv = await opts.host.call('campop.voiceLevels', { ms: cfg.poll.micMs }); } catch { lv = null; }
-        const xs = Array.isArray(lv?.levels) ? lv.levels.filter((x) => typeof x === 'number' && Number.isFinite(x)) : [];
-        if (xs.length) {
+    // quiet time only counts across measured polls: not wanted, a missed or empty read, or a gap starts it over
+    if (!micWanted) { micQuietSince = null; micRead = false; }
+    if ((micWanted || logWanted) && t - lastMicAt >= cfg.poll.micMs) {
+      const gap = t - lastMicAt > 2 * cfg.poll.micMs;
+      lastMicAt = t;
+      let lv = null;
+      try { lv = await opts.host.call('campop.voiceLevels', { ms: cfg.poll.micMs }); } catch { lv = null; }
+      const sum = levelSummary(lv?.levels);
+      if (micWanted) {
+        if (gap) micQuietSince = null;
+        if (sum) {
           micRead = true;
-          if (Math.max(...xs) >= cfg.brb.quietLevel) micQuietSince = null; else micQuietSince ??= t;
-        } else micRead = false;
+          if (sum.max >= cfg.brb.quietLevel) micQuietSince = null; else micQuietSince ??= t;
+        } else { micRead = false; micQuietSince = null; }
       }
-      if (micRead) micQuietMs = micQuietSince === null ? 0 : t - micQuietSince;
+      if (logWanted) writeMeasure({ at: new Date(t).toISOString(), state: machine.view().state, mic: sum, picture });
     }
+    if (micWanted && micRead) micQuietMs = micQuietSince === null ? 0 : t - micQuietSince;
     const ctx = context(hs);
-    await apply(machine.activity({ micQuietMs, pictureStill: null }, ctx)); // picture-still: no measure yet (hook)
+    await apply(machine.activity({ micQuietMs, pictureStillMs: picture?.stillMs ?? null }, ctx));
     await apply(machine.tick(ctx));
+  }
+
+  /** One line of the BRB measurement log (numbers only). A failed write is dropped (the next poll writes again). Once a
+   *  day the files older than brb.measure.keepDays are deleted (only <date>.jsonl names in that folder). */
+  function writeMeasure(row) {
+    if (typeof opts.dataDir !== 'string') return;
+    const day = row.at.slice(0, 10);
+    const dir = path.join(opts.dataDir, 'live', 'brb-measure');
+    try {
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(path.join(dir, `${day}.jsonl`), `${JSON.stringify(row)}\n`);
+    } catch { /* dropped */ }
+    if (day !== measurePrunedDay) {
+      measurePrunedDay = day;
+      const oldest = new Date(Date.parse(`${day}T00:00:00Z`) - cfg.brb.measureKeepDays * 86_400_000).toISOString().slice(0, 10);
+      try {
+        for (const f of readdirSync(dir)) {
+          const m = /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(f);
+          if (m && m[1] < oldest) { try { unlinkSync(path.join(dir, f)); } catch { /* next day */ } }
+        }
+      } catch { /* next day */ }
+    }
   }
 
   /** Status tick (hs = host.status). Never throws; one at a time. */

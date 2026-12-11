@@ -5196,6 +5196,35 @@ User decisions in chat, 2026-12-08.
   understood by the user; kept at 5 min (a manual scene click stops auto-switching for 5 min so it never fights
   the user), to be explained in Settings in plain words.
 
+### D511 amendment — BRB rework, part 1 (agent, 2026-12-11)
+- **Picture still:** the live clipper's existing game-layer grab (about 1 per second, `frames.grab`) also feeds a
+  picture-still meter (`services/clip/picture_still.py`: a 64 x 36 grey thumbnail compared with the previous grab, CPU
+  only, no new grab, no GPU work). It writes `<data>/live/picture-still.state.json` (numbers only); the studio UI server
+  reads it on its tick and a file older than `brb.picture.staleSec` counts as no measure. Values in
+  `data/live/picture-still.json`, measured on clean gameplay recordings: `docs/evidence/2026-12-11-d511-brb-idle.md`
+  (status unverified). The meter runs only while live clips run.
+- **BRB rule:** the mic quiet AND the picture still, each for `brb.quietMinutes`. In BRB, a moving mic or picture, a
+  game event, or a lost measure (clipper stopped, mic feed gone) brings the stream back: BRB never holds on a missing
+  measure.
+- **Way out of BRB (review fix 2026-12-11):** leaving an automatic BRB scene is urgent. It does not wait for a camera
+  pop, a SITREP card, a kill chain or the dwell time, and the stream brake and the master and BRB switches do not hold it
+  (BRB must never stay on air after the streamer is back). A refused or failed switch is tried on every tick until BRB
+  is off air. Only the user's Pause or own scene click holds it. Mic quiet time counts only across measured polls.
+- **Mic quiet level:** stays null (BRB does not fire yet). BLOCKED on a live measurement: the recordings hold one mixed
+  audio track, not the mic meter. `brb.measure.log` (on) writes the mic meter levels (n, min, p50, p90, max every 5 s)
+  next to the picture measure to `<data>/live/brb-measure/<date>.jsonl` while live with automatic scenes and the BRB
+  switch on (numbers only, kept 14 days); it goes off once the level is set.
+- **BRB page off air:** inside OBS the page plays only while its scene is on program (`obsSourceActiveChanged`), so an
+  off-air BRB layer decodes no video. UNVERIFIED that the host sends that event on both canvases.
+- **BRB highlights:** new scene template `brb-highlights` (role brb) with the page `ujwalam-brb`: the user's own
+  finished reels from the clips folder, muted, picked by the overlay server with the seeded weighted pool (no repeat of
+  the last 5), beside a follow ask with the handles from the local profile. Flag `brb-highlights`, ON by default (the
+  user asked for it), Settings > Show. Values in `data/live/brb-reel.json` (unverified). Existing scenes are not changed:
+  the user adds the scene from the templates.
+- **Transitions:** automatic scenes never pick a transition (each switch plays the target scene's own), so "move" is
+  never picked today. Any future D511 transition pool must pick through `poolSafeTransitions()`
+  (`POOL_EXCLUDED_TRANSITIONS = ['move']`, tested).
+
 ## D512 — Move plugin bundled in the setup, with 5 demo scenes (user 2026-12-10)
 - **Plan:** `docs/plan/2026-12-06-move-plugin-and-scenes.md` (MV4: bundled in the setup).
 - **Decision (user answer 2026-12-10: "Yes, download and build"):** download Move 3.2.x (GPL-2.0, obsproject.com

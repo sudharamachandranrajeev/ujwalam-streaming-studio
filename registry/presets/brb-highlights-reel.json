@@ -1,0 +1,28 @@
+{
+  "id": "brb-highlights-reel",
+  "version": "0.1.0",
+  "function": "brb-highlights",
+  "functionVersion": "^0.1.0",
+  "name": "BRB highlights reel",
+  "params": {
+    "canvas": "h"
+  },
+  "themeOverrides": {},
+  "family": "brb",
+  "tags": {
+    "motion": "none",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "parity": "none",
+  "status": "in-progress",
+  "similar": [
+    "mission-scene-uplink"
+  ]
+}

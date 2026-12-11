@@ -1,0 +1,49 @@
+{
+  "id": "brb-highlights",
+  "version": "0.1.0",
+  "category": "scenes-packages",
+  "family": "brb",
+  "name": "BRB highlights",
+  "description": "D511 BRB rework (user 2026-12-10): a full-box page (pages/ujwalam-brb) that plays the user's own finished reels from the clips folder one after another, muted, picked by the overlay server with the seeded weighted pool and no repeat of the last few (data/live/brb-reel.json), beside a follow ask with the handles from the local profile. Added as the scene template brb-highlights; existing scenes are never changed. Flag brb-highlights.",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "canvas"
+      ],
+      "properties": {
+        "canvas": {
+          "enum": [
+            "h",
+            "v"
+          ]
+        }
+      }
+    },
+    "defaults": {
+      "canvas": "h"
+    },
+    "safeRanges": {}
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "themeTokens": [
+    "--ink",
+    "--dust",
+    "--flare",
+    "--ember",
+    "--glass",
+    "--text-outline",
+    "--font-display"
+  ],
+  "durationMs": 0,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 0,
+  "status": "in-progress",
+  "format": "html",
+  "planSection": "D511"
+}
