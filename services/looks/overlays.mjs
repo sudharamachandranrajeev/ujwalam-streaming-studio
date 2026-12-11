@@ -118,9 +118,16 @@ function paramsOf(values, keys) {
   return out;
 }
 /** Which of the ticked styles an element gets (a random choice): spread by the element's id, the same on every poll. */
+const picks = new Map(); // `${id}|${ticked}` -> pick: one hash per element and choice, not one per poll
 export function spreadPick(instId, ticked) {
-  const h = createHash('sha256').update(`${instId}|${ticked.join(',')}`).digest();
-  return ticked[h.readUInt32BE(0) % ticked.length];
+  const k = `${instId}|${ticked.join(',')}`;
+  let v = picks.get(k);
+  if (v === undefined) {
+    v = ticked[createHash('sha256').update(k).digest().readUInt32BE(0) % ticked.length];
+    if (picks.size > 2000) picks.clear();
+    picks.set(k, v);
+  }
+  return v;
 }
 
 /** The catalogue and instances the elements page draws, with the user's looks: each preset's params get the user's
@@ -198,7 +205,7 @@ export function createOverlayLooks(opts = {}) {
   const m = () => (model ??= loadOverlayLooks());
   const chat = createChatLooks({ readLooks: read, ...(opts.chatModel ? { model: opts.chatModel } : {}) });
   const guards = loadGuards();
-  let applied = { looks: null, catalogue: null, instances: null, images: null, out: null };
+  let applied = { looks: null, catalogue: null, sig: null, out: null };
   return {
     warm() { try { m(); chat.warm(); } catch { /* answered as shipped */ } },
     legacyQuery(folder) {
@@ -212,9 +219,11 @@ export function createOverlayLooks(opts = {}) {
       try {
         const looks = read();
         const a = applied;
-        if (a.looks === looks && a.catalogue === catalogue && a.instances === instances && a.images === images && a.out) return a.out;
+        // a cheap signature, not object identity: the element source may hand a fresh object on every poll
+        const sig = `${JSON.stringify(instances)}|${images ? [...images].join(',') : ''}`;
+        if (a.looks === looks && a.catalogue === catalogue && a.sig === sig && a.out) return a.out;
         const out = applyOverlayLooks({ catalogue, instances, looks, model: m(), guards, images });
-        applied = { looks, catalogue, instances, images, out };
+        applied = { looks, catalogue, sig, out };
         return out;
       } catch { return { catalogue, instances, graphics: {} }; }
     },

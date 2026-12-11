@@ -40,8 +40,8 @@
   }
 
   /* D517 L3: an imported graphic for the element type; the live words go under it or beside it */
-  .el.has-graphic { display: flex; align-items: center; gap: var(--el-gap, 24px); }
-  .el.graphic-under { flex-direction: column; }
+  .el.has-graphic .box { display: inline-flex; align-items: center; gap: var(--el-gap, 24px); }
+  .el.graphic-under .box { flex-direction: column; }
   .el.has-graphic .graphic { display: block; max-height: 240px; max-width: 640px; }
 
   /* entrance / exit: opacity plus a short move inside the box (the element's own transform keeps its spot) */

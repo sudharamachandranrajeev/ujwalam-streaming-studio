@@ -317,17 +317,19 @@
     var node = doc.createElement('div');
     node.setAttribute('data-id', el.id);
     applyStyle(node, el);
+    var gimg = null;
     if (el.graphic) {
       node.classList.add('has-graphic', 'graphic-' + el.graphicPlace);
-      var gimg = doc.createElement('img');
+      gimg = doc.createElement('img');
       gimg.className = 'graphic';
       gimg.setAttribute('alt', '');
       gimg.setAttribute('src', el.graphic);
-      node.appendChild(gimg);
     }
     var box = doc.createElement('div');
     box.className = 'box';
     node.appendChild(box);
+    // the graphic sits inside the box: the same entrance and exit motion as the words, no shift when it appears
+    if (gimg) box.appendChild(gimg);
     if (el.kind === 'text-label') {
       if (el.platform) node.classList.add('pf-' + el.platform);
       var t = doc.createElement('span');
