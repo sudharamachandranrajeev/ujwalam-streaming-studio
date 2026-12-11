@@ -336,7 +336,19 @@ export function ownEffects(l, looks = loadLooks()) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const anyLook = [REALISM_EFFECTS, ...looks.map((x) => x.effects)].flat();
   const userLut = (e) => e.type === 'lut' && e.file?.base === USER_BASE && /^user-[^/\\]*\.cube$/.test(e.file?.rel ?? '');
-  return (l.effects ?? []).filter((e) => !userLut(e) && !anyLook.some((x) => same(x, e)));
+  // D517 L4: a look's strengths can be changed (Settings > Scene looks), so a layer graded before the change carries the
+  // look's effects with other amounts. On a layer that carries a look's LUT (any amount), that look's other effects count
+  // as the look's whatever their amount.
+  const onLayer = (l.effects ?? []).filter((e) => e?.type === 'lut');
+  const loose = looks.filter((lk) => onLayer.some((e) => sameButAmount(e, lk.effects[0]))).flatMap((lk) => lk.effects);
+  return (l.effects ?? []).filter((e) => !userLut(e) && !anyLook.some((x) => same(x, e)) && !loose.some((x) => sameButAmount(x, e)));
+}
+/** Two effects alike except for their amount (D517 L4). */
+function sameButAmount(a, b) {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const { amount: _a, ...ra } = a;
+  const { amount: _b, ...rb } = b;
+  return JSON.stringify(ra) === JSON.stringify(rb);
 }
 
 /** The game layers of a scene (the capture layer of the game device and every duplicate of it). */
@@ -354,10 +366,10 @@ export function gameLayers(doc, s) {
 export function sceneLook(doc, sceneId, looks = loadLooks()) {
   const s = doc.scenes.find((x) => x.id === sceneId);
   if (!s) return null;
-  const lut = (lk) => JSON.stringify(lk.effects[0]);
   for (const l of gameLayers(doc, s)) {
     for (const e of l.effects ?? []) {
-      const hit = looks.find((lk) => lut(lk) === JSON.stringify(e));
+      // D517 L4: the LUT at any strength (the user may have changed the look's strength since)
+      const hit = looks.find((lk) => e?.type === 'lut' && sameButAmount(lk.effects[0], e));
       if (hit) return hit.id;
     }
   }

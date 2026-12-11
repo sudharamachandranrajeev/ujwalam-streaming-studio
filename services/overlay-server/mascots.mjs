@@ -264,7 +264,7 @@ function loadDefaultBlocklist() {
 }
 
 /**
- * opts: { packs?, packsFile?, dataDir?, flags?, guards?, speak?, now?, seed?, blocklist?,
+ * opts: { packs?, packsFile?, dataDir?, flags?, guards?, speak?, now?, seed?, blocklist?, looks? (D517 L4 createMissionLooks),
  *         greetCooldownMs?, minGameGapMs?, minMultiGapMs?, bubbleMs?, setTimer?, clearTimer?, log? }
  */
 export function createMascotDirector(opts = {}) {
@@ -313,7 +313,21 @@ export function createMascotDirector(opts = {}) {
     activeHold = null;
   }
 
+  // D517 L4 (Settings > Mission and mascot looks): the user's mascot choice, read on each use. Always this one: that pack
+  // and no rotation; random from the ticked: the rotation keeps to the ticked packs. A failing read: as before.
+  const looksChoice = () => { if (!opts.looks) return null; try { const c = opts.looks.mascotChoice(); return c && Array.isArray(c.ticked) ? { mode: c.mode, ticked: c.ticked.filter((id) => byId.has(id)) } : null; } catch { return null; } };
+  function applyChoice() {
+    const c = looksChoice();
+    if (!c || !c.ticked.length || c.ticked.includes(activeId) && c.mode !== 'fixed') return;
+    const next = c.mode === 'fixed' ? c.ticked[0] : c.ticked[Math.floor(rng() * c.ticked.length)];
+    if (next === activeId) return;
+    activeId = next;
+    bubble = null; // never let the new mascot wear the previous mascot's line
+    releaseHold();
+  }
+
   function syncPrefs() {
+    applyChoice();
     if (!opts.dataDir) return;
     const st = prefsStamp(opts.dataDir);
     if (st === lastStamp) return;
@@ -323,6 +337,7 @@ export function createMascotDirector(opts = {}) {
     if (p.activeId && byId.has(p.activeId)) activeId = p.activeId;
     if (p.rotationMode) rotationMode = p.rotationMode;
     if (p.intervalMs) intervalMs = p.intervalMs;
+    applyChoice(); // the look choice wins over a pack the prefs name
   }
 
   function flushPendingRotate(t = now()) {
@@ -389,11 +404,15 @@ export function createMascotDirector(opts = {}) {
 
   function rotate(reason = 'manual') {
     if (doc.packs.length < 2) return activeId;
+    const c = looksChoice();
+    if (c && c.mode === 'fixed' && c.ticked.length) { pendingRotateAt = null; return activeId; } // D517 L4: always this one
+    const allowed = c && c.ticked.length ? c.ticked : null;
     let nextId = packPool.pick();
-    if (nextId === activeId) nextId = packPool.pick();
-    if (nextId === activeId) {
-      const alt = doc.packs.find((p) => p.id !== activeId);
-      if (alt) nextId = alt.id;
+    if (nextId === activeId || (allowed && !allowed.includes(nextId))) nextId = packPool.pick();
+    if (nextId === activeId || (allowed && !allowed.includes(nextId))) {
+      const alt = (allowed ?? doc.packs.map((p) => p.id)).find((id) => id !== activeId);
+      if (!alt) { pendingRotateAt = null; return activeId; }
+      nextId = alt;
     }
     activeId = nextId;
     lastRotateAt = now();
@@ -566,7 +585,14 @@ export function createMascotDirector(opts = {}) {
     if (rotationMode === 'timer' && t - lastRotateAt >= intervalMs) rotate('timer');
     const activeBubble = bubble && t < bubble.untilMs ? bubble : null;
     const pack = byId.get(activeId);
-    const loops = scanMascotLoops(opts.dataDir, pack);
+    // D517 L4: an imported loop the user picked for this pack stands in for all four states; colours from the looks
+    let own = null, pal = null;
+    try { own = opts.looks?.mascotLoop(pack.id) ?? null; } catch { own = null; }
+    try { pal = opts.looks?.mascotPalette(pack.id) ?? null; } catch { pal = null; }
+    const ownUrl = own && resolveMascotMediaFile(opts.dataDir, pack.id, own).ok ? `${MASCOT_MEDIA_PATH}${pack.id}/${own}` : null;
+    const loops = ownUrl ? Object.fromEntries(MASCOT_STATES.map((st) => [st, ownUrl])) : scanMascotLoops(opts.dataDir, pack);
+    const basePal = pack.palette ?? { accent: '--hud-cyan', glow: '--flare', ink: '--ink' };
+    const palette = pal ? { ...basePal, ...Object.fromEntries(Object.entries(pal).filter(([k, v]) => (k === 'accent' || k === 'glow') && SAFE_TOKEN_RE.test(v))) } : basePal;
     return {
       on: true,
       canvas: cv,
@@ -578,7 +604,7 @@ export function createMascotDirector(opts = {}) {
         mood: pack.mood,
         state: activeBubble ? activeBubble.state : 'idle',
         placement: pack.placement[cv],
-        palette: pack.palette ?? { accent: '--hud-cyan', glow: '--flare', ink: '--ink' },
+        palette,
         loops,
       },
       bubble: activeBubble ? {

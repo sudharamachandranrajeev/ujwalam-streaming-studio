@@ -123,6 +123,9 @@ import { createLooksRoutes } from './looks-routes.mjs';
 import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L1
 import { createEffectLooks } from './looks-effect-routes.mjs'; // D517 L2
 import { createChatLooks } from './looks-chat-routes.mjs'; // D517 L3
+import { createMissionLooks } from './looks-mission-routes.mjs'; // D517 L4
+import { gradesWithLooks } from '../looks/scenes.mjs'; // D517 L4
+import { loadRegistry as loadLooksRegistry, readLooks as readLookStore } from '../looks/overrides.mjs'; // D517 L4
 import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
@@ -315,6 +318,14 @@ export const REALISM_FLAG = 'realism-look';
 /** RL4 (D445): what Settings > Clips > Clip look > Realism look offers: the looks (data/looks) and the reel types. */
 // RL5: with a data folder the user's own looks (<data>/looks) come after the built-in ones
 export const allLooks = (dataDir) => loadLooks(LOOKS_DIR, typeof dataDir === 'string' ? userLooksDir(dataDir) : null);
+// D517 L4: the looks a scene gets (scene.look, scene.realism, the look merge): with the strengths the user set on
+// Settings > Scene looks. Read at each op, so a change is used the next time a grade is applied. A failing read: as shipped.
+let looksRegistry = null;
+export function sceneGrades(dataDir) {
+  const list = allLooks(dataDir);
+  if (typeof dataDir !== 'string') return list;
+  try { looksRegistry ??= loadLooksRegistry(); return gradesWithLooks(looksRegistry, list, readLookStore(dataDir)); } catch { return list; }
+}
 /** D454: a copy of the project file in projects/_old/<name>.<why>-<stamp>.json (never deleted); returns its path. */
 export function backupProjectFile(file, why) {
   const dir = path.join(path.dirname(file), '_old');
@@ -793,6 +804,9 @@ export function createStudioServer(opts) {
   // Settings > Chat effect looks and Overlay and alert looks (D517 L3): the spotlight, the elements page and the overlay
   // server's page addresses read the same store, so a click plays from the next card, poll or page load, also on air
   const chatLooks = looksRoutes ? createChatLooks({ dataDir: opts.dataDir, previews: looksRoutes.previews }) : null;
+  // Settings > Mission and mascot looks and Scene looks (D517 L4): the Mission page, the mascot, the SITREP and the scene
+  // look op read the same store, so a click shows from the next poll, moment or apply, also on air
+  const missionLooks = looksRoutes ? createMissionLooks({ dataDir: opts.dataDir, previews: looksRoutes.previews, grades: () => allLooks(opts.dataDir) }) : null;
   // Stream mascots (2026-12-06): live mascot selection, rotation mode, and adding Mascot H/V layers
   const mascotRoutes = createMascotRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
@@ -1786,9 +1800,9 @@ export function createStudioServer(opts) {
       : op === 'layer.add' ? addLayer(doc, body) : op === 'layer.move' ? moveLayer(doc, body)
       : op === 'layer.duplicate' ? duplicateLayer(doc, body) : op === 'layer.rename' ? renameLayer(doc, body)
       : op === 'scene.duplicate' ? duplicateScene(doc, body) : op === 'scene.rename' ? renameScene(doc, body)
-      : op === 'scene.realism' ? realismScene(doc, body, allLooks(opts.dataDir))
-      : op === 'scene.look' ? setSceneLook(doc, body, allLooks(opts.dataDir))
-      : op === 'scenes.mergeLooks' ? mergeLookCopies(doc, allLooks(opts.dataDir)) : removeLayer(doc, body);
+      : op === 'scene.realism' ? realismScene(doc, body, sceneGrades(opts.dataDir))
+      : op === 'scene.look' ? setSceneLook(doc, body, sceneGrades(opts.dataDir))
+      : op === 'scenes.mergeLooks' ? mergeLookCopies(doc, sceneGrades(opts.dataDir)) : removeLayer(doc, body);
     // D454: the look merge removes scenes: the project file is copied to projects/_old/ first (never a silent change)
     let backup = null;
     if (op === 'scenes.mergeLooks') {
@@ -2361,6 +2375,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && trLooks && await trLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L1
     if (req.method === 'GET' && fxLooks && await fxLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L2
     if (req.method === 'GET' && chatLooks && await chatLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L3
+    if (req.method === 'GET' && missionLooks && await missionLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L4
     if (req.method === 'GET' && looksRoutes && await looksRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 Looks
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
@@ -2386,6 +2401,7 @@ export function createStudioServer(opts) {
     if (trLooks && await trLooks.handle('POST', route, body, res)) return undefined; // D517 L1
     if (fxLooks && await fxLooks.handle('POST', route, body, res)) return undefined; // D517 L2
     if (chatLooks && await chatLooks.handle('POST', route, body, res)) return undefined; // D517 L3
+    if (missionLooks && await missionLooks.handle('POST', route, body, res)) return undefined; // D517 L4
     if (looksRoutes && await looksRoutes.handle('POST', route, body, res)) return undefined; // D517 Looks
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
