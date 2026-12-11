@@ -5250,3 +5250,30 @@ User decisions in chat, 2026-12-08.
 - **Values:** pack 0.10.0, `montage.json` 0.3.0, `beatdrop.json` 1.1.0 (agent values, proposed). Evidence:
   `docs/evidence/2026-12-10-reel-content-fixes.md`. Status: built and unit-tested; real renders UNVERIFIED (they wait
   for the studio to close).
+
+## D514 — 3D name looks for reels (user 2026-12-11)
+- **Problem (user 2026-12-11):** the reel name display (FX2, a flat outlined sans burned as ASS) is "too basic, very
+  dated"; the user asked for 3D name looks like the nine 3D text references.
+- **Decision (user answer 2026-12-11: "Yes, build it"):** every reel's name (kill montages, won-match reels, impact
+  plays, live clips; the BeatDrop keeps its own title) is rendered as real 3D text by Blender, with the 2D name's
+  style, place and times. Seven looks, each a registry preset of the new core function `name-3d`: ice, pink chrome,
+  green glass, steel blue, holographic, molten orange, glitch (2D slice and colour-split bursts over the 3D render).
+  One look per reel from the pool `name-3d`: weighted, seeded by the reel, no repeat of the last 2. Weights rise for
+  looks whose hue is far from the reel's dominant hue (3 small frames at the name's time). Green glass and glitch
+  turn their body towards the opposite hue (whole 30-degree steps) and their glow takes the reel's accent hue.
+- **Agent choices (logged, not asked):**
+  - Cycles on the CPU, not Eevee or Workbench: both draw through the GPU the studio uses.
+  - The Blender child gets `CUDA_VISIBLE_DEVICES=-1` and `OIDN_DEVICE_*=0`, so no CUDA or OptiX context is made;
+    checked with `nvidia-smi`.
+  - Small renders: the entrance at half size with 5 samples, and only the rest frame at full size. About 11-15 s for
+    each new name and look, then cached in `<data>/clips/name3d-cache`. The time budget is 90 s.
+  - The held rest frame is one PNG, repeated with ffmpeg `loop`.
+  - Fallback to the 2D name when there is no Blender, or Blender fails or runs over time, or the studio is on air or
+    in an unknown state; `render.json` `title.look3d` says why.
+  - Switch: Settings > Clips > Clip look > "3D name looks" (`clips.look.name.looks3d`), on by default, because the user
+    asked for it.
+  - Fonts from the OFL set in `data/fonts`.
+  - Numbering: D514 was free on this branch; renumber at merge if another branch took it.
+- **Values:** `data/clip/name-looks.json` 1.0.0 and `registry/functions/name-3d.json` 1.0.0 (agent values, proposed).
+  Evidence: `docs/evidence/2026-12-11-reel-name-3d.md`. Status: built, unit-tested, each look rendered for real with
+  placeholder text. A real reel is UNVERIFIED: it waits for the studio to close.

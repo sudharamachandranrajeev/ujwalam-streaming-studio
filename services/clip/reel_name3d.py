@@ -307,7 +307,7 @@ def blender():
 # ------------------------------------------------------------------------------------------------ compositing
 def frame_plan(rec, p, cfg, n_render):
     """The name's output frames (60 fps, from its start to its end) as keys: ("in", render frame, opacity),
-    ("hold", opacity), ("g", burst, step, opacity), ("out", step). Same times as the 2D name: start to end."""
+    ("hold", opacity), ("g", burst, step, render frame, opacity), ("out", step, opacity). Same times as the 2D name: start to end."""
     total = max(1, int(round((float(rec["end"]) - float(rec["start"])) * FPS)))
     rf = int(cfg["render"]["renderFps"])
     n_in = min(int(round(float(p["inMs"]) * FPS / 1000.0)), total // 2)
@@ -347,8 +347,9 @@ def frame_plan(rec, p, cfg, n_render):
         op = round(op, 3)
         if i >= hold1:
             keys.append(("out", i - hold1, op))
-        elif i in bursts:
-            keys.append(("g", bursts[i][0], bursts[i][1], op))
+        elif i in bursts:  # the glitch over the frame shown then (an entrance frame or the rest frame)
+            src = min(n_render, 1 + int(round(i * rf / FPS))) if i < n_in else n_render
+            keys.append(("g", bursts[i][0], bursts[i][1], src, op))
         elif i < n_in:
             keys.append(("in", min(n_render, 1 + int(round(i * rf / FPS))), op))
         else:
@@ -443,13 +444,15 @@ def compose(wd, d, n_render, rec, p, box, cfg, seed_parts, frame):
     n_out = info["outFrames"]
     loops, cache = [], {}
     for r, (k, n) in enumerate(rl):
-        if k[0] == "in":
-            if k[1] not in cache:
-                cache[k[1]] = rest if k[1] == n_render else load(k[1])
-            rgb, a = dress(*cache[k[1]], op=k[2])
-        elif k[0] == "g":
-            grgb, ga = _glitch(rest[0], rest[1], g, rng, th, (by, by + bh_))
-            rgb, a = dress(grgb, ga, op=k[3])
+        if k[0] in ("in", "g"):
+            i = k[1] if k[0] == "in" else k[3]
+            if i not in cache:
+                cache[i] = rest if i == n_render else load(i)
+            if k[0] == "in":
+                rgb, a = dress(*cache[i], op=k[2])
+            else:
+                grgb, ga = _glitch(cache[i][0], cache[i][1], g, rng, th, (by, by + bh_))
+                rgb, a = dress(grgb, ga, op=k[4])
         elif k[0] == "out":
             q = (k[1] + 1) / float(n_out)
             rgb, a = dress(*rest, op=k[2] * (1.0 - q), scale=1.0 + (float(p["exitScale"]) - 1.0) * q)
