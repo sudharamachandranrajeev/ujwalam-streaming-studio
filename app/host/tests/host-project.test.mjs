@@ -1113,6 +1113,32 @@ test('L4b PNG LUT: a 512x512 (8x8 tiles of 64) inverting LUT grades; other shape
   await c.call('outputs.clear');
 });
 
+test('L4b .cube size caps: a 65^3 inverting LUT grades; 66^3 and a 1D of 16385 are refused (layer ungraded)', async () => {
+  const cube = (head, n, val) => { const rows = [head]; for (let i = 0; i < n; i++) rows.push(val(i)); return rows.join('\n') + '\n'; };
+  const s = 65, f = (v) => (1 - v / (s - 1)).toFixed(4);
+  writeFileSync(path.join(media, 'inv65.cube'), cube(`LUT_3D_SIZE ${s}`, s ** 3, (i) => `${f(i % s)} ${f(Math.floor(i / s) % s)} ${f(Math.floor(i / s / s))}`));
+  writeFileSync(path.join(media, 'big66.cube'), cube('LUT_3D_SIZE 66', 66 ** 3, () => '0 0 0'));
+  writeFileSync(path.join(media, 'big1d.cube'), cube('LUT_1D_SIZE 16385', 16385, () => '0 0 0'));
+  const files = ['inv65.cube', 'big66.cube', 'big1d.cube'];
+  const doc = {
+    version: 1, id: 'cube-caps', name: 'Cube caps', activeScene: 'main',
+    canvases: [{ id: 'h', width: 1280, height: 720, fps: 60 }], devices: [], overlays: [], outputs: [],
+    scenes: [{ id: 'main', name: 'Main', layers: [
+      { id: 'bg', type: 'color', name: 'Bg', source: { color: '#ffffff' }, placements: { h: { visible: true, x: 0, y: 0, width: 1280, height: 720 } } },
+      ...files.map((x, i) => L(`c${i}`, i, 'color', { color: '#ff0000' }, [{ type: 'lut', file: { base: 'media', rel: x }, amount: 1 }]))
+    ] }],
+    audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] }
+  };
+  const r = await loadIntoHost(c, doc, { bases: { media } });
+  assert.deepEqual(r.unavailable, []);
+  const px = frameRgb(await recordFrame('cube-caps-h.mkv'), 1280, 720);
+  const at = (i) => { const p = cell(i); return px(p.x + 70, p.y + 70); };
+  near(at(0), [0, 255, 255], '65^3 (the limit) grades: red becomes cyan');
+  near(at(1), [255, 0, 0], '66^3 refused: ungraded');
+  near(at(2), [255, 0, 0], '1D 16385 refused: ungraded');
+  await c.call('outputs.clear');
+});
+
 test('D381 realism LUT: the shipped .cube on base luts loads in the clut filter and grades the colour as its generator says', async () => {
   const { grade } = await import('../../../tools/make-realism-lut.mjs');
   const luts = path.join(REPO_ROOT, 'data', 'luts');

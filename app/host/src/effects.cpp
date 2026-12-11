@@ -1323,13 +1323,16 @@ std::shared_ptr<LutData> lut_parse_cube(const std::string &path)
 	}
 	const bool domain_ok = d->domain_min.x < d->domain_max.x && d->domain_min.y < d->domain_max.y &&
 			       d->domain_min.z < d->domain_max.z;
-	// a 3D LUT past 256 per side (256^3 half RGBA = 128 MB) or a 1D LUT past 65536 is not one anyone ships; refused
-	// like a broken file
+	// a 3D LUT past 65 per side (65^3 half RGBA = about 2 MB) or a 1D LUT past 16384 is refused: a bigger one is a long
+	// parse and texture upload while a look swaps on air (review LOW 1, 2)
 	const uint32_t width = w1 > 0 ? w1 : w3;
-	if (!domain_ok || !found || width == 0 || width > (w1 > 0 ? 65536u : 256u)) {
+	const uint32_t cap = w1 > 0 ? 16384u : 65u;
+	if (!domain_ok || !found || width == 0 || width > cap) {
 		std::fclose(f);
 		if (!domain_ok)
 			hlog::warn("lut %s: invalid domain", path.c_str());
+		if (width > cap)
+			hlog::warn("lut %s: size %u is past the %u limit for a %s LUT", path.c_str(), width, cap, w1 > 0 ? "1D" : "3D");
 		return nullptr;
 	}
 	d->one_d = w1 > 0;
@@ -1422,6 +1425,12 @@ std::shared_ptr<const LutData> lut_load(const std::string &path)
 		hlog::warn("lut %s could not be read; the layer shows ungraded", path.c_str());
 		return nullptr;
 	}
+	// the file changed while it was read: use this parse once, but never cache it under the old key (review LOW 3)
+	std::error_code ec2;
+	const auto size2 = std::filesystem::file_size(fp, ec2);
+	const auto mtime2 = ec2 ? mtime : std::filesystem::last_write_time(fp, ec2).time_since_epoch().count();
+	if (ec2 || size2 != size || mtime2 != mtime)
+		return d;
 	std::lock_guard<std::mutex> g(lock);
 	if (cache.size() >= 16) // a few MB at most; an edited or replaced file gets a new key
 		cache.clear();
@@ -1473,6 +1482,8 @@ void *lut_create(obs_data_t *s, obs_source_t *src)
 		t->tex = d->one_d ? gs_texture_create(d->width, 1, d->format, 1, &bytes, 0)
 				  : gs_voltexture_create(d->width, d->width, d->width, d->format, 1, &bytes, 0);
 		obs_leave_graphics();
+		if (!t->tex)
+			hlog::warn("lut %s: the texture could not be made; the layer shows ungraded", path);
 		if (d->png) { // clut_filter's scale and offset for the 64-wide volume of a png
 			const float wi = 1.0f / (float)LUT_PNG_WIDTH;
 			vec3_set(&t->scale, 1.0f - wi, 1.0f - wi, 1.0f - wi);

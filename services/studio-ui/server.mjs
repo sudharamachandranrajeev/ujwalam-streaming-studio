@@ -1860,7 +1860,7 @@ export function createStudioServer(opts) {
             const msg = `${e?.code ?? ''} ${e?.message ?? ''}`;
             if (/method-not-found|unknown-method|METHOD_NOT_FOUND/i.test(msg)) { many = false; break; }
             const miss = isUnbuilt(e) ? pending.find((l) => msg.endsWith(`: ${l.id}`)) : null;
-            if (!miss) return json(res, 502, { error: 'look-partly-applied', restored: true, detail: String(e?.message ?? e?.code ?? 'error').slice(0, 160) });
+            if (!miss) return json(res, 502, { error: 'look-refused', restored: true, detail: String(e?.message ?? e?.code ?? 'error').slice(0, 160) });
             later.push(miss.id);
             pending = pending.filter((l) => l !== miss);
           }

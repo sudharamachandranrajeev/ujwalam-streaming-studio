@@ -141,6 +141,19 @@ node --test --test-name-pattern="setEffectsMany" tests/studio-ui-effects.test.mj
   file cut in half are refused, the layer stays red, the host keeps answering.
   `node --test --test-name-pattern="PNG LUT|D291|D381" app/host/tests/host-project.test.mjs`: tests 5, pass 5, fail 0.
   UNVERIFIED: the decoder's buffer size is not exposed by `gs_image_file_t`; the check trusts it is cx*cy*px.
+- Independent review LOWs (fixed):
+  1. A .cube 3D LUT is capped at 65 per side (65^3 half RGBA is about 2 MB); a larger one is refused with a log line.
+  2. A 1D LUT is capped at 16384; a texture that cannot be made in `lut_create` now logs a warning (the layer shows
+     ungraded, no longer silently).
+  3. `lut_load` checks size and mtime again after the parse; if the file changed while it was read, that parse is used
+     once and not cached.
+  6. Batch path: a host refusal where nothing was applied answers `502 look-refused` (`restored: true`), not
+     `look-partly-applied`; the Scene looks page says "Not applied: the studio engine refused this look. Nothing changed
+     on air and nothing was saved." The older one-call-per-layer path keeps `look-partly-applied`.
+  Test `L4b .cube size caps` (host): 65^3 inverting grades red to cyan; 66^3 and 1D 16385 leave the layer red.
+  `node --test --test-name-pattern="PNG LUT|cube size|D291|D381" app/host/tests/host-project.test.mjs`: 6/6 pass.
+  `node --test tests/realism-look.test.mjs tests/studio-ui-effects.test.mjs`: 14/14 pass.
+  Not tested: the texture-create failure log (no way to make the GPU refuse) and the changed-during-read path (a race).
 - Host GPU tests (live-check off air, no studio or host from the main checkout running):
   `node --test --test-timeout=600000 --test-concurrency=1 app/host/tests/host-project.test.mjs app/host/tests/host-realism-fx.test.mjs app/host/tests/host-move-d512.test.mjs app/host/tests/host-campop-fx.test.mjs`
   tests 60, pass 60, fail 0 (includes the D291 inverting-.cube and D381 realism-LUT pixel checks, now through ujw_lut).

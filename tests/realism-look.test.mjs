@@ -312,7 +312,7 @@ test('server: scene.realism needs flag realism-look (not scene-edit), refused wh
     const beforeFail = JSON.stringify(disk());
     state.failMsg = 'host says no';
     r = await post({ op: 'scene.look', scene: sid, look: 'night-neon' });
-    assert.deepEqual([r.status, r.body.error, r.body.restored], [502, 'look-partly-applied', true], JSON.stringify(r.body));
+    assert.deepEqual([r.status, r.body.error, r.body.restored], [502, 'look-refused', true], JSON.stringify(r.body)); // batch: nothing was applied
     assert.equal(JSON.stringify(disk()), beforeFail, 'nothing saved');
     assert.ok(![...state.effects.values()].some((fx) => (fx ?? []).some((e) => e.type === 'lut')), 'no layer changed on the host');
     // a host without layers.setEffectsMany (an older build): one call per layer; a refusal puts the layers changed first back
