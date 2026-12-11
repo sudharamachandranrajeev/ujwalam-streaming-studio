@@ -9,8 +9,10 @@ alert box on-screen parity UNVERIFIED (see the end).
   `ujwalam-alert-box/` (`alerts.js`): repo ports of the legacy pages, plain `<script>`, safe DOM, theme tokens.
 - Each port reads `/_ujwalam/looks.json?page=storm|charge|alerts`. It reads at most once per play, keeps an answer
   for 2 s, and uses it from the next play. It keeps the address and shipped values when the server is unreachable.
-- Each port clamps every value itself. Flash, opacity, rim and width can only go calmer than shipped. Cooldowns never
-  go shorter. The storm and charge lengths are fixed, because the effect guard books the region for that length.
+- Each port clamps the values a guard or the flash rule needs. Flash, opacity, rim and width can only go calmer than
+  shipped. Cooldowns never go shorter. A saved `?duration=` is honoured up to the shipped length; a longer one is held,
+  because the effect guard books the region for the shipped length. When an address value is held, the page logs it
+  once per load (`console.info`).
 - The endpoint accepts exactly one key, `page`, with one of three values; anything else gets a 404. A broken store
   answers `{page, options:{}}`. Answers are cached per page by the looks object (mtime+size of settings.json).
 - Alert box: one imported graphic each for follow, sub and raid. It is served only as
@@ -100,8 +102,51 @@ Results:
   the legacy `alert-box/index.html?demo=1` served raw. Neither scene was built here.
 - Behaviour on a real stream. A live feature is done only after one real stream with no high-severity feedback.
 
+## Known parity differences from legacy (after the L3b review)
+
+Every remaining difference, on purpose:
+
+- Storm and charge: `flash`, `opacity`, `rim` and `width` are capped at the shipped value (flash rule). Legacy
+  took any value.
+- Storm and charge: `cooldown` never goes below the shipped 250 ms (storm) or 900 ms (charge). Legacy took any value.
+- Storm and charge: `duration` is capped at the shipped 750 ms (storm) or 620 ms (charge), floor 50 ms. Legacy took
+  any value. The guard books the shipped length (`data/effects/guards.json` `durationMs`).
+- Storm: the length multipliers (`blood`, `claw`, `ghost`, `roar`, `horde`, `party`) stay between the shipped
+  value and 3, so the long kinds never play faster (flash rule). The counts `bolts` 1-3, `drips` 1-14,
+  `claws` 1-5, `zombies` 0-45 and `confetti` 0-200 cap the shipped strength. `freeze` stays in -1..1.
+- Charge: a `band` wider than the guard's edge strip is held to it. The strip is 220 px H and 260 px V, read from
+  `data/effects/guards.json` `regions.edge.bandPx` and sent in the looks answer (`limits.band`). The shipped
+  default (`band=0`) is the same as legacy.
+- Charge: an unknown `variants` name draws as crackle, as in legacy (its last branch). An empty list is crackle only.
+- Storm and charge: the look from Settings is read at play time (`/_ujwalam/looks.json`), not from the address.
+- Alert box: `hold` and `max` have no limits, as in legacy (any finite number; not a number keeps 7000 and 3).
+  Graphic alerts cap the viewer name at 22 characters. Alerts with no graphic show the legacy card, name uncut.
+- Storm: the fallback colours are only used when `tokens.css` does not load. They are the same values as the tokens
+  (checked 2026-12-11).
+
+## Flash records
+
+The legacy records `storm` and `charge` in `data/effects/flash-measurements.json` are kept. The port runs above
+are added by hand as new records `storm-port` and `charge-port` (h and v), dated 2026-12-11, with the command in a
+`note`. `--write` would replace the legacy record, so it was not used.
+
+## Review fixes (L3b independent review, 0 HIGH, 2 MED, 6 LOW)
+
+- MED 1: `duration` honoured up to the shipped length; alert `hold`/`max` limits removed; clamped address values
+  logged once per load; every remaining difference listed above.
+- MED 2: charge `band` held to the guard edge strip from `guards.json` (`bandPx`), not hardcoded in the server.
+- LOW 3: the literal `\n` comment in `static.mjs` fixed.
+- LOW 4: the legacy folder matches without case in the static redirect and the host remap (tested).
+- LOW 5: the host remap also takes `<folder>`, `<folder>/` and a `?query` on the rel (tested; other files in the
+  folder are not remapped).
+- LOW 6: storm fallback palette kept; same values as the tokens, said in a comment.
+- LOW 7: charge `variants` fallback matches legacy (unknown names draw as crackle).
+
+Tests after the fixes: live-check `off air`; `npm run build:studio` built; the 37 test files that touch the
+changed code and data: 660 pass, 0 fail, 1 skipped; the QML Overlay and alert looks tests: 2 pass; lint 0 findings.
+
 ## Note for review
 
 - `ujwalam-alert-box` was added to the `display` feed scope in `data/overlays/feed-scopes.json`. This is the same
   page under its new folder, not a wider scope. The file says "Widen only with the user's yes", so it is flagged
-  here.
+  here. The coordinator confirmed on 2026-12-11: keep it, and keep the legacy keys in `feed-scopes.json` too.
