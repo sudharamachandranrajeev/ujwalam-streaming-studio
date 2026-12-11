@@ -269,6 +269,16 @@ test('server: scene.realism needs flag realism-look (not scene-edit), refused wh
     assert.equal((await post({ op: 'scene.realism', scene: sid, name: 'x' })).status, 400, 'unknown key');
     state.live = true;
     assert.equal((await post({ op: 'scene.realism', scene: sid })).body.error, 'live-locked');
+    // D517 L4: a grade put on a scene in place acts on air (D332): applied, not refused; No look takes it off live too
+    r = await post({ op: 'scene.look', scene: sid, look: 'filmic' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(calls.some((c) => c[0] === 'layers.setEffects'), 'the effects went to the host while live');
+    assert.ok(disk().scenes[0].layers.some((l) => (l.effects ?? []).some((e) => e.type === 'lut')), 'saved');
+    r = await post({ op: 'scene.look', scene: sid, look: 'none' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(!disk().scenes[0].layers.some((l) => (l.effects ?? []).some((e) => e.type === 'lut')), 'taken off, never two stacked');
+    saveProject(file, doc);
+    calls.length = 0;
     state.live = false;
     state.fail = true;
     assert.equal((await post({ op: 'scene.realism', scene: sid })).status, 502, 'a host refusal saves nothing');

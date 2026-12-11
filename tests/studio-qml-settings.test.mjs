@@ -334,6 +334,13 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Mission and mascot looks' && n.text === 'Coming in a later update.'), false);
     const t = await probe(['settings-open', 'settings-page:Mission', 'click:missionLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
     assert.equal(t.s.settings.page, 'Mission and mascot looks', 'Customise look opens the page');
+    // the Looks mascot choice is in charge: the Game effects page says so, with Customise look
+    const looks = { mission: { 'choice-mascot': { mode: 'fixed', ticked: ['ashfang'] } } };
+    const g = await probe(['settings-open', 'settings-page:Game%20effects'], 6000, {}, (d) => writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ looks })), null, { looksEngineBusy: async () => true });
+    assert.equal(node(g.p, 'livefxMascotNote')?.visible, true, 'note shown while the Looks page picks the mascot');
+    assert.equal(node(g.p, 'livefxMascotLooksLink')?.visible, true);
+    const g2 = await probe(['settings-open', 'settings-page:Game%20effects'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.notEqual(node(g2.p, 'livefxMascotNote')?.visible, true, 'Follow the switches: no note');
   });
 
   test('Settings > Scene looks (D517 L4): the 7 grades and the filters; a grade strength saves; bloom only calmer; Always this one; Editing links here', async () => {

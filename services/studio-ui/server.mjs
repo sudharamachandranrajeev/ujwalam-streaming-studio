@@ -1791,7 +1791,9 @@ export function createStudioServer(opts) {
     }
     let hs = null;
     try { hs = await host.call('host.status', {}); } catch { hs = null; }
-    if (!hs || hs.live !== false) return json(res, 409, { error: hs ? 'live-locked' : 'host-unavailable' });
+    // D517 L4: a grade put on (or taken off) a scene in place acts on air (D332; D445 measured 0.03-0.10 ms/frame, 0 flashes/s)
+    const onAir = body.op === 'scene.look';
+    if (!hs || (hs.live !== false && !onAir)) return json(res, 409, { error: hs ? 'live-locked' : 'host-unavailable' });
     projectSync.reload();
     let doc;
     try { doc = loadProject(file).project; } catch { return json(res, 409, { error: 'project-unreadable' }); }

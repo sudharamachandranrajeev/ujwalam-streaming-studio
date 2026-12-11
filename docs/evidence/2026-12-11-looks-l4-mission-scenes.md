@@ -34,6 +34,18 @@ npm run build:studio                               built out/studio/build/ujwala
 UJWALAM_HEADLESS=1 node --test --test-name-pattern="D517" tests/studio-qml-settings.test.mjs
   pass 9, fail 0 (includes the two new L4 page tests)
 UJWALAM_HEADLESS=1 node --test tests/studio-qml-settings.test.mjs   pass 44, fail 0
+  (the first run's glob studio-qml-*look* matched no file: no Look panel QML test ran in it)
+
+Coordinator decisions (2026-12-11), second round:
+node --test tests/realism-look.test.mjs tests/realism-looks.test.mjs tests/r1-phase1-looks.test.mjs
+  tests/looks-mission-scenes.test.mjs tests/mascots.test.mjs tests/mission-sitrep.test.mjs tests/package-alpha.test.mjs
+  pass 104, fail 0, skipped 1   (realism-look: scene.look while live is applied (200), effects sent to the host, saved;
+  No look while live takes it off, no LUT left)
+node tools/live-check.mjs                          live-check: off air
+npm run build:studio                               built
+UJWALAM_HEADLESS=1 node --test tests/studio-qml-editing.test.mjs tests/studio-qml-settings.test.mjs
+  pass 102, fail 0   (studio-qml-editing holds the Look panel QML tests, 58 tests in the file; settings now 44 + the
+  Game effects mascot note check inside the L4 mission test)
 commit hook quick checks (first commit)            ci: 9/9 passed
 ```
 
@@ -44,13 +56,18 @@ file gives the shipped values.
 ## UNVERIFIED
 
 - No run in the real studio or on a real stream. Mission, mascot and grade changes on air are tested only in unit tests.
-- Applying a grade to a scene while live: the studio's `scene.look` op is live-locked (D445), so the page shows
-  "Not applied: a grade can be put on a scene only while you are off air for now." Open question below.
+- Applying a grade while live is now allowed (decision below) and tested against a fake host only. The host has no
+  batch RPC (`batch-not-supported`), so the grade goes as one `layers.setEffects` call per game layer of the scene,
+  not one host batch. Frame cost on a real stream not measured again (D445 measured 0.03-0.10 ms/frame).
+- The Look panel starting values from Scene looks have no QML test of their own.
 - Mission tone, palette and grade cards show no rendered preview (text only). Imported mascot loops preview through the
   L0 queue; not checked with a real webm.
 - The imported mascot loop copy (`<data>/mascots/<pack>/<item>.webm`) is tested with a temp folder only.
 
-## Questions
+## Decisions (coordinator, 2026-12-11)
 
-1. `scene.look` is refused while live (D445) but the Looks rule says a click acts on air (D332). Allow it while live?
-2. The Looks mascot choice ("Always this one" / random) overrides the old Mascots page selection while set. Is that wanted?
+1. `scene.look` (in place, Scene looks page) acts on air (D332), superseding D445's live refusal for this op only;
+   `scene.realism` (copy) stays refused while live. Line added under D517 in `docs/plan/2026-10-29-v1-decisions.md`.
+2. The Looks mascot choice wins while fixed or random; "Follow the switches" leaves the old selection in charge.
+   Settings > Game effects (where the Mascots switch is) shows "Set on Settings > Looks > Mission and mascots" with
+   Customise look while the Looks page is in charge.

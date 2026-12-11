@@ -19,6 +19,7 @@ Column {
     property bool lfV: false
     property bool lfAdding: false
     property string lfInfo: ""
+    property bool mascotByLooks: false      // D517 L4: Settings > Looks > Mission and mascots picks the mascot (fixed or random)
 
     function load() {
         const g = ++lfGen;
@@ -28,6 +29,11 @@ Column {
             lfH = b.canvases && b.canvases.H === true;
             lfV = b.canvases && b.canvases.V === true;
             lfLoaded = true;
+        });
+        Api.get("ui/api/look-settings/mission-scenes?page=mission", (ok, b) => {
+            if (g !== lfGen) return;
+            const c = ok && b && b.choices ? b.choices.mascot : null;
+            mascotByLooks = !!c && (c.mode === "fixed" || c.mode === "random");
         });
     }
     function addLayers() {
@@ -79,6 +85,14 @@ Column {
                 : "This scene has no game effects layer yet: click Add game effects to this scene."
         }
         Quiet { objectName: "livefxInfo"; visible: text !== ""; text: gfx.lfInfo }
+    }
+
+    UCard { // D517 L4: the Looks mascot choice wins while it is fixed or random
+        title: "MASCOT CHOICE"
+        objectName: "livefxMascotLooks"
+        visible: gfx.mascotByLooks
+        Quiet { objectName: "livefxMascotNote"; text: "Set on Settings > Looks > Mission and mascots" }
+        UButton { objectName: "livefxMascotLooksLink"; text: "Customise look"; onClicked: gfx.box.page = "Mission and mascot looks" }
     }
 
     UCard {

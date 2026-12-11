@@ -113,7 +113,7 @@ Column {
                 applying = false;
                 if (!ok) {
                     const e = b && b.error ? b.error : err;
-                    info = e === "live-locked" ? "Not applied: a grade can be put on a scene only while you are off air for now." : e === "realism-look-off" ? "Not applied: Realism looks are switched off in Settings > Clips." : e === "no-game-capture" ? "Not applied: this scene has no game capture layer." : "Not applied: " + e;
+                    info = e === "realism-look-off" ? "Not applied: Realism looks are switched off in Settings > Clips." : e === "no-game-capture" ? "Not applied: this scene has no game capture layer." : "Not applied: " + e;
                     return;
                 }
                 info = id === "none" ? "Applied: the scene has no look now." : "Applied: " + nameOf(id) + ".";
