@@ -41,20 +41,24 @@ Column {
             if (!ok) { info = "Camera pop looks are not available: " + errText(b, err); return }
             view = b;
             loaded = true;
-            askPreviews();
+            seedPreviews();
             if (sel !== "") open(sel);
         });
     }
     function setPreview(id, p) { const m = Object.assign({}, previews); m[id] = p; previews = m }
     function askPreview(id) { Api.post("ui/api/look-settings/effects/preview", { page: pageId, id: id }, (ok, b) => { if (ok) setPreview(id, b) }) }
-    function askPreviews() {
+    // previews on demand only: a cached one (state "ready") is fetched at once (no render); the others wait for a click
+    readonly property var waitingStates: ["queued", "rendering", "after-stream", "engine-busy"]
+    function hasFrames(id) { const p = previews[id]; return !!p && Array.isArray(p.frames) && p.frames.length > 0 }
+    function seedPreviews() {
         for (const it of items) {
-            const cur = previews[it.id];
-            if (cur && (cur.state === "ready" || cur.state === "failed" || cur.state === "none")) continue;
-            askPreview(it.id);
+            if (hasFrames(it.id) && it.preview === "ready") continue;
+            if (it.preview === "ready" || waitingStates.indexOf(it.preview) >= 0) askPreview(it.id);
+            else setPreview(it.id, { state: it.preview || "none" });
         }
     }
-    function pending() { for (const it of items) { const p = previews[it.id]; if (!p || ["queued", "rendering", "after-stream"].indexOf(p.state) >= 0) return true } return false }
+    function askPreviews() { for (const it of items) { const p = previews[it.id]; if (p && waitingStates.indexOf(p.state) >= 0) askPreview(it.id) } }
+    function pending() { for (const it of items) { const p = previews[it.id]; if (p && waitingStates.indexOf(p.state) >= 0) return true } return false }
     function open(id) {
         sel = id;
         const g = gen;
@@ -101,8 +105,7 @@ Column {
             if (!ok) { info = "Not saved: " + errText(b, err); open(id); return }
             detail = b;
             if (body.op === "reset") editGen++;
-            if (b.preview) setPreview(id, b.preview);
-            askPreview(id);
+            if (b.preview) { if (b.preview.state === "ready") askPreview(id); else setPreview(id, b.preview) }
             info = "Saved. The next pop uses it, also while live.";
             load();
         });
@@ -160,7 +163,7 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
-            Quiet { text: "Each pop on a test camera, drawn by the engine with your values (only off air)." }
+            Quiet { text: "Each pop on a test camera, drawn by the engine with your values (only off air). Click Show preview to draw one." }
             Flow {
                 objectName: "poplookItems"
                 width: parent.width
@@ -188,6 +191,13 @@ Column {
                             text: "In the random mix"
                             checked: cl.ticked.indexOf(card.modelData.id) >= 0
                             onClicked: { cl.tick(card.modelData.id, checked); checked = Qt.binding(() => cl.ticked.indexOf(card.modelData.id) >= 0) }
+                        }
+                        UButton {
+                            objectName: "poplookShow:" + card.modelData.id
+                            visible: !cl.hasFrames(card.modelData.id)
+                            text: "Show preview"
+                            enabled: !cl.previews[card.modelData.id] || cl.waitingStates.indexOf(cl.previews[card.modelData.id].state) < 0
+                            onClicked: cl.askPreview(card.modelData.id)
                         }
                         UButton {
                             objectName: "poplookEdit:" + card.modelData.id
@@ -237,6 +247,7 @@ Column {
         case "settings-poplook-use": use(arg); return true;
         case "settings-poplook-tick": { const j = arg.lastIndexOf(":"); tick(arg.slice(0, j), arg.slice(j + 1) === "on"); return true }
         case "settings-poplook-edit": open(arg); return true;
+        case "settings-poplook-show": askPreview(arg); return true;
         case "settings-poplook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-poplook-reset": save({ op: "reset" }); return true;
         }

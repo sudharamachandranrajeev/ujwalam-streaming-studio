@@ -4,17 +4,20 @@
 // sync read the store on their next cue or status tick. Previews never render on air nor beside the studio's engine (L0
 // queue). page: "game-effects" | "camera-pops".
 //   GET  /ui/api/look-settings/effects?page=
-//        game-effects -> { page, effects: [{id, name, changed}], looks: [{id, name, group: look|set, changed}],
+//        game-effects -> { page, effects: [{id, name, changed, preview}], looks: [{id, name, group: look|set, changed, preview}],
 //                          moment: [{id, name}], choices: { looks: {mode, ticked}|null, moment: {mode, ticked}|null } }
-//        camera-pops  -> { page, items: [{id, name, help, changed, pickable}], choice: {mode, ticked}|null }
-//   GET  /ui/api/look-settings/effects/item?page=&id= -> { id, name, group, help?, controls, defaults, values, overridden, preview, note? }
+//        camera-pops  -> { page, items: [{id, name, help, changed, pickable, preview}], choice: {mode, ticked}|null }
+//        preview: the card's preview state only ("ready" = cached: one POST .../preview brings its frames, no render)
+//   GET  /ui/api/look-settings/effects/item?page=&id= -> { id, name, group, help?, controls, defaults, values, overridden, preview (state only), note? }
 //   POST /ui/api/look-settings/effects/item {op: "save"|"reset", page, id, params?} -> the item as GET. Values are checked
 //        against the controls (schema, safe ranges, flash guard): out of range is refused, nothing saved.
 //   POST /ui/api/look-settings/effects/choice {page, group: "looks"|"moment"|"pops", mode: "fixed"|"random", ticked: [id]}
 //        | {page, group, mode: "switches"} (forget the choice: the on/off switches decide again) -> { ok, choice }
 //   POST /ui/api/look-settings/effects/sets {op: "save", name, from: look or set id} | {op: "delete", id} -> { ok, looks, id? }
-//   POST /ui/api/look-settings/effects/preview {page, id} -> the preview state (as /ui/api/look-settings/preview)
-import { readFileSync } from 'node:fs';
+//   POST /ui/api/look-settings/effects/preview {page, id} -> the preview state, with its frames once ready. Previews are
+//        asked for by a click only (never all on page open); an effect is always drawn in one fixed look (the first
+//        shipped look, as shipped), so a colour change does not make all 27 effect previews again.
+import { readFileSync, statSync } from 'node:fs';
 import { CHOICE_MODES, ID_RE, cleanLooks, loadGuards, paramProblems, readLooks, writeLooks } from '../looks/overrides.mjs';
 import { CHOICE_LOOKS, CHOICE_MOMENT, FX_CATEGORY, GUARDS_FILE, POP_CATEGORY, POP_PICKABLE, ROLES, campopWithLooks, colourSets, effectDefaults,
   fxChoice, loadCameraPops, loadGameEffects, lookPalette, previewCues, resolveEffect, resolvePop, setIdOf, setNameProblems } from '../looks/effects.mjs';
@@ -38,10 +41,17 @@ export function createEffectLooks(opts) {
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   const err = (res, code, e, extra = {}) => json(res, code, { error: e, text: EFFECT_LOOK_TEXT[e] ?? EFFECT_LOOK_TEXT['bad-params'], ...extra });
   const guards = loadGuards();
-  let fxModel = null, popModel = null, guardJson = null;
-  const gj = () => (guardJson ??= (() => { try { return JSON.parse(readFileSync(opts.guardsFile ?? GUARDS_FILE, 'utf8')); } catch { return {}; } })());
+  let fxModel = null, popModel = null, guardJson = { sig: null, j: {} };
+  // guards.json read again when it changes (the pop defaults come from it): the pop model is then made again
+  const gj = () => {
+    const file = opts.guardsFile ?? GUARDS_FILE;
+    let sig = null;
+    try { const st = statSync(file); sig = `${st.mtimeMs}:${st.size}`; } catch { sig = null; }
+    if (sig !== guardJson.sig) { let j = {}; try { j = JSON.parse(readFileSync(file, 'utf8')); } catch { j = {}; } guardJson = { sig, j }; popModel = null; }
+    return guardJson.j;
+  };
   const fx = () => (fxModel ??= loadGameEffects({ registry: opts.registry ?? null }));
-  const pops = () => (popModel ??= loadCameraPops({ registry: opts.registry ?? null, rule: gj().rules?.campop ?? {} }));
+  const pops = () => { const rule = gj().rules?.campop ?? {}; return (popModel ??= loadCameraPops({ registry: opts.registry ?? null, rule })); };
   const guardMs = (name) => gj().effects?.[name]?.durationMs ?? null;
 
   // ---- items ----
@@ -57,37 +67,37 @@ export function createEffectLooks(opts) {
   const defaultsOf = (page, item) => (page === FX_CATEGORY ? effectDefaults(item) : { ...item.base });
   const changedIds = (page, looks) => Object.keys(cleanLooks(looks)[page] ?? {});
 
-  /** The look an effect preview is drawn in: the page's fixed look, else the first ticked or the first look. */
-  function previewLook(looks) {
+  /** The look every effect preview is drawn in: the first shipped look as shipped (the user's colours have their own cards). */
+  function previewLook() {
     const m = fx();
-    const ch = fxChoice(looks, CHOICE_LOOKS);
-    const id = ch?.ticked.find((x) => lookPalette(x, looks, m)) ?? m.looks[0]?.id;
-    return lookPalette(id, looks, m) ?? { id: 'look', palette: {} };
+    return (m.looks[0] && lookPalette(m.looks[0].id, {}, m)) ?? { id: 'look', palette: {} };
   }
 
   // ---- previews ----
   function jobOf(page, item, values, looks) {
     if (page === FX_CATEGORY) {
-      const look = item.group === 'effect' ? previewLook(looks) : lookPalette(item.id, looks, fx());
+      const look = item.group === 'effect' ? previewLook() : lookPalette(item.id, looks, fx());
       if (!look) return { none: 'No preview yet.' };
       const { cues, everyMs } = previewCues(item, values, look, guardMs, fx());
       return { key: previewKey({ category: page, id: item.id, kind: 'host-livefx', params: { cues, everyMs } }), kind: 'host-livefx', name: item.name, cues, everyMs };
     }
     if (item.source === 'frame') return { key: previewKey({ category: page, id: item.id, kind: 'host-fx', effect: 'campop' }), kind: 'host-fx', name: item.name, effect: 'campop' };
-    const { motion, effects } = campopWithLooks(gj().rules?.campop ?? {}, looks, pops());
+    const { motion, effects } = campopWithLooks(gj().rules?.campop ?? {}, looks, pops(), guards);
     const mine = item.source === 'motion' ? motion : effects[item.fx];
     return { key: previewKey({ category: page, id: item.id, kind: 'host-campop', effect: item.fx, params: mine ?? {} }), kind: 'host-campop', name: item.name, fx: item.fx, canvas: item.fx === 'takeover' ? 'v' : 'h', effects, motion };
   }
-  function previewOut(st) {
+  // frames go out only with the answer to a preview ask; every other answer carries the state alone
+  function previewOut(st, frames) {
     const out = { state: st.state, ...(st.text ? { text: st.text } : {}) };
-    if (st.loop) { out.fps = st.loop.fps; out.frames = st.loop.frames.map((f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`); }
+    if (st.loop && frames) { out.fps = st.loop.fps; out.frames = st.loop.frames.map((f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`); }
     return out;
   }
   function previewOf(page, item, values, looks, ask) {
     const j = jobOf(page, item, values, looks);
     if (j.none) return { state: 'none', text: j.none };
-    return previewOut(ask ? opts.previews.request(j) : opts.previews.status(j.key));
+    return previewOut(ask ? opts.previews.request({ ...j, slot: `${page}/${item.id}` }) : opts.previews.status(j.key), ask);
   }
+  const stateOf = (page, item, looks) => { try { return previewOf(page, item, resolve(page, item, looks).values, looks, false).state; } catch { return 'none'; } };
 
   function itemView(page, id, looks = readLooks(opts.dataDir)) {
     const item = itemOf(page, id, looks);
@@ -103,13 +113,14 @@ export function createEffectLooks(opts) {
     const changed = changedIds(page, looks);
     if (page === FX_CATEGORY) {
       const m = fx();
-      return { page, effects: m.effects.map((e) => ({ id: e.id, name: e.name, changed: changed.includes(e.id) })),
-        looks: [...m.looks.map((l) => ({ id: l.id, name: l.name, group: 'look', changed: changed.includes(l.id) })), ...colourSets(looks, m).map((s) => ({ id: s.id, name: s.name, group: 'set', changed: false }))],
+      return { page, effects: m.effects.map((e) => ({ id: e.id, name: e.name, changed: changed.includes(e.id), preview: stateOf(page, e, looks) })),
+        looks: [...m.looks.map((l) => ({ id: l.id, name: l.name, group: 'look', changed: changed.includes(l.id), preview: stateOf(page, l, looks) })),
+          ...colourSets(looks, m).map((s) => ({ id: s.id, name: s.name, group: 'set', changed: false, preview: stateOf(page, { ...s, base: {}, fn: null }, looks) }))],
         moment: m.moment.map((id) => ({ id, name: m.effects.find((e) => e.id === id)?.name ?? id })),
         choices: { looks: fxChoice(looks, CHOICE_LOOKS), moment: fxChoice(looks, CHOICE_MOMENT) } };
     }
     const ch = cleanLooks(looks)[POP_CATEGORY]?.choice ?? null;
-    return { page, items: pops().items.map((i) => ({ id: i.id, name: i.name, help: i.help, changed: changed.includes(i.id), pickable: POP_PICKABLE.includes(i.fx) })),
+    return { page, items: pops().items.map((i) => ({ id: i.id, name: i.name, help: i.help, changed: changed.includes(i.id), pickable: POP_PICKABLE.includes(i.fx), preview: stateOf(page, i, looks) })),
       choice: ch && ch.ticked.length ? ch : null };
   }
 

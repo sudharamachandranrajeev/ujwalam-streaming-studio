@@ -162,9 +162,16 @@ export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => 
     return loop ? { state: 'ready', loop } : { state: 'none', text: PREVIEW_TEXT.none };
   }
 
-  /** Asks for a preview. job: { key, kind, name, source?, effect? }. -> status. */
+  /** Asks for a preview. job: { key, kind, name, slot?, source?, effect? }. slot: the card it is for (a page item); a
+   *  newer ask for the same slot drops the older one that still waits (its values are no longer current). -> status. */
   function request(job) {
     if (!KEY.test(job?.key) || !renderers[job.kind]) return { state: 'failed', text: PREVIEW_TEXT.failed };
+    if (typeof job.slot === 'string') {
+      for (let i = line.length - 1; i >= 0; i -= 1) {
+        const old = jobs.get(line[i]);
+        if (line[i] !== job.key && old?.job.slot === job.slot && old.state !== 'rendering') { jobs.delete(line[i]); line.splice(i, 1); }
+      }
+    }
     if (cachedLoop(dir, job.key)) return status(job.key);
     const cur = jobs.get(job.key);
     if (cur && cur.state !== 'failed') return status(job.key);
@@ -240,5 +247,5 @@ export function createPreviewQueue({ dataDir, isOnAir, engineBusy = async () => 
     } finally { running = false; }
   }
 
-  return { request, status, idle: () => !running && !line.length, dir };
+  return { request, status, idle: () => !running && !line.length, waiting: () => line.length, dir };
 }

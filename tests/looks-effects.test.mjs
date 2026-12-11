@@ -11,7 +11,7 @@ import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CHOICE_LOOKS, CHOICE_MOMENT, FX_CATEGORY, POP_CATEGORY, POP_NAMES, campopEnabled, campopWithLooks, colourSets, createEffectLooks as createRuntimeLooks,
   effectControls, loadCameraPops, loadGameEffects, lookPalette, previewCues, resolveEffect, resolvePop } from '../services/looks/effects.mjs';
-import { paramProblems, readLooks, writeLooks } from '../services/looks/overrides.mjs';
+import { loadGuards, paramProblems, readLooks, writeLooks } from '../services/looks/overrides.mjs';
 import { createPreviewQueue, defaultRenderers } from '../services/looks/previews.mjs';
 import { liveFxPreviewQuery } from '../services/looks/host-render.mjs';
 import { encodePng, testCard } from '../services/looks/transition-render.mjs';
@@ -110,6 +110,23 @@ describe('the model', () => {
     assert.deepEqual(campopEnabled(['grow', 'punch', 'flip', 'neon'], rnd, popm), ['flip', 'neon']);
   });
 
+  test('camera pops: a hand-written value past a brightness bound is clamped; the colour is a token with plain labels', () => {
+    const looks = { [POP_CATEGORY]: { 'cam-pop-neon': { params: { glowPct: 6, colorToken: '#ffffff' } }, 'cam-pop-rim': { params: { min: 0.1, releaseMs: 100 } } } };
+    const { effects } = campopWithLooks(GUARDS.rules.campop, looks, popm);
+    assert.equal(effects.neon.glowPct, 4);
+    assert.equal(effects.neon.color, GUARDS.rules.campop.effects.neon.color, 'a free hex is never used');
+    assert.equal(effects.rim.min, 0.35);
+    assert.equal(effects.rim.releaseMs, 400);
+    const c = resolvePop(popm.items.find((i) => i.fx === 'neon'), {}).controls.find((x) => x.key === 'colorToken');
+    assert.equal(c.kind, 'enum');
+    assert.ok(c.options.every((o) => /^--/.test(o) && popm.tokenHex[o]));
+    assert.equal(c.labels[c.options.indexOf('--hud-cyan')], 'Hud cyan');
+  });
+
+  test('guards.json is read once per change, not per pop', () => {
+    assert.equal(loadGuards(), loadGuards(), 'the same object while the file is unchanged');
+  });
+
   test('previews: cues carry the user values and look; the page query stays short', () => {
     const slam = fxm.effects.find((e) => e.key === 'kill-slam');
     const look = lookPalette('lfx-look-fire', {}, fxm);
@@ -190,6 +207,11 @@ describe('the runtimes read the store (D332: from the next time it plays, also o
     const picks = Array.from({ length: 6 }, () => rr.momentOrder()[0]);
     for (let i = 1; i < picks.length; i += 1) assert.notEqual(picks[i], picks[i - 1], 'no repeat of the last one');
     assert.equal(createRuntimeLooks({ readLooks: () => ({}) }).momentOrder(), null, 'no choice: the moment pool decides');
+    // one pool per choice: a changed tick list replaces the old pool (no growth over a stream)
+    let ticked = ['lfx-edge-arcs', 'lfx-emote-fountain'];
+    const rp = createRuntimeLooks({ readLooks: () => ({ [FX_CATEGORY]: { [CHOICE_MOMENT]: { mode: 'random', ticked } } }) });
+    for (let i = 0; i < 5; i += 1) { ticked = i % 2 ? ['lfx-edge-arcs', 'lfx-emote-fountain'] : ['lfx-emote-fountain', 'lfx-edge-arcs']; rp.momentOrder(); }
+    assert.equal(rp.poolCount(), 1);
   });
 
   test('camera pops: the next status tick sends the user values and the chosen pop to the host, also on air', async () => {
@@ -201,12 +223,17 @@ describe('the runtimes read the store (D332: from the next time it plays, also o
     await cp.sync({ live: true, campop: { key: '', decider: true } });
     const first = calls.at(-1).p;
     assert.equal(first.fx.punch.inMs, GUARDS.rules.campop.effects.punch.inMs);
-    writeLooks(d, { [POP_CATEGORY]: { 'cam-pop-punch': { params: { inMs: 200 } }, 'cam-pop-neon': { params: { color: '#ff0000' } }, 'cam-pop-rule': { params: { steps: 4 } }, choice: { mode: 'fixed', ticked: ['cam-pop-punch'] } } });
+    writeLooks(d, { [POP_CATEGORY]: { 'cam-pop-punch': { params: { inMs: 200 } }, 'cam-pop-neon': { params: { colorToken: '--flare' } }, 'cam-pop-rule': { params: { steps: 4 } }, choice: { mode: 'fixed', ticked: ['cam-pop-punch'] } } });
     await cp.sync({ live: true, campop: { key: first.key, decider: true } });
     const next = calls.at(-1).p;
     assert.notEqual(next.key, first.key);
     assert.equal(next.fx.punch.inMs, 200);
-    assert.equal(next.fx.neon.color, 0xff0000);
+    assert.equal(next.fx.neon.color, 0xf6937d, 'a token: its hex in the default theme (camera-pop-looks.json tokenHex)');
+    // the change key is the whole wanted state (no cut-off): measured here with every pop on and every param set
+    const full = JSON.stringify(next);
+    assert.ok(full.length > 1000, `wanted state is ${full.length} characters`);
+    assert.equal(typeof next.key, 'string');
+    assert.ok(next.key.length <= 128, 'only a short hash goes to the host (its limit is 128)');
     assert.equal(next.motion.steps, 4);
     assert.deepEqual(next.fx.enabled.filter((n) => !['spotlight', 'takeover', 'freeze'].includes(n)), ['punch']);
     assert.ok(next.fx.enabled.includes('spotlight'), 'big-moment pops stay');
@@ -260,9 +287,16 @@ describe('the routes', () => {
     assert.equal(r.code, 400);
     r = await s.post(`${B}/item`, { op: 'save', page: 'camera-pops', id: 'cam-pop-punch', params: { outMs: 450 } });
     assert.equal(r.code, 400, 'an exit of 400 ms or more is refused');
-    r = await s.post(`${B}/item`, { op: 'save', page: 'camera-pops', id: 'cam-pop-neon', params: { color: '#00ff88' } });
+    r = await s.post(`${B}/item`, { op: 'save', page: 'camera-pops', id: 'cam-pop-neon', params: { colorToken: '--flare' } });
     assert.equal(r.code, 200);
-    assert.equal(r.body.values.color, '#00ff88');
+    assert.equal(r.body.values.colorToken, '--flare');
+    assert.equal(r.body.preview.frames, undefined, 'a save answers the preview state only');
+    // brightness: only calmer than the shipped (measured) value; no free colour
+    for (const [id, params] of [['cam-pop-neon', { colorToken: '#00ff88' }], ['cam-pop-neon', { color: '#00ff88' }], ['cam-pop-neon', { glowPct: 5 }],
+      ['cam-pop-rim', { min: 0.3 }], ['cam-pop-rim', { releaseMs: 350 }], ['cam-pop-spotlight', { dim: 0.45 }], ['cam-pop-spotlight', { inMs: 400 }],
+      ['cam-pop-tilt', { sheen: 0.38 }], ['cam-pop-tilt', { sheenEveryMs: 2000 }]]) {
+      assert.equal((await s.post(`${B}/item`, { op: 'save', page: 'camera-pops', id, params })).code, 400, `${id} ${JSON.stringify(params)}`);
+    }
     r = await s.post(`${B}/item`, { op: 'reset', page: 'game-effects', id: 'lfx-kill-stinger' });
     assert.equal(r.code, 200);
     assert.deepEqual(r.body.overridden, []);
@@ -342,12 +376,32 @@ describe('the routes', () => {
     assert.equal(before, 'ready');
     await s.post(`${B}/item`, { op: 'save', page: 'game-effects', id: 'lfx-kill-slam', params: { caption: 'OTHER' } });
     assert.equal((await s.get(`${B}/item`, 'page=game-effects&id=lfx-kill-slam')).body.preview.state, 'none');
+    // frames only in the answer to an ask; the page list and the item carry the state alone
+    const g = (await s.get(B, 'page=camera-pops')).body;
+    assert.equal(g.items.find((i) => i.id === 'cam-pop-punch').preview, 'ready');
+    assert.equal(g.items.find((i) => i.id === 'cam-pop-flip').preview, 'none', 'nothing is asked for on page open');
+    assert.equal((await s.get(`${B}/item`, 'page=camera-pops&id=cam-pop-punch')).body.preview.frames, undefined);
+    assert.equal((await s.post(`${B}/preview`, { page: 'camera-pops', id: 'cam-pop-punch' })).body.frames.length, 1, 'a cached loop: frames, no render');
+    // effect previews use one fixed look: a colour change or another look choice leaves them as they are
+    const n = jobs.length;
+    await s.post(`${B}/item`, { op: 'save', page: 'game-effects', id: 'lfx-look-esports', params: { palette_a: '--ember' } });
+    await s.post(`${B}/choice`, { page: 'game-effects', group: 'looks', mode: 'fixed', ticked: ['lfx-look-fire'] });
+    assert.equal((await s.post(`${B}/preview`, { page: 'game-effects', id: 'lfx-kill-slam' })).body.state !== 'none', true);
+    for (let i = 0; i < 100 && !s.previews.idle(); i += 1) await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(jobs.at(-1).cues[0].look.id, 'esports');
+    assert.notEqual(jobs.at(-1).cues[0].look.palette.a, '--ember', 'the shipped colours');
+    assert.equal(jobs.length, n + 1);
     // on air: the job waits, nothing renders
     const live = rig({ onAir: true, renderers: { 'host-livefx': async () => { throw new Error('rendered on air'); } } });
     const w = await live.post(`${B}/preview`, { page: 'game-effects', id: 'lfx-spark-hit' });
     await new Promise((ok) => setTimeout(ok, 30));
     assert.ok(['queued', 'after-stream'].includes(w.body.state));
     assert.equal((await live.get(`${B}/item`, 'page=game-effects&id=lfx-spark-hit')).body.preview.state, 'after-stream');
+    // a newer value for the same card drops the older job that still waits
+    await live.post(`${B}/item`, { op: 'save', page: 'game-effects', id: 'lfx-spark-hit', params: { showMs: 600 } });
+    await live.post(`${B}/preview`, { page: 'game-effects', id: 'lfx-spark-hit' });
+    await new Promise((ok) => setTimeout(ok, 30));
+    assert.equal(live.previews.waiting(), 1, 'only the current one waits');
   });
 
   test('on air a click still saves (D332)', async () => {

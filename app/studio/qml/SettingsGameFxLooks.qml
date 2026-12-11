@@ -46,20 +46,24 @@ Column {
             if (!ok) { info = "Game effect looks are not available: " + errText(b, err); return }
             view = b;
             loaded = true;
-            askPreviews();
+            seedPreviews();
             if (sel !== "") open(sel);
         });
     }
     function setPreview(id, p) { const m = Object.assign({}, previews); m[id] = p; previews = m }
     function askPreview(id) { Api.post("ui/api/look-settings/effects/preview", { page: pageId, id: id }, (ok, b) => { if (ok) setPreview(id, b) }) }
-    function askPreviews() {
+    // previews on demand only: a cached one (state "ready") is fetched at once (no render); the others wait for a click
+    readonly property var waitingStates: ["queued", "rendering", "after-stream", "engine-busy"]
+    function hasFrames(id) { const p = previews[id]; return !!p && Array.isArray(p.frames) && p.frames.length > 0 }
+    function seedPreviews() {
         for (const it of looks.concat(effects)) {
-            const cur = previews[it.id];
-            if (cur && (cur.state === "ready" || cur.state === "failed" || cur.state === "none")) continue;
-            askPreview(it.id);
+            if (hasFrames(it.id) && it.preview === "ready") continue;
+            if (it.preview === "ready" || waitingStates.indexOf(it.preview) >= 0) askPreview(it.id);
+            else setPreview(it.id, { state: it.preview || "none" });
         }
     }
-    function pending() { for (const it of looks.concat(effects)) { const p = previews[it.id]; if (!p || ["queued", "rendering", "after-stream"].indexOf(p.state) >= 0) return true } return false }
+    function askPreviews() { for (const it of looks.concat(effects)) { const p = previews[it.id]; if (p && waitingStates.indexOf(p.state) >= 0) askPreview(it.id) } }
+    function pending() { for (const it of looks.concat(effects)) { const p = previews[it.id]; if (p && waitingStates.indexOf(p.state) >= 0) return true } return false }
     function open(id) {
         sel = id;
         const g = gen;
@@ -108,8 +112,7 @@ Column {
             if (!ok) { info = "Not saved: " + errText(b, err); open(id); return }
             detail = b;
             if (body.op === "reset") editGen++;
-            if (b.preview) setPreview(id, b.preview);
-            askPreview(id);
+            if (b.preview) { if (b.preview.state === "ready") askPreview(id); else setPreview(id, b.preview) }
             info = "Saved. It plays from the next effect, also while live.";
             load();
         });
@@ -219,6 +222,13 @@ Column {
                             onClicked: { gl.tick("looks", lcard.modelData.id, checked); checked = Qt.binding(() => gl.tickedOf("looks").indexOf(lcard.modelData.id) >= 0) }
                         }
                         UButton {
+                            objectName: "gfxlookShow:" + lcard.modelData.id
+                            visible: !gl.hasFrames(lcard.modelData.id)
+                            text: "Show preview"
+                            enabled: !gl.previews[lcard.modelData.id] || gl.waitingStates.indexOf(gl.previews[lcard.modelData.id].state) < 0
+                            onClicked: gl.askPreview(lcard.modelData.id)
+                        }
+                        UButton {
                             objectName: "gfxlookEdit:" + lcard.modelData.id
                             text: gl.sel === lcard.modelData.id ? "Changing below" : (lcard.modelData.group === "set" ? "Colours" : "Change")
                             onClicked: gl.open(lcard.modelData.id)
@@ -279,7 +289,7 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
-            Quiet { text: "Each effect as it plays on stream, drawn by the engine with your values (only off air). Whether an effect plays at all stays on Settings > Game effects." }
+            Quiet { text: "Each effect as it plays on stream, drawn by the engine with your values in the Esports look as shipped (only off air). Click Show preview to draw one. Whether an effect plays at all stays on Settings > Game effects." }
             Flow {
                 objectName: "gfxlookEffects"
                 width: parent.width
@@ -293,6 +303,13 @@ Column {
                         preview: gl.previews[modelData.id] || null
                         selected: gl.sel === modelData.id
                         Quiet { text: ecard.modelData.changed ? "Changed" : "As shipped" }
+                        UButton {
+                            objectName: "gfxlookShow:" + ecard.modelData.id
+                            visible: !gl.hasFrames(ecard.modelData.id)
+                            text: "Show preview"
+                            enabled: !gl.previews[ecard.modelData.id] || gl.waitingStates.indexOf(gl.previews[ecard.modelData.id].state) < 0
+                            onClicked: gl.askPreview(ecard.modelData.id)
+                        }
                         UButton {
                             objectName: "gfxlookEdit:" + ecard.modelData.id
                             text: gl.sel === ecard.modelData.id ? "Changing below" : "Change"
@@ -363,6 +380,7 @@ Column {
         case "settings-gfxlook-use": if (!groupOk(parts[0])) return false; use(parts[0], parts[1]); return true;
         case "settings-gfxlook-tick": if (!groupOk(parts[0])) return false; tick(parts[0], parts[1], parts[2] === "on"); return true;
         case "settings-gfxlook-edit": open(arg); return true;
+        case "settings-gfxlook-show": askPreview(arg); return true;
         case "settings-gfxlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-gfxlook-reset": save({ op: "reset" }); return true;
         case "settings-gfxlook-setsave": setName = arg; saveSet(); return true;

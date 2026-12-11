@@ -247,6 +247,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const g = s.settings.gameFxLooks;
     assert.equal(g.loaded, true);
     assert.equal(g.effects.length, 27);
+    assert.ok(g.effects.every((e) => e.preview === 'none'), 'previews only on a click: nothing asked on page open');
     assert.ok(g.looks.some((l) => l.id === 'set-my-fire' && l.group === 'set'), JSON.stringify(g.looks));
     assert.equal(g.looksMode, 'random');
     assert.deepEqual(saved.looks['game-effects']['choice-looks'], { mode: 'random', ticked: ['lfx-look-neon', 'lfx-look-fire'] });
@@ -263,19 +264,21 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
 
   test('Settings > Camera pop looks (D517 L2): the pops and the frame as cards; a change saves at once; an exit of 400 ms is refused; Always this one; Camera links here', async () => {
     const acts = ['settings-open', 'settings-page:Camera%20pop%20looks', 'settings-poplook-edit:cam-pop-punch', 'settings-poplook-set:inMs:250',
-      'settings-poplook-set:outMs:450', 'settings-poplook-use:cam-pop-flip', 'settings-poplook-edit:cam-pop-neon'];
+      'settings-poplook-set:outMs:450', 'settings-poplook-use:cam-pop-flip', 'settings-poplook-edit:cam-pop-neon', 'settings-poplook-show:cam-pop-tilt'];
     const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
     assert.deepEqual(done(p), acts.map((a) => [a, true]));
     const c = s.settings.cameraPopLooks;
     assert.equal(c.loaded, true);
     assert.equal(c.items.length, 13);
     assert.equal(c.items.find((i) => i.id === 'cam-pop-spotlight').pickable, false);
+    assert.equal(c.items.find((i) => i.id === 'cam-pop-flip').preview, 'none', 'previews only on a click: nothing asked on page open');
+    assert.ok(['queued', 'engine-busy'].includes(c.items.find((i) => i.id === 'cam-pop-tilt').preview), 'Show preview asks for one');
     assert.equal(c.mode, 'fixed');
     assert.deepEqual(saved.looks['camera-pops'].choice, { mode: 'fixed', ticked: ['cam-pop-flip'] });
     assert.deepEqual(saved.looks['camera-pops']['cam-pop-punch'].params, { inMs: 250 }, 'the long exit was refused');
     assert.equal(c.edit.id, 'cam-pop-neon');
-    assert.ok(c.edit.keys.includes('color'));
-    for (const n of ['poplookChoiceCard', 'poplookItemsCard', 'poplookEditCard', 'poplookMode:random', 'poplookUse:cam-pop-rule', 'lookControl:color'])
+    assert.ok(c.edit.keys.includes('colorToken'));
+    for (const n of ['poplookChoiceCard', 'poplookItemsCard', 'poplookEditCard', 'poplookMode:random', 'poplookUse:cam-pop-rule', 'lookControl:colorToken', 'poplookShow:cam-pop-flip'])
       assert.equal(node(p, n)?.visible, true, n);
     assert.equal(node(p, 'poplookUse:cam-pop-spotlight')?.visible, false, 'a big-moment pop is never picked');
     const t = await probe(['settings-open', 'settings-page:Camera', 'click:popLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
