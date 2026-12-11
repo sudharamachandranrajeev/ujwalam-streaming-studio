@@ -211,7 +211,8 @@ void collect(const QObject *o, QJsonArray &out, QSet<const QObject *> &seen)
 		if (seen.contains(c))
 			continue;
 		seen.insert(c);
-		if (!c->objectName().isEmpty() && out.size() < 2000) {
+		// 4000: the Looks pages (D517 L5) pushed the Settings dialog past 2000 named items and the later pages fell off the list
+		if (!c->objectName().isEmpty() && out.size() < 4000) {
 			QJsonObject n;
 			n.insert(QStringLiteral("name"), c->objectName());
 			n.insert(QStringLiteral("type"), QString::fromLatin1(c->metaObject()->className()).section(QLatin1Char('_'), 0, 0));
