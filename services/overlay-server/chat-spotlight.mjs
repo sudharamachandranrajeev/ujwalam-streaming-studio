@@ -592,12 +592,13 @@ export function createChatSpotlight(opts = {}) {
       return overrideStyle;
     }
     const enabled = enabledStyles();
-    const chosen0 = looks ? looks.spotlightStyle(enabled.map((s) => s.id)) : null;
-    if (chosen0 && allIds.has(chosen0)) { lastStyleId = chosen0; return chosen0; }
+    // D517 L3: a fixed style clicked on the control page (live) wins over the stored look choice; then the look choice
     if (styleMode === 'fixed') {
       const found = enabled.find((s) => s.id === fixedStyle) ?? cfg.styles.find((s) => s.id === fixedStyle);
       if (found) { lastStyleId = found.id; return found.id; }
     }
+    const chosen0 = looks ? looks.spotlightStyle(enabled.map((s) => s.id)) : null;
+    if (chosen0 && allIds.has(chosen0)) { lastStyleId = chosen0; return chosen0; }
     if (styleMode === 'theme' && activeTheme) {
       const tLower = String(activeTheme).toLowerCase();
       const alias = tLower.includes('mission') || tLower.includes('military') || tLower.includes('tactical') ? 'tactical'

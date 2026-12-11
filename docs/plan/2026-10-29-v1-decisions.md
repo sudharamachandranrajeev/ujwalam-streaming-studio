@@ -5396,6 +5396,11 @@ User decisions in chat, 2026-12-08.
   `imported`; imported music is only listed in the library, L5 wires it into the music picker. Imported files are
   untrusted: sniffed by magic bytes, demuxer forced, file protocol only, links refused, size, length and picture size
   capped (security review 2026-12-11).
+- **L3 build notes (2026-12-11):** the Chat Spotlight style order is: a style forced for one card, then a fixed style
+  clicked on the control page (a live click wins), then the Chat effect looks choice, then the spotlight's own style mode.
+  Chat storm, Chat Charge and the alert page are legacy pages that read their options once: they get the looks at their
+  next load through one redirect, which always writes the flash-relevant numbers held to their calmer-only limits and
+  replaces any the address brings. Ports that read the look at the next play are task L3b (★ parity), after L3 merges.
 
 ## D518 AI assistant in the app (user 2026-12-11)
 
