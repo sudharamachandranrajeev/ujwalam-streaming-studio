@@ -11,13 +11,14 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CHAT_CATEGORY, createChatLooks as createRuntimeChat, legacyQuery, loadChatEffects, resolveChat } from '../services/looks/chat.mjs';
-import { OVERLAY_CATEGORY, applyOverlayLooks, choiceKeyOf, createOverlayLooks, graphicKeyOf, loadOverlayLooks } from '../services/looks/overlays.mjs';
+import { OVERLAY_CATEGORY, alertsQuery, applyOverlayLooks, choiceKeyOf, createOverlayLooks, graphicKeyOf, loadOverlayLooks } from '../services/looks/overlays.mjs';
 import { loadGuards, paramProblems, readLooks, writeLooks } from '../services/looks/overrides.mjs';
 import { createChatLooks } from '../services/studio-ui/looks-chat-routes.mjs';
 import { createChatSpotlight } from '../services/overlay-server/chat-spotlight.mjs';
 import { createStaticServer } from '../services/overlay-server/static.mjs';
 import { elementsJsonFn } from '../services/overlay-server/index.mjs';
-import { loadCatalogue } from '../services/elements/index.mjs';
+import { IMAGES_DIR, importImage, loadCatalogue } from '../services/elements/index.mjs';
+import { readdirSync } from 'node:fs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dirs = [];
@@ -184,5 +185,65 @@ describe('the runtimes read the store (also on air)', () => {
       const b = await get(a.headers.location);
       assert.equal(b.statusCode, 200, 'a page that has its looks is served at once');
     } finally { srv.server.close(); }
+  });
+
+  test('legacy pages: a hostile address (flash=1, cooldown=0, repeated keys) is replaced by the held values; a matching one is never redirected', async () => {
+    const dataDir = tmp();
+    const root = tmp();
+    mkdirSync(path.join(root, 'overlays', 'chat-storm'), { recursive: true });
+    mkdirSync(path.join(root, 'overlays', 'chat-charge'), { recursive: true });
+    writeFileSync(path.join(root, 'overlays', 'chat-storm', 'index.html'), '<!doctype html><title>t</title>');
+    writeFileSync(path.join(root, 'overlays', 'chat-charge', 'index.html'), '<!doctype html><title>t</title>');
+    const looks = createOverlayLooks({ dataDir }); // nothing stored: the shipped values are still written
+    const srv = createStaticServer({ root, port: 0, lookQuery: (f) => looks.legacyQuery(f) });
+    const port = await srv.listen();
+    const get = (p) => new Promise((ok, no) => http.get({ host: '127.0.0.1', port, path: p }, (res) => { res.resume(); ok(res); }).on('error', no));
+    const all = cm.storms.find((s) => s.id === 'chat-storm-pool');
+    try {
+      const a = await get('/overlays/chat-storm/?flash=1&cooldown=0&opacity=1&rim=1&flash=0.9');
+      assert.equal(a.statusCode, 302);
+      const q = new URLSearchParams(a.headers.location.split('?')[1]);
+      assert.deepEqual(q.getAll('flash'), [String(all.base.flash)]);
+      assert.equal(q.get('cooldown'), String(all.base.cooldown));
+      assert.ok(Number(q.get('opacity')) <= 0.95 && Number(q.get('rim')) <= 0.35);
+      const b = await get(a.headers.location);
+      assert.equal(b.statusCode, 200, 'no loop');
+      // the lk marker alone proves nothing: a changed flash with the right lk is still redirected
+      const forged = a.headers.location.replace(/flash=[^&]*/, 'flash=1');
+      assert.equal((await get(forged)).statusCode, 302);
+      const c = await get('/overlays/chat-charge/?opacity=1');
+      assert.equal(c.statusCode, 302);
+      assert.ok(Number(new URLSearchParams(c.headers.location.split('?')[1]).get('opacity')) <= 0.7);
+    } finally { srv.server.close(); }
+  });
+
+  test('alerts: no kind ticked writes types=none, so no alert plays', () => {
+    const off = Object.fromEntries(Object.entries(om.alerts.schema).filter(([, s]) => typeof s.types === 'string').map(([k]) => [k, false]));
+    const q = alertsQuery({ [OVERLAY_CATEGORY]: { 'alert-box': { params: off } } }, om, guards);
+    assert.equal(q.types, 'none');
+    const one = alertsQuery({ [OVERLAY_CATEGORY]: { 'alert-box': { params: { ...off, raid: true } } } }, om, guards);
+    assert.equal(one.types, 'raid');
+  });
+
+  test('elements looks: built once while nothing changes, even when the source hands a fresh object each poll', () => {
+    const dataDir = tmp();
+    const t = om.types.find((x) => x.kind === 'text-label');
+    writeLooks(dataDir, { [OVERLAY_CATEGORY]: { [choiceKeyOf('text-label')]: { mode: 'random', ticked: t.presets.slice(0, 2).map((p) => p.id) } } });
+    const looks = createOverlayLooks({ dataDir });
+    const catalogue = loadCatalogue();
+    const fresh = () => ({ version: 1, elements: [{ id: 'el-a', function: t.fn, preset: t.presets[0].id, canvases: ['H'], placements: { H: { x: 0.5, y: 0.5, anchor: 'cc' } } }] });
+    const a = looks.apply(catalogue, fresh(), null);
+    const b = looks.apply(catalogue, fresh(), null);
+    assert.equal(a, b, 'same answer object: no rebuild');
+  });
+
+  test('graphic pick: clicking the same picture again reuses its copy (no orphan files)', async () => {
+    const r = rig();
+    const src = path.join(tmp(), 'banner.png');
+    writeFileSync(src, Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c00000000049454e44ae426082', 'hex'));
+    const one = importImage({ dataDir: r.dataDir, src });
+    const two = importImage({ dataDir: r.dataDir, src });
+    assert.equal(one.image, two.image);
+    assert.deepEqual(readdirSync(path.join(r.dataDir, IMAGES_DIR)), [one.image], 'one file for two clicks');
   });
 });

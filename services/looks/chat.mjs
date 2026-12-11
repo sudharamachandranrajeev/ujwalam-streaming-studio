@@ -105,25 +105,28 @@ export function chatChoice(looks, m, group) {
 }
 
 const qv = (c, v) => (c.kind === 'boolean' ? (v ? '1' : '0') : String(v));
-/** The page options of a page that reads them from its address (chat-storm, chat-charge): { option: text } holding only
- *  what the user changed or chose (nothing stored: {} and the page plays as shipped). */
+/** The page options of a page that reads them from its address (chat-storm, chat-charge): { option: text }. The
+ *  strength, flash, edge and rest numbers of the shared storm item and the charge are always written, held to their
+ *  calmer-only limits, so an address cannot ask for a stronger flash than shipped (the overlay server replaces any it
+ *  brings); the rest only when the user changed or chose it. */
 export function legacyQuery(folder, looks, m, guards = loadGuards()) {
   const out = {};
-  const add = (item) => {
+  const add = (item, always = false) => {
     if (!item) return;
     const { values, overridden } = resolveChat(item, looks, guards);
-    for (const k of overridden) {
+    const keys = always ? item.controls.filter((c) => c.kind === 'number' || c.kind === 'integer').map((c) => c.key) : [];
+    for (const k of new Set([...keys, ...overridden])) {
       const c = item.controls.find((x) => x.key === k);
       const opt = item.schema?.[k]?.query;
       if (c && typeof opt === 'string' && /^[A-Za-z]{1,24}$/.test(opt)) out[opt] = qv(c, values[k]);
     }
   };
   if (folder === m.pages.storm) {
-    for (const s of m.storms) add(s);
+    for (const s of m.storms) add(s, s.group === 'storm-all');
     const ch = chatChoice(looks, m, 'storm');
     if (ch) out.color = ch.ticked.map((id) => m.storms.find((s) => s.id === id)?.color).filter(Boolean).join(',');
   } else if (folder === m.pages.charge) {
-    add(m.charge);
+    add(m.charge, true);
     const ch = chatChoice(looks, m, 'charge');
     if (ch) out.variants = ch.ticked.map((id) => m.variants.find((v) => v.id === id)?.variant).filter(Boolean).join(',');
   }

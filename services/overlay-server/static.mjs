@@ -239,8 +239,10 @@ export function createStaticServer(opts) {
       if (keys.length) {
         const sig = createHash('sha256').update(JSON.stringify(keys.sort().map((k) => [k, want[k]]))).digest('hex').slice(0, 10);
         const q = new URLSearchParams(String(req.url).includes('?') ? String(req.url).slice(String(req.url).indexOf('?') + 1).split('#', 1)[0] : '');
-        if (q.get('lk') !== sig) {
-          for (const k of keys) q.set(k, want[k]);
+        // every wanted option is checked against the address itself (lk alone proves nothing): one the address brings with
+        // another value (flash=1, cooldown=0) is replaced by the held value; after one redirect they all match, so no loop
+        if (q.get('lk') !== sig || keys.some((k) => q.getAll(k).length !== 1 || q.get(k) !== want[k])) {
+          for (const k of keys) q.set(k, want[k]); // set() also drops a repeated option
           q.set('lk', sig);
           res.writeHead(302, { Location: `${rawPath}?${q.toString()}`, 'Cache-Control': 'no-store', 'Content-Length': 0 });
           return res.end();
