@@ -240,15 +240,78 @@ describe('state machine', () => {
     assert.deepEqual(poolSafeTransitions(undefined), []);
     assert.ok(!JSON.stringify(RAW).includes('"move"'), 'the committed auto-scenes data names no move transition');
   });
-  test('a game event brings the stream back from BRB', () => {
-    const { m, adv } = rig();
-    m.live(true, ctx());
-    adv(CFG.holds.startingSec); m.tick(ctx());
-    adv(CFG.holds.minDwellSec);
-    m.activity({ micQuietMs: CFG.brb.quietMinutes * 60_000, pictureStill: true }, ctx());
-    assert.equal(m.view().state, 'brb');
-    m.game({ event: 'kill', status: 'unverified', atMs: 1, seq: 1 }, ctx());
+  /** Live, in the lobby, then BRB on air (the switch ran); the clock is 60 s into BRB. */
+  function inBrb() {
+    const r = rig();
+    r.m.live(true, ctx());
+    r.adv(CFG.holds.startingSec); r.m.tick(ctx());
+    r.adv(CFG.holds.minDwellSec);
+    const need = CFG.brb.quietMinutes * 60_000;
+    assert.deepEqual(switches(r.m.activity({ micQuietMs: need, pictureStillMs: need }, ctx())), ['brb']);
+    assert.equal(r.m.view().brbOnAir, true);
+    r.adv(60);
+    return { ...r, need };
+  }
+  test('a game event brings the stream back from BRB at once: the kill chain it starts does not hold the switch', () => {
+    const { m } = inBrb();
+    const es = m.game({ event: 'kill', status: 'unverified', atMs: 1, seq: 1 }, ctx());
     assert.equal(m.view().state, 'lobby');
+    assert.deepEqual(switches(es), ['lobby'], JSON.stringify(es));
+    assert.equal(m.view().brbOnAir, false);
+  });
+  test('the switch out of BRB passes the brake, a camera pop, the dwell time and the master and BRB switches', () => {
+    for (const [label, c] of [['brake 1', ctx({ brake: 1 })], ['brake 2', ctx({ brake: 2 })], ['camera pop', ctx({ moment: { cameraPop: true } })],
+      ['SITREP', ctx({ moment: { sitrep: true } })], ['BRB switch off', ctx({ moves: { brb: false } })], ['master off', ctx({ master: false })]]) {
+      const { m, need } = inBrb();
+      const es = m.activity({ micQuietMs: 0, pictureStillMs: need }, c);
+      assert.deepEqual(switches(es), ['lobby'], `${label}: ${JSON.stringify(es)}`);
+      assert.equal(m.view().onAirRole, 'lobby', label);
+    }
+    // the dwell time: BRB went on air 1 s ago
+    const r = rig();
+    r.m.live(true, ctx()); r.adv(CFG.holds.startingSec); r.m.tick(ctx()); r.adv(CFG.holds.minDwellSec);
+    const need = CFG.brb.quietMinutes * 60_000;
+    r.m.activity({ micQuietMs: need, pictureStillMs: need }, ctx());
+    r.adv(1);
+    assert.deepEqual(switches(r.m.activity({ micQuietMs: 0, pictureStillMs: need }, ctx())), ['lobby']);
+  });
+  test('the BRB switch turned off while BRB is on air: the lost measure brings the stream back and the scene switches', () => {
+    const { m } = inBrb();
+    const es = m.activity({ micQuietMs: null, pictureStillMs: null }, ctx({ moves: { brb: false } }));
+    assert.deepEqual(switches(es), ['lobby'], JSON.stringify(es));
+  });
+  test('a failed switch out of BRB is tried again on the next tick until the BRB scene is off air', () => {
+    const { m, adv, need } = inBrb();
+    assert.deepEqual(switches(m.activity({ micQuietMs: 0, pictureStillMs: need }, ctx())), ['lobby']);
+    m.failed('lobby', 'host refused');
+    assert.equal(m.view().onAirRole, 'brb', 'BRB is still on air');
+    assert.equal(m.view().brbOnAir, true);
+    adv(1);
+    assert.deepEqual(switches(m.tick(ctx({ brake: 1, moment: { cameraPop: true } }))), ['lobby'], 'again, through the brake and the pop');
+    m.record({ kind: 'switched', role: 'lobby', scene: 'x' });
+    adv(1);
+    assert.deepEqual(switches(m.tick(ctx())), [], 'BRB is off air: no more tries');
+    m.failed('lobby', 'a later refusal'); // not a BRB return any more
+    assert.equal(m.view().brbOnAir, false);
+    assert.deepEqual(switches(m.tick(ctx())), []);
+  });
+  test('a missing back scene is tried again once a scene has the role; Pause and a scene click hold the way out', () => {
+    let { m, adv, need } = inBrb();
+    assert.deepEqual(switches(m.activity({ micQuietMs: 0, pictureStillMs: need }, ctx({ roles: ['brb'] }))), []);
+    assert.equal(m.view().brbOnAir, true);
+    adv(1);
+    assert.deepEqual(switches(m.tick(ctx({ roles: ['brb'] }))), [], 'still no scene: no try, no log line per tick');
+    assert.deepEqual(switches(m.tick(ctx({ roles: ['brb', 'gameplay'] }))), ['gameplay'], 'no lobby scene: gameplay');
+    ({ m, adv, need } = inBrb());
+    m.pause();
+    assert.deepEqual(switches(m.activity({ micQuietMs: 0, pictureStillMs: need }, ctx())), []);
+    adv(1);
+    assert.deepEqual(switches(m.tick(ctx())), [], 'paused: BRB stays');
+    m.resume();
+    assert.deepEqual(switches(m.tick(ctx())), ['lobby'], 'resumed: back now');
+    ({ m, adv, need } = inBrb());
+    m.manual('brb', null);
+    assert.equal(m.view().brbOnAir, false, 'the user picked BRB: never forced off');
   });
   test('hooks without a detector are refused and logged; an available one moves the state', () => {
     let { m } = rig();
