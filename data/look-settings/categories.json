@@ -9,8 +9,8 @@
     { "id": "overlays", "title": "Overlay and alert looks", "part": "L3", "built": true, "families": ["elements", "alerts", "ticker", "brb"], "words": "overlay elements alerts follow sub raid banner ticker badge card starting ending" },
     { "id": "mission", "title": "Mission and mascot looks", "part": "L4", "built": true, "families": ["mission"], "words": "mascot tone palette sitrep lines" },
     { "id": "scene-looks", "title": "Scene looks", "part": "L4", "built": true, "families": ["layer-filters", "frame-effects"], "words": "grade realism filter colour grade" },
-    { "id": "reel-looks", "title": "Reel looks", "part": "L5", "built": false, "families": ["clipping", "text-effects"], "words": "reel sfx name 3d ko card captions thumbnail beatdrop long video theme" },
-    { "id": "music", "title": "Music", "part": "L5", "built": false, "families": ["audio"], "words": "music tracks songs bed brb start end clip music" },
+    { "id": "reel-looks", "title": "Reel looks", "part": "L5", "built": true, "families": ["clipping", "text-effects"], "words": "reel sfx name 3d ko card captions thumbnail beatdrop long video theme" },
+    { "id": "music", "title": "Music", "part": "L5", "built": true, "families": ["audio"], "words": "music tracks songs bed brb start end clip music" },
     { "id": "imported", "title": "Imported elements", "part": "L0", "built": true, "families": [], "words": "imported import drop folder green screen assets graphics stinger webm png library" }
   ],
   "elementCategories": [

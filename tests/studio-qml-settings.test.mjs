@@ -202,8 +202,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(picks['imp-aaaaaaaaaaaa-1'], 'alerts', 'the pick saved at once (beside the library, which the importer rewrites)');
     const soon = await probe(['settings-open', 'settings-page:Reel%20looks'], 6000);
     assert.equal(soon.s.settings.page, 'Reel looks');
-    assert.equal(node(soon.p, 'settingsLead:Reel looks')?.text, 'Coming in a later update.');
-    assert.equal(soon.p.tree.some((n) => n.visible && n.name.startsWith('lookControl:')), false, 'no fake controls');
+    assert.notEqual(node(soon.p, 'settingsLead:Reel looks')?.text, 'Coming in a later update.', 'built in L5');
     const q = await probe(['click:settingsBtn', 'settings-search:green screen'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Imported elements']);
   });
@@ -341,6 +340,56 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(node(g.p, 'livefxMascotLooksLink')?.visible, true);
     const g2 = await probe(['settings-open', 'settings-page:Game%20effects'], 6000, {}, null, null, { looksEngineBusy: async () => true });
     assert.notEqual(node(g2.p, 'livefxMascotNote')?.visible, true, 'Follow the switches: no note');
+  });
+
+  test('Settings > Reel looks (D517 L5): every reel part as a group; Always this one, Random from the ticked; a K.O. card change saves and a long exit is refused; a preview only on Show preview; Clips links here', async () => {
+    const acts = ['settings-open', 'settings-page:Reel%20looks', 'settings-reellook-use:name3d:name-3d-ice',
+      'settings-reellook-mode:theme:random', 'settings-reellook-tick:theme:theme-cyberpunk:on', 'settings-reellook-edit:ko-card-slam',
+      'settings-reellook-set:inMs:300', 'settings-reellook-set:outMs:900', 'settings-reellook-preview:tr-clean'];
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Reel looks');
+    const r = s.settings.reelLooks;
+    assert.equal(r.loaded, true);
+    assert.equal(r.items.transitions.length, 3);
+    assert.equal(r.items.ko.length, 5);
+    assert.deepEqual(saved.looks['reel-looks']['choice-name3d'], { mode: 'fixed', ticked: ['name-3d-ice'] });
+    assert.deepEqual(saved.looks['reel-looks']['choice-theme'], { mode: 'random', ticked: ['theme-cyberpunk'] });
+    assert.equal(saved.looks['reel-looks']['ko-card-slam'].params.inMs, 300);
+    assert.equal(saved.looks['reel-looks']['ko-card-slam'].params.outMs, undefined, 'an exit past 400 ms is refused');
+    assert.deepEqual(r.previews.map((x) => x.id), ['tr-clean'], 'only the clicked card asks for a preview');
+    for (const n of ['reellookGroup:transitions', 'reellookGroup:ko', 'reellookGroup:theme', 'reellookEffects', 'reellookEditCard', 'reellookTick:theme-cyberpunk'])
+      assert.equal(node(p, n)?.visible, true, n);
+    const t = await probe(['settings-open', 'settings-page:Clips', 'click:reelLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(t.s.settings.page, 'Reel looks', 'Customise look opens the page');
+  });
+
+  test('Settings > Music (D517 L5): clip music modes and sources; an imported track for the BRB scene is made ready (never the made-here bed); volume in the scene limits; Clips links here', async () => {
+    const T = 'imp-cccccccccccc-1';
+    const prepare = (dataDir) => {
+      const lib = path.join(dataDir, 'looks', 'elements');
+      mkdirSync(path.join(lib, 'items'), { recursive: true });
+      writeFileSync(path.join(lib, 'items', `${T}.mp3`), 'x');
+      writeFileSync(path.join(lib, 'library.json'), JSON.stringify({ version: 1, items: [{ id: T, name: 'Song', kind: 'audio', file: `items/${T}.mp3`, category: 'music' }] }));
+    };
+    const made = [];
+    const reelLooks = { makeTrack: async (src, dest) => { made.push(dest); writeFileSync(dest, Buffer.alloc(100)); return true; } };
+    const acts = ['settings-open', 'settings-page:Music', 'settings-musiclook-use:mode:mode-drop', `settings-musiclook-track:brb:${T}`,
+      'settings-musiclook-edit:vol-brb', 'settings-musiclook-set:volumeDb:-12', 'settings-musiclook-set:volumeDb:6'];
+    const { p, s, saved } = await probe(acts, 10000, {}, prepare, null, { looksOnAir: async () => false, looksEngineBusy: async () => true, reelLooks });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Music');
+    const m = s.settings.musicLooks;
+    assert.equal(m.loaded, true);
+    assert.deepEqual(m.tracks, [T]);
+    assert.deepEqual(saved.looks.music['choice-mode'], { mode: 'fixed', ticked: ['mode-drop'] });
+    assert.deepEqual(saved.looks.music['choice-brb'], { mode: 'fixed', ticked: [T] });
+    assert.equal(made.length, 1);
+    assert.ok(made[0].endsWith(`track-${T}.wav`), 'the imported track, never a made-here bed');
+    assert.equal(saved.looks.music['vol-brb'].params.volumeDb, -12, '+6 dB is past the scene music limit and refused');
+    for (const n of ['musiclookGroup:mode', 'musiclookGroup:source', 'musiclookUse:brb', 'musiclookVolumes', `musiclookListen:brb:${T}`]) assert.equal(node(p, n)?.visible, true, n);
+    const t = await probe(['settings-open', 'settings-page:Clips', 'click:musicLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(t.s.settings.page, 'Music', 'Customise music opens the page');
   });
 
   test('Settings > Scene looks (D517 L4): the 7 grades and the filters; a grade strength saves; bloom only calmer; Always this one; Editing links here', async () => {

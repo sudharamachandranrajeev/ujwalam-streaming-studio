@@ -413,6 +413,12 @@ Column {
             checked: !!cp.d.look && cp.d.look.randomise === true
             onToggled: cp.box.setLook("", "randomise", checked)
         }
+        Flow { // L5 (D517): every reel look and the music in detail
+            width: parent.width
+            spacing: Theme.sp.s
+            UButton { objectName: "reelLooksLink"; text: "Customise look"; onClicked: cp.box.page = "Reel looks" }
+            UButton { objectName: "musicLooksLink"; text: "Customise music"; onClicked: cp.box.page = "Music" }
+        }
         Repeater {
             model: [{ g: "music", title: "Music" }, { g: "transitions", title: "Transitions" }, { g: "name", title: "Your name on screen" }]
             delegate: Column {
