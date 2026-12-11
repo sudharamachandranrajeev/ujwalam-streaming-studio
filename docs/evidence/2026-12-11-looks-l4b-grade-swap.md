@@ -133,6 +133,14 @@ node --test --test-name-pattern="setEffectsMany" tests/studio-ui-effects.test.mj
   unknown parameter, a bad effect value late in the list, an unknown effect type, an unknown layer (named) and an
   unknown scene, each with no layer changed; a good call changes both layers (list and recorded frame: pin removed,
   toner green), keeps order, placement and visibility.
+- Security review fix (MEDIUM, PNG LUT out-of-bounds read): `lut_parse_png` accepts only 512x512 (8x8 tiles of 64),
+  the layout its indexing assumes. Tile column/row use the tile count (the old code divided by the height count),
+  every read is bound-checked in 64-bit against cx, cy and cx*cy*px before memcpy, and a refused file logs a warning
+  and leaves the layer ungraded (nothing throws). Test `L4b PNG LUT` in `app/host/tests/host-project.test.mjs`:
+  a 512x512 inverting PNG LUT turns red to cyan (same as the inverting .cube); 4096x64, 64x4096, 511x512 and a
+  file cut in half are refused, the layer stays red, the host keeps answering.
+  `node --test --test-name-pattern="PNG LUT|D291|D381" app/host/tests/host-project.test.mjs`: tests 5, pass 5, fail 0.
+  UNVERIFIED: the decoder's buffer size is not exposed by `gs_image_file_t`; the check trusts it is cx*cy*px.
 - Host GPU tests (live-check off air, no studio or host from the main checkout running):
   `node --test --test-timeout=600000 --test-concurrency=1 app/host/tests/host-project.test.mjs app/host/tests/host-realism-fx.test.mjs app/host/tests/host-move-d512.test.mjs app/host/tests/host-campop-fx.test.mjs`
   tests 60, pass 60, fail 0 (includes the D291 inverting-.cube and D381 realism-LUT pixel checks, now through ujw_lut).

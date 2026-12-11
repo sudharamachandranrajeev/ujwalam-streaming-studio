@@ -1361,22 +1361,32 @@ std::shared_ptr<LutData> lut_parse_png(const std::string &path)
 	gs_image_file_init(&img, path.c_str()); // decodes on this thread; no texture is made
 	std::shared_ptr<LutData> d;
 	const uint32_t bpp = img.loaded ? gs_get_format_bpp(img.format) : 0;
-	if (img.loaded && img.texture_data && img.cx % LUT_PNG_WIDTH == 0 && img.cy % LUT_PNG_WIDTH == 0 &&
-	    img.cx * img.cy == LUT_PNG_WIDTH * LUT_PNG_WIDTH * LUT_PNG_WIDTH && bpp % 8 == 0 && bpp) {
+	// Only the layout the indexing below handles: 512 x 512, 8 x 8 tiles of 64 (review: other shapes read out of
+	// bounds). Anything else is refused; the layer then shows ungraded with a log line, nothing throws.
+	constexpr uint32_t tiles = 8, side = tiles * LUT_PNG_WIDTH;
+	if (img.loaded && (img.cx != side || img.cy != side))
+		hlog::warn("lut %s is %ux%u; a PNG LUT must be %ux%u", path.c_str(), img.cx, img.cy, side, side);
+	if (img.loaded && img.texture_data && img.cx == side && img.cy == side && bpp % 8 == 0 && bpp >= 8 &&
+	    bpp <= 128) {
 		d = std::make_shared<LutData>();
 		vec3_set(&d->domain_min, 0.0f, 0.0f, 0.0f);
 		vec3_set(&d->domain_max, 1.0f, 1.0f, 1.0f);
 		d->png = true;
 		d->width = LUT_PNG_WIDTH;
 		d->format = img.format;
-		const uint32_t px = bpp / 8, mw = img.cx / LUT_PNG_WIDTH, mh = img.cy / LUT_PNG_WIDTH;
+		const uint64_t px = bpp / 8, total = px * img.cx * img.cy; // the decoder's buffer is cx * cy * px
 		d->bytes.resize((size_t)px * LUT_PNG_WIDTH * LUT_PNG_WIDTH * LUT_PNG_WIDTH);
 		uint8_t *cur = d->bytes.data();
-		for (uint32_t z = 0; z < LUT_PNG_WIDTH; ++z) {
-			const uint32_t zx = (z % mw) * LUT_PNG_WIDTH, zy = (z / mh) * LUT_PNG_WIDTH;
-			for (uint32_t y = 0; y < LUT_PNG_WIDTH; ++y)
+		for (uint32_t z = 0; z < LUT_PNG_WIDTH && d; ++z) {
+			const uint64_t zx = (uint64_t)(z % tiles) * LUT_PNG_WIDTH, zy = (uint64_t)(z / tiles) * LUT_PNG_WIDTH;
+			for (uint32_t y = 0; y < LUT_PNG_WIDTH && d; ++y)
 				for (uint32_t x = 0; x < LUT_PNG_WIDTH; ++x) {
-					std::memcpy(cur, &img.texture_data[(size_t)px * (img.cx * (zy + y) + zx + x)], px);
+					const uint64_t at = px * ((uint64_t)img.cx * (zy + y) + zx + x);
+					if (zy + y >= img.cy || zx + x >= img.cx || at + px > total) {
+						d.reset();
+						break;
+					}
+					std::memcpy(cur, &img.texture_data[at], (size_t)px);
 					cur += px;
 				}
 		}

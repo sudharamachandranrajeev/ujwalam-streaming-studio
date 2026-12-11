@@ -1086,6 +1086,33 @@ test('D291 file effects: a missing file is a plan warning (layer kept, effect dr
     [{ type: 'blendDarken', opacity: 1 }, { type: 'flip' }]);
 });
 
+test('L4b PNG LUT: a 512x512 (8x8 tiles of 64) inverting LUT grades; other shapes and a cut file are refused (layer ungraded), the host keeps running', async () => {
+  // tile z = blue at column z % 8, row z / 8; x = red, y = green; values inverted
+  ffmpeg(['-f', 'lavfi', '-i', "nullsrc=s=512x512,format=gbrp,geq=r='255-mod(X,64)*255/63':g='255-mod(Y,64)*255/63':b='255-(floor(X/64)+8*floor(Y/64))*255/63',format=rgb24",
+    '-frames:v', '1', path.join(media, 'invert-lut.png')]);
+  for (const s of ['4096x64', '64x4096', '511x512']) ffmpeg(['-f', 'lavfi', '-i', `color=c=black:s=${s}`, '-frames:v', '1', path.join(media, `bad-${s}.png`)]);
+  const good = readFileSync(path.join(media, 'invert-lut.png'));
+  writeFileSync(path.join(media, 'bad-cut.png'), good.subarray(0, Math.floor(good.length / 2)));
+  const files = ['invert-lut.png', 'bad-4096x64.png', 'bad-64x4096.png', 'bad-511x512.png', 'bad-cut.png'];
+  const doc = {
+    version: 1, id: 'png-lut', name: 'PNG LUT', activeScene: 'main',
+    canvases: [{ id: 'h', width: 1280, height: 720, fps: 60 }], devices: [], overlays: [], outputs: [],
+    scenes: [{ id: 'main', name: 'Main', layers: [
+      { id: 'bg', type: 'color', name: 'Bg', source: { color: '#ffffff' }, placements: { h: { visible: true, x: 0, y: 0, width: 1280, height: 720 } } },
+      ...files.map((f, i) => L(`l${i}`, i, 'color', { color: '#ff0000' }, [{ type: 'lut', file: { base: 'media', rel: f }, amount: 1 }]))
+    ] }],
+    audio: { tracks: [{ id: 't1', name: 'Track 1' }], sources: [] }
+  };
+  const r = await loadIntoHost(c, doc, { bases: { media } });
+  assert.deepEqual(r.unavailable, []);
+  const px = frameRgb(await recordFrame('png-lut-h.mkv'), 1280, 720);
+  const at = (i) => { const p = cell(i); return px(p.x + 70, p.y + 70); };
+  near(at(0), [0, 255, 255], 'PNG LUT 512x512 inverting: red becomes cyan (same as the inverting .cube)');
+  for (let i = 1; i < files.length; i++) near(at(i), [255, 0, 0], `${files[i]} refused: the layer shows ungraded`);
+  assert.ok((await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.length >= files.length, 'host still answers');
+  await c.call('outputs.clear');
+});
+
 test('D381 realism LUT: the shipped .cube on base luts loads in the clut filter and grades the colour as its generator says', async () => {
   const { grade } = await import('../../../tools/make-realism-lut.mjs');
   const luts = path.join(REPO_ROOT, 'data', 'luts');
