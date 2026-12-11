@@ -5401,6 +5401,9 @@ User decisions in chat, 2026-12-08.
   Chat storm, Chat Charge and the alert page are legacy pages that read their options once: they get the looks at their
   next load through one redirect, which always writes the flash-relevant numbers held to their calmer-only limits and
   replaces any the address brings. Ports that read the look at the next play are task L3b (★ parity), after L3 merges.
+- L4: applying a grade to a scene in place acts on air (D332), superseding D445's live refusal for this op.
+- **L4 mascots (2026-12-11):** a Looks mascot choice of "Always this one" or "Random from the ticked" wins over the old
+  Mascots page selection; "Follow the switches" (default) leaves the old page in charge.
 
 ## D518 AI assistant in the app (user 2026-12-11)
 

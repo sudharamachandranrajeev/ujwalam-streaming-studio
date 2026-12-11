@@ -311,6 +311,59 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Chat effect looks', 'Customise look opens the page');
   });
 
+  test('Settings > Mission and mascot looks (D517 L4): tones, palettes, SITREP and mascots as cards; Always this one; SITREP lines save and a bad one is refused; Mission links here', async () => {
+    const acts = ['settings-open', 'settings-page:Mission%20and%20mascot%20looks', 'settings-missionlook-use:tone:mission-tone-arcade',
+      'settings-missionlook-mode:palette:random', 'settings-missionlook-tick:palette:mission-palette-nvg:on', 'settings-missionlook-edit:sitrep-kill',
+      'settings-missionlook-set:line1:%22Target%20down%22', 'settings-missionlook-set:line2:%22%3Cb%3Ebad%3C%2Fb%3E%22', 'settings-missionlook-use:mascot:ashfang'];
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Mission and mascot looks');
+    const m = s.settings.missionLooks;
+    assert.equal(m.loaded, true);
+    assert.equal(m.tones.length, 3);
+    assert.equal(m.palettes.length, 3);
+    assert.ok(m.sitrep.some((e) => e.id === 'sitrep-kill'));
+    assert.deepEqual(saved.looks.mission['choice-tone'], { mode: 'fixed', ticked: ['mission-tone-arcade'] });
+    assert.deepEqual(saved.looks.mission['choice-palette'], { mode: 'random', ticked: ['mission-palette-nvg'] });
+    assert.deepEqual(saved.looks.mission['choice-mascot'], { mode: 'fixed', ticked: ['ashfang'] });
+    assert.equal(saved.looks.mission['sitrep-kill'].params.line1, 'Target down');
+    assert.equal(saved.looks.mission['sitrep-kill'].params.line2, undefined, 'a line with markup is refused');
+    assert.equal(m.edit.id, 'sitrep-kill');
+    for (const n of ['missionlookToneCard', 'missionlookPaletteCard', 'missionlookSitrepCard', 'missionlookMascotCard', 'missionlookEditCard', 'missionlookTick:mission-palette-nvg'])
+      assert.equal(node(p, n)?.visible, true, n);
+    assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Mission and mascot looks' && n.text === 'Coming in a later update.'), false);
+    const t = await probe(['settings-open', 'settings-page:Mission', 'click:missionLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(t.s.settings.page, 'Mission and mascot looks', 'Customise look opens the page');
+    // the Looks mascot choice is in charge: the Game effects page says so, with Customise look
+    const looks = { mission: { 'choice-mascot': { mode: 'fixed', ticked: ['ashfang'] } } };
+    const g = await probe(['settings-open', 'settings-page:Game%20effects'], 6000, {}, (d) => writeFileSync(path.join(d, 'settings.json'), JSON.stringify({ looks })), null, { looksEngineBusy: async () => true });
+    assert.equal(node(g.p, 'livefxMascotNote')?.visible, true, 'note shown while the Looks page picks the mascot');
+    assert.equal(node(g.p, 'livefxMascotLooksLink')?.visible, true);
+    const g2 = await probe(['settings-open', 'settings-page:Game%20effects'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.notEqual(node(g2.p, 'livefxMascotNote')?.visible, true, 'Follow the switches: no note');
+  });
+
+  test('Settings > Scene looks (D517 L4): the 7 grades and the filters; a grade strength saves; bloom only calmer; Always this one; Editing links here', async () => {
+    const acts = ['settings-open', 'settings-page:Scene%20looks', 'settings-scenelook-edit:filmic', 'settings-scenelook-set:lut_amount:0.5',
+      'settings-scenelook-use:night-neon', 'settings-scenelook-edit:fx-film-grain-light'];
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    assert.equal(s.settings.page, 'Scene looks');
+    const g = s.settings.sceneLooks;
+    assert.equal(g.loaded, true);
+    assert.equal(g.grades.length, 7);
+    assert.ok(g.filters.includes('fx-film-grain-light'));
+    assert.deepEqual(saved.looks['scene-looks'].filmic.params, { lut_amount: 0.5 });
+    assert.deepEqual(saved.looks['scene-looks'].choice, { mode: 'fixed', ticked: ['night-neon'] });
+    assert.equal(g.mode, 'fixed');
+    assert.equal(g.edit.id, 'fx-film-grain-light');
+    for (const n of ['scenelookGradeCard', 'scenelookScenesCard', 'scenelookFilterCard', 'scenelookEditCard', 'scenelookMode:random', 'scenelookUse:filmic'])
+      assert.equal(node(p, n)?.visible, true, n);
+    assert.equal(p.tree.some((n) => n.visible && n.name === 'settingsLead:Scene looks' && n.text === 'Coming in a later update.'), false);
+    const t = await probe(['settings-open', 'settings-page:Editing', 'click:sceneLooksLink'], 6000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(t.s.settings.page, 'Scene looks', 'Customise look opens the page');
+  });
+
   test('Settings > Overlay and alert looks (D517 L3): element types with their styles; Always this one; the alerts change at once; a hold past the limit is refused', async () => {
     const acts = ['settings-open', 'settings-page:Overlay%20and%20alert%20looks', 'settings-ovlook-type:text-label', 'settings-ovlook-use:element-latest-follower-tag',
       'settings-ovlook-edit:alert-box', 'settings-ovlook-set:hold:5000', 'settings-ovlook-set:hold:60000'];

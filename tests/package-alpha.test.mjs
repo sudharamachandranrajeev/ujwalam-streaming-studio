@@ -75,6 +75,8 @@ test('repo file set: no tests, docs or local files, Python only the clip and fac
     'data/effects/guards.json', 'data/effects/live-fx.json']) assert.ok(files.includes(f), `${f} ships (D517 L2: game effect and camera pop looks)`);
   for (const f of ['data/look-settings/chat-looks.json', 'data/look-settings/overlay-looks.json', 'services/looks/chat.mjs', 'services/looks/overlays.mjs',
     'services/studio-ui/looks-chat-routes.mjs']) assert.ok(files.includes(f), `${f} ships (D517 L3: chat effect and overlay looks)`);
+  for (const f of ['services/looks/mission.mjs', 'services/looks/scenes.mjs', 'services/studio-ui/looks-mission-routes.mjs', 'data/look-settings/categories.json',
+    'data/overlays/mission-sitrep.json', 'data/mascots/packs.json']) assert.ok(files.includes(f), `${f} ships (D517 L4: mission, mascot and scene looks)`);
   for (const f of ['services/looks/overrides.mjs', 'services/looks/elements.mjs', 'services/looks/previews.mjs', 'services/looks/transitions.mjs',
     'services/looks/transition-render.mjs', 'services/looks/transition-render-worker.mjs', 'services/clip/looks.py', 'services/clip/elements_import.py',
     'data/scene-templates/packs/gameplay-rotation/pack.json', 'data/scene-templates/packs/gameplay-rotation/rot-pip.json']) assert.ok(files.includes(f), `${f} ships (D517, D519)`);

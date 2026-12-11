@@ -134,7 +134,8 @@ export function parseCommand(text) {
  *  regions or effect budget from other effects. The counts, AAR and chat state still run. Absent: always true (tests).
  *  D500 SITREP: sitrep? (a loaded data/overlays/mission-sitrep.json, or false for none; default: the repo file),
  *  speak?({ text, atMs }) -> promise of { ok, reason } (the event core's Speaker.bot link; fire-and-forget here),
- *  effectMs?(name) -> ms | null (the guards' duration of a card, so a SITREP line knows when a briefing or debrief ends). */
+ *  effectMs?(name) -> ms | null (the guards' duration of a card, so a SITREP line knows when a briefing or debrief ends).
+ *  D517 L4: looks? (services/looks/mission.mjs createMissionLooks): the user's tone, palette and SITREP lines. */
 export function createMission(opts = {}) {
   const theme = opts.theme ?? loadMissionTheme();
   const now = opts.now ?? Date.now;
@@ -198,7 +199,8 @@ export function createMission(opts = {}) {
       let guardMs = null;
       try { guardMs = opts.effectMs?.(MISSION_EFFECTS.sitrep) ?? null; } catch { guardMs = null; }
       const config = opts.sitrep ? validateSitrep(opts.sitrep, { guardMs }) : loadSitrep(undefined, { guardMs });
-      sitrep = createSitrep({ config, rng: mulberry32((s.seed ^ 0x51e7) >>> 0) });
+      // D517 L4: the user's SITREP lines (Settings > Mission and mascot looks), asked on each moment
+      sitrep = createSitrep({ config, rng: mulberry32((s.seed ^ 0x51e7) >>> 0), linesFor: opts.looks ? (mo) => opts.looks.sitrepLines(mo) : null });
     } catch (e) { opts.log?.(`mission sitrep off: ${e?.message ?? e}`); }
   }
   let line = null; // the SITREP line on screen: { text, moment, priority, atMs, until, seq }
@@ -350,8 +352,11 @@ export function createMission(opts = {}) {
     return r;
   }
 
+  // D517 L4: the user's tone and palette choice, read on each use (a failing read: the stream's own pick)
+  const lookNow = () => { if (!opts.looks) return { ...s.look }; try { return opts.looks.look(s.look); } catch { return { ...s.look }; } };
+
   return {
-    get look() { return { ...s.look }; },
+    get look() { return lookNow(); },
     /** A D494 game frame's data ({ event, detector, label, status, mode, tier, atMs, seq }), after the bridge checked it. */
     onGame(d) {
       if (!isObj(d) || !flagOn(MISSION_FLAGS.master)) return null;
@@ -539,7 +544,7 @@ export function createMission(opts = {}) {
         on: flagOn(MISSION_FLAGS.master),
         show: { clock: show('clock'), record: show('record'), helmet: show('helmet'), compass: show('compass'), frame: show('frame'), chat: show('chat') },
         seq: s.seq, nowMs: t, brake: s.brake,
-        look: { ...s.look },
+        look: lookNow(),
         place: theme.canvases[cv],
         // the V corner moves to its spare spot while the named layer (the test-broadcast banner) is on
         alt: typeof theme.canvases[cv].altWhenFlag === 'string' && flagOn(theme.canvases[cv].altWhenFlag),

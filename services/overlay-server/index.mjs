@@ -24,6 +24,7 @@ import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../e
 import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
 import { createOverlayLooks } from '../looks/overlays.mjs';
+import { createMissionLooks } from '../looks/mission.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
@@ -281,6 +282,9 @@ export function createOverlayServer(opts) {
   // D495 review: mil-* effects fire only while a Mission page draws them (it read mission.json with fx=1 within
   // MISSION_PAGE_MS), so the theme never holds screen regions or budget when no scene has a Mission layer.
   let missionPageAt = -Infinity;
+  // D517 L4: the user's mission and mascot looks (Settings > Mission and mascot looks), read on each use
+  const missionLooks = opts.missionLooks === false ? null : (opts.missionLooks ?? (typeof opts.dataDir === 'string' && opts.dataDir ? createMissionLooks({ dataDir: opts.dataDir }) : null));
+  missionLooks?.warm?.();
   if (opts.mission !== false) {
     try {
       const theme = opts.mission?.theme ?? loadMissionTheme();
@@ -291,7 +295,7 @@ export function createOverlayServer(opts) {
         // D500 SITREP: the voice goes to the event core's Speaker.bot link (opts.speak, the overlay child's RPC); the
         // corner line knows a card's length from the guards
         speak: typeof opts.speak === 'function' ? opts.speak : undefined, sitrep: opts.mission?.sitrep,
-        effectMs: (name) => guards?.config?.effects?.[name]?.durationMs ?? null });
+        effectMs: (name) => guards?.config?.effects?.[name]?.durationMs ?? null, looks: missionLooks });
       // the mission regions follow the theme's boxes on each canvas (guards.json holds the H boxes)
       const box = (cv, key) => (key === 'centre' ? missionCentre(theme.canvases[cv].game) : theme.canvases[cv][key]);
       for (const [region, key] of [['mission-corner', 'corner'], ['mission-game', 'game'], ['mission-centre', 'centre']]) {
@@ -306,6 +310,7 @@ export function createOverlayServer(opts) {
         ...(typeof opts.mascots === 'object' ? opts.mascots : {}),
         dataDir: opts.mascots?.dataDir ?? opts.dataDir,
         flags: opts.flags,
+        looks: missionLooks,
         guards,
         speak: typeof opts.speakMascot === 'function' ? opts.speakMascot : opts.mascots?.speak,
         now: opts.now,

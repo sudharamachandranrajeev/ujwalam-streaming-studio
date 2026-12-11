@@ -334,10 +334,15 @@ function freeRealismId(root, lookId, taken) {
 /** The effects of a layer that belong to no look (the user's own), the shared rule of realismScene and setSceneLook. */
 export function ownEffects(l, looks = loadLooks()) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const anyLook = [REALISM_EFFECTS, ...looks.map((x) => x.effects)].flat();
+  // D517 L4: a look's strengths can be changed (Settings > Scene looks). An effect counts as the look's only when it is
+  // exactly the look as shipped or exactly the user's current strengths (look.shipped holds the shipped effects then);
+  // an own effect of the same type at another amount (own Sharpen 0.6) stays the user's.
+  const anyLook = [REALISM_EFFECTS, ...looks.flatMap(lookEffectSets)].flat();
   const userLut = (e) => e.type === 'lut' && e.file?.base === USER_BASE && /^user-[^/\\]*\.cube$/.test(e.file?.rel ?? '');
   return (l.effects ?? []).filter((e) => !userLut(e) && !anyLook.some((x) => same(x, e)));
 }
+/** The effect lists a look may be on a layer with: its current one and, when the user changed it, the shipped one. */
+const lookEffectSets = (lk) => (Array.isArray(lk.shipped) ? [lk.effects, lk.shipped] : [lk.effects]);
 
 /** The game layers of a scene (the capture layer of the game device and every duplicate of it). */
 export function gameLayers(doc, s) {
@@ -354,10 +359,10 @@ export function gameLayers(doc, s) {
 export function sceneLook(doc, sceneId, looks = loadLooks()) {
   const s = doc.scenes.find((x) => x.id === sceneId);
   if (!s) return null;
-  const lut = (lk) => JSON.stringify(lk.effects[0]);
   for (const l of gameLayers(doc, s)) {
     for (const e of l.effects ?? []) {
-      const hit = looks.find((lk) => lut(lk) === JSON.stringify(e));
+      // D517 L4: the LUT as shipped or at the user's current strength; an own LUT at another strength is not the look
+      const hit = looks.find((lk) => e?.type === 'lut' && lookEffectSets(lk).some((set) => JSON.stringify(set[0]) === JSON.stringify(e)));
       if (hit) return hit.id;
     }
   }

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { REPO } from './overrides.mjs';
 
 export const IMPORT_SCRIPT = path.join(REPO, 'services', 'clip', 'elements_import.py');
-export const ELEMENT_CATEGORIES = Object.freeze(['transitions', 'alerts', 'overlays', 'music']);
+export const ELEMENT_CATEGORIES = Object.freeze(['transitions', 'alerts', 'overlays', 'music', 'mascots']); // mascots: D517 L4
 export const ITEM_ID = /^imp-[0-9a-f]{12}-\d{1,3}$/;
 export const SCAN_THREADS = 4;
 

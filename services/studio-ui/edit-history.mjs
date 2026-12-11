@@ -78,6 +78,16 @@ export function createEditHistory({ max = 50 } = {}) {
         undone = [];
         return true;
       }
+      if (entry?.method === 'scene.look') {
+        // D517 L4 (review MED 3): a scene look is ONE entry: { method, label, scene, items: [{ layer, before: { effects },
+        // after: { effects } }] }; undo puts every layer's effects back in one step
+        const items = Array.isArray(entry.items) ? entry.items.filter((x) => typeof x?.layer === 'string' && x.layer && Array.isArray(x.before?.effects) && Array.isArray(x.after?.effects) && !same(x.before, x.after)) : [];
+        if (typeof entry.scene !== 'string' || !entry.scene || !items.length) return false;
+        done.push({ method: entry.method, label: typeof entry.label === 'string' && entry.label ? entry.label.slice(0, 60) : 'Scene look', scene: entry.scene, items: structuredClone(items) });
+        if (done.length > max) done = done.slice(-max);
+        undone = [];
+        return true;
+      }
       if (entry?.method === 'elements.setPlacements') {
         const items = Array.isArray(entry.items) ? entry.items.filter((x) => typeof x?.elementId === 'string' && x.elementId && isObj(x.before) && isObj(x.after) && !same(x.before, x.after)) : [];
         if (!items.length) return false;
@@ -113,7 +123,7 @@ export function createEditHistory({ max = 50 } = {}) {
     state() {
       const label = (e) => {
         if (!e) return null;
-        if (e.method === 'elements.setPlacements' || e.method === 'elements.removeCopies') return e.label;
+        if (e.method === 'elements.setPlacements' || e.method === 'elements.removeCopies' || e.method === 'scene.look') return e.label;
         if (e.method === 'elements.setPlacement') return `Move/resize ${e.elementName || e.elementId}`;
         return `${e.method === 'layers.setPlacement' ? 'Move/resize' : e.method === 'layers.setVisible' ? (e.after.visible ? 'Show' : 'Hide') : e.method === 'layers.setEffects' ? 'Effects' : 'Reorder'} ${e.layer}`;
       };

@@ -135,6 +135,8 @@ qt_add_qml_module(ujwalam-studio
 		qml/SettingsCameraPopLooks.qml
 		qml/SettingsChatLooks.qml
 		qml/SettingsOverlayLooks.qml
+		qml/SettingsMissionLooks.qml
+		qml/SettingsSceneLooks.qml
 		qml/LookControls.qml
 		qml/LookPreviewCard.qml
 		qml/SettingsConnections.qml

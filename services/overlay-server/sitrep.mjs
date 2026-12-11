@@ -78,19 +78,31 @@ export function fill(template, vars) {
   return !missing && LINE_RE.test(out) ? out : null;
 }
 
-/** opts: { config?, rng } -> { line(moment, vars) -> { text, moment, priority, voice } | null, streakStep(n), config } */
-export function createSitrep({ config = loadSitrep(), rng }) {
-  const pools = {};
-  for (const k of MOMENTS) {
-    const lines = config.moments[k].lines;
-    pools[k] = { lines, pool: createPool({ items: lines.map((_, i) => ({ id: String(i), weight: 1 })), noRepeatLast: Math.min(config.noRepeatLast, lines.length - 1), rng }) };
-  }
+/** opts: { config?, rng, linesFor? } -> { line(moment, vars) -> { text, moment, priority, voice } | null, streakStep(n), config }
+ *  linesFor(moment) (D517 L4, Settings > Mission and mascot looks): the user's lines for a moment, or null for the shipped
+ *  ones; asked on each moment, so a change plays from the next one. Each line is checked again here (a line that is not
+ *  plain text is left out; fewer than 2 left: the shipped lines). */
+export function createSitrep({ config = loadSitrep(), rng, linesFor = null }) {
+  const poolOf = (lines) => ({ lines, sig: lines.join('\n'), pool: createPool({ items: lines.map((_, i) => ({ id: String(i), weight: 1 })), noRepeatLast: Math.min(config.noRepeatLast, lines.length - 1), rng }) });
+  const shipped = {};
+  for (const k of MOMENTS) shipped[k] = poolOf(config.moments[k].lines);
+  const own = {}; // moment -> the pool of the user's lines (made again only when they change)
+  const poolFor = (moment) => {
+    if (!shipped[moment]) return null;
+    let lines = null;
+    if (typeof linesFor === 'function') { try { lines = linesFor(moment); } catch { lines = null; } }
+    if (Array.isArray(lines)) lines = lines.filter((l) => typeof l === 'string' && TEMPLATE_RE.test(l) && ![...l.matchAll(PLACEHOLDER)].some(([, v]) => !VARS.includes(v)));
+    if (!Array.isArray(lines) || lines.length < 2) return shipped[moment];
+    const sig = lines.join('\n');
+    if (own[moment]?.sig !== sig) own[moment] = poolOf(lines);
+    return own[moment];
+  };
   const steps = new Set(config.streakSteps);
   return {
     config,
     streakStep: (n) => steps.has(n),
     line(moment, vars = {}) {
-      const p = pools[moment];
+      const p = poolFor(moment);
       if (!p) return null;
       // a few picks: a line whose value is missing is passed over (the pool moves on, so the next pick differs)
       for (let i = 0; i < p.lines.length * 2; i++) {

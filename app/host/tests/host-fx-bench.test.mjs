@@ -179,3 +179,42 @@ test('realism looks (D445): each look on the game + backdrop scene, against no l
   }
   for (const r of rows) assert.ok(r.frameMs < 1000 / 60, `${r.name}: ${r.frameMs} ms fits a 60 fps frame`);
 });
+
+// D517 L4 (review LOW 4): a grade swapped on a scene in place while it renders, as the Scene looks page does on air
+// (layers.setEffects on each game layer, one call each). 20 swaps between the looks, one every 500 ms; reports the
+// render thread's lagged frames and the encoder's skipped frames over the swaps, and the frame time around them.
+test('scene look swap (D517 L4): grades swapped in place on the game + backdrop scene', { skip: !RUN && 'set UJWALAM_FX_BENCH=1' }, async () => {
+  const { loadLooks } = await import('../../../services/project/looks.mjs');
+  const looks = loadLooks();
+  const d = backdropDoc(true);
+  const r = await loadIntoHost(c, d, { bases: { media, luts: path.join(REPO_ROOT, 'data', 'luts') } });
+  assert.deepEqual(r.unavailable, []);
+  const own = new Map(d.scenes[0].layers.map((l) => [l.id, l.effects ?? []]));
+  await new Promise((res) => setTimeout(res, WARM_MS));
+  // the same time with no swap, for the lagged frames the scene has anyway
+  const b0 = (await c.call('host.status')).render;
+  for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 250)); await c.call('host.status'); }
+  const b1 = (await c.call('host.status')).render;
+  console.log(`| no swap (baseline) | ${b1.renderTotal - b0.renderTotal} frames | ${b1.renderLagged - b0.renderLagged} lagged | ${b1.encodeSkipped - b0.encodeSkipped} encode skipped |`);
+  const s0 = (await c.call('host.status')).render;
+  const ft = [], calls = [];
+  for (let i = 0; i < 20; i++) {
+    const look = looks[i % looks.length];
+    const t0 = performance.now();
+    for (const l of d.scenes[0].layers) {
+      const blurred = own.get(l.id).some((e) => e.type === 'blur');
+      const add = look.effects.filter((e) => !blurred || look.backdrop.includes(e.type));
+      await c.call('layers.setEffects', { scene: d.scenes[0].id, layer: l.id, effects: [...own.get(l.id), ...structuredClone(add)] });
+    }
+    calls.push(performance.now() - t0);
+    for (let k = 0; k < 2; k++) { await new Promise((res) => setTimeout(res, 250)); ft.push((await c.call('host.status')).render.avgFrameTimeMs); }
+  }
+  const s1 = (await c.call('host.status')).render;
+  const lagged = s1.renderLagged - s0.renderLagged, total = s1.renderTotal - s0.renderTotal;
+  const skipped = s1.encodeSkipped - s0.encodeSkipped;
+  const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  console.log(`| swaps | frames | lagged | encode skipped | frame ms avg / max | swap call ms avg / max |`);
+  console.log(`|---|---|---|---|---|---|`);
+  console.log(`| 20 | ${total} | ${lagged} | ${skipped} | ${avg(ft).toFixed(3)} / ${Math.max(...ft).toFixed(3)} | ${avg(calls).toFixed(1)} / ${Math.max(...calls).toFixed(1)} |`);
+  assert.ok(Math.max(...ft) < 1000 / 60, 'the frame time stays inside a 60 fps frame');
+});
