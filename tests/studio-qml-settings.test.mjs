@@ -207,6 +207,38 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.deepEqual(q.s.settings.shownPages, ['Imported elements']);
   });
 
+  // D521: generic test names only (no user files)
+  const popsLibrary = (dataDir) => {
+    const lib = path.join(dataDir, 'looks', 'elements');
+    mkdirSync(path.join(lib, 'items'), { recursive: true });
+    writeFileSync(path.join(lib, 'items', 'c1.webm'), 'webm');
+    writeFileSync(path.join(lib, 'items', 'c2.webm'), 'webm');
+    writeFileSync(path.join(lib, 'library.json'), JSON.stringify({ version: 1, items: [
+      { id: 'imp-aaaaaaaaaaaa-1', name: 'skull ko', kind: 'video', file: 'items/c1.webm', source: 'pack/skull ko.mp4', flashPerSec: 0, durationSec: 4 },
+      { id: 'imp-bbbbbbbbbbbb-1', name: 'control', kind: 'video', file: 'items/c2.webm', source: 'game modes/control.mp4', flashPerSec: 0, durationSec: 4 }] }));
+  };
+  test('Settings > Imported elements (D521): What they play on lists each clip with its use and a switch, every chat trigger on, burst size; a switch and the burst save at once', async () => {
+    const { p, s, saved } = await probe(['settings-open', 'settings-page:Imported%20elements', 'looks-use:imp-aaaaaaaaaaaa-1:off', 'looks-use:chat-laugh:off', 'looks-burst:3'], 9000, {}, popsLibrary, null, { looksOnAir: async () => false });
+    assert.ok(done(p).every(([, d]) => d), JSON.stringify(done(p)));
+    for (const n of ['looksUsesCard', 'looksUse:imp-aaaaaaaaaaaa-1', 'looksUse:imp-bbbbbbbbbbbb-1', 'looksTrigger:chat-laugh', 'looksBurst', 'looksStreakMin', 'looksQuickDeaths', 'looksQuickWithin']) assert.equal(node(p, n)?.visible, true, n);
+    const u = s.settings.looksPage.uses;
+    assert.ok(u.entries.includes('imp-aaaaaaaaaaaa-1:ko-pop:false'), JSON.stringify(u.entries));
+    assert.ok(u.entries.includes('imp-bbbbbbbbbbbb-1:mode-title:true'), JSON.stringify(u.entries));
+    assert.ok(u.triggers.includes('chat-laugh:false') && u.triggers.includes('chat-hype:true'), JSON.stringify(u.triggers));
+    assert.equal(u.burst, 3);
+    assert.deepEqual(saved.looks['element-uses'], { 'imp-aaaaaaaaaaaa-1': { params: { on: false } }, 'chat-laugh': { params: { on: false } }, burst: { params: { minViewers: 3 } } });
+  });
+
+  test('top bar (D521): Mode title shows with element pops on; its menu lists the modes; a pick fires el-mode-title with the mode', async () => {
+    const fired = [];
+    const fake = createFakeHost({ outputsReady: true });
+    const host = { ...fake, call: async (m, q) => { if (m === 'effect.fire') { fired.push(q); return { ok: true }; } return fake.call(m, q); } };
+    const { p } = await probe(['click:modeTitleBtn', 'click:modeMenu:control'], 9000, {}, popsLibrary, null, { host });
+    assert.deepEqual(done(p), [['click:modeTitleBtn', true], ['click:modeMenu:control', true]]);
+    assert.ok(node(p, 'modeTitleBtn'), 'the button is in the bar');
+    assert.deepEqual(fired, [{ name: 'el-mode-title', meta: { mode: 'control' } }]);
+  });
+
   test('Settings > Transition looks (D517 L1): every transition as a card; Random from the ones ticked saves the ticks per canvas (never Move); a look opens its own controls and a change saves at once; Settings > Transitions links here', async () => {
     const acts = ['settings-open', 'settings-page:Transition%20looks', 'settings-trlook-mode:random', 'settings-trlook-tick:fade:on', 'settings-trlook-tick:slide:on',
       'settings-trlook-tick:move:on', 'settings-trlook-edit:slide', 'settings-trlook-set:durationMs:900', 'settings-trlook-edit:wipe'];

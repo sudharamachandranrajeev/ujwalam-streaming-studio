@@ -120,6 +120,13 @@ describe('director', () => {
     const off = rig([laugh], { looks: withSwitch({}, 'chat-laugh', false) });
     assert.equal(off.p.onChat({ kind: 'chat.message', platform: 'twitch', user: { platformUserId: 'u1' }, text: 'lol' }), null);
   });
+  test('a use effect by name (hand fire, fx test) plays one ticked clip of that use; unknown names are refused', () => {
+    const r = rig([ko]);
+    assert.equal(r.p.fire('el-ko-pop').ok, true);
+    assert.equal(r.sent[0].name, 'el-ko-pop');
+    assert.equal(r.p.fire('el-sweep').reason, 'none');
+    assert.equal(r.p.fire('gg').reason, 'unknown-effect');
+  });
   test('alerts map onto the alert kinds', () => {
     const banner = item(5, 'banner', 'pack/banner.mp4');
     const r = rig([banner]);

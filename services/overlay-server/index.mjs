@@ -406,6 +406,7 @@ export function createOverlayServer(opts) {
     fireEffect(name, meta = {}) {
       if (camPopFire && name === guards.config.rules.campop.effect) return camPopFire({ name, source: typeof meta.source === 'string' ? meta.source.slice(0, 40) : 'manual' });
       if (elementPops && name === USE_EFFECTS['mode-title']) return elementPops.modeTitle(meta.mode ?? null); // D521
+      if (elementPops && Object.values(USE_EFFECTS).includes(name)) return elementPops.fire(name);
       if (mission?.handles(name)) return mission.fire(name, meta); // D495: opens a vote or prediction, briefs the match
       return bridge.publishEffect(name, meta);
     },

@@ -294,12 +294,17 @@ Column {
     }
 
     function probe() {
-        return { uses: uses ? { entries: uses.entries.length, triggers: uses.triggers.map(t => t.id + ":" + t.on), burst: uses.burst } : null, loaded: loaded, items: items.map(i => ({ id: i.id, name: i.name, kind: i.kind, category: i.category, suggested: i.suggested,
+        return { uses: uses ? { entries: uses.entries.map(e => e.id + ":" + e.use + ":" + e.ticked), triggers: uses.triggers.map(t => t.id + ":" + t.on), burst: uses.burst } : null, loaded: loaded, items: items.map(i => ({ id: i.id, name: i.name, kind: i.kind, category: i.category, suggested: i.suggested,
             preview: previews[i.id] ? previews[i.id].state : null, frames: previews[i.id] && previews[i.id].frames ? previews[i.id].frames.length : 0 })),
             failed: failed.length, scanning: scanning, info: info, folderShown: !!view && typeof view.folder === "string" };
     }
     function probeAction(a) {
         if (a === "looks-scan") { scan(); return true }
+        // D521: the same calls as the switch and the box (id: an imported item or a chat trigger)
+        const u = /^looks-use:([a-z0-9-]+):(on|off)$/.exec(a);
+        if (u) { saveUses({ op: "switch", id: u[1], on: u[2] === "on" }); return true }
+        const bu = /^looks-burst:([0-9])$/.exec(a);
+        if (bu) { saveUses({ op: "burst", minViewers: Number(bu[1]) }); return true }
         const m = /^looks-category:([a-z0-9-]+):([a-z]+)$/.exec(a);
         if (m) { pick(m[1], m[2]); return true }
         return false;

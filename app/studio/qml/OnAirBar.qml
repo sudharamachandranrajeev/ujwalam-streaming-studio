@@ -346,6 +346,7 @@ Rectangle {
             id: modeTitleBtn
             objectName: "modeTitleBtn"
             visible: bar.store.flags["element-pops"] === true
+            onVisibleChanged: if (visible && !bar.store.elementModes.length) bar.store.loadElementModes()
             text: bar.compact ? "Mode" : "Mode title"
             iconOnly: bar.compact
             iconName: "flag"

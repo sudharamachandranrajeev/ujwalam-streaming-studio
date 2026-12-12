@@ -80,3 +80,22 @@ effect-guards, mission-theme, overlay-server, studio-ui-server, flags and the re
 
 Still to run when cleared: QML tests (Looks card, Mode title menu), host and studio build, the page in the host
 (fx-test flash measure on H and V), a real stream.
+
+## QML and host checks (2026-12-12, after the hold was lifted)
+
+- Merged codex/reel-mix-long-video (da9b8bd8): one conflict (the D519 flag wording), taken from that branch.
+- `node tools/live-check.mjs`: "live-check: off air" (no studio open) before each run; `npm run build:studio` built.
+- QML (headless probe): `node --test tests/studio-qml-settings.test.mjs tests/studio-qml-shell.test.mjs` 53 pass, 0 fail,
+  including two new tests: the Looks "What they play on" card (each clip with its use and switch, chat triggers, burst
+  box, death rule boxes; a switch and the burst save at once to settings.json) and the top bar Mode title menu (a pick
+  sends host `effect.fire {name: "el-mode-title", meta: {mode: "control"}}`).
+- Host page flash check, `node tools/fx-test.mjs --effect <e> --host --canvas <c> --query canvas=<c> --seed-library
+  <local imported library> --write` (the user's 55 imported clips in a scratch copy; none committed):
+  - el-mode-title H: PASS 1.5 flashes/s (240 frames, 30 fps), drawn peak 75 % (full screen as designed)
+  - el-mode-title V: PASS 1.5 flashes/s (240 frames), drawn peak 24 %
+  - el-ko-pop H: PASS 0 flashes/s (180 frames), drawn peak 1.4 % (a small box)
+  - el-ko-pop V: PASS 0 flashes/s (180 frames), drawn peak 1.8 %
+  Stored in data/effects/flash-measurements.json. One clip each (the director's fixed seed); other clips are only
+  gated by their import-time flash rate (UNVERIFIED on the page).
+- fx-test gained `--seed-library` (copies a local library into the host's own data folder and points the overlay child
+  at it with --overlay-data-dir); every el-* effect has a page entry in data/effects/fx-test.json.

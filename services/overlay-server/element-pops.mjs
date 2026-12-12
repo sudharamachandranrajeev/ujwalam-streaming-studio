@@ -120,6 +120,14 @@ export function createElementPops(opts) {
       const e = modeTitleFor(state().entries.filter((x) => x.ticked), typeof mode === 'string' ? mode.slice(0, 40) : null);
       return e ? play(e, 'manual') : { ok: false, reason: 'no-title' };
     },
+    /** A use effect by name (host effect.fire, the fx test): one ticked clip of that use, through the guards. */
+    fire(name) {
+      if (!on(POP_FLAGS.master)) return { ok: false, reason: 'flag-off' };
+      const use = Object.keys(USE_EFFECTS).find((u) => USE_EFFECTS[u] === name);
+      if (!use) return { ok: false, reason: 'unknown-effect' };
+      const list = state().entries.filter((e) => e.ticked && e.use === use);
+      return list.length ? play(pick(list), 'manual') : { ok: false, reason: 'none' };
+    },
     /** The page's snapshot: the admitted plays still running, each with its box on this canvas. Numbers and tokens only. */
     json(canvas) {
       const cv = canvas === 'v' ? 'v' : 'h';

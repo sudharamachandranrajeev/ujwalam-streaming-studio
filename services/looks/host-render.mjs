@@ -3,7 +3,7 @@
 // record, fire the effect once, stop. Used by tools/fx-test.mjs (flash measurement; output in out/fx-test) and the Looks
 // preview queue (services/looks/previews.mjs; output in the user's data folder, never the install folder). The queue's
 // rules stay there: never on air, never while the studio's engine runs, stopped by its signal.
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { REPO } from './overrides.mjs';
 
@@ -39,7 +39,7 @@ export function fxProject({ effect, canvas, page, settings, guards }) {
 
 /** Render on the host: load the project, record, fire the effect once, stop. Returns { file, fired, durationMs }.
  *  signal (optional AbortSignal): kills the host at once (a stuck preview, D517); the render then fails. */
-export async function renderOnHost({ effect, canvas, settings, guards, outDir, log = () => {}, signal = null }) {
+export async function renderOnHost({ effect, canvas, settings, guards, outDir, log = () => {}, signal = null, seedLibrary = null }) {
   if (typeof outDir !== 'string') throw new Error('renderOnHost: outDir is required');
   const page = settings.pages[effect];
   if (!page) throw new Error(`no page for ${effect} in data/effects/fx-test.json`);
@@ -50,7 +50,16 @@ export async function renderOnHost({ effect, canvas, settings, guards, outDir, l
   mkdirSync(out, { recursive: true });
   const r = settings.render;
   const def = guards.effects[effect];
-  const h = await launchHost({ dataDir: mkdtempSync(path.join(out, `${effect}-${canvas}-`)), overlay: true, env: { UJWALAM_HEADLESS: '1' },
+  const dataDir = mkdtempSync(path.join(out, `${effect}-${canvas}-`));
+  // D521: the element pops play the user's imported clips; seedLibrary (a local folder with library.json and items/) is
+  // copied into the host's own data folder first. Read only: the folder itself is never changed.
+  if (seedLibrary) {
+    const lib = path.join(dataDir, 'looks', 'elements');
+    mkdirSync(lib, { recursive: true });
+    cpSync(path.join(seedLibrary, 'library.json'), path.join(lib, 'library.json'));
+    cpSync(path.join(seedLibrary, 'items'), path.join(lib, 'items'), { recursive: true });
+  }
+  const h = await launchHost({ dataDir, overlay: true, env: { UJWALAM_HEADLESS: '1' }, ...(seedLibrary ? { extraArgs: ['--overlay-data-dir', dataDir] } : {}), // the overlay child reads this library
     project: path.join(HOST_DIR, 'projects', 'test-card.project.json') });
   const c = h.client;
   const onAbort = () => { try { h.child.kill(); } catch { /* gone */ } };
