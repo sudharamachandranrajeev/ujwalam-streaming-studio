@@ -879,7 +879,8 @@ describe('QML studio editing (headless probe)', { skip }, () => {
     assert.equal(saved.scenes.length, menuProject().scenes.length, 'no new scene in the project');
     assert.ok(!run.calls.some(([m]) => m === 'scenes.create'), 'no new scene in the host');
     assert.ok((saved.scenes[0].layers.find((l) => l.id === 'gamecard').effects ?? []).some((e) => e.type === 'lut' && e.file.rel === 'look-dark-cinematic.cube'), 'the scene itself has the look');
-    assert.ok(run.calls.some(([m, p]) => m === 'layers.setEffects' && p.layer === 'gamecard'), 'the host got the effects');
+    // D517 L4b: the look goes to the host as one layers.setEffectsMany call (every layer on the same frame)
+    assert.ok(run.calls.some(([m, p]) => m === 'layers.setEffectsMany' && p.items?.some((it) => it.layer === 'gamecard')), 'the host got the effects');
     // while live the rows are greyed and a click does nothing
     const live = await probe(['select-scene:scene-1', 'scene-menu:show', 'scene-menu:realism:cinematic'], { live: true, editProject: withCard });
     assert.equal(by(live.s.scenePanel.menu.items).realism.enabled, false);

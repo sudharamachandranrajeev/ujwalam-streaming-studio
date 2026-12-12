@@ -380,20 +380,21 @@ describe('QML studio YouTube window (headless probe)', { skip }, () => {
   });
 
   test('a refused Go live for a missing YouTube event opens the window on the Presets tab (and only that refusal does)', async () => {
+    // D520: Go live always opens the Go live window first; its Go button sends the start, and the refusal comes back from it
     const detail = 'YouTube H has no event chosen. Pick a previous broadcast under YouTube event, then Go live.';
-    const r = await probe({ start: { verdict: 'refuse', reason: 'youtube-event-missing', detail }, actions: ['yt-open:streams', ...W, 'yt-close', 'yt-golive', ...W, ...W] });
+    const r = await probe({ start: { verdict: 'refuse', reason: 'youtube-event-missing', detail }, actions: ['yt-open:streams', ...W, 'yt-close', 'yt-golive', ...W, 'click:glGo', ...W, ...W] });
     assert.equal(r.s.note, detail);
     assert.equal(r.y.open, true, 'the window opened');
     assert.equal(r.y.tab, 'presets');
     assert.ok(reqs(r, /presets$/).length >= 1, 'the presets were read');
-    const failed = await probe({ start: { verdict: 'refuse', reason: 'youtube-event-failed', detail: 'YouTube said no: quota used up.' }, actions: ['yt-golive', ...W, ...W] });
+    const failed = await probe({ start: { verdict: 'refuse', reason: 'youtube-event-failed', detail: 'YouTube said no: quota used up.' }, actions: ['yt-golive', ...W, 'click:glGo', ...W, ...W] });
     assert.equal(failed.s.note, 'YouTube said no: quota used up.');
     assert.equal(failed.y.open, true);
     assert.equal(failed.y.tab, 'presets');
-    const other = await probe({ start: { verdict: 'refuse', reason: 'no-outputs-enabled', detail: 'No output is switched on.' }, actions: ['yt-golive', ...W] });
+    const other = await probe({ start: { verdict: 'refuse', reason: 'no-outputs-enabled', detail: 'No output is switched on.' }, actions: ['yt-golive', ...W, 'click:glGo', ...W] });
     assert.equal(other.s.note, 'No output is switched on.');
     assert.equal(other.y.open, false, 'only a YouTube event refusal opens the window');
-    const warn = await probe({ start: { verdict: 'allow', youtubeEvents: [{ output: 'youtube-h', title: 'T', warnings: ['Thumbnail not copied.'] }] }, actions: ['yt-golive', ...W] });
+    const warn = await probe({ start: { verdict: 'allow', youtubeEvents: [{ output: 'youtube-h', title: 'T', warnings: ['Thumbnail not copied.'] }] }, actions: ['yt-golive', ...W, 'click:glGo', ...W] });
     assert.match(warn.s.note, /Thumbnail not copied\./);
   });
 });
