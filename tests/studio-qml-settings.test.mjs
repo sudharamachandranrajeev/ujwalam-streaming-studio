@@ -233,9 +233,9 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const fired = [];
     const fake = createFakeHost({ outputsReady: true });
     const host = { ...fake, call: async (m, q) => { if (m === 'effect.fire') { fired.push(q); return { ok: true }; } return fake.call(m, q); } };
-    const { p } = await probe(['click:modeTitleBtn', 'click:modeMenu:control'], 9000, {}, popsLibrary, null, { host });
-    assert.deepEqual(done(p), [['click:modeTitleBtn', true], ['click:modeMenu:control', true]]);
-    assert.ok(node(p, 'modeTitleBtn'), 'the item is in the More menu');
+    const { p } = await probe(['click:moreMenu:modetitle', 'click:modeMenu:control'], 9000, {}, popsLibrary, null, { host });
+    assert.deepEqual(done(p), [['click:moreMenu:modetitle', true], ['click:modeMenu:control', true]]);
+    assert.ok(node(p, 'moreMenu:modetitle'), 'the item is in the More menu');
     assert.deepEqual(fired, [{ name: 'el-mode-title', meta: { mode: 'control' } }]);
   });
 

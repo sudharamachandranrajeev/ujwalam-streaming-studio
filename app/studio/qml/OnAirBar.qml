@@ -268,7 +268,7 @@ Rectangle {
                 UMenuItem { objectName: "moreMenu:scenebuilder"; text: "New scene from a reference…"; visible: moreMenu.f["scene-builder"] === true; height: visible ? implicitHeight : 0
                             tip: "Build a new H + V scene from a picture or video in your stream assets folder. Your other scenes stay as they are."
                             onTriggered: bar.windows.sceneBuilder.show() }
-                UMenuItem { objectName: "modeTitleBtn"; text: "Mode title…"; visible: moreMenu.f["element-pops"] === true; height: visible ? implicitHeight : 0
+                UMenuItem { objectName: "moreMenu:modetitle"; text: "Mode title…"; visible: moreMenu.f["element-pops"] === true; height: visible ? implicitHeight : 0
                             tip: "Play the title of the game mode you are about to play, full screen on the Element pops overlay. (D521: in More, not the bar: a bar button hid the channel name at 1920x1080.)"
                             onTriggered: { if (!bar.store.elementModes.length) bar.store.loadElementModes(); modeMenu.popup(moreBtn, 0, moreBtn.height + 4) } }
                 UMenuItem { objectName: "moreMenu:feedback"; text: "Feedback notes…"
