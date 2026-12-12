@@ -233,7 +233,9 @@ Item {
     property bool hold: false // true while a modal dialog is open: the notifications wait behind it
     property ListModel toasts: ListModel {}
     function toast(title, note, failed, act) {
-        if (toasts.count >= 3) toasts.remove(0);
+        // full: the oldest goes, but never the "N tasks are waiting for you" notice (act window) while another can go:
+        // preview "Done" toasts at start pushed it out before it could be read or clicked (CI 2026-12-12)
+        if (toasts.count >= 3) { let k = 0; while (k < toasts.count - 1 && toasts.get(k).act === "window") k++; toasts.remove(k) }
         toasts.append({ uid: ++pToastSeq, title: title, note: note, failed: failed, act: act || "" });
         toastsShown++;
         lastToast = title;
