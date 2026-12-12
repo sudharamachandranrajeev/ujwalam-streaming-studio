@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Element pops (D521): your imported effect clips (keyed .webm with alpha) as short pops on game moments,
+     alerts, chat bursts and the Mode title button. Each clip plays in the box of its use, a part of the game picture
+     clear of the HUD (data/look-settings/element-uses.json); only the mode title fills the canvas.
+     Browser layer, full canvas, stretched to the canvas.   Query: canvas=h|v   poll=50..1000 ms (default 100)
+     Entrance 280 ms (< 600), exit 240 ms (< 400). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Element pops</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  .ep { position: absolute; pointer-events: none; opacity: 0; transform: scale(.82); }
+  .ep video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .ep.in { opacity: 1; transform: scale(1); transition: opacity 200ms ease-out, transform 280ms cubic-bezier(.2,.9,.3,1.25); }
+  .ep-full.in { transition: opacity 280ms ease-out, transform 280ms ease-out; }
+  .ep.out { opacity: 0; transform: scale(.92); transition: opacity 240ms ease-in, transform 240ms ease-in; }
+</style>
+</head>
+<body>
+<script src="pops.js"></script>
+<script>
+  (function () {
+    'use strict';
+    ElementPops.run(ElementPops.parseParams(location.search), document, window);
+  })();
+</script>
+</body>
+</html>

@@ -58,3 +58,25 @@ folder only.
   detector event (S1 `mode_label` read at match start) needs the user's approval.
 - The death rule values (streak 3, 2 deaths in 60 s) are agent values to confirm.
 - Despill shifts cyan towards blue on one burst clip. Not yet judged by the user.
+
+## Playback, Looks switches and Mode title (2026-12-12)
+
+Built (code only; no QML, host, studio, GPU or ffmpeg run yet, by the coordinator's hold):
+
+- `services/overlay-server/element-pops.mjs`: picks one ticked clip per existing event (game events, alert kinds
+  follow/sub/gift/raid/member/donation, D521 chat bursts, the Mode title button) and asks the shared guards
+  (`bridge.publishEffect`, new effects `el-*`, regions `el-pop-right`, `el-pop-corner`, `el-pop-band`, `el-face`).
+  Face reactions: own flag, 45 s cooldown, death only after a streak or quick deaths (numbers from Looks).
+- Page `services/overlay-server/pages/ujwalam-element-pops/` (plain script, safe DOM, video element, entrance 280 ms,
+  exit 240 ms). Clips served only by token (`/_ujwalam/element-pop/<token>`, .webm inside the library folder).
+- Looks: `/ui/api/look-settings/uses` (GET; POST switch, burst 1-5, death rule) and the card in SettingsLooks.qml.
+- Mode title: OnAirBar menu (Store.fireModeTitle) and the control page panel; host `effect.fire el-mode-title` with
+  `meta.mode`, flag `element-pops`. No mode detection.
+- Flags `element-pops`, `element-face-reactions` ON by default (D521).
+
+Node unit tests (2026-12-12): `node --test tests/element-pops.test.mjs` 12 pass; together with elements-pack-2,
+effect-guards, mission-theme, overlay-server, studio-ui-server, flags and the rest of the touched suites: 404+ pass,
+0 fail. `node tools/lint.mjs`: 0 findings. Package file set test: pass.
+
+Still to run when cleared: QML tests (Looks card, Mode title menu), host and studio build, the page in the host
+(fx-test flash measure on H and V), a real stream.

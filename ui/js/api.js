@@ -34,6 +34,7 @@
     readiness: function () { return request('GET', '/ui/api/readiness'); },
     endAll: function () { return request('POST', '/ui/api/streams/end-all', {}); },
     platforms: function () { return request('GET', '/ui/api/golive/platforms'); }, // D520 Go live list
+    elementUses: function () { return request('GET', '/ui/api/look-settings/uses'); }, // D521 the game modes for Mode title
     toggleOutput: function (id, on) { return request('POST', '/ui/api/outputs/toggle', { id: id, on: on }); }, // the one shared switch
     updateApply: function (id) { return request('POST', '/ui/api/updates/apply', { id: id }); }, // one click (LU7, D332)
     flags: function () { return request('GET', '/ui/api/flags'); },

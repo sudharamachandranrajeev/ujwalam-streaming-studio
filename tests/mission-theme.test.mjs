@@ -464,8 +464,11 @@ describe('overlay server and studio wiring', () => {
 
   test('the studio may fire only the hand effects, and only while the mission theme is on', () => {
     const spec = HOST_CALLS['effect.fire'];
-    assert.deepEqual(spec.schema.name.values, MANUAL_EFFECTS);
+    // D521: plus the Mode title button (el-mode-title), under its own flag element-pops
+    assert.deepEqual(spec.schema.name.values, [...MANUAL_EFFECTS, 'el-mode-title']);
     assert.equal(spec.flag, 'mission');
+    assert.equal(spec.flagFor({ name: 'mil-briefing' }), 'mission');
+    assert.equal(spec.flagFor({ name: 'el-mode-title' }), 'element-pops');
     assert.equal(spec.confirm, undefined);
     assert.ok(!MANUAL_EFFECTS.includes('mil-tango') && !MANUAL_EFFECTS.includes('mil-enlist'), 'game and chat effects are not hand-fired');
   });

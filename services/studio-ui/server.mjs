@@ -266,7 +266,10 @@ export const HOST_CALLS = Object.freeze({
   // D495: the military mission theme's manual effects (Briefing button, Ctrl+Alt+B, the control page). Only these names:
   // the overlay server's effect guards still decide, and the mission state makes the effect's numbers. No confirm: an
   // overlay effect never changes the stream's outputs.
-  'effect.fire': { schema: { name: { type: 'enum', values: MANUAL_EFFECTS, required: true } }, flag: 'mission' },
+  // D521: plus the Mode title button (el-mode-title, meta.mode: a game mode from data/look-settings/element-uses.json or
+  // empty for the generic title), under its own flag.
+  'effect.fire': { schema: { name: { type: 'enum', values: [...MANUAL_EFFECTS, 'el-mode-title'], required: true }, meta: { type: 'object', schema: { mode: { type: 'string', pattern: /^[a-z0-9 -]{0,40}$/ } } } },
+    flag: 'mission', flagFor: (p) => (p.name === 'el-mode-title' ? 'element-pops' : 'mission') },
   'stream.start': { schema: {}, confirm: 'onair', summary: 'Start the stream' },
   'stream.stop': { schema: {}, confirm: 'live', summary: 'Stop the stream' },
   'record.start': { schema: {}, confirm: 'live', summary: 'Start recording' },
@@ -2638,7 +2641,8 @@ export function createStudioServer(opts) {
       const params = body.params ?? {};
       const bad = validate(spec.schema, params);
       if (bad) return json(res, 400, { error: bad });
-      if (spec.flag && !(flags && flags.isOn(spec.flag))) return json(res, 404, { error: `${spec.flag}-off` });
+      const needFlag = typeof spec.flagFor === 'function' ? spec.flagFor(params) : spec.flag;
+      if (needFlag && !(flags && flags.isOn(needFlag))) return json(res, 404, { error: `${needFlag}-off` });
       if (START_METHODS.has(body.method) && isClosing()) return json(res, 409, CLOSING_REFUSAL);
       // D389: a "Help me write it" model call on its way is stopped at once (the model must not load while live; the
       // suggestion falls back to the smart fill).

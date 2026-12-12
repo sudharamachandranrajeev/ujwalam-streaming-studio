@@ -10,6 +10,8 @@
 //   POST /ui/api/look-settings/choice {category, mode: "fixed"|"random", ticked: [id]} -> { ok, choice }
 //   GET  /ui/api/look-settings/preview?category=&id= / POST /ui/api/look-settings/preview {category, id}
 //        -> { state: ready|queued|rendering|after-stream|engine-busy|failed|none, text?, note?, fps?, frames?: [data URLs] }
+//   GET  /ui/api/look-settings/uses -> D521 imported elements: { entries, triggers, burst, deathRule, ranges }
+//   POST /ui/api/look-settings/uses {op: "switch", id, on} | {op: "burst", minViewers} | {op: "death", rule} -> as GET
 //   POST /ui/api/look-settings/elements {op: "scan"} | {op: "category", id, category} -> { ok, note?, library }
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,8 +19,9 @@ import { REPO, choiceProblems, itemOf, itemsOf, loadCategories, loadGuards, load
   schemaControls, withChoice, withOverride, withoutOverride, writeLooks } from '../looks/overrides.mjs';
 import { ELEMENT_CATEGORIES, ITEM_ID, createDropWatch, dropFolder, itemFile, readLibrary, runScan, setCategory } from '../looks/elements.mjs';
 import { createPreviewQueue, previewKey } from '../looks/previews.mjs';
+import { BURST_RANGE, DEATH_RANGES, loadUses, useEntries, useSettings, withBurst, withDeathRule, withSwitch } from '../looks/element-uses.mjs';
 
-export const LOOKS_ROUTES = Object.freeze(['/ui/api/look-settings', '/ui/api/look-settings/item', '/ui/api/look-settings/choice', '/ui/api/look-settings/preview', '/ui/api/look-settings/elements']);
+export const LOOKS_ROUTES = Object.freeze(['/ui/api/look-settings', '/ui/api/look-settings/item', '/ui/api/look-settings/choice', '/ui/api/look-settings/preview', '/ui/api/look-settings/elements', '/ui/api/look-settings/uses']);
 const FX_TEST_FILE = path.join(REPO, 'data', 'effects', 'fx-test.json');
 const STINGERS = path.join(REPO, 'data', 'transitions', 'stingers');
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -100,6 +103,22 @@ export function createLooksRoutes(opts) {
       choice: looks[category]?.choice ?? null, preview: previewOf(category, id, false) };
   }
 
+  // D521: what each imported element is used for, its switch, the chat triggers, burst size and death rule numbers.
+  // Names only (chat text never reaches here); the face clips are listed for the user's own studio only.
+  let usesData = null;
+  const usesOf = () => (usesData ??= loadUses());
+  function usesView() {
+    const u = usesOf();
+    const looks = readLooks(opts.dataDir);
+    const st = useSettings(looks, u);
+    return { entries: useEntries(u, readLibrary(opts.dataDir).items, looks).map(({ file, ...e }) => ({ ...e, label: u.uses[e.use]?.label ?? e.use })),
+      uses: Object.entries(u.uses).map(([id, x]) => ({ id, label: x.label, help: x.help ?? '', fullScreen: x.fullScreen === true })),
+      modes: (u.modes ?? []).map((m) => m.mode),
+      triggers: (u.chatTriggers?.rules ?? []).filter((t) => t.approved === true).map((t) => ({ id: t.id, label: t.label, on: t.enabled === true && !st.off.has(t.id) })),
+      burst: st.minViewers, deathRule: { streakMin: st.deathRule.streakMin, quickDeaths: st.deathRule.quickDeaths, quickWithinSec: st.deathRule.quickWithinSec },
+      ranges: { burst: BURST_RANGE, ...DEATH_RANGES } };
+  }
+
   const onAir = async () => { try { return (await opts.isOnAir()) !== false; } catch { return true; } }; // unknown = on air
   /** One import at a time, off air only. The state is "running" before the on-air check is awaited, so two quick
    *  clicks start one importer. While it runs, on air is asked every scanLivePollMs: a stream or recording that starts
@@ -136,6 +155,7 @@ export function createLooksRoutes(opts) {
         elementCategories: cats.elementCategories, folder: dropFolder(profile(), opts.dataDir), library: readLibrary(opts.dataDir), scan: { ...scanState } });
       return true;
     }
+    if (method === 'GET' && route === '/ui/api/look-settings/uses') { json(res, 200, usesView()); return true; }
     if (method === 'GET' && route === '/ui/api/look-settings/item') {
       const cat = q('category'), id = q('id');
       if (!catOf(cat)) { err(res, 404, 'unknown-category'); return true; }
@@ -186,6 +206,20 @@ export function createLooksRoutes(opts) {
       const p = previewOf(body.category, body.id, true);
       if (!p) { err(res, 404, 'unknown-item'); return true; }
       json(res, 200, p);
+      return true;
+    }
+    if (route === '/ui/api/look-settings/uses') {
+      const u = usesOf();
+      const looks = readLooks(opts.dataDir);
+      const keys = Object.keys(body).sort().join(',');
+      let next = null;
+      if (body.op === 'switch' && keys === 'id,on,op' && typeof body.on === 'boolean' && typeof body.id === 'string'
+        && (readLibrary(opts.dataDir).items.some((x) => x.id === body.id) || (u.chatTriggers?.rules ?? []).some((t) => t.id === body.id))) next = withSwitch(looks, body.id, body.on);
+      else if (body.op === 'burst' && keys === 'minViewers,op') next = withBurst(looks, u, body.minViewers);
+      else if (body.op === 'death' && keys === 'op,rule') next = withDeathRule(looks, u, body.rule);
+      if (!next) { err(res, 400, 'invalid'); return true; }
+      writeLooks(opts.dataDir, next);
+      json(res, 200, { ok: true, ...usesView() });
       return true;
     }
     if (route === '/ui/api/look-settings/elements') {

@@ -341,6 +341,36 @@ Rectangle {
             tip: "Play the mission briefing card on the Mission overlay (Ctrl+Alt+B)."
             onClicked: bar.store.fireBriefing()
         }
+        // D521: the game mode title (imported elements), picked from a menu; no mode detection.
+        UButton {
+            id: modeTitleBtn
+            objectName: "modeTitleBtn"
+            visible: bar.store.flags["element-pops"] === true
+            text: bar.compact ? "Mode" : "Mode title"
+            iconOnly: bar.compact
+            iconName: "flag"
+            tip: "Play the title of the game mode you are about to play, full screen on the Element pops overlay."
+            onClicked: { if (!bar.store.elementModes.length) bar.store.loadElementModes(); modeMenu.popup(modeTitleBtn, 0, modeTitleBtn.height + 4) }
+            UMenu {
+                id: modeMenu
+                objectName: "modeMenu"
+                UMenuItem { objectName: "modeMenu:generic"; text: "Any mode (generic title)"
+                            tip: "Your generic title animation."
+                            onTriggered: bar.store.fireModeTitle("") }
+                Instantiator {
+                    model: bar.store.elementModes
+                    delegate: UMenuItem {
+                        required property var modelData
+                        objectName: "modeMenu:" + modelData
+                        text: String(modelData).charAt(0).toUpperCase() + String(modelData).slice(1)
+                        tip: "Your imported title for " + modelData + "."
+                        onTriggered: bar.store.fireModeTitle(modelData)
+                    }
+                    onObjectAdded: (index, object) => modeMenu.insertItem(index + 1, object)
+                    onObjectRemoved: (index, object) => modeMenu.removeItem(object)
+                }
+            }
+        }
         UButton {
             objectName: "recordBtn"
             hpad: bar.tight ? 8 : Theme.sp.l

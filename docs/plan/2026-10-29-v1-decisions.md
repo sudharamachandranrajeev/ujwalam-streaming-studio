@@ -5447,7 +5447,7 @@ User decisions in chat, 2026-12-08.
     gameplay scene. post-match keeps the scene on air (its role is gameplay already).
   - Data: `data/live/auto-scenes.json` `rotation` (range 30-120 s, limits, timer limits, hold limits, template tags,
     action rules, motion). Pack `data/scene-templates/packs/gameplay-rotation` (Full game, Face focus, Cinematic reuse the
-    Move showcase layouts; Camera big and Picture in picture are new). Flag `auto-scenes-rotation` (default on).
+    Move showcase layouts; Camera big and Picture in picture are new). Flag `auto-scenes-rotation` (ON by default).
   - Actions use D494 names only: kill streak = 3 kills (`kill` counts 1, `multikill` counts 2), each within
     `moment.killChainSec` of the last (fires once per streak, passes its own kill-chain moment); death = `death`;
     win / MVP = `win`, `mvp`. No new event names. A death or a match-end event resets the streak count and ends the
@@ -5538,3 +5538,10 @@ User decisions in chat, 2026-12-08.
   one matching chat message fires its trigger, still inside the 45 s face cooldown and one at a time; the same viewer
   cannot fire the same trigger again within 5 minutes. A setting in Looks, 1-5.
 - **Open:** "Quick deaths" = 2 within 60 s and "streak" = 3 kills are agent values to confirm.
+- **Playback (2026-12-12):** the Element pops page (services/overlay-server/pages/ujwalam-element-pops) plays the
+  admitted clips; services/overlay-server/element-pops.mjs picks one ticked clip per existing event and asks the shared
+  effect guards (new effects `el-*`, regions `el-pop-*` and `el-face` clear of the HUD). Flags `element-pops` and
+  `element-face-reactions` are ON by default (user-requested, per item switches in Looks). Alert events use the alert
+  box kinds follow, sub, gift, raid, member, donation (resub to sub, giftsub to gift, membership to member, bits and
+  superchat to donation). The death rule numbers are Looks settings until the user confirms them. The Mode title
+  button (studio and control page) plays the picked mode's title; no mode detection.

@@ -17,6 +17,7 @@ import { createEffectGuards, loadFlashMeasurements, loadGuardConfig, validateBra
 import { createStaticServer } from './static.mjs';
 import { createMission, loadMissionTheme, missionCentre } from './mission.mjs';
 import { createMascotDirector } from './mascots.mjs';
+import { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, USE_EFFECTS } from './element-pops.mjs';
 import { createChatSpotlight } from './chat-spotlight.mjs';
 import { createBrbReel } from './brb-reel.mjs';
 import { clipsFolder } from '../studio-ui/user-settings.mjs';
@@ -34,6 +35,7 @@ export { createCamPopRule, TRIGGER_KINDS } from './campop-rule.mjs';
 export { createMission, loadMissionTheme, MANUAL_EFFECTS, MISSION_EFFECTS, ALL_MISSION_FLAGS } from './mission.mjs';
 export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_PATH, LIVEFX_KEYS } from './livefx.mjs';
 export { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUND_EXTS, KILL_SOUND_GROUPS, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, isSafeSoundName, listKillSounds, resolveKillSoundFile } from './kill-sounds.mjs';
+export { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, POP_FLAGS, USE_EFFECTS, ALERT_KIND_MAP } from './element-pops.mjs';
 export { createMascotDirector, loadMascotPacks, validateMascotPacks, filterViewerName, prepareSpeechText, resolveMascotMediaFile, scanMascotLoops, readMascotPrefs, writeMascotPrefs, MASCOTS_FLAG, MASCOT_MEDIA_PATH, MASCOTS_JSON_PATH, MASCOT_STATES, ROTATION_MODES, DEFAULT_PACKS_FILE } from './mascots.mjs';
 export { createChatSpotlight, loadChatSpotlightConfig, validateChatSpotlightConfig, moderateSpotlightMessage, capText, extractKeyword, classifyRarity, scoreCandidate, readSpotlightPrefs, writeSpotlightPrefs, readSpotlightControl, writeSpotlightControl, readSpotlightRecent, writeSpotlightRecent, SPOTLIGHT_PREFS_FILE, SPOTLIGHT_CTL_FILE, SPOTLIGHT_RECENT_FILE, SPOTLIGHT_MODES, STYLE_MODES, RARITY_TIERS, PLATFORMS, DEFAULT_SPOTLIGHT_FILE, LINKISH, hasPii } from './chat-spotlight.mjs';
 
@@ -318,6 +320,21 @@ export function createOverlayServer(opts) {
       });
     } catch (e) { mascots = null; opts.log?.(`mascots off: ${e?.message ?? e}`); }
   }
+  // D521 imported element pops: the user's ticked clips on game events, alerts, chat bursts and the Mode title button,
+  // through the shared guards (budget, regions clear of the HUD, cooldowns). Off without a data dir (no library).
+  let elementPops = null;
+  if (opts.elementPops !== false && typeof opts.dataDir === 'string' && opts.dataDir && guards) {
+    try {
+      elementPops = createElementPops({ ...(typeof opts.elementPops === 'object' ? opts.elementPops : {}), dataDir: opts.dataDir, flagOn, now: opts.now,
+        publish: (name, meta) => bridge.publishEffect(name, meta), camera: () => { const r = camPopRegion(camPopInfo, 0); return r ? { h: r.h?.[0] ?? null, v: r.v?.[0] ?? null } : null; }, log: opts.log });
+      const place = (use) => elementPops.placeOf(use);
+      for (const [use, name] of Object.entries(USE_EFFECTS)) {
+        const region = guards.config.effects[name]?.region;
+        const r = place(use);
+        if (region && region !== 'full' && region !== 'camera' && r) guards.setRegionRects(region, { h: [r.h], v: [r.v] });
+      }
+    } catch (e) { elementPops = null; opts.log?.(`element pops off: ${e?.message ?? e}`); }
+  }
   // D511 BRB highlights: the BRB page's clip, text and socials (brb-reel.mjs; the user's own reels in the clips folder,
   // the handles from the local profile). Off without a data dir (no clips folder to read).
   let brbReel = null;
@@ -349,7 +366,7 @@ export function createOverlayServer(opts) {
   // D517 L3: the user's chat and overlay looks (Settings > Chat effect looks, Overlay and alert looks)
   const overlayLooks = opts.overlayLooks === false ? null : (opts.overlayLooks ?? (typeof opts.dataDir === 'string' && opts.dataDir ? createOverlayLooks({ dataDir: opts.dataDir, imagesDir: opts.elements?.imagesDir }) : null));
   overlayLooks?.warm?.();
-  const stat = createStaticServer({ root: opts.root, looksJson: overlayLooks ? (page) => overlayLooks.pageLooks(page) : null, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now, overlayLooks), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
+  const stat = createStaticServer({ root: opts.root, looksJson: overlayLooks ? (page) => overlayLooks.pageLooks(page) : null, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now, overlayLooks), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, elementPopsJson: (cv) => (elementPops ? elementPops.json(cv) : { on: false, plays: [] }), elementPopFile: (token) => elementPops?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
@@ -359,6 +376,7 @@ export function createOverlayServer(opts) {
   let detachLiveFx = null;
   let detachMascots = null;
   let detachSpotlight = null;
+  let detachPops = null;
   return {
     bridge,
     counters,
@@ -370,6 +388,9 @@ export function createOverlayServer(opts) {
     liveFx,
     mascots,
     chatSpotlight,
+    elementPops,
+    /** D521: the Mode title button (host effect.fire 'el-mode-title' with meta.mode, or the control page). */
+    modeTitle(mode) { return elementPops ? elementPops.modeTitle(mode) : { ok: false, reason: 'off' }; },
     /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */
     setCamPopInfo(m) {
       camPopInfo = parseCamPopInfo(m);
@@ -384,6 +405,7 @@ export function createOverlayServer(opts) {
      *  bridge.publishEffect. */
     fireEffect(name, meta = {}) {
       if (camPopFire && name === guards.config.rules.campop.effect) return camPopFire({ name, source: typeof meta.source === 'string' ? meta.source.slice(0, 40) : 'manual' });
+      if (elementPops && name === USE_EFFECTS['mode-title']) return elementPops.modeTitle(meta.mode ?? null); // D521
       if (mission?.handles(name)) return mission.fire(name, meta); // D495: opens a vote or prediction, briefs the match
       return bridge.publishEffect(name, meta);
     },
@@ -394,6 +416,7 @@ export function createOverlayServer(opts) {
       if (d && mission) { try { mission.onGame(d); } catch (e) { opts.log?.(`mission: ${e?.message ?? e}`); } } // D495
       if (d && liveFx) { try { liveFx.onGame(d); } catch (e) { opts.log?.(`live-fx: game event (${e?.message ?? e})`); } } // D493
       if (d && mascots) { try { mascots.onGame(d); } catch (e) { opts.log?.(`mascots: game event (${e?.message ?? e})`); } }
+      if (d && elementPops) { try { elementPops.onGame(d); } catch (e) { opts.log?.(`element pops: game event (${e?.message ?? e})`); } } // D521
       if (d && chatSpotlight) { try { chatSpotlight.onGame(d); } catch (e) { opts.log?.(`chat-spotlight: game event (${e?.message ?? e})`); } }
       return d;
     },
@@ -427,6 +450,7 @@ export function createOverlayServer(opts) {
         } });
       }
       if (opts.bus && liveFx) detachLiveFx = opts.bus.subscribe({ name: 'live-fx', kinds: ['chat.', 'voice.', 'system.livestate'], handler: (e) => liveFx.onEvent(e) });
+      if (opts.bus && elementPops) detachPops = opts.bus.subscribe({ name: 'element-pops', kinds: ['chat.message', 'alert.'], handler: (e) => { try { if (e?.kind === 'chat.message') elementPops.onChat(e); else elementPops.onAlert(e); } catch (err) { opts.log?.(`element pops: ${err?.message ?? err}`); } } });
       if (opts.bus && mascots) detachMascots = opts.bus.subscribe({ name: 'mascots', kinds: ['chat.message'], handler: (e) => { try { mascots.onChat(e); } catch (err) { opts.log?.(`mascots: ${err?.message ?? err}`); } } });
       if (opts.bus && chatSpotlight) {
         detachSpotlight = opts.bus.subscribe({ name: 'chat-spotlight', kinds: ['chat.message', 'system.livestate'], handler: (e) => {
@@ -452,6 +476,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); detachPops?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

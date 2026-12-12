@@ -93,7 +93,7 @@ describe('drop folder pickup', () => {
 describe('uses data', () => {
   test('the shipped file is valid: only existing events, no box over the HUD, only the mode title full screen', () => {
     for (const [id, u] of Object.entries(uses.uses)) {
-      for (const e of u.events) assert.ok(liveEvents.includes(e) || /^alert:(follow|sub|raid)$/.test(e) || ['manual:mode-title', 'look:camera-pops'].includes(e), `${id}: ${e}`);
+      for (const e of u.events) assert.ok(liveEvents.includes(e) || /^alert:(follow|sub|gift|raid|member|donation)$/.test(e) || ['manual:mode-title', 'look:camera-pops'].includes(e), `${id}: ${e}`);
       assert.equal(u.fullScreen, id === 'mode-title', `${id}: full screen only for the mode title`);
       assert.ok(u.maxMs <= (u.fullScreen ? 5000 : 3000));
     }

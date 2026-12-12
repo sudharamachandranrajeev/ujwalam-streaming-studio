@@ -14,7 +14,8 @@ export const MISSION_THEME_FILE = path.join(REPO, 'data', 'overlays', 'mission-t
 export const hudZonesFile = (game) => path.join(REPO, 'data', 'games', game, 'hud-zones.json');
 export const liveEventsFile = (game) => path.join(REPO, 'data', 'games', game, 'live-events.json');
 /** The alert box kinds that have a graphic (services/overlay-server/pages/ujwalam-alert-box/alerts.js GRAPHIC_TYPES). */
-export const ALERT_KINDS = Object.freeze(['follow', 'sub', 'raid']);
+// the alert box kinds (pages/ujwalam-alert-box/alerts.js); event-core names map onto them in overlay-server/element-pops.mjs
+export const ALERT_KINDS = Object.freeze(['follow', 'sub', 'gift', 'raid', 'member', 'donation']);
 /** Buttons and looks an element may follow besides game events (each exists in the studio already, or is the manual
  *  mode title button this pack adds: no detector event is made). */
 export const OTHER_TRIGGERS = Object.freeze(['manual:mode-title', 'look:camera-pops']);
@@ -194,9 +195,70 @@ export function deathReacts(uses, state, now) {
   return streakEnded || deaths.length >= r.quickDeaths;
 }
 
+// ---- the user's picks (settings.json looks["element-uses"], written by the Looks routes) ----
+// Stored as overrides of defaults only: { "<item id>": { params: { on: false } }, "<trigger id>": { params: { on: false } },
+// "burst": { params: { minViewers: n } } }. Elements and triggers are on unless switched off (user-requested, D521).
+export const USES_LOOKS_KEY = 'element-uses';
+export const BURST_RANGE = Object.freeze([1, 5]);
+export function useSettings(looks, uses) {
+  const c = looks?.[USES_LOOKS_KEY] ?? {};
+  const off = new Set(Object.entries(c).filter(([, x]) => x?.params?.on === false).map(([k]) => k));
+  const n = c.burst?.params?.minViewers;
+  const base = uses?.chatTriggers?.burst?.minViewers ?? 1;
+  const d = c.death?.params ?? {};
+  const deathRule = { ...(uses?.deathRule ?? {}) };
+  for (const [k, [lo, hi]] of Object.entries(DEATH_RANGES)) if (Number.isInteger(d[k]) && d[k] >= lo && d[k] <= hi) deathRule[k] = d[k];
+  return { off, minViewers: Number.isInteger(n) && n >= BURST_RANGE[0] && n <= BURST_RANGE[1] ? n : base, deathRule };
+}
+/** The death rule numbers the user may change in Looks (D521: agent values until the user confirms them). */
+export const DEATH_RANGES = Object.freeze({ streakMin: [2, 10], quickDeaths: [2, 5], quickWithinSec: [15, 300] });
+/** looks with the death rule numbers set (only the ones that differ from the shipped file), or null on a bad value. */
+export function withDeathRule(looks, uses, rule) {
+  if (!rule || typeof rule !== 'object' || Object.keys(rule).some((k) => !DEATH_RANGES[k])) return null;
+  for (const [k, v] of Object.entries(rule)) if (!Number.isInteger(v) || v < DEATH_RANGES[k][0] || v > DEATH_RANGES[k][1]) return null;
+  const next = structuredClone(looks ?? {});
+  const c = (next[USES_LOOKS_KEY] ??= {});
+  const p = { ...(c.death?.params ?? {}), ...rule };
+  for (const k of Object.keys(p)) if (p[k] === uses?.deathRule?.[k]) delete p[k];
+  if (Object.keys(p).length) c.death = { params: p }; else delete c.death;
+  if (!Object.keys(c).length) delete next[USES_LOOKS_KEY];
+  return next;
+}
+/** looks with one switch set (id: an element id or a chat trigger id); on = the default, so it is removed. */
+export function withSwitch(looks, id, on) {
+  const next = structuredClone(looks ?? {});
+  const c = (next[USES_LOOKS_KEY] ??= {});
+  if (on) delete c[id]; else c[id] = { params: { on: false } };
+  if (!Object.keys(c).length) delete next[USES_LOOKS_KEY];
+  return next;
+}
+export function withBurst(looks, uses, n) {
+  if (!Number.isInteger(n) || n < BURST_RANGE[0] || n > BURST_RANGE[1]) return null;
+  const next = structuredClone(looks ?? {});
+  const c = (next[USES_LOOKS_KEY] ??= {});
+  if (n === (uses?.chatTriggers?.burst?.minViewers ?? 1)) delete c.burst; else c.burst = { params: { minViewers: n } };
+  if (!Object.keys(c).length) delete next[USES_LOOKS_KEY];
+  return next;
+}
+
+/** Library items with their suggested use: [{ id, name, use, mode, events?, private, ticked, admitted, why }]. */
+export function useEntries(uses, items, looks) {
+  const { off } = useSettings(looks, uses);
+  const out = [];
+  for (const it of items) {
+    const s = suggestUse(uses, it);
+    if (!s || !it.file) continue;
+    const a = admit(uses, it, s.use);
+    out.push({ id: it.id, name: it.name, file: it.file, use: s.use, mode: s.mode ?? null, ...(s.events ? { events: s.events } : {}), private: s.private === true,
+      ticked: !off.has(it.id) && a.ok, admitted: a.ok, ...(a.ok ? { ms: a.ms } : { why: a.why }) });
+  }
+  return out;
+}
+
 /** The chat triggers that may run: only ones the user approved and switched on (none ship that way). */
-export function activeChatTriggers(uses) {
-  return (uses.chatTriggers?.rules ?? []).filter((t) => t.enabled === true && t.approved === true);
+export function activeChatTriggers(uses, looks = null) {
+  const { off } = useSettings(looks, uses);
+  return (uses.chatTriggers?.rules ?? []).filter((t) => t.enabled === true && t.approved === true && !off.has(t.id));
 }
 
 /** The canvas rect [x, y, w, h] (fractions) of a place on canvas 'h' or 'v'. theme: mission-theme.json canvases;
