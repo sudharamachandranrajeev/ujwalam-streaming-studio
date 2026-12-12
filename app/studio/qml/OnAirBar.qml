@@ -260,6 +260,8 @@ Rectangle {
                 id: moreMenu
                 objectName: "moreMenu"
                 readonly property var f: bar.store.flags || ({})
+                // D521 review LOW 3: load the mode list as the menu opens, so the first Mode title click lists every mode
+                onAboutToShow: if (f["element-pops"] === true && !bar.store.elementModes.length) bar.store.loadElementModes()
                 UMenuItem { objectName: "moreMenu:import"; text: "Import Meld session…"
                             tip: "Make a new project file from the Meld session, check it against the host, then load it."
                             onTriggered: bar.windows.importer.show() }
