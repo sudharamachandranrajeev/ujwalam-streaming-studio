@@ -70,6 +70,13 @@ class Pure(unittest.TestCase):
         self.assertIn("chromakey=0x19D723:0.17:0.03,despill=type=green", ei.key_filter(ei.key_colour(a)))
         self.assertEqual(ei.key_colour(np.full((10, 10, 3), 128, np.uint8)), "0x00FF00", "no screen green: the old default")
 
+    def test_flash_count(self):
+        self.assertEqual(ei.flash_count([0.2] * 40), 0)
+        blink = ([0.1] * 2 + [0.6] * 2) * 10  # 5 on/off pairs a second at 20 fps
+        self.assertEqual(ei.flash_count(blink), 5)
+        self.assertEqual(ei.flash_count([0.1, 0.15, 0.18, 0.12] * 10), 0, "swings below 10 % are not flashes")
+        self.assertEqual(ei.flash_count([0.1] * 10 + [0.6] * 10 + [0.1] * 10), 1, "one up and one down within a second: one flash")
+
     def test_not_green(self):
         a = np.full((50, 50, 3), 128, np.uint8)
         self.assertFalse(ei.on_green(a))
@@ -114,6 +121,7 @@ class Import(unittest.TestCase):
         vid = by_src["swoosh.mp4"][0]
         self.assertTrue(vid["file"].endswith(".webm"))
         self.assertTrue(vid["greenRemoved"])
+        self.assertEqual(vid["flashPerSec"], 0.0, "a still box does not flash")
         self.assertEqual(vid["suggested"], "transitions")
         info = ei.probe(FFPROBE, os.path.join(self.out, vid["file"]), "matroska")
         self.assertEqual(info["codec"], "vp9")

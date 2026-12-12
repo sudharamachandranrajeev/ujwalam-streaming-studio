@@ -155,10 +155,11 @@ def green_mask(rgb):
     return (g > 90) & (g > r + 40) & (g > b + 40)
 
 
-def on_green(rgb):
-    """The picture stands on a green screen: most of its border is screen green."""
+def on_green(rgb, share=0.6):
+    """The picture stands on a green screen: more than `share` of its border is screen green. Videos pass 0.4: a burst
+    whose rays reach the edge still shows the screen on about half of the border (pack 2, measured 0.50)."""
     border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
-    return bool(green_mask(border[None, ...]).mean() > 0.6)
+    return bool(green_mask(border[None, ...]).mean() > share)
 
 
 # Video key (elements pack 2, measured 2026-12-11 on 34 green-screen clips): the screens are not pure 0x00FF00 but
@@ -293,9 +294,10 @@ def input_args(src, info):
 SIDE_CAP = f"scale=w='min(iw,{MAX_SIDE})':h='min(ih,{MAX_SIDE})':force_original_aspect_ratio=decrease"
 
 
-def first_frame(ffmpeg, src, info, tmp):
+def first_frame(ffmpeg, src, info, tmp, at=None):
     png = os.path.join(tmp, "frame.png")
-    at = "0.1" if (info.get("duration") or 0) > 0.2 else "0"
+    if at is None:
+        at = "0.1" if (info.get("duration") or 0) > 0.2 else "0"
     r = subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", at, *input_args(src, info), "-i", src, "-map", "0:v:0", "-vf", SIDE_CAP, "-frames:v", "1", png],
                        capture_output=True, timeout=120, creationflags=CHILD_FLAGS)
     return png if r.returncode == 0 and os.path.isfile(png) else None
@@ -309,14 +311,20 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
     if info["duration"] is None or info["duration"] > MAX_SECONDS["video"]:
         raise Refused("the video is too long to import (10 minutes at most)")
     with tempfile.TemporaryDirectory() as tmp:
-        fr = first_frame(ffmpeg, src, info, tmp)
         green = False
         colour = None
-        if fr:
+        # the first frame can be a full-frame flash or burst: a later frame on the screen green counts too (pack 2:
+        # two clips showed no green border at 0.1 s; at 25 % and 50 % they stand on green)
+        dur = info.get("duration") or 0
+        for at in ([None, f"{dur * 0.25:.2f}", f"{dur * 0.5:.2f}"] if dur > 0.8 else [None]):
+            fr = first_frame(ffmpeg, src, info, tmp, at)
+            if not fr:
+                continue
             with Image.open(fr) as im0:
                 rgb = np.array(im0.convert("RGB"))
-                green = on_green(rgb)
-                colour = key_colour(rgb) if green else None
+            if on_green(rgb, 0.4):
+                green, colour = True, key_colour(rgb)
+                break
     vf = SIDE_CAP + "," + (key_filter(colour) if green else "") + "format=yuva420p"
     name = f"{stem}.webm"
     tmp_out = os.path.join(out_dir, name + ".part.webm")
@@ -333,6 +341,55 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
         if os.path.exists(tmp_out):  # a failed or stopped encode leaves no half file
             os.remove(tmp_out)
     return name, info, green
+
+
+FLASH_FPS = 20
+FLASH_SWING = 0.1  # WCAG 2.3.1 general flash: a pair of opposing changes of 10 % relative luminance
+
+
+def flash_count(lum, fps=FLASH_FPS, swing=FLASH_SWING):
+    """Most flashes in any one second of a luminance series (0..1 a frame). A flash is a pair of opposing swings of at
+    least `swing` (one up and one down), counted from the turning points of the series."""
+    if not lum:
+        return 0
+    changes, d, lo, hi, ext = [], 0, lum[0], lum[0], lum[0]  # changes: frame of each swing; ext: the extreme since it
+    for i, v in enumerate(lum[1:], 1):
+        if d == 0:
+            lo, hi = min(lo, v), max(hi, v)
+            if v - lo >= swing:
+                changes.append(i); d, ext = 1, v
+            elif hi - v >= swing:
+                changes.append(i); d, ext = -1, v
+        elif d == 1:
+            if v > ext:
+                ext = v
+            elif ext - v >= swing:
+                changes.append(i); d, ext = -1, v
+        else:
+            if v < ext:
+                ext = v
+            elif v - ext >= swing:
+                changes.append(i); d, ext = 1, v
+    best = 0
+    for i, t in enumerate(changes):
+        best = max(best, sum(1 for u in changes[i:] if u - t < fps) // 2)
+    return best
+
+
+def flash_rate(ffmpeg, webm):
+    """Flashes per second (the worst second) of a made WebM drawn over mid grey, or None when it cannot be read.
+    Whole-frame mean luminance: a flash in a small part of the picture counts less, as in the WCAG area rule."""
+    r = subprocess.run([ffmpeg, "-v", "error", *PROTO, "-c:v", "libvpx-vp9", "-i", webm, "-vf", f"fps={FLASH_FPS},scale=96:54,format=rgba",
+                        "-f", "rawvideo", "-"], capture_output=True, timeout=600, creationflags=CHILD_FLAGS)
+    if r.returncode != 0 or not r.stdout:
+        return None
+    px = np.frombuffer(r.stdout, np.uint8)
+    px = px[: px.size // (96 * 54 * 4) * 96 * 54 * 4].reshape(-1, 54, 96, 4).astype(np.float32) / 255.0
+    a = px[..., 3:4]
+    comp = px[..., :3] * a + 0.5 * (1 - a)  # over mid grey
+    lin = np.where(comp <= 0.04045, comp / 12.92, ((comp + 0.055) / 1.055) ** 2.4)
+    lum = (0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]).mean(axis=(1, 2))
+    return float(flash_count(list(lum)))
 
 
 # ---- library ----
@@ -415,6 +472,7 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
                 name, info, green = process_video(ffmpeg, ffprobe, src, os.path.join(out, "items"), stem, threads, demuxer)
                 items.append({**base, "id": f"{stem}-1", "name": os.path.splitext(os.path.basename(src))[0], "file": "items/" + name,
                               "width": info["width"], "height": info["height"], "durationSec": info["duration"], "greenRemoved": green,
+                              "flashPerSec": flash_rate(ffmpeg, os.path.join(out, "items", name)),
                               "suggested": suggest("video", info["duration"])})
             else:
                 info = probe(ffprobe, src, demuxer)

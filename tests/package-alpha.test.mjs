@@ -71,6 +71,7 @@ test('repo file set: no tests, docs or local files, Python only the clip and fac
   assert.ok(files.includes('data/luts/realism-filmic.cube'), 'the shipped LUTs (base luts, D381)');
   assert.ok(files.includes('data/looks/dark-cinematic.json') && files.includes('data/luts/look-dark-cinematic.cube'), 'the realism looks and their LUTs (D445)');
   assert.ok(files.includes('data/look-settings/categories.json') && files.includes('data/look-settings/transition-looks.json'), 'the Looks settings data (D517)');
+  for (const f of ['data/look-settings/element-uses.json', 'services/looks/element-uses.mjs', 'data/games/codm/hud-zones.json', 'data/games/codm/live-events.json', 'data/overlays/mission-theme.json']) assert.ok(files.includes(f), `elements pack 2: ${f}`);
   for (const f of ['data/look-settings/camera-pop-looks.json', 'services/looks/effects.mjs', 'services/looks/host-render.mjs', 'services/studio-ui/looks-effect-routes.mjs',
     'data/effects/guards.json', 'data/effects/live-fx.json']) assert.ok(files.includes(f), `${f} ships (D517 L2: game effect and camera pop looks)`);
   for (const f of ['data/look-settings/chat-looks.json', 'data/look-settings/overlay-looks.json', 'services/looks/chat.mjs', 'services/looks/overlays.mjs',

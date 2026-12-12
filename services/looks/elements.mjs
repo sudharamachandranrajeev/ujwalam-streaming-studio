@@ -5,7 +5,7 @@
 // one job (one heavy job at a time), below-normal priority, about 4 ffmpeg threads, no console window, reported in the
 // task manager. Originals are never changed.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { REPO } from './overrides.mjs';
@@ -37,7 +37,8 @@ export function readLibrary(dataDir) {
     file: typeof x.file === 'string' && /^items\/[A-Za-z0-9._-]+$/.test(x.file) ? x.file : null,
     source: typeof x.source === 'string' ? x.source.slice(0, 200) : '', durationSec: num(x.durationSec), width: num(x.width), height: num(x.height),
     sizeBytes: num(x.sizeBytes), suggested: ELEMENT_CATEGORIES.includes(x.suggested) ? x.suggested : 'overlays',
-    category: picked[x.id] ?? (ELEMENT_CATEGORIES.includes(x.category) ? x.category : null), greenRemoved: x.greenRemoved === true }));
+    category: picked[x.id] ?? (ELEMENT_CATEGORIES.includes(x.category) ? x.category : null), greenRemoved: x.greenRemoved === true,
+    flashPerSec: num(x.flashPerSec) }));
   const failed = Object.entries(isPlain(j?.sources) ? j.sources : {}).filter(([, s]) => s?.state === 'failed')
     .map(([rel, s]) => ({ source: rel.slice(0, 200), note: String(s.note ?? '').slice(0, 160) }));
   return { items, failed };
@@ -83,6 +84,60 @@ export function itemFile(dataDir, item) {
   const root = libraryDir(dataDir);
   const p = path.resolve(root, item.file);
   return p.startsWith(path.resolve(root) + path.sep) && existsSync(p) ? p : null;
+}
+
+const DROP_EXT = /\.(mp4|mov|webm|mkv|m4v|avi|gif|png|jpe?g|webp|bmp|mp3|wav|ogg|m4a|flac|aac|opus)$/i; // elements_import.py kinds
+export const DROP_SIGNATURE_MAX_FILES = 5000;
+export const AUTO_SCAN_MS = 60_000;
+
+/** A cheap fingerprint of the drop folder (relative names, sizes and times of the files the importer reads; links,
+ *  junctions and dot folders are not followed, as in the importer), or null when the folder is missing. A change
+ *  means new or changed files: the studio then imports them on its own (elements pack 2: "more will be uploaded"). */
+export function dropSignature(folder) {
+  if (typeof folder !== 'string' || !existsSync(folder)) return null;
+  const parts = [];
+  const walk = (dir, rel) => {
+    let ents;
+    try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (parts.length >= DROP_SIGNATURE_MAX_FILES) return;
+      const p = path.join(dir, e.name), r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) {
+        if (e.name.startsWith('.')) continue;
+        try { if (lstatSync(p).isSymbolicLink() || realpathSync(p).toLowerCase() !== path.join(realpathSync(dir), e.name).toLowerCase()) continue; } catch { continue; } // junctions
+        walk(p, r);
+      } else if (e.isFile() && DROP_EXT.test(e.name)) {
+        try { const s = statSync(p); parts.push(`${r}|${s.size}|${Math.floor(s.mtimeMs / 1000)}`); } catch { /* gone */ }
+      }
+    }
+  };
+  walk(folder, '');
+  return parts.join('\n');
+}
+
+/** Imports new drop-folder files on its own: every everyMs it fingerprints the folder and, when it changed since the
+ *  last import started and the studio is off air, calls startScan() (one job at a time, off air only: the same path
+ *  as the Import new files click). A scan that did not start or was stopped tries again on the next tick.
+ *  opts: { folder: () => path, startScan: async () => { ok }, signature?, everyMs?, setTimer?, clearTimer? }. */
+export function createDropWatch(opts) {
+  const sig = opts.signature ?? dropSignature;
+  let last = null, busy = false;
+  async function tick() {
+    if (busy) return { started: false, why: 'busy' };
+    busy = true;
+    try {
+      const now = sig(opts.folder());
+      if (now === null || now === '' || now === last) return { started: false, why: now === last ? 'unchanged' : 'no-files' };
+      const r = await opts.startScan();
+      if (r?.ok) last = now;
+      return { started: r?.ok === true, why: r?.ok ? 'changed' : r?.error ?? 'refused' };
+    } finally { busy = false; }
+  }
+  const setT = opts.setTimer ?? setInterval, clearT = opts.clearTimer ?? clearInterval;
+  const t = setT(() => { tick().catch(() => {}); }, opts.everyMs ?? AUTO_SCAN_MS);
+  t?.unref?.();
+  return { tick, stop: () => clearT(t), forget: () => { last = null; } };
 }
 
 /** Stops a child and what it started (the importer's ffmpeg would run on after python alone is killed). */

@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { REPO, choiceProblems, itemOf, itemsOf, loadCategories, loadGuards, loadRegistry, paramProblems, readLooks, resolveLook,
   schemaControls, withChoice, withOverride, withoutOverride, writeLooks } from '../looks/overrides.mjs';
-import { ELEMENT_CATEGORIES, ITEM_ID, dropFolder, itemFile, readLibrary, runScan, setCategory } from '../looks/elements.mjs';
+import { ELEMENT_CATEGORIES, ITEM_ID, createDropWatch, dropFolder, itemFile, readLibrary, runScan, setCategory } from '../looks/elements.mjs';
 import { createPreviewQueue, previewKey } from '../looks/previews.mjs';
 
 export const LOOKS_ROUTES = Object.freeze(['/ui/api/look-settings', '/ui/api/look-settings/item', '/ui/api/look-settings/choice', '/ui/api/look-settings/preview', '/ui/api/look-settings/elements']);
@@ -205,5 +205,8 @@ export function createLooksRoutes(opts) {
     }
     return false;
   }
-  return { handle, previews, scanState };
+  // elements pack 2 ("more will be uploaded soon"): new drop-folder files are imported on their own, off air, through
+  // the same one-job path as the click. opts.autoScanMs: 0 turns it off (tests); default every minute.
+  const watch = opts.autoScanMs === 0 ? null : createDropWatch({ folder: () => dropFolder(profile(), opts.dataDir), startScan, everyMs: opts.autoScanMs });
+  return { handle, previews, scanState, watch };
 }
