@@ -2,6 +2,15 @@
 
 The changes in release 1.0.
 
+## 1.0.23 — 2026-12-12
+
+### Your own effects on stream, and your face reacting to chat and the game
+
+- **Your green-screen effects play on stream:** the clips in your elements folder are keyed (the green removed) and play on game moments: kill pops and sweeps next to the crosshair and under the score, streak and win badges in the top-left corner, follow/sub/raid banners, and frames around the camera. They stay clear of the game's on-screen info. New files dropped in the folder are picked up on their own while you are off air.
+- **Mode titles, full screen:** More > Mode title… plays the title of the mode you are about to play (Control, Domination, S&D, BR and more).
+- **Face reactions:** your own reaction clips pop up from the bottom on a death after a streak ends or 2 quick deaths, revenge, a multikill, a win or MVP, a loss, and when chat laughs, hypes, trash-talks or says gg. At most one every 45 seconds, never over the game's info. One message is enough to trigger it; the same viewer can't trigger the same one again for 5 minutes. Chat words are only matched, never shown.
+- **Settings > Looks > What they play on:** a switch for every clip and every chat trigger, the number of viewers needed, and the death-reaction numbers.
+- **Flash safety:** every clip's flashes now count toward the limit of 3 flashes a second on screen, together with everything else playing, so a few effects can be skipped when the screen is already busy.
 ## 1.0.22 — 2026-12-12
 
 ### Go live asks first, Looks for everything, and a lot more on screen
