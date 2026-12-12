@@ -18,8 +18,8 @@ const platformFiles = list(path.join(repo, 'data', 'platforms')).filter((f) => !
 const presetFiles = list(path.join(repo, 'data', 'outputs', 'presets'));
 const META = new Set(['id', 'name', 'notes']);
 
-test('platform files exist for youtube, twitch, kick, instagram, facebook, local', () => {
-  assert.deepEqual(platformFiles.map((f) => path.basename(f)), ['facebook.json', 'instagram.json', 'kick.json', 'local.json', 'twitch.json', 'youtube.json']);
+test('platform files exist for youtube, twitch, kick, instagram, facebook, local, custom', () => {
+  assert.deepEqual(platformFiles.map((f) => path.basename(f)), ['custom.json', 'facebook.json', 'instagram.json', 'kick.json', 'local.json', 'twitch.json', 'youtube.json']); // custom.json: a server the user adds by hand (D520)
 });
 
 for (const f of platformFiles) {

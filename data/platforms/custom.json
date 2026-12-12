@@ -62,7 +62,7 @@
     ],
     "severity": "warning",
     "unverified": true,
-    "note": "The user names the server address; rtmp:// or rtmps:// follows that address (transport auto, D309)."
+    "note": "The user names the server address; RTMP or RTMPS follows that address (transport auto, D309)."
   },
   "multitrackVideo": {
     "value": false,
@@ -93,6 +93,12 @@
     "note": "Not known for a custom server."
   },
   "notes": "A destination the user adds by hand (name, server address, stream key). No title, category or chat: nothing is set on the server from the app. The server address and key are kept in Windows Credential Manager only.",
+  "replyMaxChars": {
+    "value": null,
+    "severity": "warning",
+    "unverified": true,
+    "note": "A custom server has no chat; Ujwalam sends no replies there."
+  },
   "ingest": {
     "value": {
       "serverFrom": "keychain",

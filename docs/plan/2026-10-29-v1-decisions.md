@@ -5447,7 +5447,7 @@ User decisions in chat, 2026-12-08.
     gameplay scene. post-match keeps the scene on air (its role is gameplay already).
   - Data: `data/live/auto-scenes.json` `rotation` (range 30-120 s, limits, timer limits, hold limits, template tags,
     action rules, motion). Pack `data/scene-templates/packs/gameplay-rotation` (Full game, Face focus, Cinematic reuse the
-    Move showcase layouts; Camera big and Picture in picture are new). Flag `auto-scenes-rotation` (default on).
+    Move showcase layouts; Camera big and Picture in picture are new). Flag `auto-scenes-rotation`, ON by default (the user's word above).
   - Actions use D494 names only: kill streak = 3 kills (`kill` counts 1, `multikill` counts 2), each within
     `moment.killChainSec` of the last (fires once per streak, passes its own kill-chain moment); death = `death`;
     win / MVP = `win`, `mvp`. No new event names. A death or a match-end event resets the streak count and ends the
