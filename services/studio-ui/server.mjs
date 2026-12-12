@@ -3437,6 +3437,7 @@ export function createStudioServer(opts) {
       reelStyles?.close(); // RS3: the preview folder in temp is emptied
       ytControlSvc?.close(); // D388: the YouTube chat readers and their timers
       stopDataWatch?.(); stopDataWatch = null;
+      looksRoutes?.watch?.stop(); // D521 review: the drop folder watch ends with the server
       projectSync?.flush(); // write a pending layer edit now rather than lose it
       await musicRoutes.stopPreview(); // MU2: Listen stops with the UI server
       for (const c of sseClients) c.write(': bye\n\n');

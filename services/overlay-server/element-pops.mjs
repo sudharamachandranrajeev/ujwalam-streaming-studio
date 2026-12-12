@@ -60,7 +60,9 @@ export function createElementPops(opts) {
     const effect = USE_EFFECTS[entry.use];
     if (!effect || !entry.ticked) return { ok: false, reason: 'off' };
     let r;
-    try { r = opts.publish(effect, { source }); } catch { r = { ok: false, reason: 'error' }; }
+    // D521 review: the clip's measured flash rate counts toward the canvas limit (unknown: the most a clip may have)
+    const flashesPerSec = entry.flashPerSec ?? uses.maxFlashPerSec ?? 3;
+    try { r = opts.publish(effect, { source, flashesPerSec }); } catch { r = { ok: false, reason: 'error' }; }
     if (!r?.ok) return r ?? { ok: false };
     const t = now();
     plays.push({ seq: ++seq, effect, id: entry.id, use: entry.use, token: tokenFor(entry.id), at: t, ms: entry.ms ?? uses.uses[entry.use].maxMs });
@@ -90,7 +92,8 @@ export function createElementPops(opts) {
       if (typeof ev !== 'string') return null;
       if (ev === 'kill') deaths.streak++;
       if (ev === 'win' || ev === 'loss') for (const b of bursts.values()) b.gameEvent(ev, now());
-      if (ev === 'death' && !state().entries.some((e) => e.use === 'face-reaction' && e.ticked && e.events?.includes('death'))) deathReacts(ruleUses(), deaths, now()); // keep the count
+      // keep the death count even with the pops off (D521 review), so turning them on mid-match judges the right streak
+      if (ev === 'death' && (!on(POP_FLAGS.master) || !state().entries.some((e) => e.use === 'face-reaction' && e.ticked && e.events?.includes('death')))) deathReacts(ruleUses(), deaths, now()); // keep the count
       return onEvent(ev, 'game');
     },
     /** event-core alert (kind alert.*). */

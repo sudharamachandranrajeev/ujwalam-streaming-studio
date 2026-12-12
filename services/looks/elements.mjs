@@ -121,23 +121,38 @@ export function dropSignature(folder) {
  *  as the Import new files click). A scan that did not start or was stopped tries again on the next tick.
  *  opts: { folder: () => path, startScan: async () => { ok }, signature?, everyMs?, setTimer?, clearTimer? }. */
 export function createDropWatch(opts) {
+  // D521 review: the fingerprint is kept only when an import run ENDS clean (ended(true)); a run stopped by going live,
+  // timed out or failed leaves it unset, so the next tick retries. opts.store { read(), write(sig) } keeps it over a
+  // restart, so a start with nothing new runs no import pass. opts.isOnAir (async): while on air the folder is not even
+  // read (the fingerprint walk is synchronous).
   const sig = opts.signature ?? dropSignature;
-  let last = null, busy = false;
+  let last = null, busy = false, pending = null, running = false;
+  try { last = opts.store?.read() ?? null; } catch { last = null; }
   async function tick() {
-    if (busy) return { started: false, why: 'busy' };
+    if (busy || running) return { started: false, why: 'busy' };
     busy = true;
     try {
+      let air = false;
+      try { air = opts.isOnAir ? (await opts.isOnAir()) !== false : false; } catch { air = true; }
+      if (air) return { started: false, why: 'on-air' };
       const now = sig(opts.folder());
       if (now === null || now === '' || now === last) return { started: false, why: now === last ? 'unchanged' : 'no-files' };
+      pending = now; running = true; // set first: the run may end before startScan's answer arrives
       const r = await opts.startScan();
-      if (r?.ok) last = now;
+      if (!r?.ok) { pending = null; running = false; }
       return { started: r?.ok === true, why: r?.ok ? 'changed' : r?.error ?? 'refused' };
     } finally { busy = false; }
+  }
+  /** The import run that tick started has ended (ok: it finished clean). */
+  function ended(ok) {
+    running = false;
+    if (ok && pending !== null) { last = pending; try { opts.store?.write(last); } catch { /* kept in memory */ } }
+    pending = null;
   }
   const setT = opts.setTimer ?? setInterval, clearT = opts.clearTimer ?? clearInterval;
   const t = setT(() => { tick().catch(() => {}); }, opts.everyMs ?? AUTO_SCAN_MS);
   t?.unref?.();
-  return { tick, stop: () => clearT(t), forget: () => { last = null; } };
+  return { tick, ended, stop: () => clearT(t), forget: () => { last = null; } };
 }
 
 /** Stops a child and what it started (the importer's ffmpeg would run on after python alone is killed). */

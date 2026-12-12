@@ -184,3 +184,56 @@ describe('Looks routes /ui/api/look-settings/uses', () => {
     assert.equal((await call('POST', { op: 'switch', id: ko.id, on: false, x: 1 })).code, 400);
   });
 });
+
+describe('review fixes (D521)', () => {
+  test('HIGH 1: a clip flash rate counts toward the canvas limit, so two 3/s clips in different regions never stack', async () => {
+    const { createEffectGuards } = await import('../services/overlay-server/guards.mjs');
+    let t = 1_000_000;
+    const g = createEffectGuards({ config: guards, now: () => t });
+    assert.equal(g.gate({ name: 'el-kill-pop', flashesPerSec: 3 }).allow, true);
+    const r = g.gate({ name: 'el-streak-badge', flashesPerSec: 3 });
+    assert.deepEqual([r.allow, r.reason], [false, 'flash-limit']);
+    t += 10_000;
+    assert.equal(g.gate({ name: 'el-streak-badge', flashesPerSec: 1 }).allow, true);
+    assert.equal(g.gate({ name: 'el-sweep', flashesPerSec: 1 }).allow, true, '1 + 1 per second stays under 3');
+    g.stop?.();
+  });
+  test('HIGH 1: the director sends the clip flash rate; an unmeasured clip never plays', () => {
+    const r = rig([item(1, 'skull ko', 'pack/skull ko.mp4', { flashPerSec: 2 })]);
+    r.p.onGame({ event: 'multikill' });
+    assert.equal(r.sent[0].meta.flashesPerSec, 2);
+    const u = rig([item(1, 'skull ko', 'pack/skull ko.mp4', { flashPerSec: null })]);
+    u.p.onGame({ event: 'multikill' });
+    assert.equal(u.sent.length, 0);
+  });
+  test('HIGH 2: the control page binds the Mode title click once, at start only', () => {
+    const src = readFileSync(new URL('../ui/js/app.js', import.meta.url), 'utf8');
+    assert.equal(src.match(/btn-mode-title'\)\.addEventListener/g)?.length, 1);
+    const at = src.indexOf('function renderChatSpotlight');
+    assert.ok(!src.slice(at, at + 3000).includes('btn-mode-title'));
+  });
+  test('LOW 11: deaths are counted with the pops off, so the second quick death after turning them on reacts', () => {
+    const flags = { 'element-pops': false };
+    const r = rig([item(5, 'facepalm', 'streamer face/facepalm.mp4')], { flags });
+    r.p.onGame({ event: 'death' });
+    flags['element-pops'] = true;
+    r.tick(10_000);
+    assert.equal(r.p.onGame({ event: 'death' }).face?.ok, true);
+  });
+  test('LOW 9: the burst keeps no viewer past the repeat window', async () => {
+    const { createChatBurst } = await import('../services/looks/element-uses.mjs');
+    const b = createChatBurst({ id: 't', words: ['lol'] }, { minViewers: 1, windowSec: 10, viewerRepeatSec: 300 });
+    for (let i = 0; i < 50; i++) b.hit(`v${i}`, 'lol', i * 1000);
+    assert.equal(b.firedCount(), 50);
+    b.hit('late', 'lol', 400_000);
+    assert.equal(b.firedCount(), 1);
+  });
+  test('LOW 8: the studio server stops the drop folder watch when it closes', () => {
+    const src = readFileSync(new URL('../services/studio-ui/server.mjs', import.meta.url), 'utf8');
+    const close = src.slice(src.indexOf('async close() {'), src.indexOf('async close() {') + 1500);
+    assert.ok(close.includes('looksRoutes?.watch?.stop()'));
+  });
+  test('MED 4: no element pop waits in the queue (a released queued effect would hold its region with nothing shown)', () => {
+    for (const name of Object.values(USE_EFFECTS)) assert.equal(guards.effects[name].onOverlap, 'drop', name);
+  });
+});

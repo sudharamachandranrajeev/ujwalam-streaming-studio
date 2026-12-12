@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
@@ -77,6 +78,14 @@ class Pure(unittest.TestCase):
         self.assertEqual(ei.flash_count([0.1, 0.15, 0.18, 0.12] * 10), 0, "swings below 10 % are not flashes")
         self.assertEqual(ei.flash_count([0.1] * 10 + [0.6] * 10 + [0.1] * 10), 1, "one up and one down within a second: one flash")
 
+    def test_flash_count_long_series_is_linear(self):
+        # D521 review MED 5: an hour at 20 fps counts in well under a second (the old pair loop was quadratic)
+        blink = ([0.1] * 2 + [0.6] * 2) * (20 * 3600 // 4)
+        t = time.monotonic()
+        self.assertEqual(ei.flash_count(blink), 5)
+        self.assertLess(time.monotonic() - t, 2.0)
+        self.assertEqual(ei.flash_count([0.1] * 40 + ([0.1] * 2 + [0.6] * 2) * 3 + [0.1] * 40), 3, "the worst second only")
+
     def test_not_green(self):
         a = np.full((50, 50, 3), 128, np.uint8)
         self.assertFalse(ei.on_green(a))
@@ -122,6 +131,7 @@ class Import(unittest.TestCase):
         self.assertTrue(vid["file"].endswith(".webm"))
         self.assertTrue(vid["greenRemoved"])
         self.assertEqual(vid["flashPerSec"], 0.0, "a still box does not flash")
+        self.assertEqual(ei.flash_rate(FFMPEG, os.path.join(self.out, vid["file"]), chunk_frames=1), 0.0, "read frame by frame: the same answer")
         self.assertEqual(vid["suggested"], "transitions")
         info = ei.probe(FFPROBE, os.path.join(self.out, vid["file"]), "matroska")
         self.assertEqual(info["codec"], "vp9")

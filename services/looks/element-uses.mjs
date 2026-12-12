@@ -174,12 +174,16 @@ export function createChatBurst(rule, burst) {
     hit(viewer, text, now) {
       if (rule.afterEvents?.length && now - lastEventAt > (rule.afterWithinSec ?? 120) * 1000) return false;
       if (typeof viewer !== 'string' || !viewer || !chatMatches(rule, text)) return false;
-      if (now - (fired.get(viewer) ?? -Infinity) < (burst.viewerRepeatSec ?? 300) * 1000) return false;
+      const repeatMs = (burst.viewerRepeatSec ?? 300) * 1000;
+      for (const [k, at] of fired) if (now - at >= repeatMs) fired.delete(k); // D521 review: the map never grows past the window
+      if (now - (fired.get(viewer) ?? -Infinity) < repeatMs) return false;
       for (const [k, at] of seen) if (now - at > burst.windowSec * 1000) seen.delete(k);
       seen.set(viewer, now);
       if (seen.size >= burst.minViewers) { for (const k of seen.keys()) fired.set(k, now); seen.clear(); return true; }
       return false;
     },
+    /** Viewers still inside the repeat window (tests). */
+    firedCount: () => fired.size,
   };
 }
 
@@ -250,6 +254,7 @@ export function useEntries(uses, items, looks) {
     if (!s || !it.file) continue;
     const a = admit(uses, it, s.use);
     out.push({ id: it.id, name: it.name, file: it.file, use: s.use, mode: s.mode ?? null, ...(s.events ? { events: s.events } : {}), private: s.private === true,
+      flashPerSec: Number.isFinite(it.flashPerSec) ? it.flashPerSec : null,
       ticked: !off.has(it.id) && a.ok, admitted: a.ok, ...(a.ok ? { ms: a.ms } : { why: a.why }) });
   }
   return out;

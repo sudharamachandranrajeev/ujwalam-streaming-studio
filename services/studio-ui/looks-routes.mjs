@@ -13,11 +13,11 @@
 //   GET  /ui/api/look-settings/uses -> D521 imported elements: { entries, triggers, burst, deathRule, ranges }
 //   POST /ui/api/look-settings/uses {op: "switch", id, on} | {op: "burst", minViewers} | {op: "death", rule} -> as GET
 //   POST /ui/api/look-settings/elements {op: "scan"} | {op: "category", id, category} -> { ok, note?, library }
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { REPO, choiceProblems, itemOf, itemsOf, loadCategories, loadGuards, loadRegistry, paramProblems, readLooks, resolveLook,
   schemaControls, withChoice, withOverride, withoutOverride, writeLooks } from '../looks/overrides.mjs';
-import { ELEMENT_CATEGORIES, ITEM_ID, createDropWatch, dropFolder, itemFile, readLibrary, runScan, setCategory } from '../looks/elements.mjs';
+import { ELEMENT_CATEGORIES, ITEM_ID, createDropWatch, libraryDir, dropFolder, itemFile, readLibrary, runScan, setCategory } from '../looks/elements.mjs';
 import { createPreviewQueue, previewKey } from '../looks/previews.mjs';
 import { BURST_RANGE, DEATH_RANGES, loadUses, useEntries, useSettings, withBurst, withDeathRule, withSwitch } from '../looks/element-uses.mjs';
 
@@ -137,7 +137,7 @@ export function createLooksRoutes(opts) {
     const stop = new AbortController();
     let wentLive = false;
     const poll = setInterval(async () => { if (!stop.signal.aborted && await onAir()) { wentLive = true; stop.abort(); } }, opts.scanLivePollMs ?? 5000);
-    const end = (note, ok) => { clearInterval(poll); scanState.state = 'idle'; scanState.note = note; if (ok) task?.done(note); else task?.fail(note); };
+    const end = (note, ok) => { clearInterval(poll); scanState.state = 'idle'; scanState.note = note; if (ok) task?.done(note); else task?.fail(note); watch?.ended(ok); };
     Promise.resolve(run({ dataDir: opts.dataDir, folder, python: py, signal: stop.signal, onProgress: (p) => task?.update({ done: p.done, total: p.total }) }))
       .then((r) => end(r.ok ? `${r.added} new, ${r.failed} could not be read.`
         : wentLive || r.code === 'stopped' ? 'The import paused for the stream. Click Import new files after it to go on.'
@@ -240,7 +240,11 @@ export function createLooksRoutes(opts) {
     return false;
   }
   // elements pack 2 ("more will be uploaded soon"): new drop-folder files are imported on their own, off air, through
-  // the same one-job path as the click. opts.autoScanMs: 0 turns it off (tests); default every minute.
-  const watch = opts.autoScanMs === 0 ? null : createDropWatch({ folder: () => dropFolder(profile(), opts.dataDir), startScan, everyMs: opts.autoScanMs });
+  // the same one-job path as the click. opts.autoScanMs: 0 turns it off (tests); default every minute. The folder's
+  // fingerprint is kept beside the library only after a clean run (D521 review), so a stopped import is retried.
+  const sigFile = path.join(libraryDir(opts.dataDir), 'drop-signature.json');
+  const store = { read: () => { try { const v = JSON.parse(readFileSync(sigFile, 'utf8')).signature; return typeof v === 'string' ? v : null; } catch { return null; } },
+    write: (v) => { mkdirSync(path.dirname(sigFile), { recursive: true }); writeFileSync(sigFile, JSON.stringify({ signature: v })); } };
+  const watch = opts.autoScanMs === 0 ? null : createDropWatch({ folder: () => dropFolder(profile(), opts.dataDir), startScan, isOnAir: onAir, store, everyMs: opts.autoScanMs });
   return { handle, previews, scanState, watch };
 }

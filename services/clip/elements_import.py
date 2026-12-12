@@ -370,26 +370,51 @@ def flash_count(lum, fps=FLASH_FPS, swing=FLASH_SWING):
                 ext = v
             elif v - ext >= swing:
                 changes.append(i); d, ext = 1, v
-    best = 0
+    best, j = 0, 0  # sliding one-second window over the swing frames (linear, not a pair loop)
     for i, t in enumerate(changes):
-        best = max(best, sum(1 for u in changes[i:] if u - t < fps) // 2)
+        while changes[j] <= t - fps:
+            j += 1
+        best = max(best, (i - j + 1) // 2)
     return best
 
 
-def flash_rate(ffmpeg, webm):
+def flash_rate(ffmpeg, webm, chunk_frames=256):
     """Flashes per second (the worst second) of a made WebM drawn over mid grey, or None when it cannot be read.
-    Whole-frame mean luminance: a flash in a small part of the picture counts less, as in the WCAG area rule."""
-    r = subprocess.run([ffmpeg, "-v", "error", *PROTO, "-c:v", "libvpx-vp9", "-i", webm, "-vf", f"fps={FLASH_FPS},scale=96:54,format=rgba",
-                        "-f", "rawvideo", "-"], capture_output=True, timeout=600, creationflags=CHILD_FLAGS)
-    if r.returncode != 0 or not r.stdout:
+    Whole-frame mean luminance: a flash in a small part of the picture counts less, as in the WCAG area rule.
+    The frames are read in chunks and only one number a frame is kept, so a long video stays small in memory."""
+    frame = 96 * 54 * 4
+    lum = []
+    deadline = time.monotonic() + 600
+    try:
+        p = subprocess.Popen([ffmpeg, "-v", "error", *PROTO, "-c:v", "libvpx-vp9", "-i", webm, "-vf", f"fps={FLASH_FPS},scale=96:54,format=rgba",
+                              "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=CHILD_FLAGS)
+    except OSError:
         return None
-    px = np.frombuffer(r.stdout, np.uint8)
-    px = px[: px.size // (96 * 54 * 4) * 96 * 54 * 4].reshape(-1, 54, 96, 4).astype(np.float32) / 255.0
-    a = px[..., 3:4]
-    comp = px[..., :3] * a + 0.5 * (1 - a)  # over mid grey
-    lin = np.where(comp <= 0.04045, comp / 12.92, ((comp + 0.055) / 1.055) ** 2.4)
-    lum = (0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]).mean(axis=(1, 2))
-    return float(flash_count(list(lum)))
+    try:
+        while True:
+            if time.monotonic() > deadline:
+                p.kill()
+                return None
+            buf = p.stdout.read(frame * chunk_frames)
+            if not buf:
+                break
+            n = len(buf) // frame
+            if n == 0:
+                continue
+            px = np.frombuffer(buf[: n * frame], np.uint8).reshape(n, 54, 96, 4).astype(np.float32) / 255.0
+            a = px[..., 3:4]
+            comp = px[..., :3] * a + 0.5 * (1 - a)  # over mid grey
+            lin = np.where(comp <= 0.04045, comp / 12.92, ((comp + 0.055) / 1.055) ** 2.4)
+            lum.extend((0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]).mean(axis=(1, 2)).tolist())
+        code = p.wait(timeout=max(1, deadline - time.monotonic()))
+    except (OSError, subprocess.TimeoutExpired):
+        p.kill()
+        return None
+    finally:
+        p.stdout.close()
+    if code != 0 or not lum:
+        return None
+    return float(flash_count(lum))
 
 
 # ---- library ----

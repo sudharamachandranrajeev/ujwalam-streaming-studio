@@ -461,7 +461,22 @@ export function createEffectGuards(opts) {
     const name = String(e?.name ?? '').toLowerCase();
     const source = SOURCE_TOKEN.test(String(e?.source ?? '')) ? String(e.source) : 'unknown';
     const canvases = e?.canvas === 'h' || e?.canvas === 'v' ? [e.canvas] : CANVASES;
-    return { name, source, canvases };
+    // D521 review: a play may carry its own measured flash rate (an imported clip: flashesPerSec from the import); it is
+    // scheduled as evenly spaced flash instants over the play, so it counts toward the per-canvas limit with the rest.
+    const fr = Number(e?.flashesPerSec);
+    return { name, source, canvases, flashRate: Number.isFinite(fr) && fr > 0 ? Math.min(fr, 1000) : 0 };
+  }
+  /** Flash offsets (ms from the start) a play adds: the declared ones, plus evenly spaced ones for a measured rate (the
+   *  play's own; or, for an effect that declares no offsets, its fx-test peak on its canvases - a declared schedule
+   *  already stands for what the fx-test peak measured, so the two are never added up). */
+  function flashOffsets(def, effect) {
+    const peak = def.flashes.length ? 0 : Math.max(0, ...effect.canvases.map((c) => measured.get(`${effect.name}:${c}`) ?? 0));
+    const rate = Math.max(effect.flashRate ?? 0, peak);
+    if (!(rate > 0)) return def.flashes;
+    const step = 1000 / rate;
+    const extra = [];
+    for (let o = 0; o < def.durationMs && extra.length < 600; o += step) extra.push(Math.round(o));
+    return [...def.flashes, ...extra].sort((a, b) => a - b);
   }
 
   /** Pure check against current state. Returns { ok:true, preempt: [plays], flashes } or { ok:false, reason, mode }. */
@@ -490,8 +505,8 @@ export function createEffectGuards(opts) {
     }
     // Flash safety on the schedule that would exist after this play (preempted plays' later flashes are cut).
     const cut = new Set(preempt.map((p) => p.id));
-    const flashes = def.flashes.map((o) => t + o);
-    const rate = Math.max(...effect.canvases.map((c) => measured.get(`${effect.name}:${c}`) ?? 0), 0);
+    const flashes = flashOffsets(def, effect).map((o) => t + o);
+    const rate = Math.max(effect.flashRate ?? 0, ...effect.canvases.map((c) => measured.get(`${effect.name}:${c}`) ?? 0), 0);
     if (rate > cfg.flash.maxPerSecond) return { ok: false, reason: 'flash-limit', mode: 'refuse' };
     for (const c of effect.canvases) {
       const kept = flashTimes[c].filter((ft) => !cut.has(ftOwner.get(ft)?.id) || ft <= t);

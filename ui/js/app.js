@@ -686,7 +686,6 @@
   var csStyleSig = '';
   function renderChatSpotlight(data) {
     if (!data) return;
-    $('btn-mode-title').addEventListener('click', fireModeTitle);
     Array.prototype.forEach.call($('cs-modes').querySelectorAll('button[data-cs-mode]'), function (b) {
       var active = b.getAttribute('data-cs-mode') === data.mode;
       b.classList.toggle('active', active);

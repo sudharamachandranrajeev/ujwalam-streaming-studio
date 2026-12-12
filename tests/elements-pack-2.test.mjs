@@ -43,11 +43,14 @@ describe('drop folder pickup', () => {
     let sig = 'a', calls = 0, answer = { ok: true };
     const w = createDropWatch({ folder: () => 'x', signature: () => sig, startScan: async () => { calls++; return answer; }, setTimer: () => null, clearTimer: () => {} });
     assert.deepEqual(await w.tick(), { started: true, why: 'changed' });
+    assert.equal((await w.tick()).why, 'busy', 'one run at a time');
+    w.ended(true);
     assert.equal((await w.tick()).why, 'unchanged');
     sig = 'b'; answer = { ok: false, error: 'on-air' };
     assert.deepEqual(await w.tick(), { started: false, why: 'on-air' });
     answer = { ok: true };
     assert.equal((await w.tick()).started, true, 'after the stream it tries again');
+    w.ended(true);
     assert.equal(calls, 3);
     sig = 'c';
     let release;
@@ -58,6 +61,26 @@ describe('drop folder pickup', () => {
     assert.equal((await first).started, true);
     sig = '';
     assert.equal((await w.tick()).why, 'no-files');
+  });
+
+  test('review MED 3: an import stopped mid-run (going live) is retried; a clean run is kept over a restart', async () => {
+    let calls = 0, saved = null;
+    const store = { read: () => saved, write: (v) => { saved = v; } };
+    const mk = (onAir = async () => false) => createDropWatch({ folder: () => 'x', signature: () => 's1', startScan: async () => { calls++; return { ok: true }; }, store, isOnAir: onAir, setTimer: () => null, clearTimer: () => {} });
+    const w = mk();
+    assert.equal((await w.tick()).started, true);
+    w.ended(false); // stopped for the stream
+    assert.equal(saved, null, 'a stopped run keeps no fingerprint');
+    assert.equal((await w.tick()).started, true, 'retried');
+    w.ended(true);
+    assert.equal(saved, 's1');
+    const again = mk();
+    assert.equal((await again.tick()).why, 'unchanged', 'LOW 6: a restart with nothing new runs no pass');
+    assert.equal(calls, 2);
+    let reads = 0;
+    const live = createDropWatch({ folder: () => 'x', signature: () => { reads++; return 's2'; }, startScan: async () => ({ ok: true }), isOnAir: async () => true, setTimer: () => null, clearTimer: () => {} });
+    assert.equal((await live.tick()).why, 'on-air');
+    assert.equal(reads, 0, 'LOW 7: the folder is not walked on air');
   });
 
   test('the looks routes import a new file on their own, off air only, through the one-job scan', async () => {
