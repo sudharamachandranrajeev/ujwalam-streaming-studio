@@ -2,6 +2,21 @@
 
 The changes in release 1.0.
 
+## 1.0.22 — 2026-12-12
+
+### Go live asks first, Looks for everything, and a lot more on screen
+
+- **Go live always asks first:** pressing Go live now opens the Go live window every time, and nothing starts until you press Go. You pick the platforms for this stream there, and each one can have its own title, quality and game or category. Last stream's platforms are ticked for you.
+- **One switch per platform:** the switch in the Go live window, the one in the side panel and "Turn on" in Settings are the same switch, so they always agree. While live, turning a platform off stops it at once; turning one on opens its details first, then "Go live on this one".
+- **Add a platform while live,** including Instagram (paste the key for this stream) and your own custom RTMP servers. Custom server keys are kept in Windows Credential Manager only.
+- **Looks in Settings:** a new LOOKS group lets you choose and customise the look of transitions, game effects, camera pops, chat effects, overlay and alert graphics, the mission and mascot, scene colour grades, reels and music, with a preview for each. You can also bring in your own graphics.
+- **Colour grades change on air without a stutter:** switching a scene's grade while live no longer repeats frames.
+- **Ask AI (More > Ask AI):** ask your own signed-in Claude (or Codex, agy, Gemini) for look ideas. It only suggests; nothing changes until you click Apply. You can check exactly what is sent first.
+- **Gameplay rotation:** 5 gameplay scenes that change at random every 30–120 s or on fixed timers, with switches for kill streak, death, win/MVP and busy play.
+- **Show presets with automatic scenes,** a reworked BRB, the Move plugin with 5 demo scenes and an "Add Move scenes" button, and a Move showcase scene pack.
+- **Reels:** 3D name looks, no medal kills, the right BR kills, BeatDrop on your own kills and a clean H crop.
+- **On-air bar** fits narrow windows while live with every label kept.
+- Fix: a full stack of notices no longer pushes out "tasks are waiting for you" before you can click it.
 ## 1.0.21 — 2026-12-09
 
 ### Faster streams, and the Go live window changes the YouTube event
