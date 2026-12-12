@@ -23,7 +23,7 @@ Column {
     readonly property var cats: view && view.elementCategories ? view.elementCategories : []
     readonly property bool scanning: !!view && !!view.scan && view.scan.state === "running"
     readonly property bool shown: box.page === "Imported elements" && box.opened
-    onShownChanged: if (shown) load()
+    onShownChanged: if (shown) { load(); loadUses() }
 
     function catLabel(id) { const c = cats.find(x => x.id === id); return c ? c.label : id }
     function load() {
@@ -168,13 +168,143 @@ Column {
         }
     }
 
+    // D521: what each imported clip plays on (a small pop clear of the HUD; only mode titles fill the screen), a switch per
+    // clip and per chat trigger (all on unless switched off), the burst size and the death rule numbers. Saves on the click.
+    property var uses: null           // GET ui/api/look-settings/uses
+    property string usesInfo: ""
+    function loadUses() { Api.get("ui/api/look-settings/uses", (ok, b, err) => { if (ok) uses = b; else usesInfo = "Element uses are not available: " + err }) }
+    function saveUses(body) {
+        Api.post("ui/api/look-settings/uses", body, (ok, b, err) => {
+            if (!ok) { usesInfo = "Not saved: " + ((b && b.text) ? b.text : err); return }
+            uses = b;
+            usesInfo = "Saved. It applies from the next pop, also while live.";
+        });
+    }
+
+    UCard {
+        objectName: "looksUsesCard"
+        title: "WHAT THEY PLAY ON"
+        visible: !!lk.uses
+        Column {
+            width: parent.width
+            spacing: Theme.sp.s
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "Each clip pops up in a small part of the game picture, clear of the HUD, on the moment it is made for. Mode titles fill the screen when you click Mode title. Switch off any you do not want."
+                color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+            Repeater {
+                model: lk.uses ? lk.uses.entries : []
+                delegate: USwitch {
+                    required property var modelData
+                    objectName: "looksUse:" + modelData.id
+                    width: parent.width
+                    text: modelData.name + " (" + modelData.label + (modelData.mode ? ": " + modelData.mode : "") + ")"
+                    hint: modelData.admitted ? "" : "Not played: it flashes too fast for the 3 flashes a second limit."
+                    enabled: modelData.admitted
+                    checked: modelData.ticked
+                    onToggled: lk.saveUses({ op: "switch", id: modelData.id, on: checked })
+                }
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "CHAT BURSTS (face reactions). Chat words are only matched, never shown."
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+            Repeater {
+                model: lk.uses ? lk.uses.triggers : []
+                delegate: USwitch {
+                    required property var modelData
+                    objectName: "looksTrigger:" + modelData.id
+                    width: parent.width
+                    text: modelData.label
+                    checked: modelData.on
+                    onToggled: lk.saveUses({ op: "switch", id: modelData.id, on: checked })
+                }
+            }
+            Row {
+                spacing: Theme.sp.m
+                Text { anchors.verticalCenter: parent.verticalCenter; text: "Viewers in a burst"; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body }
+                USpin {
+                    objectName: "looksBurst"
+                    label: "Viewers in a burst"
+                    from: lk.uses ? lk.uses.ranges.burst[0] : 1
+                    to: lk.uses ? lk.uses.ranges.burst[1] : 5
+                    value: lk.uses ? lk.uses.burst : 1
+                    suffix: value === 1 ? " viewer" : " viewers"
+                    onValueModified: lk.saveUses({ op: "burst", minViewers: value })
+                }
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "A death reaction plays only after a kill streak ends, or after quick deaths in a row:"
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+            Flow {
+                width: parent.width
+                spacing: Theme.sp.m
+                USpin {
+                    objectName: "looksStreakMin"
+                    label: "Streak"
+                    from: lk.uses ? lk.uses.ranges.streakMin[0] : 2
+                    to: lk.uses ? lk.uses.ranges.streakMin[1] : 10
+                    value: lk.uses ? lk.uses.deathRule.streakMin : 3
+                    suffix: " kills"
+                    onValueModified: lk.saveUses({ op: "death", rule: { streakMin: value } })
+                }
+                USpin {
+                    objectName: "looksQuickDeaths"
+                    label: "Quick deaths"
+                    from: lk.uses ? lk.uses.ranges.quickDeaths[0] : 2
+                    to: lk.uses ? lk.uses.ranges.quickDeaths[1] : 5
+                    value: lk.uses ? lk.uses.deathRule.quickDeaths : 2
+                    suffix: " deaths"
+                    onValueModified: lk.saveUses({ op: "death", rule: { quickDeaths: value } })
+                }
+                USpin {
+                    objectName: "looksQuickWithin"
+                    label: "Within"
+                    from: lk.uses ? lk.uses.ranges.quickWithinSec[0] : 15
+                    to: lk.uses ? lk.uses.ranges.quickWithinSec[1] : 300
+                    value: lk.uses ? lk.uses.deathRule.quickWithinSec : 60
+                    suffix: " s"
+                    onValueModified: lk.saveUses({ op: "death", rule: { quickWithinSec: value } })
+                }
+            }
+            Text {
+                objectName: "looksUsesInfo"
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: lk.usesInfo
+                visible: text !== ""
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+        }
+    }
+
     function probe() {
-        return { loaded: loaded, items: items.map(i => ({ id: i.id, name: i.name, kind: i.kind, category: i.category, suggested: i.suggested,
+        return { uses: uses ? { entries: uses.entries.map(e => e.id + ":" + e.use + ":" + e.ticked), triggers: uses.triggers.map(t => t.id + ":" + t.on), burst: uses.burst } : null, loaded: loaded, items: items.map(i => ({ id: i.id, name: i.name, kind: i.kind, category: i.category, suggested: i.suggested,
             preview: previews[i.id] ? previews[i.id].state : null, frames: previews[i.id] && previews[i.id].frames ? previews[i.id].frames.length : 0 })),
             failed: failed.length, scanning: scanning, info: info, folderShown: !!view && typeof view.folder === "string" };
     }
     function probeAction(a) {
         if (a === "looks-scan") { scan(); return true }
+        // D521: the same calls as the switch and the box (id: an imported item or a chat trigger)
+        const u = /^looks-use:([a-z0-9-]+):(on|off)$/.exec(a);
+        if (u) { saveUses({ op: "switch", id: u[1], on: u[2] === "on" }); return true }
+        const bu = /^looks-burst:([0-9])$/.exec(a);
+        if (bu) { saveUses({ op: "burst", minViewers: Number(bu[1]) }); return true }
         const m = /^looks-category:([a-z0-9-]+):([a-z]+)$/.exec(a);
         if (m) { pick(m[1], m[2]); return true }
         return false;

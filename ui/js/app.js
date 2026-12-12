@@ -472,6 +472,27 @@
       setText($('mission-note'), res && res.ok === false ? 'Not shown now (' + String(res.reason || 'refused') + ').' : 'Sent.');
     }));
   }
+  // D521: the Mode title button (host effect.fire el-mode-title with the picked mode; the guards decide).
+  var modesLoaded = false;
+  function loadModes() {
+    if (modesLoaded) return;
+    Api.elementUses().then(function (u) {
+      var sel = $('mode-pick');
+      (u && Array.isArray(u.modes) ? u.modes : []).forEach(function (m) {
+        var o = document.createElement('option');
+        o.value = String(m);
+        o.textContent = String(m).charAt(0).toUpperCase() + String(m).slice(1);
+        sel.appendChild(o);
+      });
+      modesLoaded = true;
+    }).catch(function () {});
+  }
+  function fireModeTitle() {
+    guard(Api.host('effect.fire', { name: 'el-mode-title', meta: { mode: $('mode-pick').value } }).then(function (r) {
+      var res = r && r.result;
+      setText($('mode-title-note'), res && res.ok === false ? (res.reason === 'no-title' ? 'No imported title for that mode yet.' : 'Not shown now (' + String(res.reason || 'refused') + ').') : 'Sent.');
+    }));
+  }
   function hostAction(method) {
     guard(Api.host(method).then(showResult));
   }
@@ -548,6 +569,9 @@
     $('elements').hidden = !elementsOn;
     if (elementsOn) loadElements(); else clear($('element-list'));
     $('mission').hidden = !(list || []).some(function (f) { return f.id === 'mission' && f.on; }); // D495
+    var popsOn = (list || []).some(function (f) { return f.id === 'element-pops' && f.on; }); // D521
+    $('mode-title').hidden = !popsOn;
+    if (popsOn) loadModes();
     var csOn = (list || []).some(function (f) { return f.id === 'chat-spotlight' && f.on; }); // D507
     $('chat-spotlight').hidden = !csOn;
     if (csOn) loadChatSpotlight(); else clear($('cs-recent'));
@@ -975,6 +999,7 @@
     Array.prototype.forEach.call($('mission-buttons').querySelectorAll('button[data-effect]'), function (b) {
       b.addEventListener('click', function () { fireMission(b.getAttribute('data-effect')); });
     });
+    $('btn-mode-title').addEventListener('click', fireModeTitle); // D521
     Array.prototype.forEach.call($('cs-modes').querySelectorAll('button[data-cs-mode]'), function (b) {
       b.addEventListener('click', function () { setSpotlightMode(b.getAttribute('data-cs-mode')); });
     });

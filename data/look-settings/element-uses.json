@@ -1,0 +1,70 @@
+{
+  "$comment": "Imported element uses (D517 Looks follow-up, elements pack 2, 2026-12-11). Read by services/looks/element-uses.mjs. An imported element (Settings > Looks > Imported elements) gets a suggested use from the words of its file name (rules, first match wins; the game mode titles before everything else). The user ticks or unticks each one in Looks; nothing here plays on its own. events: only existing event names (data/games/<id>/live-events.json ids, the alert box kinds of services/overlay-server/pages/ujwalam-alert-box, or a manual button); no new event is made here. places: boxes in fractions of the GAME picture (before the game layer is placed on the H or V canvas), each kept clear of every HUD zone of data/games/<id>/hud-zones.json; only a use with fullScreen true may cover the whole canvas. maxMs: the longest a pop stays on screen (the clip is cut with a fade); flash: data/effects/guards.json flash limit (3 a second) holds for every clip, measured on import.",
+  "version": 1,
+  "game": "codm",
+  "maxFlashPerSec": 3,
+  "uses": {
+    "mode-title": { "label": "Game mode title", "fullScreen": true, "events": ["manual:mode-title"], "place": "full", "maxMs": 4000, "help": "Full-screen title of the game mode when a match starts. No match-start or mode detector exists yet, so it plays on the Mode title button (pick the mode first)." },
+    "kill-pop": { "label": "Kill pop", "fullScreen": false, "events": ["kill"], "place": "game-right-mid", "maxMs": 1600, "help": "A short pop to the right of the crosshair on your kill." },
+    "ko-pop": { "label": "Knock-out pop", "fullScreen": false, "events": ["multikill", "revenge"], "place": "game-right-mid", "maxMs": 2000, "help": "A bigger pop for a multi-kill or a revenge kill." },
+    "streak-badge": { "label": "Streak or medal badge", "fullScreen": false, "events": ["medal", "multikill"], "place": "game-top-left", "maxMs": 2200, "help": "A badge in the free top-left corner of the game on a medal or streak." },
+    "win-badge": { "label": "Win badge", "fullScreen": false, "events": ["win", "mvp"], "place": "game-top-left", "maxMs": 2500, "help": "A winged medal or shield on a win or MVP." },
+    "sweep": { "label": "Sweep across the top", "fullScreen": false, "events": ["kill"], "place": "game-top-band", "maxMs": 1200, "help": "Slashes, stripes or arrows in the band under the score banner." },
+    "alert-banner": { "label": "Alert banner", "fullScreen": false, "events": ["alert:follow", "alert:sub", "alert:gift", "alert:raid", "alert:member", "alert:donation"], "place": "game-top-band", "maxMs": 3000, "help": "A banner or badge behind a follow, sub, gift, raid, member or donation alert." },
+    "camera-frame": { "label": "Camera frame", "fullScreen": false, "events": ["look:camera-pops"], "place": "camera", "maxMs": 2500, "help": "A frame around the camera when it pops." },
+    "face-reaction": { "label": "Face reaction", "fullScreen": false, "private": true, "events": ["kill", "death", "medal", "multikill", "win", "mvp", "revenge", "loss", "alert:follow", "alert:sub", "alert:gift", "alert:raid", "alert:member", "alert:donation"], "place": "game-bottom-gap", "maxMs": 3000, "cooldownMs": 45000, "oneAtATime": true, "help": "A cutout of you reacting, popping up from the bottom edge or leaning from the corner. One at a time, at most one every 45 seconds. Your face: these files stay on this computer." }
+  },
+  "places": {
+    "full": { "box": [0, 0, 1, 1], "space": "canvas" },
+    "camera": { "box": [0, 0, 1, 1], "space": "camera" },
+    "game-right-mid": { "box": [0.56, 0.28, 0.21, 0.34], "space": "game", "maxAreaFrac": 0.08 },
+    "game-top-left": { "box": [0.01, 0.03, 0.24, 0.33], "space": "game", "maxAreaFrac": 0.08, "vCanvasBox": [0.02, 0.078, 0.385, 0.155], "vWhy": "on V the game shows only x 0.175..0.825, so the top-left pop sits in the free space left of the camera (data/overlays/mission-theme.json canvases.v.corner)" },
+    "game-top-band": { "box": [0.34, 0.27, 0.42, 0.1], "space": "game", "maxAreaFrac": 0.05 },
+    "game-bottom-gap": { "box": [0.672, 0.6, 0.115, 0.4], "space": "game", "maxAreaFrac": 0.05, "why": "the gap between the kill feed (x 0.67) and the right-side buttons (x 0.79), below the crosshair: a cutout pops up from the bottom edge here" }
+  },
+  "faceFolderWords": ["streamer face", "face based", "chat reactions"],
+  "faceRules": [
+    { "words": ["facepalm", "flinching"], "events": ["death"], "when": "death-after-streak-or-twice", "note": "D521: a death plays only after a streak ends or on the second quick death" },
+    { "words": ["shushing"], "events": ["revenge"] },
+    { "words": ["fist pump"], "events": ["multikill"] },
+    { "words": ["cheering"], "events": ["win", "mvp"] },
+    { "words": ["double take"], "events": ["loss"] },
+    { "words": ["laughing", "snaps up", "side eye", "secret", "open palm", "speaking", "pointing", "popping up", "sliding", "leans down", "upside", "nodding", "celebrating"], "events": [] }
+  ],
+  "deathRule": { "id": "death-after-streak-or-twice", "streakMin": 3, "quickDeaths": 2, "quickWithinSec": 60, "status": "unverified", "note": "D521 'after a streak ends or 2 quick deaths'. streakMin 3 and 60 s for 'quick' are agent values to confirm." },
+  "chatTriggers": {
+    "$comment": "D521 (user approved 2026-12-12): chat bursts that start a face reaction. Chat text is untrusted: only the listed words are matched (whole words, case ignored), nothing from chat is shown. A burst = burst.minViewers DIFFERENT viewers within burst.windowSec (one viewer repeating counts once). Each rule has its own switch in Looks (on: user-requested). The burst size is a setting (1-5, default 1: user 2026-12-12); the same viewer cannot fire the same rule again within burst.viewerRepeatSec.",
+    "burst": { "minViewers": 1, "windowSec": 20, "viewerRepeatSec": 300, "settingRange": [1, 5], "status": "user 2026-12-12: 1 viewer (small audience); a setting in Looks, 1-5" },
+    "rules": [
+      { "id": "chat-laugh", "label": "Laugh burst", "words": ["lol", "lmao", "\ud83d\ude02"], "reaction": ["laughing"], "enabled": true, "approved": true },
+      { "id": "chat-hype", "label": "Hype burst", "words": ["clutch", "insane", "w", "\ud83d\udd25"], "reaction": ["snaps up"], "enabled": true, "approved": true },
+      { "id": "chat-trash", "label": "Trash-talk burst", "words": ["noob", "trash", "l", "bot"], "reaction": ["side eye", "shushing"], "enabled": true, "approved": true },
+      { "id": "chat-gg", "label": "GG burst", "words": ["gg"], "afterEvents": ["win", "loss"], "afterWithinSec": 120, "reaction": ["cheering"], "enabled": true, "approved": true }
+    ]
+  },
+  "modes": [
+    { "mode": "battle royale", "words": ["battle royale"] },
+    { "mode": "control", "words": ["control"] },
+    { "mode": "domination", "words": ["domination"] },
+    { "mode": "free for all", "words": ["free for all"] },
+    { "mode": "frontline", "words": ["frontline"] },
+    { "mode": "gun game", "words": ["gun game"] },
+    { "mode": "kill confirmed", "words": ["kill confirmed"] },
+    { "mode": "ranked", "words": ["ranked"] },
+    { "mode": "search and destroy", "words": ["search and destroy", "search destroy", "snd"] },
+    { "mode": "snipers only", "words": ["snipers only"] },
+    { "mode": "team deathmatch", "words": ["team deathmatch", "tdm"] },
+    { "mode": "hardpoint", "words": ["hardpoint"] }
+  ],
+  "modeFolderWords": ["game modes", "mode announcement", "modes announcement"],
+  "genericTitleWords": ["title animation", "title"],
+  "rules": [
+    { "use": "ko-pop", "words": ["ko", "skull", "knockout"] },
+    { "use": "win-badge", "words": ["winged", "wings"] },
+    { "use": "sweep", "words": ["slash", "slashes", "stripes", "arrows", "arrow"] },
+    { "use": "camera-frame", "words": ["crt", "frame"] },
+    { "use": "alert-banner", "words": ["banner", "banners", "ticker", "notification", "badge sliding"] },
+    { "use": "streak-badge", "words": ["shield", "medal", "badge", "emblem", "bottlecap"] },
+    { "use": "kill-pop", "words": ["reticle", "reticles", "beam", "burst", "bursts", "shockwave", "star", "shapes", "impact", "tactical"] }
+  ]
+}

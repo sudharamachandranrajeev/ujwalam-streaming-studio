@@ -9,6 +9,8 @@
 //   node tools/fx-test.mjs --effect gg --video rec.mkv [--start s] [--duration s] [--fps n] [--canvas h|v] [--write]
 //   node tools/fx-test.mjs --effect gg --frames <dir> --fps 30 [--canvas h|v] [--write]   (png/jpg/bmp, sorted by name)
 //   npm run fx:test -- --effect gg --host
+//   node tools/fx-test.mjs --effect el-ko-pop --host --seed-library <dir>   (D521) element pops: a local imported library
+//                                                 (library.json + items/) copied into the host's data folder first
 //   node tools/fx-test.mjs --campop <fx> [--canvas h|v] [--write]   fx: one of CAMPOP_FX   (D491 review) a camera pop effect the host
 //                                                 draws itself (no page): a camera colour layer over a bright game layer,
 //                                                 one pop (the spotlight: a big-moment pop that dims the game layer),
@@ -159,7 +161,7 @@ export async function runFxTest(opts) {
       if (!/^[A-Za-z0-9_.=&,-]{0,200}$/.test(opts.query)) throw new RangeError('--query: letters, digits and _ . = & , - only');
       settings.pages[opts.effect] = { ...settings.pages[opts.effect], query: opts.query };
     }
-    const rec = await renderOnHost({ effect: opts.effect, canvas, settings, guards, log });
+    const rec = await renderOnHost({ effect: opts.effect, canvas, settings, guards, log, seedLibrary: opts.seedLibrary ?? null });
     const lead = settings.render.leadMs / 1000;
     res = await analyseVideo(rec.file, { sample, start: Math.max(0.2, rec.fired - lead), duration: lead + (rec.durationMs + settings.render.tailMs) / 1000 });
     method = 'host'; input = path.basename(rec.file);
@@ -208,14 +210,14 @@ async function main(argv) {
     ({ values: a } = parseArgs({ args: argv, options: {
       effect: { type: 'string' }, canvas: { type: 'string', default: 'h' }, host: { type: 'boolean' }, video: { type: 'string' }, frames: { type: 'string' },
       query: { type: 'string' }, fps: { type: 'string' }, start: { type: 'string' }, duration: { type: 'string' }, write: { type: 'boolean' }, measurements: { type: 'string' },
-      json: { type: 'boolean' }, help: { type: 'boolean' }, campop: { type: 'string' },
+      json: { type: 'boolean' }, help: { type: 'boolean' }, campop: { type: 'string' }, 'seed-library': { type: 'string' },
     } }));
   } catch (e) { console.error(`fx test: ${e.message}`); return 2; }
   if (a.help || (!a.effect && !a.campop)) { console.error('usage: node tools/fx-test.mjs --effect <name> (--host [--query k=v] | --video <file> | --frames <dir> --fps <n>) | --campop <' + CAMPOP_FX.join('|') + '> [--canvas h|v] [--start s] [--duration s] [--write] [--measurements <file>] [--json]'); return a.help ? 0 : 2; }
   const n = (v) => (v === undefined ? undefined : Number(v));
   let r;
   try {
-    r = await runFxTest({ effect: a.effect, campop: a.campop, canvas: a.canvas, host: a.host, query: a.query, video: a.video, frames: a.frames, fps: n(a.fps), start: n(a.start), duration: n(a.duration), log: (s) => console.error(s) });
+    r = await runFxTest({ seedLibrary: a['seed-library'] ? path.resolve(a['seed-library']) : null, effect: a.effect, campop: a.campop, canvas: a.canvas, host: a.host, query: a.query, video: a.video, frames: a.frames, fps: n(a.fps), start: n(a.start), duration: n(a.duration), log: (s) => console.error(s) });
   } catch (e) { console.error(`fx test: ${e.message}`); return 2; }
   if (a.json) console.log(JSON.stringify(r, null, 2));
   if (r.noRender) {

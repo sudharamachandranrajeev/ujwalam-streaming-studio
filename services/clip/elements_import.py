@@ -155,10 +155,34 @@ def green_mask(rgb):
     return (g > 90) & (g > r + 40) & (g > b + 40)
 
 
-def on_green(rgb):
-    """The picture stands on a green screen: most of its border is screen green."""
+def on_green(rgb, share=0.6):
+    """The picture stands on a green screen: more than `share` of its border is screen green. Videos pass 0.4: a burst
+    whose rays reach the edge still shows the screen on about half of the border (pack 2, measured 0.50)."""
     border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
-    return bool(green_mask(border[None, ...]).mean() > 0.6)
+    return bool(green_mask(border[None, ...]).mean() > share)
+
+
+# Video key (elements pack 2, measured 2026-12-11 on 34 green-screen clips): the screens are not pure 0x00FF00 but
+# about (15-60, 180-237, 25-52), so the key colour is the median screen green of the first frame's border. With it,
+# similarity 0.17 / blend 0.03 left <= 2.3 % of the screen visible and <= 3 % holes in the graphic on every checked
+# frame (pure green at 0.16 / 0.08 left 17-100 % of the screen as grey). Evidence: docs/evidence/2026-12-11-elements-pack-2.md
+KEY_SIMILARITY = 0.17
+KEY_BLEND = 0.03
+KEY_VERSION = 2  # 1: pure green 0.16/0.08 (before 2026-12-11)
+
+
+def key_colour(rgb):
+    """The screen green as ffmpeg hex (0xRRGGBB): the median of the border pixels that are screen green."""
+    border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+    g = green_mask(border[None, ...])[0]
+    if not g.any():
+        return "0x00FF00"
+    r, gg, b = (int(v) for v in np.median(border[g], axis=0))
+    return f"0x{r:02X}{gg:02X}{b:02X}"
+
+
+def key_filter(colour):
+    return f"chromakey={colour}:{KEY_SIMILARITY}:{KEY_BLEND},despill=type=green,"
 
 
 def key_green(rgb):
@@ -270,9 +294,10 @@ def input_args(src, info):
 SIDE_CAP = f"scale=w='min(iw,{MAX_SIDE})':h='min(ih,{MAX_SIDE})':force_original_aspect_ratio=decrease"
 
 
-def first_frame(ffmpeg, src, info, tmp):
+def first_frame(ffmpeg, src, info, tmp, at=None):
     png = os.path.join(tmp, "frame.png")
-    at = "0.1" if (info.get("duration") or 0) > 0.2 else "0"
+    if at is None:
+        at = "0.1" if (info.get("duration") or 0) > 0.2 else "0"
     r = subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", at, *input_args(src, info), "-i", src, "-map", "0:v:0", "-vf", SIDE_CAP, "-frames:v", "1", png],
                        capture_output=True, timeout=120, creationflags=CHILD_FLAGS)
     return png if r.returncode == 0 and os.path.isfile(png) else None
@@ -286,12 +311,21 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
     if info["duration"] is None or info["duration"] > MAX_SECONDS["video"]:
         raise Refused("the video is too long to import (10 minutes at most)")
     with tempfile.TemporaryDirectory() as tmp:
-        fr = first_frame(ffmpeg, src, info, tmp)
         green = False
-        if fr:
+        colour = None
+        # the first frame can be a full-frame flash or burst: a later frame on the screen green counts too (pack 2:
+        # two clips showed no green border at 0.1 s; at 25 % and 50 % they stand on green)
+        dur = info.get("duration") or 0
+        for at in ([None, f"{dur * 0.25:.2f}", f"{dur * 0.5:.2f}"] if dur > 0.8 else [None]):
+            fr = first_frame(ffmpeg, src, info, tmp, at)
+            if not fr:
+                continue
             with Image.open(fr) as im0:
-                green = on_green(np.array(im0.convert("RGB")))
-    vf = SIDE_CAP + "," + ("chromakey=0x00FF00:0.16:0.08,despill=type=green," if green else "") + "format=yuva420p"
+                rgb = np.array(im0.convert("RGB"))
+            if on_green(rgb, 0.4):
+                green, colour = True, key_colour(rgb)
+                break
+    vf = SIDE_CAP + "," + (key_filter(colour) if green else "") + "format=yuva420p"
     name = f"{stem}.webm"
     tmp_out = os.path.join(out_dir, name + ".part.webm")
     argv = [ffmpeg, "-v", "error", "-y", *input_args(src, info), "-i", src, "-map", "0:v:0", *(["-map", "0:a:0?"] if info.get("audio") else []),
@@ -307,6 +341,80 @@ def process_video(ffmpeg, ffprobe, src, out_dir, stem, threads, demuxer):
         if os.path.exists(tmp_out):  # a failed or stopped encode leaves no half file
             os.remove(tmp_out)
     return name, info, green
+
+
+FLASH_FPS = 20
+FLASH_SWING = 0.1  # WCAG 2.3.1 general flash: a pair of opposing changes of 10 % relative luminance
+
+
+def flash_count(lum, fps=FLASH_FPS, swing=FLASH_SWING):
+    """Most flashes in any one second of a luminance series (0..1 a frame). A flash is a pair of opposing swings of at
+    least `swing` (one up and one down), counted from the turning points of the series."""
+    if not lum:
+        return 0
+    changes, d, lo, hi, ext = [], 0, lum[0], lum[0], lum[0]  # changes: frame of each swing; ext: the extreme since it
+    for i, v in enumerate(lum[1:], 1):
+        if d == 0:
+            lo, hi = min(lo, v), max(hi, v)
+            if v - lo >= swing:
+                changes.append(i); d, ext = 1, v
+            elif hi - v >= swing:
+                changes.append(i); d, ext = -1, v
+        elif d == 1:
+            if v > ext:
+                ext = v
+            elif ext - v >= swing:
+                changes.append(i); d, ext = -1, v
+        else:
+            if v < ext:
+                ext = v
+            elif v - ext >= swing:
+                changes.append(i); d, ext = 1, v
+    best, j = 0, 0  # sliding one-second window over the swing frames (linear, not a pair loop)
+    for i, t in enumerate(changes):
+        while changes[j] <= t - fps:
+            j += 1
+        best = max(best, (i - j + 1) // 2)
+    return best
+
+
+def flash_rate(ffmpeg, webm, chunk_frames=256):
+    """Flashes per second (the worst second) of a made WebM drawn over mid grey, or None when it cannot be read.
+    Whole-frame mean luminance: a flash in a small part of the picture counts less, as in the WCAG area rule.
+    The frames are read in chunks and only one number a frame is kept, so a long video stays small in memory."""
+    frame = 96 * 54 * 4
+    lum = []
+    deadline = time.monotonic() + 600
+    try:
+        p = subprocess.Popen([ffmpeg, "-v", "error", *PROTO, "-c:v", "libvpx-vp9", "-i", webm, "-vf", f"fps={FLASH_FPS},scale=96:54,format=rgba",
+                              "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=CHILD_FLAGS)
+    except OSError:
+        return None
+    try:
+        while True:
+            if time.monotonic() > deadline:
+                p.kill()
+                return None
+            buf = p.stdout.read(frame * chunk_frames)
+            if not buf:
+                break
+            n = len(buf) // frame
+            if n == 0:
+                continue
+            px = np.frombuffer(buf[: n * frame], np.uint8).reshape(n, 54, 96, 4).astype(np.float32) / 255.0
+            a = px[..., 3:4]
+            comp = px[..., :3] * a + 0.5 * (1 - a)  # over mid grey
+            lin = np.where(comp <= 0.04045, comp / 12.92, ((comp + 0.055) / 1.055) ** 2.4)
+            lum.extend((0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]).mean(axis=(1, 2)).tolist())
+        code = p.wait(timeout=max(1, deadline - time.monotonic()))
+    except (OSError, subprocess.TimeoutExpired):
+        p.kill()
+        return None
+    finally:
+        p.stdout.close()
+    if code != 0 or not lum:
+        return None
+    return float(flash_count(lum))
 
 
 # ---- library ----
@@ -353,7 +461,8 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
         try:
             st = os.stat(src, follow_symlinks=False)
             known = lib["sources"].get(rel)
-            if known and known.get("size") == st.st_size and known.get("mtime") == int(st.st_mtime):
+            if known and known.get("size") == st.st_size and known.get("mtime") == int(st.st_mtime) \
+                    and (kind != "video" or known.get("state") != "done" or known.get("key", 1) >= KEY_VERSION):  # videos keyed with the old values are keyed again
                 skipped += 1
                 emit(type="progress", stage="scan", done=i, total=len(files))
                 continue
@@ -369,7 +478,7 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
         except OSError:
             failed += 1
             continue
-        if any(s.get("hash") == h for s in lib["sources"].values()):  # the same file again (copied or renamed): done once
+        if any(k != rel and s.get("hash") == h for k, s in lib["sources"].items()):  # the same file again (copied or renamed): done once
             lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "same-as-other"}
             skipped += 1
             emit(type="progress", stage="scan", done=i, total=len(files))
@@ -388,6 +497,7 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
                 name, info, green = process_video(ffmpeg, ffprobe, src, os.path.join(out, "items"), stem, threads, demuxer)
                 items.append({**base, "id": f"{stem}-1", "name": os.path.splitext(os.path.basename(src))[0], "file": "items/" + name,
                               "width": info["width"], "height": info["height"], "durationSec": info["duration"], "greenRemoved": green,
+                              "flashPerSec": flash_rate(ffmpeg, os.path.join(out, "items", name)),
                               "suggested": suggest("video", info["duration"])})
             else:
                 info = probe(ffprobe, src, demuxer)
@@ -400,7 +510,7 @@ def run(folder: str, out: str, ffmpeg: str, ffprobe: str, threads: int = 4):
             if not items:
                 raise Refused("no graphic was found in the picture")
             lib["items"] = [x for x in lib["items"] if x.get("sourceHash") != h] + items
-            lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "done", "items": len(items)}
+            lib["sources"][rel] = {"hash": h, "size": st.st_size, "mtime": int(st.st_mtime), "state": "done", "items": len(items), "key": KEY_VERSION}
             added += len(items)
         except Exception as e:  # noqa: BLE001 - one bad file never stops the others; it is not tried again until it changes
             note = str(e)[:160] if isinstance(e, Refused) else "the file could not be read"

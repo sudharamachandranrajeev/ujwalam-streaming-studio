@@ -156,6 +156,30 @@
       "rectsV": [[0.05, 0.44, 0.9, 0.058]],
       "source": "D507: Chat Spotlight card region. H: lower-centre band (0.725..0.865) clear of cam.h, mascot.h, lfx-pip, lfx-center (ends 0.72), persistent hype-state bar (0.88..0.95) and lfx-frame. V: mid band strictly between lfx-clutch (ends 0.435) and lfx-pip (starts 0.50), clear of cam.v, mascot.v, lfx-hype, lfx-predict, lfx-bounty and lfx-frame",
       "status": "unverified"
+    },
+    "el-pop-right": {
+      "rects": [[0.6573, 0.2824, 0.1551, 0.3078]],
+      "rectsV": [[0.5923, 0.3751, 0.3231, 0.1656]],
+      "source": "D521 elements pack 2: placeRect (services/looks/element-uses.mjs) of the data/look-settings/element-uses.json place, a game-picture box clear of every data/games/codm/hud-zones.json zone, on the data/overlays/mission-theme.json game boxes (V: the visible crop x 0.175..0.825) (game-right-mid)",
+      "status": "unverified"
+    },
+    "el-pop-corner": {
+      "rects": [[0.2511, 0.056, 0.1772, 0.2988]],
+      "rectsV": [[0.02, 0.078, 0.385, 0.155]],
+      "source": "D521 elements pack 2: placeRect (services/looks/element-uses.mjs) of the data/look-settings/element-uses.json place, a game-picture box clear of every data/games/codm/hud-zones.json zone, on the data/overlays/mission-theme.json game boxes (V: the visible crop x 0.175..0.825) (game-top-left)",
+      "status": "unverified"
+    },
+    "el-pop-band": {
+      "rects": [[0.4948, 0.2733, 0.3101, 0.0905]],
+      "rectsV": [[0.2538, 0.3702, 0.6462, 0.0487]],
+      "source": "D521 elements pack 2: placeRect (services/looks/element-uses.mjs) of the data/look-settings/element-uses.json place, a game-picture box clear of every data/games/codm/hud-zones.json zone, on the data/overlays/mission-theme.json game boxes (V: the visible crop x 0.175..0.825) (game-top-band)",
+      "status": "unverified"
+    },
+    "el-face": {
+      "rects": [[0.74, 0.5721, 0.0849, 0.3622]],
+      "rectsV": [[0.7646, 0.531, 0.1769, 0.1949]],
+      "source": "D521 elements pack 2: placeRect (services/looks/element-uses.mjs) of the data/look-settings/element-uses.json place, a game-picture box clear of every data/games/codm/hud-zones.json zone, on the data/overlays/mission-theme.json game boxes (V: the visible crop x 0.175..0.825) (game-bottom-gap)",
+      "status": "unverified"
     }
   },
   "effects": {
@@ -708,6 +732,114 @@
       "interruptible": true,
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "el-mode-title": {
+      "kind": "effect",
+      "durationMs": 4000, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 10000, "cooldownFrom": "start", "cooldownSource": "D521 agent: one mode title per 10 s",
+      "region": "full",
+      "priority": 70,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-kill-pop": {
+      "kind": "effect",
+      "durationMs": 1600, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 0, "cooldownFrom": "start", "cooldownSource": "D521: paced by the events and the shared budget",
+      "region": "el-pop-right",
+      "priority": 46,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-ko-pop": {
+      "kind": "effect",
+      "durationMs": 2000, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 0, "cooldownFrom": "start", "cooldownSource": "D521: paced by the events and the shared budget",
+      "region": "el-pop-right",
+      "priority": 52,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-streak-badge": {
+      "kind": "effect",
+      "durationMs": 2200, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 0, "cooldownFrom": "start", "cooldownSource": "D521: paced by the events and the shared budget",
+      "region": "el-pop-corner",
+      "priority": 50,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-win-badge": {
+      "kind": "effect",
+      "durationMs": 2500, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 0, "cooldownFrom": "start", "cooldownSource": "D521: paced by the events and the shared budget",
+      "region": "el-pop-corner",
+      "priority": 56,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-sweep": {
+      "kind": "effect",
+      "durationMs": 1200, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 0, "cooldownFrom": "start", "cooldownSource": "D521: paced by the events and the shared budget",
+      "region": "el-pop-band",
+      "priority": 44,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-alert-banner": {
+      "kind": "effect",
+      "durationMs": 3000, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 0, "cooldownFrom": "start", "cooldownSource": "D521: paced by the events and the shared budget",
+      "region": "el-pop-band",
+      "priority": 54,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-cam-frame": {
+      "kind": "effect",
+      "durationMs": 2500, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 0, "cooldownFrom": "start", "cooldownSource": "D521: paced by the events and the shared budget",
+      "region": "camera",
+      "priority": 40,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "el-face": {
+      "kind": "effect",
+      "durationMs": 3000, "durationSource": "D521: maxMs of the use in data/look-settings/element-uses.json",
+      "cooldownMs": 45000, "cooldownFrom": "start", "cooldownSource": "D521 user 2026-12-12: at most one face reaction per 45 s",
+      "region": "el-face",
+      "priority": 50,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "flashes": [],
+      "flashesSource": "D521: an imported clip plays only when its flash rate measured on import (services/clip/elements_import.py flash_rate: opposing 10 % luminance swings over mid grey, worst second) is at most 3/s (element-uses admit); not measured on the rendered page yet",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
     }
   },
   "pools": {

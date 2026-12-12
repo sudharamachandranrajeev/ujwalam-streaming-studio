@@ -10,6 +10,8 @@
 //   /_ujwalam/flags.json                        live state of the overlay feature flags (opts.flagsJson), read-only
 //   /_ujwalam/counters.json                     latest audience counts while flag live-counters is on (opts.countersJson, D250)
 //   /_ujwalam/elements.json?canvas=h|v          the element list for one canvas (opts.elementsJson(canvas), D463)
+//   /_ujwalam/element-pops.json?canvas=h|v      the element pops now playing (opts.elementPopsJson(canvas), D521)
+//   /_ujwalam/element-pop/<token>              an imported .webm clip by token only (opts.elementPopFile(token), D521)
 //   /_ujwalam/campop.json?canvas=h|v            camera pop state for the Cam-Pop Frame page (opts.campopJson(canvas), D487)
 //   /_ujwalam/mission.json?canvas=h|v[&fx=1]    mission theme state for the Mission page (opts.missionJson(canvas, { fx }),
 //                                               D495; fx=1: the effects page, which tells the server it is drawing)
@@ -36,6 +38,7 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, listKillSounds, overrideDirFor, resolveKillSoundFile } from './kill-sounds.mjs';
+import { ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH } from './element-pops.mjs';
 import { MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH, resolveMascotMediaFile } from './mascots.mjs';
 
 export const LOOPBACK = '127.0.0.1';
@@ -76,7 +79,7 @@ export const LOOK_PAGE_NAMES = Object.freeze(['storm', 'charge', 'alerts']);
 /** L3b: legacy page folder -> its repo port (old addresses are redirected, D517). */
 export const PORTED_PAGES = Object.freeze({ 'chat-storm': 'ujwalam-chat-storm', 'chat-charge': 'ujwalam-chat-charge', 'alert-box': 'ujwalam-alert-box' });
 export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH };
-const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4' });
+const REPLAY_MIME = Object.freeze({ '.mkv': 'video/x-matroska', '.mp4': 'video/mp4', '.webm': 'video/webm' });
 
 /** One "bytes=a-b" range of a file of `size` bytes -> { start, end } (inclusive), null for none, false when unsatisfiable. */
 export function byteRange(header, size) {
@@ -156,7 +159,9 @@ export function createStaticServer(opts) {
     // D493 live game effects: a saved replay file, only by a token the live-fx module handed out for it. D511 BRB
     // highlights: one of the user's own reels, only by a token the BRB reel handed out for it (.mp4 only).
     const tokenRoute = decoded.startsWith(LIVEFX_REPLAY_PATH) && typeof opts.livefxReplay === 'function' ? { prefix: LIVEFX_REPLAY_PATH, fn: opts.livefxReplay, exts: ['.mkv', '.mp4'] }
-      : decoded.startsWith(BRB_CLIP_PATH) && typeof opts.brbClip === 'function' ? { prefix: BRB_CLIP_PATH, fn: opts.brbClip, exts: ['.mp4'] } : null;
+      : decoded.startsWith(BRB_CLIP_PATH) && typeof opts.brbClip === 'function' ? { prefix: BRB_CLIP_PATH, fn: opts.brbClip, exts: ['.mp4'] }
+        // D521 element pops: an imported clip (.webm in the elements library), only by a token the director handed out
+        : decoded.startsWith(ELEMENT_POP_FILE_PATH) && typeof opts.elementPopFile === 'function' ? { prefix: ELEMENT_POP_FILE_PATH, fn: opts.elementPopFile, exts: ['.webm'] } : null;
     if (tokenRoute) {
       const token = decoded.slice(tokenRoute.prefix.length);
       if (!/^[a-f0-9]{16}$/.test(token)) return send(res, 404);
@@ -220,13 +225,14 @@ export function createStaticServer(opts) {
       stream.on('error', () => res.destroy());
       return stream.pipe(res);
     }
-    const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH || decoded === MASCOTS_JSON_PATH || decoded === BRB_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
+    const query = decoded === ELEMENTS_PATH || decoded === CAMPOP_PATH || decoded === MISSION_PATH || decoded === MASCOTS_JSON_PATH || decoded === BRB_PATH || decoded === ELEMENT_POPS_PATH ? new URLSearchParams(String(req.url).split('?')[1] ?? '') : null;
     const canvasQ = query ? (query.get('canvas') ?? '').slice(0, 4) : '';
     const jsonFn = decoded === FLAGS_PATH ? opts.flagsJson : decoded === COUNTERS_PATH ? opts.countersJson
       : decoded === ELEMENTS_PATH && typeof opts.elementsJson === 'function' ? () => opts.elementsJson(canvasQ)
         : decoded === CAMPOP_PATH && typeof opts.campopJson === 'function' ? () => opts.campopJson(canvasQ)
           : decoded === MISSION_PATH && typeof opts.missionJson === 'function' ? () => opts.missionJson(canvasQ, { fx: query.get('fx') === '1' })
             : decoded === MASCOTS_JSON_PATH && typeof opts.mascotsJson === 'function' ? () => opts.mascotsJson(canvasQ)
+              : decoded === ELEMENT_POPS_PATH && typeof opts.elementPopsJson === 'function' ? () => opts.elementPopsJson(canvasQ)
               : decoded === BRB_PATH && typeof opts.brbJson === 'function' ? () => opts.brbJson(canvasQ, { after: (query.get('after') ?? '').slice(0, 16) || null }) : null;
     if (typeof jsonFn === 'function') {
       let body;

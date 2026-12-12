@@ -901,6 +901,20 @@ QtObject {
             say(r && r.ok === false ? "Briefing not played now (" + String(r.reason || "refused") + ")." : "Briefing on the Mission overlay.");
         });
     }
+    // D521: the Mode title button (top bar menu, the control page): plays your imported title for the picked game mode,
+    // full screen, through the overlay server's guards. elementModes comes from data/look-settings/element-uses.json.
+    property var elementModes: []
+    function loadElementModes() {
+        Api.get("ui/api/look-settings/uses", (ok, b) => { elementModes = ok && b && Array.isArray(b.modes) ? b.modes : [] });
+    }
+    function fireModeTitle(mode) {
+        if (flags["element-pops"] !== true) return say("Imported element pops are off: switch them on in Settings > Live effects.");
+        Api.host("effect.fire", { name: "el-mode-title", meta: { mode: String(mode || "") } }, (ok, b, err) => {
+            if (!ok) return say("Mode title not played: " + err);
+            const r = b ? b.result : null;
+            say(r && r.ok === false ? (r.reason === "no-title" ? "No imported title for that mode yet." : "Mode title not played now (" + String(r.reason || "refused") + ").") : "Mode title on the Element pops overlay.");
+        });
+    }
     function markMoment() {
         Api.host("marker.add", { source: "api" }, (ok, b, err) => say(ok ? "Moment marked." : "Moment not marked: " + err));
     }

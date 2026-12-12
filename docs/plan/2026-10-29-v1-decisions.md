@@ -5516,3 +5516,32 @@ User decisions in chat, 2026-12-08.
   rest is live; the host reads the key by `keyRef` at every connect (`outputs.cpp`, stream-key connect info), so the
   rejoin uses the new key. The web control page's Start stream now opens a Go live list with the same switches and a
   Go live button (no per-platform details there); Stop stays one click.
+
+## D521 Elements pack 2: imported pops, mode titles, face reactions and chat bursts (user 2026-12-11/12)
+
+- **User (2026-12-11):** new effects in the elements drop folder; not full screen, "use these wisely"; the game mode
+  name pop-up may be full screen; more files will come. Done: the drop folder is imported on its own when it changes
+  (off air, one job, below-normal priority); green videos are keyed with the measured screen green (0.17/0.03, not
+  pure 0x00FF00) and their flash rate is measured on import; each element gets a suggested use from its file name
+  (`data/look-settings/element-uses.json`). Only the mode title may cover the canvas; every other pop sits in a box
+  of the game picture clear of the HUD zones. No match-start or mode detector exists: the mode title plays on a
+  manual pick (a detector event needs the user's approval).
+- **User approved (2026-12-12, through the coordinator):** face reactions (the user's own cutouts, local only, never
+  committed) ON, with chat-burst triggers: laugh burst (lol, lmao, crying-laughing emoji) -> laughing and pointing;
+  hype burst (clutch, insane, W, fire emoji) -> the "look at this clutch" snap-up; trash-talk burst (noob, trash, L,
+  bot) -> side-eye or shush; GG burst (gg, after a match) -> cheering with audience. Gameplay: death -> facepalm or
+  flinch only after a streak ends or on 2 quick deaths; revenge -> shushing; multikill/streak -> fist pump; win/MVP ->
+  cheering; loss -> double take. At most one face reaction per 45 s, one at a time, never over HUD zones, inside the
+  shared effect budget. Chat text stays untrusted: words are matched only, nothing from chat is shown. Each trigger
+  has its own switch in Looks, on by default (user-requested).
+- **Burst size (user 2026-12-12: "viewer size is extremely small. so that does not matter"):** default 1 viewer, so
+  one matching chat message fires its trigger, still inside the 45 s face cooldown and one at a time; the same viewer
+  cannot fire the same trigger again within 5 minutes. A setting in Looks, 1-5.
+- **Open:** "Quick deaths" = 2 within 60 s and "streak" = 3 kills are agent values to confirm.
+- **Playback (2026-12-12):** the Element pops page (services/overlay-server/pages/ujwalam-element-pops) plays the
+  admitted clips; services/overlay-server/element-pops.mjs picks one ticked clip per existing event and asks the shared
+  effect guards (new effects `el-*`, regions `el-pop-*` and `el-face` clear of the HUD). Flags `element-pops` and
+  `element-face-reactions` are ON by default (user-requested, per item switches in Looks). Alert events use the alert
+  box kinds follow, sub, gift, raid, member, donation (resub to sub, giftsub to gift, membership to member, bits and
+  superchat to donation). The death rule numbers are Looks settings until the user confirms them. The Mode title
+  button (studio and control page) plays the picked mode's title; no mode detection.
