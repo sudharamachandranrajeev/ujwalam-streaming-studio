@@ -32,6 +32,8 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   'host-priority-live',
   // D494: heavy clip work after the stream unless this is on (Settings > Clips)
   'process-clips-live',
+  // D521 element pops and face reactions (Settings, requested features ship on)
+  'element-pops', 'element-face-reactions',
   // D495 military mission theme (Settings > Mission)
   'mission', 'mission-briefing', 'mission-briefing-first-kill', 'mission-debrief', 'mission-clock', 'mission-record',
   'mission-helmet', 'mission-compass', 'mission-feed-frame', 'mission-kill-fx', 'mission-death-fx', 'mission-chat', 'mission-keep-callsigns',

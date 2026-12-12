@@ -229,13 +229,13 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.deepEqual(saved.looks['element-uses'], { 'imp-aaaaaaaaaaaa-1': { params: { on: false } }, 'chat-laugh': { params: { on: false } }, burst: { params: { minViewers: 3 } } });
   });
 
-  test('top bar (D521): Mode title shows with element pops on; its menu lists the modes; a pick fires el-mode-title with the mode', async () => {
+  test('More menu (D521): Mode title shows with element pops on; its menu lists the modes; a pick fires el-mode-title with the mode', async () => {
     const fired = [];
     const fake = createFakeHost({ outputsReady: true });
     const host = { ...fake, call: async (m, q) => { if (m === 'effect.fire') { fired.push(q); return { ok: true }; } return fake.call(m, q); } };
     const { p } = await probe(['click:modeTitleBtn', 'click:modeMenu:control'], 9000, {}, popsLibrary, null, { host });
     assert.deepEqual(done(p), [['click:modeTitleBtn', true], ['click:modeMenu:control', true]]);
-    assert.ok(node(p, 'modeTitleBtn'), 'the button is in the bar');
+    assert.ok(node(p, 'modeTitleBtn'), 'the item is in the More menu');
     assert.deepEqual(fired, [{ name: 'el-mode-title', meta: { mode: 'control' } }]);
   });
 

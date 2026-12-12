@@ -266,6 +266,9 @@ Rectangle {
                 UMenuItem { objectName: "moreMenu:scenebuilder"; text: "New scene from a reference…"; visible: moreMenu.f["scene-builder"] === true; height: visible ? implicitHeight : 0
                             tip: "Build a new H + V scene from a picture or video in your stream assets folder. Your other scenes stay as they are."
                             onTriggered: bar.windows.sceneBuilder.show() }
+                UMenuItem { objectName: "modeTitleBtn"; text: "Mode title…"; visible: moreMenu.f["element-pops"] === true; height: visible ? implicitHeight : 0
+                            tip: "Play the title of the game mode you are about to play, full screen on the Element pops overlay. (D521: in More, not the bar: a bar button hid the channel name at 1920x1080.)"
+                            onTriggered: { if (!bar.store.elementModes.length) bar.store.loadElementModes(); modeMenu.popup(moreBtn, 0, moreBtn.height + 4) } }
                 UMenuItem { objectName: "moreMenu:feedback"; text: "Feedback notes…"
                             tip: "Add a note to each feedback moment (feedback hotkey while streaming)."
                             onTriggered: bar.windows.feedback.show() }
@@ -287,6 +290,25 @@ Rectangle {
                 UMenuItem { objectName: "moreMenu:updates"; text: "Check for updates"
                             tip: "Looks in the build folder for a newer Ujwalam package. Nothing is installed until you click Update available."
                             onTriggered: updateBtn.check(true) }
+            }
+            UMenu {
+                id: modeMenu
+                objectName: "modeMenu"
+                UMenuItem { objectName: "modeMenu:generic"; text: "Any mode (generic title)"
+                            tip: "Your generic title animation."
+                            onTriggered: bar.store.fireModeTitle("") }
+                Instantiator {
+                    model: bar.store.elementModes
+                    delegate: UMenuItem {
+                        required property var modelData
+                        objectName: "modeMenu:" + modelData
+                        text: String(modelData).charAt(0).toUpperCase() + String(modelData).slice(1)
+                        tip: "Your imported title for " + modelData + "."
+                        onTriggered: bar.store.fireModeTitle(modelData)
+                    }
+                    onObjectAdded: (index, object) => modeMenu.insertItem(index + 1, object)
+                    onObjectRemoved: (index, object) => modeMenu.removeItem(object)
+                }
             }
         }
         // Help (the widget's ? button): how clips are made, how posting works, and the welcome tour.
@@ -340,37 +362,6 @@ Rectangle {
             iconName: "flag"
             tip: "Play the mission briefing card on the Mission overlay (Ctrl+Alt+B)."
             onClicked: bar.store.fireBriefing()
-        }
-        // D521: the game mode title (imported elements), picked from a menu; no mode detection.
-        UButton {
-            id: modeTitleBtn
-            objectName: "modeTitleBtn"
-            visible: bar.store.flags["element-pops"] === true
-            onVisibleChanged: if (visible && !bar.store.elementModes.length) bar.store.loadElementModes()
-            text: bar.compact ? "Mode" : "Mode title"
-            iconOnly: bar.compact
-            iconName: "flag"
-            tip: "Play the title of the game mode you are about to play, full screen on the Element pops overlay."
-            onClicked: { if (!bar.store.elementModes.length) bar.store.loadElementModes(); modeMenu.popup(modeTitleBtn, 0, modeTitleBtn.height + 4) }
-            UMenu {
-                id: modeMenu
-                objectName: "modeMenu"
-                UMenuItem { objectName: "modeMenu:generic"; text: "Any mode (generic title)"
-                            tip: "Your generic title animation."
-                            onTriggered: bar.store.fireModeTitle("") }
-                Instantiator {
-                    model: bar.store.elementModes
-                    delegate: UMenuItem {
-                        required property var modelData
-                        objectName: "modeMenu:" + modelData
-                        text: String(modelData).charAt(0).toUpperCase() + String(modelData).slice(1)
-                        tip: "Your imported title for " + modelData + "."
-                        onTriggered: bar.store.fireModeTitle(modelData)
-                    }
-                    onObjectAdded: (index, object) => modeMenu.insertItem(index + 1, object)
-                    onObjectRemoved: (index, object) => modeMenu.removeItem(object)
-                }
-            }
         }
         UButton {
             objectName: "recordBtn"
