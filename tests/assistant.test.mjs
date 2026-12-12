@@ -86,7 +86,8 @@ describe('providers', () => {
 const c = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
 writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInterval(() => {}, 1000);`);
     let ticks = 0; const beat = setInterval(() => { ticks += 1; }, 20);
-    const r = await runCli({ exe: process.execPath, args: [parent], cwd: d, timeoutMs: 800 });
+    // 3 s: under a full CI load the parent node can take over 800 ms to start and spawn the grandchild (seen 2026-12-12)
+    const r = await runCli({ exe: process.execPath, args: [parent], cwd: d, timeoutMs: 3000 });
     clearInterval(beat);
     assert.equal(r.reason, 'timeout');
     assert.ok(ticks > 20, `the event loop kept running (${ticks} ticks)`);
