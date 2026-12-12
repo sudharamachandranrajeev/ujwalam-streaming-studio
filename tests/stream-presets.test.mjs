@@ -56,7 +56,8 @@ test('Performance 1080p passes validate.mjs against every platform file with no 
   // every platform file is covered by a sink of the plan (a new platform file must be added to the preset test)
   const files = readdirSync(PLATFORMS_DIR).filter((f) => f.endsWith('.json') && f !== 'platform.schema.json').map((f) => f.replace(/\.json$/, ''));
   const used = new Set(config.sinks.map((x) => x.platform));
-  assert.deepEqual(files.filter((p) => p !== 'local' && !used.has(p)), [], 'every platform file is checked');
+  // custom (D520) is a server the user adds by hand: no preset sink, its limits are unknown (all unverified)
+  assert.deepEqual(files.filter((p) => p !== 'local' && p !== 'custom' && !used.has(p)), [], 'every platform file is checked');
 });
 
 test('the graph: one shared H rung (YouTube H, Twitch, Kick, Facebook), V 1080x1920p60 7.5 Mbps, Instagram 720x1280p30', () => {
