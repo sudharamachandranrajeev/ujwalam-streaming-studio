@@ -173,7 +173,13 @@ Item {
         const g = p && p.instagram ? p.instagram : null;
         if (!g) return "Not in the Instagram queue.";
         const why = g.reasonText ? " " + g.reasonText + "." : "";
-        if (g.state === "waiting") return "Waiting to post" + (g.dueAt ? " at " + when(g.dueAt) : "") + "." + why;
+        // D530: the real next try, never a planned time that is already past
+        if (g.state === "waiting") {
+            if (g.afterCurrent) return "Waiting to post: next try after the current post." + why;
+            if (g.nextTryAt) return "Waiting to post: next try " + when(g.nextTryAt) + "." + why;
+            const due = g.dueAt ? Date.parse(g.dueAt) : NaN;
+            return (!isNaN(due) && due > Date.now() ? "Waiting to post at " + when(g.dueAt) + "." : "Waiting to post: it goes out in its turn.") + why;
+        }
         if (g.state === "posting") return "Posting to Instagram now.";
         if (g.state === "done") return "Posted to Instagram" + (g.postedAt ? " " + when(g.postedAt) : "") + ".";
         if (g.state === "failed") return "Not posted: it failed." + why + " The clip file is kept.";

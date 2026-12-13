@@ -188,7 +188,8 @@ describe('QML studio: Posts window (headless probe)', { skip }, () => {
     assert.equal(r.s.igText, 'Not in the Instagram queue.');
     assert.doesNotMatch(r.s.rows[0], /IG /);
     r = await probe({ igJob: { state: 'waiting', dueAt: '2026-11-24T12:00:00.000Z', reason: 'stream-live' }, actions: ['posts-open', 'posts-pick:0'] });
-    assert.match(r.s.igText, /^Waiting to post at .+\. Waiting until the stream ends\.$/);
+    // D530: its planned time is past, so the line shows the real next try (never the past time)
+    assert.match(r.s.igText, /^Waiting to post: next try .+\. Waiting until the stream ends\.$/);
     assert.match(r.s.rows[0], / \/ IG waiting$/);
     r = await probe({ igJob: { state: 'done', postedAt: '2026-11-24T12:00:00.000Z' }, actions: ['posts-open', 'posts-pick:0'] });
     assert.match(r.s.igText, /^Posted to Instagram /); assert.match(r.s.rows[0], /IG posted$/);

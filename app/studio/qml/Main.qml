@@ -480,6 +480,7 @@ ApplicationWindow {
                   (studioStore.fake ? "Host: test stand-in" : studioStore.hostUp ? "Host: running" : "Host: not running") +
                   "   ·   " + (studioStore.coreUp ? "Event core: running" : "Event core: not running") +
                   (studioStore.taskWords !== "" ? "   ·   " + studioStore.taskWords : "") +
+                  (studioStore.planText !== "" ? "   ·   " + studioStore.planText : "") +
                   (studioStore.appVersion !== "" ? "   ·   Ujwalam " + studioStore.appVersion : "")
             color: studioStore.uiUp && studioStore.hostUp ? Theme.c.muted : Theme.c.danger
             font.family: Theme.family

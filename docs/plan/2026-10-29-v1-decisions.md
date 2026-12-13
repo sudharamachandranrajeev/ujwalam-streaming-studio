@@ -5590,3 +5590,44 @@ User decisions in chat, 2026-12-08.
   64 of 64 under 3 flashes per second, peak 1.5) with visible-span trim hints in each local manifest.
 - **Not built yet:** per-theme element presets (TP3), pack stingers, ambient loops and sounds swapped with the theme,
   final trim points (set when a clip is bound to an element).
+
+## D530 Recordings deleted once processed; Reels queue oldest first; proof that posts went through (user 2026-12-13)
+
+- **Asked:** "delete recordings as soon as the clips, reels and montages are processed"; the Reels list showed past
+  times as "Waiting to post"; "check if posts has went through and what else is left to post and also let user know
+  how far ahead the posting is scheduled for. social media outreach is paramount".
+- **Recordings (root cause):** the job records and long-video files named the recordings folder before it moved, so
+  the identity matched but the path did not exist and nothing was ever deleted; four recordings never got a clip job.
+- **Recordings (rules):** a record whose file moved is re-bound by name and identity inside the current folder; a
+  recording with no clip job gets one by itself (lowest priority, off air, nothing else running, killed when a
+  recording starts) and is deleted once its jobs finish well; a failed clip job is tried again by itself up to 2 times
+  (`CLIP_AUTO_TRIES`), then the recording waits 3 days (`GRACE_DAYS`) with a plain note; a long video or Reels not made
+  waits 3 days from the day its clips were done, counted from the first sweep that sees it (never deleted on the first
+  sweep), and Settings > Storage says "Long video not made: deleted on <date> unless you press Make long video again";
+  the clean gameplay file and its `.sync.json` go with their H; the cleanup runs right after a clip job finishes (off
+  air, not recording) as well as on the idle cadence, through safe-delete, logged to `storage/cleared.jsonl` with
+  category `recordings`. Keep for labelling, the file being written, live and recording state, identity match and
+  safe-delete refusals stay as before. A user "no" to a clip job is kept (`declined`).
+- **Reels queue (root cause):** the 2026-11-27 fairness sort put every job with a retry time behind all untried due
+  jobs; posting runs slower than the plan, so the failed and network-error jobs were starved, and the list showed
+  their planned time, already in the past.
+- **Reels queue (rules):** due jobs go oldest planned time first (ties by queue time), still one post per pass with
+  the gap and Meta's 24-hour limit; the list shows the simulated next try ("Next try: today 23:40" / "after the
+  current post") and sorts by it, never a past time. Meta `ProcessingFailedError`: the next try sends a cleaned-up
+  copy (`-threads 1`, video copied, audio AAC 128 kbps 48 kHz, no edit lists, moov at the front) from
+  `<data>/posting/ig-tmp/`, deleted afterwards (and swept at start); after 2 such failures of the same file the job
+  is failed with plain words and a "Try again" button. Network errors keep the existing retry wait.
+- **Proof of posts (agent defaults):** every post marked done in the last 30 days is checked read-only with its
+  platform (YouTube `videos.list` upload status, privacy and publish time; Instagram Graph media by id), at most 5
+  per pass, every 30 minutes on the idle cadence, never while live, within the YouTube read budget; answers are
+  cached in `posting/post-proof.json` (confirmed or missing again after 1 day, pending or unknown after 1 hour). A
+  post is called missing only if the same platform has already confirmed another post in this sign-in (a broken
+  sign-in never reads as "missing"). Missing shows "Not on <platform>: <why>" with "Check again" (YouTube; no
+  re-upload, to avoid duplicates) or "Retry" (Instagram reposts). New failed or missing posts raise one task-bar
+  notice that says what to do.
+- **Posting plan:** More > Scheduled posts gets a Posting plan card per platform (posted today and this week,
+  confirmed, waiting, failed with reason, "Scheduled up to: <date> (N days ahead)", next post, "Runs out on <date> at
+  the current pace"); route `GET /ui/api/posts/plan`; the status line adds "Posts planned until <day> · N failed".
+- **Open (UNVERIFIED):** the live API checks ran only against fakes; why four recordings never got a clip job; why
+  Meta refuses some files (failed and posted files have the same format; failed ones are larger and longer, no clean
+  threshold) and whether the cleaned-up copy fixes it; the QML views were not rendered (studio shell not built here).

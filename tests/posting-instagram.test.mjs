@@ -401,15 +401,28 @@ describe('instagram queue: stuck container and fairness (2026-11-27)', async () 
     } finally { await meta.close(); }
   });
 
-  test('a deferred stuck job does not block a second due job', async () => {
+  test('a deferred stuck job still in its retry wait does not block a second due job', async () => {
     const meta = await fakeMeta();
     try {
       const d = mkdtempSync(path.join(tmpdir(), 'ujw-igq-'));
-      seed(d, [{ id: 'stuck', dueAt: hoursAgo(24), containerId: '9990001', containerSince: hoursAgo(1), nextAt: hoursAgo(0.5), reason: 'processing-timeout' },
+      // D530: the retry wait (nextAt) is what keeps a stuck job from blocking; once it is over, the oldest goes first
+      seed(d, [{ id: 'stuck', dueAt: hoursAgo(24), containerId: '9990001', containerSince: hoursAgo(1), nextAt: new Date(T + 60e3).toISOString(), reason: 'processing-timeout' },
         { id: 'fresh', dueAt: hoursAgo(1) }]);
       const p = mk(meta, d);
       assert.deepEqual(await p.pass(store), { posted: 'fresh' });
       assert.equal(p.queue.get('stuck').state, 'waiting');
+    } finally { await meta.close(); }
+  });
+
+  test('D530: a job tried before whose wait is over goes before a newer untried job (the oldest first)', async () => {
+    const meta = await fakeMeta();
+    try {
+      const d = mkdtempSync(path.join(tmpdir(), 'ujw-igq-'));
+      seed(d, [{ id: 'fresh', dueAt: hoursAgo(1) },
+        { id: 'stuck', dueAt: hoursAgo(24), containerId: '9990001', containerSince: hoursAgo(1), nextAt: hoursAgo(0.5), reason: 'processing-timeout' }]);
+      const p = mk(meta, d);
+      assert.deepEqual(await p.pass(store), { posted: 'stuck' });
+      assert.equal(p.queue.get('fresh').state, 'waiting');
     } finally { await meta.close(); }
   });
 });

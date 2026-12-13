@@ -17,12 +17,13 @@
 //   - Data-loss rule: holdsFile(postId) is decided by the queue: a job not done (waiting, posting, failed) keeps the file
 //     whatever the flag or connection say; only the user's one-click "Drop Instagram queue" (dropQueue) releases it. With
 //     no job, only a Shorts post that sync would add is held (while wanted or unreadable). The chain's delete pass asks.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { loadLimits } from './index.mjs';
+import { findFfmpeg, loadLimits } from './index.mjs';
 import { IG_FLAG, InstagramError, loadIgConfig, metaErrorText, publishReel, reelCaption } from './instagram.mjs';
 import { allowedOnDay, loadAudience, nextSlot, onDay, pacingConfig } from './instagram-pacing.mjs';
-import { localDayKey } from './schedule.mjs';
+import { DEFAULT_SCHEDULE, loadScheduleConfig, localDayKey, userScheduleFile } from './schedule.mjs';
 
 export const IG_QUEUE_NAME = 'instagram-queue.json';
 const SHORTS = 'youtube-shorts';
@@ -68,6 +69,9 @@ export const IG_REASON_TEXT = Object.freeze({
   'interrupted': 'Not posted yet: Ujwalam closed while posting it; it is tried again in its turn (never posted twice)',
   'container-error': 'Not posted yet: Instagram could not process the upload; it is uploaded again in its turn',
   'container-expired': 'Not posted yet: the Instagram upload expired; it is uploaded again in its turn',
+  // D530: Meta's ProcessingFailedError at the upload, twice for the same clip (the second time a cleaned-up copy)
+  'media-processing-failed': 'Not posted: Instagram could not process this video twice (the second time a cleaned-up copy was sent). Press Try again to send it once more',
+  'media-processing-retry': 'Not posted yet: Instagram could not process the video; a cleaned-up copy is sent at its next try',
 });
 export const igReasonText = (code) => (code ? IG_REASON_TEXT[code] ?? `Instagram post failed (${String(code).slice(0, 40)})` : null);
 
@@ -116,9 +120,75 @@ export function queueInstagramNow(dataDir, id, nowMs = Date.now()) {
   const q = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME), () => nowMs);
   if (!q.add(id, iso(nowMs))) {
     const it = q.get(id);
-    if (it.state !== 'done') q.patch(id, { state: 'waiting', dueAt: iso(nowMs), nextAt: null, attempts: 0, reason: null });
+    // D530: Try again after two processing failures sends the cleaned-up copy once more; one more failure is final again
+    if (it.state !== 'done') q.patch(id, { state: 'waiting', dueAt: iso(nowMs), nextAt: null, attempts: 0, reason: null, ...(it.reason === 'media-processing-failed' ? { mediaFails: MEDIA_FAILS_MAX - 1 } : {}) });
   }
   return q.get(id);
+}
+
+// ---- D530: order, real next try, processing failures ------------------------------------------------------------
+/** The order pass() takes due jobs in: by planned time, the oldest first (ties: the one added first). */
+export const byPlan = (a, b) => (ms(a.dueAt) ?? Infinity) - (ms(b.dueAt) ?? Infinity) || String(a.enqueuedAt ?? '').localeCompare(String(b.enqueuedAt ?? '')) || String(a.id).localeCompare(String(b.id));
+/** Two processing failures of the same clip are final (the second with the cleaned-up copy). */
+export const MEDIA_FAILS_MAX = 2;
+export const IG_TMP_DIR = 'ig-tmp';
+/** Meta's "could not process the video" answer (rupload or Graph: type ProcessingFailedError). */
+export const processingFailed = (meta) => meta?.type === 'ProcessingFailedError';
+/** Processing failures so far: the job's count, or 1 for a job whose last error was one (queue files from before D530). */
+export const mediaFailsOf = (job) => (Number.isInteger(job?.mediaFails) && job.mediaFails >= 0 ? job.mediaFails : processingFailed(job?.lastError?.meta) ? 1 : 0);
+const HOUR = 3600 * 1000;
+/**
+ * The real next try of every waiting job (user 2026-12-13: "never show a past time as the planned time"). Pure: it plays
+ * pass() forward. One post at a time, the gap after the last post (and after the one posting now), jobs taken by planned
+ * time (the oldest first) once their time and retry wait are over, and with pacing no more posts on a local day than its
+ * seeded count. -> Map(id -> { at (ms, never before nowMs), afterCurrent (true: it waits for the post being sent now) }).
+ * An estimate: a stream, Meta's 24 h limit or a failure can move it later.
+ */
+export function igNextTries(items, { nowMs, gapMs, lastPostedAt = null, pc = null, liveTotal = null } = {}) {
+  const out = new Map();
+  const list = Array.isArray(items) ? items : [];
+  const posting = list.some((i) => i?.state === 'posting');
+  const last = ms(lastPostedAt);
+  const g = Number.isFinite(gapMs) && gapMs > 0 ? gapMs : HOUR;
+  let t = Math.max(nowMs, last !== null ? last + g : nowMs, posting ? nowMs + g : nowMs);
+  const tz = pc ? pc.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone : null;
+  const perDay = new Map();
+  if (pc) for (const i of list) { const p = i?.state === 'done' ? ms(i.postedAt) : null; if (p !== null) { const k = localDayKey(p, tz); perDay.set(k, (perDay.get(k) ?? 0) + 1); } }
+  const ready = (i) => Math.max(ms(i.dueAt), ms(i.nextAt) ?? 0);
+  const left = list.filter((i) => i?.state === 'waiting' && ms(i.dueAt) !== null).sort(byPlan);
+  let first = true;
+  for (let guard = 0; left.length && guard < left.length * 4 + 400; guard++) {
+    if (pc) {
+      const k = localDayKey(t, tz);
+      if ((perDay.get(k) ?? 0) >= allowedOnDay(k, pc, liveTotal)) { let n = 0; while (localDayKey(t, tz) === k && n++ < 30) t = Math.ceil((t + 1) / HOUR) * HOUR; continue; }
+    }
+    const at = left.findIndex((i) => ready(i) <= t);
+    if (at < 0) { t = Math.max(t, Math.min(...left.map(ready))); continue; }
+    const [job] = left.splice(at, 1);
+    out.set(job.id, { at: t, afterCurrent: posting && first });
+    first = false;
+    if (pc) { const k = localDayKey(t, tz); perDay.set(k, (perDay.get(k) ?? 0) + 1); }
+    t += g;
+  }
+  return out;
+}
+/** The arguments of the cleaned-up copy: picture copied, AAC 128 kbps 48 kHz stereo, no edit list, moov first, one thread. */
+export const reelsCopyArgs = (src, out) => ['-v', 'error', '-nostdin', '-y', '-threads', '1', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy',
+  '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-use_editlist', '0', '-movflags', '+faststart', '-threads', '1', out];
+/** Makes the cleaned-up copy (one thread, no window, 10 minutes at most). Resolves true when the copy is there. */
+export function conformForReels({ src, out, ffmpeg = null, spawnFn = spawn }) {
+  return new Promise((resolve) => {
+    let exe; try { exe = ffmpeg ?? findFfmpeg(); } catch { return resolve(false); }
+    try { mkdirSync(path.dirname(out), { recursive: true }); } catch { return resolve(false); }
+    let p; try { p = spawnFn(exe, reelsCopyArgs(src, out), { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true }); } catch { return resolve(false); }
+    const timer = setTimeout(() => { try { p.kill(); } catch { /* gone */ } }, 10 * 60 * 1000);
+    p.on('error', () => { clearTimeout(timer); resolve(false); });
+    p.on('close', (code) => { clearTimeout(timer); let ok = false; try { ok = code === 0 && statSync(out).size > 0; } catch { ok = false; } resolve(ok); });
+  });
+}
+/** Leftover copies (a crash mid-post) are removed at the first pass. */
+function sweepTmp(dir) {
+  try { for (const n of readdirSync(dir)) if (/\.mp4(\.tmp)?$/i.test(n)) rmSync(path.join(dir, n), { force: true }); } catch { /* no folder */ }
 }
 
 /**
@@ -139,6 +209,10 @@ export function createInstagramPoster(opts) {
     return wantCache;
   }
   const gap = () => { const g = opts.gapMs?.(); return Number.isFinite(g) && g > 0 ? g : 60 * 60 * 1000; };
+  /** The gap pass() keeps between two posts: the pacing gap, or the old auto-post gap with no pacing. */
+  const minGap = () => { const p = pacing(); return p ? p.pc.minGapMinutes * 60 * 1000 : gap(); };
+  /** D530: { id -> { at, afterCurrent } } the real next try of each waiting job (see igNextTries). */
+  const nextTries = () => igNextTries(queue.items(), { nowMs: nowMs(), gapMs: minGap(), lastPostedAt: queue.lastPostedAt(), pc: pacing()?.pc ?? null, liveTotal: liveTotal() });
 
   // 2026-11-30: the daily pacing block of instagram.json (3-6 a day, seeded). null = none configured (the old gap rule).
   const cfgOf = () => { try { return opts.cfg ?? loadIgConfig(); } catch { return null; } };
@@ -233,12 +307,15 @@ export function createInstagramPoster(opts) {
   async function pass(store) {
     if ((await wants()) !== 'yes') return { skipped: 'not-wanted' };
     if (opts.halted?.()) return { skipped: 'stopped' };
-    if (!recovered) { recovered = true; queue.recover(); }
+    if (!recovered) { recovered = true; queue.recover(); sweepTmp(tmpDir()); }
     const t = nowMs();
+    // D530 (user 2026-12-13: past-due posts first, oldest first): every job whose time and retry wait are over, by its
+    // planned time, the oldest first. The 2026-11-27 order put a job tried once (nextAt set) behind every job not tried
+    // yet; posting runs behind the plan, so an untried job was always due and a retry never got its turn (29 jobs since
+    // early December). A job that keeps failing still cannot win every pass: its retry wait (nextAt) and its tries
+    // (maxAttempts, or two processing failures) bound it.
     const due = queue.items().filter((i) => i.state === 'waiting' && ms(i.dueAt) !== null && ms(i.dueAt) <= t && (!i.nextAt || ms(i.nextAt) <= t))
-      // Fairness (2026-11-27): a job already tried and deferred (nextAt set) goes behind every job not tried yet, so one stuck
-      // job cannot win every pass. Untried jobs go by dueAt; deferred ones by nextAt (the longest-waiting retry first).
-      .sort((a, b) => (a.nextAt ? 1 : 0) - (b.nextAt ? 1 : 0) || (a.nextAt ? ms(a.nextAt) - ms(b.nextAt) : ms(a.dueAt) - ms(b.dueAt)));
+      .sort(byPlan);
     if (!due.length) return { skipped: 'none-due' };
     const p = pacing();
     const last = ms(queue.lastPostedAt());
@@ -266,8 +343,19 @@ export function createInstagramPoster(opts) {
     let cfg;
     try { cfg = opts.cfg ?? loadIgConfig(); } catch { queue.patch(job.id, { reason: 'bad-config', nextAt: iso(t + WAIT_MS) }); return { skipped: 'bad-config' }; }
     queue.patch(job.id, { state: 'posting', reason: null });
+    // D530: after Instagram could not process this clip once, a cleaned-up copy goes instead (Meta's Reels rules: AAC at
+    // 128 kbps, no edit lists, moov atom first; the picture is copied as it is). Made in a temp folder, deleted after.
+    let sendFile = video.file; let copy = null;
+    const fails = mediaFailsOf(job);
+    if (fails > 0 && !job.containerId) {
+      copy = path.join(tmpDir(), `${String(job.id).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)}.mp4`);
+      let ok = false;
+      try { ok = await (opts.conformVideo ?? conformForReels)({ src: video.file, out: copy, ffmpeg: opts.ffmpeg }); } catch { ok = false; }
+      if (ok && existsSync(copy)) { sendFile = copy; log('posting: Instagram: sending a cleaned-up copy of the video (Instagram could not process it last time)'); }
+      else { try { rmSync(copy, { force: true }); } catch { /* none made */ } copy = null; log('posting: Instagram: the cleaned-up copy could not be made; the video is sent as it is'); }
+    }
     try {
-      const r = await publishReel({ auth: opts.auth, videoPath: video.file, caption: cap.caption, cfg, fetchImpl: opts.fetchImpl, endpoints: opts.endpoints, sleep: opts.sleep,
+      const r = await publishReel({ auth: opts.auth, videoPath: sendFile, caption: cap.caption, cfg, fetchImpl: opts.fetchImpl, endpoints: opts.endpoints, sleep: opts.sleep,
         resumeContainer: job.containerId ?? undefined,
         onContainer: (id) => queue.patch(job.id, id === job.containerId ? { containerId: id } : { containerId: id, containerSince: iso(nowMs()) }),
         beforeStep: async () => {
@@ -277,7 +365,7 @@ export function createInstagramPoster(opts) {
         } });
       const at = iso(nowMs());
       if (Number.isInteger(r.total)) queue.setLive(r.total, at);
-      queue.patch(job.id, { state: 'done', mediaId: r.mediaId, postedAt: at, reason: null, containerId: null, containerSince: null });
+      queue.patch(job.id, { state: 'done', mediaId: r.mediaId, postedAt: at, reason: null, containerId: null, containerSince: null, nextAt: null });
       try { opts.onPosted?.(job.id); } catch { /* a story problem never undoes a posted reel */ }
       log(`posting: posted 1 clip to Instagram${Number.isFinite(r.left) ? ` (${r.left} left in Instagram's 24 hours)` : ''}`);
       return { posted: job.id };
@@ -322,6 +410,15 @@ export function createInstagramPoster(opts) {
         else later(Math.min(cfg.retryMinutes * 60 * 1000, cfg.pollEveryMs * 12 * 2 ** (attempts - 1)), { attempts, ...drop });
       }
       else if (FINAL.has(code)) fail(code);
+      else if (processingFailed(e?.meta)) {
+        // D530: Instagram could not process the video. The next try sends a cleaned-up copy; a second failure of the same
+        // clip is final (plain words and Try again on the Schedule list), so it never blocks the queue.
+        const n = fails + 1;
+        if (n >= MEDIA_FAILS_MAX) queue.patch(job.id, { state: 'failed', reason: 'media-processing-failed', mediaFails: n, attempts: (job.attempts ?? 0) + 1, failedAt: iso(nowMs()), containerId: null, containerSince: null, nextAt: null });
+        else later(cfg.retryMinutes * 60 * 1000, { reason: 'media-processing-retry', mediaFails: n, attempts: (job.attempts ?? 0) + 1, containerId: null, containerSince: null });
+        log(`posting: Instagram: ${igReasonText(n >= MEDIA_FAILS_MAX ? 'media-processing-failed' : 'media-processing-retry')}${detail}`);
+        return { skipped: code };
+      }
       else {
         const attempts = (job.attempts ?? 0) + 1;
         const drop = code === 'container-error' || code === 'container-expired' ? { containerId: null } : {};
@@ -330,8 +427,11 @@ export function createInstagramPoster(opts) {
       }
       log(`posting: Instagram: ${igReasonText(code)}${detail}`);
       return { skipped: code };
+    } finally {
+      if (copy) { try { rmSync(copy, { force: true }); } catch { /* the next start's sweep removes it */ } }
     }
   }
+  const tmpDir = () => path.join(opts.dataDir, 'posting', IG_TMP_DIR);
 
   /** SM6/D472: when today has fewer unused reels than its count, say so in plain words (supply-limited: fewer post, never a repeat). */
   function supplyNote() {
@@ -350,17 +450,36 @@ export function createInstagramPoster(opts) {
     const n = (s) => items.filter((i) => i.state === s).length;
     const waiting = items.filter((i) => i.state === 'waiting');
     const reason = waiting.find((i) => i.reason)?.reason ?? null;
-    return { waiting: n('waiting'), posting: n('posting'), done: n('done'), failed: n('failed'), dropped: n('dropped'), story: n('story'), nextAt: waiting.map((i) => i.dueAt).filter(Boolean).sort()[0] ?? null,
+    // D530: the real next try (never a planned time that is already past)
+    const first = [...nextTries().values()].map((x) => x.at).sort((a, b) => a - b)[0];
+    return { waiting: n('waiting'), posting: n('posting'), done: n('done'), failed: n('failed'), dropped: n('dropped'), story: n('story'), nextAt: first === undefined ? null : iso(first),
       lastPostedAt: queue.lastPostedAt(), reason, reasonText: igReasonText(reason), supplyNote: supplyNote() };
   }
 
   // auth/net: the same sign-in and test seams for the insights reader (Instagram winners, 2026-11-26)
-  return { queue, wants, sync, holdsFile, dropQueue, pass, summary, resetPass: () => { wantCache = null; },
+  return { queue, wants, sync, holdsFile, dropQueue, pass, summary, nextTries, resetPass: () => { wantCache = null; },
     auth: opts.auth, net: { fetchImpl: opts.fetchImpl, endpoints: opts.endpoints, cfg: opts.cfg } };
 }
 
-/** Per-clip Instagram state for the posts list and the Settings section: { [postId]: { state, dueAt, postedAt, reason } }. */
-export function readInstagramStates(dataDir) {
+/** D530: the real next try of every waiting job, read from the files only (no sign-in): the queue, the pacing block of
+ *  instagram.json and the schedule seed. -> Map(id -> { at, afterCurrent }); empty when the queue cannot be read. */
+export function readIgNextTries(dataDir, { nowMs = Date.now(), cfg = null, seed = null } = {}) {
+  try {
+    const q = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME));
+    let c = cfg; if (!c) { try { c = loadIgConfig(); } catch { c = null; } }
+    let sd = seed;
+    if (sd === null) { try { const sc = loadScheduleConfig(DEFAULT_SCHEDULE, { userFile: userScheduleFile(dataDir) }); sd = Number.isFinite(sc?.seed) ? sc.seed : 0; } catch { sd = 0; } }
+    const pc = c?.pacing ? pacingConfig(c.pacing, sd) : null;
+    const l = q.live(); const liveTotal = l && Number.isInteger(l.total) && ms(l.at) !== null && nowMs - ms(l.at) < 24 * HOUR ? l.total : null;
+    return igNextTries(q.items(), { nowMs, gapMs: pc ? pc.minGapMinutes * 60 * 1000 : HOUR, lastPostedAt: q.lastPostedAt(), pc, liveTotal });
+  } catch { return new Map(); }
+}
+
+/** Per-clip Instagram state for the posts list and the Settings section: { [postId]: { state, dueAt, nextTryAt, postedAt, reason } }.
+ *  D530: nextTryAt is the real next try of a waiting job (never a past time), afterCurrent: it waits for the post being sent. */
+export function readInstagramStates(dataDir, { nowMs = Date.now() } = {}) {
   const q = createInstagramQueue(path.join(dataDir, 'posting', IG_QUEUE_NAME));
-  return Object.fromEntries(q.items().map((i) => [i.id, { state: i.state, dueAt: i.dueAt ?? null, postedAt: i.postedAt ?? null, reason: i.reason ?? null }]));
+  const tries = readIgNextTries(dataDir, { nowMs });
+  return Object.fromEntries(q.items().map((i) => [i.id, { state: i.state, dueAt: i.dueAt ?? null, nextTryAt: tries.has(i.id) ? iso(tries.get(i.id).at) : null,
+    afterCurrent: tries.get(i.id)?.afterCurrent === true, postedAt: i.postedAt ?? null, reason: i.reason ?? null }]));
 }

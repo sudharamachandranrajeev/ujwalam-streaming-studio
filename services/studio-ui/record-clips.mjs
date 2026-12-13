@@ -39,7 +39,7 @@ import { beatdropFolder, clipsFolder, longVideosFolder, readSettings, videoQuali
 import { stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, NEXT_START, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
-import { CLEANUP_FLAG, appendJobRecord, cleanupPlan, fileIdentity, longVideoDone, readJobRecords, runRecordingCleanup } from './recording-cleanup.mjs';
+import { CLEANUP_FLAG, CLIP_AUTO_TRIES, appendJobRecord, cleanupPlan, fileIdentity, longVideoDone, pendingMarker, planBackfill, readClipRetries, readJobRecords, runRecordingCleanup, unclippedRecordings, writeClipRetries } from './recording-cleanup.mjs';
 import { ackMakeRequest, againable, againText, jobFromAgain, jobFromRecording, listRecordings, readAgain, removeAgain, takeMakeRequests, writeAgain, REQUEST_MAX_AGE_MS } from './clips-again.mjs';
 
 const ACTIVE = new Set(['starting', 'live', 'reconnecting', 'retrying']);
@@ -628,7 +628,9 @@ const FRESH_MS = 1000;
 const streamOn = (st) => !Array.isArray(st?.sinks) || st.sinks.some((s) => !s || typeof s !== 'object' || (s.kind === 'stream' && (s.active === true || !OFF_STATES.has(s.state))));
 /** Work that never runs beside a recording: the long video, BeatDrop, and every continuation (carried over, resumed,
  *  interrupted). */
-const needsIdle = (j) => j.type === 'long' || j.type === 'beatdrop' || j.resumed === true || j.userStarted === true || j.continuation === true;
+// D530: a job Ujwalam made by itself (autoRetry: a clip job tried again, a recording's first clip job, a long video tried
+// again) waits for idle outputs too: it is the lowest priority work.
+const needsIdle = (j) => j.type === 'long' || j.type === 'beatdrop' || j.resumed === true || j.userStarted === true || j.continuation === true || j.autoRetry === true;
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
 const iso = (ms) => new Date(ms).toISOString();
 // look: FX (D411) clip look for this job only. D442: paused, nextStart; jobId (unique task id); stopReq and pauseAt (the
@@ -1000,7 +1002,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       || (j.resumed === true && !j.userStarted && now() - createdAt < resumeHoldMs) || (needsIdle(j) && airNow);
     // Codex review rounds 1-2: the long video, BeatDrop and every continuation wait until the outputs are known to be
     // off (outputsOnAir: a stopping, starting, reconnecting or unknown recording counts as busy)
-    const at = queue.findIndex((j) => !held(j));
+    // D530: work Ujwalam made by itself (autoRetry) goes last: any other job that may start goes first
+    let at = queue.findIndex((j) => !held(j) && j.autoRetry !== true);
+    if (at < 0) at = queue.findIndex((j) => !held(j));
     if (at < 0) return;
     const job = queue[at];
     if (at > 0) { queue.splice(at, 1); queue.unshift(job); }
@@ -1203,7 +1207,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         const what = done.step === 'retake' ? 'retake' : 'montage';
         log(code === 0 ? `clips: BeatDrop ${what} of ${done.name} done` : `clips: BeatDrop ${what} of ${done.name} not made (exit ${code}); see ${logFile}`);
         finishTask(done, code === 0, code === 0 ? 'Saved to your clips folder' : (notMadeNote(tail) ?? failNote));
-        write(); dispatch(); cleanupSoon('the BeatDrop montage finished'); return;
+        write(); cleanupSoon('the BeatDrop montage finished'); dispatch(); return; // D530: the cleanup is asked before the next job starts
       }
       if (done.type === 'long') {
         // D406: no job record (the recording cleanup reads <out>/long/long.json itself); posted like any finished video.
@@ -1219,7 +1223,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         finishTask(done, !long, long ? `${auto}Not made: ${long}` : 'Saved to your clips folder');
         // review 3: an automatic retry never posts by itself (the user can post the video by hand)
         if (!long && done.autoRetry !== true && countClips(spec.out) > 0 && postChain) void Promise.resolve(postChain.afterRun(spec.out, lastStatus)).catch(() => {});
-        write(); dispatch(); cleanupSoon('the long highlights video finished'); return;
+        write(); cleanupSoon('the long highlights video finished'); dispatch(); return; // D530
       }
       const n = code === 0 ? countClips(spec.out) : 0;
       const reels = code === 0 ? reelsNotMade(done, spec.out) : null;
@@ -1253,8 +1257,8 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         else logOnce(`pack:${pc.reason}`, `clips: no game pack check queued: ${pc.reason}`);
       }
       write();
+      cleanupSoon('a clip job finished'); // D530: asked before the next job starts (it ran only once the queue was empty)
       dispatch();
-      cleanupSoon('a clip job finished');
     });
   };
   // D403 Delete clipped recordings: once at start-up (first status) and after each clip job, off air only, when no
@@ -1299,7 +1303,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     if (!on || (lastLongAt !== null && now() - lastLongAt < CLEANUP_EVERY_MS)) return;
     lastLongAt = now();
     let plan = [];
-    try { plan = cleanupPlan({ dataDir, state: { running: current, queued: [...queue], asks: [...asks] }, longOn: true }); } catch { return; }
+    try { plan = cleanupPlan({ dataDir, folder: recFolder(), state: { running: current, queued: [...queue], asks: [...asks] }, longOn: true, nowMs: now() }); } catch { return; }
     const tries = readLongRetries(dataDir); const ver = makerVer();
     for (const p of plan) {
       if (p.reason !== 'long-video-not-made' || !p.job?.name || !existsSync(p.h)) continue;
@@ -1311,6 +1315,52 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         `trying the long highlights video of ${p.job.name} again by itself (try ${t + 1} of ${LONG_AUTO_TRIES}): ${p.detail ?? 'not made'}`);
       return; // one at a time: the next one at the next idle check
     }
+  };
+  // D530 (user 2026-12-13: "clip the unclipped ones, then delete"; "retry a failed clip job automatically up to 2 times"):
+  // on the same idle cadence and under the same gates as the long video retry (off air, no recording, nothing running,
+  // queued or asked, after the start-up hold), one whole-recording clip job at the lowest priority (autoRetry) for
+  //   1. a recording whose deciding clip job failed (cleanupPlan soft reason job-failed, nothing else keeping it), or
+  //   2. a finished recording no clip job ever used (unclippedRecordings: settled, not written, not the pending one),
+  // at most CLIP_AUTO_TRIES times per recording (<dataDir>/clips/clip-retries.json, counted before it is queued: an
+  // uncounted try could repeat for ever). Never when clips are off for streams or recordings, never for a recording the
+  // user said no to. The D502 failure fingerprint, safe path and watchdog apply as to any automatic start; the recording
+  // cleanup then deletes it once its jobs finish well (or 3 days after the last try).
+  let lastClipSweepAt = null;
+  const recFolder = () => { try { const f = typeof recordingsFolder === 'function' ? recordingsFolder() : recordingsFolder; return typeof f === 'string' && f ? f : null; } catch { return null; } };
+  const clipRetrySweep = () => {
+    if (stopped || halted || child || current || launching || queue.length || asks.length || liveNow || recNow || airNow) return;
+    if (now() - createdAt < resumeHoldMs) return;
+    if (lastClipSweepAt !== null && now() - lastClipSweepAt < CLEANUP_EVERY_MS) return;
+    lastClipSweepAt = now();
+    let s; try { s = readSettings(dataDir); } catch { return; }
+    if (s.clips.live === 'off' || s.clips.recording === 'off') return;
+    const folder = recFolder(); if (!folder || !existsSync(folder)) return;
+    const tries = readClipRetries(dataDir);
+    const lower = (n) => String(n).toLowerCase();
+    const triesFor = (n) => { const t = tries[lower(n)]?.tries; return Number.isInteger(t) && t > 0 ? t : 0; };
+    const cands = [];
+    try {
+      for (const p of cleanupPlan({ dataDir, folder, state: { running: current, queued: [...queue], asks: [...asks] }, longOn: longOnSafe(), nowMs: now(), clipTries: tries })) {
+        if (p.soft !== 'job-failed' || p.hard || !(p.tries < CLIP_AUTO_TRIES) || !existsSync(p.h)) continue;
+        cands.push({ why: 'failed', h: p.h, v: p.vFile && existsSync(p.vFile) ? p.vFile : null, name: p.name, kind: p.job?.kind === 'live' ? 'live' : 'recording', tries: p.tries });
+      }
+    } catch { /* none from the plan this time */ }
+    try {
+      const marker = pendingMarker(dataDir);
+      const bf = planBackfill({ dataDir, folder, nowMs: now(), clipperBusy: watching, longOn: longOnSafe() });
+      for (const u of marker.all ? [] : unclippedRecordings({ verdicts: bf.verdicts })) {
+        const lk = (p) => (p ? path.resolve(p).toLowerCase() : null);
+        if (marker.keys.has(lk(u.h)) || (u.v && marker.keys.has(lk(u.v)))) continue; // the pending one gets its job at start
+        if (tries[lower(u.name)]?.declined === true || triesFor(u.name) >= CLIP_AUTO_TRIES) continue;
+        cands.push({ why: 'unclipped', h: u.h, v: u.v, name: u.name, kind: 'recording', tries: triesFor(u.name) });
+      }
+    } catch { /* none this time */ }
+    const c = cands[0]; if (!c) return;
+    tries[lower(c.name)] = { tries: c.tries + 1, atMs: now(), why: c.why };
+    if (!writeClipRetries(dataDir, tries)) return; // an uncounted try could repeat for ever: none
+    add({ type: 'full', kind: c.kind, h: c.h, ...(c.v ? { v: c.v } : {}), name: c.name, until: iso(now()), autoRetry: true, nextStart: 'run' },
+      c.why === 'failed' ? `making clips from ${c.name} again by itself (try ${c.tries + 1} of ${CLIP_AUTO_TRIES}): its last clip job did not finish well`
+        : `making clips from ${c.name} by itself (try ${c.tries + 1} of ${CLIP_AUTO_TRIES}): no clip job had used this recording`);
   };
   // Stop the tasks only (the tray's Stop all while a stream or recording runs, so the studio and host stay): the clip
   // job's whole tree ends now, the queue is kept for the next start (as when Ujwalam closes), each task says so, and
@@ -1449,7 +1499,11 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     if (!ask) return;
     asks = asks.filter((x) => x !== ask);
     if (a.make === true) add({ ...pickJob(ask), ...(a.look && typeof a.look === 'object' && !Array.isArray(a.look) ? { look: a.look } : {}) },`making clips from ${ask.name} (you said yes)`);
-    else log(`clips: not making clips from ${ask.name} (you said no)`);
+    else {
+      log(`clips: not making clips from ${ask.name} (you said no)`);
+      // D530: the first-clip-job sweep never makes clips the user said no to
+      const t = readClipRetries(dataDir); t[String(ask.name).toLowerCase()] = { ...(t[String(ask.name).toLowerCase()] ?? {}), declined: true, atMs: now() }; writeClipRetries(dataDir, t);
+    }
     if (a.remember === true) {
       const mode = a.make === true ? 'after' : 'off';
       writeSettings(dataDir, { clips: { ...s.clips, [ask.kind]: mode } });
@@ -1538,11 +1592,12 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       if (live && child && current && !current.pausedForLive) { current.pausedForLive = true; killTreeFn(child); } // the whole tree: ffmpeg must not encode while live
       // D406 (Codex P1): the long highlights video also stops (whole tree) when a recording starts; it runs again after.
       // Only that job: the other clip stages keep running beside a plain local recording, as before.
-      if (rec && child && current && (current.type === 'long' || current.type === 'beatdrop') && !current.pausedForLive) { current.pausedForLive = true; killTreeFn(child); }
+      // D530: so does a job Ujwalam made by itself (autoRetry): it never runs beside a recording.
+      if (rec && child && current && (current.type === 'long' || current.type === 'beatdrop' || current.autoRetry === true) && !current.pausedForLive) { current.pausedForLive = true; killTreeFn(child); }
       dispatch();
       watchdogTick(); // D502: a measured step with no progress past its limit is ended and run again on the safe path
       if (!live && !rec && (lastCleanAt === null || now() - lastCleanAt >= CLEANUP_EVERY_MS)) cleanupSoon(lastCleanAt === null ? 'start-up' : 'an idle check');
-      if (!live && !rec) { const before = queue.length; longRetrySweep(); if (queue.length > before) { write(); dispatch(); } } // D503
+      if (!live && !rec) { const before = queue.length; longRetrySweep(); if (queue.length === before) clipRetrySweep(); if (queue.length > before) { write(); dispatch(); } } // D503, D530
       if (postChain) void Promise.resolve(postChain.tick(status)).catch(() => {}); // retries of queued uploads; the chain itself refuses while a stream is live
       write();
     },
