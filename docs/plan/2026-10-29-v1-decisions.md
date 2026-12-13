@@ -5546,6 +5546,26 @@ User decisions in chat, 2026-12-08.
   superchat to donation). The death rule numbers are Looks settings until the user confirms them. The Mode title
   button (studio and control page) plays the picked mode's title; no mode detection.
 
+## D522 Chat Word Slam: one chat word stamped on stream (user 2026-12-13)
+
+- **What:** each chat message can stamp ONE word on stream for 3 seconds (plan `docs/plan/2026-12-13-chat-word-slam.md`,
+  port of the legacy word slam widget). Keywords (gg, headshot, clutch, ...) show their own word; otherwise the most
+  shoutable word of the message. Values with their legacy line or "proposal, UNVERIFIED" in `data/effects/word-slam.json`.
+- **User answers (2026-12-13):** (1) swears are shown masked (F*CK!), slurs and blocklist terms never; (2) sound on by
+  default, subtle and modern (soft tick, click, airy whoosh, WebAudio, H only, low volume), never the legacy comic synth;
+  (3) both canvases, H and V, the same pop at once.
+- **Flags:** `chat-word-slam` and `chat-word-slam-sound` are ON by default: the user's explicit decision of 2026-12-13,
+  an exception to "new features ship off". Both switch live.
+- **Guards:** two slot effects `word-slam-a` / `word-slam-b` (2 pops at once, legacy) at priority 10 with their own
+  regions clear of the HUD zones and the V safe area, on a new budget lane `word-slam` (40 per minute) so a busy chat
+  never uses up the shared budget. Higher-priority effects preempt a pop; an admitted takeover, clutch, match wipe or
+  replay pauses Word Slam for its length; stream brake level 2 pauses it.
+- **Feed:** the director sends `wordslam` frames on the existing effects scope (as Chat Spotlight does); only the one
+  picked, moderated word travels. Widening the display scope list needs the user's yes, so it was not widened.
+- **Open (UNVERIFIED):** V placement and the lane size need a real stream; the shared blocklist drops swear messages
+  upstream, so the masked keyword only shows if the user changes the blocklist; the event core has no delete, timeout or
+  ban events, so a pop is not removed on those yet (the director has the remove calls, unwired).
+
 ## D523 Theme packs, new scene types and the automatic stream theme (user 2026-12-13)
 
 - **Asked:** "design scenes based on themes and turn on autoswitching to different scenes and different theme sets

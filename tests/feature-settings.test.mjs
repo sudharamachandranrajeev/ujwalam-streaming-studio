@@ -55,6 +55,8 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   'chat-spotlight', 'chat-spotlight-sound',
   'chat-spotlight-neural', 'chat-spotlight-comms', 'chat-spotlight-esports',
   'chat-spotlight-comic', 'chat-spotlight-rarity', 'chat-spotlight-spark',
+  // Chat Word Slam (Settings > Chat, D522)
+  'chat-word-slam', 'chat-word-slam-sound',
   // Automatic scenes (Settings > Show, D511)
   'auto-scenes', 'auto-scenes-starting', 'auto-scenes-match', 'auto-scenes-brb', 'auto-scenes-ending',
   // Gameplay rotation (Settings > Show, D519)

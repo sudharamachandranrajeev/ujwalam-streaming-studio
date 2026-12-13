@@ -1,0 +1,45 @@
+{
+  "id": "word-slam-vanguard-plate",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Vanguard Plate",
+  "params": {
+    "style": "vanguard-plate",
+    "weight": 1.5,
+    "entrances": [
+      "slam",
+      "drop"
+    ],
+    "particles": [
+      "sparks",
+      "embers",
+      "none"
+    ],
+    "tiltMaxDeg": 3,
+    "jitterPct": 7
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "slam",
+    "intensity": "medium",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "pending",
+  "legacySource": "legacy/spark/comic-pop.html",
+  "legacySourceVerified": false,
+  "legacyNote": "Bone armour plate with brass hairline, ember slots and a flame fringe; the legacy word slam look. Port of the legacy word slam widget (plate geometry legacy/spark/comic-pop.html:391-400, keyframes :133-139). Parity pending: WS0 side-by-side capture on H and V not run yet.",
+  "similar": [
+    "word-slam-steel-stamp",
+    "word-slam-comic-halftone",
+    "word-slam-hazard-tape"
+  ]
+}

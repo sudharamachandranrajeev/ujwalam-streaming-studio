@@ -1,0 +1,41 @@
+{
+  "id": "word-slam-hazard-tape",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Hazard Tape",
+  "params": {
+    "style": "hazard-tape",
+    "weight": 1,
+    "entrances": [
+      "unfold",
+      "drop"
+    ],
+    "particles": [
+      "dust",
+      "none"
+    ],
+    "tiltMaxDeg": 3,
+    "jitterPct": 6
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "slide",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Word on a strip of yellow and black hazard tape that unrolls. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-steel-stamp",
+    "word-slam-geiger-lcd"
+  ]
+}

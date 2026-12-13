@@ -133,6 +133,7 @@ import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { createAutoTheme } from './auto-theme.mjs';
+import { createWordSlamRoutes } from './word-slam-routes.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
 
 // Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
@@ -828,6 +829,9 @@ export function createStudioServer(opts) {
   const chatSpotlightRoutes = createChatSpotlightRoutes({ dataDir: opts.dataDir, flags, projectSync, loadProject, now,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers,
     ...(opts.chatSpotlight ?? {}) });
+  // Chat Word Slam (D522, 2026-12-13): H/V layers on the active scene (the switches are feature settings, page chat)
+  const wordSlamRoutes = createWordSlamRoutes({ projectSync, loadProject,
+    ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
   const flagList = () => (flags ? flags.list() : []);
   // Reads outputs.status and brings the Instagram key state up to date (a start on its way is not judged as ended).
   // outputs: the status tick's shared outputs.status read (one per tick); without it a fresh one is read.
@@ -2465,6 +2469,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && assistantRoutes && await assistantRoutes.handle('GET', route, null, res)) return undefined; // D518 Ask AI
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
+    if (req.method === 'GET' && await wordSlamRoutes.handle('GET', route, null, res)) return undefined; // D522 Chat Word Slam
     if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
     if (req.method === 'GET' && await musicRoutes.handle('GET', route, null, res)) return undefined; // MU2 scene music
     if (req.method !== 'POST') return text(res, 405, 'method-not-allowed');
@@ -2495,6 +2500,7 @@ export function createStudioServer(opts) {
     if (assistantRoutes && await assistantRoutes.handle('POST', route, body, res)) return undefined; // D518 Ask AI
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
+    if (await wordSlamRoutes.handle('POST', route, body, res)) return undefined; // D522 Chat Word Slam
     if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
     if (await musicRoutes.handle('POST', route, body, res)) return undefined;
     if (await deviceRoutes.handle('POST', route, body, res)) return undefined;

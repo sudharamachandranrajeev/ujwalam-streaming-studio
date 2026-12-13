@@ -22,6 +22,14 @@
     "source": "legacy never queues across effects (pages drop). Proposed bound for effects that ask to queue, to confirm",
     "status": "unverified"
   },
+  "lanes": {
+    "word-slam": {
+      "maxPerMinute": 40,
+      "windowMs": 60000,
+      "source": "D522 Chat Word Slam: its own budget lane so a busy chat never uses up the shared budget (kill effects, alerts). 40 = the most two 3 s pops with a 900 ms gap can show in a minute (legacy spark/comic-pop.html:157-159). Proposal, to confirm",
+      "status": "unverified"
+    }
+  },
   "regions": {
     "full": { "rects": [[0, 0, 1, 1]], "source": "chat-storm crosses the whole canvas (legacy/overlays/chat-storm/index.html:30-37)", "status": "legacy" },
     "edge": {
@@ -155,6 +163,18 @@
       "rects": [[0.24, 0.725, 0.52, 0.14]],
       "rectsV": [[0.05, 0.44, 0.9, 0.058]],
       "source": "D507: Chat Spotlight card region. H: lower-centre band (0.725..0.865) clear of cam.h, mascot.h, lfx-pip, lfx-center (ends 0.72), persistent hype-state bar (0.88..0.95) and lfx-frame. V: mid band strictly between lfx-clutch (ends 0.435) and lfx-pip (starts 0.50), clear of cam.v, mascot.v, lfx-hype, lfx-predict, lfx-bounty and lfx-frame",
+      "status": "unverified"
+    },
+    "word-slam-a": {
+      "rects": [[0.36, 0.29, 0.38, 0.19]],
+      "rectsV": [[0.06, 0.14, 0.8, 0.11]],
+      "source": "D522 Chat Word Slam slot A. H: upper middle (x 0.36..0.74, y 0.29..0.48), clear of the CODM HUD zones in data/games/codm/hud-zones.json (score/timer ends y 0.26, left fire ends x 0.33, minimap and right controls start x 0.76), the camera and the chat-spotlight band. V: inside the vertical safe area (top 220 px, bottom 420 px and right 140 px of 1080x1920 stay free: x <= 0.87, y 0.115..0.78), above lfx-clutch. Agent proposal; V layout UNVERIFIED on a real stream",
+      "status": "unverified"
+    },
+    "word-slam-b": {
+      "rects": [[0.36, 0.51, 0.38, 0.2]],
+      "rectsV": [[0.06, 0.26, 0.8, 0.11]],
+      "source": "D522 Chat Word Slam slot B (the second pop at once, never on top of slot A). H: lower middle (y 0.51..0.71), above the chat-spotlight band (starts 0.725) and the bottom-centre HUD (starts 0.83). V: under slot A, ends at 0.37 above lfx-clutch (0.38) and the chat-spotlight band (0.44). Agent proposal; UNVERIFIED on a real stream",
       "status": "unverified"
     },
     "el-pop-right": {
@@ -732,6 +752,34 @@
       "interruptible": true,
       "flashes": [],
       "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "verified" }
+    },
+    "word-slam-a": {
+      "kind": "layer",
+      "durationMs": 3000, "durationSource": "D522: legacy spark/comic-pop.html:157 popDurationMs 3000 (entrance and exit inside it)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D522: the 900 ms gap between pops (legacy :158) and the 4 s per-viewer gap (:161) are kept by services/overlay-server/word-slam.mjs",
+      "region": "word-slam-a",
+      "priority": 10,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true,
+      "lane": "word-slam",
+      "flashes": [],
+      "flashesSource": "D522: no flash in any style (fades, scale and slide only; particles are small and dim); not measured by fx test yet (UNVERIFIED)",
+      "status": { "timing": "legacy", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "word-slam-b": {
+      "kind": "layer",
+      "durationMs": 3000, "durationSource": "D522: legacy spark/comic-pop.html:157 popDurationMs 3000 (entrance and exit inside it)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D522: the 900 ms gap between pops (legacy :158) and the 4 s per-viewer gap (:161) are kept by services/overlay-server/word-slam.mjs",
+      "region": "word-slam-b",
+      "priority": 10,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true,
+      "lane": "word-slam",
+      "flashes": [],
+      "flashesSource": "D522: no flash in any style (fades, scale and slide only; particles are small and dim); not measured by fx test yet (UNVERIFIED)",
+      "status": { "timing": "legacy", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
     },
     "el-mode-title": {
       "kind": "effect",

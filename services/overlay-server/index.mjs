@@ -19,6 +19,7 @@ import { createMission, loadMissionTheme, missionCentre } from './mission.mjs';
 import { createMascotDirector } from './mascots.mjs';
 import { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, USE_EFFECTS } from './element-pops.mjs';
 import { createChatSpotlight } from './chat-spotlight.mjs';
+import { createWordSlam } from './word-slam.mjs';
 import { createBrbReel } from './brb-reel.mjs';
 import { clipsFolder } from '../studio-ui/user-settings.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
@@ -38,6 +39,8 @@ export { createLiveFx, loadLiveFx, bigMoment, readSaveRows, replayPath, REPLAY_P
 export { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUND_EXTS, KILL_SOUND_GROUPS, KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, isSafeSoundName, listKillSounds, resolveKillSoundFile } from './kill-sounds.mjs';
 export { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, POP_FLAGS, USE_EFFECTS, ALERT_KIND_MAP } from './element-pops.mjs';
 export { createMascotDirector, loadMascotPacks, validateMascotPacks, filterViewerName, prepareSpeechText, resolveMascotMediaFile, scanMascotLoops, readMascotPrefs, writeMascotPrefs, MASCOTS_FLAG, MASCOT_MEDIA_PATH, MASCOTS_JSON_PATH, MASCOT_STATES, ROTATION_MODES, DEFAULT_PACKS_FILE } from './mascots.mjs';
+export { createWordSlam, loadWordSlamConfig, loadWordSlamStyles, validateWordSlamStyles, DEFAULT_WORD_SLAM_FILE, DEFAULT_WORD_SLAM_PRESETS_DIR } from './word-slam.mjs';
+export { pickWordSlam, explainWordSlam, resolveWordSlamConfig, findKeyword, scoreToken, capWord } from './word-slam-picker.mjs';
 export { createChatSpotlight, loadChatSpotlightConfig, validateChatSpotlightConfig, moderateSpotlightMessage, capText, extractKeyword, classifyRarity, scoreCandidate, readSpotlightPrefs, writeSpotlightPrefs, readSpotlightControl, writeSpotlightControl, readSpotlightRecent, writeSpotlightRecent, SPOTLIGHT_PREFS_FILE, SPOTLIGHT_CTL_FILE, SPOTLIGHT_RECENT_FILE, SPOTLIGHT_MODES, STYLE_MODES, RARITY_TIERS, PLATFORMS, DEFAULT_SPOTLIGHT_FILE, LINKISH, hasPii } from './chat-spotlight.mjs';
 
 /** D495 review: a Mission page counts as drawing for this long after its last mission.json read (it reads every 1 s). */
@@ -173,6 +176,7 @@ export function createOverlayServer(opts) {
   let mission = null; // D495, set below once the bridge exists
   let liveFx = null;  // D493 + D504, set below once the bridge exists
   let chatSpotlight = null; // D507, set below once the bridge exists
+  let wordSlam = null; // D522, set below once the bridge exists
   if (opts.guards) {
     const config = typeof opts.guards === 'object' ? opts.guards : loadGuardConfig(opts.guards === true ? DEFAULT_GUARDS_FILE : opts.guards);
     // Measured flash rates (fx test): flashMeasurements is a file path, a parsed object, or false for none; by default
@@ -182,8 +186,11 @@ export function createOverlayServer(opts) {
     // D495 + D504: a preempted effect is told to its director so the page stops drawing it;
     // a dropped queued effect is forgotten so it never delivers later.
     guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements,
-      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); chatSpotlight?.onPreempt(p); },
-      onDecision: (row) => { if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); chatSpotlight?.dropped(row.effect); } } });
+      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); chatSpotlight?.onPreempt(p); wordSlam?.onPreempt(p); },
+      onDecision: (row) => {
+        if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); chatSpotlight?.dropped(row.effect); }
+        wordSlam?.onDecision(row); // D522: an admitted takeover, clutch, match wipe or replay pauses Word Slam
+      } });
   }
   // Flag `chat-effects` (D149, D204): chat-fired effects run only while it is on; it is read on every decision, so a
   // flip on the control page acts at once, also while live. No flags object: off.
@@ -357,6 +364,20 @@ export function createOverlayServer(opts) {
       });
     } catch (e) { chatSpotlight = null; opts.log?.(`chat-spotlight off: ${e?.message ?? e}`); }
   }
+  // D522 Chat Word Slam: needs the guards (its slots, regions and budget lane live there); without them it stays off.
+  if (opts.wordSlam !== false && guards) {
+    try {
+      wordSlam = createWordSlam({
+        ...(typeof opts.wordSlam === 'object' ? opts.wordSlam : {}),
+        guardsConfig: guards.config,
+        flagOn,
+        gate: baseGate,
+        publish: (f) => bridge.publishWordSlam(f),
+        now: opts.now,
+        log: opts.log,
+      });
+    } catch (e) { wordSlam = null; opts.log?.(`word-slam off: ${e?.message ?? e}`); }
+  }
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
@@ -384,6 +405,7 @@ export function createOverlayServer(opts) {
   let detachMascots = null;
   let detachSpotlight = null;
   let detachPops = null;
+  let detachWordSlam = null;
   return {
     bridge,
     counters,
@@ -438,6 +460,7 @@ export function createOverlayServer(opts) {
       liveFx?.onBrake(v.level); // D493: no hype meter frames at level 2
       mascots?.onBrake(v.level);
       chatSpotlight?.onBrake(v.level);
+      wordSlam?.onBrake(v.level);
       return v;
     },
     get staticPort() { return stat.port; },
@@ -469,6 +492,7 @@ export function createOverlayServer(opts) {
           } catch (err) { opts.log?.(`chat-spotlight: ${err?.message ?? err}`); }
         } });
       }
+      if (opts.bus && wordSlam) detachWordSlam = opts.bus.subscribe({ name: 'word-slam', kinds: ['chat.message'], handler: (e) => { try { wordSlam.onChat(e); } catch (err) { opts.log?.(`word-slam: ${err?.message ?? err}`); } } });
       if (opts.bus && rule) { detachRule = opts.bus.subscribe({ name: 'campop-rule', kinds: ['chat.'], handler: () => rule.onChat() }); rule.start(); }
       opts.bus?.start?.();
       return { staticPort: stat.port, feedPort: feed.port };
@@ -485,6 +509,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); detachPops?.(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); detachPops?.(); detachWordSlam?.(); wordSlam?.stop(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

@@ -1,0 +1,105 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Ujwalam Chat Word Slam (D522, docs/plan/2026-12-13-chat-word-slam.md).
+     One full-canvas transparent layer per canvas. The server (services/overlay-server/word-slam.mjs) picks and
+     moderates the word, claims a guards slot and sends the slot's rect for both canvases; this page only draws.
+     Query: canvas=h|v  sbHost=127.0.0.1  sbPort=<feed port>  sbPath=/  volume=0..0.3 (H only)  clock=manual (tests)
+     Safe DOM only (textContent, zero innerHTML), CSS brand tokens only, entrances < 600 ms, exits < 400 ms,
+     no flashes. V keeps the top 220 px, bottom 420 px and right 140 px of 1080x1920 free (clamped here as well). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Word Slam</title>
+<link rel="stylesheet" href="../../brand/tokens.css">
+<link rel="stylesheet" href="/_ujwalam/overlay-themes.css">
+<script src="/_ujwalam/theme-follow.js"></script>
+<link rel="stylesheet" href="../../kit/overlay-base.css">
+<style>
+  :root {
+    --ws-accent: var(--ember);
+    --ws-font-display: var(--font-display, sans-serif);
+    --ws-font-hud: var(--font-hud, sans-serif);
+  }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  .ws-root { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .ws-slot { position: absolute; display: flex; align-items: center; justify-content: center; }
+  .ws-box {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    max-width: 86%; max-height: 86%; padding: 0.12em 0.42em; box-sizing: border-box;
+    transform-origin: 50% 55%; will-change: transform, opacity;
+  }
+  .ws-word {
+    position: relative; z-index: 2; white-space: nowrap; line-height: 1;
+    font-family: var(--ws-font-display); font-weight: 800; letter-spacing: 0.02em;
+  }
+  .ws-spark { position: absolute; z-index: 1; width: 0.12em; height: 0.12em; border-radius: 50%; left: 50%; top: 50%; opacity: 0; }
+
+  /* 1 Vanguard Plate (legacy parity, pending): bone plate, brass hairline, ember slots, flame fringe */
+  .ws-vanguard-plate .ws-box {
+    background: linear-gradient(180deg, var(--plate-bone), var(--plate-bone-deep));
+    border: 0.05em solid var(--brass); border-radius: 0.08em;
+    box-shadow: 0 0.06em 0 var(--brass-deep), 0 0.18em 0.3em color-mix(in srgb, var(--ink-shadow) 60%, transparent);
+  }
+  .ws-vanguard-plate .ws-box::before, .ws-vanguard-plate .ws-box::after {
+    content: ""; position: absolute; top: 18%; bottom: 18%; width: 0.14em; background: var(--ws-accent); border-radius: 0.04em;
+  }
+  .ws-vanguard-plate .ws-box::before { left: 0.1em; }
+  .ws-vanguard-plate .ws-box::after { right: 0.1em; }
+  .ws-vanguard-plate .ws-word { color: var(--soot); text-shadow: 0 0.04em 0 var(--ws-accent); }
+
+  /* 2 Obsidian Glass Stamp */
+  .ws-obsidian-glass .ws-box {
+    background: color-mix(in srgb, var(--soot) 72%, transparent); backdrop-filter: blur(6px);
+    border: 0.03em solid var(--brass); border-radius: 0.14em;
+  }
+  .ws-obsidian-glass .ws-box::after { content: ""; position: absolute; right: 0.16em; top: 0.16em; width: 0.16em; height: 0.05em; background: var(--hud-cyan); }
+  .ws-obsidian-glass .ws-word { color: var(--ink); }
+
+  /* 3 Prism Ribbon */
+  .ws-prism-ribbon .ws-box {
+    background: linear-gradient(100deg, var(--ws-accent), var(--flare) 45%, var(--hud-cyan));
+    clip-path: polygon(4% 0, 100% 0, 96% 100%, 0 100%);
+  }
+  .ws-prism-ribbon .ws-word { color: var(--soot); }
+
+  /* 4 Carbon Bracket Lock */
+  .ws-carbon-bracket .ws-box {
+    background: repeating-linear-gradient(45deg, var(--soot) 0 0.06em, var(--ink-shadow) 0.06em 0.12em);
+    outline: 0.04em solid var(--steel); outline-offset: 0.08em;
+  }
+  .ws-carbon-bracket .ws-word { color: var(--ink); text-shadow: 0 0 0.12em var(--ws-accent); }
+
+  /* 5 Geiger LCD */
+  .ws-geiger-lcd .ws-box { background: var(--ink-shadow); border: 0.05em solid var(--steel); border-radius: 0.06em; }
+  .ws-geiger-lcd .ws-word { color: var(--olive); font-family: var(--ws-font-hud); letter-spacing: 0.12em; text-shadow: 0 0 0.1em var(--olive); }
+
+  /* 6 Steel Stamp Punch */
+  .ws-steel-stamp .ws-box { background: linear-gradient(180deg, var(--steel), var(--dust-deep)); border: 0.05em solid var(--ink-shadow); }
+  .ws-steel-stamp .ws-word { color: var(--ink); text-shadow: 0 -0.03em 0 var(--ink-shadow), 0 0.03em 0 var(--dust); }
+
+  /* 7 Hazard Tape */
+  .ws-hazard-tape .ws-box { background: repeating-linear-gradient(-45deg, var(--bus-yellow) 0 0.3em, var(--soot) 0.3em 0.6em); }
+  .ws-hazard-tape .ws-word { color: var(--soot); background: var(--bus-yellow); padding: 0 0.18em; }
+
+  /* 8 Neon Tube (steady glow, no flicker) */
+  .ws-neon-tube .ws-box { background: transparent; }
+  .ws-neon-tube .ws-word { color: var(--ink); text-shadow: 0 0 0.08em var(--ws-accent), 0 0 0.24em var(--ws-accent); -webkit-text-stroke: 0.02em var(--ws-accent); }
+
+  /* 9 Holo Glitch (one colour slip on entrance only) */
+  .ws-holo-glitch .ws-box { background: color-mix(in srgb, var(--hud-cyan) 14%, transparent); border-left: 0.06em solid var(--hud-cyan); }
+  .ws-holo-glitch .ws-word { color: var(--ink); text-shadow: -0.03em 0 var(--hud-cyan), 0.03em 0 var(--threat); }
+
+  /* 10 Comic Halftone POW */
+  .ws-comic-halftone .ws-box {
+    background: radial-gradient(circle, var(--ws-accent) 0.05em, transparent 0.06em) 0 0 / 0.22em 0.22em, var(--flare);
+    clip-path: polygon(0 12%, 12% 0, 30% 10%, 50% 0, 70% 10%, 88% 0, 100% 12%, 92% 50%, 100% 88%, 88% 100%, 70% 90%, 50% 100%, 30% 90%, 12% 100%, 0 88%, 8% 50%);
+    padding: 0.3em 0.7em;
+  }
+  .ws-comic-halftone .ws-word { color: var(--ink); -webkit-text-stroke: 0.05em var(--soot); paint-order: stroke fill; }
+</style>
+</head>
+<body>
+<div class="ws-root" id="ws-root"></div>
+<script src="wordslam.js"></script>
+</body>
+</html>
