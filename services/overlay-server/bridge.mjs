@@ -253,6 +253,12 @@ export function createOverlayBridge(opts = {}) {
     return true;
   }
 
+  /** D522 Chat Word Slam frames (word-slam.mjs): one server-picked, moderated word per pop; same scope as spotlight. */
+  function publishWordSlam(data) {
+    broadcastBus('wordslam', data, ['effects']);
+    return true;
+  }
+
   /** D494: a live gameplay event to both scopes (frame type 'game'). Returns the frame data, or null when refused. */
   function publishGame(ev) {
     const g = gameBusEvent(ev);
@@ -276,7 +282,7 @@ export function createOverlayBridge(opts = {}) {
     return bus.subscribe({ name, kinds: ['chat.', 'alert.', 'voice.'], handler: onEvent });
   }
 
-  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishSpotlight, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
+  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishSpotlight, publishWordSlam, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
 }
 
 /** The feed's own HTTP server: WebSocket upgrades only, on its own port. opts: { bridge, port, allowedOrigins: string[] }.

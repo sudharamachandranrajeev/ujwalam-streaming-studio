@@ -1,0 +1,41 @@
+{
+  "id": "word-slam-comic-halftone",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Comic Halftone POW",
+  "params": {
+    "style": "comic-halftone",
+    "weight": 1.2,
+    "entrances": [
+      "slam",
+      "stamp-spin"
+    ],
+    "particles": [
+      "sparks",
+      "none"
+    ],
+    "tiltMaxDeg": 3,
+    "jitterPct": 7
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "burst",
+    "intensity": "high",
+    "mood": "playful",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Comic burst with halftone dots behind a thick outlined word. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-vanguard-plate",
+    "word-slam-steel-stamp"
+  ]
+}

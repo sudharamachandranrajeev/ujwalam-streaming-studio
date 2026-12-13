@@ -1,0 +1,40 @@
+{
+  "id": "word-slam-holo-glitch",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Holo Glitch",
+  "params": {
+    "style": "holo-glitch",
+    "weight": 0.8,
+    "entrances": [
+      "glitch-in"
+    ],
+    "particles": [
+      "shards",
+      "none"
+    ],
+    "tiltMaxDeg": 2,
+    "jitterPct": 5
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "shake",
+    "intensity": "medium",
+    "mood": "electric",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Holographic word with a short colour-split slip on entrance, then steady. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-neon-tube",
+    "word-slam-obsidian-glass"
+  ]
+}

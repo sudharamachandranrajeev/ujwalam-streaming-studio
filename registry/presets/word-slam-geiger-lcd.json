@@ -1,0 +1,41 @@
+{
+  "id": "word-slam-geiger-lcd",
+  "version": "1.0.0",
+  "function": "text-slam",
+  "functionVersion": "^0.2.0",
+  "name": "Geiger LCD",
+  "params": {
+    "style": "geiger-lcd",
+    "weight": 1,
+    "entrances": [
+      "glitch-in",
+      "unfold"
+    ],
+    "particles": [
+      "dust",
+      "none"
+    ],
+    "tiltMaxDeg": 1,
+    "jitterPct": 4
+  },
+  "themeOverrides": {},
+  "family": "text-effects",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "legacyNote": "Segmented green LCD readout on a dark bezel; the word types in like a counter. New style (plan 2026-12-13); no legacy counterpart.",
+  "similar": [
+    "word-slam-hazard-tape",
+    "word-slam-carbon-bracket"
+  ]
+}

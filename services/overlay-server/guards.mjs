@@ -100,6 +100,16 @@ export function validateGuardConfig(c) {
   if (isObj(c.flash) && !num(c.flash.windowMs, 100, 10_000)) bad('flash.windowMs must be 100..10000');
   if (!isObj(c.budget) || !num(c.budget.maxPerMinute, 1, 10_000) || !num(c.budget.windowMs, 1000, 3_600_000)) bad('budget.maxPerMinute and windowMs are required numbers');
   if (!isObj(c.queue) || !num(c.queue.max, 0, 64) || !num(c.queue.ttlMs, 0, 60_000)) bad('queue.max and ttlMs are required numbers');
+  // D522 budget lanes (optional): an effect with lane: '<id>' counts against that lane's own plays-per-window instead of
+  // the shared budget, so a busy low-priority layer (Chat Word Slam) never uses up the budget of kill effects or alerts.
+  // Everything else (busy, cooldown, regions with priority and preemption, flash safety, brake) stays shared.
+  if (c.lanes !== undefined) {
+    if (!isObj(c.lanes)) bad('lanes must be an object');
+    else for (const [id, l] of Object.entries(c.lanes)) {
+      if (!TOKEN.test(id)) bad(`lane id ${id}`);
+      if (!isObj(l) || !num(l.maxPerMinute, 1, 10_000) || !num(l.windowMs, 1000, 3_600_000)) bad(`lane ${id}: maxPerMinute and windowMs are required numbers`);
+    }
+  }
   if (!isObj(c.regions)) bad('regions must be an object');
   else {
     for (const [id, r] of Object.entries(c.regions)) {
@@ -123,6 +133,7 @@ export function validateGuardConfig(c) {
       if (typeof e?.interruptible !== 'boolean') bad(`effect ${id}: interruptible must be boolean`);
       if (!Array.isArray(e?.flashes) || !e.flashes.every((n) => num(n, 0, 600_000))) bad(`effect ${id}: flashes must be offsets in ms`);
       if (e?.heavy !== undefined && typeof e.heavy !== 'boolean') bad(`effect ${id}: heavy must be boolean (D494 brake)`);
+      if (e?.lane !== undefined && !(isObj(c.lanes) && isObj(c.lanes[e.lane]))) bad(`effect ${id}: unknown lane ${e.lane}`);
     }
   }
   for (const [id, p] of Object.entries(c.pools ?? {})) {
@@ -383,6 +394,7 @@ export function createEffectGuards(opts) {
   const active = [];                    // admitted plays: { id, name, start, end, priority, interruptible, rects: { h, v } }
   const lastEnd = new Map();            // effect -> end of its last admitted play
   const budgetStamps = [];              // start times of admitted plays inside the budget window
+  const laneStamps = new Map();         // D522: lane id -> start times of its admitted plays inside the lane window
   const flashTimes = { h: [], v: [] };  // scheduled flash instants per canvas
   const measured = new Map();           // `${effect}:${canvas}` -> measured flashes per second (from fx test)
   const queue = [];                     // { effect, queuedAt, seq }
@@ -449,6 +461,10 @@ export function createEffectGuards(opts) {
   function prune(t) {
     for (let i = active.length - 1; i >= 0; i--) if (active[i].end < t) active.splice(i, 1);
     while (budgetStamps.length && t - budgetStamps[0] >= cfg.budget.windowMs) budgetStamps.shift();
+    for (const [id, st] of laneStamps) {
+      const w = cfg.lanes?.[id]?.windowMs ?? 0;
+      while (st.length && t - st[0] >= w) st.shift();
+    }
     for (const c of CANVASES) while (flashTimes[c].length && flashTimes[c][0] < t - cfg.flash.windowMs) flashTimes[c].shift();
     for (let i = elementPlays.length - 1; i >= 0; i--) if (elementPlays[i].end < t) elementPlays.splice(i, 1);
     while (elementStamps.length && t - elementStamps[0] >= elementBudget.windowMs) elementStamps.shift();
@@ -493,8 +509,10 @@ export function createEffectGuards(opts) {
       if (def.heavy === true) return { ok: false, reason: 'brake', mode: 'refuse' };
       if (active.filter((p) => t <= p.end).length >= brake.maxActive) return { ok: false, reason: 'brake', mode: 'refuse' };
     }
-    const maxBudget = brake.level >= 2 ? Math.max(1, Math.floor(cfg.budget.maxPerMinute * brake.budgetFactor)) : cfg.budget.maxPerMinute;
-    if (budgetStamps.length >= maxBudget) return { ok: false, reason: 'budget', mode: 'refuse' };
+    const lane = def.lane !== undefined ? cfg.lanes?.[def.lane] : null;
+    const laneMax = lane ? lane.maxPerMinute : cfg.budget.maxPerMinute;
+    const maxBudget = brake.level >= 2 ? Math.max(1, Math.floor(laneMax * brake.budgetFactor)) : laneMax;
+    if ((lane ? laneStamps.get(def.lane)?.length ?? 0 : budgetStamps.length) >= maxBudget) return { ok: false, reason: 'budget', mode: 'refuse' };
     const rects = regionRects(def.region);
     const running = active.filter((p) => t <= p.end && meets(rects, effect.canvases, p.rects, p.canvases));
     if (elementMeets(rects, effect.canvases, t)) return def.onOverlap === 'queue' && allowQueue ? { ok: false, reason: 'queued', mode: 'queue' } : { ok: false, reason: 'region-busy', mode: 'refuse' };
@@ -527,7 +545,7 @@ export function createEffectGuards(opts) {
     const play = { id: ++playId, name: effect.name, start: t, end: t + def.durationMs, priority: def.priority, interruptible: def.interruptible, rects: regionRects(def.region), canvases: effect.canvases };
     active.push(play);
     lastEnd.set(effect.name, play.end);
-    budgetStamps.push(t);
+    if (def.lane !== undefined && cfg.lanes?.[def.lane]) { if (!laneStamps.has(def.lane)) laneStamps.set(def.lane, []); laneStamps.get(def.lane).push(t); } else budgetStamps.push(t);
     for (const c of effect.canvases) for (const ft of ev.flashes) { flashTimes[c].push(ft); ftOwner.set(ft, play); }
     if (ftOwner.size > 512) for (const k of [...ftOwner.keys()].slice(0, 256)) ftOwner.delete(k);
   }
@@ -595,7 +613,7 @@ export function createEffectGuards(opts) {
     reportMeasuredFlashes,
     /** { '<effect>:<canvas>': flashesPerSecond } currently applied. */
     measuredFlashes: () => Object.fromEntries(measured),
-    stats: () => JSON.parse(JSON.stringify({ ...stats, active: active.length, queued_now: queue.length, budgetUsed: budgetStamps.length, brake: brake.level })),
+    stats: () => JSON.parse(JSON.stringify({ ...stats, active: active.length, queued_now: queue.length, budgetUsed: budgetStamps.length, laneUsed: Object.fromEntries([...laneStamps].map(([id, st]) => [id, st.length])), brake: brake.level })),
     /** D494: the stream brake ({ level 0..2, maxActive?, budgetFactor? }; validateBrake). Applies from the next gate()
      *  call; plays already running end as scheduled. Returns the brake now in force. */
     setBrake(b) { brake = validateBrake(b); return { ...brake }; },

@@ -2,7 +2,7 @@
   "id": "gg-burst",
   "version": "0.1.0",
   "function": "text-slam",
-  "functionVersion": "^0.1.0",
+  "functionVersion": "^0.2.0",
   "name": "GG Burst (GG, POW)",
   "params": {},
   "themeOverrides": {},
