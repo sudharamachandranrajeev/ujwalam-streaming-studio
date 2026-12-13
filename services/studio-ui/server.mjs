@@ -134,6 +134,8 @@ import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { createAutoTheme } from './auto-theme.mjs';
 import { createWordSlamRoutes } from './word-slam-routes.mjs';
+import { createLuckyDrawRoutes } from './lucky-draw-routes.mjs';
+import { createLivePlatformsWriter, platformsOf } from '../overlay-server/live-platforms.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
 
 // Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
@@ -832,6 +834,12 @@ export function createStudioServer(opts) {
   // Chat Word Slam (D522, 2026-12-13): H/V layers on the active scene (the switches are feature settings, page chat)
   const wordSlamRoutes = createWordSlamRoutes({ projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // CODM lucky draw (D526, 2026-12-13): H/V layers on the active scene (the switches are feature settings, page chat)
+  const luckyDrawRoutes = createLuckyDrawRoutes({ projectSync, loadProject,
+    ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // D526: which platforms stream now, for the overlay server (<dataDir>/live/live-platforms.json): the lucky draw pauses
+  // while a platform whose switch is off streams (Twitch and Kick get the same H picture as YouTube).
+  const livePlatformsWriter = createLivePlatformsWriter({ dataDir: opts.dataDir, now });
   const flagList = () => (flags ? flags.list() : []);
   // Reads outputs.status and brings the Instagram key state up to date (a start on its way is not judged as ended).
   // outputs: the status tick's shared outputs.status read (one per tick); without it a fresh one is read.
@@ -1372,6 +1380,9 @@ export function createStudioServer(opts) {
     if (hs && (hs.live === true || hs.recording === true)) {
       try { onAir = onAirSummary(await outputs()); } catch { onAir = null; }
     }
+    // D526: live -> the streaming platforms (an unreadable outputs answer writes nothing, so the file goes stale and the
+    // lucky draw pauses); not live -> none; host unreachable -> nothing written
+    if (hs) livePlatformsWriter.observe(hs.live === true ? (onAir ? platformsOf(onAir) : null) : []);
     const pick = (o, ks) => Object.fromEntries(ks.filter((k) => o && Object.hasOwn(o, k)).map((k) => [k, o[k]]));
     const snap = {
       at: now(),
@@ -2470,6 +2481,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await mascotRoutes.handle('GET', route, null, res)) return undefined; // Stream mascots
     if (req.method === 'GET' && await chatSpotlightRoutes.handle('GET', route, null, res)) return undefined; // D507 Chat Spotlight
     if (req.method === 'GET' && await wordSlamRoutes.handle('GET', route, null, res)) return undefined; // D522 Chat Word Slam
+    if (req.method === 'GET' && await luckyDrawRoutes.handle('GET', route, null, res)) return undefined; // D526 CODM lucky draw
     if (req.method === 'GET' && await voiceRoutes.handle('GET', route, null, res)) return undefined; // D458 character voice
     if (req.method === 'GET' && await musicRoutes.handle('GET', route, null, res)) return undefined; // MU2 scene music
     if (req.method !== 'POST') return text(res, 405, 'method-not-allowed');
@@ -2501,6 +2513,7 @@ export function createStudioServer(opts) {
     if (await mascotRoutes.handle('POST', route, body, res)) return undefined; // Stream mascots
     if (await chatSpotlightRoutes.handle('POST', route, body, res)) return undefined; // D507 Chat Spotlight
     if (await wordSlamRoutes.handle('POST', route, body, res)) return undefined; // D522 Chat Word Slam
+    if (await luckyDrawRoutes.handle('POST', route, body, res)) return undefined; // D526 CODM lucky draw
     if (await voiceRoutes.handle('POST', route, body, res)) return undefined;
     if (await musicRoutes.handle('POST', route, body, res)) return undefined;
     if (await deviceRoutes.handle('POST', route, body, res)) return undefined;

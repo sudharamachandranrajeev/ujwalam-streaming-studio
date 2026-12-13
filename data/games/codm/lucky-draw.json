@@ -1,0 +1,23 @@
+{
+  "$comment": "CODM lucky draw pack (D526): the supply-drop items, their rarity weights and point values, and the kills over/under line used when the session has no finished match yet (after that the line follows the median of the last matches). Points are free stream points with no value; items are names on an overlay card only, never real in-game items. Agent defaults, to confirm on real streams.",
+  "game": "codm",
+  "version": "0.1.0",
+  "status": "unverified",
+  "source": "agent default 2026-12-13 (D526); no footage behind these numbers",
+  "killsLine": { "default": 9.5, "min": 0.5, "max": 60.5 },
+  "rarities": [
+    { "id": "common", "label": "COMMON", "weight": 60, "token": "--steel" },
+    { "id": "rare", "label": "RARE", "weight": 28, "token": "--hud-cyan" },
+    { "id": "epic", "label": "EPIC", "weight": 10, "token": "--ember" },
+    { "id": "legendary", "label": "LEGENDARY", "weight": 2, "token": "--bus-yellow" }
+  ],
+  "items": [
+    { "id": "ammo-pouch", "rarity": "common", "name": "Ammo pouch", "points": 30 },
+    { "id": "field-ration", "rarity": "common", "name": "Field ration", "points": 40 },
+    { "id": "med-kit", "rarity": "rare", "name": "Med kit", "points": 120 },
+    { "id": "recon-drone", "rarity": "rare", "name": "Recon drone", "points": 130 },
+    { "id": "gold-dog-tag", "rarity": "epic", "name": "Gold dog tag", "points": 250, "shoutout": true },
+    { "id": "squad-banner", "rarity": "epic", "name": "Squad banner", "points": 270, "shoutout": true },
+    { "id": "legend-crate", "rarity": "legendary", "name": "Legend crate", "points": 600, "shoutout": true }
+  ]
+}

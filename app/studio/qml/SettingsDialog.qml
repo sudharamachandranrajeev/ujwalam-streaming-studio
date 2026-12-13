@@ -171,6 +171,7 @@ Dialog {
             chatPg.loadSpoken(); // D450: Spoken chat is not behind the integrations flag
             chatPg.loadSpotlight(); // D507: Chat Spotlight live prefs and layer presence
             chatPg.loadWordSlam(); // D522: Chat Word Slam layer presence
+            chatPg.loadLuckyDraw(); // D526: CODM lucky draw layer presence
             camPg.loadCamPop(); // D487: Camera pops (own page since D491)
             showPg.load(); // D511: automatic scenes
             scenesPg.load(); // MV1 (D515): Move layers between scenes

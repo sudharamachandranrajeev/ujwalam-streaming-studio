@@ -259,6 +259,13 @@ export function createOverlayBridge(opts = {}) {
     return true;
   }
 
+  /** D526 CODM lucky draw frames (lucky-draw.mjs): server-built cards (counts, items, a moderated name at most), never
+   *  chat text; same scope as spotlight. */
+  function publishLuckyDraw(data) {
+    broadcastBus('luckydraw', data, ['effects']);
+    return true;
+  }
+
   /** D494: a live gameplay event to both scopes (frame type 'game'). Returns the frame data, or null when refused. */
   function publishGame(ev) {
     const g = gameBusEvent(ev);
@@ -282,7 +289,7 @@ export function createOverlayBridge(opts = {}) {
     return bus.subscribe({ name, kinds: ['chat.', 'alert.', 'voice.'], handler: onEvent });
   }
 
-  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishSpotlight, publishWordSlam, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
+  return { addClient, onEvent, publishEffect, deliverEffect, publishLiveFx, publishSpotlight, publishWordSlam, publishLuckyDraw, publishGame, publishBrake, attach, stats: () => ({ ...stats, clients: clients.size }), closeAll() { for (const c of clients) c.conn.close(1001); } };
 }
 
 /** The feed's own HTTP server: WebSocket upgrades only, on its own port. opts: { bridge, port, allowedOrigins: string[] }.
