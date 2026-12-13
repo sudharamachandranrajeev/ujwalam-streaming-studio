@@ -53,3 +53,13 @@ NOT RUN: the studio QML probe tests (no Qt build in this worktree), full CI, hos
 - TP3: element presets per theme, final trim points and stinger `pointMs` per clip, black-background stingers.
 - Pack stingers, ambient loops and sounds that change with the theme.
 - In-app check of the STREAM THEME card and the Just chatting button once a studio build runs.
+
+## Follow-up (2026-12-13, after the merge with Chat Word Slam)
+
+| Change | Proof |
+|---|---|
+| TP3 element presets: one Solar Obsidian and one Geiger Bunker look for each of 11 element kinds (22 presets; image badge and sticker carry the user's own images and are left out). Colours stay the live theme's tokens; the pack sets shape, edge, glow and motion. | `validate-registry` PASS; elements.test.mjs 53/53 (the CTA count now names the theme presets); every other elements test file passes; `node tools/element-flash-test.mjs --only "(solar-obsidian\|geiger-bunker)$"`: 44 runs (H and V), worst 0 flashes/s |
+| Status snapshot `theme` no longer reads a flag (it turned the user's own settings save into an extra data-reload task). | studio-tasks.test.mjs 12/12 (failed in the full CI before) |
+| scene-pack-rotation test counts the Gameplay minimal template among the rotation templates. | scene-pack-rotation.test.mjs 8/8 |
+| In-app check of the STREAM THEME card (built studio, headless probe): card, three switches ON, picker loaded, Keep this theme, Shuffle now, plain words; no Just chatting button off air. | studio-qml-stream-theme.test.mjs 1/1 |
+| The Word Slam page follows the live theme; the package ships its settings file. | overlay-themes 8/8, package-alpha 23/23 |

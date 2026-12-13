@@ -1,0 +1,52 @@
+{
+  "id": "element-timer-solar-obsidian",
+  "version": "0.1.0",
+  "function": "element-timer",
+  "functionVersion": "^0.1.0",
+  "name": "Countdown: Solar Obsidian",
+  "params": {
+    "mode": "countdown",
+    "label": "Starting in",
+    "target": "20:00",
+    "endText": "Starting now",
+    "style": {
+      "sizePx": 96,
+      "weight": 700,
+      "glowPx": 10,
+      "enter": "slide",
+      "colourMode": "theme",
+      "font": "display",
+      "upper": true,
+      "outlinePx": 1,
+      "shadowX": 0,
+      "shadowY": 4,
+      "shadowBlurPx": 14,
+      "shape": "box",
+      "background": "glass",
+      "radiusPx": 6,
+      "enterMs": 380,
+      "exit": "fade",
+      "exitMs": 260,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-timer-countdown-big",
+    "element-timer-geiger-bunker"
+  ]
+}

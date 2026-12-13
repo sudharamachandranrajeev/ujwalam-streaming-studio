@@ -1,0 +1,54 @@
+{
+  "id": "element-event-list-geiger-bunker",
+  "version": "0.1.0",
+  "function": "element-event-list",
+  "functionVersion": "^0.1.0",
+  "name": "Event list: Geiger Bunker",
+  "params": {
+    "count": 3,
+    "showPlatform": true,
+    "style": {
+      "sizePx": 18,
+      "weight": 900,
+      "shape": "tag",
+      "background": "solid",
+      "padX": 10,
+      "padY": 3,
+      "gapPx": 4,
+      "layout": "column",
+      "colourMode": "theme",
+      "font": "display",
+      "upper": true,
+      "outlinePx": 3,
+      "glowPx": 4,
+      "shadowX": 3,
+      "shadowY": 3,
+      "shadowBlurPx": 0,
+      "radiusPx": 0,
+      "enter": "wipe",
+      "enterMs": 320,
+      "exit": "slide",
+      "exitMs": 240,
+      "loop": "none"
+    }
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "medium",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-events-compact",
+    "element-event-list-solar-obsidian"
+  ]
+}

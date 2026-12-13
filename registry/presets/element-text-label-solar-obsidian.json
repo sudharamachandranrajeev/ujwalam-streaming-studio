@@ -1,0 +1,52 @@
+{
+  "id": "element-text-label-solar-obsidian",
+  "version": "0.1.0",
+  "function": "element-text-label",
+  "functionVersion": "^0.1.0",
+  "name": "Label: Solar Obsidian",
+  "params": {
+    "style": {
+      "colourMode": "theme",
+      "weight": 700,
+      "sizePx": 28,
+      "shape": "box",
+      "background": "glass",
+      "radiusPx": 6,
+      "padX": 18,
+      "padY": 8,
+      "enter": "slide",
+      "loop": "none",
+      "loopMs": 4000,
+      "font": "display",
+      "upper": true,
+      "outlinePx": 1,
+      "glowPx": 10,
+      "shadowX": 0,
+      "shadowY": 4,
+      "shadowBlurPx": 14,
+      "enterMs": 380,
+      "exit": "fade",
+      "exitMs": 260
+    },
+    "text": "Type !confetti in chat"
+  },
+  "themeOverrides": {},
+  "family": "elements",
+  "tags": {
+    "motion": "slide",
+    "intensity": "low",
+    "mood": "calm",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "element-label-bubble",
+    "element-text-label-geiger-bunker"
+  ]
+}

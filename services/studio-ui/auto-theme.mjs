@@ -204,9 +204,11 @@ export function createAutoTheme(opts) {
   }
 
   /** For the status snapshot (ids only, no file reads beyond the cached state). */
+  // For the status snapshot: no flag read here (a flag read on every snapshot re-checks settings.json and turned the
+  // user's own settings save into an extra data-reload task, studio-tasks test).
   function brief() {
     const st = state.state();
-    return { on: flagOn(AUTO_THEME_FLAG), current: st.theme, locked: st.locked };
+    return { current: st.theme, locked: st.locked };
   }
 
   return { sync, view, brief, handle, state };

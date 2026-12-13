@@ -574,7 +574,9 @@ test('project layer ops: live re-checked right before the save; the note names t
 
 test('E2 presets: CTA pill 4, confetti sticker 3 pointing at !confetti, support sticker 3, image badge 3', () => {
   const by = (fn) => [...cat.presets.values()].filter((p) => p.function === fn);
-  assert.equal(by('element-cta-pill').length, 4);
+  // D523 TP3: the theme packs add one CTA pill each (Solar Obsidian, Geiger Bunker); the E2 four stay
+  assert.equal(by('element-cta-pill').filter((p) => !/-(solar-obsidian|geiger-bunker)$/.test(p.id)).length, 4);
+  assert.equal(by('element-cta-pill').length, 6);
   const st = by('element-sticker');
   assert.equal(st.filter((p) => p.params.text.includes('{command}') && p.params.command === '!confetti').length, 3);
   assert.equal(st.filter((p) => /Subscribe and support/.test(p.params.text)).length, 3);
