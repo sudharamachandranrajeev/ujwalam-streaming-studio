@@ -24,6 +24,7 @@ ComboBox {
     readonly property string text: displayText
     contentItem: Text {
         text: cb.displayText
+        textFormat: Text.PlainText // names from files or the user (scenes, themes) never render as rich text
         font: cb.font
         color: cb.enabled ? Theme.c.text : Theme.c.disabled
         verticalAlignment: Text.AlignVCenter
@@ -51,6 +52,7 @@ ComboBox {
         highlighted: cb.highlightedIndex === index
         contentItem: Text {
             text: modelData.text
+            textFormat: Text.PlainText
             font: cb.font
             color: Theme.c.text
             elide: Text.ElideRight

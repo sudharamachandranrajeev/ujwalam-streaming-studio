@@ -96,7 +96,7 @@ describe('QML studio: Elements box (headless probe)', { skip }, () => {
     const r = await probe({ actions: ['elements-type:element-cta-pill', 'elements-style:element-cta-dark-glass', 'elements-add:both', 'elements-preview:V'] });
     assert.equal(r.ep.shown, true);
     assert.equal(r.ep.types.length, 13, JSON.stringify(r.ep.types));
-    assert.equal(r.ep.previews, 4, 'four CTA styles, each with its own preview');
+    assert.equal(r.ep.previews, 6, 'six CTA styles (four plus the two theme-pack looks, D523), each with its own preview');
     assert.deepEqual(done(r.p), [true, true, true, true]);
     assert.equal(r.inst.elements.length, 1);
     assert.equal(r.inst.elements[0].preset, 'element-cta-dark-glass');

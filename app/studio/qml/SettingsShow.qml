@@ -236,6 +236,7 @@ Column {
         }
         Quiet {
             objectName: "streamThemeState"
+            textFormat: Text.PlainText
             text: !show.theme ? "" : (show.theme.current ? "Now: " + ((show.theme.themes || []).find(t => t.id === show.theme.current) || { name: show.theme.current }).name + (show.theme.source === "auto" ? ", picked automatically." : ", your pick.") : "Now: each overlay's own look.")
         }
         Quiet { objectName: "streamThemeInfo"; visible: text !== ""; text: show.themeInfo }

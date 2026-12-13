@@ -41,7 +41,7 @@ target `^0.2.0` (nothing to migrate: their params are empty).
 | `node --test --test-concurrency=1 tests/chat-spotlight-routes.test.mjs` | pass 5, fail 0 |
 | `node --test --test-concurrency=1 tests/overlay-server.test.mjs` | pass 22, fail 0, skipped 1 |
 | `node --test --test-concurrency=1 tests/registry.test.mjs` | pass 12, fail 2: pre-existing in a worktree (`legacy/` is gitignored, so every `legacySource` "does not exist on disk"); the same 2 fail on the unchanged base |
-| `node tools/registry-validate.mjs registry C:/AI/Claude/Ujwalam` (legacy root = the main checkout, read only) | `OK: registry valid` |
+| `node tools/registry-validate.mjs registry <main checkout>` (legacy root = the main checkout, read only) | `OK: registry valid` |
 | `node tools/lint.mjs` | `lint: 0 finding(s), 45 allow marker(s)` |
 | `node tools/git-hooks/private-scan.mjs scan-files --profile <main checkout profile> <33 changed files>` | 33 items scanned, no hits |
 
