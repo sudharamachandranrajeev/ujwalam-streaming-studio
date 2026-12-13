@@ -497,6 +497,29 @@
     guard(Api.host(method).then(showResult));
   }
 
+  // ---- D523 stream theme: the pick, Keep this theme and Shuffle now apply on the click (ui/api/theme) ----
+  var KIND = { pack: 'theme pack', brand: 'brand', colour: 'colours' };
+  function renderTheme(t) {
+    if (!t || !Array.isArray(t.themes)) return;
+    var sel = $('theme-pick');
+    clear(sel);
+    var none = document.createElement('option');
+    none.value = ''; none.textContent = 'Each overlay\'s own look';
+    sel.appendChild(none);
+    t.themes.forEach(function (x) {
+      var o = document.createElement('option');
+      o.value = String(x.id);
+      o.textContent = String(x.name) + ' (' + (KIND[x.kind] || String(x.kind)) + (x.dark ? '' : ', light') + (x.suited ? ', suits your game' : '') + ')';
+      sel.appendChild(o);
+    });
+    sel.value = t.current || '';
+    $('theme-lock').checked = t.locked === true;
+    var cur = t.themes.filter(function (x) { return x.id === t.current; })[0];
+    setText($('theme-note'), (cur ? 'Now: ' + cur.name + (t.source === 'auto' ? ', picked automatically.' : ', your pick.') : 'Now: each overlay\'s own look.') + (t.on ? ' Automatic changes are on.' : ''));
+  }
+  function loadTheme() { return Api.theme().then(renderTheme).catch(function (e) { setText($('theme-note'), 'Stream theme: ' + (e.message || 'error')); }); }
+  function themeDone(r) { if (r && r.theme) renderTheme(r.theme); }
+
   // ---- Import Meld session: import (new project file) -> plan (dry run) -> Load click -> project.load ----
   var importState = { plan: null };
   function listCounts(obj) {
@@ -572,6 +595,7 @@
     var popsOn = (list || []).some(function (f) { return f.id === 'element-pops' && f.on; }); // D521
     $('mode-title').hidden = !popsOn;
     if (popsOn) loadModes();
+    loadTheme(); // D523 (the automatic switch is a flag: the note follows it)
     var csOn = (list || []).some(function (f) { return f.id === 'chat-spotlight' && f.on; }); // D507
     $('chat-spotlight').hidden = !csOn;
     if (csOn) loadChatSpotlight(); else clear($('cs-recent'));
@@ -1000,6 +1024,9 @@
       b.addEventListener('click', function () { fireMission(b.getAttribute('data-effect')); });
     });
     $('btn-mode-title').addEventListener('click', fireModeTitle); // D521
+    $('theme-pick').addEventListener('change', function () { guard(Api.themeSet($('theme-pick').value || null).then(themeDone)); }); // D523
+    $('theme-lock').addEventListener('change', function () { guard(Api.themeLock($('theme-lock').checked).then(themeDone)); });
+    $('btn-theme-shuffle').addEventListener('click', function () { guard(Api.themeShuffle().then(themeDone)); });
     Array.prototype.forEach.call($('cs-modes').querySelectorAll('button[data-cs-mode]'), function (b) {
       b.addEventListener('click', function () { setSpotlightMode(b.getAttribute('data-cs-mode')); });
     });
@@ -1037,6 +1064,7 @@
     setInterval(function () { if (!$('bots').hidden) loadBots(); }, 15000); // each check lists processes: slow on purpose
     setInterval(function () { if (!$('instagram').hidden) loadInstagram(); }, 15000); // reads Credential Manager: slow on purpose
     setInterval(function () { if (!$('chat-spotlight').hidden) loadChatSpotlight(); }, 3000);
+    setInterval(function () { if (document.activeElement !== $('theme-pick')) loadTheme(); }, 15000); // D523: automatic changes show up
     setInterval(pollMeters, 250); // the live-marker audio producer samples mixer.list at the same rate
     Api.session()
       .then(function () { return Promise.all([loadScenes(), loadMixer(), loadFlags(), Api.status().then(applyStatus), Api.edits().then(renderEdits)]); })

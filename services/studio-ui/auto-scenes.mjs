@@ -41,6 +41,10 @@
 //   POST /ui/api/auto-scenes/pause    {}   Pause automatic scenes (until Resume, or the stream ends)
 //   POST /ui/api/auto-scenes/resume   {}   Resume (also ends the pause after a scene click)
 //   POST /ui/api/auto-scenes/settings { pauseMinutes }   minutes a scene click pauses switching
+//   POST /ui/api/auto-scenes/just-chatting {}   theme packs TP2/TP4 (D523): put the Just Chatting scene on air, only
+//        while live in the lobby state (the user's decision: Just Chatting is manual and only from the Lobby). It is the
+//        user's click: it goes through the click path and pauses automatic scenes like any scene click. The scene: the
+//        first made from the just-chatting template (origin sc-just-chatting-), else the first named "Just chatting".
 //   POST /ui/api/auto-scenes/rotation { minSec?, maxSec?, scenes?, timers?, actions?, motion? }   D519 gameplay rotation:
 //        the random range (all projects), and per project the ticked scenes, the fixed timers [{ scene, everySec,
 //        forSec }], the action rules { <kill-streak|death|win>: { on?, scene?: id | null (the tag's scene), holdSec? } }
@@ -58,7 +62,17 @@ import { readBrakeState } from './stream-brake.mjs';
 export const AUTO_SCENES_FILE = 'auto-scenes.json';
 export const AUTO_SCENES_FLAG = 'auto-scenes';
 export const MOVE_FLAGS = Object.freeze({ starting: 'auto-scenes-starting', match: 'auto-scenes-match', brb: 'auto-scenes-brb', ending: 'auto-scenes-ending', rotation: 'auto-scenes-rotation' });
-export const AUTO_SCENES_ROUTES = Object.freeze(['/ui/api/auto-scenes', '/ui/api/auto-scenes/role', '/ui/api/auto-scenes/pause', '/ui/api/auto-scenes/resume', '/ui/api/auto-scenes/settings', '/ui/api/auto-scenes/rotation']);
+export const AUTO_SCENES_ROUTES = Object.freeze(['/ui/api/auto-scenes', '/ui/api/auto-scenes/role', '/ui/api/auto-scenes/pause', '/ui/api/auto-scenes/resume', '/ui/api/auto-scenes/settings', '/ui/api/auto-scenes/rotation', '/ui/api/auto-scenes/just-chatting']);
+const JUST_CHATTING_RE = /^sc-just-chatting-[0-9a-f]{6,64}$/;
+/** D523: after this long in the lobby the on-air bar suggests Just Chatting once (agent default, plan 2026-12-13). */
+export const JUST_CHATTING_SUGGEST_MS = 5 * 60_000;
+/** The Just Chatting scene of a project: from its template first, else by name; null when there is none. */
+export function justChattingScene(scenes) {
+  const list = (Array.isArray(scenes) ? scenes : []).filter((x) => typeof x?.id === 'string');
+  const tpl = list.find((x) => (x.origin?.importer === 'scene-package' && typeof x.origin.id === 'string' && JUST_CHATTING_RE.test(x.origin.id)) || JUST_CHATTING_RE.test(x.id));
+  if (tpl) return tpl.id;
+  return list.find((x) => String(x.name ?? '').toLowerCase().replace(/\((h|v)\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim() === 'just chatting')?.id ?? null;
+}
 const SCENE_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const EVENT_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -369,8 +383,12 @@ export function createAutoScenes(opts) {
   function view() {
     if (!machine) return null;
     const v = machine.view();
-    return { state: v.state, paused: v.paused, userPaused: v.userPaused, pausedUntilMs: v.pausedUntilMs, onAirRole: v.onAirRole, endingStopsAtMs: endAtMs };
+    const justChatting = justChattingScene(project()?.scenes);
+    return { state: v.state, paused: v.paused, userPaused: v.userPaused, pausedUntilMs: v.pausedUntilMs, onAirRole: v.onAirRole, endingStopsAtMs: endAtMs,
+      justChatting, suggestJustChatting: justChatting !== null && v.state === 'lobby' && now() - v.sinceMs >= JUST_CHATTING_SUGGEST_MS };
   }
+  /** What is on screen now that automatic changes must not cut into (theme packs TP4 reads it). */
+  const moment = () => ({ cameraPop: lastHs?.campop?.up === true, sitrep: sitrepUp });
 
   async function handle(method, route, body, res) {
     if (!AUTO_SCENES_ROUTES.includes(route)) return false;
@@ -406,6 +424,16 @@ export function createAutoScenes(opts) {
       return true;
     }
     if (route === '/ui/api/auto-scenes/rotation') return rotationRoute(body, res);
+    if (route === '/ui/api/auto-scenes/just-chatting') {
+      if (!isPlain(body) || Object.keys(body).length) { json(res, 400, { error: 'bad-params' }); return true; }
+      if (lastHs?.live !== true || machine.view().state !== 'lobby') { json(res, 409, { error: 'not-in-lobby', text: 'Just Chatting can be switched to from the Lobby while live.' }); return true; }
+      const id = justChattingScene(project()?.scenes);
+      if (!id) { json(res, 404, { error: 'no-scene', text: 'Add the Just Chatting scene first (Scene builder > Scene templates).' }); return true; }
+      try { await opts.activate({ scene: id }); } catch (e) { json(res, 502, { error: 'not-switched', detail: String(e?.code ?? e?.message ?? 'error').slice(0, 80) }); return true; }
+      manual(id);
+      json(res, 200, { ok: true, scene: id, view: view() });
+      return true;
+    }
     if (route === '/ui/api/auto-scenes/role') {
       const doc = project();
       if (typeof doc?.id !== 'string') { json(res, 409, { error: 'no-project' }); return true; }
@@ -518,5 +546,5 @@ export function createAutoScenes(opts) {
     try { await run?.(); } catch { /* the quit flow stops the streams too */ }
   }
 
-  return { sync, manual, hook, endRequested, view, handle, close, machine: () => machine, rows };
+  return { sync, manual, hook, endRequested, view, moment, handle, close, machine: () => machine, rows };
 }

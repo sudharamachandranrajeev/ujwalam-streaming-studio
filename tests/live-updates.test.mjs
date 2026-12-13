@@ -329,7 +329,7 @@ test('page: each part\'s version and the waiting items; Apply now is one click w
   const applied = []; const asked = [];
   let statusCb = null;
   const Api = {
-    session: async () => ({}), status: async () => ({ host: {} }), edits: async () => ({ edits: [] }), flags: async () => ({ flags: [] }),
+    session: async () => ({}), status: async () => ({ host: {} }), edits: async () => ({ edits: [] }), flags: async () => ({ flags: [] }), theme: async () => ({ themes: [] }),
     structure: async () => ({ available: false }), events: (onStatus) => { statusCb = onStatus; }, cancel: async () => {},
     host: async () => ({ result: {} }),
     updateApply: async (id) => { applied.push(id); return { result: 'swapped', updates: { accepting: true, parts: [], waiting: [], recent: [{ text: 'Event core updated to 0.1.0-alpha.99.' }] } }; },

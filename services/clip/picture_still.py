@@ -71,6 +71,28 @@ def mad(a, b):
     return float(np.abs(a - b).mean())
 
 
+ACCENT_GRID_W, ACCENT_GRID_H = 64, 36  # about 2300 evenly spaced pixels per grab
+ACCENT_MIN_CHROMA = 48  # agent default 2026-12-13 (theme packs TP4): below this the picture counts as grey (no accent)
+
+
+def accent(img):
+    """BGR uint8 [h, w, 3] -> "#rrggbb", the game picture's main colour for the automatic stream theme (theme packs TP4,
+    services/studio-ui/auto-theme.mjs): the mean of the most colourful tenth of a thinned sample (max - min channel),
+    or None for a grey or tiny picture. A strided view, no copy of the frame; numbers only, the picture is never kept."""
+    import numpy as np
+    h, w = img.shape[:2]
+    px = img[:: max(1, h // ACCENT_GRID_H), :: max(1, w // ACCENT_GRID_W), :3].reshape(-1, 3).astype(np.int16)
+    if px.shape[0] < 16:
+        return None
+    chroma = px.max(axis=1) - px.min(axis=1)
+    k = max(1, px.shape[0] // 10)
+    top = np.argpartition(chroma, -k)[-k:]
+    if float(chroma[top].mean()) < ACCENT_MIN_CHROMA:
+        return None
+    b, g, r = (int(round(float(v))) for v in px[top].mean(axis=0))
+    return "#%02x%02x%02x" % (r, g, b)
+
+
 def load_config(path=None):
     """data/live/picture-still.json -> dict with the checked numbers; raises ValueError on a bad file."""
     with open(path or CONFIG_FILE, encoding="utf-8") as f:
@@ -120,8 +142,9 @@ class StillMeter:
         return {"mad": round(d, 3), "moving": moving, "stillSec": 0.0 if still is None else still}
 
 
-def write_state(data_dir, state, now_ms, layer=None):
-    """<data>/live/picture-still.state.json {v, atMs, stillMs, mad, moving, layer?}: numbers only (no picture). The UI server
+def write_state(data_dir, state, now_ms, layer=None, accent_hex=None):
+    """<data>/live/picture-still.state.json {v, atMs, stillMs, mad, moving, layer?, accent?}: numbers only (no picture; accent
+    is the picture's main colour as "#rrggbb", theme packs TP4). The UI server
     reads it on its status tick and treats a file older than its own limit as "no measure". Atomic replace; a failed
     write returns False (the next sample tries again)."""
     if not data_dir:
@@ -131,6 +154,8 @@ def write_state(data_dir, state, now_ms, layer=None):
            "mad": state.get("mad"), "moving": state.get("moving")}
     if isinstance(layer, str) and layer:
         row["layer"] = layer[:64]
+    if isinstance(accent_hex, str) and len(accent_hex) == 7 and accent_hex[0] == "#" and all(c in "0123456789abcdef" for c in accent_hex[1:]):
+        row["accent"] = accent_hex
     path = os.path.join(data_dir, STATE_FILE)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -59,6 +59,8 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   'auto-scenes', 'auto-scenes-starting', 'auto-scenes-match', 'auto-scenes-brb', 'auto-scenes-ending',
   // Gameplay rotation (Settings > Show, D519)
   'auto-scenes-rotation',
+  // Stream theme (Settings > Show, D523 theme packs)
+  'theme-auto', 'theme-pack-solar-obsidian', 'theme-pack-geiger-bunker',
   // BRB highlights page (Settings > Show, D511 BRB rework)
   'brb-highlights',
   // Move layers between scenes (Settings > Scenes, D515)

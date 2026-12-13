@@ -46,6 +46,14 @@ QtObject {
             say(paused ? "Automatic scenes resumed." : "Automatic scenes paused until you resume them or the stream ends.");
         });
     }
+    // D523: Just Chatting, a manual scene the on-air bar offers only while live in the lobby (one click, pauses auto scenes)
+    function justChatting() {
+        Api.post("ui/api/auto-scenes/just-chatting", {}, (ok, b, err) => {
+            if (!ok) return say("Just Chatting not switched: " + err);
+            if (b && b.view) autoScenes = b.view;
+            say("Just Chatting is on air. Automatic scenes wait after your click.");
+        });
+    }
     property var tasks: []
     property real statusAt: 0        // the status snapshot's own clock ("at"): task times and toasts use it
     property var alerts: []          // status "alerts" (flag live-test-kit): the alert strip
@@ -964,6 +972,10 @@ QtObject {
             const nextOnAir = h.onAir || {};
             if (JSON.stringify(nextOnAir) !== JSON.stringify(onAir)) onAir = nextOnAir;
             const nextAuto = s.autoScenes || null; // D511: automatic scenes state and pause (top bar button)
+            // D523: five minutes in the lobby with a Just Chatting scene: one note, the on-air bar button lights up
+            if (nextAuto && nextAuto.suggestJustChatting && !(autoScenes && autoScenes.suggestJustChatting)
+                && (!activeSceneObj || activeSceneObj.id !== nextAuto.justChatting))
+                say("Five minutes in the lobby: Just chatting is one click away on the top bar.");
             if (JSON.stringify(nextAuto) !== JSON.stringify(autoScenes)) autoScenes = nextAuto;
             statusAt =typeof s.at === "number" ? s.at : Date.now();
             const nextAlerts = Array.isArray(s.alerts) ? s.alerts : [];

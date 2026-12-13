@@ -26,6 +26,7 @@ import { createElementScheduler } from '../elements/scheduler.mjs';
 import { createElementEvents } from '../elements/events.mjs';
 import { createOverlayLooks } from '../looks/overlays.mjs';
 import { createMissionLooks } from '../looks/mission.mjs';
+import { createThemeState, liveThemes, loadAutoThemeConfig } from './overlay-themes.mjs';
 
 export { createFeedServer, createOverlayBridge, chatEnvelope, alertBusEvent, voiceBusEvent, gameBusEvent, maskChatText, MODES } from './bridge.mjs';
 export { createStaticServer, OVERLAY_CSP } from './static.mjs';
@@ -366,7 +367,13 @@ export function createOverlayServer(opts) {
   // D517 L3: the user's chat and overlay looks (Settings > Chat effect looks, Overlay and alert looks)
   const overlayLooks = opts.overlayLooks === false ? null : (opts.overlayLooks ?? (typeof opts.dataDir === 'string' && opts.dataDir ? createOverlayLooks({ dataDir: opts.dataDir, imagesDir: opts.elements?.imagesDir }) : null));
   overlayLooks?.warm?.();
-  const stat = createStaticServer({ root: opts.root, looksJson: overlayLooks ? (page) => overlayLooks.pageLooks(page) : null, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now, overlayLooks), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, elementPopsJson: (cv) => (elementPops ? elementPops.json(cv) : { on: false, plays: [] }), elementPopFile: (token) => elementPops?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
+  // TP4: the live overlay theme. The studio UI server writes it (<dataDir>/live/overlay-theme.json); this server only
+  // reads it for /_ujwalam/theme.json. The CSS holds the packs and the studio colour themes (brand themes are in tokens.css).
+  let themeCfg = null;
+  try { themeCfg = loadAutoThemeConfig(); } catch (e) { opts.log?.(`theme list: brand themes off (${e?.message ?? e})`); }
+  const themeList = () => liveThemes({ packDir: opts.overlayThemesDir, cfg: themeCfg });
+  const theme = createThemeState({ dataDir: opts.dataDir, list: () => themeList().list });
+  const stat = createStaticServer({ root: opts.root, themeJson: () => theme.json(), overlayThemesCss: () => themeList().css, looksJson: overlayLooks ? (page) => overlayLooks.pageLooks(page) : null, port: opts.staticPort ?? 0, csp: opts.csp, extraMounts: { '/_ujwalam': RELAY_DIR, ...(existsSync(FONTS_DIR) ? { '/_fonts': FONTS_DIR } : {}) }, ownOverlays: OWN_OVERLAYS_DIR, flagsJson: () => overlayFlagState(opts.flags), countersJson: () => counters.json(opts.flags), elementsJson: elementsJsonFn(opts.elements, opts.flags, counters, elementScheduler, elementEvents, opts.now, overlayLooks), elementImagesDir: opts.elements?.imagesDir, campopJson: (cv) => camPopJson(cv), missionJson: (cv, q) => { if (q?.fx) missionPageAt = now(); return mission ? mission.json(cv) : { on: false }; }, mascotsJson: (cv) => (mascots ? mascots.json(cv) : { on: false }), livefxReplay: (token) => liveFx?.replayFile(token) ?? null, brbJson: (cv, q) => (brbReel ? brbReel.json(cv, q) : { on: false }), brbClip: (token) => brbReel?.file(token) ?? null, elementPopsJson: (cv) => (elementPops ? elementPops.json(cv) : { on: false, plays: [] }), elementPopFile: (token) => elementPops?.file(token) ?? null, dataDir: opts.dataDir, killSounds: opts.killSounds, killSoundsDir: opts.killSoundsDir, killSoundsOverrideDir: opts.killSoundsOverrideDir });
   const feed = createFeedServer({ bridge, port: opts.feedPort ?? 0, allowedOrigins: opts.extraOrigins ?? [] });
   let detach = null;
   let detachRule = null;
@@ -389,6 +396,7 @@ export function createOverlayServer(opts) {
     mascots,
     chatSpotlight,
     elementPops,
+    theme,
     /** D521: the Mode title button (host effect.fire 'el-mode-title' with meta.mode, or the control page). */
     modeTitle(mode) { return elementPops ? elementPops.modeTitle(mode) : { ok: false, reason: 'off' }; },
     /** D487: what the host says about the camera pop (op "campop" on the child): { spikeLevel?, rects?, canvases? }. */

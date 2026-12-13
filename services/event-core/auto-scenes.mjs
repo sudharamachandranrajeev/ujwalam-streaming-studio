@@ -8,7 +8,9 @@
 //   starting -> lobby|match  holds.startingSec passed (to match when a match signal came meanwhile), or hook lobby-screen
 //   lobby -> match           a matchStart game event (data: kill, death; late by design) or hook match-start, held
 //                            holds.matchStartHoldSec
-//   match -> post-match      a matchEnd game event (win, loss, mvp), held holds.matchEndHoldSec
+//   match -> post-match      a matchEnd game event (win, loss, mvp), held holds.matchEndHoldSec; the scene with the
+//                            post-match role goes on (Post-Match Debrief, theme packs TP2), else the gameplay scene stays
+//                            (no scene has the role: skipped, as before)
 //   post-match -> lobby      holds.postMatchToLobbySec passed, or hook lobby-screen
 //   any live -> brb          mic quiet for brb.quietMinutes AND the game picture still for brb.quietMinutes (the live
 //                            clipper's picture-still meter, services/clip/picture_still.py). The mic part needs
@@ -44,7 +46,7 @@
 //   Fixed timers ({ scene, everySec, forSec }): that scene goes on for forSec every everySec, then rotation goes on.
 //   Actions (D494 event names only, from the data): kill streak (minCount kills, each within moment.killChainSec of
 //   the last), death, win / MVP: the rule's scene for holdSec, then rotation goes on. A win switches before the
-//   post-match state, which keeps the scene (its role is gameplay already).
+//   post-match state, which then puts on the post-match scene when there is one (else keeps the scene).
 //   Motion: picture activity (ctx.rotation.motion.mad, the clipper's picture difference, 0..255) at busyMad or more
 //   marks busy play for motion.holdSec: the motion scene (full game) is put on and the random and fixed timers wait.
 //   Every rotation, timer and action switch passes the D511 gates: master and rotation switches, Pause, the wait after a
@@ -57,7 +59,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const AUTO_STATES = Object.freeze(['off-air', 'starting', 'lobby', 'match', 'post-match', 'brb', 'ending']);
-export const SCENE_ROLES = Object.freeze(['starting', 'lobby', 'gameplay', 'brb', 'ending']);
+export const SCENE_ROLES = Object.freeze(['starting', 'lobby', 'gameplay', 'post-match', 'brb', 'ending']);
 export const AUTO_MOVES = Object.freeze(['starting', 'match', 'brb', 'ending', 'rotation']);
 export const AUTO_HOOKS = Object.freeze(['lobby-screen', 'match-start', 'picture-still']);
 export const DEFAULT_AUTO_SCENES_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'live', 'auto-scenes.json');
@@ -111,7 +113,8 @@ export function parseAutoScenesConfig(j) {
   if (!isPlain(j.templateRoles)) bad('templateRoles missing');
   const templateRoles = {};
   for (const [t, r] of Object.entries(j.templateRoles)) {
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(t) || !SCENE_ROLES.includes(r)) bad(`templateRoles.${t}`);
+    // null: a manual-only template (Just Chatting, Co-op Dual Cam, Watch Party; theme packs TP2): no role and no name guess
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(t) || !(r === null || SCENE_ROLES.includes(r))) bad(`templateRoles.${t}`);
     templateRoles[t] = r;
   }
   if (!Array.isArray(j.nameRoles)) bad('nameRoles missing');
@@ -181,11 +184,15 @@ export function seededRandom(seed) {
   };
 }
 
-/** The rotation tag of a scene added from a rotation template (pack origin scene-pack <pack>/<template>), or null. */
+/** The rotation tag of a scene added from a rotation template, or null: a pack scene (origin scene-pack
+ *  <pack>/<template>) or a scene template scene (origin scene-package sc-<template>-<hex digest>, e.g. Gameplay Minimal,
+ *  theme packs TP2). */
 export function rotationTag(scene, cfg) {
   const o = scene?.origin;
-  if (!cfg?.rotation || o?.importer !== 'scene-pack' || typeof o.id !== 'string') return null;
-  return cfg.rotation.templates[o.id.slice(o.id.indexOf('/') + 1)] ?? null;
+  if (!cfg?.rotation || typeof o?.id !== 'string') return null;
+  if (o.importer === 'scene-pack') return cfg.rotation.templates[o.id.slice(o.id.indexOf('/') + 1)] ?? null;
+  const m = o.importer === 'scene-package' ? /^sc-([a-z][a-z0-9-]{0,63})-[0-9a-f]{6,64}$/.exec(o.id) : null;
+  return m && Object.hasOwn(cfg.rotation.templates, m[1]) ? cfg.rotation.templates[m[1]] : null;
 }
 
 export function loadAutoScenesConfig(file = DEFAULT_AUTO_SCENES_FILE) {
@@ -211,7 +218,7 @@ export function guessRole(scene, cfg) {
   for (const t of Object.keys(cfg.templateRoles)) {
     if (ids.some((id) => id.startsWith(`sc-${t}-`)) && (!best || t.length > best.length)) best = t;
   }
-  if (best) return { role: cfg.templateRoles[best], from: 'template' };
+  if (best) return { role: cfg.templateRoles[best], from: cfg.templateRoles[best] === null ? null : 'template' };
   const name = ` ${norm(scene?.name ?? '')} `;
   if (name.trim()) {
     for (const r of cfg.nameRoles) if (r.words.some((w) => name.includes(` ${w} `))) return { role: r.role, from: 'name' };

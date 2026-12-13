@@ -5,6 +5,8 @@
 // D519 gameplay rotation card: range, ticked scenes, fixed timers, action switches and the motion rule save on their own
 // click (ui/api/auto-scenes/rotation) and apply from the next switch; "Add gameplay scenes" adds the gameplay-rotation
 // scene pack (ui/api/scene-templates/pack, off air, a second click adds nothing).
+// D523 STREAM THEME card (theme packs TP4): the automatic theme and pack switches save with Save; the theme pick, Keep
+// this theme and Shuffle now act on their own click (ui/api/theme, services/studio-ui/auto-theme.mjs), also while live.
 import QtQuick
 import QtQuick.Controls.Basic
 import Ujwalam.Core
@@ -23,10 +25,39 @@ Column {
     property var pauseRange: ({ min: 1, max: 60 })
     property int endingHoldSec: 20
     property string info: ""
-    readonly property var roleNames: ({ "starting": "Starting soon", "lobby": "Lobby", "gameplay": "Gameplay", "brb": "Be right back", "ending": "Ending" })
+    readonly property var roleNames: ({ "starting": "Starting soon", "lobby": "Lobby", "gameplay": "Gameplay", "post-match": "After the match", "brb": "Be right back", "ending": "Ending" })
     readonly property var stateNames: ({ "off-air": "off air", "starting": "starting", "lobby": "in the lobby", "match": "in a match", "post-match": "after a match", "brb": "away (BRB)", "ending": "ending" })
 
+    // ---- D523 stream theme ----
+    property var theme: null         // GET ui/api/theme: { on, current, source, locked, role, themes: [{ id, name, dark, kind, eligible, suited }], log }
+    property string themeInfo: ""
+    readonly property var kindNames: ({ "pack": "theme pack", "brand": "brand", "colour": "colours" })
+    function loadTheme() {
+        Api.get("ui/api/theme", (ok, b, err) => {
+            if (!ok) { themeInfo = "Stream theme not available: " + err; return }
+            theme = b; themeInfo = "";
+        });
+    }
+    function themePost(route, body, done) {
+        Api.post("ui/api/theme/" + route, body, (ok, b, err) => {
+            if (!ok) { themeInfo = done + " not done: " + err; return }
+            if (b && b.theme) theme = b.theme;
+            themeInfo = "";
+        });
+        return true;
+    }
+    function themeChoices() {
+        const list = theme && Array.isArray(theme.themes) ? theme.themes : [];
+        return [{ value: "", text: "Each overlay's own look" }].concat(list.map(t => ({ value: t.id,
+            text: t.name + " (" + (kindNames[t.kind] || t.kind) + (t.dark ? "" : ", light") + (t.suited ? ", suits your game" : "") + ")" })));
+    }
+    function themeIndex() {
+        if (!theme || !theme.current) return 0;
+        return Math.max(0, (theme.themes || []).findIndex(t => t.id === theme.current) + 1);
+    }
+
     function load() {
+        loadTheme();
         const g = ++gen;
         Api.get("ui/api/auto-scenes", (ok, b, err) => {
             if (g !== gen) return;
@@ -155,6 +186,59 @@ Column {
                 (show.view.userPaused ? ". Paused until you click Resume." : show.view.paused ? ". Waiting after your scene click." : ".")
         }
         Quiet { objectName: "autoScenesInfo"; visible: text !== ""; text: show.info }
+    }
+
+    UCard {
+        title: "STREAM THEME"
+        objectName: "streamThemeCard"
+        Quiet { text: "The colours of every Ujwalam overlay on stream, horizontal and vertical together. Pick one, or let Ujwalam change it while live." }
+        FeatureSwitch {
+            box: show.box; fid: "theme-auto"
+            text: "Change the theme by itself while live"
+            hint: "Picks a dark theme that suits your game and the colours of the game picture, never one of the last two. It waits at least 10 minutes between changes, never cuts into a camera pop or SITREP card, and in a match changes only with a scene switch. Light themes are left out of the lobby and matches."
+        }
+        FeatureSwitch {
+            box: show.box; fid: "theme-pack-solar-obsidian"
+            text: "Solar Obsidian theme"
+            hint: "Obsidian glass and machined carbon with a solar-amber light and a cyan tick. Off: not offered and never picked."
+        }
+        FeatureSwitch {
+            box: show.box; fid: "theme-pack-geiger-bunker"
+            text: "Geiger Bunker theme"
+            hint: "Rusted riveted steel, hazard amber, radioactive green and cyan edge light. Off: not offered and never picked."
+        }
+        PickBox {
+            objectName: "streamThemePick"
+            width: Math.min(parent.width, 480)
+            label: "Stream theme now"
+            enabled: show.theme !== null
+            model: show.themeChoices()
+            want: show.themeIndex()
+            onChose: (v) => show.themePost("set", { theme: v === "" ? null : v }, "Theme change")
+        }
+        Row {
+            spacing: Theme.sp.m
+            USwitch {
+                objectName: "streamThemeLock"
+                wrap: false
+                enabled: show.theme !== null
+                text: show.theme && show.theme.locked ? "Keep this theme: on" : "Keep this theme: off"
+                checked: show.theme !== null && show.theme.locked === true
+                onToggled: show.themePost("lock", { locked: checked }, "Keep this theme")
+            }
+            UButton {
+                objectName: "streamThemeShuffle"
+                text: "Shuffle now"
+                enabled: show.theme !== null
+                tip: "Picks another theme at once, the same way the automatic change does."
+                onClicked: show.themePost("shuffle", {}, "Shuffle")
+            }
+        }
+        Quiet {
+            objectName: "streamThemeState"
+            text: !show.theme ? "" : (show.theme.current ? "Now: " + ((show.theme.themes || []).find(t => t.id === show.theme.current) || { name: show.theme.current }).name + (show.theme.source === "auto" ? ", picked automatically." : ", your pick.") : "Now: each overlay's own look.")
+        }
+        Quiet { objectName: "streamThemeInfo"; visible: text !== ""; text: show.themeInfo }
     }
 
     UCard {

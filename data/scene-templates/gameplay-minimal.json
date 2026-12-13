@@ -1,0 +1,69 @@
+{
+  "id": "gameplay-minimal",
+  "version": "0.1.0",
+  "status": "unverified",
+  "label": "Gameplay minimal",
+  "description": "The game full screen with only a small camera and alerts: no chat box. Alternates with Gameplay for a cleaner look.",
+  "sceneName": "Gameplay minimal",
+  "order": 14,
+  "slots": {
+    "h": [
+      {
+        "role": "game",
+        "box": {
+          "x": 0,
+          "y": 0,
+          "w": 1,
+          "h": 1
+        }
+      },
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.01,
+          "y": 0.82,
+          "w": 0.16,
+          "h": 0.16
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.35,
+          "y": 0.02,
+          "w": 0.3,
+          "h": 0.08
+        }
+      }
+    ],
+    "v": [
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.4,
+          "h": 0.14
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.4756,
+          "y": 0.0834,
+          "w": 0.3947,
+          "h": 0.08
+        }
+      },
+      {
+        "role": "game",
+        "box": {
+          "x": 0.0556,
+          "y": 0.24,
+          "w": 0.8147,
+          "h": 0.45
+        }
+      }
+    ]
+  }
+}

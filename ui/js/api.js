@@ -45,6 +45,10 @@
     connectPaste: function (output, key, server) { return request('POST', '/ui/api/connect/paste', { output: output, key: key, server: server }); }, // one click (D332)
     elements: function () { return request('GET', '/ui/api/elements'); },
     elementShow: function (id, on) { return request('POST', '/ui/api/elements/enable', { id: id, on: on }); },
+    theme: function () { return request('GET', '/ui/api/theme'); }, // D523 stream theme
+    themeSet: function (theme) { return request('POST', '/ui/api/theme/set', { theme: theme }); },
+    themeLock: function (locked) { return request('POST', '/ui/api/theme/lock', { locked: locked }); },
+    themeShuffle: function () { return request('POST', '/ui/api/theme/shuffle', {}); },
     chatSpotlight: function () { return request('GET', '/ui/api/chat-spotlight'); },
     chatSpotlightMode: function (body) { return request('POST', '/ui/api/chat-spotlight/mode', body); },
     chatSpotlightPin: function (body) { return request('POST', '/ui/api/chat-spotlight/pin', body); },

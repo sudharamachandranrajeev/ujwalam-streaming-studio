@@ -1,0 +1,79 @@
+{
+  "id": "just-chatting",
+  "version": "0.1.0",
+  "status": "unverified",
+  "label": "Just chatting",
+  "description": "Your camera big and chat beside it, no game. Offered from the Lobby when you are talking with viewers.",
+  "sceneName": "Just chatting",
+  "order": 16,
+  "slots": {
+    "h": [
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.04,
+          "y": 0.06,
+          "w": 0.58,
+          "h": 0.78
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.65,
+          "y": 0.06,
+          "w": 0.31,
+          "h": 0.78
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.04,
+          "y": 0.86,
+          "w": 0.58,
+          "h": 0.1
+        }
+      },
+      {
+        "role": "graphics",
+        "box": {
+          "x": 0.65,
+          "y": 0.86,
+          "w": 0.31,
+          "h": 0.1
+        },
+        "text": "Just chatting"
+      }
+    ],
+    "v": [
+      {
+        "role": "camera",
+        "box": {
+          "x": 0.0556,
+          "y": 0.0834,
+          "w": 0.8147,
+          "h": 0.36
+        }
+      },
+      {
+        "role": "alerts",
+        "box": {
+          "x": 0.0556,
+          "y": 0.45,
+          "w": 0.8147,
+          "h": 0.06
+        }
+      },
+      {
+        "role": "chat",
+        "box": {
+          "x": 0.0556,
+          "y": 0.52,
+          "w": 0.8147,
+          "h": 0.27
+        }
+      }
+    ]
+  }
+}

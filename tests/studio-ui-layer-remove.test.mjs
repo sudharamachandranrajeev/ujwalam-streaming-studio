@@ -32,6 +32,7 @@ function harness({ live = false, answer = true } = {}) {
     status: async () => ({ host: { live } }),
     edits: async () => ({ edits: [] }),
     flags: async () => ({ flags: [{ id: 'scene-edit', on: false }, { id: 'preview-edit', on: true }] }),
+    theme: async () => ({ themes: [] }), // D523 stream theme panel
     structure: async () => ({ available: false }),
     events: (onStatus) => { statusCb = onStatus; },
     cancel: async () => {},

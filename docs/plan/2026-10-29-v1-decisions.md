@@ -5545,3 +5545,28 @@ User decisions in chat, 2026-12-08.
   box kinds follow, sub, gift, raid, member, donation (resub to sub, giftsub to gift, membership to member, bits and
   superchat to donation). The death rule numbers are Looks settings until the user confirms them. The Mode title
   button (studio and control page) plays the picked mode's title; no mode detection.
+
+## D523 Theme packs, new scene types and the automatic stream theme (user 2026-12-13)
+
+- **Asked:** "design scenes based on themes and turn on autoswitching to different scenes and different theme sets
+  automatically". Plan: `docs/plan/2026-12-13-theme-packs-and-auto-theme.md`.
+- **User decisions:** the engine picks while live from the game, the game picture's colours and seeded random; the
+  theme may change at any time (guards pick the moment); Screen Share, Co-op Dual Cam and Watch Party stay manual; Just
+  Chatting can be switched to from the Lobby; every scene type and theme (new and old) can be picked by hand and by the
+  random mode; the reference clips are converted to transparent WebM ("yes convert"); the agent names the themes
+  (Solar Obsidian, Geiger Bunker).
+- **ON by default (user-requested):** flags `theme-auto`, `theme-pack-solar-obsidian`, `theme-pack-geiger-bunker`,
+  plain toggles in Settings > Show.
+- **Agent defaults (to confirm on streams):** 10 minutes between automatic changes; in a match only at a scene switch;
+  never while a camera pop or SITREP card is up; light themes out of lobby, match and post-match; no repeat of the
+  last two; Halloween window 1 Oct - 7 Nov; CODM suited themes in `data/games/codm/themes.json`; the picture's main
+  colour from the live clipper's picture-still grab (most colourful tenth, grey below chroma 48).
+- **Scene types:** Gameplay Minimal joins the gameplay rotation (tag minimal); Post-Match Debrief is the new
+  post-match role (no such scene: the gameplay scene stays, as before); Just Chatting, Co-op Dual Cam and Watch Party
+  are manual-only templates (templateRoles null, no name guess). The on-air bar shows Just chatting only while live in
+  the lobby state; the click pauses automatic scenes like any scene click.
+- **Built later the same day:** the 5-minute Just Chatting suggestion (agent default: one studio note, the on-air bar
+  button lights up; `JUST_CHATTING_SUGGEST_MS`), the fx test of every converted clip (`theme-pack-convert --check`:
+  64 of 64 under 3 flashes per second, peak 1.5) with visible-span trim hints in each local manifest.
+- **Not built yet:** per-theme element presets (TP3), pack stingers, ambient loops and sounds swapped with the theme,
+  final trim points (set when a clip is bound to an element).

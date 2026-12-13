@@ -132,6 +132,7 @@ import { loadRegistry as loadLooksRegistry, readLooks as readLookStore } from '.
 import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
+import { createAutoTheme } from './auto-theme.mjs';
 import { newId as newProjectId } from '../project/index.mjs';
 
 // Help topics (searchable help, data/help/topics.json), read once; a missing or broken file gives no topics.
@@ -1359,6 +1360,7 @@ export function createStudioServer(opts) {
     if (hs) await transitionSync(hs);
     if (hs) await camPop.sync(hs); // D487
     if (hs) void autoScenes.sync(hs); // D511: never holds the snapshot (one sync at a time inside)
+    if (hs) void autoTheme.sync(hs); // D523 theme packs TP4 (one at a time inside)
     const dev = hs ? devicesInfo(hs) : null;
     if (dev) devicesSync(dev);
     // The on-air bar's timers and bitrate (D355 Q2), read only while something runs.
@@ -1383,6 +1385,7 @@ export function createStudioServer(opts) {
       tasks: tasks.list(),
       core: { available: cs !== null, ...(cs ? { liveState: typeof cs.live?.liveState === 'string' ? cs.live.liveState : null, panic: cs.live?.panic === true } : {}) },
       autoScenes: autoScenes.view(), // D511: state, pause and the Ending scene's stop time (ids and numbers only)
+      theme: autoTheme.brief(), // D523: the stream theme now, Keep this theme, automatic on (ids only)
     };
     if (testKitOn()) snap.alerts = liveAlerts(snap, { kit: testKit(), liveSinceMs: feedbackCollect.liveSince(), nowMs: now(), feedback: feedbackCollect.last() });
     return snap;
@@ -2019,6 +2022,11 @@ export function createStudioServer(opts) {
   // user click path), Settings > Show routes, the Ending scene before Stop / End all
   const autoScenes = createAutoScenes({ host, flags, dataDir: opts.dataDir, projectFile: () => projectSync?.status?.().file ?? null, json, activate: (p) => autoActivate(p), log,
     ...(opts.autoScenes ?? {}) });
+  // Theme packs TP4 (D523): the stream theme picker, Keep this theme, Shuffle now and the automatic theme (auto-theme.mjs),
+  // fed on the status tick after automatic scenes; the game is the profile's first game (as profileGameName)
+  const autoTheme = createAutoTheme({ flags, dataDir: opts.dataDir, json, log, autoScenes,
+    gameId: () => { try { const prof = opts.profileFile && existsSync(opts.profileFile) ? JSON.parse(readFileSync(opts.profileFile, 'utf8')) : null; return Object.keys(prof?.games ?? {}).find((k) => /^[a-z0-9-]{1,32}$/.test(k)) ?? null; } catch { return null; } },
+    ...(opts.autoTheme ?? {}) });
   // D512 amended: Settings > Transitions Move plugin download (plugins-routes.mjs). The root is the host's --plugin-root
   // (launch.mjs passes the same one as --plugin-root to this server), else <dataDir>/obs-plugins. Refused while live.
   const pluginRoutes = createPluginRoutes({ root: pluginRootFor({ configured: opts.pluginRoot, dataDir: opts.dataDir }), dataDir: typeof opts.dataDir === 'string' ? opts.dataDir : null,
@@ -2444,6 +2452,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await spokenChatRoutes.handle('GET', route, null, res)) return undefined; // D450 spoken chat
     if (req.method === 'GET' && await camPop.handle('GET', route, null, res)) return undefined; // D487 camera pops
     if (req.method === 'GET' && await autoScenes.handle('GET', route, null, res)) return undefined; // D511 automatic scenes
+    if (req.method === 'GET' && await autoTheme.handle('GET', route, null, res)) return undefined; // D523 stream theme
     if (req.method === 'GET' && await pluginRoutes.handle('GET', route, null, res)) return undefined; // D512 plugin download
     if (req.method === 'GET' && await moveLayers.handle('GET', route, null, res)) return undefined; // MV1 Move layers
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
@@ -2473,6 +2482,7 @@ export function createStudioServer(opts) {
     if (await spokenChatRoutes.handle('POST', route, body, res)) return undefined;
     if (await camPop.handle('POST', route, body, res)) return undefined; // D487
     if (await autoScenes.handle('POST', route, body, res)) return undefined; // D511
+    if (await autoTheme.handle('POST', route, body, res)) return undefined; // D523 stream theme
     if (await pluginRoutes.handle('POST', route, body, res)) return undefined; // D512 plugin download
     if (await moveLayers.handle('POST', route, body, res)) return undefined; // MV1 Move layers
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493

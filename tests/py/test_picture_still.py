@@ -58,6 +58,16 @@ class ThumbTests(unittest.TestCase):
         exact = (g[..., 0] * 0.114 + g[..., 1] * 0.587 + g[..., 2] * 0.299).reshape(36, 5, 64, 5).mean(axis=(1, 3))
         np.testing.assert_allclose(ps.thumb(small), exact, atol=1e-3, err_msg="the measurement size reads every pixel")
 
+    def test_accent_is_the_most_colourful_tenth_and_none_for_grey(self):
+        img = np.full((72, 128, 3), 40, np.uint8)
+        img[:, :20] = (28, 159, 255)  # BGR of #ff9f1c on about 16 % of the picture
+        self.assertEqual(ps.accent(img), "#ff9f1c")
+        self.assertIsNone(ps.accent(np.full((72, 128, 3), 90, np.uint8)), "grey picture: no accent")
+        self.assertIsNone(ps.accent(np.zeros((2, 2, 3), np.uint8)), "tiny picture: no accent")
+        big = np.zeros((1080, 1920, 3), np.uint8)
+        big[:, :400] = (182, 196, 46)  # #2ec4b6
+        self.assertEqual(ps.accent(big), "#2ec4b6")
+
     def test_state_file_is_never_the_committed_config(self):
         self.assertNotEqual(os.path.basename(ps.STATE_FILE), os.path.basename(ps.CONFIG_FILE))
         self.assertEqual(ps.STATE_FILE, os.path.join("live", "picture-still.state.json"))
@@ -136,6 +146,15 @@ class ConfigAndStateTests(unittest.TestCase):
             self.assertEqual(json.load(f)["stillMs"], None)
         self.assertEqual([n for n in os.listdir(os.path.join(self.tmp.name, "live")) if n.endswith(".tmp")], [])
         self.assertFalse(ps.write_state(None, {"stillSec": 1}, 5))
+
+    def test_state_file_carries_a_checked_accent_only(self):
+        ps.write_state(self.tmp.name, {"mad": 1.0, "moving": True, "stillSec": 0}, 9, None, "#ff9f1c")
+        with open(os.path.join(self.tmp.name, "live", "picture-still.state.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["accent"], "#ff9f1c")
+        for bad in ("red", "#FF9F1C", "#ff9f1", "#ff9f1c;x", 5):
+            ps.write_state(self.tmp.name, {"mad": 1.0, "moving": True, "stillSec": 0}, 9, None, bad)
+            with open(os.path.join(self.tmp.name, "live", "picture-still.state.json"), encoding="utf-8") as f:
+                self.assertNotIn("accent", json.load(f), bad)
 
 
 @unittest.skipUnless(HAVE_NP, "numpy (OCR venv) not installed")
