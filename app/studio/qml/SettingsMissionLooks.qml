@@ -37,6 +37,24 @@ Column {
     function choiceOf(group) { return view && view.choices ? view.choices[group] : null }
     function modeOf(group) { if (want[group]) return "random"; const c = choiceOf(group); return c ? c.mode : "switches" }
     function tickedOf(group) { const c = choiceOf(group); return c ? c.ticked : [] }
+    // Settings previews while the studio runs (D527): the overlay page a look plays on, opened in the browser (127.0.0.1
+    // only, never on air). It works beside a running studio; the engine previews above wait until the engine stops.
+    property string lastBrowser: ""
+    function openBrowser(id, cv) {
+        Api.get("ui/api/overlay-preview?page=" + pageId + "&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastBrowser = b && b.error ? b.error : "failed"; info = errText(b, err); return }
+            lastBrowser = Api.openOverlayPreview(b.url);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+    component BrowserRow: Row {
+        id: br
+        required property string itemId
+        spacing: Theme.sp.s
+        UButton { objectName: "missionlookPreviewH:" + br.itemId; text: "Preview H"; tip: "Opens the Mission page (or the mascot) with what is saved now in your browser, horizontal. Works while the studio runs; nothing goes on air."; onClicked: ml.openBrowser(br.itemId, "h") }
+        UButton { objectName: "missionlookPreviewV:" + br.itemId; text: "Preview V"; tip: "Opens the Mission page (or the mascot) with what is saved now in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: ml.openBrowser(br.itemId, "v") }
+    }
+
     function errText(b, err) {
         if (b && b.problems && b.problems.length) return b.problems.join("; ");
         return b && b.text ? b.text : (b && b.error ? b.error : err);
@@ -148,6 +166,7 @@ Column {
         selected: ml.sel === modelData.id || inUse
         Quiet { text: ic.inUse ? "In use" : (ic.modelData.changed ? "Changed" : "As shipped") }
         Quiet { visible: !!ic.modelData.loop; text: ic.modelData.loop ? "Imported loop: " + ic.modelData.loop.name : "" }
+        BrowserRow { itemId: ic.modelData.id }
         UButton {
             objectName: "missionlookUse:" + ic.modelData.id
             visible: ic.pickable && ml.modeOf(ic.group) !== "random"
@@ -269,7 +288,7 @@ Column {
     }
 
     function probe() {
-        return { loaded: loaded, info: info,
+        return { loaded: loaded, info: info, browser: lastBrowser,
             modes: { tone: modeOf("tone"), palette: modeOf("palette"), mascot: modeOf("mascot") },
             ticked: { tone: tickedOf("tone"), palette: tickedOf("palette"), mascot: tickedOf("mascot") },
             tones: tones.map(e => e.id), palettes: palettes.map(e => e.id), sitrep: sitrep.map(e => ({ id: e.id, changed: e.changed })),
@@ -277,7 +296,7 @@ Column {
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
     // settings-missionlook-mode:<group>:<switches|fixed|random> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
-    // | -set:<key>:<json> | -reset | -loop:<pack>:<item|none>
+    // | -set:<key>:<json> | -reset | -loop:<pack>:<item|none> | -browser:<id>:<h|v>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
@@ -290,6 +309,7 @@ Column {
         case "settings-missionlook-edit": open(arg); return true;
         case "settings-missionlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-missionlook-reset": save({ op: "reset" }); return true;
+        case "settings-missionlook-browser": if (parts[1] !== "h" && parts[1] !== "v") return false; openBrowser(parts[0], parts[1]); return true;
         case "settings-missionlook-loop": setLoop(parts[0], parts[1] === "none" ? null : parts[1]); return true;
         }
         return false;

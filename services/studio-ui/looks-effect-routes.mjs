@@ -22,6 +22,7 @@ import { CHOICE_MODES, ID_RE, cleanLooks, loadGuards, paramProblems, readLooks, 
 import { CHOICE_LOOKS, CHOICE_MOMENT, FX_CATEGORY, GUARDS_FILE, POP_CATEGORY, POP_PICKABLE, ROLES, campopWithLooks, colourSets, effectDefaults,
   fxChoice, loadCameraPops, loadGameEffects, lookPalette, previewCues, resolveEffect, resolvePop, setIdOf, setNameProblems } from '../looks/effects.mjs';
 import { previewKey } from '../looks/previews.mjs';
+import { liveFxPreviewQuery } from '../looks/host-render.mjs';
 
 export const EFFECT_LOOK_ROUTES = Object.freeze(['/ui/api/look-settings/effects', '/ui/api/look-settings/effects/item',
   '/ui/api/look-settings/effects/choice', '/ui/api/look-settings/effects/sets', '/ui/api/look-settings/effects/preview']);
@@ -246,5 +247,22 @@ export function createEffectLooks(opts) {
     }
     return false;
   }
-  return { handle };
+  /** Settings previews while the studio runs (D527): the live effects page with this effect's or look's cues (the user's
+   *  saved values, as its preview job), for the browser. id: an item id, or a live effect key (kill-stinger). The kill
+   *  stinger is heard here (the headless preview keeps it silent). Camera pops have no page of their own: null. */
+  function pageLink(page, id) {
+    if (page !== FX_CATEGORY || typeof id !== 'string' || !ID_RE.test(id)) return null;
+    const looks = readLooks(opts.dataDir);
+    const item = fxItem(id, looks) ?? fx().effects.find((e) => e.key === id);
+    if (!item) return null;
+    const j = jobOf(page, item, resolve(page, item, looks).values, looks);
+    if (j.none || j.kind !== 'host-livefx') return null;
+    const cues = j.cues.map((c) => {
+      if (c.effect !== 'kill-stinger') return c;
+      const { volume: _silent, ...heard } = c;
+      return heard;
+    });
+    return { rel: 'ujwalam-live-fx/index.html', query: liveFxPreviewQuery(cues, 'h', j.everyMs) };
+  }
+  return { handle, pageLink };
 }

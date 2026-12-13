@@ -51,6 +51,16 @@ Column {
         return [{ value: "", text: "Each overlay's own look" }].concat(list.map(t => ({ value: t.id,
             text: t.name + " (" + (kindNames[t.kind] || t.kind) + (t.dark ? "" : ", light") + (t.suited ? ", suits your game" : "") + ")" })));
     }
+    // Settings previews while the studio runs (D527): the info panel in one theme, opened in the browser (127.0.0.1
+    // only, never on air), without changing the stream theme
+    property string lastThemePreview: ""
+    function previewTheme(id, cv) {
+        Api.get("ui/api/overlay-preview?page=theme&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastThemePreview = b && b.error ? b.error : "failed"; themeInfo = b && b.text ? b.text : "Preview not opened: " + err; return }
+            lastThemePreview = Api.openOverlayPreview(b.url);
+            themeInfo = lastThemePreview === "opened" || lastThemePreview === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air). The stream theme did not change." : "The preview could not be opened.";
+        });
+    }
     function themeIndex() {
         if (!theme || !theme.current) return 0;
         return Math.max(0, (theme.themes || []).findIndex(t => t.id === theme.current) + 1);
@@ -215,6 +225,39 @@ Column {
             model: show.themeChoices()
             want: show.themeIndex()
             onChose: (v) => show.themePost("set", { theme: v === "" ? null : v }, "Theme change")
+        }
+        Flow {
+            objectName: "streamThemeSwatches"
+            width: parent.width
+            spacing: Theme.sp.m
+            visible: show.theme !== null && (show.theme.themes || []).length > 0
+            Repeater {
+                model: show.theme ? (show.theme.themes || []) : []
+                delegate: Row {
+                    id: tsw
+                    required property var modelData
+                    spacing: Theme.sp.s
+                    Rectangle { // the theme's own accent colour (data/overlay-themes), so each theme can be told apart
+                        objectName: "streamThemeSwatch:" + tsw.modelData.id
+                        width: 22; height: 22
+                        anchors.verticalCenter: parent.verticalCenter
+                        radius: Theme.radiusSmall
+                        color: tsw.modelData.accent || Theme.c.field
+                        border.color: Theme.c.border
+                        border.width: 1
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: tsw.modelData.name
+                        textFormat: Text.PlainText
+                        color: Theme.c.text
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.small
+                    }
+                    UButton { objectName: "streamThemePreviewH:" + tsw.modelData.id; text: "Preview H"; tip: "Opens the info panel in this theme in your browser, horizontal. The stream theme does not change; nothing goes on air."; onClicked: show.previewTheme(tsw.modelData.id, "h") }
+                    UButton { objectName: "streamThemePreviewV:" + tsw.modelData.id; text: "Preview V"; tip: "Opens the info panel in this theme in your browser, vertical. The stream theme does not change; nothing goes on air."; onClicked: show.previewTheme(tsw.modelData.id, "v") }
+                }
+            }
         }
         Row {
             spacing: Theme.sp.m
@@ -547,7 +590,7 @@ Column {
     // settings-rot-timer:<i>:<scene|everySec|forSec>:<value>, settings-rot-timer-remove:<i>, settings-rot-action:<id>:<on|off>,
     // settings-rot-action-hold:<id>:<sec>, settings-rot-add-scenes
     function probe() {
-        return { loaded: loaded, rot: rot, info: rotInfo, present: rotPresent, adding: adding }
+        return { loaded: loaded, rot: rot, info: rotInfo, present: rotPresent, adding: adding, themePreview: lastThemePreview }
     }
     function probeAction(p) {
         const on = (v) => v === "on" || v === "1";

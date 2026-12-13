@@ -42,6 +42,33 @@ Column {
     function typeOf(k) { for (const t of types) if (t.kind === k) return t; return null }
     function modeOf(k) { if (want[k]) return "random"; const t = typeOf(k); return t && t.choice ? t.choice.mode : "switches" }
     function tickedOf(k) { const t = typeOf(k); return t && t.choice ? t.choice.ticked : [] }
+    // Settings previews while the studio runs (D527): the overlay page a look plays on, opened in the browser (127.0.0.1
+    // only, never on air). It works beside a running studio; the engine previews above wait until the engine stops.
+    property string lastBrowser: ""
+    function openBrowser(id, cv) {
+        Api.get("ui/api/overlay-preview?page=" + pageId + "&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastBrowser = b && b.error ? b.error : "failed"; info = errText(b, err); return }
+            lastBrowser = Api.openOverlayPreview(b.url);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+    component BrowserRow: Row {
+        id: br
+        required property string itemId
+        spacing: Theme.sp.s
+        UButton { objectName: "ovlookPreviewH:" + br.itemId; text: "Preview H"; tip: "Opens the alerts playing with your values in your browser, horizontal. Works while the studio runs; nothing goes on air."; onClicked: ol.openBrowser(br.itemId, "h") }
+        UButton { objectName: "ovlookPreviewV:" + br.itemId; text: "Preview V"; tip: "Opens the alerts playing with your values in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: ol.openBrowser(br.itemId, "v") }
+    }
+    // the elements' styles show on the element page itself (the Elements panel's preview: every element on that canvas)
+    function openElements(cv) {
+        Api.get("ui/api/elements", (ok, b, err) => {
+            const u = ok && b && b.previewUrls ? b.previewUrls[cv] : null;
+            if (!u) { lastBrowser = "no-overlay"; info = ok ? "The preview needs the studio engine running (it starts the overlay pages)." : errText(b, err); return }
+            lastBrowser = Api.openElementsPreview(u);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "The element page " + cv + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+
     function errText(b, err) {
         if (b && b.problems && b.problems.length) return b.problems.join("; ");
         return b && b.text ? b.text : (b && b.error ? b.error : err);
@@ -199,6 +226,12 @@ Column {
                 UToggle { objectName: "ovlookMode:random"; text: "Random from the ticked"; enabled: ol.loaded && !!ol.cur; checked: !!ol.cur && ol.modeOf(ol.cur.kind) === "random"; onClicked: { ol.setMode(ol.cur.kind, "random"); checked = Qt.binding(() => !!ol.cur && ol.modeOf(ol.cur.kind) === "random") } }
             }
             Flow {
+                width: parent.width
+                spacing: Theme.sp.s
+                UButton { objectName: "ovlookElementsH"; text: "Preview H"; tip: "Opens the element page in your browser, horizontal: your elements with the styles saved now. Works while the studio runs; nothing goes on air."; onClicked: ol.openElements("H") }
+                UButton { objectName: "ovlookElementsV"; text: "Preview V"; tip: "Opens the element page in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: ol.openElements("V") }
+            }
+            Flow {
                 objectName: "ovlookStyles"
                 width: parent.width
                 spacing: Theme.sp.m
@@ -307,6 +340,7 @@ Column {
                             onClicked: ol.askPreview(ac.modelData.id)
                         }
                         UButton { objectName: "ovlookEdit:" + ac.modelData.id; text: ol.sel === ac.modelData.id ? "Changing below" : "Change"; onClicked: ol.open(ac.modelData.id) }
+                        BrowserRow { itemId: ac.modelData.id }
                     }
                 }
             }
@@ -388,14 +422,14 @@ Column {
     }
 
     function probe() {
-        return { loaded: loaded, info: info, kind: cur ? cur.kind : "", types: types.map(t => t.kind), mode: cur ? modeOf(cur.kind) : "", ticked: cur ? tickedOf(cur.kind) : [],
+        return { loaded: loaded, info: info, browser: lastBrowser, kind: cur ? cur.kind : "", types: types.map(t => t.kind), mode: cur ? modeOf(cur.kind) : "", ticked: cur ? tickedOf(cur.kind) : [],
             styles: styles.map(s => s.id), picked: cur && cur.picked ? cur.picked : null, imported: imported.map(x => x.id), alerts: alerts.map(a => a.id),
             alertKind: alertCur ? alertCur.kind : "", alertGraphics: alertGraphics.map(g => ({ kind: g.kind, picked: g.picked || null })),
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
     // settings-ovlook-type:<kind> | -mode:<switches|fixed|random> | -use:<id> | -tick:<id>:on|off | -edit:<id> | -show:<id>
     // | -graphic:<item|none>:<under|beside> | -set:<key>:<json> | -reset   (mode/use/tick/graphic act on the type shown)
-    // | -alertgraphic:<alert-follow|alert-sub|alert-raid>:<item|none>:<under|beside>
+    // | -alertgraphic:<alert-follow|alert-sub|alert-raid>:<item|none>:<under|beside> | -browser:<id>:<h|v> | -elements:<H|V>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
@@ -416,6 +450,8 @@ Column {
         }
         case "settings-ovlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-ovlook-reset": save({ op: "reset" }); return true;
+        case "settings-ovlook-browser": if (parts[1] !== "h" && parts[1] !== "v") return false; openBrowser(parts[0], parts[1]); return true;
+        case "settings-ovlook-elements": if (arg !== "H" && arg !== "V") return false; openElements(arg); return true;
         }
         return false;
     }

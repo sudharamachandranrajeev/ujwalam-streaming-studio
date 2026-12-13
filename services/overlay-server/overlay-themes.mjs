@@ -11,7 +11,7 @@
 // brace, a quote, a slash, url(...), var(...), an expression) refuses the whole file. A refused file is left out and
 // named in problems; it never reaches the CSS.
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStatCache } from '../common/stat-cache.mjs';
@@ -165,6 +165,29 @@ export function loadAutoThemeConfig(file = AUTO_THEME_FILE) {
  *  themes. An id is used once: a pack wins over a colour theme of the same id.
  *  -> { list: [{ id, name, dark, accent, kind: 'pack'|'brand'|'colour', flag?, keyColour?, season? }], css, problems } */
 export function liveThemes({ packDir = DEFAULT_DIR, uiDir = UI_THEMES_DIR, cfg = null } = {}) {
+  // Cached by the two folders, the brand config and every theme file's name, size and change time: the CSS is asked
+  // for by every overlay page, so the files are read and checked again only when one of them changed.
+  const key = `${packDir}|${uiDir}`;
+  const sig = `${dirSignature(packDir)}|${dirSignature(uiDir)}`;
+  let hit = LIVE_CACHE.get(key);
+  if (!hit || hit.sig !== sig || hit.cfg !== cfg) {
+    hit = { sig, cfg, value: buildLiveThemes(packDir, uiDir, cfg) };
+    LIVE_CACHE.set(key, hit);
+    if (LIVE_CACHE.size > 8) LIVE_CACHE.delete(LIVE_CACHE.keys().next().value);
+  }
+  const v = hit.value;
+  return { list: v.list.map((t) => ({ ...t })), css: v.css, problems: v.problems.slice() };
+}
+const LIVE_CACHE = new Map(); // `${packDir}|${uiDir}` -> { sig, cfg, value }
+/** name:size:mtime of every .json file in dir (sorted), '' when the folder does not read. */
+export function dirSignature(dir) {
+  let names;
+  try { names = readdirSync(dir).filter((n) => n.endsWith('.json')).sort(); } catch { return ''; }
+  return names.map((n) => {
+    try { const st = statSync(path.join(dir, n)); return `${n}:${st.size}:${st.mtimeMs}`; } catch { return `${n}:-`; }
+  }).join('/');
+}
+function buildLiveThemes(packDir, uiDir, cfg) {
   const packs = loadOverlayThemes(packDir);
   const brand = cfg?.brandThemes ?? [];
   const seen = new Set();
@@ -223,11 +246,16 @@ export function createThemeState({ dataDir = null, list = () => liveThemes().lis
     current: () => read().theme,
     locked: () => read().locked,
     state: () => ({ ...read() }),
-    set(id, { source: s = 'manual' } = {}) {
+    // touch: a pick of the theme already on air still counts as a change time (at), so the gap starts again (no rev
+    // bump: the colours did not change).
+    set(id, { source: s = 'manual', touch = false } = {}) {
       if (!PICK_SOURCES.includes(s)) return { ok: false, reason: 'bad-source' };
       if (id !== null && !list().some((t) => t.id === id)) return { ok: false, reason: 'unknown-theme' };
       const cur = file ? readThemeLive(dataDir) : mem;
-      if (id === cur.theme) return { ok: true, changed: false, theme: cur.theme };
+      if (id === cur.theme) {
+        if (touch === true) write({ ...cur, source: s, at: now() });
+        return { ok: true, changed: false, theme: cur.theme };
+      }
       write({ ...cur, theme: id, source: s, at: now(), rev: cur.rev + 1 });
       return { ok: true, changed: true, theme: id };
     },

@@ -102,6 +102,52 @@ describe('automatic theme', () => {
       assert.equal(r2.cur().theme, null);
     } finally { r2.done(); }
   });
+  test('a pack switched off while its theme is on air: picked again when automatic, else back to the brand theme', async () => {
+    const off = [];
+    const r = rig({ off });
+    try {
+      await r.call('POST', '/ui/api/theme/set', { theme: 'solar-obsidian' });
+      r.adv(1); // well inside the 10-minute gap: the switch-off still acts at once
+      off.push('theme-pack-solar-obsidian');
+      await r.api.sync(r.hs(true));
+      const now = r.cur();
+      assert.notEqual(now.theme, 'solar-obsidian');
+      assert.ok(['geiger-bunker', 'tactical'].includes(now.theme), now.theme);
+      assert.equal(now.source, 'auto');
+      assert.ok(r.api.view().log.some((e) => e.kind === 'pack-off' && e.theme === now.theme));
+    } finally { r.done(); }
+    const off2 = ['theme-auto'];
+    const r2 = rig({ off: off2 });
+    try {
+      await r2.call('POST', '/ui/api/theme/set', { theme: 'geiger-bunker' });
+      off2.push('theme-pack-geiger-bunker');
+      await r2.api.sync(r2.hs(false));
+      assert.equal(r2.cur().theme, null, 'automatic off (or off air): the pages go back to their own brand theme');
+      await r2.api.sync(r2.hs(false));
+      assert.equal(r2.api.view().log.filter((e) => e.kind === 'pack-off').length, 1, 'once');
+    } finally { r2.done(); }
+  });
+  test('a pick of the theme already on air counts as done (at moves on); no repeated log line every tick', async () => {
+    const r = rig({ off: ['theme-pack-solar-obsidian', 'theme-pack-geiger-bunker'], state: 'match' });
+    try {
+      await r.api.sync(r.hs(true));
+      assert.equal(r.cur().theme, 'tactical');
+      const at0 = r.cur().at;
+      const rev0 = r.cur().rev;
+      r.adv(11);
+      r.switchTo('gameplay');
+      await r.api.sync(r.hs(true));
+      assert.equal(r.cur().theme, 'tactical', 'still the only dark theme');
+      assert.ok(r.cur().at > at0, 'the gap starts again');
+      assert.equal(r.cur().rev, rev0, 'no colour change, no new revision');
+      const before = r.api.view().log.length;
+      for (let i = 0; i < 30; i++) { r.adv(1 / 60); await r.api.sync(r.hs(true)); }
+      const added = r.api.view().log.slice(before);
+      assert.ok(added.length <= 1, `at most one new line in 30 ticks, got ${JSON.stringify(added)}`);
+      assert.equal(r.api.view().log.filter((e) => e.kind === 'auto').length, 1, 'only the first pick is an auto line');
+      assert.equal(r.api.view().log.filter((e) => e.kind === 'keep').length, 1, 'the keep note once');
+    } finally { r.done(); }
+  });
   test('Keep this theme holds automatic changes; the user pick and Shuffle now apply at once', async () => {
     const r = rig();
     try {

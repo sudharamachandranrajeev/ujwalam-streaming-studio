@@ -29,6 +29,7 @@ import { SCENE_CATEGORY, filterStarts, gradeChoice, loadSceneLooks, pickGrade, r
 import { ITEM_ID, itemFile, readLibrary } from '../looks/elements.mjs';
 import { previewKey } from '../looks/previews.mjs';
 import { isSafeMascotFile, mascotMediaRoot } from '../overlay-server/mascots.mjs';
+import { MISSION_EFFECTS } from '../overlay-server/mission.mjs';
 
 const BASE = '/ui/api/look-settings/mission-scenes';
 export const MISSION_LOOK_ROUTES = Object.freeze([BASE, `${BASE}/item`, `${BASE}/choice`, `${BASE}/loop`, `${BASE}/pick`, `${BASE}/preview`, `${BASE}/filter-starts`]);
@@ -281,5 +282,15 @@ export function createMissionLooks(opts) {
     }
     return false;
   }
-  return { handle };
+  /** Settings previews while the studio runs (D527): the page a mission look or mascot shows on, for the browser. The
+   *  Mission page plays one card from what is saved now (the briefing; a SITREP line: the SITREP card); a mascot: the
+   *  Mascot page. Scene looks show on the scene itself: null. */
+  function pageLink(page, id) {
+    if (page !== MISSION_CATEGORY) return null;
+    const item = itemOf(page, mm(), id);
+    if (!item) return null;
+    if (item.group === 'mascot') return { rel: 'ujwalam-mascot/index.html', query: 'canvas=h' };
+    return { rel: 'ujwalam-mission/index.html', query: `canvas=h&fire=${item.group === 'sitrep' ? MISSION_EFFECTS.sitrep : MISSION_EFFECTS.briefing}` };
+  }
+  return { handle, pageLink };
 }

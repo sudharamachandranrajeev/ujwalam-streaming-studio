@@ -22,9 +22,9 @@ import { createChatSpotlight } from './chat-spotlight.mjs';
 import { createWordSlam } from './word-slam.mjs';
 import { createBrbReel } from './brb-reel.mjs';
 import { clipsFolder } from '../studio-ui/user-settings.mjs';
-import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
+import { ELEMENTS_FLAG, RENDERABLE, elementsDoc, loadCatalogue, resolveParams, scheduleEntries } from '../elements/index.mjs';
 import { createElementScheduler } from '../elements/scheduler.mjs';
-import { createElementEvents } from '../elements/events.mjs';
+import { MAX_EVENTS, createElementEvents } from '../elements/events.mjs';
 import { createOverlayLooks } from '../looks/overlays.mjs';
 import { createMissionLooks } from '../looks/mission.mjs';
 import { createThemeState, liveThemes, loadAutoThemeConfig } from './overlay-themes.mjs';
@@ -82,28 +82,76 @@ export function createCounterCache() {
 // read on every poll, so a click shows from the next poll, also on air. null: as shipped.
 export function elementsJsonFn(elements, flags, counters, scheduler = createElementScheduler(), events = null, now = Date.now, looks = null) {
   let catalogue = elements?.catalogue ?? null;
+  // Routine check 2026-12-13 (D527): the scheduler entries and the doc are built again only when an input changed: the
+  // element sources (instances, images, now playing: mtime caches; handles: 30 s cache; the looks: one object per
+  // settings change) by object identity, the counts and the event list by value, the scheduler's shows by tick result.
+  // A doc with a clock in it (a timer, or items that rotate) is built on every request, as before. Same inputs, same
+  // doc (tests/elements-json-cache.test.mjs); a miss runs exactly the old code.
+  const ids = new WeakMap();
+  let nextId = 1;
+  const idOf = (v) => {
+    if (v === null || v === undefined) return String(v);
+    if (typeof v !== 'object' && typeof v !== 'function') return `v${JSON.stringify(v)}`;
+    let n = ids.get(v);
+    if (!n) { n = nextId++; ids.set(v, n); }
+    return `o${n}`;
+  };
+  const clockOf = new WeakMap(); // instances -> { cat, yes }
+  const hasClock = (cat, instances) => {
+    if (!instances || typeof instances !== 'object') return true;
+    const c = clockOf.get(instances);
+    if (c && c.cat === cat) return c.yes;
+    let yes = false;
+    for (const inst of instances.elements ?? []) {
+      if (inst?.enabled === false) continue;
+      const kind = RENDERABLE[inst?.function];
+      if (kind === 'timer') { yes = true; break; }
+      const r = resolveParams(cat, inst);
+      if (!r.error && (r.params.style?.layout === 'rotate' || (kind === 'ticker' && r.params.mode === 'rotate'))) { yes = true; break; }
+    }
+    clockOf.set(instances, { cat, yes });
+    return yes;
+  };
+  let entriesMemo = { key: null, entries: null };
+  const docMemo = new Map(); // canvas -> { key, doc }
   return (canvas) => {
     let on = false;
     try { on = flags?.isOn(ELEMENTS_FLAG) === true; } catch { on = false; }
     if (!elements || !on) { scheduler.reset(); return { on: false, canvas: null, elements: [] }; }
     try {
       catalogue ??= loadCatalogue();
-      const images = elements.images?.() ?? new Set();
+      const images = elements.images?.() ?? NO_IMAGES;
       let lk = null;
       if (looks) { try { lk = looks.apply(catalogue, elements.instances(), images); } catch { lk = null; } } // a failing look: as shipped
       const cat = lk ? lk.catalogue : catalogue;
       const instances = lk ? lk.instances : elements.instances();
-      const handles = elements.handles?.() ?? {};
+      const handles = elements.handles?.() ?? NO_HANDLES;
       const nowPlaying = elements.nowPlaying ?? null;
       const cjson = counters.json(flags);
       const live = events ? events.liveSince?.() != null : undefined;
-      scheduler.tick(scheduleEntries({ catalogue: cat, instances, handles, images, events, nowPlaying, now, counters: cjson }));
+      let inputKey = null;
+      if (!hasClock(cat, instances)) {
+        let np;
+        try { np = typeof nowPlaying === 'function' ? nowPlaying() : nowPlaying; } catch { np = {}; } // a fresh object: a miss
+        const ev = events ? JSON.stringify([events.latest?.('follow') ?? null, events.latest?.('support') ?? null, events.recent?.(MAX_EVENTS) ?? null, events.liveSince?.() ?? null]) : '-';
+        inputKey = [idOf(cat), idOf(instances), idOf(handles), idOf(images), idOf(np), JSON.stringify(cjson), ev].join('|');
+      }
+      const entries = inputKey !== null && entriesMemo.key === inputKey ? entriesMemo.entries
+        : scheduleEntries({ catalogue: cat, instances, handles, images, events, nowPlaying, now, counters: cjson });
+      entriesMemo = inputKey !== null ? { key: inputKey, entries } : { key: null, entries: null };
+      const shown = scheduler.tick(entries);
+      const docKey = inputKey === null || !(shown instanceof Map) ? null : `${inputKey}|${String(canvas)}|${idOf(lk)}|${JSON.stringify([...shown])}`;
+      const memo = docMemo.get(String(canvas));
+      if (docKey !== null && memo?.key === docKey) return memo.doc;
       const doc = elementsDoc({ catalogue: cat, instances, canvas, handles, counters: cjson, on, images, schedule: scheduler, events, nowPlaying, now, ...(live !== undefined ? { live } : {}) });
       if (lk && Object.keys(lk.graphics).length) for (const el of doc.elements ?? []) { const g = lk.graphics[el.id]; if (g && el.kind !== 'image-badge') { el.graphic = g.url; el.graphicPlace = g.place; } }
+      if (docKey !== null) { docMemo.set(String(canvas), { key: docKey, doc }); if (docMemo.size > 4) docMemo.delete(docMemo.keys().next().value); } else docMemo.delete(String(canvas));
       return doc;
     } catch { return { on: false, canvas: null, elements: [] }; }
   };
 }
+const NO_IMAGES = new Set();
+const NO_HANDLES = Object.freeze({});
 /** Gates chat-fired effects (pages at /effects/<name>); read by the server, never sent to a page. */
 export const CHAT_EFFECTS_FLAG = 'chat-effects';
 /** Camera pop switches (D487; data/flags.json, Settings > Camera, mirrored on the control page). The

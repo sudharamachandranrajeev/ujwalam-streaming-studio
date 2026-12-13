@@ -54,6 +54,24 @@ Column {
     function setPreview(id, p) { const m = Object.assign({}, previews); m[id] = p; previews = m }
     function askPreview(id) { Api.post(api + "/preview", { page: pageId, id: id }, (ok, b) => { if (ok) setPreview(id, b) }) }
     readonly property var waitingStates: ["queued", "rendering", "after-stream", "engine-busy"]
+
+    // Settings previews while the studio runs (D527): the overlay page a look plays on, opened in the browser (127.0.0.1
+    // only, never on air). It works beside a running studio; the engine previews above wait until the engine stops.
+    property string lastBrowser: ""
+    function openBrowser(id, cv) {
+        Api.get("ui/api/overlay-preview?page=" + pageId + "&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastBrowser = b && b.error ? b.error : "failed"; info = errText(b, err); return }
+            lastBrowser = Api.openOverlayPreview(b.url);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+    component BrowserRow: Row {
+        id: br
+        required property string itemId
+        spacing: Theme.sp.s
+        UButton { objectName: "chatlookPreviewH:" + br.itemId; text: "Preview H"; tip: "Opens this look playing with your values in your browser, horizontal. Works while the studio runs; nothing goes on air."; onClicked: cl.openBrowser(br.itemId, "h") }
+        UButton { objectName: "chatlookPreviewV:" + br.itemId; text: "Preview V"; tip: "Opens this look playing with your values in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: cl.openBrowser(br.itemId, "v") }
+    }
     function hasFrames(id) { const p = previews[id]; return !!p && Array.isArray(p.frames) && p.frames.length > 0 }
     function seedPreviews() {
         for (const it of allCards) {
@@ -177,6 +195,7 @@ Column {
             text: cl.sel === ic.modelData.id ? "Changing below" : "Change"
             onClicked: cl.open(ic.modelData.id)
         }
+        BrowserRow { itemId: ic.modelData.id }
     }
 
     UCard {
@@ -290,7 +309,7 @@ Column {
     }
 
     function probe() {
-        return { loaded: loaded, info: info,
+        return { loaded: loaded, info: info, browser: lastBrowser,
             modes: { spotlight: modeOf("spotlight"), storm: modeOf("storm"), charge: modeOf("charge") },
             ticked: { spotlight: tickedOf("spotlight"), storm: tickedOf("storm"), charge: tickedOf("charge") },
             spotlight: spotlight.map(e => ({ id: e.id, changed: e.changed, preview: previews[e.id] ? previews[e.id].state : null })),
@@ -298,7 +317,7 @@ Column {
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
     // settings-chatlook-mode:<group>:<switches|fixed|random> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
-    // | -show:<id> | -set:<key>:<json> | -reset
+    // | -show:<id> | -set:<key>:<json> | -reset | -browser:<id>:<h|v>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
@@ -312,6 +331,7 @@ Column {
         case "settings-chatlook-show": askPreview(arg); return true;
         case "settings-chatlook-set": { const j = arg.indexOf(":"); let v; try { v = JSON.parse(arg.slice(j + 1)) } catch (e) { return false } setValue(arg.slice(0, j), v); return true }
         case "settings-chatlook-reset": save({ op: "reset" }); return true;
+        case "settings-chatlook-browser": if (parts[1] !== "h" && parts[1] !== "v") return false; openBrowser(parts[0], parts[1]); return true;
         }
         return false;
     }

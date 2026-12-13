@@ -43,6 +43,11 @@ public:
 	// http://127.0.0.1:<port>/overlays/ujwalam-elements/index.html?canvas=h|v&preview=1; anything else is refused.
 	// "opened", "refused", "failed", or "headless" (test mode: checked, never opened).
 	Q_INVOKABLE QString openElementsPreview(const QString &url) const;
+	// Settings previews (2026-12-13): opens one overlay page with its preview query in the browser. Only
+	// http://127.0.0.1:<port>/overlays/ujwalam-<name>/index.html?<query>, query at most 8192 characters of
+	// [A-Za-z0-9_=&.,-] and %XX escapes, no user info or fragment; anything else is refused.
+	// "opened", "refused", "failed", or "headless" (test mode: checked, never opened).
+	Q_INVOKABLE QString openOverlayPreview(const QString &url) const;
 	// The Look panel (D290): the effect types from fx_types.h, as {type, label, group, params: [{key, label, colour, lo, hi,
 	// def, step, dec, cdef}]}. The same table the widget studio builds its Look cards from.
 	Q_INVOKABLE QVariantList fxTypes() const;

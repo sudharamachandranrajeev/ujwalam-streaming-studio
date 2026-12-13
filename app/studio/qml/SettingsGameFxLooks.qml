@@ -35,6 +35,24 @@ Column {
     function choiceOf(group) { return view && view.choices ? view.choices[group] : null }
     function modeOf(group) { if (want[group]) return "random"; const c = choiceOf(group); return c ? c.mode : "switches" }
     function tickedOf(group) { const c = choiceOf(group); return c ? c.ticked : [] }
+    // Settings previews while the studio runs (D527): the overlay page a look plays on, opened in the browser (127.0.0.1
+    // only, never on air). It works beside a running studio; the engine previews above wait until the engine stops.
+    property string lastBrowser: ""
+    function openBrowser(id, cv) {
+        Api.get("ui/api/overlay-preview?page=" + pageId + "&id=" + encodeURIComponent(id) + "&canvas=" + cv, (ok, b, err) => {
+            if (!ok) { lastBrowser = b && b.error ? b.error : "failed"; info = errText(b, err); return }
+            lastBrowser = Api.openOverlayPreview(b.url);
+            info = lastBrowser === "opened" || lastBrowser === "headless" ? "Preview " + cv.toUpperCase() + " opened in your browser (not on air)." : "The preview could not be opened.";
+        });
+    }
+    component BrowserRow: Row {
+        id: br
+        required property string itemId
+        spacing: Theme.sp.s
+        UButton { objectName: "gfxlookPreviewH:" + br.itemId; text: "Preview H"; tip: "Opens this effect playing with your values in your browser, horizontal. Works while the studio runs; nothing goes on air."; onClicked: gl.openBrowser(br.itemId, "h") }
+        UButton { objectName: "gfxlookPreviewV:" + br.itemId; text: "Preview V"; tip: "Opens this effect playing with your values in your browser, vertical. Works while the studio runs; nothing goes on air."; onClicked: gl.openBrowser(br.itemId, "v") }
+    }
+
     function errText(b, err) {
         if (b && b.problems && b.problems.length) return b.problems.join("; ");
         return b && b.text ? b.text : (b && b.error ? b.error : err);
@@ -233,6 +251,7 @@ Column {
                             text: gl.sel === lcard.modelData.id ? "Changing below" : (lcard.modelData.group === "set" ? "Colours" : "Change")
                             onClicked: gl.open(lcard.modelData.id)
                         }
+                        BrowserRow { itemId: lcard.modelData.id }
                         UButton {
                             objectName: "gfxlookDelete:" + lcard.modelData.id
                             visible: lcard.modelData.group === "set"
@@ -315,6 +334,7 @@ Column {
                             text: gl.sel === ecard.modelData.id ? "Changing below" : "Change"
                             onClicked: gl.open(ecard.modelData.id)
                         }
+                        BrowserRow { itemId: ecard.modelData.id }
                     }
                 }
             }
@@ -363,13 +383,13 @@ Column {
     }
 
     function probe() {
-        return { loaded: loaded, info: info, looksMode: modeOf("looks"), looksTicked: tickedOf("looks"), momentMode: modeOf("moment"), momentTicked: tickedOf("moment"),
+        return { loaded: loaded, info: info, browser: lastBrowser, looksMode: modeOf("looks"), looksTicked: tickedOf("looks"), momentMode: modeOf("moment"), momentTicked: tickedOf("moment"),
             effects: effects.map(e => ({ id: e.id, changed: e.changed, preview: previews[e.id] ? previews[e.id].state : null })),
             looks: looks.map(l => ({ id: l.id, group: l.group, preview: previews[l.id] ? previews[l.id].state : null })),
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
     // settings-gfxlook-mode:<group>:<switches|fixed|random> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
-    // | -set:<key>:<json> | -reset | -setsave:<name> | -setdelete:<id>
+    // | -set:<key>:<json> | -reset | -setsave:<name> | -setdelete:<id> | -browser:<id>:<h|v>
     function probeAction(a) {
         const i = a.indexOf(":");
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : decodeURIComponent(a.slice(i + 1));
@@ -385,6 +405,7 @@ Column {
         case "settings-gfxlook-reset": save({ op: "reset" }); return true;
         case "settings-gfxlook-setsave": setName = arg; saveSet(); return true;
         case "settings-gfxlook-setdelete": deleteSet(arg); return true;
+        case "settings-gfxlook-browser": if (parts[1] !== "h" && parts[1] !== "v") return false; openBrowser(parts[0], parts[1]); return true;
         }
         return false;
     }

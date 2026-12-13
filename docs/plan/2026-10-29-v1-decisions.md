@@ -5588,5 +5588,30 @@ User decisions in chat, 2026-12-08.
 - **Built later the same day:** the 5-minute Just Chatting suggestion (agent default: one studio note, the on-air bar
   button lights up; `JUST_CHATTING_SUGGEST_MS`), the fx test of every converted clip (`theme-pack-convert --check`:
   64 of 64 under 3 flashes per second, peak 1.5) with visible-span trim hints in each local manifest.
-- **Not built yet:** per-theme element presets (TP3), pack stingers, ambient loops and sounds swapped with the theme,
-  final trim points (set when a clip is bound to an element).
+- **Built since:** per-theme element presets (TP3: element looks per theme pack, commit 77cc6c6c).
+- **Not built yet:** pack stingers, ambient loops and sounds swapped with the theme, final trim points (set when a clip
+  is bound to an element).
+
+## D527 Routine check fixes and previews while the studio runs (user 2026-12-13)
+
+- **Asked:** fix the routine check's findings, make it lighter "without losing anything", and give every look setting a
+  working preview while the studio is open ("all settings preview currently in version 1.0.23 has no previews").
+- **Why previews were missing:** the D517 look previews render on a headless host that waits while the studio's engine
+  runs, so with the studio open they never came.
+- **Built:** Preview H and Preview V buttons that open the overlay page itself in the browser (127.0.0.1 only, never on
+  air): game effect looks and every effect row on Settings > Game effects (the kill stinger row has Listen), chat
+  spotlight styles, storms and the charge, the alert box, the element page, the Mission page and the mascot, and a
+  colour swatch with Preview H and V per stream theme (the info panel in that theme; the stream theme does not
+  change). The studio server gives the address (`GET /ui/api/overlay-preview`), from each look's own preview job, so the
+  page plays the user's saved values; the bridge checks it again (`openOverlayPreview`: http, 127.0.0.1, an
+  ujwalam page folder, a short query of safe characters).
+- **Fixes:** element pops after an overlay restart (a start id per process clears the page's seen list; poll 250 ms
+  with a busy guard); the automatic theme drops a pack's theme when its switch goes off, and a pick of the theme on air
+  counts as done (no pick every tick, one log line per reason); the theme sheet is fetched again when an unknown theme
+  id arrives; the theme list is cached until a theme file changes.
+- **Lighter:** camera pop frame polls 100 ms when idle (33 ms during a pop; 100 ms keeps the entrance in step with the
+  camera grow), elements.json is built again only when its inputs change (same bytes), the chat spotlight draws frames
+  only while a card plays, theme polling slows to 5 s while the page is hidden.
+- **Not done:** Word Slam moderation removal (the event core has no chat delete, ban or timeout events, and its event
+  ids are not platform message ids: a new feature, not a wiring fix); Word Slam preview (the page has no demo mode
+  without changing its script). Evidence: `docs/evidence/2026-12-13-audit-fixes.md`.
