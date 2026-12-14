@@ -1163,6 +1163,22 @@ def ffmpeg_out_sec(text):
 PROGRESS_FILE_PREFIX = "ujw-progress-"
 
 
+def remove_file(path, tries=20, wait=0.1):
+    """Removes one of a job's own files. On Windows a file that a just-ended child had open (or a scanner is reading)
+    can refuse the delete for a moment: retried for up to tries*wait seconds. -> True when the file is gone."""
+    for i in range(tries):
+        try:
+            os.remove(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            if i == tries - 1:
+                return False
+            time.sleep(wait)
+    return False
+
+
 def sweep_progress_files(folder=None, older_sec=3600, now=None):
     """D502 review 11: removes ffmpeg progress files (run_tool progress=) older than an hour from the temp folder (a
     run killed by the watchdog or a crash cannot remove its own). -> how many were removed."""
@@ -1441,10 +1457,7 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
             kill_group()
             if prog is not None:
                 _emit_ffmpeg_progress(prog)
-                try:
-                    os.remove(prog["path"])
-                except OSError:
-                    pass
+                remove_file(prog["path"])  # a just-killed ffmpeg can hold it for a moment (2026-12-14)
         fo.seek(0)
         fe.seek(0)
         out = fo.read().decode("utf-8", errors="replace")

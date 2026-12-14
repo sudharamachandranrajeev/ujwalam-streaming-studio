@@ -19,9 +19,10 @@ import json
 import os
 import random
 import shutil
+import time
 
 import clip_captions as caps
-from clip_common import ClipError, NotStarted, flag_on, load_json, on_air, synth_bed
+from clip_common import ClipError, NotStarted, flag_on, load_json, on_air, remove_file, synth_bed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -316,11 +317,14 @@ def prepare(wd, parts, items, xd, cfg):
 
 
 def cleanup(wd):
-    shutil.rmtree(os.path.join(wd, FONT_SUBDIR), ignore_errors=True)
-    try:
-        os.remove(os.path.join(wd, ASS_FILE))
-    except OSError:
-        pass
+    # a just-stopped ffmpeg can hold the fonts and the ASS file for a moment (2026-12-14): retried, as the part file is
+    fonts = os.path.join(wd, FONT_SUBDIR)
+    for _ in range(20):
+        shutil.rmtree(fonts, ignore_errors=True)
+        if not os.path.exists(fonts):
+            break
+        time.sleep(0.1)
+    remove_file(os.path.join(wd, ASS_FILE))
 
 
 # ---------------------------------------------------------------- render

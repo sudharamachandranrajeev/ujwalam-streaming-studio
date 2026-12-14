@@ -180,7 +180,7 @@ describe('youtube check route', () => {
       markUploaded(c); // D409: the auto-post chain uploads; here the ledger says it did
       r = await c.post('/ui/api/posts/youtube/check', { id: c.id });
       assert.equal(r.status, 200);
-      assert.deepEqual(r.json(), { videoId: 'VID123', found: true, uploadStatus: 'processed', processingStatus: 'succeeded', privacyStatus: 'private', failureReason: null, rejectionReason: null });
+      assert.deepEqual(r.json(), { videoId: 'VID123', found: true, uploadStatus: 'processed', processingStatus: 'succeeded', privacyStatus: 'private', failureReason: null, rejectionReason: null, publishAt: null }); // publishAt: D530 post proof
       assert.ok(!r.text.includes(TOKEN));
       assert.equal((await c.post('/ui/api/posts/youtube/check', { id: 'zzz' })).status, 404);
     } finally { c.srv.close(); }

@@ -158,6 +158,8 @@ class LongPartResume(unittest.TestCase):
         calls, seen = [], []
 
         def render_job(mk, enc, adir, part, what):
+            if "join" in what:  # D531: the encoding join after a refused copy join fails too: parts stay for the check
+                return R(1), enc
             calls.append(what)
             ok = "without captions" in what or len(calls) > 2
             if ok:
@@ -275,6 +277,8 @@ class RoundThree(unittest.TestCase):
         made, seen = [], []
 
         def render_job(mk, enc, adir, part, what):
+            if "join" in what:  # D531: the encoding join after a refused copy join fails too (no batch is made there)
+                return type("F", (), {"returncode": 1, "stderr": "x"})(), enc
             made.append(part)
             _write(os.path.join(adir, part))
             return R(), enc

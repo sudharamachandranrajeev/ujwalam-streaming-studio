@@ -105,7 +105,8 @@ test('every studio argv parses with the Python side, for every job type, speed s
 
 test('the contract check fails on a command line the clipper cannot read (it is not vacuous)', () => {
   const res = parseAll([
-    { label: 'threads above the limit', argv: ['-I', 'clipper.py', 'run', '--threads', '999', '--recording', REC, '--out', '.'] },
+    // D531: a thread count above the limit is clamped (the job is still made); one that is not a number is refused
+    { label: 'threads not a whole number', argv: ['-I', 'clipper.py', 'run', '--threads', 'many', '--recording', REC, '--out', '.'] },
     { label: 'unknown option', argv: ['-I', 'clipper.py', 'long', '--speed', 'fast', '--recording', REC, '--out', '.'] },
     { label: 'moments without a recording', argv: ['-I', 'moments.py', '--out', 'x.json'] },
   ]);

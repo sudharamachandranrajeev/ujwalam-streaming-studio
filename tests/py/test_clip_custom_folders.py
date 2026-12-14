@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
 
+import beatdrop as real_bd  # noqa: E402
 import clip_publish as pub  # noqa: E402
 import clipper  # noqa: E402
 
@@ -174,6 +175,7 @@ class PublishTargetRoutingTests(unittest.TestCase):
             fake_bd_mod.NOT_STARTED = "not-started"
             fake_bd_mod.NO_MUSIC = "no-music"
             fake_bd_mod.NotStarted = RuntimeError
+            fake_bd_mod.MAKE_STEPS = real_bd.MAKE_STEPS  # D532: cmd_beatdrop reports its real named steps
             fake_bd_mod.load_config.return_value = {"flag": "beatdrop", "version": 1, "status": "ok", "frame": {"width": 1920, "height": 1080, "fps": 60}, "vertical": {"on": False}}
             fake_bd_mod.vertical_source.return_value = None
             fake_bd_mod.make.return_value = res_doc
