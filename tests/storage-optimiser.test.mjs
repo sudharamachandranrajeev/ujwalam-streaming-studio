@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { appendJobRecord } from '../services/studio-ui/recording-cleanup.mjs';
+import { LONG_NOT_YET, appendJobRecord } from '../services/studio-ui/recording-cleanup.mjs';
 import { CATEGORIES, createStorage, KEEP_WORDS, loadLimits } from '../services/studio-ui/storage.mjs';
 
 process.env.UJWALAM_HEADLESS = '1';
@@ -370,10 +370,11 @@ describe('storage optimiser review fixes (D497)', () => {
     assert.ok(c0.keptText.includes('1 its V file changed since it was clipped'), c0.keptText.join('; '));
     assert.ok(c0.keptDetails.includes('rec-vchg-v.mkv: its V file changed since it was clipped'), c0.keptDetails.join('; '));
     const c = cat(await storage(w, { longOn: () => true }).scan(), 'recordings');
-    // D530: a long video not made waits 3 days, and the words say until when and why
-    const longLine = (d, file, why) => d.some((x) => x.startsWith(`${file}: Long video not made: deleted on `) && x.includes('unless you press Make long video again') && x.endsWith(`Why: ${why}`));
+    // D530, D531: a long video not made is tried again for 3 days, then kept and reported (never deleted unmade); the
+    // words say which, and why
+    const longLine = (d, file, why) => d.some((x) => /^.+: Long video not made (yet: Ujwalam tries again by itself until |in 3 days: kept, not deleted\. Press Try again or Delete now)/.test(x) && x.startsWith(`${file}: `) && x.endsWith(`Why: ${why}`));
     assert.ok(longLine(c.keptDetails, 'rec-done.mkv', 'the long video is for another recording'), c.keptDetails.join('; '));
-    assert.ok(longLine(c.keptDetails, 'rec-vchg.mkv', 'the long video step did not finish'), c.keptDetails.join('; '));
+    assert.ok(longLine(c.keptDetails, 'rec-vchg.mkv', LONG_NOT_YET), c.keptDetails.join('; '));
     // the clipper's own reason, for this recording
     const id = statSync(path.join(w.rec, 'rec-done.mkv'), { bigint: true });
     writeFileSync(path.join(lj, 'long.json'), JSON.stringify({ status: 'failed', reason: 'the parts did not join', recordingPath: path.join(w.rec, 'rec-done.mkv'), recordingId: { size: String(id.size), ino: String(id.ino), mtimeNs: String(id.mtimeNs) } }));

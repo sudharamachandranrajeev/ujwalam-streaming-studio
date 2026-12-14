@@ -636,7 +636,7 @@ def read_user_signals():
 
 
 JOB_OPTIONS_ENV = "UJWALAM_JOB_OPTIONS"
-_LAST_OPTIONS = {"quality": speed_stages.DEFAULT_QUALITY}
+_LAST_OPTIONS = {"quality": speed_stages.DEFAULT_QUALITY, "heavyWaitSec": 0}
 
 
 def job_options(path=None):
@@ -645,7 +645,7 @@ def job_options(path=None):
     bytes; no (mtime, size) cache). A missing, partial or unreadable file keeps the last good value; never an error."""
     path = path or os.environ.get(JOB_OPTIONS_ENV)
     if not path:
-        return {"quality": speed_stages.DEFAULT_QUALITY}
+        return {"quality": speed_stages.DEFAULT_QUALITY, "heavyWaitSec": 0}
     try:
         with open(path, encoding="utf-8") as f:
             j = json.load(f)
@@ -653,6 +653,10 @@ def job_options(path=None):
         return dict(_LAST_OPTIONS)
     if isinstance(j, dict) and j.get("quality") in speed_stages.QUALITY_MIGRATION:
         _LAST_OPTIONS["quality"] = speed_stages.migrate_quality(j["quality"])
+    # D531: how long a detector pass of this job may wait for the heavy job lock (0..2 h; anything else: no wait)
+    w = j.get("heavyWaitSec") if isinstance(j, dict) else None
+    if isinstance(w, (int, float)) and not isinstance(w, bool) and 0 <= w <= 7200:
+        _LAST_OPTIONS["heavyWaitSec"] = float(w)
     return dict(_LAST_OPTIONS)
 
 
@@ -1525,11 +1529,17 @@ class HeavyJobLock:
     the job's life; the kernel frees it when the process ends, however it ends, so there is no staleness rule. The
     owner text in the file (pid, job, time) is written after locking and is for the busy message only."""
 
-    def __init__(self, folder=None, job="detector-pass"):
+    def __init__(self, folder=None, job="detector-pass", wait_s=0.0, on_wait=None, poll_s=5.0):
         self.job = job
         self.path = os.path.join(folder or tempfile.gettempdir(), LOCK_NAME)
         self.held = False
         self.fh = None
+        # D531 (2026-11-29: a live review found the lock busy, kept every save and made no reels): a caller may wait up
+        # to wait_s for the lock (polled every poll_s; on_wait() is told each time, e.g. a progress line so the studio
+        # never calls the job stuck). 0 = the old answer at once.
+        self.wait_s = max(0.0, float(wait_s or 0.0))
+        self.on_wait = on_wait
+        self.poll_s = max(0.01, float(poll_s))
 
     def _owner(self):
         try:
@@ -1539,17 +1549,32 @@ class HeavyJobLock:
         except (OSError, ValueError):
             return {}
 
+    def _try_lock(self, fh):
+        if os.name == "nt":
+            import msvcrt  # noqa: PLC0415
+            fh.seek(LOCK_BYTE)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl  # noqa: PLC0415
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def __enter__(self):
         fh = open(self.path, "a+b")  # created when missing, never truncated before the lock is ours, never deleted
-        try:
-            if os.name == "nt":
-                import msvcrt  # noqa: PLC0415
-                fh.seek(LOCK_BYTE)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl  # noqa: PLC0415
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        end = time.monotonic() + self.wait_s
+        while True:
+            try:
+                self._try_lock(fh)
+                break
+            except OSError:
+                left = end - time.monotonic()
+                if left > 0:
+                    if self.on_wait:
+                        try:
+                            self.on_wait()
+                        except Exception:  # noqa: BLE001 - a progress line never stops the wait
+                            pass
+                    time.sleep(min(self.poll_s, left))
+                    continue
             fh.close()
             o = self._owner()
             since = time.strftime("%H:%M:%S", time.localtime(o["at"])) if isinstance(o.get("at"), (int, float)) else "?"

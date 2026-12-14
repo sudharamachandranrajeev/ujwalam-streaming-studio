@@ -54,13 +54,36 @@ Column {
             sp.load(false);
         });
     }
-    Component.onCompleted: load(false)
-    onVisibleChanged: if (visible) load(false)
+    // D531: recordings still not fully made 3 days after they ended (<data>/clips/recordings-report.json): kept, never
+    // deleted silently; one line per recording with Try again and Delete now (one click each, D332)
+    property var report: ({ lines: [], olderThan3Days: { count: 0, gb: 0 }, overdue: { count: 0, gb: 0 } })
+    property var repBusy: ({})
+    function loadReport() {
+        Api.get("ui/api/recordings/report", (ok, b, e) => { if (ok && b) sp.report = b; });
+    }
+    function reportSummary() {
+        const old = report.olderThan3Days || { count: 0, gb: 0 };
+        const n = (report.lines || []).length;
+        if (!old.count && !n) return "No recording is older than 3 days. Each one is deleted as soon as all its clips, reels and long video are made.";
+        return old.count + " recording file(s) older than 3 days use " + old.gb + " GB. " + (n ? n + " recording(s) below are not fully made: Ujwalam kept them and says why." : "");
+    }
+    function reportAct(name, op) {
+        const x = Object.assign({}, repBusy); x[name] = op; repBusy = x;
+        Api.post("ui/api/recordings/report/" + op, { name: name }, (ok, b, e) => {
+            const y = Object.assign({}, sp.repBusy); delete y[name]; sp.repBusy = y;
+            if (op === "retry") sp.msg = ok ? name + ": queued again. It runs when you are not live." : (b && b.reason ? b.reason : "That did not work: " + e);
+            else sp.msg = ok ? name + ": deleted, " + b.freedGb + " GB freed." : (b && b.reason ? b.reason : b && b.kept ? "Some files were kept: " + b.kept.map(k => k.name + " (" + k.reason + ")").join(", ") : "That did not work: " + e);
+            sp.loadReport(); sp.load(false);
+        });
+        return true;
+    }
+    Component.onCompleted: { load(false); loadReport() }
+    onVisibleChanged: if (visible) { load(false); loadReport() }
     Timer { interval: 2000; repeat: true; running: sp.visible && (sp.scanning || ((sp.view.at === null || sp.view.at === undefined) && !sp.view.live)); onTriggered: sp.load(false) }
 
     // ---- probe (tests) ----
     function probe() {
-        return { at: view.at, scanning: scanning, summary: summary(), msg: msg, err: err,
+        return { at: view.at, scanning: scanning, summary: summary(), msg: msg, err: err, reportSummary: reportSummary(), reportLines: (report.lines || []).length,
                  rows: ids.map(i => { const c = byId[i] || {}; return { id: i, name: c.name || "", bytes: c.bytes || 0, removable: (c.removable || {}).bytes || 0, count: (c.removable || {}).count || 0, clearable: c.clearable === true } }) };
     }
 
@@ -179,6 +202,94 @@ Column {
             color: sp.err !== "" ? Theme.c.danger : Theme.c.text
             font.family: Theme.family
             font.pixelSize: Theme.ty.small
+        }
+    }
+
+    UCard {
+        title: "RECORDINGS KEPT PAST 3 DAYS"
+        Text {
+            objectName: "reportSummary"
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: sp.reportSummary()
+            color: (sp.report.olderThan3Days || {}).count ? Theme.c.danger : Theme.c.text
+            font.family: Theme.family
+            font.pixelSize: Theme.ty.body
+        }
+        Repeater {
+            model: sp.report.lines || []
+            delegate: Rectangle {
+                id: rl
+                required property var modelData
+                objectName: "reportLine:" + modelData.name
+                width: parent.width
+                height: rlCol.implicitHeight + 2 * Theme.sp.s
+                radius: 8
+                color: Theme.c.field
+                border.color: Theme.c.border
+                Column {
+                    id: rlCol
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.margins: Theme.sp.s
+                    spacing: Theme.sp.xs
+                    Row {
+                        width: parent.width
+                        spacing: Theme.sp.s
+                        Text {
+                            width: parent.width - retryBtn.width - delBtn.width - 2 * Theme.sp.s
+                            height: retryBtn.height
+                            verticalAlignment: Text.AlignVCenter
+                            text: rl.modelData.name + "  ·  " + rl.modelData.gb + " GB  ·  kept " + rl.modelData.daysKept + " days"
+                            elide: Text.ElideRight
+                            color: Theme.c.text
+                            font.family: Theme.family
+                            font.pixelSize: Theme.ty.body
+                            font.weight: Font.DemiBold
+                        }
+                        UButton {
+                            id: retryBtn
+                            objectName: "reportRetry:" + rl.modelData.name
+                            visible: (rl.modelData.buttons || []).indexOf("try-again") >= 0
+                            enabled: sp.repBusy[rl.modelData.name] === undefined
+                            text: sp.repBusy[rl.modelData.name] === "retry" ? "Queuing..." : "Try again"
+                            tip: "Makes what is missing again, when you are not live."
+                            onClicked: sp.reportAct(rl.modelData.name, "retry")
+                        }
+                        UButton {
+                            id: delBtn
+                            objectName: "reportDelete:" + rl.modelData.name
+                            enabled: sp.repBusy[rl.modelData.name] === undefined && !sp.view.live
+                            text: sp.repBusy[rl.modelData.name] === "delete" ? "Deleting..." : "Delete now"
+                            tip: "Deletes this recording's files for good (" + rl.modelData.gb + " GB). Not while live or recording."
+                            onClicked: sp.reportAct(rl.modelData.name, "delete")
+                        }
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: ((rl.modelData.notMade || []).length ? "Not made: " + rl.modelData.notMade.join(", ") + ". " : "") + "Why: " + rl.modelData.reason + "."
+                        color: Theme.c.text
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.small
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "Files: " + (rl.modelData.files || []).map(f => f.name + " (" + f.gb + " GB)").join(", ")
+                        color: Theme.c.muted
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.small
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: rl.modelData.action
+                        color: Theme.c.muted
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.small
+                    }
+                }
+            }
         }
     }
 
