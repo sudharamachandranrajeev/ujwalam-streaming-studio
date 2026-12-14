@@ -435,8 +435,9 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
     return { ok: true, sentence: r.sentence, removed: r.removed.length, added: r.added.length, elements: made.length, browser: r.browser,
       skipped: r.skipped, ...(copy ? { backup: path.basename(copy) } : {}), ...(later ? { note: 'Saved. Some layers change in the studio after the next start.' } : {}) };
   }),
-  // page (optional, D493): another of our own full-canvas pages (ensurePageLayers), else the element page
-  ensureLayers: (async (canvases, page = ELEMENTS_PAGE) => {
+  // page (optional, D493): another of our own full-canvas pages (ensurePageLayers), else the element page.
+  // sceneId (optional, D535): that scene of the project instead of the active one (the chat layer's scene ticks)
+  ensureLayers: (async (canvases, page = ELEMENTS_PAGE, sceneId = null) => {
     const file = projectSync?.status?.().file;
     if (typeof file !== 'string') return { added: 0, note: 'Saved. No project is open, so its layer is added when one is.' };
     let hs = null;
@@ -445,14 +446,15 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
     if (hs.live !== false) return { added: 0, note: 'Saved. Its layer is added after the stream: scenes do not change while live.' };
     projectSync.reload();
     const doc = loadProject(file).project;
-    const r = ensurePageLayers(doc, doc.activeScene, canvases, newId, page);
+    const sid = typeof sceneId === 'string' && sceneId ? sceneId : doc.activeScene;
+    const r = ensurePageLayers(doc, sid, canvases, newId, page);
     if (r.error) return { added: 0, note: `Saved. Its layer could not be added (${r.error}).` };
-    const sceneName = doc.scenes.find((s) => s.id === doc.activeScene)?.name ?? 'the active scene';
+    const sceneName = doc.scenes.find((s) => s.id === sid)?.name ?? 'the active scene';
     // Find already-in-project page layers for the asked canvases so a transient host addFromProject failure is reconciled
     // on the next add instead of deadlocking because .project.json already has the layer ID.
     const toPush = [...r.added];
     const addedIds = new Set(r.added.map((l) => l.id));
-    const projScene = r.project.scenes.find((s) => s.id === doc.activeScene);
+    const projScene = r.project.scenes.find((s) => s.id === sid);
     const ov = (r.project.overlays ?? []).find((o) => o.file?.base === 'overlays' && o.file?.rel === page.rel);
     if (projScene && ov) {
       for (const c of canvases.map((x) => String(x).toLowerCase())) {
@@ -460,7 +462,7 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
         const existing = projScene.layers.find((l) => l.type === 'browser' && l.source?.overlay === ov.id && l.source?.query === q);
         if (!existing || addedIds.has(existing.id)) continue;
         let listed = null;
-        try { listed = await host.call('layers.list', { scene: doc.activeScene, canvas: c }); } catch { listed = null; }
+        try { listed = await host.call('layers.list', { scene: sid, canvas: c }); } catch { listed = null; }
         if (Array.isArray(listed?.layers) && !listed.layers.some((x) => x.id === existing.id)) toPush.push(existing);
       }
     }
@@ -484,7 +486,7 @@ export function projectLayerOps({ projectSync, host, loadProject, saveProject, v
     const pushed = [];
     for (const l of toPush) {
       try {
-        await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: doc.activeScene, layer: l.id }));
+        await host.call('layers.addFromProject', await addLayerParams(host, { project: r.project, scene: sid, layer: l.id }));
         pushed.push(l);
       } catch (e) {
         later += 1;

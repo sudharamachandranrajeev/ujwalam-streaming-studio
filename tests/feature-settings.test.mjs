@@ -68,7 +68,9 @@ const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-p
   // BRB highlights page (Settings > Show, D511 BRB rework)
   'brb-highlights',
   // Move layers between scenes (Settings > Scenes, D515)
-  'move-layers'];
+  'move-layers',
+  // Chat layer on stream (Settings > Chat layer, D535)
+  'chat-layer'];
 
 describe('committed definitions', () => {
   test('the finished, user-requested features are Settings toggles; the rest stay flags', () => {

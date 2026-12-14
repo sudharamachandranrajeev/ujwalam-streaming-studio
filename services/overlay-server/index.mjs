@@ -55,7 +55,7 @@ export const OWN_OVERLAYS_DIR = path.join(path.dirname(fileURLToPath(import.meta
 /** The bundled open-licence fonts (data/fonts, OFL only, D344), served at /_fonts/ for the Ujwalam pages (D495). */
 export const FONTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'fonts');
 /** Feature flags an overlay page may read live at /_ujwalam/flags.json (D196). Nothing else about flags reaches a page. */
-export const OVERLAY_FLAGS = Object.freeze(['test-broadcast']);
+export const OVERLAY_FLAGS = Object.freeze(['test-broadcast', 'chat-layer']);
 /** Audience counters (D250): the latest `system.counter` value per platform and counter, served read-only at
  *  /_ujwalam/counters.json while the flag is on ({ on: false } otherwise, so the counter pages show nothing). */
 export const COUNTERS_FLAG = 'live-counters';

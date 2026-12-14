@@ -123,6 +123,7 @@ import { createGoLivePlatforms, readDetails as readGlDetails, titleFor as glTitl
 import { ELEMENTS_FLAG } from '../elements/index.mjs';
 import { createElementsRoutes, projectLayerOps } from './elements-routes.mjs';
 import { createLiveFxRoutes } from './livefx-routes.mjs';
+import { createChatLayerRoutes } from './chat-layer-routes.mjs'; // D535 chat layer
 import { createLooksRoutes } from './looks-routes.mjs';
 import { createAssistantRoutes, localAskVia } from './assistant-routes.mjs';
 import { createTransitionLooks } from './looks-transition-routes.mjs'; // D517 L1
@@ -788,6 +789,10 @@ export function createStudioServer(opts) {
   // Live game effects (D493): Settings > Game effects' "Add game effects to this scene" (the element layer flow)
   const liveFxRoutes = createLiveFxRoutes({ projectSync, loadProject,
     ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers });
+  // Settings > Chat layer (D535): the chat list on stream, its style and options, and its layers on the ticked scenes
+  const chatLayerRoutes = typeof opts.dataDir === 'string' ? createChatLayerRoutes({ dataDir: opts.dataDir, projectSync, loadProject,
+    ports: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
+    ensureLayers: projectLayerOps({ projectSync, host, loadProject, saveProject, validateProject, addLayerParams, newId: newProjectId, backup: backupProjectFile }).ensureLayers }) : null;
   // Settings > Looks (D517, L0): overrides per look, previews (never on air) and the imported elements library.
   // On air = the host says live, or tools/live-check.mjs does not say off air (unknown counts as on air).
   const looksOnAir = opts.looksOnAir ?? (async () => {
@@ -2524,6 +2529,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await pluginRoutes.handle('GET', route, null, res)) return undefined; // D512 plugin download
     if (req.method === 'GET' && await moveLayers.handle('GET', route, null, res)) return undefined; // MV1 Move layers
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects
+    if (req.method === 'GET' && chatLayerRoutes && await chatLayerRoutes.handle('GET', route, null, res, url.searchParams)) return undefined; // D535 chat layer
     if (req.method === 'GET' && trLooks && await trLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L1
     if (req.method === 'GET' && fxLooks && await fxLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L2
     if (req.method === 'GET' && chatLooks && await chatLooks.handle('GET', route, null, res, url.searchParams)) return undefined; // D517 L3
@@ -2556,6 +2562,7 @@ export function createStudioServer(opts) {
     if (await pluginRoutes.handle('POST', route, body, res)) return undefined; // D512 plugin download
     if (await moveLayers.handle('POST', route, body, res)) return undefined; // MV1 Move layers
     if (await liveFxRoutes.handle('POST', route, body, res)) return undefined; // D493
+    if (chatLayerRoutes && await chatLayerRoutes.handle('POST', route, body, res)) return undefined; // D535 chat layer
     if (trLooks && await trLooks.handle('POST', route, body, res)) return undefined; // D517 L1
     if (fxLooks && await fxLooks.handle('POST', route, body, res)) return undefined; // D517 L2
     if (chatLooks && await chatLooks.handle('POST', route, body, res)) return undefined; // D517 L3

@@ -13,9 +13,9 @@
   "brand": { "fit": "contain", "source": "MV2 (D516): the project's own wordmark keeps its true shape inside the slot (the layer's own placement gives the shape), never stretched or cropped" },
   "screen": { "fit": "contain", "layerTypes": ["window", "screen"], "cursor": true, "source": "D390 scenarios: a shared window or screen is never cropped (contain), the cursor is shown so viewers can follow; window layers first, then screen layers, when the project already has one" },
   "overlays": {
-    "chat": ["chat-list/"],
+    "chat": ["chat-list/", "ujwalam-chat-list/"],
     "alerts": ["alert-box/", "ujwalam-alert-box/"],
-    "source": "overlay folders the existing project's chat and alert layers use (legacy layer map; registry/presets/scene-default-h.json events layer). ujwalam-alert-box/ is the repo port of alert-box/ (D517 L3b)"
+    "source": "overlay folders the existing project's chat and alert layers use (legacy layer map; registry/presets/scene-default-h.json events layer). ujwalam-alert-box/ is the repo port of alert-box/ (D517 L3b); ujwalam-chat-list/ is the chat layer (D535)"
   },
   "dropQuery": ["x", "y", "width", "height", "canvas", "theme", "demo", "debug", "bg"],
   "panel": {

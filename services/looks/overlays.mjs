@@ -27,6 +27,7 @@ import path from 'node:path';
 import { REPO, cleanLooks, loadGuards, loadRegistry, schemaControls } from './overrides.mjs';
 import { createLooksReader } from './effects.mjs';
 import { createChatLooks, dataControls, resolveWith } from './chat.mjs';
+import { chatLayerOptions, loadChatLayer } from './chat-layer.mjs';
 
 export const OVERLAY_CATEGORY = 'overlays';
 export const OVERLAY_LOOKS_FILE = path.join(REPO, 'data', 'look-settings', 'overlay-looks.json');
@@ -213,8 +214,9 @@ export function alertGraphics(looks) {
   return out;
 }
 
-/** The pages /_ujwalam/looks.json serves (?page=): the repo ports of the storm, charge and alert pages. */
-export const LOOK_PAGES = Object.freeze({ storm: 'ujwalam-chat-storm', charge: 'ujwalam-chat-charge', alerts: 'ujwalam-alert-box' });
+/** The pages /_ujwalam/looks.json serves (?page=): the repo ports of the storm, charge and alert pages, and the chat
+ *  layer (D535, Settings > Chat layer). */
+export const LOOK_PAGES = Object.freeze({ storm: 'ujwalam-chat-storm', charge: 'ujwalam-chat-charge', alerts: 'ujwalam-alert-box', chat: 'ujwalam-chat-list' });
 
 /** The charge page's edge strip in px per canvas ({ h, v }) from data/effects/guards.json regions.edge.bandPx, or null. */
 export function edgeBandPx(file = path.join(REPO, 'data', 'effects', 'guards.json')) {
@@ -235,6 +237,8 @@ export function createOverlayLooks(opts = {}) {
   let model = opts.model ?? null;
   const m = () => (model ??= loadOverlayLooks());
   const chat = createChatLooks({ readLooks: read, ...(opts.chatModel ? { model: opts.chatModel } : {}) });
+  let layerModel = opts.chatLayerModel ?? null;
+  const lm = () => (layerModel ??= loadChatLayer());
   const guards = loadGuards();
   let applied = { looks: null, catalogue: null, sig: null, out: null };
   const legacy = (folder) => {
@@ -259,7 +263,7 @@ export function createOverlayLooks(opts = {}) {
         const looks = read();
         const c = pageCache.get(page);
         if (c && c.looks === looks) return c.out;
-        const out = { page, options: { ...legacy(LOOK_PAGES[page]) } };
+        const out = { page, options: page === 'chat' ? chatLayerOptions(looks, lm(), guards) : { ...legacy(LOOK_PAGES[page]) } };
         if (page === 'charge') { const b = edgeBandPx(); if (b) out.limits = { band: b }; }
         if (page === 'alerts') {
           const g = {};

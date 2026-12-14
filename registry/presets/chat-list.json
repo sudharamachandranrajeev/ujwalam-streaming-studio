@@ -1,14 +1,16 @@
 {
   "id": "chat-list",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "function": "chat-list-rail",
-  "functionVersion": "^0.1.0",
-  "name": "Chat List",
-  "params": {},
+  "functionVersion": "^1.0.0",
+  "name": "Chat List (classic rail)",
+  "params": {
+    "style": "classic-rail"
+  },
   "themeOverrides": {},
   "family": "chat-display",
   "tags": {
-    "motion": "none",
+    "motion": "slide",
     "intensity": "low",
     "mood": "informational",
     "colourUse": "tokens",
@@ -18,7 +20,18 @@
     "H",
     "V"
   ],
-  "status": "planned",
+  "status": "in-progress",
   "parity": "pending",
-  "legacySource": "legacy/overlays/chat-list"
+  "legacySource": "legacy/overlays/chat-list",
+  "legacySourceVerified": true,
+  "legacyNote": "The repo chat layer (D535) in its classic-rail style: legacy slide-in 220 ms from -18 px and 300 ms fade-out, name 24 and message 180 characters. Behaviour parity with the legacy page is not yet captured side by side (UNVERIFIED).",
+  "similar": [
+    "chat-list-neon-flicker",
+    "chat-list-glass-drift",
+    "chat-list-terminal-type",
+    "chat-list-comic-pop",
+    "chat-list-tactical-hud",
+    "chat-list-card-stack",
+    "chat-list-holo-scan"
+  ]
 }

@@ -29,14 +29,14 @@ Dialog {
     // ---- the pages, in the nav's order; words = more words the search box finds the page by ----
     readonly property var groups: [
         { heading: "GENERAL", pages: ["Appearance", "Help & tips"] },
-        { heading: "LIVE", pages: ["Stream", "Show", "Scenes", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511, Scenes: MV1 (D515)
+        { heading: "LIVE", pages: ["Stream", "Show", "Scenes", "Camera", "Game effects", "Mission", "Transitions", "Connections", "Chat & bots", "Chat layer"] }, // Camera: D491, Game effects: D493, Mission: D495, Show: D511, Scenes: MV1 (D515), Chat layer: D535
         { heading: "STUDIO", pages: ["Editing", "Preview"] },
         { heading: "CLIPS", pages: ["Clips", "Posting & growth", "Folders", "Storage", "Downloads"] },
         { heading: "LOOKS", pages: dlg.looksPages }, // D517: one page per category (data/look-settings/categories.json); App themes stay in Appearance
         { heading: "", pages: ["Advanced"] }
     ]
     readonly property var pageIds: ({ "Appearance": "appearance", "Help & tips": "", "Stream": "stream", "Transitions": "transitions",
-        "Show": "show", "Scenes": "scenes", "Camera": "camera", "Game effects": "livefx", "Mission": "mission", "Connections": "connections", "Chat & bots": "chat", "Editing": "editing", "Preview": "preview", "Clips": "clips",
+        "Show": "show", "Scenes": "scenes", "Camera": "camera", "Game effects": "livefx", "Mission": "mission", "Connections": "connections", "Chat & bots": "chat", "Chat layer": "chat-layer", "Editing": "editing", "Preview": "preview", "Clips": "clips",
         "Posting & growth": "posting", "Folders": "", "Storage": "", "Downloads": "", "Advanced": "advanced" })
     readonly property var pageWords: ({
         "Appearance": "theme colours colors look dark light effects reduce high performance animations motion",
@@ -50,6 +50,7 @@ Dialog {
         "Transitions": "transitions scene change fade cut stinger",
         "Connections": "connections sign in account key youtube twitch kick",
         "Chat & bots": "chat bots streamer.bot speaker.bot integrations spoken chat speech voice read aloud spotlight highlight pin",
+        "Chat layer": "chat layer list on stream messages overlay style theme neon glass terminal comic tactical card hologram commands bots hide mods members",
         "Editing": "editing scenes layers effects mixer",
         "Preview": "preview snap drag mouse move layers",
         "Clips": "clips reels record live matches top 3 kills length opening teaser transition speed quality",
@@ -75,7 +76,7 @@ Dialog {
         "Music": "looks music tracks songs bed brb start end clip music",
         "Imported elements": "looks imported import drop folder green screen assets graphics stinger webm png library"
     })
-    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced", "show", "scenes"]
+    readonly property var knownPages: ["clips", "posting", "stream", "camera", "livefx", "mission", "transitions", "connections", "chat", "editing", "preview", "appearance", "advanced", "show", "scenes", "chat-layer"]
     readonly property var modes: [
         { value: "ask", rec: "Ask me each time I stop recording", live: "Ask me each time a stream ends" },
         { value: "after", rec: "Make clips automatically when I stop recording", live: "Make clips automatically when the stream ends" },
@@ -918,6 +919,15 @@ Dialog {
             SettingsPage {
                 box: dlg
                 anchors.fill: parent
+                title: "Chat layer"
+                pageId: "chat-layer"
+                lead: "Live chat from YouTube, Twitch and Kick on stream, as a layer you can move and resize. Pick a style, set the options and add it to your scenes. Changes save at once and show within a few seconds, also while live."
+                SettingsChatLayer { id: chatLayerPg; box: dlg } // D535
+            }
+
+            SettingsPage {
+                box: dlg
+                anchors.fill: parent
                 title: "Chat & bots"
                 pageId: "chat"
                 lead: !dlg.flagOn("integrations") ? "Switch on " + dlg.flagLabel("integrations") + " below and click Save to use the bot ports and remote connections." : ""
@@ -1240,6 +1250,7 @@ Dialog {
             spokenChat: chatPg.probe(), // D450: the Spoken chat card (always shown)
             cameraPage: camPg.probe(), // D491: Settings > Camera (camera pops)
             gameFxPage: gfxPg.probe(), // D493: Settings > Game effects
+            chatLayerPage: chatLayerPg.probe(), // D535: Settings > Chat layer
             scenesPage: scenesPg.probe(), // MV1 (D515): Settings > Scenes
             looksPage: looksPg.probe(), // D517: Settings > Imported elements
             transitionLooks: trLooksPg.probe(), // D517 L1: Settings > Transition looks
@@ -1333,6 +1344,7 @@ Dialog {
         if (p[0].startsWith("ap-")) return postPg.active && postPg.probeAction(p);
         if (p[0].startsWith("campop-")) return camPg.probeAction(p); // D491: Settings > Camera
         if (p[0].startsWith("livefx-")) return gfxPg.probeAction(p); // D493: Settings > Game effects
+        if (p[0].startsWith("settings-chatlayer-")) return chatLayerPg.probeAction(a); // D535: Settings > Chat layer
         if (p[0].startsWith("settings-move-")) return scenesPg.probeAction(p); // MV1 (D515): Settings > Scenes
         if (p[0].startsWith("settings-rot-")) return showPg.probeAction(p); // D519: Settings > Show, gameplay rotation
         if (p[0].startsWith("int-spoken")) return chatPg.probeAction(p); // D450: not behind the integrations flag

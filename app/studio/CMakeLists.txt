@@ -129,6 +129,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/SettingsScenes.qml
 		qml/SettingsMission.qml
 		qml/SettingsGameFx.qml
+		qml/SettingsChatLayer.qml
 		qml/SettingsLooks.qml
 		qml/SettingsTransitionLooks.qml
 		qml/SettingsGameFxLooks.qml
