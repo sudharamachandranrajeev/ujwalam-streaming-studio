@@ -40,6 +40,8 @@ export function createElementPops(opts) {
   const deaths = { streak: 0, deaths: [] };
   const bursts = new Map(); // trigger id -> burst counter (rebuilt when the burst size changes)
   let seq = 0, cache = null;
+  // A new id per process: seq numbers restart at 1 after an overlay restart, so the page clears its seen list when it changes.
+  const startId = opts.startId ?? randomBytes(4).toString('hex');
 
   function state() {
     const t = now();
@@ -137,7 +139,7 @@ export function createElementPops(opts) {
       const t = now();
       const cam = typeof opts.camera === 'function' ? opts.camera()?.[cv] ?? null : null;
       const live = plays.filter((p) => t - p.at < p.ms);
-      return { on: on(POP_FLAGS.master), plays: live.map((p) => ({ seq: p.seq, use: p.use, url: `${ELEMENT_POP_FILE_PATH}${p.token}`,
+      return { on: on(POP_FLAGS.master), start: startId, plays: live.map((p) => ({ seq: p.seq, use: p.use, url: `${ELEMENT_POP_FILE_PATH}${p.token}`,
         rect: placeRect(uses, uses.uses[p.use].place, cv, theme, cam), ms: p.ms, elapsedMs: Math.round(t - p.at) })) };
     },
     /** token -> the clip's real file (.webm inside the library folder only) or null. */

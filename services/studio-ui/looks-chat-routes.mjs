@@ -263,5 +263,15 @@ export function createChatLooks(opts) {
     }
     return false;
   }
-  return { handle };
+  /** Settings previews while the studio runs (D527): the overlay page and query this look plays on with the user's saved
+   *  values (the same as its preview job), for the browser; null when it has no page of its own (elements). */
+  function pageLink(page, id) {
+    if (!PAGES.includes(page)) return null;
+    const looks = readLooks(opts.dataDir);
+    const v = itemView(page, id, looks);
+    if (!v) return null;
+    const j = jobOf(page, v.item, v.values, looks);
+    return j.none ? null : { rel: j.rel, query: j.query };
+  }
+  return { handle, pageLink };
 }

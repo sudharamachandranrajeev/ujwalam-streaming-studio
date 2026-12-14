@@ -100,4 +100,37 @@ describe('QML studio Settings > Show, Stream theme (headless probe)', { skip }, 
     const words = p.tree.filter((x) => /^(streamTheme|feature:theme-)/.test(x.name) && typeof x.text === 'string').map((x) => x.text).join('\n');
     assert.doesNotMatch(words, /\bD\d{2,}\b|[\\/][\w.-]+\.(json|mjs|cpp|md)\b/, 'no decision numbers or file paths in the words');
   });
+
+  test('a colour swatch per theme; Preview V opens the info panel in that theme through the bridge (headless: checked, never opened); the stream theme stays', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-theme-')); dirs.push(dataDir);
+    const flags = createFlags({ dataDir });
+    const file = path.join(dataDir, 'p.project.json');
+    const assetsDir = path.join(dataDir, 'assets'); mkdirSync(assetsDir);
+    saveProject(file, project());
+    const fake = createFakeHost({ outputsReady: true });
+    const host = { describe: () => fake.describe(), call: (m, p) => fake.call(m, p) };
+    const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
+    const key = 't'.repeat(40);
+    const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: key, dataDir, flags, bots: createFakeBots(), projectSync: createProjectSync({ file }), assetsDir,
+      limits: { statusPollMs: 50 }, tcpAnswers: async () => false, botConfig: () => ({}), overlayPreview: { ports: async () => ({ staticPort: 4455 }) } });
+    const { port } = await srv.listen();
+    let r;
+    try {
+      r = await runShell({ UJWALAM_UI_URL: `http://127.0.0.1:${port}/`, UJWALAM_UI_LAUNCH_KEY: key, UJWALAM_STUDIO_PROBE_MS: '10000',
+        UJWALAM_STUDIO_PROBE_ACTIONS: ['settings-open', 'settings-page:Show', 'settings-page:Show', 'click:streamThemePreviewV:solar-obsidian', 'settings-page:Show'].join(',') });
+    } finally { await srv.close(); }
+    assert.equal(r.code, 0, r.err);
+    const m = /^studio probe: (.+)$/m.exec(r.out);
+    assert.ok(m, `no probe line: ${r.out} ${r.err}`);
+    assert.doesNotMatch(r.err, /\.qml:\d+.*(Error|TypeError|ReferenceError|Unable to assign|binding loop)/i, 'no QML errors');
+    const p = JSON.parse(m[1]);
+    const node = (name) => p.tree.find((n) => n.name === name);
+    for (const id of ['solar-obsidian', 'geiger-bunker']) {
+      assert.ok(node(`streamThemeSwatch:${id}`)?.visible, `${id} swatch`);
+      assert.ok(node(`streamThemePreviewH:${id}`)?.visible, `${id} Preview H`);
+    }
+    assert.deepEqual(p.actions.find((a) => a.action === 'click:streamThemePreviewV:solar-obsidian')?.done, true);
+    assert.match(node('streamThemeInfo').text, /opened in your browser \(not on air\)\. The stream theme did not change\./);
+    assert.equal(node('streamThemeState').text, "Now: each overlay's own look.", 'the preview did not change the stream theme');
+  });
 });

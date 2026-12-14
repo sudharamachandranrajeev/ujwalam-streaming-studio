@@ -116,6 +116,7 @@ export function createAutoTheme(opts) {
     lastActive = active;
     const wentLive = live && !wasLive;
     wasLive = live;
+    if (dropSwitchedOffPack(live)) return;
     if (!live || !cfg || !flagOn(AUTO_THEME_FLAG)) { lastWhy = null; return; }
     const r = role();
     const m = (() => { try { return opts.autoScenes?.moment?.() ?? {}; } catch { return {}; } })();
@@ -126,13 +127,39 @@ export function createAutoTheme(opts) {
       if (g.reason !== lastWhy) { lastWhy = g.reason; note({ kind: 'wait', role: r, why: g.reason }); }
       return;
     }
-    lastWhy = null;
     const p = pick(r);
-    if (!p) { note({ kind: 'skip', role: r, why: 'no theme can be picked now' }); return; }
-    const res = state.set(p.id, { source: 'auto' });
-    if (!res.ok) { note({ kind: 'skip', role: r, why: `not set (${res.reason})` }); return; }
+    if (!p) { noteOnce({ kind: 'skip', role: r, why: 'no theme can be picked now' }); return; }
+    // touch: picking the theme already on air (the only one that fits) counts as done, so the gap starts again
+    // instead of the same pick on every 1 s tick
+    const res = state.set(p.id, { source: 'auto', touch: true });
+    if (!res.ok) { noteOnce({ kind: 'skip', role: r, why: `not set (${res.reason})` }); return; }
     history = p.history;
+    if (!res.changed) { noteOnce({ kind: 'keep', role: r, theme: p.id, why: 'the theme on air is the only one that fits' }); return; }
+    lastWhy = null;
     note({ kind: 'auto', role: r, theme: p.id, why: switched || wentLive ? 'at a scene switch' : 'at a quiet moment', weights: p.weights, ...(p.feedAccent ? { feedAccent: p.feedAccent } : {}) });
+  }
+
+  /** A log line only when the reason changed since the last one (wait, skip and keep would repeat every tick). */
+  function noteOnce(e) {
+    if (e.why === lastWhy) return;
+    lastWhy = e.why;
+    note(e);
+  }
+
+  /** The theme on air belongs to a pack whose switch was just turned off: pick again through the engine (automatic
+   *  theme on and live) or go back to the pages' own brand theme. True when it changed something. */
+  function dropSwitchedOffPack(live) {
+    const cur = state.current();
+    if (!cur) return false;
+    const t = allThemes().find((x) => x.id === cur);
+    if (!t?.flag || flagOn(t.flag)) return false;
+    const p = live && cfg && flagOn(AUTO_THEME_FLAG) ? pick(role()) : null;
+    const res = state.set(p ? p.id : null, { source: 'auto' });
+    if (!res.ok) return false;
+    if (p) history = p.history;
+    lastWhy = null;
+    note({ kind: 'pack-off', role: role(), theme: p ? p.id : null, why: `the ${t.name} pack was switched off` });
+    return true;
   }
 
   /** Status tick (hs = host.status). Never throws; one at a time. */
@@ -211,5 +238,7 @@ export function createAutoTheme(opts) {
     return { current: st.theme, locked: st.locked };
   }
 
-  return { sync, view, brief, handle, state };
+  /** The theme ids the user may pick now (Settings previews, D527). */
+  const themeIds = () => available().map((t) => t.id);
+  return { sync, view, brief, handle, state, themeIds };
 }

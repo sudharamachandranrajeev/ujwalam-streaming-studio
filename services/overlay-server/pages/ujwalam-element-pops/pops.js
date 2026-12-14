@@ -10,7 +10,19 @@
   function parseParams(search) {
     var q = new URLSearchParams(search || '');
     var poll = Number(q.get('poll'));
-    return { canvas: q.get('canvas') === 'v' ? 'v' : 'h', poll: poll >= 50 && poll <= 1000 ? poll : 100 };
+    return { canvas: q.get('canvas') === 'v' ? 'v' : 'h', poll: poll >= 50 && poll <= 1000 ? poll : 250 };
+  }
+  /** Keep the seen list in step with the server: a new start id (the overlay server restarted, so its seq numbers
+   *  start again at 1) clears it; then it keeps only the seq numbers still in this reply, so it never grows. */
+  function syncSeen(snap, st) {
+    if (!snap || typeof snap !== 'object') return st.seen;
+    var start = typeof snap.start === 'string' ? snap.start : null;
+    if (start !== st.start) { st.seen = {}; st.start = start; }
+    if (!Array.isArray(snap.plays)) return st.seen;
+    var keep = {};
+    snap.plays.forEach(function (p) { if (p && Number.isInteger(p.seq) && st.seen[p.seq]) keep[p.seq] = true; });
+    st.seen = keep;
+    return keep;
   }
   function okRect(r) {
     return Array.isArray(r) && r.length === 4 && r.every(function (n) { return typeof n === 'number' && isFinite(n) && n >= 0 && n <= 1; }) && r[2] > 0 && r[3] > 0;
@@ -25,9 +37,9 @@
   }
 
   function run(p, doc, win) {
-    var seen = {};
+    var st = { seen: {}, start: undefined };
     function show(play) {
-      seen[play.seq] = true;
+      st.seen[play.seq] = true;
       var box = doc.createElement('div');
       box.className = 'ep ' + (play.use === 'mode-title' ? 'ep-full' : 'ep-pop');
       box.style.left = (play.rect[0] * 100) + '%';
@@ -45,16 +57,20 @@
       win.setTimeout(function () { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* gone */ } box.remove(); }, left);
       try { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) { /* autoplay refused: the box fades out */ }
     }
+    var busy = false; // one request at a time: a slow answer skips polls instead of stacking them
     function poll() {
+      if (busy) return;
+      busy = true;
       win.fetch('/_ujwalam/element-pops.json?canvas=' + p.canvas, { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (s) { newPlays(s, seen).forEach(show); })
-        .catch(function () { /* the server is restarting */ });
+        .then(function (s) { newPlays(s, syncSeen(s, st)).forEach(show); })
+        .catch(function () { /* the server is restarting */ })
+        .then(function () { busy = false; }, function () { busy = false; });
     }
     poll();
     return win.setInterval(poll, p.poll);
   }
 
-  var api = { parseParams: parseParams, newPlays: newPlays, run: run, ENTER_MS: ENTER_MS, EXIT_MS: EXIT_MS };
+  var api = { parseParams: parseParams, newPlays: newPlays, syncSeen: syncSeen, run: run, ENTER_MS: ENTER_MS, EXIT_MS: EXIT_MS };
   root.ElementPops = api;
 })(typeof window !== 'undefined' ? window : globalThis);

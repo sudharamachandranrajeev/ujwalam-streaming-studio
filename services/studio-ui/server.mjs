@@ -133,6 +133,7 @@ import { importedTransitionClips } from '../looks/elements.mjs';
 import { createMascotRoutes } from './mascot-routes.mjs';
 import { createChatSpotlightRoutes } from './chat-spotlight-routes.mjs';
 import { createAutoTheme } from './auto-theme.mjs';
+import { createOverlayPreviewRoutes } from './overlay-preview-routes.mjs';
 import { createWordSlamRoutes } from './word-slam-routes.mjs';
 import { createLuckyDrawRoutes } from './lucky-draw-routes.mjs';
 import { createLivePlatformsWriter, platformsOf } from '../overlay-server/live-platforms.mjs';
@@ -2042,6 +2043,9 @@ export function createStudioServer(opts) {
   const autoTheme = createAutoTheme({ flags, dataDir: opts.dataDir, json, log, autoScenes,
     gameId: () => { try { const prof = opts.profileFile && existsSync(opts.profileFile) ? JSON.parse(readFileSync(opts.profileFile, 'utf8')) : null; return Object.keys(prof?.games ?? {}).find((k) => /^[a-z0-9-]{1,32}$/.test(k)) ?? null; } catch { return null; } },
     ...(opts.autoTheme ?? {}) });
+  // Settings previews while the studio runs (D527): overlay page addresses for the browser, from the looks' own pages
+  const overlayPreview = createOverlayPreviewRoutes({ ports: async () => { try { return await host.call('overlay.status', {}); } catch { return null; } },
+    links: { 'game-effects': fxLooks?.pageLink, 'chat-effects': chatLooks?.pageLink, overlays: chatLooks?.pageLink, mission: missionLooks?.pageLink }, themeIds: autoTheme.themeIds, ...(opts.overlayPreview ?? {}) });
   // D512 amended: Settings > Transitions Move plugin download (plugins-routes.mjs). The root is the host's --plugin-root
   // (launch.mjs passes the same one as --plugin-root to this server), else <dataDir>/obs-plugins. Refused while live.
   const pluginRoutes = createPluginRoutes({ root: pluginRootFor({ configured: opts.pluginRoot, dataDir: opts.dataDir }), dataDir: typeof opts.dataDir === 'string' ? opts.dataDir : null,
@@ -2468,6 +2472,7 @@ export function createStudioServer(opts) {
     if (req.method === 'GET' && await camPop.handle('GET', route, null, res)) return undefined; // D487 camera pops
     if (req.method === 'GET' && await autoScenes.handle('GET', route, null, res)) return undefined; // D511 automatic scenes
     if (req.method === 'GET' && await autoTheme.handle('GET', route, null, res)) return undefined; // D523 stream theme
+    if (req.method === 'GET' && await overlayPreview.handle('GET', route, url.searchParams, res)) return undefined; // D527 Settings previews
     if (req.method === 'GET' && await pluginRoutes.handle('GET', route, null, res)) return undefined; // D512 plugin download
     if (req.method === 'GET' && await moveLayers.handle('GET', route, null, res)) return undefined; // MV1 Move layers
     if (req.method === 'GET' && await liveFxRoutes.handle('GET', route, null, res)) return undefined; // D493 game effects

@@ -342,6 +342,32 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Chat effect looks', 'Customise look opens the page');
   });
 
+  test('Settings previews while the studio runs (D527): Preview H/V on the look cards and the effect rows open overlay pages through the bridge (headless: checked, never opened); no overlay server = a plain note', async () => {
+    const ports = { overlayPreview: { ports: async () => ({ staticPort: 4455 }) } };
+    const acts = ['settings-open', 'settings-page:Chat%20effect%20looks', 'settings-chatlook-browser:cs-neural-shard:v'];
+    const c = await probe(acts, 8000, {}, null, null, { looksEngineBusy: async () => true, ...ports });
+    assert.deepEqual(done(c.p), acts.map((a) => [a, true]));
+    assert.equal(c.s.settings.chatLooks.browser, 'headless');
+    for (const n of ['chatlookPreviewH:cs-neural-shard', 'chatlookPreviewV:chat-storm-red-lightning']) assert.equal(node(c.p, n)?.visible, true, n);
+    const gActs = ['settings-open', 'settings-page:Game%20effect%20looks', 'settings-gfxlook-browser:lfx-kill-slam:h'];
+    const g = await probe(gActs, 8000, {}, null, null, { looksEngineBusy: async () => true, ...ports });
+    assert.deepEqual(done(g.p), gActs.map((a) => [a, true]));
+    assert.equal(g.s.settings.gameFxLooks.browser, 'headless');
+    const fActs = ['settings-open', 'settings-page:Game%20effects', 'livefx-preview:kill-stinger:h'];
+    const f = await probe(fActs, 8000, {}, null, null, ports);
+    assert.deepEqual(done(f.p), fActs.map((a) => [a, true]));
+    assert.equal(f.s.settings.gameFxPage.livefxPreview, 'headless');
+    assert.match(f.s.settings.gameFxPage.livefxPreviewInfo, /kill sounds play in your browser/);
+    for (const n of ['livefxPreviewH:kill-slam', 'livefxPreviewV:takeover', 'livefxListen']) assert.ok(node(f.p, n), n);
+    const mActs = ['settings-open', 'settings-page:Mission%20and%20mascot%20looks', 'settings-missionlook-browser:sitrep-kill:v'];
+    const m = await probe(mActs, 8000, {}, null, null, { looksEngineBusy: async () => true, ...ports });
+    assert.deepEqual(done(m.p), mActs.map((a) => [a, true]));
+    assert.equal(m.s.settings.missionLooks.browser, 'headless');
+    const off = await probe(['settings-open', 'settings-page:Chat%20effect%20looks', 'settings-chatlook-browser:cs-neural-shard:h'], 8000, {}, null, null, { looksEngineBusy: async () => true });
+    assert.equal(off.s.settings.chatLooks.browser, 'no-overlay', 'the fake host has no overlay server');
+    assert.match(off.s.settings.chatLooks.info, /studio engine running/);
+  });
+
   test('Settings > Mission and mascot looks (D517 L4): tones, palettes, SITREP and mascots as cards; Always this one; SITREP lines save and a bad one is refused; Mission links here', async () => {
     const acts = ['settings-open', 'settings-page:Mission%20and%20mascot%20looks', 'settings-missionlook-use:tone:mission-tone-arcade',
       'settings-missionlook-mode:palette:random', 'settings-missionlook-tick:palette:mission-palette-nvg:on', 'settings-missionlook-edit:sitrep-kill',

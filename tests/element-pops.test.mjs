@@ -157,6 +157,38 @@ describe('page helpers', () => {
     assert.equal(pops.newPlays({ on: false, plays: [ok] }, {}).length, 0);
     assert.ok(pops.ENTER_MS < 600 && pops.EXIT_MS < 400);
   });
+
+  test('poll default 250 ms, range 50..1000 kept', () => {
+    assert.equal(pops.parseParams('').poll, 250);
+    assert.equal(pops.parseParams('?poll=100').poll, 100);
+    assert.equal(pops.parseParams('?poll=5').poll, 250);
+  });
+
+  test('a server restart (new start id) clears the seen list so seq 1 plays again; seen keeps only live seqs', () => {
+    const ok = (seq) => ({ seq, use: 'ko-pop', url: '/_ujwalam/element-pop/0123456789abcdef', rect: [0.1, 0.1, 0.2, 0.2], ms: 2000, elapsedMs: 0 });
+    const st = { seen: {}, start: undefined };
+    let snap = { on: true, start: 'aaaa', plays: [ok(1), ok(2)] };
+    let fresh = pops.newPlays(snap, pops.syncSeen(snap, st));
+    assert.equal(fresh.length, 2);
+    fresh.forEach((p) => { st.seen[p.seq] = true; });
+    snap = { on: true, start: 'aaaa', plays: [ok(2)] };
+    assert.equal(pops.newPlays(snap, pops.syncSeen(snap, st)).length, 0, 'seq 2 already played');
+    assert.deepEqual(Object.keys(st.seen), ['2'], 'seq 1 trimmed once it left the reply');
+    snap = { on: true, start: 'bbbb', plays: [ok(1)] };
+    assert.equal(pops.newPlays(snap, pops.syncSeen(snap, st)).length, 1, 'new process: seq 1 is a new pop');
+    assert.equal(st.start, 'bbbb');
+    assert.equal(pops.syncSeen(null, st), st.seen, 'a failed fetch keeps the list');
+  });
+});
+
+describe('server start id', () => {
+  test('the snapshot names a per-process start id', () => {
+    const a = rig([item(1, 'skull ko', 'pack/skull ko.mp4')]);
+    const b = rig([item(1, 'skull ko', 'pack/skull ko.mp4')]);
+    assert.match(a.p.json('h').start, /^[a-f0-9]{8}$/);
+    assert.equal(a.p.json('h').start, a.p.json('v').start);
+    assert.notEqual(a.p.json('h').start, b.p.json('h').start);
+  });
 });
 
 describe('Looks routes /ui/api/look-settings/uses', () => {
