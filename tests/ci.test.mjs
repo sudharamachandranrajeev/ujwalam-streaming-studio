@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LAPTOP_ONLY, QUICK, gpuGuard, STEPS, isCloud, notRunLine, planSteps, runSteps, selectSteps, summaryLines } from '../tools/ci.mjs';
+import { LAPTOP_ONLY, QUICK, gpuGuard, studioOpenedStop, STEPS, isCloud, notRunLine, planSteps, runSteps, selectSteps, summaryLines } from '../tools/ci.mjs';
 import { checkPush, hasPass, recordPass, worktreeTree } from '../tools/ci-stamp.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -73,9 +73,16 @@ test('side lanes (D276): alongside steps run beside their anchor, the next main 
   await runSteps([step('s1', 5, { alongside: 'heavy' }), step('next', 5)], { log: () => {} });
   assert.deepEqual(ev, ['s1+', 's1-', 'next+', 'next-']);
   const side = STEPS.filter((s) => s.alongside).map((s) => s.name);
-  assert.deepEqual(side, ['test-py', 'test-ocr', 'validate-registry', 'validate-outputs', 'validate-games', 'private-scan', 'legacy-verify']);
+  assert.deepEqual(side, ['validate-registry', 'validate-outputs', 'validate-games', 'private-scan', 'legacy-verify']);
   assert.ok(STEPS.filter((s) => s.alongside).every((s) => s.alongside === 'test-host'), 'only beside the GPU host suite');
   assert.ok(!STEPS.find((s) => s.name === 'test-capture').alongside, 'test-capture encodes with NVENC: main lane');
+});
+
+test('D530: the Python and OCR suites run in the main lane after the host suite, never beside it', () => {
+  const main = STEPS.filter((s) => !s.alongside).map((s) => s.name);
+  for (const n of ['test-py', 'test-ocr']) assert.ok(!STEPS.find((s) => s.name === n).alongside, `${n}: main lane`);
+  assert.ok(main.indexOf('test-host') < main.indexOf('test-py'), 'test-py after test-host');
+  assert.ok(main.indexOf('test-py') < main.indexOf('test-ocr') && main.indexOf('test-ocr') < main.indexOf('test-capture'), 'then test-ocr, then test-capture');
 });
 
 test('a failed step lists its TAP "not ok" tests with the first error line', async () => {
@@ -303,4 +310,17 @@ test('GPU steps are refused while an installed Ujwalam runs (2026-11-12 GPU rese
   assert.equal(gpuGuard(STEPS, false, busy, { UJWALAM_CI_ALLOW_GPU: '1' }), null, 'the user override');
   assert.match(gpuGuard(STEPS, false, () => null, {}), /could not check/, 'a failed check is never read as free');
   assert.equal(gpuGuard(selectSteps(STEPS, 'lint,test-py'), false, busy), null, 'CPU-only steps still run');
+});
+
+test('a run stops before the next main step when the installed studio starts during it (2026-12-12 full CI run 4)', async () => {
+  const ran = [];
+  const step = (name, extra = {}) => ({ name, run: async () => { ran.push(name); return { ok: true, output: '' }; }, ...extra });
+  let open = false;
+  const stopIf = studioOpenedStop(() => (open ? [{ pid: 9, name: 'ujwalam-studio.exe' }] : []), {});
+  const res = await runSteps([step('a', { run: async () => { ran.push('a'); open = true; return { ok: true, output: '' }; } }), step('heavy'), step('side', { alongside: 'heavy' }), step('last')], { log: () => {}, stopIf });
+  assert.deepEqual(ran, ['a']);
+  assert.deepEqual(res.map((r) => [r.name, r.ok, Boolean(r.notRun)]), [['a', true, false], ['heavy', false, true], ['side', false, true], ['last', false, true]]);
+  assert.match(res[1].notRun, /started during the run \(ujwalam-studio\.exe pid 9\)/);
+  assert.match(studioOpenedStop(() => null, {})(), /could not check/, 'a failed check stops the run');
+  assert.equal(studioOpenedStop(() => [{ pid: 9, name: 'x' }], { UJWALAM_CI_ALLOW_GPU: '1' })(), null, 'the user override');
 });

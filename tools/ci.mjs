@@ -26,6 +26,7 @@ export const CONFIGURE_HINT = [
 // `alongside: '<step>'` (D276): a light CPU step that runs in a side lane while that (GPU-bound) step runs, in order
 // with the other side steps of the same anchor. The next main step starts only after the anchor and its whole side
 // lane finished, so never more than one heavy job plus light checks. Without its anchor in the run it runs in order.
+// Only short checks that start no test processes may run alongside (D530, docs/procedures/test-rules.md).
 const npmRun = (name, script, extra = {}) => ({ name, cmd: 'npm', args: ['run', script, '--silent'], shell: true, ...extra });
 const SIDE = { alongside: 'test-host' };
 
@@ -96,10 +97,12 @@ export const STEPS = [
   npmRun('test', 'test'),
   // Host suite after the main tests, never in parallel with them: it starts libobs and NVENC (one heavy GPU job, D100;
   // its own files run two at a time since D276: 422 s -> 215 s, 108/108 pass).
-  // The CPU-only Python, OCR and data checks run beside it (D276); test-capture encodes with NVENC, so it waits.
+  // Only the short data and scan checks run beside it (D276). The Python and OCR suites start many Python processes
+  // and ran beside it until D530 (2026-12-14): a heavy CPU job next to the host suite, against the machine budget in
+  // docs/procedures/test-rules.md. They now run after it in the main lane; test-capture encodes with NVENC, so it waits.
   npmRun('test-host', 'test:host'),
-  npmRun('test-py', 'test:py', SIDE),
-  { name: 'test-ocr', run: testOcrStep, ...SIDE },
+  npmRun('test-py', 'test:py'),
+  { name: 'test-ocr', run: testOcrStep },
   npmRun('test-capture', 'test:capture'),
   npmRun('validate-registry', 'validate:registry', SIDE),
   npmRun('validate-outputs', 'validate:outputs', SIDE),
@@ -145,6 +148,9 @@ export function planSteps(steps, cloud) {
 // under any known install root, services/common/install-root.mjs: the folder the installer recorded and the old
 // %LOCALAPPDATA%\Ujwalam; never by process name).
 export const GPU_STEPS = ['bench', 'test-host', 'test-capture'];
+/** Steps that slow the user's studio (GPU, or many test files and test studio windows); a run with any of them stops
+ *  when the installed Ujwalam starts during it (studioOpenedStop). */
+export const HEAVY_STEPS = [...GPU_STEPS, 'test'];
 const INSTALLED_PS = '$ErrorActionPreference="SilentlyContinue"; Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath } | ForEach-Object { "{0}|{1}|{2}" -f $_.ProcessId,$_.Name,$_.ExecutablePath }';
 /** "pid|name|exe" lines -> [{ pid, name }] of the processes under one of roots (pure). */
 export function processesUnder(text, roots) {
@@ -168,6 +174,16 @@ export function gpuGuard(steps, cloud, find = installedUjwalamProcesses, env = p
   if (!busy.length) return null;
   return `ci: refused: your installed Ujwalam is running (${busy.map((b) => `${b.name} pid ${b.pid}`).join(', ')}). `
     + `GPU steps (${gpu.join(', ')}) next to it can reset the GPU driver. Close Ujwalam, or run the other steps with --only.`;
+}
+
+/** stopIf for runSteps: the reason to stop when the installed Ujwalam started during the run (null check = running). */
+export function studioOpenedStop(find = installedUjwalamProcesses, env = process.env) {
+  if (env.UJWALAM_CI_ALLOW_GPU === '1') return () => null;
+  return () => {
+    const busy = find();
+    if (busy === null) return 'could not check whether your installed Ujwalam is running';
+    return busy.length ? `your installed Ujwalam started during the run (${busy.map((b) => `${b.name} pid ${b.pid}`).join(', ')})` : null;
+  };
 }
 
 /** NVIDIA driver resets (nvlddmkm 153 = TDR, 14 = reset, 4101 = display driver recovered) logged since sinceMs. */
@@ -211,13 +227,21 @@ function runCommand(step, root) {
 
 /** Run steps in order (side lanes beside their anchor, D276). Returns [{name, ok, seconds, output}] in the given
  *  order. Never throws on a step failure. */
-export async function runSteps(steps, { root = HERE, log = () => {}, tail = 30 } = {}) {
+export async function runSteps(steps, { root = HERE, log = () => {}, tail = 30, stopIf = () => null } = {}) {
   const byName = new Map();
+  let stopped = null;
   const names = new Set(steps.map((s) => s.name));
   const side = (anchor) => steps.filter((s) => s.alongside === anchor.name);
   const runChain = async (chain) => { for (const step of chain) byName.set(step.name, await runOne(step, { root, log, tail })); };
   for (const step of steps) {
     if (step.alongside && names.has(step.alongside)) continue;
+    // stopIf (2026-12-13): checked before each main step; a reason stops the run. Full CI run 4 of 2026-12-12 failed
+    // only because the user opened the installed studio halfway; the steps after that point are not run, not failed.
+    stopped = stopped ?? stopIf(step);
+    if (stopped) {
+      for (const s of [step, ...side(step)]) byName.set(s.name, { name: s.name, ok: false, seconds: 0, output: `NOT RUN: ${stopped}\n`, notRun: stopped });
+      continue;
+    }
     const lane = runChain(side(step));
     byName.set(step.name, await runOne(step, { root, log, tail }));
     await lane;
@@ -309,7 +333,12 @@ async function main() {
   const treeAtStart = full ? tryTree(root) : null;
   const startedAt = Date.now() - 2000;
   const t0 = performance.now();
-  const results = await runSteps(steps, { root, log: (l) => console.log(l), tail });
+  const results = await runSteps(steps, { root, log: (l) => console.log(l), tail, stopIf: cloud || !steps.some((s) => HEAVY_STEPS.includes(s.name)) ? () => null : studioOpenedStop() });
+  const notRun = results.filter((r) => r.notRun);
+  if (notRun.length) {
+    console.log(`\nci: STOPPED: ${notRun[0].notRun}. Not run: ${notRun.map((r) => r.name).join(', ')}. Close Ujwalam and run the CI again; no pass stamp.`);
+    process.exit(3);
+  }
   const failed = results.filter((r) => !r.ok);
   const total = (performance.now() - t0) / 1000; // wall time: side lanes overlap (D276)
   console.log(`\n${summaryLines({ results, skipped: plan.skipped, cloud, seconds: total }).join('\n')}`);
