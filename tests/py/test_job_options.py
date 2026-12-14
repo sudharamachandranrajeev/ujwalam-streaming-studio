@@ -99,7 +99,7 @@ class OptionsFileTests(unittest.TestCase):
         return p
 
     def setUp(self):
-        cc._LAST_OPTIONS.update({"quality": "high"})
+        cc._LAST_OPTIONS.update({"quality": "high", "heavyWaitSec": 0})
 
     def tearDown(self):
         self.setUp()
@@ -107,12 +107,13 @@ class OptionsFileTests(unittest.TestCase):
     def test_a_missing_or_partial_file_keeps_the_last_good_value(self):
         with tempfile.TemporaryDirectory() as d:
             p = self.write(d, {"quality": "best"})
-            self.assertEqual(cc.job_options(p), {"quality": "best"})
+            want = {"quality": "best", "heavyWaitSec": 0}
+            self.assertEqual(cc.job_options(p), want)
             with open(p, "w", encoding="utf-8") as f:
                 f.write('{"quality": "stan')  # a write caught half way
-            self.assertEqual(cc.job_options(p), {"quality": "best"})
+            self.assertEqual(cc.job_options(p), want)
             os.remove(p)
-            self.assertEqual(cc.job_options(p), {"quality": "best"})
+            self.assertEqual(cc.job_options(p), want)
 
     def test_same_size_rewrite_and_migration(self):
         with tempfile.TemporaryDirectory() as d:
@@ -121,10 +122,19 @@ class OptionsFileTests(unittest.TestCase):
 
     def test_default_when_missing_or_wrong(self):
         with tempfile.TemporaryDirectory() as d:
-            want = {"quality": "high"}
+            want = {"quality": "high", "heavyWaitSec": 0}
             self.assertEqual(cc.job_options(os.path.join(d, "none.json")), want)
             self.assertEqual(cc.job_options(self.write(d, "{not json")), want)
             self.assertEqual(cc.job_options(self.write(d, {"quality": 3})), want)
+
+    def test_heavy_wait_comes_from_the_launcher_only(self):
+        """D531: the detector pass waits for the heavy job lock only as long as the launcher's job options say
+        (heavyWaitSec, 0..2 h). Without them, or with a wrong value, it does not wait (a run by hand, a test)."""
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(cc.job_options(self.write(d, {"quality": "high", "heavyWaitSec": 1800}))["heavyWaitSec"], 1800)
+            for bad in (-1, 99999, "1800", True, None):
+                cc._LAST_OPTIONS.update({"heavyWaitSec": 0})
+                self.assertEqual(cc.job_options(self.write(d, {"quality": "high", "heavyWaitSec": bad}))["heavyWaitSec"], 0)
 
 
 class QualityTests(unittest.TestCase):

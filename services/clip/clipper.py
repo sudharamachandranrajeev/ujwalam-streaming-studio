@@ -338,6 +338,16 @@ def cmd_gate(a):
 
 # ---------------------------------------------------------------- detect
 
+def threads_arg(v):
+    """D531: --threads as a whole number clamped to 1..speed_stages.MAX_THREADS (a studio that asks for more threads
+    than this clip maker knows still gets its job made). Not a number is still an error."""
+    try:
+        n = int(str(v).strip())
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {v!r}") from None
+    return max(1, min(ss.MAX_THREADS, n))
+
+
 def _own_hits(a):
     """DIR/detector-hits.jsonl from an earlier `detect` on the same recording, else None."""
     import detector_pass as dp
@@ -408,7 +418,12 @@ def cmd_detect(a):
     total = total_frames_of(info, st)
     if not os.path.exists(os.path.join(a.out, dp.CHECKPOINT)):  # a resumed pass starts its lines at its own count
         progress_line("detect", 0, total, "reading the game screen")
-    with dp.HeavyJobLock():
+    # D531: waits for another heavy clip job (one at a time) before it gives up; before, it gave up at once and a live
+    # review then kept every save and made no reels (2026-11-29). The launcher's job options give the wait
+    # (heavyWaitSec, 30 min); a run by hand or a test without them answers at once, as before. A progress line every
+    # poll, so the studio never calls it stuck.
+    with dp.HeavyJobLock(wait_s=cc.job_options().get("heavyWaitSec", 0), on_wait=lambda: progress_line(
+            "detect", 0, total, "waiting for another heavy clip job to finish")):
         summ = dp.run_pass(a.recording, a.out, st, pack, names, layout, threads=a.threads, total_frames=total,
                            progress_line=lambda d, n, note="reading the game screen":
                            progress_line("detect", d, n, note))
@@ -823,6 +838,10 @@ def _live_matches(a):
         duration = float(load_json(os.path.join(a.out, dp.SUMMARY)).get("duration") or 0.0)
         start = sig.recording_start(a.recording, getattr(a, "record_start", None))
     except (ClipError, ImportError, OSError, ValueError) as e:
+        # D531: the cause is kept for the reel step: it tries the detection once more and, when it still cannot, says
+        # why (a busy lock is a passing cause the studio tries again), never "no detector hits"
+        a.detect_error = str(e)[:160]
+        a.detect_ran = False
         return None, f"match detection on the stream's recording failed ({str(e)[:120]}): every save kept"
     pack = _gate_pack(a) or {}
     stats = _match_stats(a)
@@ -1453,7 +1472,9 @@ def _live_montage(a):
             a.detect_ran = True
             cmd_detect(a)  # the montage needs the kills of the whole recording (HeavyJobLock inside)
         if not _own_hits(a):
-            return {"status": "failed", "reason": "no detector hits for the stream's recording"}
+            why = getattr(a, "detect_error", None)
+            return {"status": "failed", "reason": f"the kills could not be read: {why}" if why
+                    else "no detector hits for the stream's recording"}
         rc = cmd_montage(argparse.Namespace(**{**vars(a), "hits": None}))
     except Exception as e:  # noqa: BLE001 - any montage error is reported; the short clips stay as they are
         eprint(f"montage: FAILED: {type(e).__name__}: {str(e)[-200:]}")
@@ -1677,6 +1698,19 @@ def _long_video_steps(a, lv, out):
     if lv.over_cap(res["facts"]["duration"], cfg):  # Codex D406: never published over maxSec, whatever the tolerance
         res["ok"] = False
         res["issues"].append(f"duration {res['facts']['duration']:.1f}s is over the {float(cfg['maxSec']):.0f}s cap")
+    if not res["ok"] and lv.only_pixel_format(res["issues"]):
+        # D531 (2026-11-24: a whole render thrown away for "pixel format yuv444p"): the picture is converted to 4:2:0
+        # once (CPU, the speed stage's threads) and checked again; the backup method is said on the task.
+        fixed, why = lv.fix_pixel_format(ffmpeg, os.path.join(wd, lv.FILE), threads=getattr(a, "threads", 1) or 1)
+        if fixed:
+            cc.warn_line("long-yuv420p", "the long video picture was converted to the posting format (4:2:0)")
+            res = val.validate_file(ffmpeg, ffprobe, os.path.join(wd, lv.FILE), None, frame, {"targets": []},
+                                    decode=not getattr(a, "no_decode", False), source_tracks=tracks)
+            if not lv.duration_ok(res["facts"]["duration"], expected):
+                res["ok"] = False
+                res["issues"].append(f"duration {res['facts']['duration']:.1f}s (want {expected:.1f}s)")
+        else:
+            res["issues"].append(f"the 4:2:0 conversion failed: {why}"[:160])
     if not res["ok"]:
         try:
             os.remove(os.path.join(wd, lv.FILE))
@@ -3198,8 +3232,8 @@ def build_parser():
                         help="Ujwalam project of a canvas recording: scan only its game layer's area (D235)")
         sp.add_argument("--fps", type=float)
         # the speed stage's threads (D462, speed_stages.MAX_THREADS); the job's CPU cap does the limiting
-        sp.add_argument("--threads", type=int, default=4, choices=range(1, ss.MAX_THREADS + 1),
-                        metavar=f"1-{ss.MAX_THREADS}")
+        # D531 (2026-12-05: "invalid choice: '8'" stopped three jobs): a number out of range is clamped, never refused
+        sp.add_argument("--threads", type=threads_arg, default=4, metavar=f"1-{ss.MAX_THREADS}")
 
     s = sub.add_parser("detect"); common(s); detect_args(s); s.set_defaults(fn=cmd_detect)
     s = sub.add_parser("candidates"); common(s); cand_args(s); s.set_defaults(fn=cmd_candidates)

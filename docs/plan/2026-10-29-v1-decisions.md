@@ -5631,3 +5631,38 @@ User decisions in chat, 2026-12-08.
 - **Open (UNVERIFIED):** the live API checks ran only against fakes; why four recordings never got a clip job; why
   Meta refuses some files (failed and posted files have the same format; failed ones are larger and longer, no clean
   threshold) and whether the cleaned-up copy fixes it; the QML views were not rendered (studio shell not built here).
+
+## D531 Clip pipeline reliability: every recording processed or reported within 3 days (user 2026-12-13)
+
+User, 2026-12-13: "make sure that this video not made error not happen again at any cause ... this indicates a flaw
+in design"; "if clips are not processed report to user stating the exact clear reason and what and which file is kept
+and why and the amount of storage cost on the disk". Evidence and root-cause table:
+`docs/evidence/2026-12-13-clip-pipeline-reliability.md`.
+
+- **Every finished recording gets its job, by file identity:** back-to-back recordings in one status tick
+  (`recordingRollover`) and recordings that ended while Ujwalam was closed (the recording ledger
+  `<data>/clips/recording-ledger.json`, settled at start only when the file id still matches; fail closed) now get
+  their full job. Never by newest file or by name alone.
+- **Failure classes:** `clip-reliability.mjs failureClass`. A file in use, a time-out, a busy lock, a full disk, low
+  memory, a GPU reset or a kill are transient. Bad arguments, code bugs and codec refusals are deterministic. Only bad
+  arguments and code bugs feed the D502 block on automatic starts.
+- **Retries until the deadline:** a growing wait (15 min, 1 h, 4 h, 12 h, 24 h) until 3 days after the recording
+  ended (the H file's last write). A deterministic failure waits for a new clip maker version, which always gets one
+  more try. Replaces the fixed 2 tries of D503/D530. An unanswered "Make clips?" holds only its own recording. Reels
+  not made for a transient cause are retried too.
+- **Fallbacks in the clip maker:** in a launcher job the detector pass waits up to 30 min for the heavy job lock
+  (job options `heavyWaitSec`; a run by hand does not wait); a reels reason keeps
+  the lock cause; a long video that fails its check only on the pixel format is converted to 4:2:0 (libopenh264, a
+  per-process work file) and checked again; a copy join the muxer refuses is joined by encoding; `--threads` is
+  clamped to 1..64.
+- **Step results:** each step writes `<out>/results/<step>.json` (made / failed / not-made, class, kind, plain cause).
+- **The 3-day rule (replaces D530's delete after 3 days):** delete at once when everything is made (D530 kept). A
+  recording still not made 3 days after it ended is never deleted by the cleanup and never kept silently. It is
+  reported in Settings > Storage ("Recordings kept past 3 days", one line per recording with Try again and Delete
+  now), in a task-bar notice (count and GB of recording files older than 3 days), and in
+  `<data>/clips/recordings-report.json`. Keep for labelling stays an explicit user tick.
+- **Health check:** after each cleanup pass (start-up, after each job, idle checks): the cleanup ran in the last 24
+  h (`<data>/clips/cleanup-last.json`) and every recording past its deadline is in a report less than a day old;
+  otherwise a task-bar notice (`clips-health`, `<data>/clips/health.json`).
+- **Open (UNVERIFIED):** no real clip job ran; the copy-join fallback has no own test; the QML card was not rendered;
+  who killed the 25 Nov job.

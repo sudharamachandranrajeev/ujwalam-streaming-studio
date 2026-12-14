@@ -27,6 +27,13 @@
 //   - a long video not made, reels not made, or a clip job that still failed after CLIP_AUTO_TRIES automatic tries keep
 //     the recording GRACE_DAYS (3) from when the cleanup first saw it so (<data>/clips/recording-grace.json; never on
 //     the first sweep), then it goes; a clip job still waiting, Keep for labelling, a gone or changed file always keep it.
+// D531 (user 2026-12-13: "if clips are not processed report to user stating the exact clear reason and what and which
+// file is kept and why and the amount of storage cost on the disk"): replaces the 3-day delete above. A recording whose
+// clips, reels or long video are not made is tried again by itself until GRACE_DAYS after it ended (the H file's last
+// write: deadlineMs); then it is never deleted silently and never kept silently: it stays, marked overdue, and the
+// launcher reports it (recordings-report.mjs: Settings > Storage, a task bar notice, <data>/clips/recordings-report.json)
+// until the user presses Try again or Delete now. Everything made: deleted at once, as before. Each pass leaves its time
+// in <data>/clips/cleanup-last.json (the health check reads it).
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -237,7 +244,7 @@ const REC_VIDEO = /.(mkv|mp4|mov|flv|ts|m4v)$/i;
  * identity it has now.
  */
 export function cleanupPlan({ dataDir, state = {}, folder = null, records = readJobRecords(dataDir), keepList = readKeepList(dataDir), deleted = readDeletedRecordings(dataDir), idOf = fileIdentity, longOn = false,
-  nowMs = Date.now(), grace = readGrace(dataDir), clipTries = readClipRetries(dataDir) }) {
+  nowMs = Date.now(), clipTries = readClipRetries(dataDir) }) {
   const sessions = new Map();
   for (const r of rebindMoved(records.filter(validJobRecord), folder, { idOf })) {
     const h = key(r.h);
@@ -271,10 +278,9 @@ export function cleanupPlan({ dataDir, state = {}, folder = null, records = read
     else if (!used.every((r) => sameId(r.hId, hNow))) hard = 'file-changed-since-clipped';
     // D503: the newest deciding job (its run folder name and kind: the long video retry uses them)
     const newest = used.reduce((a, r) => (r.at >= a.at ? r : a));
-    let soft = null; let detail = null; let mark = null;
+    let soft = null; let detail = null;
     if (used.some((r) => !jobOk(r))) {
       soft = 'job-failed';
-      mark = `job-failed|${used.filter((r) => !jobOk(r)).map((r) => r.at).sort().at(-1)}`;
     } else {
       // D406: with the long video on, only the session's current long.json (made or too short, for this recording) is
       // proof; it also supersedes a stale longNotMade of the clip job (the long job writes no record; Codex re-review).
@@ -285,46 +291,44 @@ export function cleanupPlan({ dataDir, state = {}, folder = null, records = read
         soft = 'long-video-not-made';
         // D503: why (long.json of that run; no long.json = the step never finished)
         const w = longOn ? lv : { why: String(used.find((r) => typeof r.longNotMade === 'string' && r.longNotMade)?.longNotMade ?? '') };
-        detail = w.why === 'no long video yet' ? 'the long video step did not finish' : w.detail ? `${w.why}: ${w.detail}` : w.why;
-        mark = `long|${lv?.at ?? 'none'}|${newest.at}`;
+        // D531: no long.json is "not made yet" (its job has not run, or was cut short), never a failure it did not have
+        detail = w.why === 'no long video yet' ? LONG_NOT_YET : w.detail ? `${w.why}: ${w.detail}` : w.why;
       } else if (!vReason && used.some((r) => typeof r.reelsNotMade === 'string' && r.reelsNotMade)) {
         soft = 'reels-not-made';
         detail = String(used.find((r) => typeof r.reelsNotMade === 'string' && r.reelsNotMade)?.reelsNotMade ?? '').slice(0, 200) || null;
-        mark = `reels|${newest.at}`;
       }
     }
     const lname = name.toLowerCase();
     const tries = soft === 'job-failed' ? triesOf(clipTries, lname) : null;
-    const retrying = soft === 'job-failed' && tries < CLIP_AUTO_TRIES; // tried again by itself first
-    let deleteAtMs = null; let graceStart = null;
-    if (soft && !retrying) {
-      // the 3 days count from the first pass that saw it so; a different state (a new try, a new job) starts them again
-      const g = isPlain(grace) ? grace[lname] : null;
-      const since = isPlain(g) && g.mark === mark && Number.isFinite(g.sinceMs) && g.sinceMs <= nowMs ? g.sinceMs : nowMs;
-      deleteAtMs = since + GRACE_MS;
-      if (!hard) graceStart = since;
-    }
-    let reason = hard;
-    if (!hard && soft && (retrying || nowMs < deleteAtMs)) reason = soft;
-    const graceOver = !hard && soft && reason === null ? soft : null; // the 3 days are over: it goes, with this reason
-    const note = reason && reason === soft ? softNote(soft, { detail, tries, deleteAtMs }) : null;
+    // D531: a soft reason always keeps the recording; past its deadline (3 days after it ended) it is overdue: reported,
+    // never deleted by the cleanup (only the user's Delete now removes it)
+    const endMs = endOf(hNow) ?? Math.max(...used.map((r) => endOf(r.hId) ?? -Infinity));
+    const deadlineMs = soft ? (Number.isFinite(endMs) ? endMs : nowMs) + GRACE_MS : null;
+    const overdue = !!soft && nowMs >= deadlineMs;
+    const reason = hard ?? soft;
+    const note = reason && reason === soft ? softNote(soft, { detail, tries, deadlineMs, overdue }) : null;
     out.push({ name, h: s.h, hId: hNow, v: vReason ? null : vPath, vId: vReason ? null : vNow, vFile: vPath ?? null, reason, vReason: reason ? reason : vReason, detail: reason === soft ? detail : null,
-      hard, soft, softDetail: detail, tries, deleteAtMs, graceStart, graceMark: graceStart === null ? null : mark, graceOver, note, job: { name: newest.name, kind: newest.kind ?? null } });
+      hard, soft, softDetail: detail, tries, deadlineMs, overdue, deleteAtMs: null, graceStart: null, graceMark: null, graceOver: null, note, job: { name: newest.name, kind: newest.kind ?? null } });
   }
   return out;
 }
 
 // ---- D530: tries and the 3 days ------------------------------------------------------------------------------------
+/** D531: the end of a recording (its last write, ms) from a file identity, or null. */
+const endOf = (id) => { try { return isId(id) ? Number(BigInt(id.mtimeNs) / 1_000_000n) : null; } catch { return null; } };
 export const GRACE_DAYS = 3;
 export const GRACE_MS = GRACE_DAYS * 86_400_000;
+/** D530 3-day clocks file; D531: no longer read or written (the 3 days count from the recording's end). */
 export const GRACE_FILE = 'recording-grace.json';
+/** D531: the words for a long video with no long.json yet. */
+export const LONG_NOT_YET = 'the long video is not made yet (its job has not run, or it was cut short)';
 /** Automatic tries of a failed (or never made) clip job, per session (lower case): { tries, atMs, why, declined? }. */
 export const CLIP_RETRY_FILE = 'clip-retries.json';
 export const CLIP_AUTO_TRIES = 2;
 /** The deleted-recordings.jsonl reason of a recording that went after its 3 days. */
 export const GRACE_OVER_REASON = Object.freeze({ 'long-video-not-made': 'long-video-not-made-after-3-days', 'reels-not-made': 'reels-not-made-after-3-days', 'job-failed': 'clip-job-failed-after-tries-and-3-days' });
 /** Reasons of a deleted H recording (its clean gameplay file and time-base file go with it, D413). */
-export const H_DELETED_REASONS = new Set(['clipped-and-reviewed', ...Object.values(GRACE_OVER_REASON)]);
+export const H_DELETED_REASONS = new Set(['clipped-and-reviewed', 'deleted-by-you', ...Object.values(GRACE_OVER_REASON)]); // D531: and the user's Delete now
 const readObj = (f) => { try { const j = JSON.parse(readFileSync(f, 'utf8')); return isPlain(j) ? j : {}; } catch { return {}; } };
 const writeObj = (f, obj) => { try { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(`${f}.${process.pid}.tmp`, JSON.stringify(obj)); renameSync(`${f}.${process.pid}.tmp`, f); return true; } catch { return false; } };
 /** The grace clocks: { <session lower case>: { mark, sinceMs } }. Unreadable = none: every clock starts again now (later, never earlier). */
@@ -335,18 +339,17 @@ export const writeClipRetries = (dataDir, obj) => writeObj(path.join(clipsDir(da
 const triesOf = (all, lname) => { const t = isPlain(all) ? all[lname]?.tries : 0; return Number.isInteger(t) && t > 0 ? Math.min(t, 99) : 0; };
 /** A day as the studio shows it: "Tue 16 Dec" (local time). */
 export const dayText = (ms) => { try { return new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); } catch { return new Date(ms).toISOString().slice(0, 10); } };
-/** D530: the plain words of a recording kept for a soft reason (Settings > Storage and the launcher log). */
-export function softNote(soft, { detail = null, tries = 0, deleteAtMs = null } = {}) {
-  const on = deleteAtMs === null ? null : dayText(deleteAtMs);
-  // a quoted file path in the clipper's reason (a Python error) is said as "the file": the words stay short and plain
-  const why = detail ? ` Why: ${String(detail).replace(/'[A-Za-z]:[\\/][^']*(?:'|$)|"[A-Za-z]:[\\/][^"]*(?:"|$)/g, 'the file').slice(0, 160)}` : '';
-  if (soft === 'long-video-not-made') return `Long video not made: deleted on ${on} unless you press Make long video again.${why}`;
-  if (soft === 'reels-not-made') return `Reels not made: deleted on ${on}.${why}`;
-  if (soft === 'job-failed') {
-    if (deleteAtMs === null) return `Its clip job did not finish well: Ujwalam tries it again by itself when nothing else runs (try ${tries + 1} of ${CLIP_AUTO_TRIES}).`;
-    return `Its clip job did not finish well (tried ${tries} times by itself): deleted on ${on} unless you press Make clips again.`;
-  }
-  return keptWords(soft, detail);
+/** D531: the plain reason of a soft keep (a quoted file path in a Python error is said as "the file"). */
+export const plainWhy = (detail) => (detail ? String(detail).replace(/'[A-Za-z]:[\\/][^']*(?:'|$)|"[A-Za-z]:[\\/][^"]*(?:"|$)/g, 'the file').slice(0, 160) : null);
+/** D530, D531: the plain words of a recording kept for a soft reason (Settings > Storage and the launcher log). Inside
+ *  its 3 days Ujwalam tries again by itself; past them it is kept and reported until the user decides. */
+export function softNote(soft, { detail = null, deadlineMs = null, overdue = false } = {}) {
+  const on = deadlineMs === null ? null : dayText(deadlineMs);
+  const why = detail ? ` Why: ${plainWhy(detail)}` : '';
+  const what = soft === 'long-video-not-made' ? 'Long video not made' : soft === 'reels-not-made' ? 'Reels not made' : soft === 'job-failed' ? 'Its clip job did not finish well' : null;
+  if (!what) return keptWords(soft, detail);
+  if (overdue) return `${what} in 3 days: kept, not deleted. Press Try again or Delete now (Settings > Storage).${why}`;
+  return `${what} yet: Ujwalam tries again by itself until ${on ?? 'its 3 days are over'}, then asks you.${why}`;
 }
 /** D503: one launcher log line per kept recording (H, and a V kept for its own reason) each time its reason changes.
  *  <data>/clips/kept-recordings.json holds the last words per session (only the sessions of this plan). Never throws. */
@@ -374,10 +377,11 @@ function logKeptChanges(dataDir, plan, log) {
  */
 export async function runRecordingCleanup({ dataDir, folder, flagOn, status, state = {}, nowMs = Date.now(), log = () => {}, writeTask = null, deleteImpl = safeDeleteFile, recheck = null, clipperBusy = false, clipsDirOf = clipsFolder, longOn = false, only = null, clearedLog = true }) {
   const res = { ran: false, deleted: [], kept: [] };
-  if (flagOn !== true) return { ...res, refused: 'flag-off' };
-  if (typeof folder !== 'string' || !folder || !existsSync(folder)) return { ...res, refused: 'no-recordings-folder' };
-  if (!isPlain(status)) return { ...res, refused: 'state-unknown' };
-  if (statusActive(status)) return { ...res, refused: 'live-or-recording' };
+  const refuse = (why) => { writeCleanupStamp(dataDir, nowMs, why); return { ...res, refused: why }; };
+  if (flagOn !== true) return refuse('flag-off');
+  if (typeof folder !== 'string' || !folder || !existsSync(folder)) return refuse('no-recordings-folder');
+  if (!isPlain(status)) return refuse('state-unknown');
+  if (statusActive(status)) return refuse('live-or-recording');
   res.ran = true;
   // Recordings with no clip job (live-clipper sessions, and every one made before jobs.jsonl): their clips decide.
   try {
@@ -406,15 +410,7 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
   };
   const plan = cleanupPlan({ dataDir, state, folder, longOn, nowMs });
   logKeptChanges(dataDir, plan, log);
-  // D530: the 3-day clocks of this pass (only recordings kept for a soft reason and nothing else; any other state starts
-  // its clock again the next time). Not written: every clock starts again at the next pass (later, never earlier).
-  const clocks = {};
-  for (const s of plan) if (s.graceStart !== null && s.graceStart !== undefined) clocks[s.name.toLowerCase()] = { mark: s.graceMark, sinceMs: s.graceStart };
-  const graceBefore = readGrace(dataDir);
-  if (JSON.stringify(graceBefore) !== JSON.stringify(clocks) && !writeGrace(dataDir, clocks)) {
-    // the clocks could not be saved: nothing is deleted for its 3 days being over in this pass
-    for (const s of plan) if (s.graceOver) { s.reason = s.graceOver; s.note = s.note ?? keptWords(s.graceOver, s.softDetail); }
-  }
+  writeCleanupStamp(dataDir, nowMs); // D531: the health check needs to know the cleanup ran
   for (const s of plan) {
     if (s.reason) { res.kept.push({ file: s.h, reason: s.reason, detail: s.detail ?? null }); continue; }
     // only: the storage page's list (D497): a session it did not show is left alone, so a click never deletes more than it said
@@ -426,10 +422,10 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
       const r = await deleteImpl({ file, folder, hash: false, expectId, requireId: true, gate: gateFor(s.name) });
       if (!r.deleted) { if (STOPS.has(r.reason)) res.stopped = r.reason; res.kept.push({ file, reason: r.reason }); continue; }
       const at = new Date(nowMs).toISOString();
-      res.deleted.push({ file, size: r.size, ...(s.graceOver ? { after: s.graceOver } : {}) });
+      res.deleted.push({ file, size: r.size });
       try {
         mkdirSync(path.dirname(logFile), { recursive: true });
-        appendFileSync(logFile, `${JSON.stringify({ file, size: r.size, fileId: `${r.id.dev}:${r.id.ino}`, reason: s.graceOver ? GRACE_OVER_REASON[s.graceOver] : 'clipped-and-reviewed', session: s.name, at })}\n`);
+        appendFileSync(logFile, `${JSON.stringify({ file, size: r.size, fileId: `${r.id.dev}:${r.id.ino}`, reason: 'clipped-and-reviewed', session: s.name, at })}\n`);
       } catch { /* the file is gone either way; the task bar line still says so */ }
     }
   }
@@ -487,7 +483,7 @@ export async function runRecordingCleanup({ dataDir, folder, flagOn, status, sta
       } catch { /* deleted-recordings.jsonl has every file */ }
     }
     if (typeof writeTask === 'function') {
-      try { writeTask(dataDir, { id: `rec-deleted-${nowMs}`, kind: 'clips', category: 'maintenance', title, state: 'done', startedAt: nowMs, updatedAt: nowMs, note: res.deleted.some((d) => d.after) ? 'Deleted permanently: their clips are made; the ones whose long video, reels or clip job were not made waited 3 days first (Delete clipped recordings)' : 'Deleted permanently: every clip from them is made and reviewed (Delete clipped recordings)' }); } catch { /* the log has it */ }
+      try { writeTask(dataDir, { id: `rec-deleted-${nowMs}`, kind: 'clips', category: 'maintenance', title, state: 'done', startedAt: nowMs, updatedAt: nowMs, note: 'Deleted permanently: every clip from them is made and reviewed (Delete clipped recordings)' }); } catch { /* the log has it */ }
     }
   }
   return res;
@@ -738,11 +734,12 @@ export function dryRun({ dataDir, folder, clipsDirOf = clipsFolder, nowMs = Date
       const why = bf.verdicts.find((v) => key(v.file) === key(file))?.reason ?? 'its clip jobs finished';
       const vNote = file !== s.h ? ' (V file of this recording)' : '';
       let action = s.reason || where ? 'keep' : 'delete';
-      if (!where && s.reason && s.reason === s.soft) action = s.deleteAtMs === null ? 'retry' : 'later';
+      // D531: inside its 3 days a soft keep is tried again by itself; past them it is kept and reported
+      if (!where && s.reason && s.reason === s.soft) action = s.overdue ? 'report' : 'retry';
       // a hard keep keeps its code as before (kept-for-labelling, job-pending ...); a 3-day wait or retry says its note
       const reason = where ?? (s.reason ? (s.reason === s.soft ? `${s.note ?? keptWords(s.reason, s.detail)}${vNote}` : s.reason)
-        : s.graceOver ? `its 3 days are over (${keptWords(s.graceOver, s.softDetail)})${vNote}; in use and live state are checked when it runs` : `${why}${vNote}; in use and live state are checked when it runs`);
-      rows.push({ file, size: sizeOf(file), action, reason, ...(s.deleteAtMs ? { deleteAt: new Date(s.deleteAtMs).toISOString() } : {}) });
+        : `${why}${vNote}; in use and live state are checked when it runs`);
+      rows.push({ file, size: sizeOf(file), action, reason, ...(s.deadlineMs ? { deadline: new Date(s.deadlineMs).toISOString() } : {}) });
     }
   }
   const listed = new Set(rows.map((r) => key(r.file)));
@@ -752,7 +749,8 @@ export function dryRun({ dataDir, folder, clipsDirOf = clipsFolder, nowMs = Date
     if (v.decision !== 'kept' || listed.has(key(v.file))) continue;
     const u = unclipped.get(key(v.file));
     const t = triesOf(tries, String(v.session).toLowerCase());
-    if (u && t < CLIP_AUTO_TRIES && !tries[String(v.session).toLowerCase()]?.declined) rows.push({ file: v.file, size: v.size, action: 'clip', reason: `no clip job has used it (${v.reason}): Ujwalam makes its clips by itself when nothing else runs (try ${t + 1} of ${CLIP_AUTO_TRIES}), then deletes it once those jobs finish well` });
+    // D531: tried by itself until its 3 days are over (no fixed count); then reported, never deleted unmade
+    if (u && !tries[String(v.session).toLowerCase()]?.declined) rows.push({ file: v.file, size: v.size, action: 'clip', reason: `no clip job has used it (${v.reason}): Ujwalam makes its clips by itself when nothing else runs (try ${t + 1}), then deletes it once those jobs finish well, or reports it after 3 days` });
     else rows.push({ file: v.file, size: v.size, action: 'keep', reason: v.reason });
   }
   for (const u of unclipped.values()) {
@@ -775,6 +773,20 @@ export function dryRun({ dataDir, folder, clipsDirOf = clipsFolder, nowMs = Date
   return rows.sort((a, b) => a.file.localeCompare(b.file));
 }
 
+// ---- D531: when the cleanup last ran (the health check) ----------------------------------------------------------------
+export const CLEANUP_STAMP = 'cleanup-last.json';
+/** { lastTryMs, lastRanMs, refused } in <data>/clips/cleanup-last.json; refused = why the last try did not run. Never throws. */
+export function writeCleanupStamp(dataDir, nowMs, refused = null) {
+  const f = path.join(clipsDir(dataDir), CLEANUP_STAMP);
+  const was = readCleanupStamp(dataDir);
+  const rec = { lastTryMs: nowMs, lastRanMs: refused ? was.lastRanMs : nowMs, refused };
+  writeObj(f, rec);
+}
+export function readCleanupStamp(dataDir) {
+  const j = readObj(path.join(clipsDir(dataDir), CLEANUP_STAMP));
+  return { lastTryMs: Number.isFinite(j.lastTryMs) ? j.lastTryMs : null, lastRanMs: Number.isFinite(j.lastRanMs) ? j.lastRanMs : null, refused: typeof j.refused === 'string' ? j.refused : null };
+}
+
 const gbOf = (n) => (Number(n || 0) / 1024 ** 3).toFixed(2);
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const a = process.argv.slice(2); const arg = (k) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : null; };
@@ -790,5 +802,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   for (const r of rows) console.log(`${r.action.toUpperCase().padEnd(6)} ${gbOf(r.size).padStart(8)} GB  ${r.file}  (${r.reason})`);
   const del = rows.filter((r) => r.action === 'delete');
   const count = (k) => rows.filter((r) => r.action === k).length;
-  console.log(`dry run: would delete ${del.length} file(s), ${gbOf(del.reduce((n, r) => n + (r.size || 0), 0))} GB now; ${count('clip')} get their first clip job, ${count('retry')} a clip job tried again, ${count('later')} wait their 3 days, ${count('keep')} kept. Nothing was changed.`);
+  console.log(`dry run: would delete ${del.length} file(s), ${gbOf(del.reduce((n, r) => n + (r.size || 0), 0))} GB now; ${count('clip')} get their first clip job, ${count('retry')} tried again inside their 3 days, ${count('report')} kept past 3 days and reported, ${count('keep')} kept. Nothing was changed.`);
 }

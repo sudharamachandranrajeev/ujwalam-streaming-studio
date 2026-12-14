@@ -39,6 +39,7 @@ import { AUTO_FLAG, AUTO_LOG_NAME, NOTICE_TASK, NOTICE_TEXT, createAutoLog, crea
 import { previewRules } from '../posting/preview.mjs';
 import { CLEANUP_FLAG, cleanupPlan, readKeepList, setKeep } from './recording-cleanup.mjs';
 import { listRecordings, writeMakeRequest } from './clips-again.mjs';
+import { deleteRecordingNow, readRecordingsReport } from './recordings-report.mjs';
 import { moveQueueItem, readAutoPostSettings, readChannelForPreview, readRulesEditor, removeQueueItem, saveAutoPostSettings, saveRulesEdit, scheduleConfigFor, scheduleNextFree, schedulePreview } from '../posting/auto-settings.mjs';
 import { DELETE_FLAG } from '../posting/delete-uploaded.mjs';
 import { applyTextPrefs, readPrefs, savePrefs } from '../posting/post-prefs.mjs';
@@ -1351,6 +1352,44 @@ export function createStudioServer(opts) {
     if (!writeMakeRequest(opts.dataDir, { op: 'recording', name: body.name, atMs: now() })) return json(res, 400, { error: 'bad-params' });
     return json(res, 202, { ok: true, name: body.name });
   }
+  // D531 Settings > Storage "Recordings kept past 3 days": the launcher's <dataDir>/clips/recordings-report.json (file
+  // names and plain reasons, no paths), Try again (a make request, op retry) and Delete now (deleted here, on the click).
+  const reportBody = (body) => body && typeof body === 'object' && Object.keys(body).every((k) => k === 'name') && typeof body.name === 'string' && body.name.length > 0 && body.name.length <= 120 && !/[\\/:*?"<>|\x00-\x1f]/.test(body.name);
+  const reportLine = (name) => (readRecordingsReport(opts.dataDir)?.lines ?? []).find((l) => typeof l?.name === 'string' && l.name.toLowerCase() === name.toLowerCase()) ?? null;
+  function recordingsReport(res) {
+    if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+    const r = readRecordingsReport(opts.dataDir);
+    if (!r) return json(res, 200, { at: null, deadlineDays: 3, olderThan3Days: { count: 0, gb: 0 }, overdue: { count: 0, gb: 0 }, waiting: { count: 0, gb: 0 }, lines: [] });
+    const { $comment: _c, ...body } = r;
+    return json(res, 200, body);
+  }
+  function recordingsRetry(res, body) {
+    if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+    if (!reportBody(body)) return json(res, 400, { error: 'bad-params' });
+    const line = reportLine(body.name);
+    if (!line || !line.buttons?.includes('try-again')) return json(res, 404, { error: 'not-in-report' });
+    if (!writeMakeRequest(opts.dataDir, { op: 'retry', name: line.name, atMs: now() })) return json(res, 500, { error: 'not-saved' });
+    return json(res, 202, { ok: true, name: line.name });
+  }
+  const clipStateNow = () => { const f = path.join(opts.dataDir, 'clips', 'status.json'); if (!existsSync(f)) return { running: null, queued: [], asks: [] }; try { const s = JSON.parse(readFileSync(f, 'utf8')); return { running: s.running ?? null, queued: Array.isArray(s.queued) ? s.queued : [], asks: Array.isArray(s.asks) ? s.asks : [] }; } catch { return null; } };
+  async function recordingsDelete(res, body) {
+    if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+    if (!reportBody(body)) return json(res, 400, { error: 'bad-params' });
+    if (!reportLine(body.name)) return json(res, 404, { error: 'not-in-report' });
+    let status = null; try { status = await host.call('outputs.status', {}); } catch { status = null; }
+    const state = clipStateNow();
+    if (!state) return json(res, 409, { error: 'clip-state-unknown', reason: 'The clip queue could not be read; nothing deleted' });
+    try {
+      const r = await deleteRecordingNow({ dataDir: opts.dataDir, folder: recordingsDir(), name: body.name, status, state, nowMs: now(),
+        recheck: () => ({ status: live === true ? { sinks: [{ kind: 'stream', state: 'active' }] } : status, state: clipStateNow() }) });
+      if (r.refused) {
+        const reason = { 'live-or-recording': 'Not while live or recording', 'state-unknown': 'The studio state is unknown; nothing deleted', 'job-running': 'A clip job is using it now', 'no-recording': 'That recording is gone already', 'no-recordings-folder': 'The recordings folder is not found' }[r.refused] ?? r.refused;
+        return json(res, 409, { error: r.refused, reason });
+      }
+      log(`storage: recording ${body.name} deleted by you (${r.deleted.length} file(s), ${Math.round(r.freedBytes / 1048576)} MB)${r.kept.length ? `; ${r.kept.length} kept (${r.kept.map((k) => k.reason).join(', ')})` : ''}`);
+      return json(res, r.ok ? 200 : 207, { ok: r.ok, deleted: r.deleted.length, kept: r.kept.map((k) => ({ name: path.basename(k.file), reason: k.reason })), freedGb: Math.round(r.freedBytes / 1024 ** 3 * 100) / 100 });
+    } catch { return json(res, 500, { error: 'delete-failed' }); }
+  }
 
   // ---- status snapshot (text-free: counts, flags and numbers only; never chat text) ----
   // outputs: the status tick's shared outputs.status read (idle load, 2026-11-18); without it a fresh one is read.
@@ -2321,6 +2360,7 @@ export function createStudioServer(opts) {
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try { return json(res, 200, { recordings: listRecordings({ folder: recordingsDir(), dataDir: opts.dataDir }).map((r) => ({ name: r.name, hasV: !!r.v, at: Math.round(r.at), sizeMb: Math.round(r.size / 1048576) })) }); } catch { return json(res, 500, { error: 'recordings-unreadable' }); }
     }
+    if (req.method === 'GET' && route === '/ui/api/recordings/report') return recordingsReport(res);
     if (req.method === 'GET' && route === '/ui/api/recordings/keep') {
       // D403 Settings > Clips > Recordings: the recordings Ujwalam made clips from, whether each may be deleted now (or
       // why not) and whether it is on the Keep for labelling list. Read only.
@@ -2613,6 +2653,8 @@ export function createStudioServer(opts) {
     } // BD7b
     if (route === '/ui/api/clips/again') return clipsAgain(res, body);
     if (route === '/ui/api/clips/make') return clipsMake(res, body);
+    if (route === '/ui/api/recordings/report/retry') return recordingsRetry(res, body);
+    if (route === '/ui/api/recordings/report/delete') return recordingsDelete(res, body);
     if (route === '/ui/api/tasks/stop') return stopTasks(res);
     if (route === '/ui/api/tasks/control') return taskControl(res, body); // D442
     if (route === '/ui/api/updates/apply') {

@@ -106,11 +106,11 @@ export function jobFromRecording(item, { nowMs = Date.now() } = {}) {
 
 // ---- requests: UI server -> launcher ----
 export const makeDir = (dataDir) => path.join(dataDir, 'clips', MAKE_DIR);
-/** A clean request or null: { op: 'again', id } | { op: 'recording', name }, atMs. */
+/** A clean request or null: { op: 'again', id } | { op: 'recording' | 'retry', name }, atMs. D531: retry = Try again on a recordings report line. */
 export function cleanRequest(r) {
   if (!r || typeof r !== 'object' || !Number.isFinite(r.atMs)) return null;
   if (r.op === 'again' && typeof r.id === 'string' && ID.test(r.id)) return { op: 'again', id: r.id, atMs: Math.floor(r.atMs) };
-  if (r.op === 'recording' && typeof r.name === 'string' && r.name.length > 0 && r.name.length <= 120 && !/[\\/:*?"<>|\x00-\x1f]/.test(r.name)) return { op: 'recording', name: r.name, atMs: Math.floor(r.atMs) };
+  if ((r.op === 'recording' || r.op === 'retry') && typeof r.name === 'string' && r.name.length > 0 && r.name.length <= 120 && !/[\\/:*?"<>|\x00-\x1f]/.test(r.name)) return { op: r.op, name: r.name, atMs: Math.floor(r.atMs) };
   return null;
 }
 export function writeMakeRequest(dataDir, req) {

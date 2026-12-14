@@ -109,7 +109,8 @@ test('D502 Part 2 job receives Settings > Clips video quality via UJWALAM_JOB_OP
     s.record(rc, s.files(1));
     const call = s.spawned[0];
     assert.ok(call.o.env.UJWALAM_JOB_OPTIONS, 'the clipper is told where its options are');
-    assert.deepEqual(optionsOf(call), { quality: 'standard' });
+    // D531: and how long its detector pass may wait for another heavy clip job (30 min)
+    assert.deepEqual(optionsOf(call), { quality: 'standard', heavyWaitSec: 1800 });
     assert.equal(os.getPriority(call.c.pid), os.constants.priority.PRIORITY_BELOW_NORMAL, 'Below normal');
     assert.equal(classOf(), os.constants.priority.PRIORITY_BELOW_NORMAL);
     call.c.emit('exit', 0); await tick();

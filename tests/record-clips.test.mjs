@@ -1184,7 +1184,7 @@ test('D503: a step log over the size limit is rotated to .log.1 at the next star
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('D503: a long video not made is tried again by itself (off air, idle, lowest priority), 2 tries per clip maker version, then the card offers Make long video again', async () => {
+test('D503, D531: a long video not made is tried again by itself (off air, idle, lowest priority) with a growing wait (15 min, then 1 h, ...), a new clip maker version at once; the card offers Make long video again', async () => {
   const s = setup();
   try {
     writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
@@ -1201,7 +1201,7 @@ test('D503: a long video not made is tried again by itself (off air, idle, lowes
     assert.equal(longs().length, 1, 'off air and idle: the long video is tried again');
     const run = s.status().running;
     assert.deepEqual([run.type, run.autoRetry, run.name], ['long', true, 'practice-h-1']);
-    assert.ok(s.lines.some((l) => /trying the long highlights video of practice-h-1 again by itself \(try 1 of 2\): the long video step did not finish/.test(l)));
+    assert.ok(s.lines.some((l) => /trying the long highlights video of practice-h-1 again by itself \(try 1\): the long video is not made yet/.test(l)));
     longs()[0].c.emit('exit', 1); await tick();
     rc.feed(s.S('stopped'));
     assert.equal(longs().length, 1, 'not again at once: the next idle check');
@@ -1210,7 +1210,7 @@ test('D503: a long video not made is tried again by itself (off air, idle, lowes
     longs()[1].c.emit('exit', 1); await tick();
     s.advance(15 * 60000); rc.feed(s.S('stopped'));
     s.advance(15 * 60000); rc.feed(s.S('stopped'));
-    assert.equal(longs().length, 2, 'two tries per clip maker version, no more');
+    assert.equal(longs().length, 2, 'D531: after the second try the next one waits 1 hour');
     const last = readTask(s.dataDir, 'long-practice-h-1');
     assert.equal(last.state, 'failed');
     assert.match(last.note, /^Tried 2 times by itself\. Not made: the long video step did not finish/);
@@ -1258,7 +1258,7 @@ test('D503 review 2/3/5: the count clears only when the cleanup would see the vi
     assert.equal(readLongRetries(s.dataDir)['practice-h-1'].tries, 2, 'identity mismatch: the count stays');
     assert.deepEqual(posted, [], 'an automatic retry never posts; the user can post it by hand');
     s.advance(15 * 60000); rc.feed(s.S('stopped'));
-    assert.equal(longs().length, 2, 'two tries, then no more');
+    assert.equal(longs().length, 2, 'D531: the third try waits 1 hour after the second');
     rc.stop(); await tick();
     // a pending "make clips?" question: no retry at all
     writeFileSync(path.join(s.root, 'services', 'clip', 'clipper.py'), '# v2');
@@ -1272,7 +1272,7 @@ test('D503 review 2/3/5: the count clears only when the cleanup would see the vi
     assert.equal(rc3.state().asks.length, 1);
     const before = longs().length;
     s.advance(15 * 60000); rc3.feed(s.S('stopped'));
-    assert.equal(longs().length, before, 'a question waiting: no automatic retry');
+    assert.equal(longs().length, before, 'a question waiting for this recording: no automatic retry of it (D531: other recordings are not held)');
     rc3.stop();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
@@ -1378,7 +1378,7 @@ test('D502 failure fingerprint: a job that failed the same way twice is not star
 });
 
 test('D502 review 5 B: transient failures (busy, disk full, out of memory, driver reset) never block; ClipError is not a bug', () => {
-  for (const text of ['HeavyJobLock: another heavy job is running', 'OSError: [Errno 28] No space left on device', 'MemoryError', 'RuntimeError: CUDA error: device removed', 'ValueError: x\nnvlddmkm reset'])
+  for (const text of ["PermissionError: [WinError 32] The process cannot access the file because it is being used by another process: 'x'", 'HeavyJobLock: another heavy job is running', 'OSError: [Errno 28] No space left on device', 'MemoryError', 'RuntimeError: CUDA error: device removed', 'ValueError: x\nnvlddmkm reset'])
     assert.equal(deterministicFailure(1, text), false, text);
   assert.equal(deterministicFailure(2, 'usage: clipper.py run\nclipper.py: error: argument --threads: invalid choice'), true);
   assert.equal(deterministicFailure(1, "AttributeError: 'NoneType' object has no attribute 'get'"), true);
@@ -1424,7 +1424,7 @@ test('D502 review 10: a saved "ask" stays the user choice after an update; only 
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('D530: a finished recording no clip job used gets one by itself (off air, idle, lowest priority, 2 tries); a "no" answer and clips off stop it', async () => {
+test('D530: a finished recording no clip job used gets one by itself (off air, idle, lowest priority; D531: retried with a growing wait); a "no" answer and clips off stop it', async () => {
   const s = setup();
   try {
     writeSettings(s.dataDir, { clips: { recording: 'after', live: 'while' } });
@@ -1441,7 +1441,7 @@ test('D530: a finished recording no clip job used gets one by itself (off air, i
     assert.equal(fulls().length, 1, 'off air and idle: its first clip job');
     const run = s.status().running;
     assert.deepEqual([run.type, run.autoRetry, run.name, path.resolve(run.v)], ['full', true, 'alpha-20261101-200000', path.resolve(V)]);
-    assert.ok(s.lines.some((l) => /making clips from alpha-20261101-200000 by itself \(try 1 of 2\): no clip job had used this recording/.test(l)));
+    assert.ok(s.lines.some((l) => /making clips from alpha-20261101-200000 by itself \(try 1\): no clip job had used this recording/.test(l)));
     assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', 'clip-retries.json'), 'utf8'))['alpha-20261101-200000'].tries, 1, 'counted before it runs');
     // a recording starts: the automatic job is paused (never beside a recording) and waits until it ends
     rc.feed(s.S('live'));
@@ -1451,7 +1451,7 @@ test('D530: a finished recording no clip job used gets one by itself (off air, i
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
-test('D530: a failed clip job is tried again twice by itself, then never again; clips off for streams: no try at all', async () => {
+test('D530, D531: a failed clip job is tried again by itself with a growing wait; clips off for streams: no try at all', async () => {
   const s = setup();
   try {
     writeSettings(s.dataDir, { clips: { recording: 'after', live: 'while' } });
@@ -1466,17 +1466,17 @@ test('D530: a failed clip job is tried again twice by itself, then never again; 
     const rc = makeLong(s, { recordingsFolder: () => rec, longFlag: () => false });
     rc.feed(s.S('stopped'));
     assert.equal(fulls().length, 1, 'the first try');
-    assert.ok(s.lines.some((l) => /making clips from practice-h-1 again by itself \(try 1 of 2\)/.test(l)));
+    assert.ok(s.lines.some((l) => /making clips from practice-h-1 again by itself \(try 1\)/.test(l)));
     fulls()[0].c.emit('exit', 1); await tick();
     s.advance(15 * 60000); rc.feed(s.S('stopped'));
     assert.equal(fulls().length, 2, 'the second try');
     fulls()[1].c.emit('exit', 1); await tick();
     s.advance(15 * 60000); rc.feed(s.S('stopped'));
     s.advance(15 * 60000); rc.feed(s.S('stopped'));
-    assert.equal(fulls().length, 2, 'two tries, no more');
+    assert.equal(fulls().length, 2, 'D531: the third try waits 1 hour after the second');
     const p = cleanupPlan({ dataDir: s.dataDir, folder: rec, nowMs: s.now() }).find((x) => x.name === 'practice-h-1');
     assert.equal(p.tries, 2); assert.equal(p.reason, 'job-failed');
-    assert.match(p.note, /^Its clip job did not finish well \(tried 2 times by itself\): deleted on \w{3} \d{1,2} \w{3} unless you press Make clips again\.$/);
+    assert.match(p.note, /^Its clip job did not finish well yet: Ujwalam tries again by itself until \w{3} \d{1,2} \w{3}, then asks you\.$/);
     rc.stop(); await tick();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
