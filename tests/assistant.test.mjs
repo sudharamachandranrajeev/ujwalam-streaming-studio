@@ -68,9 +68,9 @@ describe('providers', () => {
   test('runCli: the time limit kills the tool; the size cap stops it; cancel stops it', async () => {
     const d = tmp();
     const hang = path.join(d, 'hang.mjs'); writeFileSync(hang, 'setInterval(()=>{},1000)');
-    const t0 = Date.now();
+    // The reason proves the time limit ended it (D530: the reason, not the duration).
     let r = await runCli({ exe: process.execPath, args: [hang], cwd: d, timeoutMs: 300 });
-    assert.equal(r.reason, 'timeout'); assert.equal(r.ok, false); assert.ok(Date.now() - t0 < 15000);
+    assert.equal(r.reason, 'timeout'); assert.equal(r.ok, false);
     const flood = path.join(d, 'flood.mjs'); writeFileSync(flood, 'const b="x".repeat(65536);setInterval(()=>process.stdout.write(b),1)');
     r = await runCli({ exe: process.execPath, args: [flood], cwd: d, maxBytes: 100000 });
     assert.equal(r.reason, 'too-big'); assert.ok(r.out.length <= 100000);
@@ -78,22 +78,37 @@ describe('providers', () => {
     r = await runCli({ exe: process.execPath, args: [hang], cwd: d, signal: ac.signal });
     assert.equal(r.reason, 'cancelled');
   });
-  test('runCli: the time limit kills the grandchildren too, and the server is not blocked', { skip: process.platform !== 'win32' && 'taskkill is Windows only' }, async () => {
+  test('runCli: stopping kills the grandchildren too, and the server is not blocked', { skip: process.platform !== 'win32' && 'taskkill is Windows only' }, async () => {
     const d = tmp();
     const pidFile = path.join(d, 'gc.pid');
     const parent = path.join(d, 'parent.mjs');
     writeFileSync(parent, `import { spawn } from 'node:child_process'; import { writeFileSync } from 'node:fs';
 const c = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
 writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInterval(() => {}, 1000);`);
-    let ticks = 0; const beat = setInterval(() => { ticks += 1; }, 20);
-    // 3 s: under a full CI load the parent node can take over 800 ms to start and spawn the grandchild (seen 2026-12-12)
-    const r = await runCli({ exe: process.execPath, args: [parent], cwd: d, timeoutMs: 3000 });
-    clearInterval(beat);
-    assert.equal(r.reason, 'timeout');
-    assert.ok(ticks > 20, `the event loop kept running (${ticks} ticks)`);
-    const gc = Number(readFileSync(pidFile, 'utf8'));
+    // The stop comes once the grandchild exists (its pid is in the file). A fixed time limit raced the below-normal parent
+    // under full CI load: it spawned the grandchild only as taskkill /T walked the tree, so the late grandchild was missed
+    // (800 ms seen 2026-12-12, then 3 s failed too). The time limit and cancel share stop() -> killTree; the time limit
+    // itself is proven by the test above.
+    const ac = new AbortController();
+    const gcPid = () => { try { const n = Number(readFileSync(pidFile, 'utf8')); return Number.isInteger(n) && n > 0 ? n : 0; } catch { return 0; } };
+    const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let gc = 0; let aliveAfterAbort = null;
+    const watch = setInterval(() => {
+      if (gc) return;
+      gc = gcPid();
+      if (!gc) return;
+      ac.abort();
+      // The server is not blocked (D530: order, not a tick ratio): abort() returned while the tree still runs, so the
+      // kill (taskkill /T, spawned async) was not waited for on this thread.
+      aliveAfterAbort = isAlive(gc);
+    }, 50);
+    const r = await runCli({ exe: process.execPath, args: [parent], cwd: d, timeoutMs: 120000, signal: ac.signal });
+    clearInterval(watch);
+    assert.equal(r.reason, 'cancelled');
+    assert.equal(aliveAfterAbort, true, 'abort() returned before the tree was killed: the kill runs async');
+    // The grandchild ends when taskkill reaches it; wait for that (the test timeout is the only bound).
     let alive = true;
-    for (let i = 0; i < 50 && alive; i++) { try { process.kill(gc, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; } }
+    while (alive) { alive = isAlive(gc); if (alive) await new Promise((res) => setTimeout(res, 100)); }
     assert.equal(alive, false, 'the grandchild was killed with the tree');
   });
 });

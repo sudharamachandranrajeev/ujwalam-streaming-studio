@@ -36,7 +36,6 @@
   "app/host/tests/host-transitions-d391.test.mjs": 2,
   "app/host/tests/host-transitions.test.mjs": 4,
   "app/host/tests/host-twitch-bandwidth-test.test.mjs": 2,
-  "tests/assistant.test.mjs": 1,
   "tests/d488-performance-options.test.mjs": 1,
   "tests/data-reload.test.mjs": 1,
   "tests/event-core-api-sse.test.mjs": 1,
