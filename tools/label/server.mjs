@@ -61,6 +61,8 @@ const PROXY_NAME = 'proxy-540x960-30p.mp4';
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_FFMPEG = 2;
 const FFMPEG_QUEUE_MAX = 50;
+// A frame ffmpeg still running after this long is hung: it is killed (502).
+const FFMPEG_KILL_MS = 30000;
 // A lock whose owner process is alive is stale only after this long without a heartbeat. The page
 // beats every 10 s, and at once when it becomes visible; a hidden tab can be throttled to about one
 // timer per minute (Chrome, after about 5 min hidden). A lock whose owner process is gone is stale at once.
@@ -202,6 +204,10 @@ export function startServer(opts = {}) {
   const ffmpegQueueMax = Number.isInteger(opts.ffmpegQueueMax) ? opts.ffmpegQueueMax : FFMPEG_QUEUE_MAX;
   const lockStaleMs = Number.isInteger(opts.lockStaleMs) ? opts.lockStaleMs : LOCK_STALE_MS;
   const linkFile = typeof opts.linkFile === 'function' ? opts.linkFile : linkSync; // tests inject a failing link
+  // The frame ffmpeg's kill timer (FFMPEG_KILL_MS). Tests that check replies, not the kill, pass a timer that never fires:
+  // a fake ffmpeg starved past 30 s under full CI load was killed and the reply became 502 (D530).
+  const setTimer = typeof opts.setTimer === 'function' ? opts.setTimer : setTimeout;
+  const clearTimer = typeof opts.clearTimer === 'function' ? opts.clearTimer : clearTimeout;
   const backupsKeep = BACKUPS_KEEP;
   const token = typeof opts.token === 'string' && /^[0-9a-f]{64}$/.test(opts.token) ? opts.token : randomBytes(32).toString('hex');
   const tokenHash = sha256(token);
@@ -400,10 +406,10 @@ export function startServer(opts = {}) {
         const p = spawn(ffmpegCmd[0], [...ffmpegCmd.slice(1), ...args], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, signal });
         try { os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* best effort */ }
         const out = [];
-        const timer = setTimeout(() => p.kill(), 30000);
+        const timer = setTimer(() => p.kill(), FFMPEG_KILL_MS);
         p.stdout.on('data', (c) => out.push(c));
         p.on('error', reject);
-        p.on('close', (code) => { clearTimeout(timer); const b = Buffer.concat(out); (code === 0 && b.length) ? resolve(b) : reject(new Error('ffmpeg')); });
+        p.on('close', (code) => { clearTimer(timer); const b = Buffer.concat(out); (code === 0 && b.length) ? resolve(b) : reject(new Error('ffmpeg')); });
       });
       if (width) { thumbCache.set(key, buf); if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value); }
       return buf;

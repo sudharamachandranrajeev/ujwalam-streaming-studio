@@ -714,7 +714,8 @@ test('finding 4 / S2: the ffmpeg queue is 2 running + 50 waiting (503 beyond), a
   const fake = path.join(tmp, 'fake-ffmpeg.mjs');
   // A fake ffmpeg: records its pid, then waits until it is killed. It never writes output.
   writeFileSync(fake, "import { writeFileSync } from 'node:fs';\nimport path from 'node:path';\nwriteFileSync(path.join(process.argv[2], String(process.pid)), '');\nsetInterval(() => {}, 1000);\n");
-  const s2 = await start({ ffmpeg: [process.execPath, fake, marks] }); // default queue limit
+  // default queue limit; the hung-ffmpeg kill timer never fires here (D530): only the closed requests may end the fakes
+  const s2 = await start({ ffmpeg: [process.execPath, fake, marks], setTimer: () => null, clearTimer: () => {} });
   const open = (t) => {
     const r = http.request({ host: '127.0.0.1', port: s2.port, path: `/api/session/${SID}/thumb?t=${t}&tok=${s2.token}`, agent: false });
     r.on('error', () => { /* destroyed on purpose */ });
@@ -1604,7 +1605,10 @@ test('M11: frame and thumb replies are Cache-Control: no-store', async () => {
   const fake = path.join(tmp, 'fake-ffmpeg-jpeg.mjs');
   // A fake ffmpeg that writes a tiny JPEG-shaped reply (SOI ... EOI) to stdout.
   writeFileSync(fake, 'process.stdout.write(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]));\n');
-  const sF = await start({ ffmpeg: [process.execPath, fake] });
+  // The replies are under test, not the hung-ffmpeg kill: its timer never fires here (D530). The real 30 s timer killed
+  // the below-normal fake before it started under full CI load (502 after 32 s, 2026-12-12).
+  const armed = [];
+  const sF = await start({ ffmpeg: [process.execPath, fake], setTimer: (fn, ms) => { armed.push(ms); return null; }, clearTimer: () => {} });
   try {
     for (const what of ['frame', 'thumb', 'thumb']) { // the second thumb comes from the server's memory cache
       const r = await req('GET', `/api/session/${SID}/${what}?t=1`, { at: sF.port });
@@ -1614,6 +1618,7 @@ test('M11: frame and thumb replies are Cache-Control: no-store', async () => {
       assert.deepEqual([...r.buf.subarray(0, 2)], [0xff, 0xd8]);
     }
     for (const p of [`/media/proxy/${SID}`, `/media/clip/${SID}/0`]) assert.equal((await req('GET', p, { at: sF.port })).headers['cache-control'], 'no-store', p);
+    assert.deepEqual(armed, [30000, 30000], 'each ffmpeg run (frame, first thumb) arms the 30 s kill; the cached thumb runs none');
   } finally { await sF.close(); }
 });
 
