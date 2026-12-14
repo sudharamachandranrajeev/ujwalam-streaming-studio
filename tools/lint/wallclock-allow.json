@@ -55,7 +55,7 @@
   "tests/live-test-kit.test.mjs": 1,
   "tests/live-updates-launcher.test.mjs": 1,
   "tests/posting-auto-d375.test.mjs": 1,
-  "tests/posting-e2e.test.mjs": 3,
+  "tests/posting-e2e.test.mjs": 2,
   "tests/posting-grid-tiers.test.mjs": 2,
   "tests/posting-schedule.test.mjs": 1,
   "tests/py/test_beatdrop.py": 5,

@@ -304,7 +304,9 @@ function createLock(f, body) {
   } finally { try { rmSync(claim, { force: true }); } catch { /* a leftover claim names a lock that no longer exists */ } }
 }
 
-export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS } = {}) {
+// setTimer/clearTimer: the cap's timer (default the real setTimeout/clearTimeout). A test passes its own to fire the cap
+// at a chosen point of the pass instead of racing a short real cap against the work inside the hold (D530).
+export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   const f = path.resolve(dataDir, 'posting', LOCK_NAME);
   mkdirSync(path.dirname(f), { recursive: true });
   // 1. In-process mutex.
@@ -320,14 +322,14 @@ export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHol
   const hold = { held: () => !lost && mine(), signal: stop.signal };
   let capTimer = null;
   const cap = new Promise((_, reject) => {
-    capTimer = setTimeout(() => {
+    capTimer = setTimer(() => {
       lost = true; stop.abort(); release();
       reject(Object.assign(new Error('the schedule lock hold passed its cap'), { code: 'schedule-hold-cap' }));
     }, maxHoldMs);
-    capTimer.unref?.();
+    capTimer?.unref?.();
   });
   try { return await Promise.race([fn(hold), cap]); } finally {
-    clearTimeout(capTimer);
+    clearTimer(capTimer);
     lost = true;
     release();
     endMutex();
