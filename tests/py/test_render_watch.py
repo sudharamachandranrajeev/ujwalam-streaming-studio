@@ -198,30 +198,87 @@ class FfmpegProgressTests(unittest.TestCase):
 
 class HeartbeatTests(unittest.TestCase):
     """D502 review 3: a child without its own progress repeats the step's last progress line, saying what it does,
-    only while it is alive and its processor time rises."""
+    only while it is alive and its processor time rises past its start-up (STARTUP_CPU_SEC).
 
-    def run_child(self, body, sec=0.5):
+    D530: the child's processor seconds come from a reader passed to run_tool (cpu_sec). A scripted reader fixes the
+    readings, so the rule is checked without racing the child's start-up against the beat window (under full CI load a
+    real Python start-up spanned two 0.5 s looks and its loading counted as work). Each child runs until the reader has
+    been asked for every reading (a file it waits on), not for a fixed time."""
+
+    def run_child(self, reader_of, busy=False, sec=0.2):
+        """Runs a child that ends once reader_of's reader writes the done file. reader_of(done_file) -> cpu_sec reader.
+        -> the heartbeat lines after the step's own progress line."""
         import contextlib  # noqa: PLC0415
         import io  # noqa: PLC0415
+        d = tempfile.mkdtemp(prefix="ujw-beat-")
+        self.addCleanup(shutil.rmtree, d, True)
+        done = os.path.join(d, "done")
+        wait = "pass" if busy else "time.sleep(0.05)"
+        body = f"import os, time\nwhile not os.path.exists({done!r}): {wait}"
         cc._LAST_PROGRESS.clear()
         buf = io.StringIO()
         with contextlib.redirect_stderr(buf):
             cc.progress_line("montage", 3, 9, "reel 3 of 9")
             with cc.doing("Smoothing slow motion: span 2 of 3"):
-                r = cc.run_tool(script(body), timeout=60, poll_sec=0.1, pacing=False, heartbeat_sec=sec)
+                r = cc.run_tool(script(body), timeout=60, poll_sec=0.05, pacing=False, heartbeat_sec=sec,
+                                cpu_sec=reader_of(done))
         self.assertEqual(r.returncode, 0, r.stderr)
         return [json.loads(x[len(cc.PROGRESS_PREFIX):]) for x in buf.getvalue().splitlines()
                 if x.startswith(cc.PROGRESS_PREFIX)][1:]
 
+    @staticmethod
+    def scripted(readings):
+        """A reader that gives these processor seconds in order (then the last one again) and lets the child end after
+        the last."""
+        def reader_of(done):
+            calls = []
+
+            def read(_job, _pid):
+                calls.append(1)
+                if len(calls) >= len(readings):
+                    open(done, "w").close()
+                return readings[min(len(calls), len(readings)) - 1]
+            return read
+        return reader_of
+
     def test_a_busy_child_beats_with_what_it_does(self):
-        beats = self.run_child("import time\nt=time.monotonic()\nwhile time.monotonic()-t<2.5: pass")
-        self.assertGreaterEqual(len(beats), 2, beats)
+        # the base (0.5), then 1.0 (still start-up), then three rises past it
+        beats = self.run_child(self.scripted([0.5, 1.0, 1.5, 2.0, 2.5]))
+        self.assertEqual(len(beats), 3, beats)
         self.assertEqual({(b["stage"], b["done"], b["total"]) for b in beats}, {("montage", 3, 9)})
         self.assertTrue(all(b["note"].startswith("Smoothing slow motion: span 2 of 3, ") for b in beats), beats)
         self.assertIn("under a minute so far", beats[0]["note"])
 
     def test_an_idle_child_never_beats(self):
-        self.assertEqual(self.run_child("import time\ntime.sleep(2.5)"), [], "a bare timer is not activity")
+        self.assertEqual(self.run_child(self.scripted([0.03, 0.03, 0.03, 0.03])), [], "a bare timer is not activity")
+
+    def test_a_slow_start_up_is_not_work(self):
+        # a start-up spread over several looks (a busy PC): it rises, but stays inside STARTUP_CPU_SEC
+        readings = [0.05, 0.3, 0.6, 0.9, 0.9, 0.9]
+        self.assertLess(max(readings), cc.STARTUP_CPU_SEC)
+        self.assertEqual(self.run_child(self.scripted(readings)), [], "loading the program is not work of the step")
+
+    def test_the_real_reader_idle_and_busy(self):
+        """The shipped reader (child_cpu_sec) on real children: an idle child never passes its start-up; a busy one beats
+        once per look where its processor time rose past it."""
+        def real(stop_after, seen):
+            def reader_of(done):
+                def read(job, pid):
+                    v = cc.child_cpu_sec(job, pid)
+                    seen.append(v)
+                    rises = sum(1 for a, b in zip(seen, seen[1:]) if a is not None and b is not None
+                                and b > max(a, cc.STARTUP_CPU_SEC))
+                    if stop_after(len(seen), rises):
+                        open(done, "w").close()
+                    return v
+                return read
+            return reader_of
+        idle = []
+        self.assertEqual(self.run_child(real(lambda n, _r: n >= 4, idle)), [], idle)
+        self.assertLess(max(idle), cc.STARTUP_CPU_SEC, f"an idle child's start-up: {idle}")
+        busy = []
+        beats = self.run_child(real(lambda _n, r: r >= 2, busy), busy=True)
+        self.assertGreaterEqual(len(beats), 2, (beats, busy))
 
     def test_no_heartbeat_before_any_progress(self):
         cc._LAST_PROGRESS.clear()
