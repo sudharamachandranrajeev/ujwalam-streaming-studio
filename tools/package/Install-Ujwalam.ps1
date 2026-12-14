@@ -190,8 +190,21 @@ function Get-RunningUnder([string]$dir) {
   $found = @()
   try {
     Add-Type -AssemblyName System.Management
-    $q = New-Object System.Management.ManagementObjectSearcher('SELECT ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process')
-    $all = @($q.Get())
+    # Under load the WMI provider can cancel the enumeration ("Call cancelled", WBEM_E_CALL_CANCELLED; seen in a full CI
+    # run 2026-12-12, D530). That is a transient refusal, not an answer: the query is tried again up to 5 times, 500 ms
+    # apart. If it never succeeds, the install still stops (fail closed: never install without knowing what runs).
+    $all = $null; $why = ''
+    for ($try = 1; $try -le 5; $try++) {
+      try {
+        $q = New-Object System.Management.ManagementObjectSearcher('SELECT ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process')
+        $all = @($q.Get())
+        break
+      } catch {
+        $all = $null; $why = $_.Exception.Message
+        if ($try -lt 5) { Start-Sleep -Milliseconds 500 }
+      }
+    }
+    if ($null -eq $all) { throw $why }
     $parent = -1
     foreach ($p in $all) { if ([int]$p['ProcessId'] -eq $PID) { $parent = [int]$p['ParentProcessId'] } }
     foreach ($p in $all) {
