@@ -16,5 +16,7 @@
   "battery": { "hold": true, "belowPercent": 101 },
   "holdOn": ["presentation", "busy"],
   "reserve": { "cores": 2, "ramGB": 3, "vramMB": 1024, "steadySec": 120 },
-  "memory": { "maxGB": 8, "fractionOfRam": 0.5, "sampleSec": 30, "leakSamples": 6, "leakMBPerMin": 20 }
+  "memory": { "maxGB": 8, "fractionOfRam": 0.5, "sampleSec": 30, "leakSamples": 6, "leakMBPerMin": 20,
+              "app": { "windowMin": 60, "minSpanMin": 30, "floorMBPerMin": 5, "repeatMin": 30,
+                       "$comment": "D533: the studio and host buffer on purpose (replay buffer, browser layers): 3 min of rise is normal there (2026-12-14: host 3037-3291 MB over 10 min, same level after 6 h). A leak is a rising floor: the lowest value of each third of at least minSpanMin minutes keeps rising, at floorMBPerMin or more. Said at most once per repeatMin." } }
 }

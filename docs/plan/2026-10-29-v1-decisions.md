@@ -5631,3 +5631,18 @@ User decisions in chat, 2026-12-08.
 - **Open (UNVERIFIED):** the live API checks ran only against fakes; why four recordings never got a clip job; why
   Meta refuses some files (failed and posted files have the same format; failed ones are larger and longer, no clean
   threshold) and whether the cleaned-up copy fixes it; the QML views were not rendered (studio shell not built here).
+
+## D533 Studio and host memory watch: a rising floor over 30 min, not a 3-minute slope (user 2026-12-14)
+
+- **Asked:** "check the memory leak next" (the BeatDrop log said "Ujwalam process <host> memory keeps rising
+  (3209 MB now): likely a leak" several times).
+- **Found:** no leak. The host read 3037-3291 MB over 10 minutes (30 s samples, up and down), about the same after
+  6 hours running; the studio stayed at 1175 MB with flat handles and threads; the 5 Dec logs show the same 2.7-3.5 GB
+  band. The clip maker's watch used the child check (6 samples of 30 s, 20 MB/min): the host's normal buffering
+  (replay buffer, browser layers) passes that every few minutes, so the note was a false alarm, repeated.
+- **Changed:** the studio and host now count as leaking only when the lowest value of each third of at least 30
+  minutes (window 60 min) keeps rising, at 5 MB/min or more (`memory.app` in `data/clip/speed-stages.json`,
+  `speed_stages.app_floor_rise`). The note says "may be a leak" with the rate and minutes, at most once per 30
+  minutes per process. The clip maker's own children keep the short check (a runaway child must be seen fast).
+- **Open (UNVERIFIED):** a slow leak under 5 MB/min over many hours would not be named; no memory history is kept
+  between runs.

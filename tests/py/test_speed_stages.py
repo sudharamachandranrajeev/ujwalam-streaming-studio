@@ -225,14 +225,38 @@ class LeakTests(unittest.TestCase):
         noisy = [(i * 30, v) for i, v in enumerate([1000, 1200, 900, 1300, 1000, 1400])]
         self.assertFalse(ss.looks_like_leak(noisy, CFG))
 
-    def test_app_memory_watch_flags_growth(self):
+    def _watch(self, vals, every=30):
         cc._APP_MEM.clear()
-        vals = iter([500 + i * 40 for i in range(6)])
-        got = []
-        for i in range(6):
-            v = next(vals)
-            got = cc.watch_app_memory(i * 30, CFG, pids=[4242], read=lambda pid, v=v: v)
-        self.assertEqual(got, [4242])
+        cc._APP_MEM_SAID.clear()
+        flagged = []
+        for i, v in enumerate(vals):
+            if cc.watch_app_memory(i * every, CFG, pids=[4242], read=lambda pid, v=v: v):
+                flagged.append(i)
+        return flagged
+
+    def test_app_memory_watch_flags_a_rising_floor(self):
+        """D533: the floor rises 10 MB/min for 40 min (with the normal swings on top): said once, not every sample."""
+        vals = [3000 + i * 5 + (150 if i % 3 else 0) for i in range(80)]  # 30 s samples, +10 MB/min floor
+        got = self._watch(vals)
+        self.assertTrue(got, "a rising floor is a leak")
+        self.assertGreaterEqual(got[0] * 30, 30 * 60, "never before minSpanMin")
+        self.assertLessEqual(len(got), 2, "at most once per repeatMin")
+
+    def test_app_memory_buffering_swings_are_not_a_leak(self):
+        """D533: 2026-12-14 host samples (3037-3291 MB, up and down) and a 3-minute rise that levels off: not a leak.
+        The old check said 'likely a leak' on these every few minutes."""
+        real = [3126, 3150, 3201, 3291, 3180, 3037, 3100, 3222, 3260, 3120, 3080, 3231]
+        self.assertEqual(self._watch(real * 8), [])
+        burst = [3000 + min(i, 6) * 50 for i in range(100)]  # +300 MB in 3 min, then flat for 47 min
+        self.assertEqual(self._watch(burst), [])
+        self.assertEqual(self._watch([500 + i * 40 for i in range(6)]), [], "3 minutes is too short to tell")
+
+    def test_app_floor_rise_window(self):
+        self.assertIsNone(ss.app_floor_rise([(0, 1)], CFG))
+        steady = [(t * 60, 1000 + t * 10) for t in range(31)]
+        self.assertAlmostEqual(ss.app_floor_rise(steady, CFG), 10.0, delta=1.0)
+        slow = [(t * 60, 1000 + t * 2) for t in range(31)]
+        self.assertIsNone(ss.app_floor_rise(slow, CFG), "under floorMBPerMin")
 
     def test_memory_limit_value(self):
         gb = 1024 ** 3

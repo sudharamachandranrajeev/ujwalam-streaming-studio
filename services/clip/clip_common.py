@@ -818,25 +818,36 @@ def record_run(data_dir, job_type, out_sec=None):
 
 
 _APP_MEM = {}  # pid -> [(t, MB)]: the studio and host, sampled read-only while clip work runs (D462 memory watch)
+_APP_MEM_SAID = {}  # pid -> when its last leak note was printed (D533: at most once per memory.app.repeatMin)
 
 
 def watch_app_memory(now, cfg, pids=None, read=None):
-    """Samples the studio and host processes (by exe path, read only) and says on stderr when one keeps growing.
-    -> the pids flagged this time."""
+    """Samples the studio and host processes (by exe path, read only) and says on stderr when one's memory floor keeps
+    rising over at least memory.app.minSpanMin minutes (D533, speed_stages.app_floor_rise; the old 3-minute slope
+    flagged the host's normal buffering as a leak every few minutes). -> the pids flagged this time."""
     flagged = []
     read = read or speed_stages.private_mb
+    a = cfg["memory"]["app"]
     for pid in (pids if pids is not None else speed_stages.app_pids()):
         mb = read(pid)
         if not mb:
             continue
         s = _APP_MEM.setdefault(pid, [])
         s.append((now, mb))
-        del s[:-cfg["memory"]["leakSamples"] * 4]
-        if speed_stages.looks_like_leak(s, cfg):
-            flagged.append(pid)
-            print(f"clipper: Ujwalam process {pid} memory keeps rising ({mb:.0f} MB now): likely a leak",
-                  file=sys.stderr, flush=True)
-            s.clear()
+        cut = now - float(a["windowMin"]) * 60.0
+        while s and s[0][0] < cut:
+            s.pop(0)
+        rate = speed_stages.app_floor_rise(s, cfg)
+        if rate is None:
+            continue
+        said = _APP_MEM_SAID.get(pid)
+        if said is not None and now - said < float(a["repeatMin"]) * 60.0:
+            continue
+        _APP_MEM_SAID[pid] = now
+        flagged.append(pid)
+        mins = (s[-1][0] - s[0][0]) / 60.0
+        print(f"clipper: Ujwalam process {pid} memory floor rose about {rate:.0f} MB/min over {mins:.0f} min "
+              f"({mb:.0f} MB now): may be a leak", file=sys.stderr, flush=True)
     return flagged
 
 
