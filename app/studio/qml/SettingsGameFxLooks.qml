@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Settings > Game effect looks (D517, L2): the live game effects, their looks (Esports, Neon, Fire) and the user's own
 // colour sets (services/looks/effects.mjs through ui/api/look-settings/effects?page=game-effects). Which look plays: the
-// on/off switches on Settings > Game effects, "Always this one", or "Random from the ticked" (never the same one twice in a
+// on/off switches on Settings > Game effects, "Only the selected one", "Random from the ticked" or "Random from all" (never the same one twice in a
 // row). The big-moment burst has the same choice. Each effect has only the controls its schema allows; a flash strength
 // only goes down (3 flashes a second rule). A change saves at once (D332) and plays from the next effect, also on air.
 // Previews are drawn by the engine off air.
@@ -103,11 +103,12 @@ Column {
         });
     }
     function setMode(group, m) {
+        if (m === "all") { tickAll(group); return }
         if (m === "switches") { choose(group, { mode: "switches" }, "Saved. The on/off switches on Game effects decide again."); return }
         const t = tickedOf(group);
         if (m === "fixed") {
             if (t.length) { choose(group, { mode: "fixed", ticked: [t[0]] }, "Saved. It plays from the next effect."); return }
-            info = "Click Use this one on the one you want."; return
+            info = "Click Select on the one you want."; return
         }
         if (t.length) { choose(group, { mode: "random", ticked: t }, "Saved. Each time one of the ticked plays, never the same one twice in a row."); return }
         const w = Object.assign({}, want); w[group] = true; want = w;
@@ -168,15 +169,33 @@ Column {
         font.family: Theme.family
         font.pixelSize: Theme.ty.small
     }
-    // "Use the switches" / "Always this one" / "Random from the ticked", for one group
-    component ModeRow: Flow {
+    // the ids that can be in the random mix of a group
+    function groupIds(group) { return (group === "looks" ? looks : group === "moment" ? moment : effects).map(i => i.id) }
+    function nameOf(group, id) {
+        for (const i of (group === "looks" ? looks : group === "moment" ? moment : effects)) if (i.id === id) return i.name;
+        return "";
+    }
+    function tickAll(group) { const t = groupIds(group); if (t.length) choose(group, { mode: "random", ticked: t }, "Saved. Everything is ticked.") }
+    function untickAll(group) { const t = tickedOf(group); if (t.length > 1) choose(group, { mode: "random", ticked: [t[0]] }, "Saved. One stays ticked: random needs at least one.") }
+    component ModeRow: PlayModePicker {
         id: mr
         required property string group
-        width: parent ? parent.width : 0
-        spacing: Theme.sp.s
-        UToggle { objectName: "gfxlookMode:" + mr.group + ":switches"; text: "Use the on/off switches"; enabled: gl.loaded; checked: gl.modeOf(mr.group) === "switches"; onClicked: { gl.setMode(mr.group, "switches"); checked = Qt.binding(() => gl.modeOf(mr.group) === "switches") } }
-        UToggle { objectName: "gfxlookMode:" + mr.group + ":fixed"; text: "Always this one"; enabled: gl.loaded; checked: gl.modeOf(mr.group) === "fixed"; onClicked: { gl.setMode(mr.group, "fixed"); checked = Qt.binding(() => gl.modeOf(mr.group) === "fixed") } }
-        UToggle { objectName: "gfxlookMode:" + mr.group + ":random"; text: "Random from the ticked"; enabled: gl.loaded; checked: gl.modeOf(mr.group) === "random"; onClicked: { gl.setMode(mr.group, "random"); checked = Qt.binding(() => gl.modeOf(mr.group) === "random") } }
+        idPrefix: "gfxlookMode:" + group + ":"
+        textName: "gfxlookModeText:" + group
+        loaded: gl.loaded
+        mode: gl.modeOf(group)
+        wantRandom: !!gl.want[group]
+        hasSwitches: true
+        switchesSentence: group === "looks" ? "The look switches on Settings > Game effects decide, as before." : "The on/off switches on Settings > Game effects decide which burst plays, as before."
+        selectedName: gl.modeOf(group) === "fixed" && gl.tickedOf(group).length ? gl.nameOf(group, gl.tickedOf(group)[0]) : ""
+        tickedCount: gl.tickedOf(group).length
+        totalCount: gl.groupIds(group).length
+        where: group === "looks" ? "Every effect" : "Each big moment"
+        verb: group === "looks" ? "uses" : "plays"
+        noun: group === "looks" ? "look" : "burst"
+        onPick: m => gl.setMode(group, m)
+        onTickAll: gl.tickAll(group)
+        onUntickAll: gl.untickAll(group)
     }
 
     UCard {
@@ -186,11 +205,6 @@ Column {
             width: parent.width
             spacing: Theme.sp.s
             ModeRow { group: "looks" }
-            Quiet {
-                objectName: "gfxlookModeText"
-                text: !gl.loaded ? "" : gl.modeOf("looks") === "switches" ? "The look switches on Settings > Game effects decide, as before."
-                    : gl.modeOf("looks") === "fixed" ? "Every effect uses the look marked In use." : "Each big moment picks one of the ticked looks, never the same one twice in a row."
-            }
             Text {
                 objectName: "gfxlookInfo"
                 width: parent.width
@@ -224,11 +238,11 @@ Column {
                         name: modelData.name
                         preview: gl.previews[modelData.id] || null
                         selected: inUse || (gl.modeOf("looks") === "random" && gl.tickedOf("looks").indexOf(modelData.id) >= 0)
-                        Quiet { text: lcard.inUse ? "In use" : lcard.modelData.group === "set" ? "Your colour set" : (lcard.modelData.changed ? "Changed" : "As shipped"); color: lcard.inUse ? Theme.c.text : Theme.c.muted }
+                        Quiet { text: lcard.inUse ? "Selected" : lcard.modelData.group === "set" ? "Your colour set" : (lcard.modelData.changed ? "Changed" : "As shipped"); color: lcard.inUse ? Theme.c.text : Theme.c.muted }
                         UButton {
                             objectName: "gfxlookUse:" + lcard.modelData.id
                             visible: gl.modeOf("looks") !== "random"
-                            text: lcard.inUse ? "In use" : "Use this one"
+                            text: lcard.inUse ? "Selected" : "Select"
                             enabled: !lcard.inUse
                             onClicked: gl.use("looks", lcard.modelData.id)
                         }
@@ -285,7 +299,7 @@ Column {
                             objectName: "gfxlookMomentUse:" + mrow.modelData.id
                             visible: gl.modeOf("moment") !== "random"
                             readonly property bool inUse: gl.modeOf("moment") === "fixed" && gl.tickedOf("moment").indexOf(mrow.modelData.id) >= 0
-                            text: inUse ? mrow.modelData.name + ": in use" : mrow.modelData.name + ": use this one"
+                            text: inUse ? mrow.modelData.name + ": selected" : "Select " + mrow.modelData.name
                             enabled: !inUse
                             onClicked: gl.use("moment", mrow.modelData.id)
                         }
@@ -388,7 +402,7 @@ Column {
             looks: looks.map(l => ({ id: l.id, group: l.group, preview: previews[l.id] ? previews[l.id].state : null })),
             edit: detail ? { id: detail.id, group: detail.group, keys: detail.controls.map(c => c.key), values: detail.values, overridden: detail.overridden, note: detail.note || "" } : null };
     }
-    // settings-gfxlook-mode:<group>:<switches|fixed|random> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
+    // settings-gfxlook-mode:<group>:<switches|fixed|random|all> | -use:<group>:<id> | -tick:<group>:<id>:on|off | -edit:<id>
     // | -set:<key>:<json> | -reset | -setsave:<name> | -setdelete:<id> | -browser:<id>:<h|v>
     function probeAction(a) {
         const i = a.indexOf(":");
@@ -396,7 +410,7 @@ Column {
         const parts = arg.split(":");
         const groupOk = g => g === "looks" || g === "moment";
         switch (verb) {
-        case "settings-gfxlook-mode": if (!groupOk(parts[0]) || ["switches", "fixed", "random"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
+        case "settings-gfxlook-mode": if (!groupOk(parts[0]) || ["switches", "fixed", "random", "all"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
         case "settings-gfxlook-use": if (!groupOk(parts[0])) return false; use(parts[0], parts[1]); return true;
         case "settings-gfxlook-tick": if (!groupOk(parts[0])) return false; tick(parts[0], parts[1], parts[2] === "on"); return true;
         case "settings-gfxlook-edit": open(arg); return true;

@@ -402,7 +402,7 @@ Column {
         visible: !!cp.d.look
         Quiet {
             text: "Each clip gets its music, its transitions and the way your name shows from the styles you tick here. " +
-                  "Untick every style of a part to switch that part off. \"Always use\" picks one style for every clip. " +
+                  "Untick every style of a part to switch that part off. \"Only this style\" picks one style for every clip. " +
                   "When you're asked \"Make clips?\" you can still choose a style for that one recording."
         }
         USwitch {
@@ -445,13 +445,13 @@ Column {
                 }
                 Row {
                     spacing: Theme.sp.s
-                    Words { text: "Always use"; anchors.verticalCenter: parent.verticalCenter }
+                    Words { text: "Only this style"; anchors.verticalCenter: parent.verticalCenter }
                     UCombo {
                         objectName: "lookLock_" + lg.modelData.g
                         width: 260
-                        label: lg.modelData.title + " always use"
+                        label: lg.modelData.title + " only this style"
                         enabled: lg.ticked.length > 0
-                        model: [{ value: "", text: "Any ticked style" }].concat(lg.grp.options.filter(o => lg.ticked.includes(o.id)).map(o => ({ value: o.id, text: o.label })))
+                        model: [{ value: "", text: "Random from the ticked" }].concat(lg.grp.options.filter(o => lg.ticked.includes(o.id)).map(o => ({ value: o.id, text: o.label })))
                         currentIndex: Math.max(0, model.findIndex(m => m.value === ((lg.val || {}).lock || "")))
                         onChose: (v) => cp.box.setLook(lg.modelData.g, "lock", v === "" ? null : v)
                     }
@@ -791,7 +791,7 @@ Column {
                         objectName: "realismMode_" + rl.modelData.t
                         width: 300
                         label: rl.modelData.title + " realism look"
-                        model: [{ value: "off", text: "Off" }, { value: "random", text: "Random from the looks I tick" }]
+                        model: [{ value: "off", text: "Off (no realism look)" }, { value: "random", text: "Random from the ticked looks" }]
                             .concat(rl.looks.map(l => ({ value: "one:" + l.id, text: l.name })))
                         currentIndex: Math.max(0, model.findIndex(m => m.value === (rl.v.mode === "one" ? "one:" + rl.v.look : rl.v.mode)))
                         onChose: (x) => x.startsWith("one:") ? cp.box.setRealism(rl.modelData.t, "one", x.slice(4)) : cp.box.setRealism(rl.modelData.t, x, null)
@@ -1121,7 +1121,7 @@ Column {
                 width: 220
                 label: "Song choice"
                 enabled: !!cp.mm && cp.mm.on
-                model: [{ value: "random", text: "A random song" }, { value: "fixed", text: "Always one song" }]
+                model: [{ value: "random", text: "Random from all songs" }, { value: "fixed", text: "Only the song I pick" }]
                 currentIndex: cp.mm && cp.mm.mode === "fixed" ? 1 : 0
                 onChose: (v) => cp.box.setMontage("mode", v)
             }

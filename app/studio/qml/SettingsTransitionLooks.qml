@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Settings > Transition looks (D517, L1): every scene transition as a look (services/looks/transitions.mjs through
-// ui/api/look-settings/transitions). Per canvas (main and portrait): "Always this one" is the canvas transition in the
+// ui/api/look-settings/transitions). Per canvas (main and portrait): "Only the selected one" is the canvas transition in the
 // project (the same route as the Transitions panel, so there is one source of truth), or "Random from the ones ticked"
 // plays a ticked one at every scene switch (never Move). Each look has only the controls its type really takes; a
 // change saves at once (D332) and, for the canvas's own transition, applies at once. Previews: a short loop of A -> B.
@@ -27,6 +27,7 @@ Column {
     readonly property var items: view && view.items ? view.items : []
     readonly property var ticked: view && view.choice ? view.choice.ticked : []
     readonly property bool random: wantRandom || (!!view && !!view.choice && view.choice.mode === "random")
+    readonly property string currentName: { for (const i of items) if (i.id === currentId) return i.name; return "" }
     readonly property string currentId: view && view.current && view.current.id ? view.current.id : ""
     readonly property bool shown: box.page === "Transition looks" && box.opened
     onShownChanged: if (shown) load()
@@ -84,7 +85,12 @@ Column {
         });
     }
     function use(id) { choose({ mode: "fixed", use: id }, "Saved. It plays at the next scene switch.") }
+    // the looks that can be in the random mix (Move never is)
+    function mixIds() { return items.filter(i => i.available && i.randomOk).map(i => i.id) }
+    function tickAll() { const t = mixIds(); if (t.length) choose({ mode: "random", ticked: t }, "Saved. Every look in the mix is ticked.") }
+    function untickAll() { if (ticked.length > 1) choose({ mode: "random", ticked: [ticked[0]] }, "Saved. One look stays ticked: random needs at least one.") }
     function setMode(m) {
+        if (m === "all") { tickAll(); return }
         if (m === "fixed") { wantRandom = false; if (view && view.choice && view.choice.mode === "random") choose({ mode: "fixed" }, "Saved. The canvas plays its own transition again."); return }
         if (ticked.length) choose({ mode: "random" }, "Saved. Each scene switch plays one of the ticked looks.");
         else { wantRandom = true; info = "Tick at least one look below. Each scene switch then plays one of them at random." }
@@ -92,7 +98,7 @@ Column {
     function tick(id, on) {
         const t = ticked.filter(x => x !== id);
         if (on) t.push(id);
-        if (!t.length) { info = "Keep at least one ticked, or pick Always this one."; load(); return }
+        if (!t.length) { info = "Keep at least one ticked, or pick Only the selected one."; load(); return }
         choose({ mode: "random", ticked: t }, "Saved.");
     }
     function setValue(key, value) {
@@ -140,17 +146,22 @@ Column {
                 UToggle { objectName: "trlookCanvas:h"; text: "Main canvas"; checked: tl.canvas === "h"; onClicked: { tl.setCanvas("h"); checked = Qt.binding(() => tl.canvas === "h") } }
                 UToggle { objectName: "trlookCanvas:v"; text: "Portrait canvas"; checked: tl.canvas === "v"; onClicked: { tl.setCanvas("v"); checked = Qt.binding(() => tl.canvas === "v") } }
             }
-            Flow {
-                width: parent.width
-                spacing: Theme.sp.s
-                UToggle { objectName: "trlookMode:fixed"; text: "Always this one"; enabled: tl.loaded; checked: !tl.random; onClicked: { tl.setMode("fixed"); checked = Qt.binding(() => !tl.random) } }
-                UToggle { objectName: "trlookMode:random"; text: "Random from the ones ticked"; enabled: tl.loaded; checked: tl.random; onClicked: { tl.setMode("random"); checked = Qt.binding(() => tl.random) } }
-            }
-            Quiet {
-                objectName: "trlookModeText"
-                text: !tl.loaded ? "" : tl.random
-                    ? "Each scene switch plays one of the ticked looks, never the same one twice in a row. Move is never in the random mix. A scene with its own transition keeps it."
-                    : "The canvas plays the look marked In use. Pick another with Use this one."
+            PlayModePicker {
+                objectName: "trlookPicker"
+                idPrefix: "trlookMode:"
+                textName: "trlookModeText"
+                loaded: tl.loaded
+                mode: tl.random ? "random" : "fixed"
+                wantRandom: tl.wantRandom
+                selectedName: tl.currentName
+                tickedCount: tl.ticked.length
+                totalCount: tl.mixIds().length
+                where: "Every scene switch"
+                noun: "look"
+                extra: "Move is never in the random mix. A scene with its own transition keeps it."
+                onPick: m => tl.setMode(m)
+                onTickAll: tl.tickAll()
+                onUntickAll: tl.untickAll()
             }
             Text {
                 objectName: "trlookInfo"
@@ -187,13 +198,13 @@ Column {
                         selected: inUse || (tl.random && tl.ticked.indexOf(modelData.id) >= 0)
                         Quiet {
                             text: !card.modelData.available ? "Not available: " + (card.modelData.reason || "the engine does not have it.")
-                                : card.inUse ? "In use" : (card.modelData.help || "")
+                                : card.inUse ? "Selected" : (card.modelData.help || "")
                             color: card.inUse ? Theme.c.text : Theme.c.muted
                         }
                         UButton {
                             objectName: "trlookUse:" + card.modelData.id
                             visible: !tl.random
-                            text: card.inUse ? "In use" : "Use this one"
+                            text: card.inUse ? "Selected" : "Select"
                             enabled: card.modelData.available && !card.inUse
                             onClicked: tl.use(card.modelData.id)
                         }
@@ -258,7 +269,7 @@ Column {
         const verb = i < 0 ? a : a.slice(0, i), arg = i < 0 ? "" : a.slice(i + 1);
         switch (verb) {
         case "settings-trlook-canvas": if (arg !== "h" && arg !== "v") return false; setCanvas(arg); return true;
-        case "settings-trlook-mode": if (arg !== "fixed" && arg !== "random") return false; setMode(arg); return true;
+        case "settings-trlook-mode": if (arg !== "fixed" && arg !== "random" && arg !== "all") return false; setMode(arg); return true;
         case "settings-trlook-use": use(arg); return true;
         case "settings-trlook-tick": { const j = arg.lastIndexOf(":"); tick(arg.slice(0, j), arg.slice(j + 1) === "on"); return true }
         case "settings-trlook-edit": open(arg); return true;

@@ -184,7 +184,7 @@ describe('the runtimes read the store (D332: from the next time it plays, also o
     assert.equal(r.out.find((f) => f.effect === 'stats-chip').params.showMs, 3000);
   });
 
-  test('live effects: "Always this one" look (a colour set) and the moment burst choice', () => {
+  test('live effects: "Only the selected one" look (a colour set) and the moment burst choice', () => {
     const d = tmp();
     const pal = Object.fromEntries(['a', 'b', 'c', 'deep', 'hot', 'arc', 'text'].map((x) => [`palette_${x}`, '--flare']));
     writeLooks(d, { [FX_CATEGORY]: { 'set-all-flare': { params: { name: 'All flare', ...pal } }, [CHOICE_LOOKS]: { mode: 'fixed', ticked: ['set-all-flare'] } } });
@@ -200,7 +200,7 @@ describe('the runtimes read the store (D332: from the next time it plays, also o
     const g = r.out.find((x) => x.look);
     assert.equal(g.look.id, 'neon');
     assert.equal(g.look.palette.a, '--ember');
-    // moment: "Always this one" = arcs only
+    // moment: "Only the selected one" = arcs only
     const rt = createRuntimeLooks({ readLooks: () => ({ [FX_CATEGORY]: { [CHOICE_MOMENT]: { mode: 'fixed', ticked: ['lfx-edge-arcs'] } } }) });
     assert.deepEqual(rt.momentOrder(), ['lfx-edge-arcs']);
     const rr = createRuntimeLooks({ readLooks: () => ({ [FX_CATEGORY]: { [CHOICE_MOMENT]: { mode: 'random', ticked: ['lfx-edge-arcs', 'lfx-emote-fountain'] } } }), seed: 3 });
@@ -305,7 +305,7 @@ describe('the routes', () => {
     assert.equal(g.body.items.find((i) => i.id === 'cam-pop-neon').changed, true);
   });
 
-  test('choices: Always this one / Random from the ticked / back to the switches; unknown and big-moment pops refused', async () => {
+  test('choices: Only the selected one / Random from the ticked / back to the switches; unknown and big-moment pops refused', async () => {
     const s = rig();
     let r = await s.post(`${B}/choice`, { page: 'game-effects', group: 'looks', mode: 'random', ticked: ['lfx-look-neon', 'lfx-look-fire'] });
     assert.equal(r.code, 200);
