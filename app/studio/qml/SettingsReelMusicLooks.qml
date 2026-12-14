@@ -2,8 +2,8 @@
 // Settings > Reel looks and Settings > Music (D517, L5): one page per pageId (services/looks/reels.mjs through
 // ui/api/look-settings/reels-music). Reel looks: transition sets and their join sounds, 2D and 3D name looks, K.O. cards,
 // captions, the hook, BeatDrop effects and titles, long-video themes. Music: the clip music modes and sources, and the
-// music of the Starting, BRB and Ending scenes from an imported track. Which one: the Clips page switches, "Always this
-// one", or "Random from the ticked". A change saves at once (D332) and is used from the next reel. A preview loop is drawn
+// music of the Starting, BRB and Ending scenes from an imported track. Which one: the Clips page switches, "Only the
+// selected one", "Random from the ticked" or "Random from all". A change saves at once (D332) and is used from the next reel. A preview loop is drawn
 // by the clip maker only when Show preview is clicked, never on air. Listen plays a short part of a track, off air only.
 import QtQuick
 import QtQuick.Controls.Basic
@@ -99,11 +99,12 @@ Column {
         });
     }
     function setMode(group, m) {
+        if (m === "all") { tickAll(group); return }
         if (m === "switches") { choose(group, { mode: "switches" }, "Saved. The switches on the Clips page decide again."); return }
         const t = tickedOf(group);
         if (m === "fixed") {
             if (t.length) { choose(group, { mode: "fixed", ticked: [t[0]] }, "Saved. It is used from the next reel."); return }
-            info = "Click Use this one on the one you want."; return
+            info = "Click Select on the one you want."; return
         }
         if (t.length) { choose(group, { mode: "random", ticked: t }, "Saved. One of the ticked is used for each reel."); return }
         const w = Object.assign({}, want); w[group] = true; want = w;
@@ -179,14 +180,32 @@ Column {
         font.family: Theme.family
         font.pixelSize: Theme.ty.small
     }
-    component ModeRow: Flow {
+    readonly property var nouns: ({ transitions: "transition set", sfx: "join sound", name: "name look", name3d: "3D name look", ko: "K.O. card", captions: "caption look",
+        hook: "hook", title3d: "title look", extrude: "depth look", theme: "theme", mode: "music mode", source: "music source" })
+    function nounOf(g) { return nouns[g] || "look" }
+    function nameOf(group, id) { for (const i of groupItems(group)) if (i.id === id) return i.name; return "" }
+    function tickAll(group) { const t = groupItems(group).map(i => i.id); if (t.length) choose(group, { mode: "random", ticked: t }, "Saved. Everything is ticked.") }
+    function untickAll(group) { const t = tickedOf(group); if (t.length > 1) choose(group, { mode: "random", ticked: [t[0]] }, "Saved. One stays ticked: random needs at least one.") }
+    component ModeRow: PlayModePicker {
         id: mr
         required property string group
-        width: parent ? parent.width : 0
-        spacing: Theme.sp.s
-        UToggle { objectName: rl.tag + "Mode:" + mr.group + ":switches"; text: "Use the Clips page switches"; enabled: rl.loaded; checked: rl.modeOf(mr.group) === "switches"; onClicked: { rl.setMode(mr.group, "switches"); checked = Qt.binding(() => rl.modeOf(mr.group) === "switches") } }
-        UToggle { objectName: rl.tag + "Mode:" + mr.group + ":fixed"; text: "Always this one"; enabled: rl.loaded; checked: rl.modeOf(mr.group) === "fixed"; onClicked: { rl.setMode(mr.group, "fixed"); checked = Qt.binding(() => rl.modeOf(mr.group) === "fixed") } }
-        UToggle { objectName: rl.tag + "Mode:" + mr.group + ":random"; text: "Random from the ticked"; enabled: rl.loaded; checked: rl.modeOf(mr.group) === "random"; onClicked: { rl.setMode(mr.group, "random"); checked = Qt.binding(() => rl.modeOf(mr.group) === "random") } }
+        idPrefix: rl.tag + "Mode:" + group + ":"
+        textName: rl.tag + "ModeText:" + group
+        loaded: rl.loaded
+        mode: rl.modeOf(group)
+        wantRandom: !!rl.want[group]
+        hasSwitches: true
+        switchesLabel: "Follow the Clips page switches"
+        switchesSentence: "The switches on the Clips page decide, as before."
+        selectedName: rl.modeOf(group) === "fixed" && rl.tickedOf(group).length ? rl.nameOf(group, rl.tickedOf(group)[0]) : ""
+        tickedCount: rl.tickedOf(group).length
+        totalCount: rl.groupItems(group).length
+        where: "Every reel"
+        verb: "uses"
+        noun: rl.nounOf(group)
+        onPick: m => rl.setMode(group, m)
+        onTickAll: rl.tickAll(group)
+        onUntickAll: rl.untickAll(group)
     }
     component ItemCard: LookPreviewCard {
         id: ic
@@ -197,12 +216,12 @@ Column {
         name: modelData.name
         preview: rl.previews[modelData.id] || { state: "none", text: modelData.preview === "clip" ? "Click Show preview to see it." : (modelData.help || "") }
         selected: rl.sel === modelData.id || inUse
-        Quiet { text: ic.inUse ? "In use" : (ic.modelData.changed ? "Changed" : "As shipped") }
+        Quiet { text: ic.inUse ? "Selected" : (ic.modelData.changed ? "Changed" : "As shipped") }
         UButton { objectName: rl.tag + "Show:" + ic.modelData.id; visible: ic.modelData.preview === "clip"; text: "Show preview"; onClicked: rl.askPreview(ic.modelData.id) }
         UButton {
             objectName: rl.tag + "Use:" + ic.modelData.id
             visible: ic.pickable && rl.modeOf(ic.group) !== "random"
-            text: ic.inUse ? "In use" : "Use this one"
+            text: ic.inUse ? "Selected" : "Select"
             enabled: !ic.inUse
             onClicked: rl.use(ic.group, ic.modelData.id)
         }
@@ -277,7 +296,7 @@ Column {
                         width: parent ? parent.width : 0
                         spacing: Theme.sp.s
                         Text { text: tr.modelData.name; textFormat: Text.PlainText; color: Theme.c.text; font.family: Theme.family; font.pixelSize: Theme.ty.body; width: Math.min(implicitWidth, 260); elide: Text.ElideRight }
-                        UButton { objectName: rl.tag + "Track:" + uc.modelData.g + ":" + tr.modelData.id; text: uc.picked === tr.modelData.id ? "In use" : "Use this one"; enabled: uc.picked !== tr.modelData.id; onClicked: rl.useTrack(uc.modelData.g, tr.modelData.id) }
+                        UButton { objectName: rl.tag + "Track:" + uc.modelData.g + ":" + tr.modelData.id; text: uc.picked === tr.modelData.id ? "Selected" : "Select"; enabled: uc.picked !== tr.modelData.id; onClicked: rl.useTrack(uc.modelData.g, tr.modelData.id) }
                         UButton { objectName: rl.tag + "Listen:" + uc.modelData.g + ":" + tr.modelData.id; text: rl.listening === tr.modelData.id ? "Stop" : "Listen"; onClicked: rl.listening === tr.modelData.id ? rl.stopListen() : rl.listen(tr.modelData.id) }
                     }
                 }
@@ -291,7 +310,7 @@ Column {
         Column {
             width: parent.width
             spacing: Theme.sp.s
-            Quiet { text: "How loud each scene's track plays, from -40 dB (quiet) to 0 dB. Used the next time you click Use this one." }
+            Quiet { text: "How loud each scene's track plays, from -40 dB (quiet) to 0 dB. Used the next time you click Select." }
             Flow { width: parent.width; spacing: Theme.sp.m; Repeater { model: rl.view && rl.view.volumes ? rl.view.volumes : []; delegate: ItemCard {} } }
         }
     }
@@ -337,7 +356,7 @@ Column {
         const p = "settings-" + tag + "-";
         if (!verb.startsWith(p)) return false;
         switch (verb.slice(p.length)) {
-        case "mode": if (["switches", "fixed", "random"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
+        case "mode": if (["switches", "fixed", "random", "all"].indexOf(parts[1]) < 0) return false; setMode(parts[0], parts[1]); return true;
         case "use": use(parts[0], parts[1]); return true;
         case "tick": tick(parts[0], parts[1], parts[2] === "on"); return true;
         case "edit": open(arg); return true;

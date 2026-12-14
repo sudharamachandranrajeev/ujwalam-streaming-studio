@@ -90,6 +90,7 @@ qt_add_qml_module(ujwalam-studio
 		qml/UPanel.qml
 		qml/UChip.qml
 		qml/UToggle.qml
+		qml/PlayModePicker.qml
 		qml/USlider.qml
 		qml/USwitch.qml
 		qml/USpin.qml

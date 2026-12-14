@@ -5936,3 +5936,22 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
   installed app gets them from Settings > Downloads.
 - **Open (UNVERIFIED):** a real BeatDrop run with the new code; RIFE and the beat model on real game footage and the
   user's own music; RIFE on a PC without Vulkan.
+
+## D537 One shared "which one plays" menu on every looks page (user 2026-12-14)
+
+- **Asked:** "this menu is not clear. what does this mean by always this one ... implement a proper menu explanation like a
+  normal software like randomise all, random from the selected, selected one only ... check everywhere".
+- **Changed:** one component, `PlayModePicker.qml`, replaces the eight copies of the mode buttons (transition, camera pop,
+  game effect, chat, mission and mascot, overlay, reel and music, scene looks pages). Same words everywhere: "Only the
+  selected one", "Random from the ticked", "Random from all", and where a page has them "Follow the on/off switches"
+  (the pages' own wording for it stays: "As set on each element", "Ask me each time", "Follow the Mascots page"). "Use this
+  one" / "In use" became "Select" / "Selected". One sentence under the buttons says what plays and where, with the
+  selected look's name and the counts. Each button has a tooltip. "Tick all" / "Untick all" show in random mode
+  ("Untick all" keeps one ticked: random needs at least one).
+- **"Random from all" decision:** no new stored value and no route change. It is the stored choice "random" with every
+  look that can be in the mix ticked, shown as "Random from all" while all are ticked. A look added later is not ticked,
+  so the page then reads "Random from the ticked" until Tick all is clicked again (new looks never start playing by
+  surprise; the user decides). Probe actions accept `all` next to `fixed` and `random`.
+- **Clips settings wording:** "Always use" / "Any ticked style" became "Only this style" / "Random from the ticked";
+  the realism mode "Random from the looks I tick" became "Random from the ticked looks"; the montage song choice
+  became "Random from all songs" / "Only the song I pick".

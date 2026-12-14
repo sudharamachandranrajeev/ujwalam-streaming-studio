@@ -267,6 +267,28 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Transition looks', 'the link opens the page');
   });
 
+  test('Settings > Transition looks, play mode menu: the shared picker shows the four plain choices; Random from all ticks every look that can be in the mix (never Move) and says so in one sentence; Only the selected one names the look', async () => {
+    const acts = ['settings-open', 'settings-page:Transition%20looks', 'settings-trlook-mode:all'];
+    const pdir = mkdtempSync(path.join(os.tmpdir(), 'ujw-qml-trl-')); dirs.push(pdir);
+    const file = path.join(pdir, 'p.project.json');
+    saveProject(file, createProject({ name: 'T', fps: 30 }));
+    const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, projectSync: createProjectSync({ file }) });
+    assert.deepEqual(done(p), acts.map((a) => [a, true]));
+    const tl = s.settings.transitionLooks;
+    const mix = tl.items.filter((i) => i.available && i.randomOk).map((i) => i.id);
+    assert.ok(mix.length > 3 && !mix.includes('move'));
+    assert.equal(tl.mode, 'random');
+    assert.deepEqual([...saved.looks.transitions['choice-h'].ticked].sort(), [...mix].sort(), 'every look in the mix is ticked');
+    for (const n of ['trlookMode:fixed', 'trlookMode:random', 'trlookMode:all', 'trlookMode:tickAll', 'trlookMode:untickAll'])
+      assert.equal(node(p, n)?.visible, true, n);
+    const sentence = node(p, 'trlookModeText');
+    assert.ok(sentence && sentence.text.includes('any one of the ' + mix.length + ' looks'), sentence && sentence.text);
+    assert.equal(p.tree.some((n) => n.visible && /Always this one|Use this one/.test(String(n.text || ''))), false, 'the old wording is gone');
+    const f = await probe(['settings-open', 'settings-page:Transition%20looks', 'settings-trlook-use:fade'], 10000, {}, null, null, { looksOnAir: async () => false, projectSync: createProjectSync({ file }) });
+    const sent = node(f.p, 'trlookModeText');
+    assert.ok(sent && /Every scene switch plays Fade\./.test(sent.text), sent && sent.text);
+  });
+
   test('Settings > Game effect looks (D517 L2): effects and looks as cards; a change saves at once; a flash past the guard is refused; Random from the ticked; a colour set; Game effects links here', async () => {
     const acts = ['settings-open', 'settings-page:Game%20effect%20looks', 'settings-gfxlook-edit:lfx-kill-stinger', 'settings-gfxlook-set:volume:0.2',
       'settings-gfxlook-edit:lfx-takeover', 'settings-gfxlook-set:flashPeak:0.5', 'settings-gfxlook-mode:looks:random', 'settings-gfxlook-tick:looks:lfx-look-neon:on',
@@ -293,7 +315,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Game effect looks', 'Customise look opens the page');
   });
 
-  test('Settings > Camera pop looks (D517 L2): the pops and the frame as cards; a change saves at once; an exit of 400 ms is refused; Always this one; Camera links here', async () => {
+  test('Settings > Camera pop looks (D517 L2): the pops and the frame as cards; a change saves at once; an exit of 400 ms is refused; Only the selected one; Camera links here', async () => {
     const acts = ['settings-open', 'settings-page:Camera%20pop%20looks', 'settings-poplook-edit:cam-pop-punch', 'settings-poplook-set:inMs:250',
       'settings-poplook-set:outMs:450', 'settings-poplook-use:cam-pop-flip', 'settings-poplook-edit:cam-pop-neon', 'settings-poplook-show:cam-pop-tilt'];
     const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
@@ -316,7 +338,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Camera pop looks', 'Customise look opens the page');
   });
 
-  test('Settings > Chat effect looks (D517 L3): spotlight styles, storms and the charge as cards; a change saves at once; a long exit is refused; Always this one; Random charge parts; Chat links here', async () => {
+  test('Settings > Chat effect looks (D517 L3): spotlight styles, storms and the charge as cards; a change saves at once; a long exit is refused; Only the selected one; Random charge parts; Chat links here', async () => {
     const acts = ['settings-open', 'settings-page:Chat%20effect%20looks', 'settings-chatlook-edit:cs-neural-shard', 'settings-chatlook-set:holdMs:4000',
       'settings-chatlook-set:exitMs:450', 'settings-chatlook-use:spotlight:cs-esports-vector', 'settings-chatlook-mode:charge:random',
       'settings-chatlook-tick:charge:charge-edge:on', 'settings-chatlook-edit:chat-storm-pool', 'settings-chatlook-show:chat-storm-red-lightning'];
@@ -368,7 +390,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.match(off.s.settings.chatLooks.info, /studio engine running/);
   });
 
-  test('Settings > Mission and mascot looks (D517 L4): tones, palettes, SITREP and mascots as cards; Always this one; SITREP lines save and a bad one is refused; Mission links here', async () => {
+  test('Settings > Mission and mascot looks (D517 L4): tones, palettes, SITREP and mascots as cards; Only the selected one; SITREP lines save and a bad one is refused; Mission links here', async () => {
     const acts = ['settings-open', 'settings-page:Mission%20and%20mascot%20looks', 'settings-missionlook-use:tone:mission-tone-arcade',
       'settings-missionlook-mode:palette:random', 'settings-missionlook-tick:palette:mission-palette-nvg:on', 'settings-missionlook-edit:sitrep-kill',
       'settings-missionlook-set:line1:%22Target%20down%22', 'settings-missionlook-set:line2:%22%3Cb%3Ebad%3C%2Fb%3E%22', 'settings-missionlook-use:mascot:ashfang'];
@@ -400,7 +422,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.notEqual(node(g2.p, 'livefxMascotNote')?.visible, true, 'Follow the switches: no note');
   });
 
-  test('Settings > Reel looks (D517 L5): every reel part as a group; Always this one, Random from the ticked; a K.O. card change saves and a long exit is refused; a preview only on Show preview; Clips links here', async () => {
+  test('Settings > Reel looks (D517 L5): every reel part as a group; Only the selected one, Random from the ticked; a K.O. card change saves and a long exit is refused; a preview only on Show preview; Clips links here', async () => {
     const acts = ['settings-open', 'settings-page:Reel%20looks', 'settings-reellook-use:name3d:name-3d-ice',
       'settings-reellook-mode:theme:random', 'settings-reellook-tick:theme:theme-cyberpunk:on', 'settings-reellook-edit:ko-card-slam',
       'settings-reellook-set:inMs:300', 'settings-reellook-set:outMs:900', 'settings-reellook-preview:tr-clean'];
@@ -450,7 +472,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Music', 'Customise music opens the page');
   });
 
-  test('Settings > Scene looks (D517 L4): the 7 grades and the filters; a grade strength saves; bloom only calmer; Always this one; Editing links here', async () => {
+  test('Settings > Scene looks (D517 L4): the 7 grades and the filters; a grade strength saves; bloom only calmer; Only the selected one; Editing links here', async () => {
     const acts = ['settings-open', 'settings-page:Scene%20looks', 'settings-scenelook-edit:filmic', 'settings-scenelook-set:lut_amount:0.5',
       'settings-scenelook-use:night-neon', 'settings-scenelook-edit:fx-film-grain-light'];
     const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
@@ -471,7 +493,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     assert.equal(t.s.settings.page, 'Scene looks', 'Customise look opens the page');
   });
 
-  test('Settings > Overlay and alert looks (D517 L3): element types with their styles; Always this one; the alerts change at once; a hold past the limit is refused', async () => {
+  test('Settings > Overlay and alert looks (D517 L3): element types with their styles; Only the selected one; the alerts change at once; a hold past the limit is refused', async () => {
     const acts = ['settings-open', 'settings-page:Overlay%20and%20alert%20looks', 'settings-ovlook-type:text-label', 'settings-ovlook-use:element-latest-follower-tag',
       'settings-ovlook-edit:alert-box', 'settings-ovlook-set:hold:5000', 'settings-ovlook-set:hold:60000'];
     const { p, s, saved } = await probe(acts, 10000, {}, null, null, { looksOnAir: async () => false, looksEngineBusy: async () => true });
