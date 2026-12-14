@@ -123,8 +123,56 @@ class ChooseStageTests(unittest.TestCase):
         self.assertEqual(c(sig(idle=400, battery=False)), "full")
         self.assertEqual(c(sig(idle=400, state="fullscreen")), "gentle")
         self.assertEqual(c(sig(state="presentation")), "hold-presentation")
-        self.assertEqual(c(sig(state="busy")), "hold-busy")
         self.assertEqual(c(sig(idle=400, battery=True, pct=80)), "hold-battery")
+
+    def test_games_only(self):
+        """D532 (user 2026-12-14, "Games only"): Windows said busy (QUNS 2) for a TV episode full screen in a video
+        player and every clip child was held. Only a game slows clip work now; a player or browser changes nothing."""
+        c = lambda s: ss.choose_stage(s, CFG, "balanced", "gentle")  # noqa: E731
+        self.assertNotIn("busy", CFG["holdOn"])
+        self.assertEqual(c(dict(sig(idle=1, state="busy"), app="player.exe", appKind="app")), "balanced", "a video player: no change")
+        self.assertEqual(c(dict(sig(idle=400, state="busy"), app="player.exe", appKind="app")), "full", "away still goes Full")
+        self.assertEqual(c(dict(sig(idle=1, state="busy"), app="game.exe", appKind="game")), "gentle", "a game: the gaming speed")
+        self.assertEqual(c(dict(sig(idle=1, state="fullscreen"), app="game.exe", appKind="game")), "gentle")
+        self.assertEqual(c(dict(sig(idle=1, state="fullscreen"), app="player.exe", appKind="app")), "balanced", "a known player in D3D full screen")
+        self.assertEqual(c(sig(state="busy")), "gentle", "not known which program: the careful side (slower, never held)")
+        self.assertEqual(ss.choose_stage(dict(sig(state="busy"), appKind="game"), CFG, "balanced", "paused"), "hold-fullscreen")
+        old = copy.deepcopy(CFG)
+        old["holdOn"] = ["presentation", "busy"]
+        self.assertEqual(ss.choose_stage(dict(sig(state="busy"), appKind="app"), old, "balanced", "gentle"), "hold-busy",
+                         "holdOn may still list busy")
+
+    def test_classify_app(self):
+        apps = {"games": {"emu.exe"}, "notGames": {"player.exe"}, "gpu3dPercent": 15.0}
+        self.assertEqual(ss.classify_app("Player.EXE", 90.0, apps), "app", "a listed player never counts, whatever its GPU use")
+        self.assertEqual(ss.classify_app("emu.exe", 0.0, apps), "game")
+        self.assertEqual(ss.classify_app("other.exe", 40.0, apps), "game", "3D engine use over the line")
+        self.assertEqual(ss.classify_app("other.exe", 3.0, apps), "app")
+        self.assertEqual(ss.classify_app("other.exe", None, apps), "game", "cannot read the GPU: the careful side")
+        self.assertIsNone(ss.classify_app("other.exe", None, apps, known_only=True))
+        real = ss.load_fullscreen_apps()
+        self.assertIn("vlc.exe", real["notGames"])
+        self.assertTrue(real["games"] and real["games"].isdisjoint(real["notGames"]))
+        self.assertTrue(all(x == x.lower() for x in real["games"] | real["notGames"]))
+        missing = ss.load_fullscreen_apps(os.path.join(tempfile.gettempdir(), "no-such-apps.json"))
+        self.assertEqual((missing["games"], missing["notGames"], missing["gpu3dPercent"]), (set(), set(), 15.0))
+
+    def test_fullscreen_kind_reads_once_per_program(self):
+        cc._FS_CACHE.update(pid=None, at=0.0, app=None, kind=None)
+        apps = {"games": set(), "notGames": {"player.exe"}, "gpu3dPercent": 15.0}
+        calls = []
+
+        def gpu(pid):
+            calls.append(pid)
+            return 60.0
+        self.assertEqual(cc.fullscreen_kind(0.0, find=lambda: (7, "player.exe"), gpu=gpu, apps=apps), ("player.exe", "app"))
+        self.assertEqual(calls, [], "a listed program needs no GPU sample")
+        self.assertEqual(cc.fullscreen_kind(1.0, find=lambda: (8, "x.exe"), gpu=gpu, apps=apps), ("x.exe", "game"))
+        self.assertEqual(cc.fullscreen_kind(5.0, find=lambda: (8, "x.exe"), gpu=gpu, apps=apps), ("x.exe", "game"))
+        self.assertEqual(calls, [8], "kept for FS_RECHECK_SEC")
+        self.assertEqual(cc.fullscreen_kind(40.0, find=lambda: (8, "x.exe"), gpu=gpu, apps=apps), ("x.exe", "game"))
+        self.assertEqual(calls, [8, 8])
+        self.assertEqual(cc.fullscreen_kind(41.0, find=lambda: (None, None), gpu=gpu, apps=apps), (None, None))
 
     def test_paused_choices(self):
         self.assertEqual(ss.choose_stage(sig(idle=400), CFG, "paused", "gentle"), "hold-paused")

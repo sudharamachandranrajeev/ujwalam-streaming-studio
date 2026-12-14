@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "source": "user decisions 2026-11-29 (D462) and 2026-12-06 (D502 Part 2: four pickable speeds + automatic Full when away and Gentle while gaming)",
+  "source": "user decisions 2026-11-29 (D462), 2026-12-06 (D502 Part 2: four pickable speeds + automatic Full when away and Gentle while gaming) and 2026-12-14 (D532: games only; a full-screen video player or browser no longer holds clip work, so busy left holdOn)",
   "stages": [
     { "id": "paused", "name": "Paused", "cpuPercent": 0, "threads": 1, "cost": "Nothing runs until you pick another speed." },
     { "id": "gentle", "name": "Gentle", "cpuPercent": 25, "threads": 2, "cost": "Games and normal use stay smooth; clips take longer." },
@@ -14,7 +14,7 @@
   "awayOnly": ["full"],
   "awaySec": 300,
   "battery": { "hold": true, "belowPercent": 101 },
-  "holdOn": ["presentation", "busy"],
+  "holdOn": ["presentation"],
   "reserve": { "cores": 2, "ramGB": 3, "vramMB": 1024, "steadySec": 120 },
   "memory": { "maxGB": 8, "fractionOfRam": 0.5, "sampleSec": 30, "leakSamples": 6, "leakMBPerMin": 20 }
 }

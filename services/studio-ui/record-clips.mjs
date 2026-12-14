@@ -36,7 +36,7 @@ import { PARENT_PIPE_ENV } from '../common/parent-pipe.mjs';
 import { findBlender, modelsDirFor } from '../common/blender.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
 import { beatdropFolder, clipsFolder, longVideosFolder, readSettings, videoQuality, writeSettings } from './user-settings.mjs';
-import { stagePaceText, stageThreads } from './speed-stages.mjs';
+import { gamePaceText, stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, NEXT_START, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
 import { RETAKE_FILE, RETAKE_OPS, knownRuns, pieceBlocks, retakeProblems, runsDir, sourceOf } from './beatdrop-review.mjs';
 import { CLEANUP_FLAG, CLIP_AUTO_TRIES, appendJobRecord, cleanupPlan, fileIdentity, longVideoDone, pendingMarker, planBackfill, readClipRetries, readJobRecords, runRecordingCleanup, unclippedRecordings, writeClipRetries } from './recording-cleanup.mjs';
@@ -515,12 +515,16 @@ export function jobStages(job) {
 export function stageWords(stage, job) {
   const [text, unit, measured = true] = STAGE_TEXT[stage] ?? [null, null];
   if (stage === 'gate' && job?.type === 'review') return { stageText: 'Sorting saves by match', unit: null, measured: true };
-  // D502: the BeatDrop montage reports seconds of the reel made (clip_common.run_tool ffmpeg progress): measured
-  if (stage === 'montage' && job?.type === 'beatdrop') return { stageText: 'Making the BeatDrop montage', unit: 'second', measured: true };
+  // D502: the BeatDrop montage is measured. D532: each of its lines names its own unit (its steps, then the seconds of
+  // each video made), so the stage has no default unit: a line without one is never shown as "0 of 1 seconds"
+  if (stage === 'montage' && job?.type === 'beatdrop') return { stageText: 'Making the BeatDrop montage', unit: null, measured: true };
   return { stageText: text, unit, measured };
 }
 
-/** One clipper stderr line -> { stage, done, total, note } or null. Defensive: anything else is ignored, lengths capped. */
+/** One clipper stderr line -> { stage, done, total, note[, unit][, beat] } or null. Defensive: anything else is ignored,
+ *  lengths capped. D532: a count whose amount is not known yet (total 0, or the old "0 of 1" start line without a unit)
+ *  has no total and no done, so the task says "Working on this step", never "0 of 1"; beat: a heartbeat (alive, no new
+ *  work: clip_common.heartbeat_line). */
 export function parseProgress(line) {
   if (typeof line !== 'string' || line.length > 2000) return null;
   const m = PROGRESS_RE.exec(line.trim());
@@ -528,11 +532,91 @@ export function parseProgress(line) {
   let j; try { j = JSON.parse(m[1]); } catch { return null; }
   if (!j || typeof j !== 'object' || !PROGRESS_STAGES.includes(j.stage)) return null;
   const n = (v) => (Number.isFinite(v) && v >= 0 && v <= 1e6 ? Math.floor(v) : null);
-  const total = n(j.total) || null;
+  const unit = PROGRESS_UNITS.includes(j.unit) ? j.unit : null;
+  let total = n(j.total) || null;
   let done = n(j.done); if (done !== null && total !== null && done > total) done = total;
+  if (!unit && done === 0 && total === 1) total = null; // an older clip maker's "starting" line, not a count of one
+  if (total === null && !done) done = null;
   const note = typeof j.note === 'string' ? j.note.replace(/[\x00-\x1f]/g, ' ').replace(/[A-Za-z]:[\x5c/]\S*/g, '').trim().slice(0, 160) : null;
-  return { stage: j.stage, done, total, note: note || null, ...(PROGRESS_UNITS.includes(j.unit) ? { unit: j.unit } : {}) };
+  return { stage: j.stage, done, total, note: note || null, ...(unit ? { unit } : {}), ...(j.beat === true ? { beat: true } : {}) };
 }
+
+// ---- D532 work clock (2026-12-14: a BeatDrop card said "Running", "Elapsed 1:34:10" and "0 of 1 seconds" while it
+// had waited most of that time for a full-screen app). A job's work time counts only while its clip maker may work:
+// not while it is held (a full-screen game or app, presenting, battery, Clip speed Paused), not while the laptop
+// sleeps, never the time it waited in the queue. Elapsed, the time left, "Last progress" and the stall watchdog all
+// use it. It carries over the job's steps (BeatDrop: moments, then the montage) and its restarts (after a stream).
+export const HELD_PACE = /^(hold|paused)/;
+/** The plain words a held task shows as its state (TaskCenter.qml stateWord). */
+export const HELD_TEXT = Object.freeze({ 'hold-fullscreen': 'Waiting: a game is full screen', 'hold-presentation': 'Waiting: you are presenting',
+  'hold-busy': 'Waiting: a full-screen app is running', 'hold-battery': 'Waiting: the PC is on battery', 'hold-paused': 'Paused: Clip speed is set to Paused' });
+/** A pace id -> the held state words, or null when the job may work. game (D532): the full-screen game's program,
+ *  named after the words ("Waiting: a game is full screen (game.exe)"). */
+export const heldTextOf = (pace, game) => (HELD_PACE.test(String(pace ?? ''))
+  ? `${HELD_TEXT[pace] ?? 'Waiting'}${typeof game === 'string' && game ? ` (${game.slice(0, 60)})` : ''}` : null);
+/** How a hold reads in the held-time summary ("Held 38 min while a full-screen app ran"). */
+export const HELD_WHY = Object.freeze({ 'hold-fullscreen': 'while a game was full screen', 'hold-presentation': 'while you presented',
+  'hold-busy': 'while a full-screen app ran', 'hold-battery': 'while the PC was on battery', 'hold-paused': 'while Clip speed was Paused' });
+/** A run of the job starts at t: earlier steps' work time and held time are kept (baseMs, heldBy); per-run marks start fresh. */
+export function workStart(job, t) {
+  const baseMs = Math.max(0, Number.isFinite(job.work?.baseMs) ? job.work.baseMs : 0);
+  const heldBy = { ...(job.work?.heldBy ?? {}) };
+  job.work = { baseMs, heldBy, runAt: t, heldMs: 0, heldSince: null, heldPace: null, startMs: baseMs, aliveMs: baseMs, progressMs: null, stage: null, stageMs: baseMs, stages: {} };
+}
+/** The job's held time by kind at t, the open hold included: { 'hold-busy': ms, ... }. */
+export function heldByAt(job, t) {
+  const w = job?.work; const out = { ...(w?.heldBy ?? {}) };
+  if (w && Number.isFinite(w.heldSince) && w.heldPace) out[w.heldPace] = (out[w.heldPace] ?? 0) + Math.max(0, t - w.heldSince);
+  return out;
+}
+/** D532: "Held 38 min while a full-screen app ran" (each kind of at least 30 s), or null. */
+export function heldNoteOf(job, t) {
+  const parts = Object.entries(heldByAt(job, t)).filter(([, ms]) => ms >= 30_000).sort((a, b) => b[1] - a[1])
+    .map(([p, ms]) => `${Math.max(1, Math.round(ms / 60_000))} min ${HELD_WHY[p] ?? 'while held'}`);
+  return parts.length ? `Held ${parts.join(', ')}` : null;
+}
+/** The job's work time at t (ms). */
+export function workNow(job, t) {
+  const w = job?.work;
+  if (!w) return 0;
+  if (!Number.isFinite(w.runAt)) return w.baseMs ?? 0;
+  return Math.max(0, w.baseMs + (t - w.runAt) - w.heldMs - (Number.isFinite(w.heldSince) ? Math.max(0, t - w.heldSince) : 0));
+}
+/** The job's pace from t on: a hold (HELD_PACE) stops the work clock, anything else runs it. A change from one hold to
+ *  another keeps the clock stopped and starts counting the new kind. */
+export function workHold(job, pace, t) {
+  const w = job?.work; if (!w || !Number.isFinite(w.runAt)) return;
+  const hold = HELD_PACE.test(String(pace ?? '')) ? pace : null;
+  if (hold === w.heldPace && (hold === null) === !Number.isFinite(w.heldSince)) return;
+  if (Number.isFinite(w.heldSince)) {
+    const ms = Math.max(0, t - w.heldSince);
+    w.heldMs += ms; if (w.heldPace) w.heldBy[w.heldPace] = (w.heldBy[w.heldPace] ?? 0) + ms;
+    w.heldSince = null; w.heldPace = null;
+  }
+  if (hold) { w.heldSince = t; w.heldPace = hold; }
+}
+/** Time that was not work (the laptop asleep) is left out of the job's work time. */
+export function workSkip(job, ms) {
+  const w = job?.work; if (w && Number.isFinite(w.runAt) && !Number.isFinite(w.heldSince) && ms > 0) w.heldMs += ms;
+}
+/** A progress line's stage at work time ms: the time of the stage it leaves is added to this run's stage times (the
+ *  run's first stage counts from the run's start: getting ready is part of it). */
+export function workStage(job, stage, ms) {
+  const w = job?.work; if (!w || w.stage === stage) return;
+  if (w.stage) { w.stages[w.stage] = (w.stages[w.stage] ?? 0) + Math.max(0, ms - w.stageMs); w.stageMs = ms; }
+  w.stage = stage;
+}
+/** The run ends at t: its stage times (closed) are returned and its work time becomes the next run's base. */
+export function workEnd(job, t) {
+  const w = job?.work; if (!w) return {};
+  const ms = workNow(job, t);
+  if (w.stage) workStage(job, null, ms);
+  const stages = w.stages ?? {};
+  job.work = { baseMs: ms, heldBy: heldByAt(job, t) };
+  return stages;
+}
+/** The median of a list of numbers, or null. */
+export const median = (xs) => { const s = (xs ?? []).filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2 : null; };
 
 /** D502 review 5: starts without a finish before a job waits for the user, and its task note. */
 export const MAX_STARTS = 3;
@@ -611,6 +695,11 @@ export function parsePace(line) {
 export function parsePaceNote(line) {
   const n = paceJson(line)?.note;
   return typeof n === 'string' && n ? n.slice(0, 200) : null;
+}
+/** D532: one pace line -> the full-screen game that set the pace (its program file name), or null. */
+export function parsePaceGame(line) {
+  const g = paceJson(line)?.game;
+  return typeof g === 'string' && g ? g.slice(0, 60) : null;
 }
 /** Is this safe point one where this job may be ended for a pause? */
 export function isSafePoint(sp, job) {
@@ -751,21 +840,40 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     try { mkdirSync(path.dirname(gapsFile), { recursive: true }); writeFileSync(`${gapsFile}.tmp`, JSON.stringify(gaps)); renameSync(`${gapsFile}.tmp`, gapsFile); } catch { /* kept in memory */ }
   };
   const slowestGap = (j, key) => Math.max(0, ...(gaps[key] ?? []), j.runGaps?.[key] ?? 0);
+  // D532: how long each "<job type>:<stage>" took in work time, last GAP_RUNS finished runs (<dataDir>/clips/stage-times.json).
+  // Their median is the time-left hint of a step whose own count cannot give one (a BeatDrop's named steps, or before
+  // the first count has moved). Only runs that finished in one go are kept (no restart, no resume, no safe path).
+  const stageTimesFile = path.join(dataDir, 'clips', 'stage-times.json');
+  let stageTimes = (() => {
+    try {
+      const j = JSON.parse(readFileSync(stageTimesFile, 'utf8'));
+      if (!j || typeof j !== 'object' || Array.isArray(j)) return {};
+      return Object.fromEntries(Object.entries(j).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.filter((x) => Number.isFinite(x) && x > 0).slice(-GAP_RUNS)]));
+    } catch { return {}; }
+  })();
+  const keepStageTimes = (job, stages) => {
+    const run = Object.fromEntries(Object.entries(stages ?? {}).map(([st, ms]) => [`${job.type ?? 'full'}:${st}`, Math.round(ms)]));
+    if (!Object.keys(run).length) return;
+    stageTimes = mergeGaps(stageTimes, run, GAP_RUNS);
+    try { mkdirSync(path.dirname(stageTimesFile), { recursive: true }); writeFileSync(`${stageTimesFile}.tmp`, JSON.stringify(stageTimes)); renameSync(`${stageTimesFile}.tmp`, stageTimesFile); } catch { /* kept in memory */ }
+  };
+  const typicalMs = (j, stage) => { const m = median(stageTimes[`${j.type ?? 'full'}:${stage}`]); return m === null ? null : Math.round(m); };
   // D502 review 2: the laptop asleep (or the studio frozen) is not silence: a jump between two status ticks restarts
   // the silence count and the gap across it is never kept
   const TICK_JUMP_MS = 30_000;
   let lastTickAt = null;
   const tickClock = () => {
-    const t = now(); const jumped = lastTickAt !== null && t - lastTickAt > TICK_JUMP_MS; lastTickAt = t;
-    if (!jumped || !current) return;
+    const t = now(); const gap = lastTickAt === null ? 0 : t - lastTickAt; lastTickAt = t;
+    if (gap <= TICK_JUMP_MS || !current) return;
+    workSkip(current, gap); // D532: asleep is not work time
     if (current.progressAt) current.progressAt = t; else if (current.activeAt) current.activeAt = t;
     current.lastStage = null; // the next progress line starts a new gap
     if (current.pauseAt && current.pauseAskedAt) current.pauseAskedAt = t;
   };
-  const HELD_PACE = /^(hold|paused)/;
   /** The running job's stall: { silentMs, limitMs, stage, words, pause } when it is past its limit, else null. Holds
    *  (live, Paused, full-screen game, presentation, battery), a stop in flight and unmeasured steps are never stalls. A
-   *  pause asked for that did not reach a safe point within the limit is one (pause: true; D502 review 6). */
+   *  pause asked for that did not reach a safe point within the limit is one (pause: true; D502 review 6). D532: the
+   *  silence is work time since the last sign of life (a progress line or a heartbeat), so a hold never adds to it. */
   const stallNow = () => {
     const j = current;
     if (!watchdog || !child || !j || j.pausedForLive || j.pausing || j.stopReq || j.stallKill || HELD_PACE.test(String(j.pace ?? ''))) return null;
@@ -776,10 +884,8 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       const since = now() - (j.pauseAskedAt ?? now());
       return since >= limitMs ? { silentMs: since, limitMs, stage, words, pause: true } : null;
     }
-    if (words.measured === false) return null;
-    const ref = j.progressAt ?? j.activeAt;
-    if (!Number.isFinite(ref)) return null;
-    const silentMs = now() - ref;
+    if (words.measured === false || !Number.isFinite(j.work?.aliveMs)) return null;
+    const silentMs = workNow(j, now()) - j.work.aliveMs;
     return silentMs >= limitMs ? { silentMs, limitMs, stage, words } : null;
   };
   const watchdogTick = () => {
@@ -867,6 +973,15 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       nextStart: NEXT_START.includes(j.nextStart) ? j.nextStart : DEFAULT_NEXT_START,
       question: j.awaitStart === true && !j.paused && j.nextStart === 'ask' ? ASK_TEXT : null, logEvents: j.logEvents ?? [] };
   };
+  /** D532: a task's work clock as of now: { work: { atMs, ms, held, startMs, aliveMs, progressMs, stageMs, typicalMs },
+   *  heldFor: "Held 38 min while a full-screen app ran" or null } (heldFor, not the job's own heldNote: that is a pause
+   *  note). */
+  const workFields = (j, stage) => {
+    if (!j.work) return {};
+    const t = now(); const w = j.work; const running = Number.isFinite(w.runAt);
+    return { heldFor: heldNoteOf(j, t), work: { atMs: t, ms: Math.round(workNow(j, t)), held: running && Number.isFinite(w.heldSince),
+      ...(running ? { startMs: w.startMs, aliveMs: w.aliveMs, progressMs: w.progressMs, stageMs: w.stage === stage || w.stage === null ? w.stageMs : null, typicalMs: stage ? typicalMs(j, stage) : null } : {}) } };
+  };
   const taskFor = (j, p) => {
     const nm = j.type === 'train' ? 'your answers from the streams' : j.name ?? 'the stream';
     // D502: owner = this launcher; a reader shows the row as ended when this process is gone (tasks.mjs reconcileTask)
@@ -881,12 +996,17 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       return { ...base, title: j.type === 'beatdrop' ? beatdropTitle(j) : `${STAGE_TITLE[st]} ${nm}`, state: 'running', stage: st, done: p?.done ?? null, total: p?.total ?? null, note: p?.note ?? null,
         ...(p?.note ? {} : { note: j.captionsOk === false ? CAPTIONS_SKIPPED : null }),
         // job pacing: slow or paused shows over the progress note; full speed only when there is no other note
-        ...(j.pace && j.pace !== 'full' && j.paceNote ? { note: `${paceText(j.pace)}. ${j.paceNote}` }
+        // D532: a pace set by a full-screen game names it ("Gentle: a game is full screen (game.exe)")
+        ...(j.pace && j.paceGame && gamePaceText(j.pace, j.paceGame) ? { note: `${gamePaceText(j.pace, j.paceGame)}${j.paceNote ? `. ${j.paceNote}` : ''}` }
+          : j.pace && j.pace !== 'full' && j.paceNote ? { note: `${paceText(j.pace)}. ${j.paceNote}` }
           : j.pace && j.pace !== 'full' ? { note: paceText(j.pace) } : j.pace === 'full' && !p?.note && j.captionsOk !== false ? { note: PACE_TEXT.full } : {}),
         ...(j.pauseAt ? { note: 'Pausing at the next safe point' } : {}),
         ...(backupNote(j.warns) && !j.pauseAt ? { note: backupNote(j.warns) } : {}),
         ...(j.recovered && !j.pauseAt ? { note: `Recovered: ${j.recovered}`.slice(0, 160) } : {}), // D502 watchdog
-        stages: jobStages(j), ...words, ...(j.pace?.startsWith('hold') ? { measured: false } : {}), activeAt: j.activeAt ?? null, progressAt: j.progressAt ?? null, parts: partsOf(p ? st : null) };
+        stages: jobStages(j), ...words, activeAt: j.activeAt ?? null, progressAt: j.progressAt ?? null, parts: partsOf(p ? st : null),
+        // D532: held shows as the task's state (not "Running"); the work clock (tasks.mjs workAt) gives Elapsed, the
+        // time left and "Last progress" without the held time
+        heldText: heldTextOf(j.pace, j.paceGame), ...workFields(j, st) };
     }
     const qPos = queue.indexOf(j);
     return { ...base, ...(qPos >= 0 ? { queuePos: qPos } : {}), title: j.type === 'train' ? 'Game pack check' : j.type === 'beatdrop' ? beatdropTitle(j) : j.type === 'long' ? `Long highlights video from ${nm}` : `Clips from ${nm}`, state: 'waiting', stage: null, done: null, total: null,
@@ -916,7 +1036,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
     if (!ok && againable(j) && writeAgain(dataDir, row.id, j, now())) { row.again = true; row.againText = againText(j); }
     finished.push(row);
   };
-  const finishRow = (j, ok, note) => ({ id: taskId(j), kind: 'clips', category: jobCategory(j), logEvents: j.logEvents ?? [], title: j.type === 'beatdrop' ? (ok ? `${beatdropTitle(j)} done` : `${beatdropTitle(j)} not made`) : j.type === 'train' ? (ok ? 'Game pack check done' : 'Game pack check did not finish') : j.type === 'long' ? (ok ? `Long highlights video done for ${j.name}` : `Long highlights video from ${j.name} not made`) : ok ? `Clips ready from ${j.name}` : `Clips from ${j.name} did not finish`, state: ok ? 'done' : 'failed', note, startedAt: j.taskStart ?? now(), updatedAt: now() });
+  // D532: the finished row says how long the job was held, after its own note ("Saved to your clips folder. Held 38 min
+  // while a full-screen app ran")
+  const finishRow = (j, ok, note0) => { const hn = j.work ? heldNoteOf(j, now()) : null; const note = hn ? `${note0 ? `${note0}. ` : ''}${hn}` : note0; return { id: taskId(j), kind: 'clips', category: jobCategory(j), logEvents: j.logEvents ?? [], title: j.type === 'beatdrop' ? (ok ? `${beatdropTitle(j)} done` : `${beatdropTitle(j)} not made`) : j.type === 'train' ? (ok ? 'Game pack check done' : 'Game pack check did not finish') : j.type === 'long' ? (ok ? `Long highlights video done for ${j.name}` : `Long highlights video from ${j.name} not made`) : ok ? `Clips ready from ${j.name}` : `Clips from ${j.name} did not finish`, state: ok ? 'done' : 'failed', note, startedAt: j.taskStart ?? now(), updatedAt: now(), ...workFields(j, null) }; }; // D532: Took = work time
   for (const j of stoppedAtClose) finishTask(j, false, 'Stopped by you');
   // D502 stale rows: a clip task left running or waiting by the last launcher whose job is not queued now (its recording
   // is gone, a check that cannot pass, a crash between writes) is ended with the reason, never left running.
@@ -1073,6 +1195,7 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       job.hId = typeof job.h === 'string' && job.h ? fileIdentity(job.h) : null; job.vId = typeof job.v === 'string' && job.v ? fileIdentity(job.v) : null;
       progress = null; delete job.pace;
       job.activeAt = now(); job.progressAt = null; // the stall warning measures silence from here (tasks.mjs stallOf)
+      workStart(job, now()); // D532: the work clock runs from here (earlier steps' work time kept)
       // stdin: the parent pipe (D234): when the launcher is gone (even hard-killed) the clipper ends itself and its ffmpeg
       // children (clip_common.end_tree_when_parent_gone), so nothing runs on unseen after Ujwalam closed (D311 proposed).
       // D502 review 5: the user's own start clears the stored failure; every start is counted until the job's exit is seen
@@ -1108,12 +1231,20 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
         const pc = p || sp ? null : parsePace(line);
         const wn = p || sp || pc ? null : parseWarn(line);
         if (wn) { (job.warns ??= []).push(wn); job.warns = job.warns.slice(-8); log(`clips: ${job.name}: backup method used: ${wn.reason}`); if (writeOk) writeTasks(); continue; } // D502: never silent
-        if (pc) { job.pace = pc; job.paceNote = parsePaceNote(line); job.progressAt = now(); if (writeOk) writeTasks(); continue; } // held: never called stuck
+        // held: never called stuck. D532: a pace line is not progress: it starts or ends a hold on the work clock
+        if (pc) { job.pace = pc; job.paceNote = parsePaceNote(line); job.paceGame = parsePaceGame(line); workHold(job, pc, now()); if (writeOk) writeTasks(); continue; }
         if (p) {
-          // D502: the slowest gap between two progress lines of one step, per job type (the watchdog's limit)
-          if (job.progressAt && job.lastStage === p.stage) noteGap(job, `${job.type ?? 'full'}:${p.stage}`, now() - job.progressAt);
+          const t = now(); const wt = workNow(job, t);
+          // D502: the slowest gap between two progress lines of one step, per job type (the watchdog's limit). D532: in
+          // work time, from the last sign of life (a heartbeat counts: the watchdog's silence starts there too)
+          if (job.lastStage === p.stage && Number.isFinite(job.work?.aliveMs)) noteGap(job, `${job.type ?? 'full'}:${p.stage}`, wt - job.work.aliveMs);
           job.lastStage = p.stage;
-          progress = p; job.progressAt = now();
+          workStage(job, p.stage, wt);
+          // D532: "Last progress" moves only on new work (a new count, step or note); a heartbeat says it is alive
+          const fresh = !p.beat && (!progress || ['stage', 'done', 'total', 'unit', 'note'].some((k) => progress[k] !== p[k]));
+          if (job.work) { job.work.aliveMs = wt; if (fresh) job.work.progressMs = wt; }
+          if (fresh) job.progressAt = t;
+          progress = p;
           pushLogEvent(job.logEvents ??= [], { type: 'progress', stage: p.stage, done: p.done, total: p.total });
           for (const name of partsOf(p.stage)) if (!(job.partsSeen ??= []).includes(name)) { job.partsSeen.push(name); pushLogEvent(job.logEvents, { type: 'part', name }); }
         } else if (sp) {
@@ -1136,6 +1267,9 @@ export function createRecordClips({ clipRoot, dataDir, project = null, log, spaw
       const drop = () => { const i = queue.indexOf(done); if (i >= 0) queue.splice(i, 1); };
       delete done.partsSeen;
       keepGaps(done); // D502: this run's slowest gaps join the last runs'
+      // D532: the run's work time carries on to the job's next run; a run that finished in one go keeps its stage times
+      const runStages = workEnd(done, now());
+      if (code === 0 && !done.stopReq && !done.pausing && !done.pausedForLive && !done.stallKill && !done.safePath && !done.continuation && !done.resumed) keepStageTimes(done, runStages);
       done.starts = 0; // D502 review 5: it finished this start (whatever the outcome)
       // D502 review 7: a stall kill counts only when the job did not end by itself (exit 0 = done) and nothing else
       // (stream, pause, stop) ended it; the mark never outlives this exit

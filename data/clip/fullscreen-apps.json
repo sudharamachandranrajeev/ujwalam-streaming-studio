@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "user decision 2026-12-14 (D532, 'Games only'): only a full-screen game slows clip work; a full-screen video player or browser does not. Read by services/clip/speed_stages.py classify_app. Program file names in lower case.",
+  "status": "unverified",
+  "note": "The names are the usual program files of these apps (not yet seen running on this PC). A program on neither list is classed by its GPU 3D engine use: gpu3dPercent or more is a game. Measured 2026-12-14 on the studio PC: the studio window 2.5 %, the desktop compositor 0.4 % (one 1 s sample each); a game's own use is not yet measured. A program whose GPU use cannot be read counts as a game (it slows clip work to the gaming speed, never holds it).",
+  "gpu3dPercent": 15,
+  "games": [
+    "androidemulator.exe", "androidemulatoren.exe", "androidemulatorex.exe",
+    "hd-player.exe",
+    "dnplayer.exe",
+    "mumuplayer.exe", "mumunxdevice.exe",
+    "nox.exe",
+    "memu.exe"
+  ],
+  "notGames": [
+    "vlc.exe", "mpv.exe", "mpvnet.exe", "smplayer.exe", "mpc-hc.exe", "mpc-hc64.exe", "mpc-be.exe", "mpc-be64.exe",
+    "potplayer.exe", "potplayer64.exe", "potplayermini.exe", "potplayermini64.exe", "wmplayer.exe", "video.ui.exe",
+    "microsoft.media.player.exe", "kodi.exe", "plex.exe", "plex htpc.exe",
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "iexplore.exe",
+    "ujwalam-studio.exe", "ujwalam-host.exe"
+  ]
+}

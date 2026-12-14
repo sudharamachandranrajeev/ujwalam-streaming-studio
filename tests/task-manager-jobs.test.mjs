@@ -804,6 +804,43 @@ test('D502 review 8: the BeatDrop render step after a recovered moment finder st
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+test('D532: a BeatDrop card counts its named steps, never "0 of 1 seconds"; its work time carries from the moment finder to the montage', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'off' } });
+    writeFileSync(path.join(s.root, 'services', 'clip', 'moments.py'), '');
+    const h = s.files(1);
+    mkdirSync(path.join(s.dataDir, 'clips'), { recursive: true });
+    writeFileSync(path.join(s.dataDir, 'clips', 'status.json'), JSON.stringify({ queued: [{ type: 'beatdrop', kind: 'practice', name: 'game-h-1', jobId: '0000000b', h }] }));
+    const rc = s.make({ watchdog: WD, beatdropFlag: () => true });
+    await runFor(s, rc, 10_000);
+    assert.equal(s.spawned.length, 1, 'the moment finder runs');
+    const t0 = s.now();
+    await runFor(s, rc, 120_000);
+    s.spawned[0].c.emit('exit', 0);
+    await runFor(s, rc, 10_000);
+    assert.equal(s.spawned.length, 2, 'the montage runs next');
+    const err = s.spawned[1].c.stderr;
+    // an older clip maker's start line: no made-up count
+    err.write('ujwalam-progress {"stage":"montage","done":0,"total":1,"note":"making the BeatDrop montage"}\n'); await tick();
+    let t = s.task('beatdrop-game-h-1');
+    assert.deepEqual([t.stageText, t.unit, t.done, t.total], ['Making the BeatDrop montage', null, null, null]);
+    // the job's own steps (clip_common.Steps): "3 of 10 steps" with what it is doing
+    err.write('ujwalam-progress {"stage":"montage","done":3,"total":10,"note":"Planning the cuts: brightness check 12","unit":"step"}\n'); await tick();
+    t = s.task('beatdrop-game-h-1');
+    assert.deepEqual([t.unit, t.done, t.total, t.note], ['step', 3, 10, 'Planning the cuts: brightness check 12']);
+    // then the seconds of the H video, in the same stage
+    err.write('ujwalam-progress {"stage":"montage","done":12,"total":56,"note":"Making the H video","unit":"second"}\n'); await tick();
+    t = s.task('beatdrop-game-h-1');
+    assert.deepEqual([t.unit, t.done, t.total], ['second', 12, 56]);
+    // work time: the moment finder's 2 min carry on into the montage's clock (a new run does not start it from 0)
+    assert.ok(t.work.ms >= 120_000 && t.work.ms <= s.now() - t0 + 10_000, String(t.work.ms));
+    const row = createTasks({ dataDir: s.dataDir, now: s.now }).list().find((x) => x.id === s.id('beatdrop-game-h-1'));
+    assert.equal(row.elapsedMs, t.work.ms, 'Elapsed is the work time');
+    rc.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
 test('D502 review 4: the host silent for 5 min leaves the running job row with its controls (list())', async () => {
   const s = setup();
   try {

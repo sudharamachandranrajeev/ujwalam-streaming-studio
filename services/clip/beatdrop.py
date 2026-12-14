@@ -43,13 +43,20 @@ import statistics
 import sys
 
 import beatdrop_fx as bfx
-from clip_common import CLIP_DATA, ClipError, NotStarted, load_json, on_air  # NotStarted: re-exported (beatdrop.NotStarted)
+from clip_common import CLIP_DATA, ClipError, NotStarted, current_steps, load_json, on_air, step_detail  # NotStarted: re-exported (beatdrop.NotStarted)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(CLIP_DATA, "beatdrop.json")
 GAMES = os.path.normpath(os.path.join(_HERE, "..", "..", "data", "games"))
 PLAN = "beatdrop-plan.json"
 GRAPH = "beatdrop-graph.txt"
+# D532: the BeatDrop job's steps in order, in plain words (clip_common.Steps; the task shows "2 of 10 steps" and the
+# step's words). Before, the job printed one made-up "0 of 1" line and then nothing for up to 35 minutes of planning.
+MAKE_STEPS = (("kills", "Reading your kills and the recordings"), ("music", "Picking the music"),
+              ("beats", "Finding the song's beats"), ("plan", "Planning the cuts"),
+              ("footage", "Checking the footage for flashes"), ("prepare", "Getting the titles and effects ready"),
+              ("h", "Making the H video"), ("v", "Making the V video"), ("check", "Checking the videos for flashes"),
+              ("save", "Checking and saving the montage"))
 
 
 def load_config(path=None):
@@ -1011,6 +1018,7 @@ class LumaProbe:
         if r.returncode != 0 or len(fr) < n:
             raise ClipError("beatdrop: the brightness probe of the recording failed: " + (r.stderr or "")[-200:])
         self.probes += 1
+        step_detail(f"brightness check {self.probes}")  # D532: each probe is short, so no heartbeat ever fires
         v = [round(0.2126 * _LIN[fr[j]] + 0.7152 * _LIN[fr[j + 1]] + 0.0722 * _LIN[fr[j + 2]], 4)
              for j in range(0, n, 3)]
         self.values[q] = v
@@ -1099,9 +1107,10 @@ def render_argv(pl, ffmpeg, src, frame, encoder_args, audio_args, music_wav, out
 
 
 def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, part_name, wd, spans, res, rec_key,
-                       argv_key, on, poll_sec, **kw):
+                       argv_key, on, poll_sec, note="making the BeatDrop montage", **kw):
     """D476: one BeatDrop cut rendered with its smooth slow-motion spans; a render that fails with them (not stopped
-    for air) is made once more with repeated frames, as before, and res[rec_key] says why. -> CompletedProcess."""
+    for air) is made once more with repeated frames, as before, and res[rec_key] says why. -> CompletedProcess.
+    note (D532): the step's words beside the seconds made ("Making the V video")."""
     import clip_slowmo as slowmo  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool, warn_line  # noqa: PLC0415
     for sm in ([spans, None] if spans else [None]):
@@ -1110,7 +1119,7 @@ def _render_smooth_run(pl, ffmpeg, src, frame, encoder_args, audio_args, wav, pa
         res[argv_key] = argv
         # D502: seconds of the cut made, as a progress line every 2 s (the task showed nothing for a whole render)
         r = run_tool(argv, cwd=wd, watch=part_name, stall_sec=300, stop=on, poll_sec=poll_sec,
-                     progress={"stage": "montage", "total": float(pl["total"]), "note": "making the BeatDrop montage"})
+                     progress={"stage": "montage", "total": float(pl["total"]), "note": note})
         if r.returncode in (0, STOPPED_RC) or not sm:
             return r
         print("beatdrop: the render with smooth slow motion failed; made again with frames repeated", file=sys.stderr)
@@ -1496,18 +1505,19 @@ def footage_luma(ffmpeg, recording, wd, start, dur, sample, stop=None, graph=Non
     return [lum[:, y:y + b, x:x + a].mean(axis=(1, 2)).tolist() for x, y, a, b in wins]
 
 
-def footage_scan(pl, scan, fl):
+def footage_scan(pl, scan, fl, label=""):
     """The montage's own transitions before any effect, counted as the checker counts them: every piece's footage laid
     on the output timeline in order (speed applied: a slowed piece repeats frames), one luminance series per checker
     window, then the checker's zigzag. The cuts are in it as the footage meets them. -> one list of output frames per
     window (26 per scanned file: H, then V when it is scanned too). scan(start, dur) -> footage_luma result. A speed ramp
-    is not applied (the render check stays)."""
+    is not applied (the render check stays). label (D532): what this scan is for, before "piece k of n" in the task."""
     fps = int(pl["fps"])
     series = []
-    for p in pl["pieces"]:
+    for k, p in enumerate(pl["pieces"], 1):
         a, b = float(p["src"]["start"]), float(p["src"]["end"])
         sp = float(p.get("speed") or 1.0)
         got = scan(a, max(1.0 / fps, b - a))
+        step_detail(f"{label}piece {k} of {len(pl['pieces'])}")
         while len(series) < len(got):
             series.append([])
         for k, vals in enumerate(got):
@@ -1685,7 +1695,7 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=24):
             tried.add(i)
             continue
         cand["retakes"], cand["log"] = keep
-        cper = footage_scan(cand, scan_c, fl)
+        cper = footage_scan(cand, scan_c, fl, label=f"swap {tries} of up to {max_tries}, ")  # D532
         csc, cworst, cregion = score(cper)
         if csc < sc:
             pl, per, sc, worst, region = cand, cper, csc, cworst, cregion
@@ -1704,7 +1714,7 @@ def footage_guard(pl, scan, cfg, moments_doc=None, luma=None, max_tries=24):
                            + _split_at(forced, kills, fps))
             cand = dict(pl, effects=base + [{"fn": "footage-smooth", "at": a, "end": b, "params": {"frames": int(n)}}
                                             for a, b in spans])
-            cper = footage_scan(cand, scan_c, fl)
+            cper = footage_scan(cand, scan_c, fl, label=f"smoothing over {int(n)} frames, ")  # D532
             csc, cworst, cregion = score(cper)
             if csc < sc or (forced and csc <= sc):
                 pl, per, sc, worst, region, smoothed = cand, cper, csc, cworst, cregion, int(n)
@@ -1766,6 +1776,7 @@ def smooth_rendered(path, m, measure_fn, ffmpeg, encoder_args, fl, fps=60, stop=
                 _drop(tmp)
                 break
             os.replace(tmp, path)
+            step_detail(f"measuring again after smoothing pass {len(spans)}", force=True)  # D532
             m = measure_fn(path)
             passes.append({"window": [round(a, 3) for a in spans[-1]], "frames": int(n),
                            "peakFlashesPerSecond": m.get("peakFlashesPerSecond")})
@@ -1928,10 +1939,12 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     import song_map as smod  # noqa: PLC0415
     from clip_common import STOPPED_RC, run_tool, write_json_atomic  # noqa: PLC0415
     fl = cfg["flash"]
+    st = current_steps()  # D532: the job's steps (clipper.cmd_beatdrop); a caller without them reports nothing
 
     def check():
         if on():
             raise OnAir("on air")
+    st.go("music")
     if retake:  # BD7: the same song, the saved plan changed only where the retake names
         song, record = retake_song(data_dir, retake.get("music"), wd, max_sec, cfg, seed_parts, live=live)
         res["music"] = record
@@ -1946,22 +1959,28 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     check()
     probe = LumaProbe(ffmpeg, recording, wd, int(fl["lumaFps"]), stop=on)
     if retake:
+        st.go("plan", "changing the saved plan")
         pl = retake_plan(retake["plan"], retake["op"], moments_doc, cfg, piece=retake.get("piece"), luma=probe)
     else:
+        st.go("beats")
         smap = smod.song_map(song["path"], song["root"], live=live)
         check()
+        st.go("plan")
         pl = plan(moments_doc, smap, cfg, style=style, max_sec=max_sec, luma=probe)
     probe.save()
     check()
+    st.go("footage")
     pl, _ = footage_guard(pl, footage_scanner(ffmpeg, recording, wd, fl, on, vertical), cfg, moments_doc=moments_doc,
                           luma=probe)
     check()
+    st.go("prepare")
     if render_src and (why := clean_misfit(pl, src_offset)):  # final review L-b
         pl.setdefault("log", []).append(why)
         res["cleanDropped"] = why
         render_src, src_offset = None, 0.0
     hlayout = None
     if render_src:  # fix D (user 2026-12-10): crop and scale the clean picture's black bars away (no blur fill)
+        step_detail("measuring the clean picture's edges", force=True)
         hlayout, res["hFill"] = clean_fill(shift_src(pl, src_offset), ffmpeg, render_src, render_size, wd, cfg, frame,
                                            stop=on)
         if res["hFill"]:
@@ -1981,6 +2000,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
         if not (retake and any(e.get("fn") == "hero-bw" for e in pl["effects"])):
             brand, player = bt.profile_names(profile or PROFILE_FILE, gid)
             bt.fill(pl, res["music"], brand, player, cfg, game)
+        step_detail("tracking the title onto the shot", force=True)
         bt.pin(shift_src(pl, src_offset) if render_src else pl, render_src or recording, ffmpeg, wd, frame, cfg, stop=on,
                crop=res["hFill"]["crop"] if res.get("hFill") else None)
         check()
@@ -2016,19 +2036,23 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             ref = rstyle.clip_colour(hsrc, render_pieces(hpl))
             lut = rstyle.LUT_FILE  # named first: a half-written LUT is removed too
             rstyle.write_lut(os.path.join(wd, lut), style["colour"], style["colour"]["strength"], ref)
+        step_detail("the titles", force=True)
         titles = bt.prepare(wd, pl, frame, cfg, game, stop=on) if titles_on else None
+        step_detail("the kill effects", force=True)
         sprites = kill_fx(wd, pl, frame, cfg, on, "")
         if not on():
+            st.go("h", "smooth slow motion")
             # D476: the slowed pieces (ragdoll ramps first, then the calm slowed pieces) made smooth first
             spans, res["smoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, hsrc, render_pieces(hpl), frame, wd,
                                                                    layout=hlayout, stop=on, tag="h-")
             r = _render_smooth_run(hpl, ffmpeg, hsrc, frame, encoder_args, audio_args, wav, name + ".part", wd,
-                                   spans, res, "smoothSlowMotion", "argv", on, poll_sec, lut=lut,
+                                   spans, res, "smoothSlowMotion", "argv", on, poll_sec, note=st.note() or "making the BeatDrop montage", lut=lut,
                                    audio_tracks=audio_tracks, titles=titles, realism=realism, sprites=sprites,
                                    layout=hlayout)
             res["returncode"], res["stderr"] = r.returncode, (r.stderr or "")[-400:]
         if vertical and r is not None and r.returncode == 0 and os.path.isfile(part) and not on():
             # BD7: the V cut of the same plan: same bed, LUT and effects; titles laid out for the V frame
+            st.go("v", "titles and effects")
             vt = None
             if titles_on:
                 bt.cleanup(wd)
@@ -2042,12 +2066,13 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
                 # frame, over the V canvas design, not on the picture
                 vpl = dict(pl, effects=[e for e in pl["effects"] if e["fn"] != "letterbox"])
                 vsprites = kill_fx(wd, vpl, vertical["frame"], cfg, on, "V ")
+                step_detail("smooth slow motion", force=True)
                 vspans, res["vSmoothSlowMotion"] = slowmo.smooth_prepare(ffmpeg, vertical["src"], render_pieces(vpl),
                                                                          vertical["frame"], wd, stop=on, tag="v-")
                 # D476: the V canvas recording is already 9:16, no layout
                 rv = _render_smooth_run(vpl, ffmpeg, vertical["src"], vertical["frame"], encoder_args, audio_args, wav,
                                         vname + ".part", wd, vspans, res, "vSmoothSlowMotion", "vargv", on, poll_sec,
-                                        lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt, realism=vrealism,
+                                        note=st.note() or "making the BeatDrop montage", lut=lut, audio_tracks=vertical["audio_tracks"], titles=vt, realism=vrealism,
                                         sprites=vsprites)
     finally:
         rreal.cleanup(wd)
@@ -2081,6 +2106,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
             res["v"]["reason"] = f"V render: ffmpeg exited {rv.returncode}: " + (rv.stderr or "")[-300:]
     try:
         check()
+        st.go("check", "the H video")
         m = (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(part, on)
         check()
     except (OnAir, NotStarted):
@@ -2109,6 +2135,7 @@ def _make_locked(res, on, recording, moments_doc, wd, data_dir, ffmpeg, encoder_
     if vertical and res["v"]["reason"] is None:  # BD7: the V file measured on its own; only it is dropped on a fail
         try:
             check()
+            step_detail("the V video", force=True)
             mv = (measure or (lambda f, stop: measure_flash(f, fl["sample"], pl["fps"], stop=stop)))(vpart, on)
             check()
         except (OnAir, NotStarted):

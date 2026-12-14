@@ -99,3 +99,10 @@ export function stagePaceText(pace, cfg = loadStages()) {
   if (!s) return null;
   return pace === cfg.awayStage ? `${s.name} speed (you are away)` : `${s.name} speed while you use the PC`;
 }
+
+/** D532: the words when a full-screen game set the pace ("Gentle: a game is full screen (game.exe)"), or null. */
+export function gamePaceText(pace, game, cfg = loadStages()) {
+  const s = cfg?.stages.find((x) => x.id === pace);
+  if (!s || typeof game !== 'string' || !game) return null;
+  return `${s.name}: a game is full screen (${game.slice(0, 60)})`;
+}
