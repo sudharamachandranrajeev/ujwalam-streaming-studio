@@ -4,7 +4,9 @@
 // out/) are never linted. Files that .gitattributes marks binary (or that hold a NUL byte) are skipped.
 // Finding format: "path:line: rule: message". Exit 1 if any finding.
 //
-// Rules: syntax-js, syntax-py, py-shadow, eol, trailing-ws, spdx, secret, user-path, hidden-window.
+// Rules: syntax-js, syntax-py, py-shadow, eol, trailing-ws, spdx, secret, user-path, hidden-window, wallclock-test.
+// wallclock-test has a shrink-only allow list (tools/lint/wallclock-allow.json) instead of markers; its notes (an
+// allowance to lower) are printed but never fail the run.
 // An allow marker (the word lint-allow, a colon, then a rule id) on a line silences that rule on that line.
 // Only secret and user-path honour markers. A bare marker, an unknown rule id, or a rule that does not
 // support markers is itself a finding (rule "lint-allow"). The secret marker is accepted only in test
@@ -24,7 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OFL_FONT_LICENCES } from './package/manifest.mjs';
 
-export const RULES = ['syntax-js', 'syntax-py', 'py-shadow', 'eol', 'trailing-ws', 'spdx', 'secret', 'user-path', 'hidden-window'];
+export const RULES = ['syntax-js', 'syntax-py', 'py-shadow', 'eol', 'trailing-ws', 'spdx', 'secret', 'user-path', 'hidden-window', 'wallclock-test'];
 // Rules whose findings an allow marker can silence.
 const MARKER_RULES = new Set(['secret', 'user-path']);
 // SELF-EXEMPTION (the only one): the pattern definition below contains the marker text itself, so the
@@ -369,6 +371,152 @@ export function checkHiddenWindow(rel, text, out) {
   }
 }
 
+// ---- wallclock-test: tests assert order, not milliseconds (D530, docs/procedures/test-rules.md) ----
+// In test files (tests/**/*.test.mjs, app/host/tests/*.test.mjs, tests/py/test_*.py) flags
+//   (a) an assertion that measures wall-clock time: a clock read minus a start (Date.now() - t0, performance.now(),
+//       process.hrtime; Python time.monotonic(), time.time(), time.perf_counter()), or a comparison of an elapsed-time
+//       name with a number other than 0 (a name assigned from such a difference in the file, or one with a part
+//       elapsed, took, waited or held: elapsedMs, heldMs, took_ms; UPPER_CASE constants never count);
+//   (b) a fixed sleep of 500 ms or more: sleep(N) / delay(N), a promise sleep `new Promise((r) => setTimeout(r, N))`,
+//       `await setTimeout(N)` (timers/promises); Python sleep(N) / time.sleep(N) / asyncio.sleep(N) with N >= 0.5.
+//       A sleep inside Promise.race([...]) caps a wait for something else and is not flagged.
+// String, regex and comment text is ignored (failure messages, child-script sources). Precision over recall: a sleep
+// with a computed length, a comparison with a named constant only, or Date.now() used as a value is not flagged.
+// No allow marker: files that had findings on 2026-12-14 are listed in tools/lint/wallclock-allow.json as
+// { file: count }. A file passes while its count is at most its allowance; a file not listed, or above its allowance,
+// fails; a count below the allowance prints a note to lower the number (the list may only shrink).
+export const WALLCLOCK_ALLOW = 'tools/lint/wallclock-allow.json';
+export const isWallclockTest = (rel) => /^tests\/(?:.+\/)?[^/]+\.test\.mjs$/.test(rel) || /^app\/host\/tests\/[^/]+\.test\.mjs$/.test(rel)
+  || /^tests\/py\/(?:.+\/)?test_[^/]+\.py$/.test(rel);
+const ELAPSED_PARTS = new Set(['elapsed', 'took', 'held', 'waited']);
+const NUM = String.raw`\d[\d_]*(?:\.\d+)?(?:e\d+)?`;
+const numOf = (s) => Number(s.replace(/_/g, ''));
+
+/** A '/' at i starts a regex literal (not a division): it follows an operator, an opening bracket or a keyword. */
+function regexCanStart(src, i) {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(src[k])) k--;
+  if (k < 0 || '(,=:[!&|?{};+-*%<>~^'.includes(src[k])) return true;
+  const word = /[\w$]+$/.exec(src.slice(Math.max(0, k - 10), k + 1));
+  return Boolean(word && ['return', 'typeof', 'case', 'of', 'in', 'void', 'yield', 'await'].includes(word[0]));
+}
+
+/** src with the text inside string literals, regex literals and comments blanked to spaces (newlines kept, so indexes and lines
+ *  stay). JS template literals are blanked whole, ${...} included: in tests they are messages and child sources. */
+export function blankStringsAndComments(src, lang) {
+  const out = src.split('');
+  const blank = (a, b) => { for (let k = a; k < b; k++) if (out[k] !== '\n') out[k] = ' '; };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (lang === 'js' && c === '/' && src[i + 1] === '/') { const n = src.indexOf('\n', i); const e = n < 0 ? src.length : n; blank(i, e); i = e; continue; }
+    if (lang === 'js' && c === '/' && src[i + 1] === '*') { const n = src.indexOf('*/', i + 2); const e = n < 0 ? src.length : n + 2; blank(i, e); i = e - 1; continue; }
+    if (lang === 'py' && c === '#') { const n = src.indexOf('\n', i); const e = n < 0 ? src.length : n; blank(i, e); i = e; continue; }
+    if (lang === 'py' && (src.startsWith("'''", i) || src.startsWith('"""', i))) {
+      const n = src.indexOf(src.slice(i, i + 3), i + 3); const e = n < 0 ? src.length : n + 3; blank(i + 1, e - 1); i = e - 1; continue;
+    }
+    if (lang === 'js' && c === '/' && regexCanStart(src, i)) {
+      let j = i + 1;
+      for (let cls = false; j < src.length && src[j] !== '\n'; j++) {
+        if (src[j] === '\\') { j++; continue; }
+        if (src[j] === '[') cls = true;
+        else if (src[j] === ']') cls = false;
+        else if (src[j] === '/' && !cls) break;
+      }
+      if (src[j] === '/') { blank(i + 1, j); i = j; continue; }
+    }
+    if (c === '"' || c === "'" || (c === '`' && lang === 'js')) {
+      let j = i + 1;
+      for (; j < src.length && src[j] !== c; j++) { if (src[j] === '\\') j++; else if (c !== '`' && src[j] === '\n') break; }
+      blank(i + 1, Math.min(j, src.length)); i = j; continue;
+    }
+  }
+  return out.join('');
+}
+
+/** An elapsed-time name: assigned from a clock difference in this file (clockNames), or named so (a part elapsed,
+ *  took, waited or held). UPPER_CASE names are product constants, never elapsed times. */
+const elapsedName = (id, clockNames) => !/^[A-Z][A-Z0-9_]*$/.test(id)
+  && (clockNames.has(id) || id.split(/_|(?<=[a-z0-9])(?=[A-Z])/).some((p) => ELAPSED_PARTS.has(p.toLowerCase())));
+/** True when code (strings blanked) compares a bare elapsed-time name with a number other than 0. */
+function comparesElapsed(code, clockNames) {
+  const op = String.raw`(?:<=?|>=?)`;
+  const rhs = new RegExp(String.raw`(?<![\w.$])([A-Za-z_$][\w$]*)\s*${op}\s*(?:[A-Za-z_$][\w$.]*\s*[-+*/]\s*)?(${NUM})`, 'g');
+  for (const m of code.matchAll(rhs)) if (elapsedName(m[1], clockNames) && numOf(m[2]) !== 0) return true;
+  const lhs = new RegExp(String.raw`(?<![\w.$])(${NUM})\s*${op}\s*([A-Za-z_$][\w$]*)(?![\w$.(])`, 'g');
+  for (const m of code.matchAll(lhs)) if (elapsedName(m[2], clockNames) && numOf(m[1]) !== 0) return true;
+  // Python unittest: self.assertLess(took, 2.0), self.assertGreaterEqual(elapsed, 0.5)
+  const py = new RegExp(String.raw`assert(?:Less|Greater)(?:Equal)?\s*\(\s*([A-Za-z_]\w*)\s*,\s*(${NUM})\s*[,)]`, 'g');
+  for (const m of code.matchAll(py)) if (elapsedName(m[1], clockNames) && numOf(m[2]) !== 0) return true;
+  return false;
+}
+
+/** Wall-clock findings of one test file: [[rel, line, 'wallclock-test', message]]. */
+export function wallclockFindings(rel, text) {
+  const lang = rel.endsWith('.py') ? 'py' : 'js';
+  const code = blankStringsAndComments(text, lang);
+  const found = [];
+  const add = (at, msg) => found.push([rel, lineOf(code, at), 'wallclock-test', msg]);
+  // A clock difference: the clock read minus a name (t0, start). Date.now() as a value (atMs: Date.now(), an expiry
+  // Date.now() - 1) is data, not a measured duration.
+  const now = lang === 'js' ? String.raw`(?:Date\.now|performance\.now|process\.hrtime(?:\.bigint)?)\s*\(\s*\)` : String.raw`time\.(?:monotonic|time|perf_counter)(?:_ns)?\s*\(\s*\)`;
+  const clock = new RegExp(String.raw`(?<![\w.$])${now}\s*-\s*[A-Za-z_$]`);
+  const clockNames = new Set([...code.matchAll(new RegExp(String.raw`(?<![\w.$])([A-Za-z_$][\w$]*)\s*=\s*(?:Math\.\w+\(\s*|Number\(\s*|int\(\s*|round\(\s*)?\(?\s*${now}\s*-\s*[A-Za-z_$]`, 'g'))].map((m) => m[1]));
+  const asserts = lang === 'js'
+    ? [...code.matchAll(/(?<![\w$])(?:t\.)?assert(?:\.\w+)?\s*\(/g)].map((m) => ({ at: m.index, body: callText(code, m.index + m[0].length - 1, 'js') }))
+    : [
+      ...[...code.matchAll(/^[ \t]*assert\b[^\n]*/gm)].map((m) => ({ at: m.index, body: m[0] })),
+      ...[...code.matchAll(/(?<![\w])self\.assert\w*\s*\(/g)].map((m) => ({ at: m.index, body: m[0] + callText(code, m.index + m[0].length - 1, 'py').slice(1) })),
+    ];
+  for (const { at, body } of asserts) {
+    if (clock.test(body)) add(at, 'assertion reads the wall clock; assert order or a fake clock instead (docs/procedures/test-rules.md)');
+    else if (comparesElapsed(body, clockNames)) add(at, 'assertion compares an elapsed time with a number; assert order or a fake clock instead (docs/procedures/test-rules.md)');
+  }
+  const sleeps = lang === 'js'
+    ? [new RegExp(String.raw`(?<![\w.$])(?:sleep|delay)\(\s*(${NUM})\s*\)`, 'g'),
+      new RegExp(String.raw`new Promise\(\s*\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*=>\s*\{?\s*setTimeout\(\s*\1\s*,\s*(${NUM})\s*\)`, 'g'),
+      new RegExp(String.raw`await\s+(?:\w+\.)?setTimeout\(\s*(${NUM})\s*[,)]`, 'g')]
+    : [new RegExp(String.raw`(?<![\w.])(?:time\.|asyncio\.)?sleep\(\s*(${NUM})\s*\)`, 'g')];
+  const min = lang === 'js' ? 500 : 0.5;
+  // A sleep inside Promise.race([...]) is a cap on a wait for something else, not a fixed sleep.
+  const races = lang === 'js' ? [...code.matchAll(/\bPromise\.race\s*\(/g)].map((m) => [m.index, m.index + callText(code, m.index + m[0].length - 1, 'js').length + m[0].length]) : [];
+  for (const re of sleeps) {
+    for (const m of code.matchAll(re)) {
+      if (races.some(([a, b]) => m.index > a && m.index < b)) continue;
+      const n = numOf(m[m.length - 1]);
+      if (n >= min) add(m.index, `fixed sleep of ${n}${lang === 'js' ? ' ms' : ' s'}; wait for an event, a line, a file or a port instead (docs/procedures/test-rules.md)`);
+    }
+  }
+  return found.sort((a, b) => a[1] - b[1]);
+}
+
+/** Applies the allow list to the findings of the files checked in this run (byFile: rel -> findings, empty lists
+ *  included). Returns { findings, notes }: a file within its allowance has its findings dropped; one below it gets a
+ *  note to lower the number. gone(rel) is true for a listed file that no longer exists (note: remove the entry). */
+export function applyWallclockAllow(byFile, allow, gone = () => false) {
+  const findings = [];
+  const notes = [];
+  for (const [rel, list] of byFile) {
+    const allowed = allow[rel] ?? 0;
+    if (list.length > allowed) {
+      const why = allowed ? `${list.length} found, ${WALLCLOCK_ALLOW} allows ${allowed}` : `not in ${WALLCLOCK_ALLOW}; new tests assert order, not time`;
+      findings.push(...list.map(([p, line, rule, msg]) => [p, line, rule, `${msg} [${why}]`]));
+    } else if (list.length < allowed) {
+      notes.push(`wallclock-test: ${rel} has ${list.length}, ${WALLCLOCK_ALLOW} allows ${allowed}: `
+        + (list.length ? `lower it to ${list.length}` : 'remove the entry'));
+    }
+  }
+  for (const rel of Object.keys(allow)) {
+    if (!byFile.has(rel) && gone(rel)) notes.push(`wallclock-test: ${rel} is gone: remove its entry from ${WALLCLOCK_ALLOW}`);
+  }
+  return { findings, notes: notes.sort() };
+}
+
+function readWallclockAllow(root) {
+  const file = path.join(root, WALLCLOCK_ALLOW);
+  if (!existsSync(file)) return {};
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
 // ---- syntax rules (subprocesses) ----
 function nodeCheck(root, rel) {
   return new Promise((resolve) => {
@@ -457,6 +605,7 @@ export async function lintReport(root, opts = {}) {
   const jsFiles = [];
   const pyFiles = [];
   const exclusions = [];
+  const wallclock = new Map();
   for (const rel of files) {
     const full = path.join(root, rel);
     if (!existsSync(full)) continue;
@@ -474,6 +623,13 @@ export async function lintReport(root, opts = {}) {
     const text = buf.toString('utf8');
     checkText(rel, text, text.split(/\r?\n/), out, wanted, ctx);
     if (wanted('hidden-window')) checkHiddenWindow(rel, text, out);
+    if (wanted('wallclock-test') && isWallclockTest(rel)) wallclock.set(rel, wallclockFindings(rel, text));
+  }
+  const notes = [];
+  if (wanted('wallclock-test')) {
+    const w = applyWallclockAllow(wallclock, readWallclockAllow(root), (rel) => !existsSync(path.join(root, rel)));
+    out.push(...w.findings);
+    notes.push(...w.notes);
   }
   if (wanted('syntax-js')) await checkJsSyntax(root, jsFiles, out);
   if (wanted('syntax-py')) checkPySyntax(root, pyFiles, out);
@@ -483,7 +639,7 @@ export async function lintReport(root, opts = {}) {
     .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.rule.localeCompare(b.rule));
   const markers = ctx.markers.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
   const exemptions = ctx.exemptions.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
-  return { findings, markers, exemptions, exclusions };
+  return { findings, markers, exemptions, exclusions, notes };
 }
 
 /** Findings only. */
@@ -504,8 +660,9 @@ async function main() {
     else files.push(argv[i]);
   }
   const t0 = Date.now();
-  const { findings, markers, exemptions, exclusions } = await lintReport(root, { files: files.length ? files : undefined, rules });
+  const { findings, markers, exemptions, exclusions, notes } = await lintReport(root, { files: files.length ? files : undefined, rules });
   for (const f of findings) console.log(formatFinding(f));
+  for (const n of notes) console.log(n);
   for (const m of markers) console.log(`lint-allow in use: ${m.path}:${m.line}: ${m.rule}`);
   for (const x of exemptions) console.log(`lint self-exemption in use: ${x.path}:${x.line}: ${x.what}`);
   for (const x of exclusions) console.log(`lint exclusion in use: ${x.path}: ${x.reason}`);

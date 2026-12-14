@@ -1,0 +1,27 @@
+// wallclock-test samples for tests/lint.test.mjs, linted there as tests/sample.test.mjs (D530).
+// A line that ends with the comment "finding" is a finding (a multi-line assertion is reported at its first line).
+import assert from 'node:assert/strict';
+assert.ok(Date.now() - t0 < 1000); // finding
+assert.ok(performance.now() - start < 50, 'fast'); // finding
+const ms = Date.now() - t0; assert.ok(ms < 2000); // finding
+assert.ok(heldMs >= 300); // finding
+assert.ok( // finding
+  Date.now() - t1 < 900,
+);
+await sleep(500); // finding
+await new Promise((r) => setTimeout(r, 1500)); // finding
+await setTimeout(2_000); // finding
+t.assert.ok(took_ms > 40); // finding
+assert.ok(x, `took ${Date.now() - t0} ms`);
+assert.equal(make({ atMs: Date.now() }).ok, true);
+assert.ok(token.expiresAt > Date.now() - 1);
+assert.ok(LOCK_MAX_HOLD_MS > 3);
+assert.ok(loopMs >= 1500);
+assert.ok(elapsed >= 0);
+assert.match(s, /it's Date.now() - t0 < 5/);
+await sleep(499);
+await sleep(waitMs);
+await Promise.race([exit, sleep(8000).then(() => child.kill())]);
+// await sleep(5000);
+const child = 'setTimeout(r, 9000); await sleep(9000)';
+const half = total / 2 / 3; assert.ok(ms);
