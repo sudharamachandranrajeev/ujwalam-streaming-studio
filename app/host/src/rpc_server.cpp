@@ -3,11 +3,41 @@
 #include "rpc_server.h"
 #include "log.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
 #include <objbase.h>
+#else
+// Linux (D529): POSIX sockets under the Winsock names this file uses; OpenSSL for SHA-256, getrandom for tokens.
+#include "compat_win32.h"
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <openssl/evp.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+typedef int SOCKET;
+typedef pollfd WSAPOLLFD;
+typedef unsigned long u_long;
+#define INVALID_SOCKET (-1)
+#define SD_SEND SHUT_WR
+#define WSAEWOULDBLOCK EWOULDBLOCK
+#define closesocket close
+#define WSAPoll poll
+static inline int WSAGetLastError()
+{
+	return errno;
+}
+static inline int ioctlsocket(SOCKET s, long cmd, u_long *v)
+{
+	int on = (int)*v;
+	return ioctl(s, (unsigned long)cmd, &on);
+}
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -106,8 +136,13 @@ const char *role_name(Role r)
 
 bool sha256(const std::string &data, uint8_t out[32])
 {
+#ifndef _WIN32
+	unsigned int n = 0;
+	return EVP_Digest(data.data(), data.size(), out, &n, EVP_sha256(), nullptr) == 1 && n == 32;
+#else
 	NTSTATUS st = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, (PUCHAR)data.data(), (ULONG)data.size(), out, 32);
 	return BCRYPT_SUCCESS(st);
+#endif
 }
 
 bool digest_equal(const uint8_t *a, const uint8_t *b)
@@ -121,8 +156,13 @@ bool digest_equal(const uint8_t *a, const uint8_t *b)
 std::string new_token()
 {
 	uint8_t b[32];
+#ifdef _WIN32
 	if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, b, sizeof(b), BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
 		return "";
+#else
+	if (getrandom(b, sizeof(b), 0) != (ssize_t)sizeof(b))
+		return "";
+#endif
 	static const char *hex = "0123456789abcdef";
 	std::string s;
 	for (uint8_t x : b) {
@@ -183,18 +223,25 @@ Server::~Server()
 
 bool Server::start(uint16_t port, std::string &err)
 {
+#ifdef _WIN32
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
 		err = "WSAStartup failed";
 		return false;
 	}
 	SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#else
+	SOCKET ls = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP); // no child process inherits the API socket
+#endif
 	if (ls == INVALID_SOCKET) {
 		err = "socket failed";
 		return false;
 	}
+#ifdef _WIN32
 	BOOL excl = TRUE; // no other process may bind the same address/port while we hold it
 	setsockopt(ls, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&excl, sizeof(excl));
+#endif
+	// Linux: without SO_REUSEADDR/SO_REUSEPORT no other socket can bind the port while we hold it.
 	sockaddr_in a = {};
 	a.sin_family = AF_INET;
 	a.sin_port = htons(port);
@@ -205,7 +252,11 @@ bool Server::start(uint16_t port, std::string &err)
 		return false;
 	}
 	sockaddr_in got = {};
+#ifdef _WIN32
 	int gl = sizeof(got);
+#else
+	socklen_t gl = sizeof(got);
+#endif
 	getsockname(ls, (sockaddr *)&got, &gl);
 	char ip[32] = {};
 	inet_ntop(AF_INET, &got.sin_addr, ip, sizeof(ip));
@@ -250,7 +301,9 @@ void Server::stop()
 		closesocket((SOCKET)listen_sock_);
 		listen_sock_ = ~(uintptr_t)0;
 	}
+#ifdef _WIN32
 	WSACleanup();
+#endif
 }
 
 json::Value Server::stats() const
@@ -281,8 +334,13 @@ void Server::respond(uintptr_t sock, int status, const std::string &body, const 
 	SOCKET s = (SOCKET)sock;
 	u_long nb = 0; // blocking with a send timeout
 	ioctlsocket(s, FIONBIO, &nb);
+#ifdef _WIN32
 	DWORD to = (DWORD)L_.send_timeout_ms;
 	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&to, sizeof(to));
+#else
+	timeval to = {(time_t)(L_.send_timeout_ms / 1000), (suseconds_t)((L_.send_timeout_ms % 1000) * 1000)};
+	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &to, sizeof(to));
+#endif
 	size_t off = 0;
 	while (off < h.size()) {
 		int n = send(s, h.data() + off, (int)std::min<size_t>(h.size() - off, 1 << 20), 0);
@@ -516,7 +574,11 @@ void Server::io_loop()
 		int64_t t = now_ms();
 		if (r > 0 && (fds[0].revents & POLLRDNORM)) {
 			while (true) {
+#ifdef _WIN32
 				SOCKET s = accept((SOCKET)listen_sock_, nullptr, nullptr);
+#else
+				SOCKET s = accept4((SOCKET)listen_sock_, nullptr, nullptr, SOCK_CLOEXEC);
+#endif
 				if (s == INVALID_SOCKET)
 					break;
 				requests_++;

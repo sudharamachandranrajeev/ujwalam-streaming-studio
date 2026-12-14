@@ -2,12 +2,18 @@
 // ujwalam-host: list-only device enumeration. See devices.h for what is (and is never) called.
 #include "devices.h"
 
-#include <windows.h>
+#include "compat_win32.h"
+#include "platform_ids.h"
 
+#ifdef _WIN32
 #include <dshow.h>
 #include <mmdeviceapi.h>
 #include <propkeydef.h> // DEFINE_PROPERTYKEY (not pulled in under WIN32_LEAN_AND_MEAN)
 #include <functiondiscoverykeys_devpkey.h>
+#else
+#include <dirent.h>
+#include <fstream>
+#endif
 
 #include <obs.h>
 
@@ -43,6 +49,7 @@ std::string obs_encode(const std::string &in)
 	return b;
 }
 
+#ifdef _WIN32
 std::string hr_text(const char *what, HRESULT hr)
 {
 	char buf[64];
@@ -148,6 +155,61 @@ void wasapi_flow(EDataFlow flow, const char *kind, List &out)
 		out.entries.push_back(std::move(e));
 	}
 }
+#else
+// Linux (D529). The items of a libobs list property (value, label) of a source type; false when the type is not
+// loaded (the host started without --allow-devices). Listing only: obs_get_source_properties creates no source.
+bool obs_list(const char *type, const char *prop, const char *kind, List &out)
+{
+	obs_properties_t *props = obs_get_source_properties(type);
+	if (!props)
+		return false;
+	obs_property_t *p = obs_properties_get(props, prop);
+	const size_t n = p ? obs_property_list_item_count(p) : 0;
+	for (size_t i = 0; i < n; i++) {
+		const char *label = obs_property_list_item_name(p, i);
+		const char *value = obs_property_list_item_string(p, i);
+		if (!value || !*value || !strcmp(value, "default"))
+			continue; // "default" follows the desktop's choice: a device layer needs a named device
+		Entry e;
+		e.kind = kind;
+		e.name = label ? label : value;
+		e.path = value;
+		e.obs_id = value;
+		out.entries.push_back(std::move(e));
+	}
+	obs_properties_destroy(props);
+	return true;
+}
+
+// Video capture nodes from sysfs, for a host started without --allow-devices (linux-v4l2 not loaded): the same
+// /dev/videoN values linux-v4l2 lists. index 0 = the capture node of a device (others are metadata nodes).
+void sysfs_video(List &out)
+{
+	DIR *d = opendir("/sys/class/video4linux");
+	if (!d)
+		return;
+	std::vector<std::string> names;
+	while (dirent *de = readdir(d))
+		if (strncmp(de->d_name, "video", 5) == 0)
+			names.push_back(de->d_name);
+	closedir(d);
+	std::sort(names.begin(), names.end());
+	for (auto &n : names) {
+		const std::string base = "/sys/class/video4linux/" + n;
+		std::string index, name;
+		std::ifstream(base + "/index") >> index;
+		std::getline(std::ifstream(base + "/name"), name);
+		if (!index.empty() && index != "0")
+			continue;
+		Entry e;
+		e.kind = "video";
+		e.name = name.empty() ? n : name;
+		e.path = "/dev/" + n;
+		e.obs_id = e.path;
+		out.entries.push_back(std::move(e));
+	}
+}
+#endif
 
 std::string lower(const std::string &s)
 {
@@ -180,6 +242,14 @@ bool kind_fits(const std::string &project_kind, const std::string &entry_kind)
 List enumerate()
 {
 	List out;
+#ifndef _WIN32
+	if (!obs_list(platids::kCamera, "device_id", "video", out))
+		sysfs_video(out);
+	if (!obs_list(platids::kMic, "device_id", "audio-input", out) ||
+	    !obs_list(platids::kSpeaker, "device_id", "audio-output", out))
+		out.errors.push_back("sound devices: listed only when devices are switched on (--allow-devices)");
+	return out;
+#else
 	// Own MTA thread: the RPC worker's COM state is never changed.
 	std::thread t([&out] {
 		HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -195,6 +265,7 @@ List enumerate()
 	});
 	t.join();
 	return out;
+#endif
 }
 
 json::Value to_json(const List &l)
@@ -417,7 +488,12 @@ json::Value set_monitoring_output(const std::string &name, const List &l)
 
 bool module_mapped(const wchar_t *dll)
 {
+#ifdef _WIN32
 	return GetModuleHandleW(dll) != nullptr;
+#else
+	(void)dll;
+	return false; // Linux (D529): the Windows device modules never exist here
+#endif
 }
 
 } // namespace devices

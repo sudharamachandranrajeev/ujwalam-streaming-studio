@@ -5,10 +5,15 @@
 #include "log.h"
 #include "rpc_server.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
 #include <psapi.h>
+#else
+#include "compat_win32.h"
+#include "platform_ids.h"
+#endif
 
 #include <util/platform.h>
 
@@ -557,6 +562,22 @@ json::Value app_settings(const std::string &exe)
 	return s;
 }
 
+#ifndef _WIN32
+// Linux (D529): one app's sound has no libobs source on Linux yet (the model refuses such a source with a message).
+json::Value list_apps()
+{
+	json::Value r = json::Value::object();
+	r.set("available", false);
+	r.set("apps", json::Value::array());
+	r.set("note", std::string("One app's sound ") + platids::kLinuxLater + ". Add the desktop sound instead.");
+	return r;
+}
+
+bool app_ambiguous(const std::string &)
+{
+	return false;
+}
+#else
 namespace {
 
 std::string narrow(const std::wstring &w)
@@ -721,6 +742,7 @@ bool app_ambiguous(const std::string &exe)
 	auto it = ctx.paths.find(lower(exe));
 	return it != ctx.paths.end() && it->second.size() > 1;
 }
+#endif
 // ---- AU1 playback ----
 
 namespace {

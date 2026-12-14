@@ -6,9 +6,11 @@
 
 #include <graphics/vec4.h>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <d3d11.h>
 #include <sddl.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +24,7 @@ namespace {
 
 std::atomic<Link *> g_link{nullptr};
 
+#ifdef _WIN32
 int64_t epoch_ms()
 {
 	FILETIME ft;
@@ -67,10 +70,14 @@ LONG load_acquire(volatile LONG *p)
 	return v;
 }
 
+#endif
+
 bool finite_in(float v, float lo, float hi)
 {
 	return std::isfinite(v) && v >= lo && v <= hi;
 }
+
+#ifdef _WIN32
 
 // "D:P(A;;GA;;;<current user SID>)": only this user, no inherited entries (same rule as the discovery file).
 bool owner_only_sa(SECURITY_ATTRIBUTES &sa, PSECURITY_DESCRIPTOR &sd)
@@ -104,6 +111,7 @@ ID3D11Device *d3d_device()
 {
 	return gs_get_device_type() == GS_DEVICE_DIRECT3D_11 ? static_cast<ID3D11Device *>(gs_get_device_obj()) : nullptr;
 }
+#endif
 
 } // namespace
 
@@ -162,6 +170,25 @@ void set(Link *l)
 	g_link.store(l);
 }
 
+#ifndef _WIN32
+// Linux (D529): the face worker is GPU AI, which stays off on Linux for now. The link is never "ok", so main drops it,
+// face::get() stays null and the face effects show their "no face" state; face.status reports on: false.
+Link::Link(unsigned long, const std::array<uint8_t, kKeyBytes> &)
+{
+	hlog::info("face: the face link is not available on Linux yet (face effects show no face)");
+}
+Link::~Link() = default;
+void Link::use(obs_source_t *, uint32_t, float) {}
+gs_texture_t *Link::mask(obs_source_t *, float &weight) const
+{
+	weight = 0;
+	return nullptr;
+}
+bool Link::face(obs_source_t *, Face &) const
+{
+	return false;
+}
+#else
 Link::Link(unsigned long pid, const std::array<uint8_t, kKeyBytes> &key)
 {
 	name_ = "Local\\ujwalam-face-" + std::to_string(pid);
@@ -546,6 +573,7 @@ void Link::read_result()
 	last_infer_ms_ = r.infer;
 	last_latency_ms_ = latency;
 }
+#endif
 
 void Link::set_rate(double fps)
 {

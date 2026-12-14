@@ -6,6 +6,9 @@
 #   OBS_SOURCE_DIR   checkout of obs-studio at the pinned tag (headers only are used)
 #   OBS_RUNTIME_DIR  copy of the matching OBS runtime (bin/64bit/obs.dll is read to make an import lib)
 # Nothing here hardcodes a user path; both are cache variables passed with -D.
+#
+# Linux (D529, docs/plan/2026-12-13-linux-arch-port.md): builds against the system libobs (Arch package obs-studio:
+# /usr/include/obs, libobs.so, its CMake config). No OBS_* variables are needed there.
 
 cmake_minimum_required(VERSION 3.24)
 project(ujwalam_host LANGUAGES C CXX)
@@ -13,9 +16,10 @@ project(ujwalam_host LANGUAGES C CXX)
 set(OBS_SOURCE_DIR "" CACHE PATH "obs-studio source checkout at the pinned tag")
 set(OBS_RUNTIME_DIR "" CACHE PATH "OBS runtime copy (contains bin/64bit/obs.dll)")
 
-if(NOT MSVC)
-  message(FATAL_ERROR "ujwalam-host is Windows/MSVC only for now")
+if(NOT MSVC AND NOT (UNIX AND NOT APPLE))
+  message(FATAL_ERROR "ujwalam-host builds with MSVC on Windows or with GCC/Clang on Linux")
 endif()
+if(MSVC)
 foreach(var OBS_SOURCE_DIR OBS_RUNTIME_DIR)
   if(NOT ${var} OR NOT EXISTS "${${var}}")
     message(FATAL_ERROR "Set -D${var}=<path> (got '${${var}}')")
@@ -59,6 +63,17 @@ message(STATUS "obs.lib generated from ${_count} exports of ${OBS_DLL}")
 add_library(obs_import INTERFACE)
 target_include_directories(obs_import INTERFACE "${CMAKE_BINARY_DIR}/generated" "${OBS_SOURCE_DIR}/libobs")
 target_link_libraries(obs_import INTERFACE "${CMAKE_BINARY_DIR}/obs.lib")
+else()
+  find_package(libobs REQUIRED)
+  find_package(PkgConfig REQUIRED)
+  find_package(X11 REQUIRED)
+  find_package(OpenSSL REQUIRED)
+  find_package(Threads REQUIRED)
+  pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
+  add_library(obs_import INTERFACE)
+  target_link_libraries(obs_import INTERFACE OBS::libobs)
+  message(STATUS "libobs ${libobs_VERSION} from the system (Linux)")
+endif()
 
 # --- effect shaders (data/effects/*.effect) embedded as string constants: no runtime file lookup, nothing to stage ---
 # Editing a .effect file re-runs this configure step (CMAKE_CONFIGURE_DEPENDS). The header is rewritten only when its
@@ -80,7 +95,7 @@ foreach(_fx IN LISTS UJW_EFFECTS)
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/ujw_effects.h" CONTENT "${_fx_h}" @ONLY)
 
-add_executable(ujwalam-host
+set(UJW_HOST_COMMON
   src/effects.cpp
   src/face.cpp
   src/frames.cpp
@@ -89,7 +104,6 @@ add_executable(ujwalam-host
   src/json.cpp
   src/rpc_server.cpp
   src/log.cpp
-  src/discovery.cpp
   src/obs_runtime.cpp
   src/studio.cpp
   src/studio_campop.cpp
@@ -102,7 +116,6 @@ add_executable(ujwalam-host
   src/preview.cpp
   src/preview_edit.cpp
   src/outputs.cpp
-  src/stream_keys.cpp
   src/stats.cpp
   src/overlay.cpp
   src/replay.cpp
@@ -110,12 +123,30 @@ add_executable(ujwalam-host
   src/hotkeys.cpp
   src/panic.cpp
   src/moments.cpp
-  src/crash.cpp
   src/voice_filter.cpp
   src/audio_health.cpp
   src/audio_tools.cpp
   src/scene_music.cpp
-  src/gfx_watch.cpp
+  src/gfx_watch.cpp)
+
+if(NOT MSVC)
+  # Linux: the platform files replace discovery.cpp, stream_keys.cpp and crash.cpp; the rest is shared (compat_win32.h).
+  add_executable(ujwalam-host ${UJW_HOST_COMMON} src/discovery_linux.cpp src/stream_keys_linux.cpp src/crash_linux.cpp)
+  set_target_properties(ujwalam-host PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+  target_include_directories(ujwalam-host PRIVATE "${CMAKE_BINARY_DIR}/generated")
+  target_compile_options(ujwalam-host PRIVATE -Wall -Wno-unused-function -Wno-sign-compare -Wno-missing-field-initializers
+    -Wno-unused-parameter -fexceptions)
+  target_link_libraries(ujwalam-host PRIVATE obs_import X11::X11 PkgConfig::LIBSECRET OpenSSL::Crypto Threads::Threads
+    ${CMAKE_DL_LIBS})
+  # Exported names in the crash report's stack (dladdr) and in the libobs log.
+  target_link_options(ujwalam-host PRIVATE -rdynamic)
+  return()
+endif()
+
+add_executable(ujwalam-host ${UJW_HOST_COMMON}
+  src/discovery.cpp
+  src/stream_keys.cpp
+  src/crash.cpp
   src/ujwalam-host.rc
   src/ujwalam-host.manifest)
 set_target_properties(ujwalam-host PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)

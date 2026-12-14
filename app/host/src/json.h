@@ -29,8 +29,14 @@ public:
 	Value(unsigned i) : t_(Type::Int), i_(i) {}
 	Value(int64_t i) : t_(Type::Int), i_(i) {}
 	Value(uint64_t i) : t_(Type::Int), i_((int64_t)i) {}
+#ifdef _WIN32
 	Value(long i) : t_(Type::Int), i_(i) {}
 	Value(unsigned long i) : t_(Type::Int), i_((int64_t)i) {}
+#else
+	// LP64 (Linux): int64_t is long, so the other 64-bit integer type is long long.
+	Value(long long i) : t_(Type::Int), i_((int64_t)i) {}
+	Value(unsigned long long i) : t_(Type::Int), i_((int64_t)i) {}
+#endif
 	Value(double d) : t_(Type::Double), d_(d) {}
 	Value(const char *s) : t_(Type::String), s_(s ? s : "") {}
 	Value(std::string s) : t_(Type::String), s_(std::move(s)) {}

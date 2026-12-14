@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ujwalam-host: project v1 -> build plan. See model.h.
 #include "model.h"
+#include "platform_ids.h"
 #include "checks.h"
 #include "audio_tools.h"
 #include "scene_music.h"
@@ -745,7 +746,7 @@ Plan build(const json::Value &doc, const Options &o)
 		} else if (ref.type == "text") {
 			chk::only_keys(s, {"text", "font", "size", "color"}, what + ".source");
 			chk::require(s, {"text"}, what + ".source");
-			src.obs_type = "text_gdiplus_v3";
+			src.obs_type = platids::kText;
 			st.set("text", chk::get_str(s, "text", "", 2000, what));
 			json::Value font = json::Value::object();
 			font.set("face", chk::get_str(s, "font", "Arial", 120, what));
@@ -754,6 +755,11 @@ Plan build(const json::Value &doc, const Options &o)
 			uint32_t abgr = color_abgr(chk::get_str(s, "color", "#FFFFFF", 16, what), what);
 			st.set("color", (int64_t)(abgr & 0xFFFFFF));
 			st.set("opacity", (int64_t)std::lround(((abgr >> 24) & 0xFF) * 100.0 / 255.0));
+			if (platids::kLinux) {
+				// text-freetype2 (Linux, D529): one ABGR colour with alpha in color1 and color2 (no gradient).
+				st.set("color1", (int64_t)abgr);
+				st.set("color2", (int64_t)abgr);
+			}
 		} else if (ref.type == "browser") {
 			chk::only_keys(s, {"overlay", "query", "url", "width", "height", "fps"}, what + ".source");
 			chk::require(s, {"width", "height"}, what + ".source");
@@ -815,20 +821,20 @@ Plan build(const json::Value &doc, const Options &o)
 			std::string kind = d->second->find("kind")->as_string();
 			if (kind != "capture-card" && kind != "camera")
 				throw Error(rpc::INVALID_PARAMS, what + ": capture layers need a capture-card or camera device");
-			src.obs_type = o.test_capture ? "ujw_test_capture" : "dshow_input";
+			src.obs_type = o.test_capture ? "ujw_test_capture" : platids::kCamera;
 			src.device = did;
 			if (o.devices) {
 				devices::Match m = devices::resolve(*d->second, *o.devices);
 				if (m.entry) {
 					src.matched_by = m.matched_by;
-					st.set("video_device_id", m.entry->obs_id);
+					st.set(platids::kCameraDeviceKey, m.entry->obs_id);
 				} else if (m.problem == "unknown device kind") {
 					u = {"unavailable", "device " + did + ": " + m.problem};
 				} else {
 					// D329: built waiting (no device id: dshow_input opens nothing); the device watcher binds it.
 					src.waiting = true;
 					src.wait_problem = m.problem;
-					st.set("video_device_id", "");
+					st.set(platids::kCameraDeviceKey, "");
 				}
 			} else {
 				u = {"unavailable", "device " + did + ": devices were not listed"};
@@ -873,7 +879,7 @@ Plan build(const json::Value &doc, const Options &o)
 				std::string disp = chk::get_str(s, "display", "", 512, what);
 				if (!screencap::valid_display_id(disp)) // <= 127 ASCII bytes: OBS strcpy_s into char[128] (screen_capture.h)
 					throw Error(rpc::INVALID_PARAMS, what + ": source.display must be a display id from capture.listTargets (1 to 127 ASCII characters)");
-				src.obs_type = "monitor_capture";
+				src.obs_type = platids::kScreen;
 				st.set("monitor_id", disp);
 				st.set("capture_cursor", chk::get_bool(s, "cursor", true, what));
 				st.set("method", 0); // automatic (DXGI duplication or Windows Graphics Capture)
@@ -888,7 +894,7 @@ Plan build(const json::Value &doc, const Options &o)
 				int prio = screencap::window_priority(chk::get_str(s, "match", "title", 8, what));
 				if (prio < 0)
 					throw Error(rpc::INVALID_PARAMS, what + ": source.match must be title, class or exe");
-				src.obs_type = "window_capture";
+				src.obs_type = platids::kWindow;
 				st.set("window", win);
 				st.set("priority", (int64_t)prio);
 				st.set("cursor", chk::get_bool(s, "cursor", true, what));
@@ -898,6 +904,8 @@ Plan build(const json::Value &doc, const Options &o)
 				st.set("capture_audio", false);
 				st.set("force_sdr", false);
 			}
+			if (platids::kLinux)
+				st.set("ShowCursor", chk::get_bool(s, "cursor", true, what)); // linux-pipewire (the portal picks what)
 			if (!o.allow_screen)
 				u = {"forbidden", "screen and window capture are switched off (host started without --allow-screen-capture)"};
 			else if (!o.screen_types)
@@ -1068,6 +1076,9 @@ Plan build(const json::Value &doc, const Options &o)
 				x.settings = audio_tools::app_settings(x.app);
 				if (!o.allow_devices && !o.test_capture)
 					u = {"forbidden", "app sound is off (host started without --allow-devices)"};
+				else if (platids::kLinux && !o.test_capture)
+					u = {"unavailable", "One app's sound " + std::string(platids::kLinuxLater) +
+								    ". Add the desktop sound (an audio output) instead."};
 				else if (!o.test_capture && audio_tools::app_ambiguous(x.app))
 					u = {"unavailable", "Two different programs named " + x.app +
 								    " are running, so Ujwalam cannot tell which one to capture. Close one, then press Try again."};
@@ -1119,7 +1130,7 @@ Plan build(const json::Value &doc, const Options &o)
 				// Fake devices (devices.testSet, --test-hooks): the host's test audio type, which opens nothing, as
 				// capture layers use ujw_test_capture. It keeps the resolved device_id in its settings.
 				x.obs_type = o.test_capture ? "ujw_test_audio"
-					   : kind == "microphone" ? "wasapi_input_capture" : "wasapi_output_capture";
+					   : kind == "microphone" ? platids::kMic : platids::kSpeaker;
 				json::Value st = json::Value::object();
 				if (o.devices) {
 					devices::Match m = devices::resolve(*d->second, *o.devices);

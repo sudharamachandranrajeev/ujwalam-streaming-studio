@@ -54,6 +54,11 @@ private:
 	std::vector<std::string> removed_;
 	std::atomic<uint64_t> notifications_{0}, passes_{0};
 	std::thread th_;
+#ifndef _WIN32
+	// Linux (D529): inotify on /dev for video nodes coming and going; the pipe wakes the reader at stop().
+	int inotify_fd_ = -1, wake_[2] = {-1, -1};
+	std::thread ino_th_;
+#endif
 };
 
 // --test-hooks only: registers source type "ujw_test_capture", an async video source standing in for dshow_input. It

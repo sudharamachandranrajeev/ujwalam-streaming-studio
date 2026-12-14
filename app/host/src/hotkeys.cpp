@@ -3,7 +3,16 @@
 #include "hotkeys.h"
 #include "log.h"
 
-#include <windows.h>
+#include "compat_win32.h"
+
+#ifndef _WIN32
+// Linux (D529): the Win32 modifier and key values parse_combo reports (only compared, never sent to a system call).
+#define MOD_ALT 0x0001u
+#define MOD_CONTROL 0x0002u
+#define MOD_SHIFT 0x0004u
+#define MOD_WIN 0x0008u
+#define VK_F1 0x70u
+#endif
 
 #include <cctype>
 #include <sstream>
@@ -91,6 +100,18 @@ void Hotkeys::start(const std::vector<std::pair<std::string, std::string>> &bind
 		b_ = init;
 		return;
 	}
+#ifndef _WIN32
+	// Linux (D529): no system-wide key grab on Wayland without the desktop portal's GlobalShortcuts (deferred). The
+	// studio's own keys (in the studio window) and the control page still run these actions (trigger()).
+	{
+		std::lock_guard<std::mutex> l(m_);
+		for (auto &x : init)
+			x.error = x.combo.empty() ? "off" : "global hotkeys are not available on Linux yet: use the studio window's keys";
+		b_ = init;
+		started_ = true;
+	}
+	return;
+#endif
 	HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	t_ = std::thread([this, &init, ready] { run(&init, ready); });
 	WaitForSingleObject(ready, 10000);
@@ -101,6 +122,10 @@ void Hotkeys::start(const std::vector<std::pair<std::string, std::string>> &bind
 
 void Hotkeys::run(std::vector<Binding> *init, void *ready_event)
 {
+#ifndef _WIN32
+	(void)init;
+	(void)ready_event;
+#else
 	MSG msg;
 	PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE); // create this thread's message queue
 	std::vector<Binding> b = *init;
@@ -141,6 +166,7 @@ void Hotkeys::run(std::vector<Binding> *init, void *ready_event)
 			UnregisterHotKey(nullptr, (int)(i + 1));
 			b_[i].registered = false;
 		}
+#endif
 }
 
 void Hotkeys::dispatch(size_t index, const char *via)
@@ -187,8 +213,10 @@ void Hotkeys::stop()
 		tid = tid_;
 	}
 	if (t_.joinable()) {
+#ifdef _WIN32
 		if (tid)
 			PostThreadMessageW(tid, WM_QUIT, 0, 0);
+#endif
 		t_.join();
 	}
 	std::lock_guard<std::mutex> l(m_);

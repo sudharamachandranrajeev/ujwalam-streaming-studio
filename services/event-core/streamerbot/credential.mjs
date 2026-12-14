@@ -89,14 +89,66 @@ export function credentialChildEnv(op, target, base = process.env) {
   return env;
 }
 
+// Linux (D529): the user's Secret Service keyring (GNOME Keyring / KWallet) through libsecret's secret-tool, by its
+// absolute path. Items carry the attributes app=ujwalam and target=<name>; the host reads the same pair
+// (app/host/src/stream_keys_linux.cpp). The secret goes to secret-tool on stdin (store) and comes back on stdout
+// (lookup); it is never on a command line. Results use the Windows codes above: 0 ok, 1168 not found, 2 other error.
+export const SECRET_TOOL = '/usr/bin/secret-tool';
+export const LINUX_CHILD_ENV_KEYS = Object.freeze(['HOME', 'PATH', 'LANG', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS']);
+/** secret-tool argv for one op (pure; tested). */
+export function secretToolArgs(op, target) {
+  const attrs = ['app', 'ujwalam', 'target', target];
+  if (op === 'get') return ['lookup', ...attrs];
+  if (op === 'set') return ['store', `--label=Ujwalam credential (${target})`, ...attrs];
+  if (op === 'del') return ['clear', ...attrs];
+  throw new Error('credential-bad-op');
+}
+function runSecretTool(op, target, stdin, { spawnFn = spawn } = {}) {
+  return new Promise((resolve, reject) => {
+    const env = {};
+    for (const k of LINUX_CHILD_ENV_KEYS) if (typeof process.env[k] === 'string' && process.env[k]) env[k] = process.env[k];
+    let child;
+    try { child = spawnFn(SECRET_TOOL, secretToolArgs(op, target), { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false }); } catch (e) { reject(new Error(`credential-spawn-failed: ${e?.code ?? 'error'}`)); return; }
+    const out = [];
+    let errBytes = 0;
+    let settled = false;
+    let timedOut = false;
+    const finish = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); fn(v); };
+    const timer = setTimeout(() => { timedOut = true; try { child.kill(); } catch { /* exiting */ } }, TIMEOUT_MS);
+    child.stdout.on('data', (d) => out.push(d));
+    child.stderr.on('data', (d) => { errBytes += d.length; }); // counted, never kept
+    child.on('error', (e) => finish(reject, new Error(`credential-spawn-failed: ${e?.code === 'ENOENT' ? 'no-secret-tool (install libsecret)' : e?.code ?? 'error'}`)));
+    child.on('close', (code) => {
+      if (timedOut) { finish(reject, new Error('credential-spawn-failed: ETIMEDOUT')); return; }
+      const secret = Buffer.concat(out);
+      if (op === 'get') {
+        if (code === 0 && secret.length > 0) { finish(resolve, { code: 0, out: secret.toString('base64') }); return; }
+        // lookup exits 1 with nothing on stderr when no item matches; a keyring error prints a reason there
+        finish(resolve, { code: code === 1 && errBytes === 0 ? 1168 : 2, out: '' });
+        return;
+      }
+      finish(resolve, { code: code === 0 ? 0 : 2, out: '' });
+    });
+    child.stdin.on('error', () => { /* exited before reading stdin; the exit code reports the result */ });
+    child.stdin.end(stdin == null ? '' : Buffer.from(stdin, 'utf8'));
+  });
+}
+async function runLinux(op, target, stdin) {
+  if (op !== 'del') return runSecretTool(op, target, stdin);
+  const had = await runSecretTool('get', target); // clear does not say whether anything matched
+  if (had.code !== 0) return had;
+  return runSecretTool('del', target);
+}
+
 // Asynchronous (P3 E7 follow-up, user decision 2026-10-28): the PowerShell child runs through child_process.spawn and
 // the event loop is never blocked while it starts (300+ ms) and reads. No shell: the executable and its three fixed
 // arguments go straight to CreateProcess. The secret is written to the child's stdin and read from its stdout only;
 // stderr is drained and dropped; error messages carry codes, never output.
 function run(op, target, stdin) {
   return new Promise((resolve, reject) => {
-    if (process.platform !== 'win32') { reject(new Error('credential-unsupported-platform')); return; }
     if (!TARGET_RE.test(target)) { reject(new Error('credential-bad-target: name must start with "Ujwalam"')); return; }
+    if (process.platform === 'linux') { runLinux(op, target, stdin).then(resolve, reject); return; }
+    if (process.platform !== 'win32') { reject(new Error('credential-unsupported-platform')); return; }
     let exe;
     try { exe = systemTool('WindowsPowerShell', 'v1.0', 'powershell.exe'); } catch { reject(new Error('credential-spawn-failed: no-system-powershell')); return; }
     let child;

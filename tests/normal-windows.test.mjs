@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { windowsSource } from './helpers/win-source.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = (p) => readFileSync(path.join(ROOT, p), 'utf8');
@@ -20,7 +21,7 @@ function body(text, signature) {
 }
 
 test('host preview: no one-display refusal and no second-display pick (D316)', () => {
-  const p = src('app/host/src/preview.cpp');
+  const p = windowsSource(src('app/host/src/preview.cpp')); // the Windows build's code (D529: Linux branches dropped)
   assert.doesNotMatch(p, /"one display"\s*;|"no preview: "/);
   assert.doesNotMatch(p, /pick_display|internal_devices|"second display"|"laptop display"/);
   assert.doesNotMatch(p, /previews open only on a second display/);
@@ -29,7 +30,7 @@ test('host preview: no one-display refusal and no second-display pick (D316)', (
 });
 
 test('host preview: a stand-alone window is a normal window (no NOACTIVATE / TOOLWINDOW / SHOWNOACTIVATE)', () => {
-  const p = src('app/host/src/preview.cpp');
+  const p = windowsSource(src('app/host/src/preview.cpp')); // the Windows build's code (D529: Linux branches dropped)
   const open = body(p, 'json::Value Previews::open(const OpenArgs &a)');
   assert.doesNotMatch(open, /WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|SW_SHOWNOACTIVATE/);
   assert.match(open, /WS_OVERLAPPEDWINDOW/);
@@ -39,7 +40,7 @@ test('host preview: a stand-alone window is a normal window (no NOACTIVATE / TOO
 });
 
 test('host preview: headless still refuses every preview; embedded previews stay child windows', () => {
-  const p = src('app/host/src/preview.cpp');
+  const p = windowsSource(src('app/host/src/preview.cpp')); // the Windows build's code (D529: Linux branches dropped)
   const open = body(p, 'json::Value Previews::open(const OpenArgs &a)');
   // Headless refuses every preview window of its own; only an embedded preview into a hidden parent is allowed
   // (LU4, D346), and open_embedded refuses a visible parent while headless.
