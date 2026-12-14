@@ -76,7 +76,7 @@
   "tests/stall-tracer-service.test.mjs": 1,
   "tests/stall-tracer.test.mjs": 1,
   "tests/stream-recovery.test.mjs": 9,
-  "tests/studio-early-start.test.mjs": 5,
+  "tests/studio-early-start.test.mjs": 4,
   "tests/studio-qml-themes.test.mjs": 1,
   "tests/studio-ui-alpha.test.mjs": 1,
   "tests/studio-ui-posting-youtube.test.mjs": 1,

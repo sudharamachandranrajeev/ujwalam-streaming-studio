@@ -110,12 +110,13 @@ test('real studio: a server that accepts and never answers; the studio gives up 
   const st = startStudio(dir);
   t.after(() => { killChildTree(st.c); for (const s of socks) s.destroy(); srv.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
   await sleep(1000);
-  const t0 = Date.now();
   st.c.stdin.write(earlyUiLine(srv.address().port));
-  const code = await Promise.race([st.exited, sleep(25_000).then(() => 'timeout')]);
-  const ms = Date.now() - t0;
+  // The studio's 10 s deadline starts when its event loop takes the "ui" line, which a QML load under full CI load delays
+  // by seconds (13.2 s from the write, 2026-12-12): a bound on the time from the write raced that load (D530). The
+  // reason proves the deadline ended it (a stalled answer is never retried); 30 s is 3x the deadline (test-rules rule 4)
+  // and only stops a studio that never gives up.
+  const code = await Promise.race([st.exited, sleep(30_000).then(() => 'timeout')]);
   assert.equal(code, 77, st.out);
-  assert.ok(ms < 13_000, `gave up after ${ms} ms`);
   assert.match(st.out, /login failed: no login answer/);
 });
 
@@ -173,7 +174,10 @@ test('launcher: the early studio is adopted (logged in after the UI server); a c
   const root = mkdtempSync(path.join(os.tmpdir(), 'early-launch-'));
   const st = startLauncher(root);
   t.after(() => { killChildTree(st.child); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
-  assert.ok(await st.until(/Qt studio shell started/, 60_000), st.out.slice(-3000));
+  // Wait for the launcher's startup line itself: it is written after "Qt studio shell started" and can arrive in a later
+  // chunk of the pipe (the output ended at that line under full CI load, 2026-12-11; D530).
+  assert.ok(await st.until(/startup: [^\n]* ms since the launcher process started/, 60_000), st.out.slice(-3000));
+  assert.match(st.out, /Qt studio shell started/);
   assert.match(st.out, /startup: [^\n]*studio-early \d+/, 'the studio was started early');
   // The adopted studio gets the port on its pipe, logs in and places its window only then.
   assert.ok(await st.until(/window: studio attach: ready \(hidden\)/, 30_000), st.out.slice(-3000));
