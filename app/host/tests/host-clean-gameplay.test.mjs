@@ -23,7 +23,7 @@
 // The capture card is the host's test source (--test-hooks: devices.testSet + ujw_test_capture, 64 x 36 green frames);
 // no device is listed or opened. Needs the built host, the OBS runtime, NVENC, ffmpeg/ffprobe on PATH and Windows.
 //   node --test app/host/tests/host-clean-gameplay.test.mjs
-import { test, before, after } from 'node:test';
+import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, statfsSync, writeFileSync } from 'node:fs';
@@ -164,6 +164,19 @@ before(async () => {
   await c.call('devices.testSet', { devices: [{ kind: 'video', name: NAME, path: P1 }] });
   await loadIntoHost(c, doc());
   await until(async () => (await c.call('layers.list', { scene: 'main', canvas: 'H' })).layers.find((l) => l.id === 'cap')?.width === 64, 'frames from the test capture card');
+});
+
+// Every test leaves the shared host idle, also when it fails: a test that failed while recording or streaming left the
+// outputs active, and every later test failed on "outputs are active" (CI 2026-12-12, D530). Each test still
+// configures its own plan; this only ends what a failed one left running and clears its test loads.
+afterEach(async () => {
+  if (!h) return;
+  try {
+    try { await c.call('record.stop', {}); } catch { /* not recording */ }
+    try { await c.call('stream.stop', {}); } catch { /* not streaming */ }
+    await c.call('outputs.cleanTestLoad', { skipped: 0, freeGb: -1, busy: 0, diskDelayMs: 0 });
+    await idle();
+  } catch (e) { console.log(`after the test: the host did not return to idle (${e?.message ?? e})`); }
 });
 
 after(async () => {
@@ -570,16 +583,20 @@ test('third review 2: a busy studio at the H start: the clean start is tried aga
 test('the card unplugged at the start: the clean track does not start, H and V do; no capture-card layer = no clean track', { timeout: 120_000 }, async () => {
   await configure();
   await c.call('devices.testSet', { devices: [] });
-  await c.call('record.start', {});
-  await until(async () => (await sink('rec-h'))?.state === 'live', 'H live');
-  const cs = await sink('record-clean');
-  assert.ok(['idle', 'stopped'].includes(cs.state), `never a failed record sink (review H2): ${cs.state}`); assert.match(cs.lastError, /capture card is not connected/);
-  const cl = (await status()).clean;
-  assert.equal(cl.run, 'skipped'); assert.match(cl.runReason, /capture card is not connected/);
-  assert.equal((await sink('rec-v')).state, 'live');
-  await c.call('record.stop', {});
-  await until(async () => (await status()).sinks.every((s) => !['starting', 'live', 'stopping'].includes(s.state)), 'stopped');
-  await c.call('devices.testSet', { devices: [{ kind: 'video', name: NAME, path: P1 }] });
+  try {
+    await c.call('record.start', {});
+    await until(async () => (await sink('rec-h'))?.state === 'live', 'H live');
+    const cs = await sink('record-clean');
+    assert.ok(['idle', 'stopped'].includes(cs.state), `never a failed record sink (review H2): ${cs.state}`); assert.match(cs.lastError, /capture card is not connected/);
+    const cl = (await status()).clean;
+    assert.equal(cl.run, 'skipped'); assert.match(cl.runReason, /capture card is not connected/);
+    assert.equal((await sink('rec-v')).state, 'live');
+    await c.call('record.stop', {});
+    await until(async () => (await status()).sinks.every((s) => !['starting', 'live', 'stopping'].includes(s.state)), 'stopped');
+  } finally {
+    // the card plugged in again also when the check above failed: the tests after this one need it (D530)
+    await c.call('devices.testSet', { devices: [{ kind: 'video', name: NAME, path: P1 }] });
+  }
   // a project with no capture-card layer
   await loadIntoHost(c, doc({ capture: false }));
   await configure();
