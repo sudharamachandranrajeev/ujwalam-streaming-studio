@@ -113,7 +113,7 @@ export function tcpAnswers(port, timeoutMs = HEALTH_MS) {
 function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
 
 /**
- * opts: { dataDir, config?, profilePath?, listProcesses?(exe), spawnImpl?, tcp?(port, ms), gracefulMs? }
+ * opts: { dataDir, config?, profilePath?, listProcesses?(exe), spawnImpl?, tcp?(port, ms), gracefulMs?, taskkill?(pid, force) }
  * config (tests): { streamerbot: { exe, ws?, args? }, ... } replaces the profile. args are extra start arguments (test
  * only; the profile has none). The other opts are test seams.
  */
@@ -124,6 +124,7 @@ export function createBots(opts) {
   const list = opts.listProcesses ?? listProcessesByExe;
   const spawnFn = opts.spawnImpl ?? spawn;
   const tcp = opts.tcp ?? tcpAnswers;
+  const killTool = opts.taskkill ?? taskkill;
 
   function cfg(bot) {
     if (!BOTS.includes(bot)) throw Object.assign(new Error('unknown-bot'), { code: 'UNKNOWN_BOT' });
@@ -206,12 +207,16 @@ export function createBots(opts) {
     if (!rec) return { ok: false, reason: 'not-started-by-ujwalam' };
     const mine = list(c.exe).find((p) => sameProc(rec, p));
     if (!mine) { setRecord(bot, null); return { ok: true, reason: 'already-stopped' }; }
-    taskkill(mine.pid, false); // graceful: asks the window to close
+    killTool(mine.pid, false); // graceful: asks the window to close
     const until = Date.now() + gracefulMs;
     while (Date.now() < until && alive(mine.pid)) await sleep(200);
     let forced = false;
     if (alive(mine.pid) && list(c.exe).some((p) => sameProc(rec, p))) { // identity checked again before the hard kill
-      taskkill(mine.pid, true); forced = true;
+      killTool(mine.pid, true); forced = true;
+      // taskkill is a helper process: on a fully loaded PC it can reach its 15 s limit and be ended before it kills
+      // anything (a stop of 36.7 s that left the bot running, CI 2026-12-12, D530). The bot itself is then ended
+      // directly, its identity checked once more.
+      if (alive(mine.pid) && list(c.exe).some((p) => sameProc(rec, p))) { try { process.kill(mine.pid, 'SIGKILL'); } catch { /* already gone */ } }
       const hard = Date.now() + 5_000;
       while (Date.now() < hard && alive(mine.pid)) await sleep(100);
     }

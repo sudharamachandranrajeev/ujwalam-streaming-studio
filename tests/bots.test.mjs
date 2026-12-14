@@ -168,6 +168,18 @@ describe('start and stop', () => {
     assert.deepEqual(await bots.stop(bot), { ok: false, reason: 'not-started-by-ujwalam' });
   });
 
+  test('stop: a taskkill that ends nothing (its time limit on a loaded PC) still ends the bot, directly (D530)', async () => {
+    const { w, exe, dataDir, bot } = rig();
+    const calls = [];
+    const bots = createBots({ dataDir, gracefulMs: 400, config: { [bot]: { exe, args: IDLE } }, listProcesses: (e) => w.list(e),
+      spawnImpl: (e, a, o) => w.spawnImpl(e, a, o), taskkill: (pid, force) => { calls.push(force); } });
+    const { pid } = await bots.start(bot);
+    assert.deepEqual(await bots.stop(bot), { ok: true, forced: true });
+    assert.deepEqual(calls, [false, true], 'graceful first, then forced');
+    assert.equal(isAlive(pid), false);
+    assert.equal(stateOf(dataDir)[bot], undefined, 'record cleared');
+  });
+
   test('startedByUs survives a restart of the studio (new instance, same data dir)', async () => {
     const { bots, w, exe, dataDir, bot } = rig();
     const { pid } = await bots.start(bot);
