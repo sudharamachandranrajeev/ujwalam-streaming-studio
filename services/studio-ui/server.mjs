@@ -2121,9 +2121,10 @@ export function createStudioServer(opts) {
   }
   // D511: the answer of a stop that runs after the Ending scene has no page waiting for it (the click was answered).
   const quietRes = () => ({ setHeader() {}, writeHead() {}, end() {} });
-  // D458 Character voice (voice-routes.mjs): the mixer's Character voice picker. No flag; works while live.
+  // D458 Character voice (voice-routes.mjs): the mixer's Character button. No flag; works while live. D536: the voice
+  // follows the roleplay, that is a chosen character while the face tracking (flag face-ai) is on.
   let voiceTimer = null;
-  const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log });
+  const voiceRoutes = createVoiceRoutes({ dataDir: opts.dataDir, host, json, projectSync, log, mocapOn: () => !!flags && flags.isOn('face-ai') });
   // MU2 scene music (music-routes.mjs): per-scene mood, level and on/off; the library is <dataDir>/music. No flag.
   const musicRoutes = createMusicRoutes({ host, json, projectSync, dataDir: opts.dataDir, log, libraryDir: opts.musicDir ?? (typeof opts.dataDir === 'string' ? libraryDirOf(opts.dataDir) : null), moodsDir: opts.moodsDir });
   // Devices that arrive after the start (2026-11-18 bug report): Connect a placeholder layer, Try again (device-routes.mjs).

@@ -214,6 +214,7 @@ ApplicationWindow {
         onAudioToolsReady: (info, audio, name) => audioToolsDlg.ask(info, audio, name)
         onSceneMusicReady: (info, scene, mood) => sceneMusicDlg.ask(info, scene, mood)
         onSettingsWanted: (page) => settingsDlg.openAt(page)
+        onHelpWanted: (id) => guide.openHelp(id)
         onYoutubeEventsWanted: ytWin.show("presets")
         onGoLiveWanted: (options) => goLiveDlg.ask(options)
         onJoinWanted: (row) => joinDlg.ask(row)

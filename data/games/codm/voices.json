@@ -1,6 +1,6 @@
 {
   "$comment": "Character voices for CODM (R1 phase 6c, D458): a voice effect on the user's own mic per character, processor only. Each chain runs in the host's native voice filter (app/host/src/voice_dsp.h, stage order fixed there). Own design, not a copy of any game voice actor; values are first guesses to tune by ear in the app. Checked by services/voice/voices.mjs.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "game": "codm",
   "source": "own design 2026-11-29",
   "status": "unverified",
@@ -26,13 +26,12 @@
       "id": "manta-ray",
       "name": "Manta Ray",
       "says": "Through a dive mask: muffled, with a soft ring.",
-      "$note": "2026-12-10 (user report, reel of the 2026-12-10 stream): the breath stage (noise above 2.5 kHz that follows the voice) and the bubble stage (noise blips while speaking) put a 'kish' hiss on every spoken word, on stream, in recordings and in every reel. Both removed; no noise stage in this voice.",
+      "$note": "2026-12-10 (user report, reel of the 2026-12-10 stream): the breath stage (noise above 2.5 kHz that follows the voice) and the bubble stage (noise blips while speaking) put a 'kish' hiss on every spoken word, on stream, in recordings and in every reel. Both removed; no noise stage in this voice. 2026-12-14 (D536, the hiss came back on the 2026-12-13 stream): the -1 semitone pitch shift removed. At so small a shift the shifter's two copies cross only every 357 ms, so every 'sh', 'h' and breath dipped 3.3 dB in a slow 5.6 Hz beat (a 'hss hss'), and a 'k', 't' or 's' could be heard twice, 10 ms apart, the copy as loud as the sound (voice_bench, synthetic sounds); the mask sound is the low-pass, the EQ and the comb, not the pitch. No delay now.",
       "tags": ["mask", "muffled", "underwater"],
       "similar": ["mask", "muffled"],
       "chain": {
         "highpassHz": 120,
         "lowpassHz": 2600,
-        "pitch": { "semitones": -1, "grainMs": 20 },
         "eq": [ { "hz": 450, "db": 5, "q": 1.2 }, { "hz": 1200, "db": -3, "q": 1 } ],
         "comb": { "ms": 7.5, "feedback": 0.35, "mix": 0.2 },
         "compressor": { "thresholdDb": -22, "ratio": 2.5 },
@@ -43,15 +42,15 @@
     {
       "id": "urban-tracker",
       "name": "Urban Tracker",
-      "says": "A gritty radio voice with a squelch when you stop talking.",
-      "tags": ["radio", "gritty", "distortion", "squelch"],
+      "says": "A gritty radio voice, like a walkie-talkie.",
+      "$note": "2026-12-14 (D536, user report of the 2026-12-13 stream: 'kiss kiss hussy hssy'): the squelch stage put a 140 ms burst of noise (a 'hss') after every phrase, 18.5 dB under the voice. Removed; no voice has a noise stage now.",
+      "tags": ["radio", "gritty", "distortion"],
       "similar": ["radio", "walkie"],
       "chain": {
         "highpassHz": 400,
         "lowpassHz": 3200,
         "eq": [ { "hz": 1500, "db": 5, "q": 1 } ],
         "drive": { "amount": 6, "mix": 0.6 },
-        "squelch": { "level": 0.08, "ms": 140 },
         "compressor": { "thresholdDb": -26, "ratio": 4 },
         "gainDb": 4,
         "ceilingDb": -1

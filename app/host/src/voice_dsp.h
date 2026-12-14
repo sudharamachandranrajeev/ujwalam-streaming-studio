@@ -4,12 +4,20 @@
 //
 // A Chain is built from one character's "chain" object (data/games/codm/voices.json; the engine knows no
 // character). Stages run in a fixed order, each off when its amount is 0:
-//   high-pass -> low-pass -> pitch (two-grain delay-line shifter, grain 10-40 ms) -> peak EQ bands ->
+//   high-pass -> low-pass -> pitch (two-grain delay-line shifter, grain 10-40 ms; the band above `sibilantHz` goes
+//   round it, see below) -> peak EQ bands ->
 //   comb (metal ring / resonance) -> ring modulator -> drive (tanh distortion) -> breath (noise that follows the
 //   voice) -> bubble (short rising blips, random, follow the voice) -> squelch (radio noise burst when a phrase ends)
 //   -> compressor -> gain -> limiter (instant attack: the output never passes the ceiling).
 // Latency: only the pitch stage delays the voice; its mean delay is grain/2 (10 ms at the 20 ms default) and its
 // most is one grain. Engine swaps chains with a crossfade (20 ms) so a change never clicks.
+//
+// Sibilant band (D536, user 2026-12-14: "kiss kiss hussy hssy" on stream while a voice was on): a delay-line shifter
+// mixes two copies of the voice half a grain apart. On noise-like sounds ("s", "sh", "k", breath) the two copies do
+// not line up, so the sound turns into a fluttering, combed hiss at the grain rate. The voice is split with a
+// Linkwitz-Riley crossover at `sibilantHz` (default 4500 Hz; 0 = no split): only the low band (the pitch of the voice)
+// goes through the shifter; the high band (where "s" lives, and no pitch is heard) goes round it through a fixed delay
+// of grain/2, the shifter's mean delay, so the two bands stay together.
 #pragma once
 
 #include "json.h"
@@ -36,7 +44,7 @@ struct Band {
 
 struct Params {
 	double highpass_hz = 0, lowpass_hz = 0;
-	double pitch_semitones = 0, grain_ms = 20;
+	double pitch_semitones = 0, grain_ms = 20, sibilant_hz = 4500;
 	std::vector<Band> eq;
 	double comb_ms = 0, comb_feedback = 0, comb_mix = 0;
 	double ring_hz = 0, ring_mix = 0;
@@ -77,14 +85,17 @@ inline bool parse_params(const json::Value &c, Params &p, std::string &err)
 		return v && v->is_object() ? v : nullptr;
 	};
 	static const char *known[] = {"highpassHz", "lowpassHz", "pitch", "eq", "comb", "ring", "drive", "breath",
-				      "bubble", "squelch", "compressor", "gainDb", "ceilingDb"};
+				      "bubble", "squelch", "compressor", "gainDb", "ceilingDb", "sibilantHz"};
 	for (auto &m : c.members())
 		if (std::find_if(std::begin(known), std::end(known), [&](const char *k) { return m.first == k; }) == std::end(known)) {
 			err = "unknown chain key " + m.first;
 			return false;
 		}
 	bool ok = num(c, "highpassHz", p.highpass_hz, 0, 2000) && num(c, "lowpassHz", p.lowpass_hz, 0, 20000) &&
-		  num(c, "gainDb", p.gain_db, -24, 24) && num(c, "ceilingDb", p.ceiling_db, -12, -1);
+		  num(c, "gainDb", p.gain_db, -24, 24) && num(c, "ceilingDb", p.ceiling_db, -12, -1) &&
+		  num(c, "sibilantHz", p.sibilant_hz, 0, 12000);
+	if (p.sibilant_hz > 0 && p.sibilant_hz < 2000)
+		p.sibilant_hz = 2000; // below 2 kHz the voice itself would skip the pitch change
 	if (auto *o = obj("pitch"))
 		ok = ok && num(*o, "semitones", p.pitch_semitones, -12, 12) && num(*o, "grainMs", p.grain_ms, 10, 40);
 	if (auto *o = obj("comb"))
@@ -181,6 +192,13 @@ public:
 		ratio_ = std::pow(2.0, p.pitch_semitones / 12.0);
 		grain_ = std::max(16, (int)(p.grain_ms * sr / 1000));
 		pbuf_.assign(grain_ * 4, 0.f);
+		split_ = ratio_ != 1.0 && p.sibilant_hz > 0 && p.sibilant_hz < sr * 0.45;
+		if (split_) {
+			xlo1_.set(sr, 0, p.sibilant_hz, 0.707), xlo2_.set(sr, 0, p.sibilant_hz, 0.707);
+			xhi1_.set(sr, 1, p.sibilant_hz, 0.707), xhi2_.set(sr, 1, p.sibilant_hz, 0.707);
+			hdelay_ = grain_ / 2;
+			hbuf_.assign(hdelay_ + 1, 0.f);
+		}
 		comb_n_ = (int)(p.comb_ms * sr / 1000);
 		cbuf_.assign(std::max(1, comb_n_ + 1), 0.f);
 		breath_hp_.set(sr, 1, 2500, 0.707);
@@ -213,12 +231,13 @@ public:
 	}
 	void reset()
 	{
-		for (Biquad *b : {&hp_, &hp2_, &lp_, &lp2_, &breath_hp_, &bubble_bp_, &squelch_hp_})
+		for (Biquad *b : {&hp_, &hp2_, &lp_, &lp2_, &breath_hp_, &bubble_bp_, &squelch_hp_, &xlo1_, &xlo2_, &xhi1_, &xhi2_})
 			b->z1 = b->z2 = 0;
 		for (auto &b : eq_)
 			b.z1 = b.z2 = 0;
 		std::fill(pbuf_.begin(), pbuf_.end(), 0.f);
 		std::fill(cbuf_.begin(), cbuf_.end(), 0.f);
+		std::fill(hbuf_.begin(), hbuf_.end(), 0.f);
 		env_ = 0, lim_g_ = 1, bub_left_ = 0, sq_left_ = 0, held_ = 0;
 	}
 
@@ -233,8 +252,16 @@ private:
 		// Envelope of the (filtered) voice, used by breath, bubble, squelch and compressor.
 		float ax = std::fabs(x);
 		env_ = ax > env_ ? (float)(env_att_ * env_ + (1 - env_att_) * ax) : (float)(env_rel_ * env_ + (1 - env_rel_) * ax);
-		if (ratio_ != 1.0)
-			x = pitch(x);
+		if (ratio_ != 1.0) {
+			if (split_) { // low band through the shifter, high band round it (fixed delay = the shifter's mean)
+				float lo = xlo2_.run(xlo1_.run(x)), hi = xhi2_.run(xhi1_.run(x));
+				float hd = hbuf_[hpos_];
+				hbuf_[hpos_] = hi;
+				hpos_ = (hpos_ + 1) % (int)hbuf_.size();
+				x = pitch(lo) + hd;
+			} else
+				x = pitch(x);
+		}
 		for (auto &b : eq_)
 			x = b.run(x);
 		if (comb_n_ > 0 && p.comb_mix > 0) {
@@ -345,7 +372,10 @@ private:
 
 	Params p_;
 	double sr_;
-	Biquad hp_, hp2_, lp_, lp2_, breath_hp_, bubble_bp_, squelch_hp_;
+	Biquad hp_, hp2_, lp_, lp2_, breath_hp_, bubble_bp_, squelch_hp_, xlo1_, xlo2_, xhi1_, xhi2_;
+	bool split_ = false;
+	int hdelay_ = 0, hpos_ = 0;
+	std::vector<float> hbuf_;
 	std::vector<Biquad> eq_;
 	double ratio_ = 1, phase_ = 0;
 	int grain_ = 960, wpos_ = 0;

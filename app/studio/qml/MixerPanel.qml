@@ -36,32 +36,63 @@ UPanel {
         Api.post("ui/api/spoken-chat/mute", { on: on }, (ok, b, err) => { if (!ok) { panel.store.say("Mute speech not done: " + err); loadSpoken() } });
         return true;
     }
-    // D458 Character voice (R1 phase 6c): a voice effect on the mic per game character, made from your own voice on
-    // this PC (processor only). Off, a character, or Auto (from the game screen, a later step; until then Auto keeps
-    // the voice plain). Acts on the click, also while live; the change crossfades so it never clicks.
-    property var voiceChoices: [{ value: "off", text: "Character voice: Off" }]
-    property string voicePick: "off"
+    // D458 Character voice, D536 roleplay (user 2026-12-14: "voice is only required when the streamer is roleplaying a
+    // character"). Two choices in one popup from the "Character" button: who you play, and the voice. The voice
+    // follows the character only while Face AI on the camera (face tracking) is on; or the user overrides it (always
+    // plain / always one voice). While a voice is on, the button turns into an accent chip "Voice: <name>" so it is
+    // never forgotten. Acts on the click, also while live; every change crossfades (20 ms), so it never clicks.
+    property var voiceChars: []           // [{id, name, says}]
+    property var voiceNow: ({})           // ui/api/voice current: character, voice, playing, mocap, active, activeName, why
+    property string voiceMic: ""          // the mic's project sound (its strip's CUE is the private test)
+    property bool voiceToldOnce: false
+    property int voiceReads: 0
+    readonly property bool voiceOn: typeof voiceNow.active === "string" && voiceNow.active !== "off"
+    function nameOf(id) { const c = voiceChars.find(x => x.id === id); return c ? c.name : "" }
     function loadVoice() {
         Api.get("ui/api/voice", (ok, b) => {
             if (!ok || !b || !b.characters) return;
-            voiceChoices = [{ value: "off", text: "Character voice: Off" }]
-                .concat(b.characters.map(c => ({ value: c.id, text: "Character voice: " + c.name })))
-                .concat([{ value: "auto", text: "Character voice: Auto (from the game)" }]);
-            voicePick = b.current && b.current.mode === "auto" ? "auto" : (b.current ? b.current.character : "off");
+            voiceChars = b.characters;
+            voiceNow = b.current || {};
+            voiceMic = typeof b.mic === "string" ? b.mic : "";
+            if (!voiceToldOnce) { // a voice kept from last time is said once at the start
+                voiceToldOnce = true;
+                if (voiceOn) panel.store.say("Character voice is on: " + voiceNow.activeName + ". Click \"Voice: " + voiceNow.activeName + "\" in the Audio mixer to change it.");
+            }
         });
     }
-    function setVoice(id) {
-        voicePick = id;
-        Api.post("ui/api/voice", { character: id }, (ok, b, err) => {
-            if (!ok) { panel.store.say("Character voice not changed: " + err); loadVoice(); return }
-            if (b && b.applied === false && b.reason === "no-mic") panel.store.say("Character voice: add a mic to the mixer first.");
+    function postVoice(body) {
+        Api.post("ui/api/voice", body, (ok, b, err) => {
+            if (!ok) panel.store.say("Character voice not changed: " + err);
+            else if (b && b.applied === false && b.reason === "no-mic") panel.store.say("Character voice: add a mic to the mixer first.");
+            loadVoice();
         });
         return true;
+    }
+    function setCharacter(id) { return postVoice({ character: id }) }
+    function setVoiceMode(v) { return postVoice({ voice: v }) }
+    // One plain sentence for the state (the popup's status line and the button's tooltip).
+    function voiceLine() {
+        const n = voiceNow.activeName || "", who = nameOf(voiceNow.playing);
+        switch (voiceNow.why) {
+        case "roleplay": return "You are playing " + n + ": your mic has the " + n + " voice now.";
+        case "face-ai-off": return "You picked " + who + ", but Face AI on the camera is off, so your voice is plain. Turn Face AI on to play the character, or pick a voice under Voice.";
+        case "waiting-for-game": return "From the game: no character has been read yet, so your voice is plain.";
+        case "manual": return "Voice: always " + n + ". Your mic has this voice even when you play no character.";
+        case "always-plain": return "Voice: always plain. No voice effect, even while you play a character.";
+        default: return "No character: your voice is plain.";
+        }
+    }
+    readonly property var micStrip: { // the mic's mixer strip (for "Hear myself")
+        for (const m of strips) if (voiceMic !== "" && m.audioSource === voiceMic) return m;
+        return null;
     }
     Component.onCompleted: { loadSpoken(); loadVoice() }
     Connections {
         target: panel.store
-        function onFlagsRead() { if (panel.spokenReads++ % 5 === 0) panel.loadSpoken() }
+        function onFlagsRead() {
+            if (panel.spokenReads++ % 5 === 0) panel.loadSpoken();
+            if (panel.voiceReads++ % 3 === 0) panel.loadVoice(); // Face AI switched on or off: the chip follows
+        }
     }
 
     tools: [
@@ -81,16 +112,15 @@ UPanel {
             tip: "Stop reading chat out loud until you click again. Messages that arrive meanwhile are not read later. If a chat message is still being read, this stops whatever Speaker.bot is saying."
             onClicked: panel.muteSpeech(checked)
         },
-        UCombo {
+        UButton {
+            id: voiceBtn
             objectName: "characterVoice"
-            width: 230
             height: 28
-            label: "Character voice"
-            model: panel.voiceChoices
-            currentIndex: Math.max(0, panel.voiceChoices.findIndex(c => c.value === panel.voicePick))
-            ToolTip.visible: hovered
-            ToolTip.text: "Changes how your mic sounds: Templar (deep, armoured), Manta Ray (dive mask), Urban Tracker (gritty radio). Made from your own voice on this PC. Works while live, at once."
-            onChose: (v) => panel.setVoice(v)
+            kind: panel.voiceOn ? "primary" : "normal"
+            text: panel.voiceOn ? "Voice: " + panel.voiceNow.activeName : "Character"
+            tip: (panel.voiceOn ? "A character voice is ON: viewers and the recording hear it. " : "")
+                 + panel.voiceLine() + " Click to pick a character, a voice, or to hear yourself."
+            onClicked: voicePop.open()
         },
         UButton {
             objectName: "addAudio"
@@ -106,7 +136,9 @@ UPanel {
     // mixer-stream:<strip id> and mixer-remove:<strip id> (the strip's own buttons) ----
     function probeAction(a) {
         if (a === "speech-skip") return spokenOn && skipSpeech();
-        if (a.indexOf("voice:") === 0) return setVoice(a.slice(6));
+        if (a.indexOf("voice:") === 0) return setCharacter(a.slice(6));
+        if (a.indexOf("voice-mode:") === 0) return setVoiceMode(a.slice(11));
+        if (a === "voice-open") { voicePop.open(); return true }
         if (a === "speech-mute:on" || a === "speech-mute:off") return spokenOn && muteSpeech(a.endsWith(":on"));
         const strip = (sid) => {
             for (let k = 0; k < list.count; k++) {
@@ -136,6 +168,124 @@ UPanel {
     readonly property real maxDb: 12
     readonly property real zeroAt: -minDb / (maxDb - minDb)
     function level(db) { return typeof db === "number" ? Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb))) : 0 }
+
+    // ---- Character and voice (D536): who you play, the voice, a status line, a private test and the help ----
+    readonly property var characterChoices: [{ value: "off", text: "Character: None" }]
+        .concat(voiceChars.map(c => ({ value: c.id, text: "Character: " + c.name })))
+        .concat(voiceNow.character === "auto" ? [{ value: "auto", text: "Character: From the game" }] : [])
+    readonly property var voiceModeChoices: [{ value: "follow", text: "Voice: follows the character" }, { value: "off", text: "Voice: always plain" }]
+        .concat(voiceChars.map(c => ({ value: c.id, text: "Voice: always " + c.name })))
+    Popup {
+        id: voicePop
+        objectName: "voicePopup"
+        parent: voiceBtn
+        y: voiceBtn.height + 4
+        x: voiceBtn.width - width
+        width: 400
+        padding: Theme.sp.m
+        onOpened: panel.loadVoice()
+        background: Rectangle { color: Theme.c.panel; radius: Theme.radiusMedium; border.width: 1; border.color: Theme.c.border }
+        contentItem: Column {
+            spacing: Theme.sp.s
+            Text {
+                width: parent.width
+                text: "Character and voice"
+                textFormat: Text.PlainText
+                color: Theme.c.text
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.body
+                font.weight: Font.DemiBold
+            }
+            Text {
+                objectName: "voiceHowItWorks"
+                width: parent.width
+                text: "Pick the character you play. While Face AI on the camera is on, your mic gets that character's voice: your own voice, changed on this PC. No character, or Face AI off: your plain voice. Voice lets you override this."
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: Theme.c.muted
+                font.family: Theme.family
+                font.pixelSize: Theme.ty.small
+            }
+            UCombo {
+                objectName: "roleplayCharacter"
+                width: parent.width
+                height: 28
+                label: "Character"
+                model: panel.characterChoices
+                currentIndex: Math.max(0, panel.characterChoices.findIndex(c => c.value === panel.voiceNow.character))
+                onChose: (v) => panel.setCharacter(v)
+            }
+            UCombo {
+                objectName: "voiceMode"
+                width: parent.width
+                height: 28
+                label: "Voice"
+                model: panel.voiceModeChoices
+                currentIndex: Math.max(0, panel.voiceModeChoices.findIndex(c => c.value === panel.voiceNow.voice))
+                onChose: (v) => panel.setVoiceMode(v)
+            }
+            Rectangle {
+                width: parent.width
+                height: statusText.implicitHeight + Theme.sp.s * 2
+                radius: Theme.radiusSmall
+                color: panel.voiceOn ? Theme.c.accent : Theme.c.field
+                Text {
+                    id: statusText
+                    objectName: "voiceStatus"
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Theme.sp.s }
+                    text: panel.voiceLine()
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: panel.voiceOn ? Theme.c.onAccent : Theme.c.text
+                    font.family: Theme.family
+                    font.pixelSize: Theme.ty.small
+                    font.weight: panel.voiceOn ? Font.DemiBold : Font.Normal
+                }
+            }
+            Flow {
+                width: parent.width
+                spacing: Theme.sp.s
+                UButton {
+                    objectName: "voiceOpenFaceAi"
+                    visible: panel.voiceNow.why === "face-ai-off"
+                    height: 28
+                    text: "Open Face AI setting"
+                    tip: "Opens Settings > Editing, where \"Face AI on the camera\" is switched on or off."
+                    onClicked: { voicePop.close(); panel.store.settingsWanted("Editing") }
+                }
+                UToggle {
+                    objectName: "voiceHearMe"
+                    visible: panel.micStrip !== null
+                    height: 28
+                    text: checked ? "Hearing myself (CUE)" : "Hear myself (CUE)"
+                    checked: panel.micStrip !== null && panel.micStrip.cue === true
+                    tip: "Plays your mic in your headphones (the CUE button of the mic strip), so you can try a voice before you go live. Use headphones, not speakers. Click again to stop."
+                    onClicked: panel.store.setCue(panel.micStrip.id, checked)
+                }
+                UButton {
+                    objectName: "voiceHelp"
+                    height: 28
+                    text: "Help"
+                    iconName: "help"
+                    tip: "How character voices work, how to test one, and what to do if it sounds wrong."
+                    onClicked: { voicePop.close(); panel.store.helpWanted("character-voices") }
+                }
+            }
+            Repeater {
+                model: panel.voiceChars
+                delegate: Text {
+                    required property var modelData
+                    width: parent ? parent.width : 0
+                    text: modelData.name + ": " + (modelData.says || "")
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: Theme.c.muted
+                    font.family: Theme.family
+                    font.pixelSize: Theme.ty.small
+                }
+            }
+        }
+    }
 
     ListView {
         id: list

@@ -957,7 +957,21 @@ Dialog {
                     FeatureSwitch {
                         box: dlg; fid: "face-ai"
                         text: "Face AI on the camera"
-                        hint: "Background removal, a camera that follows your face, and face stickers. Runs a face model on the GPU while it is on; off: the camera layer shows the plain camera."
+                        hint: "Background removal, a camera that follows your face, and face stickers. Runs a face model on the GPU while it is on; off: the camera layer shows the plain camera. It also starts and stops the character voice: with a character picked (Audio mixer > Character), your mic has that voice only while this is on."
+                    }
+                }
+                UCard {
+                    // D536: how the character voice follows the roleplay (the controls are in the mixer heading)
+                    title: "CHARACTER VOICE (ROLEPLAY)"
+                    Text {
+                        objectName: "voiceSettingsHow"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: "How it works: in the Audio mixer heading, click Character and pick the character you play. While \"Face AI on the camera\" (above) is on, your mic gets that character's voice; it is your own voice, changed on this PC. Pick \"Character: None\" and your plain voice comes back at once; switch Face AI off and it comes back within 5 seconds. Both work while live. While a voice is on, the mixer shows a coloured \"Voice: <name>\" chip. To try a voice privately, put on headphones and click \"Hear myself (CUE)\" in the same window. More help: press F1 and search \"character voice\"."
+                        color: Theme.c.muted
+                        font.family: Theme.family
+                        font.pixelSize: Theme.ty.small
                     }
                 }
                 UCard {
