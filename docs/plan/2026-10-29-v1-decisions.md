@@ -5545,3 +5545,18 @@ User decisions in chat, 2026-12-08.
   box kinds follow, sub, gift, raid, member, donation (resub to sub, giftsub to gift, membership to member, bits and
   superchat to donation). The death rule numbers are Looks settings until the user confirms them. The Mode title
   button (studio and control page) plays the picked mode's title; no mode detection.
+
+## D530 CI that holds on the user's laptop: rework of tests and test runner (user 2026-12-14)
+
+- **Cause (user 2026-12-14: "failures correspond to the flawed design and approach taken without considering the exact
+  resource requirements the software will be run on"):** 13 full CI runs (2026-12-09..12) failed ~17 different tests,
+  each passing alone. Tests asserted wall-clock time while 12+ heavy processes shared the laptop (6-7 test files plus 6
+  studio files at once, test-py beside the GPU host suite); each failure was patched by widening a margin or retuning
+  concurrency. The uncommitted "retry alone, count as passed" runner change is dropped.
+- **Rules:** `docs/procedures/test-rules.md` (machine budget, file classes light/heavy/host, order-not-time, fake
+  clocks, product bugs under load fixed in the product, no red-to-green retries, lint `wallclock-test` with a
+  shrink-only allow list).
+- **Routing:** test runner, CI and tests of timeouts/processes/concurrency move from Sonnet to Opus; Opus high effort for
+  this rework (user's choice), a fresh Opus reviewer checks each diff against test-rules.md before merge.
+- **Bench:** recalibration approved by the user 2026-12-14.
+- **Done when:** 3 full CI runs in a row pass with no retries, the PC in normal use; evidence file; then the push.
