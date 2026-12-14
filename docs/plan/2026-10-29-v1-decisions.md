@@ -5796,3 +5796,18 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
   run has finished; the program names in `fullscreen-apps.json` are the usual ones, not seen running here; the 15 %
   line has not been measured against a real game or a playing video player (only the studio window, 2.5 %, and the
   desktop compositor, 0.4 %).
+
+## D533 Studio and host memory watch: a rising floor over 30 min, not a 3-minute slope (user 2026-12-14)
+
+- **Asked:** "check the memory leak next" (the BeatDrop log said "Ujwalam process <host> memory keeps rising
+  (3209 MB now): likely a leak" several times).
+- **Found:** no leak. The host read 3037-3291 MB over 10 minutes (30 s samples, up and down), about the same after
+  6 hours running; the studio stayed at 1175 MB with flat handles and threads; the 5 Dec logs show the same 2.7-3.5 GB
+  band. The clip maker's watch used the child check (6 samples of 30 s, 20 MB/min): the host's normal buffering
+  (replay buffer, browser layers) passes that every few minutes, so the note was a false alarm, repeated.
+- **Changed:** the studio and host now count as leaking only when the lowest value of each third of at least 30
+  minutes (window 60 min) keeps rising, at 5 MB/min or more (`memory.app` in `data/clip/speed-stages.json`,
+  `speed_stages.app_floor_rise`). The note says "may be a leak" with the rate and minutes, at most once per 30
+  minutes per process. The clip maker's own children keep the short check (a runaway child must be seen fast).
+- **Open (UNVERIFIED):** a slow leak under 5 MB/min over many hours would not be named; no memory history is kept
+  between runs.

@@ -439,6 +439,32 @@ def looks_like_leak(samples, cfg):
     return dips <= 1 and s is not None and late is not None and min(s, late) >= m["leakMBPerMin"]
 
 
+def app_floor_rise(samples, cfg):
+    """D533: the studio and host leak check. Their memory swings by hundreds of MB on purpose (replay buffer, browser
+    layers), so a few minutes of rise says nothing. [(t_sec, mb)] covering at least app.minSpanMin minutes is cut in
+    three equal time thirds; a leak is a floor (the lowest value of each third) that rises third by third, at
+    app.floorMBPerMin or more from the first third to the last. -> the floor's rise in MB per minute, or None."""
+    a = cfg["memory"]["app"]
+    if len(samples) < 3:
+        return None
+    t0, t1 = samples[0][0], samples[-1][0]
+    span = t1 - t0
+    if span < float(a["minSpanMin"]) * 60.0:
+        return None
+    floors, mids = [], []
+    for k in range(3):
+        lo, hi = t0 + span * k / 3.0, t0 + span * (k + 1) / 3.0
+        part = [m for t, m in samples if lo <= t < hi or (k == 2 and t == hi)]
+        if not part:
+            return None
+        floors.append(min(part))
+        mids.append((lo + hi) / 2.0)
+    if not floors[0] < floors[1] < floors[2]:
+        return None
+    rate = (floors[2] - floors[0]) / ((mids[2] - mids[0]) / 60.0)
+    return rate if rate >= float(a["floorMBPerMin"]) else None
+
+
 def job_memory_limit(cfg, total_ram_bytes):
     """min(maxGB, fractionOfRam x RAM) in bytes (generous: it only stops a runaway job)."""
     m = cfg["memory"]
