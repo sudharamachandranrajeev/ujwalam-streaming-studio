@@ -5696,3 +5696,44 @@ User decisions in chat, 2026-12-08.
   run has finished; the program names in `fullscreen-apps.json` are the usual ones, not seen running here; the 15 %
   line has not been measured against a real game or a playing video player (only the studio window, 2.5 %, and the
   desktop compositor, 0.4 %).
+
+## D536 Character voice follows the roleplay; the hiss fixed at its cause; help in the app (user 2026-12-14)
+
+- **Seen:** on the 2026-12-13 stream the mic made "kiss kiss hussy hssy" sounds while a character voice was on, and
+  the function was not clear to operate. The user wants the voice only while they play a character, together with the
+  live face tracking.
+- **Root causes** (logs read only, synthetic bench; evidence `docs/evidence/2026-12-14-d536-character-voice.md`):
+  - Manta Ray was on for about 48 minutes of that stream, with the 1.1.0 data that has no noise stage.
+  - (1) Manta Ray's -1 semitone shift. The two-tap shifter crossed its copies every 357 ms. "sh", "h" and breath
+    dipped 3.3 dB at 5.6 Hz. A "k", "t" or "s" could come twice, 10 ms apart, the copy as loud as the sound.
+  - (2) The shifter treated "s" sounds too, so on Templar they fluttered into hiss.
+  - (3) Urban Tracker's squelch put a noise burst after every phrase, 18.5 dB under the voice.
+- **Fixes:**
+  - Manta Ray has no pitch stage: its sound is the low-pass, the EQ and the comb, and it has no delay now.
+  - The host splits the voice at `sibilantHz` (default 4500 Hz). Only the band below goes through the shifter; the
+    band above goes round it through a matched delay.
+  - Urban Tracker has no squelch. `voices.json` is 1.2.0.
+  - New data rule: no pitch shift under 2 semitones.
+  - New bench numbers with test limits: pumpDb, clickEchoDb, gapDb.
+  - A shorter shifter crossfade was tried and dropped: it cost Templar 4 dB of clean vowel.
+- **Roleplay model:** one choice, Character (None or a character). The future live avatar (F-M2) reads the same
+  choice. The voice follows it only while Face AI on the camera (flag `face-ai`) is on. No character means plain.
+  The override sits in the same popup: "Voice: follows the character" (default), "Voice: always plain" or
+  "Voice: always <character>". "From the game" stays hidden unless already chosen; the game reading is not built.
+  The UI server makes the host match every 5 s. The old D458 state file is migrated on read.
+- **UI and help:**
+  - Audio mixer: the button "Character" becomes the chip "Voice: <character>" while a voice is on.
+  - Its popup "Character and voice" has:
+    - how it works;
+    - "Hear myself (CUE)" for a private headphone test;
+    - "Open Face AI setting";
+    - "Help";
+    - one line per voice saying what it sounds like.
+  - Settings > Editing: a "CHARACTER VOICE (ROLEPLAY)" card.
+  - Help: "Character voices (roleplay)" is rewritten; "Troubleshooting: character voice sounds wrong" is new.
+- **Open (UNVERIFIED):**
+  - The host must be rebuilt with the studio closed before the DSP change is heard.
+  - Not heard on a real mic. The stream's hiss was not compared with the recording.
+  - The QML was syntax-checked only.
+  - Templar keeps a fast 20 Hz roughness and an occasional doubled click from its 4-semitone shift. A
+    transient-aware shifter is a follow-up.

@@ -121,6 +121,7 @@ QtObject {
     signal audioToolsReady(var info, string audio, string name) // AU2: a strip's Tools window (ranges, presets, saved tools)
     signal sceneMusicReady(var info, string scene, string mood) // MU2: a scene's Music window (moods, its music, what plays)
     signal settingsWanted(string page) // open Settings, on this page ("" = Clips)
+    signal helpWanted(string id)       // open the help on this topic (the mixer's Character popup, D536)
     signal scheduleWanted()            // open the scheduling manager (the Settings > Posting button; SM1)
     signal goLiveWanted(var options)   // Go live: the Go live window always opens first (D389, D520); options = golive/options or { failed, reason }
     signal platformsChanged()          // D520: a platform was switched on or off (panel, window or Settings): every view reads again
