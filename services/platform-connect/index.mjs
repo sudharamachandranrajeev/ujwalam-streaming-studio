@@ -195,8 +195,12 @@ export function systemBrowserOpen(url) {
   return new Promise((resolve, reject) => {
     if (!httpsOnly(url)) { reject(new ConnectError('bad-browser-url')); return; }
     let exe;
-    try { exe = systemTool('rundll32.exe'); } catch { reject(new ConnectError('browser-open-failed')); return; }
-    const p = spawn(exe, ['url.dll,FileProtocolHandler', url], { windowsHide: true, shell: false, stdio: 'ignore' });
+    let args = [url];
+    if (process.platform === 'win32') {
+      try { exe = systemTool('rundll32.exe'); } catch { reject(new ConnectError('browser-open-failed')); return; }
+      args = ['url.dll,FileProtocolHandler', url];
+    } else exe = '/usr/bin/xdg-open'; // Linux (D529): the desktop's default browser, by absolute path
+    const p = spawn(exe, args, { windowsHide: true, shell: false, stdio: 'ignore' });
     p.on('error', () => reject(new ConnectError('browser-open-failed')));
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new ConnectError('browser-open-failed'))));
   });

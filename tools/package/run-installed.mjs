@@ -62,7 +62,7 @@ export function dataRootFrom(env = process.env, install = INSTALL) {
 }
 
 /** Paths, environment and launcher argv for an installed run (pure apart from reading ujwalam.json; tested). */
-export function installedSpec({ install = INSTALL, dataRoot, userArgs = [] }) {
+export function installedSpec({ install = INSTALL, dataRoot, userArgs = [], platform = process.platform }) {
   const inside = (p) => { const r = path.relative(install, p); return !r.startsWith('..') && !path.isAbsolute(r); };
   if (inside(dataRoot)) throw new Error('the data root must not be inside the install dir');
   let cfg = {};
@@ -93,8 +93,9 @@ export function installedSpec({ install = INSTALL, dataRoot, userArgs = [] }) {
     ...(bundledFf ? { PATH: [ff, path.join(install, 'runtime', 'node'), process.env.PATH ?? ''].filter(Boolean).join(path.delimiter), FFMPEG: path.join(ff, 'ffmpeg.exe'), FFPROBE: path.join(ff, 'ffprobe.exe') } : {}),
     // Downloaded models (the studio's download manager, data/downloads/*.json): in the data root, kept across updates.
     UJWALAM_MODELS_DIR: path.join(dataRoot, 'models'),
-    UJWALAM_OBS_RUNTIME: path.join(install, 'obs'),
-    UJWALAM_HOST_EXE: path.join(install, 'bin', 'ujwalam-host.exe'),
+    // Linux (D529, the Arch package in /opt/ujwalam): the system libobs (prefix /usr) and bin/ujwalam-host.
+    UJWALAM_OBS_RUNTIME: platform === 'linux' ? '/usr' : path.join(install, 'obs'),
+    UJWALAM_HOST_EXE: path.join(install, 'bin', platform === 'win32' ? 'ujwalam-host.exe' : 'ujwalam-host'),
     UJWALAM_HOST_DATA: dirs.host,
     UJWALAM_OVERLAY_ROOT: overlayRoot,
     ...(clipRoot ? { UJWALAM_CLIP_ROOT: clipRoot } : {}),

@@ -8,7 +8,7 @@
 
 #include <graphics/vec4.h>
 
-#include <windows.h>
+#include "compat_win32.h"
 
 #include <chrono>
 #include <cstring>
@@ -228,6 +228,7 @@ json::Value Frames::grab(obs_source_t *src, const std::string &layer, const std:
 	tmp += ".tmp";
 	uint8_t hdr[54];
 	bmp_header(hdr, tw, th);
+#ifdef _WIN32
 	HANDLE f = CreateFileW(tmp.wstring().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (f == INVALID_HANDLE_VALUE)
 		throw Error(rpc::INTERNAL, "cannot create the frame file");
@@ -235,6 +236,13 @@ json::Value Frames::grab(obs_source_t *src, const std::string &layer, const std:
 	bool ok = WriteFile(f, hdr, 54, &n1, nullptr) && n1 == 54 &&
 		  WriteFile(f, px.data(), (DWORD)px.size(), &n2, nullptr) && n2 == (DWORD)px.size();
 	CloseHandle(f);
+#else
+	FILE *f = fopen(tmp.c_str(), "wb");
+	if (!f)
+		throw Error(rpc::INTERNAL, "cannot create the frame file");
+	bool ok = fwrite(hdr, 1, 54, f) == 54 && fwrite(px.data(), 1, px.size(), f) == px.size();
+	ok = fclose(f) == 0 && ok;
+#endif
 	if (!ok) {
 		DeleteFileW(tmp.wstring().c_str());
 		throw Error(rpc::INTERNAL, "frame file write failed");

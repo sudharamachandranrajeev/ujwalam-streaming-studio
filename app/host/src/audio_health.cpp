@@ -5,8 +5,10 @@
 
 #include <util/platform.h>
 
+#ifdef _WIN32
 #include <objbase.h>
-#include <windows.h>
+#endif
+#include "compat_win32.h"
 
 #include <vector>
 
@@ -73,11 +75,15 @@ struct FakeAudio {
 // the test does not depend on what other threads of the process happen to do.
 bool explicit_com()
 {
+#ifndef _WIN32
+	return true; // Linux (D529): no COM; the PulseAudio source has no such rule
+#else
 	APTTYPE t;
 	APTTYPEQUALIFIER q;
 	if (FAILED(CoGetApartmentType(&t, &q)))
 		return false;
 	return q != APTTYPEQUALIFIER_IMPLICIT_MTA;
+#endif
 }
 
 void *fake_create(obs_data_t *, obs_source_t *src)

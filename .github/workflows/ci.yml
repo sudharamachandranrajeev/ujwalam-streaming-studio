@@ -72,3 +72,22 @@ jobs:
           node-version: '26.x'
       - run: npm ci
       - run: node --test --test-timeout=240000 --test-reporter=./tools/test-start-reporter.mjs --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=stdout "${{ matrix.file }}"
+
+  # Linux port (D529): builds the host and the studio in an Arch container against the system obs-studio and qt6
+  # packages, then runs the Linux platform tests. The Windows jobs above are unchanged.
+  linux:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    env:
+      UJWALAM_CI_ENV: cloud
+      UJWALAM_HEADLESS: '1'
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel cmake ninja git pkgconf simde obs-studio qt6-base qt6-declarative qt6-svg qt6-shadertools libsecret libx11 openssl nodejs npm
+      - uses: actions/checkout@v4
+      - run: cmake -S app/host -B out/linux/host -G Ninja -DCMAKE_BUILD_TYPE=Release -Wno-dev
+      - run: cmake --build out/linux/host -j 2
+      - run: cmake -S app/studio -B out/linux/studio -G Ninja -DCMAKE_BUILD_TYPE=Release -Wno-dev
+      - run: cmake --build out/linux/studio -j 2
+      - run: npm ci
+      - run: node --test --test-timeout=240000 tests/linux-platform.test.mjs

@@ -3,6 +3,7 @@
 // (docs/evidence/2026-10-27-p1a-build.md): PATH (not SetDllDirectory) for the runtime bin dir, helper exes next to
 // the host exe, module config under the host data dir.
 #include "obs_runtime.h"
+#include "platform_ids.h"
 #include "startup_clock.h"
 #include "audio_tools.h"
 #include "scene_music.h"
@@ -11,7 +12,12 @@
 #include "shader_transition.h"
 #include "log.h"
 
-#include <windows.h>
+#include "compat_win32.h"
+
+#ifndef _WIN32
+#include <obs-nix-platform.h>
+#include <X11/Xlib.h>
+#endif
 
 #include <filesystem>
 #include <thread>
@@ -23,6 +29,21 @@ namespace obsrt {
 static std::vector<std::string> g_disabled;
 static std::vector<std::string> g_failed; // MV1: module load failures of this run (host.info, transitions.types why)
 static uint32_t g_adapter = 0;
+#ifndef _WIN32
+// Linux (D529): no RTWQ. The host draws through X11 + EGL (XWayland on Hyprland), so its preview windows can sit
+// inside the studio's X11 window (preview_linux.cpp); the display stays open for the process lifetime.
+static void rtwq_startup() {}
+static void rtwq_shutdown() {}
+bool rtwq_held()
+{
+	return false;
+}
+static Display *g_xdisplay = nullptr;
+void *x_display()
+{
+	return g_xdisplay;
+}
+#else
 static HMODULE g_rtwq = nullptr; // RTWorkQ.dll while the RtwqStartup reference is held
 
 // RtwqStartup/RtwqShutdown are reference counted per process. Taken before any module loads (win-wasapi checks
@@ -61,6 +82,7 @@ bool rtwq_held()
 {
 	return g_rtwq != nullptr;
 }
+#endif
 
 static std::string slash(const fs::path &p)
 {
@@ -85,12 +107,26 @@ static std::vector<std::string> disabled_for(const Options &o)
 	std::vector<std::string> d = {"frontend-tools", "decklink-output-ui", "aja-output-ui", "obs-websocket",
 				      "rtmp-services",  "obs-webrtc",         "decklink",      "decklink-captions",
 				      "aja",            "vlc-video",          "nv-filters",    "obs-vst"};
+#ifdef _WIN32
 	if (!o.allow_screen)
 		d.push_back("win-capture");
 	if (!o.allow_devices) {
 		d.push_back("win-dshow");
 		d.push_back("win-wasapi");
 	}
+#else
+	// Linux (D529): the same rules with the Linux module names. linux-capture (X11 screen grabs) is never used: on
+	// Wayland only the PipeWire portal can see the screen.
+	d.push_back("linux-capture");
+	if (!o.allow_screen)
+		d.push_back("linux-pipewire");
+	if (!o.allow_devices) {
+		d.push_back("linux-v4l2");
+		d.push_back("linux-pulseaudio");
+		d.push_back("linux-alsa");
+		d.push_back("linux-jack");
+	}
+#endif
 	if (!o.allow_browser)
 		d.push_back("obs-browser");
 	return d;
@@ -99,6 +135,44 @@ static std::vector<std::string> disabled_for(const Options &o)
 bool start(const Options &o, std::string &err)
 {
 	fs::path runtime = fs::absolute(fs::u8path(o.runtime));
+#ifndef _WIN32
+	// Linux (D529): the runtime is the prefix of the system libobs (the Arch obs-studio package: /usr). libobs is
+	// linked normally; its data is <prefix>/share/obs, its modules <prefix>/lib/obs-modules/core (OBS 33) or lib/obs-plugins.
+	if (!fs::exists(runtime / "share" / "obs" / "libobs")) {
+		err = "libobs data not found under <runtime>/share/obs/libobs (is the obs-studio package installed?)";
+		return false;
+	}
+	hlog::install_obs_handler();
+	fs::create_directories(fs::u8path(o.config_dir));
+	hlog::info("ujwalam-host | libobs %s | runtime=%s module-config=%s", obs_get_version_string(),
+		   runtime.generic_string().c_str(), fs::u8path(o.config_dir).generic_string().c_str());
+	XInitThreads();
+	g_xdisplay = XOpenDisplay(nullptr);
+	if (!g_xdisplay) {
+		err = "no X11 display (DISPLAY is not set or XWayland is off): the studio needs XWayland on Wayland desktops";
+		return false;
+	}
+	obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
+	obs_set_nix_platform_display(g_xdisplay);
+	if (!obs_startup("en-US", fs::u8path(o.config_dir).generic_string().c_str(), nullptr)) {
+		err = "obs_startup failed";
+		return false;
+	}
+	startupclock::mark("obs-startup");
+	obs_add_data_path(slash(runtime / "share" / "obs" / "libobs").c_str());
+	// OBS 33 (Arch 33.0.3) keeps modules in lib/obs-modules/core and their data in share/obs/obs-modules/core/<module>;
+	// older builds used lib/obs-plugins and share/obs/obs-plugins/<module>. Whichever exists is added.
+	if (fs::exists(runtime / "lib" / "obs-modules" / "core"))
+		obs_add_module_path(slash(runtime / "lib" / "obs-modules" / "core").c_str(),
+				    (slash(runtime / "share" / "obs" / "obs-modules" / "core") + "%module%").c_str());
+	if (fs::exists(runtime / "lib" / "obs-plugins"))
+		obs_add_module_path(slash(runtime / "lib" / "obs-plugins").c_str(),
+				    (slash(runtime / "share" / "obs" / "obs-plugins") + "%module%").c_str());
+	for (auto &root : o.plugin_roots) {
+		std::string r = fs::absolute(fs::u8path(root)).generic_string();
+		obs_add_module_path((r + "/%module%/bin/64bit").c_str(), (r + "/%module%/data").c_str());
+	}
+#else
 	fs::path bin = runtime / "bin" / "64bit";
 	if (!fs::exists(bin / "obs.dll")) {
 		err = "obs.dll not found under <runtime>/bin/64bit";
@@ -131,6 +205,7 @@ bool start(const Options &o, std::string &err)
 		std::string r = fs::absolute(fs::u8path(root)).generic_string();
 		obs_add_module_path((r + "/%module%/bin/64bit").c_str(), (r + "/%module%/data").c_str());
 	}
+#endif
 	g_disabled = disabled_for(o);
 	for (auto &m : g_disabled) {
 		obs_add_disabled_module(m.c_str());
@@ -138,7 +213,7 @@ bool start(const Options &o, std::string &err)
 	}
 
 	struct obs_video_info ovi = {};
-	ovi.graphics_module = "libobs-d3d11";
+	ovi.graphics_module = platids::kGraphicsModule;
 	ovi.fps_num = o.fps;
 	ovi.fps_den = 1;
 	ovi.base_width = ovi.output_width = o.width;
@@ -167,9 +242,37 @@ bool start(const Options &o, std::string &err)
 	}
 	hlog::info("audio buffering: %s", o.low_latency_audio ? "low latency (fixed 20 ms)" : "default (grows up to 1 s)");
 	startupclock::mark("audio");
+	g_failed.clear();
+#if !defined(_WIN32) && LIBOBS_API_MAJOR_VER >= 33
+	// OBS 33 (the Arch obs-studio package, D529): obs_load_all_modules2 skips the bundled modules as "legacy core
+	// modules", and obs_load_core_modules looks for them only next to the running program (../lib/obs-modules) and
+	// ignores the disabled list. So the host opens the modules found on its module paths itself, with the same rules
+	// OBS 32's obs_load_all_modules2 used: disabled ones are skipped, open errors count as load failures, a module
+	// whose init fails is logged by libobs. obs_load_all_modules2 below then loads only the --plugin-root plugins.
+	obs_find_modules2(
+		[](void *, const struct obs_module_info2 *info) {
+			if (!info || !info->name || !info->bin_path)
+				return;
+			for (auto &d : g_disabled)
+				if (d == info->name)
+					return;
+			if (obs_get_module(info->name))
+				return;
+			obs_module_t *m = nullptr;
+			const int rc = obs_open_module(&m, info->bin_path, info->data_path);
+			if (rc == MODULE_MISSING_EXPORTS)
+				return; // a library next to the modules, not an OBS module
+			if (rc != MODULE_SUCCESS) {
+				hlog::warn("MODULE LOAD FAILURE: %s (open error %d)", info->name, rc);
+				g_failed.push_back(info->name);
+				return;
+			}
+			obs_init_module(m);
+		},
+		nullptr);
+#endif
 	struct obs_module_failure_info mfi = {};
 	obs_load_all_modules2(&mfi);
-	g_failed.clear();
 	for (size_t i = 0; i < mfi.count; i++) {
 		hlog::warn("MODULE LOAD FAILURE: %s", mfi.failed_modules[i]);
 		g_failed.push_back(mfi.failed_modules[i]);

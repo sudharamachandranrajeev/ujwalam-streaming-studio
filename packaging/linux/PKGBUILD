@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Arch package of Ujwalam (D529, plan docs/plan/2026-12-13-linux-arch-port.md). Built from a repo checkout, not from a
+# download: packaging/linux/build-package.sh sets UJWALAM_REPO (the checkout) and UJWALAM_PROFILE (the private-term
+# profile the staging scan needs; fails closed without it), copies this file into a Linux-native build folder and runs
+# makepkg there. Program: /opt/ujwalam. User data: ~/.local/share/ujwalam (never touched by pacman).
+pkgname=ujwalam
+pkgver=0
+pkgrel=1
+pkgdesc='Local-first streaming studio: scenes, overlays, NVENC streaming and recording (libobs)'
+arch=('x86_64')
+license=('GPL-3.0-or-later')
+depends=('obs-studio' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'nodejs' 'libsecret' 'libx11' 'openssl' 'xdg-utils' 'libarchive' 'bash')
+makedepends=('cmake' 'ninja' 'pkgconf' 'qt6-shadertools' 'simde')
+optdepends=(
+  'nvidia-utils: NVENC encoding on NVIDIA GPUs (proprietary driver)'
+  'xdg-desktop-portal-hyprland: screen and window capture on Hyprland'
+  'gnome-keyring: a keyring for stream keys (or KWallet)'
+  'wl-clipboard: copy post text to the clipboard'
+)
+options=('!debug' '!strip')
+
+: "${UJWALAM_REPO:?set UJWALAM_REPO to the repo checkout (packaging/linux/build-package.sh does)}"
+
+pkgver() {
+  node "$UJWALAM_REPO/tools/package/stage-linux.mjs" --print-pkgver
+}
+
+build() {
+  local jobs="${UJWALAM_JOBS:-2}"
+  cmake -S "$UJWALAM_REPO/app/host" -B host -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build host -j "$jobs"
+  cmake -S "$UJWALAM_REPO/app/studio" -B studio -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build studio -j "$jobs"
+}
+
+package() {
+  : "${UJWALAM_PROFILE:?set UJWALAM_PROFILE (private-term scan profile)}"
+  node "$UJWALAM_REPO/tools/package/stage-linux.mjs" --out "$pkgdir/opt/ujwalam" \
+    --host-exe host/ujwalam-host --studio-exe studio/ujwalam-studio --profile "$UJWALAM_PROFILE"
+  install -Dm755 "$UJWALAM_REPO/packaging/linux/ujwalam" "$pkgdir/opt/ujwalam/bin/ujwalam"
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/ujwalam/bin/ujwalam "$pkgdir/usr/bin/ujwalam"
+  # libobs starts its helper programs from the host program's own folder (os_get_executable_path_ptr).
+  ln -s /usr/bin/obs-ffmpeg-mux "$pkgdir/opt/ujwalam/bin/obs-ffmpeg-mux"
+  # obs-nvenc does not start NVENC without its test helper (os_get_executable_path_ptr("obs-nvenc-test")).
+  ln -s /usr/bin/obs-nvenc-test "$pkgdir/opt/ujwalam/bin/obs-nvenc-test"
+  install -Dm644 "$UJWALAM_REPO/packaging/linux/ujwalam.desktop" "$pkgdir/usr/share/applications/ujwalam.desktop"
+  install -Dm644 "$UJWALAM_REPO/app/studio/res/ujwalam.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/ujwalam.svg"
+  install -Dm644 "$UJWALAM_REPO/LICENSE" "$pkgdir/usr/share/licenses/ujwalam/LICENSE"
+}

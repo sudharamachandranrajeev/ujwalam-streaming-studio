@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pythonCandidates } from '../common/worker-python.mjs';
 import { chatJson, LocalModelError } from '../local-model/runner.mjs';
 import { checkAiText, termsOfProfile } from './ai-text-check.mjs';
 import { gamePost, gameTitle } from './game-text.mjs';
@@ -122,7 +123,7 @@ export function loadVocab({ file = VOCAB_FILE, gamesDir = path.join(REPO, 'data'
 /** The Python with the OCR packages: UJWALAM_OCR_PYTHON, else a dev venv or the bundled runtime in the repo. null if none. */
 export function ocrPython(root = REPO) {
   if (process.env.UJWALAM_OCR_PYTHON && existsSync(process.env.UJWALAM_OCR_PYTHON)) return process.env.UJWALAM_OCR_PYTHON;
-  for (const rel of [['.venv-gpu', 'Scripts', 'python.exe'], ['.venv', 'Scripts', 'python.exe'], ['runtime', 'python', 'python.exe']]) {
+  for (const [rel] of pythonCandidates()) { // common/worker-python.mjs: per platform (D529)
     const p = path.join(root, ...rel);
     if (existsSync(p)) return p;
   }

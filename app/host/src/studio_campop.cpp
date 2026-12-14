@@ -11,6 +11,7 @@
 // overlay at all, or it stopped sending its heartbeat: Overlay::campop_decider) the tick shows every target at its base
 // look and ends the pop, whatever campop.set said.
 #include "studio.h"
+#include "platform_ids.h"
 #include "effects.h"
 #include "log.h"
 #include "rpc_server.h"
@@ -160,7 +161,7 @@ bool Studio::campop_audio_layer(const Layer &l)
 	if (!src || !(obs_source_get_output_flags(src) & OBS_SOURCE_AUDIO))
 		return false;
 	const char *id = obs_source_get_unversioned_id(src);
-	if (!id || (strcmp(id, "dshow_input") != 0 && strcmp(id, "ujw_test_capture") != 0))
+	if (!id || (strcmp(id, platids::kCamera) != 0 && strcmp(id, "ujw_test_capture") != 0))
 		return true; // any other source with audio (media, browser): its sound is part of the layer
 	// A capture: its device audio is off with a custom audio device and no device id (studio.cpp capture_audio_on).
 	obs_data_t *st = obs_source_get_settings(src);

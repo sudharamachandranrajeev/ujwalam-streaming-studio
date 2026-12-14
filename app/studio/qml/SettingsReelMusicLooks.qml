@@ -250,16 +250,16 @@ Column {
     Repeater { // the picked groups
         model: rl.pageId === "music" ? rl.musicGroups : rl.reelGroups
         delegate: UCard {
-            id: gc
+            id: gcard
             required property var modelData
             objectName: rl.tag + "Group:" + modelData.g
             title: modelData.t
             Column {
                 width: parent.width
                 spacing: Theme.sp.s
-                ModeRow { group: gc.modelData.g }
-                Quiet { text: gc.modelData.h }
-                Flow { width: parent.width; spacing: Theme.sp.m; Repeater { model: rl.groupItems(gc.modelData.g); delegate: ItemCard { group: gc.modelData.g } } }
+                ModeRow { group: gcard.modelData.g }
+                Quiet { text: gcard.modelData.h }
+                Flow { width: parent.width; spacing: Theme.sp.m; Repeater { model: rl.groupItems(gcard.modelData.g); delegate: ItemCard { group: gcard.modelData.g } } }
             }
         }
     }

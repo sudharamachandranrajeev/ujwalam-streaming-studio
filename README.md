@@ -72,6 +72,39 @@ Ujwalam; you install nothing else.
 
 The full plain-steps guide is [docs/how-to.md](docs/how-to.md).
 
+### 🐧 Linux (Arch / Omarchy)
+
+> [!WARNING]
+> The Linux build is new and has not been tested on a real laptop yet. Streaming, recording,
+> scenes and overlays are in it. Global hotkeys, per-app sound, face tracking, GPU clip models
+> and in-app updates are not on Linux yet; the studio says so where you would use them.
+
+You need Arch Linux (or Omarchy, which is Arch with Hyprland), 64-bit. An NVIDIA graphics card
+is used for streaming when its driver is installed.
+
+1. **Check the NVIDIA driver** (skip this if your PC has no NVIDIA card). Open a terminal and
+   run `nvidia-smi`. If it shows a table with your card's name, the driver is on (Omarchy
+   installs it for you). If it says "command not found", run
+   `sudo pacman -S --needed nvidia-open nvidia-utils` (for GTX 16xx, RTX and newer cards; for
+   older cards see the Arch wiki page "NVIDIA"), then restart the PC and run `nvidia-smi` again.
+2. **Download the package** `ujwalam-<version>-1-x86_64.pkg.tar.zst` from the project's
+   **Releases** page into your **Downloads** folder.
+   <!-- TODO: no Releases page exists yet. Today the file is built with packaging/linux/build-package.sh into dist/linux. -->
+3. **Install it.** In a terminal, run:
+   `sudo pacman -U ~/Downloads/ujwalam-<version>-1-x86_64.pkg.tar.zst`
+   Type your password, then press **Y** and **Enter** when pacman asks. It also installs what
+   Ujwalam needs (OBS's video engine, Qt, Node.js).
+4. **Start Ujwalam** from your app launcher (on Omarchy: **Super + Space**, type `Ujwalam`,
+   press **Enter**), or run `ujwalam` in a terminal. The first start makes your settings folder,
+   `~/.local/share/ujwalam`.
+5. **Screen capture:** the first time you add a screen or window layer, a picker opens. Choose
+   the screen or window and click **Share**.
+6. **If something goes wrong,** run `ujwalam diag` in a terminal. It makes a zip in
+   `~/.local/share/ujwalam/diag`. Send that zip; it holds no stream keys.
+
+Stream keys are kept in your desktop keyring (GNOME Keyring or KWallet), never in a file. If the
+studio says the keyring is locked, log out and in again, or install `gnome-keyring`.
+
 ## ⬆️ Updating
 
 Run the newer `Ujwalam-Setup-<version>.exe`: it installs into the same folder, replaces the
@@ -90,6 +123,9 @@ does not check in the background.
   what to do with your data: **Keep all my data (recommended)**, or **Remove the data I tick
   below** (only the parts you tick). Stream keys stay in Windows Credential Manager (entries
   named `Ujwalam/...`); remove them there by hand if you want.
+- **Linux:** update with `sudo pacman -U` and the newer package file; your
+  `~/.local/share/ujwalam` folder is kept. Uninstall with `sudo pacman -R ujwalam`; it removes
+  every program file and leaves your data folder (delete it yourself if you want it gone).
 
 ## 🧩 How it works
 
@@ -156,7 +192,11 @@ npm run build:studio
 npm run build:setup
 npm run package:alpha   # out\dist\Ujwalam-Setup-<version>.exe and the package zip
 npm run test:host
+packaging/linux/build-package.sh   # Linux: dist/linux/ujwalam-<version>-1-x86_64.pkg.tar.zst (run on Arch, not as root)
 ```
+
+The Linux port (Arch, D529) builds the host and studio against the system `obs-studio` and
+`qt6` packages; the plan is [docs/plan/2026-12-13-linux-arch-port.md](docs/plan/2026-12-13-linux-arch-port.md).
 
 Tests run headless (`UJWALAM_HEADLESS=1`). Project rules for every agent are in
 [AGENTS.md](AGENTS.md). Third-party notices: [docs/third-party-notices.md](docs/third-party-notices.md).

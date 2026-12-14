@@ -7,7 +7,7 @@
 
 #include <cstdio>
 
-#include <windows.h>
+#include "compat_win32.h"
 
 namespace gfxwatch {
 
@@ -89,6 +89,7 @@ Watch::Watch(const Config &c) : cfg_(c)
 	last_tick_ms_.store(GetTickCount64());
 	stall_.stall_ms = c.stall_ms;
 	obs_add_tick_callback(tick_cb, this);
+#ifdef _WIN32
 	if (!g_registered.exchange(true)) {
 		gs_device_loss cb = {};
 		cb.device_loss_release = on_device_loss;
@@ -98,6 +99,12 @@ Watch::Watch(const Config &c) : cfg_(c)
 		gs_register_loss_callbacks(&cb);
 		obs_leave_graphics();
 	}
+#else
+	// Linux (D529): libobs-opengl has no device-loss callbacks (gs_register_loss_callbacks is Direct3D only); the
+	// stall checker below still runs.
+	(void)on_device_loss;
+	(void)on_device_rebuilt;
+#endif
 	if (c.stall_ms && c.check_interval_ms) {
 		HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 		ev_ = ev;

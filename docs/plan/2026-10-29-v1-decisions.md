@@ -5955,3 +5955,21 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
 - **Clips settings wording:** "Always use" / "Any ticked style" became "Only this style" / "Random from the ticked";
   the realism mode "Random from the looks I tick" became "Random from the ticked looks"; the montage song choice
   became "Random from all songs" / "Only the song I pick".
+
+## D529 Linux port for Arch Linux / Omarchy, stream studio first (user 2026-12-13)
+
+- **Asked:** a first Linux release for an Arch / Omarchy laptop (Hyprland, Wayland, PipeWire; GTX 1650 Ti, 8 GB).
+  Plan: `docs/plan/2026-12-13-linux-arch-port.md`.
+- **User decisions:** build in an Arch WSL distro (`ujwalam-arch`, pacman installs inside it only, nothing on
+  Windows); scope "stream studio first" (studio, scenes, overlays, NVENC streaming and recording, PipeWire sound);
+  stream keys in the Linux keyring (libsecret), never in files; deliver a PKGBUILD and a built `.pkg.tar.zst`; AI
+  clipping only with small CPU models, GPU AI off on Linux; anything that cannot work shows a plain message; the user
+  installs the package and sends back the log; no live streams.
+- **Agent decisions:** link the system libobs (Arch obs-studio 33.0.3) instead of building OBS; X11 + EGL through
+  XWayland with the studio forced to Qt xcb so host previews embed as X children; one shim header
+  (`compat_win32.h`) plus Linux-only files (discovery, stream keys, crash) and one `#ifdef` per concern elsewhere;
+  keyring items carry `app=ujwalam` and `target=<name>` (host: libsecret; Node: `/usr/bin/secret-tool`); data in
+  `~/.local/share/ujwalam`; program in `/opt/ujwalam`; NVIDIA PRIME offload set by the launcher script; laptop
+  defaults H 1080p60 9000 kbps, V 1080x1920 30 fps 6000 kbps when both run.
+- **Deferred:** global hotkeys, per-app sound, face AI, GPU clip models, in-app updates and service swap, plugin
+  installs, panic pipe, early studio start, bot management (see the plan's list).

@@ -5,7 +5,7 @@
 #include "discovery.h"
 #include "log.h"
 
-#include <windows.h>
+#include "compat_win32.h"
 
 #include <filesystem>
 #include <fstream>

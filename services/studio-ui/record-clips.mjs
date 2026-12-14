@@ -35,6 +35,7 @@ import path from 'node:path';
 import { PARENT_PIPE_ENV } from '../common/parent-pipe.mjs';
 import { findBlender, modelsDirFor } from '../common/blender.mjs';
 import { killChildTree } from '../common/kill-tree.mjs';
+import { pythonCandidates } from '../common/worker-python.mjs';
 import { beatdropFolder, clipsFolder, longVideosFolder, readSettings, videoQuality, writeSettings } from './user-settings.mjs';
 import { gamePaceText, stagePaceText, stageThreads } from './speed-stages.mjs';
 import { DEFAULT_NEXT_START, NEXT_START, ackTaskControls, clipJobTaskId, listTaskControls, loadWatchdog, pushLogEvent, readTaskFiles, SELF_OWNER, removeTaskFile, stallLimitMs, writeTaskFile } from './tasks.mjs';
@@ -115,9 +116,9 @@ export const CLIP_MAKER_FIX = 'Run Ujwalam setup and choose Repair (it puts the 
  * The Python for the clip and face workers in root: a developer venv (.venv-gpu, then .venv) when present, else the
  * build's bundled one (runtime\python\python.exe; onnxruntime-directml, so GPU). { exe, gpu } or null.
  */
-export function pythonIn(root, exists = existsSync) {
+export function pythonIn(root, exists = existsSync, platform = process.platform) {
   if (!root) return null;
-  for (const [rel, gpu] of [[['.venv-gpu', 'Scripts', 'python.exe'], true], [['.venv', 'Scripts', 'python.exe'], false], [['runtime', 'python', 'python.exe'], true]]) {
+  for (const [rel, gpu] of pythonCandidates(platform)) {
     const p = path.join(root, ...rel);
     if (exists(p)) return { exe: p, gpu };
   }

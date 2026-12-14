@@ -187,7 +187,7 @@ Column {
                 Repeater {
                     model: sl.grades
                     delegate: LookPreviewCard {
-                        id: gc
+                        id: gcard
                         required property var modelData
                         readonly property bool inUse: sl.modeOf() === "fixed" && sl.tickedOf().indexOf(modelData.id) >= 0
                         name: modelData.name + (modelData.own ? " (yours)" : "")
@@ -195,18 +195,18 @@ Column {
                         selected: sl.sel === modelData.id || inUse
                         Row {
                             spacing: 2
-                            Repeater { model: gc.modelData.swatch; delegate: Rectangle { required property string modelData; width: 14; height: 14; radius: 3; color: modelData } }
+                            Repeater { model: gcard.modelData.swatch; delegate: Rectangle { required property string modelData; width: 14; height: 14; radius: 3; color: modelData } }
                         }
-                        Quiet { text: gc.inUse ? "Selected" : (gc.modelData.changed ? "Changed" : "As shipped") }
-                        UButton { objectName: "scenelookUse:" + gc.modelData.id; visible: sl.modeOf() !== "random"; text: gc.inUse ? "Selected" : "Select"; enabled: !gc.inUse; onClicked: sl.use(gc.modelData.id) }
+                        Quiet { text: gcard.inUse ? "Selected" : (gcard.modelData.changed ? "Changed" : "As shipped") }
+                        UButton { objectName: "scenelookUse:" + gcard.modelData.id; visible: sl.modeOf() !== "random"; text: gcard.inUse ? "Selected" : "Select"; enabled: !gcard.inUse; onClicked: sl.use(gcard.modelData.id) }
                         UCheckbox {
-                            objectName: "scenelookTick:" + gc.modelData.id
+                            objectName: "scenelookTick:" + gcard.modelData.id
                             visible: sl.modeOf() === "random"
                             text: "In the random mix"
-                            checked: sl.tickedOf().indexOf(gc.modelData.id) >= 0
-                            onClicked: { sl.tick(gc.modelData.id, checked); checked = Qt.binding(() => sl.tickedOf().indexOf(gc.modelData.id) >= 0) }
+                            checked: sl.tickedOf().indexOf(gcard.modelData.id) >= 0
+                            onClicked: { sl.tick(gcard.modelData.id, checked); checked = Qt.binding(() => sl.tickedOf().indexOf(gcard.modelData.id) >= 0) }
                         }
-                        UButton { objectName: "scenelookEdit:" + gc.modelData.id; text: sl.sel === gc.modelData.id ? "Changing below" : "Change"; onClicked: sl.open(gc.modelData.id) }
+                        UButton { objectName: "scenelookEdit:" + gcard.modelData.id; text: sl.sel === gcard.modelData.id ? "Changing below" : "Change"; onClicked: sl.open(gcard.modelData.id) }
                     }
                 }
             }

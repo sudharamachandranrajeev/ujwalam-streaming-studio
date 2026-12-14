@@ -34,8 +34,7 @@ add_executable(ujwalam-studio WIN32
 	src/motion.h
 	src/studio_log.cpp
 	src/studio_log.h
-	# the host's crash reporter, shared (text report only; 2026-11-08 studio crash)
-	../host/src/crash.cpp
+	# the host's crash reporter, shared (text report only; 2026-11-08 studio crash); crash.cpp or crash_linux.cpp below
 	../host/src/crash.h
 	src/taskbar.cpp
 	src/taskbar.h
@@ -61,6 +60,10 @@ qt_add_resources(ujwalam-studio appicon PREFIX "/icon" BASE "${CMAKE_CURRENT_SOU
 target_link_libraries(ujwalam-studio PRIVATE Qt6::Widgets Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 # The test probe's chord: action sends a key through the shortcut map as a keyboard does (QWindowSystemInterface, a QPA
 # header in the private include folder; Qt is pinned to 6.8.3 in _vendor).
+# Qt 6.10 and newer (the system Qt on Linux, D529) find the private parts as their own component.
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.10)
+	find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+endif()
 target_link_libraries(ujwalam-studio PRIVATE Qt6::GuiPrivate)
 # The Qt Quick studio (D355): its screens, compiled into the exe. Api, Theme and PreviewView come from
 # C++ (qml_studio.cpp registers them as module Ujwalam.Core).
@@ -205,7 +208,11 @@ qt_add_qml_module(ujwalam-studio
 		qml/ShadowLayers.qml
 		qml/NavPill.qml)
 if(WIN32)
-	target_sources(ujwalam-studio PRIVATE res/ujwalam.rc)
+	target_sources(ujwalam-studio PRIVATE res/ujwalam.rc ../host/src/crash.cpp)
+else()
+	# Linux (D529): the same crash contract with signal handlers (app/host/src/crash_linux.cpp)
+	target_sources(ujwalam-studio PRIVATE ../host/src/crash_linux.cpp)
+	target_link_libraries(ujwalam-studio PRIVATE ${CMAKE_DL_LIBS})
 endif()
 if(WIN32)
 	target_link_libraries(ujwalam-studio PRIVATE user32 dbghelp shell32 ole32)

@@ -6,11 +6,35 @@
 #include "rpc_server.h"
 #include "ujw_effects.h" // generated: ujw_gaussian_blur_effect, ujw_rounded_corners_effect, ujw_shadow_effect, ujw_toner_effect, ujw_corner_pin_effect, ujw_blinds_effect
 
+#ifdef _WIN32
 #include <graphics/half.h>
+#else
+#include "obs_half_linux.h" // the Arch obs-studio package does not install graphics/half.h
+#endif
 #include <graphics/image-file.h>
 #include <graphics/srgb.h>
+#include <obs-config.h>
 #include <util/dstr.h>
 #include <util/platform.h>
+
+#if LIBOBS_API_MAJOR_VER >= 33
+// OBS 33 (the Arch obs-studio package, D529) replaced gs_image_file{,2,3,4} with gs_image_file_ex, which has every
+// field used here (texture, format, cx, cy, loaded, texture_data). The same calls as OBS 32's gs_image_file_*:
+// gs_image_file_init decoded with straight alpha. The Windows build (OBS 32.1.2) never compiles this block.
+typedef gs_image_file_ex_t gs_image_file_t;
+static inline void gs_image_file_init(gs_image_file_t *image, const char *file)
+{
+	gs_image_file_ex_init(image, file, GS_IMAGE_ALPHA_STRAIGHT);
+}
+static inline void gs_image_file_free(gs_image_file_t *image)
+{
+	gs_image_file_ex_free(image);
+}
+static inline void gs_image_file_init_texture(gs_image_file_t *image)
+{
+	gs_image_file_ex_init_texture(image);
+}
+#endif
 
 #include <algorithm>
 #include <atomic>

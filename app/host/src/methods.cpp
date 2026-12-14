@@ -18,7 +18,7 @@
 
 #include <obs.h>
 
-#include <windows.h>
+#include "compat_win32.h"
 
 #include <algorithm>
 #include <chrono>

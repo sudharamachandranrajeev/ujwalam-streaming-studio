@@ -62,7 +62,9 @@ public:
 	~Studio();
 
 	// Replaces the whole model. Refused (CONFLICT) while outputs_active. Throws rpc::Error.
-	json::Value load(const json::Value &project, bool outputs_active, const LoadOptions &o = {});
+	json::Value load(const json::Value &project, bool outputs_active, const LoadOptions &o);
+	// No default argument above: GCC refuses "= {}" for a nested struct with member initializers inside its class.
+	json::Value load(const json::Value &project, bool outputs_active) { return load(project, outputs_active, LoadOptions{}); }
 	// Dry run for project v1: the build plan, device matches and what cannot be built. Creates nothing and opens no
 	// device. Devices are listed (list-only; see devices.h) only with --allow-devices (D38).
 	json::Value plan(const json::Value &project, const LoadOptions &o) const;

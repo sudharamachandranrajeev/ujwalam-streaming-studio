@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Starts Ujwalam from the Arch package (D529). Installed as /opt/ujwalam/bin/ujwalam, linked from /usr/bin/ujwalam.
+#   ujwalam [launcher flags...]   e.g. ujwalam --allow-devices
+#   ujwalam diag                  makes a diagnostics zip in ~/.local/share/ujwalam/diag (to send with a bug report)
+# User data: ${XDG_DATA_HOME:-~/.local/share}/ujwalam (settings, scenes, logs, recordings). pacman never touches it.
+# Each run's output also goes to <data>/core/logs/launcher-<UTC time>-p<pid>.log (the newest 10 are kept).
+set -euo pipefail
+
+APP=/opt/ujwalam
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export UJWALAM_DATA_ROOT="${UJWALAM_DATA_ROOT:-$DATA_HOME/ujwalam}"
+mkdir -p -m 700 "$UJWALAM_DATA_ROOT"
+mkdir -p "$UJWALAM_DATA_ROOT/core/logs"
+
+# NVIDIA PRIME offload: on a laptop with an NVIDIA GPU next to the built-in one, draw and encode on the NVIDIA GPU
+# (the Windows build does this with the NvOptimus export). Off with UJWALAM_NO_PRIME=1.
+if [ -z "${UJWALAM_NO_PRIME:-}" ] && [ -e /proc/driver/nvidia/version ]; then
+  export __NV_PRIME_RENDER_OFFLOAD=1
+  export __GLX_VENDOR_LIBRARY_NAME=nvidia
+  if [ -e /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
+    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+  fi
+fi
+
+LOG="$UJWALAM_DATA_ROOT/core/logs/launcher-$(date -u +%Y-%m-%dT%H-%M-%S)-p$$.log"
+export UJWALAM_LAUNCH_LOG="$LOG"
+{
+  echo "[ujwalam] $(date -u +%Y-%m-%dT%H:%M:%SZ) start; session ${XDG_SESSION_TYPE:-unknown}, desktop ${XDG_CURRENT_DESKTOP:-unknown}"
+  echo "[ujwalam] PRIME offload ${__NV_PRIME_RENDER_OFFLOAD:-off}; node $(node --version 2>/dev/null || echo missing)"
+} >>"$LOG"
+
+if [ -t 1 ]; then
+  node "$APP/tools/package/run-installed.mjs" "$@" 2>&1 | tee -a "$LOG"
+else
+  exec node "$APP/tools/package/run-installed.mjs" "$@" >>"$LOG" 2>&1
+fi

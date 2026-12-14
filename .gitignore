@@ -98,3 +98,7 @@ data/core/live/quality/
 /data/leak videos/
 # Kill-snap 3D element library (D490): rendered locally by tools/snap-elements.mjs; brand elements hold the real brand. Never committed.
 data/posting/local/
+
+# Linux port (D529): the Arch WSL build distro disk and built packages
+.wsl/
+dist/

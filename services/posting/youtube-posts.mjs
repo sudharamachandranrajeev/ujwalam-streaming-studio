@@ -13,11 +13,14 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 export const YT_POSTS_CONFIG = path.join(REPO, 'data', 'posting', 'youtube-posts.json');
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/g;
 
-/** Copies text to the Windows clipboard (clip.exe, no console window, text on stdin: never on the command line). */
-export function clipboardCopy(text, spawnFn = spawn) {
+/** Copies text to the Windows clipboard (clip.exe, no console window, text on stdin: never on the command line).
+ *  Linux (D529): wl-copy (wl-clipboard, Wayland) by absolute path, UTF-8 on stdin. */
+export function clipboardCopy(text, spawnFn = spawn, platform = process.platform) {
   return new Promise((resolve, reject) => {
-    let p; try { p = spawnFn('clip.exe', [], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] }); } catch (e) { reject(e); return; }
+    const win = platform === 'win32';
+    let p; try { p = spawnFn(win ? 'clip.exe' : '/usr/bin/wl-copy', [], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] }); } catch (e) { reject(e); return; }
     p.on('error', reject); p.on('close', (c) => (c === 0 ? resolve() : reject(new Error('clip-failed'))));
+    if (!win) { p.stdin.end(Buffer.from(text, 'utf8')); return; }
     p.stdin.end(Buffer.from(`﻿${text}`, 'utf16le'));
   });
 }

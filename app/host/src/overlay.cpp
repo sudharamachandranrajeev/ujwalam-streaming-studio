@@ -5,8 +5,19 @@
 #include "log.h"
 #include "rpc_server.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <winternl.h>
+#else
+// Linux (D529): pipes, fork/exec into its own process group, killed with the group; see spawn().
+#include "compat_win32.h"
+#include <csignal>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +41,7 @@ constexpr size_t kWriteReserve = 1024; // stdin pipe bytes the mic feed leaves f
 // Free bytes in the child's stdin pipe buffer (FILE_PIPE_LOCAL_INFORMATION.WriteQuotaAvailable on our write end;
 // the same query libuv uses). false when it cannot be read: the caller then drops its line rather than risk a
 // blocking WriteFile.
+#ifdef _WIN32
 struct PipeLocalInfo {
 	ULONG NamedPipeType, NamedPipeConfiguration, MaximumInstances, CurrentInstances, InboundQuota, ReadDataAvailable,
 		OutboundQuota, WriteQuotaAvailable, NamedPipeState, NamedPipeEnd;
@@ -50,6 +62,59 @@ bool pipe_room(HANDLE h, size_t need)
 	return info.WriteQuotaAvailable >= need;
 }
 
+bool write_all(void *h, const std::string &line)
+{
+	DWORD w = 0;
+	return WriteFile((HANDLE)h, line.data(), (DWORD)line.size(), &w, nullptr) && w == line.size();
+}
+
+bool read_chunk(void *h, char *buf, DWORD cap, DWORD &n)
+{
+	return ReadFile((HANDLE)h, buf, cap, &n, nullptr) && n;
+}
+#else
+// A pipe end is kept in the shared void * members as fd + 1 (so a null member still means "none").
+void *fd_h(int fd)
+{
+	return (void *)(intptr_t)(fd + 1);
+}
+int h_fd(void *h)
+{
+	return (int)(intptr_t)h - 1;
+}
+
+// Free bytes in the child's stdin pipe: its capacity less what is queued (the Windows WriteQuotaAvailable). The write
+// end is also non-blocking, so a child that stopped reading can never block a write.
+bool pipe_room(void *h, size_t need)
+{
+	const int fd = h_fd(h);
+	const int cap = fcntl(fd, F_GETPIPE_SZ);
+	int queued = 0;
+	if (cap <= 0 || ioctl(fd, FIONREAD, &queued) != 0 || queued < 0 || queued > cap)
+		return false;
+	return (size_t)(cap - queued) >= need;
+}
+
+bool write_all(void *h, const std::string &line)
+{
+	ssize_t w;
+	do
+		w = write(h_fd(h), line.data(), line.size());
+	while (w < 0 && errno == EINTR);
+	return w == (ssize_t)line.size();
+}
+
+bool read_chunk(void *h, char *buf, DWORD cap, DWORD &n)
+{
+	ssize_t r;
+	do
+		r = read(h_fd(h), buf, cap);
+	while (r < 0 && errno == EINTR);
+	n = r > 0 ? (DWORD)r : 0;
+	return r > 0;
+}
+#endif
+
 bool valid_audio_id(const std::string &s)
 {
 	static const std::regex re("^[a-z][a-z0-9_-]{0,63}$"); // project audio source id (project.schema.json $defs.id)
@@ -66,6 +131,7 @@ std::wstring widen(const std::string &s)
 	return w;
 }
 
+#ifdef _WIN32
 // Quotes one argument for CommandLineToArgvW / the MSVC CRT.
 void append_arg(std::wstring &cmd, const std::wstring &a)
 {
@@ -124,6 +190,20 @@ std::wstring env_block(const std::string &token)
 	block += L'\0';
 	return block;
 }
+#else
+// The child's whole environment on Linux: what node needs to run, nothing else (no tokens but its own, no NODE_OPTIONS).
+std::vector<std::string> env_list(const std::string &token)
+{
+	static const char *const keep[] = {"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "XDG_DATA_HOME"};
+	std::vector<std::string> out;
+	for (const char *k : keep)
+		if (const char *v = getenv(k))
+			out.push_back(std::string(k) + "=" + v);
+	if (!token.empty())
+		out.push_back("UJWALAM_EVENT_CORE_API_TOKEN=" + token);
+	return out;
+}
+#endif
 
 // Printable ASCII only, truncated: child stderr may echo page or feed text.
 std::string clean_line(const std::string &s)
@@ -140,10 +220,32 @@ std::string clean_line(const std::string &s)
 void close_h(void *&h)
 {
 	if (h) {
+#ifdef _WIN32
 		CloseHandle((HANDLE)h);
+#else
+		close(h_fd(h));
+#endif
 		h = nullptr;
 	}
 }
+
+#ifndef _WIN32
+// The child process: its pid in proc_ (not a descriptor). Waits up to ms for it to end; true with its exit code
+// (128 + signal when a signal ended it, as a shell reports it) once it has.
+bool proc_wait(void *proc, int ms, DWORD &code)
+{
+	const pid_t pid = (pid_t)(intptr_t)proc;
+	const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+	int st = 0;
+	pid_t r;
+	while ((r = waitpid(pid, &st, WNOHANG)) == 0 && std::chrono::steady_clock::now() < until)
+		usleep(10000);
+	if (r != pid)
+		return r < 0 && errno == ECHILD; // already reaped: treat as ended (code stays as it was)
+	code = WIFEXITED(st) ? (DWORD)WEXITSTATUS(st) : WIFSIGNALED(st) ? (DWORD)(128 + WTERMSIG(st)) : (DWORD)-1;
+	return true;
+}
+#endif
 
 int64_t steady_ms(); // below (D491 c: the heartbeat age is read in status and campop_decider)
 } // namespace
@@ -164,6 +266,7 @@ void Overlay::start()
 	std::lock_guard<std::mutex> lk(m_);
 	if (sup_.joinable())
 		return;
+#ifdef _WIN32
 	job_ = CreateJobObjectW(nullptr, nullptr);
 	if (job_) {
 		JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
@@ -171,6 +274,7 @@ void Overlay::start()
 			JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
 		SetInformationJobObject((HANDLE)job_, JobObjectExtendedLimitInformation, &li, sizeof(li));
 	}
+#endif
 	set_state_locked("starting");
 	sup_ = std::thread([this] { run(); });
 	mic_ = std::thread([this] { mic_pump(); });
@@ -332,10 +436,9 @@ bool Overlay::post_line_locked(const std::string &line)
 	if (state_ != "running" || !in_w_)
 		return false;
 	std::lock_guard<std::mutex> wl(write_m_);
-	if (!in_w_ || !pipe_room((HANDLE)in_w_, line.size() + kWriteReserve))
+	if (!in_w_ || !pipe_room(in_w_, line.size() + kWriteReserve))
 		return false;
-	DWORD w = 0;
-	return WriteFile((HANDLE)in_w_, line.data(), (DWORD)line.size(), &w, nullptr) && w == line.size();
+	return write_all(in_w_, line);
 }
 
 // Mic feed pump (see overlay.h). Its own thread: libobs's audio thread only stores the meter atomics (Studio::Meter),
@@ -435,10 +538,9 @@ json::Value Overlay::call(const std::string &op, const json::Value &extra)
 		std::lock_guard<std::mutex> wl(write_m_);
 		// Only a write that fits the pipe's free space: a child that stopped reading would otherwise block WriteFile
 		// with m_ held, and stop() (and the supervisor) could never take it (Codex audit 2026-11-11).
-		if (!in_w_ || !pipe_room((HANDLE)in_w_, line.size()))
+		if (!in_w_ || !pipe_room(in_w_, line.size()))
 			throw rpc::Error(rpc::UNAVAILABLE, "overlay server is not reading its input");
-		DWORD w = 0;
-		if (!WriteFile((HANDLE)in_w_, line.data(), (DWORD)line.size(), &w, nullptr) || w != line.size())
+		if (!write_all(in_w_, line))
 			throw rpc::Error(rpc::UNAVAILABLE, "overlay server is not reachable");
 	}
 	bool got = cv_.wait_for(lk, std::chrono::milliseconds(kReplyMs),
@@ -457,6 +559,87 @@ json::Value Overlay::call(const std::string &op, const json::Value &extra)
 	throw rpc::Error(rpc::INTERNAL, "overlay: " + (e && e->is_string() ? clean_line(e->as_string()) : "error"));
 }
 
+#ifndef _WIN32
+// Linux: the job object's two duties are kept as follows. The child gets its own process group, so a stop that times
+// out kills the child and anything it started (kill(-pid)); and PR_SET_PDEATHSIG kills it if the host dies first. Only
+// the three pipe ends reach the child (all our descriptors are close-on-exec).
+bool Overlay::spawn(void *&out_r, void *&err_r, std::string &err)
+{
+	int in_p[2] = {-1, -1}, o_p[2] = {-1, -1}, e_p[2] = {-1, -1};
+	auto close_all = [&] {
+		for (int fd : {in_p[0], in_p[1], o_p[0], o_p[1], e_p[0], e_p[1]})
+			if (fd >= 0)
+				close(fd);
+	};
+	if (pipe2(in_p, O_CLOEXEC) != 0 || pipe2(o_p, O_CLOEXEC) != 0 || pipe2(e_p, O_CLOEXEC) != 0) {
+		close_all();
+		err = "pipe failed";
+		return false;
+	}
+	fcntl(in_p[1], F_SETFL, fcntl(in_p[1], F_GETFL) | O_NONBLOCK);
+	std::vector<std::string> args = {cfg_.node, cfg_.script, "--root", cfg_.root, "--port", std::to_string(cfg_.port),
+					 "--feed-port", std::to_string(cfg_.feed_port)};
+	if (!cfg_.events_url.empty()) {
+		args.push_back("--events-url");
+		args.push_back(cfg_.events_url);
+	}
+	if (!cfg_.data_dir.empty()) { // D491
+		args.push_back("--data-dir");
+		args.push_back(cfg_.data_dir);
+	}
+	if (!cfg_.replay_dir.empty()) { // D493
+		args.push_back("--replay-dir");
+		args.push_back(cfg_.replay_dir);
+	}
+	std::vector<std::string> envs = env_list(cfg_.events_url.empty() ? std::string() : cfg_.events_token);
+	std::vector<char *> argv, envp;
+	for (auto &a : args)
+		argv.push_back(a.data());
+	argv.push_back(nullptr);
+	for (auto &e : envs)
+		envp.push_back(e.data());
+	envp.push_back(nullptr);
+	const std::string cwd = fs::u8path(cfg_.script).parent_path().u8string();
+	const pid_t parent = getpid();
+	const pid_t pid = fork();
+	if (pid == 0) {
+		// Child: async-signal-safe calls only until exec.
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		if (getppid() != parent)
+			_exit(127);
+		setpgid(0, 0);
+		dup2(in_p[0], 0);
+		dup2(o_p[1], 1);
+		dup2(e_p[1], 2);
+		if (!cwd.empty() && chdir(cwd.c_str()) != 0)
+			_exit(127);
+		execve(argv[0], argv.data(), envp.data());
+		_exit(127);
+	}
+	for (auto &e : envs) // the token copy in this process
+		SecureZeroMemory(e.data(), e.size());
+	close(in_p[0]);
+	close(o_p[1]);
+	close(e_p[1]);
+	in_p[0] = o_p[1] = e_p[1] = -1;
+	if (pid < 0) {
+		close_all();
+		err = "fork failed";
+		return false;
+	}
+	setpgid(pid, pid); // also from here, so the group exists before any kill(-pid)
+	std::lock_guard<std::mutex> lk(m_);
+	proc_ = (void *)(intptr_t)pid;
+	pid_ = (unsigned long)pid;
+	{
+		std::lock_guard<std::mutex> wl(write_m_);
+		in_w_ = fd_h(in_p[1]);
+	}
+	out_r = fd_h(o_p[0]);
+	err_r = fd_h(e_p[0]);
+	return true;
+}
+#else
 bool Overlay::spawn(void *&out_r, void *&err_r, std::string &err)
 {
 	SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
@@ -558,6 +741,7 @@ bool Overlay::spawn(void *&out_r, void *&err_r, std::string &err)
 	err_r = e_r;
 	return true;
 }
+#endif
 
 void Overlay::run()
 {
@@ -588,8 +772,13 @@ void Overlay::run()
 			std::thread re([this, err_r] { read_stderr(err_r); });
 			auto stop_seen = std::chrono::steady_clock::time_point{};
 			for (;;) {
+#ifdef _WIN32
 				if (WaitForSingleObject((HANDLE)proc_, 100) == WAIT_OBJECT_0)
 					break;
+#else
+				if (proc_wait(proc_, 100, code))
+					break;
+#endif
 				std::lock_guard<std::mutex> lk(m_);
 				if (!stopping_)
 					continue;
@@ -597,15 +786,26 @@ void Overlay::run()
 				if (stop_seen == std::chrono::steady_clock::time_point{})
 					stop_seen = now;
 				if (now - stop_seen > std::chrono::milliseconds(stop_timeout_ms_))
+#ifdef _WIN32
 					TerminateJobObject((HANDLE)job_, 1);
+#else
+					kill(-(pid_t)(intptr_t)proc_, SIGKILL); // the child's whole process group
+#endif
 			}
+#ifdef _WIN32
 			GetExitCodeProcess((HANDLE)proc_, &code);
+#endif
 			ro.join();
 			re.join();
 			close_h(out_r);
 			close_h(err_r);
 			std::lock_guard<std::mutex> lk(m_);
+#ifdef _WIN32
 			close_h(proc_);
+#else
+			kill(-(pid_t)(intptr_t)proc_, SIGKILL); // anything the child left running in its group
+			proc_ = nullptr;
+#endif
 			{
 				std::lock_guard<std::mutex> wl(write_m_);
 				close_h(in_w_);
@@ -651,7 +851,7 @@ void Overlay::read_stdout(void *h, uint64_t gen)
 	std::string buf;
 	char chunk[4096];
 	DWORD n = 0;
-	while (ReadFile((HANDLE)h, chunk, sizeof(chunk), &n, nullptr) && n) {
+	while (read_chunk(h, chunk, sizeof(chunk), n)) {
 		buf.append(chunk, n);
 		if (buf.size() > (1 << 20)) // one line never gets this long; drop rather than grow
 			buf.clear();
@@ -740,7 +940,7 @@ void Overlay::read_stderr(void *h)
 	std::string buf;
 	char chunk[4096];
 	DWORD n = 0;
-	while (ReadFile((HANDLE)h, chunk, sizeof(chunk), &n, nullptr) && n) {
+	while (read_chunk(h, chunk, sizeof(chunk), n)) {
 		buf.append(chunk, n);
 		size_t p;
 		while ((p = buf.find('\n')) != std::string::npos) {

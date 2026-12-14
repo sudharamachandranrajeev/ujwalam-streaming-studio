@@ -308,22 +308,22 @@ Column {
                 Repeater {
                     model: ol.imported
                     delegate: LookPreviewCard {
-                        id: gc
+                        id: gcard
                         required property var modelData
                         readonly property bool inUse: !!ol.cur && !!ol.cur.picked && ol.cur.picked.item === modelData.id
                         name: modelData.name
                         preview: ol.previews[modelData.id] || null
                         selected: inUse
-                        Quiet { text: gc.inUse ? "Selected" : "Imported" }
+                        Quiet { text: gcard.inUse ? "Selected" : "Imported" }
                         UButton {
-                            objectName: "ovlookShow:" + gc.modelData.id
-                            visible: !ol.hasFrames(gc.modelData.id)
+                            objectName: "ovlookShow:" + gcard.modelData.id
+                            visible: !ol.hasFrames(gcard.modelData.id)
                             text: "Show preview"
-                            enabled: !ol.previews[gc.modelData.id] || ol.waitingStates.indexOf(ol.previews[gc.modelData.id].state) < 0
-                            onClicked: ol.askPreview(gc.modelData.id)
+                            enabled: !ol.previews[gcard.modelData.id] || ol.waitingStates.indexOf(ol.previews[gcard.modelData.id].state) < 0
+                            onClicked: ol.askPreview(gcard.modelData.id)
                         }
-                        UButton { objectName: "ovlookUnder:" + gc.modelData.id; text: "Select, words under"; onClicked: ol.pickGraphic(ol.cur.kind, gc.modelData.id, "under") }
-                        UButton { objectName: "ovlookBeside:" + gc.modelData.id; text: "Select, words beside"; onClicked: ol.pickGraphic(ol.cur.kind, gc.modelData.id, "beside") }
+                        UButton { objectName: "ovlookUnder:" + gcard.modelData.id; text: "Select, words under"; onClicked: ol.pickGraphic(ol.cur.kind, gcard.modelData.id, "under") }
+                        UButton { objectName: "ovlookBeside:" + gcard.modelData.id; text: "Select, words beside"; onClicked: ol.pickGraphic(ol.cur.kind, gcard.modelData.id, "beside") }
                     }
                 }
             }

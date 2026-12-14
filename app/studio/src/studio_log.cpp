@@ -19,6 +19,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <share.h>
 #include <windows.h>
+#elif defined(Q_OS_LINUX)
+#include "../../host/src/crash.h" // Linux (D529): app/host/src/crash_linux.cpp, the same contract
 #endif
 
 namespace studiolog {
@@ -119,7 +121,7 @@ Status install(const QString &version)
 		g_prev = qInstallMessageHandler(handler);
 	} else
 		st.logFile.clear();
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
 	crash::Config c;
 	c.logs_dir = QDir::toNativeSeparators(st.dir).toStdString();
 	c.version = version.toStdString();
@@ -140,7 +142,7 @@ Status install(const QString &version)
 
 bool reassert()
 {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
 	return crash::reassert();
 #else
 	return true;
@@ -149,7 +151,7 @@ bool reassert()
 
 bool testCrash(const QString &kind)
 {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
 	return crash::test_trigger(kind.toStdString());
 #else
 	Q_UNUSED(kind);

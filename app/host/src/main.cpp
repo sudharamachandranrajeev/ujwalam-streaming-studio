@@ -57,8 +57,12 @@
 #include "obs_runtime.h"
 #include "stats.h"
 
-#include <windows.h>
+#include "compat_win32.h"
+#ifdef _WIN32
 #include <shlobj.h>
+#else
+#include <csignal>
+#endif
 
 #include <cstdio>
 #include <filesystem>
@@ -70,18 +74,22 @@
 
 namespace fs = std::filesystem;
 
+#ifdef _WIN32
 extern "C" {
 // Ask the hybrid-graphics driver for the discrete GPU (the RTX 4050; D1). The per-app Windows graphics preference
 // is reported by host.info (gpuPreference) and is never changed by the host.
 __declspec(dllexport) DWORD NvOptimusEnablement = 1;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
+#endif
+// Linux (D529): the discrete GPU is picked by the launcher (PRIME render offload environment, bin/ujwalam).
 
 namespace {
 
 HANDLE g_shutdown = nullptr;
 App *g_app = nullptr;
 
+#ifdef _WIN32
 BOOL WINAPI on_ctrl(DWORD type)
 {
 	if (g_app && !g_app->shutting_down.exchange(true))
@@ -92,6 +100,30 @@ BOOL WINAPI on_ctrl(DWORD type)
 		Sleep(4000); // give the main thread time to stop outputs before Windows ends the process
 	return TRUE;
 }
+#else
+// Linux (D529): SIGINT, SIGTERM and SIGHUP are blocked in every thread and taken here by sigwait, so the shutdown
+// event is set from a normal thread (a signal handler may not lock the event's mutex). SIGPIPE is ignored: a client
+// that hangs up during a send must not end the host.
+void start_signal_thread()
+{
+	signal(SIGPIPE, SIG_IGN);
+	sigset_t set;
+	sigemptyset(&set);
+	sigaddset(&set, SIGINT);
+	sigaddset(&set, SIGTERM);
+	sigaddset(&set, SIGHUP);
+	pthread_sigmask(SIG_BLOCK, &set, nullptr);
+	std::thread([set]() {
+		int sig = 0;
+		if (sigwait(&set, &sig) != 0)
+			return;
+		if (g_app && !g_app->shutting_down.exchange(true))
+			g_app->shutdown_reason = sig == SIGINT ? "ctrl-c" : sig == SIGTERM ? "sigterm" : "sighup";
+		if (g_shutdown)
+			SetEvent(g_shutdown);
+	}).detach();
+}
+#endif
 
 std::string narrow(const std::wstring &w)
 {
@@ -136,12 +168,21 @@ bool read_json_file(const std::string &path, json::Value &out, std::string &err)
 
 std::string default_data_dir()
 {
+#ifndef _WIN32
+	// Linux (D529): XDG data home (~/.local/share/ujwalam/host), as Linux programs keep user data.
+	const char *x = getenv("XDG_DATA_HOME");
+	const char *h = getenv("HOME");
+	if (x && *x == '/')
+		return (fs::path(x) / "ujwalam" / "host").generic_u8string();
+	return h && *h ? (fs::path(h) / ".local" / "share" / "ujwalam" / "host").generic_u8string() : std::string();
+#else
 	PWSTR p = nullptr;
 	std::string r;
 	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p)))
 		r = (fs::path(p) / "Ujwalam" / "host").generic_u8string();
 	CoTaskMemFree(p);
 	return r;
+#endif
 }
 
 const char *kDefaultProject = R"({"format":"ujwalam-host-test","version":1,"name":"default",
@@ -170,8 +211,13 @@ constexpr wchar_t kAppUserModelId[] = L"Ujwalam.Studio";
 int wmain(int argc, wchar_t **wargv)
 {
 	startupclock::start(); // one "startup:" line at "ready" (startup_clock.h)
+#ifdef _WIN32
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	const bool aumid_ok = SUCCEEDED(SetCurrentProcessExplicitAppUserModelID(kAppUserModelId)); // before any window
+#else
+	const bool aumid_ok = true; // Linux: the desktop file's StartupWMClass groups the windows
+	start_signal_thread(); // before any other thread, so all of them inherit the blocked signals
+#endif
 	App app;
 	g_app = &app;
 	app.start_tick = GetTickCount64();
@@ -331,10 +377,18 @@ int wmain(int argc, wchar_t **wargv)
 			return 64;
 		}
 		if (ov.node.empty()) {
+#ifdef _WIN32
 			wchar_t buf[MAX_PATH];
 			DWORD n = SearchPathW(nullptr, L"node.exe", nullptr, MAX_PATH, buf, nullptr);
 			if (n && n < MAX_PATH)
 				ov.node = narrow(std::wstring(buf, n));
+#else
+			std::string pathv = env(L"PATH");
+			std::stringstream ps(pathv);
+			for (std::string dir; ov.node.empty() && std::getline(ps, dir, ':');)
+				if (!dir.empty() && access((fs::u8path(dir) / "node").c_str(), X_OK) == 0)
+					ov.node = (fs::u8path(dir) / "node").generic_u8string();
+#endif
 		}
 		if (ov.node.empty() || !fs::is_regular_file(fs::u8path(ov.node), ec)) {
 			fprintf(stderr, "node.exe not found; pass --node\n");
@@ -497,7 +551,9 @@ int wmain(int argc, wchar_t **wargv)
 
 	g_shutdown = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	app.shutdown_event = g_shutdown;
+#ifdef _WIN32
 	SetConsoleCtrlHandler(on_ctrl, TRUE);
+#endif
 
 	// ---- libobs
 	o.config_dir = (fs::u8path(app.data_dir) / "obs-config").generic_u8string();
@@ -767,6 +823,7 @@ int wmain(int argc, wchar_t **wargv)
 				char pv[4] = {};
 				if (GetEnvironmentVariableA("UJWALAM_PARENT_PIPE", pv, sizeof pv) == 1 && pv[0] == '1') {
 					parent_gone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+#ifdef _WIN32
 					HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
 					if (parent_gone && in && in != INVALID_HANDLE_VALUE) {
 						std::thread([in, ev = parent_gone]() {
@@ -776,6 +833,15 @@ int wmain(int argc, wchar_t **wargv)
 							}
 							SetEvent(ev);
 						}).detach();
+#else
+					if (parent_gone) {
+						std::thread([ev = parent_gone]() {
+							char b[64];
+							while (read(0, b, sizeof b) > 0) {
+							}
+							SetEvent(ev);
+						}).detach();
+#endif
 						hlog::info("parent pipe: on (the host stops when the launcher is gone and nothing is live)");
 					}
 				}
@@ -855,3 +921,18 @@ int wmain(int argc, wchar_t **wargv)
 	g_shutdown = nullptr;
 	return rc;
 }
+
+#ifndef _WIN32
+// Linux (D529): the arguments are UTF-8; wmain takes them as UTF-32 wide strings and narrows them again.
+int main(int argc, char **argv)
+{
+	std::vector<std::wstring> w;
+	std::vector<wchar_t *> p;
+	for (int i = 0; i < argc; i++)
+		w.push_back(ujwcompat::from_utf8(argv[i], strlen(argv[i])));
+	for (auto &x : w)
+		p.push_back(x.data());
+	p.push_back(nullptr);
+	return wmain(argc, p.data());
+}
+#endif
