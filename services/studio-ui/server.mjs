@@ -49,6 +49,8 @@ import { createInstagramRoutes } from './instagram-routes.mjs';
 import { createChannelRoutes } from './channels-routes.mjs';
 import { igReasonText, queueInstagramNow, readInstagramStates, createInstagramQueue, IG_QUEUE_NAME } from '../posting/instagram-queue.mjs';
 import { scheduleManagerView } from '../posting/schedule-manager.mjs';
+import { postingPlan } from '../posting/posting-plan.mjs';
+import { retryMissing } from '../posting/post-proof.mjs';
 import { GROWTH_FLAG, DB_NAME as GROWTH_DB, collect as growthCollect, openStore as openGrowthStore, view as growthView } from '../analytics/index.mjs';
 import { MIX_FLAG, step as mixStep, undo as mixUndo, view as mixView, weeklyReport as mixReport } from '../learning/mix.mjs';
 import { AnalyticsError } from '../analytics/youtube.mjs';
@@ -2340,7 +2342,7 @@ export function createStudioServer(opts) {
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try {
         const keepList = readKeepList(opts.dataDir);
-        const sessions = cleanupPlan({ dataDir: opts.dataDir, keepList: { all: false, names: new Set() }, longOn: !!flags && flags.isOn('long-highlights-video') })
+        const sessions = cleanupPlan({ dataDir: opts.dataDir, folder: recordingsDir(), keepList: { all: false, names: new Set() }, longOn: !!flags && flags.isOn('long-highlights-video') })
           .map((s) => ({ name: s.name, hasV: !!s.v, reason: s.reason, keep: keepList.all || keepList.names.has(s.name.toLowerCase()) }));
         return json(res, 200, { sessions, keepUnreadable: keepList.all, flag: !!flags && flags.isOn(CLEANUP_FLAG) });
       } catch { return json(res, 500, { error: 'recordings-unreadable' }); }
@@ -2432,6 +2434,12 @@ export function createStudioServer(opts) {
       // scheduled times). brief=1 sends only the counts and the next time (the Settings line). Read only; no network.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try { return json(res, 200, scheduleManagerView(opts.dataDir, { posts: url.searchParams.get('brief') === '1' || !posting ? [] : posting.list(), nowMs: now(), brief: url.searchParams.get('brief') === '1', channel: /^(main|ch-[a-z0-9]{6,12})$/.test(url.searchParams.get('channel') ?? '') ? url.searchParams.get('channel') : '' })); } catch { return json(res, 500, { error: 'schedule-unavailable' }); }
+    }
+    if (req.method === 'GET' && route === '/ui/api/posts/plan') {
+      // D530 posting plan: per platform, what went out today and this week (marked and confirmed), what waits, what failed,
+      // how far ahead it is scheduled and when it runs out at the current pace; plus the status strip line. Files only.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      try { return json(res, 200, postingPlan(opts.dataDir, { nowMs: now() })); } catch { return json(res, 500, { error: 'plan-unavailable' }); }
     }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
       // Read-only: the auto-post mode and what a run would do now. Enabling stays a flag; nothing is changed here.
@@ -2977,6 +2985,15 @@ export function createStudioServer(opts) {
       if (cur.state !== 'waiting' && cur.state !== 'failed') return json(res, 409, { error: 'not-removable', state: cur.state });
       q.patch(body.id, { state: 'dropped', reason: 'dropped-by-user', nextAt: null });
       return json(res, 200, { ok: true, state: 'dropped' });
+    }
+    if (route === '/ui/api/posts/proof/retry') {
+      // D530: Retry on a "Not on Instagram" row posts the Reel again; "Check again" on a "Not on YouTube" row asks again at
+      // the next check. Only for a post its platform said is not there; refused while live or unreadable (fail closed).
+      if (typeof body.key !== 'string' || body.key.length > 80 || Object.keys(body).some((k) => k !== 'key') || typeof opts.dataDir !== 'string') return json(res, 400, { error: 'bad-params' });
+      const blocked = await liveBlock(streamOnly(ytOutputsStatus));
+      if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
+      const r = retryMissing(opts.dataDir, body.key, { nowMs: now(), igQueue: createInstagramQueue(path.join(opts.dataDir, 'posting', IG_QUEUE_NAME)), ytQueue: createUploadQueue(path.join(opts.dataDir, 'posting', QUEUE_NAME)) });
+      return r.ok ? json(res, 200, r) : json(res, r.error === 'bad-params' ? 400 : 409, r);
     }
     if (route === '/ui/api/posts/schedule/instagram-now') {
       // Scheduling manager: "Post now" / "Retry" for a clip already waiting in the Instagram queue (the same call as the posting

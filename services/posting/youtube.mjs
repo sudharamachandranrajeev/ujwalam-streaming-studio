@@ -510,6 +510,7 @@ export async function checkUploadStatus({ videoId, accessToken, fetchImpl, reque
   return {
     found: true, uploadStatus: str(item.status?.uploadStatus), processingStatus: str(item.processingDetails?.processingStatus),
     privacyStatus: str(item.status?.privacyStatus), failureReason: str(item.status?.failureReason ?? item.processingDetails?.processingFailureReason), rejectionReason: str(item.status?.rejectionReason),
+    publishAt: str(item.status?.publishAt), // D530 post proof: the time a private video goes public
   };
 }
 

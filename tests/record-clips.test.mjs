@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, notMadeNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE, readLongRetries } from '../services/studio-ui/record-clips.mjs';
@@ -1421,5 +1421,62 @@ test('D502 review 10: a saved "ask" stays the user choice after an update; only 
     const rc2 = make(s); rc2.feed(s.S('stopped'));
     assert.equal(s.spawned.length, 1, 'the old default notify: runs');
     rc2.stop();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D530: a finished recording no clip job used gets one by itself (off air, idle, lowest priority, 2 tries); a "no" answer and clips off stop it', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'while' } });
+    const rec = path.dirname(s.h);
+    const end = new Date(2026, 10, 1, 22, 0).getTime() / 1000;
+    const H = path.join(rec, 'alpha-20261101-200000.mkv'); const V = path.join(rec, 'alpha-v-20261101-200000.mkv');
+    for (const f of [H, V]) { writeFileSync(f, Buffer.alloc(3000, 5)); utimesSync(f, end, end); }
+    for (const f of [s.h, s.v]) utimesSync(f, end, end);
+    const fulls = () => s.spawned.filter((x) => x.argv.includes('run') && x.argv.includes(H));
+    const rc = makeLong(s, { recordingsFolder: () => rec, longFlag: () => false });
+    rc.feed(s.S('stopped', { stream: 'live' }));
+    assert.equal(fulls().length, 0, 'live: nothing');
+    rc.feed(s.S('stopped'));
+    assert.equal(fulls().length, 1, 'off air and idle: its first clip job');
+    const run = s.status().running;
+    assert.deepEqual([run.type, run.autoRetry, run.name, path.resolve(run.v)], ['full', true, 'alpha-20261101-200000', path.resolve(V)]);
+    assert.ok(s.lines.some((l) => /making clips from alpha-20261101-200000 by itself \(try 1 of 2\): no clip job had used this recording/.test(l)));
+    assert.equal(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', 'clip-retries.json'), 'utf8'))['alpha-20261101-200000'].tries, 1, 'counted before it runs');
+    // a recording starts: the automatic job is paused (never beside a recording) and waits until it ends
+    rc.feed(s.S('live'));
+    await tick();
+    assert.equal(fulls()[0].c.killed, true, 'paused for the recording');
+    rc.stop(); await tick();
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
+test('D530: a failed clip job is tried again twice by itself, then never again; clips off for streams: no try at all', async () => {
+  const s = setup();
+  try {
+    writeSettings(s.dataDir, { clips: { recording: 'after', live: 'while' } });
+    const rec = path.dirname(s.h);
+    writeFileSync(s.h, 'h'); writeFileSync(s.v, 'v');
+    appendJobRecord(s.dataDir, { h: s.h, v: s.v, type: 'full', kind: 'recording', name: 'practice-h-1', result: 'failed', code: 2, reelsNotMade: null, at: '2026-11-08T09:00:00.000Z' });
+    const fulls = () => s.spawned.filter((x) => x.argv.includes('run') && x.argv.includes(s.h));
+    writeSettings(s.dataDir, { clips: { live: 'off' } });
+    const off = makeLong(s, { recordingsFolder: () => rec, longFlag: () => false }); off.feed(s.S('stopped')); off.stop(); await tick();
+    assert.equal(fulls().length, 0, 'clips off: no automatic clip job');
+    writeSettings(s.dataDir, { clips: { live: 'while' } });
+    const rc = makeLong(s, { recordingsFolder: () => rec, longFlag: () => false });
+    rc.feed(s.S('stopped'));
+    assert.equal(fulls().length, 1, 'the first try');
+    assert.ok(s.lines.some((l) => /making clips from practice-h-1 again by itself \(try 1 of 2\)/.test(l)));
+    fulls()[0].c.emit('exit', 1); await tick();
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(fulls().length, 2, 'the second try');
+    fulls()[1].c.emit('exit', 1); await tick();
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    s.advance(15 * 60000); rc.feed(s.S('stopped'));
+    assert.equal(fulls().length, 2, 'two tries, no more');
+    const p = cleanupPlan({ dataDir: s.dataDir, folder: rec, nowMs: s.now() }).find((x) => x.name === 'practice-h-1');
+    assert.equal(p.tries, 2); assert.equal(p.reason, 'job-failed');
+    assert.match(p.note, /^Its clip job did not finish well \(tried 2 times by itself\): deleted on \w{3} \d{1,2} \w{3} unless you press Make clips again\.$/);
+    rc.stop(); await tick();
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });

@@ -149,6 +149,9 @@ QtObject {
     property var pSelLast: ({})        // the host's last previewSelection {H, V, seqs, dragging}
     property bool pMeterBusy: false
     property int pFlagReads: 0
+    property int pPlanReads: 0
+    // D530: the posting plan in one line for the status bar ("Posts planned until Fri 19 Dec · 2 failed"); files only
+    property string planText: ""
     property var pAsked: ({})          // question ids already put to the user
     property bool pFirstRunAsked: false
 
@@ -1139,6 +1142,8 @@ QtObject {
         Api.get("ui/api/flags", (ok, b) => {
             if (ok && Array.isArray(b.flags)) takeFlags(b.flags);
             flagsRead(); // the Outputs panel reads on each flag read, the Bots box on every 5th (the widget's rule)
+            // D530: the posting plan line, on every 20th flag read (the server reads two queue files; no network)
+            if (pPlanReads++ % 20 === 0) Api.get("ui/api/posts/plan", (ok3, p) => { planText = ok3 && p && typeof p.stripText === "string" ? p.stripText.slice(0, 120) : "" });
             // LL3 (D340): the Review reads queue, read every 5th flag read (the widget's rule) while its flag is on
             if (flags["learning-review"] !== true) { reviewCount = 0; return; }
             if (pFlagReads++ % 5 !== 0) return;

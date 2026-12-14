@@ -370,13 +370,15 @@ describe('storage optimiser review fixes (D497)', () => {
     assert.ok(c0.keptText.includes('1 its V file changed since it was clipped'), c0.keptText.join('; '));
     assert.ok(c0.keptDetails.includes('rec-vchg-v.mkv: its V file changed since it was clipped'), c0.keptDetails.join('; '));
     const c = cat(await storage(w, { longOn: () => true }).scan(), 'recordings');
-    assert.ok(c.keptDetails.includes('rec-done.mkv: its long video is not made (the long video is for another recording)'), c.keptDetails.join('; '));
-    assert.ok(c.keptDetails.includes('rec-vchg.mkv: its long video is not made (the long video step did not finish)'), c.keptDetails.join('; '));
+    // D530: a long video not made waits 3 days, and the words say until when and why
+    const longLine = (d, file, why) => d.some((x) => x.startsWith(`${file}: Long video not made: deleted on `) && x.includes('unless you press Make long video again') && x.endsWith(`Why: ${why}`));
+    assert.ok(longLine(c.keptDetails, 'rec-done.mkv', 'the long video is for another recording'), c.keptDetails.join('; '));
+    assert.ok(longLine(c.keptDetails, 'rec-vchg.mkv', 'the long video step did not finish'), c.keptDetails.join('; '));
     // the clipper's own reason, for this recording
     const id = statSync(path.join(w.rec, 'rec-done.mkv'), { bigint: true });
     writeFileSync(path.join(lj, 'long.json'), JSON.stringify({ status: 'failed', reason: 'the parts did not join', recordingPath: path.join(w.rec, 'rec-done.mkv'), recordingId: { size: String(id.size), ino: String(id.ino), mtimeNs: String(id.mtimeNs) } }));
     const c2 = cat(await storage(w, { longOn: () => true }).scan(), 'recordings');
-    assert.ok(c2.keptDetails.includes('rec-done.mkv: its long video is not made (the long video failed: the parts did not join)'), c2.keptDetails.join('; '));
+    assert.ok(longLine(c2.keptDetails, 'rec-done.mkv', 'the long video failed: the parts did not join'), c2.keptDetails.join('; '));
     for (const r of ['job-failed', 'long-video-not-made', 'reels-not-made', 'job-pending', 'kept-for-labelling', 'file-gone', 'file-changed-since-clipped', 'no-v', 'v-not-in-every-latest-job', 'v-changed-since-clipped', 'v-gone',
       'file-changed', 'file-unreadable', 'held-in-holding-folder', 'no-source-file', 'not-a-file', 'not-in-folder', 'unc-path', 'replay-not-proven'])
       assert.ok(KEEP_WORDS[r], `plain words for ${r}`);

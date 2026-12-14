@@ -89,6 +89,67 @@ Item {
             font.family: Theme.family
             font.pixelSize: Theme.ty.caption
         }
+        Rectangle { // D530 posting plan: how far ahead posting is planned, what went through, what is left, what failed
+            objectName: "schedPlan"
+            visible: view.center.planRows.length > 0
+            width: parent.width
+            height: visible ? planCol.implicitHeight + 2 * Theme.sp.s : 0
+            radius: Theme.radiusMedium
+            color: Theme.c.field
+            border.width: 1
+            border.color: Theme.c.border
+            Column {
+                id: planCol
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.sp.s }
+                spacing: 2
+                Text {
+                    text: "POSTING PLAN" + (view.center.planStrip ? "  -  " + view.center.planStrip : "")
+                    width: parent.width
+                    elide: Text.ElideRight
+                    color: Theme.c.muted
+                    font.family: Theme.ty.displayFamily
+                    font.pixelSize: Theme.ty.caption
+                    font.weight: Font.Bold
+                }
+                Repeater {
+                    model: view.center.planRows
+                    delegate: Column {
+                        required property var modelData
+                        width: planCol.width
+                        spacing: 0
+                        Text {
+                            objectName: "schedPlanName:" + modelData.platform
+                            text: modelData.name
+                            color: Theme.c.text
+                            font.family: Theme.family
+                            font.pixelSize: Theme.ty.body
+                            font.weight: Font.DemiBold
+                        }
+                        Repeater {
+                            model: modelData.lines
+                            delegate: Text {
+                                required property var modelData
+                                width: planCol.width
+                                wrapMode: Text.WordWrap
+                                text: modelData
+                                color: Theme.c.muted
+                                font.family: Theme.family
+                                font.pixelSize: Theme.ty.caption
+                            }
+                        }
+                        Text {
+                            visible: modelData.problem !== ""
+                            width: planCol.width
+                            wrapMode: Text.WordWrap
+                            text: modelData.problem
+                            color: Theme.c.danger
+                            font.family: Theme.family
+                            font.pixelSize: Theme.ty.caption
+                        }
+                    }
+                }
+            }
+        }
         Flow {
             width: parent.width
             spacing: Theme.sp.s
@@ -361,7 +422,7 @@ Item {
                             objectName: "schedRetry:" + cell.r.key
                             visible: cell.r.btn.retry
                             enabled: !row.busy
-                            text: "Retry"
+                            text: cell.r.retryText ? cell.r.retryText : "Retry"
                             implicitHeight: 26
                             tip: "Try this post again. Never while a stream is live."
                             focusPolicy: Qt.NoFocus

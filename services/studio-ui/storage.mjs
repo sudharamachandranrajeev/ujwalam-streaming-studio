@@ -67,7 +67,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROGRAM_DIR, layoutOf } from '../common/install-root.mjs';
 import { holdingDir, safeDeleteFile } from '../common/safe-delete.mjs';
-import { KEPT_WORDS, cleanupPlan, keptWords, pendingMarker, readKeepList, recordingSpans, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
+import { KEPT_WORDS, cleanupPlan, gNameOf, keptWords, pendingMarker, readKeepList, recordingSpans, runRecordingCleanup, statusActive } from './recording-cleanup.mjs';
 import { postPackagesFolder, readSettings, replaysFolder } from './user-settings.mjs';
 
 export const STORAGE_FLAG = 'storage-auto-tidy';
@@ -97,7 +97,7 @@ const IN_USE = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
 const DAY = 86_400_000; const HOUR = 3_600_000;
 
 export const CATEGORIES = Object.freeze([
-  { id: 'recordings', name: 'Raw recordings', what: 'The full stream recordings (one file for the wide video and one for the tall video).', safe: 'Only recordings whose clips are all made and reviewed. Anything not clipped yet, waiting for a clip job or kept for labelling stays.' },
+  { id: 'recordings', name: 'Raw recordings', what: 'The full stream recordings (one file for the wide video and one for the tall video).', safe: 'Recordings whose clips, reels and montages are all made. One whose long video, reels or clip job did not work waits 3 days first (a failed clip job is tried again twice by itself); one never clipped gets its clips made first. Recordings in use, waiting for a clip job or kept for labelling stay. Deleted by themselves too, off air.' },
   { id: 'replays', name: 'Replay files', what: 'Short instant-replay saves the replay buffer wrote while you streamed.', safe: 'Saves older than your keep days, and saves a finished clip job already used. Saves a clip may still need stay.' },
   { id: 'clips', name: 'Posted clips', what: 'Finished reels in your clips folder.', safe: 'Reels already posted and older than your keep days. Reels not posted yet, waiting or held stay.' },
   { id: 'runs', name: 'Clip work folders', what: 'The clip maker\'s working folders: its own copy of every reel it made, with notes about the stream.', safe: 'Folders whose reels are all posted or deleted. Folders with a reel still waiting, kept for labelling or not posted yet stay. Cleared by themselves too.' },
@@ -120,7 +120,7 @@ export const KEEP_WORDS = Object.freeze({
   'reels-not-posted': 'reels not posted yet', recent: 'changed recently', 'not-uploaded': 'not uploaded yet', 'not-published-yet': 'not published yet',
   'instagram-not-posted': 'not on Instagram yet', 'queued': 'queued to post', 'running-version': 'the version running', 'current-version': 'the version that starts next',
   'previous-version': 'kept to go back', 'in-use': 'in use', 'changed-since-scan': 'changed since it was measured', 'outside-folder': 'outside its folder', link: 'a link',
-  'not-clipped-yet': 'not clipped yet', 'not-posted': 'not posted yet', 'job-pending': 'a clip job needs it', 'live-clipper': 'the live clipper is on', 'live-save': 'a live clip still needs it', 'not-in-plan': 'not in the list shown', 'kept-for-labelling-rec': 'kept for labelling',
+  'not-clipped-yet': 'not clipped yet: Ujwalam makes its clips by itself when nothing else runs, then deletes it', 'not-posted': 'not posted yet', 'job-pending': 'a clip job needs it', 'live-clipper': 'the live clipper is on', 'live-save': 'a live clip still needs it', 'not-in-plan': 'not in the list shown', 'kept-for-labelling-rec': 'kept for labelling',
   'job-failed': 'its clip job did not finish well', 'reels-not-made': 'its reels are not made', 'long-video-not-made': 'its long video is not made', 'file-changed-since-clipped': 'changed since it was clipped',
   'live': 'live or recording', 'clip-job': 'a clip job is running', 'last-good-program': 'the last working copy of the program',
   // D503: every recording reason (recording-cleanup.mjs), the safe-delete refusals, and replay saves not proven processed
@@ -407,8 +407,12 @@ export async function planCategory(id, ctx) {
     const folder = roots.recordings;
     if (!folder || !existsSync(folder)) return { items, bytes: 0, files: 0, unavailable: true };
     const verdict = new Map();
-    for (const sess of cleanupPlan({ dataDir: roots.core, state: ctx.clipState ?? {}, longOn: ctx.longOn === true })) {
-      verdict.set(lower(path.resolve(sess.h)), { reason: sess.reason, detail: sess.detail ?? null });
+    // D530: the folder lets a job record from before the recordings folder moved find its file (by its identity)
+    for (const sess of cleanupPlan({ dataDir: roots.core, state: ctx.clipState ?? {}, folder, longOn: ctx.longOn === true })) {
+      verdict.set(lower(path.resolve(sess.h)), { reason: sess.reason, detail: sess.detail ?? null, note: sess.note ?? null });
+      // D530: the clean gameplay file (D413) goes with its H recording, so it shows the H's verdict
+      const g = gNameOf(path.basename(sess.h));
+      if (g) verdict.set(lower(path.resolve(path.join(path.dirname(sess.h), g))), { reason: sess.reason, detail: sess.detail ?? null, note: sess.note ?? null });
       // D503: the V file has a verdict of its own (the session's reason, else its V reason); it was "not clipped yet" before
       if (sess.vFile) verdict.set(lower(path.resolve(sess.vFile)), sess.reason ? { reason: sess.reason, detail: sess.detail ?? null } : { reason: sess.vReason ?? null, detail: null });
     }
@@ -417,7 +421,8 @@ export async function planCategory(id, ctx) {
       const p = path.join(folder, e.name);
       const v = verdict.get(lower(path.resolve(p)));
       const it = await add(p, folder, 'file', ctx.clipBusy === true ? 'clip-job' : v === undefined ? 'not-clipped-yet' : v.reason === 'kept-for-labelling' ? 'kept-for-labelling-rec' : v.reason);
-      if (v?.reason && it.reason === v.reason) it.detail = keptWords(v.reason, v.detail); // D503: per recording, on the page
+      // D503: per recording, on the page; D530: with the day it goes ("Long video not made: deleted on ...")
+      if (v?.reason && it.reason === v.reason) it.detail = v.note ?? keptWords(v.reason, v.detail);
     }
   } else if (id === 'replays') {
     const dir = roots.replays ?? (roots.recordings ? path.join(roots.recordings, 'replay') : null);
@@ -639,7 +644,7 @@ export function createStorage(opts) {
         }
         const folder = rootsNow().recordings;
         const live = { sinks: [{ kind: 'record', state: 'live' }] };
-        const res = await runRecordingCleanup({ dataDir: roots.core, folder, flagOn: true, status: await opts.status?.().catch(() => null), state: st0, nowMs: now(), log, only,
+        const res = await runRecordingCleanup({ dataDir: roots.core, folder, flagOn: true, clearedLog: false, status: await opts.status?.().catch(() => null), state: st0, nowMs: now(), log, only,
           recheck: () => { const st = clipState(); return { status: liveNow() || clipBusy() || watching() || !st ? live : { sinks: [] }, state: st ?? {} }; },
           clipperBusy: watching(), longOn: opts.longOn?.() === true });
         if (res.refused) return [409, { error: res.refused, message: 'Nothing was removed: ' + res.refused + '.' }];

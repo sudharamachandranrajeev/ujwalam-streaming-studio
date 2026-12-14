@@ -79,7 +79,8 @@ import { createQuotaBudget, exhaustedUntil, loadQuota, nextPacificMidnight, quot
 import { MIX_FLAG, appliedKindShares } from '../learning/mix.mjs';
 import { userKindShares } from './post-prefs.mjs';
 import { removeTaskFile, writeTaskFile } from '../studio-ui/tasks.mjs';
-import { createInstagramAuth } from './instagram.mjs';
+import { PROOF_EVERY_MS, checkInstagramMedia, proofPass } from './post-proof.mjs';
+import { createInstagramAuth, loadIgConfig } from './instagram.mjs';
 import { createInstagramPoster } from './instagram-queue.mjs';
 import { createStoryPoster } from './stories.mjs';
 import { createAnnouncer } from './announce.mjs';
@@ -1314,6 +1315,36 @@ export function createPostChain(opts) {
     return names.length;
   }
 
+  /**
+   * D530 post proof: on the idle cadence (PROOF_EVERY_MS), never while a stream is live or starting, asks YouTube and
+   * Instagram, read only, whether the posts marked done are really there (post-proof.mjs). YouTube reads use the channel's
+   * own sign-in and count against the quota day (apiFetch; a used-up day skips them); Instagram reads use the saved
+   * sign-in only while it is connected. A missing or failed post gives one task-bar notice that says what to do.
+   */
+  let proofAt = 0;
+  async function proofStep() {
+    if (opts.proof === false || nowMs() - proofAt < PROOF_EVERY_MS) return null;
+    if (await liveBlock(outputsStatus)) return null;
+    proofAt = nowMs();
+    const tokens = new Map();
+    const ytCheck = async (c) => {
+      if (budget.readBlock(1)) return null;
+      const acct = accountOf(c.item ?? queue.get(c.id)) ?? MAIN;
+      if (!tokens.has(acct)) { let tok = null; try { tok = await authFor(acct).accessToken(); } catch { tok = null; } tokens.set(acct, tok); }
+      const accessToken = tokens.get(acct);
+      return accessToken ? checkUploadStatus({ videoId: c.ref, accessToken, fetchImpl: apiFetch }) : null;
+    };
+    let igCheck = null;
+    if (ig && (await ig.wants()) === 'yes') {
+      igCheck = async (mediaId) => {
+        const s = await ig.auth.session();
+        return checkInstagramMedia({ ...(ig.net.fetchImpl ? { fetchImpl: ig.net.fetchImpl } : {}), endpoints: ig.net.endpoints, cfg: ig.net.cfg ?? loadIgConfig(), token: s.token, mediaId });
+      };
+    }
+    return proofPass({ dataDir, ytItems: queue.items(), igItems: ig ? ig.queue.items() : [], ytCheck, igCheck, blocked: () => liveBlock(outputsStatus), nowMs: nowMs(), log,
+      writeTask: (t) => writeTaskFile(dataDir, t) });
+  }
+
   /** C1 retry: at most 2 caption tracks per pass, never while a stream is live or starting (unknown = live), each with
    *  the sign-in of the channel the video went to. The video itself is never touched. -> number sent. */
   async function captionPass(store) {
@@ -1434,6 +1465,7 @@ export function createPostChain(opts) {
     }
     try { await captionPass(store); } catch (e) { log(`posting: caption retry error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
     const deleted = await deletePass(store);
+    try { await proofStep(); } catch (e) { log(`posting: post check error (${String(e?.code ?? e?.name ?? 'error').slice(0, 40)})`); }
     // Last, and only when nothing this pass said more (a sign-in wait outranks it).
     if (blocked.length && !noticeNow) notice('unfilled-placeholders', `${blocked.length} clip(s): ${[...new Set(blocked.flatMap((p) => p.unresolved))].join(', ')}`);
     return { refused: r.refused, approved: r.done.filter((d) => d.action === 'approve').length, ...(deleted ? { deleted } : {}) };
