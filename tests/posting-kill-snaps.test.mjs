@@ -166,12 +166,18 @@ describe('render (real ffmpeg, CPU, small generated input)', () => {
     assert.equal(g.status, 0);
     const look = lookFilter(JSON.parse(readFileSync(path.join(LOOKS_DIR, 'gritty-war.json'), 'utf8')));
     const tf = path.join(d, 't.txt'); writeFileSync(tf, 'LIVE NOW');
-    for (const mode of ['still', 'clip']) {
+    const base = { video: src, seconds: 4, back: 2, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder };
+    // D530: both modes build one chain, scale+crop, the look, the text (`fit,look,text`): the still around one frame, the
+    // clip over every frame. The still render proves ffmpeg accepts the chain with the look; the clip render proves the
+    // clip's own args (seek, length, audio) without the look. The look over all 120 frames of 1080x1920 took about 9 s of
+    // one filter thread alone (2026-12-14), and that CPU-bound render was starved past its 240 s guard in full CI
+    // (2026-12-09/10); the look added more frames through the same filters, not another command line.
+    const vf = (args) => args[args.indexOf('-vf') + 1];
+    assert.ok(vf(snapArgs({ ...base, out: 'x.mp4', mode: 'clip', look })).includes(`,${look}`), 'the clip runs the same look chain');
+    for (const [mode, withLook] of [['still', look], ['clip', '']]) {
       const out = path.join(d, `${mode}.mp4`);
-      // The args are under test, not the priority: runFfmpeg's below-normal child was starved past 240 s by the other
-      // test files in full CI (2026-12-09/10, 16 s alone; same cause as tools/run-tests.mjs SPARE_CORES), so this
-      // render runs at normal priority.
-      const rr = spawnSync(FFMPEG, snapArgs({ video: src, out, mode, seconds: 4, back: 2, look, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder }), { stdio: 'ignore', windowsHide: true, timeout: 240000 });
+      // The args are under test, so ffmpeg runs them directly (spawnSync); the 240 s limit only ends a hung ffmpeg.
+      const rr = spawnSync(FFMPEG, snapArgs({ ...base, out, mode, look: withLook }), { stdio: 'ignore', windowsHide: true, timeout: 240000 });
       assert.equal(rr.status, 0, mode);
       const pr = spawnSync(FFMPEG.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', out], { windowsHide: true, encoding: 'utf8' });
       const j = JSON.parse(pr.stdout);
