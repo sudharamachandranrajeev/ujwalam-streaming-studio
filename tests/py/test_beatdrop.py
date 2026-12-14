@@ -39,6 +39,16 @@ HAVE_TOOLS = bool(shutil.which("ffmpeg") and shutil.which("ffprobe") and shutil.
 NOWIN = 0x08000000 if os.name == "nt" else 0
 
 
+def child_env(data, tmp):
+    """The clipper child's environment: the test's data root, headless, and its own temp folder. The heavy-job lock
+    (clip_common.HeavyJobLock) lives in the temp folder, so a real clip job running on this PC (the studio's) no longer
+    makes the child stop with "another heavy clip job is running" (the 15 RenderedMontageTests failures of
+    2026-12-14: a test-environment clash, not a fault in the code)."""
+    t = os.path.join(tmp, "child-temp")
+    os.makedirs(t, exist_ok=True)
+    return dict(os.environ, UJWALAM_DATA_ROOT=data, UJWALAM_HEADLESS="1", TEMP=t, TMP=t, TMPDIR=t)
+
+
 def _render_doc(files):
     """A render.json of the shape clipper's write_render writes (tool, musicRecords, beatdrop, clips)."""
     return {"tool": "clipper.beatdrop", "toolVersion": "t", "musicRecords": 1,
@@ -1003,14 +1013,16 @@ class FootageFlashTests(unittest.TestCase):
         from unittest import mock  # noqa: PLC0415
         calls = []
 
-        def ft(ffmpeg, src, wd, a, d, sample, stop=None, graph=None):
+        def ft(ffmpeg, src, wd, a, d, sample, stop=None, graph=None, **kw):  # D534: decoders, name
             calls.append((src, graph))
-            return [[] for _ in range(26)]
+            return [[src] for _ in range(26)]
         vert = {"src": "v.mkv", "layout": {"kind": "crop", "centerX": 0.5}, "iw": 1920, "ih": 1080,
                 "frame": {"width": 1080, "height": 1920}}
         with mock.patch.object(beatdrop, "footage_luma", ft):
             got = beatdrop.footage_scanner("ffmpeg", "h.mkv", ".", {"sample": {}}, None, vert)(1.0, 2.0)
         self.assertEqual(len(got), 52, "26 H windows, then 26 V windows")
+        self.assertEqual((got[0], got[26]), (["h.mkv"], ["v.mkv"]), "H first, V second (D534: decoded side by side)")
+        calls.sort(key=lambda c: c[0] != "h.mkv")
         self.assertEqual(calls[0], ("h.mkv", None))
         self.assertEqual(calls[1][0], "v.mkv")
         self.assertIn("crop=", calls[1][1])
@@ -1413,7 +1425,7 @@ class RenderedMontageTests(unittest.TestCase):
         profile = os.path.join(cls.tmp, "profile.json")  # BD5: placeholder-free test names, never the real profile
         with open(profile, "w", encoding="utf-8") as f:
             json.dump({"streamer": {"brand": "Test Brand", "name": "Test Streamer"}, "games": {"codm": {"ign": "TestPlayer"}}}, f)
-        env = dict(os.environ, UJWALAM_DATA_ROOT=cls.data, UJWALAM_HEADLESS="1")
+        env = child_env(cls.data, cls.tmp)
         cls.proc = subprocess.run([sys.executable, "-I", os.path.join(CLIP, "clipper.py"), "--data-dir", cls.data, "beatdrop",
                                   "--out", cls.out, "--recording", cls.rec, "--encoder", "libopenh264",
                                   "--width", str(W), "--height", str(H), "--max-sec", "60", "--profile", profile],
@@ -1531,7 +1543,7 @@ class RenderedMontageTests(unittest.TestCase):
                 # no worst window: the after-render smoothing (smooth_rendered) cannot place it, so the replan runs
                 "    return dict(r, peakFlashesPerSecond=4.5, worstWindowStartSec=None, **{'pass': False}) if n[0] == 1 else r\n"
                 "bd.measure_flash = m; sys.exit(clipper.main(sys.argv[2:]))")
-        env = dict(os.environ, UJWALAM_DATA_ROOT=self.data, UJWALAM_HEADLESS="1")
+        env = child_env(self.data, self.tmp)
         p = subprocess.run([sys.executable, "-I", "-c", code, CLIP, "--data-dir", self.data, "beatdrop", "--out", out,
                             "--recording", self.rec, "--encoder", "libopenh264", "--width", str(W), "--height", str(H),
                             "--max-sec", "60"], capture_output=True, text=True, timeout=900, env=env,
@@ -1702,7 +1714,7 @@ class RenderedMontageTests(unittest.TestCase):
         orphan = os.path.join(self.wd, "beatdrop-000000000000.mp4")
         with open(orphan, "wb") as f:
             f.write(b"crash leftover")
-        env = dict(os.environ, UJWALAM_DATA_ROOT=self.data, UJWALAM_HEADLESS="1")
+        env = child_env(self.data, self.tmp)
         r = subprocess.run([sys.executable, "-I", os.path.join(CLIP, "clipper.py"), "--data-dir", self.data, "beatdrop",
                             "--out", self.out, "--recording", self.rec, "--encoder", "libopenh264",
                             "--width", str(W), "--height", str(H), "--max-sec", "60"],
@@ -1728,7 +1740,7 @@ class RenderedMontageTests(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", os.path.join(CLIP, "clipper.py"), "--data-dir", data, "beatdrop",
                             "--out", out, "--recording", self.rec, "--moments", os.path.join(self.out, "moments.json")],
                            capture_output=True, text=True, timeout=120, creationflags=NOWIN,
-                           env=dict(os.environ, UJWALAM_DATA_ROOT=data, UJWALAM_HEADLESS="1"))
+                           env=child_env(data, self.tmp))
         self.assertEqual(r.returncode, 3, r.stderr[-300:])
         self.assertFalse(os.path.exists(os.path.join(out, "beatdrop")))
 

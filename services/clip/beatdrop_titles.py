@@ -443,13 +443,26 @@ def to_ass(pl, frame, cfg, game, skip=()):
     return "\n".join(head + ev) + "\n", len(ev)
 
 
-def prepare(wd, pl, frame, cfg, game, stop=None, run=None, version=None):
+def title3d_jobs(pl, frame, cfg, game):
+    """D534: the Blender jobs of plan pl's 3D title lines for a cut of size frame ([] with the ASS backend or no
+    title-3d preset): handed to the H cut's prepare(also=) so the V cut's lines render in the same Blender run."""
+    import beatdrop_title3d as t3d  # noqa: PLC0415
+    lines = ((pl["slots"]["title"] or {}).get("content") or {}).get("lines") or []
+    prm = params(cfg)
+    if not lines or t3d.settings(cfg)["backend"] != "blender-3d" or TITLE_3D not in prm:
+        return []
+    font = os.path.join(FONTS_DIR, look_of(game)["titleFont"])
+    return [j for _, _, j in t3d.line_jobs(lines, frame, prm[TITLE_3D], font, cfg, fps=int(pl["fps"]))]
+
+
+def prepare(wd, pl, frame, cfg, game, stop=None, run=None, version=None, also=()):
     """Writes wd/beatdrop-titles.ass and copies the look's two fonts into wd/beatdrop-fonts -> the dict
     clip_montage.render_argv(title=) takes, or None when there is nothing to draw.
     D476 track D: with titles.backend "blender-3d" the title lines are rendered as 3D text (beatdrop_title3d) and
     composited into a PNG sequence (keys "overlay", "overlayFrom"), drawn before the ASS file; a line Blender cannot
     make (missing, failed, over its time limit, on air: stop()) stays in the ASS file, with a plan log line.
-    run/version: test stand-ins for the Blender run."""
+    run/version: test stand-ins for the Blender run. also (D534): more Blender jobs (title3d_jobs of the V cut) rendered
+    in the same Blender run, into the cache only."""
     import beatdrop_title3d as t3d  # noqa: PLC0415
     lk = look_of(game)
     ov, done = None, set()
@@ -461,7 +474,7 @@ def prepare(wd, pl, frame, cfg, game, stop=None, run=None, version=None):
         else:
             ov, done, log = t3d.prepare(wd, lines, frame, prm[TITLE_3D], os.path.join(FONTS_DIR, lk["titleFont"]),
                                         _line_y(None, prm["title-extrude"], int(frame["height"])), cfg,
-                                        fps=int(pl["fps"]), stop=stop, run=run, version=version)
+                                        fps=int(pl["fps"]), stop=stop, run=run, version=version, also=also)
         pl.setdefault("log", []).extend(log)
     text, n = to_ass(pl, frame, cfg, game, skip=done)
     if not n and not ov:

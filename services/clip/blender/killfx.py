@@ -297,7 +297,31 @@ def _render(sc, job):
     bpy.ops.render.render(animation=True)
 
 
+RENDERED = "rendered.json"  # D534: written into a job's out folder once all its frames are rendered
+
+
+def gpu_line():
+    """D534: which GPU Blender drew with, read after a render (the same as blender/title3d.py)."""
+    try:
+        import gpu  # noqa: PLC0415
+        p = gpu.platform
+        be = p.backend_type_get() if hasattr(p, "backend_type_get") else "?"
+        return f"{p.vendor_get()} | {p.renderer_get()} | {be}"
+    except Exception as e:  # noqa: BLE001 - evidence only
+        return f"? ({type(e).__name__})"
+
+
+def run_jobs(doc):
+    """D534: one job or {"jobs": [...]} in one Blender process (each scene starts from factory settings, _scene)."""
+    jobs = doc["jobs"] if isinstance(doc, dict) and "jobs" in doc else [doc]
+    for i, job in enumerate(jobs):
+        {"particles": particles, "smoke": smoke}[job["kind"]](job)
+        with open(os.path.join(job["out"], RENDERED), "w", encoding="utf-8") as fh:
+            json.dump({"frames": int(job["frames"])}, fh)
+        if i == 0:
+            print("ujwalam-gpu: " + gpu_line(), flush=True)
+
+
 if __name__ == "__main__":
     with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as fh:
-        job = json.load(fh)
-    {"particles": particles, "smoke": smoke}[job["kind"]](job)
+        run_jobs(json.load(fh))

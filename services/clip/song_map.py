@@ -21,7 +21,11 @@ tracks only; real tracks UNVERIFIED.
 
   load_config(path=None)
   make_guard(cfg, live) -> style_analyse.Guard
-  song_map(path, root, cfg=None, live=on_air, guard=None) -> dict
+  song_map(path, root, cfg=None, live=on_air, guard=None, beats_from=None, beat_note=None) -> dict
+    D534: beats_from (beat_this.backend, Settings > Clips 'Beats from the beat model') gives the beat
+    model's beats and downbeats; they replace the grid only when they pass model_beats_problem (today's tempo checks)
+    and the grid's off-beat check (more kick on the beats than half a beat later; a synthetic track with off-beat hats
+    made the model pick the hats), and the sections, drops and transients follow them. beatSource in the result says which was used and why.
   CLI: song_map.py --track T --root FOLDER [--out map.json]
 """
 
@@ -236,7 +240,45 @@ def track_problem(path, root, drive_type=None):
     return None
 
 
-def song_map(path, root, cfg=None, live=on_air, guard=None, drive_type=None):
+def kick_sum(low, frame_t, times, win=0.08):
+    """The low-band (kick) energy right after each time (its loudest frame within win seconds), summed."""
+    np = _np()
+    a = np.searchsorted(frame_t, times)
+    b = np.searchsorted(frame_t, np.asarray(times) + win, side="right")
+    return float(sum(float(low[i:j].max()) for i, j in zip(a, b) if j > i))
+
+
+def model_beats_problem(got, cfg, mcfg):
+    """D534: today's tempo checks on the beat model's beats -> None when they pass, else why not. The plan treats the
+    song as a steady grid (one period, beatsPerBar beats a bar), so the model's beats must hold one: enough beats, a
+    tempo inside the music library's range, most gaps near the median gap, and beatsPerBar beats between downbeats."""
+    np = _np()
+    bc = cfg["beatModel"]
+    beats = sorted(float(b) for b in (got or {}).get("beats") or [])
+    downs = sorted(float(d) for d in (got or {}).get("downbeats") or [])
+    if len(beats) < int(bc["minBeats"]):
+        return f"the beat model found {len(beats)} beats (fewer than {int(bc['minBeats'])})"
+    gaps = np.diff(beats)
+    period = float(np.median(gaps))
+    bpm = 60.0 / period if period > 0 else 0.0
+    lo, hi = float(mcfg["bpm"]["min"]), float(mcfg["bpm"]["max"])
+    if not lo <= bpm <= hi:
+        return f"the beat model's tempo {bpm:.1f} BPM is outside {lo:g}-{hi:g} BPM"
+    share = float(np.mean(np.abs(gaps - period) <= float(cfg["fit"]["tolerance"]) * period))
+    if share < float(bc["minSteadyShare"]):
+        return f"the beat model's beats are not steady ({share:.0%} of gaps near {period * 1000:.0f} ms)"
+    if len(downs) < 2:
+        return "the beat model found fewer than two downbeats"
+    per_bar = [sum(1 for b in beats if a - 1e-6 <= b < z - 1e-6) for a, z in zip(downs, downs[1:])]
+    if int(np.median(per_bar)) != int(cfg["beatsPerBar"]):
+        return f"the beat model's bars have {int(np.median(per_bar))} beats, not {int(cfg['beatsPerBar'])}"
+    return None
+
+
+def song_map(path, root, cfg=None, live=on_air, guard=None, drive_type=None, beats_from=None, beat_note=None):
+    """beats_from (D534, beat_this.backend): the beat model's beats(path, guard=, max_sec=, open_kw=) -> {"beats",
+    "downbeats", "provider"}; used when they pass model_beats_problem, else today's grid. beat_note: why the model was
+    not used (switch on, model missing). The result's beatSource says which was used and why."""
     np = _np()
     cfg = cfg or load_config()
     if live is None or live() is not False:
@@ -297,6 +339,33 @@ def song_map(path, root, cfg=None, live=on_air, guard=None, drive_type=None):
             score[k % bpb] += float(low[sel].max())
     m = int(np.argmax(score)) if any(score) else 0
     downbeats = beats[m::bpb]
+    source = {"used": "grid"}
+    if beat_note:
+        source["note"] = beat_note
+    if beats_from is not None:  # D534: the beat model's beats and downbeats when they pass today's tempo checks
+        try:
+            got = beats_from(path, guard=guard, max_sec=float(cfg["maxAnalyseSec"]), open_kw=sa.audio_open_kw(path))
+        except sa.GuardStop:
+            raise  # on air, time, memory: never caught
+        except Exception as e:  # noqa: BLE001 - the model failing never stops the song map: today's grid
+            got, why = None, f"the beat model failed ({type(e).__name__}: {str(e)[-160:]})"
+        else:
+            why = model_beats_problem(got, cfg, mcfg)
+            if not why:  # the grid's own off-beat check: the beat is where the kick is, not half a beat later
+                mb = np.asarray(sorted(float(b) for b in got["beats"]))
+                half = float(np.median(np.diff(mb))) / 2.0
+                if kick_sum(low, frame_t, mb + half) > kick_sum(low, frame_t, mb):
+                    why = "the beat model's beats sit on the off-beats (more kick half a beat later)"
+        step()
+        if why:
+            source.update(note=why + ": today's beats")
+        else:
+            grid_bpm = 60.0 / period
+            beats, downbeats = list(got["beats"]), list(got["downbeats"])
+            period = float(np.median(np.diff(beats)))
+            phase = beats[0] % period
+            source = {"used": "beat-model", "provider": str(got.get("provider") or "")[:60],
+                      "gridBpm": round(grid_bpm, 3)}
     bar_t = list(downbeats)
     bar_db = []
     for i, t0 in enumerate(bar_t):
@@ -318,7 +387,7 @@ def song_map(path, root, cfg=None, live=on_air, guard=None, drive_type=None):
             "phase": round(phase, 4), "beatsPerBar": bpb, "fit": {"rmsMs": None if rms is None else round(rms, 2), "inliers": inl,
             "libraryBpm": bpm0}, "beats": beats, "downbeats": downbeats,
             "sections": [{"kind": k, "start": s, "end": e, "energyDb": d} for k, s, e, d in secs],
-            "drops": drops, "transients": tr}
+            "drops": drops, "transients": tr, "beatSource": source}
 
 
 def main(argv=None):

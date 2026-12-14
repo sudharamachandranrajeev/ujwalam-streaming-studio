@@ -1,0 +1,42 @@
+{
+  "$comment": "D534 (BeatDrop speed plan, user-approved 2026-12-14: 'Yes, as an option'): the Beat This! beat and downbeat model (CPJKU, ISMIR 2024) as a community ONNX export (Hugging Face musetric/beat-this-onnx, revision 25308706dda545c0d5950065bb0604ad71bcf1f5, last modified 2026-10-08), run by onnxruntime (DirectML or CPU) in services/clip/beat_this.py; no PyTorch. bytes and sha256: the model card's file table, checked against Hugging Face's LFS ids and the downloaded files on 2026-12-14. Found by beat_this.model_dir: <data root>/models/beat-this, else the checkout's data/models/beat-this (gitignored).",
+  "items": [
+    {
+      "id": "beat-this-model",
+      "name": "Beat finder model (Beat This! ONNX)",
+      "purpose": "Finds the beats and the first beat of each bar in a BeatDrop song with a trained model. Used only when Settings > Clips 'Beats from the beat model' is on; the song checks of today stay as the guard.",
+      "neededBy": "Beats from the beat model",
+      "licence": "MIT (Beat This!, CPJKU; ONNX export, musetric)",
+      "licenceSource": "https://huggingface.co/musetric/beat-this-onnx (model card: licence MIT); https://github.com/CPJKU/beat_this",
+      "source": "https://huggingface.co/musetric/beat-this-onnx/tree/25308706dda545c0d5950065bb0604ad71bcf1f5",
+      "checked": "2026-12-14",
+      "version": "beat-this-final0 (ONNX revision 2530870)",
+      "dest": "models/beat-this",
+      "removable": true,
+      "getLabel": "Get the beat finder model",
+      "removeLabel": "Remove the beat finder model",
+      "readyText": "The beat finder model is ready.",
+      "missingText": "Not downloaded: BeatDrop finds beats the way it does today.",
+      "files": [
+        {
+          "name": "beat_this.onnx",
+          "url": "https://huggingface.co/musetric/beat-this-onnx/resolve/25308706dda545c0d5950065bb0604ad71bcf1f5/beat_this.onnx",
+          "bytes": 190649026,
+          "sha256": "1337dc6c21257ed6b803418efc320df42b5d8eb296ef16648ef60457cd4b9e55"
+        },
+        {
+          "name": "mel-filterbank.bin",
+          "url": "https://huggingface.co/musetric/beat-this-onnx/resolve/25308706dda545c0d5950065bb0604ad71bcf1f5/mel-filterbank.bin",
+          "bytes": 262656,
+          "sha256": "1ee975d96f44ccf2c3bfe37825c1c1f0b089f5703c7a12a84b1f0a3bce004533"
+        },
+        {
+          "name": "config.json",
+          "url": "https://huggingface.co/musetric/beat-this-onnx/resolve/25308706dda545c0d5950065bb0604ad71bcf1f5/config.json",
+          "bytes": 1012,
+          "sha256": "966f271e9a44c8f1b9e438622b34165ecdf6df9adedc8a9c0a6f7fd9d3458cc2"
+        }
+      ]
+    }
+  ]
+}

@@ -35,6 +35,10 @@ CACHE_DIR = "beatdrop-title3d"  # in the job's work folder: kept between runs (r
 COMP_DIR = "beatdrop-title3d-comp"  # the composited PNG sequence for one render; removed after it
 COMP_PATTERN = "c_%05d.png"
 DONE = "done.json"
+RENDERED = "rendered.json"  # D534: the Blender script's marker for a finished job of a shared run (blender/title3d.py)
+SHARED_KEY = "sharedCacheDir"  # D534: cfg key (set at run time by beatdrop.make): <data folder>/clips/cache
+GPU_TAG = "ujwalam-gpu: "  # D534: the Blender scripts' line naming the GPU they drew with
+LAST_GPU = {"line": None}  # the last line read from a Blender run (plan log evidence)
 
 
 class Fallback(Exception):
@@ -65,7 +69,16 @@ def settings(cfg, env=None):
         exe = os.path.normpath(os.path.join(REPO_ROOT, rel))
     return {"backend": tc.get("backend") or "ass", "exe": exe,
             "timeLimitSec": float(bl.get("timeLimitSec") or 900), "cacheKeep": int(bl.get("cacheKeep") or 6),
-            "threads": int(bl.get("threads") or 4)}
+            "threads": int(bl.get("threads") or 4), "cacheRoot": shared_cache(cfg, CACHE_DIR),
+            "cacheMaxMB": float(bl.get("cacheMaxMB") or 1024)}
+
+
+def shared_cache(cfg, name):
+    """D534: <data folder>/clips/cache/<name> when the run has a data folder (beatdrop.make puts it in cfg under
+    SHARED_KEY), shared by every BeatDrop run (a retake, the next session, the V cut); None: the job folder's own cache
+    as before (tests, a run without a data folder)."""
+    d = cfg.get(SHARED_KEY)
+    return os.path.join(d, name) if isinstance(d, str) and os.path.isabs(d) else None
 
 
 def _rgb(hexs):
@@ -109,18 +122,38 @@ def job_for(text, role, font, p, frame, frames, fps=60, threads=4):
     }
 
 
-def cache_key(job, version):
-    """Same job (text, font file, look, preset, size, frames, camera) + same Blender version -> same key. The output
-    folder is not part of it; the font counts by its name and size on disk."""
+_HASHES = {}
+
+
+def file_hash(path):
+    """SHA-256 (first 16 hex) of a file's bytes, cached per path, size and mtime; None when it cannot be read."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    k = (path, st.st_size, st.st_mtime_ns)
+    if k not in _HASHES:
+        h = hashlib.sha256()
+        try:
+            with open(path, "rb") as fh:
+                for b in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(b)
+        except OSError:
+            return None
+        _HASHES[k] = h.hexdigest()[:16]
+    return _HASHES[k]
+
+
+def cache_key(job, version, script=SCRIPT):
+    """Same job (text, font file, look, preset, size, frames, camera) + same Blender version + same Blender script ->
+    same key. The output folder is not part of it. D534 (one cache shared by every run): the font and the script count
+    by their content (SHA-256), so a changed font or script never reuses an old render."""
     j = dict(job)
     j.pop("out", None)
     j.pop("threads", None)
     f = j.get("font") or ""
-    try:
-        j["font"] = [os.path.basename(f), os.path.getsize(f)]
-    except OSError:
-        j["font"] = [os.path.basename(f), None]
-    raw = json.dumps([j, str(version)], sort_keys=True, separators=(",", ":"))
+    j["font"] = [os.path.basename(f), file_hash(f)]
+    raw = json.dumps([j, str(version), file_hash(script)], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
@@ -167,11 +200,11 @@ def render_line(exe, version, job, wd, set_, stop=None, run=None, script=SCRIPT,
         raise Fallback("Blender not found")
     if not version:
         raise Fallback("Blender does not start (no version)")
-    key = cache_key(job, version)
+    key = cache_key(job, version, script)
     root = cache_root or os.path.join(wd, CACHE_DIR)
     d = os.path.join(root, key)
     n = int(job["frames"])
-    if os.path.isfile(os.path.join(d, DONE)) and _frames_ok(d, n):
+    if is_cached(d, n):
         os.utime(d)  # most recently used: kept by the cache trim
         return d, True
     if stop is not None and stop():
@@ -191,6 +224,7 @@ def render_line(exe, version, job, wd, set_, stop=None, run=None, script=SCRIPT,
     except subprocess.TimeoutExpired:
         shutil.rmtree(d, ignore_errors=True)
         raise TimedOut(f"Blender took longer than {set_['timeLimitSec']:g} s") from None
+    read_gpu(r)
     if r.returncode == STOPPED_RC:
         shutil.rmtree(d, ignore_errors=True)
         raise Fallback("on air: Blender stopped")
@@ -198,25 +232,166 @@ def render_line(exe, version, job, wd, set_, stop=None, run=None, script=SCRIPT,
         tail = ((r.stderr or "") + (r.stdout or ""))[-200:].replace("\n", " ")
         shutil.rmtree(d, ignore_errors=True)
         raise Fallback(f"Blender failed (exit {r.returncode}): {tail}")
-    with open(os.path.join(d, DONE), "w", encoding="utf-8", newline="\n") as fh:
-        json.dump({"frames": n, "version": version}, fh)
+    finish(d, n, version)
     os.remove(jf)  # the job holds the line's text; the frames are all a retake needs
     return d, False
 
 
-def trim_cache(wd, keep, protect=(), cache_root=None):
-    """Keeps the `keep` most recently used renders in wd/beatdrop-title3d or cache_root (and every one in protect)."""
+def is_cached(d, n):
+    """A finished render of n frames in d (marked most recently used: kept by the cache trim)."""
+    if os.path.isfile(os.path.join(d, DONE)) and _frames_ok(d, n):
+        os.utime(d)
+        return True
+    return False
+
+
+def finish(d, n, version, **extra):
+    """Marks a render folder done (the Blender script's per-job marker goes)."""
+    try:
+        os.remove(os.path.join(d, RENDERED))
+    except OSError:
+        pass
+    with open(os.path.join(d, DONE), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict({"frames": n, "version": version}, **extra), fh)
+
+
+def read_gpu(r):
+    """D534: the Blender script's 'ujwalam-gpu: vendor | renderer | backend' line -> LAST_GPU (None when absent)."""
+    for x in (getattr(r, "stdout", None) or "").splitlines():
+        if x.startswith(GPU_TAG):
+            LAST_GPU["line"] = x[len(GPU_TAG):].strip()
+            return LAST_GPU["line"]
+    return None
+
+
+def run_batch(exe, todo, set_, stop=None, run=None, script=SCRIPT, root=".", env=None, label="3D title"):
+    """D534: renders todo [(job, folder)] in ONE Blender process (the script's run_jobs: each job from factory
+    settings, so each result is the same as from a process of its own) instead of one process per job: Blender's start
+    (about 2-5 s) and its shader compile are paid once. Every folder is emptied first. -> (finished folders,
+    "timeout" | "stopped" | "failed: <tail>" | None). A finished folder has all its frames and the script's marker;
+    it is marked DONE by the caller. The time limit is timeLimitSec per job."""
+    os.makedirs(root, exist_ok=True)
+    for job, d in todo:
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d, exist_ok=True)
+    jf = os.path.join(root, f"batch-{os.getpid()}.json")  # a file: never taken for a render by the trim
+    with open(jf, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({"jobs": [dict(job, out=d) for job, d in todo]}, fh, indent=1)
+    total = sum(int(job["frames"]) for job, _ in todo)
+    argv = [exe, "-b", "--factory-startup", "-noaudio", "-t", str(int(set_["threads"])), "--python-exit-code", "1",
+            "-P", script, "--", jf]
+    kw = {"env": env} if env else {}
+    if run is None:
+        kw["on_poll"] = lambda: step_detail(f"{label} frame {sum(_frames_made(d) for _, d in todo)} of {total}")
+    why = None
+    try:
+        r = (run or run_tool)(argv, cwd=root, timeout=float(set_["timeLimitSec"]) * len(todo), stop=stop,
+                              poll_sec=0.5, **kw)
+        read_gpu(r)
+        if r.returncode == STOPPED_RC:
+            why = "stopped"
+        elif r.returncode != 0:
+            why = "failed: " + ((r.stderr or "") + (r.stdout or ""))[-200:].replace("\n", " ")
+    except subprocess.TimeoutExpired:
+        why = "timeout"
+    finally:
+        try:
+            os.remove(jf)  # it holds the lines' text
+        except OSError:
+            pass
+    done = {d for job, d in todo
+            if os.path.isfile(os.path.join(d, RENDERED)) and _frames_ok(d, int(job["frames"]))}
+    return done, why
+
+
+def render_lines(exe, version, jobs, wd, set_, stop=None, run=None, script=SCRIPT, cache_root=None, env=None):
+    """D534: render_line for many jobs, with one Blender process for all that are not in the cache -> per job
+    (folder, cached) or the Fallback that says why it cannot be drawn. A job the shared run did not finish (a crash on
+    another line) is tried again on its own (render_line), so one bad line never costs the others; a time limit or a
+    stream starting is not retried."""
+    if not exe or not os.path.isfile(exe):
+        return [Fallback("Blender not found")] * len(jobs)
+    if not version:
+        return [Fallback("Blender does not start (no version)")] * len(jobs)
+    root = cache_root or os.path.join(wd, CACHE_DIR)
+    out, todo = [None] * len(jobs), {}
+    for i, job in enumerate(jobs):
+        d = os.path.join(root, cache_key(job, version, script))
+        if d in todo:
+            todo[d][1].append(i)
+        elif is_cached(d, int(job["frames"])):
+            out[i] = (d, True)
+        else:
+            todo[d] = (job, [i])
+    if len(todo) == 1:  # one render: as before
+        job, idx = next(iter(todo.values()))
+        try:
+            got = render_line(exe, version, job, wd, set_, stop=stop, run=run, script=script, cache_root=root, env=env)
+        except Fallback as e:
+            got = e
+        for i in idx:
+            out[i] = got
+        return out
+    if todo and stop is not None and stop():
+        for _, idx in todo.values():
+            for i in idx:
+                out[i] = Fallback("on air: Blender runs only off air")
+        return out
+    if todo:
+        done, why = run_batch(exe, [(job, d) for d, (job, _) in todo.items()], set_, stop=stop, run=run,
+                              script=script, root=root, env=env)
+        for d, (job, idx) in todo.items():
+            if d in done:
+                finish(d, int(job["frames"]), version)
+                got = (d, False)
+            else:
+                shutil.rmtree(d, ignore_errors=True)
+                if why == "timeout":
+                    got = TimedOut(f"Blender took longer than {set_['timeLimitSec']:g} s a line")
+                elif why == "stopped":
+                    got = Fallback("on air: Blender stopped")
+                else:
+                    try:
+                        got = render_line(exe, version, job, wd, set_, stop=stop, run=run, script=script,
+                                          cache_root=root, env=env)
+                    except Fallback as e:
+                        got = e
+            for i in idx:
+                out[i] = got
+    return out
+
+
+def _bytes(d):
+    n = 0
+    for base, _, files in os.walk(d):
+        for f in files:
+            try:
+                n += os.path.getsize(os.path.join(base, f))
+            except OSError:
+                pass
+    return n
+
+
+def trim_cache(wd, keep, protect=(), cache_root=None, max_bytes=None):
+    """Keeps the `keep` most recently used renders in wd/beatdrop-title3d or cache_root (and every one in protect).
+    D534: keep None = no count limit; max_bytes = a size cap (the shared cache): the most recently used are kept while
+    they fit, the protected ones always."""
     root = cache_root or os.path.join(wd, CACHE_DIR)
     try:
         ds = [os.path.join(root, x) for x in os.listdir(root)]
     except OSError:
         return []
     ds = sorted((x for x in ds if os.path.isdir(x)), key=os.path.getmtime, reverse=True)
-    gone = []
-    for x in ds[keep:]:
-        if os.path.basename(x) not in protect:
+    gone, total = [], 0
+    for i, x in enumerate(ds):
+        size = _bytes(x) if max_bytes is not None else 0
+        if os.path.basename(x) in protect:
+            total += size
+        elif (keep is not None and i >= keep) or (max_bytes is not None and total + size > max_bytes):
             shutil.rmtree(x, ignore_errors=True)
             gone.append(os.path.basename(x))
+        else:
+            total += size
     return gone
 
 
@@ -413,33 +588,60 @@ def cleanup(wd):
 
 
 # ------------------------------------------------------------------------------------------------ the backend
-def prepare(wd, lines, frame, p, font, anchor_y, cfg, fps=60, stop=None, run=None, version=None):
+def line_jobs(lines, frame, p, font, cfg, fps=60):
+    """The Blender job of each title line that has frames -> [(line index, line, job)]."""
+    th = settings(cfg)["threads"]
+    out = []
+    for i, ln in enumerate(lines):
+        n = int(ln["to"]) - int(ln["from"])
+        if n > 0:
+            out.append((i, ln, job_for(ln["text"], ln.get("role"), font, p, frame, n, fps=fps, threads=th)))
+    return out
+
+
+def prepare(wd, lines, frame, p, font, anchor_y, cfg, fps=60, stop=None, run=None, version=None, also=()):
     """lines: the plan's title lines. -> (overlay dict or None, set of line indices drawn in 3D, log lines).
-    A line that cannot be rendered stays for the ASS title (its index is not in the set) with a log line."""
+    A line that cannot be rendered stays for the ASS title (its index is not in the set) with a log line.
+    D534: all lines render in one Blender process (render_lines), with also (more jobs: the V cut's lines) rendered
+    in the same process into the cache only, so the V cut finds them there. With a data folder the cache is the shared
+    one (<data>/clips/cache/beatdrop-title3d, capped at titles.blender.cacheMaxMB)."""
     import time  # noqa: PLC0415
     st = settings(cfg)
     log, done, ok = [], set(), []
     exe = st["exe"]
+    root = st["cacheRoot"]
+    if root:  # the job folder's old cache (before D534) is not read any more
+        shutil.rmtree(os.path.join(wd, CACHE_DIR), ignore_errors=True)
     if version is None:
         version = blender_version(exe) if exe and os.path.isfile(exe) else None
     keys = set()
-    for i, ln in enumerate(lines):
-        n = int(ln["to"]) - int(ln["from"])
-        if n <= 0:
+    items = line_jobs(lines, frame, p, font, cfg, fps=fps)
+    t0 = time.monotonic()
+    LAST_GPU["line"] = None
+    got = render_lines(exe, version, [j for _, _, j in items] + list(also), wd, st, stop=stop, run=run,
+                       cache_root=root)
+    made = 0
+    for (i, ln, job), g in zip(items, got):
+        if isinstance(g, Fallback):
+            log.append(f"title 3D: line {i + 1} ({ln.get('role')}): {g}: ASS title instead")
             continue
-        job = job_for(ln["text"], ln.get("role"), font, p, frame, n, fps=fps, threads=st["threads"])
-        t0 = time.monotonic()
-        try:
-            d, cached = render_line(exe, version, job, wd, st, stop=stop, run=run)
-        except Fallback as e:
-            log.append(f"title 3D: line {i + 1} ({ln.get('role')}): {e}: ASS title instead")
-            continue
+        d, cached = g
+        made += not cached
         keys.add(os.path.basename(d))
         log.append(f"title 3D: line {i + 1} ({ln.get('role')}) {'from the cache' if cached else 'rendered'} "
-                   f"({n} frames at {job['width']}x{job['height']}, {time.monotonic() - t0:.1f} s)")
+                   f"({job['frames']} frames at {job['width']}x{job['height']})")
         ok.append((ln, d))
         done.add(i)
-    trim_cache(wd, max(st["cacheKeep"], len(keys)), protect=keys)
+    extra = sum(1 for g in got[len(items):] if not isinstance(g, Fallback) and not g[1])
+    if made or extra:
+        gpu = f"; Blender drew on {LAST_GPU['line']}" if LAST_GPU["line"] else ""
+        log.append(f"title 3D: {made + extra} line(s) rendered in one Blender run "
+                   f"({extra} for the V cut, {time.monotonic() - t0:.1f} s{gpu})")
+    keys |= {os.path.basename(g[0]) for g in got[len(items):] if not isinstance(g, Fallback)}
+    if root:
+        trim_cache(None, None, protect=keys, cache_root=root, max_bytes=int(st["cacheMaxMB"] * 1024 * 1024))
+    else:
+        trim_cache(wd, max(st["cacheKeep"], len(keys)), protect=keys)
     if not ok:
         return None, done, log
     t0 = time.monotonic()
