@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
 
@@ -229,6 +230,129 @@ class HeartbeatTests(unittest.TestCase):
         cc.progress_line("montage", 1, 4, "reel 1 of 4", unit="reel")
         self.assertIn('"note":"reel 1 of 4, 2 min so far"', cc.heartbeat_line(0.0, 120.0))
         self.assertEqual(cc._LAST_PROGRESS["note"], "reel 1 of 4", "the step's own note stays the base")
+
+    def test_a_heartbeat_is_marked_and_a_normal_line_is_not(self):
+        # D532: the studio keeps "Last progress" at the last real line; a heartbeat only says the job is alive
+        cc._LAST_PROGRESS.clear()
+        line = cc.progress_line("montage", 1, 4, "reel 1 of 4", unit="reel")
+        self.assertNotIn("beat", line)
+        beat = json.loads(cc.heartbeat_line(0.0, 120.0)[len(cc.PROGRESS_PREFIX):])
+        self.assertIs(beat["beat"], True)
+        self.assertNotIn("beat", cc._LAST_PROGRESS, "the next heartbeat repeats the step, not the mark")
+
+
+class StepsTests(unittest.TestCase):
+    """D532: a job's named steps as progress lines (unit step): never a made-up "0 of 1", always what it is doing."""
+
+    def lines(self, fn):
+        import contextlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            fn()
+        return [json.loads(x[len(cc.PROGRESS_PREFIX):]) for x in buf.getvalue().splitlines() if x.startswith(cc.PROGRESS_PREFIX)]
+
+    def test_steps_count_done_of_all_with_the_words(self):
+        t = [0.0]
+        st = cc.Steps("montage", (("a", "Reading"), ("b", "Planning the cuts"), ("c", "Saving")), every_sec=2.0, clock=lambda: t[0])
+        try:
+            def go():
+                st.go("a")
+                st.go("b")
+                t[0] = 1.0
+                cc.step_detail("brightness check 1")  # too soon after the step's line: not sent
+                t[0] = 3.0
+                cc.step_detail("brightness check 7")
+                cc.step_detail("piece 1 of 9", force=True)
+                st.go("c", "the H video")
+            got = self.lines(go)
+        finally:
+            st.close()
+        self.assertEqual([(x["done"], x["total"], x["unit"], x["note"]) for x in got], [
+            (0, 3, "step", "Reading"), (1, 3, "step", "Planning the cuts"), (1, 3, "step", "Planning the cuts: brightness check 7"),
+            (1, 3, "step", "Planning the cuts: piece 1 of 9"), (2, 3, "step", "Saving: the H video")])
+        self.assertEqual(self.lines(lambda: cc.step_detail("x", force=True)), [], "closed: nothing")
+        with self.assertRaises(ValueError):
+            st.go("nope")
+
+    def test_each_finished_step_logs_how_long_it_took(self):
+        """D532: the 2026-12-14 run could not say afterwards how long each phase took; each step that ends now writes
+        a timing line to the job's log."""
+        import contextlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        t = [0.0]
+        st = cc.Steps("montage", (("a", "Reading"), ("b", "Planning the cuts")), clock=lambda: t[0])
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(buf):
+                st.go("a")
+                t[0] = 125.0
+                st.go("a", "again")  # the same step: no timing line
+                st.go("b")
+        finally:
+            st.close()
+        timing = [x for x in buf.getvalue().splitlines() if x.startswith("clipper: step")]
+        self.assertEqual(len(timing), 1)
+        self.assertRegex(timing[0], r'^clipper: step "Reading" took 2 min 5 s \(ended \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\)$')
+
+    def test_blender_title_frames_are_counted(self):
+        """D532: the 3D title render (about 2 s a frame) shows "3D title frame k of n" from the frames written."""
+        import beatdrop_title3d as t3d  # noqa: PLC0415
+        d = tempfile.mkdtemp(prefix="ujw-t3d-")
+        try:
+            self.assertEqual(t3d._frames_made(d), 0)
+            for i in (1, 2, 3):
+                with open(os.path.join(d, f"f_{i:04d}.png"), "wb") as f:
+                    f.write(b"x")
+            with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
+                f.write("{}")
+            self.assertEqual(t3d._frames_made(d), 3)
+            self.assertEqual(t3d._frames_made(os.path.join(d, "missing")), 0)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        st = cc.Steps("montage", (("prepare", "Getting the titles and effects ready"),), every_sec=0.0)
+        seen = {}
+
+        def fake_run(argv, **kw):  # run_tool's on_poll is what render_line hands over
+            seen["on_poll"] = kw.get("on_poll")
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        root = tempfile.mkdtemp(prefix="ujw-t3d-")
+        try:
+            st.go("prepare")
+            job = {"text": "A", "frames": 30}
+            with mock.patch.object(t3d, "run_tool", fake_run):
+                with self.assertRaises(t3d.Fallback):
+                    t3d.render_line(sys.executable, "v", job, root, {"threads": 1, "timeLimitSec": 5}, cache_root=root)
+            got = self.lines(seen["on_poll"])
+        finally:
+            st.close()
+            shutil.rmtree(root, ignore_errors=True)
+        self.assertEqual([x["note"] for x in got], ["Getting the titles and effects ready: 3D title frame 0 of 30"])
+
+    def test_on_poll_is_asked_while_the_child_runs(self):
+        calls = []
+
+        def report():
+            calls.append(1)
+            raise RuntimeError("a report error")
+        r = cc.run_tool([sys.executable, "-I", "-c", "import time; time.sleep(0.6)"], poll_sec=0.1, pacing=False, on_poll=report)
+        self.assertEqual(r.returncode, 0, "an error in the report never stops the child")
+        self.assertGreaterEqual(len(calls), 2)
+
+    def test_the_beatdrop_steps_are_named_once(self):
+        import beatdrop  # noqa: PLC0415
+        keys = [k for k, _ in beatdrop.MAKE_STEPS]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual((keys[0], keys[-1]), ("kills", "save"))
+
+    def test_no_made_up_start_count_is_left(self):
+        # the 2026-12-14 card: "0 of 1 seconds" for 1 h 34 min came from a "0 of 1" start line
+        import re  # noqa: PLC0415
+        here = os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip")
+        for name in ("clipper.py", "beatdrop.py", "countdown.py"):
+            with open(os.path.join(here, name), encoding="utf-8") as f:
+                src = f.read()
+            self.assertIsNone(re.search(r"progress_line\([^()]*,\s*0,\s*1\s*[,)]", src), name)
 
 
 class ProgressFileTests(unittest.TestCase):

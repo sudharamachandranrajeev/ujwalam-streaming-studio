@@ -133,7 +133,7 @@ def _same_recording(a, doc):
 # ---------------------------------------------------------------- candidates
 
 def cmd_candidates(a):
-    progress_line("candidates", 0, 1, "reading markers, chat, audio and detector hits")
+    progress_line("candidates", 0, 0, "reading markers, chat, audio and detector hits")  # D532: total 0 = not known yet
     ffmpeg, ffprobe = _tools(a)
     cfg = load_config("ranking", a.ranking)
     sl = rl.effective_limits(resolve_data_dir(a.data_dir))["short"]  # CL1 (D350): the user's short-clip length
@@ -922,7 +922,7 @@ def cmd_live_review(a):
     if matches_path:
         mdoc = load_json(matches_path)
         gate = mg.gate_with_skips(match_gate_settings(resolve_data_dir(a.data_dir)), _gate_pack(a))
-        progress_line("gate", 0, 1, "sorting saves by match")
+        progress_line("gate", 0, 0, "sorting saves by match")  # D532: total 0 = amount not known yet
         rows, dropped = mg.gate_saves(rows, mdoc.get("matches") or [], gate, sig.parse_iso)
         gate_info = {"applied": True, "settings": mg.gate_settings(gate), "matches": len(mdoc.get("matches") or []),
                      "keptSaves": len(rows), "droppedSaves": dropped}
@@ -1509,7 +1509,7 @@ def _long_video(a):
     try:
         lv.clear_attempts(out)  # abandoned theme soundtrack from an interrupted render
         lv.clear_attempts(os.path.join(out, "clips", lv.CLIP_ID))  # Codex D406: every path, before any early return
-        progress_line("long", 0, 1, "making the long highlights video")
+        progress_line("long", 0, 0, "planning the long highlights video")  # D532: total 0 = amount not known yet
         try:
             status = _long_video_steps(a, lv, out)
         except Exception as e:  # noqa: BLE001 - any error is reported; the shorts and reels stay as they are
@@ -2369,7 +2369,7 @@ def cmd_montage(a):
     """Kill montages (clip_montage.py, data/clip/montage.json) from the detector hits of the H recording, cut from the
     V recording of the same session -> DIR/montage/clips/<id>/montage-v.mp4 + DIR/montage/render.json +
     DIR/montage/candidates.json (then `validate --out DIR/montage`; then the folder packages for posting)."""
-    progress_line("montage", 0, 1, "making the kill montage")
+    progress_line("montage", 0, 0, "planning the kill montage")  # D532: total 0 = amount not known yet
     import clip_montage as mont
     ffmpeg, ffprobe = _tools(a)
     hits_path = a.hits or os.path.join(a.out, "detector-hits.jsonl")
@@ -2491,7 +2491,7 @@ def cmd_montage(a):
         })
 
     # 2026-12-06 (a review job's kill montage showed no progress for hours): one progress line per reel, done of planned
-    progress_line("montage", 0, len(jobs), f"{len(jobs)} reel(s) planned")
+    progress_line("montage", 0, len(jobs), f"{len(jobs)} reel(s) planned", unit="reel")
     v_ident = _file_identity(vrec)
     for n_job, (cid, m) in enumerate(jobs, 1):
         wd = os.path.join(out, "clips", cid)
@@ -2827,7 +2827,7 @@ def _game(a):
 
 
 def _publish(a, work, run_name=None, rec_start=None):
-    progress_line("publish", 0, 1, "copying the finished clips to your clips folder")
+    progress_line("publish", 0, 0, "copying the finished clips to your clips folder")  # D532: count not known yet
     lay_doc = load_config("layouts", a.layouts_file)
     ranking = load_config("ranking", a.ranking)
     start = None
@@ -2931,7 +2931,8 @@ def cmd_beatdrop(a):
     if not flag_on(data_dir, cfg["flag"]):
         eprint(f"beatdrop: off (the '{cfg['flag']}' flag)")
         return EXIT_FLAG_OFF
-    progress_line("montage", 0, 1, "making the BeatDrop montage")
+    steps = cc.Steps("montage", bd.MAKE_STEPS)  # D532: real steps, never a made-up "0 of 1"
+    steps.go("kills")
     ffmpeg, ffprobe = _tools(a)
     mpath = a.moments or os.path.join(a.out, "moments.json")
     if not os.path.isfile(mpath):
@@ -3092,7 +3093,7 @@ def cmd_beatdrop(a):
         print(f"beatdrop B1 V: {v['file'] or 'not published: ' + (v['reason'] or '')} (layout {v['layout']})")
     for line in res.get("summary") or []:
         print(f"beatdrop B1: {line}")
-    progress_line("montage", 1, 1, "BeatDrop montage done")
+    steps.go("save")  # D532: the last step (validate, then publish with its own file count)
     # BD7c (D419): validated like every reel (each file against its own frame) and, with --publish, published as a
     # montage (a retake is a new video; the earlier takes are marked superseded so posting never sends them)
     bd_pub = getattr(a, "publish_beatdrop", None) or a.publish
@@ -3125,7 +3126,7 @@ def cmd_countdown(a):
         os.makedirs(wd)
     except FileExistsError:
         raise ClipError("countdown: --out must be a new folder (one countdown reel per folder)") from None
-    progress_line("montage", 0, 1, "making the countdown reel")
+    progress_line("montage", 0, 0, "making the countdown reel")  # D532: total 0 = amount not known yet
     ffmpeg, ffprobe = _tools(a)
     items = cd.user_items(a.items, cfg) if a.items else cd.pick_items(data_dir, cfg)
     encoder = rnd.pick_encoder(a.encoder)

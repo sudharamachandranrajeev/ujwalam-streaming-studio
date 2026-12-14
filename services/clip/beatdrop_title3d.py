@@ -28,7 +28,7 @@ import os
 import shutil
 import subprocess
 
-from clip_common import REPO_ROOT, STOPPED_RC, ClipError, run_tool
+from clip_common import REPO_ROOT, STOPPED_RC, ClipError, run_tool, step_detail
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blender", "title3d.py")
 CACHE_DIR = "beatdrop-title3d"  # in the job's work folder: kept between runs (retakes)
@@ -150,6 +150,14 @@ def _frames_ok(d, n):
     return all(os.path.isfile(os.path.join(d, f"f_{i:04d}.png")) for i in range(1, n + 1))
 
 
+def _frames_made(d):
+    """How many frames Blender has written into d so far (D532: the task's count while it renders)."""
+    try:
+        return sum(1 for x in os.listdir(d) if x.startswith("f_") and x.endswith(".png"))
+    except OSError:
+        return 0
+
+
 def render_line(exe, version, job, wd, set_, stop=None, run=None, script=SCRIPT, cache_root=None, env=None):
     """Renders one line (or finds it in the cache) -> the folder holding f_0001.png ... f_<frames>.png.
     Raises Fallback (missing Blender, on air, failure, time limit). run: run_tool stand-in (tests).
@@ -176,6 +184,8 @@ def render_line(exe, version, job, wd, set_, stop=None, run=None, script=SCRIPT,
     argv = [exe, "-b", "--factory-startup", "-noaudio", "-t", str(int(set_["threads"])), "--python-exit-code", "1",
             "-P", script, "--", jf]
     kw = {"env": env} if env else {}
+    if run is None:  # D532: the frames written so far are the step's count ("3D title frame 12 of 30"), never silence
+        kw["on_poll"] = lambda: step_detail(f"3D title frame {_frames_made(d)} of {n}")
     try:
         r = (run or run_tool)(argv, cwd=d, timeout=float(set_["timeLimitSec"]), stop=stop, poll_sec=0.5, **kw)
     except subprocess.TimeoutExpired:

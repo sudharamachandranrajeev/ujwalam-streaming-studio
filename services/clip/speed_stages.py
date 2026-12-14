@@ -174,10 +174,59 @@ def read_speed_live(cfg, data_dir, last):
     return migrate_go_easy(c, cfg["defaultStage"])
 
 
+APPS_FILE = os.path.join(REPO_ROOT, "data", "clip", "fullscreen-apps.json")
+_APPS = {}
+
+
+def load_fullscreen_apps(path=APPS_FILE):
+    """D532: {"games": set, "notGames": set, "gpu3dPercent": number} from data/clip/fullscreen-apps.json (program file
+    names in lower case). Read once per file; a missing or wrong file gives empty lists (every program is then classed
+    by its GPU use)."""
+    if path in _APPS:
+        return _APPS[path]
+    out = {"games": set(), "notGames": set(), "gpu3dPercent": 15.0}
+    try:
+        with open(path, encoding="utf-8") as f:
+            j = json.load(f)
+        for k in ("games", "notGames"):
+            out[k] = {str(x).lower() for x in j.get(k, []) if isinstance(x, str) and x}
+        if _num(j.get("gpu3dPercent"), 0, 100):
+            out["gpu3dPercent"] = float(j["gpu3dPercent"])
+    except (OSError, ValueError, AttributeError):
+        pass
+    _APPS[path] = out
+    return out
+
+
+def classify_app(app, gpu3d, apps, known_only=False):
+    """Pure (D532, user 2026-12-14 "Games only"): "game" or "app" for the program covering the screen. The lists come
+    first (a known video player or browser is never a game); then the GPU: 3D engine use at or over gpu3dPercent is a
+    game, under it is not. A program that cannot be classed (no GPU reading) counts as a game: the careful side (it
+    slows clip work to the gaming speed, it never holds it). known_only: None unless a list names the program."""
+    a = str(app or "").lower()
+    if a in apps["notGames"]:
+        return "app"
+    if a in apps["games"]:
+        return "game"
+    if known_only:
+        return None
+    if gpu3d is None:
+        return "game"
+    return "game" if gpu3d >= apps["gpu3dPercent"] else "app"
+
+
+def fullscreen_game(signals):
+    """Pure (D532): is a full-screen game running? Windows' D3D full screen (QUNS 3) or "busy" (QUNS 2: any full-screen
+    window) counts only when the program is not classed as a plain app (unknown = a game, the careful side)."""
+    return signals.get("state") in ("fullscreen", "busy") and signals.get("appKind") != "app"
+
+
 def choose_stage(signals, cfg, speed, gaming):
-    """Pure: the stage id (or a hold) for the user's state. Battery and presentation/busy hold as before; a full-screen
+    """Pure: the stage id (or a hold) for the user's state. Battery and presentation hold as before; a full-screen
     game uses the gaming speed (D462: "Very quiet" by default rather than a freeze; "Paused" holds as before); away
-    gives the away stage, except that a user who chose Paused stays paused. Unknown idle = at the PC."""
+    gives the away stage, except that a user who chose Paused stays paused. Unknown idle = at the PC.
+    D532 (user 2026-12-14, "Games only"): a full-screen window that is not a game (a video player, a browser) changes
+    nothing; "busy" holds only when holdOn lists it."""
     b = cfg["battery"]
     if b["hold"] and signals.get("onBattery") is True:
         pct = signals.get("batteryPercent")
@@ -188,7 +237,7 @@ def choose_stage(signals, cfg, speed, gaming):
         return "hold-" + st
     if speed == "paused" or stage_by_id(cfg, speed)["cpuPercent"] <= 0:
         return "hold-paused"
-    if st == "fullscreen":
+    if fullscreen_game(signals):
         return gaming if stage_by_id(cfg, gaming)["cpuPercent"] > 0 else "hold-fullscreen"
     idle = signals.get("idleSec")
     if isinstance(idle, (int, float)) and idle >= cfg["awaySec"]:

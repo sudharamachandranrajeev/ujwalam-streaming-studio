@@ -5731,3 +5731,68 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
   otherwise a task-bar notice (`clips-health`, `<data>/clips/health.json`).
 - **Open (UNVERIFIED):** no real clip job ran; the copy-join fallback has no own test; the QML card was not rendered;
   who killed the 25 Nov job.
+
+## D532 Task progress tells the truth: real steps, held time left out, a time left from earlier runs; only a game slows clip work (2026-12-14)
+
+- **Seen:** a BeatDrop card said "Running", "Making the BeatDrop montage", "0 of 1 seconds (0%)", "Elapsed 1:34:10",
+  "Estimating time left...", "Last progress 21 s ago". Its log had one progress line (montage 0 of 1), two heartbeats
+  and 30 pace lines that switched between "held for a full-screen app" and "fast" over about 78 minutes, with no
+  times. File times in the run folder: 35 min to the plan (music, song map, plan with brightness probes), 38 min of
+  footage flash scans, then the 3D title frames at about 2.2 s a frame. A normal whole montage takes 245-522 s
+  (`progress-gaps.json`).
+- **Root causes:** (1) the clip maker sent a made-up "0 of 1" start line, and the studio gave the BeatDrop stage the
+  default unit "second", so the card said "0 of 1 seconds"; (2) `beatdrop._make_locked` sends no line between the
+  start and the render, which can take many minutes (song beats, the plan with its brightness probes, the footage flash
+  scan with up to 24 swaps, the 3D title frames, effects, smooth slow motion); each probe is a short ffmpeg child, so
+  the 60 s heartbeat never fired; (3) a hold only set `measured: false`, so the card still said "Running", Elapsed
+  counted the hold and the time in the queue, and every pace line reset "Last progress"; (4) the time left came only
+  from the rate of the count, so a job without a moving count said "Estimating time left..." for its whole run; (5)
+  heartbeats moved "Last progress" too, though no new work was done; the countdown reel's render sent no seconds at
+  all; (6) pace lines and steps had no times, so no phase's length could be known after the run; (7) the holds
+  themselves: measured 01:56-01:57, `SHQueryUserNotificationState` said 2 (QUNS_BUSY) the whole time; the only window
+  covering a screen was a video player showing a TV episode full screen on the main screen; the foreground window was
+  a terminal on the second screen; no game ran and the stream had ended hours before. `clip_common` maps 2 to "busy"
+  and `holdOn` listed "busy", so every clip child was held. A child never starts at "fast" when the signal says busy
+  (its first pace line comes from the same signal read), so the switching was the signal itself changing (UNVERIFIED
+  why: the lines had no times; they have now).
+- **User decision (2026-12-14, "Games only"):** only a full-screen game slows clip work, to the gaming speed
+  (Gentle). A full-screen video player or browser does not: clips keep the chosen speed and still back off on their
+  own when processor or memory room runs short (the reserved-room watcher). Presenting (QUNS 4) still holds.
+- **Decision:** a job's own named steps are progress lines with unit "step" (`clip_common.Steps`: "3 of 10 steps",
+  note "Planning the cuts: brightness check 37"; details at most every 2 s; BeatDrop's 10 steps in
+  `beatdrop.MAKE_STEPS`; the 3D title render counts "3D title frame k of n" from the frames Blender has written,
+  through a new `run_tool(on_poll=...)`). Each step that ends writes "step X took N min S s (ended <UTC time>)" to the
+  job's log, and each pace line carries `at` (UTC time of the change; not part of the once-per-change check). A start
+  line whose amount is not known says total 0 (never "0 of 1"); the studio also reads an older clip maker's unit-less
+  "0 of 1" as not known. A heartbeat carries `"beat":true`. The countdown reel sends the seconds of its render.
+- **Games only (speed_stages, clip_common):** when Windows says busy or D3D full screen, the window covering a whole
+  screen is found (the foreground one if it does, else the top-most) and its program classed by
+  `data/clip/fullscreen-apps.json`: a listed player or browser is never a game, a listed emulator is; any other program
+  is a game when its GPU 3D engine use is 15 % or more (Windows "GPU Engine" counters, one 0.5 s sample, kept 30 s
+  per program), and when its GPU use cannot be read it counts as a game (the careful side: slower, never held).
+  `holdOn` is now ["presentation"] ("busy" may still be listed to hold for any full-screen window). The pace line
+  names the game (`"game":"<program>"`) and the card says "Gentle: a game is full screen (<program>)" or "Waiting: a
+  game is full screen (<program>)".
+- **Work clock (record-clips.mjs):** each job's work time runs only while its clip maker may work: not while held
+  (full-screen game, presenting, battery, Clip speed Paused), not while the laptop sleeps, never in the queue;
+  it carries over a job's runs (BeatDrop: the moment finder, then the montage; a restart after a stream). The task
+  file carries it (`work`: time at write, held, the run's start, last sign of life, last new work, the stage's start
+  and usual time). Elapsed, "Took", "Last progress" and the stall watchdog (and its gaps) use it. "Last progress"
+  moves only on new work (a new count, step or note); a heartbeat keeps the watchdog quiet but is not progress.
+- **Held state and held time:** a held task shows the hold as its state ("Waiting: a game is full screen (<program>)",
+  "Waiting: you are presenting", "Waiting: the PC is on battery", "Paused: Clip speed is set to Paused"; `heldText`,
+  TaskCenter.qml stateWord); its count stays shown; it is never called stuck. Held time is added up per kind of hold
+  over the job's runs; the card's "Held" row and the finished task's note say "Held 38 min while a game was full
+  screen" (`heldFor`; a kind under 30 s is left out).
+- **Time left:** the rate of the count on the work clock, kept per stage and unit (BeatDrop's steps, then its
+  seconds); named steps differ in size, so they use the stage's usual work time instead: the median of the last 10
+  runs that finished in one go (`<data>/clips/stage-times.json`, per job type and stage), less the time so far; past
+  that time no number is shown.
+- **Not changed here:** the "memory of blender.exe keeps rising" warning during Blender's start (the memory-floor
+  work on its own branch owns that check); no hold settling time was added (no flap faster than the signal itself
+  was found).
+- **Open (UNVERIFIED):** the QML card was not rendered (studio shell not built here); no real BeatDrop was run with
+  the new lines; the first BeatDrop after the update has no usual time yet, so its steps show no time left until one
+  run has finished; the program names in `fullscreen-apps.json` are the usual ones, not seen running here; the 15 %
+  line has not been measured against a real game or a playing video player (only the studio window, 2.5 %, and the
+  desktop compositor, 0.4 %).

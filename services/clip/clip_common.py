@@ -342,10 +342,13 @@ def safe_path():
     return os.environ.get(SAFE_PATH_ENV) == "1"
 
 
-def progress_line(stage, done, total, note="", unit=None):
+def progress_line(stage, done, total, note="", unit=None, beat=False):
     """One progress line for the UI (contract shared with the studio): on stderr,
-    ujwalam-progress {"stage":"<stage>","done":<int>,"total":<int>,"note":"<short plain text, no names>"[,"unit":"<unit>"]}
-    unit (D502): what done/total count when it is not the stage's usual unit (e.g. seconds of one reel)."""
+    ujwalam-progress {"stage":"<stage>","done":<int>,"total":<int>,"note":"<short plain text, no names>"[,"unit":"<unit>"][,"beat":true]}
+    unit (D502): what done/total count when it is not the stage's usual unit (e.g. seconds of one reel).
+    total 0 (D532): the step has started and how much work it has is not known yet (never a made-up "0 of 1").
+    beat (D532): a heartbeat (run_tool): the job is alive, but no new work is done; the studio keeps "Last progress"
+    at the last real line and only the stall watchdog counts it."""
     if stage not in PROGRESS_STAGES:
         raise ValueError(f"unknown progress stage {stage}")
     if unit is not None and unit not in PROGRESS_UNITS:
@@ -354,11 +357,94 @@ def progress_line(stage, done, total, note="", unit=None):
     row = {"stage": stage, "done": int(done), "total": int(total), "note": note}
     if unit:
         row["unit"] = unit
-    line = PROGRESS_PREFIX + json.dumps(row, separators=(",", ":"), ensure_ascii=True)
+    line = PROGRESS_PREFIX + json.dumps(dict(row, beat=True) if beat else row, separators=(",", ":"), ensure_ascii=True)
     print(line, file=sys.stderr, flush=True)
     _LAST_PROGRESS.clear()
     _LAST_PROGRESS.update(row)
     return line
+
+
+class Steps:
+    """D532: a job's own named steps as progress lines (unit "step"), so a job that plans for minutes before its render
+    says what it does: done = the steps finished before this one, total = all of them, note = the step's plain words
+    and, while it works, what it has done so far ("Planning the cuts: brightness check 37"). detail() lines are new
+    work (each names a count that rose) and are sent at most every `every_sec` (force=True: always). Created once per
+    job; the newest one is the one step_detail() reports to (a module deep inside the step needs no handle)."""
+
+    def __init__(self, stage, steps, every_sec=2.0, clock=None):
+        if stage not in PROGRESS_STAGES:
+            raise ValueError(f"unknown progress stage {stage}")
+        self.stage, self.keys, self.words = stage, [k for k, _ in steps], dict(steps)
+        self.every, self.clock = float(every_sec), clock or time.monotonic
+        self.key, self.last_at, self.step_at = None, None, None
+        global _STEPS_NOW
+        _STEPS_NOW = self
+
+    def go(self, key, detail=""):
+        """Step `key` starts (or starts again): its progress line now. The step it ends gets a plain timing line in
+        the job's log (how long it took, with the time), so each step's duration is known after the run."""
+        if key not in self.words:
+            raise ValueError(f"unknown step {key}")
+        if key != self.key:
+            now = self.clock()
+            if self.key is not None:
+                sec = int(max(0.0, now - self.step_at))
+                at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                print(f'clipper: step "{self.words[self.key]}" took {sec // 60} min {sec % 60} s (ended {at})', file=sys.stderr, flush=True)
+            self.step_at = now
+        self.key = key
+        return self._emit(detail)
+
+    def detail(self, text, force=False):
+        """What the current step has done so far (throttled); None when nothing was sent."""
+        if self.key is None:
+            return None
+        if not force and self.last_at is not None and self.clock() - self.last_at < self.every:
+            return None
+        return self._emit(text)
+
+    def note(self, detail=""):
+        words = self.words.get(self.key, "")
+        return f"{words}: {detail}" if detail and words else (words or str(detail or ""))
+
+    def close(self):
+        global _STEPS_NOW
+        if _STEPS_NOW is self:
+            _STEPS_NOW = None
+
+    def _emit(self, detail):
+        self.last_at = self.clock()
+        return progress_line(self.stage, self.keys.index(self.key), len(self.keys), self.note(detail), unit="step")
+
+
+class _NoSteps:
+    """current_steps() when the job has none (a test or another caller): every call does nothing."""
+    key = None
+
+    def go(self, key, detail=""):
+        return None
+
+    def detail(self, text, force=False):
+        return None
+
+    def note(self, detail=""):
+        return str(detail or "")
+
+    def close(self):
+        return None
+
+
+_STEPS_NOW = None
+
+
+def current_steps():
+    """The job's Steps (D532), or a stand-in that does nothing."""
+    return _STEPS_NOW or _NoSteps()
+
+
+def step_detail(text, force=False):
+    """D532: what the current step has done so far, from deep inside it (a probe, a scan piece); throttled."""
+    return current_steps().detail(text, force=force)
 
 
 # D502 review 3: a child that runs for minutes without its own progress (smooth slow motion, music, loudness, speech)
@@ -394,7 +480,8 @@ def heartbeat_line(started, now):
     what = _DOING[-1] if _DOING else (last.get("note") or "Working")
     mins = int(max(0.0, now - started) // 60)
     note = f"{what}, {mins} min so far" if mins else f"{what}, under a minute so far"
-    line = progress_line(last["stage"], last["done"], last["total"], note, unit=last.get("unit"))
+    # D532: marked as a heartbeat: alive, not new work (the studio's "Last progress" stays at the last real line)
+    line = progress_line(last["stage"], last["done"], last["total"], note, unit=last.get("unit"), beat=True)
     _LAST_PROGRESS["note"] = last.get("note", "")  # the step's own note stays the base of the next heartbeat
     return line
 
@@ -625,6 +712,8 @@ def read_user_signals():
             out["state"] = _QUNS.get(q.value)
     except (OSError, AttributeError):
         pass
+    if out["state"] in ("busy", "fullscreen"):  # D532: which program covers the screen, and is it a game
+        out["app"], out["appKind"] = fullscreen_kind()
     try:
         ps = SYSTEM_POWER_STATUS()
         if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(ps)):
@@ -633,6 +722,152 @@ def read_user_signals():
     except (OSError, AttributeError):
         pass
     return out
+
+
+# D532 (user decision 2026-12-14, "Games only"): Windows says "busy" (QUNS 2) for any full-screen window, a video
+# player as much as a game. Only a game slows clip work, so the full-screen window's program is found and classed by
+# data/clip/fullscreen-apps.json, else by its use of the GPU's 3D engine (speed_stages.classify_app).
+_FS_SKIP_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+_FS_CACHE = {"pid": None, "at": 0.0, "app": None, "kind": None}
+FS_RECHECK_SEC = 30.0  # one program's class is kept this long (the GPU sample takes half a second)
+
+
+def fullscreen_window():
+    """(pid, program file name in lower case) of the window that covers a whole screen: the foreground window when it
+    does, else the top-most visible one that does. (None, None) when there is none or it cannot be read."""
+    if os.name != "nt":
+        return None, None
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = wintypes.HWND
+    u.MonitorFromWindow.restype = wintypes.HMONITOR
+    u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+
+    def covers(h):
+        if not h or not u.IsWindowVisible(h) or u.IsIconic(h):
+            return False
+        name = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(h, name, 64)
+        if name.value in _FS_SKIP_CLASSES:
+            return False
+        cloaked = wintypes.DWORD(0)  # DWMWA_CLOAKED: a hidden store app window or one on another desktop
+        try:
+            if ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0 and cloaked.value:
+                return False
+        except OSError:
+            pass
+        r, mi = wintypes.RECT(), MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        mon = u.MonitorFromWindow(h, 0)  # MONITOR_DEFAULTTONULL
+        if not mon or not u.GetWindowRect(h, ctypes.byref(r)) or not u.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            return False
+        m = mi.rcMonitor
+        return r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
+
+    found = []
+    fg = u.GetForegroundWindow()
+    if covers(fg):
+        found.append(fg)
+    else:
+        proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def each(h, _l):
+            if covers(h):
+                found.append(h)
+                return False  # top-most first: the first one is the one on top
+            return True
+        u.EnumWindows(proto(each), 0)
+    if not found:
+        return None, None
+    pid = wintypes.DWORD(0)
+    u.GetWindowThreadProcessId(found[0], ctypes.byref(pid))
+    return (pid.value or None), process_name(pid.value)
+
+
+def process_name(pid):
+    """A process's program file name in lower case ("player.exe"), or None."""
+    if os.name != "nt" or not pid:
+        return None
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            return None
+        return os.path.basename(buf.value).lower() or None
+    finally:
+        k.CloseHandle(h)
+
+
+def gpu3d_percent(pid, sample_sec=0.5):
+    """How busy the GPU's 3D engines are for one process, in percent (the Windows "GPU Engine" counters, summed over
+    its engtype_3D instances over sample_sec), or None when it cannot be read."""
+    if os.name != "nt" or not pid:
+        return None
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    class FMT(ctypes.Structure):
+        _fields_ = [("CStatus", wintypes.DWORD), ("doubleValue", ctypes.c_double)]
+
+    class ITEM(ctypes.Structure):
+        _fields_ = [("szName", wintypes.LPWSTR), ("FmtValue", FMT)]
+    pdh = ctypes.windll.pdh
+    q, c = wintypes.HANDLE(), wintypes.HANDLE()
+    if pdh.PdhOpenQueryW(None, None, ctypes.byref(q)) != 0:
+        return None
+    try:
+        if pdh.PdhAddEnglishCounterW(q, "\\GPU Engine(*)\\Utilization Percentage", None, ctypes.byref(c)) != 0:
+            return None
+        if pdh.PdhCollectQueryData(q) != 0:
+            return None
+        time.sleep(sample_sec)
+        if pdh.PdhCollectQueryData(q) != 0:
+            return None
+        size, count = wintypes.DWORD(0), wintypes.DWORD(0)
+        pdh.PdhGetFormattedCounterArrayW(c, 0x200, ctypes.byref(size), ctypes.byref(count), None)  # PDH_FMT_DOUBLE
+        if not size.value:
+            return None
+        buf = (ctypes.c_byte * size.value)()
+        if pdh.PdhGetFormattedCounterArrayW(c, 0x200, ctypes.byref(size), ctypes.byref(count), buf) != 0:
+            return None
+        items = ctypes.cast(buf, ctypes.POINTER(ITEM))
+        tag, total = f"pid_{int(pid)}_", 0.0
+        for i in range(count.value):
+            name = items[i].szName or ""
+            if name.startswith(tag) and name.endswith("engtype_3D") and items[i].FmtValue.CStatus in (0, 1):
+                total += items[i].FmtValue.doubleValue
+        return round(total, 1)
+    except OSError:
+        return None
+    finally:
+        pdh.PdhCloseQuery(q)
+
+
+def fullscreen_kind(now=None, find=None, gpu=None, apps=None):
+    """(program, "game" | "app") of the full-screen window, or (None, None) when none is found. find/gpu/apps:
+    stand-ins (tests). A program keeps its class for FS_RECHECK_SEC (the GPU check takes a sample)."""
+    now = time.monotonic() if now is None else now
+    pid, app = (find or fullscreen_window)()
+    if not pid or not app:
+        return None, None
+    if _FS_CACHE["pid"] == pid and _FS_CACHE["app"] == app and now - _FS_CACHE["at"] < FS_RECHECK_SEC:
+        return app, _FS_CACHE["kind"]
+    lists = apps if apps is not None else speed_stages.load_fullscreen_apps()
+    known = speed_stages.classify_app(app, None, lists, known_only=True)
+    kind = known or speed_stages.classify_app(app, (gpu or gpu3d_percent)(pid), lists)
+    _FS_CACHE.update(pid=pid, app=app, at=now, kind=kind)
+    return app, kind
 
 
 JOB_OPTIONS_ENV = "UJWALAM_JOB_OPTIONS"
@@ -678,7 +913,7 @@ class PaceGate:
         self.max_speed = self.speed if pacing.get("retried") else None  # memory-limit retry: never speed back up above slower
         self.cores = cores or os.cpu_count() or 1
         self.t0, self.suspended, self.susp_since, self.susp_total = t0, False, None, 0.0
-        self.pace, self.chosen, self.percent, self.offset = None, None, None, 0
+        self.pace, self.chosen, self.percent, self.offset, self.app = None, None, None, 0, None
 
     def run_time(self, now):
         held = (now - self.susp_since) if self.suspended and self.susp_since is not None else 0.0
@@ -709,9 +944,14 @@ class PaceGate:
 
     def step(self, now=None):
         self._refresh_speed()
+        self.app = None
         try:
             sg = self.read_signals()
             chosen = speed_stages.choose_stage(sg, self.cfg, self.speed, self.gaming)
+            # D532: the game that set the gaming speed (or its hold) is named on the task ("Gentle: a game is full
+            # screen (<program>)")
+            if chosen in (self.gaming, "hold-fullscreen") and speed_stages.fullscreen_game(sg):
+                self.app = str(sg.get("app") or "")[:60] or None
         except Exception:  # noqa: BLE001 - a signal that cannot be read never stops the job; it is treated as a full screen game: the gaming speed
             st = speed_stages.stage_by_id(self.cfg, self.gaming)
             chosen = self.gaming if st and st["cpuPercent"] > 0 else "hold-paused"
@@ -765,9 +1005,11 @@ def enable_pacing(data_dir, path=None):
     return True
 
 
-def pace_line(pace, percent=None, note=None, cfg=None):
-    """ujwalam-pace {"pace":"<stage id or hold>","cpu":<percent>,"note":"..."} on stderr (the studio shows it in
-    plain words on the task). Once per change."""
+def pace_line(pace, percent=None, note=None, cfg=None, app=None):
+    """ujwalam-pace {"pace":"<stage id or hold>","cpu":<percent>,"note":"...","game":"<program>","at":"<UTC time>"}
+    on stderr (the studio shows it in plain words on the task). Once per change. D532: game = the full-screen game that
+    set this pace (named on the task); at = when it changed, so a job's log shows how long each pace lasted (it is not
+    part of the change check)."""
     global _LAST_PACE
     known = pace in PACES or pace in speed_stages.HOLDS or (cfg is not None and speed_stages.stage_by_id(cfg, pace))
     if not known:
@@ -777,10 +1019,14 @@ def pace_line(pace, percent=None, note=None, cfg=None):
         body["cpu"] = round(float(percent))
     if note:
         body["note"] = str(note)[:200]
-    line = PACE_PREFIX + json.dumps(body, separators=(",", ":"))
-    if line == _LAST_PACE:
+    if app:
+        body["game"] = str(app)[:60]
+    key = PACE_PREFIX + json.dumps(body, separators=(",", ":"))
+    if key == _LAST_PACE:
         return None
-    _LAST_PACE = line
+    _LAST_PACE = key
+    body["at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = PACE_PREFIX + json.dumps(body, separators=(",", ":"))
     print(line, file=sys.stderr, flush=True)
     return line
 
@@ -936,8 +1182,11 @@ def with_progress(argv, path):
 
 
 def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=2.0, setup_sec=300.0, stop=None,
-             pacing=None, progress=None, heartbeat_sec=None, env=None):
+             pacing=None, progress=None, heartbeat_sec=None, env=None, on_poll=None):
     """Runs a child at below-normal priority; returns CompletedProcess (text, utf-8, errors replaced).
+
+    on_poll (D532): a callable asked every poll_sec while the child runs, to report what the child has made so far
+    (e.g. a Blender render's frames written: step_detail); an error in it never stops the child.
 
     env (D514): extra environment variables for this child only, over this process's own (e.g. the GPU hidden from a
     Blender render while the studio is open); this process's environment is never changed.
@@ -1111,7 +1360,7 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         beat = {"at": time.monotonic(), "cpu": None, "t0": time.monotonic()}
         if gate is not None:
             set_pace(gate.step(time.monotonic()), time.monotonic())
-            pace_line(gate.pace, gate.percent, None, cfg)
+            pace_line(gate.pace, gate.percent, None, cfg, gate.app)
         try:
             while True:
                 wait = poll_sec if timeout is None else max(0.0, min(poll_sec, t0 + timeout - clock()))
@@ -1133,7 +1382,12 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     set_pace(gate.step(time.monotonic()), time.monotonic())
                     watch_room(time.monotonic())
                     set_pace(gate.suspended, time.monotonic())
-                    pace_line(gate.pace, gate.percent, mem["note"], cfg)
+                    pace_line(gate.pace, gate.percent, mem["note"], cfg, gate.app)
+                if on_poll is not None:
+                    try:
+                        on_poll()
+                    except Exception:  # noqa: BLE001 - a report never stops the child
+                        pass
                 if prog is not None:
                     _emit_ffmpeg_progress(prog)
                 elif beat_every > 0 and time.monotonic() - beat["at"] >= beat_every and p.poll() is None \

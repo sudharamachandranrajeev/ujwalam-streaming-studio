@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, notMadeNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE, readLongRetries } from '../services/studio-ui/record-clips.mjs';
+import { CAPTIONS_SKIPPED, CLIP_MAKER_FIX, clipRunSpec, clipTools, countClips, countSaves, createRecordClips, finishedRecording, PENDING_RECORDING_FILE, isLive, jobStages, failureNote, notMadeNote, jobAction, lastErrorLine, liveClipperTask, longNotMade, packCheckWanted, parsePace, parseWarn, readFailures, GAP_RUNS, mergeGaps, deterministicFailure, recordFailure, HELD_STARTS_NOTE, parseProgress, reelsNotMade, stageWords, trainNote, runLogName, logSince, LOG_ROTATE_BYTES, LONG_RETRY_FILE, readLongRetries, heldNoteOf, heldTextOf, median, workEnd, workHold, workNow, workSkip, workStage, workStart } from '../services/studio-ui/record-clips.mjs';
 import { folderProblem, readSettings, settingsProblems, writeSettings } from '../services/studio-ui/user-settings.mjs';
 import { appendJobRecord, cleanupPlan, fileIdentity } from '../services/studio-ui/recording-cleanup.mjs';
 
@@ -494,7 +494,7 @@ test('task panel: the stages of each job type in order, and their plain words', 
   assert.deepEqual(stageWords('render', {}), { stageText: 'Making clip videos', unit: 'clip', measured: true });
   assert.deepEqual(stageWords('montage', { type: 'review' }), { stageText: 'Making the kill montage', unit: 'reel', measured: true }, '2026-12-06: one line per reel');
   assert.deepEqual(stageWords('montage', { type: 'full' }), { stageText: 'Making the kill montage', unit: 'reel', measured: true });
-  assert.deepEqual(stageWords('montage', { type: 'beatdrop' }), { stageText: 'Making the BeatDrop montage', unit: 'second', measured: true }, 'D502: BeatDrop reports seconds of its reel made');
+  assert.deepEqual(stageWords('montage', { type: 'beatdrop' }), { stageText: 'Making the BeatDrop montage', unit: null, measured: true }, 'D532: each BeatDrop line names its unit (steps, then seconds); no default "seconds"');
   assert.deepEqual(stageWords('moments', { type: 'beatdrop' }), { stageText: 'Reading the stream recording', unit: 'frame', measured: true }, 'D502: the moment finder counts frames');
   assert.deepEqual(jobStages({ type: 'beatdrop' }), ['moments']); assert.deepEqual(jobStages({ type: 'beatdrop', step: 'render' }), ['montage']);
   assert.deepEqual(parseProgress('ujwalam-progress {"stage":"montage","done":41,"total":56,"note":"reel 3 of 9","unit":"second"}'), { stage: 'montage', done: 41, total: 56, note: 'reel 3 of 9', unit: 'second' });
@@ -649,6 +649,80 @@ test('D502 review 7: a job that ends by itself (exit 0) right after its stall ki
   } finally { rmSync(s.d, { recursive: true, force: true }); }
 });
 
+// ---- D532 task progress (2026-12-14: a BeatDrop card said "Running", "0 of 1 seconds" and "Elapsed 1:34:10" while it
+// had waited most of that time for a full-screen app) ----
+test('D532: a count not known yet is never "0 of 1"; a real count of one stays; a heartbeat is marked', () => {
+  const L = (o) => `ujwalam-progress ${JSON.stringify(o)}`;
+  assert.deepEqual(parseProgress(L({ stage: 'montage', done: 0, total: 0, note: 'planning the kill montage' })), { stage: 'montage', done: null, total: null, note: 'planning the kill montage' });
+  assert.deepEqual(parseProgress(L({ stage: 'montage', done: 0, total: 1, note: 'making the BeatDrop montage' })), { stage: 'montage', done: null, total: null, note: 'making the BeatDrop montage' }, 'an older clip maker\'s start line');
+  assert.deepEqual(parseProgress(L({ stage: 'montage', done: 0, total: 1, note: '1 reel(s) planned', unit: 'reel' })), { stage: 'montage', done: 0, total: 1, note: '1 reel(s) planned', unit: 'reel' }, 'a count of one with its unit');
+  assert.deepEqual(parseProgress(L({ stage: 'render', done: 1, total: 1 })), { stage: 'render', done: 1, total: 1, note: null }, 'one of one done');
+  assert.deepEqual(parseProgress(L({ stage: 'montage', done: 3, total: 10, note: 'Planning the cuts: brightness check 37', unit: 'step' })), { stage: 'montage', done: 3, total: 10, note: 'Planning the cuts: brightness check 37', unit: 'step' });
+  assert.equal(parseProgress(L({ stage: 'montage', done: 3, total: 10, note: 'x, 2 min so far', unit: 'step', beat: true })).beat, true);
+  assert.equal(parseProgress(L({ stage: 'montage', done: 3, total: 10, beat: 'yes' })).beat, undefined, 'only true');
+});
+
+test('D532 work clock: holds and sleep are not work; it carries over the job\'s runs; stage times close at the end', () => {
+  const j = {};
+  workStart(j, 0);
+  workStage(j, 'detect', workNow(j, 0));
+  assert.equal(workNow(j, 60_000), 60_000);
+  workHold(j, 'hold-busy', 60_000);
+  assert.equal(workNow(j, 660_000), 60_000, 'held 10 min: the clock stands still');
+  workHold(j, 'hold-busy', 700_000); // a second line of the same hold changes nothing
+  assert.equal(heldNoteOf(j, 700_000), 'Held 11 min while a full-screen app ran', 'the open hold counts');
+  workHold(j, 'hold-fullscreen', 720_000); // another kind of hold: still held, counted apart
+  workHold(j, 'balanced', 780_000);
+  assert.equal(workNow(j, 840_000), 120_000);
+  assert.equal(heldNoteOf(j, 840_000), 'Held 11 min while a full-screen app ran, 1 min while a game was full screen');
+  workSkip(j, 3_600_000);
+  assert.equal(workNow(j, 4_440_000), 120_000, 'an hour asleep is not work (and not a hold)');
+  workStage(j, 'render', workNow(j, 4_440_000));
+  assert.deepEqual(workEnd(j, 4_500_000), { detect: 120_000, render: 60_000 });
+  assert.deepEqual(j.work, { baseMs: 180_000, heldBy: { 'hold-busy': 660_000, 'hold-fullscreen': 60_000 } });
+  workStart(j, 5_000_000);
+  assert.equal(workNow(j, 5_010_000), 190_000, 'the next run (BeatDrop: the montage after the moments) carries on');
+  assert.equal(heldNoteOf(j, 5_010_000), 'Held 11 min while a full-screen app ran, 1 min while a game was full screen', 'held time carries on too');
+  assert.equal(heldNoteOf({ work: { heldBy: { 'hold-busy': 20_000 } } }, 0), null, 'under 30 s: not worth a line');
+  assert.deepEqual([median([3, 1, 2]), median([4, 1, 2, 3]), median([])], [2, 2.5, null]);
+  assert.deepEqual([heldTextOf('hold-busy'), heldTextOf('hold-fullscreen'), heldTextOf('hold-paused'), heldTextOf('balanced'), heldTextOf(undefined)],
+    ['Waiting: a full-screen app is running', 'Waiting: a game is full screen', 'Paused: Clip speed is set to Paused', null, null]);
+});
+
+test('D532: a held job shows the hold as its state; Elapsed, Last progress and the stall count only work time; a heartbeat is not progress; stage times are kept', async () => {
+  const { s, rc, run, line, killed } = await watchdogRig();
+  const { createTasks } = await import('../services/studio-ui/tasks.mjs');
+  const row = () => createTasks({ dataDir: s.dataDir, now: s.now, stallAfterMs: 180_000 }).list().find((x) => x.id.startsWith('clip-practice-h-1-'));
+  try {
+    rc.feed(s.S('live')); rc.feed(s.S('stopped'));
+    await run(60_000);
+    await line(0, 'ujwalam-progress {"stage":"detect","done":10,"total":100,"note":"scanning"}');
+    const at = s.now();
+    await run(60_000);
+    // clip_common.heartbeat_line: alive, no new work
+    await line(0, 'ujwalam-progress {"stage":"detect","done":10,"total":100,"note":"scanning, 2 min so far","beat":true}');
+    let r = row();
+    assert.deepEqual([r.elapsedMs, r.silentMs, r.stalled, r.progressAt], [120_000, 60_000, false, at], 'Last progress: the real line, not the heartbeat');
+    // held for 30 min by a full-screen app: the state says so, the clocks stand still, no stall
+    await line(0, 'ujwalam-pace {"pace":"hold-busy"}');
+    await run(30 * 60_000);
+    r = row();
+    assert.deepEqual([r.heldText, r.elapsedMs, r.silentMs, r.stalled, r.measured], ['Waiting: a full-screen app is running', 120_000, null, false, null]);
+    assert.equal(r.heldFor, 'Held 30 min while a full-screen app ran', 'the card counts the held time');
+    assert.equal(killed.length, 0);
+    await line(0, 'ujwalam-pace {"pace":"balanced"}');
+    await run(60_000);
+    r = row();
+    assert.deepEqual([r.heldText ?? null, r.elapsedMs, r.silentMs], [null, 180_000, 120_000]);
+    s.spawned[0].c.emit('exit', 0); await tick();
+    r = row();
+    assert.deepEqual([r.state, r.elapsedMs], ['done', 180_000], 'Took: the work time, not the 33 min on the wall clock');
+    assert.match(r.note, /Held 30 min while a full-screen app ran$/, 'the finished summary says how long it was held');
+    assert.equal(r.heldFor, 'Held 30 min while a full-screen app ran');
+    assert.deepEqual(JSON.parse(readFileSync(path.join(s.dataDir, 'clips', 'stage-times.json'), 'utf8')), { 'full:detect': [180_000] }, 'the stage\'s work time for the next time-left hint');
+  } finally { rmSync(s.d, { recursive: true, force: true }); }
+});
+
 test('D502 watchdog: off without its config; stallLimitMs and loadWatchdog', async () => {
   const { stallLimitMs, loadWatchdog } = await import('../services/studio-ui/tasks.mjs');
   const wd = loadWatchdog();
@@ -701,9 +775,10 @@ test('tasks: stderr progress lines drive the task title and bar; exit makes it d
     err.write('ujwalam-pace {"pace":"gentle"}\n'); await tick();
     assert.equal(task().note, 'Gentle speed while you use the PC');
     err.write('ujwalam-pace {"pace":"hold-fullscreen"}\n'); await tick();
-    assert.deepEqual([task().note, task().measured], ['Paused while a game is full screen', false]);
+    // D532: held is the task's state (TaskCenter.qml stateWord), its work clock stands still; the count stays measured
+    assert.deepEqual([task().note, task().measured, task().heldText, task().work.held], ['Paused while a game is full screen', null, 'Waiting: a game is full screen', true]);
     err.write('ujwalam-pace {"pace":"full"}\n'); await tick();
-    assert.deepEqual([task().note, task().measured], ['Full speed (you are away)', null]);
+    assert.deepEqual([task().note, task().measured, task().heldText, task().work.held], ['Full speed (you are away)', null, undefined, false]);
     s.spawned[0].c.emit('exit', 1);
     assert.equal(task().state, 'failed');
     assert.match(task().title, /did not finish/);

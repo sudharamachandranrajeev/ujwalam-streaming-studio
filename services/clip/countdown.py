@@ -426,7 +426,9 @@ def make(items, wd, ffmpeg, ffprobe, encoder_args, audio_args, cfg, live=on_air,
                 return res
             argv = render_argv(ffmpeg, items, parts, xd, cfg, encoder_args, audio_args, FILE + ".part", ass=ass,
                                fontsdir=fonts, threads=threads, realism=realism)
-            r = run_tool(argv, cwd=wd, watch=FILE + ".part", stall_sec=300, stop=on, poll_sec=poll_sec)
+            # D532: seconds of the reel made, as progress lines (the task showed nothing for the whole render)
+            r = run_tool(argv, cwd=wd, watch=FILE + ".part", stall_sec=300, stop=on, poll_sec=poll_sec,
+                         progress={"stage": "montage", "total": float(total or 1.0), "note": "making the countdown reel"})
         except NotStarted as e:
             bd._drop(part)
             return dict(res, status=NOT_STARTED, reason=str(e))

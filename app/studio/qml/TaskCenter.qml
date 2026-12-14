@@ -137,7 +137,9 @@ Item {
             pausing: t.pausing === true, again: t.again === true && t.state === "failed", againText: t.againText ? String(t.againText) : "Make clips again", heldOnAir: t.heldOnAir === true, nextStart: typeof t.nextStart === "string" ? t.nextStart : "", question: t.question ? String(t.question) : "",
             parts: Array.isArray(t.parts) ? t.parts.map(String) : [], logTail: Array.isArray(t.logTail) ? t.logTail.map(String) : [],
             startedAt: typeof t.startedAt === "number" ? t.startedAt : 0, stageText: t.stageText ? String(t.stageText) : "",
-            queuePos: typeof t.queuePos === "number" ? t.queuePos : -1
+            queuePos: typeof t.queuePos === "number" ? t.queuePos : -1,
+            heldText: t.state === "running" && t.heldText ? String(t.heldText) : "", // D532: held, not "Running"
+            heldFor: t.heldFor ? String(t.heldFor) : "" // D532: "Held 38 min while a full-screen app ran"
         }));
         const by = {};
         for (const r of next) by[r.id] = r;
@@ -207,6 +209,7 @@ Item {
         if (held(r)) return "Waiting for you";
         if (r.pausing) return "Pausing";
         if (r.state === "waiting") return "Waiting";
+        if (r.heldText) return r.heldText; // D532: "Waiting: a full-screen app is running" (its clock stands still)
         return r.stalled ? "Taking longer than usual" : "Running";
     }
     function control(id, op) {
