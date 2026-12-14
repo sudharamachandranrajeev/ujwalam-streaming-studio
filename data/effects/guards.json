@@ -23,6 +23,12 @@
     "status": "unverified"
   },
   "lanes": {
+    "lucky-draw": {
+      "maxPerMinute": 12,
+      "windowMs": 60000,
+      "source": "D526 CODM lucky draw: its own budget lane so chat games never use up the shared budget (kill effects, alerts). 12 per minute is more than the crate card (6.2 s) can show back to back. Agent default, to confirm",
+      "status": "unverified"
+    },
     "word-slam": {
       "maxPerMinute": 40,
       "windowMs": 60000,
@@ -175,6 +181,12 @@
       "rects": [[0.36, 0.51, 0.38, 0.2]],
       "rectsV": [[0.06, 0.26, 0.8, 0.11]],
       "source": "D522 Chat Word Slam slot B (the second pop at once, never on top of slot A). H: lower middle (y 0.51..0.71), above the chat-spotlight band (starts 0.725) and the bottom-centre HUD (starts 0.83). V: under slot A, ends at 0.37 above lfx-clutch (0.38) and the chat-spotlight band (0.44). Agent proposal; UNVERIFIED on a real stream",
+      "status": "unverified"
+    },
+    "lucky-draw": {
+      "rects": [[0.01, 0.12, 0.245, 0.25]],
+      "rectsV": [[0.02, 0.115, 0.38, 0.123]],
+      "source": "D526 CODM lucky draw cards (supply drop, prediction panel, points toast). H: the upper left column (x 0.01..0.255, y 0.12..0.37) of the default scene, above the camera (starts 0.565); it reaches into the game picture only by 0.011 of the canvas width (game layer x 0.2437 w 0.7384, crop 177 px a side: game-frame x 0.092..0.105, y 0.10..0.377). It stays clear of every data/games/codm/hud-zones.json zone and of the centre both on the default scene and on a full-canvas game scene (there the zones are canvas fractions: left fire starts y 0.38, score/timer starts x 0.26). V: the band left of the camera (x 0.02..0.40, camera starts 0.4176) between the vertical safe-area top (220 px = 0.1146) and the game band (starts 0.2387), so it never covers the game picture or its HUD. Agent proposal; UNVERIFIED on a real stream",
       "status": "unverified"
     },
     "el-pop-right": {
@@ -780,6 +792,48 @@
       "flashes": [],
       "flashesSource": "D522: no flash in any style (fades, scale and slide only; particles are small and dim); not measured by fx test yet (UNVERIFIED)",
       "status": { "timing": "legacy", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "lucky-draw-crate": {
+      "kind": "layer",
+      "durationMs": 6200, "durationSource": "D526 agent default: the supply drop card's holdMs in data/effects/lucky-draw.json (entrance and exit inside it)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D526: the per-viewer and per-card gaps are kept by services/overlay-server/lucky-draw.mjs",
+      "region": "lucky-draw",
+      "priority": 20,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true,
+      "lane": "lucky-draw",
+      "flashes": [],
+      "flashesSource": "D526: no flash (the crate's light beams fade in over 280 ms or more, slides and scale only); not measured by fx test yet (UNVERIFIED)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "lucky-draw-panel": {
+      "kind": "layer",
+      "durationMs": 5000, "durationSource": "D526 agent default: the prediction panel card's holdMs in data/effects/lucky-draw.json (entrance and exit inside it)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D526: the per-viewer and per-card gaps are kept by services/overlay-server/lucky-draw.mjs",
+      "region": "lucky-draw",
+      "priority": 20,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true,
+      "lane": "lucky-draw",
+      "flashes": [],
+      "flashesSource": "D526: no flash (the crate's light beams fade in over 280 ms or more, slides and scale only); not measured by fx test yet (UNVERIFIED)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
+    },
+    "lucky-draw-toast": {
+      "kind": "layer",
+      "durationMs": 2600, "durationSource": "D526 agent default: the points toast card's holdMs in data/effects/lucky-draw.json (entrance and exit inside it)",
+      "cooldownMs": 0, "cooldownFrom": "end", "cooldownSource": "D526: the per-viewer and per-card gaps are kept by services/overlay-server/lucky-draw.mjs",
+      "region": "lucky-draw",
+      "priority": 20,
+      "onOverlap": "drop",
+      "interruptible": true,
+      "heavy": true,
+      "lane": "lucky-draw",
+      "flashes": [],
+      "flashesSource": "D526: no flash (the crate's light beams fade in over 280 ms or more, slides and scale only); not measured by fx test yet (UNVERIFIED)",
+      "status": { "timing": "unverified", "region": "unverified", "priority": "unverified", "onOverlap": "unverified", "flashes": "unverified" }
     },
     "el-mode-title": {
       "kind": "effect",

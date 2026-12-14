@@ -1,0 +1,38 @@
+{
+  "id": "lucky-draw",
+  "version": "0.1.0",
+  "category": "chat-community",
+  "family": "chat-games",
+  "name": "Lucky draw chat games",
+  "description": "CODM lucky draw (D526, user 2026-12-13: free stream points only). Viewers earn free stream points by chatting (services/overlay-server/lucky-draw-points.mjs; no purchase, no transfer, no cash-out, no prize value) and use them in two chat games run by services/overlay-server/lucky-draw.mjs: !predict win|loss|over|under (a match prediction resolved by the live win, loss and kill events) and !draw (a supply drop: the crate lands, opens, light beams rise and an item card comes up in its rarity colour; items, weights and the kills line are game data in data/games/<game>/lucky-draw.json). The page (services/overlay-server/pages/ujwalam-lucky-draw) draws the supply drop, the prediction panel and the points toast with textContent and theme tokens only; every card carries the free-entry note. No slot machine, wheel or dice visuals. Timings, costs and limits: data/effects/lucky-draw.json.",
+  "format": "html",
+  "params": {
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "card": { "type": "string", "enum": ["crate", "panel", "toast"] },
+        "holdMs": { "type": "integer", "minimum": 1500, "maximum": 15000 },
+        "enterMs": { "type": "integer", "minimum": 0, "maximum": 599 },
+        "exitMs": { "type": "integer", "minimum": 0, "maximum": 399 }
+      }
+    },
+    "defaults": { "card": "crate", "holdMs": 6200, "enterMs": 520, "exitMs": 360 },
+    "safeRanges": {
+      "holdMs": { "min": 1500, "max": 15000 },
+      "enterMs": { "min": 0, "max": 599 },
+      "exitMs": { "min": 0, "max": 399 }
+    }
+  },
+  "canvases": ["H", "V"],
+  "themeTokens": [
+    "--ink", "--ink-shadow", "--soot", "--dust", "--steel", "--brass", "--brass-deep", "--olive",
+    "--ember", "--hud-cyan", "--bus-yellow", "--font-display", "--font-hud"
+  ],
+  "durationMs": 6200,
+  "maxConcurrent": 1,
+  "flashesPerSec": 0,
+  "budgetCost": 1,
+  "status": "in-progress",
+  "planSection": "4.5"
+}

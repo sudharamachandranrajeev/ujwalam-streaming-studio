@@ -20,6 +20,7 @@ import { createMascotDirector } from './mascots.mjs';
 import { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, USE_EFFECTS } from './element-pops.mjs';
 import { createChatSpotlight } from './chat-spotlight.mjs';
 import { createWordSlam } from './word-slam.mjs';
+import { createLuckyDraw } from './lucky-draw.mjs';
 import { createBrbReel } from './brb-reel.mjs';
 import { clipsFolder } from '../studio-ui/user-settings.mjs';
 import { ELEMENTS_FLAG, elementsDoc, loadCatalogue, scheduleEntries } from '../elements/index.mjs';
@@ -40,6 +41,7 @@ export { DEFAULT_KILL_SOUNDS_DIR, KILL_SOUND_EXTS, KILL_SOUND_GROUPS, KILL_SOUND
 export { createElementPops, ELEMENT_POPS_PATH, ELEMENT_POP_FILE_PATH, POP_FLAGS, USE_EFFECTS, ALERT_KIND_MAP } from './element-pops.mjs';
 export { createMascotDirector, loadMascotPacks, validateMascotPacks, filterViewerName, prepareSpeechText, resolveMascotMediaFile, scanMascotLoops, readMascotPrefs, writeMascotPrefs, MASCOTS_FLAG, MASCOT_MEDIA_PATH, MASCOTS_JSON_PATH, MASCOT_STATES, ROTATION_MODES, DEFAULT_PACKS_FILE } from './mascots.mjs';
 export { createWordSlam, loadWordSlamConfig, loadWordSlamStyles, validateWordSlamStyles, DEFAULT_WORD_SLAM_FILE, DEFAULT_WORD_SLAM_PRESETS_DIR } from './word-slam.mjs';
+export { createLuckyDraw, loadLuckyDrawConfig, loadLuckyDrawPack, resolveLuckyDrawConfig, validateLuckyDrawPack, DEFAULT_LUCKY_DRAW_FILE } from './lucky-draw.mjs';
 export { pickWordSlam, explainWordSlam, resolveWordSlamConfig, findKeyword, scoreToken, capWord } from './word-slam-picker.mjs';
 export { createChatSpotlight, loadChatSpotlightConfig, validateChatSpotlightConfig, moderateSpotlightMessage, capText, extractKeyword, classifyRarity, scoreCandidate, readSpotlightPrefs, writeSpotlightPrefs, readSpotlightControl, writeSpotlightControl, readSpotlightRecent, writeSpotlightRecent, SPOTLIGHT_PREFS_FILE, SPOTLIGHT_CTL_FILE, SPOTLIGHT_RECENT_FILE, SPOTLIGHT_MODES, STYLE_MODES, RARITY_TIERS, PLATFORMS, DEFAULT_SPOTLIGHT_FILE, LINKISH, hasPii } from './chat-spotlight.mjs';
 
@@ -177,6 +179,7 @@ export function createOverlayServer(opts) {
   let liveFx = null;  // D493 + D504, set below once the bridge exists
   let chatSpotlight = null; // D507, set below once the bridge exists
   let wordSlam = null; // D522, set below once the bridge exists
+  let luckyDraw = null; // D526, set below once the bridge exists
   if (opts.guards) {
     const config = typeof opts.guards === 'object' ? opts.guards : loadGuardConfig(opts.guards === true ? DEFAULT_GUARDS_FILE : opts.guards);
     // Measured flash rates (fx test): flashMeasurements is a file path, a parsed object, or false for none; by default
@@ -186,7 +189,7 @@ export function createOverlayServer(opts) {
     // D495 + D504: a preempted effect is told to its director so the page stops drawing it;
     // a dropped queued effect is forgotten so it never delivers later.
     guards = createEffectGuards({ config, now: opts.now, audit: opts.audit, measurements,
-      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); chatSpotlight?.onPreempt(p); wordSlam?.onPreempt(p); },
+      onPreempt: (p) => { mission?.onPreempt(p); liveFx?.onPreempt(p); chatSpotlight?.onPreempt(p); wordSlam?.onPreempt(p); luckyDraw?.onPreempt(p); },
       onDecision: (row) => {
         if (row.verdict === 'drop') { mission?.dropped(row.effect); liveFx?.dropped(row.effect); chatSpotlight?.dropped(row.effect); }
         wordSlam?.onDecision(row); // D522: an admitted takeover, clutch, match wipe or replay pauses Word Slam
@@ -378,6 +381,22 @@ export function createOverlayServer(opts) {
       });
     } catch (e) { wordSlam = null; opts.log?.(`word-slam off: ${e?.message ?? e}`); }
   }
+  // D526 CODM lucky draw: needs the guards (its cards, region and budget lane live there); without them it stays off.
+  // Points are kept in <dataDir>/lucky-draw/points.json; the live platforms come from the studio (live-platforms.mjs).
+  if (opts.luckyDraw !== false && guards) {
+    try {
+      luckyDraw = createLuckyDraw({
+        ...(typeof opts.luckyDraw === 'object' ? opts.luckyDraw : {}),
+        guardsConfig: guards.config,
+        flagOn,
+        gate: baseGate,
+        publish: (f) => bridge.publishLuckyDraw(f),
+        dataDir: typeof opts.dataDir === 'string' && opts.dataDir ? opts.dataDir : undefined,
+        now: opts.now,
+        log: opts.log,
+      });
+    } catch (e) { luckyDraw = null; opts.log?.(`lucky-draw off: ${e?.message ?? e}`); }
+  }
   const counters = createCounterCache();
   // E3: element shows share the effects budget and region checks (guards.reserve).
   const elementScheduler = createElementScheduler({ now: opts.now, guards });
@@ -406,6 +425,7 @@ export function createOverlayServer(opts) {
   let detachSpotlight = null;
   let detachPops = null;
   let detachWordSlam = null;
+  let detachLuckyDraw = null;
   return {
     bridge,
     counters,
@@ -418,6 +438,7 @@ export function createOverlayServer(opts) {
     mascots,
     chatSpotlight,
     elementPops,
+    luckyDraw,
     theme,
     /** D521: the Mode title button (host effect.fire 'el-mode-title' with meta.mode, or the control page). */
     modeTitle(mode) { return elementPops ? elementPops.modeTitle(mode) : { ok: false, reason: 'off' }; },
@@ -449,6 +470,7 @@ export function createOverlayServer(opts) {
       if (d && mascots) { try { mascots.onGame(d); } catch (e) { opts.log?.(`mascots: game event (${e?.message ?? e})`); } }
       if (d && elementPops) { try { elementPops.onGame(d); } catch (e) { opts.log?.(`element pops: game event (${e?.message ?? e})`); } } // D521
       if (d && chatSpotlight) { try { chatSpotlight.onGame(d); } catch (e) { opts.log?.(`chat-spotlight: game event (${e?.message ?? e})`); } }
+      if (d && luckyDraw) { try { luckyDraw.onGame(d); } catch (e) { opts.log?.(`lucky-draw: game event (${e?.message ?? e})`); } } // D526
       return d;
     },
     /** D494: the stream brake (host overlay.brake, op "brake" on the child): the effect guards calm down at level 2
@@ -461,6 +483,7 @@ export function createOverlayServer(opts) {
       mascots?.onBrake(v.level);
       chatSpotlight?.onBrake(v.level);
       wordSlam?.onBrake(v.level);
+      luckyDraw?.onBrake(v.level);
       return v;
     },
     get staticPort() { return stat.port; },
@@ -493,6 +516,14 @@ export function createOverlayServer(opts) {
         } });
       }
       if (opts.bus && wordSlam) detachWordSlam = opts.bus.subscribe({ name: 'word-slam', kinds: ['chat.message'], handler: (e) => { try { wordSlam.onChat(e); } catch (err) { opts.log?.(`word-slam: ${err?.message ?? err}`); } } });
+      if (opts.bus && luckyDraw) {
+        detachLuckyDraw = opts.bus.subscribe({ name: 'lucky-draw', kinds: ['chat.message', 'system.livestate'], handler: (e) => {
+          try {
+            if (e?.kind === 'chat.message') luckyDraw.onChat(e);
+            else if (e?.kind === 'system.livestate') luckyDraw.onLiveState(e.live);
+          } catch (err) { opts.log?.(`lucky-draw: ${err?.message ?? err}`); }
+        } });
+      }
       if (opts.bus && rule) { detachRule = opts.bus.subscribe({ name: 'campop-rule', kinds: ['chat.'], handler: () => rule.onChat() }); rule.start(); }
       opts.bus?.start?.();
       return { staticPort: stat.port, feedPort: feed.port };
@@ -509,6 +540,6 @@ export function createOverlayServer(opts) {
       if (rule && guards.config.rules?.campop) rule.setConfig(guards.config.rules.campop);
       return { ok: true };
     },
-    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); detachPops?.(); detachWordSlam?.(); wordSlam?.stop(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
+    async stop() { opts.bus?.stop?.(); detach?.(); detachRule?.(); detachCounters?.(); detachAlerts?.(); detachMission?.(); detachLiveFx?.(); detachMascots?.(); detachSpotlight?.(); detachPops?.(); detachWordSlam?.(); wordSlam?.stop(); detachLuckyDraw?.(); luckyDraw?.stop(); if (liveFxLogTimer) clearInterval(liveFxLogTimer); liveFx?.stop(); mascots?.stop(); chatSpotlight?.stop(); rule?.stop(); guards?.stop(); await feed.close(); await stat.close(); },
   };
 }

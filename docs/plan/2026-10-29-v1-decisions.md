@@ -5590,3 +5590,40 @@ User decisions in chat, 2026-12-08.
   64 of 64 under 3 flashes per second, peak 1.5) with visible-span trim hints in each local manifest.
 - **Not built yet:** per-theme element presets (TP3), pack stingers, ambient loops and sounds swapped with the theme,
   final trim points (set when a clip is bound to an element).
+
+## D526 CODM lucky draw with free stream points (user 2026-12-13)
+
+- **Asked:** dynamic "lucky draw" chat games tied to CODM, with animations, to pull viewers in. **User decision:** free
+  stream points only. Points are earned by chatting; there is no purchase, no transfer, no cash-out and no prize with
+  value anywhere. Every card says "Free entry · stream points only · no purchase · no prize value". Viewer-facing text
+  uses "predict", "draw" and "points" only (UK Gambling Commission free-draw guidance; the config validator refuses bet,
+  gamble, wager, odds and casino words). No slot machine, wheel or dice visuals (Twitch rule for free social games).
+- **Games:** `!predict win|loss|over|under [points]` (a match prediction resolved by the live win, loss and kill events,
+  D494) and `!draw` (a supply drop: the crate lands, opens, light beams rise and an item card shows its rarity colour).
+  `!points` shows a viewer's balance. Engine `services/overlay-server/lucky-draw.mjs`, points store
+  `lucky-draw-points.mjs` (`<dataDir>/lucky-draw/points.json`, keys are platform + pseudoId only), page
+  `pages/ujwalam-lucky-draw`. Values: `data/effects/lucky-draw.json`; items, weights and kills line:
+  `data/games/codm/lucky-draw.json`.
+- **Flags (Settings > Chat):** `lucky-draw` and `lucky-draw-youtube` ON by default (user-requested feature, an exception
+  to "new features ship off"); `lucky-draw-twitch` and `lucky-draw-kick` OFF by default (research doc 2026-12-13,
+  rules 21-24). Twitch and Kick get the same H picture as YouTube, so an off platform means: its chat is not read, and the
+  games pause while it streams. The studio writes the streaming platforms to `<dataDir>/live/live-platforms.json`
+  (`live-platforms.mjs`); a missing or stale list (30 s) with any platform off pauses the games (fail closed).
+- **Guards:** three cards `lucky-draw-crate|panel|toast` at priority 20 on one region `lucky-draw` and a new budget lane
+  `lucky-draw` (12 per minute). H: upper left column x 0.01..0.255, y 0.12..0.37, clear of every CODM HUD zone on the
+  default scene and on a full-canvas game, overlapping the game picture by 0.011 of the canvas width. V: x 0.02..0.40,
+  y 0.115..0.238, inside the safe area, above the game band, left of the camera. Stream brake level 2 holds the cards.
+- **Agent defaults (to confirm on streams):** welcome 100 points, 5 points per chat message at most once a minute, cap
+  100,000; 3 s between commands per viewer; predictions 10-500 points (default 50), a correct pick returns its points
+  plus 100 %; one win/loss and one over/under pick per viewer per round; a round opens at go-live, 8 s after a result
+  card, or on the first `!predict` after 60 s without a kill, death or medal; it locks at the first kill, death or medal,
+  or after 3 minutes; no result in 45 minutes, live end or switch off returns every entry. Kills line: the median of
+  the last 5 matches plus 0.5, else 9.5. Supply drop costs 100 points, one per viewer per 5 minutes, at most 5 waiting;
+  rarity weights 60/28/10/2 with item points chosen so a drop gives back about 94 of its 100 points on average (draws
+  never farm points); epic and legendary add a shout-out of the moderated name ("A VIEWER" when the name is blocked).
+  Card times: drop 6.2 s, panel 5 s, toast 2.6 s; entrances 300-520 ms, exits 260-360 ms.
+- **Left as is:** the live-fx `!win` / `!loss` chat prediction counter (D506) keeps running; the lucky draw uses
+  `!predict`, so the commands do not clash.
+- **Open (UNVERIFIED):** not used on a real stream; the Settings card and page not seen rendered (no studio screenshot,
+  no headless render: the host and fx test are blocked while the studio may be live); flash rate not measured; V
+  placement and all values above need a real stream; kill counts depend on the unverified live detectors.

@@ -2,6 +2,13 @@
 
 The pack version is `version` in `detectors.json`. It covers every file in this folder (`game.json`, `detectors.json`, `events.json`, `screens.json`, `capture-plan.json`, `match-reels.json`). Validate with `npm run validate:games`.
 
+## lucky-draw 0.1.0 — 2026-12-13 (CODM lucky draw, D526)
+
+- New `lucky-draw.json` 0.1.0: the supply-drop items with their rarity, points and shout-out mark, the rarity weights
+  (60/28/10/2) and theme tokens, and the default kills over/under line (9.5). Free stream points only; item names are
+  overlay card labels, not in-game items. No detector or event changes. Agent defaults, unverified (no footage behind the
+  numbers). Test: `tests/lucky-draw-data.test.mjs`.
+
 ## 0.10.0 — 2026-12-10 (no medal kills, mode-gated detectors, BR HUD kills, D513)
 
 Evidence: `docs/evidence/2026-12-10-reel-content-fixes.md`. User approval 2026-12-10: "ok".
