@@ -31,6 +31,12 @@
       }
     },
     "drops": { "$ref": "#/$defs/times" },
+    "beatSource": {
+      "description": "D534: where the beats came from: today's grid or the beat model (when its beats passed the tempo checks), and why",
+      "type": "object", "additionalProperties": false, "required": ["used"],
+      "properties": { "used": { "enum": ["grid", "beat-model"] }, "note": { "type": "string", "maxLength": 400 },
+        "provider": { "type": "string", "maxLength": 60 }, "gridBpm": { "type": "number" } }
+    },
     "transients": {
       "type": "array", "maxItems": 2000,
       "items": {

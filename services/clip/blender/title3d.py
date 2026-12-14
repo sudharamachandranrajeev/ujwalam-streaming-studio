@@ -3,6 +3,7 @@
 
 Run by services/clip/beatdrop_title3d.py only:
     blender -b --factory-startup -noaudio --python-exit-code 1 -P title3d.py -- <job.json>
+(D534: the file holds one job or {"jobs": [...]}, rendered one after the other in the same process; run_jobs.)
 The job file (JSON, written by beatdrop_title3d.job_for) holds every value; nothing here is built from strings of
 Python. Output: <out>/f_0001.png ... one straight-alpha RGBA PNG per output frame (transparent film), text centred
 in the frame, with Eevee motion blur. The text is an extruded, bevelled FONT curve with a Principled BSDF look and a
@@ -238,6 +239,35 @@ def _fcurves(act):
     return out
 
 
+RENDERED = "rendered.json"  # D534: written into a job's out folder once all its frames are rendered
+
+
+def gpu_line():
+    """D534: which GPU Blender drew with (Eevee renders through OpenGL/Vulkan on the GPU the system gives it), read
+    after a render so the GPU context exists. One line for the caller's log; '?' when it cannot be read."""
+    try:
+        import gpu  # noqa: PLC0415
+        p = gpu.platform
+        be = p.backend_type_get() if hasattr(p, "backend_type_get") else "?"
+        return f"{p.vendor_get()} | {p.renderer_get()} | {be}"
+    except Exception as e:  # noqa: BLE001 - evidence only
+        return f"? ({type(e).__name__})"
+
+
+def run_jobs(doc):
+    """D534: one job (a dict, as before) or {"jobs": [...]}: every title line of a cut (and the V cut's) in one
+    Blender process instead of one process per line. Each job starts from factory settings (main), so the result of
+    a job is the same as in a process of its own. A marker file per finished job lets the caller keep the finished
+    ones when a later one fails or the run is stopped."""
+    jobs = doc["jobs"] if isinstance(doc, dict) and "jobs" in doc else [doc]
+    for i, job in enumerate(jobs):
+        main(job)
+        with open(os.path.join(job["out"], RENDERED), "w", encoding="utf-8") as fh:
+            json.dump({"frames": int(job["frames"])}, fh)
+        if i == 0:
+            print("ujwalam-gpu: " + gpu_line(), flush=True)
+
+
 if __name__ == "__main__":
     with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as fh:
-        main(json.load(fh))
+        run_jobs(json.load(fh))

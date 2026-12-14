@@ -20,7 +20,7 @@ const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), 'ujw-featset-')
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const settingsOf = (d) => JSON.parse(readFileSync(path.join(d, 'settings.json'), 'utf8'));
 
-const MOVED = ['beatdrop', 'beatdrop-kill-fx','long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy',
+const MOVED = ['beatdrop', 'beatdrop-kill-fx', 'beatdrop-rife-slowmo', 'beatdrop-beat-this', 'long-highlights-video', 'delete-processed-recordings', 'growth', 'instagram-autopost', 'realism-look', 'scene-edit', 'face-ai', 'live-clips', 'storage-auto-tidy',
   // D487 camera pops (Settings > Camera since D491), and D491 pop effects
   'campop', 'campop-voice', 'campop-chat-message', 'campop-chat-burst', 'campop-random', 'campop-always-visible',
   'campop-fx-grow', 'campop-fx-punch', 'campop-fx-flip', 'campop-fx-neon', 'campop-fx-bounce', 'campop-fx-squash', 'campop-fx-slide', 'campop-fx-spotlight',

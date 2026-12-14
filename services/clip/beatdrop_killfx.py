@@ -12,7 +12,9 @@ Render: the local Blender (services/clip/blender/killfx.py; background mode, Eev
 from disk), driven by a JSON job (job_for, pure data). The title-3d Blender settings are reused (data/clip/beatdrop.json
 titles.blender: the exe relative to the app folder, timeLimitSec, threads). Renders are cached in the job's work folder
 (beatdrop-killfx/<key>) by (job, Blender version); a preset has `variants` seeded renders that alternate per kill, so a
-montage renders at most variants x 2 sequences, and a retake none.
+montage renders at most variants x 2 sequences, and a retake none. D534: with a data folder the cache is shared by
+every run (<data>/clips/cache/beatdrop-killfx, capped at killFx.cacheMaxMB; the key counts the Blender script and this
+module by content), and the sequences a cut needs render in one Blender process.
 
 Fallback: Blender missing, failing or over its time limit -> a light 2D version drawn here with numpy and OpenCV
 (draw_2d, cached the same way); that failing too -> the effect is skipped. Each case leaves a plan log line; the clip
@@ -33,9 +35,8 @@ import math
 import os
 import random
 import shutil
-import subprocess
 
-from clip_common import STOPPED_RC, ClipError, run_tool
+from clip_common import ClipError
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blender", "killfx.py")
 FUNCTIONS = ("kill-particles", "kill-smoke")
@@ -55,7 +56,10 @@ def settings(cfg):
     """The Blender settings of the 3D titles (exe, timeLimitSec, threads) plus killFx.cacheKeep."""
     import beatdrop_title3d as t3d  # noqa: PLC0415
     st = t3d.settings(cfg)
-    st["cacheKeep"] = int((cfg.get("killFx") or {}).get("cacheKeep") or 8)
+    kf = cfg.get("killFx") or {}
+    st["cacheKeep"] = int(kf.get("cacheKeep") or 8)
+    st["killfxRoot"] = t3d.shared_cache(cfg, CACHE_DIR)  # D534: None = the job folder's own cache
+    st["cacheMaxMB"] = float(kf.get("cacheMaxMB") or 256)
     return st
 
 
@@ -95,20 +99,28 @@ def job_for(fn, p, size, fps=60, variant=0, threads=4):
 
 def cache_key(job, version):
     """Same job (kind, look, size, frames, seed) + same renderer version -> same key (the out folder and the thread
-    count are not part of it)."""
+    count are not part of it). D534 (shared cache): the Blender script and this module (the 2D drawing, the baked
+    glow) count by their content, so changed code never reuses an old render."""
+    import beatdrop_title3d as t3d  # noqa: PLC0415
     j = dict(job)
     j.pop("out", None)
     j.pop("threads", None)
-    raw = json.dumps([j, str(version)], sort_keys=True, separators=(",", ":"))
+    raw = json.dumps([j, str(version), t3d.file_hash(SCRIPT), t3d.file_hash(os.path.abspath(__file__))],
+                     sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def cache_root(wd, st=None):
+    """The render cache: the shared one (st["killfxRoot"], D534) or the job folder's own."""
+    return (st or {}).get("killfxRoot") or os.path.join(wd, CACHE_DIR)
 
 
 def _frames_ok(d, n):
     return all(os.path.isfile(os.path.join(d, PATTERN % i)) for i in range(1, n + 1))
 
 
-def cached(wd, key, n):
-    d = os.path.join(wd, CACHE_DIR, key)
+def cached(wd, key, n, root=None):
+    d = os.path.join(root or os.path.join(wd, CACHE_DIR), key)
     if os.path.isfile(os.path.join(d, DONE)) and _frames_ok(d, n):
         os.utime(d)  # most recently used: kept by the cache trim
         return d
@@ -124,40 +136,48 @@ def _finish(d, n, backend, version, glow):
 
 # ------------------------------------------------------------------------------------------------ Blender
 def render_blender(exe, version, job, wd, st, stop=None, run=None):
-    """Renders one sequence with Blender into wd/beatdrop-killfx/<key> -> the folder. Raises Fallback (missing, not
+    """Renders one sequence with Blender into the cache (cache_root) -> the folder. Raises Fallback (missing, not
     starting, failing, over the time limit); beatdrop.OnAir when a stream or recording starts."""
+    done, why = render_many(exe, version, [job], wd, st, stop=stop, run=run)
+    if done[0] is None:
+        raise Fallback(why)
+    return done[0]
+
+
+def render_many(exe, version, jobs, wd, st, stop=None, run=None):
+    """D534: renders jobs with ONE Blender process (beatdrop_title3d.run_batch; before, one process per sequence)
+    -> ([folder or None per job], the reason for the ones not made or None). Raises beatdrop.OnAir when a stream or
+    recording starts (before or during the run)."""
+    import beatdrop_title3d as t3d  # noqa: PLC0415
     if not exe or not os.path.isfile(exe):
-        raise Fallback("Blender not found")
+        return [None] * len(jobs), "Blender not found"
     if not version:
-        raise Fallback("Blender does not start (no version)")
+        return [None] * len(jobs), "Blender does not start (no version)"
     from beatdrop import OnAir  # noqa: PLC0415
     if stop is not None and stop():
         raise OnAir("on air: the kill effects render only off air")
-    key = cache_key(job, version)
-    d = os.path.join(wd, CACHE_DIR, key)
-    n = int(job["frames"])
-    shutil.rmtree(d, ignore_errors=True)
-    os.makedirs(d, exist_ok=True)
-    jf = os.path.join(d, "job.json")
-    with open(jf, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(dict(job, out=d), fh, indent=1)
-    argv = [exe, "-b", "--factory-startup", "-noaudio", "-t", str(int(st["threads"])), "--python-exit-code", "1",
-            "-P", SCRIPT, "--", jf]
-    try:
-        r = (run or run_tool)(argv, cwd=d, timeout=float(st["timeLimitSec"]), stop=stop, poll_sec=0.5)
-    except subprocess.TimeoutExpired:
-        shutil.rmtree(d, ignore_errors=True)
-        raise Fallback(f"Blender took longer than {st['timeLimitSec']:g} s") from None
-    if r.returncode == STOPPED_RC:
-        shutil.rmtree(d, ignore_errors=True)
+    root = cache_root(wd, st)
+    todo = [(job, os.path.join(root, cache_key(job, version))) for job in jobs]
+    made, why = t3d.run_batch(exe, todo, st, stop=stop, run=run, script=SCRIPT, root=root, label="kill fx")
+    out = []
+    for job, d in todo:
+        if d in made:
+            if job["kind"] == "particles":
+                bake_glow(d, int(job["frames"]))
+            t3d.finish(d, int(job["frames"]), version, backend="blender")
+            out.append(d)
+        else:
+            shutil.rmtree(d, ignore_errors=True)
+            out.append(None)
+    if why == "stopped":
         raise OnAir("on air: Blender stopped")
-    if r.returncode != 0 or not _frames_ok(d, n):
-        tail = ((r.stderr or "") + (r.stdout or ""))[-200:].replace("\n", " ")
-        shutil.rmtree(d, ignore_errors=True)
-        raise Fallback(f"Blender failed (exit {r.returncode}): {tail}")
-    os.remove(jf)
-    _finish(d, n, "blender", version, job["kind"] == "particles")
-    return d
+    if why == "timeout":
+        why = f"Blender took longer than {st['timeLimitSec']:g} s a sequence"
+    elif why:
+        why = f"Blender {why}"
+    elif None in out:
+        why = "Blender failed (frames missing)"
+    return out, why
 
 
 # ------------------------------------------------------------------------------------------------ 2D fallback
@@ -256,10 +276,10 @@ def _smoke_2d(job, d):
         _write_rgba(os.path.join(d, PATTERN % (k + 1)), np.clip(col[None, None, :] * shade, 0, 1) * a[:, :, None], a)
 
 
-def draw_2d(job, wd):
+def draw_2d(job, wd, root=None):
     """The light 2D version of a sequence (no Blender) -> its folder (cached under the key of version "2d")."""
     key = cache_key(job, "2d")
-    d = os.path.join(wd, CACHE_DIR, key)
+    d = os.path.join(root or os.path.join(wd, CACHE_DIR), key)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d, exist_ok=True)
     try:
@@ -370,25 +390,17 @@ def place(e, p, frame, size):
     return int(round(px * w - size / 2.0)), int(round(py * h - size / 2.0))
 
 
-def trim_cache(wd, keep, protect=()):
-    root = os.path.join(wd, CACHE_DIR)
-    try:
-        ds = [os.path.join(root, x) for x in os.listdir(root)]
-    except OSError:
-        return []
-    ds = sorted((x for x in ds if os.path.isdir(x)), key=os.path.getmtime, reverse=True)
-    gone = []
-    for x in ds[keep:]:
-        if os.path.basename(x) not in protect:
-            shutil.rmtree(x, ignore_errors=True)
-            gone.append(os.path.basename(x))
-    return gone
+def trim_cache(wd, keep, protect=(), root=None, max_bytes=None):
+    """The job folder's cache: the `keep` most recently used; the shared one (root, D534): max_bytes."""
+    import beatdrop_title3d as t3d  # noqa: PLC0415
+    return t3d.trim_cache(None, keep, protect=protect, cache_root=root or os.path.join(wd, CACHE_DIR),
+                          max_bytes=max_bytes)
 
 
 # ------------------------------------------------------------------------------------------------ the step
 def prepare(wd, pl, frame, cfg, stop=None, run=None, version=None):
     """The plan's kill effects for one cut (frame: its output size) -> (sprites, log lines). sprites: [{"pattern"
-    (wd-relative), "from" (output frame), "x", "y", "opacity", "frames", "fn"}] for clip_montage.render_argv sprites=.
+    (wd-relative; absolute with the shared cache, D534), "from" (output frame), "x", "y", "opacity", "frames", "fn"}] for clip_montage.render_argv sprites=.
     Each distinct sequence is rendered (or found in the cache) once; Blender failing -> the 2D version; that failing
     or a swing over maxSwing at any opacity -> the effect is skipped. A stream starting raises beatdrop.OnAir."""
     import time  # noqa: PLC0415
@@ -402,9 +414,32 @@ def prepare(wd, pl, frame, cfg, stop=None, run=None, version=None):
     total = int(round(float(pl.get("total") or 0) * fps)) or None
     if version is None:
         version = t3d.blender_version(exe) if exe and os.path.isfile(exe) else None
+    root = cache_root(wd, st)
+    if st.get("killfxRoot"):  # the job folder's old cache (before D534) is not read any more
+        shutil.rmtree(os.path.join(wd, CACHE_DIR), ignore_errors=True)
     log, sprites, keys, seqs = [], [], set(), {}
-    blender_down = None  # the first Blender failure: the rest go 2D at once (no 10 minutes per sequence)
-    for e in sorted(effs, key=lambda x: x["at"]):
+    effs = sorted(effs, key=lambda x: x["at"])
+    jobs = {}  # D534: every distinct sequence of the cut first, the missing ones then in one Blender run
+    for e in effs:
+        p = e["params"]
+        variant = int(e.get("variant", 0)) % max(1, int(p.get("variants", 1)))
+        job = job_for(e["fn"], p, box_px(p, frame), fps=fps, variant=variant, threads=st["threads"])
+        jobs.setdefault(json.dumps(job, sort_keys=True), job)
+    t0 = time.monotonic()
+    found = {jk: cached(wd, cache_key(j, version), int(j["frames"]), root) if version else None
+             for jk, j in jobs.items()}
+    todo = [jk for jk, d in found.items() if d is None]
+    blender_down, made = None, {}  # a Blender failure: those not made go 2D (no 10 minutes per sequence)
+    if todo:
+        got, blender_down = render_many(exe, version, [jobs[jk] for jk in todo], wd, st, stop=stop, run=run)
+        made = {jk: d for jk, d in zip(todo, got) if d is not None}
+        if blender_down:
+            log.append(f"kill fx: {blender_down}: the 2D version instead")
+        if made:
+            gpu = f"; Blender drew on {t3d.LAST_GPU['line']}" if t3d.LAST_GPU["line"] else ""
+            log.append(f"kill fx: {len(made)} sequence(s) rendered in one Blender run "
+                       f"({time.monotonic() - t0:.1f} s{gpu})")
+    for e in effs:
         p = e["params"]
         size = box_px(p, frame)
         variant = int(e.get("variant", 0)) % max(1, int(p.get("variants", 1)))
@@ -412,22 +447,15 @@ def prepare(wd, pl, frame, cfg, stop=None, run=None, version=None):
         n = int(job["frames"])
         jk = json.dumps(job, sort_keys=True)
         if jk not in seqs:
-            t0 = time.monotonic()
-            d = cached(wd, cache_key(job, version), n) if version else None
-            how = "from the cache"
-            if d is None and blender_down is None:
-                try:
-                    d = render_blender(exe, version, job, wd, st, stop=stop, run=run)
-                    how = "rendered in Blender"
-                except Fallback as x:
-                    blender_down = str(x)
-                    log.append(f"kill fx: {x}: the 2D version instead")
+            d, how = found.get(jk), "from the cache"
+            if d is None and jk in made:
+                d, how = made[jk], "rendered in Blender"
             if d is None:
-                d = cached(wd, cache_key(job, "2d"), n)
+                d = cached(wd, cache_key(job, "2d"), n, root)
                 how = "2D from the cache"
                 if d is None:
                     try:
-                        d = draw_2d(job, wd)
+                        d = draw_2d(job, wd, root)
                         how = "drawn in 2D"
                     except Exception as x:  # noqa: BLE001 - the clip must render: the effect is skipped
                         log.append(f"kill fx: {e['fn']} not drawn ({type(x).__name__}: {x}): skipped")
@@ -437,8 +465,8 @@ def prepare(wd, pl, frame, cfg, stop=None, run=None, version=None):
             op, sw = fit_opacity(fr, q, frame, float(p["opacity"]), float(p["maxSwing"]))
             seqs[jk] = (d, op)
             note = "" if op >= float(p["opacity"]) - 1e-9 else f", opacity lowered to {op:g} for the flash limit"
-            log.append(f"kill fx: {e['fn']} variant {variant} {how} ({n} frames at {size} px, "
-                       f"{time.monotonic() - t0:.1f} s; window swing {sw:.3f}{note})")
+            log.append(f"kill fx: {e['fn']} variant {variant} {how} ({n} frames at {size} px; "
+                       f"window swing {sw:.3f}{note})")
         if seqs[jk] is None:
             continue
         d, op = seqs[jk]
@@ -450,7 +478,13 @@ def prepare(wd, pl, frame, cfg, stop=None, run=None, version=None):
             continue
         x, y = place(e, p, frame, size)
         keys.add(os.path.basename(d))
-        sprites.append({"fn": e["fn"], "pattern": f"{CACHE_DIR}/{os.path.basename(d)}/{PATTERN}", "from": f0,
-                        "x": x, "y": y, "opacity": round(op, 3), "frames": n})
-    trim_cache(wd, max(st["cacheKeep"], len(keys)), protect=keys)
+        # D534: the shared cache is outside the job folder (the render's working folder): an absolute pattern
+        pat = (os.path.join(root, os.path.basename(d), PATTERN) if st.get("killfxRoot")
+               else f"{CACHE_DIR}/{os.path.basename(d)}/{PATTERN}")
+        sprites.append({"fn": e["fn"], "pattern": pat, "from": f0, "x": x, "y": y, "opacity": round(op, 3),
+                        "frames": n})
+    if st.get("killfxRoot"):
+        trim_cache(wd, None, protect=keys, root=root, max_bytes=int(st["cacheMaxMB"] * 1024 * 1024))
+    else:
+        trim_cache(wd, max(st["cacheKeep"], len(keys)), protect=keys)
     return sprites, log

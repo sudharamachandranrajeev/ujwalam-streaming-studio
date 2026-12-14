@@ -58,13 +58,24 @@ def fake_run(writes=True, rc=0, frames_from_job=True, calls=None):
         if calls is not None:
             calls.append(argv)
         with open(argv[-1], encoding="utf-8") as fh:
-            job = json.load(fh)
-        if writes:
-            img = square_rgba(job["width"], job["height"])
-            for i in range(1, int(job["frames"]) + 1):
-                cv2.imwrite(os.path.join(job["out"], f"f_{i:04d}.png"), img)
+            doc = json.load(fh)
+        for job in doc["jobs"] if "jobs" in doc else [doc]:  # D534: one job or a shared run of many
+            if writes:
+                img = square_rgba(job["width"], job["height"])
+                for i in range(1, int(job["frames"]) + 1):
+                    cv2.imwrite(os.path.join(job["out"], f"f_{i:04d}.png"), img)
+                with open(os.path.join(job["out"], "rendered.json"), "w", encoding="utf-8") as fh:
+                    fh.write("{}")
         return subprocess.CompletedProcess(argv, rc, "", "boom" if rc else "")
     return run
+
+
+def _one(job, tmp):
+    """A job file holding one job (for a stand-in run that finishes only that job of a shared run)."""
+    f = os.path.join(tmp, "one-job.json")
+    with open(f, "w", encoding="utf-8") as fh:
+        json.dump(job, fh)
+    return f
 
 
 def alpha_centroid(path):
@@ -223,6 +234,101 @@ class FallbackAndCacheTests(unittest.TestCase):
         gone = self.t3d.trim_cache(self.tmp, 2, protect={"k0"})
         self.assertEqual(sorted(os.listdir(root)), ["k0", "k3", "k4"])
         self.assertEqual(sorted(gone), ["k1", "k2"])
+
+    def test_cache_key_counts_font_and_script_content(self):
+        """D534 (one cache for every run): a changed font file or Blender script never reuses an old render."""
+        font = os.path.join(self.tmp, "f.ttf")
+        script = os.path.join(self.tmp, "s.py")
+        for f, b in ((font, b"font one"), (script, b"script one")):
+            with open(f, "wb") as fh:
+                fh.write(b)
+        j = self.t3d.job_for("ABC", "title", font, self.p, {"width": W, "height": H}, 6)
+        k = self.t3d.cache_key(j, "v", script)
+        with open(font, "wb") as fh:
+            fh.write(b"font two")  # same size, other bytes
+        os.utime(font, (2000, 2000))
+        k2 = self.t3d.cache_key(j, "v", script)
+        with open(script, "wb") as fh:
+            fh.write(b"script two")
+        os.utime(script, (2000, 2000))
+        self.assertEqual(len({k, k2, self.t3d.cache_key(j, "v", script)}), 3)
+
+    def test_lines_render_in_one_blender_run(self):
+        """D534: three lines (one twice) not in the cache -> one Blender process; then all from the cache."""
+        jobs = [self.t3d.job_for(t, "title", "font.ttf", self.p, {"width": W, "height": H}, 6)
+                for t in ("ABC", "DEF", "ABC", "GHI")]
+        calls = []
+        got = self.t3d.render_lines(sys.executable, "v", jobs, self.tmp, self.st, run=fake_run(calls=calls))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([c for _, c in got], [False] * 4)
+        self.assertEqual(got[0][0], got[2][0], "the same line is rendered once")
+        self.assertEqual(len({d for d, _ in got}), 3)
+        for d, _ in got:
+            self.assertTrue(os.path.isfile(os.path.join(d, self.t3d.DONE)))
+            self.assertFalse(os.path.exists(os.path.join(d, self.t3d.RENDERED)))
+        root = os.path.join(self.tmp, self.t3d.CACHE_DIR)
+        self.assertEqual(sorted(x for x in os.listdir(root) if not os.path.isdir(os.path.join(root, x))), [],
+                         "the batch job file (it holds the text) is removed")
+        again = self.t3d.render_lines(sys.executable, "v", jobs, self.tmp, self.st, run=fake_run(calls=calls))
+        self.assertEqual((len(calls), [c for _, c in again]), (1, [True] * 4))
+
+    def test_a_crash_in_the_shared_run_costs_only_the_unfinished_lines(self):
+        jobs = [self.t3d.job_for(t, "title", "font.ttf", self.p, {"width": W, "height": H}, 6) for t in ("A", "B")]
+        calls = []
+
+        def crash_on_second(argv, **kw):
+            calls.append(argv)
+            with open(argv[-1], encoding="utf-8") as fh:
+                doc = json.load(fh)
+            if "jobs" not in doc:  # the retry on its own: works
+                return fake_run()(argv, **kw)
+            fake_run()(argv[:-1] + [_one(doc["jobs"][0], self.tmp)], **kw)
+            return subprocess.CompletedProcess(argv, 1, "", "crash")
+        got = self.t3d.render_lines(sys.executable, "v", jobs, self.tmp, self.st, run=crash_on_second)
+        self.assertEqual(len(calls), 2, "the shared run, then the unfinished line on its own")
+        self.assertEqual([c for _, c in got], [False, False])
+        F = self.t3d.Fallback
+
+        def slow(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+        jobs2 = [self.t3d.job_for(t, "title", "font.ttf", self.p, {"width": W, "height": H}, 6) for t in ("C", "D")]
+        got = self.t3d.render_lines(sys.executable, "v", jobs2, self.tmp, self.st, run=slow)
+        self.assertTrue(all(isinstance(g, self.t3d.TimedOut) for g in got), "a time limit is not retried")
+        got = self.t3d.render_lines(sys.executable, "v", jobs2, self.tmp, self.st, stop=lambda: True, run=slow)
+        self.assertTrue(all(isinstance(g, F) and "off air" in str(g) for g in got))
+
+    def test_shared_cache_holds_both_cuts_and_is_capped(self):
+        """D534: with a data folder the renders go to <data>/clips/cache/beatdrop-title3d; the V lines (also=) render
+        in the H run; the job folder's old cache goes; the cache is trimmed to cacheMaxMB."""
+        pl = self._plan()
+        shared = os.path.join(self.tmp, "data", "clips", "cache")
+        cfg = dict(self.cfg, **{self.t3d.SHARED_KEY: shared})
+        real = self.t3d.settings
+        patch = mock.patch.object(self.t3d, "settings", lambda c, env=None: dict(real(c, env), exe=sys.executable))
+        patch.start()
+        self.addCleanup(patch.stop)
+        wd = os.path.join(self.tmp, "wd")
+        os.makedirs(os.path.join(wd, self.t3d.CACHE_DIR, "old"))
+        vframe = {"width": H, "height": W}
+        also = self.bt.title3d_jobs(pl, vframe, cfg, self.game)
+        self.assertTrue(also)
+        calls = []
+        out = self.bt.prepare(wd, pl, {"width": W, "height": H}, cfg, self.game, run=fake_run(calls=calls),
+                              version="Blender test", also=also)
+        self.assertIn("overlay", out)
+        self.assertEqual(len(calls), 1, "H and V lines in one Blender run")
+        self.assertFalse(os.path.exists(os.path.join(wd, self.t3d.CACHE_DIR)), "the old job-folder cache is gone")
+        root = os.path.join(shared, self.t3d.CACHE_DIR)
+        n = len(os.listdir(root))
+        self.assertEqual(n, len(also) * 2)
+        self.assertTrue(any("in one Blender run" in x for x in pl["log"]), pl["log"])
+        self.bt.cleanup(wd)
+        vp = self._plan()
+        self.bt.prepare(wd, vp, vframe, cfg, self.game, run=fake_run(calls=calls), version="Blender test")
+        self.assertEqual(len(calls), 1, "the V cut found its lines in the cache")
+        self.bt.cleanup(wd)
+        gone = self.t3d.trim_cache(None, None, protect={sorted(os.listdir(root))[0]}, cache_root=root, max_bytes=1)
+        self.assertEqual(len(gone), n - 1, "over the cap: all but the protected one go")
 
     def test_prepare_without_blender_draws_the_ass_title(self):
         pl = self._plan()

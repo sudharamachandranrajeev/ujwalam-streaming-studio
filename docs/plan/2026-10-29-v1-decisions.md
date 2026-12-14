@@ -5696,3 +5696,50 @@ User decisions in chat, 2026-12-08.
   run has finished; the program names in `fullscreen-apps.json` are the usual ones, not seen running here; the 15 %
   line has not been measured against a real game or a playing video player (only the studio window, 2.5 %, and the
   desktop compositor, 0.4 %).
+
+## D534 BeatDrop speed plan: cached brightness checks on the graphics card, one Blender run and a shared 3D cache, RIFE slow motion and the beat model as options (user 2026-12-14)
+
+- **Asked:** make BeatDrop montages faster without losing quality, creativity or the flash-safety guarantee (research:
+  `docs/plan/2026-12-14-beatdrop-speed-research.md`). User answers 2026-12-14: the plan approved; RIFE "Yes, test off
+  air"; Beat This! "Yes, as an option". Evidence: `docs/evidence/2026-12-14-beatdrop-speed.md`.
+- **A. Brightness checks:** the probes and the footage flash scans decode with CUDA first (`-hwaccel cuda`, the D-GPU
+  precedent: bit-identical values) and fall back to the CPU; the H and V scans run side by side; scanned spans and
+  probes are kept in the job folder (`beatdrop-scan-cache`), so the flash replan and the guard's swaps never decode a
+  span twice. The checker windows and values are unchanged (the CPU argv is the old one; old against new compared
+  exactly on a synthetic clip, CUDA against CPU too).
+- **B. 3D titles and kill effects:** one cache for every run at `<data>/clips/cache/` (`sharedCacheDir`, set by
+  `beatdrop.make`), keyed by a content hash (job, font bytes, Blender script, module), shared by H and V, size-capped
+  (`cacheMaxMB`: titles 1024, kill effects 256; oldest first; the storage cleaner's "Caches" sweep already covers the
+  folder). All missing title lines of a run, the V cut's included, render in one Blender process; all missing kill
+  effects in another. A crash costs only the unfinished items (retried alone); a timeout or stop is not retried.
+  Blender reports its drawing card (`ujwalam-gpu:` line): it already used the NVIDIA card (Vulkan), so nothing is forced
+  and no Windows graphics setting is changed (that would be a settings change on the ask-list).
+- **C. RIFE:** rife-ncnn-vulkan release 20221029 (MIT; URL, size, SHA-256 in `data/downloads/rife-slowmo.json`,
+  Settings > Downloads item `rife-slowmo`, unpacked to `<data root>/models/rife-ncnn-vulkan/`; a checkout may use
+  `.vendor/`, gitignored) as a second smooth slow-motion backend in `clip_slowmo` (`rife_span`, behind
+  `interpolate_span`), chosen at run time by `with_rife` only when Settings > Clips "Slow motion on graphics
+  card" (`beatdrop-rife-slowmo`, off by default) is on and the program and model (`smooth.rife.model`, rife-v4.6) are
+  there. Same contract as minterpolate: the same frame times (RIFE's `-n` mapping, output frame j at input position
+  j x N / n, was measured), the same shutter blend and frame count, the source's own colour matrix both ways with
+  exact scaler rounding (a fixed BT.709 matrix shifted the colour by up to 1.7 of 255 levels). Off-air bench: 17.6 s
+  against 106.7 s per 1080p span, made frames as good (32.4 against 32.1 dB), the flash check passes for both. Never on
+  air (stop checked before each step, run_tool stops a running one). A failing RIFE step makes that span with
+  minterpolate. Finding: one interpolation for H and V is not possible (H and V come from different recordings with
+  different framing); instead a span cache in the job folder lets the flash replan of the same job reuse its spans; it
+  is cleared at the job's end.
+- **D. Beat This!:** the community ONNX export (Hugging Face musetric/beat-this-onnx, pinned revision, MIT; sizes and
+  SHA-256 in `data/downloads/beat-this.json`, item `beat-this-model`, `<data root>/models/beat-this/`; a checkout may
+  use `data/models/beat-this/`, gitignored) run by onnxruntime (DirectML, else CPU) in `services/clip/beat_this.py`,
+  no PyTorch. Optional (`beatdrop-beat-this`, Settings > Clips "Beats from the beat model", off by default).
+  `song_map` uses its beats and downbeats only when they pass today's tempo checks (`model_beats_problem`: enough beats,
+  the library's tempo range, steady gaps, beatsPerBar beats a bar) and the grid's own off-beat (kick) check; otherwise
+  today's grid, with the reason in `beatSource` (new optional field in the song-map schema). The model failing never
+  stops the song map; the guard's stop is never caught. It is a quality option, not a speed gain (it adds 5 to 20 s per
+  song on DirectML). On five free-pack songs its downbeats sat on the kick far more than the grid's; on three songs its
+  beats were not steady, so the grid stays there.
+- **Tests:** the 15 RenderedMontageTests failures were the test children sharing the system temp folder's heavy-job
+  lock with the studio's own running BeatDrop job; the tests now give their children a private TEMP.
+- **Not durable:** copies of the downloads inside a worktree (`.vendor/`, `data/models/`) go with the worktree; the
+  installed app gets them from Settings > Downloads.
+- **Open (UNVERIFIED):** a real BeatDrop run with the new code; RIFE and the beat model on real game footage and the
+  user's own music; RIFE on a PC without Vulkan.

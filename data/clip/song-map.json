@@ -12,5 +12,7 @@
   "sections": { "lowPercentile": 20, "highPercentile": 90, "minBars": 2, "buildRiseDbPerBar": 0.5, "buildMinBars": 2, "buildMaxBars": 8 },
   "transients": { "percentile": 80, "max": 400 },
   "maxAnalyseSec": 420,
+  "$beatModelComment": "D534: the checks the beat model's beats must pass to replace the grid (song_map.model_beats_problem), besides the music library's tempo range and fit.tolerance: at least minBeats beats, and at least minSteadyShare of the gaps between beats within fit.tolerance of the median gap (the plan treats the song as one steady grid). Agent's proposal 2026-12-14.",
+  "beatModel": { "minBeats": 16, "minSteadyShare": 0.8 },
   "guard": { "checkEveryFrames": 200, "maxWallSec": 120, "maxMemMb": 1500, "maxFrames": 60000 }
 }
