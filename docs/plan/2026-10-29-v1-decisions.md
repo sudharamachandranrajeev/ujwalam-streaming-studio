@@ -5696,3 +5696,40 @@ User decisions in chat, 2026-12-08.
   run has finished; the program names in `fullscreen-apps.json` are the usual ones, not seen running here; the 15 %
   line has not been measured against a real game or a playing video player (only the studio window, 2.5 %, and the
   desktop compositor, 0.4 %).
+
+## D535 Chat layer: live chat on stream as a layer with 8 animated styles (user 2026-12-14)
+
+- **Asked:** "chat layer needs to be in stream. with customisation", with styles inspired by other streaming tools'
+  chat overlays, picked as a theme; on a studio screenshot the user marked the place and wrote "need it as a layer".
+  Research and the styles: `docs/plan/2026-12-14-chat-layer-themes.md`.
+- **Built:** the page `services/overlay-server/pages/ujwalam-chat-list/` (plain script, safe DOM: textContent only,
+  names capped at 24 and messages at 180 characters, control and direction marks stripped, no links, no images);
+  the function `chat-list-rail` 1.0.0 and 8 presets `chat-list*` (classic-rail is the default and the legacy look);
+  Settings > Chat layer (LIVE group): style cards with a small moving H and V preview of placeholder messages, the
+  options, scene ticks and "Add the chat layer to the ticked scenes"; the server `ui/api/chat-layer`
+  (`services/studio-ui/chat-layer-routes.mjs`, model `services/looks/chat-layer.mjs`, data
+  `data/look-settings/chat-layer.json`). Values save in settings.json `looks.chat-layer.chat-list.params` and reach the
+  page through `/_ujwalam/looks.json?page=chat` within 4 s, also while live.
+- **Flag:** `chat-layer` is ON by default: the user asked for the feature (2026-12-14), an exception to "new
+  features ship off". It switches live; when off the list hides (`/_ujwalam/flags.json` now serves it).
+- **Feed:** the page needs the message text, so `ujwalam-chat-list` was added to the display scope list
+  (`data/overlays/feed-scopes.json`) on the user's request of 2026-12-14 (D522 had held off widening it without a yes).
+  The legacy `chat-list` folder is not ported: existing layers keep the old page.
+- **Layers:** `projectLayerOps.ensureLayers` takes an optional scene id (default: the active scene) so one click adds
+  "Chat H" and "Chat V" to each ticked scene; `ensurePageLayers` takes a per-canvas place (fractions of the canvas).
+  Refused while live, never duplicated. Main, Cinematic and Neon are ticked when the project has them.
+- **Default place** (fractions, from the user's marks; the user moves and resizes the layer): H x 0.01 y 0.52 w 0.23
+  h 0.42 (lower-left column above the ticker, clear of the aiming middle); V x 0.056 y 0.735 w 0.56 h 0.19
+  (bottom-left above the ticker). Conflicts found: H overlaps the CODM left-fire HUD zone and the default preset's
+  facecam; V's lower part is below the Shorts safe bottom (y 0.792) and overlaps the default preset's support card.
+  Kept because the user put it there.
+- **Guards:** budget cost 0 (a lasting layer, not an effect); neon flicker at most one flicker (2 dips) a second; all
+  entrances under 600 ms, exits under 400 ms (test).
+- **Preview:** the in-dialog preview is drawn in QML from each style's data hints (an approximation); "Play it in the
+  browser (wide)/(tall)" asks `ui/api/chat-layer/preview` for the real page with `demo=1` and opens it through the
+  bridge's `openOverlayPreview` when the studio has it (D527, not in this branch's base), else shows the address with
+  a Copy button.
+- **Not built:** first-time chatter highlight and removing deleted messages (the event feed has neither).
+- **Open (UNVERIFIED):** the QML page was not run (studio shell not built here); the browser button was not tried;
+  the default places against the user's real scenes; the look on a real stream; the HUD zones themselves are
+  unverified data.

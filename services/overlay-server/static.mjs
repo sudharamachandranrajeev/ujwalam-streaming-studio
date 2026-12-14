@@ -81,7 +81,7 @@ export const LOOKS_PATH = '/_ujwalam/looks.json';
 export const OVERLAY_THEMES_CSS_PATH = '/_ujwalam/overlay-themes.css';
 /** TP4: the overlay theme the pages show now ({ theme: id | null, source, at, rev }; opts.themeJson). */
 export const THEME_PATH = '/_ujwalam/theme.json';
-export const LOOK_PAGE_NAMES = Object.freeze(['storm', 'charge', 'alerts']);
+export const LOOK_PAGE_NAMES = Object.freeze(['storm', 'charge', 'alerts', 'chat']);
 /** L3b: legacy page folder -> its repo port (old addresses are redirected, D517). */
 export const PORTED_PAGES = Object.freeze({ 'chat-storm': 'ujwalam-chat-storm', 'chat-charge': 'ujwalam-chat-charge', 'alert-box': 'ujwalam-alert-box' });
 export { KILL_SOUNDS_MANIFEST_PATH, KILL_SOUNDS_PATH, MASCOTS_JSON_PATH, MASCOT_MEDIA_PATH };
@@ -256,7 +256,8 @@ export function createStaticServer(opts) {
       return res.end(req.method === 'HEAD' ? undefined : body);
     }
     // D517 L3b: the user's looks for the storm, charge and alert ports (Settings > Chat effect looks, Overlay and alert
-    // looks). Only ?page=storm|charge|alerts, nothing else in the query; the answer is the routes' checked values.
+    // looks) and the chat layer (D535, Settings > Chat layer). Only ?page=storm|charge|alerts|chat, nothing else in the
+    // query; the answer is the routes' checked values.
     if (decoded === LOOKS_PATH) {
       if (typeof opts.looksJson !== 'function') return send(res, 404);
       const lq = new URLSearchParams(String(req.url).split('?')[1]?.split('#', 1)[0] ?? '');

@@ -1,0 +1,34 @@
+{
+  "id": "chat-list-terminal-type",
+  "version": "1.0.0",
+  "function": "chat-list-rail",
+  "functionVersion": "^1.0.0",
+  "name": "Chat List: terminal typewriter",
+  "params": {
+    "style": "terminal-type"
+  },
+  "themeOverrides": {},
+  "family": "chat-display",
+  "tags": {
+    "motion": "stepped",
+    "intensity": "low",
+    "mood": "tactical",
+    "colourUse": "tokens",
+    "flashes": "none"
+  },
+  "canvases": [
+    "H",
+    "V"
+  ],
+  "status": "in-progress",
+  "parity": "none",
+  "similar": [
+    "chat-list",
+    "chat-list-neon-flicker",
+    "chat-list-glass-drift",
+    "chat-list-comic-pop",
+    "chat-list-tactical-hud",
+    "chat-list-card-stack",
+    "chat-list-holo-scan"
+  ]
+}

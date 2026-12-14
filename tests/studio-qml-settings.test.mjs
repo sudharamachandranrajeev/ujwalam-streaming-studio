@@ -95,7 +95,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['settings-open', 'settings-section:Advanced']);
     assert.deepEqual(done(p), [['settings-open', true], ['settings-section:Advanced', true]]);
     assert.deepEqual(s.settings.navGroups, ['GENERAL', 'LIVE', 'STUDIO', 'CLIPS', 'LOOKS'], 'headings are not pages');
-    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Show', 'Scenes', 'Camera', 'Game effects', 'Mission', 'Transitions', 'Connections', 'Chat & bots', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads',
+    assert.deepEqual(s.settings.sections, ['Appearance', 'Help & tips', 'Stream', 'Show', 'Scenes', 'Camera', 'Game effects', 'Mission', 'Transitions', 'Connections', 'Chat & bots', 'Chat layer', 'Editing', 'Preview', 'Clips', 'Posting & growth', 'Folders', 'Storage', 'Downloads',
       'Transition looks', 'Game effect looks', 'Camera pop looks', 'Chat effect looks', 'Overlay and alert looks', 'Mission and mascot looks', 'Scene looks', 'Reel looks', 'Music', 'Imported elements', // D517 Looks
       'Advanced']); // Downloads: D404 download manager; Storage: D469; Show: D511; Scenes: MV1 (D515)
     assert.equal(s.settings.motionChoices, 3, 'Follow Windows / Always on / Off');
@@ -492,7 +492,7 @@ describe('QML studio Settings (headless probe)', { skip }, () => {
     const { p, s } = await probe(['click:settingsBtn', 'settings-search:snap', 'settings-search:zzqq', 'settings-search:'], 7000);
     assert.deepEqual(done(p).map((x) => x[1]), [true, true, true, true]);
     assert.equal(s.settings.query, '');
-    assert.equal(s.settings.shownPages.length, 29, 'an empty search shows every page (19 with Camera, Game effects, Mission, Show and Scenes, D491, D493, D495, D511, D515; 10 Looks pages, D517)');
+    assert.equal(s.settings.shownPages.length, 30, 'an empty search shows every page (20 with Camera, Game effects, Mission, Show, Scenes and Chat layer, D491, D493, D495, D511, D515, D535; 10 Looks pages, D517)');
     const q = await probe(['click:settingsBtn', 'settings-search:snap'], 6000);
     assert.deepEqual(q.s.settings.shownPages, ['Preview']);
     assert.equal(q.s.settings.page, 'Preview', 'the page follows the search');
