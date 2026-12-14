@@ -10,7 +10,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import types
 import unittest
 import wave
@@ -94,28 +93,60 @@ class HungChild(unittest.TestCase):
         self.wav = os.path.join(self.tmp, "reel.wav")
         write_wav(self.wav, 1.0)
         self.pidfile = os.path.join(self.tmp, "pids.txt")
+        self.starts = []  # the device of each child started, in order
 
     def tearDown(self):
         caps.reset_gpu_failure()
         import shutil  # noqa: PLC0415
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    # The hung child writes "<pid> <creation time>" and sleeps an hour: only the kill ends it within the test. D530: the
+    # creation time names the process, not just its pid. Under full CI load Windows reused a killed child's pid before
+    # the check (2026-12-09: "[11284] is not false"), and a check by pid alone then saw the new process as the child.
+    HANG = (
+        "import ctypes, os, sys, time\n"
+        "ct = 0\n"
+        "if os.name == 'nt':\n"
+        "    from ctypes import wintypes\n"
+        "    k = ctypes.WinDLL('kernel32')\n"
+        "    k.GetCurrentProcess.restype = wintypes.HANDLE\n"
+        "    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4\n"
+        "    ft = [wintypes.FILETIME() for _ in range(4)]\n"
+        "    if k.GetProcessTimes(k.GetCurrentProcess(), *[ctypes.byref(f) for f in ft]):\n"
+        "        ct = (ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime\n"
+        "with open(sys.argv[1], 'a', encoding='utf-8') as f:\n"
+        "    f.write(f'{os.getpid()} {ct}\\n')\n"
+        "time.sleep(3600)\n")
+
     def _hang_argv(self, req_path):
-        code = (f"import os, time; open({self.pidfile!r}, 'a').write(str(os.getpid()) + '\\n'); time.sleep(120)")
-        return [sys.executable, "-I", "-c", code]
+        with open(req_path, encoding="utf-8") as f:
+            self.starts.append(json.load(f)["opts"]["device"])
+        return [sys.executable, "-I", "-c", self.HANG, self.pidfile]
 
     @staticmethod
-    def _alive(pid):
+    def _alive(pid, created):
+        """True while the process that wrote (pid, created) still runs. Its exit is the signal: WaitForSingleObject
+        returns when it ends (TerminateJobObject ends a job's members asynchronously). The 60 s bound only ends the wait
+        for a child that was not killed (it would sleep an hour). A pid now held by a process with another creation time
+        is a reused pid: the child is gone."""
         if os.name == "nt":
             import ctypes  # noqa: PLC0415
+            from ctypes import wintypes  # noqa: PLC0415
             k = ctypes.WinDLL("kernel32")
+            k.OpenProcess.restype = wintypes.HANDLE
+            k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+            k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
             h = k.OpenProcess(0x1000 | 0x00100000, False, pid)  # QUERY_LIMITED_INFORMATION | SYNCHRONIZE
             if not h:
                 return False
             try:
-                # TerminateJobObject ends a job's members asynchronously (a grandchild, e.g. under a venv launcher, may
-                # still be exiting; full CI 2026-12-09): up to 5 s for the exit; WAIT_TIMEOUT then = still running.
-                return k.WaitForSingleObject(h, 5000) == 0x102
+                ft = [wintypes.FILETIME() for _ in range(4)]
+                if created and k.GetProcessTimes(h, *[ctypes.byref(f) for f in ft]) \
+                        and ((ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime) != created:
+                    return False
+                return k.WaitForSingleObject(h, 60000) == 0x102  # WAIT_TIMEOUT: still running
             finally:
                 k.CloseHandle(h)
         try:
@@ -128,20 +159,22 @@ class HungChild(unittest.TestCase):
         iso = {"setupSec": 1.5, "perAudioSec": 0.5}  # 1.5 + 0.5 x 1 s of audio = 2 s
         self.assertAlmostEqual(caps.child_limit(iso, self.wav), 2.0, places=2)
         buf = io.StringIO()
-        t0 = time.monotonic()
         with patch.object(caps, "_child_argv", self._hang_argv), patch("importlib.util.find_spec", return_value=True), \
                 redirect_stderr(buf):
             segs, info = caps.transcribe("faster-whisper", self.wav, dict(GPU, isolate=iso))  # L01: GPU, then CPU
             segs2, info2 = caps.transcribe("faster-whisper", self.wav, dict(GPU, isolate=iso))  # L02: CPU only
-        took = time.monotonic() - t0
+        # Each child sleeps an hour: the reason (stopped after its 2 s limit) proves the limit ended it (D530: the reason,
+        # not the duration).
         self.assertEqual((segs, info["status"]), ([], "unavailable"))
         self.assertIn("stopped after 2 s", info["reason"])
         self.assertEqual((segs2, info2["status"]), ([], "unavailable"))
-        self.assertLess(took, 30, "three children of 2 s each, not 120 s sleeps")
         with open(self.pidfile, encoding="utf-8") as f:
-            pids = [int(x) for x in f.read().split()]
-        self.assertEqual(len(pids), 3, "GPU once, CPU for L01 and L02; the GPU is not tried again")
-        self.assertFalse([p for p in pids if self._alive(p)], "every hung child was killed")
+            pids = [tuple(int(v) for v in x.split()) for x in f.read().splitlines() if x.strip()]
+        # Counted where each child starts, not by the pid lines: a child's start-up can outlast its 2 s limit under load
+        # and be killed before it writes its line (D530).
+        self.assertEqual(self.starts, ["cuda", "cpu", "cpu"], "GPU once, CPU for L01 and L02; the GPU is not tried again")
+        self.assertLessEqual(len(pids), 3)
+        self.assertFalse([p for p in pids if self._alive(*p)], "every hung child was killed")
         log = buf.getvalue()
         self.assertIn("on the GPU failed (CaptionTimeout: speech to text did not finish in 2 s)", log)
         self.assertEqual(log.count("this clip has no captions, the job goes on"), 2)

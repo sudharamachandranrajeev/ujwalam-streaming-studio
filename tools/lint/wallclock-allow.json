@@ -58,7 +58,6 @@
   "tests/posting-grid-tiers.test.mjs": 2,
   "tests/posting-schedule.test.mjs": 1,
   "tests/py/test_beatdrop.py": 5,
-  "tests/py/test_caption_gpu_hang.py": 1,
   "tests/py/test_clip_contain.py": 1,
   "tests/py/test_clip_frame_reader.py": 2,
   "tests/py/test_elements_import.py": 1,
