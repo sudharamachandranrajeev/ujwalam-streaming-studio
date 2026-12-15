@@ -1050,6 +1050,8 @@ export function createPostChain(opts) {
           // Third Codex review (D409): every YouTube request has a deadline, and the hold's cap aborts them all.
           signal: hold.signal, ...(opts.requestMs ? { requestMs: opts.requestMs } : {}), ...(opts.chunkRequestMs ? { chunkRequestMs: opts.chunkRequestMs } : {}),
           minLeadMs: minLeadMs(cfg), marginMs: marginMs(cfg), chunkDeadlineMs: chunkDeadlineMs(cfg), fallbackBps: fallbackBps(cfg), nowMs,
+          // D530: the chunk deadline's timer ({ set, clear }); a test fires it by order. Default: the real timers.
+          ...(opts.deadlineTimer ? { deadlineTimer: opts.deadlineTimer } : {}),
           // Runs before every chunk, ahead of youtube.mjs's own slot check (post-schedule): Stop all, the live pause, progress.
           beforeChunk: async (pr) => {
             if (halted) { taskEnd = { state: 'failed', note: 'Stopped by you; it is tried again at the next start' }; throw new UploadError('stopped-by-user', 'stopped'); }

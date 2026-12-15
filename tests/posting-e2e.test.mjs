@@ -40,7 +40,8 @@ async function fakeGoogle() {
   // `channelError` = HTTP answer for channels.list ('scope' -> 403 insufficientPermissions, 500 -> server error);
   // `hideOwnUploads` leaves our own uploads out of the channel list (to prove the queue's own slots count by themselves).
   const opt = { initFailures: 0, chunkFailOnce: false, dropFinalAnswer: false, queryAfterComplete: 'resource' /* | 'gone' | 'error' */, stallFinal: null /* | 'hold' | 'finalize' */,
-    channel: [], channelError: null, hideOwnUploads: false, initQuota: 0 /* PT2: 403 quotaExceeded answers */, onVideo: null /* PT2: called when a video completes */ };
+    channel: [], channelError: null, hideOwnUploads: false, initQuota: 0 /* PT2: 403 quotaExceeded answers */, onVideo: null /* PT2: called when a video completes */,
+    onStall: null /* D530: called when a final chunk is held (stallFinal) */ };
   const sessions = new Map(); const videos = []; const log = [];
   let chunkFailed = false;
   const srv = createServer((req, res) => {
@@ -76,6 +77,7 @@ async function fakeGoogle() {
         if (opt.stallFinal && s.got.length + body.length >= s.total) {
           // The final chunk never gets an answer: 'hold' = Google never finalizes it; 'finalize' = it did, the answer is lost.
           log.push('stall');
+          if (opt.onStall) opt.onStall();
           if (opt.stallFinal === 'finalize') {
             s.got = Buffer.concat([s.got, body]);
             s.video = { id: `vid${videos.length + 1}`, status: { uploadStatus: 'uploaded', privacyStatus: s.meta.status.privacyStatus, ...(s.meta.status.publishAt ? { publishAt: s.meta.status.publishAt } : {}) }, snippet: s.meta.snippet };
@@ -593,22 +595,32 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
   });
 
   // Chunk deadline (Codex round 2): margin 1 min and a deadline of 59.5 s, so with the clock at slot - 60 s every chunk
-  // request has 500 ms (real time) before it is aborted.
+  // request has 500 ms before it is aborted.
   const SLOT = T0 + HOUR + MIN; // floor with marginMinutes 1
   const nearSlot = (e, g, after) => async (u, o) => {
     const r = await g.fetchImpl(u, o);
     if (e.clock.t === T0 && after()) e.clock.t = SLOT - MIN; // the upload got slow: 60 s left before the slot
     return r;
   };
+  // D530: the deadline's timer is injected (deadlineTimer { set, clear }): a test sees the delay it is armed with and fires
+  // it by order (once the final chunk is pending). It fires only when called. A real 500 ms timer and a real-time bound
+  // on the whole pass (< 5 s) failed under full CI load (2026-12-15, the stalled-final-chunk test at 19.8 s).
+  const fakeDeadline = () => {
+    const d = { armed: [], cleared: 0, fire: null };
+    d.timer = { set: (fn, ms) => { d.armed.push(ms); d.fire = fn; return { fake: true }; }, clear: (h) => { if (h?.fake) d.cleared += 1; } };
+    return d;
+  };
 
   test('a final chunk that stalls is aborted before the slot; the unfinished session is dropped and the clip gets a new slot', async () => {
     const g = await fakeGoogle(); const e = setup([ROWS[0]]); g.opt.hideOwnUploads = true; g.opt.stallFinal = 'hold';
-    const c = schedChain(e, g, { fetchImpl: nearSlot(e, g, () => g.count('chunk') === 1), scheduleFile: schedFile(e, { marginMinutes: 1, chunkDeadlineSeconds: 59.5 }) });
-    const t = performance.now();
+    const d = fakeDeadline();
+    g.opt.onStall = () => d.fire(); // the final chunk reached Google and gets no answer: its deadline comes
+    const c = schedChain(e, g, { fetchImpl: nearSlot(e, g, () => g.count('chunk') === 1), deadlineTimer: d.timer,
+      scheduleFile: schedFile(e, { marginMinutes: 1, chunkDeadlineSeconds: 59.5 }) });
     await c.afterRun(e.runDir, IDLE);
-    const took = performance.now() - t;
     assert.equal(g.count('stall'), 1, 'the final chunk was sent and got no answer'); assert.equal(g.videos.length, 0);
-    assert.ok(took >= 400 && took < 5000, `aborted at the deadline (${Math.round(took)} ms), not left hanging`);
+    assert.equal(d.armed.at(-1), 500, 'the final chunk is aborted at the deadline (500 ms after it started), not left hanging');
+    assert.equal(d.cleared, d.armed.length, 'every chunk deadline timer is cleared when its request ends');
     assert.equal(g.count('query'), 1, 'asked Google once whether it finished anyway');
     const it = e.queue().items()[0];
     assert.equal(it.state, 'queued'); assert.equal(it.reason, 'slot-passed'); assert.equal(it.attempts ?? 0, 0);
@@ -633,11 +645,15 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
 
   test('a fast final chunk under the same deadline is unaffected', async () => {
     const g = await fakeGoogle(); const e = setup([ROWS[0]]); g.opt.hideOwnUploads = true;
-    const c = schedChain(e, g, { fetchImpl: nearSlot(e, g, () => g.count('chunk') === 1), scheduleFile: schedFile(e, { marginMinutes: 1, chunkDeadlineSeconds: 59.5 }) });
+    const d = fakeDeadline();
+    const c = schedChain(e, g, { fetchImpl: nearSlot(e, g, () => g.count('chunk') === 1), deadlineTimer: d.timer,
+      scheduleFile: schedFile(e, { marginMinutes: 1, chunkDeadlineSeconds: 59.5 }) });
     await c.afterRun(e.runDir, IDLE);
     const it = e.queue().items()[0];
     assert.equal(it.state, 'done'); assert.equal(it.reason, null); assert.deepEqual(sent(g), [iso(SLOT)]);
     assert.equal(g.count('query'), 0); assert.equal(g.count('init'), 1);
+    assert.equal(d.armed.at(-1), 500, 'the final chunk ran under the 500 ms deadline');
+    assert.equal(d.cleared, d.armed.length, 'its answer came first: the deadline was cleared, never fired');
   });
 
   test('a slot 30 days ahead (beyond the setTimeout limit of about 24.8 days) uploads normally with no abort', async () => {
@@ -661,9 +677,11 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     assert.equal(e.queue().items()[0].reason, 'slot-passed');
     // with a fast enough fallback it fits and goes up
     const g2 = await fakeGoogle(); const e2 = setup([ROWS[0]]); g2.opt.hideOwnUploads = true;
-    await schedChain(e2, g2, { chunkSize: 1 << 20, fetchImpl: nearSlot(e2, g2, () => g2.count('init') === 1),
+    const d2 = fakeDeadline(); // D530: the 500 ms deadline fires only when called, so a slow loaded request is not cut
+    await schedChain(e2, g2, { chunkSize: 1 << 20, fetchImpl: nearSlot(e2, g2, () => g2.count('init') === 1), deadlineTimer: d2.timer,
       scheduleFile: schedFile(e2, { marginMinutes: 1, chunkDeadlineSeconds: 59.5, fallbackKbps: 1000 }) }).afterRun(e2.runDir, IDLE);
     assert.deepEqual(sent(g2), [iso(SLOT)]);
+    assert.deepEqual(d2.armed, [500], 'the one chunk ran under the 500 ms deadline');
   });
   // D314 (user 2026-11-09) with D375 gap filling: a retry less than 1 h from its time gets the earliest free time from
   // now + lead + margin, at least 6 h from every other time; the other queued clips keep their times.
