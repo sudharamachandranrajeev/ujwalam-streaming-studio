@@ -18,6 +18,16 @@ test('npm test refuses while the installed app runs (2026-11-24: it made the ope
   assert.equal(appGuard(() => [{ pid: 7, name: 'ujwalam-host.exe' }], { UJWALAM_TESTS_BESIDE_APP: '1' }), null);
 });
 
+test('--host refuses with its own reason: the host suite is libobs on the GPU, not test studio windows', () => {
+  const busy = () => [{ pid: 7, name: 'ujwalam-studio.exe' }];
+  const msg = appGuard(busy, {}, { host: true });
+  assert.match(msg, /^run-tests --host: refused: your installed Ujwalam is running \(ujwalam-studio\.exe pid 7\)/);
+  assert.match(msg, /NVENC on the GPU/);
+  assert.doesNotMatch(msg, /studio windows|many files/);
+  assert.match(appGuard(() => null, {}, { host: true }), /^run-tests --host: refused: could not check/);
+  assert.equal(appGuard(() => [], {}, { host: true }), null);
+});
+
 test('every test file is in exactly one class; known heavy and light files classify right (D530)', () => {
   const files = testFiles();
   const { heavy, light } = splitFiles(files);

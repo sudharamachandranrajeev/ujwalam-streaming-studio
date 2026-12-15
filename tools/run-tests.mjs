@@ -111,14 +111,19 @@ function run(args) {
 
 /** Message when the user's installed Ujwalam runs (2026-11-24: a full `npm test` beside the open studio, 4 test studio
  *  windows plus the other files, made the user's app "extremely unresponsive"); else null. A failed check counts as
- *  running. UJWALAM_TESTS_BESIDE_APP=1 is the user's override. */
-export function appGuard(find = installedUjwalamProcesses, env = process.env) {
+ *  running. UJWALAM_TESTS_BESIDE_APP=1 is the user's override.
+ *  host (`--host`): the libobs host suite runs NVENC on the GPU, the risk of the CI's GPU steps (2026-11-12 GPU reset),
+ *  so it says that instead of the test-studio-windows text. */
+export function appGuard(find = installedUjwalamProcesses, env = process.env, { host = false } = {}) {
   if (env.UJWALAM_TESTS_BESIDE_APP === '1') return null;
+  const who = host ? 'run-tests --host' : 'run-tests';
   const busy = find();
-  if (busy === null) return 'run-tests: refused: could not check whether your installed Ujwalam is running. Set UJWALAM_TESTS_BESIDE_APP=1 to run anyway.';
+  if (busy === null) return `${who}: refused: could not check whether your installed Ujwalam is running. Set UJWALAM_TESTS_BESIDE_APP=1 to run anyway.`;
   if (!busy.length) return null;
-  return `run-tests: refused: your installed Ujwalam is running (${busy.map((b) => `${b.name} pid ${b.pid}`).join(', ')}). `
-    + 'The full test run starts test studio windows and many files at once and slows the app. Close Ujwalam first, or run single files with node --test.';
+  return `${who}: refused: your installed Ujwalam is running (${busy.map((b) => `${b.name} pid ${b.pid}`).join(', ')}). `
+    + (host
+      ? 'The host suite (libobs) encodes with NVENC on the GPU; next to the app that can reset the GPU driver. Close Ujwalam first.'
+      : 'The full test run starts test studio windows and many files at once and slows the app. Close Ujwalam first, or run single files with node --test.');
 }
 
 /** `--host`: the libobs host suite (app/host/tests), the files npm's old glob named. */
@@ -130,7 +135,7 @@ async function main() {
   const argv = process.argv.slice(2);
   const host = argv.includes('--host');
   const extra = argv.filter((a) => a !== '--host');
-  const refused = appGuard();
+  const refused = appGuard(undefined, undefined, { host });
   if (refused) { process.stdout.write(`${refused}\n`); process.exitCode = 3; return; }
   const base = ['--test', '--test-timeout=300000', ...extra];
   if (host) {
