@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// tools/run-tests.mjs (D383): `npm test` runs every file once, the studio-starting files in their own capped group,
+// tools/run-tests.mjs (D383, D539): `npm test` runs every file once, in a light and a heavy lane with fixed budgets,
 // and the end of its output names the failing tests.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { appGuard, busyCoresNow, otherAtOnce, splitFiles, summaryOf, testFiles } from '../tools/run-tests.mjs';
+import { fileURLToPath } from 'node:url';
+import { HEAVY_AT_ONCE, HOST_AT_ONCE, LIGHT_AT_ONCE, SLOWEST_SHOWN, appGuard, classOf, heavyHelpers, hostFiles, laneTimes, slowestLines, splitFiles, summaryOf, testFiles } from '../tools/run-tests.mjs';
+import { fileLine } from '../tools/test-times-reporter.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('npm test refuses while the installed app runs (2026-11-24: it made the open studio unresponsive)', () => {
   assert.equal(appGuard(() => [], {}), null);
@@ -15,58 +19,122 @@ test('npm test refuses while the installed app runs (2026-11-24: it made the ope
   assert.equal(appGuard(() => [{ pid: 7, name: 'ujwalam-host.exe' }], { UJWALAM_TESTS_BESIDE_APP: '1' }), null);
 });
 
-test('every test file is in exactly one group; the studio files are the ones that start the studio exe', () => {
-  const files = testFiles();
-  const { studio, other } = splitFiles(files);
-  assert.equal(studio.length + other.length, files.length);
-  assert.equal(new Set([...studio, ...other]).size, files.length);
-  assert.ok(files.includes('tests/run-tests.test.mjs'));
-  assert.ok(other.includes('tests/run-tests.test.mjs'));
-  for (const f of ['tests/studio-qml-themes.test.mjs', 'tests/studio-qml-shell.test.mjs', 'tests/studio-qml-tray.test.mjs', 'tests/studio-qml-layout.test.mjs']) assert.ok(studio.includes(f), f);
-  assert.ok(files.some((f) => f.startsWith('tests/outputs/')), 'tests/outputs is included');
+test('--host refuses with its own reason: the host suite is libobs on the GPU, not test studio windows', () => {
+  const busy = () => [{ pid: 7, name: 'ujwalam-studio.exe' }];
+  const msg = appGuard(busy, {}, { host: true });
+  assert.match(msg, /^run-tests --host: refused: your installed Ujwalam is running \(ujwalam-studio\.exe pid 7\)/);
+  assert.match(msg, /NVENC on the GPU/);
+  assert.doesNotMatch(msg, /studio windows|many files/);
+  assert.match(appGuard(() => null, {}, { host: true }), /^run-tests --host: refused: could not check/);
+  assert.equal(appGuard(() => [], {}, { host: true }), null);
 });
 
-test('the split reads each file: a stub tree splits by the import of the studio build tool', () => {
+test('every test file is in exactly one class; known heavy and light files classify right (D539)', () => {
+  const files = testFiles();
+  const { heavy, light } = splitFiles(files);
+  assert.equal(heavy.length + light.length, files.length);
+  assert.equal(new Set([...heavy, ...light]).size, files.length);
+  assert.ok(files.some((f) => f.startsWith('tests/outputs/')), 'tests/outputs is included');
+  // heavy: starts the studio exe (directly or through the QML probe helper), spawns node or ffmpeg, runs a helper that does
+  for (const f of ['tests/studio-early-start.test.mjs', 'tests/posting-kill-snaps.test.mjs', 'tests/studio-qml-themes.test.mjs',
+    'tests/studio-qml-layout.test.mjs', 'tests/scene-builder-build.test.mjs', 'tests/montage-music.test.mjs',
+    // product calls that start a process with no fake: the soak harness, PowerShell, the feedback collector
+    'tests/soak-system.test.mjs', 'tests/install-root.test.mjs', 'tests/live-test-kit.test.mjs']) assert.ok(heavy.includes(f), `heavy: ${f}`);
+  // light: pure logic, fakes injected, in-process servers
+  for (const f of ['tests/run-tests.test.mjs', 'tests/posting-ai-cover.test.mjs', 'tests/perf-idle.test.mjs', 'tests/studio-ui-server.test.mjs',
+    'tests/live-soak.test.mjs']) assert.ok(light.includes(f), `light: ${f}`);
+  assert.deepEqual(heavyHelpers().map((h) => path.basename(h)), ['qml-probe.mjs', 'sb-fixtures.mjs']); // basenames: the full path would make this file heavy
+});
+
+test('the split reads each file: a stub tree splits by what each file (or a helper it imports) starts', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ujw-runtests-'));
+  // the marks are kept out of this file's own text: they would make it heavy
+  const tool = ['app', 'studio', 'tools', 'build.mjs'].join('/');
+  const cp = `node:${'child'}_process`;
   try {
     mkdirSync(path.join(root, 'tests', 'outputs'), { recursive: true });
-    const tool = ['app', 'studio', 'tools', 'build.mjs'].join('/'); // kept out of this file's own text: it would join the studio group
-    writeFileSync(path.join(root, 'tests', 'a.test.mjs'), `import { EXE } from '../${tool}';\n`);
-    writeFileSync(path.join(root, 'tests', 'b.test.mjs'), "import assert from 'node:assert';\n");
-    writeFileSync(path.join(root, 'tests', 'outputs', 'c.test.mjs'), '\n');
-    writeFileSync(path.join(root, 'tests', 'notes.md'), '\n');
-    // a file that starts the studio through a helper joins the studio group too
     mkdirSync(path.join(root, 'tests', 'helpers'));
-    writeFileSync(path.join(root, 'tests', 'helpers', 'probe.mjs'), `import { EXE } from '../../${tool}';\n`);
-    writeFileSync(path.join(root, 'tests', 'helpers', 'plain.mjs'), '\n');
-    writeFileSync(path.join(root, 'tests', 'd.test.mjs'), "import { p } from './helpers/probe.mjs';\n");
-    writeFileSync(path.join(root, 'tests', 'e.test.mjs'), "import { q } from './helpers/plain.mjs';\n");
+    const w = (f, t) => writeFileSync(path.join(root, 'tests', f), t);
+    w('a.test.mjs', `import { EXE } from '../${tool}';\n`);
+    w('b.test.mjs', "import assert from 'node:assert';\n");
+    w('outputs/c.test.mjs', `import { spawnSync } from '${cp}';\n`);
+    w('notes.md', `import '${cp}';\n`);
+    w('helpers/probe.mjs', `import { EXE } from '../../${tool}';\n`);
+    w('helpers/wraps-probe.mjs', "import { p } from './probe.mjs';\n");
+    w('helpers/plain.mjs', '\n');
+    w('d.test.mjs', "import { p } from './helpers/wraps-probe.mjs';\n");
+    w('e.test.mjs', "import { q } from './helpers/plain.mjs';\n");
+    w('f.test.mjs', `const exe = process.${'execPath'};\n`);
     const files = testFiles(root);
-    assert.deepEqual(files, ['tests/a.test.mjs', 'tests/b.test.mjs', 'tests/d.test.mjs', 'tests/e.test.mjs', 'tests/outputs/c.test.mjs']);
-    assert.deepEqual(splitFiles(files, root), { studio: ['tests/a.test.mjs', 'tests/d.test.mjs'], other: ['tests/b.test.mjs', 'tests/e.test.mjs', 'tests/outputs/c.test.mjs'] });
+    assert.deepEqual(files, ['tests/a.test.mjs', 'tests/b.test.mjs', 'tests/d.test.mjs', 'tests/e.test.mjs', 'tests/f.test.mjs', 'tests/outputs/c.test.mjs']);
+    assert.deepEqual(heavyHelpers(root), ['helpers/probe.mjs', 'helpers/wraps-probe.mjs'], 'a helper that imports a heavy helper is heavy');
+    assert.deepEqual(splitFiles(files, root), { heavy: ['tests/a.test.mjs', 'tests/d.test.mjs', 'tests/f.test.mjs', 'tests/outputs/c.test.mjs'], light: ['tests/b.test.mjs', 'tests/e.test.mjs'] });
   } finally { rmSync(root, { recursive: true, force: true }); }
+  // each product process starter on its own; a fake passed in is no mark
+  for (const t of [`await ${'runPower'}Shell('x')`, `${'runCollector'}Child({}, {})`, `import { openChildren } from '../tools/${'proc'}-registry.mjs'`,
+    `const py = ${'python'}In(ROOT)`]) assert.equal(classOf(t, []), 'heavy', t);
+  for (const t of ["probeMedia('x.mp4', { spawn: fake })", "createUserLooks({ python: 'python' })", "// ffmpeg is faked here"]) assert.equal(classOf(t, []), 'light', t);
 });
 
-test('both groups together stay at node\'s default total: the other files get the cores the studio group leaves', () => {
-  assert.equal(otherAtOnce(16), 7); // 15 - 6 studio - 2 spare
-  assert.equal(otherAtOnce(4), 1);
-  assert.equal(otherAtOnce(1), 1);
+test('the lane budgets are the fixed numbers of docs/procedures/test-rules.md (D539): 4 light, 2 heavy, 2 host', () => {
+  assert.deepEqual([LIGHT_AT_ONCE, HEAVY_AT_ONCE, HOST_AT_ONCE], [4, 2, 2]);
+  const rules = readFileSync(path.join(ROOT, 'docs', 'procedures', 'test-rules.md'), 'utf8');
+  assert.match(rules, /At most 4 light test files at once plus at most 2 heavy ones/);
 });
 
-test('cores other programs keep busy are left to them: 8 busy of 16 -> 1 other file at once, 2.6 busy -> 4', () => {
-  assert.equal(otherAtOnce(16, 8), 1);
-  assert.equal(otherAtOnce(16, 2.6), 4);
-  assert.equal(otherAtOnce(16, 0), 7);
-});
-
-test('busyCoresNow: a share of the cores between 0 and the core count', async () => {
-  const b = await busyCoresNow(100);
-  assert.ok(b >= 0 && b <= os.cpus().length, String(b));
-});
-
-test('the summary repeats the counts and the failing tests\' names', () => {
-  const out = ['✔ fine (1ms)', '✖ bad one (2ms)', 'ℹ tests 2', 'ℹ pass 1', 'ℹ fail 1', 'ℹ cancelled 0', '', '✖ failing tests:', '',
-    'test at tests\\x.test.mjs:3:1', '✖ bad one (2ms)', '  AssertionError: no'].join('\n');
-  assert.deepEqual(summaryOf('studio', out), ['studio: tests 2, pass 1, fail 1, cancelled 0', '  ✖ bad one (2ms)']);
+test('the summary repeats the counts, the failing tests\' names, their files and first error lines', () => {
+  const out = ['✔ fine (1ms)', '✖ bad one (2ms)', 'ℹ tests 3', 'ℹ pass 1', 'ℹ fail 2', 'ℹ cancelled 0', '', '✖ failing tests:', '',
+    'test at tests\\x.test.mjs:3:1', '✖ bad one (2ms)', '  AssertionError [ERR_ASSERTION]: no', '      at TestContext (x)', '',
+    '✖ no file (1ms)', '      at only a stack line'].join('\n');
+  assert.deepEqual(summaryOf('studio', out), ['studio: tests 3, pass 1, fail 2, cancelled 0', '  ✖ bad one (2ms)',
+    '      at tests\\x.test.mjs:3:1', '      AssertionError [ERR_ASSERTION]: no', '  ✖ no file (1ms)']);
   assert.deepEqual(summaryOf('other', ''), ['other: no counts (did it start?)']);
+});
+
+test('the timing reporter keeps only each file\'s own end event: its path, node\'s duration and pass/fail (D539)', () => {
+  const root = path.join(os.tmpdir(), 'ujw-times-root');
+  const abs = path.join(root, 'tests', 'a.test.mjs');
+  const ev = (type, data) => ({ type, data });
+  const line = (e) => fileLine(e, root);
+  assert.deepEqual(JSON.parse(line(ev('test:complete', { nesting: 0, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: true, duration_ms: 1234.5 } }))),
+    { file: abs, ms: 1234.5, ok: true });
+  assert.deepEqual(JSON.parse(line(ev('test:complete', { nesting: 0, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: false } }))),
+    { file: abs, ms: null, ok: false });
+  // a top-level test of the file, a nested test, another event type: not the file's own end
+  assert.equal(line(ev('test:complete', { nesting: 0, name: 'saves the flag', file: abs, details: { passed: true, duration_ms: 3 } })), null);
+  assert.equal(line(ev('test:complete', { nesting: 1, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: true, duration_ms: 3 } })), null);
+  assert.equal(line(ev('test:pass', { nesting: 0, name: path.join('tests', 'a.test.mjs'), file: abs, details: { passed: true, duration_ms: 3 } })), null);
+  assert.equal(line(ev('test:summary', { counts: {} })), null);
+});
+
+test('per-file times: each lane file gets its time and result, a file with no time is "not run", slowest first (D539)', () => {
+  const root = path.join(os.tmpdir(), 'ujw-times-root');
+  const rec = (f, ms, ok) => JSON.stringify({ file: path.join(root, ...f.split('/')), ms, ok });
+  const text = [rec('tests/a.test.mjs', 2500.4, true), '', 'not json', rec('tests/b.test.mjs', 61000, false),
+    rec('tests/c.test.mjs', 2500.4, true), JSON.stringify({ ms: 5 })].join('\r\n');
+  const light = laneTimes('light', ['tests/a.test.mjs', 'tests/b.test.mjs', 'tests/c.test.mjs', 'tests/d.test.mjs'], text, root);
+  assert.deepEqual(light, [
+    { file: 'tests/a.test.mjs', lane: 'light', seconds: 2.5, result: 'pass' },
+    { file: 'tests/b.test.mjs', lane: 'light', seconds: 61, result: 'fail' },
+    { file: 'tests/c.test.mjs', lane: 'light', seconds: 2.5, result: 'pass' },
+    { file: 'tests/d.test.mjs', lane: 'light', seconds: null, result: 'not run' },
+  ]);
+  const heavy = laneTimes('heavy', ['tests/outputs/e.test.mjs'], rec('tests/outputs/e.test.mjs', 300000, true), root);
+  assert.deepEqual(slowestLines([...light, ...heavy]), [
+    'slowest 4 files (wall time of each file):',
+    '    300.0 s  heavy  pass  tests/outputs/e.test.mjs',
+    '     61.0 s  light  fail  tests/b.test.mjs',
+    '      2.5 s  light  pass  tests/a.test.mjs', // equal times: by file name
+    '      2.5 s  light  pass  tests/c.test.mjs',
+  ]);
+  assert.deepEqual(slowestLines([...light, ...heavy], 2).slice(1).map((l) => l.trim().split(/\s+/).pop()), ['tests/outputs/e.test.mjs', 'tests/b.test.mjs']);
+  assert.equal(SLOWEST_SHOWN, 15);
+  assert.equal(slowestLines(Array.from({ length: 20 }, (_, i) => ({ file: `tests/f${i}.test.mjs`, lane: 'light', seconds: i, result: 'pass' }))).length, 1 + 15);
+  assert.deepEqual(laneTimes('host', [], '', root), []);
+});
+
+test('--host runs every app/host/tests file (the old npm glob)', () => {
+  const files = hostFiles();
+  assert.ok(files.length > 10, String(files.length));
+  assert.ok(files.every((f) => /^app\/host\/tests\/[^/]+\.test\.mjs$/.test(f)));
 });

@@ -162,21 +162,30 @@ describe('render (real ffmpeg, CPU, small generated input)', () => {
     const d = dir(); const src = path.join(d, 'save.mp4');
     const encoder = await probeCpuEncoder(FFMPEG, cfg.cpuEncoders);
     assert.ok(encoder && cfg.cpuEncoders.includes(encoder), 'a CPU H.264 encoder');
-    const g = spawnSync(FFMPEG, ['-hide_banner', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=540x960:r=30:d=8', '-f', 'lavfi', '-i', 'sine=d=8', '-c:v', encoder, '-c:a', 'aac', '-shortest', src], { windowsHide: true });
+    // A 4 s input: the shortest clip (3 s, the product's floor) seeks 3.5 s from the end (back 2 + 3/2).
+    const g = spawnSync(FFMPEG, ['-hide_banner', '-v', 'error', '-y', '-threads', '2', '-f', 'lavfi', '-i', 'testsrc2=s=540x960:r=30:d=4', '-f', 'lavfi', '-i', 'sine=d=4', '-c:v', encoder, '-c:a', 'aac', '-shortest', src], { windowsHide: true });
     assert.equal(g.status, 0);
     const look = lookFilter(JSON.parse(readFileSync(path.join(LOOKS_DIR, 'gritty-war.json'), 'utf8')));
     const tf = path.join(d, 't.txt'); writeFileSync(tf, 'LIVE NOW');
+    const seconds = 3;
+    const base = { video: src, seconds, back: 2, look, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder };
+    // Both modes run one chain, scale+crop, the look, the text: the still around one frame, the clip over every frame.
+    const vf = (args) => args[args.indexOf('-vf') + 1];
+    const clipVf = vf(snapArgs({ ...base, out: 'x.mp4', mode: 'clip' }));
+    assert.ok(clipVf.includes(`,${look},`), 'the clip chain holds the look');
+    assert.equal(vf(snapArgs({ ...base, out: 'x.mp4', mode: 'still' })), `trim=end_frame=1,setpts=PTS-STARTPTS,${clipVf},tpad=stop_mode=clone:stop_duration=${seconds}`,
+      'the still runs the same chain as the clip, around one frame');
+    // Both render with the look (D539 review 2026-12-15). The 241 s seen in full CI (2026-12-09/10) came from 13 test
+    // files at once starving this CPU render; tools/run-tests.mjs now runs at most 4 light + 2 heavy files. The 240 s
+    // limit only ends a hung ffmpeg. The args are under test, so ffmpeg runs them directly (spawnSync).
     for (const mode of ['still', 'clip']) {
       const out = path.join(d, `${mode}.mp4`);
-      // The args are under test, not the priority: runFfmpeg's below-normal child was starved past 240 s by the other
-      // test files in full CI (2026-12-09/10, 16 s alone; same cause as tools/run-tests.mjs SPARE_CORES), so this
-      // render runs at normal priority.
-      const rr = spawnSync(FFMPEG, snapArgs({ video: src, out, mode, seconds: 4, back: 2, look, textFile: tf, fontFile: resolveFont(loadStoriesConfig().fontCandidates), threads: 2, encoder }), { stdio: 'ignore', windowsHide: true, timeout: 240000 });
+      const rr = spawnSync(FFMPEG, snapArgs({ ...base, out, mode }), { stdio: 'ignore', windowsHide: true, timeout: 240000 });
       assert.equal(rr.status, 0, mode);
       const pr = spawnSync(FFMPEG.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', out], { windowsHide: true, encoding: 'utf8' });
       const j = JSON.parse(pr.stdout);
       assert.equal(j.streams[0].width, 1080); assert.equal(j.streams[0].height, 1920);
-      const dur = Number(j.format.duration); assert.ok(dur >= 3.5 && dur <= 4.6, `${mode} ${dur}`);
+      const dur = Number(j.format.duration); assert.ok(dur >= seconds - 0.5 && dur <= seconds + 0.6, `${mode} ${dur}`);
     }
   });
 });

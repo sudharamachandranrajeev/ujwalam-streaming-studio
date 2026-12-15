@@ -182,6 +182,21 @@ function Norm-Path([string]$s) {
   if (-not $s) { return '' }
   return [regex]::Replace($s.Replace('/', '\'), '(?<=.)\\{2,}', '\')
 }
+# Every running process (one WMI query). Its own function so tests/package-alpha.test.mjs can stand in for it.
+function Get-ProcessTable {
+  $q = New-Object System.Management.ManagementObjectSearcher('SELECT ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process')
+  return @($q.Get())
+}
+# True when an error is WMI's "Call cancelled" (WBEM_E_CALL_CANCELLED, HRESULT 0x80041032 = -2147217358 as Int32),
+# anywhere in its inner-exception chain (PowerShell wraps a .NET method's exception).
+function Test-WmiCancelled($ex) {
+  for ($e = $ex; $null -ne $e; $e = $e.InnerException) {
+    if ($e.HResult -eq -2147217358) { return $true }
+    if ($e -is [System.Management.ManagementException] -and [int]$e.ErrorCode -eq -2147217358) { return $true }
+    if ($e.Message -match '^Call cancell?ed') { return $true }
+  }
+  return $false
+}
 # The program that started this installer (Ujwalam-Setup.exe, whose command line names the install folder, or a
 # terminal) is never "Ujwalam running": only this process's own parent is left out, so the studio that started
 # Ujwalam-Setup.exe still counts.
@@ -190,8 +205,20 @@ function Get-RunningUnder([string]$dir) {
   $found = @()
   try {
     Add-Type -AssemblyName System.Management
-    $q = New-Object System.Management.ManagementObjectSearcher('SELECT ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process')
-    $all = @($q.Get())
+    # Under load the WMI provider can cancel the enumeration ("Call cancelled", WBEM_E_CALL_CANCELLED; seen in a full CI
+    # run 2026-12-12, D539). That one error is a transient refusal, not an answer: the query is tried again up to 5
+    # times, 500 ms apart. Any other error, or a cancel on the 5th try, stops the install at once (exit 8 below; fail
+    # closed: never install without knowing what runs).
+    $all = $null
+    for ($try = 1; $try -le 5; $try++) {
+      try {
+        $all = @(Get-ProcessTable)
+        break
+      } catch {
+        if ($try -eq 5 -or -not (Test-WmiCancelled $_.Exception)) { throw }
+        Start-Sleep -Milliseconds 500
+      }
+    }
     $parent = -1
     foreach ($p in $all) { if ([int]$p['ProcessId'] -eq $PID) { $parent = [int]$p['ParentProcessId'] } }
     foreach ($p in $all) {

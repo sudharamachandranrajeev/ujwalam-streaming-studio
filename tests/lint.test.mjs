@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lint, lintReport, listFiles, attributesFor, formatFinding, forbiddenUserNames, LINT_EXCLUSIONS } from '../tools/lint.mjs';
+import { lint, lintReport, listFiles, attributesFor, formatFinding, forbiddenUserNames, isWallclockTest, LINT_EXCLUSIONS, WALLCLOCK_ALLOW } from '../tools/lint.mjs';
 
 const ATTRS = '* text=auto eol=lf\n*.ps1 text eol=crlf\n*.cmd text eol=crlf\n*.png binary\n';
 const HDR_JS = '// SPDX-License-Identifier: GPL-3.0-or-later\n';
@@ -376,4 +376,66 @@ test('CLI output lists the self-exemption', () => {
   const r = spawnSync(process.execPath, [path.join(repoRoot, 'tools', 'lint.mjs'), 'tools/lint.mjs'], { encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stdout);
   assert.match(r.stdout, /^lint self-exemption in use: tools\/lint\.mjs:\d+: marker pattern definition$/m);
+});
+
+// ---- wallclock-test (D539, docs/procedures/test-rules.md) ----
+// The samples live in tests/fixtures/lint/wallclock-*.txt: written plainly in this file, they would be findings here.
+async function wallclockRun(files, allow) {
+  const root = tmp();
+  for (const [rel, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), content);
+  }
+  if (allow) { mkdirSync(path.join(root, 'tools', 'lint'), { recursive: true }); writeFileSync(path.join(root, WALLCLOCK_ALLOW), JSON.stringify(allow)); }
+  return lintReport(root, { files: Object.keys(files), rules: ['wallclock-test'] });
+}
+const marked = (text, mark) => text.split('\n').flatMap((l, i) => (l.endsWith(mark) ? [i + 1] : []));
+
+test('wallclock-test (JS): clock differences and names assigned from them in assertions, fixed sleeps >= 500 ms; not messages, values, constants, caps', async () => {
+  const text = fixture('wallclock-js.txt');
+  const r = await wallclockRun({ 'tests/sample.test.mjs': text });
+  assert.deepEqual(r.findings.map((f) => f.line), marked(text, '// finding'));
+  assert.ok(r.findings.every((f) => f.rule === 'wallclock-test' && /not in tools\/lint\/wallclock-allow\.json/.test(f.message)), r.findings.map(formatFinding).join('\n'));
+  assert.match(r.findings.find((f) => /sleep/.test(f.message)).message, /fixed sleep of 500 ms/);
+});
+
+test('wallclock-test (Python): monotonic/time/perf_counter in assertions and sleeps >= 0.5 s', async () => {
+  const text = fixture('wallclock-py.txt');
+  const r = await wallclockRun({ 'tests/py/test_sample.py': text });
+  assert.deepEqual(r.findings.map((f) => f.line), marked(text, '# finding'));
+});
+
+test('wallclock-test: only test files are checked (tests/**/*.test.mjs, app/host/tests, tests/py/test_*.py)', async () => {
+  const text = fixture('wallclock-js.txt');
+  const n = marked(text, '// finding').length;
+  const r = await wallclockRun({ 'tests/outputs/x.test.mjs': text, 'app/host/tests/y.test.mjs': text, 'tools/z.mjs': text, 'tests/helpers/h.mjs': text, 'tests/py/helper.py': fixture('wallclock-py.txt') });
+  assert.deepEqual([...new Set(r.findings.map((f) => f.path))].sort(), ['app/host/tests/y.test.mjs', 'tests/outputs/x.test.mjs']);
+  assert.equal(r.findings.length, 2 * n);
+});
+
+test('wallclock-test allow list: within the count passes, above it or unlisted fails, below it prints a note to lower it', async () => {
+  const text = fixture('wallclock-js.txt');
+  const n = marked(text, '// finding').length;
+  const r = await wallclockRun({ 'tests/same.test.mjs': text, 'tests/over.test.mjs': text, 'tests/under.test.mjs': text, 'tests/clean.test.mjs': '\n', 'tests/new.test.mjs': text },
+    { 'tests/same.test.mjs': n, 'tests/over.test.mjs': n - 1, 'tests/under.test.mjs': n + 2, 'tests/clean.test.mjs': 1, 'tests/deleted.test.mjs': 3 });
+  assert.deepEqual([...new Set(r.findings.map((f) => f.path))].sort(), ['tests/new.test.mjs', 'tests/over.test.mjs']);
+  assert.ok(r.findings.filter((f) => f.path === 'tests/over.test.mjs').every((f) => f.message.endsWith(`[${n} found, tools/lint/wallclock-allow.json allows ${n - 1}]`)));
+  assert.deepEqual(r.notes, [
+    'wallclock-test: tests/clean.test.mjs has 0, tools/lint/wallclock-allow.json allows 1: remove the entry',
+    'wallclock-test: tests/deleted.test.mjs is gone: remove its entry from tools/lint/wallclock-allow.json',
+    `wallclock-test: tests/under.test.mjs has ${n}, tools/lint/wallclock-allow.json allows ${n + 2}: lower it to ${n}`,
+  ]);
+  // a run over a few files says nothing about the listed files it did not check
+  const some = await wallclockRun({ 'tests/same.test.mjs': text }, { 'tests/same.test.mjs': n, 'tests/elsewhere.test.mjs': 2 });
+  assert.deepEqual([some.findings, some.notes], [[], ['wallclock-test: tests/elsewhere.test.mjs is gone: remove its entry from tools/lint/wallclock-allow.json']]);
+});
+
+test('wallclock-test: the repo allow list names only test files, each with a positive whole count', () => {
+  const allow = JSON.parse(readFileSync(path.join(repoRoot, WALLCLOCK_ALLOW), 'utf8'));
+  assert.ok(Object.keys(allow).length > 0);
+  for (const [rel, count] of Object.entries(allow)) {
+    assert.ok(isWallclockTest(rel), rel);
+    assert.ok(Number.isInteger(count) && count > 0, `${rel}: ${count}`);
+  }
+  assert.deepEqual(Object.keys(allow), Object.keys(allow).slice().sort(), 'sorted, so a change is one clear diff line');
 });

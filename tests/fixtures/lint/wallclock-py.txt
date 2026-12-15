@@ -1,0 +1,19 @@
+# wallclock-test samples for tests/lint.test.mjs, linted there as tests/py/test_sample.py (D539).
+# A line that ends with the comment "finding" is a finding.
+import time
+import unittest
+
+
+class T(unittest.TestCase):
+    def test_a(self):
+        self.assertLess(time.monotonic() - t0, 1.0)  # finding
+        assert time.time() - start < 2  # finding
+        took = time.perf_counter() - t0
+        self.assertGreater(took, 0.1)  # finding
+        time.sleep(0.5)  # finding
+        sleep(2)  # finding
+        self.assertEqual(f(at=time.time()), 1)
+        time.sleep(0.1)
+        x = "time.sleep(5)"
+        # time.sleep(5)
+        """time.sleep(5)"""

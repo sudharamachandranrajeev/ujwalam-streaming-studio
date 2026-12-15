@@ -399,7 +399,9 @@ async function createLock(f, body, { pidAlive: alive = pidAlive, procStart = osP
   } finally { try { rmSync(claim, { force: true }); } catch { /* a leftover claim names a lock that no longer exists */ } }
 }
 
-export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS, lockName = LOCK_NAME, pidAlive: alive, procStart } = {}) {
+// setTimer/clearTimer: the cap's timer (default the real setTimeout/clearTimeout). A test passes its own to fire the cap
+// at a chosen point of the pass instead of racing a short real cap against the work inside the hold (D539).
+export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHoldMs = LOCK_MAX_HOLD_MS, lockName = LOCK_NAME, pidAlive: alive, procStart, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   if (!LOCK_NAMES.includes(lockName)) throw new Error(`unknown posting lock ${lockName}`);
   const f = path.resolve(dataDir, 'posting', lockName);
   mkdirSync(path.dirname(f), { recursive: true });
@@ -416,14 +418,14 @@ export async function withScheduleLock(dataDir, fn, { waitMs = 30 * 1000, maxHol
   const hold = { held: () => !lost && mine(), signal: stop.signal };
   let capTimer = null;
   const cap = new Promise((_, reject) => {
-    capTimer = setTimeout(() => {
+    capTimer = setTimer(() => {
       lost = true; stop.abort(); release();
       reject(Object.assign(new Error('the schedule lock hold passed its cap'), { code: 'schedule-hold-cap' }));
     }, maxHoldMs);
-    capTimer.unref?.();
+    capTimer?.unref?.();
   });
   try { return await Promise.race([fn(hold), cap]); } finally {
-    clearTimeout(capTimer);
+    clearTimer(capTimer);
     lost = true;
     release();
     endMutex();
@@ -1170,6 +1172,8 @@ export function createPostChain(opts) {
           // Third Codex review (D409): every YouTube request has a deadline, and the hold's cap aborts them all.
           signal: hold.signal, ...(opts.requestMs ? { requestMs: opts.requestMs } : {}), ...(opts.chunkRequestMs ? { chunkRequestMs: opts.chunkRequestMs } : {}),
           minLeadMs: minLeadMs(cfg), marginMs: marginMs(cfg), chunkDeadlineMs: chunkDeadlineMs(cfg), fallbackBps: fallbackBps(cfg), nowMs,
+          // D539: the chunk deadline's timer ({ set, clear }); a test fires it by order. Default: the real timers.
+          ...(opts.deadlineTimer ? { deadlineTimer: opts.deadlineTimer } : {}),
           // Runs before every chunk, ahead of youtube.mjs's own slot check (post-schedule): Stop all, the live pause, progress.
           beforeChunk: async (pr) => {
             if (halted) { taskEnd = { state: 'failed', note: 'Stopped by you; it is tried again at the next start' }; throw new UploadError('stopped-by-user', 'stopped'); }

@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "services", "clip"))
@@ -71,12 +70,12 @@ class HeavyLockWait(unittest.TestCase):
                                   creationflags=FLAGS)
             try:
                 self.assertEqual(p2.stdout.readline().strip(), "HELD")
-                t0 = time.monotonic()
+                # The wait ends while the other job still holds the lock: the call returns with the busy reason (D539:
+                # the reason, not a duration; a wait without an end would hang here until the suite's own time limit).
                 with self.assertRaises(cc.ClipError) as e:
                     with cc.HeavyJobLock(td, wait_s=0.5, poll_s=0.1):
                         pass
                 self.assertIn("another heavy clip job is running", str(e.exception))
-                self.assertLess(time.monotonic() - t0, 10)
             finally:
                 open(stop + "2", "w").close()
                 p2.wait(timeout=60)

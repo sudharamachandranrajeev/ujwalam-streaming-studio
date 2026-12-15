@@ -453,6 +453,10 @@ def step_detail(text, force=False):
 _LAST_PROGRESS = {}
 _DOING = []
 HEARTBEAT_SEC = 60.0
+# A run_tool child's first STARTUP_CPU_SEC processor seconds are its start-up (loading its program), never heartbeat
+# work. Counted in processor time, not wall time: on a busy PC a start-up takes longer on the clock but about the same
+# processor time (a bare Python child: 0.03 s, measured 2026-12-14), so a slow start is never taken for work (D539).
+STARTUP_CPU_SEC = 1.0
 
 
 class doing:  # noqa: N801  (used as `with doing("Smoothing slow motion: span 2 of 3"):`)
@@ -1209,7 +1213,7 @@ def with_progress(argv, path):
 
 
 def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=2.0, setup_sec=300.0, stop=None,
-             pacing=None, progress=None, heartbeat_sec=None, env=None, on_poll=None):
+             pacing=None, progress=None, heartbeat_sec=None, env=None, on_poll=None, cpu_sec=None):
     """Runs a child at below-normal priority; returns CompletedProcess (text, utf-8, errors replaced).
 
     on_poll (D532): a callable asked every poll_sec while the child runs, to report what the child has made so far
@@ -1246,7 +1250,8 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
 
     heartbeat (D502 review 3): a child without its own progress repeats the step's last progress line every
     heartbeat_sec (HEARTBEAT_SEC) with what it does (`with doing(...)`) and the minutes so far, while it is alive and
-    its processor time rose since the last one."""
+    its processor time rose since the last one and is past its start-up (STARTUP_CPU_SEC). cpu_sec: the reader of the
+    child's processor seconds, called as cpu_sec(job, pid) (default child_cpu_sec; tests pass a scripted one)."""
     import tempfile  # noqa: PLC0415
     prog = None
     if progress and os.path.basename(str(argv[0])).lower().startswith("ffmpeg"):
@@ -1383,8 +1388,11 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
         t0 = last = clock()
         size, stalled, grew, stopped = -1, False, False, False
         beat_every = HEARTBEAT_SEC if heartbeat_sec is None else float(heartbeat_sec)
-        # the first look only sets the base: the child's start-up (loading its program) is not work of the step
+        # the first look only sets the base, and the child's start-up (loading its program) is not work of the step: a
+        # rise counts only past STARTUP_CPU_SEC processor seconds (a start-up that spans several looks on a busy PC is
+        # still start-up, D539)
         beat = {"at": time.monotonic(), "cpu": None, "t0": time.monotonic()}
+        read_cpu = child_cpu_sec if cpu_sec is None else cpu_sec
         if gate is not None:
             set_pace(gate.step(time.monotonic()), time.monotonic())
             pace_line(gate.pace, gate.percent, None, cfg, gate.app)
@@ -1419,8 +1427,8 @@ def run_tool(argv, cwd=None, timeout=None, watch=None, stall_sec=None, poll_sec=
                     _emit_ffmpeg_progress(prog)
                 elif beat_every > 0 and time.monotonic() - beat["at"] >= beat_every and p.poll() is None \
                         and not (gate is not None and gate.suspended):
-                    cpu = child_cpu_sec(job, p.pid)
-                    if cpu is not None and beat["cpu"] is not None and cpu > beat["cpu"]:
+                    cpu = read_cpu(job, p.pid)
+                    if cpu is not None and beat["cpu"] is not None and cpu > max(beat["cpu"], STARTUP_CPU_SEC):
                         heartbeat_line(beat["t0"], time.monotonic())
                     beat["at"], beat["cpu"] = time.monotonic(), cpu
                 now = clock()

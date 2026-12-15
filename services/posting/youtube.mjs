@@ -175,7 +175,8 @@ async function afterDeadline(fetchImpl, sessionUrl, totalBytes, net = {}) {
 
 /** Uploads the whole file in chunks, resuming from the last acknowledged byte on a dropped connection.
  *  Returns the finished video resource (parsed JSON) once Google responds 200/201.
- *  guard (scheduled uploads only): { deadline (ms, on the nowMs clock), nowMs, fallbackBps }. Every chunk request is
+ *  guard (scheduled uploads only): { deadline (ms, on the nowMs clock), nowMs, fallbackBps, timer? }. timer: { set(fn, ms),
+ *  clear(handle) } for the deadline's timer (default setTimeout/clearTimeout; a test fires it by order, D539). Every chunk request is
  *  aborted at the deadline, so no byte is sent after it: Google gets the final byte before the deadline or never. The
  *  final chunk only starts when its estimated transfer time (slowest chunk measured in this run, else fallbackBps) fits. */
 async function uploadChunks(fetchImpl, sessionUrl, filePath, totalBytes, chunkSize, startOffset = 0, beforeChunk = null, guard = null, net = {}) {
@@ -194,7 +195,7 @@ async function uploadChunks(fetchImpl, sessionUrl, filePath, totalBytes, chunkSi
       stop = new AbortController();
       // setTimeout takes at most 2^31-1 ms (about 24.8 days); a longer delay would fire after 1 ms. No chunk request
       // lasts that long, so a deadline further away needs no timer (the checks above still use the real deadline).
-      if (left <= MAX_TIMER_MS) timer = setTimeout(() => stop.abort(), left);
+      if (left <= MAX_TIMER_MS) timer = (guard.timer?.set ?? setTimeout)(() => stop.abort(), left);
     }
     let res;
     const started = performance.now();
@@ -229,7 +230,7 @@ async function uploadChunks(fetchImpl, sessionUrl, filePath, totalBytes, chunkSi
       offset = p;
       continue;
     } finally {
-      clearTimeout(timer); // the request is over (answered or failed): no abort after this
+      if (timer !== null) (guard?.timer?.clear ?? clearTimeout)(timer); // the request is over (answered or failed): no abort after this
     }
     if (res.status === 308) { // chunk accepted, more to send
       const bps = (end - offset) / Math.max((performance.now() - started) / 1000, 0.001);
@@ -440,7 +441,7 @@ export async function uploadVideo(opts) {
   };
   // A scheduled session's chunks must end opts.chunkDeadlineMs before its time (aborted otherwise; see uploadChunks).
   // FALLBACK_BPS only applies when a caller passes no setting (auto-chain always passes data/posting/schedule.json's).
-  const guard = sent === null ? null : { deadline: Date.parse(sent) - (opts.chunkDeadlineMs ?? 0), nowMs, fallbackBps: opts.fallbackBps ?? FALLBACK_BPS };
+  const guard = sent === null ? null : { deadline: Date.parse(sent) - (opts.chunkDeadlineMs ?? 0), nowMs, fallbackBps: opts.fallbackBps ?? FALLBACK_BPS, timer: opts.deadlineTimer ?? null };
   const resource = await uploadChunks(fetchImpl, sessionUrl, opts.videoPath, bytes, chunkSize, offset, beforeChunk, guard, net);
   const videoId = resource?.id;
   if (typeof videoId !== 'string' || !videoId) throw new UploadError('upload-failed', 'no video id in the finished response');
@@ -481,7 +482,7 @@ export async function uploadPost(opts) {
   const accessToken = await auth.accessToken();
   const r = await uploadVideo({
     post, sha256, videoPath: video.file, coverPath: cover?.file, accessToken,
-    ledger: store.ledger, limits: opts.limits ?? loadLimits(), provenanceSince: readProvenanceSince(store.dataDir), outputsStatus: opts.outputsStatus, fetchImpl: opts.fetchImpl, now: opts.now, sessions: opts.sessions, publishAt: opts.publishAt, minLeadMs: opts.minLeadMs, marginMs: opts.marginMs, chunkDeadlineMs: opts.chunkDeadlineMs, fallbackBps: opts.fallbackBps, nowMs: opts.nowMs, beforeChunk: opts.beforeChunk, beforeNewSession: opts.beforeNewSession, chunkSize: opts.chunkSize, signal: opts.signal, requestMs: opts.requestMs, chunkRequestMs: opts.chunkRequestMs,
+    ledger: store.ledger, limits: opts.limits ?? loadLimits(), provenanceSince: readProvenanceSince(store.dataDir), outputsStatus: opts.outputsStatus, fetchImpl: opts.fetchImpl, now: opts.now, sessions: opts.sessions, publishAt: opts.publishAt, minLeadMs: opts.minLeadMs, marginMs: opts.marginMs, chunkDeadlineMs: opts.chunkDeadlineMs, deadlineTimer: opts.deadlineTimer, fallbackBps: opts.fallbackBps, nowMs: opts.nowMs, beforeChunk: opts.beforeChunk, beforeNewSession: opts.beforeNewSession, chunkSize: opts.chunkSize, signal: opts.signal, requestMs: opts.requestMs, chunkRequestMs: opts.chunkRequestMs,
     recordUploaded: async ({ videoId }) => { store.ledger.annotate(sha256, post.target, { videoId }); },
   });
   // LL2 (D338): a "posted" label row in the local learning store when the store knows the data folder. Never fails the upload.

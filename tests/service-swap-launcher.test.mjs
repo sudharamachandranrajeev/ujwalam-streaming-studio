@@ -69,20 +69,28 @@ test('serveSwaps: refuses the host, the overlay server, unknown services and bad
 
 test('launcher with the flag on: the event core and the UI server swap over IPC behind unchanged ports; the host is refused', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'lu3-launch-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let child = null;
+  // D539: the launcher is ended before its folder is removed, in one hook (t.after hooks run in the order they were
+  // added: a removal first failed on the files the still running launcher holds and left ~170 MB per failed run).
+  t.after(() => { if (child) killChildTree(child); try { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); } catch { /* temp folder */ } });
   const dataDir = path.join(root, 'core');
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { [SERVICE_SWAP_FLAG]: true } }));
-  const child = spawn(process.execPath, [path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), '--mock', '--fake-host', '--no-open', '--stop-on-stdin', '--data-dir', dataDir,
+  child = spawn(process.execPath, [path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), '--mock', '--fake-host', '--no-open', '--stop-on-stdin', '--data-dir', dataDir,
     '--feedback-dir', path.join(root, 'feedback'), '--profile', path.join(REPO, 'tests', 'fixtures', 'project', 'profile.fixture.json')], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'], windowsHide: true,
     env: { ...process.env, UJWALAM_HEADLESS: '1', UJWALAM_HOST_EXE: path.join(root, 'no-host.exe'), UJWALAM_OBS_RUNTIME: root, UJWALAM_HOST_DATA: path.join(root, 'host') },
   });
-  t.after(() => killChildTree(child));
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
-  for (let i = 0; i < 600 && !/UI at http:\/\/127\.0\.0\.1:\d+\//.test(out); i++) await sleep(50);
+  // D539: the UI line or the launcher's exit, never a fixed 30 s (a start slower than that under load failed the test).
+  await new Promise((resolve) => {
+    const look = () => { if (/UI at http:\/\/127\.0\.0\.1:\d+\//.test(out)) { child.stdout.off('data', look); child.off('exit', resolve); resolve(); } };
+    child.stdout.on('data', look);
+    child.once('exit', resolve);
+    look();
+  });
   const uiPort = Number(/UI at http:\/\/127\.0\.0\.1:(\d+)\//.exec(out)?.[1]);
   const corePort = Number(/event core is reached through port (\d+)/.exec(out)?.[1]);
   assert.ok(uiPort && corePort, out.slice(-2000));
@@ -111,7 +119,9 @@ test('launcher with the flag on: the event core and the UI server swap over IPC 
 
 test('launcher with the flag on: the one-time login key stays one-time across UI swaps (Codex review P2, security)', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'lu3-key-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let child = null;
+  // D539: the launcher is ended before its folder is removed, in one hook (see the test above).
+  t.after(() => { if (child) killChildTree(child); try { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); } catch { /* temp folder */ } });
   const dataDir = path.join(root, 'core');
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(path.join(dataDir, 'flags.local.json'), JSON.stringify({ flags: { [SERVICE_SWAP_FLAG]: true } }));
@@ -119,18 +129,18 @@ test('launcher with the flag on: the one-time login key stays one-time across UI
   const catcher = path.join(root, 'catch-url.mjs');
   const urlFile = path.join(root, 'url.txt');
   writeFileSync(catcher, "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv[2], process.argv.at(-1));\n");
-  const child = spawn(process.execPath, [path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), '--mock', '--fake-host', '--stop-on-stdin', '--data-dir', dataDir,
+  child = spawn(process.execPath, [path.join(REPO, 'services', 'studio-ui', 'launch.mjs'), '--mock', '--fake-host', '--stop-on-stdin', '--data-dir', dataDir,
     '--feedback-dir', path.join(root, 'feedback'), '--profile', path.join(REPO, 'tests', 'fixtures', 'project', 'profile.fixture.json')], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'], windowsHide: true,
     env: { ...process.env, UJWALAM_HEADLESS: '1', UJWALAM_BROWSER: process.execPath, UJWALAM_BROWSER_ARGS: `${catcher} ${urlFile}`,
       UJWALAM_HOST_EXE: path.join(root, 'no-host.exe'), UJWALAM_OBS_RUNTIME: root, UJWALAM_HOST_DATA: path.join(root, 'host') },
   });
-  t.after(() => killChildTree(child));
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   let url = '';
-  for (let i = 0; i < 600 && !url; i++) { await sleep(50); try { url = readFileSync(urlFile, 'utf8'); } catch { /* not yet */ } }
+  // D539: until the stand-in browser wrote the URL or the launcher exited, never a fixed 30 s.
+  while (!url && child.exitCode === null) { await sleep(50); try { url = readFileSync(urlFile, 'utf8'); } catch { /* not yet */ } }
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/login\?k=[0-9a-f]{64}$/, out.slice(-2000));
   const u = new URL(url);
   const login = () => new Promise((resolve) => { http.get({ host: '127.0.0.1', port: Number(u.port), path: `${u.pathname}${u.search}`, agent: false }, (r) => { r.resume(); resolve(r.statusCode); }).on('error', () => resolve(0)); });
