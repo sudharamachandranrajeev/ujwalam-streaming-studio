@@ -11,7 +11,8 @@
 //   postsPerDayMin, postsPerDayMax, windowStart, windowEnd, minGapMinutes } (the last five: placement random-daily, D403).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { AutoPostError, MAX_PER_DAY, NOTICE_TEXT, RULE_KINDS, rankerMinScore, rulesFileFor, userRulesFile, validateRules } from './auto-post.mjs';
+import { AutoPostError, MAX_PER_DAY, NOTICE_TEXT, RULE_KINDS, YOUTUBE_SOURCES, rankerMinScore, rulesFileFor, userRulesFile, validateRules } from './auto-post.mjs';
+import { DEFAULT_WINNERS_PER_DAY } from '../analytics/instagram.mjs';
 import { DEFAULT_SCHEDULE, HOUR_MS, PLACEMENTS, USER_LIMITS, ScheduleError, alignUp, checkUserSchedule, floorFrom, gridProblem, itemTimes, loadScheduleConfig, maxAheadMs, nextFreeSlots, savedChannelTimes, toIso, userScheduleFile } from './schedule.mjs';
 import { QUEUE_NAME, createUploadQueue } from './auto-chain.mjs';
 import { READONLY_SCOPE } from './oauth.mjs';
@@ -137,6 +138,15 @@ export function readAutoPostSettings(dataDir) {
   };
 }
 
+/** D540: "YouTube gets" lives in the rules file; a card save that writes a new rules file keeps it (and the winners
+ *  counts) from a valid file already there, so the card never switches the source back by itself. */
+function youtubeKeysOf(dataDir) {
+  try {
+    const v = validateRules(JSON.parse(readFileSync(userRulesFile(dataDir), 'utf8')));
+    return Object.fromEntries(['youtubeSource', 'youtubeWinnersPerDay', 'youtubeWinnersPerWeek'].filter((k) => v[k] !== undefined).map((k) => [k, v[k]]));
+  } catch { return {}; }
+}
+
 /**
  * Saves the card in one click (D332): the rules file and the user's schedule settings, each written atomically after
  * every value was checked. Nothing is written when any value is wrong. body: { card } (the card's values) or
@@ -160,7 +170,7 @@ export function saveAutoPostSettings(dataDir, body) {
     try { validateRules(JSON.parse(readFileSync(userRulesFile(dataDir), 'utf8'))); } catch (e) { why = e instanceof AutoPostError ? e.message : 'not valid JSON'; }
     if (why) return { ok: false, problems: [{ key: 'rules-file', text: `Your rules file has a problem: ${why}; fix it or reset it` }] };
   }
-  const doc = keepRules ? null : rulesFromCard(card);
+  const doc = keepRules ? null : { ...rulesFromCard(card), ...youtubeKeysOf(dataDir) };
   if (doc) validateRules(doc); // the card's own shape always passes; checked again so a bad file can never be written
   const sched = { ...readUserSchedule(dataDir) };
   for (const k of CARD_SCHEDULE_KEYS) if (card[k] !== undefined) sched[k] = card[k];
@@ -193,6 +203,9 @@ export function readRulesEditor(dataDir) {
     own, error,
     autoUpload: v ? v.autoUpload : false,
     maxUploadsPerDay: v?.maxUploadsPerDay ?? null,
+    // D540: where YouTube's uploads come from ("YouTube gets"), as in use
+    youtubeSource: v?.youtubeSource ?? 'clips',
+    youtubeWinnersPerDay: v?.youtubeWinnersPerDay ?? DEFAULT_WINNERS_PER_DAY,
     rules,
     notice: error ? NOTICE_TEXT['bad-rules'] : !rules.length ? NOTICE_TEXT['no-rules'] : null,
     kinds: RULE_KINDS.map((id) => ({ id, label: KIND_LABELS[id] ?? id })),
@@ -200,10 +213,18 @@ export function readRulesEditor(dataDir) {
   };
 }
 
-/** Checks an editor save: { autoUpload, maxUploadsPerDay, rules: [{ id, kinds, maxPerDay }] }. -> problems. Pure. */
+const CORE_EDIT_KEYS = ['autoUpload', 'maxUploadsPerDay', 'rules'];
+const SOURCE_EDIT_KEYS = ['youtubeSource', 'youtubeWinnersPerDay'];
+const coreEdit = (e) => CORE_EDIT_KEYS.some((k) => e[k] !== undefined);
+
+/** Checks an editor save: { autoUpload, maxUploadsPerDay, rules: [{ id, kinds, maxPerDay }] } and/or (D540, "YouTube
+ *  gets") { youtubeSource, youtubeWinnersPerDay }; a source-only edit leaves the three others as they are. -> problems. Pure. */
 export function checkRulesEdit(e) {
   const problems = []; const add = (key, text) => problems.push({ key, text });
-  if (!isPlain(e) || Object.keys(e).some((k) => !['autoUpload', 'maxUploadsPerDay', 'rules'].includes(k))) return [{ key: null, text: 'nothing to save' }];
+  if (!isPlain(e) || !Object.keys(e).length || Object.keys(e).some((k) => ![...CORE_EDIT_KEYS, ...SOURCE_EDIT_KEYS].includes(k))) return [{ key: null, text: 'nothing to save' }];
+  if (e.youtubeSource !== undefined && !YOUTUBE_SOURCES.includes(e.youtubeSource)) add('youtubeSource', 'YouTube gets must be Instagram winners or every clip');
+  if (e.youtubeWinnersPerDay !== undefined && !(Number.isInteger(e.youtubeWinnersPerDay) && e.youtubeWinnersPerDay >= 1 && e.youtubeWinnersPerDay <= MAX_PER_DAY)) add('youtubeWinnersPerDay', `winners a day must be a whole number from 1 to ${MAX_PER_DAY}`);
+  if (!coreEdit(e)) return problems;
   if (typeof e.autoUpload !== 'boolean') add('autoUpload', 'upload automatically must be on or off');
   if (!Number.isInteger(e.maxUploadsPerDay) || e.maxUploadsPerDay < 1 || e.maxUploadsPerDay > MAX_PER_DAY) add('maxUploadsPerDay', `uploads per day must be a whole number from 1 to ${MAX_PER_DAY}`);
   if (!Array.isArray(e.rules) || e.rules.length > 50) { add('rules', 'rules must be a list'); return problems; }
@@ -224,13 +245,23 @@ export function saveRulesEdit(dataDir, edit) {
   if (problems.length) return { ok: false, problems };
   const file = rulesFileFor(dataDir);
   let doc;
-  try { doc = JSON.parse(readFileSync(file, 'utf8')); validateRules(doc); } catch (e) { return { ok: false, problems: [{ key: 'doc', text: `the rules file in use has a mistake, fix it by hand first (${e instanceof AutoPostError ? e.message : 'not valid JSON'})` }] }; }
-  const ids = new Set(doc.rules.map((r) => r.id));
-  const unknown = edit.rules.filter((r) => !ids.has(r.id));
-  if (unknown.length) return { ok: false, problems: [{ key: 'rules', text: `no rule named ${unknown.map((r) => r.id).join(', ')}` }] };
-  const byId = new Map(edit.rules.map((r) => [r.id, r]));
-  const next = { ...doc, autoUpload: edit.autoUpload, maxUploadsPerDay: edit.maxUploadsPerDay,
-    rules: doc.rules.map((r) => (byId.has(r.id) ? { ...r, kinds: [...byId.get(r.id).kinds], maxPerDay: byId.get(r.id).maxPerDay } : r)) };
+  if (!coreEdit(edit) && file !== userRulesFile(dataDir)) {
+    // D540 review: a source-only save with no rules file of the user's own writes the card's rules (the card's defaults,
+    // so the card stays in charge of them) plus the source, never the shipped template as if it were the user's own
+    doc = rulesFromCard(defaultCard(dataDir));
+  } else {
+    try { doc = JSON.parse(readFileSync(file, 'utf8')); validateRules(doc); } catch (e) { return { ok: false, problems: [{ key: 'doc', text: `the rules file in use has a mistake, fix it by hand first (${e instanceof AutoPostError ? e.message : 'not valid JSON'})` }] }; }
+  }
+  let next = { ...doc };
+  for (const k of SOURCE_EDIT_KEYS) if (edit[k] !== undefined) next[k] = edit[k];
+  if (coreEdit(edit)) {
+    const ids = new Set(doc.rules.map((r) => r.id));
+    const unknown = edit.rules.filter((r) => !ids.has(r.id));
+    if (unknown.length) return { ok: false, problems: [{ key: 'rules', text: `no rule named ${unknown.map((r) => r.id).join(', ')}` }] };
+    const byId = new Map(edit.rules.map((r) => [r.id, r]));
+    next = { ...next, autoUpload: edit.autoUpload, maxUploadsPerDay: edit.maxUploadsPerDay,
+      rules: doc.rules.map((r) => (byId.has(r.id) ? { ...r, kinds: [...byId.get(r.id).kinds], maxPerDay: byId.get(r.id).maxPerDay } : r)) };
+  }
   validateRules(next);
   writeJsonAtomic(userRulesFile(dataDir), next);
   return { ok: true, rules: readRulesEditor(dataDir) };

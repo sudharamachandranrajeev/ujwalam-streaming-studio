@@ -457,6 +457,40 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     assert.equal(g.videos.length, 1); assert.deepEqual(sent(g), [iso(e.clock.t + HOUR + 15 * MIN)]);
   });
 
+  test('D540 Schedule now (fill): read waits end at once; the 60-minute gap and the day cap still hold; a second fill does nothing new', async () => {
+    const g = await fakeGoogle(); const e = setup(); schedFile(e, { intervalHours: 1 });
+    const rules = JSON.parse(readFileSync(path.join(e.dataDir, 'rules.json'), 'utf8'));
+    writeFileSync(path.join(e.dataDir, 'rules.json'), JSON.stringify({ ...rules, maxUploadsPerDay: 2 }));
+    const c = schedChain(e, g);
+    g.opt.channelError = 500;
+    await c.afterRun(e.runDir, IDLE);
+    assert.equal(g.count('init'), 0);
+    const waits = e.queue().items();
+    assert.ok(waits.length >= 2 && waits.every((i) => i.reason === 'schedule-read-failed' && Date.parse(i.nextAt) > e.clock.t), `all wait on the read: ${JSON.stringify(waits.map((i) => [i.reason, i.nextAt, i.publishAt]))}`);
+    g.opt.channelError = null;
+    e.clock.t += MIN; await c.tick(IDLE);
+    assert.equal(g.count('init'), 0, 'without the fill they still wait their turn');
+    e.clock.t += MIN; requestRunNow(e.dataDir, e.clock.t, { fill: true }); await c.tick(IDLE);
+    const at = e.clock.t + HOUR + 15 * MIN;
+    assert.deepEqual(sent(g), [iso(at), iso(at + HOUR)], 'two uploads, 60 minutes apart');
+    // the day cap (2) holds: the third clip is not taken today, also not by a second fill with a full pass
+    assert.equal(e.queue().items().length, 2);
+    e.clock.t += MIN; requestRunNow(e.dataDir, e.clock.t, { fill: true }); await c.afterRun(e.runDir, IDLE);
+    assert.equal(g.videos.length, 2, 'a second fill sends nothing new'); assert.equal(e.queue().items().length, 2);
+    assert.ok(e.queue().items().every((i) => i.state === 'done' && i.attempts === 0));
+  });
+
+  test('D540 Schedule now (fill) never ends a quota wait: no upload try before the quota day turns', async () => {
+    const g = await fakeGoogle(); const e = setup([ROWS[0]]); const c = schedChain(e, g);
+    g.opt.initQuota = 1;
+    await c.afterRun(e.runDir, IDLE);
+    const it = e.queue().items()[0];
+    assert.equal(it.reason, 'quota-exceeded');
+    const inits = g.count('init');
+    e.clock.t += 10 * MIN; requestRunNow(e.dataDir, e.clock.t, { fill: true }); await c.tick(IDLE);
+    assert.equal(g.count('init'), inits); assert.equal(e.queue().items()[0].reason, 'quota-exceeded'); assert.equal(e.queue().items()[0].nextAt, it.nextAt);
+  });
+
   test('nothing while live: no read, no slot, no upload; after the stream the slot is set and the clip goes up', async () => {
     const g = await fakeGoogle(); const e = setup([ROWS[0]]); const c = schedChain(e, g);
     await c.afterRun(e.runDir, LIVE);
@@ -585,6 +619,8 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     assert.equal(it.reason, 'schedule-read-incomplete'); assert.equal(it.publishAt ?? null, null); assert.equal(it.attempts, 0);
     assert.match(readQueueSummary(e.dataDir).message, /raise maxPages/);
     assert.equal(qfile(e).schedule.truncated, true); assert.equal(qfile(e).schedule.scanned, 100);
+    // D540: the page cap is kept as the channel's last read, with how far it got
+    assert.equal(e.queue().lastReadOf('main').code, 'schedule-read-incomplete'); assert.match(e.queue().lastReadOf('main').detail, /stopped after 2 pages \(100 uploads\)/);
     const g2 = await fakeGoogle(); const e2 = setup([ROWS[0]]);
     g2.opt.channel = Array.from({ length: 90 }, (_, i) => vid(`c${i}`, 'public'));
     g2.opt.channel[70] = vid('mid', 'private', iso(T0 + 5 * HOUR)); // page 2
@@ -932,13 +968,16 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
     };
     await schedChain(e, g, { fetchImpl: partial }).afterRun(e.runDir, IDLE);
     assert.equal(g.count('init'), 0);
-    assert.equal(e.queue().items()[0].reason, 'schedule-read-incomplete'); assert.equal(e.queue().items()[0].attempts, 0);
+    // D540: a bad answer has its own code (the page cap keeps schedule-read-incomplete); the reader's message is kept
+    assert.equal(e.queue().items()[0].reason, 'schedule-read-bad-answer'); assert.equal(e.queue().items()[0].attempts, 0);
     assert.equal(e.queue().items()[0].publishAt, null, 'no time given on a partial read');
+    const lr = e.queue().lastReadOf('main');
+    assert.equal(lr.ok, false); assert.equal(lr.code, 'schedule-read-bad-answer'); assert.match(lr.detail, /video details missing/);
     g = await fakeGoogle(); e = setup([ROWS[0]]);
     const slow = (u, o) => (String(u).includes('/channels') ? new Promise((resolve, reject) => o?.signal?.addEventListener('abort', () => reject(new Error('aborted')))) : g.fetchImpl(u, o));
     await schedChain(e, g, { fetchImpl: slow, readDeadlineMs: 50 }).afterRun(e.runDir, IDLE);
     assert.equal(g.count('init'), 0);
-    assert.equal(e.queue().items()[0].reason, 'schedule-read-incomplete'); assert.equal(e.queue().items()[0].attempts, 0);
+    assert.equal(e.queue().items()[0].reason, 'schedule-read-bad-answer'); assert.equal(e.queue().items()[0].attempts, 0);
   });
 
   test('D409: sendGated is the one upload gate: over budget nothing is sent; a quota answer is recorded for every pass', async () => {
@@ -1045,7 +1084,7 @@ describe('scheduled posting (post-schedule) against the local fake YouTube', () 
       await schedChain(e, g).afterRun(e.runDir, IDLE);
       assert.equal(g.count('init'), 0, String(bad));
       const it = e.queue().items()[0];
-      assert.equal(it.reason, 'schedule-read-incomplete'); assert.equal(it.publishAt, null); assert.equal(it.attempts, 0);
+      assert.equal(it.reason, 'schedule-read-bad-answer'); assert.equal(it.publishAt, null); assert.equal(it.attempts, 0);
     }
   });
 

@@ -14,8 +14,9 @@
 // uploads nothing (fail closed). A channel with more than maxPages x pageSize uploads must raise maxPages.
 // Cost: 1 (channels.list) + 2 per page (playlistItems.list + videos.list) quota units per read.
 // Any failure throws ScheduleError: 'schedule-scope-missing' (403 insufficient permissions / 401), 'schedule-read-failed',
-// or 'schedule-read-incomplete' (D409: a page without an items list, an item without a video id, a video whose details
-// did not come back, or the read past its deadline).
+// or 'schedule-read-bad-answer' (D409: a page without an items list, an item without a video id, a video whose details
+// did not come back, or the read past its deadline). D540: these were 'schedule-read-incomplete', which now means only
+// the page cap (truncated: true, mapped by the caller), so "raise maxPages" is shown only when it helps.
 // The caller never guesses a slot when this throws.
 import { ScheduleError, futureScheduleTimes, latestFutureSchedule } from './schedule.mjs';
 
@@ -46,7 +47,10 @@ const msOf = (v) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; ret
 // 2026-11-22: 30 s became 5 min with maxPages 200 (the user's channel has more than 2000 uploads; 40 pages took most of
 // 30 s). Still far under LOCK_MAX_HOLD_MS (60 min).
 export const READ_DEADLINE_MS = 5 * 60 * 1000;
-const incomplete = (what) => new ScheduleError('schedule-read-incomplete', `the channel answer was incomplete (${what})`);
+/** D540: a malformed or partial answer, or a read past its deadline (the page cap is 'schedule-read-incomplete'). */
+export const BAD_ANSWER = 'schedule-read-bad-answer';
+const incomplete = (what) => new ScheduleError(BAD_ANSWER, `the channel answer was incomplete (${what})`);
+const tooLate = () => new ScheduleError(BAD_ANSWER, 'the channel read did not finish in time');
 
 /** opts.deadlineMs (default READ_DEADLINE_MS): hard deadline on the whole read.
  *  opts.nowMs: a clock function (preferred) or a fixed time. Third Codex review (D409): with a clock, the reference time
@@ -56,9 +60,9 @@ export async function readChannelSchedule({ accessToken, fetchImpl = fetch, nowM
   const stop = new AbortController();
   let timer = null;
   const late = new Promise((_, reject) => {
-    timer = setTimeout(() => { reject(new ScheduleError('schedule-read-incomplete', 'the channel read did not finish in time')); stop.abort(); }, deadlineMs);
+    timer = setTimeout(() => { reject(tooLate()); stop.abort(); }, deadlineMs);
   });
-  const f = (url, init = {}) => { if (stop.signal.aborted) throw new ScheduleError('schedule-read-incomplete', 'the channel read did not finish in time'); return fetchImpl(url, { ...init, signal: stop.signal }); };
+  const f = (url, init = {}) => { if (stop.signal.aborted) throw tooLate(); return fetchImpl(url, { ...init, signal: stop.signal }); };
   try { return await Promise.race([readAll({ accessToken, fetchImpl: f, nowMs, cfg }), late]); } finally { clearTimeout(timer); }
 }
 

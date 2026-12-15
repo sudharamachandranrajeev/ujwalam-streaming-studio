@@ -110,17 +110,89 @@ const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** PT3 (D408): the "Run auto-post now" request file (<dataDir>/posting/auto-run-now.json). The studio writes it (refused
  *  while live or starting); the chain's next tick takes it and runs a pass at once. Every live check still applies. */
 export const RUN_NOW_NAME = 'auto-run-now.json';
-export function requestRunNow(dataDir, nowMs = Date.now()) {
+/** fill (D540 "Schedule now"): the pass also makes the queued clips that wait on a read, a sign-in or a busy lock due at
+ *  once (fillWaiting), so they get free times now. A fill request is never lost to a plain one written after it. */
+export function requestRunNow(dataDir, nowMs = Date.now(), { fill = false } = {}) {
   const f = path.join(dataDir, 'posting', RUN_NOW_NAME);
   mkdirSync(path.dirname(f), { recursive: true });
-  writeFileSync(`${f}.tmp`, JSON.stringify({ atMs: nowMs }));
+  const had = fill ? null : readJson(f);
+  writeFileSync(`${f}.tmp`, JSON.stringify({ atMs: nowMs, ...(fill || had?.fill === true ? { fill: true } : {}) }));
   renameSync(`${f}.tmp`, f);
 }
+/** -> null (no request) or { fill }. */
 function takeRunNow(dataDir) {
   const f = path.join(dataDir, 'posting', RUN_NOW_NAME);
-  if (!existsSync(f)) return false;
-  try { rmSync(f, { force: true }); } catch { return false; }
-  return true;
+  if (!existsSync(f)) return null;
+  const j = readJson(f);
+  try { rmSync(f, { force: true }); } catch { return null; }
+  return { fill: j?.fill === true };
+}
+
+/** D540: the waits "Schedule now" ends early. Never the day's caps, the quota day, a live stream or a held clip: those
+ *  still hold, and the pass checks every rule (the 60-minute gap, the quota) again anyway. */
+export const FILL_REASONS = Object.freeze(new Set(['schedule-read-failed', 'schedule-read-incomplete', 'schedule-read-bad-answer', 'schedule-scope-missing', 'schedule-config-bad',
+  'schedule-off', 'schedule-busy', 'schedule-beyond-cap', 'schedule-clash', 'slot-passed', 'request-timeout', 'sender-elsewhere', 'not-signed-in', 'no-oauth-client',
+  'credentials-unreadable', 'quota-busy', 'quota-unreadable', 'interrupted']));
+/** Makes every queued clip waiting on a FILL_REASONS wait due now. -> number made due. */
+export function fillWaiting(queue, nowMs) {
+  let n = 0;
+  for (const i of queue.items()) {
+    if (i.state !== 'queued' || !i.nextAt || Date.parse(i.nextAt) <= nowMs || !FILL_REASONS.has(i.reason)) continue;
+    queue.patch(i.id, { nextAt: null }); n++;
+  }
+  return n;
+}
+/** D540 review: "Schedule now" at most once per BASE_DELAY_MS, and not within BASE_DELAY_MS of the last channel read
+ *  try (the pass would only read the channel again). -> null (allowed) or { code, text, untilMs }. */
+export function scheduleNowCooldown(dataDir, nowMs) {
+  const q = createUploadQueue(path.join(dataDir, 'posting', QUEUE_NAME), () => nowMs);
+  const asked = Date.parse(q.fillAskedAt() ?? '');
+  if (Number.isFinite(asked) && nowMs - asked < BASE_DELAY_MS && nowMs >= asked) {
+    const m = Math.round((nowMs - asked) / 60000);
+    return { code: 'schedule-now-cooldown', untilMs: asked + BASE_DELAY_MS, text: `Schedule now was asked ${m < 1 ? 'just now' : `${m} min ago`}; it works again in a few minutes.` };
+  }
+  const read = Date.parse(q.lastReadOf(MAIN)?.at ?? '');
+  if (Number.isFinite(read) && nowMs - read < BASE_DELAY_MS && nowMs >= read) {
+    return { code: 'schedule-now-cooldown', untilMs: read + BASE_DELAY_MS, text: 'The channel was read less than 5 minutes ago; Schedule now works again in a few minutes.' };
+  }
+  return null;
+}
+/** D540 "Schedule now": checks the cooldown, notes the ask and writes the run-now request with fill. -> null or the
+ *  cooldown (nothing written). */
+export function requestScheduleNow(dataDir, nowMs) {
+  const cool = scheduleNowCooldown(dataDir, nowMs);
+  if (cool) return cool;
+  createUploadQueue(path.join(dataDir, 'posting', QUEUE_NAME), () => nowMs).setFillAskedAt();
+  requestRunNow(dataDir, nowMs, { fill: true });
+  return null;
+}
+/** A resumable upload session lives about a week on Google's side (YouTube Data API "Resumable uploads": the session
+ *  URI expires after one week); a failed upload with a session older than that may have finished there, so a bulk retry
+ *  leaves it for its own row. */
+export const RESUMABLE_SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+export const RETRY_SKIP_TEXT = Object.freeze({
+  'needs-fix': 'needs a fix first; use Retry on that row',
+  'not-winner': 'not an Instagram winner',
+  'too-old': 'upload too old to resume safely; use Retry on that row after checking the channel',
+});
+/** D540 "Retry failed" for YouTube: every failed upload that can work again is queued again with a fresh try count
+ *  (retryNow). Left for their own row: a failure that needs a fix first (PERMANENT: a changed or missing file, a newer
+ *  version, text over a limit, ...), an upload with a session older than RESUMABLE_SESSION_MS, and (rules.youtubeSource
+ *  'instagram-winners') a clip that is not an Instagram winner. -> { retried, skipped, why: { code: n } } */
+export function retryFailedUploads(dataDir, nowMs = Date.now(), { rules = null } = {}) {
+  const q = createUploadQueue(path.join(dataDir, 'posting', QUEUE_NAME), () => nowMs);
+  const winners = youtubeFromWinners(rules) ? instagramPromotedIds(dataDir) : null;
+  let retried = 0; let skipped = 0; const why = {};
+  const skip = (code) => { skipped++; why[code] = (why[code] ?? 0) + 1; };
+  for (const i of q.items()) {
+    if (i.state !== 'failed') continue;
+    if (PERMANENT.has(i.reason)) { skip('needs-fix'); continue; }
+    if (winners && !winners.has(i.id)) { skip('not-winner'); continue; }
+    const at = Date.parse(i.updatedAt ?? '');
+    if (i.session && (!Number.isFinite(at) || nowMs - at > RESUMABLE_SESSION_MS)) { skip('too-old'); continue; }
+    if (q.retryNow(i.id)) retried++;
+  }
+  return { retried, skipped, why };
 }
 
 /**
@@ -452,6 +524,12 @@ export function createUploadQueue(file, now = () => Date.now()) {
     /** YM1: the last channel read of an added channel (main keeps `schedule` above). */
     scheduleOf: (acct) => (acct === MAIN ? read().schedule ?? null : read().schedules?.[acct] ?? null),
     setScheduleOf(acct, s) { if (acct === MAIN) { this.setSchedule(s); return; } const j = read(); j.schedules = { ...(isPlain(j.schedules) ? j.schedules : {}), [acct]: s }; write(j); },
+    /** D540: the result of the last channel read try per channel: { at, ok, code, detail, scanned, count } (the status card). */
+    lastReadOf: (acct) => { const r = read().lastRead; return isPlain(r) && isPlain(r[acct]) ? r[acct] : null; },
+    setLastReadOf(acct, r) { const j = read(); j.lastRead = { ...(isPlain(j.lastRead) ? j.lastRead : {}), [acct]: { ...r, at: new Date(now()).toISOString() } }; write(j); },
+    /** D540: when "Schedule now" was last asked (its cooldown). */
+    fillAskedAt: () => { const v = read().fillAskedAt; return typeof v === 'string' ? v : null; },
+    setFillAskedAt() { const j = read(); j.fillAskedAt = new Date(now()).toISOString(); write(j); },
     /** Adds a queued item unless the id is already known (in any state). YM1: a new item starts in the pool (account
      *  null); the chain deals it to a channel (accounts.mjs dealPool). */
     add(id) {
@@ -506,6 +584,7 @@ const REASON_TEXT = {
   'schedule-read-failed': 'Waiting: could not read the scheduled posts in YouTube Studio; will try again',
   'schedule-config-bad': 'Waiting: the schedule settings are not valid (Settings > Posting & growth > Auto-post, or data/posting/schedule.json)',
   'schedule-read-incomplete': 'Waiting: Ujwalam could not read far enough back in the channel uploads to see every scheduled post; raise maxPages in data/posting/schedule.json',
+  'schedule-read-bad-answer': "Waiting: YouTube's answer about the scheduled posts was incomplete or late; tried again in a few minutes",
   'schedule-off': 'Waiting: switch on Scheduled posting; automatic uploads always go up with a publish time',
   'slot-passed': 'Getting a new public time: the planned one came too close before the upload could finish',
   'schedule-beyond-cap': 'Waiting: the next free public time is further ahead than the schedule allows (days ahead, Settings > Posting & growth > Auto-post); planned again later',
@@ -795,15 +874,17 @@ export function createPostChain(opts) {
     const need = queued.filter((i) => !i.publishAt || isRetry(i, t, cfg));
     const recheck = queued.filter((i) => dueIds.has(i.id) && i.publishAt && !i.session && !isRetry(i, t, cfg));
     if (!force && !need.some((i) => !capWait(i)) && !recheck.length) return cfg;
-    const wait = (code, delay) => {
+    // D540: detail = the reader's own message (logged and kept with the last read result, never dropped).
+    const wait = (code, delay, detail = null) => {
       readFail = code; freshUnused = false; holdTimes = null; holdReadAt = null; // Codex D434: a failed read voids the older one
       if (NOTICE_TEXT[code]) notice(code);
       // A too-close slot is dropped here (it can no longer be used) and marked for the D314 retry; nothing else is released.
       for (const i of need) queue.patch(i.id, { publishAt: null, reason: code, nextAt: new Date(t + delay).toISOString(), ...(isRetry(i, t, cfg) ? { reslot: true } : {}) });
       // A slot that could not be re-checked is kept but not used: the item waits for the next read.
       for (const i of recheck) queue.patch(i.id, { reason: code, nextAt: new Date(t + delay).toISOString() });
-      log(`posting: ${REASON_TEXT[code] ?? code}; ${need.length + recheck.length} clip(s) wait for a checked publish time`);
+      log(`posting: ${REASON_TEXT[code] ?? code}${detail ? ` (${String(detail).slice(0, 200)})` : ''}; ${need.length + recheck.length} clip(s) wait for a checked publish time`);
     };
+    const noteRead = (r) => { try { queue.setLastReadOf(acct, r); } catch { /* the status card only */ } };
     // D434 (user 2026-11-22, up to 100 uploads a day): a COMPLETE channel read saved by this chain less than
     // readReuseMinutes ago is used again instead of a new read (a read can cost 401 units; one before every session
     // capped the day at 21). Slots given out since that read are in the queue, so they stay taken. An incomplete
@@ -819,12 +900,14 @@ export function createPostChain(opts) {
     let accessToken;
     try {
       const scopes = typeof auth.grantedScopes === 'function' ? await auth.grantedScopes() : null;
-      if (!Array.isArray(scopes) || !scopes.includes(READONLY_SCOPE)) { wait('schedule-scope-missing', SIGNIN_WAIT_MS); return cfg; }
+      if (!Array.isArray(scopes) || !scopes.includes(READONLY_SCOPE)) { noteRead({ ok: false, code: 'schedule-scope-missing', detail: null }); wait('schedule-scope-missing', SIGNIN_WAIT_MS); return cfg; }
       accessToken = await auth.accessToken();
     } catch (e) {
       // YM2: an added channel whose token fails pauses; its clips go back to the pool on the next pass.
       if (acct !== MAIN) pauseChannel(acct, t + SIGNIN_WAIT_MS, 'not-signed-in');
-      wait(e?.code === 'oauth-no-client' ? 'no-oauth-client' : 'not-signed-in', SIGNIN_WAIT_MS); return cfg;
+      const code = e?.code === 'oauth-no-client' ? 'no-oauth-client' : 'not-signed-in';
+      noteRead({ ok: false, code, detail: e?.message ?? null });
+      wait(code, SIGNIN_WAIT_MS, e?.message); return cfg;
     }
     let read;
     // The whole read's units are reserved before the first request (locked check + charge); unused ones are given back.
@@ -834,7 +917,9 @@ export function createPostChain(opts) {
     // video that went public while the pages were read still counts; that later time is also the planning time below.
     try { read = await readChannelSchedule({ accessToken, fetchImpl: scan.fetch, nowMs, cfg, ...(opts.readDeadlineMs ? { deadlineMs: opts.readDeadlineMs } : {}) }); } catch (e) {
       const code = e instanceof ScheduleError ? e.code : 'schedule-read-failed';
-      wait(code, code === 'schedule-scope-missing' ? SIGNIN_WAIT_MS : BASE_DELAY_MS);
+      const detail = typeof e?.message === 'string' && e.message ? e.message : null;
+      noteRead({ ok: false, code, detail });
+      wait(code, code === 'schedule-scope-missing' ? SIGNIN_WAIT_MS : BASE_DELAY_MS, detail);
       return cfg;
     } finally { scan.done(); }
     // The lock may have been taken over while the read ran: the read then serves nothing (the holder stops).
@@ -843,7 +928,12 @@ export function createPostChain(opts) {
     queue.setSchedule({ channelLast: read.last !== null ? toIso(read.last) : null, channelTimes: (read.times ?? []).map(toIso), recentTimes: (read.recent ?? []).map(toIso),
       count: read.count, scanned: read.scanned, truncated: read.truncated, readAt: toIso(tr) });
     // Page cap hit: an older scheduled post could be past the pages read, so no slot is given out (never a guess).
-    if (read.truncated) { wait('schedule-read-incomplete', SIGNIN_WAIT_MS); return cfg; }
+    if (read.truncated) {
+      const detail = `stopped after ${read.pages ?? cfg.maxPages} pages (${read.scanned} uploads) with more uploads left`;
+      noteRead({ ok: false, code: 'schedule-read-incomplete', detail, scanned: read.scanned });
+      wait('schedule-read-incomplete', SIGNIN_WAIT_MS, detail); return cfg;
+    }
+    noteRead({ ok: true, code: null, detail: null, scanned: read.scanned, count: read.count });
     return planFrom({ times: read.times ?? [], recent: read.recent ?? [], last: read.last ?? null, readAt: tr }, tr, cfg, t);
   }
 
@@ -863,7 +953,11 @@ export function createPostChain(opts) {
         capped++; continue;
       }
       const at = toIso(p.at);
-      if (i.publishAt === at && !i.reslot) continue; // a slot that did not change
+      if (i.publishAt === at && !i.reslot) {
+        // a slot that did not change; D540: a read wait it had is over now (the read worked), so it no longer reads as held
+        if (clear && (i.reason !== null || i.nextAt)) queue.patch(i.id, { reason: null, nextAt: null });
+        continue;
+      }
       if (i.publishAt) moved++; else given++;
       queue.patch(i.id, { publishAt: at, slotAt: toIso(tr), reslot: null, ...(clear ? { reason: null, nextAt: null } : {}) });
     }
@@ -949,7 +1043,7 @@ export function createPostChain(opts) {
   }
 
   /** Read failures that keep an item waiting (no attempt used) when they stop a session start. */
-  const READ_WAITS = new Set(['schedule-read-failed', 'schedule-read-incomplete', 'schedule-scope-missing', 'schedule-config-bad', 'quota-day-used', 'quota-unreadable', 'quota-busy', 'not-signed-in', 'no-oauth-client', 'schedule-busy', 'request-timeout']);
+  const READ_WAITS = new Set(['schedule-read-failed', 'schedule-read-incomplete', 'schedule-read-bad-answer','schedule-scope-missing', 'schedule-config-bad', 'quota-day-used', 'quota-unreadable', 'quota-busy', 'not-signed-in', 'no-oauth-client', 'schedule-busy', 'request-timeout']);
 
   async function uploadPass({ store, auth, due, capOf, overBudget, busyWait, hold, limit = 0, cap = null }) {
     let started = 0;
@@ -1514,10 +1608,19 @@ export function createPostChain(opts) {
       if (killSnaps) void Promise.all([outputsStatus(), allOutputs()]).then(([o, all]) => killSnaps.observe(o, all)).catch(() => {}); // D492: all = records too (3D snaps render only off air)
       // PT3 "Run auto-post now": the studio's request file starts a full pass (folder scan included) on this tick.
       const runNow = takeRunNow(dataDir);
-      if (runNow && busy) { requestRunNow(dataDir, nowMs()); return Promise.resolve({ skipped: 'busy' }); } // kept for the next tick
-      if (runNow) { lastScan = -Infinity; log('posting: auto-post pass started by Run auto-post now'); }
+      if (runNow && busy) { requestRunNow(dataDir, nowMs(), { fill: runNow.fill }); return Promise.resolve({ skipped: 'busy' }); } // kept for the next tick
+      if (runNow) { lastScan = -Infinity; log(`posting: auto-post pass started by ${runNow.fill ? 'Schedule now' : 'Run auto-post now'}`); }
       if (!runNow && nowMs() - lastTick < (opts.tickEveryMs ?? TICK_EVERY_MS)) return Promise.resolve({ skipped: 'throttled' });
       lastTick = nowMs();
+      if (runNow?.fill) {
+        // D540 Schedule now: clips waiting on a read, a sign-in or a busy lock are due now; the pass gives them free times
+        // (every rule still applies: the gap, the quota, the day's caps, the live check)
+        return guarded(async () => {
+          const n = fillWaiting(queue, nowMs());
+          if (n) log(`posting: Schedule now: ${n} waiting clip(s) get their free times in this pass`);
+          return step();
+        });
+      }
       return guarded(step);
     },
   };

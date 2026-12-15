@@ -89,7 +89,7 @@ describe('channel read: whole uploads list (D375, D409)', () => {
   });
 
   // ---- D409 second Codex review: a malformed or partial answer is incomplete (fail closed), never a partial success ----
-  test('missing playlist items, a missing video id, missing video details or a short details list: schedule-read-incomplete', async () => {
+  test('missing playlist items, a missing video id, missing video details or a short details list: schedule-read-bad-answer', async () => {
     const cfg = loadScheduleConfig(DEFAULT_SCHEDULE);
     const faults = {
       'no items list': (url, b) => (url.pathname.endsWith('/playlistItems') ? { nextPageToken: b.nextPageToken } : b),
@@ -101,7 +101,7 @@ describe('channel read: whole uploads list (D375, D409)', () => {
     for (const [name, fault] of Object.entries(faults)) {
       const f = fakeChannel(10);
       const fetchImpl = async (u, o) => { const res = await f.fetchImpl(u, o); const b = await res.json(); const nb = fault(new URL(u), b); return { ...res, json: async () => nb }; };
-      await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg }), { code: 'schedule-read-incomplete' }, name);
+      await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg }), { code: 'schedule-read-bad-answer' }, name);
     }
   });
 
@@ -112,7 +112,7 @@ describe('channel read: whole uploads list (D375, D409)', () => {
       o?.signal?.addEventListener('abort', () => { aborted = true; resolve({ ok: false, status: 0, json: async () => ({}) }); });
     });
     const t = Date.now();
-    await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg, deadlineMs: 50 }), { code: 'schedule-read-incomplete' });
+    await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg, deadlineMs: 50 }), { code: 'schedule-read-bad-answer' });
     assert.ok(Date.now() - t < 5000); assert.equal(aborted, true);
     const { READ_DEADLINE_MS } = await import('../services/posting/schedule-read.mjs');
     const { LOCK_MAX_HOLD_MS } = await import('../services/posting/auto-chain.mjs');
@@ -125,7 +125,7 @@ describe('channel read: whole uploads list (D375, D409)', () => {
     for (const bad of [null, 5, '', {}]) {
       const f = fakeChannel(10);
       const fetchImpl = async (u, o) => { const res = await f.fetchImpl(u, o); const b = await res.json(); const nb = new URL(u).pathname.endsWith('/playlistItems') ? { ...b, nextPageToken: bad } : b; return { ...res, json: async () => nb }; };
-      await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg }), { code: 'schedule-read-incomplete' }, JSON.stringify(bad));
+      await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg }), { code: 'schedule-read-bad-answer' }, JSON.stringify(bad));
     }
   });
 
@@ -138,7 +138,7 @@ describe('channel read: whole uploads list (D375, D409)', () => {
         const nb = new URL(u).pathname.endsWith('/playlistItems') ? { ...b, items: b.items.map((i, k) => (k === 2 ? { ...i, contentDetails: { videoId: i.contentDetails.videoId, ...(bad === undefined ? {} : { videoPublishedAt: bad }) } } : i)) } : b;
         return { ...res, json: async () => nb };
       };
-      await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg }), { code: 'schedule-read-incomplete' }, String(bad));
+      await assert.rejects(readChannelSchedule({ accessToken: 'x', fetchImpl, nowMs: T0, cfg }), { code: 'schedule-read-bad-answer' }, String(bad));
     }
   });
 

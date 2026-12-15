@@ -5973,3 +5973,58 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
   defaults H 1080p60 9000 kbps, V 1080x1920 30 fps 6000 kbps when both run.
 - **Deferred:** global hotkeys, per-app sound, face AI, GPU clip models, in-app updates and service swap, plugin
   installs, panic pipe, early studio start, bot management (see the plan's list).
+
+## D540 Posting status card: run the scheduling when Ujwalam did not (user 2026-12-15)
+
+- **Asked:** "there are no scheduled posts on any social media from Ujwalam ... implement a user friendly UI where the user
+  can run the scheduling if Ujwalam fails to do so."
+- **Changed:** a POSTING STATUS card at the top of Settings > Posting & growth (`posting-status.mjs`, route
+  `GET ui/api/posts/posting-status`, files only). YouTube: the next public time or "Held: <reason>", what YouTube gets
+  (every clip, or Instagram winners N a day with today's pick), and the last channel read with its real result.
+  Instagram: the next post and why (the gap after the last post, today's limit reached, due now), and "Today X of Y ·
+  N waiting · M behind plan · K will retry". A line "Posting pauses while Ujwalam is closed" after a close of an hour or
+  more (studio-exits.jsonl against the UI server's start). Buttons: "Schedule now", "Retry failed", "Check the channel
+  again", each with a busy text, a plain result line and Retry on failure, no confirm (D332). A "YouTube gets" choice
+  (Instagram winners / Every clip) and winners a day, saved with its own click through `POST ui/api/posts/auto/rules`
+  (a source-only edit leaves the other rules alone; the card's own save keeps the choice). The scheduling manager shows
+  one line per platform and "Schedule now" at its top.
+- **Schedule now:** `POST ui/api/posts/auto/schedule-now` writes the run-now request with `fill: true`. On its next tick
+  the chain makes the clips that wait on a read, a sign-in, a busy lock or a timeout due now (`fillWaiting`), then runs
+  the normal pass: the 60-minute gap, the day's caps, the quota day and the live check still apply. Refused while a
+  stream is live or starting, and with auto post off. No tray or background posting: posting runs only while Ujwalam is
+  open, and the card says so.
+- **Retry failed:** `POST ui/api/posts/retry-failed` puts every failed YouTube upload and Instagram post that can work
+  again back in its queue with a fresh try count; the permanent ones (YouTube) and the final ones (Instagram) keep their
+  own row and Retry. An Instagram retry keeps its container id, so a container already made is checked first and never
+  posted twice. Pacing still applies; the answer says when the next ones go.
+- **Reasons split:** the channel read's page cap stays `schedule-read-incomplete` and is the only one that says "raise
+  maxPages"; a malformed or partial answer and the read deadline are now `schedule-read-bad-answer` ("incomplete or
+  late; tried again in a few minutes"). The reader's message is logged with the wait and kept per channel as the last
+  read (`upload-queue.json` `lastRead`), also for the manual check. A revived Reel whose old reason was
+  `container-stuck` reads "Not posted yet: its last Instagram upload never finished, so it gets one fresh upload in its
+  turn" (display only; the revive itself is unchanged).
+- **Review fixes (fresh reviewer, same day):**
+  - Schedule now has a cooldown. It is refused (409 `schedule-now-cooldown`, plain text, `untilAt`) within 5 minutes
+    (BASE_DELAY_MS) of the last ask or of the last channel read try. A refused ask writes nothing.
+  - With posting off, the route is refused like every posting route (404 `posting-off`).
+  - Retry failed in winners mode (`youtubeSource: instagram-winners`) retries only promoted Instagram winners. The
+    others stay with "not an Instagram winner".
+  - A failed upload whose resumable session is older than a week (Google's session lifetime) is left for its own row
+    ("upload too old to resume safely; use Retry on that row after checking the channel"). The answer says why per
+    group (`skippedText`).
+  - A retried Instagram job keeps a due time that is still ahead. Otherwise it gets the next free pacing slot (the gap
+    rule with no pacing), never "now".
+  - A source-only "YouTube gets" save with no rules file of the user's own writes the card's default rules plus the
+    source. It never copies the shipped template as the user's own, so the card does not switch to "your own rules".
+  - "Held" counts only clips with no public time yet, or whose wait is still ahead. A channel read that keeps a slot
+    unchanged clears its old read wait.
+  - The closed line rounds total minutes first, so it never says "1 h 60 min".
+  - Each card button has its own busy text, result line and Retry. "Schedule now" says "Asked; the lines above show the
+    result". Error codes read as plain words. Lines keep their place when empty, and the manager's button has a fixed
+    width.
+- **Evidence:** `tests/posting-status.test.mjs` (builder on a fixed clock, held filter, reason split, fill refusals,
+  the cooldown, retry helpers with winners mode, old sessions and a second click, the Instagram retry slot, the rules
+  edit with and without a user file, the routes); `tests/posting-e2e.test.mjs` (a fill pass against the local fake
+  YouTube on an injected clock: read waits end, two uploads 60 minutes apart, the day cap holds, a second fill sends
+  nothing; a quota wait is not ended by a fill); `tests/studio-qml-posting.test.mjs` (card lines, per-button results,
+  the cooldown on its own row); updated reason codes in `tests/posting-auto-d375.test.mjs`.

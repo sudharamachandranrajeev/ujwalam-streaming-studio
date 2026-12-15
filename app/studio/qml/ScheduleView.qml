@@ -89,6 +89,56 @@ Item {
             font.family: Theme.family
             font.pixelSize: Theme.ty.caption
         }
+        Item { // D540 posting status: one line per platform and "Schedule now"; fixed height, so nothing moves
+            objectName: "schedStatus"
+            width: parent.width
+            height: 54
+            Column {
+                anchors { left: parent.left; right: schedNowCol.left; rightMargin: Theme.sp.s; verticalCenter: parent.verticalCenter }
+                spacing: 2
+                Text {
+                    objectName: "schedStatusYt"
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: view.center.ytStatus
+                    color: Theme.c.text
+                    font.family: Theme.family
+                    font.pixelSize: Theme.ty.caption
+                }
+                Text {
+                    objectName: "schedStatusIg"
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: view.center.igStatus
+                    color: Theme.c.text
+                    font.family: Theme.family
+                    font.pixelSize: Theme.ty.caption
+                }
+                Text {
+                    objectName: "schedStatusMsg"
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: view.center.statusMsg
+                    color: view.center.statusFailed ? Theme.c.danger : Theme.c.muted
+                    font.family: Theme.family
+                    font.pixelSize: Theme.ty.caption
+                }
+            }
+            Column {
+                id: schedNowCol
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                UButton {
+                    objectName: "schedScheduleNow"
+                    text: view.center.scheduling ? "Scheduling..." : view.center.statusFailed ? "Retry" : "Schedule now"
+                    width: 130 // fixed: the label changes, the lines beside it never move
+                    implicitHeight: 26
+                    enabled: !view.center.scheduling
+                    tip: "Runs the scheduling at once: waiting clips get their times now. The 60-minute gap, the daily limits and the quota still apply. Never while a stream is live or starting."
+                    focusPolicy: Qt.NoFocus
+                    onClicked: view.center.scheduleNow()
+                }
+            }
+        }
         Rectangle { // D530 posting plan: how far ahead posting is planned, what went through, what is left, what failed
             objectName: "schedPlan"
             visible: view.center.planRows.length > 0

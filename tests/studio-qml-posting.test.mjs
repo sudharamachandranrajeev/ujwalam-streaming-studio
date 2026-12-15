@@ -18,7 +18,7 @@ import { createFlags } from '../services/flags/index.mjs';
 import { createStudioServer } from '../services/studio-ui/server.mjs';
 import { createProjectSync } from '../services/studio-ui/project-sync.mjs';
 import { createProject, saveProject } from '../services/project/index.mjs';
-import { QUEUE_NAME, createUploadQueue } from '../services/posting/auto-chain.mjs';
+import { QUEUE_NAME, RUN_NOW_NAME, createUploadQueue } from '../services/posting/auto-chain.mjs';
 import { userRulesFile } from '../services/posting/auto-post.mjs';
 import { userScheduleFile } from '../services/posting/schedule.mjs';
 import { prefsFile } from '../services/posting/post-prefs.mjs';
@@ -62,7 +62,7 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     const host = { describe: () => fake.describe(), call: (m, p) => fake.call(m, p) };
     const core = { describe: () => ({ available: false }), call: async () => null, confirm: async () => null };
     const key = 't'.repeat(40);
-    const youtube = { auth: { status: async () => ({ signedIn: false, hasClient: false }) }, fetchImpl: async () => { throw new Error('no network in tests'); } };
+    const youtube = { auth: { status: async () => ({ signedIn: false, hasClient: false }) }, fetchImpl: async () => { throw new Error('no network in tests'); }, outputsStatus: async () => ({ sinks: [] }) };
     const srv = createStudioServer({ uiRoot: UI, core, host, launchKey: key, dataDir, flags, bots: createFakeBots(), projectSync: createProjectSync({ file }),
       limits: { statusPollMs: 50 }, tcpAnswers: async () => false, botConfig: () => ({}), now: () => NOW, youtube });
     const { port } = await srv.listen();
@@ -223,6 +223,52 @@ describe('QML studio Settings > Posting & growth > Auto-post (headless probe)', 
     assert.match(words, /Upload clips automatically/);
     assert.match(words, /Check the channel again/);
     assert.doesNotMatch(words, /\bD\d{2,}\b|[\\/][\w.-]+\.(json|mjs|cpp|md)\b/, 'no decision numbers or file paths in the words');
+  });
+
+  // ---- D540 POSTING STATUS ----
+  // No extra re-selects after a click: the probe runs each action, and reads its line, only once no request of the
+  // screens is on the way (main.cpp afterReveal, probeIdle), so a result is read after its answer (and the status reload
+  // it starts) arrived. Each test then checks that signal itself: nothing busy, and the button's own result line set.
+  const settled = (st, k) => { assert.equal(st.busy, '', 'no button still at work'); assert.notEqual(st.acts[k]?.msg ?? '', '', `${k} has its result line`); return st.acts[k]; };
+  test('D540: the Posting status card says each platform in plain words; YouTube gets is saved with its own click', async () => {
+    const r = await probe({ actions: [...open, ...WAIT, 'ap-ytsource:instagram-winners', 'ap-winners:3', 'ap-ytsource-save'] });
+    const st = r.ap.status;
+    assert.match(st.youtube.line, /^Next YouTube post: /);
+    assert.equal(st.youtube.readText, 'Channel not read yet');
+    assert.equal(st.instagram.line, 'Nothing waiting for Instagram');
+    assert.match(st.instagram.todayText, /^Today 0 of \d+ · 0 waiting · 0 behind plan · 0 will retry$/);
+    assert.match(node(r.p, 'pstYtLine').text, /^Next YouTube post: /);
+    assert.ok(node(r.p, 'pstScheduleNow')?.visible);
+    // lines with nothing to say keep their place (no layout jump when they fill)
+    assert.ok(node(r.p, 'pstInfo')?.visible && node(r.p, 'pstClosed')?.visible);
+    assert.equal(done(r.p)['ap-ytsource-save'], true);
+    const save = settled(st, 'source');
+    assert.equal(save.msg, 'Saved: YouTube gets the Instagram winners, 3 a day.');
+    assert.deepEqual([st.ytSource, st.ytWinners, st.ytSourceDirty, save.failed], ['instagram-winners', 3, false, false]);
+    const rules = JSON.parse(readFileSync(userRulesFile(r.dataDir), 'utf8'));
+    assert.deepEqual([rules.youtubeSource, rules.youtubeWinnersPerDay], ['instagram-winners', 3]);
+  });
+
+  test('D540: Schedule now asks the chain for a filling pass (one click); Retry failed with nothing failed says so', async () => {
+    const r = await probe({ actions: [...open, ...WAIT, 'ap-schedule-now', 'ap-retry-failed'] });
+    const d = done(r.p);
+    assert.deepEqual([d['ap-schedule-now'], d['ap-retry-failed']], [true, true]);
+    assert.equal(JSON.parse(readFileSync(path.join(r.dataDir, 'posting', RUN_NOW_NAME), 'utf8')).fill, true);
+    const sch = settled(r.ap.status, 'schedule');
+    assert.deepEqual([sch.msg, sch.failed], ['Asked; the lines above show the result.', false]);
+    const ret = settled(r.ap.status, 'retry');
+    assert.deepEqual([ret.msg, ret.failed], ['Nothing failed, so nothing to retry.', false]);
+    assert.equal(r.item().state, 'queued', 'no post changed');
+  });
+
+  test('D540: a second Schedule now within minutes is refused in plain words on its own row, with its own Retry', async () => {
+    const r = await probe({ actions: [...open, ...WAIT, 'ap-schedule-now', 'ap-schedule-now'] });
+    const sch = settled(r.ap.status, 'schedule');
+    assert.equal(sch.failed, true);
+    assert.match(sch.msg, /^Not scheduled: Schedule now was asked just now; it works again in a few minutes\.$/);
+    assert.equal(node(r.p, 'pstScheduleNowMsg')?.text, sch.msg);
+    assert.ok(node(r.p, 'pstScheduleNowRetry')?.visible);
+    assert.equal(r.ap.status.acts.retry, undefined, 'the other buttons keep their own (empty) lines');
   });
 
   // ---- Save / Cancel / the unsaved question ----

@@ -19,7 +19,7 @@ import { IG_DB_NAME, dailyWinners, igScores, openIgStore } from '../analytics/in
 import { QUEUE_NAME, createUploadQueue, reasonText, shownPublishAt } from './auto-chain.mjs';
 import { schedulePreview } from './auto-settings.mjs';
 import { createStoryPoster } from './stories.mjs';
-import { createInstagramQueue, IG_QUEUE_NAME, igReasonText, readIgNextTries } from './instagram-queue.mjs';
+import { createInstagramQueue, IG_QUEUE_NAME, igJobReasonText, readIgNextTries } from './instagram-queue.mjs';
 import { MAIN, accountOf, channelLabel, readAccounts } from './accounts.mjs';
 import { proofText, readProof } from './post-proof.mjs';
 import { LEDGER_NAME, createLedger, postId } from './index.mjs';
@@ -86,7 +86,7 @@ export function scheduleManagerView(dataDir, { posts = [], nowMs = Date.now(), b
     const p = byId.get(i.id);
     const gone = state === 'failed' && !p && IG_GONE.has(i.reason); // a post copy made again (repackage-missing) can be retried
     const e = state === 'failed' ? ledgerById.get(i.id) : null;
-    const why = gone ? GONE_TEXT : i.reason ? igReasonText(i.reason) : '';
+    const why = gone ? GONE_TEXT : i.reason ? igJobReasonText(i) : '';
     const yt = youtubeText(e);
     const nt = state === 'waiting' ? tries.get(i.id) ?? null : null;
     const behind = nt !== null && ms(i.dueAt) !== null && nt.at > ms(i.dueAt); // its planned time has passed or will

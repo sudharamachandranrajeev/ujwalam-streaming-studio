@@ -34,7 +34,10 @@ import { BOTS, BOT_LABELS, GRACEFUL_MS, createBots } from '../bots/index.mjs';
 import { createFlags } from '../flags/index.mjs';
 import { LEDGER_NAME, POSTING_FLAG, createPostStore, limitsFit, loadLimits } from '../posting/index.mjs';
 import { createYoutubeAuth } from '../posting/oauth.mjs';
-import { QUEUE_NAME, clearStuckLock, createUploadQueue, requestRunNow, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
+import { QUEUE_NAME, RETRY_SKIP_TEXT, clearStuckLock, createUploadQueue, requestRunNow, requestScheduleNow, retryFailedUploads, stuckLock, readQueueSummary, reasonText, shownPublishAt, streamOnly } from '../posting/auto-chain.mjs';
+import { postingStatus } from '../posting/posting-status.mjs';
+import { IG_FLAG } from '../posting/instagram.mjs';
+import { MAIN as MAIN_CHANNEL } from '../posting/accounts.mjs';
 import { AUTO_FLAG, AUTO_LOG_NAME, NOTICE_TASK, NOTICE_TEXT, createAutoLog, createRulesSource, describeMode, liveBlock, planAuto, rankerMinScore } from '../posting/auto-post.mjs';
 import { previewRules } from '../posting/preview.mjs';
 import { CLEANUP_FLAG, cleanupPlan, readKeepList, setKeep } from './recording-cleanup.mjs';
@@ -48,7 +51,7 @@ import { SCHEDULE_FLAG, userScheduleFile } from '../posting/schedule.mjs';
 import { UploadError, checkPostStatus } from '../posting/youtube.mjs';
 import { createInstagramRoutes } from './instagram-routes.mjs';
 import { createChannelRoutes } from './channels-routes.mjs';
-import { igReasonText, queueInstagramNow, readInstagramStates, createInstagramQueue, IG_QUEUE_NAME } from '../posting/instagram-queue.mjs';
+import { igReasonText, queueInstagramNow, readInstagramStates, createInstagramQueue, IG_QUEUE_NAME, retryFailedInstagram } from '../posting/instagram-queue.mjs';
 import { scheduleManagerView } from '../posting/schedule-manager.mjs';
 import { postingPlan } from '../posting/posting-plan.mjs';
 import { retryMissing } from '../posting/post-proof.mjs';
@@ -463,6 +466,7 @@ const publicRecord = (r) => { const { before, appliedText, ...rest } = r; return
 export function createStudioServer(opts) {
   const limits = { ...LIMITS, ...(opts.limits ?? {}) };
   const now = opts.now ?? Date.now;
+  const serverStartedAt = now(); // D540: the studio's start (the launcher makes the server at once), for the closed line
   const root = realpathSync(path.resolve(opts.uiRoot));
   const { core } = opts;
   // LU5 maintenance lock (D343): every stream or recording start to the host holds a launcher lease (authority below).
@@ -2452,14 +2456,24 @@ export function createStudioServer(opts) {
       // the channel again (read-only scope, at most every 10 minutes); otherwise the times saved at the chain's last read.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       const t = now();
-      let channel = null; let liveError = null;
+      let channel = null; let liveError = null; let liveDetail = null;
       if (url.searchParams.get('fresh') === '1') {
         if (!channelRead || t - channelRead.at >= CHANNEL_READ_EVERY_MS) {
+          // D540: the result (and the reader's own message) is kept as the channel's last read, for the Posting status card
+          const noteRead = (r) => { try { createUploadQueue(path.join(opts.dataDir, 'posting', QUEUE_NAME), now).setLastReadOf(MAIN_CHANNEL, r); } catch { /* the card only */ } };
           channelRead = { at: t, promise: (async () => readChannelForPreview({ dataDir: opts.dataDir, auth: youtubeAuth(), fetchImpl: opts.youtube?.fetchImpl ?? fetch, nowMs: t }))()
-            .then((c) => ({ channel: c }), (e) => ({ error: String(e?.code ?? 'schedule-read-failed').slice(0, 40) })) };
+            .then((c) => {
+              noteRead(c.truncated ? { ok: false, code: 'schedule-read-incomplete', detail: 'stopped at the page limit with more uploads left' } : { ok: true, code: null, detail: null });
+              return { channel: c };
+            }, (e) => {
+              const code = String(e?.code ?? 'schedule-read-failed').slice(0, 40);
+              const detail = typeof e?.message === 'string' && e.message && e.message !== code ? e.message.slice(0, 200) : null;
+              noteRead({ ok: false, code, detail });
+              return { error: code, detail };
+            }) };
         }
         const r = await channelRead.promise;
-        channel = r.channel ?? null; liveError = r.error ?? null;
+        channel = r.channel ?? null; liveError = r.error ?? null; liveDetail = r.detail ?? null;
       }
       const count = Number(url.searchParams.get('count') ?? 10);
       // Fifth Codex review (D409): a stuck posting lock (crash-left claim, both owners dead) is shown with its one-click clear.
@@ -2470,9 +2484,9 @@ export function createStudioServer(opts) {
         if (url.searchParams.get('brief') === '1') {
           const times = [...pv.queue.map((q) => Date.parse(q.publishAt)), ...pv.channel.map((c) => Date.parse(c))].filter(Number.isFinite).sort((x, y) => x - y);
           const { queue, channel: ch, next, ...rest } = pv;
-          return json(res, 200, { ...rest, queueCount: queue.length, channelCount: ch.length, nextAt: times.length ? new Date(times[0]).toISOString() : null, liveError, stuckLock: stuck });
+          return json(res, 200, { ...rest, queueCount: queue.length, channelCount: ch.length, nextAt: times.length ? new Date(times[0]).toISOString() : null, liveError, liveDetail, stuckLock: stuck });
         }
-        return json(res, 200, { ...pv, liveError, stuckLock: stuck });
+        return json(res, 200, { ...pv, liveError, liveDetail, stuckLock: stuck });
       } catch { return json(res, 500, { error: 'schedule-unavailable' }); }
     }
     if (req.method === 'GET' && route === '/ui/api/posts/schedule/list') {
@@ -2486,6 +2500,16 @@ export function createStudioServer(opts) {
       // how far ahead it is scheduled and when it runs out at the current pace; plus the status strip line. Files only.
       if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
       try { return json(res, 200, postingPlan(opts.dataDir, { nowMs: now() })); } catch { return json(res, 500, { error: 'plan-unavailable' }); }
+    }
+    if (req.method === 'GET' && route === '/ui/api/posts/posting-status') {
+      // D540 Posting status card: per platform the next post (or why it is held), YouTube's source and last channel read,
+      // Instagram's pacing for today, and a line after a long close. Files only, no network.
+      if (typeof opts.dataDir !== 'string') return json(res, 404, { error: 'no-data-dir' });
+      let rules = null; try { rules = rulesSrc.get(); } catch { rules = null; }
+      try {
+        const s = postingStatus(opts.dataDir, { nowMs: now(), rules, igOn: !!flags && flags.isOn(IG_FLAG), startedAt: opts.startedAt ?? serverStartedAt });
+        return json(res, 200, { ...s, autoPostOn: !!flags && flags.isOn(AUTO_FLAG) });
+      } catch { return json(res, 500, { error: 'status-unavailable' }); }
     }
     if (req.method === 'GET' && route === '/ui/api/posts/auto') {
       // Read-only: the auto-post mode and what a run would do now. Enabling stays a flag; nothing is changed here.
@@ -3000,6 +3024,36 @@ export function createStudioServer(opts) {
       if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
       try { requestRunNow(opts.dataDir, now()); } catch { return json(res, 500, { error: 'save-failed' }); }
       return json(res, 200, { ok: true });
+    }
+    if (route === '/ui/api/posts/auto/schedule-now') {
+      // D540 "Schedule now" (user 2026-12-15: run the scheduling when Ujwalam did not): one click asks the chain for a pass
+      // at once that also gives the clips waiting on a read, a sign-in or a busy lock their free times now (fill). Every
+      // rule still applies in that pass (the 60-minute gap, the quota, the day's caps). Refused while live or unreadable.
+      // A fill is refused within BASE_DELAY_MS of the last one or of the last channel read try (cooldown, plain text).
+      if (typeof opts.dataDir !== 'string' || Object.keys(body).length) return json(res, 400, { error: 'bad-params' });
+      // (posting off: every /ui/api/posts route is refused above with posting-off)
+      if (!flags.isOn(AUTO_FLAG)) return json(res, 409, { error: 'auto-post-off', text: 'Auto post is off (Settings > Features), so nothing is scheduled by itself.' });
+      const blocked = await liveBlock(streamOnly(ytOutputsStatus));
+      if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
+      let cool;
+      try { cool = requestScheduleNow(opts.dataDir, now()); } catch { return json(res, 500, { error: 'save-failed' }); }
+      if (cool) return json(res, 409, { error: cool.code, text: cool.text, untilAt: new Date(cool.untilMs).toISOString() });
+      return json(res, 200, { ok: true });
+    }
+    if (route === '/ui/api/posts/retry-failed') {
+      // D540 "Retry failed": every failed YouTube upload and Instagram post that can work again goes back in its queue with
+      // a fresh try count (one that needs a fix first keeps its own row). Pacing still applies. Local files only; refused
+      // while a stream is live or starting, or when that cannot be read (fail closed).
+      if (typeof opts.dataDir !== 'string' || Object.keys(body).length) return json(res, 400, { error: 'bad-params' });
+      const blocked = await liveBlock(streamOnly(ytOutputsStatus));
+      if (blocked) return json(res, 409, { error: blocked === 'output-live' ? 'stream-live' : blocked });
+      // In winners mode only Instagram winners are queued again (the rules in use decide), as the pass itself does.
+      let rules = null; try { rules = rulesSrc.get(); } catch { rules = null; }
+      let yt; let ig;
+      try { yt = retryFailedUploads(opts.dataDir, now(), { rules }); ig = retryFailedInstagram(opts.dataDir, now()); } catch { return json(res, 500, { error: 'save-failed' }); }
+      const skippedText = Object.entries(yt.why ?? {}).map(([k, n]) => `${n} YouTube: ${RETRY_SKIP_TEXT[k] ?? k}`).join('; ');
+      let s = null; try { s = postingStatus(opts.dataDir, { nowMs: now(), rules, igOn: !!flags && flags.isOn(IG_FLAG) }); } catch { s = null; }
+      return json(res, 200, { ok: true, youtube: yt, instagram: ig, skippedText, youtubeNext: s?.youtube.nextText ?? null, instagramNext: s?.instagram.nextText ?? null });
     }
     if (route === '/ui/api/posts/schedule-next') {
       // PT3 per-clip "Schedule next free slot": the click approves the clip (D332) and queues it at the next free time.
