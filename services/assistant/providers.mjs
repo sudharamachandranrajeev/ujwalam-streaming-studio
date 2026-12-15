@@ -147,19 +147,47 @@ function taskkillAsync(pid, { spawnImpl = spawn } = {}) {
  * walks the tree once and then kills; a tool that starts a child between that walk and its own end leaves the late child
  * running with no parent (D530 review 2026-12-15). Windows keeps the dead parent's pid as the orphan's ParentProcessId,
  * so the list is read again and every process whose parent is the tool (or one ended here) is killed with its tree,
- * until a list shows none left. Only processes created after the tool was started count (sinceMs), so a process that
- * got a reused pid is never touched. Returns true when a list shows none left, false when the list could not be read
- * or processes were still there after `rounds` lists.
- * opts: { list: () => Promise<[{ pid, ppid, created }]|null>, kill: (pid) => Promise, rounds }
+ * until a list shows none left.
+ * Windows reuses pids quickly, so a pid alone never identifies one of ours (pre-push review 2026-12-15: a program that
+ * took the tool's pid or an ended pid between rounds, or its children, must never be killed). Each process of ours is
+ * kept as pid -> { created, goneBy }: its creation time and a time by which it had ended. The tool: created = its entry
+ * in the first list (a process with its pid created between sinceMs and exitedMs; only the tool held that pid then),
+ * else unknown (sinceMs is the bound); goneBy = exitedMs. A process ended here: created = its listed creation time;
+ * goneBy = the clock after its kill returned. A listed process is ours when:
+ *   - it was ended here and is listed again with the identical creation time (still dying or missed): killed again;
+ *     the tool itself is never killed by pid (it has exited before the sweep runs);
+ *   - its parent pid is one of ours and it was created while that parent lived (created .. goneBy): a child created
+ *     before its recorded parent, or after the parent was gone, belongs to another holder of that pid;
+ *   - and, for a parent-pid match, no listed live process holds that pid with another creation time and is older than
+ *     the child (such a process reused the pid; the child may be its own).
+ * Only processes created after the tool was started count (sinceMs). Returns true when a list shows none left, false
+ * when the list could not be read or processes were still there after `rounds` lists.
+ * opts: { list: () => Promise<[{ pid, ppid, created }]|null>, kill: (pid) => Promise, rounds,
+ *         exitedMs (when the tool had exited; default: now() when the sweep starts), now (clock, ms) }
  */
-export async function sweepLateChildren(rootPid, sinceMs, { list = listWinProcesses, kill = taskkillAsync, rounds = 5 } = {}) {
-  const ended = new Set();
+export async function sweepLateChildren(rootPid, sinceMs, { list = listWinProcesses, kill = taskkillAsync, rounds = 5, exitedMs = null, now = Date.now } = {}) {
+  const rootGoneBy = exitedMs ?? now();
+  const ours = new Map(); // pid -> { created (null: unknown, sinceMs bounds it), goneBy }
   for (let i = 0; i < rounds; i++) {
     const procs = await list();
     if (!procs) return false;
-    const left = procs.filter((p) => p.pid !== rootPid && p.created >= sinceMs && (p.ppid === rootPid || ended.has(p.ppid) || ended.has(p.pid)));
+    if (i === 0) {
+      const root = procs.find((p) => p.pid === rootPid && p.created >= sinceMs && p.created <= rootGoneBy);
+      ours.set(rootPid, { created: root ? root.created : null, goneBy: rootGoneBy });
+    }
+    const byPid = new Map(procs.map((p) => [p.pid, p]));
+    const isOurs = (pid, created) => { const o = ours.get(pid); return !!o && o.created !== null && o.created === created; };
+    const childOf = (p) => {
+      const parent = ours.get(p.ppid);
+      if (!parent) return false;
+      if (p.created < (parent.created ?? sinceMs) || p.created > parent.goneBy) return false; // not created while it lived
+      const holder = byPid.get(p.ppid); // a live process with the parent's pid now
+      if (holder && !isOurs(holder.pid, holder.created) && holder.created <= p.created) return false; // reused pid
+      return true;
+    };
+    const left = procs.filter((p) => p.pid !== rootPid && p.created >= sinceMs && (isOurs(p.pid, p.created) || childOf(p)));
     if (!left.length) return true;
-    for (const p of left) { ended.add(p.pid); await kill(p.pid); }
+    for (const p of left) { await kill(p.pid); ours.set(p.pid, { created: p.created, goneBy: now() }); }
   }
   return false;
 }
@@ -201,7 +229,8 @@ export function runCli({ exe, args, stdin = null, cwd, env = childEnv(), timeout
       // Stopped by us: the tree kill may have missed a child started during it; end those before reporting.
       if (stopped && process.platform === 'win32' && child.pid) {
         clearTimeout(timer);
-        Promise.resolve().then(() => sweepImpl(child.pid, startedAt)).catch(() => false).then(() => finish(code));
+        const exitedMs = Date.now(); // the tool has exited: nothing created later is its child
+        Promise.resolve().then(() => sweepImpl(child.pid, startedAt, { exitedMs })).catch(() => false).then(() => finish(code));
         return;
       }
       finish(code);

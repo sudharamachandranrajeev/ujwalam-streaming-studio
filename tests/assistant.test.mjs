@@ -155,13 +155,49 @@ setInterval(() => {}, 1000);`);
       [{ pid: 11, ppid: 5, created: 50 }],
     ];
     const killed = [];
-    const ok = await sweepLateChildren(5, 100, { list: async () => lists.shift(), kill: async (pid) => { killed.push(pid); } });
+    // exitedMs 280: the tool had exited before pid 5 was taken again (created 300).
+    const ok = await sweepLateChildren(5, 100, { list: async () => lists.shift(), kill: async (pid) => { killed.push(pid); }, exitedMs: 280 });
     assert.equal(ok, true);
     // 10: late child; 11: older than the tool (a reused parent pid), never touched; 5: the tool's own pid, now reused,
     // never touched; 99: not ours; 12: started by 10 before it ended; 10 again: still listed, so killed again.
     assert.deepEqual(killed, [10, 10, 12]);
     assert.equal(await sweepLateChildren(5, 100, { list: async () => null, kill: async () => {} }), false, 'an unread list is not "none left"');
     assert.equal(await sweepLateChildren(5, 100, { list: async () => [{ pid: 7, ppid: 5, created: 200 }], kill: async () => {}, rounds: 2 }), false);
+  });
+  test('sweepLateChildren: a reused tool pid, a reused ended pid and their children are never killed; the late grandchild is', async () => {
+    // Pre-push review 2026-12-15: Windows reuses pids quickly. Fake clock and list: the tool (pid 5, created 110) was
+    // started at 100 and exited at 300; each kill returns at the clock value set before it.
+    let clock = 0;
+    const lists = [
+      // Round 1: the tool is still listed (its own entry); its late child 10.
+      [{ pid: 5, ppid: 1, created: 110 }, { pid: 10, ppid: 5, created: 200 }],
+      // Round 2: pid 5 reused by an unrelated program (created 400) with a child 20; pid 10 reused (created 500) with a
+      // child 30; 12, started by the real 10 before it ended (the genuine late grandchild); 13 claims parent 10 but was
+      // created before the real 10 (another holder's child).
+      [{ pid: 5, ppid: 1, created: 400 }, { pid: 20, ppid: 5, created: 450 }, { pid: 10, ppid: 1, created: 500 },
+        { pid: 30, ppid: 10, created: 510 }, { pid: 12, ppid: 10, created: 250 }, { pid: 13, ppid: 10, created: 150 }],
+      // Round 3: the reused programs still run; ours are gone.
+      [{ pid: 5, ppid: 1, created: 400 }, { pid: 20, ppid: 5, created: 450 }, { pid: 10, ppid: 1, created: 500 }, { pid: 30, ppid: 10, created: 510 }],
+    ];
+    const killed = [];
+    const ok = await sweepLateChildren(5, 100, {
+      list: async () => lists.shift(), kill: async (pid) => { killed.push(pid); clock = 350; }, exitedMs: 300, now: () => clock,
+    });
+    assert.equal(ok, true);
+    assert.deepEqual(killed, [10, 12], 'only the late child and the late grandchild; no reused pid or its child');
+    // The tool's pid reused while its orphan still runs, and the tool never listed: the orphan (created before the
+    // reuser) is ended; the reuser's child (created after it, and after the tool exited) is not.
+    const killed2 = [];
+    const lists2 = [[{ pid: 5, ppid: 1, created: 400 }, { pid: 7, ppid: 5, created: 200 }, { pid: 8, ppid: 5, created: 420 }], [{ pid: 5, ppid: 1, created: 400 }, { pid: 8, ppid: 5, created: 420 }]];
+    assert.equal(await sweepLateChildren(5, 100, { list: async () => lists2.shift(), kill: async (pid) => { killed2.push(pid); }, exitedMs: 300, now: () => 350 }), true);
+    assert.deepEqual(killed2, [7]);
+    // The tool (created 110) is listed first; later pid 5 is held by another process (created 290, before exitedMs: the
+    // two clocks may disagree by a little) whose child 9 falls inside the tool's lifetime. The live holder wins: 9 is not
+    // killed.
+    const killed3 = [];
+    const lists3 = [[{ pid: 5, ppid: 1, created: 110 }, { pid: 10, ppid: 5, created: 200 }], [{ pid: 5, ppid: 1, created: 290 }, { pid: 9, ppid: 5, created: 295 }]];
+    assert.equal(await sweepLateChildren(5, 100, { list: async () => lists3.shift(), kill: async (pid) => { killed3.push(pid); }, exitedMs: 300, now: () => 350 }), true);
+    assert.deepEqual(killed3, [10], 'a child of the process that holds the pid now is never killed');
   });
 });
 
