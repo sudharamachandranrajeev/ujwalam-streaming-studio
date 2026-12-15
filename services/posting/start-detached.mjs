@@ -1,33 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// D540 M1 review (2026-12-15): starts the posting tray so that it outlives the process that asks for it. The studio's
-// UI server starts the tray when the user turns "Keep posting when Ujwalam is closed" on; the launcher ends the server
-// with its whole process tree (taskkill /T /F, services/common/kill-tree.mjs) when the studio closes.
-// Round 3: a short-lived go-between alone is not enough. taskkill /T finds children by their recorded parent pid, and
-// no Microsoft document says it checks creation times, so a later process of the server's tree that got the ended
-// go-between's pid could pull the tray into the tree. The tray program itself does the hand-over instead:
-// `ujwalam-posting.exe --detach` starts a new copy of itself with Windows Explorer as its parent
-// (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS: Explorer's token and job too) and ends; its exit code says whether that worked
-// (0 = started). The new copy waits for an older tray of the same data folder to end (its mutex, about 30 s) and runs.
-// No console window (D191).
+// D540 M1 review (2026-12-15): starts the posting tray so that it outlives the studio. The studio's UI server starts
+// the tray when the user turns "Keep posting when Ujwalam is closed" on; the launcher ends the server with its process
+// tree when the studio closes. Round 4: the tray is a plain detached child of the server (its own process group, not
+// in Node's kill-on-close job), and the launcher's tree kill leaves the tray program and its descendants alone
+// (services/common/kill-tree.mjs, by program path; the launcher marks its UI server with the tray's path).
+// The tray gets no session secret: every token, key and the parent-pipe marker of the UI server's environment is
+// dropped (the tray and the monitor run long after this studio session ended). No console window (D191).
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-export const DETACH_ARG = '--detach';
-/** The hand-over ends within milliseconds; this only caps a hung one (it is not ended: it is the user's program). */
-export const DETACH_WAIT_MS = 30 * 1000;
+/** The environment for the tray: the UI server's, without its session tokens, keys or the parent-pipe marker. */
+export function trayEnv(base = process.env) {
+  const out = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (/TOKEN|KEY|SECRET|PASSWORD/i.test(k) || k === 'UJWALAM_PARENT_PIPE') continue;
+    out[k] = v;
+  }
+  return out;
+}
 
 /**
- * Starts the tray program exe through its --detach hand-over. -> Promise of { ok, code, pid } (ok = the hand-over
- * exited with 0: the tray runs under Explorer; pid: the hand-over's, which has ended when ok). Never rejects.
+ * Starts the tray program exe, detached. -> Promise of { ok, pid } (ok: Windows started the program; whether it runs
+ * or hands over to a tray of the same data folder that already runs is the tray's own business: its mutex). Never
+ * rejects.
  */
-export function startTrayDetached(exe, { spawnImpl = spawn, timers = globalThis, waitMs = DETACH_WAIT_MS } = {}) {
+export function startTrayDetached(exe, { spawnImpl = spawn, env = trayEnv() } = {}) {
   return new Promise((resolve) => {
-    let done = false; let cap = null; let c = null;
-    const end = (ok, code) => { if (done) return; done = true; if (cap !== null) timers.clearTimeout(cap); resolve({ ok, code, pid: c?.pid ?? null }); };
-    try { c = spawnImpl(exe, [DETACH_ARG], { cwd: path.dirname(exe), stdio: 'ignore', windowsHide: true }); } catch { end(false, null); return; }
-    c.once('error', () => end(false, null));
-    c.once('exit', (code) => end(code === 0, code));
-    cap = timers.setTimeout(() => end(false, null), waitMs);
-    cap?.unref?.();
+    let c = null; let done = false;
+    const end = (ok) => { if (done) return; done = true; resolve({ ok, pid: ok ? c?.pid ?? null : null }); };
+    try {
+      c = spawnImpl(exe, [], { cwd: path.dirname(exe), detached: true, stdio: 'ignore', windowsHide: true, env });
+    } catch { end(false); return; }
+    c.once('error', () => end(false));
+    c.once('spawn', () => { try { c.unref(); } catch { /* a fake */ } end(true); });
   });
 }

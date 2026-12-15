@@ -7,11 +7,9 @@
 //   - one copy per data folder (a named mutex in this Windows session, named after the data folder): a second start
 //     waits up to 30 s for the first to end (Settings turned off and on again: the old tray is still closing), then
 //     runs; if the first still runs then, it ends;
-//   - --detach (the Settings toggle, services/posting/start-detached.mjs): starts a new copy of this program with
-//     Windows Explorer as its parent (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS: Explorer's token and job too) and ends with
-//     exit code 0 (started) or 5 (not started). A tree kill of the studio's processes then never reaches the tray, even
-//     when a later process of that tree gets a recycled pid. With no Explorer (no shell) it starts the copy as its own
-//     child and says so in the log;
+//   - started by the Settings toggle from the studio's UI server (services/posting/start-detached.mjs), it is a
+//     descendant of the studio's processes; the launcher's tree kill leaves this program and its descendants alone
+//     (services/common/kill-tree.mjs, by program path);
 //   - runs  node.exe <build>\services\posting\monitor.mjs  with CREATE_NO_WINDOW (D191), stdin and stdout as pipes (the
 //     line protocol in monitor.mjs), stderr to <data root>\core\logs\posting-monitor-<UTC time>-p<pid>.log;
 //   - the icon's menu: Open dashboard (M1: opens the studio, through the monitor), Pause posting / Resume posting, Quit;
@@ -28,7 +26,7 @@
 //     (a program it started could keep that open); Node inherits only its two pipes and the log file
 //     (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), never another handle of this program;
 //   - every 10 s it lists the running ujwalam-host.exe processes (pid, start time, program path) for the monitor
-//     ("hosts ..." on its stdin): the monitor holds posting while any other Ujwalam host runs (only a repo checkout's
+//     ("hosts @<UTC ms of the scan> ..." on its stdin): the monitor holds posting while any other Ujwalam host runs (only a repo checkout's
 //     host is left out: services/posting/monitor-owner.mjs otherHosts); with no fresh list it holds.
 // No network, no registry, no message box, no visible window; with UJWALAM_HEADLESS=1 (tests) no tray icon either.
 #define NOMINMAX
@@ -218,19 +216,30 @@ VOID CALLBACK onProcessEnd(PVOID ctx, BOOLEAN)
 
 void send(const std::string &line);
 
-// The running ujwalam-host.exe processes, for the monitor: "hosts <pid>*<start ms since 1970>*<program path>|...",
-// "hosts" (none), "hosts ?" (the process list could not be read). The path is empty when it cannot be read (an elevated
-// host); the monitor then holds posting.
+// Now as ms since 1970 (UTC).
+unsigned long long utcMs()
+{
+	FILETIME ft;
+	GetSystemTimeAsFileTime(&ft);
+	const unsigned long long t = (static_cast<unsigned long long>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+	return t > 116444736000000000ULL ? (t - 116444736000000000ULL) / 10000ULL : 0;
+}
+
+// The running ujwalam-host.exe processes, for the monitor: "hosts @<scan ms since 1970> <pid>*<start ms since
+// 1970>*<program path>|...", "hosts @<ms>" (none), "hosts @<ms> ?" (the process list could not be read). The time is
+// taken before the scan (UTC), so a host that started after it may be missing. The path is empty when it cannot be
+// read (an elevated host); the monitor then holds posting.
 void sendHosts()
 {
 	if (!g.childIn)
 		return;
+	const std::string head = "hosts @" + std::to_string(utcMs());
 	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	if (snap == INVALID_HANDLE_VALUE) {
-		send("hosts ?");
+		send(head + " ?");
 		return;
 	}
-	std::string line = "hosts";
+	std::string line = head;
 	bool first = true;
 	PROCESSENTRY32W pe{};
 	pe.dwSize = sizeof(pe);
@@ -260,7 +269,7 @@ void sendHosts()
 	const DWORD err = GetLastError();
 	CloseHandle(snap);
 	if (err != ERROR_NO_MORE_FILES && err != ERROR_SUCCESS) {
-		send("hosts ?");
+		send(head + " ?");
 		return;
 	}
 	send(line);
@@ -528,55 +537,27 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 	}
 }
 
-// --detach: a new copy of this program (no arguments) with Windows Explorer as its parent. -> 0 started, 5 not.
-int detach(const std::wstring &self, const std::wstring &here)
-{
-	std::wstring line = L"\"" + self + L"\"";
-	PROCESS_INFORMATION pi{};
-	DWORD shellPid = 0;
-	if (HWND shell = GetShellWindow())
-		GetWindowThreadProcessId(shell, &shellPid);
-	HANDLE parent = shellPid ? OpenProcess(PROCESS_CREATE_PROCESS, FALSE, shellPid) : nullptr;
-	BOOL ok = FALSE;
-	if (parent) {
-		SIZE_T attrSize = 0;
-		InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
-		std::vector<unsigned char> attrBuf(attrSize);
-		auto *attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
-		if (attrSize && InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize)) {
-			if (UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof(parent), nullptr, nullptr)) {
-				STARTUPINFOEXW si{};
-				si.StartupInfo.cb = sizeof(si);
-				si.lpAttributeList = attrs;
-				ok = CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-						    nullptr, here.c_str(), &si.StartupInfo, &pi);
-			}
-			DeleteProcThreadAttributeList(attrs);
-		}
-		CloseHandle(parent);
-	}
-	if (!ok) {
-		// No Explorer to hand over to (no shell in this session): this program's own child, which ends nothing when
-		// this one ends now.
-		STARTUPINFOW si{};
-		si.cb = sizeof(si);
-		ok = CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB, nullptr, here.c_str(), &si, &pi);
-		if (!ok)
-			ok = CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT, nullptr, here.c_str(), &si, &pi);
-	}
-	if (!ok)
-		return 5;
-	CloseHandle(pi.hThread);
-	CloseHandle(pi.hProcess);
-	return 0;
-}
-
-// The mutex name for a data folder: one tray per data folder (FNV-1a of its lower-case path).
+// The mutex name for a data folder: one tray per data folder (FNV-1a of its full path, without a trailing separator,
+// in lower case), so C:\X\data, c:\x\data\ and C:\X\.\data are one folder.
 std::wstring mutexName(const std::wstring &dataRoot)
 {
+	std::wstring full = dataRoot;
+	const DWORD need = GetFullPathNameW(dataRoot.c_str(), 0, nullptr, nullptr);
+	if (need) {
+		std::wstring buf(need, L'\0');
+		const DWORD got = GetFullPathNameW(dataRoot.c_str(), need, buf.data(), nullptr);
+		if (got && got < need) {
+			buf.resize(got);
+			full = buf;
+		}
+	}
+	while (full.size() > 3 && (full.back() == L'\\' || full.back() == L'/'))
+		full.pop_back();
+	if (!full.empty())
+		CharLowerBuffW(full.data(), static_cast<DWORD>(full.size()));
 	unsigned long long h = 1469598103934665603ULL;
-	for (wchar_t c : dataRoot) {
-		h ^= static_cast<unsigned long long>(towlower(c));
+	for (wchar_t c : full) {
+		h ^= static_cast<unsigned long long>(c);
 		h *= 1099511628211ULL;
 	}
 	wchar_t hex[17];
@@ -586,7 +567,7 @@ std::wstring mutexName(const std::wstring &dataRoot)
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 {
 	g.inst = inst;
 	wchar_t self[MAX_PATH * 2];
@@ -594,8 +575,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 	const std::wstring selfPath(self, sn);
 	const std::wstring here = dirOf(selfPath);
 	SetCurrentDirectoryW(here.c_str()); // never a folder Setup renames (<root>\program)
-	if (cmd && wcsstr(cmd, L"--detach"))
-		return detach(selfPath, here);
 
 	g.headless = ujwroot::envVar(L"UJWALAM_HEADLESS") == L"1";
 	const std::wstring dataRoot = ujwroot::dataRootFor(here);

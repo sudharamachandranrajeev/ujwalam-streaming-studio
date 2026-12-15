@@ -6,7 +6,7 @@
 // defers to it while its owner record is alive (monitor-owner.mjs, posting-switch.mjs).
 //   node services/posting/monitor.mjs                       an installed copy: data root and profile as run-installed.mjs
 //   node services/posting/monitor.mjs --data-dir D [--profile F] [--no-tray]   a checkout (tests, measurements)
-// Tray protocol (one line each): stdin  pause | resume | quit | open | hosts <scan> (every running ujwalam-host.exe,
+// Tray protocol (one line each): stdin  pause | resume | quit | open | hosts @<ms> <scan> (every running ujwalam-host.exe,
 //                                       every 10 s: monitor-owner.mjs parseHostsLine; with no fresh scan, posting holds)
 //                                stdout @tray state paused=<0|1> <tooltip> | @tray notice <text> | @tray exit <reason>
 // Review 2026-12-15: the heartbeat is timed by a clock that never goes back (a wall clock moved back does not stop it);
@@ -32,7 +32,8 @@ export const TICK_MS = 5000;
 export const LOG_KEEP = 5;
 /** On a stop, the pass in progress is told to stop and waited for this long (below the tray's 10 s Quit wait). */
 export const STOP_WAIT_MS = 8000;
-/** The tray's process scan ("hosts ..." every 10 s) counts for this long; with none fresh the monitor holds. */
+/** The tray's process scan ("hosts @<ms> ..." every 10 s) counts for this long, by this process's clock that never
+ *  goes back AND by the tray's own stamp against the wall clock; with none fresh the monitor holds. */
 export const HOSTS_FRESH_MS = 30 * 1000;
 /** The pass lock refused this long without a break: a notice (another copy posts, or left its lock behind). */
 export const REFUSED_NOTICE_MS = 15 * 60 * 1000;
@@ -141,7 +142,7 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
       const why = heartbeat(t, m);
       if (why) return void stop(why);
       applyPause(readPause(dataDir).paused);
-      const fresh = scan && m - scan.at <= HOSTS_FRESH_MS;
+      const fresh = scan && m - scan.at <= HOSTS_FRESH_MS && Number.isFinite(scan.wall) && Math.abs(t - scan.wall) <= HOSTS_FRESH_MS;
       const status = liveView(dataDir, { nowMs: t, pidAlive, hosts: fresh ? scan.list : null, hostsAtMs: fresh ? scan.wall : null, ...(isCheckout ? { isCheckout } : {}) });
       show(await tipFor(status));
       if (paused || stopped) return;
@@ -177,7 +178,8 @@ export function createPostingMonitor({ dataDir, makeChain, nowMs = Date.now, mon
     control(cmd) {
       if (stopped) return false;
       if (/^hosts(?: |$)/.test(cmd)) {
-        scan = { at: mono(), wall: nowMs(), list: parseHostsLine(cmd) };
+        const h = parseHostsLine(cmd);
+        scan = { at: mono(), wall: h ? h.atMs : null, list: h ? h.list : null };
         const said = scan.list === null ? 'unreadable (posting holds)' : `${scan.list.length} Ujwalam host(s) running`;
         if (said !== scanSaid) { scanSaid = said; log(`posting monitor: process scan: ${said}`); }
         return true;

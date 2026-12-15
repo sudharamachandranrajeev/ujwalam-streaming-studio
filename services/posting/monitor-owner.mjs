@@ -22,6 +22,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { layoutOf } from '../common/install-root.mjs';
 import { systemTool } from '../event-core/config.mjs';
 
 export const OWNER_NAME = 'monitor.json';
@@ -308,45 +309,68 @@ export function hostState(dataDir, { pidAlive = pidAliveOs, startCheck = default
 export const HOST_EXE_NAME = 'ujwalam-host.exe';
 
 /**
- * The tray's process scan line (ujwalam-posting.exe sends one every few seconds):
- *   "hosts"                       no host process runs
- *   "hosts <pid>*<startMs>*<exe>|..."  each running ujwalam-host.exe (exe empty: its path could not be read)
- *   "hosts ?"                     the process list could not be read
- * -> [{ pid, start, exe }] | null (unreadable). '*' and '|' cannot occur in a Windows path.
+ * The tray's process scan line (ujwalam-posting.exe sends one every 10 s), stamped with the tray's UTC clock (ms since
+ * 1970) taken before the scan:
+ *   "hosts @<ms>"                            no host process runs
+ *   "hosts @<ms> <pid>*<startMs>*<exe>|..."  each running ujwalam-host.exe (exe empty: its path could not be read)
+ *   "hosts @<ms> ?"                          the process list could not be read
+ * -> { atMs, list: [{ pid, start, exe }] | null (unreadable) } | null (no line of this shape, or no time: unreadable).
+ * '*' and '|' cannot occur in a Windows path.
  */
 export function parseHostsLine(line) {
-  const s = String(line ?? '');
-  if (!/^hosts(?: |$)/.test(s)) return null;
-  const body = s.slice(6);
-  if (body === '?') return null;
-  if (body === '') return [];
-  const out = [];
+  const h = /^hosts @(\d{1,16})(?: (.*))?$/.exec(String(line ?? ''));
+  if (!h) return null;
+  const atMs = Number(h[1]);
+  const body = h[2] ?? '';
+  if (body === '?') return { atMs, list: null };
+  if (body === '') return { atMs, list: [] };
+  const list = [];
   for (const part of body.split('|')) {
     const m = /^(\d{1,10})\*(\d{0,16})\*(.*)$/.exec(part);
-    if (!m) return null;
-    out.push({ pid: Number(m[1]), start: m[2] ? Number(m[2]) : null, exe: m[3] });
+    if (!m) return { atMs, list: null };
+    list.push({ pid: Number(m[1]), start: m[2] ? Number(m[2]) : null, exe: m[3] });
   }
-  return out;
+  return { atMs, list };
 }
 
 /**
- * True when exe lies in a repo checkout: a folder above it holds .git (a folder, or the file of a git worktree). A
- * developer's or an agent's test build, as tools/live-check.mjs leaves out hosts outside an install root. Answers are
- * kept per folder (a few file checks once per host path).
+ * True only when exe is proven to be a repo checkout's build (a developer's or an agent's test, as tools/live-check.mjs
+ * leaves those out); anything else holds posting. Proof (review 2026-12-15, round 4; a .git folder alone is not, it may
+ * be a dotfiles repo at the profile or C:\.git):
+ *   - no install root above it (layoutOf: ujwalam-install.json or current.txt in any folder above);
+ *   - the repo build layout <repo>\out\<...>\build\ujwalam-host.exe (at most 4 folders between out and build);
+ *   - <repo>\.git (a folder, or a worktree's file) AND <repo>\package.json whose name is "ujwalam".
+ * Answers are kept per folder (a few file checks once per host path).
  */
-export function createCheckoutTest({ exists = existsSync } = {}) {
+export function createCheckoutTest({ exists = existsSync, readText = (f) => readFileSync(f, 'utf8'), layout = layoutOf } = {}) {
   const memo = new Map();
-  return (exe) => {
-    const dir = path.dirname(path.resolve(String(exe)));
-    const k = dir.toLowerCase();
-    if (memo.has(k)) return memo.get(k);
-    let v = false;
-    for (let d = dir, i = 0; i < 64; i++) {
-      if (exists(path.join(d, '.git'))) { v = true; break; }
+  const isFile = (f) => exists(f);
+  const prove = (exe) => {
+    const p = path.resolve(String(exe));
+    if (path.basename(p).toLowerCase() !== HOST_EXE_NAME) return false;
+    const build = path.dirname(p);
+    if (path.basename(build).toLowerCase() !== 'build') return false;
+    for (let d = build, i = 0; i < 64; i++) {
+      if (layout(d, { isFile })) return false; // inside an install
       const up = path.dirname(d);
       if (up === d) break;
       d = up;
     }
+    let out = path.dirname(build);
+    for (let i = 0; i < 5 && path.basename(out).toLowerCase() !== 'out'; i++) {
+      const up = path.dirname(out);
+      if (up === out) return false;
+      out = up;
+    }
+    if (path.basename(out).toLowerCase() !== 'out') return false;
+    const repo = path.dirname(out);
+    if (!exists(path.join(repo, '.git'))) return false;
+    try { return JSON.parse(readText(path.join(repo, 'package.json')))?.name === 'ujwalam'; } catch { return false; }
+  };
+  return (exe) => {
+    const k = path.resolve(String(exe)).toLowerCase();
+    if (memo.has(k)) return memo.get(k);
+    const v = prove(exe);
     if (memo.size > 64) memo.clear();
     memo.set(k, v);
     return v;
@@ -381,7 +405,8 @@ export function otherHosts(list, { ownPid = null, isCheckout = defaultCheckoutTe
  *   - else the studio's forward when it is fresh (FORWARD_FRESH_MS): its real sinks;
  *   - else no host of this data folder runs: nothing can be live ({ sinks: [] });
  *   - else (a host runs but no fresh forward, or host.json unreadable): UNREADABLE, so the chain holds (fail closed).
- * hosts: the tray's latest scan while fresh (parseHostsLine), else null; hostsAtMs: when it was taken (wall clock).
+ * hosts: the tray's latest scan while fresh (parseHostsLine), else null; hostsAtMs: when the tray took it (its UTC
+ * stamp).
  * No PowerShell call: the host's start time comes from the scan.
  */
 export function liveView(dataDir, { nowMs, pidAlive = pidAliveOs, hosts = null, hostsAtMs = null, isCheckout }) {

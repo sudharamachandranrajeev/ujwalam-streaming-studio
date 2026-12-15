@@ -6119,7 +6119,36 @@ and why and the amount of storage cost on the disk". Evidence and root-cause tab
     7. When the monitor ends, the tray cancels the reader thread's blocked read until the thread ends (at most 50 tries
        of 100 ms), so a cancel that lands between two reads is repeated.
     8. With `UJWALAM_HEADLESS=1` (tests) the tray shows no icon.
+  - **Third review fixes (same reviewer, 2026-12-15, 8 findings; they replace re-review items 2, 3 and 6 where they
+    differ):**
+    1. A host counts as a repo checkout's only with proof: no install root above it (`ujwalam-install.json` or
+       `current.txt`), the repo build layout `<repo>\out\...\build\ujwalam-host.exe`, and `<repo>\.git` with
+       `<repo>\package.json` named `ujwalam`. A `.git` higher up (a dotfiles repo, `C:\.git`) never exempts a host.
+    2. The detach test never ends a process by a bare pid: it asks the fake monitors to end (the stop file, capped)
+       and ends only a process with the same pid AND creation time whose program lies inside the test's folder.
+    3. The fake monitor writes start and end lines; the test checks that the second monitor started after the first
+       ended, with no other start between.
+    4. No more relaunch under Explorer (`--detach` and `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` are gone: a pattern
+       that malware also uses, and the host program already had a false positive). The UI server starts the tray as a
+       plain detached child, and the launcher's tree kill spares it: the launcher marks its UI server with the tray's
+       path (`child.spareExes`), and `kill-tree.mjs` then walks the tree itself from one process list (pid, parent pid,
+       creation time, program path). A process is a child only when its parent pid matches and it was created no
+       earlier than that parent (a recycled pid never adopts a process); the tray (by its full path under the install)
+       and everything below it are left alone; `taskkill /F` runs only for the pids found, without `/T`; a child
+       started during the kill is caught by a second look (at most 3). When the process list cannot be read, the whole
+       tree is ended as before. The tray gets no session secret (tokens, keys and the parent-pipe marker are dropped
+       from its environment).
+    5. The tray stamps each scan with its own UTC time (`hosts @<ms> ...`); the monitor counts a scan only while it
+       is fresh by its own clock that never goes back AND by that stamp against the wall clock, and the host check
+       compares `host.json` with that stamp. A line without a stamp holds.
+    6. The Settings switch logs "handed over to the tray program" (Windows started it), not "started": an older tray of
+       the same data folder may hold the job for up to 30 s.
+    7. The tray's mutex name is made from the data folder's full path (`GetFullPathNameW`), without a trailing
+       separator, in lower case: one data folder written two ways is one tray.
+    8. The fake monitor ends when the test's folder is gone, and the test's clean-up writes the stop file before it
+       removes the folder.
   - **Evidence:** `tests/posting-monitor.test.mjs` (fake pid and start-time tables, injected clock and timers),
-    `tests/posting-monitor-detach.test.mjs` (the real tray program: its --detach copy outlives a tree kill of its
-    starter, and a second start waits for the first tray and takes over),
+    `tests/posting-monitor-detach.test.mjs` (the real tray program outlives the launcher's tree kill of the UI server
+    that started it, while the server's other child ends; a second start waits for the first tray and takes over),
+    `tests/kill-tree-spare.test.mjs` (the tree walk with fake process lists),
     `tests/studio-qml-posting.test.mjs` (the line and the switch), and the measurement in the evidence file.

@@ -6,9 +6,10 @@
 // The installer (tools/package/ujwalam.iss) writes and removes the same value: a fresh install or an update that finds
 // the value turns it on; an update of a copy whose user turned it off leaves it off. A checkout (no install root) is
 // never registered: nothing is written to this PC's registry from a dev run or a test (reg and start are seams).
-// The tray program is started through its own --detach hand-over (start-detached.mjs): it runs with Windows Explorer
-// as its parent, so closing the studio (a tree kill of the UI server) never ends it; "started" is reported only when
-// the hand-over says so (exit code 0). reg.exe runs by its System32 path, never from PATH.
+// The tray program is started detached (start-detached.mjs); the launcher's tree kill leaves it alone (by its path,
+// trayExeOf). What is reported is that the program was handed the job ("handedOver": Windows started it); a tray of
+// the same data folder that still runs keeps the job, and the new one waits for it (the tray's mutex). reg.exe runs
+// by its System32 path, never from PATH.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -32,6 +33,9 @@ export function installedRoot(program = PROGRAM, { layout = layoutOf } = {}) {
   return r && layout(r) === 'single' ? r : null;
 }
 
+/** The tray program of an install root. */
+export const trayExeOf = (root) => path.join(root, TRAY_EXE);
+
 /** The Run value's data for a root. */
 export const runCommand = (root) => `"${path.join(root, TRAY_EXE)}"`;
 
@@ -51,23 +55,24 @@ export function runPointsInto(stdout, root) {
   return path.resolve(exe).toLowerCase() === path.join(root, TRAY_EXE).toLowerCase();
 }
 
-/** -> Promise of true when the tray runs (its hand-over exited with 0). */
+/** -> Promise of true when Windows started the tray program. */
 const startTray = async (exe) => (await startTrayDetached(exe)).ok;
 
 /**
  * -> Promise of { applied: false, why: 'not-installed' | 'no-tray-exe' } | { applied: true, registered: bool,
- * started?: bool }. started: true only when start(exe) reported success. Never rejects: a failed registry write is
- * reported (the toggle itself is saved either way).
+ * handedOver?: bool }. handedOver: true only when start(exe) reported that the program was started (not that it
+ * posts: an older tray of the same data folder may still hold the job for up to 30 s). Never rejects: a failed
+ * registry write is reported (the toggle itself is saved either way).
  */
 export async function applyKeepPosting({ on, dataDir, root = installedRoot(), reg = regExe, start = startTray, exists = existsSync, nowMs = Date.now() }) {
   if (!root) return { applied: false, why: 'not-installed' };
-  const exe = path.join(root, TRAY_EXE);
+  const exe = trayExeOf(root);
   if (on) {
     if (!exists(exe)) return { applied: false, why: 'no-tray-exe' };
     const w = reg(['add', RUN_KEY, '/v', RUN_VALUE, '/t', 'REG_SZ', '/d', runCommand(root), '/f']);
-    let started = false;
-    try { started = (await start(exe)) === true; } catch { started = false; }
-    return { applied: true, registered: w.status === 0, started };
+    let handedOver = false;
+    try { handedOver = (await start(exe)) === true; } catch { handedOver = false; }
+    return { applied: true, registered: w.status === 0, handedOver };
   }
   const q = reg(['query', RUN_KEY, '/v', RUN_VALUE]);
   let removed = false;

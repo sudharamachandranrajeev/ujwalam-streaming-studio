@@ -212,6 +212,55 @@ up; a polite close ended the tray; no stray node. The studio build compiled the 
   parent pids is described by Raymond Chen (devblogs.microsoft.com/oldnewthing/20150403-00/?p=44313). So the tray no
   longer relies on it.
 
+## Third review fixes (same reviewer, 8 findings; the list is in the D540 entry of the decisions file)
+
+The relaunch under Explorer (`--detach`) of the re-review round is gone; the round-3 lines above about it describe
+that earlier state.
+
+`tests/posting-monitor.test.mjs` (light; 65 tests, 65 pass):
+- 1: `createCheckoutTest` on temp folders: `<repo>\out\host\build\ujwalam-host.exe` and `<repo>\out\build\...` with
+  `<repo>\.git` (folder, or a worktree's `.git` file) and `<repo>\package.json` named `ujwalam` are a checkout;
+  a `.git` at a higher level (`high\.git`, host in `high\x\out\host\build` or `high\Ujwalam\program\bin`), another
+  layout (`portable\bin`, `out\host\Release`), another project's `package.json`, no `.git`, an install marker above
+  the repo, and another program are not; `otherHosts` holds for the first and not for a real checkout.
+- 5: `parseHostsLine` reads `hosts @<ms> ...` into `{ atMs, list }`; a line without the stamp is unreadable; a scan
+  whose stamp is more than 30 s off the wall clock holds, so does a line without a stamp; a fresh one counts.
+- 6: `applyKeepPosting` reports `handedOver`; `startTrayDetached` (fake spawn) starts the program with no argument,
+  its folder as cwd, detached, hidden, `stdio: 'ignore'`, and an environment without tokens, keys, secrets or the
+  parent-pipe marker (`trayEnv`); a spawn error or a throw is `{ ok: false }`.
+
+`tests/kill-tree-spare.test.mjs` (new, light, fake process lists and a fake `spawnSync`; 6 tests, 6 pass):
+- 4: the tree walk ends the root, its worker and the worker's child, spares the tray by its full path (case does not
+  matter) with its monitor, and ends a program of the same name in another folder; a process whose parent pid
+  matches but that was created before the root, or whose creation time is unreadable, is never taken; `taskkill /F`
+  gets only the found pids, never `/T`; a child started during the kill is caught by the second look, while a new
+  process that got the root's pid and its child are left alone; an unreadable list gives `null` (the caller ends the
+  whole tree as before); `killChildTree` passes the launcher's `spareExes` mark on, without a mark it runs
+  `taskkill /T /F` as before.
+
+`tests/posting-monitor-detach.test.mjs` (heavy, rewritten; the real rebuilt `ujwalam-posting.exe` in a staged temp
+folder, a fake monitor, a fake UI server with one worker child, headless): 1 test, 1 pass (5.4 s).
+- 4: the fake UI server starts the tray with `startTrayDetached`; the process list shows the tray as the server's
+  child; the server is marked with the tray's path and ended with `killChildTree`: the worker is gone, the tray and
+  its monitor are the same processes (pid and creation time) and the monitor answers a ping. Control run (a copy of
+  the test with an empty mark, not committed): it fails at "the tray and its monitor outlived the tree kill".
+- 3: the fake monitor writes start and end lines; a second start while the first tray runs: the second monitor's start
+  comes after the first monitor's end, with no other start between, and its parent is the second tray.
+- 2, 8: clean-up asks running monitors to end through the stop file (capped), waits for every tray and monitor of the
+  test to leave the process list, ends only a process with the same pid and creation time whose program lies inside
+  the staged folder, and removes the folder last; the fake monitor also ends when that folder is gone. No tray, node
+  or temp folder was left after the run and after the control run (process list and `%TEMP%` checked).
+
+Runtime check of the rebuilt tray (`tray-check4.ps1`, scratch; staged one-folder root, scratch data root, started
+normally): tray A starts its monitor, the log shows `process scan: 0 Ujwalam host(s) running` (the stamped line read);
+tray B with the same data folder written in upper case with a trailing `\` waits (alive, no second log); after a
+polite close of A, B starts its monitor; a polite close of B ends it; no stray node.
+- 7: that upper-case, trailing-separator start is the mutex check.
+- The studio build compiled the tray with no warning (/W4). `npm run lint`: 0 findings.
+- All posting-related files serially at BelowNormal, headless (the 59 files above plus `kill-tree`, `kill-tree-spare`
+  and the launcher tests `service-swap-launcher`, `studio-swap-launcher`, `studio-launch-d327`: 64 files, the rebuilt
+  studio, the final code): 1001 tests, 1000 pass, 1 skip (the full package build), 0 fail.
+
 ## Not covered here
 
 - The first real run on the installed app (see Status).
